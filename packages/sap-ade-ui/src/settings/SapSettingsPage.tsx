@@ -299,7 +299,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     if (editor.credentialMode === "stored" && !storedAllowed) {
       setError(
         policy === "file-fallback" && isPrdDraft
-          ? "Для PRD-профилей сохранение пароля в файл 0600 запрещено. Используйте OS Keyring, 1Password или файлы реквизитов."
+          ? "Для PRD-профилей сохранение пароля в файл 0600 запрещено. Используйте хранилище T3Code, 1Password или файлы реквизитов."
           : "Хранилище паролей недоступно. Выберите файлы реквизитов.",
       );
       return;
@@ -522,143 +522,142 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
   }, []);
 
   const recentError = error;
+  const refreshAction = (
+    <SapButton disabled={Boolean(pending)} onClick={refresh} size="xs" variant="ghost">
+      <RefreshCwIcon aria-hidden className={pending ? "animate-spin" : undefined} />
+      Обновить
+    </SapButton>
+  );
+
   const page = (
-    <div className="flex h-full min-h-0 flex-col gap-2 overflow-y-auto scrollbar-gutter-both bg-background p-3 text-foreground">
-      <header className="flex min-w-0 items-center gap-1.5">
-        <SettingsIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-        <div className="min-w-0 flex-1">
-          <h1 className="font-semibold text-base">Настройки SAP</h1>
-          <p className="text-muted-foreground text-xs">
-            {editor ? "Профиль и реквизиты" : "Профили, адаптер и защита реквизитов"}
-          </p>
-        </div>
-        <SapButton disabled={Boolean(pending)} onClick={refresh} size="xs" variant="ghost">
-          <RefreshCwIcon aria-hidden className={pending ? "animate-spin" : undefined} />
-          Обновить
-        </SapButton>
-      </header>
-
-      <SecretProtectionBanner
-        fileFallbackAccepted={fileFallbackAccepted}
-        hasStoredProfiles={
-          snapshot?.profiles.some((profile) => profile.credentialMode === "stored") ?? false
-        }
-        keyringAvailable={snapshot?.keyringAvailable ?? false}
-        onFileFallbackChange={setFileFallbackAccepted}
-        protection={protection ?? snapshot?.protection}
-      />
-
-      {recentError ? (
-        <SapAlert title="Операция не выполнена" tone="danger">
-          {recentError}
-        </SapAlert>
-      ) : null}
-      {message ? <SapAlert tone="success">{message}</SapAlert> : null}
-
-      {loading && !snapshot ? (
-        <div className="flex flex-col gap-2">
-          <SapSkeleton label="Загружаем настройки SAP" shape="card" />
-          <SapSkeleton label="Загружаем профили SAP" shape="card" />
-        </div>
-      ) : !snapshot ? (
-        <SapEmptyState
-          description="Проверьте доступ к серверу T3Code и повторите загрузку."
-          icon={SettingsIcon}
-          title="Настройки SAP недоступны"
+    <div
+      className="topbar-scroll-fade scrollbar-gutter-both flex-1 overflow-y-auto bg-background text-foreground"
+      data-settings-page-scroll
+    >
+      <div className="mx-auto flex w-full max-w-4xl flex-col gap-8 px-5 pt-6 pb-12 sm:px-6">
+        <SecretProtectionBanner
+          fileFallbackAccepted={fileFallbackAccepted}
+          hasStoredProfiles={
+            snapshot?.profiles.some((profile) => profile.credentialMode === "stored") ?? false
+          }
+          headerAction={refreshAction}
+          keyringAvailable={snapshot?.keyringAvailable ?? false}
+          onFileFallbackChange={setFileFallbackAccepted}
+          protection={protection ?? snapshot?.protection}
         />
-      ) : editor ? (
-        <ProfileEditorForm
-          branchSearch={branchSearch}
-          branches={branches}
-          catalogLoading={catalogLoading}
-          catalogTruncated={catalogTruncated}
-          credentialPolicy={policy}
-          disabled={Boolean(pending)}
-          editor={editor}
-          fieldErrors={fieldErrors}
-          login={login}
-          onBack={requestCloseEditor}
-          onBranchSearchChange={setBranchSearch}
-          onCancelTest={cancelTest}
-          onCredentialModeChange={(mode: CredentialMode) => {
-            setLogin(emptyLogin);
-            setEditor((current) =>
-              current ? { ...current, credentialMode: mode, tested: false } : current,
-            );
-          }}
-          onDelete={() => editor.original && setDeleteTarget(editor.original)}
-          onDraftChange={changeDraft}
-          onDuplicate={duplicate}
-          onFilesChange={(files: CredentialFiles) =>
-            setEditor((current) => (current ? { ...current, files, tested: false } : current))
-          }
-          onLoadBranches={loadBranches}
-          onLoadCatalog={loadCatalog}
-          onLoginChange={(next) => {
-            setLogin(next);
-            setEditor((current) => (current ? { ...current, tested: false } : current));
-          }}
-          onManualChange={(manual) =>
-            setEditor((current) => (current ? { ...current, manual } : current))
-          }
-          onNamespacesChange={(value) =>
-            setEditor((current) =>
-              current ? { ...current, namespaces: value, tested: false } : current,
-            )
-          }
-          onProjectSearchChange={setProjectSearch}
-          onSave={save}
-          onSystemSearchChange={setSystemSearch}
-          onTest={testConnection}
-          projectSearch={projectSearch}
-          snapshot={snapshot}
-          storedAllowed={storedAllowed}
-          systemSearch={systemSearch}
-          testBusy={testBusy}
-        />
-      ) : (
-        <div className="flex min-w-0 flex-col gap-2">
-          <ProfileListCard
-            defaultProfileId={defaultProfileId}
+
+        {recentError ? (
+          <SapAlert title="Операция не выполнена" tone="danger">
+            {recentError}
+          </SapAlert>
+        ) : null}
+        {message ? <SapAlert tone="success">{message}</SapAlert> : null}
+
+        {loading && !snapshot ? (
+          <div className="flex flex-col gap-4">
+            <SapSkeleton className="h-28" label="Загружаем настройки SAP" shape="card" />
+            <SapSkeleton className="h-44" label="Загружаем профили SAP" shape="card" />
+          </div>
+        ) : !snapshot ? (
+          <SapEmptyState
+            description="Проверьте доступ к серверу T3Code и повторите загрузку."
+            icon={SettingsIcon}
+            title="Настройки SAP недоступны"
+          />
+        ) : editor ? (
+          <ProfileEditorForm
+            branchSearch={branchSearch}
+            branches={branches}
+            catalogLoading={catalogLoading}
+            catalogTruncated={catalogTruncated}
+            credentialPolicy={policy}
             disabled={Boolean(pending)}
-            legacyCount={snapshot.legacyCount}
-            legacyError={snapshot.legacyError}
-            onCreate={beginCreate}
-            onDelete={setDeleteTarget}
-            onDuplicate={duplicateProfile}
-            onEdit={beginEdit}
-            onImport={() => setImportOpen(true)}
-            onSetDefault={setDefault}
-            profiles={snapshot.profiles}
-          />
-          <AdapterSettingsCard
-            activeWorkspaceId={props.activeWorkspaceId}
-            client={client}
-            health={
-              protection
-                ? {
-                    canOperate: true,
-                    enabled: true,
-                    goSidecar: {
-                      available: sidecarAvailable,
-                      executable: healthExecutable ?? "",
-                    },
-                    ok: true,
-                    secretProtection: protection,
-                    version: "unknown",
-                  }
-                : null
-            }
-            key={`${snapshot.revision}:${snapshot.timeoutSeconds}`}
-            onDetached={() => {
-              setMessage("Профиль отвязан от worktree.");
+            editor={editor}
+            fieldErrors={fieldErrors}
+            login={login}
+            onBack={requestCloseEditor}
+            onBranchSearchChange={setBranchSearch}
+            onCancelTest={cancelTest}
+            onCredentialModeChange={(mode: CredentialMode) => {
+              setLogin(emptyLogin);
+              setEditor((current) =>
+                current ? { ...current, credentialMode: mode, tested: false } : current,
+              );
             }}
-            onFeedback={setMessage}
-            onSnapshot={setSnapshot}
+            onDelete={() => editor.original && setDeleteTarget(editor.original)}
+            onDraftChange={changeDraft}
+            onDuplicate={duplicate}
+            onFilesChange={(files: CredentialFiles) =>
+              setEditor((current) => (current ? { ...current, files, tested: false } : current))
+            }
+            onLoadBranches={loadBranches}
+            onLoadCatalog={loadCatalog}
+            onLoginChange={(next) => {
+              setLogin(next);
+              setEditor((current) => (current ? { ...current, tested: false } : current));
+            }}
+            onManualChange={(manual) =>
+              setEditor((current) => (current ? { ...current, manual } : current))
+            }
+            onNamespacesChange={(value) =>
+              setEditor((current) =>
+                current ? { ...current, namespaces: value, tested: false } : current,
+              )
+            }
+            onProjectSearchChange={setProjectSearch}
+            onSave={save}
+            onSystemSearchChange={setSystemSearch}
+            onTest={testConnection}
+            projectSearch={projectSearch}
             snapshot={snapshot}
+            storedAllowed={storedAllowed}
+            systemSearch={systemSearch}
+            testBusy={testBusy}
           />
-        </div>
-      )}
+        ) : (
+          <div className="flex min-w-0 flex-col gap-8">
+            <ProfileListCard
+              defaultProfileId={defaultProfileId}
+              disabled={Boolean(pending)}
+              legacyCount={snapshot.legacyCount}
+              legacyError={snapshot.legacyError}
+              onCreate={beginCreate}
+              onDelete={setDeleteTarget}
+              onDuplicate={duplicateProfile}
+              onEdit={beginEdit}
+              onImport={() => setImportOpen(true)}
+              onSetDefault={setDefault}
+              profiles={snapshot.profiles}
+            />
+            <AdapterSettingsCard
+              activeWorkspaceId={props.activeWorkspaceId}
+              client={client}
+              health={
+                protection
+                  ? {
+                      canOperate: true,
+                      enabled: true,
+                      goSidecar: {
+                        available: sidecarAvailable,
+                        executable: healthExecutable ?? "",
+                      },
+                      ok: true,
+                      secretProtection: protection,
+                      version: "unknown",
+                    }
+                  : null
+              }
+              key={`${snapshot.revision}:${snapshot.timeoutSeconds}`}
+              onDetached={() => {
+                setMessage("Профиль отвязан от worktree.");
+              }}
+              onFeedback={setMessage}
+              onSnapshot={setSnapshot}
+              snapshot={snapshot}
+            />
+          </div>
+        )}
+      </div>
 
       <SapConfirmDialog
         busy={Boolean(pending)}

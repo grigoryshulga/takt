@@ -5,6 +5,7 @@ import {
   type TargetProfile,
   type TargetTone,
 } from "../models";
+import { cn } from "./cn";
 import { SapBadge } from "./SapBadge";
 import { SapTooltip } from "./SapTooltip";
 
@@ -33,10 +34,13 @@ export function SapTargetBadge({
   const prd = tone === "danger";
   return (
     <SapTooltip label={targetTitle(profile)}>
-      <span className={className}>
-        <SapBadge className={prd && emphasizePrd ? "border-error/40" : undefined} variant={variant}>
+      <span className={cn("inline-flex max-w-full min-w-0", className)}>
+        <SapBadge
+          className={cn("font-mono tabular-nums", prd && emphasizePrd && "border-error/40")}
+          variant={variant}
+        >
           {prd && emphasizePrd ? (
-            <span aria-hidden className="size-1.5 rounded-full bg-error" />
+            <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-error" />
           ) : null}
           <span className="truncate">
             {fullRoute ? targetTitle(profile) : targetLabel(profile)}

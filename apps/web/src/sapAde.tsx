@@ -176,6 +176,12 @@ const sapAdeHealthAtom = Atom.family((environmentId: EnvironmentId) =>
 
 const EMPTY_HEALTH_ATOM = Atom.make(AsyncResult.initial<boolean>());
 
+export function useSapActiveWorkspaceId(environmentId: EnvironmentId | null): string | null {
+  return useAtomValue(
+    environmentId === null ? EMPTY_ACTIVE_WORKSPACE_ATOM : sapActiveWorkspaceAtom(environmentId),
+  );
+}
+
 export function useSapAdeConnection(
   environmentId: EnvironmentId | null,
 ): SapConnectionConfig | null {
@@ -282,12 +288,9 @@ export function SapTabSurfaceIcon(props: {
   readonly environmentId?: EnvironmentId | null;
   readonly className?: string;
 }) {
-  const environmentId = props.environmentId ?? null;
-  const workspaceId = useAtomValue(
-    environmentId === null ? EMPTY_ACTIVE_WORKSPACE_ATOM : sapActiveWorkspaceAtom(environmentId),
-  );
+  const workspaceId = useSapActiveWorkspaceId(props.environmentId ?? null);
   return (
-    <span className="relative inline-flex shrink-0">
+    <span className="relative inline-flex shrink-0 items-center justify-center">
       <DatabaseIcon className={props.className ?? "size-3 shrink-0"} />
       {workspaceId === null ? null : (
         <Suspense fallback={null}>

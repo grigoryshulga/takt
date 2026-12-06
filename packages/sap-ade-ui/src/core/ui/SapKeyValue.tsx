@@ -39,7 +39,7 @@ export function SapKeyValue({ items, className, dense = false }: SapKeyValueProp
           </dt>
           <dd
             className={cn(
-              "min-w-0 break-words",
+              "min-w-0 break-words tabular-nums",
               dense ? "py-0.5 text-2xs" : "py-1 text-xs",
               item.mono && "font-mono",
               toneClasses[item.tone ?? "default"],

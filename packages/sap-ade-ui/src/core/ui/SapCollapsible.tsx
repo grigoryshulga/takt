@@ -24,15 +24,15 @@ export function SapCollapsible({
       data-slot="sap-collapsible"
       defaultOpen={defaultOpen}
     >
-      <CollapsiblePrimitive.Trigger className="group flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-1 text-left font-medium text-xs outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+      <CollapsiblePrimitive.Trigger className="group flex w-full cursor-pointer select-none items-center gap-1.5 rounded-md px-1.5 py-1 text-left font-medium text-foreground text-xs outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
         <ChevronRightIcon
           aria-hidden
-          className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-90"
+          className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-data-panel-open:rotate-90"
         />
         <span className="min-w-0 flex-1 truncate">{title}</span>
         {badge ? <span className="shrink-0">{badge}</span> : null}
       </CollapsiblePrimitive.Trigger>
-      <CollapsiblePrimitive.Panel className="group-data-panel-open:mt-1 overflow-hidden data-ending-style:h-0 data-starting-style:h-0">
+      <CollapsiblePrimitive.Panel className="overflow-hidden group-data-panel-open:mt-1.5 data-ending-style:h-0 data-starting-style:h-0">
         {children}
       </CollapsiblePrimitive.Panel>
     </CollapsiblePrimitive.Root>

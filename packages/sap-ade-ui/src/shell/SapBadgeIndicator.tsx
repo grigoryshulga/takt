@@ -1,3 +1,4 @@
+import { cn } from "../core/ui/cn";
 import { SapBadge } from "../core/ui/SapBadge";
 import { useSapStore, selectPendingApprovalCount } from "../core/sapStore";
 
@@ -22,6 +23,7 @@ export interface SapBadgeIndicatorProps {
   readonly size?: "dot" | "sm" | undefined;
   readonly count?: number | undefined;
   readonly tone?: SapBadgeTone | undefined;
+  readonly className?: string | undefined;
 }
 
 export function SapBadgeIndicator({
@@ -29,6 +31,7 @@ export function SapBadgeIndicator({
   size = "sm",
   count,
   tone = "warning",
+  className,
 }: SapBadgeIndicatorProps) {
   const pending = useSapStore((state) =>
     count === undefined ? selectPendingApprovalCount(state, workspaceId ?? null) : count,
@@ -39,13 +42,13 @@ export function SapBadgeIndicator({
     return (
       <span
         aria-label={label}
-        className={`size-1.5 shrink-0 rounded-full ${dotClass[tone]}`}
+        className={cn("size-1.5 shrink-0 rounded-full", dotClass[tone], className)}
         role="status"
       />
     );
   }
   return (
-    <span aria-label={label} role="status">
+    <span aria-label={label} className={className} role="status">
       <SapBadge size="sm" variant={badgeVariant[tone]}>
         {pending > 99 ? "99+" : pending}
       </SapBadge>

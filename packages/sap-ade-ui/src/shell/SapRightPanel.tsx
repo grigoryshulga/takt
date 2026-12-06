@@ -1,4 +1,4 @@
-import { DatabaseIcon, RefreshCwIcon, SettingsIcon } from "lucide-react";
+import { DatabaseIcon, LoaderCircleIcon, RefreshCwIcon, SettingsIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 import type { SapConnectionConfig } from "../core/sapApiClient";
 import type { SapLaneNavigation, SapUiNotification } from "../core/laneContracts";
@@ -297,7 +297,9 @@ export function SapRightPanel({
   const tabs = surfaceTabs.map((tab) => ({
     id: tab.id,
     label: tab.label,
-    ...(tab.id === "worktree" && pending > 0 ? { badge: pending } : {}),
+    ...(tab.id === "worktree" && pending > 0
+      ? { badge: pending, badgeTone: "warning" as const }
+      : {}),
   }));
 
   return (
@@ -305,18 +307,33 @@ export function SapRightPanel({
       className="flex h-full min-h-0 min-w-0 flex-col bg-background text-foreground"
       hidden={!visible}
     >
-      <header className="flex shrink-0 flex-col gap-1.5 border-border/64 border-b px-2 py-1.5">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="font-semibold text-xs">SAP</span>
+      <header
+        className="flex min-h-10 shrink-0 flex-wrap items-center gap-1.5 border-border/60 border-b bg-background px-2 py-1"
+        data-surface-subheader
+      >
+        <SapTabs
+          ariaLabel="Разделы SAP"
+          items={tabs}
+          onValueChange={(id) => {
+            const next = id as SapSurfaceMode;
+            useSapStore.getState().setSurface(workspaceId, next);
+            if (next === "diff" || next === "table") onRequestMaximize?.(true);
+          }}
+          size="sm"
+          value={surface}
+        />
+        <div className="ml-auto flex shrink-0 items-center gap-1">
           {workspace ? (
             <SapTargetBadge emphasizePrd profile={workspace.profile} />
           ) : (
-            <span className="text-muted-foreground text-2xs">Не привязано</span>
+            <span className="px-1 text-2xs text-muted-foreground">Не привязано</span>
           )}
           {slice?.loadingContext ? (
-            <span className="text-muted-foreground text-2xs">Загрузка…</span>
+            <LoaderCircleIcon
+              aria-label="Загрузка SAP"
+              className="size-3.5 shrink-0 animate-spin text-muted-foreground"
+            />
           ) : null}
-          <span className="min-w-0 flex-1" />
           <SapIconButton
             icon={RefreshCwIcon}
             label="Обновить SAP"
@@ -330,17 +347,6 @@ export function SapRightPanel({
             size="icon-sm"
           />
         </div>
-        <SapTabs
-          ariaLabel="Разделы SAP"
-          items={tabs}
-          onValueChange={(id) => {
-            const next = id as SapSurfaceMode;
-            useSapStore.getState().setSurface(workspaceId, next);
-            if (next === "diff" || next === "table") onRequestMaximize?.(true);
-          }}
-          size="sm"
-          value={surface}
-        />
       </header>
 
       {slice?.contextError ? (

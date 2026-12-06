@@ -56,8 +56,11 @@ describe("secret protection banner", () => {
     );
   }
 
-  it("renders the green keyring and 1Password states", () => {
+  it("renders the green keyring, T3Code safeStorage, and 1Password states", () => {
     expect(render({ backend: "keychain", protected: true })).toContain("Реквизиты защищены");
+    const safeStorage = render({ backend: "safeStorage", protected: true });
+    expect(safeStorage).toContain("Реквизиты защищены");
+    expect(safeStorage).toContain("Хранилище T3Code");
     const password = render({ backend: "1password", protected: true });
     expect(password).toContain("1Password (op://)");
     expect(password).toContain("op://");

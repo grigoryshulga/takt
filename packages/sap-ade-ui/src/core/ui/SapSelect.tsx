@@ -7,6 +7,11 @@ export interface SapSelectOption {
   readonly disabled?: boolean | undefined;
 }
 
+const selectSizeClasses = {
+  compact: "h-7 rounded-md pr-7 pl-2.5 text-xs",
+  default: "h-8 rounded-lg pr-7 pl-2.5 text-sm sm:h-7.5",
+} as const;
+
 export interface SapSelectProps {
   readonly value: string;
   readonly options: readonly SapSelectOption[];
@@ -15,6 +20,7 @@ export interface SapSelectProps {
   readonly disabled?: boolean | undefined;
   readonly id?: string | undefined;
   readonly ariaLabel?: string | undefined;
+  readonly size?: keyof typeof selectSizeClasses | undefined;
   readonly className?: string | undefined;
 }
 
@@ -30,6 +36,7 @@ export function SapSelect({
   disabled = false,
   id,
   ariaLabel,
+  size = "default",
   className,
 }: SapSelectProps) {
   const known = options.some((option) => option.value === value);
@@ -37,16 +44,29 @@ export function SapSelect({
     <span className={cn("relative inline-flex w-full min-w-0 items-center", className)}>
       <select
         aria-label={ariaLabel}
-        className="h-8 w-full min-w-0 appearance-none rounded-lg border border-input bg-background py-0 pr-7 pl-2.5 text-foreground text-sm shadow-xs/5 outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/24 disabled:pointer-events-none disabled:opacity-64 dark:bg-input/32 sm:h-7.5"
+        className={cn(
+          "w-full min-w-0 cursor-pointer appearance-none border border-input bg-background not-dark:bg-clip-padding py-0 text-foreground shadow-xs/5 outline-none transition-[box-shadow,border-color] focus-visible:border-ring focus-visible:shadow-none focus-visible:ring-[3px] focus-visible:ring-ring/24 disabled:pointer-events-none disabled:opacity-64 dark:bg-input/32",
+          selectSizeClasses[size],
+        )}
+        data-size={size}
         data-slot="sap-select"
         disabled={disabled}
         id={id}
         onChange={(event) => onValueChange(event.currentTarget.value)}
         value={known ? value : ""}
       >
-        {known ? null : <option value="">{placeholder}</option>}
+        {known ? null : (
+          <option className="bg-popover text-popover-foreground" value="">
+            {placeholder}
+          </option>
+        )}
         {options.map((option) => (
-          <option disabled={option.disabled} key={option.value} value={option.value}>
+          <option
+            className="bg-popover text-popover-foreground"
+            disabled={option.disabled}
+            key={option.value}
+            value={option.value}
+          >
             {option.label}
           </option>
         ))}
