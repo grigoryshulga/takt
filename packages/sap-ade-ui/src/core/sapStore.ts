@@ -13,7 +13,7 @@ import type {
   Workspace,
 } from "./models";
 import { targetTone } from "./models";
-import type { SapContextRequest } from "./sapRpcTypes";
+import type { SapContextRequest, SapContextResult } from "./sapRpcTypes";
 
 export type SapSurfaceMode =
   | "worktree"
@@ -171,6 +171,57 @@ function emptySlice(workspaceId: string): WorkspaceSapSlice {
   };
 }
 
+function normalizeContextPayload(raw: unknown): SapContextResult {
+  if (!raw || typeof raw !== "object") {
+    return { workspace: null, attachable: null, canOperate: true };
+  }
+  const record = raw as Record<string, unknown>;
+  if ("workspace" in record || "attachable" in record) {
+    return {
+      workspace: (record.workspace as Workspace | null | undefined) ?? null,
+      attachable: (record.attachable as AttachableWorktree | null | undefined) ?? null,
+      canOperate: typeof record.canOperate === "boolean" ? record.canOperate : true,
+      pendingApprovals:
+        typeof record.pendingApprovals === "number" ? record.pendingApprovals : undefined,
+      activeAgentRequests:
+        typeof record.activeAgentRequests === "number" ? record.activeAgentRequests : undefined,
+      unresolvedTransportCreation:
+        typeof record.unresolvedTransportCreation === "number"
+          ? record.unresolvedTransportCreation
+          : undefined,
+      collisions: Array.isArray(record.collisions)
+        ? (record.collisions as readonly Collision[])
+        : undefined,
+      unresolvedPlans: Array.isArray(record.unresolvedPlans)
+        ? (record.unresolvedPlans as readonly Plan[])
+        : undefined,
+      orphanedRecoveryPlans: Array.isArray(record.orphanedRecoveryPlans)
+        ? (record.orphanedRecoveryPlans as readonly RecoveryPlan[])
+        : undefined,
+    };
+  }
+  if ("profile" in record && "transports" in record && typeof record.workspaceId === "string") {
+    const workspace = record as unknown as Workspace;
+    return {
+      workspace,
+      attachable: null,
+      canOperate: true,
+      activeAgentRequests: Array.isArray(workspace.agentRequests)
+        ? workspace.agentRequests.length
+        : undefined,
+      unresolvedTransportCreation: workspace.transportCreation ? 1 : 0,
+    };
+  }
+  if (typeof record.workspaceId === "string") {
+    return {
+      workspace: null,
+      attachable: record as unknown as AttachableWorktree,
+      canOperate: true,
+    };
+  }
+  return { workspace: null, attachable: null, canOperate: true };
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error && error.message
     ? error.message
@@ -289,7 +340,7 @@ export function createSapStore() {
         });
         await get().runGuarded(workspaceId, channel, async ({ signal, isCurrent }) => {
           try {
-            const data = await client.request("sap.context", hints ?? {}, {
+            const rawData = (await client.request("sap.context", hints ?? {}, {
               signal,
               caller: {
                 surface: "panel",
@@ -297,8 +348,9 @@ export function createSapStore() {
                 workspaceId,
                 ...(hints?.threadId ? { threadId: hints.threadId } : {}),
               },
-            });
+            })) as unknown;
             if (!isCurrent()) return;
+            const data = normalizeContextPayload(rawData);
             updateSlice(workspaceId, (slice) => ({
               ...slice,
               loadingContext: false,

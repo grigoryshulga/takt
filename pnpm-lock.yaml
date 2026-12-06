@@ -1107,6 +1107,9 @@ importers:
       '@muse-code/sdk':
         specifier: 1.4.6
         version: 1.4.6(patch_hash=7b495b607fc5d76b444c7c4d58821e839726a30e6f3c53564f0d59f2d5b42101)(@types/node@24.12.4)
+      '@sap-ade/t3-adapter':
+        specifier: workspace:*
+        version: link:../../packages/sap-ade-t3-adapter
       '@t3tools/issue-tracker-jira':
         specifier: workspace:*
         version: link:../../packages/issue-tracker-jira
@@ -1360,6 +1363,9 @@ importers:
       '@pierre/words':
         specifier: file:deps/pierre-words-0.2.2-t3.4-7c04b7f1.tgz
         version: file:apps/web/deps/pierre-words-0.2.2-t3.4-7c04b7f1.tgz(@pierre/highlights@0.5.1)(react@19.3.0)
+      '@sap-ade/ui':
+        specifier: workspace:*
+        version: link:../../packages/sap-ade-ui
       '@t3tools/client-runtime':
         specifier: workspace:*
         version: link:../../packages/client-runtime

@@ -27,7 +27,10 @@ export const loadSapAdeAgentToolCatalog =
   async (): Promise<ReadonlyArray<SapAdeAgentToolDefinition> | null> => {
     if (!isSapAdeAgentCatalogVendored()) return null;
     const imported = (await import(VENDOR_AGENT_MCP.href)) as Record<string, unknown>;
-    const candidate = imported.agentTools ?? imported.tools;
+    const candidate =
+      typeof imported.listAgentTools === "function"
+        ? (imported.listAgentTools as () => unknown)()
+        : (imported.agentToolDefinitions ?? imported.agentTools ?? imported.tools);
     if (Array.isArray(candidate)) {
       return candidate as ReadonlyArray<SapAdeAgentToolDefinition>;
     }

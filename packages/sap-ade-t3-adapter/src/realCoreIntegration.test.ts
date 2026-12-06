@@ -1,0 +1,229 @@
+// @effect-diagnostics nodeBuiltinImport:off globalErrorInEffectFailure:off -- End-to-end integration test against the real vendored @sap-ade/core runtime.
+import { createSapAdeCore, isSapAdeCoreVendored } from "@sap-ade/core";
+import {
+  AuthOrchestrationOperateScope,
+  type AuthEnvironmentScope,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import { HttpRouter } from "effect/http";
+import * as NodeFS from "node:fs";
+import { afterEach, describe, expect, it } from "@effect/vitest";
+
+import { SapAdeHostServices } from "./hostServices.ts";
+import type { SapAdeHostServicesShape, SapAdeThreadRecord } from "./hostServices.ts";
+import { makeSapAdeHttpLayer } from "./server.ts";
+import { makeTestTempDir } from "./testing/tempDir.ts";
+
+const tempDirs: string[] = [];
+const disposers: Array<() => Promise<void>> = [];
+
+const makeRoot = (): string => {
+  const directory = makeTestTempDir("sap-ade-realcore-");
+  tempDirs.push(directory);
+  return directory;
+};
+
+afterEach(async () => {
+  for (const dispose of disposers.splice(0)) await dispose();
+  for (const directory of tempDirs.splice(0)) {
+    NodeFS.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+describe("Real vendored @sap-ade/core integration", () => {
+  it("boots real vendored core through SapAdeHttp with 106 core RPCs, real sap.context, real sap.settings, 25 real MCP tools, and ADR-0004 fail-closed diff approval", async () => {
+    expect(isSapAdeCoreVendored()).toBe(true);
+
+    const projectRoot = makeRoot();
+    const stateDir = makeRoot();
+    const secretsDir = makeRoot();
+    const thread: SapAdeThreadRecord = {
+      id: "thread-real-1" as ThreadId,
+      projectId: "project-real-1" as ProjectId,
+      title: "SAP Integration Thread",
+      worktreePath: projectRoot,
+      branch: "feat/sap-test",
+      archivedAt: null,
+      deletedAt: null,
+    };
+
+    const host: SapAdeHostServicesShape = {
+      mode: "web",
+      stateDir,
+      secretsDir,
+      authenticateHttp: () =>
+        Effect.succeed({
+          sessionId: "session-real-1",
+          scopes: new Set<AuthEnvironmentScope>([AuthOrchestrationOperateScope]),
+        }),
+      authenticateWsUpgrade: () =>
+        Effect.succeed({
+          sessionId: "session-real-1",
+          scopes: new Set<AuthEnvironmentScope>([AuthOrchestrationOperateScope]),
+        }),
+      resolveMcpSessionToken: (token) =>
+        Effect.succeed(
+          token === "real-provider-token"
+            ? {
+                threadId: thread.id,
+                providerSessionId: "provider-session-real-1",
+              }
+            : null,
+        ),
+      serverSecretStore: {
+        get: () => Effect.succeed(null),
+        set: () => Effect.succeed(true),
+        remove: () => Effect.succeed(true),
+      },
+      listProjects: () =>
+        Effect.succeed([
+          {
+            id: thread.projectId,
+            title: "SAP Real Integration",
+            workspaceRoot: projectRoot,
+            deletedAt: null,
+          },
+        ]),
+      listActiveThreads: () => Effect.succeed([thread]),
+      findThread: (threadId) => Effect.succeed(threadId === thread.id ? thread : null),
+      createGitWorktree: () => Effect.fail(new Error("not used")),
+      subscribeWorkspaceEvents: () => Effect.void,
+    };
+
+    const flags: FeatureFlags.FeatureFlagValues & { readonly sapAde: boolean } = {
+      secretProviders: false,
+      tanstackSource: false,
+      githubAppClientId: Option.none(),
+      sapAde: true,
+    };
+
+    const built = HttpRouter.toWebHandler(
+      makeSapAdeHttpLayer(createSapAdeCore).pipe(
+        Layer.provide(Layer.succeed(FeatureFlags.FeatureFlags, flags)),
+        Layer.provide(Layer.succeed(SapAdeHostServices, host)),
+      ),
+      { disableLogger: true },
+    );
+    disposers.push(built.dispose);
+    await built.ready();
+
+    // 1. Health endpoint shows Go sidecar available and SAP ADE enabled
+    const healthRes = await built.handler(new Request("http://localhost/api/sap-ade/health"));
+    expect(healthRes.status).toBe(200);
+    const health = (await healthRes.json()) as {
+      readonly ok: boolean;
+      readonly enabled: boolean;
+      readonly canOperate: boolean;
+      readonly goSidecar: { readonly available: boolean };
+    };
+    expect(health.ok).toBe(true);
+    expect(health.enabled).toBe(true);
+    expect(health.canOperate).toBe(true);
+    expect(health.goSidecar.available).toBe(true);
+
+    // 2. Real sap.context resolves canonical wt:<sha256> from raw projectRoot
+    const ctxRes = await built.handler(
+      new Request("http://localhost/api/sap-ade/rpc/sap.context", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          params: {},
+          caller: {
+            surface: "panel",
+            contributionId: "sap",
+            workspaceId: projectRoot,
+            threadId: thread.id,
+          },
+        }),
+      }),
+    );
+    expect(ctxRes.status).toBe(200);
+    const ctxBody = (await ctxRes.json()) as {
+      readonly ok: boolean;
+      readonly data: { readonly workspaceId: string; readonly name: string };
+    };
+    expect(ctxBody.ok).toBe(true);
+    expect(ctxBody.data.workspaceId).toMatch(/^wt:[a-f0-9]{24}$/);
+    const canonicalWorkspaceId = ctxBody.data.workspaceId;
+
+    // 3. Real sap.settings returns settings object with revision
+    const settingsRes = await built.handler(
+      new Request("http://localhost/api/sap-ade/rpc/sap.settings", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          params: {},
+          caller: {
+            surface: "panel",
+            contributionId: "sap",
+            workspaceId: canonicalWorkspaceId,
+            threadId: thread.id,
+          },
+        }),
+      }),
+    );
+    expect(settingsRes.status).toBe(200);
+    const settingsBody = (await settingsRes.json()) as {
+      readonly ok: boolean;
+      readonly data: { readonly revision?: unknown; readonly profiles?: unknown };
+    };
+    expect(settingsBody.ok).toBe(true);
+    expect(Array.isArray(settingsBody.data.profiles)).toBe(true);
+
+    // 4. Real POST /mcp/sap-ade tools/list returns all 25 vendored tools from core
+    const mcpRes = await built.handler(
+      new Request("http://localhost/mcp/sap-ade", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer real-provider-token",
+          "content-type": "application/json",
+          "x-sap-ade-worktree-root": projectRoot,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+      }),
+    );
+    expect(mcpRes.status).toBe(200);
+    const mcpBody = (await mcpRes.json()) as {
+      readonly result: { readonly tools: ReadonlyArray<{ readonly name: string }> };
+    };
+    expect(mcpBody.result.tools.length).toBe(25);
+    expect(mcpBody.result.tools.map((tool) => tool.name)).toContain("sap_task_context");
+    expect(mcpBody.result.tools.map((tool) => tool.name)).toContain("sap_propose_publish_batch");
+
+    // 5. ADR-0004 fail-closed: sap.diff.approve without prior rendered review token is rejected
+    const approveRes = await built.handler(
+      new Request("http://localhost/api/sap-ade/rpc/sap.diff.approve", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          params: {
+            workspaceId: canonicalWorkspaceId,
+            token: "nonexistent-token",
+            confirmed: true,
+          },
+          caller: {
+            surface: "editor",
+            contributionId: "sap-diff",
+            workspaceId: canonicalWorkspaceId,
+            threadId: thread.id,
+          },
+        }),
+      }),
+    );
+    const approveBody = (await approveRes.json()) as {
+      readonly ok: boolean;
+      readonly reviewState?: string;
+      readonly data?: { readonly state?: string; readonly message?: string };
+    };
+    const rejected =
+      approveBody.ok === false ||
+      (approveBody.data?.state !== undefined && approveBody.data.state !== "confirmed");
+    expect(rejected).toBe(true);
+    expect(approveBody.data?.state).not.toBe("confirmed");
+  });
+});

@@ -553,6 +553,7 @@ export interface SapPublishResult {
 export interface SapAgentRequest {
   readonly workspaceId: string;
   readonly id: string;
+  readonly transport?: string | undefined;
 }
 
 export interface SapAgentSubmitRequest {

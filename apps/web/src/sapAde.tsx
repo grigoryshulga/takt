@@ -161,7 +161,6 @@ const sapAdeHealthAtom = Atom.family((environmentId: EnvironmentId) =>
         if (prepared === null) return false;
         const url = `${prepared.httpBaseUrl.replace(/\/+$/, "")}/api/sap-ade/health`;
         const headers = yield* declaredAuthHeaders({ prepared, method: "GET", url });
-        // @effect-diagnostics-next-line globalFetchInEffect:off -- the availability probe targets the SAP endpoint, not the T3 HTTP API.
         const response = yield* Effect.promise(() =>
           // @effect-diagnostics-next-line globalFetchInEffect:off -- the availability probe targets the SAP endpoint, not the T3 HTTP API.
           fetch(url, {

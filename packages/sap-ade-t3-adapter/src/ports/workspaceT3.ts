@@ -231,7 +231,9 @@ export function createSapAdeWorkspacePort(
 
       if (isWsl(expectedPath)) return null;
       const expectedId = workspaceIdForPath(expectedPath);
-      if (requested !== expectedId && requested !== expectedPath) return null;
+      if (requested !== expectedId && canonicalWorkspacePath(requested) !== expectedPath) {
+        return null;
+      }
       const registered = workspaces.find(
         (workspace) => workspace.id === expectedId && workspace.path === expectedPath,
       );
