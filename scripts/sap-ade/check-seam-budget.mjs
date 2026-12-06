@@ -2,32 +2,24 @@
 // Fails when a change touches a red-zone upstream file or grows the thin seam past its budget.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeProcess from "node:process";
+import { GENERATED_FILES, RED_ZONE, UPSTREAM_LINE_BUDGET } from "./seam-budget-config.mjs";
 
-const BASE = (() => {
-  const index = NodeProcess.argv.indexOf("--base");
-  return index === -1 ? "v0.1.14" : NodeProcess.argv[index + 1];
-})();
-const JSON_OUTPUT = NodeProcess.argv.includes("--json");
-const UPSTREAM_LINE_BUDGET = 55;
-const GENERATED_FILES = new Set(["pnpm-lock.yaml", "apps/web/src/routeTree.gen.ts"]);
+const argv = NodeProcess.argv.slice(2);
 
-const RED_ZONE = new Set([
-  "apps/server/src/ws.ts",
-  "packages/contracts/src/rpc.ts",
-  "packages/contracts/src/settings.ts",
-  "apps/web/src/components/Sidebar.tsx",
-  "pnpm-workspace.yaml",
-  "apps/web/src/components/settings/settingsSearch.ts",
-  "apps/server/src/mcp/McpHttpServer.ts",
-  "apps/server/src/serverSettings.ts",
-  "apps/web/src/components/ChatView.tsx",
-  "apps/server/src/httpCors.ts",
-  "apps/web/vite.config.ts",
-  "packages/shared/src/devProxy.ts",
-  "apps/web/src/lib/syntaxHighlighting.ts",
-  "apps/web/src/components/DiffWorkerPoolProvider.tsx",
-  "packages/client-runtime/src/highlightingExtensions.ts",
-]);
+const baseValue = () => {
+  const index = argv.indexOf("--base");
+  if (index === -1) return "v0.1.14";
+  const value = argv[index + 1];
+  if (value === undefined || value.startsWith("-")) {
+    NodeProcess.stderr.write("--base requires a value that does not start with -.\n");
+    NodeProcess.exit(2);
+  }
+  return value;
+};
+
+const BASE = baseValue();
+const JSON_OUTPUT = argv.includes("--json");
+const STAGED = argv.includes("--staged") || argv.includes("--cached");
 
 const git = (args) => {
   const result = NodeChildProcess.spawnSync("git", args, { encoding: "utf8" });
@@ -40,7 +32,10 @@ const git = (args) => {
 
 git(["rev-parse", "--verify", `${BASE}^{commit}`]);
 
-const numstat = git(["diff", "--numstat", "--no-renames", `${BASE}...HEAD`]);
+const diffArgs = STAGED
+  ? ["diff", "--cached", "--numstat", "--no-renames", BASE]
+  : ["diff", "--numstat", "--no-renames", `${BASE}...HEAD`];
+const numstat = git(diffArgs);
 const files = numstat
   .split("\n")
   .map((line) => line.trim())
@@ -90,6 +85,7 @@ const budgetViolation = upstreamLines > UPSTREAM_LINE_BUDGET;
 
 const report = {
   base: BASE,
+  staged: STAGED,
   upstreamFiles: existingUpstreamFiles,
   upstreamLines,
   upstreamLineBudget: UPSTREAM_LINE_BUDGET,
@@ -103,7 +99,7 @@ if (JSON_OUTPUT) {
   NodeProcess.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 } else {
   NodeProcess.stdout.write(
-    `Seam budget vs ${BASE}: ${upstreamLines}/${UPSTREAM_LINE_BUDGET} lines in ${existingUpstreamFiles.length} existing upstream files, ${newFiles.length} new files, ${generatedFiles.length} generated files exempt.\n`,
+    `Seam budget vs ${BASE}${STAGED ? " (staged index)" : ""}: ${upstreamLines}/${UPSTREAM_LINE_BUDGET} lines in ${existingUpstreamFiles.length} existing upstream files, ${newFiles.length} new files, ${generatedFiles.length} generated files exempt.\n`,
   );
   for (const file of existingUpstreamFiles) {
     NodeProcess.stdout.write(`  ${file.path} +${file.added} -${file.deleted}\n`);
