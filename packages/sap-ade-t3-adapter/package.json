@@ -1,0 +1,49 @@
+{
+  "name": "@sap-ade/t3-adapter",
+  "version": "0.5.0",
+  "private": true,
+  "description": "T3 Code host adapter for the SAP ADE core: Effect 4 HTTP routes and the seven host ports.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pingdotgg/t3code",
+    "directory": "packages/sap-ade-t3-adapter"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    },
+    "./protocol": {
+      "types": "./src/protocol.ts",
+      "import": "./src/protocol.ts"
+    },
+    "./mcp-seam": {
+      "types": "./src/mcpSeam.ts",
+      "import": "./src/mcpSeam.ts"
+    },
+    "./host-services": {
+      "types": "./src/hostServices.ts",
+      "import": "./src/hostServices.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run --config ../../vite.config.ts --dir ."
+  },
+  "dependencies": {
+    "@sap-ade/core": "workspace:*",
+    "@t3tools/contracts": "workspace:*",
+    "@t3tools/shared": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "optionalDependencies": {
+    "@napi-rs/keyring": "1.3.0"
+  }
+}

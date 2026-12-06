@@ -42,6 +42,7 @@
         "e2e.config.ts",
         "prove-scenario.ts",
         "scenarios/*.ts",
+        "sap-ade/*.mjs",
         "setup-worktree.ts",
         "sign-macos.ts",
         "prepare-server-compile-cache.cjs",
@@ -170,6 +171,7 @@
       // These workspace packages are private to this monorepo.
       "includeEntryExports": true,
     },
+    "packages/sap-ade-core": { "ignore": ["vendor/**"] },
     "packages/effect-acp": {
       "includeEntryExports": true,
       "entry": ["test/fixtures/*.ts"],

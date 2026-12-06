@@ -1,0 +1,286 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Host ports are plain Node boundaries; Effect services wrap them at the HTTP seam.
+import * as NodeAsyncHooks from "node:async_hooks";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+import type {
+  CreateWorktreeInput,
+  FocusedWorkspaceContext,
+  ProjectRef,
+  WorkspacePort,
+  WorkspaceRef,
+} from "@sap-ade/core/ports";
+
+export interface SapAdeProjectRecordView {
+  readonly id: string;
+  readonly title: string;
+  readonly workspaceRoot: string;
+  readonly deletedAt?: string | null;
+}
+
+export interface SapAdeThreadRecordView {
+  readonly id: string;
+  readonly projectId: string;
+  readonly title: string;
+  readonly branch: string | null;
+  readonly worktreePath: string | null;
+  readonly archivedAt?: string | null;
+  readonly deletedAt?: string | null;
+}
+
+/** Structural views of `ProjectStoreV2`, `ProjectionStoreV2`, and `GitManager`; no apps/server import. */
+export interface SapAdeProjectStoreView {
+  list(): Promise<ReadonlyArray<SapAdeProjectRecordView>>;
+}
+
+export interface SapAdeProjectionStoreView {
+  listActiveThreads(): Promise<ReadonlyArray<SapAdeThreadRecordView>>;
+}
+
+export interface SapAdeGitManagerView {
+  createWorktree(input: {
+    readonly projectCwd: string;
+    readonly branch: string;
+    readonly newBranch?: string;
+    readonly path?: string;
+  }): Promise<{ readonly worktreePath: string; readonly branch: string }>;
+}
+
+export interface SapAdeWorkspacePortOptions {
+  readonly projectStore: SapAdeProjectStoreView;
+  readonly projectionStore: SapAdeProjectionStoreView;
+  readonly git: SapAdeGitManagerView;
+  readonly worktreesDir: string;
+  readonly isWslUncPath?: ((path: string) => boolean) | undefined;
+}
+
+export interface SapAdeRpcCallerStoreValue {
+  readonly sessionId: string;
+  readonly canOperate: boolean;
+  readonly caller:
+    | {
+        readonly workspaceId?: string | undefined;
+        readonly threadId?: string | undefined;
+      }
+    | undefined;
+}
+
+export interface SapAdeWorkspacePort extends WorkspacePort {
+  readonly emitWorkspaceChanged: (event?: { readonly workspaceId?: string }) => void;
+  readonly emitWorkspaceRemoved: (event: {
+    readonly workspaceId?: string;
+    readonly workspaceListId?: string;
+  }) => void;
+}
+
+/** The per-request focus the HTTP seam pins, so concurrent browser tabs never share a caller. */
+export const sapAdeRpcCallerStore =
+  new NodeAsyncHooks.AsyncLocalStorage<SapAdeRpcCallerStoreValue>();
+
+export const runWithSapAdeRpcCaller = <T>(
+  value: SapAdeRpcCallerStoreValue,
+  run: () => Promise<T>,
+): Promise<T> => sapAdeRpcCallerStore.run(value, run);
+
+const WSL_UNC_PATTERN = /^[\\/]{2}wsl(?:\$|\.localhost)[\\/]/i;
+const HOSTLESS_IDENTITY_PATTERN = /^identity:wt2:([^:]+):[^:]+$/;
+
+export const defaultIsWslUncPath = (path: string): boolean => WSL_UNC_PATTERN.test(path);
+
+export const canonicalWorkspacePath = (path: string): string => {
+  try {
+    return NodeFS.realpathSync.native(path);
+  } catch {
+    return NodePath.resolve(path);
+  }
+};
+
+export const workspaceIdForPath = (path: string): string =>
+  `wt:${NodeCrypto.createHash("sha256").update(path).digest("hex").slice(0, 24)}`;
+
+const slugify = (value: string): string => {
+  const slug = value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug.length === 0 ? "worktree" : slug.slice(0, 60);
+};
+
+const stripHeadsRef = (branch: string): string =>
+  branch.startsWith("refs/heads/") ? branch.slice("refs/heads/".length) : branch;
+
+/**
+ * Maps T3 projects and thread worktrees into core workspace refs, and verifies the active
+ * request's tab still points at the worktree it claims before a write is confirmed.
+ */
+export function createSapAdeWorkspacePort(
+  options: SapAdeWorkspacePortOptions,
+): SapAdeWorkspacePort {
+  const changedListeners = new Set<
+    (event?: { readonly workspaceId?: string }) => unknown | Promise<unknown>
+  >();
+  const removedListeners = new Set<
+    (event: {
+      readonly workspaceId?: string;
+      readonly workspaceListId?: string;
+    }) => unknown | Promise<unknown>
+  >();
+  const isWsl = options.isWslUncPath ?? defaultIsWslUncPath;
+
+  const activeProjects = async (): Promise<ReadonlyArray<SapAdeProjectRecordView>> =>
+    (await options.projectStore.list()).filter((project) => !project.deletedAt);
+
+  const activeThreads = async (): Promise<ReadonlyArray<SapAdeThreadRecordView>> =>
+    (await options.projectionStore.listActiveThreads()).filter(
+      (thread) => !thread.deletedAt && !thread.archivedAt,
+    );
+
+  const projectRef = (project: SapAdeProjectRecordView): ProjectRef => ({
+    id: project.id,
+    name: project.title,
+    path: canonicalWorkspacePath(project.workspaceRoot),
+    kind: "git",
+    hostId: "local",
+    hidden: false,
+  });
+
+  const listWorkspaces = async (): Promise<{
+    readonly workspaces: readonly WorkspaceRef[];
+    readonly truncated: boolean;
+  }> => {
+    const projects = await activeProjects();
+    const threads = await activeThreads();
+    const byPath = new Map<string, WorkspaceRef>();
+    for (const project of projects) {
+      const path = canonicalWorkspacePath(project.workspaceRoot);
+      byPath.set(path, {
+        id: workspaceIdForPath(path),
+        kind: "repo",
+        path,
+        hostId: "local",
+        projectId: project.id,
+        name: project.title,
+        displayName: project.title,
+        branch: null,
+      });
+    }
+    for (const thread of threads) {
+      if (thread.worktreePath === null) continue;
+      const path = canonicalWorkspacePath(thread.worktreePath);
+      if (isWsl(path)) continue;
+      byPath.set(path, {
+        id: workspaceIdForPath(path),
+        kind: "worktree",
+        path,
+        hostId: "local",
+        projectId: thread.projectId,
+        name: thread.title,
+        displayName: thread.title,
+        branch: thread.branch,
+      });
+    }
+    return { workspaces: [...byPath.values()], truncated: false };
+  };
+
+  return {
+    async listProjects() {
+      const projects = await activeProjects();
+      return { projects: projects.map(projectRef), truncated: false };
+    },
+
+    async listWorkspaces() {
+      return listWorkspaces();
+    },
+
+    async readFocusedContext(): Promise<FocusedWorkspaceContext | null> {
+      const store = sapAdeRpcCallerStore.getStore();
+      if (store === undefined || !store.canOperate) return null;
+      const workspaceId = store.caller?.workspaceId;
+      if (workspaceId === undefined || workspaceId.length === 0) return null;
+      const threadId = store.caller?.threadId;
+      if (threadId !== undefined) {
+        const thread = (await activeThreads()).find((candidate) => candidate.id === threadId);
+        if (thread === undefined) return null;
+        const project = (await activeProjects()).find(
+          (candidate) => candidate.id === thread.projectId,
+        );
+        if (project === undefined) return null;
+        const expectedPath = canonicalWorkspacePath(thread.worktreePath ?? project.workspaceRoot);
+        if (workspaceId !== expectedPath && workspaceId !== workspaceIdForPath(expectedPath)) {
+          return null;
+        }
+      }
+      return { workspaceId, hostId: "local" };
+    },
+
+    resolveWorkspaceHost(context: FocusedWorkspaceContext | null | undefined): string | undefined {
+      const encodedHost = HOSTLESS_IDENTITY_PATTERN.exec(context?.workspaceId ?? "")?.[1];
+      if (encodedHost === undefined) return context?.hostId;
+      try {
+        return decodeURIComponent(encodedHost);
+      } catch {
+        return undefined;
+      }
+    },
+
+    async createWorktree(input: CreateWorktreeInput): Promise<{ readonly workspaceId: string }> {
+      const project = (await activeProjects()).find(
+        (candidate) => candidate.id === input.projectId,
+      );
+      if (project === undefined) {
+        throw new Error("Project not found for SAP ADE worktree creation.");
+      }
+      const slug = slugify(input.name);
+      const targetPath = NodePath.join(options.worktreesDir, slugify(project.title), slug);
+      const baseBranch = input.baseBranch ?? "HEAD";
+      const created = await options.git.createWorktree({
+        projectCwd: project.workspaceRoot,
+        branch: stripHeadsRef(baseBranch),
+        newBranch: `sap/${slug}`,
+        path: targetPath,
+      });
+      return { workspaceId: workspaceIdForPath(canonicalWorkspacePath(created.worktreePath)) };
+    },
+
+    async openWorkspace(workspaceId: string): Promise<boolean> {
+      const { workspaces } = await listWorkspaces();
+      const match = workspaces.find(
+        (workspace) => workspace.id === workspaceId || workspace.path === workspaceId,
+      );
+      return match?.path !== undefined && NodeFS.existsSync(match.path);
+    },
+
+    onWorkspaceChanged(
+      listener: (event?: { readonly workspaceId?: string }) => unknown | Promise<unknown>,
+    ): () => void {
+      changedListeners.add(listener);
+      return () => {
+        changedListeners.delete(listener);
+      };
+    },
+
+    onWorkspaceRemoved(
+      listener: (event: {
+        readonly workspaceId?: string;
+        readonly workspaceListId?: string;
+      }) => unknown | Promise<unknown>,
+    ): () => void {
+      removedListeners.add(listener);
+      return () => {
+        removedListeners.delete(listener);
+      };
+    },
+
+    emitWorkspaceChanged(event?: { readonly workspaceId?: string }): void {
+      for (const listener of changedListeners) void listener(event);
+    },
+
+    emitWorkspaceRemoved(event: {
+      readonly workspaceId?: string;
+      readonly workspaceListId?: string;
+    }): void {
+      for (const listener of removedListeners) void listener(event);
+    },
+  };
+}

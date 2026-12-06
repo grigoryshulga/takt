@@ -1,0 +1,243 @@
+export interface WorkspaceRef {
+  readonly id: string;
+  readonly kind: "worktree" | "repo" | "folder" | "remote" | string;
+  readonly path?: string;
+  readonly hostId?: "local" | string;
+  readonly projectId?: string;
+  readonly name?: string;
+  readonly displayName?: string;
+  readonly branch?: string | null;
+}
+
+export interface ProjectRef {
+  readonly id: string;
+  readonly name?: string;
+  readonly path?: string;
+  readonly kind?: "git" | string;
+  readonly hostId?: "local" | string;
+  readonly hidden?: boolean;
+}
+
+export interface FocusedWorkspaceContext {
+  readonly workspaceId?: string;
+  readonly hostId?: "local" | string;
+}
+
+/** 1. Persistent KV store for bindings, operation/upload journals, package caches, and preferences. */
+export interface StoragePort {
+  get<T = unknown>(key: string): Promise<T | undefined>;
+  set<T = unknown>(key: string, value: T): Promise<void>;
+  delete?(key: string): Promise<void | boolean>;
+  keys(): Promise<string[]>;
+  readonly limits?: {
+    readonly maxKeys?: number;
+    readonly maxValueBytes?: number;
+    readonly maxTotalBytes?: number;
+  };
+}
+
+export interface SecretProtectionStatus {
+  readonly protected: boolean;
+  readonly backend: "keychain" | "safeStorage" | "1password" | "file-0600" | "none";
+  readonly detail?: string;
+}
+
+/** 2. Protected credential store for SAP profile logins (`sap-login-<uuid>`). */
+export interface SecretStorePort {
+  protectionStatus(): Promise<SecretProtectionStatus>;
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string): Promise<{ readonly ok: boolean; readonly error?: string }>;
+  delete(key: string): Promise<{ readonly ok: boolean; readonly error?: string }>;
+}
+
+/** 3. Host plugin/module settings (`agentMcp`, `executable`, legacy `profiles` JSON). */
+export interface SettingsPort {
+  readonly supportsWatch?: boolean;
+  get<T = unknown>(key: string): Promise<T | undefined>;
+  getAll(): Promise<Record<string, unknown>>;
+  set(key: string, value: unknown): Promise<void>;
+  onDidChange(listener: (event: { readonly key: string }) => void): () => void;
+}
+
+export interface CreateWorktreeInput {
+  readonly projectId: string;
+  readonly hostId?: string;
+  readonly name: string;
+  /** Full Git ref `refs/heads/<branch>` when a starting branch is selected. */
+  readonly baseBranch?: string;
+}
+
+/** 4. Project & Git worktree registry + active GUI focus verification (ADR-0002, ADR-0003). */
+export interface WorkspacePort {
+  listProjects(): Promise<{
+    readonly projects: readonly ProjectRef[];
+    readonly truncated: boolean;
+  }>;
+  listWorkspaces(): Promise<{
+    readonly workspaces: readonly WorkspaceRef[];
+    readonly truncated: boolean;
+  }>;
+  readFocusedContext(): Promise<FocusedWorkspaceContext | null>;
+  /** Extract hostId when encoded inside host-specific workspaceId (e.g. Orca `identity:wt2:<host>:<id>`). */
+  resolveWorkspaceHost?(context: FocusedWorkspaceContext | null | undefined): string | undefined;
+  createWorktree(input: CreateWorktreeInput): Promise<{ readonly workspaceId: string }>;
+  openWorkspace(workspaceId: string): Promise<boolean>;
+  onWorkspaceChanged(
+    listener: (event?: { readonly workspaceId?: string }) => unknown | Promise<unknown>,
+  ): () => void;
+  onWorkspaceRemoved(
+    listener: (event: {
+      readonly workspaceId?: string;
+      readonly workspaceListId?: string;
+    }) => unknown | Promise<unknown>,
+  ): () => void;
+}
+
+export interface RpcCaller {
+  readonly surface: "panel" | "editor" | string;
+  readonly contributionId?:
+    | "sap"
+    | "repository"
+    | "operations"
+    | "sap-diff"
+    | "sap-table"
+    | "sap-inspect"
+    | string;
+  readonly workspaceId?: string;
+}
+
+export interface RpcContext {
+  readonly signal?: AbortSignal;
+  readonly caller?: RpcCaller;
+}
+
+export type RpcEnvelope<T = unknown> =
+  | { readonly data: T; readonly error?: never }
+  | { readonly error: string; readonly data?: never };
+
+export type SapUiTopic =
+  | "sap.operations.changed"
+  | "sap.binding.changed"
+  | "sap.agent.changed"
+  | "sap.navigation";
+
+export interface StatusBarItemUpdate {
+  readonly id: "agent-mcp" | "sap-target" | "sap-approvals" | string;
+  readonly text?: string;
+  readonly visible: boolean;
+  readonly tone?: "neutral" | "success" | "warning" | "danger" | string;
+  readonly tooltip?: string;
+}
+
+/** 5. Bidirectional UI bridge: RPC registration, push topics, notifications, status bar, commands, panel focus. */
+export interface UiBridgePort {
+  handleRpc(
+    method: string,
+    handler: (input: unknown, ctx: RpcContext) => Promise<RpcEnvelope>,
+  ): void;
+  postEvent(topic: SapUiTopic, payload: Record<string, unknown>): void;
+  notify(input: {
+    readonly title: string;
+    readonly body?: string;
+    readonly tone?: "info" | "warning" | "error" | "success";
+  }): Promise<void>;
+  updateStatusBar?(
+    items: readonly StatusBarItemUpdate[],
+  ): Promise<{ readonly allSucceeded: boolean }>;
+  registerCommand?(
+    name: string,
+    handler: (args: unknown, ctx: { readonly signal?: AbortSignal }) => Promise<unknown>,
+  ): void;
+  openPanel?(
+    panel: "sap" | "repository" | "operations",
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<{ readonly opened: boolean }>;
+}
+
+export interface OpenSapViewInput {
+  readonly workspaceId: string;
+  readonly viewKind: "diff" | "inspector" | "table" | "history";
+  readonly snapshotPath: string;
+  readonly viewId?: string;
+  readonly token?: string;
+  readonly document?: unknown;
+}
+
+/** 6. Opening local ABAP files and SAP comparison/inspector/table/history views (ADR-0004). */
+export interface EditorHostPort {
+  openLocalFile(
+    workspaceId: string,
+    relativePath: string,
+    options?: { readonly readonly?: boolean },
+  ): Promise<{ readonly opened: boolean }>;
+  openSapView(input: OpenSapViewInput): Promise<{ readonly opened: boolean }>;
+}
+
+/** 7. Structured host logging and internal domain event bus. */
+export interface EventBusPort {
+  emit(event: string, payload?: unknown): void;
+  on(event: string, listener: (payload: unknown) => void): () => void;
+  log(message: string, meta?: Record<string, unknown>): void;
+}
+
+export interface SapAdePorts {
+  readonly storage: StoragePort;
+  readonly secrets: SecretStorePort;
+  readonly settings: SettingsPort;
+  readonly workspace: WorkspacePort;
+  readonly ui: UiBridgePort;
+  readonly events: EventBusPort;
+  readonly editor: EditorHostPort;
+}
+
+export interface CorePathsConfig {
+  readonly hostName: string;
+  readonly mcpServerName: string;
+  readonly diffDirectory: string;
+  readonly historyDirectory: string;
+  readonly viewDirectory: string;
+  readonly publicationGitSubdir: string;
+  readonly legacyPublicationGitSubdirs: readonly string[];
+  readonly credentialSnapshotDirName: string;
+  readonly credentialRedactionMarkers: readonly string[];
+  readonly hiddenWorktreePrefixes: readonly string[];
+  readonly rollbackExcludedDirs: readonly string[];
+  readonly tempPrefixes: {
+    readonly diff: string;
+    readonly merge3: string;
+  };
+  readonly mcpUnixDirPrefix: string;
+  readonly mcpDirectory?: string;
+  readonly mcpWindowsPipePrefix: string;
+  readonly mcpWindowsPipeFlag: "--sap-ade-pipe" | "--orca-worktrees-pipe";
+  readonly adapterBinDir?: string;
+}
+
+export interface SapAdeCoreOptions {
+  readonly ports: SapAdePorts;
+  readonly config?: Partial<CorePathsConfig>;
+}
+
+export interface SapAdeCoreInstance {
+  /** Resolves once initial startup credential-snapshot sweep settles. */
+  readonly ready: Promise<unknown>;
+  /** Registered RPC method names (106 total). */
+  readonly rpcMethods: readonly string[];
+  /** Agent MCP actions (`open`, `call`, `timeoutMs`) for HTTP/SSE or custom IPC embedding. */
+  readonly agentMcp: {
+    open(
+      worktreeRoot: string,
+    ): Promise<{ path: string; workspaceId: string; profile: Record<string, unknown> | null }>;
+    call(
+      scope: unknown,
+      tool: string,
+      input: Record<string, unknown>,
+      signal: AbortSignal,
+    ): Promise<unknown>;
+    timeoutMs(scope?: unknown): Promise<number>;
+  };
+  /** Tears down agent MCP listener, disposes all pooled Go sidecars, clears catalog caches, and unsubscribes listeners. */
+  dispose(): Promise<void>;
+}
+
+export declare function createSapAdeCore(options: SapAdeCoreOptions): SapAdeCoreInstance;

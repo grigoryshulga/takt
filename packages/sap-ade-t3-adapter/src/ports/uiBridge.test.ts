@@ -1,0 +1,73 @@
+import { describe, expect, it } from "@effect/vitest";
+
+import { createSapAdeUiBridge } from "./uiBridge.ts";
+import type { SapAdePushTopic } from "../protocol.ts";
+
+describe("SAP ADE UI bridge port", () => {
+  it("registers and invokes core RPC handlers", async () => {
+    const bridge = createSapAdeUiBridge({ publish: () => undefined });
+    bridge.port.handleRpc("sap.context", async (input, ctx) => ({
+      data: { input, caller: ctx.caller },
+    }));
+    const result = await bridge.invoke(
+      "sap.context",
+      { workspaceId: "wt-1" },
+      { caller: { surface: "panel", workspaceId: "wt-1" } },
+    );
+    expect(result).toEqual({
+      data: {
+        input: { workspaceId: "wt-1" },
+        caller: { surface: "panel", workspaceId: "wt-1" },
+      },
+    });
+  });
+
+  it("turns thrown handler errors into redacted envelopes", async () => {
+    const bridge = createSapAdeUiBridge({ publish: () => undefined });
+    bridge.port.handleRpc("sap.operations.confirm", async () => {
+      throw new Error("failed with Bearer abc.def.ghi");
+    });
+    const result = await bridge.invoke("sap.operations.confirm", {}, {});
+    expect(result).toEqual({ error: "failed with Bearer [redacted]" });
+  });
+
+  it("reports unknown methods without throwing", async () => {
+    const bridge = createSapAdeUiBridge({ publish: () => undefined });
+    expect(await bridge.invoke("sap.missing", {}, {})).toEqual({
+      error: "Unknown SAP ADE RPC: sap.missing",
+    });
+  });
+
+  it("publishes notifications, navigation and status items", async () => {
+    const events: Array<[SapAdePushTopic, Record<string, unknown>]> = [];
+    const bridge = createSapAdeUiBridge({
+      publish: (topic, payload) => events.push([topic, payload]),
+      now: () => 1_000,
+    });
+    bridge.port.postEvent("sap.agent.changed", { workspaceId: "wt-1", pending: 2 });
+    await bridge.port.notify({ title: "SAP", body: "Prepared", tone: "info" });
+    const status = await bridge.port.updateStatusBar?.([
+      { id: "sap-approvals", text: "2", visible: true, tone: "warning" },
+    ]);
+    const panel = await bridge.port.openPanel?.("sap");
+    expect(events[0]).toEqual(["sap.agent.changed", { workspaceId: "wt-1", pending: 2 }]);
+    expect(events[1]).toEqual([
+      "sap.notification",
+      { title: "SAP", body: "Prepared", tone: "info" },
+    ]);
+    expect(events[2]?.[0]).toBe("sap.status.changed");
+    expect(status).toEqual({ allSucceeded: true });
+    expect(bridge.statusItems("wt-1")).toHaveLength(1);
+    expect(panel).toEqual({ opened: true });
+    expect(events.at(-1)?.[0]).toBe("sap.navigation");
+  });
+
+  it("runs registered commands and rejects unknown ones", async () => {
+    const bridge = createSapAdeUiBridge({ publish: () => undefined });
+    bridge.port.registerCommand?.("sap.openSettings", async () => ({ opened: true }));
+    expect(await bridge.runCommand("sap.openSettings", undefined, {})).toEqual({ opened: true });
+    await expect(bridge.runCommand("sap.missing", undefined, {})).rejects.toThrow(
+      "Unknown SAP ADE command: sap.missing",
+    );
+  });
+});

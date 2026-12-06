@@ -1,0 +1,73 @@
+import type { AuthEnvironmentScope, ProjectId, ThreadId } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import type * as Effect from "effect/Effect";
+import type { HttpServerRequest } from "effect/http";
+import type * as Scope from "effect/Scope";
+
+export interface SapAdeAuthenticatedClient {
+  readonly sessionId: string;
+  readonly scopes: ReadonlySet<AuthEnvironmentScope>;
+}
+
+export interface SapAdeThreadRecord {
+  readonly id: ThreadId;
+  readonly projectId: ProjectId;
+  readonly title: string;
+  readonly branch: string | null;
+  readonly worktreePath: string | null;
+  readonly archivedAt: string | null;
+  readonly deletedAt: string | null;
+}
+
+export interface SapAdeProjectRecord {
+  readonly id: ProjectId;
+  readonly title: string;
+  readonly workspaceRoot: string;
+  readonly deletedAt: string | null;
+}
+
+export type SapAdeWorkspaceDomainEvent =
+  | { readonly type: "workspace.changed"; readonly path?: string; readonly threadId?: string }
+  | { readonly type: "workspace.removed"; readonly path?: string; readonly threadId?: string };
+
+export interface SapAdeHostServicesShape {
+  readonly mode: "web" | "desktop";
+  readonly stateDir: string;
+  readonly secretsDir: string;
+  readonly resourcesPath?: string | undefined;
+  /** Standard HTTP auth (Cookie / Bearer / DPoP), falling back to media wsTicket when present. */
+  readonly authenticateHttp: (
+    request: HttpServerRequest.HttpServerRequest,
+  ) => Effect.Effect<SapAdeAuthenticatedClient | null>;
+  /** WebSocket upgrade auth (`EnvironmentAuth.authenticateWebSocketUpgrade(request, "media")`). */
+  readonly authenticateWsUpgrade: (
+    request: HttpServerRequest.HttpServerRequest,
+  ) => Effect.Effect<SapAdeAuthenticatedClient | null>;
+  /** Validates a T3 provider session MCP bearer token (`McpSessionRegistry.resolve`). */
+  readonly resolveMcpSessionToken: (
+    bearerToken: string,
+  ) => Effect.Effect<{ readonly threadId: ThreadId; readonly providerSessionId: string } | null>;
+  /** Encrypted/0o600 server secret file fallback inside `<secretsDir>` (`ServerSecretStore`). */
+  readonly serverSecretStore: {
+    readonly get: (name: string) => Effect.Effect<Uint8Array | null>;
+    readonly set: (name: string, bytes: Uint8Array) => Effect.Effect<boolean>;
+    readonly remove: (name: string) => Effect.Effect<boolean>;
+  };
+  readonly listProjects: () => Effect.Effect<ReadonlyArray<SapAdeProjectRecord>>;
+  readonly listActiveThreads: () => Effect.Effect<ReadonlyArray<SapAdeThreadRecord>>;
+  readonly findThread: (threadId: ThreadId) => Effect.Effect<SapAdeThreadRecord | null>;
+  readonly createGitWorktree: (input: {
+    readonly projectCwd: string;
+    readonly branch: string;
+    readonly newBranch?: string;
+    readonly path?: string;
+  }) => Effect.Effect<{ readonly worktreePath: string; readonly branch: string }, Error>;
+  readonly subscribeWorkspaceEvents: (
+    listener: (event: SapAdeWorkspaceDomainEvent) => void,
+  ) => Effect.Effect<void, never, Scope.Scope>;
+}
+
+export class SapAdeHostServices extends Context.Service<
+  SapAdeHostServices,
+  SapAdeHostServicesShape
+>()("@sap-ade/t3-adapter/hostServices/SapAdeHostServices") {}

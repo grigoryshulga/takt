@@ -1,0 +1,188 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+
+/**
+ * The 106 RPCs the SAP ADE core registers (95 from `worker/main.mjs` plus the 11
+ * `sap.settings*` handlers). Keeping the policy here lets the HTTP seam classify a method
+ * before it reaches the core, including methods the vendored core has not registered yet.
+ */
+export const SAP_ADE_RPC_METHODS = [
+  "sap.agent.dismiss",
+  "sap.agent.prepareReview",
+  "sap.agent.reconcileReview",
+  "sap.agent.reviewDiff",
+  "sap.agent.submitReview",
+  "sap.attach",
+  "sap.attachmentOptions",
+  "sap.bindTransport",
+  "sap.bridge.prepareInstall",
+  "sap.bridge.status",
+  "sap.checkoutClass",
+  "sap.classOverview",
+  "sap.collisions",
+  "sap.compare",
+  "sap.context",
+  "sap.create",
+  "sap.createTransport",
+  "sap.creationOptions",
+  "sap.diff.approve",
+  "sap.diff.openSource",
+  "sap.diff.refresh",
+  "sap.diff.reject",
+  "sap.diff.rendered",
+  "sap.editorBuffer",
+  "sap.exportTransportStep",
+  "sap.history.compare",
+  "sap.history.export",
+  "sap.history.list",
+  "sap.local.diff",
+  "sap.local.format",
+  "sap.local.list",
+  "sap.local.merge",
+  "sap.local.objectChanges",
+  "sap.local.objectDiff",
+  "sap.local.rollback.apply",
+  "sap.local.rollback.preview",
+  "sap.local.uncommitted",
+  "sap.navigation.take",
+  "sap.objectDetails",
+  "sap.openDiff",
+  "sap.openLocal",
+  "sap.operations.catalog",
+  "sap.operations.confirm",
+  "sap.operations.diff",
+  "sap.operations.dismiss",
+  "sap.operations.list",
+  "sap.operations.prepare",
+  "sap.operations.prepareBatch",
+  "sap.operations.prepareRemaining",
+  "sap.operations.preview",
+  "sap.operations.read",
+  "sap.operations.recovery.discard",
+  "sap.operations.recovery.dismiss",
+  "sap.operations.recovery.inspect",
+  "sap.operations.recovery.list",
+  "sap.prepareTransportExport",
+  "sap.publish.diff",
+  "sap.publish.prepare",
+  "sap.publish.reconcile",
+  "sap.publish.submit",
+  "sap.refreshPackageTransport",
+  "sap.repository.checkout",
+  "sap.repository.children",
+  "sap.repository.openSource",
+  "sap.repository.search",
+  "sap.repository.source",
+  "sap.resetTransportCreation",
+  "sap.settings",
+  "sap.settingsBranches",
+  "sap.settingsCatalog",
+  "sap.settingsDeleteProfile",
+  "sap.settingsDetach",
+  "sap.settingsDuplicateProfile",
+  "sap.settingsImport",
+  "sap.settingsSaveProfile",
+  "sap.settingsSetAdapter",
+  "sap.settingsSetAgentMcp",
+  "sap.settingsSetDefault",
+  "sap.settingsTest",
+  "sap.source.diff",
+  "sap.source.prepare",
+  "sap.source.reconcile",
+  "sap.source.submit",
+  "sap.sourceSearch",
+  "sap.table.data",
+  "sap.taskClose.confirm",
+  "sap.taskClose.get",
+  "sap.taskClose.list",
+  "sap.taskClose.prepare",
+  "sap.transport",
+  "sap.transportOptions",
+  "sap.transportPackages",
+  "sap.unbindTransport",
+  "sap.unit.run",
+  "sap.view.classOverview",
+  "sap.view.fmDiagnostics",
+  "sap.view.openInspector",
+  "sap.view.openSource",
+  "sap.view.openTable",
+  "sap.view.prepareDeleteEditorBuffer",
+  "sap.view.prepareRevert",
+  "sap.view.queryTable",
+  "sap.view.unitRun",
+  "sap.view.whereUsed",
+  "sap.whereUsed",
+  "sap.workspacePackages",
+] as const;
+
+export type SapAdeRpcMethod = (typeof SAP_ADE_RPC_METHODS)[number];
+
+/** Reads that never touch SAP or worktree state, safe for any authenticated session. */
+export const SAP_ADE_READ_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
+  "sap.context",
+  "sap.settings",
+  "sap.settingsCatalog",
+  "sap.settingsBranches",
+  "sap.creationOptions",
+  "sap.attachmentOptions",
+  "sap.operations.catalog",
+  "sap.operations.read",
+  "sap.operations.list",
+  "sap.operations.preview",
+  "sap.operations.recovery.list",
+  "sap.operations.recovery.inspect",
+  "sap.bridge.status",
+  "sap.repository.children",
+  "sap.repository.search",
+  "sap.repository.source",
+  "sap.whereUsed",
+  "sap.sourceSearch",
+  "sap.classOverview",
+  "sap.editorBuffer",
+  "sap.table.data",
+  "sap.view.queryTable",
+  "sap.view.classOverview",
+  "sap.view.whereUsed",
+  "sap.view.fmDiagnostics",
+  "sap.history.list",
+  "sap.taskClose.list",
+  "sap.taskClose.get",
+  "sap.local.list",
+  "sap.local.uncommitted",
+  "sap.local.objectChanges",
+  "sap.collisions",
+  "sap.transport",
+  "sap.transportPackages",
+  "sap.workspacePackages",
+  "sap.transportOptions",
+  "sap.objectDetails",
+  "sap.compare",
+  "sap.local.diff",
+  "sap.local.objectDiff",
+]);
+
+/**
+ * Mutations, writes, executions, and settings changes. Every one requires
+ * `orchestration:operate`, and settings test/save/import are included because they
+ * persist credentials or provider configuration.
+ */
+export const SAP_ADE_OPERATE_RPC_METHODS: ReadonlySet<string> = new Set(
+  SAP_ADE_RPC_METHODS.filter((method) => !SAP_ADE_READ_ONLY_RPC_METHODS.has(method)),
+);
+
+export type SapAdeRpcAccess = "read-only" | "operate";
+
+export const SAP_ADE_REQUIRED_OPERATE_SCOPE = AuthOrchestrationOperateScope;
+
+/** `unknown` is a method outside the 106; the HTTP seam answers it with 404. */
+export function classifySapAdeRpc(method: string): SapAdeRpcAccess | "unknown" {
+  if (SAP_ADE_READ_ONLY_RPC_METHODS.has(method)) return "read-only";
+  if (SAP_ADE_OPERATE_RPC_METHODS.has(method)) return "operate";
+  return "unknown";
+}
+
+export const isSapAdeRpcMethod = (method: string): method is SapAdeRpcMethod =>
+  Object.hasOwn(SAP_ADE_METHOD_LOOKUP, method);
+
+const SAP_ADE_METHOD_LOOKUP: Readonly<Record<string, true>> = Object.fromEntries(
+  SAP_ADE_RPC_METHODS.map((method) => [method, true]),
+);
