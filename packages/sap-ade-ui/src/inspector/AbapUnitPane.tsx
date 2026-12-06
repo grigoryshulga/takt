@@ -147,7 +147,7 @@ function AbapUnitBody({
   const objectType = objectTypeCode(document.objectType ?? "CLAS");
   const objectName = document.objectName ?? "";
   const [unit, setUnit] = useState<AbapUnitResult | null>(document.unit ?? null);
-  const [pending, setPending] = useState(document.unit === undefined);
+  const [pending, setPending] = useState(!skipInitialFetch);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);

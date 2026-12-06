@@ -16,6 +16,15 @@ import { pageOffset } from "./repositoryModel";
 
 const definitionPageSize = 30;
 
+export function definitionPageWindow(
+  offset: number,
+  total: number,
+): { readonly page: number; readonly safeOffset: number; readonly pageCount: number } {
+  const pageCount = Math.max(1, Math.ceil(total / definitionPageSize));
+  const page = Math.min(Math.floor(offset / definitionPageSize), pageCount - 1);
+  return { page, safeOffset: pageOffset(page, definitionPageSize), pageCount };
+}
+
 const languageOptions = [
   { value: "R", label: "Русский (R)" },
   { value: "E", label: "Английский (E)" },
@@ -163,9 +172,7 @@ function DefinitionBody({
     : fields.length > 0
       ? filteredFields.length
       : filteredRows.length;
-  const pageCount = Math.max(1, Math.ceil(total / definitionPageSize));
-  const page = Math.floor(offset / definitionPageSize);
-  const safeOffset = pageOffset(page, definitionPageSize);
+  const { page, safeOffset, pageCount } = definitionPageWindow(offset, total);
   const visibleFields = filteredFields.slice(safeOffset, safeOffset + definitionPageSize);
   const visibleMessages = filteredMessages.slice(safeOffset, safeOffset + definitionPageSize);
   const visibleRows = filteredRows.slice(safeOffset, safeOffset + definitionPageSize);
@@ -179,7 +186,16 @@ function DefinitionBody({
   const submitLanguage = () => {
     if (!draftValid) return;
     setLanguageMode("custom");
+    setOffset(0);
     onLanguageChange(languageDraft);
+  };
+
+  const rowKeys = new Map<string, number>();
+  const nextRowKey = (row: Readonly<Record<string, unknown>>): string => {
+    const base = columns.map((column) => String(row[column] ?? "")).join("|");
+    const occurrence = rowKeys.get(base) ?? 0;
+    rowKeys.set(base, occurrence + 1);
+    return `${base}:${occurrence}`;
   };
 
   return (
@@ -218,6 +234,7 @@ function DefinitionBody({
                 return;
               }
               setLanguageMode(value);
+              setOffset(0);
               onLanguageChange(value);
             }}
             options={languageOptions}
@@ -414,10 +431,7 @@ function DefinitionBody({
               </thead>
               <tbody>
                 {visibleRows.map((row) => (
-                  <tr
-                    className="border-border/64 border-t"
-                    key={columns.map((column) => String(row[column] ?? "")).join("|")}
-                  >
+                  <tr className="border-border/64 border-t" key={nextRowKey(row)}>
                     {columns.map((column) => (
                       <td className="px-1.5 py-1 font-mono" key={column}>
                         {String(row[column] ?? "") || "-"}
@@ -432,7 +446,7 @@ function DefinitionBody({
               {visibleRows.map((row) => (
                 <div
                   className="min-w-0 rounded-md border border-border/64 p-1.5"
-                  key={columns.map((column) => String(row[column] ?? "")).join("|")}
+                  key={nextRowKey(row)}
                 >
                   <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5">
                     {columns.map((column) => (

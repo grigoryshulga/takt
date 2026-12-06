@@ -150,7 +150,7 @@ function WhereUsedBody({
   const objectType = objectTypeCode(document.objectType ?? "CLAS");
   const objectName = document.objectName ?? "";
   const [result, setResult] = useState<WhereUsedResult | null>(document.whereUsed ?? null);
-  const [pending, setPending] = useState(document.whereUsed === undefined);
+  const [pending, setPending] = useState(!skipInitialFetch);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [selectedKey, setSelectedKey] = useState("");

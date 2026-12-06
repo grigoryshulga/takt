@@ -4,7 +4,7 @@ import { groupSourceMatches, parseRepositoryQuery } from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { Workspace } from "../core/models";
-import { ObjectDefinitionView } from "./ObjectDefinitionView";
+import { ObjectDefinitionView, definitionPageWindow } from "./ObjectDefinitionView";
 import { SapRepositoryPane } from "./SapRepositoryPane";
 import { repositoryReference } from "./RepositoryReferenceBox";
 import { createSapStore } from "../core/sapStore";
@@ -126,6 +126,13 @@ describe("repository lane", () => {
         { system: "erp-dev", client: "10" },
       ),
     ).toBeNull();
+  });
+
+  it("clamps the definition page after switching to a shorter list", () => {
+    expect(definitionPageWindow(0, 95)).toEqual({ page: 0, safeOffset: 0, pageCount: 4 });
+    expect(definitionPageWindow(30, 95)).toEqual({ page: 1, safeOffset: 30, pageCount: 4 });
+    expect(definitionPageWindow(60, 5)).toEqual({ page: 0, safeOffset: 0, pageCount: 1 });
+    expect(definitionPageWindow(60, 0)).toEqual({ page: 0, safeOffset: 0, pageCount: 1 });
   });
 
   it("maps zero-based pagination pages onto 30-row slices", () => {

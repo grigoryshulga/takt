@@ -187,6 +187,7 @@ export function FmDiagnosticsPane({
 }: FmDiagnosticsPaneProps) {
   const [nonce, setNonce] = useState(0);
   const functionName = document.functionName ?? document.objectName ?? "";
+  const preloaded = reloadToken === 0 && nonce === 0 ? document.diagnostics : undefined;
   return (
     <FmDiagnosticsBody
       client={client}
@@ -194,6 +195,7 @@ export function FmDiagnosticsPane({
       key={`${workspaceId}:${functionName}:${reloadToken}:${nonce}`}
       nav={nav}
       onRetry={() => setNonce((value) => value + 1)}
+      preloaded={preloaded}
       workspaceId={workspaceId}
     />
   );
@@ -205,6 +207,7 @@ interface FmDiagnosticsBodyProps {
   readonly document: InspectorViewDocument;
   readonly nav: SapLaneNavigation;
   readonly onRetry: () => void;
+  readonly preloaded: FmDiagnostics | undefined;
 }
 
 function FmDiagnosticsBody({
@@ -213,14 +216,13 @@ function FmDiagnosticsBody({
   document,
   nav,
   onRetry,
+  preloaded,
 }: FmDiagnosticsBodyProps) {
   const functionName = document.functionName ?? document.objectName ?? "";
   const [load, setLoad] = useState<DiagnosticsLoad | null>(
-    document.diagnostics
-      ? { diagnostics: document.diagnostics, bufferSource: "", activeSource: "" }
-      : null,
+    preloaded ? { diagnostics: preloaded, bufferSource: "", activeSource: "" } : null,
   );
-  const [pending, setPending] = useState(document.diagnostics === undefined);
+  const [pending, setPending] = useState(preloaded === undefined);
   const [error, setError] = useState<string | null>(null);
   const [confirmRevert, setConfirmRevert] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -232,7 +234,7 @@ function FmDiagnosticsBody({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads SE37 buffer diagnostics for the inspected function module from the RPC service
   useEffect(() => {
     const controller = new AbortController();
-    void loadDiagnostics(client, workspaceId, functionName, controller.signal, document.diagnostics)
+    void loadDiagnostics(client, workspaceId, functionName, controller.signal, preloaded)
       .then((data) => {
         if (controller.signal.aborted) return;
         setLoad(data);
@@ -245,7 +247,7 @@ function FmDiagnosticsBody({
         setPending(false);
       });
     return () => controller.abort();
-  }, [client, workspaceId, functionName, document.diagnostics]);
+  }, [client, workspaceId, functionName, preloaded]);
 
   const diagnostics = load?.diagnostics ?? null;
   const gating = fmActionGating(diagnostics, { stale, uncertain });

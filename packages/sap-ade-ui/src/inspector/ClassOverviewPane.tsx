@@ -126,7 +126,7 @@ function ClassOverviewBody({
   const objectType = objectTypeCode(document.objectType ?? "CLAS");
   const objectName = document.objectName ?? "";
   const [overview, setOverview] = useState<ClassOverview | null>(document.overview ?? null);
-  const [pending, setPending] = useState(document.overview === undefined);
+  const [pending, setPending] = useState(!skipInitialFetch);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [exposure, setExposure] = useState("all");
