@@ -128,14 +128,17 @@ export function SapDiffCodeView({
   const trackerRef = useRef(tracker);
   const notifiedRef = useRef(false);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- signals that a metadata-only diff committed before asking the hook to hash it
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- signals that a metadata-only or already-rendered StrictMode diff committed before asking the hook to hash it
   useEffect(() => {
     let cancelled = false;
     trackerRef.current = tracker;
     notifiedRef.current = false;
-    if (requiredPaths.length === 0) {
+    if (requiredPaths.length === 0 || trackerRef.current.complete) {
       queueMicrotask(() => {
-        if (!cancelled) onRendered();
+        if (!cancelled && !notifiedRef.current) {
+          notifiedRef.current = true;
+          onRendered();
+        }
       });
     }
     return () => {
