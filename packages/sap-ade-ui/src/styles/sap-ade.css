@@ -1,0 +1,48 @@
+@source "../**/*.{ts,tsx}";
+
+/*
+ * SAP environment tones mirror apps/web/src/index.css semantic tokens, so the
+ * panel follows the active T3Code theme without editing the host stylesheet.
+ */
+:root {
+  --sap-env-dev: var(--success);
+  --sap-env-dev-fg: var(--success-foreground);
+  --sap-env-dev-surface: color-mix(in srgb, var(--success) 10%, transparent);
+
+  --sap-env-qas: var(--warning);
+  --sap-env-qas-fg: var(--warning-foreground);
+  --sap-env-qas-surface: var(--warning-surface);
+
+  --sap-env-prd: var(--error);
+  --sap-env-prd-fg: var(--error-foreground);
+  --sap-env-prd-surface: var(--error-surface);
+}
+
+[data-sap-env="dev"] {
+  --sap-env-tone: var(--sap-env-dev);
+  --sap-env-tone-fg: var(--sap-env-dev-fg);
+  --sap-env-tone-surface: var(--sap-env-dev-surface);
+}
+
+[data-sap-env="qas"] {
+  --sap-env-tone: var(--sap-env-qas);
+  --sap-env-tone-fg: var(--sap-env-qas-fg);
+  --sap-env-tone-surface: var(--sap-env-qas-surface);
+}
+
+[data-sap-env="prd"] {
+  --sap-env-tone: var(--sap-env-prd);
+  --sap-env-tone-fg: var(--sap-env-prd-fg);
+  --sap-env-tone-surface: var(--sap-env-prd-surface);
+}
+
+.sap-panel-surface {
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.sap-code-surface {
+  background: var(--code-background, color-mix(in srgb, var(--card) 90%, var(--background)));
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
