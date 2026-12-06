@@ -255,7 +255,7 @@ export function WorktreeLocalTab({
   const changeRow = (change: SapLocalChange, uploadable: boolean) => {
     const open = expanded === change.path;
     return (
-      <div className="border-border/64 border-b py-1 last:border-b-0" key={change.path}>
+      <div className="border-border/50 border-b py-1 last:border-b-0" key={change.path}>
         <div className="flex min-w-0 items-center gap-1">
           {uploadable ? (
             <SapCheckbox
@@ -269,7 +269,7 @@ export function WorktreeLocalTab({
           )}
           <button
             aria-expanded={open}
-            className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-left hover:bg-accent/60"
+            className="flex min-h-7 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-accent/60"
             onClick={() => setExpanded(open ? "" : change.path)}
             type="button"
           >
@@ -278,9 +278,11 @@ export function WorktreeLocalTab({
             ) : (
               <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
             )}
-            <span className="min-w-0 flex-1 truncate text-xs">{localFileName(change.path)}</span>
+            <span className="min-w-0 flex-1 truncate font-mono text-xs">
+              {localFileName(change.path)}
+            </span>
             {change.objectType && change.objectName ? (
-              <span className="shrink-0 text-2xs text-muted-foreground">
+              <span className="shrink-0 font-mono text-2xs text-muted-foreground">
                 {change.objectType} {change.objectName}
               </span>
             ) : null}
@@ -292,12 +294,12 @@ export function WorktreeLocalTab({
           </button>
         </div>
         {open ? (
-          <div className="ml-5 flex flex-col gap-1 py-1">
-            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 text-2xs">
+          <div className="ml-5 flex flex-col gap-1.5 py-1">
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-2xs">
               <dt className="text-muted-foreground">Путь</dt>
               <dd className="truncate font-mono">{change.path}</dd>
               <dt className="text-muted-foreground">SAP</dt>
-              <dd>
+              <dd className="font-mono">
                 {change.objectType && change.objectName
                   ? `${change.objectType} ${change.objectName}`
                   : "Файл не связан с объектом SAP"}
@@ -361,284 +363,292 @@ export function WorktreeLocalTab({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
-      {action.error ? (
-        <SapAlert title="Не удалось завершить операцию" tone="danger">
-          {action.error}
-        </SapAlert>
-      ) : null}
-      {action.uncertain ? (
-        <SapAlert title="Требуется сверка" tone="danger">
-          {action.uncertain}
-        </SapAlert>
-      ) : null}
-      {action.notice ? <SapAlert tone="success">{action.notice}</SapAlert> : null}
-      {primary?.missing?.length ? (
-        <SapAlert title="Файлы отсутствуют на диске" tone="warning">
-          <div className="flex flex-col gap-1">
-            {primary.missing.map((path) => (
-              <div className="flex min-w-0 items-center gap-1" key={path}>
-                <span className="min-w-0 flex-1 truncate font-mono text-2xs">{path}</span>
-                <SapButton
-                  disabled={action.busy}
-                  onClick={() => reconcileMissing(path)}
-                  size="xs"
-                  variant="outline"
-                >
-                  Сверить
-                </SapButton>
-              </div>
-            ))}
-          </div>
-        </SapAlert>
-      ) : null}
-      {!workspace.profile.system ? (
-        <SapAlert tone="warning">Проверьте профиль SAP этого worktree.</SapAlert>
-      ) : null}
-
-      {formatPath ? (
-        <LocalFormatBar
-          client={client}
-          key={formatPath}
-          onApplied={() => {
-            void loadPrimary(primary?.offset ?? 0);
-            void data.refreshObjectChanges();
-          }}
-          onClose={() => setFormatPath("")}
-          path={formatPath}
-          workspaceId={workspaceId}
-        />
-      ) : null}
-
-      {merge ? (
-        <SapCard padding="sm">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <GitBranchIcon aria-hidden className="size-3.5 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate text-xs">
-              {localFileName(merge.path)} · {mergeSummary(merge.result).text}
-            </span>
-            <SapButton onClick={() => setMerge(null)} size="xs" variant="ghost">
-              Скрыть
-            </SapButton>
-          </div>
-          {merge.result.merged ? (
-            <pre className="mt-2 max-h-40 overflow-auto scrollbar-gutter-both rounded-md bg-code p-2 font-mono text-2xs">
-              {merge.result.merged.slice(0, 4000)}
-            </pre>
-          ) : null}
-          <p className="mt-1 text-2xs text-muted-foreground">
-            Конфликтов: {merge.result.conflicts} ·{" "}
-            {merge.result.unchanged ? "объединение не требуется" : "3-стороннее объединение"}
-          </p>
-        </SapCard>
-      ) : null}
-
-      {localDiff ? (
-        <SapCard padding="sm">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <FileDiffIcon aria-hidden className="size-3.5 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate text-xs">
-              Локальный diff · {localFileName(localDiff.path)}
-            </span>
-            <SapButton onClick={() => setLocalDiff(null)} size="xs" variant="ghost">
-              Скрыть
-            </SapButton>
-          </div>
-          <pre className="mt-2 max-h-56 overflow-auto scrollbar-gutter-both rounded-md bg-code p-2 font-mono text-2xs">
-            {localDiff.diff.slice(0, 8000)}
-          </pre>
-        </SapCard>
-      ) : null}
-
-      {rollbackOpen ? (
-        <LocalRollbackView
-          client={client}
-          onApplied={() => {
-            void loadPrimary(0);
-            void data.refreshObjectChanges();
-            void data.refreshCollisions();
-          }}
-          onClose={() => setRollbackOpen(false)}
-          selection={selected.size ? [...selected] : "all"}
-          workspaceId={workspaceId}
-        />
-      ) : null}
-
-      {publishFiles ? (
-        <WorktreePublishWizard
-          client={client}
-          files={publishFiles}
-          nav={nav}
-          onClose={() => setPublishFiles(null)}
-          onPrepared={(info) => {
-            const kind = info.kind;
-            if (kind !== "method" && kind !== "source") return;
-            setReconcileTokens((current) => ({
-              ...current,
-              [info.path]: { kind, token: info.token },
-            }));
-          }}
-          onPublished={() => {
-            void nav.refreshShellMetrics();
-            void loadPrimary(primary?.offset ?? 0);
-            void data.refreshObjectChanges();
-          }}
-          profile={workspace.profile}
-          transports={transports}
-          workspaceId={workspaceId}
-        />
-      ) : null}
-
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-muted-foreground text-xs">
-          Новые: {primary?.newCount ?? newFiles.length} · В SAP:{" "}
-          {primary?.uploadedCount ?? uploaded?.total ?? 0} · Прочие:{" "}
-          {primary?.otherCount ?? other?.total ?? 0}
-        </span>
-        <SapIconButton
-          disabled={action.busy}
-          icon={RefreshCwIcon}
-          label="Обновить локальные файлы"
-          onClick={refreshAll}
-          size="icon-sm"
-        />
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-1">
-        {primary === null ? (
-          <SapSkeleton className="h-12" label="Читаем файлы worktree" />
-        ) : (
-          <div className="flex flex-col gap-2">
-            <div className="rounded-lg border border-border bg-card px-2 py-1.5">
-              <div className="flex min-w-0 items-center gap-1">
-                <SapCheckbox
-                  checked={allSelected}
-                  className="shrink-0"
-                  label={<span className="sr-only">Выбрать все новые файлы</span>}
-                  onCheckedChange={(checked) => {
-                    if (checked) void selectAll();
-                    else setSelected(new Set());
-                  }}
-                />
-                <span className="min-w-0 flex-1 font-semibold text-xs">Новые</span>
-                <span className="text-2xs text-muted-foreground">{primary.total} файлов</span>
-              </div>
-              <div className="mt-1">
-                {newFiles.length ? (
-                  newFiles.map((change) => changeRow(change, true))
-                ) : (
-                  <p className="px-1 py-2 text-2xs text-muted-foreground">
-                    {query ? "Файлы не найдены." : "Нет новых локальных файлов."}
-                  </p>
-                )}
-              </div>
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2.5">
+        {action.error ? (
+          <SapAlert title="Не удалось завершить операцию" tone="danger">
+            {action.error}
+          </SapAlert>
+        ) : null}
+        {action.uncertain ? (
+          <SapAlert title="Требуется сверка" tone="danger">
+            {action.uncertain}
+          </SapAlert>
+        ) : null}
+        {action.notice ? <SapAlert tone="success">{action.notice}</SapAlert> : null}
+        {primary?.missing?.length ? (
+          <SapAlert title="Файлы отсутствуют на диске" tone="warning">
+            <div className="flex flex-col gap-1">
+              {primary.missing.map((path) => (
+                <div className="flex min-w-0 items-center gap-1" key={path}>
+                  <span className="min-w-0 flex-1 truncate font-mono text-2xs">{path}</span>
+                  <SapButton
+                    disabled={action.busy}
+                    onClick={() => reconcileMissing(path)}
+                    size="xs"
+                    variant="outline"
+                  >
+                    Сверить
+                  </SapButton>
+                </div>
+              ))}
             </div>
+          </SapAlert>
+        ) : null}
+        {!workspace.profile.system ? (
+          <SapAlert tone="warning">Проверьте профиль SAP этого worktree.</SapAlert>
+        ) : null}
 
-            <div className="rounded-lg border border-border bg-card px-2 py-1.5">
-              <button
-                aria-expanded={uploadedOpen}
-                className="flex w-full min-w-0 cursor-pointer items-center gap-1 rounded-md px-1 py-1 text-left hover:bg-accent/60"
-                onClick={() => {
-                  const next = !uploadedOpen;
-                  setUploadedOpen(next);
-                  if (next && uploaded === null) void loadExtra("uploaded", 0);
-                }}
-                type="button"
-              >
-                {uploadedOpen ? (
-                  <ChevronDownIcon aria-hidden className="size-3.5 text-muted-foreground" />
-                ) : (
-                  <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
-                )}
-                <span className="min-w-0 flex-1 font-semibold text-xs">Загруженные в SAP</span>
-                <span className="text-2xs text-muted-foreground">
-                  {primary.uploadedCount ?? uploaded?.total ?? 0}
-                </span>
-              </button>
-              {uploadedOpen ? (
-                uploaded === null ? (
-                  <SapSkeleton className="mt-1 h-8" label="Читаем загруженные файлы" />
-                ) : uploadedFiles.length ? (
-                  <>
-                    {uploadedFiles.map((change) => changeRow(change, false))}
-                    <SapPagination
-                      onPageChange={(page) => void loadExtra("uploaded", page * pageLimit)}
-                      page={Math.floor((uploaded.offset ?? 0) / pageLimit)}
-                      pageCount={Math.max(1, Math.ceil(uploaded.total / pageLimit))}
-                      total={uploaded.total}
-                    />
-                  </>
-                ) : (
-                  <p className="px-1 py-2 text-2xs text-muted-foreground">
-                    Загруженных файлов нет.
-                  </p>
-                )
-              ) : null}
+        {formatPath ? (
+          <LocalFormatBar
+            client={client}
+            key={formatPath}
+            onApplied={() => {
+              void loadPrimary(primary?.offset ?? 0);
+              void data.refreshObjectChanges();
+            }}
+            onClose={() => setFormatPath("")}
+            path={formatPath}
+            workspaceId={workspaceId}
+          />
+        ) : null}
+
+        {merge ? (
+          <SapCard padding="sm">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <GitBranchIcon aria-hidden className="size-3.5 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate text-xs">
+                {localFileName(merge.path)} · {mergeSummary(merge.result).text}
+              </span>
+              <SapButton onClick={() => setMerge(null)} size="xs" variant="ghost">
+                Скрыть
+              </SapButton>
             </div>
-
-            <div className="rounded-lg border border-border bg-card px-2 py-1.5">
-              <button
-                aria-expanded={otherOpen}
-                className="flex w-full min-w-0 cursor-pointer items-center gap-1 rounded-md px-1 py-1 text-left hover:bg-accent/60"
-                onClick={() => {
-                  const next = !otherOpen;
-                  setOtherOpen(next);
-                  if (next && other === null) void loadExtra("other", 0);
-                }}
-                type="button"
-              >
-                {otherOpen ? (
-                  <ChevronDownIcon aria-hidden className="size-3.5 text-muted-foreground" />
-                ) : (
-                  <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
-                )}
-                <span className="min-w-0 flex-1 font-semibold text-xs">Остальные файлы</span>
-                <span className="text-2xs text-muted-foreground">
-                  {primary.otherCount ?? other?.total ?? 0}
-                </span>
-              </button>
-              {otherOpen ? (
-                other === null ? (
-                  <SapSkeleton className="mt-1 h-8" label="Читаем остальные файлы" />
-                ) : otherFiles.length ? (
-                  <>
-                    {otherFiles.map((change) => changeRow(change, false))}
-                    <SapPagination
-                      onPageChange={(page) => void loadExtra("other", page * pageLimit)}
-                      page={Math.floor((other.offset ?? 0) / pageLimit)}
-                      pageCount={Math.max(1, Math.ceil(other.total / pageLimit))}
-                      total={other.total}
-                    />
-                  </>
-                ) : (
-                  <p className="px-1 py-2 text-2xs text-muted-foreground">Остальных файлов нет.</p>
-                )
-              ) : null}
-            </div>
-
-            {!primary.total &&
-            (primary.uploadedCount ?? 0) === 0 &&
-            (primary.otherCount ?? 0) === 0 ? (
-              <SapEmptyState
-                compact
-                description="Измените исходники SAP в worktree, чтобы увидеть их здесь."
-                icon={UploadIcon}
-                title="Нет локальных изменений"
-              />
+            {merge.result.merged ? (
+              <pre className="mt-2 max-h-40 overflow-auto scrollbar-gutter-both rounded-md bg-code p-2 font-mono text-2xs">
+                {merge.result.merged.slice(0, 4000)}
+              </pre>
             ) : null}
+            <p className="mt-1 text-2xs text-muted-foreground">
+              Конфликтов: {merge.result.conflicts} ·{" "}
+              {merge.result.unchanged ? "объединение не требуется" : "3-стороннее объединение"}
+            </p>
+          </SapCard>
+        ) : null}
 
-            <SapPagination
-              onPageChange={(page) => void loadPrimary(page * pageLimit)}
-              page={Math.floor((primary.offset ?? 0) / pageLimit)}
-              pageCount={Math.max(1, Math.ceil(primary.total / pageLimit))}
-              total={primary.total}
-            />
-          </div>
-        )}
+        {localDiff ? (
+          <SapCard padding="sm">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <FileDiffIcon aria-hidden className="size-3.5 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate text-xs">
+                Локальный diff · {localFileName(localDiff.path)}
+              </span>
+              <SapButton onClick={() => setLocalDiff(null)} size="xs" variant="ghost">
+                Скрыть
+              </SapButton>
+            </div>
+            <pre className="mt-2 max-h-56 overflow-auto scrollbar-gutter-both rounded-md bg-code p-2 font-mono text-2xs">
+              {localDiff.diff.slice(0, 8000)}
+            </pre>
+          </SapCard>
+        ) : null}
+
+        {rollbackOpen ? (
+          <LocalRollbackView
+            client={client}
+            onApplied={() => {
+              void loadPrimary(0);
+              void data.refreshObjectChanges();
+              void data.refreshCollisions();
+            }}
+            onClose={() => setRollbackOpen(false)}
+            selection={selected.size ? [...selected] : "all"}
+            workspaceId={workspaceId}
+          />
+        ) : null}
+
+        {publishFiles ? (
+          <WorktreePublishWizard
+            client={client}
+            files={publishFiles}
+            nav={nav}
+            onClose={() => setPublishFiles(null)}
+            onPrepared={(info) => {
+              const kind = info.kind;
+              if (kind !== "method" && kind !== "source") return;
+              setReconcileTokens((current) => ({
+                ...current,
+                [info.path]: { kind, token: info.token },
+              }));
+            }}
+            onPublished={() => {
+              void nav.refreshShellMetrics();
+              void loadPrimary(primary?.offset ?? 0);
+              void data.refreshObjectChanges();
+            }}
+            profile={workspace.profile}
+            transports={transports}
+            workspaceId={workspaceId}
+          />
+        ) : null}
+
+        <div className="flex shrink-0 items-center justify-between gap-2">
+          <span className="text-2xs text-muted-foreground tabular-nums">
+            Новые: {primary?.newCount ?? newFiles.length} · В SAP:{" "}
+            {primary?.uploadedCount ?? uploaded?.total ?? 0} · Прочие:{" "}
+            {primary?.otherCount ?? other?.total ?? 0}
+          </span>
+          <SapIconButton
+            disabled={action.busy}
+            icon={RefreshCwIcon}
+            label="Обновить локальные файлы"
+            onClick={refreshAll}
+            size="icon-sm"
+          />
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-0.5">
+          {primary === null ? (
+            <SapSkeleton className="h-12" label="Читаем файлы worktree" />
+          ) : (
+            <div className="flex flex-col gap-2">
+              <div className="rounded-xl border border-border/60 bg-card/40 px-2.5 py-2 dark:bg-card">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <SapCheckbox
+                    checked={allSelected}
+                    className="shrink-0"
+                    label={<span className="sr-only">Выбрать все новые файлы</span>}
+                    onCheckedChange={(checked) => {
+                      if (checked) void selectAll();
+                      else setSelected(new Set());
+                    }}
+                  />
+                  <span className="min-w-0 flex-1 font-semibold text-xs">Новые</span>
+                  <span className="text-2xs text-muted-foreground tabular-nums">
+                    {primary.total} файлов
+                  </span>
+                </div>
+                <div className="mt-1">
+                  {newFiles.length ? (
+                    newFiles.map((change) => changeRow(change, true))
+                  ) : (
+                    <p className="px-1 py-2 text-2xs text-muted-foreground">
+                      {query ? "Файлы не найдены." : "Нет новых локальных файлов."}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-border/60 bg-card/40 px-2.5 py-1.5 dark:bg-card">
+                <button
+                  aria-expanded={uploadedOpen}
+                  className="flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1 py-1 text-left transition-colors hover:bg-accent/60"
+                  onClick={() => {
+                    const next = !uploadedOpen;
+                    setUploadedOpen(next);
+                    if (next && uploaded === null) void loadExtra("uploaded", 0);
+                  }}
+                  type="button"
+                >
+                  {uploadedOpen ? (
+                    <ChevronDownIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                  ) : (
+                    <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                  )}
+                  <span className="min-w-0 flex-1 font-semibold text-xs">Загруженные в SAP</span>
+                  <span className="text-2xs text-muted-foreground tabular-nums">
+                    {primary.uploadedCount ?? uploaded?.total ?? 0}
+                  </span>
+                </button>
+                {uploadedOpen ? (
+                  uploaded === null ? (
+                    <SapSkeleton className="mt-1 h-8" label="Читаем загруженные файлы" />
+                  ) : uploadedFiles.length ? (
+                    <>
+                      {uploadedFiles.map((change) => changeRow(change, false))}
+                      <SapPagination
+                        onPageChange={(page) => void loadExtra("uploaded", page * pageLimit)}
+                        page={Math.floor((uploaded.offset ?? 0) / pageLimit)}
+                        pageCount={Math.max(1, Math.ceil(uploaded.total / pageLimit))}
+                        total={uploaded.total}
+                      />
+                    </>
+                  ) : (
+                    <p className="px-1 py-2 text-2xs text-muted-foreground">
+                      Загруженных файлов нет.
+                    </p>
+                  )
+                ) : null}
+              </div>
+
+              <div className="rounded-xl border border-border/60 bg-card/40 px-2.5 py-1.5 dark:bg-card">
+                <button
+                  aria-expanded={otherOpen}
+                  className="flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1 py-1 text-left transition-colors hover:bg-accent/60"
+                  onClick={() => {
+                    const next = !otherOpen;
+                    setOtherOpen(next);
+                    if (next && other === null) void loadExtra("other", 0);
+                  }}
+                  type="button"
+                >
+                  {otherOpen ? (
+                    <ChevronDownIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                  ) : (
+                    <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                  )}
+                  <span className="min-w-0 flex-1 font-semibold text-xs">Остальные файлы</span>
+                  <span className="text-2xs text-muted-foreground tabular-nums">
+                    {primary.otherCount ?? other?.total ?? 0}
+                  </span>
+                </button>
+                {otherOpen ? (
+                  other === null ? (
+                    <SapSkeleton className="mt-1 h-8" label="Читаем остальные файлы" />
+                  ) : otherFiles.length ? (
+                    <>
+                      {otherFiles.map((change) => changeRow(change, false))}
+                      <SapPagination
+                        onPageChange={(page) => void loadExtra("other", page * pageLimit)}
+                        page={Math.floor((other.offset ?? 0) / pageLimit)}
+                        pageCount={Math.max(1, Math.ceil(other.total / pageLimit))}
+                        total={other.total}
+                      />
+                    </>
+                  ) : (
+                    <p className="px-1 py-2 text-2xs text-muted-foreground">
+                      Остальных файлов нет.
+                    </p>
+                  )
+                ) : null}
+              </div>
+
+              {!primary.total &&
+              (primary.uploadedCount ?? 0) === 0 &&
+              (primary.otherCount ?? 0) === 0 ? (
+                <SapEmptyState
+                  compact
+                  description="Измените исходники SAP в worktree, чтобы увидеть их здесь."
+                  icon={UploadIcon}
+                  title="Нет локальных изменений"
+                />
+              ) : null}
+
+              <SapPagination
+                onPageChange={(page) => void loadPrimary(page * pageLimit)}
+                page={Math.floor((primary.offset ?? 0) / pageLimit)}
+                pageCount={Math.max(1, Math.ceil(primary.total / pageLimit))}
+                total={primary.total}
+              />
+            </div>
+          )}
+        </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-end gap-1">
-        {action.busy ? <SapSkeleton className="h-6 w-24" label="Выполняем действие" /> : null}
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 border-border/60 border-t bg-card/80 px-2.5 py-2 surface-glass">
+        {action.busy ? (
+          <SapSkeleton className="mr-auto h-6 w-24" label="Выполняем действие" />
+        ) : null}
         <SapButton
           disabled={action.busy || !hasChanges}
           onClick={() => setRollbackOpen(true)}

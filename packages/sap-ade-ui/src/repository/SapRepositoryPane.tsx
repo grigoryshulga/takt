@@ -1,10 +1,9 @@
-import { FolderTreeIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SapRepositoryPaneProps } from "../core/laneContracts";
 import { objectTypeCode, type SourceGroup } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
+import { SapBadge } from "../core/ui/SapBadge";
 import { SapTabs } from "../core/ui/SapTabs";
-import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { ObjectActionsFooter } from "./ObjectActionsFooter";
 import { ObjectDefinitionView } from "./ObjectDefinitionView";
 import { RepositoryCodeSearchTab } from "./RepositoryCodeSearchTab";
@@ -116,20 +115,7 @@ function RepositorySession({
   ];
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 p-2">
-      <div className="flex min-w-0 items-center gap-1.5">
-        <FolderTreeIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="font-semibold text-xs">Репозиторий SAP</span>
-        {workspace ? <SapTargetBadge profile={workspace.profile} /> : null}
-        {base ? (
-          <span className="min-w-0 flex-1 truncate text-muted-foreground text-2xs">
-            {base.name}
-          </span>
-        ) : (
-          <span className="min-w-0 flex-1" />
-        )}
-      </div>
-
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
       {inspectTarget ? (
         <ObjectDefinitionView
           client={client}
@@ -140,19 +126,31 @@ function RepositorySession({
         />
       ) : (
         <>
+          <div className="flex shrink-0 items-center justify-between gap-2 border-border/60 border-b bg-background px-2.5 py-1.5">
+            <SapTabs
+              ariaLabel="Репозиторий SAP"
+              className="min-w-0 flex-1"
+              items={modeTabs}
+              onValueChange={(id) => setMode(id as RepositoryMode)}
+              size="sm"
+              value={mode}
+            />
+            {base ? (
+              <SapBadge className="max-w-36 truncate font-mono" size="sm" variant="outline">
+                {base.name}
+              </SapBadge>
+            ) : null}
+          </div>
+
           {error ? (
-            <SapAlert title="Действие не выполнено" tone="danger">
-              {error}
-            </SapAlert>
+            <div className="shrink-0 px-2.5 pt-2">
+              <SapAlert title="Действие не выполнено" tone="danger">
+                {error}
+              </SapAlert>
+            </div>
           ) : null}
-          <SapTabs
-            ariaLabel="Навигация по репозиторию SAP"
-            items={modeTabs}
-            onValueChange={(id) => setMode(id as RepositoryMode)}
-            size="sm"
-            value={mode}
-          />
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-2.5">
             {mode === "packages" ? (
               <RepositoryPackagesTab
                 base={base}
@@ -186,30 +184,30 @@ function RepositorySession({
               />
             )}
           </div>
+
           {selected ? (
-            <ObjectActionsFooter
-              client={client}
-              entry={selected}
-              key={`${selected.type}:${selected.name}`}
-              nav={nav}
-              onInspect={openEntry}
-              {...(workspace?.profile ? { profile: workspace.profile } : {})}
-              workspaceId={workspaceId}
-            />
-          ) : null}
-          {selected ? (
-            <RepositoryReferenceBox
-              entry={selected}
-              key={`${selected.type}:${selected.name}`}
-              onInsert={(text) => nav.insertChatReference(text)}
-              {...(workspace?.profile ? { profile: workspace.profile } : {})}
-            />
-          ) : null}
-          {!selected ? (
-            <p className="shrink-0 px-1 text-muted-foreground text-2xs">
+            <div className="flex shrink-0 flex-col gap-2 border-border/60 border-t bg-card/60 p-2.5 surface-glass">
+              <ObjectActionsFooter
+                client={client}
+                entry={selected}
+                key={`${selected.type}:${selected.name}`}
+                nav={nav}
+                onInspect={openEntry}
+                {...(workspace?.profile ? { profile: workspace.profile } : {})}
+                workspaceId={workspaceId}
+              />
+              <RepositoryReferenceBox
+                entry={selected}
+                key={`ref:${selected.type}:${selected.name}`}
+                onInsert={(text) => nav.insertChatReference(text)}
+                {...(workspace?.profile ? { profile: workspace.profile } : {})}
+              />
+            </div>
+          ) : (
+            <p className="shrink-0 border-border/50 border-t bg-muted/20 px-2.5 py-1.5 text-2xs text-muted-foreground">
               Выберите объект, чтобы открыть исходник, историю и ссылку для чата.
             </p>
-          ) : null}
+          )}
         </>
       )}
     </div>

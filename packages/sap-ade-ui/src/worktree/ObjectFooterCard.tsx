@@ -17,7 +17,6 @@ import type { SapObjectChange } from "../core/sapRpcTypes";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
-import { SapCard } from "../core/ui/SapCard";
 import { SapCollapsible } from "../core/ui/SapCollapsible";
 import { SapKeyValue, type SapKeyValueItem } from "../core/ui/SapKeyValue";
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
@@ -118,20 +117,28 @@ export function ObjectFooterCard({
   );
 
   return (
-    <SapCard padding="sm">
-      <div className="flex min-w-0 items-center gap-1.5">
-        <SapObjectIcon type={object.type} />
-        <span className="min-w-0 flex-1 truncate font-semibold text-sm">{object.name}</span>
-        <SapBadge variant="outline">{code || "SAP"}</SapBadge>
-      </div>
-
-      <div className="mt-2 flex flex-wrap items-center justify-end gap-1">
-        {change ? (
-          <SapButton disabled={busy || !comparable} onClick={onCompare} size="sm" variant="outline">
-            Сравнить с SAP
-          </SapButton>
-        ) : null}
-        {mainAction}
+    <div className="shrink-0 border-border/60 border-t bg-card/80 p-2.5 surface-glass">
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <SapObjectIcon type={object.type} />
+          <span className="min-w-0 truncate font-mono font-semibold text-xs">{object.name}</span>
+          <SapBadge className="font-mono" size="sm" variant="outline">
+            {code || "SAP"}
+          </SapBadge>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {change ? (
+            <SapButton
+              disabled={busy || !comparable}
+              onClick={onCompare}
+              size="xs"
+              variant="outline"
+            >
+              Сравнить с SAP
+            </SapButton>
+          ) : null}
+          {mainAction}
+        </div>
       </div>
 
       <div className="mt-2">
@@ -233,11 +240,11 @@ export function ObjectFooterCard({
       </div>
 
       {metadata.length ? (
-        <div className="mt-2">
+        <div className="mt-1.5">
           <SapCollapsible title="Сведения об объекте">
             <SapKeyValue dense items={metadata} />
             {typeof recordedAt === "number" ? (
-              <p className="mt-1 text-2xs text-muted-foreground">
+              <p className="mt-1 text-2xs text-muted-foreground tabular-nums">
                 <CalendarClockIcon aria-hidden className="mr-1 inline size-3" />
                 Дата базы · {relativeTimeRu(recordedAt)}
               </p>
@@ -248,7 +255,9 @@ export function ObjectFooterCard({
 
       {canCheckout && transports.length > 1 ? (
         <div className="mt-2">
-          <span className="mb-1 block font-medium text-xs">Запрос для выгрузки</span>
+          <span className="mb-1 block font-medium text-2xs text-muted-foreground">
+            Запрос для выгрузки
+          </span>
           <SapSelect
             ariaLabel="Запрос для выгрузки"
             disabled={busy}
@@ -264,6 +273,6 @@ export function ObjectFooterCard({
           {checkoutWarnings.join(" ")}
         </SapAlert>
       ) : null}
-    </SapCard>
+    </div>
   );
 }

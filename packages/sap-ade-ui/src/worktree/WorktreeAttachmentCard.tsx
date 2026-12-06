@@ -58,13 +58,17 @@ export function AttachmentPicker({
     selectedProfileId,
   );
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto scrollbar-gutter-both p-2">
-      <SapCard padding="sm">
+    <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto scrollbar-gutter-both p-2.5">
+      <SapCard className="border-border/60 bg-card/40 dark:bg-card" padding="sm">
         <div className="flex min-w-0 items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex min-w-0 items-center gap-1.5">
-              <span className="truncate font-semibold text-sm">{name}</span>
-              {branch ? <SapBadge variant="outline">{branch}</SapBadge> : null}
+              <span className="truncate font-semibold text-xs">{name}</span>
+              {branch ? (
+                <SapBadge className="font-mono" size="sm" variant="outline">
+                  {branch}
+                </SapBadge>
+              ) : null}
             </div>
             <p className="mt-1 text-muted-foreground text-xs">
               Привяжите рабочий каталог к профилю SAP. Маршрут фиксируется за worktree.
@@ -122,6 +126,7 @@ export function AttachmentPicker({
           {searchable ? (
             <SapInput
               aria-label="Поиск профиля SAP"
+              className="h-7 rounded-md text-xs sm:h-7"
               disabled={disabled}
               onChange={(event) => onQueryChange(event.currentTarget.value)}
               placeholder="Поиск профиля"

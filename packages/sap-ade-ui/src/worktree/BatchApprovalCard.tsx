@@ -3,7 +3,6 @@ import {
   asJsonObject,
   batchStepStatus,
   batchTransport,
-  objectCountRu,
   operationName,
   proposalSummary,
   relativeTimeRu,
@@ -12,11 +11,13 @@ import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCheckbox } from "../core/ui/SapCheckbox";
+import { SapCollapsible } from "../core/ui/SapCollapsible";
 import { SapInput } from "../core/ui/SapInput";
-import { MrApprovalCard, type ApprovalMetaItem } from "./MrApprovalCard";
+import { MrApprovalCard } from "./MrApprovalCard";
 import {
   argsFileMissing,
   batchRecovery,
+  isPrdProfile,
   operationConfirmGate,
   operationTransport,
   type ApprovalProof,
@@ -27,6 +28,7 @@ export interface BatchApprovalCardProps {
   readonly profile: TargetProfile;
   readonly proof: ApprovalProof | null;
   readonly busy: boolean;
+  readonly submitting?: boolean | undefined;
   readonly checked: boolean;
   readonly uncertain?: boolean | undefined;
   readonly orphaned?: boolean | undefined;
@@ -42,6 +44,18 @@ export interface BatchApprovalCardProps {
   onCheckedChange(checked: boolean): void;
   onResolve(): void;
   onArgsFileChange?(value: string): void;
+  onOpenTransport?(number: string): void;
+}
+
+function mismatchedTarget(plan: Plan, profile: TargetProfile): TargetProfile | null {
+  const scope = plan.scope;
+  if (!scope?.system || !scope?.client) return null;
+  if (scope.system === profile.system && scope.client === profile.client) return null;
+  return { system: scope.system, client: scope.client };
+}
+
+function primaryTransportNumber(label: string): string {
+  return label.trim().split(/\s+/)[0] ?? "";
 }
 
 export function BatchApprovalCard({
@@ -49,6 +63,7 @@ export function BatchApprovalCard({
   profile,
   proof,
   busy,
+  submitting = false,
   checked,
   uncertain = false,
   orphaned = false,
@@ -64,6 +79,7 @@ export function BatchApprovalCard({
   onCheckedChange,
   onResolve,
   onArgsFileChange,
+  onOpenTransport,
 }: BatchApprovalCardProps) {
   const steps = plan.steps ?? [];
   const recovery = batchRecovery(plan);
@@ -72,6 +88,15 @@ export function BatchApprovalCard({
   const batch = batchTransport(plan);
   const { title, description } = proposalSummary(plan);
   const createdAt = plan.createdAt ? Date.parse(plan.createdAt) : Number.NaN;
+  const age = Number.isFinite(createdAt) ? relativeTimeRu(createdAt) : undefined;
+  const transportLabel = batch ?? transport;
+  const transportCode = transportLabel ? primaryTransportNumber(transportLabel) : "";
+  const mismatched = mismatchedTarget(plan, profile);
+  const prd = isPrdProfile(profile);
+  const showTarget = prd || Boolean(mismatched);
+  const isDestructive = Boolean(plan.destructiveWarning);
+  const isDangerPrimary = isDestructive || prd;
+
   const failedName = recovery.failed
     ? (recovery.failed.target?.name ?? operationName(recovery.failed.name))
     : "";
@@ -90,13 +115,6 @@ export function BatchApprovalCard({
       : "";
   const recoverable = !orphaned || routeProven;
   const argsMissing = argsFileMissing(plan, argsFile);
-  const meta: ApprovalMetaItem[] = [{ label: "Объекты", value: objectCountRu(steps.length) }];
-  if (batch ?? transport) {
-    meta.push({ label: "Запрос", value: batch ?? transport, mono: true });
-  }
-  if (Number.isFinite(createdAt)) {
-    meta.push({ label: "Создано", value: relativeTimeRu(createdAt) });
-  }
 
   return (
     <MrApprovalCard
@@ -117,44 +135,75 @@ export function BatchApprovalCard({
         ) : plan.state === "pending" && !uncertain ? (
           <>
             <SapButton
+              className="mr-auto"
               disabled={busy}
               onClick={onStartReject}
               size="xs"
-              variant="destructive-outline"
+              variant="ghost"
             >
               Отклонить
             </SapButton>
             <SapButton disabled={busy} onClick={onDiff} size="xs" variant="outline">
               Diff
             </SapButton>
-            <SapButton disabled={busy || !gate.canConfirm} onClick={onConfirm} size="xs">
+            <SapButton
+              disabled={busy || !gate.canConfirm}
+              onClick={onConfirm}
+              size="xs"
+              variant={isDangerPrimary ? "destructive" : "default"}
+            >
               Подтвердить
             </SapButton>
           </>
         ) : plan.state === "partial_stopped" ? (
           <>
+            <SapButton
+              className="mr-auto"
+              disabled={busy}
+              onClick={onCloseBatch}
+              size="xs"
+              variant="ghost"
+            >
+              Закрыть
+            </SapButton>
             {recovery.canPrepareRemaining ? (
               <SapButton disabled={busy} onClick={onPrepareRemaining} size="xs">
                 Подготовить оставшиеся ({recovery.remaining})
               </SapButton>
             ) : null}
-            <SapButton disabled={busy} onClick={onCloseBatch} size="xs" variant="ghost">
-              Закрыть
-            </SapButton>
           </>
         ) : null
       }
+      age={age}
+      danger={plan.state === "pending" && !orphaned && isDangerPrimary}
       description={description}
-      meta={meta}
       orphaned={orphaned}
       orphanedWorkspaceId={plan.scope?.workspaceId}
       planName={plan.name}
-      profile={profile}
+      profile={mismatched ?? profile}
       routeProven={routeProven}
-      showTarget
+      showTarget={showTarget}
       state={plan.state}
       stats={plan.diffStats}
+      submitting={
+        submitting
+          ? {
+              label: "Выполняется пакетная загрузка в SAP…",
+              detail: steps.length > 0 ? `Шагов: ${steps.length}` : undefined,
+            }
+          : undefined
+      }
       title={title ?? `Пакетная загрузка (${steps.length})`}
+      transportChip={
+        transportLabel
+          ? {
+              number: transportLabel,
+              ...(onOpenTransport && transportCode && transportCode !== "$TMP"
+                ? { onOpen: () => onOpenTransport(transportCode) }
+                : {}),
+            }
+          : undefined
+      }
     >
       {plan.destructiveWarning ? (
         <SapAlert title="Удаление столбцов может привести к потере данных" tone="danger">
@@ -162,29 +211,46 @@ export function BatchApprovalCard({
         </SapAlert>
       ) : null}
 
-      <ul className="flex flex-col gap-0.5">
-        {steps.slice(0, 25).map((step) => {
-          const issue = step.state === "failed_preflight" || step.state === "unknown";
-          return (
-            <li className="flex min-w-0 items-center gap-1 text-2xs" key={step.index}>
-              <span className="min-w-0 flex-1 truncate">
-                {step.index + 1}.{" "}
-                {step.target ? `${step.target.type} ${step.target.name}` : operationName(step.name)}
-              </span>
-              {!batch && step.transport ? (
-                <span className="shrink-0 font-mono text-muted-foreground">{step.transport}</span>
-              ) : null}
-              <SapBadge size="sm" variant={issue ? "warning" : "outline"}>
-                {batchStepStatus(step, steps)}
-              </SapBadge>
-            </li>
-          );
-        })}
-      </ul>
-      {steps.length > 25 ? (
-        <p className="text-2xs text-muted-foreground">
-          Показаны первые 25 шагов из {steps.length}.
-        </p>
+      {steps.length > 0 ? (
+        <SapCollapsible defaultOpen={steps.length <= 4} title={`Состав (${steps.length})`}>
+          <ul className="flex flex-col gap-0.5 rounded-md border border-border/50 bg-muted/20 p-1">
+            {steps.slice(0, 25).map((step) => {
+              const issue = step.state === "failed_preflight" || step.state === "unknown";
+              const confirmed = step.state === "confirmed";
+              return (
+                <li
+                  className="flex min-w-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-2xs"
+                  key={step.index}
+                >
+                  <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+                    {step.index + 1}.
+                  </span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-foreground">
+                    {step.target
+                      ? `${step.target.type} ${step.target.name}`
+                      : operationName(step.name)}
+                  </span>
+                  {!batch && step.transport ? (
+                    <span className="shrink-0 font-mono text-muted-foreground">
+                      {step.transport}
+                    </span>
+                  ) : null}
+                  <SapBadge
+                    size="sm"
+                    variant={issue ? "warning" : confirmed ? "success" : "outline"}
+                  >
+                    {batchStepStatus(step, steps)}
+                  </SapBadge>
+                </li>
+              );
+            })}
+          </ul>
+          {steps.length > 25 ? (
+            <p className="mt-1 text-2xs text-muted-foreground">
+              Показаны первые 25 шагов из {steps.length}.
+            </p>
+          ) : null}
+        </SapCollapsible>
       ) : null}
 
       {plan.state === "partial_stopped" && recovery.failed ? (
@@ -206,6 +272,7 @@ export function BatchApprovalCard({
           {plan.recoveryArgsFileRequired && onArgsFileChange ? (
             <SapInput
               aria-label="Путь к копии аргументов JSON"
+              className="h-7 rounded-md font-mono text-xs sm:h-7"
               disabled={busy}
               onChange={(event) => onArgsFileChange(event.currentTarget.value)}
               placeholder="Путь к JSON внутри worktree"
@@ -216,7 +283,7 @@ export function BatchApprovalCard({
             Сверить с SAP и CTS
           </SapButton>
           {evidence ? (
-            <pre className="max-h-40 overflow-auto scrollbar-gutter-both rounded-md bg-code p-2 font-mono text-2xs">
+            <pre className="max-h-40 overflow-auto scrollbar-gutter-both rounded-lg border border-border/60 bg-code p-2 font-mono text-2xs">
               {evidence.slice(0, 6000)}
             </pre>
           ) : null}

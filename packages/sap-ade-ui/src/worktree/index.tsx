@@ -133,8 +133,12 @@ function SapWorktreeContent({
     }
   };
 
+  const showObjectsSubBar =
+    (activeTab === "objects" || activeTab === "local") &&
+    (changedFiles > 0 || activeTab === "local");
+
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col">
+    <div className="flex h-full min-h-0 min-w-0 flex-col bg-background text-foreground">
       <WorktreeHeader
         activeTab={activeTab}
         counts={{
@@ -147,11 +151,53 @@ function SapWorktreeContent({
         onCloseTask={() => nav.setTaskCloseMode("close")}
         onFilterChange={(value) => nav.openWorktreeTab(activeTab, value)}
         onOpenHistory={() => nav.setTaskCloseMode("history")}
-        onOpenSettings={() => nav.openSettings()}
         onTabChange={(tab) => nav.openWorktreeTab(tab, "")}
-        profile={workspace.profile}
       />
       <CollisionRadarBanner collisions={data.collisions} />
+      {showObjectsSubBar ? (
+        <div
+          aria-label="Режим вкладки Объекты"
+          className="flex shrink-0 items-center justify-between gap-2 border-border/50 border-b bg-muted/20 px-2.5 py-1"
+          role="tablist"
+        >
+          <div className="inline-flex min-w-0 items-center gap-0.5 rounded-md bg-input/40 p-0.5">
+            <button
+              aria-selected={activeTab === "objects"}
+              className={`inline-flex h-5.5 cursor-pointer items-center gap-1 rounded px-2 font-medium text-2xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+                activeTab === "objects"
+                  ? "bg-background text-foreground shadow-xs/10 dark:bg-input/72"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+              onClick={() => nav.openWorktreeTab("objects", "")}
+              role="tab"
+              type="button"
+            >
+              <span>Все объекты</span>
+              {objects.length > 0 ? (
+                <span className="text-muted-foreground tabular-nums">{objects.length}</span>
+              ) : null}
+            </button>
+            <button
+              aria-selected={activeTab === "local"}
+              className={`inline-flex h-5.5 cursor-pointer items-center gap-1 rounded px-2 font-medium text-2xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+                activeTab === "local"
+                  ? "bg-background text-foreground shadow-xs/10 dark:bg-input/72"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+              onClick={() => nav.openWorktreeTab("local", "")}
+              role="tab"
+              type="button"
+            >
+              <span>Локальные правки</span>
+              {changedFiles > 0 ? (
+                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-warning/16 px-1 text-3xs text-warning-foreground tabular-nums">
+                  {changedFiles}
+                </span>
+              ) : null}
+            </button>
+          </div>
+        </div>
+      ) : null}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {renderTab(activeTab)}
       </div>

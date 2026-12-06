@@ -10,7 +10,7 @@ import type { SapApiClient } from "../core/sapApiClient";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
-import { SapInput } from "../core/ui/SapInput";
+import { SapSearchInput } from "../core/ui/SapInput";
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapPagination } from "../core/ui/SapPagination";
 import { SapSelect } from "../core/ui/SapSelect";
@@ -255,15 +255,15 @@ export function RepositorySearchTab({
           void run(mask);
         }}
       >
-        <SapInput
+        <SapSearchInput
           aria-label="Имя или маска"
-          className="min-w-0 flex-1"
+          className="h-7 min-w-0 flex-1 rounded-md text-xs sm:h-7"
           maxLength={60}
           onChange={(event) => setMask(event.currentTarget.value)}
           placeholder="Имя или маска, например cl:zcl_order"
           value={mask}
         />
-        <SapButton disabled={!trimmed} type="submit" variant="default">
+        <SapButton disabled={!trimmed} size="sm" type="submit" variant="default">
           <SearchIcon aria-hidden />
           Найти
         </SapButton>
@@ -332,7 +332,7 @@ export function RepositorySearchTab({
         />
       ) : null}
 
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-1">
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-0.5">
         <div className="flex min-w-0 flex-col gap-0.5">
           {page.map((entry) => {
             const key = `${entry.type}:${entry.name}`;
@@ -340,8 +340,8 @@ export function RepositorySearchTab({
             return (
               <div
                 className={[
-                  "flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5",
-                  selected ? "bg-accent" : "hover:bg-accent/60",
+                  "flex min-h-7 min-w-0 items-center gap-1 rounded-md px-2 py-1 transition-colors",
+                  selected ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
                 ].join(" ")}
                 key={key}
               >
@@ -352,9 +352,11 @@ export function RepositorySearchTab({
                 >
                   <SapObjectIcon type={entry.type} />
                   <span className="min-w-0 truncate font-mono text-xs">{entry.name}</span>
-                  <span className="shrink-0 text-muted-foreground text-2xs">{entry.type}</span>
+                  <span className="shrink-0 font-mono text-muted-foreground text-2xs">
+                    {entry.type}
+                  </span>
                   {entry.packageName ? (
-                    <span className="shrink-0 text-muted-foreground text-2xs">
+                    <span className="shrink-0 font-mono text-muted-foreground text-2xs">
                       {entry.packageName}
                     </span>
                   ) : null}

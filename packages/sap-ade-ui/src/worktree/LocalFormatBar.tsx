@@ -50,17 +50,17 @@ export function LocalFormatBar({
     });
 
   return (
-    <SapCard padding="sm">
+    <SapCard className="border-border/60 bg-card/60 dark:bg-card" padding="sm">
       <div className="flex min-w-0 items-center gap-1.5">
         <WandSparklesIcon aria-hidden className="size-3.5 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate text-xs">Формат ABAP · {path}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-xs">Формат ABAP · {path}</span>
         <SapButton onClick={onClose} size="xs" variant="ghost">
           Закрыть
         </SapButton>
       </div>
-      <div className="mt-2 grid grid-cols-2 gap-1">
+      <div className="mt-2 grid grid-cols-2 gap-1.5">
         <span className="flex flex-col gap-1">
-          <span className="font-medium text-2xs">Отступ</span>
+          <span className="font-medium text-2xs text-muted-foreground">Отступ</span>
           <SapSelect
             ariaLabel="Отступ форматтера"
             disabled={action.busy}
@@ -73,7 +73,7 @@ export function LocalFormatBar({
           />
         </span>
         <span className="flex flex-col gap-1">
-          <span className="font-medium text-2xs">Ключевые слова</span>
+          <span className="font-medium text-2xs text-muted-foreground">Ключевые слова</span>
           <SapSelect
             ariaLabel="Регистр ключевых слов"
             disabled={action.busy}
@@ -87,7 +87,7 @@ export function LocalFormatBar({
           />
         </span>
       </div>
-      <div className="mt-2 flex items-center justify-end gap-1">
+      <div className="mt-2 flex items-center justify-end gap-1.5">
         <SapButton
           disabled={action.busy}
           onClick={() => void format(false)}
@@ -111,7 +111,7 @@ export function LocalFormatBar({
         </SapAlert>
       ) : null}
       {result?.changed && result.diff ? (
-        <pre className="mt-2 max-h-56 overflow-auto scrollbar-gutter-both rounded-md bg-code p-2 font-mono text-2xs">
+        <pre className="mt-2 max-h-56 overflow-auto scrollbar-gutter-both rounded-lg border border-border/60 bg-code p-2 font-mono text-2xs">
           {result.diff.slice(0, 8000)}
         </pre>
       ) : null}

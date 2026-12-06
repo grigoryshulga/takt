@@ -203,10 +203,12 @@ export function ObjectActionsFooter({
     });
 
   return (
-    <div className="flex shrink-0 flex-col gap-1.5 border-border/64 border-t pt-2">
+    <div className="flex shrink-0 flex-col gap-1.5">
       <div className="flex min-w-0 items-center gap-1.5">
         <SapObjectIcon type={objectType} />
-        <SapBadge variant="outline">{objectType}</SapBadge>
+        <SapBadge className="font-mono" size="sm" variant="outline">
+          {objectType}
+        </SapBadge>
         <span className="min-w-0 truncate font-mono font-semibold text-xs">{entry.name}</span>
         {entry.description ? (
           <span className="min-w-0 flex-1 truncate text-muted-foreground text-2xs">
@@ -216,7 +218,7 @@ export function ObjectActionsFooter({
           <span className="min-w-0 flex-1" />
         )}
         {profile ? (
-          <span className="shrink-0 text-muted-foreground text-2xs">
+          <span className="shrink-0 font-mono text-muted-foreground text-2xs">
             {`${profile.system}/${profile.client}`}
           </span>
         ) : null}
