@@ -14,6 +14,7 @@ import {
   isDraftDirty,
   profileFiles,
   rebaseProfileEditor,
+  targetTone,
   validateProfileDraft,
   type BranchCatalog,
   type CredentialFiles,
@@ -36,7 +37,11 @@ import { useSapClient } from "../shell/useSapClient";
 import { AdapterSettingsCard } from "./AdapterSettingsCard";
 import { ProfileEditorForm } from "./ProfileEditorForm";
 import { ProfileListCard } from "./ProfileListCard";
-import { SecretProtectionBanner, credentialStoragePolicy } from "./SecretProtectionBanner";
+import {
+  SecretProtectionBanner,
+  credentialStoragePolicy,
+  storedCredentialsAllowed,
+} from "./SecretProtectionBanner";
 
 function messageOf(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
@@ -111,7 +116,10 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
   const [leaveConfirm, setLeaveConfirm] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [importJson, setImportJson] = useState("");
+  const [defaultProfileId, setDefaultProfileId] = useState<string | null>(null);
   const testAbort = useRef<AbortController | null>(null);
+  const catalogAbort = useRef<AbortController | null>(null);
+  const branchAbort = useRef(new Map<string, AbortController>());
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads SAP settings and the health protection status from the RPC service when the page mounts
   useEffect(() => {
@@ -150,8 +158,10 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
   }, [client, props.initialCreateProfile, props.initialProfileId]);
 
   const policy = credentialStoragePolicy(protection, snapshot?.keyringAvailable ?? false);
-  const storedAllowed =
-    policy === "allowed" || (policy === "file-fallback" && fileFallbackAccepted);
+  const isPrdDraft = editor
+    ? targetTone(`${editor.draft.system} ${editor.draft.label}`) === "danger"
+    : false;
+  const storedAllowed = storedCredentialsAllowed(policy, fileFallbackAccepted, isPrdDraft);
 
   const run = (label: string, action: () => Promise<void>) => {
     if (pending) return;
@@ -169,14 +179,24 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     })();
   };
 
-  const reloadSnapshot = async () => {
-    const next = await client.request("sap.settings", {});
-    setSnapshot(next);
-  };
-
   const refresh = () => {
+    const previous = snapshot;
+    if (!previous) return;
     run("Загружаем настройки SAP", async () => {
-      await reloadSnapshot();
+      const next = await client.request("sap.settings", {});
+      setSnapshot(next);
+      if (editor && next.revision !== previous.revision) {
+        const rebased = rebaseProfileEditor(editor, login, previous.revision, next);
+        if (rebased.error) {
+          setError(rebased.error);
+          return;
+        }
+        if (rebased.editor) setEditor(rebased.editor);
+        setMessage(
+          "Актуальные настройки загружены. Проверьте изменения в форме перед сохранением.",
+        );
+        return;
+      }
       setMessage("Актуальные настройки загружены.");
     });
   };
@@ -191,6 +211,9 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
   };
 
   const applyCatalog = (baseUrl: string) => {
+    catalogAbort.current?.abort();
+    const controller = new AbortController();
+    catalogAbort.current = controller;
     setCatalogLoading(true);
     setError("");
     void (async () => {
@@ -198,8 +221,9 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
         const result = await client.request(
           "sap.settingsCatalog",
           { refresh: true },
-          { timeoutMs: 45_000 },
+          { signal: controller.signal, timeoutMs: 45_000 },
         );
+        if (controller.signal.aborted) return;
         setCatalogTruncated(result.truncated === true);
         setEditor((current) => {
           if (!current || current.draft.baseUrl !== baseUrl) return current;
@@ -222,9 +246,14 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
           return { ...current, draft, systems: result.systems };
         });
       } catch (failure) {
-        setError(messageOf(failure, "Не удалось загрузить каталог систем."));
+        if (!controller.signal.aborted) {
+          setError(messageOf(failure, "Не удалось загрузить каталог систем."));
+        }
       } finally {
-        setCatalogLoading(false);
+        if (catalogAbort.current === controller) {
+          catalogAbort.current = null;
+          if (!controller.signal.aborted) setCatalogLoading(false);
+        }
       }
     })();
   };
@@ -240,6 +269,14 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
   };
 
   const closeEditor = () => {
+    testAbort.current?.abort();
+    testAbort.current = null;
+    setTestBusy(false);
+    catalogAbort.current?.abort();
+    catalogAbort.current = null;
+    setCatalogLoading(false);
+    for (const controller of branchAbort.current.values()) controller.abort();
+    branchAbort.current.clear();
     setEditor(null);
     setLogin(emptyLogin);
     setFieldErrors({});
@@ -260,7 +297,11 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) return;
     if (editor.credentialMode === "stored" && !storedAllowed) {
-      setError("Хранилище паролей недоступно. Выберите файлы реквизитов.");
+      setError(
+        policy === "file-fallback" && isPrdDraft
+          ? "Для PRD-профилей сохранение пароля в файл 0600 запрещено. Используйте OS Keyring, 1Password или файлы реквизитов."
+          : "Хранилище паролей недоступно. Выберите файлы реквизитов.",
+      );
       return;
     }
     run(verify ? "Проверяем чтение и сохраняем профиль" : "Сохраняем профиль SAP", async () => {
@@ -274,12 +315,23 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
         closeEditor();
         setMessage(verify ? "Профиль сохранён. Чтение подтверждено." : "Профиль сохранён.");
       } catch (failure) {
-        if (failure instanceof SapRpcError && failure.code === "rpc_error") {
+        if (failure instanceof SapRpcError) {
           const next = await client.request("sap.settings", {});
-          setSnapshot(next);
-          const rebased = rebaseProfileEditor(editor, login, snapshot.revision, next);
-          if (rebased.editor) setEditor(rebased.editor);
-          if (rebased.error) setError(rebased.error);
+          if (next.revision !== snapshot.revision) {
+            setSnapshot(next);
+            const rebased = rebaseProfileEditor(editor, login, snapshot.revision, next);
+            if (rebased.error) {
+              setError(rebased.error);
+              return;
+            }
+            if (rebased.editor) {
+              setEditor(rebased.editor);
+              setMessage(
+                "Актуальные настройки загружены. Проверьте изменения в форме перед сохранением.",
+              );
+              return;
+            }
+          }
         }
         throw failure;
       }
@@ -345,6 +397,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     run("Назначаем профиль по умолчанию", async () => {
       const next = await client.request("sap.settingsSetDefault", { profileId: profile.id });
       setSnapshot(next);
+      setDefaultProfileId(profile.id);
       setMessage(`Профиль «${profile.label}» назначен по умолчанию.`);
     });
   };
@@ -379,15 +432,29 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
 
   const loadBranches = (projectId: string) => {
     if (!projectId) return;
+    branchAbort.current.get(projectId)?.abort();
+    const controller = new AbortController();
+    branchAbort.current.set(projectId, controller);
     void (async () => {
       try {
-        const catalog = await client.request("sap.settingsBranches", { projectId });
+        const catalog = await client.request(
+          "sap.settingsBranches",
+          { projectId },
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted) return;
         setBranches((current) => ({ ...current, [projectId]: catalog }));
       } catch {
-        setBranches((current) => ({
-          ...current,
-          [projectId]: { branches: [], currentBranch: null },
-        }));
+        if (!controller.signal.aborted) {
+          setBranches((current) => ({
+            ...current,
+            [projectId]: { branches: [], currentBranch: null },
+          }));
+        }
+      } finally {
+        if (branchAbort.current.get(projectId) === controller) {
+          branchAbort.current.delete(projectId);
+        }
       }
     })();
   };
@@ -422,12 +489,14 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
           setError(result.message ?? "Проверка входа не прошла.");
         }
       } catch (failure) {
-        if (!controller.signal.aborted) {
+        if (testAbort.current === controller && !controller.signal.aborted) {
           setError(messageOf(failure, "Проверка входа не прошла."));
         }
       } finally {
-        setTestBusy(false);
-        testAbort.current = null;
+        if (testAbort.current === controller) {
+          testAbort.current = null;
+          if (!controller.signal.aborted) setTestBusy(false);
+        }
       }
     })();
   };
@@ -442,6 +511,15 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     setEditor((current) => (current ? { ...current, draft, tested: false } : current));
     setFieldErrors({});
   };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight settings tests and catalog/branch requests when the page unmounts
+  useEffect(() => {
+    return () => {
+      testAbort.current?.abort();
+      catalogAbort.current?.abort();
+      for (const controller of branchAbort.current.values()) controller.abort();
+    };
+  }, []);
 
   const recentError = error;
   const page = (
@@ -494,6 +572,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
           branches={branches}
           catalogLoading={catalogLoading}
           catalogTruncated={catalogTruncated}
+          credentialPolicy={policy}
           disabled={Boolean(pending)}
           editor={editor}
           fieldErrors={fieldErrors}
@@ -540,7 +619,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
       ) : (
         <div className="flex min-w-0 flex-col gap-2">
           <ProfileListCard
-            defaultProfileId={null}
+            defaultProfileId={defaultProfileId}
             disabled={Boolean(pending)}
             legacyCount={snapshot.legacyCount}
             legacyError={snapshot.legacyError}

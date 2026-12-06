@@ -79,7 +79,9 @@ export function SapDiffPane(props: SapDiffPaneProps) {
   }
 
   const identity = parsedState.parsed.identity;
-  const key = `${identity?.token ?? "none"}:${identity?.reviewDigest ?? ""}:${props.payload.rawText.length}`;
+  const key =
+    props.payload.contentDigest ??
+    `${props.payload.viewId ?? "none"}:${identity?.token ?? "none"}:${identity?.reviewDigest ?? ""}:${props.payload.rawText}`;
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" hidden={!props.visible}>
@@ -131,6 +133,13 @@ function DiffWorkspace({
     () => matchingFiles.filter((file) => !collapsedPaths.has(file.entry.path)),
     [collapsedPaths, matchingFiles],
   );
+  const requiredPaths = useMemo(() => parsed.files.map((file) => file.entry.path), [parsed.files]);
+  const hiddenPaths = useMemo(() => {
+    const visible = new Set(renderedFiles.map((file) => file.entry.path));
+    return new Set(
+      parsed.files.map((file) => file.entry.path).filter((path) => !visible.has(path)),
+    );
+  }, [parsed.files, renderedFiles]);
   const blocks = useMemo(
     () =>
       renderedFiles.flatMap((file) =>
@@ -149,16 +158,23 @@ function DiffWorkspace({
       ? selectedPath
       : (matchingFiles[0]?.entry.path ?? null);
 
+  const scrollToFile = useCallback(
+    (path: string) => {
+      const fileIndex = parsed.files.findIndex((file) => file.entry.path === path);
+      if (fileIndex < 0) return;
+      document.getElementById(`sap-diff-file-${fileIndex}`)?.scrollIntoView({ block: "start" });
+    },
+    [parsed.files],
+  );
+
   const goToBlock = useCallback(
     (index: number) => {
       setActiveHunk(index);
       const path = blocks[index]?.path;
       if (!path) return;
-      const fileIndex = renderedFiles.findIndex((file) => file.entry.path === path);
-      const target = document.getElementById(`sap-diff-file-${Math.max(fileIndex, 0)}`);
-      target?.scrollIntoView({ block: "start" });
+      scrollToFile(path);
     },
-    [blocks, renderedFiles],
+    [blocks, scrollToFile],
   );
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -212,17 +228,23 @@ function DiffWorkspace({
         ) : null}
       </div>
 
-      <SapDiffApprovalBar
-        approval={parsed.approval}
-        busy={provenance.busy}
-        gate={provenance.gate}
-        message={provenance.message}
-        onApprove={provenance.approve}
-        onReject={provenance.reject}
-        outcome={provenance.outcome}
-        stale={provenance.stale}
-        uncertain={provenance.uncertain}
-      />
+      {parsed.approval ? (
+        <SapDiffApprovalBar
+          approval={parsed.approval}
+          busy={provenance.busy}
+          gate={provenance.gate}
+          message={provenance.message}
+          onApprove={provenance.approve}
+          onReject={provenance.reject}
+          outcome={provenance.outcome}
+          stale={provenance.stale}
+          uncertain={provenance.uncertain}
+        />
+      ) : (
+        <div className="shrink-0 px-2 pt-2">
+          <SapAlert tone="info">Сравнение доступно только для просмотра.</SapAlert>
+        </div>
+      )}
 
       {parsed.document.warnings.length > 0 ? (
         <div className="shrink-0 px-2 pt-2">
@@ -290,8 +312,9 @@ function DiffWorkspace({
                 next.delete(path);
                 return next;
               });
+              scrollToFile(path);
               const firstBlock = blocks.findIndex((block) => block.path === path);
-              if (firstBlock >= 0) goToBlock(firstBlock);
+              if (firstBlock >= 0) setActiveHunk(firstBlock);
             }}
             onToggleCollapse={(path) =>
               setCollapsedPaths((current) => {
@@ -308,10 +331,13 @@ function DiffWorkspace({
         <SapDiffCodeView
           className={cn(parsed.files.length > 1 ? "pl-2" : undefined)}
           expandContext={expandContext}
-          files={renderedFiles.map((file) => ({ fileDiff: file.metadata, path: file.entry.path }))}
+          files={parsed.files.map((file) => ({ fileDiff: file.metadata, path: file.entry.path }))}
+          hiddenPaths={hiddenPaths}
           layout={effectiveLayout}
           lineNumbers={lineNumbers}
           onRendered={provenance.markRendered}
+          requiredPaths={requiredPaths}
+          reviewDetails={parsed.document.reviewDetails}
           wrap={wrap}
         />
       </div>

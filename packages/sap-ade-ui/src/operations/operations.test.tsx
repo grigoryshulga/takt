@@ -1,8 +1,20 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
-import { bridgeCapabilities, bridgeStatusView, type BridgeStatus, type Tool } from "../core/models";
+import {
+  bridgeCapabilities,
+  bridgeStatusView,
+  type BridgeStatus,
+  type RecoveryPlan,
+  type Tool,
+} from "../core/models";
+import {
+  clearRenderedProofsForWorkspace,
+  getRenderedProof,
+  recordRenderedProof,
+} from "../diff/renderedProofRegistry";
 import { BridgeStatusView } from "./BridgeStatusCard";
-import { canDismissRecovery } from "./OperationsRecoveryTab";
+import { canDiscardRecovery, canDismissRecovery } from "./OperationsRecoveryTab";
+import { canConfirmPlan, canSelectPlan } from "./OperationsPlansTab";
 import { filterOperations } from "./OperationsCatalogTab";
 
 const tools: readonly Tool[] = [
@@ -47,12 +59,118 @@ describe("operations catalog", () => {
   });
 });
 
+const recoveryPlan: RecoveryPlan = {
+  id: "plan-1",
+  name: "sap_delete_object",
+  orphaned: true,
+  preview: null,
+  routeProven: true,
+  scope: { workspaceId: "workspace-1" },
+  state: "unknown",
+  summary: null,
+};
+
 describe("recovery reconciliation gate", () => {
-  it("requires both a completed SAP read and the explicit checkbox", () => {
-    expect(canDismissRecovery(null, true)).toBe(false);
-    expect(canDismissRecovery({ reads: null, token: null }, true)).toBe(false);
-    expect(canDismissRecovery({ reads: null, token: "review-token" }, false)).toBe(false);
-    expect(canDismissRecovery({ reads: null, token: "review-token" }, true)).toBe(true);
+  it("requires an orphaned, route-proven plan plus a completed read and checkbox", () => {
+    expect(canDismissRecovery(null, null, true)).toBe(false);
+    expect(canDismissRecovery(recoveryPlan, { reads: null, token: null }, true)).toBe(false);
+    expect(canDismissRecovery(recoveryPlan, { reads: null, token: "review-token" }, false)).toBe(
+      false,
+    );
+    expect(canDismissRecovery(recoveryPlan, { reads: null, token: "review-token" }, true)).toBe(
+      true,
+    );
+    expect(
+      canDismissRecovery({ ...recoveryPlan, orphaned: false }, { reads: null, token: "t" }, true),
+    ).toBe(false);
+    expect(
+      canDismissRecovery(
+        { ...recoveryPlan, routeProven: false },
+        { reads: null, token: "t" },
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      canDismissRecovery({ ...recoveryPlan, state: "pending" }, { reads: null, token: "t" }, true),
+    ).toBe(false);
+  });
+
+  it("allows discarding only an orphaned, route-proven pending plan", () => {
+    expect(canDiscardRecovery(recoveryPlan)).toBe(false);
+    expect(canDiscardRecovery({ ...recoveryPlan, state: "pending" })).toBe(true);
+    expect(canDiscardRecovery({ ...recoveryPlan, state: "pending", routeProven: false })).toBe(
+      false,
+    );
+  });
+});
+
+describe("operations rendered proof gate", () => {
+  it("requires a registered rendered proof and clears uncertainty lockout logic", () => {
+    expect(canConfirmPlan(undefined, false)).toBe(false);
+    expect(
+      canConfirmPlan(
+        {
+          canApprove: false,
+          renderedDigest: "d",
+          reviewDigest: "r",
+          token: "t",
+          workspaceId: "w",
+        },
+        false,
+      ),
+    ).toBe(false);
+    expect(
+      canConfirmPlan(
+        {
+          canApprove: true,
+          renderedDigest: "d",
+          reviewDigest: "r",
+          token: "t",
+          workspaceId: "w",
+        },
+        false,
+      ),
+    ).toBe(true);
+    expect(
+      canConfirmPlan(
+        {
+          canApprove: true,
+          renderedDigest: "d",
+          reviewDigest: "r",
+          token: "t",
+          workspaceId: "w",
+        },
+        true,
+      ),
+    ).toBe(false);
+    expect(canSelectPlan(true)).toBe(false);
+    expect(canSelectPlan(false)).toBe(true);
+  });
+
+  it("registers only approvable rendered proofs and clears them per workspace", () => {
+    expect(
+      recordRenderedProof({
+        canApprove: false,
+        renderedDigest: "digest-1",
+        reviewDigest: "review-1",
+        token: "token-1",
+        workspaceId: "workspace-1",
+      }),
+    ).toBe(false);
+    expect(getRenderedProof("workspace-1", "token-1")).toBeUndefined();
+
+    expect(
+      recordRenderedProof({
+        canApprove: true,
+        renderedDigest: "digest-2",
+        reviewDigest: "review-2",
+        token: "token-2",
+        workspaceId: "workspace-1",
+      }),
+    ).toBe(true);
+    expect(getRenderedProof("workspace-1", "token-2")?.renderedDigest).toBe("digest-2");
+    clearRenderedProofsForWorkspace("workspace-1");
+    expect(getRenderedProof("workspace-1", "token-2")).toBeUndefined();
   });
 });
 

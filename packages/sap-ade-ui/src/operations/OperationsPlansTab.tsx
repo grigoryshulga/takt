@@ -1,8 +1,9 @@
 import { CheckCircle2Icon, GitCompareArrowsIcon, RefreshCwIcon } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { SapLaneNavigation } from "../core/laneContracts";
-import type { SapApiClient } from "../core/sapApiClient";
+import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import {
+  destructiveImpact,
   hasDeferredDiff,
   operationName,
   planDescription,
@@ -10,6 +11,7 @@ import {
   planTransport,
   readDiffDocument,
   type DiffSnapshotPayload,
+  type JsonValue,
   type Plan,
   type Profile,
   type RecoveryReview,
@@ -26,18 +28,30 @@ import { SapInput } from "../core/ui/SapInput";
 import { SapKeyValue } from "../core/ui/SapKeyValue";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { cn } from "../core/ui/cn";
+import {
+  clearRenderedProof,
+  forgetPlanDiffToken,
+  getPlanDiffToken,
+  getRenderedProof,
+  rememberPlanDiffToken,
+  type RenderedDiffProof,
+} from "../diff/renderedProofRegistry";
 import { operationErrorMessage as errorMessage } from "./errorText";
 
-interface DiffProof {
-  readonly id: string;
-  readonly token: string;
-  readonly reviewDigest: string;
+interface BoundRecoveryReview {
+  readonly planId: string;
+  readonly review: RecoveryReview;
 }
 
-const storedProofs = new Map<string, DiffProof>();
+export function canConfirmPlan(
+  proof: RenderedDiffProof | null | undefined,
+  uncertain: boolean,
+): boolean {
+  return Boolean(proof?.canApprove) && !uncertain;
+}
 
-function proofKey(workspaceId: string, planId: string): string {
-  return `${workspaceId}:${planId}`;
+export function canSelectPlan(busy: boolean): boolean {
+  return !busy;
 }
 
 export function payloadFromPreview(preview: SapOperationsPreviewResult): DiffSnapshotPayload {
@@ -85,92 +99,188 @@ export function OperationsPlansTab({
   onRefresh,
 }: OperationsPlansTabProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [preview, setPreview] = useState<Plan | null>(null);
-  const [proof, setProof] = useState<DiffProof | null>(null);
+  const selectedIdRef = useRef<string | null>(null);
+  const [preview, setPreview] = useState<{ planId: string; plan: Plan } | null>(null);
+  const [uncertainIds, setUncertainIds] = useState<ReadonlySet<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [confirmDismiss, setConfirmDismiss] = useState(false);
   const [recoveryArgsFile, setRecoveryArgsFile] = useState("");
-  const [recoveryReview, setRecoveryReview] = useState<RecoveryReview | null>(null);
+  const [recoveryReview, setRecoveryReview] = useState<BoundRecoveryReview | null>(null);
   const [reconciled, setReconciled] = useState(false);
+  const mountedRef = useRef(true);
+  const actionAbort = useRef<AbortController | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight operations RPCs and stops late responses when the plans tab unmounts
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      actionAbort.current?.abort();
+    };
+  }, []);
 
   const selected = useMemo(
     () => plans?.find((plan) => plan.id === selectedId) ?? null,
     [plans, selectedId],
   );
   const effectivePreview =
-    preview && selected && preview.id === selected.id ? preview.preview : selected?.preview;
-  const deferredDiff = hasDeferredDiff(effectivePreview);
-  const reviewed = proof?.id === selected?.id;
+    preview && selected && preview.planId === selected.id ? preview.plan : selected?.preview;
+  const deferredDiff = hasDeferredDiff(effectivePreview as JsonValue | undefined);
+  const token = selected ? getPlanDiffToken(workspaceId, selected.id) : undefined;
+  const proof = selected && token ? getRenderedProof(workspaceId, token) : undefined;
+  const uncertain = Boolean(selected && uncertainIds.has(selected.id));
+  const reviewed = canConfirmPlan(proof, uncertain);
+  const boundReview =
+    recoveryReview && selected && recoveryReview.planId === selected.id
+      ? recoveryReview.review
+      : null;
 
-  const run = (action: () => Promise<void>) => {
+  const isActive = (targetPlanId: string, signal: AbortSignal) =>
+    mountedRef.current && !signal.aborted && selectedIdRef.current === targetPlanId;
+
+  const run = (action: (signal: AbortSignal) => Promise<void>) => {
     if (busy) return;
+    actionAbort.current?.abort();
+    const controller = new AbortController();
+    actionAbort.current = controller;
     setBusy(true);
     setError("");
     setMessage("");
-    void action().finally(() => setBusy(false));
+    void (async () => {
+      try {
+        await action(controller.signal);
+      } catch (failure) {
+        if (mountedRef.current && !controller.signal.aborted) {
+          setError(errorMessage(failure, "Не удалось выполнить операцию."));
+        }
+      } finally {
+        if (actionAbort.current === controller) {
+          actionAbort.current = null;
+          if (mountedRef.current) setBusy(false);
+        }
+      }
+    })();
+  };
+
+  const selectPlan = (plan: Plan) => {
+    if (!canSelectPlan(busy)) return;
+    selectedIdRef.current = plan.id;
+    setSelectedId(plan.id);
+    setPreview(null);
+    setError("");
+    setMessage("");
+    setConfirmDismiss(false);
+    setRecoveryReview(null);
+    setRecoveryArgsFile("");
+    setReconciled(false);
+  };
+
+  const addUncertain = (planId: string) => {
+    setUncertainIds((current) => {
+      const next = new Set(current);
+      next.add(planId);
+      return next;
+    });
+  };
+
+  const removeUncertain = (planId: string) => {
+    setUncertainIds((current) => {
+      if (!current.has(planId)) return current;
+      const next = new Set(current);
+      next.delete(planId);
+      return next;
+    });
   };
 
   const loadPreview = () => {
     if (!selected) return;
-    run(async () => {
+    const targetPlanId = selected.id;
+    run(async (signal) => {
       try {
         const result = await client.request(
           "sap.operations.preview",
-          { id: selected.id, workspaceId },
-          { timeoutMs: 120_000 },
+          { id: targetPlanId, workspaceId },
+          { signal, timeoutMs: 120_000 },
         );
-        setPreview(result.plan);
+        if (!isActive(targetPlanId, signal)) return;
+        setPreview({ plan: result.plan, planId: targetPlanId });
       } catch (failure) {
-        setError(errorMessage(failure, "Не удалось загрузить сравнение."));
+        if (isActive(targetPlanId, signal)) {
+          setError(errorMessage(failure, "Не удалось загрузить сравнение."));
+        }
       }
     });
   };
 
   const openDiff = () => {
     if (!selected) return;
-    run(async () => {
+    const targetPlanId = selected.id;
+    run(async (signal) => {
       try {
         const result = await client.request(
           "sap.operations.diff",
-          { id: selected.id, workspaceId },
-          { timeoutMs: 120_000 },
+          { id: targetPlanId, workspaceId },
+          { signal, timeoutMs: 120_000 },
         );
-        const payload = payloadFromPreview(result);
-        nav.openDiff(payload);
-        if (result.token && result.reviewDigest) {
-          const nextProof = {
-            id: selected.id,
-            reviewDigest: result.reviewDigest,
-            token: result.token,
-          };
-          storedProofs.set(proofKey(workspaceId, selected.id), nextProof);
-          setProof(nextProof);
-        }
+        if (!isActive(targetPlanId, signal)) return;
+        if (!result.token) throw new Error("Предпросмотр не содержит токен сравнения.");
+        rememberPlanDiffToken(workspaceId, targetPlanId, result.token);
+        nav.openDiff(payloadFromPreview(result));
       } catch (failure) {
-        setError(errorMessage(failure, "Не удалось открыть Diff SAP."));
+        if (isActive(targetPlanId, signal)) {
+          setError(errorMessage(failure, "Не удалось открыть Diff SAP."));
+        }
       }
     });
   };
 
   const confirm = () => {
-    if (!selected || !proof || proof.id !== selected.id) return;
-    run(async () => {
+    if (!selected || !token || !proof || !canConfirmPlan(proof, uncertain)) return;
+    const targetPlanId = selected.id;
+    const confirmToken = proof.token;
+    const reviewDigest = proof.reviewDigest;
+    run(async (signal) => {
       try {
-        const result = await client.request("sap.operations.confirm", {
-          confirmed: true,
-          id: selected.id,
-          reviewDigest: proof.reviewDigest,
-          token: proof.token,
-          workspaceId,
-        });
-        storedProofs.delete(proofKey(workspaceId, selected.id));
-        setProof(null);
-        setMessage(`План SAP: ${planOutcomes[result.state].label}.`);
+        const result = await client.request(
+          "sap.operations.confirm",
+          {
+            confirmed: true,
+            id: targetPlanId,
+            reviewDigest,
+            token: confirmToken,
+            workspaceId,
+          },
+          {
+            signal,
+            caller: { surface: "panel", contributionId: "operations", workspaceId },
+          },
+        );
+        if (!isActive(targetPlanId, signal)) return;
+        clearRenderedProof(workspaceId, confirmToken);
+        forgetPlanDiffToken(workspaceId, targetPlanId);
+        if (result.state === "unknown") {
+          addUncertain(targetPlanId);
+          setMessage("Итог операции неизвестен. Проверьте состояние в SAP и CTS.");
+        } else {
+          removeUncertain(targetPlanId);
+          setMessage(`План SAP: ${planOutcomes[result.state].label}.`);
+        }
         onRefresh();
       } catch (failure) {
-        setError(errorMessage(failure, "Не удалось подтвердить план."));
+        if (!isActive(targetPlanId, signal)) return;
+        clearRenderedProof(workspaceId, confirmToken);
+        forgetPlanDiffToken(workspaceId, targetPlanId);
+        const uncertainFailure =
+          !(failure instanceof SapRpcError && failure.deterministicRejection) ||
+          (failure instanceof SapRpcError && failure.reviewState === "unknown");
+        if (uncertainFailure) {
+          addUncertain(targetPlanId);
+          setMessage("Итог операции неизвестен. Проверьте состояние в SAP и CTS.");
+        } else {
+          setError(errorMessage(failure, "Не удалось подтвердить план."));
+        }
         onRefresh();
       }
     });
@@ -178,78 +288,101 @@ export function OperationsPlansTab({
 
   const dismiss = () => {
     if (!selected) return;
-    run(async () => {
+    const targetPlanId = selected.id;
+    run(async (signal) => {
       try {
-        const result = await client.request("sap.operations.dismiss", {
-          confirmed: true,
-          id: selected.id,
-          workspaceId,
-        });
-        storedProofs.delete(proofKey(workspaceId, selected.id));
+        const result = await client.request(
+          "sap.operations.dismiss",
+          { confirmed: true, id: targetPlanId, workspaceId },
+          {
+            signal,
+            caller: { surface: "panel", contributionId: "operations", workspaceId },
+          },
+        );
+        if (!isActive(targetPlanId, signal)) return;
+        if (token) clearRenderedProof(workspaceId, token);
+        forgetPlanDiffToken(workspaceId, targetPlanId);
+        removeUncertain(targetPlanId);
         setConfirmDismiss(false);
-        setProof(null);
         setMessage(`План SAP: ${planOutcomes[result.state].label}.`);
         onRefresh();
       } catch (failure) {
-        setError(errorMessage(failure, "Не удалось отклонить план."));
+        if (isActive(targetPlanId, signal)) {
+          setError(errorMessage(failure, "Не удалось отклонить план."));
+        }
       }
     });
   };
 
   const prepareRemaining = () => {
     if (!selected) return;
-    run(async () => {
+    const targetPlanId = selected.id;
+    run(async (signal) => {
       try {
         await client.request(
           "sap.operations.prepareRemaining",
-          { id: selected.id, workspaceId },
-          { timeoutMs: 120_000 },
+          { id: targetPlanId, workspaceId },
+          { signal, timeoutMs: 120_000 },
         );
+        if (!isActive(targetPlanId, signal)) return;
         setMessage("Оставшиеся шаги подготовлены.");
         onRefresh();
       } catch (failure) {
-        setError(errorMessage(failure, "Не удалось подготовить оставшиеся шаги."));
+        if (isActive(targetPlanId, signal)) {
+          setError(errorMessage(failure, "Не удалось подготовить оставшиеся шаги."));
+        }
       }
     });
   };
 
   const inspectUnknown = () => {
-    if (!selected) return;
-    run(async () => {
+    if (!selected || selected.state !== "unknown") return;
+    const targetPlanId = selected.id;
+    run(async (signal) => {
       try {
+        setRecoveryReview(null);
         setReconciled(false);
         const review = await client.request(
           "sap.operations.recovery.inspect",
           {
-            id: selected.id,
+            id: targetPlanId,
             workspaceId,
             ...(recoveryArgsFile.trim() ? { argsFile: recoveryArgsFile.trim() } : {}),
           },
-          { timeoutMs: 120_000 },
+          { signal, timeoutMs: 120_000 },
         );
-        setRecoveryReview(review);
+        if (!isActive(targetPlanId, signal)) return;
+        setRecoveryReview({ planId: targetPlanId, review });
       } catch (failure) {
-        setError(errorMessage(failure, "Не удалось сверить операцию с SAP."));
+        if (isActive(targetPlanId, signal)) {
+          setError(errorMessage(failure, "Не удалось сверить операцию с SAP."));
+        }
       }
     });
   };
 
   const dismissUnknown = () => {
-    if (!selected || !reconciled || !recoveryReview?.token) return;
-    run(async () => {
+    if (!selected || selected.state !== "unknown") return;
+    if (!boundReview?.token || !reconciled) return;
+    const targetPlanId = selected.id;
+    run(async (signal) => {
       try {
-        const result = await client.request("sap.operations.recovery.dismiss", {
-          id: selected.id,
-          reconciled: true,
-          workspaceId,
-        });
+        const result = await client.request(
+          "sap.operations.recovery.dismiss",
+          { id: targetPlanId, reconciled: true, workspaceId },
+          { signal },
+        );
+        if (!isActive(targetPlanId, signal)) return;
+        removeUncertain(targetPlanId);
         setMessage(`Сверка завершена: ${planOutcomes[result.plan.state].label}.`);
         setRecoveryReview(null);
         setReconciled(false);
         setRecoveryArgsFile("");
         onRefresh();
       } catch (failure) {
-        setError(errorMessage(failure, "Не удалось завершить сверку."));
+        if (isActive(targetPlanId, signal)) {
+          setError(errorMessage(failure, "Не удалось завершить сверку."));
+        }
       }
     });
   };
@@ -257,6 +390,10 @@ export function OperationsPlansTab({
   if (loading) {
     return <SapEmptyState compact description="Загружаем планы изменений." title="Планы SAP" />;
   }
+
+  const impact = selected ? destructiveImpact(selected) : undefined;
+  const remainingSteps = selected?.steps?.filter((step) => step.state !== "confirmed").length ?? 0;
+  const checkedSteps = selected?.steps?.filter((step) => step.state === "confirmed").length ?? 0;
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -286,20 +423,11 @@ export function OperationsPlansTab({
                   <button
                     aria-current={current ? "true" : undefined}
                     className={cn(
-                      "flex w-full min-w-0 cursor-pointer flex-col gap-1 border-border/32 border-b px-2 py-1.5 text-left outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      "flex w-full min-w-0 cursor-pointer flex-col gap-1 border-border/32 border-b px-2 py-1.5 text-left outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64",
                       current && "bg-accent",
                     )}
-                    onClick={() => {
-                      setSelectedId(plan.id);
-                      setPreview(null);
-                      setProof(storedProofs.get(proofKey(workspaceId, plan.id)) ?? null);
-                      setError("");
-                      setMessage("");
-                      setConfirmDismiss(false);
-                      setRecoveryReview(null);
-                      setRecoveryArgsFile("");
-                      setReconciled(false);
-                    }}
+                    disabled={busy}
+                    onClick={() => selectPlan(plan)}
                     type="button"
                   >
                     <span className="flex min-w-0 items-center gap-1">
@@ -337,7 +465,7 @@ export function OperationsPlansTab({
               {error}
             </SapAlert>
           ) : null}
-          {message ? <SapAlert tone="success">{message}</SapAlert> : null}
+          {message ? <SapAlert tone={uncertain ? "warning" : "success"}>{message}</SapAlert> : null}
           {!selected ? (
             <SapEmptyState
               compact
@@ -371,14 +499,35 @@ export function OperationsPlansTab({
                     {
                       label: "Объекты",
                       value: selected.steps?.length
-                        ? `${selected.steps.length} шагов`
+                        ? `${checkedSteps} из ${selected.steps.length} подтверждено`
                         : planDescription(selected),
                     },
                   ]}
                 />
-                {selected.state === "unknown" ? (
+                {selected.state === "unknown" || uncertain ? (
                   <SapAlert title="Результат требует проверки" tone="warning">
-                    Проверьте объект и запрос в SAP перед повторной подготовкой плана.
+                    Проверьте объект и запрос в SAP. Повторное подтверждение заблокировано до
+                    завершения сверки.
+                  </SapAlert>
+                ) : null}
+                {selected.destructiveWarning ? (
+                  <SapAlert title="Опасное изменение" tone="warning">
+                    {selected.destructiveWarning}
+                  </SapAlert>
+                ) : null}
+                {impact?.destructive ? (
+                  <SapAlert title="Удаление объекта" tone="danger">
+                    <span className="flex flex-col gap-1">
+                      {impact.whereUsed !== null ? (
+                        <span>Использований в SAP: {impact.whereUsed}.</span>
+                      ) : null}
+                      {impact.tableHasRows === true ? (
+                        <span>Таблица содержит строки: данные могут быть потеряны.</span>
+                      ) : null}
+                      {impact.tableUnverified ? (
+                        <span>Наличие строк в таблице не проверено.</span>
+                      ) : null}
+                    </span>
                   </SapAlert>
                 ) : null}
                 {selected.error !== undefined ? (
@@ -401,7 +550,9 @@ export function OperationsPlansTab({
                 ) : null}
                 {selected.state === "pending" && !reviewed ? (
                   <p className="text-muted-foreground text-2xs">
-                    Откройте Diff SAP, чтобы подтвердить план по проверенному снимку.
+                    {uncertain
+                      ? "Итог операции неизвестен. Проверьте состояние в SAP и CTS."
+                      : "Откройте Diff SAP и дождитесь проверки отображаемого снимка."}
                   </p>
                 ) : null}
                 <PlanPreview preview={effectivePreview ?? selected.preview} />
@@ -410,7 +561,7 @@ export function OperationsPlansTab({
                 {selected.state === "pending" ? (
                   <div className="flex flex-wrap items-center gap-1.5">
                     <SapButton
-                      disabled={busy || !reviewed}
+                      disabled={busy || !reviewed || uncertain}
                       loading={busy}
                       onClick={confirm}
                       size="sm"
@@ -452,7 +603,7 @@ export function OperationsPlansTab({
 
                 {selected.state === "partial_stopped" && selected.canPrepareRemaining ? (
                   <SapButton disabled={busy} onClick={prepareRemaining} size="sm" variant="outline">
-                    Подготовить оставшиеся ({selected.steps?.length ?? 0})
+                    Подготовить оставшиеся ({remainingSteps})
                   </SapButton>
                 ) : null}
 
@@ -483,24 +634,25 @@ export function OperationsPlansTab({
                     >
                       Сверить с SAP и CTS
                     </SapButton>
-                    {recoveryReview ? (
+                    {boundReview ? (
                       <>
                         <pre className="max-h-48 overflow-auto rounded-lg border border-border bg-muted/40 p-2 font-mono text-2xs leading-5">
-                          {JSON.stringify(
-                            recoveryReview.comparison ?? recoveryReview.reads,
-                            null,
-                            2,
-                          )}
+                          {JSON.stringify(boundReview.comparison ?? boundReview.reads, null, 2)}
                         </pre>
+                        {!boundReview.token ? (
+                          <p className="text-warning-foreground text-xs">
+                            Сверка не завершена. Повторите чтение после устранения ошибок.
+                          </p>
+                        ) : null}
                         <SapCheckbox
                           checked={reconciled}
                           description="Подтверждает, что результат операции проверен в SAP и CTS."
-                          disabled={busy || !recoveryReview.token}
+                          disabled={busy || !boundReview.token}
                           label="Результат сверен в SAP и CTS"
                           onCheckedChange={setReconciled}
                         />
                         <SapButton
-                          disabled={busy || !reconciled || !recoveryReview.token}
+                          disabled={busy || !reconciled || !boundReview.token}
                           onClick={dismissUnknown}
                           size="sm"
                           variant="outline"

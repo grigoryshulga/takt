@@ -13,7 +13,7 @@ import { SapKeyValue } from "../core/ui/SapKeyValue";
 import { SapSwitch } from "../core/ui/SapCheckbox";
 import { BridgeStatusCard } from "../operations/BridgeStatusCard";
 
-export function adapterTimeoutError(value: string): string | undefined {
+function adapterTimeoutError(value: string): string | undefined {
   if (!/^\d+$/u.test(value.trim())) {
     return `Введите целое число от 1 до ${maxTimeoutSeconds}.`;
   }
@@ -83,10 +83,11 @@ export function AdapterSettingsCard({
     setError("");
     void (async () => {
       try {
+        const trimmedExecutable = executable.trim();
         const next = await client.request("sap.settingsSetAdapter", {
           revision: snapshot.revision,
           timeoutSeconds: Number(timeoutInput),
-          ...(executable.trim() ? { executable: executable.trim() } : {}),
+          ...(trimmedExecutable !== savedExecutable ? { executable: trimmedExecutable } : {}),
         });
         onSnapshot(next);
         setTimeoutInput(String(next.timeoutSeconds));

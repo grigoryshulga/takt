@@ -4,7 +4,7 @@ import {
   parsePatchFiles,
   type FileDiffMetadata,
 } from "@pierre/diffs";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import {
   orderedDiffFiles,
@@ -17,8 +17,18 @@ import {
   type DiffSnapshotPayload,
 } from "../core/models";
 import { computeRenderedDiffDigest } from "../core/provenance";
+import {
+  clearPlanDiffTokensForWorkspace,
+  clearRenderedProof,
+  clearRenderedProofsForWorkspace,
+  prunePlanDiffTokens,
+  pruneRenderedProofs,
+  recordRenderedProof,
+} from "./renderedProofRegistry";
 
 export const uncertainDiffMessage = "Итог операции неизвестен. Проверьте состояние в SAP и CTS.";
+export const partialStoppedDiffMessage =
+  "Загрузка остановлена до изменения. Проверьте оставшиеся объекты в «Подтверждениях».";
 
 export type DiffProvenanceStatus =
   | "initial"
@@ -70,6 +80,20 @@ export interface DiffProvenanceController {
   readonly openSource: () => void;
   readonly refresh: () => void;
 }
+
+export interface DecisionTransition {
+  readonly status: "decided" | "stale" | "uncertain";
+  readonly tone?: "success" | "warning" | "danger" | undefined;
+  readonly message: string;
+  readonly settled: boolean;
+}
+
+const staleMessage =
+  "Снимок сравнения устарел. Обновите его из SAP или заново откройте предпросмотр.";
+const doneMessages: Readonly<Record<"approve" | "reject", string>> = {
+  approve: "Подтверждено в SAP.",
+  reject: "План отклонён.",
+};
 
 function normalizeDiffPath(path: string): string {
   return path.replace(/^[ab]\//u, "");
@@ -124,6 +148,9 @@ export function parseDiffPayload(payload: DiffSnapshotPayload): ParsedDiffPayloa
   const headerFiles =
     document.files.length > 0 ? document.files : normalizedFiles.map(entryFromMetadata);
   const { byPath, ordered } = orderedDiffFiles(headerFiles, normalizedFiles);
+  if (ordered.length !== normalizedFiles.length) {
+    throw new Error("Имена файлов в файле .patch и в сводке различаются.");
+  }
   const sourcesByPath = new Map(
     (document.sources ?? []).map(([path, before, after]) => [
       normalizeDiffPath(path),
@@ -153,12 +180,13 @@ export function evaluateDiffGate(input: {
   readonly rendered: boolean;
   readonly stale: boolean;
   readonly canApprove: boolean;
+  readonly hasApproval: boolean;
   readonly hasIdentity: boolean;
   readonly busy: boolean;
   readonly settled: boolean;
   readonly uncertain?: boolean | undefined;
 }): DiffGateDecision {
-  if (!input.hasIdentity) {
+  if (!input.hasIdentity || !input.hasApproval) {
     return {
       canApprove: false,
       canReject: false,
@@ -175,7 +203,7 @@ export function evaluateDiffGate(input: {
     return {
       canApprove: false,
       canReject: false,
-      reason: "Снимок сравнения устарел. Обновите его из SAP или заново откройте предпросмотр.",
+      reason: staleMessage,
     };
   }
   if (!input.rendered) {
@@ -185,43 +213,85 @@ export function evaluateDiffGate(input: {
       reason: "Проверяем отображаемый снимок сравнения.",
     };
   }
-  if (!input.canApprove) {
-    return {
-      canApprove: false,
-      canReject: false,
-      reason: "Подтверждение для этого снимка недоступно.",
-    };
-  }
   const enabled = !input.busy;
   return {
-    canApprove: enabled,
+    canApprove: input.canApprove && enabled,
     canReject: enabled,
-    reason: "",
+    reason: input.canApprove ? "" : "Подтверждение для этого снимка недоступно.",
+  };
+}
+
+export function classifyDecisionState(
+  state: string,
+  action: "approve" | "reject",
+  message?: string | undefined,
+): DecisionTransition {
+  if (state === "confirmed") {
+    return {
+      message: message ?? doneMessages[action],
+      settled: true,
+      status: "decided",
+      tone: "success",
+    };
+  }
+  if (state === "dismissed" || state === "rejected") {
+    return {
+      message: message ?? doneMessages.reject,
+      settled: true,
+      status: "decided",
+      tone: "success",
+    };
+  }
+  if (state === "partial_stopped") {
+    return {
+      message: message ?? partialStoppedDiffMessage,
+      settled: true,
+      status: "decided",
+      tone: "warning",
+    };
+  }
+  if (state === "stale") {
+    return {
+      message: message ?? staleMessage,
+      settled: false,
+      status: "stale",
+    };
+  }
+  return {
+    message: message ?? uncertainDiffMessage,
+    settled: false,
+    status: "uncertain",
+    tone: "danger",
   };
 }
 
 export function classifyDecisionError(error: unknown): {
-  readonly status: "uncertain" | "error";
+  readonly status: "stale" | "uncertain" | "error";
   readonly retryAllowed: boolean;
   readonly message: string;
 } {
-  if (error instanceof SapRpcError && !error.deterministicRejection) {
-    return { status: "uncertain", retryAllowed: false, message: uncertainDiffMessage };
+  if (error instanceof SapRpcError) {
+    if (error.reviewState === "stale") {
+      return {
+        message: error.message || staleMessage,
+        retryAllowed: false,
+        status: "stale",
+      };
+    }
+    if (error.deterministicRejection && error.reviewState !== "unknown") {
+      return {
+        message: error.message || "Не удалось выполнить действие.",
+        retryAllowed: true,
+        status: "error",
+      };
+    }
   }
   return {
-    status: "error",
-    retryAllowed: true,
-    message:
-      error instanceof Error && error.message ? error.message : "Не удалось выполнить действие.",
+    message: uncertainDiffMessage,
+    retryAllowed: false,
+    status: "uncertain",
   };
 }
-
-const staleMessage =
-  "Снимок сравнения устарел. Обновите его из SAP или заново откройте предпросмотр.";
-const doneMessages: Readonly<Record<"approve" | "reject", string>> = {
-  approve: "Подтверждено в SAP.",
-  reject: "План отклонён.",
-};
 
 export interface UseDiffProvenanceOptions {
   readonly workspaceId: string;
@@ -246,15 +316,47 @@ export function useDiffProvenance({
   const [sourceBusy, setSourceBusy] = useState<"openSource" | "refresh" | null>(null);
   const [reportedStale, setReportedStale] = useState(false);
   const startedRef = useRef(false);
+  const mountedRef = useRef(true);
+  const lifecycleRef = useRef<AbortController | null>(null);
   const identity = parsed.identity;
 
+  const ensureController = useCallback((): AbortController => {
+    if (!lifecycleRef.current) lifecycleRef.current = new AbortController();
+    return lifecycleRef.current;
+  }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds the component lifetime to in-flight SAP diff RPCs and clears rendered proofs on SAP change events
+  useEffect(() => {
+    mountedRef.current = true;
+    const controller = lifecycleRef.current ?? new AbortController();
+    lifecycleRef.current = controller;
+    pruneRenderedProofs(workspaceId);
+    prunePlanDiffTokens(workspaceId);
+    const unsubscribe = client.subscribeEvents((event) => {
+      if (event.topic !== "sap.operations.changed" && event.topic !== "sap.binding.changed") {
+        return;
+      }
+      if (event.workspaceId && event.workspaceId !== workspaceId) return;
+      clearRenderedProofsForWorkspace(workspaceId);
+      clearPlanDiffTokensForWorkspace(workspaceId);
+    });
+    return () => {
+      mountedRef.current = false;
+      controller.abort();
+      unsubscribe();
+    };
+  }, [client, workspaceId]);
+
   const markRendered = useCallback(() => {
-    if (startedRef.current || !identity) return;
+    if (startedRef.current || !identity || !parsed.approval) return;
+    const controller = ensureController();
+    if (controller.signal.aborted) return;
     startedRef.current = true;
     setStatus("verifying");
     void (async () => {
       try {
         const digest = await computeRenderedDiffDigest(parsed.rawText);
+        if (!mountedRef.current || controller.signal.aborted) return;
         const result = await client.request(
           "sap.diff.rendered",
           {
@@ -263,11 +365,24 @@ export function useDiffProvenance({
             reviewDigest: identity.reviewDigest,
             renderedDigest: digest,
           },
-          { caller: { surface: "editor", contributionId: "sap-diff", workspaceId } },
+          {
+            signal: controller.signal,
+            caller: { surface: "editor", contributionId: "sap-diff", workspaceId },
+          },
         );
+        if (!mountedRef.current || controller.signal.aborted) return;
         if (result.state === "confirmed") {
           setRenderedDigest(digest);
           setStatus("ready");
+          if (parsed.approval?.canApprove === true && !parsed.stale) {
+            recordRenderedProof({
+              canApprove: true,
+              renderedDigest: digest,
+              reviewDigest: identity.reviewDigest,
+              token: identity.token,
+              workspaceId,
+            });
+          }
         } else if (result.state === "stale") {
           setStatus("stale");
           setMessage(result.message ?? staleMessage);
@@ -276,6 +391,7 @@ export function useDiffProvenance({
           setMessage(result.message ?? "Не удалось проверить отображаемый снимок сравнения.");
         }
       } catch (error) {
+        if (!mountedRef.current || controller.signal.aborted) return;
         setStatus("error");
         setMessage(
           error instanceof Error && error.message
@@ -284,11 +400,21 @@ export function useDiffProvenance({
         );
       }
     })();
-  }, [client, identity, parsed.rawText, workspaceId]);
+  }, [
+    client,
+    ensureController,
+    identity,
+    parsed.approval,
+    parsed.rawText,
+    parsed.stale,
+    workspaceId,
+  ]);
 
   const decide = useCallback(
     (action: "approve" | "reject") => {
       if (!identity || !renderedDigest) return;
+      const controller = ensureController();
+      if (controller.signal.aborted) return;
       setBusy(true);
       setOutcome(null);
       void (async () => {
@@ -302,38 +428,51 @@ export function useDiffProvenance({
               renderedDigest,
               confirmed: true,
             },
-            { caller: { surface: "editor", contributionId: "sap-diff", workspaceId } },
+            {
+              signal: controller.signal,
+              caller: { surface: "editor", contributionId: "sap-diff", workspaceId },
+            },
           );
-          if (result.state === "confirmed") {
+          if (!mountedRef.current || controller.signal.aborted) return;
+          const transition = classifyDecisionState(result.state, action, result.message);
+          if (transition.status === "decided") {
             setStatus("decided");
-            setOutcome({ tone: "success", message: result.message ?? doneMessages[action] });
-            onDecisionSettled?.();
-          } else if (result.state === "stale") {
+            setOutcome({ message: transition.message, tone: transition.tone ?? "success" });
+            clearRenderedProof(workspaceId, identity.token);
+            if (transition.settled) onDecisionSettled?.();
+          } else if (transition.status === "stale") {
             setStatus("stale");
-            setMessage(result.message ?? staleMessage);
+            setMessage(transition.message);
+            clearRenderedProof(workspaceId, identity.token);
           } else {
             setStatus("uncertain");
-            setMessage(result.message ?? uncertainDiffMessage);
+            setMessage(transition.message);
+            clearRenderedProof(workspaceId, identity.token);
           }
         } catch (error) {
+          if (!mountedRef.current || controller.signal.aborted) return;
           const failure = classifyDecisionError(error);
-          if (failure.retryAllowed) {
+          setMessage(failure.message);
+          if (failure.status === "stale") {
+            setStatus("stale");
+          } else if (failure.retryAllowed) {
             setStatus("error");
-            setMessage(failure.message);
           } else {
             setStatus("uncertain");
-            setMessage(failure.message);
+            clearRenderedProof(workspaceId, identity.token);
           }
         } finally {
-          setBusy(false);
+          if (mountedRef.current) setBusy(false);
         }
       })();
     },
-    [client, identity, onDecisionSettled, renderedDigest, workspaceId],
+    [client, ensureController, identity, onDecisionSettled, renderedDigest, workspaceId],
   );
 
   const openSource = useCallback(() => {
     if (!identity || sourceBusy) return;
+    const controller = ensureController();
+    if (controller.signal.aborted) return;
     setSourceBusy("openSource");
     void (async () => {
       try {
@@ -345,10 +484,12 @@ export function useDiffProvenance({
             reviewDigest: identity.reviewDigest,
           },
           {
+            signal: controller.signal,
             timeoutMs: 120_000,
             caller: { surface: "editor", contributionId: "sap-diff", workspaceId },
           },
         );
+        if (!mountedRef.current || controller.signal.aborted) return;
         if (result.state === "stale") {
           setReportedStale(true);
           setMessage(result.message ?? staleMessage);
@@ -357,17 +498,20 @@ export function useDiffProvenance({
         const path = result.path ?? parsed.document.path;
         if (result.state === "confirmed" && path) nav.openLocalFile(path);
       } catch (error) {
+        if (!mountedRef.current || controller.signal.aborted) return;
         setMessage(
           error instanceof Error && error.message ? error.message : "Не удалось открыть исходник.",
         );
       } finally {
-        setSourceBusy(null);
+        if (mountedRef.current && !controller.signal.aborted) setSourceBusy(null);
       }
     })();
-  }, [client, identity, nav, parsed.document.path, sourceBusy, workspaceId]);
+  }, [client, ensureController, identity, nav, parsed.document.path, sourceBusy, workspaceId]);
 
   const refresh = useCallback(() => {
     if (!identity || sourceBusy) return;
+    const controller = ensureController();
+    if (controller.signal.aborted) return;
     setSourceBusy("refresh");
     void (async () => {
       try {
@@ -379,40 +523,43 @@ export function useDiffProvenance({
             reviewDigest: identity.reviewDigest,
           },
           {
+            signal: controller.signal,
             timeoutMs: 120_000,
             caller: { surface: "editor", contributionId: "sap-diff", workspaceId },
           },
         );
-        if (result.state === "confirmed") {
-          setReportedStale(true);
-          setStatus("stale");
-          setMessage(result.message ?? "Открыто обновлённое сравнение.");
-        } else {
-          setReportedStale(true);
-          setStatus("stale");
-          setMessage(result.message ?? staleMessage);
-        }
+        if (!mountedRef.current || controller.signal.aborted) return;
+        setReportedStale(true);
+        setStatus("stale");
+        setMessage(
+          result.state === "confirmed"
+            ? (result.message ?? "Открыто обновлённое сравнение.")
+            : (result.message ?? staleMessage),
+        );
+        clearRenderedProof(workspaceId, identity.token);
       } catch (error) {
+        if (!mountedRef.current || controller.signal.aborted) return;
         setMessage(
           error instanceof Error && error.message
             ? error.message
             : "Не удалось обновить сравнение.",
         );
       } finally {
-        setSourceBusy(null);
+        if (mountedRef.current && !controller.signal.aborted) setSourceBusy(null);
       }
     })();
-  }, [client, identity, sourceBusy, workspaceId]);
+  }, [client, ensureController, identity, sourceBusy, workspaceId]);
 
   const stale = parsed.stale || reportedStale;
   const settled = status === "decided";
   const gate = evaluateDiffGate({
-    rendered: renderedDigest !== null,
-    stale: stale || status === "stale",
-    canApprove: parsed.approval?.canApprove === true,
-    hasIdentity: Boolean(identity),
     busy,
+    canApprove: parsed.approval?.canApprove === true,
+    hasApproval: Boolean(parsed.approval),
+    hasIdentity: Boolean(identity),
+    rendered: renderedDigest !== null,
     settled,
+    stale: stale || status === "stale",
     uncertain: status === "uncertain",
   });
   const statusMessage =

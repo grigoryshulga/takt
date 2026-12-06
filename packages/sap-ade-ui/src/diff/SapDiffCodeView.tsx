@@ -1,6 +1,6 @@
 import type { FileDiffMetadata, ThemesType } from "@pierre/diffs";
-import { FileDiff } from "@pierre/diffs/react";
-import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
+import { FileDiff, type FileDiffOptions } from "@pierre/diffs/react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { cn } from "../core/ui/cn";
 
 const diffThemes: ThemesType = {
@@ -19,6 +19,8 @@ const diffUnsafeCss = `
 }
 `;
 
+type BaseDiffOptions = Omit<FileDiffOptions<undefined, undefined>, "onPostRender">;
+
 function subscribeTheme(onStoreChange: () => void): () => void {
   if (typeof document === "undefined") return () => {};
   const observer = new MutationObserver(onStoreChange);
@@ -28,11 +30,46 @@ function subscribeTheme(onStoreChange: () => void): () => void {
 
 function getThemeSnapshot(): "dark" | "light" {
   if (typeof document === "undefined") return "dark";
-  return document.documentElement.classList.contains("light") ? "light" : "dark";
+  return document.documentElement.classList.contains("dark") ? "dark" : "light";
+}
+
+export interface DiffRenderTracker {
+  readonly complete: boolean;
+  readonly renderedPaths: ReadonlySet<string>;
+  add(path: string): boolean;
+}
+
+export function createDiffRenderTracker(requiredPaths: readonly string[]): DiffRenderTracker {
+  const required = new Set(requiredPaths);
+  const rendered = new Set<string>();
+  let complete = required.size === 0;
+  return {
+    add(path: string): boolean {
+      if (complete) return false;
+      rendered.add(path);
+      if ([...required].every((item) => rendered.has(item))) {
+        complete = true;
+        return true;
+      }
+      return false;
+    },
+    get complete() {
+      return complete;
+    },
+    get renderedPaths() {
+      return rendered;
+    },
+  };
 }
 
 export interface SapDiffCodeViewProps {
-  readonly files: readonly { readonly path: string; readonly fileDiff: FileDiffMetadata }[];
+  readonly files: readonly {
+    readonly path: string;
+    readonly fileDiff: FileDiffMetadata;
+  }[];
+  readonly requiredPaths: readonly string[];
+  readonly hiddenPaths: ReadonlySet<string>;
+  readonly reviewDetails?: string | undefined;
   readonly layout: "split" | "unified";
   readonly wrap: boolean;
   readonly lineNumbers: boolean;
@@ -41,8 +78,40 @@ export interface SapDiffCodeViewProps {
   readonly className?: string | undefined;
 }
 
+interface DiffRowProps {
+  readonly baseOptions: BaseDiffOptions;
+  readonly file: { readonly path: string; readonly fileDiff: FileDiffMetadata };
+  readonly hidden: boolean;
+  readonly index: number;
+  readonly onRenderedPath: (path: string) => void;
+}
+
+function DiffRow({ baseOptions, file, hidden, index, onRenderedPath }: DiffRowProps) {
+  const options = useMemo<FileDiffOptions<undefined, undefined>>(
+    () => ({
+      ...baseOptions,
+      onPostRender: (_node, _instance, phase) => {
+        if (phase !== "unmount") onRenderedPath(file.path);
+      },
+    }),
+    [baseOptions, file.path, onRenderedPath],
+  );
+  return (
+    <section
+      className="min-w-0 overflow-hidden rounded-lg border border-border bg-card"
+      hidden={hidden}
+      id={`sap-diff-file-${index}`}
+    >
+      <FileDiff fileDiff={file.fileDiff} options={options} />
+    </section>
+  );
+}
+
 export function SapDiffCodeView({
   files,
+  requiredPaths,
+  hiddenPaths,
+  reviewDetails,
   layout,
   wrap,
   lineNumbers,
@@ -55,55 +124,73 @@ export function SapDiffCodeView({
     getThemeSnapshot,
     () => "dark",
   );
-  const renderedRef = useRef(0);
+  const tracker = useMemo(() => createDiffRenderTracker(requiredPaths), [requiredPaths]);
+  const trackerRef = useRef(tracker);
   const notifiedRef = useRef(false);
 
-  const handlePostRender = useCallback(() => {
-    if (notifiedRef.current) return;
-    renderedRef.current += 1;
-    if (renderedRef.current >= files.length) {
-      notifiedRef.current = true;
-      onRendered();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- signals that a metadata-only diff committed before asking the hook to hash it
+  useEffect(() => {
+    trackerRef.current = tracker;
+    notifiedRef.current = false;
+    if (requiredPaths.length === 0) {
+      queueMicrotask(() => onRendered());
     }
-  }, [files.length, onRendered]);
+  }, [onRendered, requiredPaths, tracker]);
 
-  const options = useMemo(
+  const handleRenderedPath = useCallback(
+    (path: string) => {
+      if (notifiedRef.current) return;
+      if (trackerRef.current.add(path)) {
+        notifiedRef.current = true;
+        onRendered();
+      }
+    },
+    [onRendered],
+  );
+
+  const baseOptions = useMemo<BaseDiffOptions>(
     () => ({
       diffStyle: layout,
       theme: diffThemes,
       themeType,
-      preferredHighlighter: "highlights" as const,
-      overflow: wrap ? ("wrap" as const) : ("scroll" as const),
+      preferredHighlighter: "highlights",
+      overflow: wrap ? "wrap" : "scroll",
       disableLineNumbers: !lineNumbers,
       expandUnchanged: expandContext,
       expansionLineCount: 20,
-      lineDiffType: "word" as const,
-      diffIndicators: "classic" as const,
-      onPostRender: (_node: HTMLElement, _instance: unknown, phase: string) => {
-        if (phase !== "unmount") handlePostRender();
-      },
+      lineDiffType: "word",
+      diffIndicators: "classic",
       unsafeCSS: diffUnsafeCss,
     }),
-    [expandContext, handlePostRender, layout, lineNumbers, themeType, wrap],
+    [expandContext, layout, lineNumbers, themeType, wrap],
   );
 
   return (
     <div
       className={cn("flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-2", className)}
     >
-      {files.length === 0 ? (
-        <p className="p-3 text-muted-foreground text-xs">
-          В выбранных файлах нет текстовых изменений.
-        </p>
+      {requiredPaths.length === 0 ? (
+        <div className="min-w-0 rounded-lg border border-border bg-card p-3">
+          {reviewDetails ? (
+            <pre className="overflow-auto whitespace-pre-wrap font-mono text-2xs leading-5">
+              {reviewDetails}
+            </pre>
+          ) : (
+            <p className="text-muted-foreground text-xs">
+              В этом сравнении нет текстовых файлов. Проверьте сводку и подтвердите операцию.
+            </p>
+          )}
+        </div>
       ) : (
         files.map((file, index) => (
-          <section
-            className="min-w-0 overflow-hidden rounded-lg border border-border bg-card"
-            id={`sap-diff-file-${index}`}
+          <DiffRow
+            baseOptions={baseOptions}
+            file={file}
+            hidden={hiddenPaths.has(file.path)}
+            index={index}
             key={file.path}
-          >
-            <FileDiff fileDiff={file.fileDiff} options={options} />
-          </section>
+            onRenderedPath={handleRenderedPath}
+          />
         ))
       )}
     </div>

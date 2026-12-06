@@ -1,8 +1,14 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
-import type { SapSecretProtection } from "../core/sapRpcTypes";
+import type { SapSecretProtection, SapSettingsSnapshot } from "../core/sapRpcTypes";
+import type { SettingsEditor } from "../core/models";
 import { validAdapterTimeout } from "./AdapterSettingsCard";
-import { SecretProtectionBanner, credentialStoragePolicy } from "./SecretProtectionBanner";
+import {
+  SecretProtectionBanner,
+  credentialStoragePolicy,
+  storedCredentialsAllowed,
+} from "./SecretProtectionBanner";
+import { ProfileEditorForm } from "./ProfileEditorForm";
 
 const noop = () => {};
 
@@ -24,9 +30,16 @@ describe("secret protection policy", () => {
     expect(credentialStoragePolicy({ backend: "none", protected: false }, false)).toBe("blocked");
   });
 
-  it("falls back to the keyring flag when the health status is absent", () => {
+  it("fails closed when the health status is absent and the keyring is unavailable", () => {
     expect(credentialStoragePolicy(undefined, true)).toBe("allowed");
-    expect(credentialStoragePolicy(undefined, false)).toBe("file-fallback");
+    expect(credentialStoragePolicy(undefined, false)).toBe("blocked");
+  });
+
+  it("blocks stored credentials for PRD profiles under the 0600 fallback", () => {
+    expect(storedCredentialsAllowed("file-fallback", true, false)).toBe(true);
+    expect(storedCredentialsAllowed("file-fallback", true, true)).toBe(false);
+    expect(storedCredentialsAllowed("file-fallback", false, false)).toBe(false);
+    expect(storedCredentialsAllowed("blocked", true, false)).toBe(false);
   });
 });
 
@@ -72,5 +85,78 @@ describe("adapter timeout", () => {
     expect(validAdapterTimeout("1")).toBe(true);
     expect(validAdapterTimeout("300")).toBe(true);
     expect(validAdapterTimeout("301")).toBe(false);
+  });
+});
+
+const snapshot: SapSettingsSnapshot = {
+  defaultGit: null,
+  keyringAvailable: false,
+  legacyCount: 0,
+  legacyError: null,
+  projects: [],
+  projectsTruncated: false,
+  profiles: [],
+  revision: 1,
+  timeoutSeconds: 45,
+};
+
+const prdEditor: SettingsEditor = {
+  credentialMode: "stored",
+  draft: {
+    baseUrl: "https://sap.example.com",
+    client: "100",
+    git: null,
+    label: "PRD клиент",
+    system: "PRD",
+  },
+  files: { passwordFile: "", userFile: "" },
+  fromOutside: false,
+  manual: true,
+  systems: null,
+  tested: false,
+};
+
+describe("profile editor secret fields", () => {
+  it("renders the password as a password field and blocks PRD file fallback", () => {
+    const html = renderToStaticMarkup(
+      <ProfileEditorForm
+        branchSearch=""
+        branches={{}}
+        catalogLoading={false}
+        catalogTruncated={false}
+        credentialPolicy="file-fallback"
+        disabled={false}
+        editor={prdEditor}
+        fieldErrors={{}}
+        login={{ password: "secret", user: "DEVELOPER" }}
+        onBack={noop}
+        onBranchSearchChange={noop}
+        onCancelTest={noop}
+        onCredentialModeChange={noop}
+        onDelete={noop}
+        onDraftChange={noop}
+        onDuplicate={noop}
+        onFilesChange={noop}
+        onLoadBranches={noop}
+        onLoadCatalog={noop}
+        onLoginChange={noop}
+        onManualChange={noop}
+        onNamespacesChange={noop}
+        onProjectSearchChange={noop}
+        onSave={noop}
+        onSystemSearchChange={noop}
+        onTest={noop}
+        projectSearch=""
+        snapshot={snapshot}
+        storedAllowed={false}
+        systemSearch=""
+        testBusy
+      />,
+    );
+    expect(html).toContain('type="password"');
+    expect(html).toMatch(/autocomplete="new-password"/iu);
+    expect(html).toMatch(/autocomplete="username"/iu);
+    expect(html).toContain("Для PRD-профилей сохранение пароля в файл 0600 запрещено");
+    expect(html).toContain("Отменить проверку");
   });
 });

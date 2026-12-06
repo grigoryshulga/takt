@@ -1,5 +1,5 @@
 import { WorkflowIcon } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapOperationsPaneProps } from "../core/laneContracts";
 import type { Plan, Tool } from "../core/models";
 import type { OperationsTab } from "../core/sapStore";
@@ -12,6 +12,12 @@ import { BridgeStatusCard } from "./BridgeStatusCard";
 import { OperationsCatalogTab } from "./OperationsCatalogTab";
 import { OperationsPlansTab } from "./OperationsPlansTab";
 import { OperationsRecoveryTab } from "./OperationsRecoveryTab";
+import {
+  clearPlanDiffTokensForWorkspace,
+  clearRenderedProofsForWorkspace,
+  prunePlanDiffTokens,
+  pruneRenderedProofs,
+} from "../diff/renderedProofRegistry";
 import { operationErrorMessage as errorMessage } from "./errorText";
 
 export function SapOperationsPane(props: SapOperationsPaneProps) {
@@ -21,41 +27,71 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
   const [plans, setPlans] = useState<readonly Plan[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
+  const refreshAbort = useRef<AbortController | null>(null);
+  const catalogAbort = useRef<AbortController | null>(null);
 
   if (seenInitialTab !== props.initialTab) {
     setSeenInitialTab(props.initialTab);
     if (props.initialTab) setTab(props.initialTab);
   }
 
-  const loadList = useCallback(
-    async (signal?: AbortSignal) => {
-      const list = await props.client.request(
-        "sap.operations.list",
-        { workspaceId: props.workspaceId },
-        { signal },
-      );
-      setPlans(list.plans);
-    },
-    [props.client, props.workspaceId],
-  );
-
   const refreshPlans = useCallback(() => {
+    refreshAbort.current?.abort();
+    const controller = new AbortController();
+    refreshAbort.current = controller;
     setRefreshing(true);
     void (async () => {
       try {
-        await loadList();
+        const list = await props.client.request(
+          "sap.operations.list",
+          { workspaceId: props.workspaceId },
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted) return;
+        setPlans(list.plans);
         setLoadError("");
       } catch (error) {
-        setLoadError(errorMessage(error, "Не удалось загрузить планы."));
+        if (!controller.signal.aborted) {
+          setLoadError(errorMessage(error, "Не удалось загрузить планы."));
+        }
       } finally {
-        setRefreshing(false);
+        if (refreshAbort.current === controller) {
+          refreshAbort.current = null;
+          setRefreshing(false);
+        }
       }
     })();
-  }, [loadList]);
+  }, [props.client, props.workspaceId]);
+
+  const loadCatalog = useCallback(() => {
+    catalogAbort.current?.abort();
+    const controller = new AbortController();
+    catalogAbort.current = controller;
+    void (async () => {
+      try {
+        const result = await props.client.request(
+          "sap.operations.catalog",
+          { workspaceId: props.workspaceId },
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted) return;
+        setCatalog(result.tools);
+        setLoadError("");
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setLoadError(errorMessage(error, "Не удалось загрузить каталог операций."));
+        }
+      } finally {
+        if (catalogAbort.current === controller) catalogAbort.current = null;
+      }
+    })();
+  }, [props.client, props.workspaceId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the SAP operations catalog and plans from the RPC service when the lane opens
   useEffect(() => {
     const controller = new AbortController();
+    pruneRenderedProofs(props.workspaceId);
+    prunePlanDiffTokens(props.workspaceId);
     void (async () => {
       try {
         const [catalogResult, plansResult] = await Promise.all([
@@ -86,11 +122,23 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the SAP operations WebSocket topic and reloads plans when the server reports a change
   useEffect(() => {
     return props.client.subscribeEvents((event) => {
-      if (event.topic !== "sap.operations.changed") return;
+      if (event.topic !== "sap.operations.changed" && event.topic !== "sap.binding.changed") {
+        return;
+      }
       if (event.workspaceId && event.workspaceId !== props.workspaceId) return;
+      clearRenderedProofsForWorkspace(props.workspaceId);
+      clearPlanDiffTokensForWorkspace(props.workspaceId);
       refreshPlans();
     });
   }, [props.client, props.workspaceId, refreshPlans]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight operations refreshes when the lane unmounts
+  useEffect(() => {
+    return () => {
+      refreshAbort.current?.abort();
+      catalogAbort.current?.abort();
+    };
+  }, []);
 
   if (!props.workspace) {
     return (
@@ -141,7 +189,14 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {loadError ? (
           <div className="shrink-0 p-2">
-            <SapButton onClick={refreshPlans} size="xs" variant="outline">
+            <SapButton
+              onClick={() => {
+                if (catalog === null) loadCatalog();
+                refreshPlans();
+              }}
+              size="xs"
+              variant="outline"
+            >
               Повторить
             </SapButton>
             <span className="ml-2 text-error-foreground text-xs">{loadError}</span>

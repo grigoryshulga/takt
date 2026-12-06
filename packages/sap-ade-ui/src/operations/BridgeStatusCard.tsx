@@ -1,5 +1,5 @@
 import { PackageIcon, RefreshCwIcon, WrenchIcon } from "lucide-react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import {
   bridgeCapabilities,
@@ -141,59 +141,84 @@ export function BridgeStatusCard({
   className,
 }: BridgeStatusCardProps) {
   const [status, setStatus] = useState<SapBridgeStatusResult | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [installOpen, setInstallOpen] = useState(false);
   const [transport, setTransport] = useState("");
   const [manualTransport, setManualTransport] = useState(false);
+  const mountedRef = useRef(true);
+  const actionAbort = useRef<AbortController | null>(null);
 
   const fetchStatus = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal: AbortSignal, autoTransport: boolean) => {
       try {
         const result = await client.request("sap.bridge.status", { workspaceId }, { signal });
-        if (signal?.aborted) return;
+        if (!mountedRef.current || signal.aborted) return;
         setStatus(result);
         const first = transportsOf(result)[0];
-        if (first) setTransport(first);
+        if (autoTransport && first) setTransport(first);
         setError("");
       } catch (failure) {
-        if (!signal?.aborted) {
+        if (mountedRef.current && !signal.aborted) {
           setError(errorMessage(failure, "Не удалось получить статус SAP Bridge."));
         }
       } finally {
-        if (!signal?.aborted) setLoading(false);
+        if (mountedRef.current && !signal.aborted) setLoading(false);
       }
     },
     [client, workspaceId],
   );
 
-  const load = useCallback(
-    (signal?: AbortSignal) => {
-      setLoading(true);
-      setError("");
-      void fetchStatus(signal);
-    },
-    [fetchStatus],
-  );
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the ZMCP_BRIDGE status from the SAP RPC service when the card mounts
-  useEffect(() => {
+  const load = useCallback(() => {
+    actionAbort.current?.abort();
     const controller = new AbortController();
-    const timer = setTimeout(() => {
-      void fetchStatus(controller.signal);
-    }, 0);
+    actionAbort.current = controller;
+    setLoading(true);
+    setError("");
+    void fetchStatus(controller.signal, !manualTransport && !transport.trim()).finally(() => {
+      if (actionAbort.current === controller) actionAbort.current = null;
+    });
+  }, [fetchStatus, manualTransport, transport]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the ZMCP_BRIDGE status from the SAP RPC service when the card mounts and aborts it on unmount
+  useEffect(() => {
+    mountedRef.current = true;
+    const controller = new AbortController();
+    void client
+      .request("sap.bridge.status", { workspaceId }, { signal: controller.signal })
+      .then(
+        (result) => {
+          if (!mountedRef.current || controller.signal.aborted) return;
+          setStatus(result);
+          const first = transportsOf(result)[0];
+          if (first) setTransport(first);
+          setError("");
+        },
+        (failure: unknown) => {
+          if (mountedRef.current && !controller.signal.aborted) {
+            setError(errorMessage(failure, "Не удалось получить статус SAP Bridge."));
+          }
+        },
+      )
+      .finally(() => {
+        if (mountedRef.current && !controller.signal.aborted) setLoading(false);
+      });
     return () => {
-      clearTimeout(timer);
+      mountedRef.current = false;
       controller.abort();
+      actionAbort.current?.abort();
     };
-  }, [fetchStatus]);
+  }, [client, workspaceId]);
 
   const view = status ? bridgeStatusView(status) : null;
   const transports = status ? transportsOf(status) : [];
 
   const prepareInstall = () => {
     if (loading) return;
+    actionAbort.current?.abort();
+    const controller = new AbortController();
+    actionAbort.current = controller;
     setLoading(true);
     setError("");
     setMessage("");
@@ -205,13 +230,14 @@ export function BridgeStatusCard({
             workspaceId,
             ...(transport.trim() ? { transport: transport.trim().toUpperCase() } : {}),
           },
-          { timeoutMs: 120_000 },
+          { signal: controller.signal, timeoutMs: 120_000 },
         );
         const diff = await client.request(
           "sap.operations.diff",
           { id: prepared.plan.id, workspaceId },
-          { timeoutMs: 120_000 },
+          { signal: controller.signal, timeoutMs: 120_000 },
         );
+        if (!mountedRef.current || controller.signal.aborted) return;
         if (onOpenDiff) {
           onOpenDiff(payloadFromPreview(diff));
         } else {
@@ -219,9 +245,12 @@ export function BridgeStatusCard({
         }
         setInstallOpen(false);
       } catch (failure) {
-        setError(errorMessage(failure, "Не удалось подготовить установку моста."));
+        if (mountedRef.current && !controller.signal.aborted) {
+          setError(errorMessage(failure, "Не удалось подготовить установку моста."));
+        }
       } finally {
-        setLoading(false);
+        if (actionAbort.current === controller) actionAbort.current = null;
+        if (mountedRef.current && !controller.signal.aborted) setLoading(false);
       }
     })();
   };
@@ -230,7 +259,7 @@ export function BridgeStatusCard({
     <SapCard className={className} padding="sm">
       <SapCardHeader
         actions={
-          <SapButton disabled={loading} onClick={() => load()} size="xs" variant="ghost">
+          <SapButton disabled={loading} onClick={load} size="xs" variant="ghost">
             <RefreshCwIcon aria-hidden className={loading ? "animate-spin" : undefined} />
             Обновить
           </SapButton>

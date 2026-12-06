@@ -1,4 +1,5 @@
 import { CopyIcon, RefreshCwIcon, SaveIcon, Trash2Icon } from "lucide-react";
+import type { InputHTMLAttributes } from "react";
 import type { SapSettingsSnapshot } from "../core/sapRpcTypes";
 import {
   applySelectedSystem,
@@ -9,6 +10,7 @@ import {
   routeLabel,
   selectLimit,
   systemKey,
+  targetTone,
   verificationLabels,
   visibleOptions,
   type BranchCatalog,
@@ -27,6 +29,7 @@ import { SapCard, SapCardHeader } from "../core/ui/SapCard";
 import { SapCollapsible } from "../core/ui/SapCollapsible";
 import { SapField, SapInput, SapSearchInput } from "../core/ui/SapInput";
 import { SapSelect } from "../core/ui/SapSelect";
+import type { CredentialStoragePolicy } from "./SecretProtectionBanner";
 
 const credentialModes = [
   { label: "Хранилище ОС", value: "stored" },
@@ -47,6 +50,7 @@ export interface ProfileEditorFormProps {
   readonly branchSearch: string;
   readonly branches: Readonly<Record<string, BranchCatalog>>;
   readonly storedAllowed: boolean;
+  readonly credentialPolicy: CredentialStoragePolicy;
   readonly onBack: () => void;
   readonly onDraftChange: (draft: SettingsDraft) => void;
   readonly onManualChange: (manual: boolean) => void;
@@ -67,31 +71,37 @@ export interface ProfileEditorFormProps {
 }
 
 function DraftInput({
+  autoComplete,
   disabled,
   error,
   label,
   maxLength,
   onChange,
   placeholder,
+  type,
   value,
 }: {
+  readonly autoComplete?: string | undefined;
   readonly disabled: boolean;
   readonly error?: string | undefined;
   readonly label: string;
   readonly maxLength?: number | undefined;
   readonly onChange: (value: string) => void;
   readonly placeholder?: string | undefined;
+  readonly type?: InputHTMLAttributes<HTMLInputElement>["type"] | undefined;
   readonly value: string;
 }) {
   return (
     <SapField error={error} label={label}>
       <SapInput
         aria-label={label}
+        autoComplete={autoComplete}
         disabled={disabled}
         invalid={Boolean(error)}
         maxLength={maxLength}
         onChange={(event) => onChange(event.currentTarget.value)}
         placeholder={placeholder}
+        type={type}
         value={value}
       />
     </SapField>
@@ -225,6 +235,7 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
     branchSearch,
     branches,
     storedAllowed,
+    credentialPolicy,
   } = props;
   const original = editor.original;
   const draft = editor.draft;
@@ -252,7 +263,10 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
     !changedCredentials &&
     !grantsNamespaceAccess(editor);
   const shouldVerify = editor.tested || !canKeepVerification;
-  const saveNeedsStorage = !storedAllowed && editor.credentialMode === "stored";
+  const isPrdDraft = targetTone(`${draft.system} ${draft.label}`) === "danger";
+  const prdFileFallbackBlocked = credentialPolicy === "file-fallback" && isPrdDraft;
+  const effectiveStoredAllowed = storedAllowed && !prdFileFallbackBlocked;
+  const saveNeedsStorage = !effectiveStoredAllowed && editor.credentialMode === "stored";
   const unchangedVerified =
     original?.verification === "verified" && !editor.tested && !isDraftDirty(editor, login);
   const gitLoading = Boolean(draft.git && branches[draft.git.projectId] === undefined);
@@ -428,7 +442,7 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
             }
             options={credentialModes.map((mode) => ({
               ...mode,
-              disabled: mode.value === "stored" && !storedAllowed,
+              disabled: mode.value === "stored" && !effectiveStoredAllowed,
             }))}
             value={editor.credentialMode}
           />
@@ -459,17 +473,22 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
         ) : (
           <div className="flex min-w-0 flex-col gap-2">
             <DraftInput
+              autoComplete="username"
               disabled={disabled}
               error={fieldErrors.user}
               label="Логин"
+              maxLength={256}
               onChange={(value) => props.onLoginChange({ ...login, user: value })}
               value={login.user}
             />
             <DraftInput
+              autoComplete="new-password"
               disabled={disabled}
               error={fieldErrors.password}
               label="Пароль"
+              maxLength={4096}
               onChange={(value) => props.onLoginChange({ ...login, password: value })}
+              type="password"
               value={login.password}
             />
             {original?.credentialMode === "stored" ? (
@@ -480,7 +499,12 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
           </div>
         )}
 
-        {saveNeedsStorage ? (
+        {prdFileFallbackBlocked ? (
+          <SapAlert title="PRD и файл 0600 несовместимы" tone="danger">
+            Для PRD-профилей сохранение пароля в файл 0600 запрещено. Используйте OS Keyring,
+            1Password или файлы реквизитов.
+          </SapAlert>
+        ) : saveNeedsStorage ? (
           <SapAlert title="Хранилище паролей недоступно" tone="warning">
             Выберите файлы реквизитов или включите разрешение на файл 0600 для не-PRD профилей.
           </SapAlert>
@@ -510,7 +534,8 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
 
         <div className="flex flex-wrap items-center justify-end gap-1.5">
           <SapButton
-            disabled={disabled || saveNeedsStorage}
+            disabled={disabled || saveNeedsStorage || testBusy}
+            loading={testBusy}
             onClick={props.onTest}
             size="sm"
             variant="outline"

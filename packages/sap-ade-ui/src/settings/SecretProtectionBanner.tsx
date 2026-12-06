@@ -24,7 +24,17 @@ export function credentialStoragePolicy(
   }
   if (backend === "none") return "blocked";
   if (backend === "file-0600") return "file-fallback";
-  return keyringAvailable ? "allowed" : "file-fallback";
+  return keyringAvailable ? "allowed" : "blocked";
+}
+
+export function storedCredentialsAllowed(
+  policy: CredentialStoragePolicy,
+  fileFallbackAccepted: boolean,
+  isPrdDraft: boolean,
+): boolean {
+  return (
+    policy === "allowed" || (policy === "file-fallback" && fileFallbackAccepted && !isPrdDraft)
+  );
 }
 
 export interface SecretProtectionBannerProps {
@@ -44,7 +54,7 @@ export function SecretProtectionBanner({
 }: SecretProtectionBannerProps) {
   const policy = credentialStoragePolicy(protection, keyringAvailable);
   const backend = protection?.backend;
-  const label = backend ? backendLabels[backend] : keyringAvailable ? "OS Keyring" : "Файл 0600";
+  const label = backend ? backendLabels[backend] : keyringAvailable ? "OS Keyring" : "Нет данных";
   if (policy === "allowed") {
     return (
       <SapAlert

@@ -1,5 +1,5 @@
 import { PlayIcon } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import {
   buildArgumentInput,
@@ -112,6 +112,8 @@ export function OperationsCatalogTab({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<{ name: string; data: JsonValue } | null>(null);
+  const mountedRef = useRef(true);
+  const actionAbort = useRef<AbortController | null>(null);
   const catalog = tools ?? [];
   const available = useMemo(
     () => filterOperations(catalog, group, query, draft.name),
@@ -119,8 +121,20 @@ export function OperationsCatalogTab({
   );
   const selected = catalog.find((tool) => tool.name === draft.name);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight catalog operation when the tab unmounts
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      actionAbort.current?.abort();
+    };
+  }, []);
+
   const execute = (tool: Tool) => {
     if (busy) return;
+    actionAbort.current?.abort();
+    const controller = new AbortController();
+    actionAbort.current = controller;
     setBusy(true);
     setError("");
     setResult(null);
@@ -129,17 +143,26 @@ export function OperationsCatalogTab({
         const input = { workspaceId, tool: tool.name, ...buildArgumentInput(tool, draft) };
         if (isReadTool(tool)) {
           const data = await client.request("sap.operations.read", input, {
+            signal: controller.signal,
             timeoutMs: 120_000,
           });
+          if (!mountedRef.current || controller.signal.aborted) return;
           setResult({ data, name: operationName(tool.name) });
         } else {
-          await client.request("sap.operations.prepare", input, { timeoutMs: 120_000 });
+          await client.request("sap.operations.prepare", input, {
+            signal: controller.signal,
+            timeoutMs: 120_000,
+          });
+          if (!mountedRef.current || controller.signal.aborted) return;
           onPrepared();
         }
       } catch (failure) {
-        setError(errorMessage(failure, "Не удалось выполнить операцию SAP."));
+        if (mountedRef.current && !controller.signal.aborted) {
+          setError(errorMessage(failure, "Не удалось выполнить операцию SAP."));
+        }
       } finally {
-        setBusy(false);
+        if (actionAbort.current === controller) actionAbort.current = null;
+        if (mountedRef.current) setBusy(false);
       }
     })();
   };

@@ -4,8 +4,10 @@ import { writeDiffDocument, type DiffDocumentMetadata } from "../core/models";
 import { SapRpcError } from "../core/sapApiClient";
 import {
   classifyDecisionError,
+  classifyDecisionState,
   evaluateDiffGate,
   parseDiffPayload,
+  partialStoppedDiffMessage,
   uncertainDiffMessage,
 } from "./useDiffProvenance";
 
@@ -93,6 +95,7 @@ describe("diff provenance", () => {
     const locked = evaluateDiffGate({
       busy: false,
       canApprove: true,
+      hasApproval: true,
       hasIdentity: true,
       rendered: false,
       settled: false,
@@ -104,6 +107,7 @@ describe("diff provenance", () => {
     const unlocked = evaluateDiffGate({
       busy: false,
       canApprove: true,
+      hasApproval: true,
       hasIdentity: true,
       rendered: true,
       settled: false,
@@ -117,6 +121,7 @@ describe("diff provenance", () => {
     const stale = evaluateDiffGate({
       busy: false,
       canApprove: true,
+      hasApproval: true,
       hasIdentity: true,
       rendered: true,
       settled: false,
@@ -142,6 +147,7 @@ describe("diff provenance", () => {
     const gate = evaluateDiffGate({
       busy: false,
       canApprove: true,
+      hasApproval: true,
       hasIdentity: true,
       rendered: true,
       settled: false,
@@ -162,5 +168,90 @@ describe("diff provenance", () => {
     );
     expect(rejected.status).toBe("error");
     expect(rejected.retryAllowed).toBe(true);
+  });
+});
+
+describe("diff provenance decisions", () => {
+  it("keeps reject available when the snapshot cannot be approved", () => {
+    const gate = evaluateDiffGate({
+      busy: false,
+      canApprove: false,
+      hasApproval: true,
+      hasIdentity: true,
+      rendered: true,
+      settled: false,
+      stale: false,
+    });
+    expect(gate.canApprove).toBe(false);
+    expect(gate.canReject).toBe(true);
+    expect(gate.reason).toContain("недоступно");
+  });
+
+  it("classifies reject and partial_stopped states as settled", () => {
+    expect(classifyDecisionState("dismissed", "reject")).toMatchObject({
+      settled: true,
+      status: "decided",
+      tone: "success",
+    });
+    expect(classifyDecisionState("rejected", "reject")).toMatchObject({
+      settled: true,
+      status: "decided",
+      tone: "success",
+    });
+    expect(classifyDecisionState("partial_stopped", "approve")).toMatchObject({
+      message: partialStoppedDiffMessage,
+      settled: true,
+      status: "decided",
+      tone: "warning",
+    });
+    expect(classifyDecisionState("unknown", "approve")).toMatchObject({
+      message: uncertainDiffMessage,
+      settled: false,
+      status: "uncertain",
+    });
+  });
+
+  it("classifies stale errors and fails closed for non-SAP errors", () => {
+    const stale = classifyDecisionError(
+      new SapRpcError({
+        deterministicRejection: true,
+        httpStatus: 409,
+        message: "Снимок устарел",
+        reviewState: "stale",
+      }),
+    );
+    expect(stale).toMatchObject({ retryAllowed: false, status: "stale" });
+
+    const unknown = classifyDecisionError(
+      new SapRpcError({
+        deterministicRejection: true,
+        httpStatus: 409,
+        message: "Состояние неизвестно",
+        reviewState: "unknown",
+      }),
+    );
+    expect(unknown).toMatchObject({
+      message: uncertainDiffMessage,
+      retryAllowed: false,
+      status: "uncertain",
+    });
+
+    expect(classifyDecisionError(new Error("socket dropped"))).toMatchObject({
+      message: uncertainDiffMessage,
+      retryAllowed: false,
+      status: "uncertain",
+    });
+  });
+
+  it("rejects a patch whose file names disagree with the summary", () => {
+    const only = metadata.files[0]!;
+    expect(() =>
+      parseDiffPayload({
+        ...metadata,
+        files: [only],
+        rawText: writeDiffDocument({ ...metadata, files: [only] }, patch),
+        state: "confirmed",
+      }),
+    ).toThrow("Имена файлов в файле .patch и в сводке различаются.");
   });
 });

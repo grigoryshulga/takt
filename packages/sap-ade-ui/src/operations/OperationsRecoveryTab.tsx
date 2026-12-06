@@ -1,5 +1,5 @@
 import { HistoryIcon, RefreshCwIcon } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { RecoveryPlan, RecoveryReview } from "../core/models";
 import { planDescription, planOutcomes, operationName } from "../core/models";
@@ -14,19 +14,33 @@ import { SapKeyValue } from "../core/ui/SapKeyValue";
 import { cn } from "../core/ui/cn";
 import { operationErrorMessage as errorMessage } from "./errorText";
 
+interface BoundRecoveryReview {
+  readonly planId: string;
+  readonly review: RecoveryReview;
+}
+
 export function canDismissRecovery(
+  plan: RecoveryPlan | null | undefined,
   review: RecoveryReview | null | undefined,
   reconciled: boolean,
 ): boolean {
-  return Boolean(review?.token) && reconciled;
+  return Boolean(
+    plan?.orphaned && plan.routeProven && plan.state !== "pending" && review?.token && reconciled,
+  );
+}
+
+export function canDiscardRecovery(plan: RecoveryPlan | null | undefined): boolean {
+  return Boolean(plan?.orphaned && plan.routeProven && plan.state === "pending");
 }
 
 function RecoveryRow({
   current,
+  disabled,
   onSelect,
   plan,
 }: {
   readonly current: boolean;
+  readonly disabled: boolean;
   readonly onSelect: () => void;
   readonly plan: RecoveryPlan;
 }) {
@@ -35,9 +49,10 @@ function RecoveryRow({
       <button
         aria-current={current ? "true" : undefined}
         className={cn(
-          "flex w-full min-w-0 cursor-pointer flex-col gap-1 border-border/32 border-b px-2 py-1.5 text-left outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "flex w-full min-w-0 cursor-pointer flex-col gap-1 border-border/32 border-b px-2 py-1.5 text-left outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64",
           current && "bg-accent",
         )}
+        disabled={disabled}
         onClick={onSelect}
         type="button"
       >
@@ -65,109 +80,165 @@ export interface OperationsRecoveryTabProps {
 export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecoveryTabProps) {
   const [plans, setPlans] = useState<readonly RecoveryPlan[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [review, setReview] = useState<RecoveryReview | null>(null);
+  const selectedIdRef = useRef<string | null>(null);
+  const [review, setReview] = useState<BoundRecoveryReview | null>(null);
   const [argsFile, setArgsFile] = useState("");
   const [reconciled, setReconciled] = useState(false);
   const [discardConfirmed, setDiscardConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const mountedRef = useRef(true);
+  const actionAbort = useRef<AbortController | null>(null);
+  const loadAbort = useRef<AbortController | null>(null);
 
-  const load = useCallback(
-    (signal?: AbortSignal) => {
-      void (async () => {
-        try {
-          const result = await client.request(
-            "sap.operations.recovery.list",
-            { workspaceId },
-            { signal },
-          );
-          if (signal?.aborted) return;
-          setPlans(result.plans);
-          setError("");
-        } catch (failure) {
-          if (!signal?.aborted) {
-            setError(errorMessage(failure, "Не удалось загрузить журнал восстановления."));
-          }
-        }
-      })();
-    },
-    [client, workspaceId],
-  );
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the cross-worktree recovery journal from the SAP RPC service when the tab opens
-  useEffect(() => {
+  const load = useCallback(() => {
+    loadAbort.current?.abort();
     const controller = new AbortController();
-    load(controller.signal);
-    return () => controller.abort();
+    loadAbort.current = controller;
+    void (async () => {
+      try {
+        const result = await client.request(
+          "sap.operations.recovery.list",
+          { workspaceId },
+          { signal: controller.signal },
+        );
+        if (!mountedRef.current || controller.signal.aborted) return;
+        setPlans(result.plans);
+        setError("");
+      } catch (failure) {
+        if (mountedRef.current && !controller.signal.aborted) {
+          setError(errorMessage(failure, "Не удалось загрузить журнал восстановления."));
+        }
+      } finally {
+        if (loadAbort.current === controller) loadAbort.current = null;
+      }
+    })();
+  }, [client, workspaceId]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the recovery journal from the SAP RPC service and aborts it when the tab unmounts
+  useEffect(() => {
+    mountedRef.current = true;
+    load();
+    return () => {
+      mountedRef.current = false;
+      loadAbort.current?.abort();
+      actionAbort.current?.abort();
+    };
   }, [load]);
 
   const selected = plans?.find((plan) => plan.id === selectedId) ?? null;
   const proven = plans?.filter((plan) => plan.routeProven) ?? [];
   const unproven = plans?.filter((plan) => !plan.routeProven) ?? [];
+  const boundReview = review && selected && review.planId === selected.id ? review.review : null;
 
-  const run = (action: () => Promise<void>) => {
+  const isActive = (targetPlanId: string, signal: AbortSignal) =>
+    mountedRef.current && !signal.aborted && selectedIdRef.current === targetPlanId;
+
+  const run = (action: (signal: AbortSignal) => Promise<void>) => {
     if (busy) return;
+    actionAbort.current?.abort();
+    const controller = new AbortController();
+    actionAbort.current = controller;
     setBusy(true);
     setError("");
     setMessage("");
-    void action().finally(() => setBusy(false));
+    void (async () => {
+      try {
+        await action(controller.signal);
+      } catch (failure) {
+        if (mountedRef.current && !controller.signal.aborted) {
+          setError(errorMessage(failure, "Не удалось выполнить сверку."));
+        }
+      } finally {
+        if (actionAbort.current === controller) {
+          actionAbort.current = null;
+          if (mountedRef.current) setBusy(false);
+        }
+      }
+    })();
+  };
+
+  const selectPlan = (plan: RecoveryPlan) => {
+    if (busy) return;
+    selectedIdRef.current = plan.id;
+    setSelectedId(plan.id);
+    setReview(null);
+    setReconciled(false);
+    setArgsFile("");
+    setDiscardConfirmed(false);
+    setError("");
+    setMessage("");
   };
 
   const inspect = () => {
-    if (!selected) return;
-    run(async () => {
+    if (!selected || !selected.orphaned || !selected.routeProven) return;
+    const targetPlanId = selected.id;
+    run(async (signal) => {
       try {
+        setReview(null);
         setReconciled(false);
         const result = await client.request(
           "sap.operations.recovery.inspect",
           {
-            id: selected.id,
+            id: targetPlanId,
             workspaceId,
             ...(argsFile.trim() ? { argsFile: argsFile.trim() } : {}),
           },
-          { timeoutMs: 120_000 },
+          { signal, timeoutMs: 120_000 },
         );
-        setReview(result);
+        if (!isActive(targetPlanId, signal)) return;
+        setReview({ planId: targetPlanId, review: result });
       } catch (failure) {
-        setError(errorMessage(failure, "Не удалось сверить операцию с SAP."));
+        if (isActive(targetPlanId, signal)) {
+          setError(errorMessage(failure, "Не удалось сверить операцию с SAP."));
+        }
       }
     });
   };
 
   const dismiss = () => {
-    if (!selected || !canDismissRecovery(review, reconciled)) return;
-    run(async () => {
+    if (!selected || !boundReview || !canDismissRecovery(selected, boundReview, reconciled)) return;
+    const targetPlanId = selected.id;
+    run(async (signal) => {
       try {
-        await client.request("sap.operations.recovery.dismiss", {
-          id: selected.id,
-          reconciled: true,
-          workspaceId,
-        });
+        await client.request(
+          "sap.operations.recovery.dismiss",
+          { id: targetPlanId, reconciled: true, workspaceId },
+          { signal },
+        );
+        if (!isActive(targetPlanId, signal)) return;
         setMessage("Сверка завершена. Блокировка записи снята.");
         setReview(null);
         setReconciled(false);
         setArgsFile("");
         load();
       } catch (failure) {
-        setError(errorMessage(failure, "Не удалось завершить сверку."));
+        if (isActive(targetPlanId, signal)) {
+          setError(errorMessage(failure, "Не удалось завершить сверку."));
+        }
       }
     });
   };
 
   const discard = () => {
-    if (!selected || !discardConfirmed) return;
-    run(async () => {
+    if (!selected || !canDiscardRecovery(selected) || !discardConfirmed) return;
+    const targetPlanId = selected.id;
+    run(async (signal) => {
       try {
-        await client.request("sap.operations.recovery.discard", {
-          id: selected.id,
-          workspaceId,
-        });
+        await client.request(
+          "sap.operations.recovery.discard",
+          { id: targetPlanId, workspaceId },
+          { signal },
+        );
+        if (!isActive(targetPlanId, signal)) return;
         setMessage("Неотправленный план удалён.");
         setDiscardConfirmed(false);
         load();
       } catch (failure) {
-        setError(errorMessage(failure, "Не удалось удалить неотправленный план."));
+        if (isActive(targetPlanId, signal)) {
+          setError(errorMessage(failure, "Не удалось удалить неотправленный план."));
+        }
       }
     });
   };
@@ -176,7 +247,7 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <div className="flex shrink-0 items-center gap-1 border-border/64 border-b px-2 py-1.5">
         <span className="min-w-0 flex-1 font-medium text-xs">Восстановление и сверка</span>
-        <SapButton disabled={busy} onClick={() => load()} size="xs" variant="ghost">
+        <SapButton disabled={busy} onClick={load} size="xs" variant="ghost">
           <RefreshCwIcon aria-hidden className={busy ? "animate-spin" : undefined} />
           Обновить
         </SapButton>
@@ -203,14 +274,9 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
                     {proven.map((plan) => (
                       <RecoveryRow
                         current={plan.id === selected?.id}
+                        disabled={busy}
                         key={plan.id}
-                        onSelect={() => {
-                          setSelectedId(plan.id);
-                          setReview(null);
-                          setReconciled(false);
-                          setArgsFile("");
-                          setDiscardConfirmed(false);
-                        }}
+                        onSelect={() => selectPlan(plan)}
                         plan={plan}
                       />
                     ))}
@@ -226,14 +292,9 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
                     {unproven.map((plan) => (
                       <RecoveryRow
                         current={plan.id === selected?.id}
+                        disabled={busy}
                         key={plan.id}
-                        onSelect={() => {
-                          setSelectedId(plan.id);
-                          setReview(null);
-                          setReconciled(false);
-                          setArgsFile("");
-                          setDiscardConfirmed(false);
-                        }}
+                        onSelect={() => selectPlan(plan)}
                         plan={plan}
                       />
                     ))}
@@ -299,7 +360,7 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
                       onCheckedChange={setDiscardConfirmed}
                     />
                     <SapButton
-                      disabled={busy || !discardConfirmed}
+                      disabled={busy || !discardConfirmed || !canDiscardRecovery(selected)}
                       onClick={discard}
                       size="sm"
                       variant="destructive"
@@ -332,12 +393,12 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
                     >
                       Сверить с SAP и CTS
                     </SapButton>
-                    {review ? (
+                    {boundReview ? (
                       <>
                         <pre className="max-h-48 overflow-auto rounded-lg border border-border bg-muted/40 p-2 font-mono text-2xs leading-5">
-                          {JSON.stringify(review.comparison ?? review.reads, null, 2)}
+                          {JSON.stringify(boundReview.comparison ?? boundReview.reads, null, 2)}
                         </pre>
-                        {!review.token ? (
+                        {!boundReview.token ? (
                           <p className="text-warning-foreground text-xs">
                             Сверка не завершена. Повторите чтение после устранения ошибок.
                           </p>
@@ -345,12 +406,12 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
                         <SapCheckbox
                           checked={reconciled}
                           description="Подтверждает, что результат операции проверен в SAP и CTS."
-                          disabled={busy || !review.token}
+                          disabled={busy || !boundReview.token}
                           label="Результат сверен в SAP и CTS"
                           onCheckedChange={setReconciled}
                         />
                         <SapButton
-                          disabled={busy || !canDismissRecovery(review, reconciled)}
+                          disabled={busy || !canDismissRecovery(selected, boundReview, reconciled)}
                           onClick={dismiss}
                           size="sm"
                           variant="outline"
