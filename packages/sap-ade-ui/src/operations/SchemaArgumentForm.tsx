@@ -16,6 +16,9 @@ export interface SchemaArgumentFormProps {
   readonly onChange: (draft: Draft) => void;
 }
 
+const compactSelectClass = "[&_select]:h-7 [&_select]:rounded-md [&_select]:text-xs";
+const compactInputClass = "h-7 rounded-md text-xs sm:h-7";
+
 function defaultValueLabel(value: JsonValue | undefined): string | undefined {
   if (value === undefined) return undefined;
   return typeof value === "string" ? value : JSON.stringify(value);
@@ -51,6 +54,7 @@ function ArgumentField({
       <SapField hint={schema.description} label={label}>
         <SapSelect
           ariaLabel={label}
+          className={compactSelectClass}
           disabled={disabled}
           onValueChange={onChange}
           options={[{ label: required ? "Выберите значение" : "Не задано", value: "" }, ...options]}
@@ -64,6 +68,7 @@ function ArgumentField({
       <SapField hint={schema.description ?? `${name} · JSON`} label={label}>
         <SapTextarea
           aria-label={label}
+          className="rounded-md bg-code font-mono text-xs"
           disabled={disabled}
           mono
           onChange={(event) => onChange(event.currentTarget.value)}
@@ -80,6 +85,7 @@ function ArgumentField({
     <SapField hint={schema.description} label={label}>
       <SapInput
         aria-label={label}
+        className={compactInputClass}
         disabled={disabled}
         maxLength={schema.maxLength}
         onChange={(event) => onChange(event.currentTarget.value)}
@@ -100,6 +106,7 @@ export function SchemaArgumentForm({ tool, draft, disabled, onChange }: SchemaAr
       <SapField label="Источник аргументов">
         <SapSelect
           ariaLabel="Источник аргументов"
+          className={compactSelectClass}
           disabled={disabled}
           onValueChange={(value) => onChange({ ...draft, fromFile: value === "file" })}
           options={[
@@ -113,6 +120,7 @@ export function SchemaArgumentForm({ tool, draft, disabled, onChange }: SchemaAr
         <SapField hint="Путь относительно корня worktree." label="Путь к JSON-файлу">
           <SapInput
             aria-label="Путь к JSON-файлу"
+            className={`${compactInputClass} font-mono`}
             disabled={disabled}
             onChange={(event) => onChange({ ...draft, path: event.currentTarget.value })}
             placeholder="sap/operation.json"

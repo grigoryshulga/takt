@@ -18,6 +18,7 @@ import { SapCollapsible } from "../core/ui/SapCollapsible";
 import { SapInput } from "../core/ui/SapInput";
 import { SapKeyValue } from "../core/ui/SapKeyValue";
 import { SapSelect } from "../core/ui/SapSelect";
+import { cn } from "../core/ui/cn";
 import { operationErrorMessage as errorMessage } from "./errorText";
 import { payloadFromPreview } from "./OperationsPlansTab";
 
@@ -35,7 +36,7 @@ export function BridgeStatusView({
   children,
 }: BridgeStatusViewProps) {
   return (
-    <div className="flex min-w-0 flex-col gap-2">
+    <div className="flex min-w-0 flex-col gap-2.5">
       <SapKeyValue
         dense
         items={[
@@ -51,10 +52,13 @@ export function BridgeStatusView({
         ]}
       />
       {view.missing.length > 0 ? (
-        <div className="flex min-w-0 flex-col gap-1">
-          <span className="font-medium text-2xs text-muted-foreground">Не хватает</span>
+        <div className="flex min-w-0 flex-col gap-0.5 border-border/50 border-t pt-2">
+          <span className="px-1.5 font-medium text-2xs text-muted-foreground">Не хватает</span>
           {view.missing.map((row) => (
-            <div className="flex min-w-0 items-center gap-1" key={row.key}>
+            <div
+              className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/50"
+              key={row.key}
+            >
               <PackageIcon aria-hidden className="size-3 shrink-0 text-warning-foreground" />
               <span className="min-w-0 flex-1 truncate text-xs">{row.label}</span>
               <SapBadge size="sm" variant="warning">
@@ -65,10 +69,15 @@ export function BridgeStatusView({
         </div>
       ) : null}
       {view.manual.length > 0 ? (
-        <div className="flex min-w-0 flex-col gap-1">
-          <span className="font-medium text-2xs text-muted-foreground">Установлено вручную</span>
+        <div className="flex min-w-0 flex-col gap-0.5 border-border/50 border-t pt-2">
+          <span className="px-1.5 font-medium text-2xs text-muted-foreground">
+            Установлено вручную
+          </span>
           {view.manual.map((row) => (
-            <div className="flex min-w-0 items-center gap-1" key={row.key}>
+            <div
+              className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/50"
+              key={row.key}
+            >
               <WrenchIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate text-xs">{row.label}</span>
               <SapBadge size="sm" variant="outline">
@@ -80,11 +89,14 @@ export function BridgeStatusView({
       ) : null}
       {status ? (
         <SapCollapsible title={`Возможности (${bridgeCapabilities.length})`}>
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-0.5">
             {bridgeCapabilities.map((capability) => {
               const available = status.capabilities[capability.key] === true;
               return (
-                <div className="flex min-w-0 items-center gap-1" key={capability.key}>
+                <div
+                  className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/50"
+                  key={capability.key}
+                >
                   <PackageIcon
                     aria-hidden
                     className={
@@ -103,7 +115,10 @@ export function BridgeStatusView({
             {manualBridgeModules.map((module) => {
               const installed = status.installed.includes(module.name);
               return (
-                <div className="flex min-w-0 items-center gap-1" key={module.name}>
+                <div
+                  className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/50"
+                  key={module.name}
+                >
                   <WrenchIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1 truncate text-xs">{module.label}</span>
                   <SapBadge size="sm" variant={installed ? "outline" : "warning"}>
@@ -256,7 +271,7 @@ export function BridgeStatusCard({
   };
 
   return (
-    <SapCard className={className} padding="sm">
+    <SapCard className={cn("border-border/60 bg-card/40", className)} padding="sm">
       <SapCardHeader
         actions={
           <SapButton disabled={loading} onClick={load} size="xs" variant="ghost">
@@ -267,7 +282,7 @@ export function BridgeStatusCard({
         subtitle="ZMCP_BRIDGE · 19 автоматических возможностей и 2 ручных модуля"
         title="Мост SAP"
       />
-      <div className="mt-2">
+      <div className="mt-2.5 space-y-2 border-border/50 border-t pt-2.5">
         {error ? (
           <SapAlert title="Мост SAP недоступен" tone="danger">
             {error}
@@ -285,17 +300,18 @@ export function BridgeStatusCard({
             view={view}
           >
             {view.missing.length > 0 ? (
-              <div className="flex min-w-0 flex-col gap-2">
+              <div className="flex min-w-0 flex-col gap-2 border-border/50 border-t pt-2">
                 {!installOpen ? (
                   <SapButton onClick={() => setInstallOpen(true)} size="sm" variant="outline">
                     Установить недостающие…
                   </SapButton>
                 ) : (
-                  <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-warning/32 p-2">
+                  <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-warning/32 bg-warning-surface/30 p-2.5">
                     <p className="font-medium text-xs">Установить недостающие модули моста?</p>
                     {transports.length > 0 && !manualTransport ? (
                       <SapSelect
                         ariaLabel="Запрос для установки моста"
+                        className="[&_select]:h-7 [&_select]:rounded-md [&_select]:font-mono [&_select]:text-xs"
                         onValueChange={(value) => {
                           if (value === "__manual__") {
                             setManualTransport(true);
@@ -313,6 +329,7 @@ export function BridgeStatusCard({
                     ) : (
                       <SapInput
                         aria-label="Номер запроса для установки моста"
+                        className="h-7 rounded-md font-mono text-xs sm:h-7"
                         onChange={(event) => setTransport(event.currentTarget.value.toUpperCase())}
                         placeholder="Номер запроса или задачи Workbench"
                         value={transport}

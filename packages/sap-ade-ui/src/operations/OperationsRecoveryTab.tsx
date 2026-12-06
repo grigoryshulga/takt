@@ -2,7 +2,7 @@ import { HistoryIcon, RefreshCwIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { RecoveryPlan, RecoveryReview } from "../core/models";
-import { planDescription, planOutcomes, operationName } from "../core/models";
+import { operationName, planDescription, planOutcomes } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
@@ -49,8 +49,8 @@ function RecoveryRow({
       <button
         aria-current={current ? "true" : undefined}
         className={cn(
-          "flex w-full min-w-0 cursor-pointer flex-col gap-1 border-border/32 border-b px-2 py-1.5 text-left outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64",
-          current && "bg-accent",
+          "flex w-full min-w-0 cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64",
+          current ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
         )}
         disabled={disabled}
         onClick={onSelect}
@@ -64,8 +64,11 @@ function RecoveryRow({
             {plan.orphaned ? "Worktree удалено" : planOutcomes[plan.state].label}
           </SapBadge>
         </span>
-        <span className="min-w-0 truncate text-muted-foreground text-2xs">
+        <span className="min-w-0 truncate text-2xs text-muted-foreground">
           {planDescription(plan)}
+        </span>
+        <span className="min-w-0 truncate font-mono text-2xs text-muted-foreground tabular-nums">
+          {plan.name}
         </span>
       </button>
     </li>
@@ -245,17 +248,19 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      <div className="flex shrink-0 items-center gap-1 border-border/64 border-b px-2 py-1.5">
-        <span className="min-w-0 flex-1 font-medium text-xs">Восстановление и сверка</span>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-border/60 border-b bg-background px-2.5 py-1.5">
+        <span className="min-w-0 truncate font-medium text-foreground text-xs">
+          Восстановление и сверка
+        </span>
         <SapButton disabled={busy} onClick={load} size="xs" variant="ghost">
           <RefreshCwIcon aria-hidden className={busy ? "animate-spin" : undefined} />
           Обновить
         </SapButton>
       </div>
       <div className="flex min-h-0 min-w-0 flex-1">
-        <div className="w-56 shrink-0 overflow-y-auto border-border/64 border-r">
+        <div className="w-56 shrink-0 overflow-y-auto border-border/60 border-r bg-background p-1">
           {plans === null ? (
-            <p className="p-3 text-muted-foreground text-xs">Загружаем журнал.</p>
+            <p className="px-2 py-3 text-muted-foreground text-xs">Загружаем журнал.</p>
           ) : plans.length === 0 ? (
             <SapEmptyState
               compact
@@ -264,13 +269,13 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
               title="Журнал пуст"
             />
           ) : (
-            <>
+            <div className="flex flex-col gap-1.5">
               {proven.length > 0 ? (
-                <>
+                <div>
                   <div className="px-2 py-1 font-medium text-2xs text-muted-foreground">
                     На этом шлюзе
                   </div>
-                  <ul>
+                  <ul className="space-y-0.5">
                     {proven.map((plan) => (
                       <RecoveryRow
                         current={plan.id === selected?.id}
@@ -281,14 +286,14 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
                       />
                     ))}
                   </ul>
-                </>
+                </div>
               ) : null}
               {unproven.length > 0 ? (
-                <>
+                <div className={proven.length > 0 ? "border-border/50 border-t pt-1.5" : undefined}>
                   <div className="px-2 py-1 font-medium text-2xs text-muted-foreground">
                     Шлюз не подтверждён
                   </div>
-                  <ul>
+                  <ul className="space-y-0.5">
                     {unproven.map((plan) => (
                       <RecoveryRow
                         current={plan.id === selected?.id}
@@ -299,13 +304,13 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
                       />
                     ))}
                   </ul>
-                </>
+                </div>
               ) : null}
-            </>
+            </div>
           )}
         </div>
 
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-2">
+        <div className="min-h-0 min-w-0 flex-1 space-y-2 overflow-y-auto p-2.5">
           {error ? (
             <SapAlert title="Сверка не выполнена" tone="danger">
               {error}
@@ -319,24 +324,24 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
               title="Запись не выбрана"
             />
           ) : (
-            <SapCard padding="sm">
-              <div className="flex min-w-0 flex-col gap-2">
-                <div className="flex min-w-0 items-center gap-1">
-                  <span className="min-w-0 flex-1 truncate font-semibold text-sm">
+            <SapCard className="border-border/60 bg-card/40" padding="sm">
+              <div className="flex min-w-0 flex-col gap-2.5">
+                <div className="flex min-w-0 items-center gap-1.5 border-border/50 border-b pb-2">
+                  <span className="min-w-0 flex-1 truncate font-semibold text-foreground text-sm">
                     {operationName(selected.name)}
                   </span>
-                  <SapBadge variant={selected.orphaned ? "warning" : "outline"}>
+                  <SapBadge size="sm" variant={selected.orphaned ? "warning" : "outline"}>
                     {selected.orphaned ? "Worktree удалено" : planOutcomes[selected.state].label}
                   </SapBadge>
                 </div>
                 <SapKeyValue
                   dense
                   items={[
-                    { label: "Исходный worktree", value: selected.scope.workspaceId },
+                    { label: "Исходный worktree", mono: true, value: selected.scope.workspaceId },
                     { label: "ID операции", mono: true, value: selected.id },
                   ]}
                 />
-                <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-muted/40 p-2 font-mono text-2xs leading-5">
+                <pre className="max-h-40 overflow-auto rounded-lg border border-border/60 bg-code p-2.5 font-mono text-2xs leading-5 tabular-nums">
                   {JSON.stringify(selected.summary, null, 2)}
                 </pre>
                 {selected.error !== undefined ? (
@@ -352,7 +357,7 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
                     Выберите исходный профиль SAP в настройках, чтобы подтвердить шлюз.
                   </SapAlert>
                 ) : selected.state === "pending" ? (
-                  <div className="flex min-w-0 flex-col gap-2">
+                  <div className="flex min-w-0 flex-col gap-2 border-border/50 border-t pt-2">
                     <SapCheckbox
                       checked={discardConfirmed}
                       description="План ещё не отправлялся в SAP; его можно удалить без сверки."
@@ -369,10 +374,11 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
                     </SapButton>
                   </div>
                 ) : (
-                  <div className="flex min-w-0 flex-col gap-2">
+                  <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-warning/32 bg-warning-surface/30 p-2.5">
                     {selected.recoveryArgsFileRequired ? (
                       <SapInput
                         aria-label="Копия аргументов JSON"
+                        className="h-7 rounded-md font-mono text-xs sm:h-7"
                         disabled={busy}
                         onChange={(event) => {
                           setArgsFile(event.currentTarget.value);
@@ -395,7 +401,7 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
                     </SapButton>
                     {boundReview ? (
                       <>
-                        <pre className="max-h-48 overflow-auto rounded-lg border border-border bg-muted/40 p-2 font-mono text-2xs leading-5">
+                        <pre className="max-h-48 overflow-auto rounded-lg border border-border/60 bg-code p-2.5 font-mono text-2xs leading-5 tabular-nums">
                           {JSON.stringify(boundReview.comparison ?? boundReview.reads, null, 2)}
                         </pre>
                         {!boundReview.token ? (
