@@ -1,0 +1,317 @@
+import { PackageIcon, RefreshCwIcon, WrenchIcon } from "lucide-react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import type { SapApiClient } from "../core/sapApiClient";
+import {
+  bridgeCapabilities,
+  bridgeStatusView,
+  manualBridgeModules,
+  type BridgeStatus,
+  type BridgeView,
+  type DiffSnapshotPayload,
+} from "../core/models";
+import type { SapBridgeStatusResult } from "../core/sapRpcTypes";
+import { SapAlert } from "../core/ui/SapAlert";
+import { SapBadge } from "../core/ui/SapBadge";
+import { SapButton } from "../core/ui/SapButton";
+import { SapCard, SapCardHeader } from "../core/ui/SapCard";
+import { SapCollapsible } from "../core/ui/SapCollapsible";
+import { SapInput } from "../core/ui/SapInput";
+import { SapKeyValue } from "../core/ui/SapKeyValue";
+import { SapSelect } from "../core/ui/SapSelect";
+import { operationErrorMessage as errorMessage } from "./errorText";
+import { payloadFromPreview } from "./OperationsPlansTab";
+
+export interface BridgeStatusViewProps {
+  readonly view: BridgeView;
+  readonly status?: BridgeStatus | undefined;
+  readonly adapterExecutable?: string | undefined;
+  readonly children?: ReactNode | undefined;
+}
+
+export function BridgeStatusView({
+  view,
+  status,
+  adapterExecutable,
+  children,
+}: BridgeStatusViewProps) {
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <SapKeyValue
+        dense
+        items={[
+          {
+            label: "Модули",
+            value: `${view.available} из ${view.total}`,
+            tone: view.allAvailable ? "success" : "warning",
+          },
+          { label: "Итог", value: view.summary },
+          ...(adapterExecutable
+            ? [{ label: "Адаптер", mono: true, value: adapterExecutable }]
+            : []),
+        ]}
+      />
+      {view.missing.length > 0 ? (
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="font-medium text-2xs text-muted-foreground">Не хватает</span>
+          {view.missing.map((row) => (
+            <div className="flex min-w-0 items-center gap-1" key={row.key}>
+              <PackageIcon aria-hidden className="size-3 shrink-0 text-warning-foreground" />
+              <span className="min-w-0 flex-1 truncate text-xs">{row.label}</span>
+              <SapBadge size="sm" variant="warning">
+                {row.status}
+              </SapBadge>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {view.manual.length > 0 ? (
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="font-medium text-2xs text-muted-foreground">Установлено вручную</span>
+          {view.manual.map((row) => (
+            <div className="flex min-w-0 items-center gap-1" key={row.key}>
+              <WrenchIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate text-xs">{row.label}</span>
+              <SapBadge size="sm" variant="outline">
+                {row.status}
+              </SapBadge>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {status ? (
+        <SapCollapsible title={`Возможности (${bridgeCapabilities.length})`}>
+          <div className="flex flex-col gap-1">
+            {bridgeCapabilities.map((capability) => {
+              const available = status.capabilities[capability.key] === true;
+              return (
+                <div className="flex min-w-0 items-center gap-1" key={capability.key}>
+                  <PackageIcon
+                    aria-hidden
+                    className={
+                      available
+                        ? "size-3 shrink-0 text-success-foreground"
+                        : "size-3 shrink-0 text-warning-foreground"
+                    }
+                  />
+                  <span className="min-w-0 flex-1 truncate text-xs">{capability.label}</span>
+                  <SapBadge size="sm" variant={available ? "success" : "warning"}>
+                    {available ? "Доступно" : "Нет"}
+                  </SapBadge>
+                </div>
+              );
+            })}
+            {manualBridgeModules.map((module) => {
+              const installed = status.installed.includes(module.name);
+              return (
+                <div className="flex min-w-0 items-center gap-1" key={module.name}>
+                  <WrenchIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate text-xs">{module.label}</span>
+                  <SapBadge size="sm" variant={installed ? "outline" : "warning"}>
+                    {installed ? "Вручную" : "Нет"}
+                  </SapBadge>
+                </div>
+              );
+            })}
+          </div>
+        </SapCollapsible>
+      ) : null}
+      {children}
+    </div>
+  );
+}
+
+export interface BridgeStatusCardProps {
+  readonly client: SapApiClient;
+  readonly workspaceId: string;
+  readonly onOpenDiff?: ((payload: DiffSnapshotPayload) => void) | undefined;
+  readonly className?: string | undefined;
+}
+
+function transportsOf(status: SapBridgeStatusResult): readonly string[] {
+  const value = (status as { transports?: unknown }).transports;
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string" && item.length > 0)
+    : [];
+}
+
+export function BridgeStatusCard({
+  client,
+  workspaceId,
+  onOpenDiff,
+  className,
+}: BridgeStatusCardProps) {
+  const [status, setStatus] = useState<SapBridgeStatusResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [installOpen, setInstallOpen] = useState(false);
+  const [transport, setTransport] = useState("");
+  const [manualTransport, setManualTransport] = useState(false);
+
+  const fetchStatus = useCallback(
+    async (signal?: AbortSignal) => {
+      try {
+        const result = await client.request("sap.bridge.status", { workspaceId }, { signal });
+        if (signal?.aborted) return;
+        setStatus(result);
+        const first = transportsOf(result)[0];
+        if (first) setTransport(first);
+        setError("");
+      } catch (failure) {
+        if (!signal?.aborted) {
+          setError(errorMessage(failure, "Не удалось получить статус SAP Bridge."));
+        }
+      } finally {
+        if (!signal?.aborted) setLoading(false);
+      }
+    },
+    [client, workspaceId],
+  );
+
+  const load = useCallback(
+    (signal?: AbortSignal) => {
+      setLoading(true);
+      setError("");
+      void fetchStatus(signal);
+    },
+    [fetchStatus],
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the ZMCP_BRIDGE status from the SAP RPC service when the card mounts
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void fetchStatus(controller.signal);
+    }, 0);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [fetchStatus]);
+
+  const view = status ? bridgeStatusView(status) : null;
+  const transports = status ? transportsOf(status) : [];
+
+  const prepareInstall = () => {
+    if (loading) return;
+    setLoading(true);
+    setError("");
+    setMessage("");
+    void (async () => {
+      try {
+        const prepared = await client.request(
+          "sap.bridge.prepareInstall",
+          {
+            workspaceId,
+            ...(transport.trim() ? { transport: transport.trim().toUpperCase() } : {}),
+          },
+          { timeoutMs: 120_000 },
+        );
+        const diff = await client.request(
+          "sap.operations.diff",
+          { id: prepared.plan.id, workspaceId },
+          { timeoutMs: 120_000 },
+        );
+        if (onOpenDiff) {
+          onOpenDiff(payloadFromPreview(diff));
+        } else {
+          setMessage("Установка подготовлена. Откройте Diff SAP в панели SAP.");
+        }
+        setInstallOpen(false);
+      } catch (failure) {
+        setError(errorMessage(failure, "Не удалось подготовить установку моста."));
+      } finally {
+        setLoading(false);
+      }
+    })();
+  };
+
+  return (
+    <SapCard className={className} padding="sm">
+      <SapCardHeader
+        actions={
+          <SapButton disabled={loading} onClick={() => load()} size="xs" variant="ghost">
+            <RefreshCwIcon aria-hidden className={loading ? "animate-spin" : undefined} />
+            Обновить
+          </SapButton>
+        }
+        subtitle="ZMCP_BRIDGE · 19 автоматических возможностей и 2 ручных модуля"
+        title="Мост SAP"
+      />
+      <div className="mt-2">
+        {error ? (
+          <SapAlert title="Мост SAP недоступен" tone="danger">
+            {error}
+          </SapAlert>
+        ) : null}
+        {message ? <SapAlert tone="success">{message}</SapAlert> : null}
+        {!view ? (
+          <p className="text-muted-foreground text-xs">
+            {loading ? "Проверяем мост SAP." : "Статус моста не загружен."}
+          </p>
+        ) : (
+          <BridgeStatusView
+            adapterExecutable={status?.adapterExecutable}
+            status={status ?? undefined}
+            view={view}
+          >
+            {view.missing.length > 0 ? (
+              <div className="flex min-w-0 flex-col gap-2">
+                {!installOpen ? (
+                  <SapButton onClick={() => setInstallOpen(true)} size="sm" variant="outline">
+                    Установить недостающие…
+                  </SapButton>
+                ) : (
+                  <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-warning/32 p-2">
+                    <p className="font-medium text-xs">Установить недостающие модули моста?</p>
+                    {transports.length > 0 && !manualTransport ? (
+                      <SapSelect
+                        ariaLabel="Запрос для установки моста"
+                        onValueChange={(value) => {
+                          if (value === "__manual__") {
+                            setManualTransport(true);
+                            setTransport("");
+                          } else {
+                            setTransport(value);
+                          }
+                        }}
+                        options={[
+                          ...transports.map((number) => ({ label: number, value: number })),
+                          { label: "Другой запрос…", value: "__manual__" },
+                        ]}
+                        value={transport}
+                      />
+                    ) : (
+                      <SapInput
+                        aria-label="Номер запроса для установки моста"
+                        onChange={(event) => setTransport(event.currentTarget.value.toUpperCase())}
+                        placeholder="Номер запроса или задачи Workbench"
+                        value={transport}
+                      />
+                    )}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <SapButton
+                        disabled={loading || !/^[A-Z0-9]{1,20}$/u.test(transport.trim())}
+                        loading={loading}
+                        onClick={prepareInstall}
+                        size="sm"
+                        variant="default"
+                      >
+                        Установить
+                      </SapButton>
+                      <SapButton onClick={() => setInstallOpen(false)} size="sm" variant="ghost">
+                        Отмена
+                      </SapButton>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <SapAlert tone="success">Все возможности моста доступны.</SapAlert>
+            )}
+          </BridgeStatusView>
+        )}
+      </div>
+    </SapCard>
+  );
+}
