@@ -1,0 +1,500 @@
+import {
+  asJsonObject,
+  formatTarget,
+  formatTransportLine,
+  planOutcomes,
+  planTransport,
+  readDiffDocument,
+  targetTone,
+  type AvailableProfile,
+  type BatchStep,
+  type Collision,
+  type DiffSnapshotPayload,
+  type Plan,
+  type TargetProfile,
+  type WhereUsedResult,
+} from "../core/models";
+import { SapRpcError } from "../core/sapApiClient";
+import type {
+  SapAttachRequest,
+  SapDiffSnapshot,
+  SapLocalChange,
+  SapLocalFormatResult,
+  SapLocalMergeResult,
+  SapObjectChange,
+  SapPublishPreview,
+  SapRollbackPreviewResult,
+  SapTransportDetails,
+  SapWhereUsedResult,
+} from "../core/sapRpcTypes";
+
+export const objectKeyOf = (type: string, name: string): string => `${type}:${name}`;
+
+export function errorText(error: unknown, fallback = "Операция не выполнена."): string {
+  return error instanceof Error && error.message ? error.message : fallback;
+}
+
+export function gatewayHost(baseUrl?: string | undefined): string {
+  if (!baseUrl) return "";
+  try {
+    return new URL(baseUrl).host;
+  } catch {
+    return baseUrl;
+  }
+}
+
+export interface AttachmentProfileOption {
+  readonly value: string;
+  readonly label: string;
+  readonly unverified: boolean;
+  readonly profile: AvailableProfile;
+}
+
+/**
+ * Duplicate routes are legal only across distinct gateway hosts, so the profile label
+ * falls back to the gateway host whenever a route would otherwise be ambiguous.
+ */
+export function attachmentProfileOptions(
+  profiles: readonly AvailableProfile[],
+): AttachmentProfileOption[] {
+  const route = (entry: AvailableProfile) => `${entry.system}/${entry.client}`.toLocaleLowerCase();
+  const target = (entry: AvailableProfile) => formatTarget(entry).toLocaleLowerCase();
+  return profiles.map((entry) => {
+    const sameTarget = profiles.some(
+      (candidate) => candidate.id !== entry.id && target(candidate) === target(entry),
+    );
+    const sameRoute = profiles.some(
+      (candidate) => candidate.id !== entry.id && route(candidate) === route(entry),
+    );
+    const distinctGateway = profiles.some(
+      (candidate) =>
+        candidate.id !== entry.id &&
+        route(candidate) === route(entry) &&
+        (candidate.baseUrl ?? "") !== (entry.baseUrl ?? ""),
+    );
+    const host = gatewayHost(entry.baseUrl);
+    const sameHost =
+      Boolean(host) &&
+      profiles.some(
+        (candidate) =>
+          candidate.id !== entry.id &&
+          (target(candidate) === target(entry) || route(candidate) === route(entry)) &&
+          gatewayHost(candidate.baseUrl).toLocaleLowerCase() === host.toLocaleLowerCase() &&
+          (candidate.baseUrl ?? "") !== (entry.baseUrl ?? ""),
+      );
+    const gateway = sameHost
+      ? (entry.baseUrl ?? "")
+      : sameTarget || (sameRoute && distinctGateway)
+        ? host
+        : "";
+    const unverified = entry.verification === "unverified";
+    return {
+      value: entry.id,
+      label: [formatTarget(entry), gateway, unverified ? "Требуется проверка" : ""]
+        .filter(Boolean)
+        .join(" · "),
+      unverified,
+      profile: entry,
+    };
+  });
+}
+
+export function expectedRouteOf(
+  profile: AvailableProfile,
+): (TargetProfile & { readonly baseUrl?: string | undefined }) | undefined {
+  return profile.baseUrl
+    ? { system: profile.system, client: profile.client, baseUrl: profile.baseUrl }
+    : undefined;
+}
+
+export function attachParams(workspaceId: string, profile: AvailableProfile): SapAttachRequest {
+  const route = expectedRouteOf(profile);
+  return {
+    workspaceId,
+    profileId: profile.id,
+    ...(route ? { expectedRoute: route } : {}),
+  };
+}
+
+export function collisionEntries(
+  collisions: readonly Collision[],
+): { readonly key: string; readonly text: string }[] {
+  return collisions.map((collision) => ({
+    key: `${collision.siblingWorkspaceId}:${collision.objectType}:${collision.objectName}`,
+    text: [
+      collision.objectType,
+      collision.objectName,
+      ...(collision.methods?.length ? [collision.methods.join(", ")] : []),
+      collision.siblingName,
+    ].join(" · "),
+  }));
+}
+
+export function payloadFromRawText(
+  rawText: string,
+  state?: string | undefined,
+): DiffSnapshotPayload | null {
+  if (!rawText.trim()) return null;
+  try {
+    const document = readDiffDocument(rawText);
+    return { ...document, rawText, ...(state ? { state } : {}) };
+  } catch {
+    return null;
+  }
+}
+
+export function asDiffPayload(snapshot: SapDiffSnapshot): DiffSnapshotPayload | null {
+  return payloadFromRawText(snapshot.rawText, snapshot.state);
+}
+
+export interface ChangeGlyph {
+  readonly glyph: string;
+  readonly tone: "danger" | "muted" | "success" | "warning";
+  readonly label: string;
+}
+
+export function objectChangeGlyph(change: SapObjectChange | undefined): ChangeGlyph | null {
+  if (!change) return null;
+  if (change.status === "added") return { glyph: "+", tone: "success", label: "объект добавлен" };
+  if (change.status === "deleted") return { glyph: "-", tone: "danger", label: "объект удалён" };
+  if (change.status === "unchanged")
+    return { glyph: "✓", tone: "success", label: "зафиксировано в Git" };
+  return { glyph: "M", tone: "warning", label: "незафиксированные изменения" };
+}
+
+export function mapObjectChanges(
+  changes: readonly SapObjectChange[] | undefined,
+): Readonly<Record<string, SapObjectChange>> {
+  return Object.fromEntries(
+    (changes ?? []).map((change) => [objectKeyOf(change.type, change.name), change]),
+  );
+}
+
+export interface PackageObject {
+  readonly type: string;
+  readonly name: string;
+  readonly packageName?: string | undefined;
+  readonly transport?: string | null | undefined;
+}
+
+export interface PackageLike {
+  readonly name: string;
+  readonly type: string;
+  readonly children?: readonly PackageLike[] | undefined;
+  readonly transport?: string | null | undefined;
+}
+
+export function packageObjects(
+  nodes: readonly PackageLike[],
+  packageName?: string | undefined,
+): PackageObject[] {
+  return nodes.flatMap((node) => {
+    const children = node.children ?? [];
+    if (children.length > 0) return packageObjects(children, node.name);
+    return [
+      {
+        type: node.type,
+        name: node.name,
+        ...(packageName !== undefined ? { packageName } : {}),
+        transport: node.transport ?? null,
+      },
+    ];
+  });
+}
+
+export function collectPackageNames(nodes: readonly PackageLike[]): string[] {
+  return nodes.flatMap((node) => {
+    const children = node.children ?? [];
+    return children.length > 0 ? [node.name, ...collectPackageNames(children)] : [];
+  });
+}
+
+export function transportStatusLabel(status: "D" | "R"): string {
+  return status === "D" ? "Изменяемый" : "Выпущен";
+}
+
+export interface ApprovalProof {
+  readonly token: string;
+  readonly reviewDigest: string;
+  readonly canApprove: boolean;
+}
+
+export const uncertainOutcomeMessage = "Итог операции неизвестен. Сверьте состояние в SAP и CTS.";
+export const incompleteComparisonMessage =
+  "Сравнение неполное. Проверьте изменения перед подтверждением.";
+
+export function proofOf(preview: SapPublishPreview | null | undefined): ApprovalProof | null {
+  if (!preview?.token || !preview.reviewDigest) return null;
+  return {
+    token: preview.token,
+    reviewDigest: preview.reviewDigest,
+    canApprove: preview.approval?.canApprove !== false,
+  };
+}
+
+export function proofFromSnapshot(snapshot: SapDiffSnapshot): ApprovalProof | null {
+  if (!snapshot.token || !snapshot.reviewDigest) return null;
+  return {
+    token: snapshot.token,
+    reviewDigest: snapshot.reviewDigest,
+    canApprove:
+      snapshot.approval?.canApprove !== false &&
+      snapshot.stale !== true &&
+      snapshot.state !== "stale",
+  };
+}
+
+export function proofFromPayload(payload: DiffSnapshotPayload): ApprovalProof | null {
+  if (!payload.token || !payload.reviewDigest) return null;
+  return {
+    token: payload.token,
+    reviewDigest: payload.reviewDigest,
+    canApprove: payload.approval?.canApprove !== false && payload.stale !== true,
+  };
+}
+
+export function isUncertainFailure(error: unknown): boolean {
+  return (
+    error instanceof SapRpcError &&
+    (!error.deterministicRejection || error.reviewState === "unknown")
+  );
+}
+
+const uncertainStates = new Set(["unknown", "submitted", "partial", "conflict", "partial_stopped"]);
+
+export function isUncertainState(state: string | null | undefined): boolean {
+  return state !== null && state !== undefined && uncertainStates.has(state);
+}
+
+export function publishGate(
+  proof: ApprovalProof | null,
+  diffOpened: boolean,
+  busy: boolean,
+): { readonly canSubmit: boolean; readonly reason: string } {
+  if (busy) return { canSubmit: false, reason: "Операция выполняется." };
+  if (!proof) return { canSubmit: false, reason: "Подготовьте загрузку и откройте Diff SAP." };
+  if (!diffOpened)
+    return {
+      canSubmit: false,
+      reason: "Откройте и проверьте Diff SAP перед подтверждением.",
+    };
+  if (!proof.canApprove) {
+    return { canSubmit: false, reason: incompleteComparisonMessage };
+  }
+  return { canSubmit: true, reason: "" };
+}
+
+export function operationConfirmGate(
+  plan: Plan,
+  proof: ApprovalProof | null,
+): { readonly canConfirm: boolean; readonly reason: string } {
+  if (plan.state !== "pending") {
+    return { canConfirm: false, reason: planOutcomes[plan.state].label };
+  }
+  if (!proof?.token || !proof.reviewDigest) {
+    return {
+      canConfirm: false,
+      reason: "Откройте Diff SAP: подтверждение без снимка сравнения запрещено.",
+    };
+  }
+  if (!proof.canApprove) {
+    return { canConfirm: false, reason: incompleteComparisonMessage };
+  }
+  return { canConfirm: true, reason: "" };
+}
+
+export function operationTarget(plan: Plan): {
+  readonly type: string;
+  readonly name: string;
+} {
+  const preview = asJsonObject(plan.preview);
+  const summary = asJsonObject(plan.summary);
+  const target = asJsonObject(preview?.target ?? summary?.target);
+  const packageName =
+    typeof preview?.packageName === "string"
+      ? preview.packageName
+      : typeof summary?.packageName === "string"
+        ? summary.packageName
+        : undefined;
+  const name =
+    typeof target?.name === "string" && target.name
+      ? target.name
+      : (packageName ?? (typeof preview?.text === "string" ? preview.text : ""));
+  const type =
+    typeof target?.type === "string" && target.type ? target.type : packageName ? "DEVC" : "";
+  return { type, name };
+}
+
+export function operationTransport(plan: Plan): string {
+  return formatTransportLine(planTransport(plan)) ?? "";
+}
+
+export interface BatchRecovery {
+  readonly failed: BatchStep | null;
+  readonly uncertain: BatchStep | null;
+  readonly remaining: number;
+  readonly canPrepareRemaining: boolean;
+}
+
+export function batchRecovery(plan: Plan): BatchRecovery {
+  const steps = plan.steps ?? [];
+  const failedIndex =
+    typeof plan.failedStepIndex === "number" && plan.failedStepIndex >= 0
+      ? plan.failedStepIndex
+      : -1;
+  const uncertainIndex =
+    typeof plan.uncertainStepIndex === "number" && plan.uncertainStepIndex >= 0
+      ? plan.uncertainStepIndex
+      : -1;
+  const failed = failedIndex >= 0 ? (steps[failedIndex] ?? null) : null;
+  const uncertain = uncertainIndex >= 0 ? (steps[uncertainIndex] ?? null) : null;
+  return {
+    failed,
+    uncertain,
+    remaining: Math.max(0, failedIndex >= 0 ? steps.length - failedIndex : steps.length),
+    canPrepareRemaining: plan.state === "partial_stopped" && plan.canPrepareRemaining === true,
+  };
+}
+
+export function rollbackGate(preview: SapRollbackPreviewResult | null): {
+  readonly canApply: boolean;
+  readonly reason: string;
+  readonly count: number;
+} {
+  if (!preview) return { canApply: false, reason: "Подготовьте предпросмотр отката.", count: 0 };
+  const count = preview.files.length;
+  if (!preview.token) return { canApply: false, reason: "Нет токена предпросмотра.", count };
+  if (preview.total <= 0 || count === 0) {
+    return { canApply: false, reason: "Нет изменений для отката.", count };
+  }
+  return { canApply: true, reason: "", count };
+}
+
+export function agentPrepareGate(
+  selectedTransport: string,
+  transports: readonly SapTransportDetails[],
+): { readonly canPrepare: boolean; readonly reason: string } {
+  if (transports.length === 0) {
+    return {
+      canPrepare: false,
+      reason: "Привяжите изменяемый запрос на вкладке «Запросы».",
+    };
+  }
+  const chosen = transports.find((transport) => transport.number === selectedTransport);
+  if (!chosen) return { canPrepare: false, reason: "Выберите запрос для предложения агента." };
+  if (chosen.status === "R") return { canPrepare: false, reason: "Запрос уже выпущен." };
+  return { canPrepare: true, reason: "" };
+}
+
+export function isPrdProfile(profile: TargetProfile): boolean {
+  return targetTone(`${profile.system} ${profile.label ?? ""}`) === "danger";
+}
+
+const tableTypes = new Set(["TABL", "VIEW", "STRU", "STRUCTURE"]);
+const classTypes = new Set(["CLAS", "INTF", "CLASS", "INTERFACE"]);
+const unitTypes = new Set(["CLAS", "PROG", "FUGR", "CLASS", "REPORT"]);
+
+export const isTableObject = (type: string): boolean => tableTypes.has(type.toUpperCase());
+export const isClassObject = (type: string): boolean => classTypes.has(type.toUpperCase());
+export const isUnitObject = (type: string): boolean => unitTypes.has(type.toUpperCase());
+export const isCustomerFunction = (type: string, name: string): boolean => {
+  const code = type.toUpperCase();
+  return (code === "FUNC" || code === "FUNCTION") && /^[ZY][A-Z0-9_]{0,29}$/i.test(name);
+};
+
+export function formatResultLabel(result: SapLocalFormatResult): string {
+  return result.changed ? "Формат изменил файл." : "Формат не изменил файл.";
+}
+
+export function mergeSummary(result: SapLocalMergeResult): {
+  readonly tone: "muted" | "success" | "warning";
+  readonly text: string;
+} {
+  if (result.unchanged) {
+    return { tone: "muted", text: "Объединение не требуется · файл совпадает с SAP" };
+  }
+  if (result.conflicts > 0) {
+    return {
+      tone: "warning",
+      text: `Конфликтов: ${result.conflicts} · проверьте объединённый текст`,
+    };
+  }
+  return { tone: "success", text: "Объединено без конфликтов" };
+}
+
+export function isMethodPath(path: string): boolean {
+  return /\.clas\.abap$/i.test(path);
+}
+
+export function publishKindFor(files: readonly SapLocalChange[]): "method" | "source" | "batch" {
+  if (files.length > 1) return "batch";
+  const first = files[0];
+  return first && isMethodPath(first.path) ? "method" : "source";
+}
+
+export function resolvePublishTransport(
+  file: SapLocalChange,
+  choices: Readonly<Record<string, string>>,
+  transports: readonly SapTransportDetails[],
+): string {
+  const modifiable = transports.filter((transport) => transport.status === "D");
+  const base = file.baseTransport;
+  if (base && modifiable.some((transport) => transport.number === base)) return base;
+  const chosen = choices[file.path];
+  if (chosen && modifiable.some((transport) => transport.number === chosen)) return chosen;
+  return modifiable[0]?.number ?? "";
+}
+
+export function mergeChangeCatalogue(
+  current: Readonly<Record<string, SapLocalChange>>,
+  changes: readonly SapLocalChange[],
+): Record<string, SapLocalChange> {
+  const next = { ...current };
+  for (const change of changes) next[change.path] = change;
+  return next;
+}
+
+export function selectedChangesOf(
+  catalogue: Readonly<Record<string, SapLocalChange>>,
+  selected: Iterable<string>,
+): SapLocalChange[] {
+  const resolved: SapLocalChange[] = [];
+  for (const path of selected) {
+    const change = catalogue[path];
+    if (change) resolved.push(change);
+  }
+  return resolved;
+}
+
+export function argsFileMissing(plan: Plan, argsFile: string): boolean {
+  return plan.recoveryArgsFileRequired === true && !argsFile.trim();
+}
+
+export function localFileName(path: string): string {
+  const parts = path.split("/");
+  return parts.at(-1) ?? path;
+}
+
+export function toWhereUsedResult(result: SapWhereUsedResult): WhereUsedResult {
+  return {
+    hits: result.hits.map((hit) => ({
+      objectType: hit.objectType,
+      objectName: hit.objectName,
+      ...(hit.include !== undefined ? { include: hit.include } : {}),
+      ...(hit.evidenceStatus !== undefined ? { evidenceStatus: hit.evidenceStatus } : {}),
+      ...(hit.sourceReadError !== undefined ? { sourceReadError: hit.sourceReadError } : {}),
+      ...(hit.sourceLineCount !== undefined ? { sourceLineCount: hit.sourceLineCount } : {}),
+      ...(hit.snippets !== undefined
+        ? {
+            snippets: hit.snippets.map((snippet) => ({
+              ...(snippet.snippet !== undefined ? { snippet: snippet.snippet } : {}),
+              ...(snippet.snippetStartLine !== undefined
+                ? { snippetStartLine: snippet.snippetStartLine }
+                : {}),
+              ...(snippet.lineNumber !== undefined ? { lineNumber: snippet.lineNumber } : {}),
+            })),
+          }
+        : {}),
+    })),
+  };
+}
