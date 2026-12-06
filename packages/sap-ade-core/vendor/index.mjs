@@ -1,5 +1,6 @@
 import { resolveCoreConfig } from './config.mjs'
 import { saveDiffSnapshot } from './git/diff.mjs'
+import { createLocalCache } from './git/local-cache.mjs'
 import { createAgentMcpLifecycle, listAgentTools, resultContent } from './mcp/agent-mcp.mjs'
 import { createAgentTools } from './mcp/agent-tools.mjs'
 import { createMethodPublisher } from './publish/method-publish.mjs'
@@ -7,15 +8,17 @@ import { createSourcePublisher } from './publish/source-publish.mjs'
 import { bindCredentialSnapshots, sweepCredentialSnapshotsOnStartup } from './sap/sap-credential-snapshots.mjs'
 import { createSapOperations } from './sap/sap-operations.mjs'
 import {
-  bindSapAdapterConfig, clearSapCatalogCache, disposeSapPool, withSapOperations, writeSapMethod, writeSapSourceFile
+  bindSapAdapterConfig, clearSapCatalogCache, disposeSapPool, hasWarmSapPoolEntry, sapCatalog,
+  withSapOperations, writeSapMethod, writeSapSourceFile
 } from './sap/sap.mjs'
 import { createReviewProvenance, staleReview } from './sap/review-provenance.mjs'
-import { storageKey } from './sap/sap-route.mjs'
+import { sameRoute, storageKey } from './sap/sap-route.mjs'
 import { createObjectHistory } from './views/object-history.mjs'
 import { createRepositoryReader } from './views/repository.mjs'
 import { createTaskClosure } from './views/task-close.mjs'
 import { createTransportReader } from './views/transport-reader.mjs'
 import { createViewDocuments } from './views/view-documents.mjs'
+import { registerAgentAndDiffReviews } from './runtime/agent-reviews.mjs'
 import { createWorktreeContext } from './runtime/context.mjs'
 import { createInspectorViews } from './runtime/inspector-views.mjs'
 import { createLocalPublishReviews } from './runtime/local-publish-reviews.mjs'
@@ -48,7 +51,14 @@ export function createSapAdeCore({ ports, config, mcpLauncher } = {}) {
   const { handle, methods } = createRpcRegistrar({ ui: ports.ui, serialize })
   const guards = createCallerGuards(cfg.hostName)
   const settings = createSettings({ ports, config: cfg, handle, bindingKey: storageKey })
-  const ctx = createWorktreeContext({ ports, config: cfg, settings })
+  const localCache = createLocalCache()
+  const warmControllers = new Set()
+  const warmCooldown = new Map()
+  let operations
+  const ctx = createWorktreeContext({
+    ports, config: cfg, settings,
+    canWrite: (context) => operations.assertCanWrite(context)
+  })
   const openEditor = (workspaceId, path) => ports.editor.openSapView({ workspaceId, viewKind: 'diff', snapshotPath: path })
   const reviews = createReviewProvenance({ requireBoundFocus: ctx.requireBoundFocus, openEditor })
   const views = createViewDocuments({
@@ -77,12 +87,17 @@ export function createSapAdeCore({ ports, config, mcpLauncher } = {}) {
   const resolveWorkspaceHost = ports.workspace.resolveWorkspaceHost
     ? (context) => ports.workspace.resolveWorkspaceHost(context)
     : undefined
-  const operations = createSapOperations({
+  const operationChanged = (workspaceId) => ports.ui.postEvent('sap.operations.changed', { workspaceId })
+  const operationProgress = (payload) => ports.ui.postEvent('sap.operations.progress', payload)
+  const bindingChanged = (workspaceId) => ports.ui.postEvent('sap.binding.changed', { workspaceId })
+  operations = createSapOperations({
     storage: ports.storage,
     listWorkspaces: () => ports.workspace.listWorkspaces(),
     resolveWorkspaceHost,
     verifyLocalSource: (context, localSource, signal) =>
       sourcePublisher.inspectFile({ ...localSource, workspaceId: context.workspace.id }, signal),
+    readLocalSource: (context, localSource, signal) =>
+      sourcePublisher.readLocalFile({ ...localSource, workspaceId: context.workspace.id }, signal),
     onLocalSourceConfirmed: ({ context, plan, args, result, receipt }) => sourcePublisher.recordConfirmed({
       context, workspaceId: context.workspace.id, path: plan.localSource.path, transport: plan.localSource.transport,
       type: plan.localSource.type, name: plan.localSource.name, source: args.source, etag: result.etag,
@@ -90,6 +105,7 @@ export function createSapAdeCore({ ports, config, mcpLauncher } = {}) {
       sourceHash: plan.localSource.sourceHash, operationId: receipt?.id ?? plan.id,
       task: receipt?.task ?? result.task ?? result.write?.task ?? null
     }),
+    onProgress: (payload) => operationProgress(payload),
     session: (context, signal, action, writeTool, options) => withSapOperations(context, signal, (session) => action({
       ...session,
       async call(name, args, beforeSend) {
@@ -100,8 +116,6 @@ export function createSapAdeCore({ ports, config, mcpLauncher } = {}) {
     }), writeTool, options),
     config: cfg
   })
-  const operationChanged = (workspaceId) => ports.ui.postEvent('sap.operations.changed', { workspaceId })
-  const bindingChanged = (workspaceId) => ports.ui.postEvent('sap.binding.changed', { workspaceId })
   const guardedSourceWrite = (write) => (context, args, signal, beforeSend) => write(context, args, signal, async (stop, call) => {
     await operations.assertCanWrite(context)
     stop.throwIfAborted()
@@ -157,10 +171,37 @@ export function createSapAdeCore({ ports, config, mcpLauncher } = {}) {
   const rollbackPreviews = new Map()
   const preparedAgentReviews = new Map()
   const navigation = new Map()
-  const statusBar = createStatusBar({ ports, ctx, operations, publisher })
+  const statusBar = createStatusBar({ ports, ctx, settings, operations, publisher })
   refreshStatusBar = statusBar.refreshStatusBar
 
+  function maybeWarmReadPool(saved) {
+    const route = saved?.profile
+    if (!route?.id || !route?.baseUrl || !route?.system || !route?.client) return
+    if (hasWarmSapPoolEntry(route)) return
+    const key = `${route.baseUrl}|${route.system}|${route.client}`
+    const now = Date.now()
+    if ((warmCooldown.get(key) ?? 0) > now) return
+    warmCooldown.set(key, now + 30_000)
+    const controller = new AbortController()
+    warmControllers.add(controller)
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5_000)])
+    void (async () => {
+      const configuration = await settings.load()
+      const profile = configuration.profiles.get(route.id)
+      if (!profile || !sameRoute(profile, route) || profile.verification === 'unverified' || profile.verified === false) return
+      const credentials = await settings.credentialsFor(profile, { silent: true })
+      if (!credentials) return
+      await sapCatalog(profile.baseUrl, signal)
+      await withSapOperations({
+        executable: configuration.executable,
+        profile: credentials,
+        timeoutMs: settings.timeoutMs(configuration)
+      }, signal, () => undefined)
+    })().catch(() => {}).finally(() => warmControllers.delete(controller))
+  }
+
   function removal(id) {
+    localCache.invalidate(id)
     closure.reset(id)
     rollbackPreviews.delete(id)
     reviews.resetWorkspace(id)
@@ -180,25 +221,31 @@ export function createSapAdeCore({ ports, config, mcpLauncher } = {}) {
   registerWorktreeAndTransportHandlers({
     ports, config: cfg, handle, context: ctx, settings, operations, transports, checkout,
     reviews, views, preparedAgentReviews, bindingChanged, openDiffSnapshot, guards,
-    publisher, sourcePublisher
+    publisher, sourcePublisher, localCache, maybeWarmReadPool
   })
   const operationsBridge = createOperationsBridge({
-    ports, config: cfg, handle, guards, ctx, operations, reviews, operationChanged, panelReview
+    ports, config: cfg, handle, guards, ctx, operations, reviews, operationChanged, panelReview, localCache
   })
   const repositoryReads = createRepositoryReads({
-    ports, config: cfg, handle, ctx, repository, history, reviews, checkout
+    ports, config: cfg, handle, ctx, repository, history, reviews, checkout, localCache
   })
   createInspectorViews({
     ports, config: cfg, handle, guards, ctx, views, operations,
     openOperationDiff: operationsBridge.openOperationDiff
   })
-  createLocalPublishReviews({
-    ports, config: cfg, handle, guards, ctx, settings, operations, publisher, sourcePublisher,
-    repository: repositoryReads, reviews, rollbackPreviews, preparedAgentReviews,
+  const localPublishReviews = createLocalPublishReviews({
+    ports, config: cfg, handle, guards, ctx, settings, publisher, sourcePublisher,
+    reviews, rollbackPreviews, preparedAgentReviews, localCache
+  })
+  registerAgentAndDiffReviews({
+    ports, handle, guards, ctx, operations, publisher, sourcePublisher,
+    repository: repositoryReads, reviews, preparedAgentReviews,
+    openSourceReview: localPublishReviews.openSourceReview,
+    openMethodReview: localPublishReviews.openMethodReview,
     openOperationDiff: operationsBridge.openOperationDiff,
     confirmOperation: operationsBridge.confirmOperation,
     dismissOperation: operationsBridge.dismissOperation,
-    panelReview
+    panelReview, localCache, operationProgress
   })
   const statusNavigation = registerStatusNavigation({
     ports, config: cfg, handle, ctx, closure, navigation, removal, refreshStatusBar
@@ -218,18 +265,27 @@ export function createSapAdeCore({ ports, config, mcpLauncher } = {}) {
     notifyApproval
   })
   const notifiedRequests = new Set()
+  const mutatesWorktreeCache = (tool, input) =>
+    tool === 'sap_checkout' || tool === 'sap_bind_transport' || (tool === 'sap_format' && input?.write === true)
   async function callAgent(scope, tool, input, signal) {
-    if (tool !== 'sap_request_transport' && tool !== 'sap_request_approval') return agentTools.call(scope, tool, input, signal)
-    const saved = await ports.storage.get(storageKey(scope.workspaceId))
-    const result = await agentTools.call(scope, tool, input, signal)
-    if (!saved?.agentRequests?.some(({ id }) => id === result.id) && !notifiedRequests.has(result.id)) {
-      notifiedRequests.add(result.id)
-      if (notifiedRequests.size > 100) notifiedRequests.delete(notifiedRequests.values().next().value)
-      notifyApproval(tool === 'sap_request_transport'
-        ? 'Агент предложил создать запрос CTS. Откройте вкладку «Подтверждения».'
-        : 'Агент подготовил изменение метода. Откройте вкладку «Подтверждения».')
+    const invalidateCache = mutatesWorktreeCache(tool, input)
+    try {
+      if (tool !== 'sap_request_transport' && tool !== 'sap_request_approval') {
+        return await agentTools.call(scope, tool, input, signal)
+      }
+      const saved = await ports.storage.get(storageKey(scope.workspaceId))
+      const result = await agentTools.call(scope, tool, input, signal)
+      if (!saved?.agentRequests?.some(({ id }) => id === result.id) && !notifiedRequests.has(result.id)) {
+        notifiedRequests.add(result.id)
+        if (notifiedRequests.size > 100) notifiedRequests.delete(notifiedRequests.values().next().value)
+        notifyApproval(tool === 'sap_request_transport'
+          ? 'Агент предложил создать запрос CTS. Откройте вкладку «Подтверждения».'
+          : 'Агент подготовил изменение метода. Откройте вкладку «Подтверждения».')
+      }
+      return result
+    } finally {
+      if (invalidateCache) localCache.invalidate(scope.workspaceId, scope.path)
     }
-    return result
   }
 
   const actions = {
@@ -251,6 +307,8 @@ export function createSapAdeCore({ ports, config, mcpLauncher } = {}) {
     rpcMethods: [...methods],
     agentMcp: actions,
     async dispose() {
+      for (const controller of warmControllers) controller.abort()
+      warmControllers.clear()
       statusNavigation.dispose()
       await stopAgentMcp?.()
       await disposeSapPool()

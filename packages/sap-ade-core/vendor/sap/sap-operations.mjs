@@ -14,7 +14,7 @@ import { staleReview } from './review-provenance.mjs'
 import { readRelativeFile } from '../git/safe-file.mjs'
 import * as adapter from './sap.mjs'
 import {
-  adapterMutation, catalogFor, digest, evidence, fileInput, mutationError, mutationEvidence, mutations,
+  adapterMutation, catalogFor, digest, evidence, fileInput, goVerifiedFastPathMutations, mutationError, mutationEvidence, mutations,
   operationInput, parseArgs, pick, preflight, preflightDigest, profileRoute, readReconciliation, reconcileReads, reconciliationBlockEvidence, recoveryNumber,
   recoveryProjectionDigest, recoveryProjectionConsistent, recoveryDigestValid, legacyRecoveryVerified, legacyFileRecoveryReads, record, scopeFor,
   standalonePreview, summaryFor, targetKey, validateOperationCredentials, validateTool, validLocalSource, verifiedResult
@@ -61,7 +61,27 @@ function singlePlan(plan, preview = plan.preview) {
 }
 
 export function createSapOperations({ storage, session = adapter.withSapOperations, listWorkspaces, resolveWorkspaceHost,
-  verifyLocalSource, onLocalSourceConfirmed, config = DEFAULT_CORE_CONFIG }) {
+  verifyLocalSource, readLocalSource, onLocalSourceConfirmed, onProgress, config = DEFAULT_CORE_CONFIG }) {
+  const emitSingle = (plan, extra) => {
+    if (typeof onProgress !== 'function') return
+    try {
+      onProgress({
+        workspaceId: plan.scope.workspaceId,
+        planId: plan.id,
+        kind: 'operation',
+        stepIndex: 0,
+        totalSteps: 1,
+        objectName: plan.summary?.target?.name ?? plan.summary?.packageName ?? '',
+        objectType: plan.summary?.target?.type ?? '',
+        ...extra
+      })
+    } catch {
+      // Progress notifications must never interrupt SAP execution.
+    }
+  }
+  const isBoilerplateWarning = (text) => typeof text !== 'string' || !text ||
+    /^Read-only preview,\s*no reservation/i.test(text) ||
+    /^ETag was checked before activation/i.test(text)
   // A host-qualified workspace id names its execution host in the second field.
   const encodedHost = (workspaceId) => /^identity:wt2:([^:]+):[^:]+$/.exec(workspaceId ?? '')?.[1]
 
@@ -264,9 +284,10 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
   }
 
   async function* operationEntries(scope, includePending = false) {
-    for (const key of await storage.keys()) {
-      if (!key.startsWith(journalPrefix)) continue
-      for (const plan of await load(key)) {
+    const keys = (await storage.keys()).filter((key) => key.startsWith(journalPrefix))
+    const loaded = await Promise.all(keys.map(async (key) => ({ key, plans: await load(key) })))
+    for (const { key, plans } of loaded) {
+      for (const plan of plans) {
         if ((unresolvedSubmission(plan) || includePending && plan.state === 'pending') && onDestination(plan, scope)) {
           yield { key, plan }
         }
@@ -275,18 +296,24 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
   }
 
   async function* publicationBlockers(profile) {
-    for (const key of await storage.keys()) {
+    const keys = (await storage.keys()).filter((key) => key.startsWith('method-publish-') || key.startsWith('source-publish-'))
+    const loaded = await Promise.all(keys.map(async (key) => {
       const method = key.startsWith('method-publish-')
-      if (!method && !key.startsWith('source-publish-')) continue
       const journal = await storage.get(key)
-      if (!record(journal) || !Object.hasOwn(journal, 'pending')) throw invalidJournal(key)
+      if (!record(journal) || !Object.hasOwn(journal, 'pending')) return { key, invalid: true }
       const attempt = journal.pending
-      if (attempt === null) continue
-      if (!validPublication(attempt, method)) throw invalidJournal(key)
+      if (attempt === null) return { key, skip: true }
+      if (!validPublication(attempt, method)) return { key, invalid: true }
+      const origin = attempt.route ?? (await storage.get(storageKey(attempt.workspaceId)))?.profile
+      return { key, method, journal, attempt, origin }
+    }))
+    for (const entry of loaded) {
+      if (entry.invalid) throw invalidJournal(entry.key)
+      if (entry.skip) continue
+      const { key, method, journal, attempt, origin } = entry
       const { name, transport, workspaceId } = attempt
       const target = method ? { type: 'CLASS', name, method: attempt.method } : { type: attempt.type, name }
       const keyFor = (route) => method ? classKey(route, name) : sourceJournalKey(route, `${target.type}:${name}`)
-      const origin = attempt.route ?? (await storage.get(storageKey(workspaceId)))?.profile
       try {
         if (origin && keyFor(origin) !== key) throw invalidJournal(key)
       } catch {
@@ -414,11 +441,17 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
       { mutationMayHaveOccurred: false })
   }
 
-  async function confirmedInput(context, plan, signal) {
+  async function confirmedInput(context, plan, signal, { fastLocal = false } = {}) {
     signal?.throwIfAborted()
     let input
     if (plan.localSource) {
-      const verified = await verifiedLocalSource(context, plan.localSource, signal)
+      const reader = fastLocal && typeof readLocalSource === 'function' ? readLocalSource : null
+      const verified = reader
+        ? await reader(context, plan.localSource, signal)
+        : await verifiedLocalSource(context, plan.localSource, signal)
+      if (reader && !localSourceVerified(plan.localSource, verified)) {
+        throw staleReview('Локальный файл, Git-база или версия SAP изменились. Подготовьте предложение заново.')
+      }
       input = { args: { ...verified.args, ...(plan.localSource.description
         ? { description: plan.localSource.description } : {}) } }
     } else {
@@ -438,11 +471,15 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
     })
   }
 
-  async function freshPreview({ list, call, principal, hasCredentialText }, scope, plan, args, profile) {
+  async function validateBeforeDispatch({ list, principal, hasCredentialText }, plan, args, profile) {
     validateOperationCredentials(args, plan.summary, plan.argsFile, hasCredentialText ?? credentialTextGuard(profile?.credentials))
     await validateTool(list, plan.name, args, profile)
     if (plan.name === 'sap_create_transport' && plan.submittingPrincipal) requirePrincipal(plan.submittingPrincipal, principal)
-    const fresh = await preflight(plan.name, args, scope, call, profile)
+  }
+
+  async function freshPreview(adapterSession, scope, plan, args, profile) {
+    await validateBeforeDispatch(adapterSession, plan, args, profile)
+    const fresh = await preflight(plan.name, args, scope, adapterSession.call, profile)
     if (preflightDigest(fresh) !== plan.preflightDigest) {
       throw staleReview('SAP preflight facts changed. Prepare and review a new operation.')
     }
@@ -552,11 +589,19 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
       ...(descriptor.description ? { description: descriptor.description } : {}) }, signal)
   }
 
-  async function stepArgs(context, step, signal) {
+  async function stepArgs(context, step, signal, { fastLocal = false } = {}) {
     signal?.throwIfAborted()
     let args
     if (step.localSource) {
-      const verified = await inspectLocalSource(context, { ...step.localSource, allowSyntaxError: true }, signal)
+      let verified
+      if (fastLocal && typeof readLocalSource === 'function') {
+        verified = await readLocalSource(context, step.localSource, signal)
+        if (!localSourceVerified(step.localSource, verified)) {
+          throw staleReview('Локальный файл, Git-база или версия SAP изменились. Подготовьте предложение заново.')
+        }
+      } else {
+        verified = await inspectLocalSource(context, { ...step.localSource, allowSyntaxError: true }, signal)
+      }
       args = { ...verified.args, ...(step.localSource.description ? { description: step.localSource.description } : {}) }
     } else if (step.argsFile) {
       const input = await fileInput(context.workspace.path, step.argsFile, signal)
@@ -595,8 +640,10 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
       return target.type === 'CLASS' && Boolean((await storage.get(classKey(profile, target.name)))?.pending)
     },
     readStepArgs: stepArgs,
+    hasFastLocal: typeof readLocalSource === 'function',
     verifyLocalFileDigest,
     onLocalSourceConfirmed,
+    onProgress,
     reconcileStepReads: (step) => reconcileReads(step)
   })
 
@@ -722,7 +769,7 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
     if (backend) syntaxParts.push(`${backend} будут проверены после записи в SAP`)
     const syntaxSummary = syntaxParts.length ? `Синтаксис: ${syntaxParts.join(', ')}` : 'Проверка синтаксиса пройдена.'
     const warnings = [...new Set([
-      ...entries.flatMap(({ preview }) => typeof preview.warning === 'string' && preview.warning ? [preview.warning] : []),
+      ...entries.flatMap(({ preview }) => !isBoilerplateWarning(preview.warning) ? [preview.warning] : []),
       ...(plan.cycleWarnings?.length ? [`Циклическая зависимость: ${plan.cycleWarnings.map((group) => group.join(', ')).join('; ')}.`] : []),
       ...(destructiveWarning ? [destructiveWarning] : [])
     ])]
@@ -978,7 +1025,7 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
         preview.changed === blocks.some(({ changed }) => changed === true)) &&
         (!(typeof diff === 'string' && preview.changed === true) || diff.trim() !== '')
       const narrow = target?.method ?? target?.section
-      const warnings = [...new Set([preview.warning].filter((value) => typeof value === 'string' && value))]
+      const warnings = [...new Set(!isBoilerplateWarning(preview.warning) ? [preview.warning] : [])]
       const removedFields = Array.isArray(preview.removedTableFields) ? preview.removedTableFields.filter((value) => typeof value === 'string') : []
       let destructiveWarning = removedFields.length
         ? `Удаление столбцов может привести к потере данных: ${removedFields.join(', ')}` : undefined
@@ -1022,7 +1069,7 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
         if (reviewDigest && reviewDigest !== digest(plan)) throw staleReview()
         if (plan.state !== 'pending') return show(plan)
         await assertRouteCanWrite(scope, context.profile ?? context.saved.profile)
-        const args = await confirmedInput(context, plan, signal)
+        const args = await confirmedInput(context, plan, signal, { fastLocal: true })
         let submitted
         let invoked = false
         let outcome
@@ -1035,7 +1082,12 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
             sessionRedact = adapterSession.redactText ?? credentialRedactor(context.profile?.credentials)
             if (plan.name === 'sap_create_transport') requirePrincipal(plan.submittingPrincipal, principal)
             submittingPrincipal = principal
-            await freshPreview(adapterSession, scope, plan, args, context.profile ?? context.saved?.profile)
+            const profile = context.profile ?? context.saved?.profile
+            if (goVerifiedFastPathMutations.has(plan.name)) {
+              await validateBeforeDispatch(adapterSession, plan, args, profile)
+            } else {
+              await freshPreview(adapterSession, scope, plan, args, profile)
+            }
             stop?.throwIfAborted()
             if (digest(scopeFor(context)) !== digest(scope)) throw new Error('The worktree or SAP route changed.')
             const latest = await load(key)
@@ -1043,10 +1095,16 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
             await assertRouteCanWrite(scope, context.profile ?? context.saved.profile)
             stop?.throwIfAborted()
             activeSubmissions.add(plan.id)
+            emitSingle(plan, { phase: 'starting', state: 'submitting', pct: 25 })
             const marker = { ...plan, state: 'submitted', updatedAt: new Date().toISOString() }
             await save(key, latest, marker)
             submitted = marker
-            const approved = await confirmedInput(context, plan, stop)
+            let approved = args
+            if (plan.localSource && typeof readLocalSource === 'function') {
+              await verifyLocalFileDigest(context, plan.localSource, stop)
+            } else {
+              approved = await confirmedInput(context, plan, stop)
+            }
             await verifyReview?.()
             stop?.throwIfAborted()
             invoked = true
@@ -1070,6 +1128,12 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
         } catch (error) {
           if (!invoked || error?.mutationMayHaveOccurred === false) {
             try {
+              if (activeSubmissions.has(plan.id)) {
+                emitSingle(plan, {
+                  phase: 'settled', state: 'error', pct: 25,
+                  errorMessage: mutationError(error, context.profile).message
+                })
+              }
               if (submitted) await save(key, await load(key), plan)
             } finally {
               activeSubmissions.delete(plan.id)
@@ -1081,16 +1145,25 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
         const learnedNumber = plan.name === 'sap_create_transport' && recoveryNumber(outcome)
         if (learnedNumber) outcome.recoveryNumberDigest = digest([outcome.recoveryDigest, learnedNumber])
         outcome.updatedAt = new Date().toISOString()
+        let settled
         try {
           await save(key, await load(key), outcome, receipt ? { ...receipt, updatedAt: outcome.updatedAt } : receipt)
+          settled = show(outcome)
         } catch {
-          return show({ ...outcome, state: 'unknown', error: { ...mutationError({ code: 'STATE_WRITE_FAILED' }, context.profile),
+          settled = show({ ...outcome, state: 'unknown', error: { ...mutationError({ code: 'STATE_WRITE_FAILED' }, context.profile),
             message: 'The SAP result could not be saved. Inspect the result and the SAP operation status before continuing.' } })
         } finally {
           activeSubmissions.delete(plan.id)
           livePreviews.delete(plan.id)
         }
-        return show(outcome)
+        emitSingle(plan, {
+          phase: 'settled',
+          state: settled.state === 'confirmed' ? 'confirmed' : settled.state === 'unknown' ? 'unknown' : 'error',
+          pct: settled.state === 'confirmed' ? 100 : 25,
+          task: settled.result?.task ?? settled.result?.write?.task ?? settled.summary?.transport ?? null,
+          errorMessage: settled.error?.message
+        })
+        return settled
       })).finally(() => forgetReview(id))
     },
 

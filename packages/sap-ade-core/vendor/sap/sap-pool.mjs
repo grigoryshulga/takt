@@ -161,7 +161,7 @@ function sessionEnv(spec, snapshotFiles = {}) {
  */
 export function createSapPool(options = {}) {
   const config = {
-    maxEntries: 4, maxIdleMs: 60_000, maxAgeMs: 15 * 60_000, maxRequests: 500, killGraceMs: 1_500,
+    maxEntries: 4, maxIdleMs: 300_000, maxAgeMs: 15 * 60_000, maxRequests: 500, killGraceMs: 1_500,
     now: () => performance.now(), spawn: (command, settings) => spawn(command, [], settings),
     ...options
   }
@@ -659,9 +659,13 @@ export function createSapPool(options = {}) {
       .map((slot) => invalidate(slot, 'credential_change')))
   }
 
+  const routeBase = (baseUrl) => typeof baseUrl === 'string' ? baseUrl.replace(/\/+$/, '') : baseUrl
+
   async function evictRoute(route) {
+    if (!route) return
+    const targetBase = routeBase(route.baseUrl)
     await Promise.all([...slots.values()].filter((slot) =>
-      slot.baseUrl === route.baseUrl && slot.system === route.system && slot.client === route.client)
+      routeBase(slot.baseUrl) === targetBase && slot.system === route.system && slot.client === route.client)
       .map((slot) => invalidate(slot, 'settings_change')))
   }
 
@@ -677,6 +681,17 @@ export function createSapPool(options = {}) {
     evictStaleCredentials,
     evictRoute,
     slotKeyForTarget,
+    hasWarmEntry(route) {
+      if (!route) return false
+      const targetBase = routeBase(route.baseUrl)
+      for (const slot of slots.values()) {
+        if (routeBase(slot.baseUrl) === targetBase && slot.system === route.system && slot.client === route.client &&
+            (slot.reserved || slot.running || reusable(slot.entry))) {
+          return true
+        }
+      }
+      return false
+    },
     dispose,
     inspect() {
       return [...slots.values()].map((slot) => ({

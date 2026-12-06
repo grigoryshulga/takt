@@ -32,6 +32,13 @@ const targets = {
   sap_move_object_package: (a) => targetOf(upper(a.type), a.name), sap_install_bridge: () => targetOf('FUGR', 'ZMCP_BRIDGE'),
   sap_delete_ddic: (a) => targetOf(upper(a.type), a.name), sap_delete_object: (a) => targetOf(upper(a.type), a.name)
 }
+const confirmations = {
+  sap_write_class_texts: (a) => upper(a.name) ? `CONFIRM TEXTS ${upper(a.name)}` : null,
+  sap_install_bridge: () => 'CONFIRM INSTALL BRIDGE'
+}
+export function expectedConfirmationPhrase(name, args = {}) {
+  return confirmations[name]?.(args) ?? null
+}
 const details = {
   sap_create_class_component: (a) => ({ component: upper(a.component), kind: upper(a.kind), redefinition: a.redefinition === true }),
   sap_create_interface_component: (a) => ({ component: upper(a.component), kind: upper(a.kind) }),
@@ -151,6 +158,13 @@ async function editableProposal(call, scope, summary, helpers, extra, lock = tru
 }
 export async function lifecyclePreflight({ name, args, summary, scope, call, helpers }) {
   if (!Object.hasOwn(lifecycleMutations, name)) return undefined
+  const expected = expectedConfirmationPhrase(name, args)
+  if (expected && upper(args.confirmation) !== expected) {
+    throw Object.assign(
+      problem('INVALID_ARGUMENTS', `Confirmation must read "${expected}".`),
+      { mutationMayHaveOccurred: false, preserveMessage: true }
+    )
+  }
   const target = summary.target
   switch (name) {
     case 'sap_write_class_texts': {

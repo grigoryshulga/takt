@@ -30,7 +30,8 @@ export function createRpcRegistrar({ ui, serialize }) {
       const perform = async () => {
         try {
           context.signal?.throwIfAborted()
-          return { data: await action(input ?? {}, context.signal, context.caller) }
+          const value = await action(input ?? {}, context.signal, context.caller)
+          return { data: value === undefined ? null : value }
         } catch (error) {
           if (stateful) return { data: { state: error?.reviewState ?? 'error', message: safeError(error) } }
           return { error: safeError(error) }

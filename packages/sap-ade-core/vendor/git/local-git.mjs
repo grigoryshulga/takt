@@ -46,13 +46,21 @@ export async function openLocalGit(path, signal, { isolated = false, noLazyFetch
     }
     return command
   }
-  if ((await git(['rev-parse', '--show-prefix'])).stdout.trim()) {
+  let prefix
+  let head
+  try {
+    const { stdout } = await git(['rev-parse', '--show-prefix', '--verify', 'HEAD'])
+    const lines = stdout.split(/\r?\n/)
+    prefix = (lines[0] ?? '').trim()
+    head = (lines[1] ?? '').trim() || null
+  } catch (error) {
+    if (error.code !== 128) throw error
+    prefix = (await git(['rev-parse', '--show-prefix'])).stdout.trim()
+    head = null
+  }
+  if (prefix) {
     throw new Error('Откройте корень локального Git-worktree.')
   }
-  const head = await git(['rev-parse', '--verify', 'HEAD']).then(({ stdout }) => stdout.trim(), (error) => {
-    if (error.code !== 128) throw error
-    return null
-  })
 
   async function blob(revision, path) {
     if (!validPath(path) || (revision !== '' && !sha.test(revision))) throw new Error('Некорректный путь или Git-база.')
@@ -144,23 +152,28 @@ export async function committedChanges(repo, base, paths) {
   return files
 }
 
-export async function changedPaths(repo, byPath, flagsByPath) {
+export async function changedPaths(repo, byPath, flagsByPath, committedByBase) {
   const paths = flagsByPath ? new Map(flagsByPath) : await worktreeStatus(repo)
   const groups = new Map()
   for (const [path, baseline] of byPath) {
     if (!baseline || paths.has(path)) continue
+    const precomputed = committedByBase?.get(baseline.sha)
+    if (precomputed && (precomputed.has(path) || precomputed.completeForAbap && /\.abap$/i.test(path))) {
+      if (precomputed.get(path)) paths.set(path, '  ')
+      continue
+    }
     if (!groups.has(baseline.sha)) groups.set(baseline.sha, [])
     groups.get(baseline.sha).push(literal(path))
   }
-  for (const [revision, candidates] of groups) {
-    if (!repo.head) break
+  await Promise.all([...groups].map(async ([revision, candidates]) => {
+    if (!repo.head) return
     try {
       const { stdout } = await repo.git(['diff', '--name-only', '--no-renames', '-z', revision, repo.head, '--', ...candidates])
       for (const path of stdout.split('\0').filter(Boolean)) paths.set(path, '  ')
     } catch (error) {
       if (error.code !== 128) throw error
     }
-  }
+  }))
   return paths
 }
 

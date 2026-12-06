@@ -6,6 +6,7 @@ export type DiffApproval = {
   transport?: string
   syntaxSummary?: string
   destructiveWarning?: string
+  routeBlocked?: boolean
   canApprove: boolean
 }
 
@@ -19,6 +20,7 @@ export type DiffSnapshot = {
   target?: { name?: string; type?: string; [key: string]: unknown }
   files?: DiffFile[]
   warnings?: unknown[]
+  initialStep?: number
   approval?: DiffApproval
   sources?: unknown[]
   [key: string]: unknown

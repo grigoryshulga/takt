@@ -220,7 +220,8 @@ export function createTransportCheckout({ storage, config = DEFAULT_CORE_CONFIG,
 
 export function registerWorktreeAndTransportHandlers({
   ports, config = DEFAULT_CORE_CONFIG, handle, context: ctx, settings, operations, transports, checkout,
-  reviews, views, preparedAgentReviews, bindingChanged, openDiffSnapshot, guards, publisher, sourcePublisher
+  reviews, views, preparedAgentReviews, bindingChanged, openDiffSnapshot, guards, publisher, sourcePublisher,
+  localCache, maybeWarmReadPool
 }) {
   const { sapPanel } = guards
   const storage = ports.storage
@@ -233,6 +234,7 @@ export function registerWorktreeAndTransportHandlers({
     if (saved && !saved.detached) {
       const result = ctx.snapshot(workspace.id, saved)
       result.profile = await displayProfile(saved)
+      maybeWarmReadPool?.(saved)
       const review = result.agentRequests?.find(({ kind }) => kind === 'review')
       if (review) {
         const outcome = await publisher.reviewResult(workspace.id, saved.profile, review.name, review.id)
@@ -290,6 +292,7 @@ export function registerWorktreeAndTransportHandlers({
       saved = await ctx.saveBinding(key, profile, workspace, signal)
     }
     views.resetWorkspace(workspaceId)
+    localCache?.invalidate(workspaceId, workspace.path)
     bindingChanged(workspaceId)
     return ctx.snapshot(workspaceId, saved)
   }, true)
@@ -317,6 +320,7 @@ export function registerWorktreeAndTransportHandlers({
     publisher.resetWorkspace(workspaceId)
     sourcePublisher.resetWorkspace(workspaceId)
     operations.resetWorkspace(workspaceId)
+    localCache?.invalidate(workspaceId, context.workspace.path)
     bindingChanged(workspaceId)
     return { detached: true }
   }, true)
@@ -365,34 +369,56 @@ export function registerWorktreeAndTransportHandlers({
     return transports.workspacePackages(workspaceId, saved, page)
   })
   handle('sap.transportOptions', checkout.transportOptions)
-  handle('sap.bindTransport', checkout.bindTransport, true)
+  handle('sap.bindTransport', async (input, signal) => {
+    try {
+      return await checkout.bindTransport(input, signal)
+    } finally {
+      localCache?.invalidate(input.workspaceId)
+    }
+  }, true)
   handle('sap.prepareTransportExport', checkout.prepareTransportExport)
-  handle('sap.exportTransportStep', checkout.exportTransportStep, true)
+  handle('sap.exportTransportStep', async (input, signal) => {
+    try {
+      return await checkout.exportTransportStep(input, signal)
+    } finally {
+      localCache?.invalidate(input.workspaceId)
+    }
+  }, true)
   handle('sap.createTransport', (input, signal, caller) => {
     sapPanel(caller)
     return checkout.createTransport(input, signal)
   }, true)
   handle('sap.resetTransportCreation', checkout.resetTransportCreation, true)
-  handle('sap.unbindTransport', checkout.unbindTransport, true)
-  handle('sap.checkoutClass', async (input, signal) => {
-    const target = sourceTarget(input.object ?? {})
-    if (!target || target.type === 'CLASS') return checkout.checkoutClass(input, signal)
-    const { workspaceId, number, openDiff } = input
-    const bound = await ctx.boundTransport(workspaceId, number)
-    const { targets, parent } = await transports.forExport(bound, number, signal)
-    if (!targets.some((item) => item.type === target.type && item.name === target.name)) {
-      throw new Error('Объекта больше нет в составе транспорта. Обновите его в панели.')
-    }
-    const diffOptions = openDiff ? { patchLimit: Infinity, includeContext: true } : undefined
-    const result = await checkout.checkoutObject(bound, workspaceId, number, parent, target, signal, true, diffOptions)
-    if (!openDiff || result.status !== 'blocked') return result
-    const { diff, ...outcome } = result
+  handle('sap.unbindTransport', async (input, signal) => {
     try {
-      await openDiffSnapshot(workspaceId, bound, target, diff, signal)
-      return outcome
-    } catch (error) {
-      signal?.throwIfAborted()
-      return { ...outcome, diffOpenError: error instanceof Error ? error.message : 'Операция SAP не выполнена.' }
+      return await checkout.unbindTransport(input, signal)
+    } finally {
+      localCache?.invalidate(input.workspaceId)
+    }
+  }, true)
+  handle('sap.checkoutClass', async (input, signal) => {
+    try {
+      const target = sourceTarget(input.object ?? {})
+      if (!target || target.type === 'CLASS') return await checkout.checkoutClass(input, signal)
+      const { workspaceId, number, openDiff } = input
+      const bound = await ctx.boundTransport(workspaceId, number)
+      const { targets, parent } = await transports.forExport(bound, number, signal)
+      if (!targets.some((item) => item.type === target.type && item.name === target.name)) {
+        throw new Error('Объекта больше нет в составе транспорта. Обновите его в панели.')
+      }
+      const diffOptions = openDiff ? { patchLimit: Infinity, includeContext: true } : undefined
+      const result = await checkout.checkoutObject(bound, workspaceId, number, parent, target, signal, true, diffOptions)
+      if (!openDiff || result.status !== 'blocked') return result
+      const { diff, ...outcome } = result
+      try {
+        await openDiffSnapshot(workspaceId, bound, target, diff, signal)
+        return outcome
+      } catch (error) {
+        signal?.throwIfAborted()
+        return { ...outcome, diffOpenError: error instanceof Error ? error.message : 'Операция SAP не выполнена.' }
+      }
+    } finally {
+      localCache?.invalidate(input.workspaceId)
     }
   }, true)
 }

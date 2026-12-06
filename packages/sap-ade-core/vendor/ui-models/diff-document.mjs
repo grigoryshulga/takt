@@ -9,6 +9,7 @@ export const diffSuffix = '.sap-review.diff'
  * @property {string} [transport]
  * @property {string} [syntaxSummary]
  * @property {string} [destructiveWarning]
+ * @property {boolean} [routeBlocked]
  * @property {boolean} canApprove
  */
 
@@ -33,6 +34,9 @@ export function readDiffDocument(text) {
   const metadata = JSON.parse(text.slice(0, separator.index))
   if (metadata?.version !== 1 || !Array.isArray(metadata.files) || !Array.isArray(metadata.warnings)) {
     throw new Error('Неизвестный формат снимка.')
+  }
+  if (metadata.initialStep !== undefined && (!Number.isInteger(metadata.initialStep) || metadata.initialStep < 0)) {
+    throw new Error('Некорректный индекс шага сравнения.')
   }
   const { approval } = metadata
   if (approval != null && (

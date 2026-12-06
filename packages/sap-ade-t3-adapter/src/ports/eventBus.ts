@@ -41,6 +41,19 @@ const redactValue = (value: unknown, key?: string): unknown => {
   return value;
 };
 
+/** Redacts sensitive keys and credential patterns inside push-event payloads. */
+export function redactSapPayload(payload: Record<string, unknown>): Record<string, unknown> {
+  try {
+    return redactValue(payload) as Record<string, unknown>;
+  } catch {
+    const workspaceId =
+      typeof payload.workspaceId === "string" && payload.workspaceId.length > 0
+        ? payload.workspaceId
+        : undefined;
+    return workspaceId === undefined ? { redacted: REDACTED } : { workspaceId, redacted: REDACTED };
+  }
+}
+
 const redactMeta = (
   meta: Record<string, unknown> | undefined,
 ): Record<string, unknown> | undefined => {

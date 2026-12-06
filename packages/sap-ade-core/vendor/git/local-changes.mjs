@@ -47,6 +47,19 @@ function inferredObjects(path) {
   return [`REPORT:${name}`, `INCLUDE:${name}`]
 }
 
+async function mapWithConcurrency(items, limit, fn) {
+  const results = new Array(items.length)
+  let index = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (index < items.length) {
+      const current = index++
+      results[current] = await fn(items[current], current)
+    }
+  })
+  await Promise.all(workers)
+  return results
+}
+
 async function objectChanges(context, signal) {
   const repo = await openLocalGit(context.workspace.path, signal)
   const baselines = context.saved.baselines ?? {}
@@ -56,6 +69,7 @@ async function objectChanges(context, signal) {
   ])
   const currentPaths = new Set(listed.stdout.split('\0').filter(Boolean))
   const branchChanges = await committedChanges(repo, branchBase, [':(icase)*.abap'])
+  branchChanges.completeForAbap = true
   const objectsByPath = new Map()
   const pathsByBase = new Map()
   for (const path of new Set([...linkedPaths.keys(), ...flagsByPath.keys(), ...currentPaths, ...branchChanges.keys()])) {
@@ -75,7 +89,14 @@ async function objectChanges(context, signal) {
     }
   }
   const compared = new Map([[branchBase, branchChanges]])
-  for (const [base, paths] of pathsByBase) compared.set(base, await committedChanges(repo, base, [...paths].map(literal)))
+  await Promise.all([...pathsByBase].map(async ([base, paths]) => {
+    const entries = await committedChanges(repo, base, [...paths].map(literal))
+    for (const path of paths) {
+      // Mark all baseline paths covered for this base so changedPaths skips duplicate git diff.
+      if (!entries.has(path)) entries.set(path, null)
+    }
+    compared.set(base, entries)
+  }))
 
   const objects = new Map()
   for (const [path, keys] of objectsByPath) {
@@ -96,11 +117,36 @@ async function objectChanges(context, signal) {
       if (committed) object.committed.push(path)
     }
   }
-  return { repo, objects, flagsByPath }
+  return { repo, objects, flagsByPath, committedByBase: compared }
+}
+
+export async function collectWorktreeChanges(context, { checkpoints = new Map(), methodSnapshot, cache, cacheKey = '', stamp = '', force = false } = {}, signal, config = DEFAULT_CORE_CONFIG) {
+  const compute = async (stop) => {
+    const { repo, objects, flagsByPath, committedByBase } = await objectChanges(context, stop)
+    const byPath = baselinesByPath(context.saved.baselines)
+    const [paths, publications] = await Promise.all([
+      changedPaths(repo, byPath, flagsByPath, committedByBase),
+      readPublicationMetadata(repo, checkpoints, byPath, methodSnapshot, stop, config)
+    ])
+    for (const path of publications.keys()) {
+      if (!paths.has(path)) paths.set(path, '  ')
+    }
+    const uncommittedCount = [...paths.values()].filter((flags) => flags !== '  ').length
+    return { objects, flagsByPath, byPath, paths, publications, uncommittedCount }
+  }
+  if (!cache) return compute(signal)
+  const snapshot = await cache.getOrLoad('worktreeSnapshot', context.workspace.id, cacheKey, { stamp, force }, compute, signal)
+  for (const entry of snapshot.publications.values()) {
+    if (entry.disk && !Buffer.isBuffer(entry.disk)) entry.disk = Buffer.from(entry.disk)
+  }
+  return snapshot
 }
 
 export async function listObjectGitChanges(context, signal, publicationOptions, config = DEFAULT_CORE_CONFIG) {
-  const { repo, objects, flagsByPath } = await objectChanges(context, signal)
+  const snapshot = publicationOptions
+    ? await collectWorktreeChanges(context, publicationOptions, signal, config)
+    : await objectChanges(context, signal)
+  const { objects, flagsByPath } = snapshot
   const changed = Object.fromEntries([...objects].flatMap(([key, object]) => {
     if (!object.dirty.length && !object.committed.length) return []
     const dirty = object.dirty.length > 0
@@ -109,8 +155,7 @@ export async function listObjectGitChanges(context, signal, publicationOptions, 
     return [[key, { state: dirty ? 'uncommitted' : 'committed', kind }]]
   }))
   if (!publicationOptions) return { objects: changed, uncommittedCount: flagsByPath.size }
-  const { uploadEntries } = await localChangeGroups(repo, context.saved.baselines, undefined,
-    { ...publicationOptions, otherOffset: null, committedOffset: null }, signal, flagsByPath, config)
+  const { uploadEntries } = partitionLocalEntries(snapshot, undefined, { otherOffset: null, committedOffset: null })
   return { objects: changed, uncommittedCount: flagsByPath.size, newFileCount: uploadEntries.length }
 }
 
@@ -161,14 +206,14 @@ const sourceBytes = (lines) => Buffer.from(sourceText(lines))
 async function readPublicationMetadata(repo, checkpoints, baselines, methodSnapshot, signal, config) {
   const store = publicationSnapshots(repo, signal, config)
   const metadata = new Map()
-  for (const [path, checkpoint] of checkpoints) {
-    if (baselines.get(path)?.key !== checkpoint.object) continue
+  const items = [...checkpoints].filter(([path, checkpoint]) => baselines.get(path)?.key === checkpoint.object)
+  await mapWithConcurrency(items, 8, async ([path, checkpoint]) => {
     try {
       const disk = await repo.disk(path)
       const current = publicationLines(disk)
       if (checkpoint.ambiguous) {
         metadata.set(path, { ...checkpoint, disk, current, matches: false })
-        continue
+        return
       }
       let snapshot = await store.read(checkpoint.hash).catch(() => { signal?.throwIfAborted(); return null })
       if (!snapshot && current) {
@@ -186,19 +231,11 @@ async function readPublicationMetadata(repo, checkpoints, baselines, methodSnaps
       signal?.throwIfAborted()
       // Leave an unreadable publication in the working group.
     }
-  }
+  })
   return metadata
 }
 
-async function localChangeGroups(repo, baselines, object,
-  { otherOffset, committedOffset, checkpoints = new Map(), methodSnapshot }, signal, flagsByPath,
-  config = DEFAULT_CORE_CONFIG) {
-  const byPath = baselinesByPath(baselines)
-  const paths = await changedPaths(repo, byPath, flagsByPath)
-  const publications = await readPublicationMetadata(repo, checkpoints, byPath, methodSnapshot, signal, config)
-  for (const path of publications.keys()) {
-    if (!paths.has(path)) paths.set(path, '  ')
-  }
+function partitionLocalEntries({ byPath, paths, publications, uncommittedCount }, object, { otherOffset, committedOffset }) {
   const entries = [...paths].filter(([path]) => validPath(path) && (!object || byPath.get(path)?.key === object))
     .sort(([a], [b]) => a.localeCompare(b))
   const uploadEntries = []
@@ -212,16 +249,16 @@ async function localChangeGroups(repo, baselines, object,
       otherOffset !== undefined && !sourceFileTarget(path, byPath.get(path)?.key) ? otherEntries : uploadEntries
     group.push(entry)
   }
-  const uncommittedCount = [...paths.values()].filter((flags) => flags !== '  ').length
   return { byPath, publications, uploadEntries, otherEntries, committedEntries, uncommittedCount }
 }
 
 export async function listLocalChanges(context, offset, signal, object, selection, otherOffset,
-  { committedOffset, checkpoints, methodSnapshot } = {}, config = DEFAULT_CORE_CONFIG) {
-  const repo = await openLocalGit(context.workspace.path, signal)
+  { committedOffset, checkpoints, methodSnapshot, cache, cacheKey, stamp, force } = {}, config = DEFAULT_CORE_CONFIG) {
+  const snapshot = await collectWorktreeChanges(context, { checkpoints, methodSnapshot, cache, cacheKey, stamp, force }, signal, config)
   const { byPath, publications, uploadEntries, otherEntries, committedEntries, uncommittedCount } =
-    await localChangeGroups(repo, context.saved.baselines, object,
-      { otherOffset, committedOffset, checkpoints, methodSnapshot }, signal, undefined, config)
+    partitionLocalEntries(snapshot, object, { otherOffset, committedOffset })
+  let repoPromise
+  const getRepo = () => (repoPromise ??= openLocalGit(context.workspace.path, signal))
 
   async function inspect([path, flags]) {
     const baseline = byPath.get(path)
@@ -240,7 +277,7 @@ export async function listLocalChanges(context, offset, signal, object, selectio
       const missingSnapshot = againstPublication && !recent.before
       const pair = missingSnapshot ? null : againstPublication ?
         [sourceBytes(recent.before), recent.current ? sourceBytes(recent.current) : recent.disk] :
-        await filePair(repo, path, side, baseline)
+        await filePair(await getRepo(), path, side, baseline)
       const change = missingSnapshot ? {
         status: recent.disk === null ? 'deleted' : 'modified', added: null, deleted: null,
         recoverableDiff: recent.disk === null || recent.current !== null
@@ -261,10 +298,9 @@ export async function listLocalChanges(context, offset, signal, object, selectio
     const last = Math.max(0, items.length - 1)
     const bounded = Number.isSafeInteger(start) && start >= 0 ? Math.min(start, last) : 0
     const offset = bounded - bounded % pageSize
-    const files = []
-    if (start !== null) {
-      for (const entry of items.slice(offset, offset + pageSize)) files.push(await inspect(entry))
-    }
+    const slice = start === null ? [] : items.slice(offset, offset + pageSize)
+    if (slice.some(([path]) => !(publications.get(path)?.active))) await getRepo()
+    const files = await mapWithConcurrency(slice, 4, inspect)
     return { files, offset, pageSize, total: items.length }
   }
 

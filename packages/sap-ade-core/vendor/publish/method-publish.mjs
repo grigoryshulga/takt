@@ -266,9 +266,9 @@ export function createMethodPublisher({ loadContext, requireFocus, storage, allo
     return visible(outcome)
   }
 
-  async function submit({ workspaceId, previewId, requestId }, signal, verifyReview) {
+  async function submit({ workspaceId, previewId, requestId, directPanelConfirm = false }, signal, verifyReview) {
     const preview = reviewPreview({ workspaceId, previewId, requestId })
-    if (preview.requestId && typeof verifyReview !== 'function') throw staleReview()
+    if (preview.requestId && !directPanelConfirm && typeof verifyReview !== 'function') throw staleReview()
     previews.delete(workspaceId)
     const plan = await preparePlan(workspaceId, preview.name, preview.transport, signal, false)
     if (plan.stamp !== preview.stamp) throw staleReview('Файл, версия SAP или состояние CTS изменились. Создайте новый предпросмотр.')

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 
 const maxRequests = 20
 export const isActiveAgentRequest = ({ state }) => state === 'pending' || state === 'submitted'
@@ -20,7 +21,7 @@ export function findAgentRequest(saved, kind, id) {
 export function propose(saved, kind, fields) {
   const pending = saved.agentRequests?.find((item) => item.kind === kind && isActiveAgentRequest(item))
   if (pending) {
-    if (Object.entries(fields).every(([key, value]) => pending[key] === value)) return pending
+    if (Object.entries(fields).every(([key, value]) => isDeepStrictEqual(pending[key], value))) return pending
     throw new Error('Resolve the pending request for this worktree in the SAP Worktree panel first.')
   }
   return { ...fields, id: randomUUID(), kind, state: 'pending' }

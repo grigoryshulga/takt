@@ -18,7 +18,7 @@ export type Tool = {
   annotations?: { readOnlyHint?: boolean }
 }
 
-export type Profile = { system: string; client: string; label?: string }
+export type Profile = { id?: string; system: string; client: string; label?: string }
 export type Workspace = { workspaceId: string; profile: Profile }
 export type StepState = 'pending' | 'submitted' | 'confirmed' | 'failed_preflight' | 'unknown' | 'unattempted'
 
@@ -59,6 +59,7 @@ export type Plan = {
   reconciliation?: JsonValue
   recoveryArgsFileRequired?: boolean
   createdAt?: string
+  updatedAt?: string
   summary?: JsonValue
   diffStats?: DiffStats
   steps?: BatchStep[]

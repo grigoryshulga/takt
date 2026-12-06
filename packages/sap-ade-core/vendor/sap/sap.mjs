@@ -2,7 +2,7 @@ import { containsCredential, credentialRedactor, credentialTextGuard, diagnostic
 import { allowedCustomerNamespaces, isCustomerWriteName, methodName, verifyNamespaceSupport } from '../abap/abap-names.mjs'
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { access, constants, open } from 'node:fs/promises'
+import { access, constants, open, stat } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { createInterface } from 'node:readline'
@@ -145,8 +145,60 @@ const catalogMaxEntries = 32
 const catalogCache = new Map()
 const catalogGen = new Map()
 const inFlightCatalog = new Map()
+const toolCatalogMaxEntries = 8
+const toolCatalogCache = new Map()
+const inFlightToolsList = new Map()
 const defaultCatalogNow = () => performance.now()
 const sapPool = createSapPool()
+
+async function toolCatalogKey(command) {
+  try {
+    const info = await stat(command)
+    return `${command}|${info.mtimeMs}|${info.size}|${info.ino}`
+  } catch {
+    return null
+  }
+}
+
+async function cachedToolsList(command, fetchTools) {
+  const key = await toolCatalogKey(command)
+  if (!key) return structuredClone(await fetchTools())
+  const hit = toolCatalogCache.get(key)
+  if (hit) {
+    toolCatalogCache.delete(key)
+    toolCatalogCache.set(key, hit)
+    return structuredClone(hit)
+  }
+  const loadAndCache = async () => {
+    const snapshot = structuredClone(await fetchTools())
+    toolCatalogCache.delete(key)
+    toolCatalogCache.set(key, snapshot)
+    while (toolCatalogCache.size > toolCatalogMaxEntries) {
+      toolCatalogCache.delete(toolCatalogCache.keys().next().value)
+    }
+    return snapshot
+  }
+  let promise = inFlightToolsList.get(key)
+  const initiator = !promise
+  if (initiator) {
+    promise = Promise.resolve().then(loadAndCache).finally(() => {
+      if (inFlightToolsList.get(key) === promise) inFlightToolsList.delete(key)
+    })
+    inFlightToolsList.set(key, promise)
+  }
+  try {
+    return structuredClone(await promise)
+  } catch (error) {
+    if (initiator) throw error
+    const hitAfter = toolCatalogCache.get(key)
+    if (hitAfter) {
+      toolCatalogCache.delete(key)
+      toolCatalogCache.set(key, hitAfter)
+      return structuredClone(hitAfter)
+    }
+    return structuredClone(await loadAndCache())
+  }
+}
 
 const catalogKey = (baseUrl) => baseUrl.replace(/\/+$/, '')
 
@@ -242,6 +294,8 @@ export function clearSapCatalogCache(baseUrl) {
     catalogCache.clear()
     catalogGen.clear()
     inFlightCatalog.clear()
+    toolCatalogCache.clear()
+    inFlightToolsList.clear()
     return
   }
   const key = catalogKey(baseUrl)
@@ -258,8 +312,21 @@ export function disposeSapPool() {
   return sapPool.dispose()
 }
 
+function normalizePoolRoute(route) {
+  if (!route || typeof route.baseUrl !== 'string') return route
+  try {
+    return { ...route, baseUrl: gatewayUrl(route.baseUrl) }
+  } catch {
+    return { ...route, baseUrl: route.baseUrl.replace(/\/+$/, '') }
+  }
+}
+
 export function invalidateSapPoolForRoute(route) {
-  return sapPool.evictRoute(route)
+  return sapPool.evictRoute(normalizePoolRoute(route))
+}
+
+export function hasWarmSapPoolEntry(route) {
+  return sapPool.hasWarmEntry(normalizePoolRoute(route))
 }
 
 export function readSap(executable, profile, name, args, signal, timeoutMs = 15_000) {
@@ -366,28 +433,24 @@ async function withSapSession(executable, profile, signal, timeoutMs, action, {
   // so the catalog and authenticated calls agree without changing worktree identity.
   const baseUrl = gatewayUrl(profile.baseUrl)
   const wantsCatalog = writeTool !== null || freshCatalog
-  let catalog
-  if (wantsCatalog) {
+  const fileMode = profile.credentialSource === 'file' || !profile.credentials || Boolean(profile.userFile || profile.passwordFile)
+  const poolEligible = writeTool === null && !bindPrincipal && !bypassPool
+  const [catalogLookupResult, command, credPair] = await Promise.all([
+    wantsCatalog ? catalogLookup(baseUrl, stop, { refresh: true }) : catalogLookup(baseUrl, stop, { refresh: false }),
+    adapterCommand(executable, hostConfig()),
+    fileMode ? Promise.all([readCredentialFileWithStat(profile.userFile), readCredentialFileWithStat(profile.passwordFile)]) : null
+  ])
+  let catalog = catalogLookupResult.systems
+  // A newly added SAP system must work before the 60 s cache expires.
+  if (!wantsCatalog && catalogLookupResult.cached && !catalog.some((row) => row.id === profile.system && row.client === profile.client)) {
     catalog = await sapCatalog(baseUrl, stop, { refresh: true })
-  } else {
-    const first = await catalogLookup(baseUrl, stop, { refresh: false })
-    catalog = first.systems
-    // A newly added SAP system must work before the 60 s cache expires.
-    if (first.cached && !catalog.some((row) => row.id === profile.system && row.client === profile.client)) {
-      catalog = await sapCatalog(baseUrl, stop, { refresh: true })
-    }
   }
   if (!catalog.some((row) => row.id === profile.system && row.client === profile.client)) {
     throw new Error('В каталоге sap-mcp нет указанной системы с этим клиентом. Проверьте профиль.')
   }
-  const command = await adapterCommand(executable, hostConfig())
-  const fileMode = profile.credentialSource === 'file' || !profile.credentials || Boolean(profile.userFile || profile.passwordFile)
-  const poolEligible = writeTool === null && !bindPrincipal && !bypassPool
   let login = profile.credentials
   if (fileMode) {
-    const [user, password] = await Promise.all([
-      readCredentialFileWithStat(profile.userFile), readCredentialFileWithStat(profile.passwordFile)
-    ])
+    const [user, password] = credPair
     if (!user || !password) {
       // A failing test or write probe must never interrupt an unrelated pooled read.
       if (poolEligible) {
@@ -417,7 +480,7 @@ async function withSapSession(executable, profile, signal, timeoutMs, action, {
       isAuthError: (error) => error?.status === 401 || error?.sapCode === 'HTTP_401' ||
         /отклонил учётные данные \(401\)/.test(String(error?.message))
     }, stop, ({ list, call, signal: sessionSignal }) => action({
-      list, call, signal: sessionSignal, principal,
+      list: () => cachedToolsList(command, list), call, signal: sessionSignal, principal,
       redact: (result) => redactTransportIdentifiers(result, login),
       redactText: credentialRedactor(login),
       hasCredentialText: credentialTextGuard(login)
@@ -516,10 +579,10 @@ async function runSapSession(command, env, stop, action, { writeTool, legacy, lo
       (reply) => decodeSapReply(name, reply, { mutation, legacy, login }), mutation && !legacy)
   }
   function list() {
-    return request('tools/list', {}, (result) => {
+    return cachedToolsList(command, () => request('tools/list', {}, (result) => {
       if (!Array.isArray(result?.tools)) throw new Error('Адаптер SAP вернул список операций в неизвестном формате.')
       return result.tools
-    })
+    }))
   }
   try {
     await request('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'sap-worktrees', version: '0.1.0' } })

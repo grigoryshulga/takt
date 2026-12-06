@@ -7,7 +7,7 @@ import type {
 } from "@sap-ade/core/ports";
 
 import type { SapAdePushTopic } from "../protocol.ts";
-import { redactSapSecrets } from "./eventBus.ts";
+import { redactSapPayload, redactSapSecrets } from "./eventBus.ts";
 import { sapAdeRpcCallerStore } from "./workspaceT3.ts";
 
 export type SapAdeReviewState = "stale" | "unknown";
@@ -76,14 +76,26 @@ export function createSapAdeUiBridge(options: SapAdeUiBridgeOptions): SapAdeUiBr
       handlers.set(method, handler);
     },
     postEvent(topic: SapUiTopic, payload) {
-      publish(topic, payload);
+      const sanitized = redactSapPayload(payload);
+      const workspaceId =
+        typeof sanitized.workspaceId === "string" && sanitized.workspaceId.length > 0
+          ? sanitized.workspaceId
+          : activeWorkspaceId();
+      publish(
+        topic,
+        workspaceId === undefined || sanitized.workspaceId === workspaceId
+          ? sanitized
+          : { ...sanitized, workspaceId },
+      );
     },
     async notify(input) {
       const workspaceId = activeWorkspaceId();
+      const title = redactSapSecrets(input.title);
+      const body = input.body === undefined ? undefined : redactSapSecrets(input.body);
       publish("sap.notification", {
-        title: input.title,
-        body: input.body,
-        message: input.body ?? input.title,
+        title,
+        body,
+        message: body ?? title,
         tone: input.tone,
         ...(workspaceId === undefined ? {} : { workspaceId }),
       });

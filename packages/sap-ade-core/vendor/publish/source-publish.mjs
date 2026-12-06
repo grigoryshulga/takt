@@ -324,22 +324,30 @@ export function createSourcePublisher({ loadContext, requireFocus, storage, allo
     const profile = context.saved.profile
     const workspaceKey = digest(workspaceId)
     const keys = new Set(await storage.keys())
-    for (const object of Object.keys(context.saved.baselines ?? {}).filter((key) => sourceObject.test(key))) {
+    const objects = Object.keys(context.saved.baselines ?? {}).filter((key) => sourceObject.test(key))
+    const loaded = await Promise.all(objects.map(async (object) => {
       const key = sourceJournalKey(profile, object)
-      if (!keys.has(key)) continue
+      if (!keys.has(key)) return null
       const journal = await storage.get(key)
       const confirmed = journal?.confirmed?.[workspaceKey]
       const pending = journal?.pending
       const attempt = pending?.workspaceId === workspaceId ? pending : confirmed
-      if (attempt) attempts.push(visible(attempt))
       const file = files.find((entry) => entry.object === object && entry.path === (pending ?? confirmed)?.path)
-      if (!file) continue
-      if (pending) sources[file.object] = pending.workspaceId === workspaceId ? 'pending' : 'other-worktree'
-      else if (confirmed) {
-        const local = await readPublicationFile({ ...context, profile }, file.path, signal).catch(() => null)
-        signal?.throwIfAborted()
-        sources[file.object] = local?.baseline.sha === confirmed.baselineSha && digest(lines(local.source)) === confirmed.sourceHash ? 'published' : 'edited'
+      let sourceStatus
+      if (file) {
+        if (pending) sourceStatus = pending.workspaceId === workspaceId ? 'pending' : 'other-worktree'
+        else if (confirmed) {
+          const local = await readPublicationFile({ ...context, profile }, file.path, signal).catch(() => null)
+          signal?.throwIfAborted()
+          sourceStatus = local?.baseline.sha === confirmed.baselineSha && digest(lines(local.source)) === confirmed.sourceHash ? 'published' : 'edited'
+        }
       }
+      return { attempt, file, sourceStatus }
+    }))
+    for (const item of loaded) {
+      if (!item) continue
+      if (item.attempt) attempts.push(visible(item.attempt))
+      if (item.file && item.sourceStatus) sources[item.file.object] = item.sourceStatus
     }
     return { sourceAttempts: attempts, sources }
   }
@@ -413,11 +421,28 @@ export function createSourcePublisher({ loadContext, requireFocus, storage, allo
     return entry
   }
 
+  async function readLocalFile({ workspaceId, path, transport, type, name, expectedEtag, baselineSha, fileDigest, sourceHash, description }, signal) {
+    const context = await load(workspaceId, transport)
+    const { target, baseline, source, bytes } = await readPublicationFile(context, path, signal)
+    const proposed = lines(source)
+    const actualSourceHash = digest(proposed)
+    if (!isCustomerWriteName(target.name, context.profile) || target.type !== type || target.name !== name ||
+        baseline.sha !== baselineSha || bytes !== fileDigest || actualSourceHash !== sourceHash) {
+      throw Object.assign(staleReview('Локальный файл или Git-база изменились. Подготовьте предложение заново.'),
+        { mutationMayHaveOccurred: false })
+    }
+    return {
+      args: { type: target.type, name: target.name, source: sourceText(proposed), expectedEtag, transport,
+        ...(description ? { description } : {}) },
+      record: { baselineSha: baseline.sha, fileDigest: bytes, sourceHash: actualSourceHash }
+    }
+  }
+
   function resetWorkspace(id) {
     for (const [key, preview] of previews) if (preview.workspaceId === id) previews.delete(key)
   }
 
-  return { prepare, submit, reconcile, overview, reviewPreview, recoverSnapshot, verifyActivation, inspectFile,
+  return { prepare, submit, reconcile, overview, reviewPreview, recoverSnapshot, verifyActivation, inspectFile, readLocalFile,
     recordConfirmed, resetWorkspace,
     reviewDigest: (input) => findPreview(input).reviewDigest,
     discard(input) {

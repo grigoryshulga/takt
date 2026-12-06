@@ -16,6 +16,7 @@ const messages = new Map(Object.entries({
   SAP_PRINCIPAL_UNRECORDED: 'This transport plan has no recorded submitting account. Restore trusted submission evidence before retrying.',
   SAP_RECOVERY_ARGUMENTS_MISMATCH: 'JSON-файл не совпадает с сохранёнными аргументами операции SAP.',
   OBJECT_LOCKED: 'Объект заблокирован редактором SAP.',
+  READBACK_MISMATCH: 'SAP сохранил исходник, но обратное чтение отличается от отправленного текста.',
   RESPONSE_TOO_LARGE: 'Ответ SAP превышает допустимый размер. Ограничьте поля или строки.',
   STALE_SOURCE: 'Версия исходника в SAP изменилась.',
   SYNTAX_CHECK_FAILED: 'Исходник не прошёл проверку синтаксиса SAP.',

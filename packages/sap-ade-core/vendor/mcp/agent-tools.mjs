@@ -1,7 +1,8 @@
+import { classMethods, classSnapshot, selectMethod } from '../abap/abap-class-methods.mjs'
 import { isCustomerWriteName, methodName } from '../abap/abap-names.mjs'
 import { DEFAULT_CORE_CONFIG } from '../config.mjs'
 import { findAgentRequest, isActiveAgentRequest, propose, saveAgentRequest, transportDraft } from '../sap/agent-requests.mjs'
-import { localSources } from '../git/diff.mjs'
+import { compareSnapshots, localSources } from '../git/diff.mjs'
 import { objectText, proposalLabel } from '../publish/proposal-label.mjs'
 import { formatLocalAbapFiles } from '../abap/local-format.mjs'
 import { readClassFiles, readPublicationFile } from '../git/local-changes.mjs'
@@ -10,7 +11,7 @@ import { repositoryTarget } from '../views/repository.mjs'
 import { profileCredentials, readSap, withSapOperations } from '../sap/sap.mjs'
 import { credentialTextGuard } from '../sap/sap-diagnostics.mjs'
 import { boundedReadResult } from '../sap/sap-read-results.mjs'
-import { sameRoute, storageKey } from '../sap/sap-route.mjs'
+import { classKey, digest, sameRoute, storageKey } from '../sap/sap-route.mjs'
 import { transportNumber } from '../runtime/worktree-transports.mjs'
 
 export function createAgentTools({
@@ -324,9 +325,35 @@ export function createAgentTools({
       }
       const transport = input.transport ? transportNumber(input.transport) : null
       if (transport && !saved.transports.includes(transport)) throw new Error('Link the transport before requesting review.')
-      const { baselineSha, bytes } = await readClassFiles(bound, name, signal)
+      const files = await readClassFiles(bound, name, signal)
+      const journal = await ports.storage.get(classKey(saved.profile, name))
+      const priorConfirmed = journal?.confirmed?.[digest(workspace.id)]
+      const checkpoint = priorConfirmed?.baselineSha === files.baselineSha ? priorConfirmed : null
+      const base = classSnapshot(files.base, files.prefix)
+      const proposed = classSnapshot(files.local, files.prefix)
+      let selected
+      try {
+        selected = selectMethod(base, proposed, checkpoint)
+      } catch (error) {
+        throw new Error(
+          `${error.message} Use sap_propose_local_changes to submit full-class, DEFINITION, local-part, or multi-method edits.`
+        )
+      }
+      const beforeLines = classMethods(base.main).methods.get(selected.method) ?? []
+      const mainPath = `${files.prefix}.abap`
+      const { fileChanges } = await compareSnapshots(
+        new Map([[mainPath, `${beforeLines.join('\n')}\n`]]),
+        new Map([[mainPath, `${selected.block.join('\n')}\n`]]),
+        signal,
+        config
+      )
+      const diffStats = fileChanges[0] ? { added: fileChanges[0].added, deleted: fileChanges[0].deleted } : undefined
       const { title } = input.title === undefined ? {} : proposalLabel({ title: input.title }, guard)
-      fields = { name, description, ...(title ? { title } : {}), transport, baselineSha, bytes }
+      fields = {
+        name, description, ...(title ? { title } : {}), transport,
+        baselineSha: files.baselineSha, bytes: files.bytes,
+        method: selected.method, ...(diffStats ? { diffStats } : {})
+      }
       const prior = saved.agentRequests?.find((item) => item.kind === kind && isActiveAgentRequest(item))
       const outcome = prior && await publisher.reviewResult(workspace.id, saved.profile, prior.name, prior.id)
       if (outcome?.state === 'confirmed') {
@@ -338,7 +365,7 @@ export function createAgentTools({
     signal.throwIfAborted()
     await ports.storage.set(storageKey(workspace.id), saveAgentRequest(saved, request))
     ports.ui.postEvent('sap.agent.changed', { workspaceId: workspace.id })
-    return { id: request.id, state: request.state }
+    return kind === 'review' ? { id: request.id, state: request.state, method: fields.method } : { id: request.id, state: request.state }
   }
 
   async function call(scope, tool, input, signal) {

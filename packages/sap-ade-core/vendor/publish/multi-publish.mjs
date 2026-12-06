@@ -8,7 +8,7 @@ import { compareSnapshots, sourceText } from '../git/diff.mjs'
 import { formatToolDiagnostics, toolDiagnostics } from '../sap/sap-diagnostics.mjs'
 import { isSyntaxConfirmed, readObjectStatus } from '../sap/sap-preflight.mjs'
 import {
-  evidence, mutationError, mutationEvidence, preflight, reconciliationBlockEvidence,
+  evidence, goVerifiedFastPathMutations, mutationError, mutationEvidence, preflight, reconciliationBlockEvidence,
   recoveryProjectionDigest, summaryFor, validateOperationCredentials, validateTool, verifiedResult
 } from '../sap/sap-operation-rules.mjs'
 import { cleanDiffStats, diffStatsFor, proposalLabel, storedLabel, sumDiffStats } from './proposal-label.mjs'
@@ -143,7 +143,7 @@ const previewFields = ['system', 'target', 'expectedEtag', 'transport', 'writeSt
   'syntax', 'removedTableFields', 'warning', 'note', 'locks', 'occupancy', 'request']
 
 export function createMultiPublish(deps) {
-  const { load, save, find, keyFor, session, scopeFor, assertRouteCanWrite, readStepArgs, verifyLocalFileDigest,
+  const { load, save, find, keyFor, session, scopeFor, assertRouteCanWrite, readStepArgs, hasFastLocal, verifyLocalFileDigest,
     onLocalSourceConfirmed, pendingPublication, activeSubmissions, staleReview, credentialGuard, redactText } = deps
 
   function invalidPlan(plan) {
@@ -457,6 +457,30 @@ export function createMultiPublish(deps) {
     return prepare(context, { steps, ...storedLabel(plan.summary) }, signal, onCreated)
   }
 
+  const emit = (plan, extra) => {
+    if (typeof deps.onProgress !== 'function') return
+    try {
+      deps.onProgress({
+        workspaceId: plan.scope.workspaceId,
+        planId: plan.id,
+        kind: 'batch',
+        totalSteps: plan.steps.length,
+        ...extra
+      })
+    } catch {
+      // Progress notifications must never interrupt SAP execution.
+    }
+  }
+  const stepStatesFor = (steps, activeIndex) => steps.map((entry, position) =>
+    position === activeIndex ? 'running' : entry.state === 'submitted' ? 'running' : entry.state)
+  const extractBatchTask = (plan) => {
+    for (const step of plan.steps ?? []) {
+      const task = step.result?.task ?? step.result?.write?.task
+      if (typeof task === 'string' && task) return task
+    }
+    return plan.summary?.transports?.[0] ?? null
+  }
+
   async function execute(context, id, signal, reviewDigest, verifyReview) {
     const scope = scopeFor(context)
     const key = keyFor(scope)
@@ -466,10 +490,35 @@ export function createMultiPublish(deps) {
     if (plan.state !== 'pending') return plan
     await assertRouteCanWrite(scope, profile)
     activeSubmissions.add(plan.id)
+    const total = Math.max(1, plan.steps.length)
+    const firstPendingIndex = Math.max(0, plan.steps.findIndex((entry) => entry.state !== 'confirmed'))
+    const doneCount = plan.steps.filter((entry) => entry.state === 'confirmed').length
+    const firstStep = plan.steps[firstPendingIndex]
+    emit(plan, {
+      phase: 'starting',
+      state: 'submitting',
+      stepIndex: firstPendingIndex,
+      objectName: firstStep?.summary?.target?.name ?? firstStep?.summary?.packageName ?? '',
+      objectType: firstStep?.summary?.target?.type ?? 'DEVC',
+      stepStates: stepStatesFor(plan.steps, firstPendingIndex),
+      pct: Math.max(5, Math.round((doneCount / total) * 100))
+    })
+    let terminalEmitted = false
     try {
       for (const [index, step] of plan.steps.entries()) {
         if (step.state === 'confirmed') continue
         signal?.throwIfAborted()
+        const objectName = step.summary?.target?.name ?? step.summary?.packageName ?? ''
+        const objectType = step.summary?.target?.type ?? 'DEVC'
+        emit(plan, {
+          phase: 'step_running',
+          state: 'submitting',
+          stepIndex: index,
+          objectName,
+          objectType,
+          stepStates: stepStatesFor(plan.steps, index),
+          pct: Math.max(8, Math.round((index / total) * 100))
+        })
         let invoked = false
         let submitted = null
         let dispatchedArgs = null
@@ -478,7 +527,7 @@ export function createMultiPublish(deps) {
         try {
           result = await session(context, signal, async (adapterSession) => {
             const { call, principal, signal: stop = signal } = adapterSession
-            const approved = await readStepArgs(context, step, stop)
+            const approved = await readStepArgs(context, step, stop, { fastLocal: true })
             if (digest(scopeFor(context)) !== digest(scope)) throw new Error('The worktree or SAP route changed.')
             await assertRouteCanWrite(scope, profile)
             await jitGate(adapterSession, step, approved, scope, profile)
@@ -495,9 +544,14 @@ export function createMultiPublish(deps) {
             await save(key, submitted)
             // Re-read the arguments immediately before dispatch so an edited
             // argsFile or local source cannot send its pre-marker content.
-            const approvedNow = await readStepArgs(context, step, stop)
-            if (digest(approvedNow) !== digest(approved)) {
-              throw Object.assign(staleReview(), { mutationMayHaveOccurred: false })
+            let approvedNow = approved
+            if (step.localSource && hasFastLocal) {
+              await verifyLocalFileDigest(context, step.localSource, stop)
+            } else {
+              approvedNow = await readStepArgs(context, step, stop)
+              if (digest(approvedNow) !== digest(approved)) {
+                throw Object.assign(staleReview(), { mutationMayHaveOccurred: false })
+              }
             }
             await verifyReview?.(stop)
             stop?.throwIfAborted()
@@ -512,11 +566,23 @@ export function createMultiPublish(deps) {
         }
         if (failure) {
           const definite = !invoked || failure?.mutationMayHaveOccurred === false
-          return persistSettlement(key, settle(plan, index, definite ? {
+          const settled = await persistSettlement(key, settle(plan, index, definite ? {
             stepState: 'failed_preflight', planState: 'partial_stopped', fields: { error: mutationError(failure, profile) }
           } : {
             stepState: 'unknown', planState: 'unknown', fields: { error: mutationError(failure, profile) }
           }), profile)
+          terminalEmitted = true
+          emit(settled, {
+            phase: settled.state === 'unknown' ? 'step_unknown' : 'step_failed',
+            state: settled.state,
+            stepIndex: index,
+            objectName,
+            objectType,
+            stepStates: settled.steps.map((entry) => entry.state),
+            pct: Math.round((index / total) * 100),
+            errorMessage: settled.steps[index]?.error?.message ?? settled.error?.message
+          })
+          return settled
         }
         let confirmed = false
         try {
@@ -525,10 +591,22 @@ export function createMultiPublish(deps) {
           confirmed = false
         }
         if (!confirmed) {
-          return persistSettlement(key, settle(plan, index, {
+          const settled = await persistSettlement(key, settle(plan, index, {
             stepState: 'unknown', planState: 'unknown',
             fields: { result: mutationEvidence(result, profile), error: mutationError({ code: 'UNVERIFIED_RESULT' }, profile) }
           }), profile)
+          terminalEmitted = true
+          emit(settled, {
+            phase: 'step_unknown',
+            state: 'unknown',
+            stepIndex: index,
+            objectName,
+            objectType,
+            stepStates: settled.steps.map((entry) => entry.state),
+            pct: Math.round((index / total) * 100),
+            errorMessage: settled.steps[index]?.error?.message ?? settled.error?.message
+          })
+          return settled
         }
         const now = new Date().toISOString()
         const stepPlan = { ...step, state: 'confirmed', preview: step.preview, scope: plan.scope, updatedAt: now }
@@ -541,13 +619,34 @@ export function createMultiPublish(deps) {
         try {
           await save(key, next, receipt ? { ...receipt, updatedAt: now } : null)
         } catch {
-          return {
+          const failedSave = {
             ...settle(next, index, { stepState: 'unknown', planState: 'unknown', fields: {
               error: { ...mutationError({ code: 'STATE_WRITE_FAILED' }, profile),
                 message: 'The SAP result could not be saved. Inspect the result and the SAP operation status before continuing.' }
             } })
           }
+          terminalEmitted = true
+          emit(failedSave, {
+            phase: 'step_unknown',
+            state: 'unknown',
+            stepIndex: index,
+            objectName,
+            objectType,
+            stepStates: failedSave.steps.map((entry) => entry.state),
+            pct: Math.round((index / total) * 100),
+            errorMessage: failedSave.error?.message
+          })
+          return failedSave
         }
+        emit(next, {
+          phase: 'step_done',
+          state: 'submitting',
+          stepIndex: index,
+          objectName,
+          objectType,
+          stepStates: next.steps.map((entry) => entry.state),
+          pct: Math.round(((index + 1) / total) * 100)
+        })
         if (step.localSource && typeof onLocalSourceConfirmed === 'function') {
           try {
             // Use the payload sent to SAP; re-inspecting after the write would
@@ -561,7 +660,35 @@ export function createMultiPublish(deps) {
       }
       plan = { ...plan, state: 'confirmed', activeStepIndex: null, uncertainStepIndex: null, updatedAt: new Date().toISOString() }
       await save(key, plan)
+      terminalEmitted = true
+      emit(plan, {
+        phase: 'settled',
+        state: 'confirmed',
+        stepIndex: total - 1,
+        objectName: plan.steps[total - 1]?.summary?.target?.name ?? plan.steps[total - 1]?.summary?.packageName ?? '',
+        objectType: plan.steps[total - 1]?.summary?.target?.type ?? 'DEVC',
+        stepStates: plan.steps.map(() => 'confirmed'),
+        pct: 100,
+        task: extractBatchTask(plan)
+      })
       return plan
+    } catch (unexpected) {
+      if (!terminalEmitted) {
+        const currentDoneCount = plan.steps.filter((entry) => entry.state === 'confirmed').length
+        const currentPendingIndex = Math.max(0, plan.steps.findIndex((entry) => entry.state !== 'confirmed'))
+        const currentStep = plan.steps[currentPendingIndex]
+        emit(plan, {
+          phase: 'step_unknown',
+          state: 'unknown',
+          stepIndex: currentPendingIndex,
+          objectName: currentStep?.summary?.target?.name ?? currentStep?.summary?.packageName ?? '',
+          objectType: currentStep?.summary?.target?.type ?? 'DEVC',
+          stepStates: plan.steps.map((e) => e.state),
+          pct: Math.round((currentDoneCount / total) * 100),
+          errorMessage: mutationError(unexpected, profile).message
+        })
+      }
+      throw unexpected
     } finally {
       activeSubmissions.delete(plan.id)
     }
@@ -614,7 +741,7 @@ export function createMultiPublish(deps) {
       throw Object.assign(new Error('Сначала проверьте результат предыдущей загрузки этого SAP-объекта.'),
         { mutationMayHaveOccurred: false })
     }
-    if (step.name === 'sap_write_source') {
+    if (step.name === 'sap_write_source' && hasClassParts(step.classParts)) {
       const check = await call('sap_check_source', syntaxPayload(summary.target, args.source, step.classParts))
       if (!isSyntaxConfirmed(check, 'BUFFER')) {
         const details = toolDiagnostics({ syntax: check })
@@ -623,11 +750,13 @@ export function createMultiPublish(deps) {
         })
       }
     }
-    const preview = await preflight(step.name, args, scope, call, profile)
-    if (basePreflightDigest(preview) !== step.basePreflightDigest) {
-      throw Object.assign(staleReview(), { mutationMayHaveOccurred: false })
+    if (!goVerifiedFastPathMutations.has(step.name)) {
+      const preview = await preflight(step.name, args, scope, call, profile)
+      if (basePreflightDigest(preview) !== step.basePreflightDigest) {
+        throw Object.assign(staleReview(), { mutationMayHaveOccurred: false })
+      }
+      return preview
     }
-    return preview
   }
 
   return { isBatch, invalidPlan, visible, publicPlan, reconcile, recoverySummary, needsRecoveryFile, prepareForStore,

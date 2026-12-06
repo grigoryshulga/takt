@@ -54,6 +54,7 @@ export interface SapAdeHealthResponse {
 
 export type SapAdePushTopic =
   | "sap.operations.changed"
+  | "sap.operations.progress"
   | "sap.binding.changed"
   | "sap.agent.changed"
   | "sap.navigation"
@@ -61,6 +62,8 @@ export type SapAdePushTopic =
   | "sap.openLocalFile"
   | "sap.status.changed"
   | "sap.notification";
+
+export type SapAdeEventTopic = SapAdePushTopic;
 
 export type SapAdeWsServerFrame =
   | { readonly type: "ready"; readonly canOperate: boolean; readonly timestamp: number }

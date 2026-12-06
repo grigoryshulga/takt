@@ -270,7 +270,7 @@ const batchSourceBudget = 8 * 1024 * 1024
 
 async function writeBatchDiffDocument(root, review, signal, config) {
   const { id, workspaceId, token, reviewDigest, target, approval, title, description, detail, comparedAt,
-    warnings, redactText: redact, steps = [] } = review
+    warnings, redactText: redact, steps = [], initialStep } = review
   const files = []
   const patches = []
   const unrenderable = []
@@ -345,6 +345,7 @@ async function writeBatchDiffDocument(root, review, signal, config) {
   const safeApproval = redactReviewValue(approval, redact)
   return writeSnapshot(root, 'batch-' + steps.length + '-' + id.slice(0, 8) + diffSuffix, {
     ...redactReviewValue({ title, ...(description ? { description } : {}), detail, target }, redact), workspaceId, token, reviewDigest, comparedAt,
+    ...(Number.isInteger(initialStep) && initialStep >= 0 ? { initialStep } : {}),
     before: 'SAP до операции', after: 'Предлагаемые изменения', files, warnings: uniqueWarnings,
     reviewDetails: JSON.stringify(details, null, 2),
     approval: { ...safeApproval, kind: approval.kind, id: approval.id, canApprove: complete && approval.canApprove }

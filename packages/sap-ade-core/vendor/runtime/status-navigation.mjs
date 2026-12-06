@@ -6,7 +6,7 @@ import { taskCloseMarkdown } from '../views/task-close-markdown.mjs'
 
 // Publish the status bar for one worktree. A failed target or count lookup must
 // never leave the previous worktree's numbers behind.
-export function createStatusBar({ ports, ctx, operations, publisher }) {
+export function createStatusBar({ ports, ctx, settings, operations, publisher }) {
   const publishStatus = (updates) => Promise.allSettled(updates.map((update) =>
     ports.ui.updateStatusBar ? ports.ui.updateStatusBar([update]) : Promise.resolve({ allSucceeded: true })))
   const unavailableStatus = { text: 'SAP: статус недоступен', visible: true, tone: 'warning' }
@@ -33,8 +33,10 @@ export function createStatusBar({ ports, ctx, operations, publisher }) {
       if (statusRevision !== revision) return
       try {
         const workspace = await ctx.currentWorktree()
-        const saved = workspace && await ports.storage.get(storageKey(workspace.id))
-        const profile = saved?.profile && !saved.detached ? await ctx.displayProfile(saved) : null
+        const [saved, configuration] = workspace
+          ? await Promise.all([ports.storage.get(storageKey(workspace.id)), settings.load().catch(() => null)])
+          : [null, null]
+        const profile = saved?.profile && !saved.detached ? await ctx.displayProfile(saved, configuration) : null
         const target = profile ? formatTarget(profile) : 'SAP: не привязано'
         const count = profile ? await approvalCount(workspace, saved).catch(() => null) : 0
         if (statusRevision !== revision) return

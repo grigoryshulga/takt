@@ -54,7 +54,7 @@ export function sapFields(value) {
 export { controlCharacters }
 
 export function createRepositoryReads({
-  ports, config = DEFAULT_CORE_CONFIG, handle, ctx, repository, history, reviews, checkout
+  ports, config = DEFAULT_CORE_CONFIG, handle, ctx, repository, history, reviews, checkout, localCache
 }) {
   const storage = ports.storage
   const requireBoundFocus = ctx.requireBoundFocus
@@ -108,7 +108,11 @@ export function createRepositoryReads({
     const target = repositoryTarget(object)
     if (!target) throw new Error('Выгрузка исходника этого типа объекта пока недоступна.')
     const context = await ctx.active(workspaceId)
-    return checkout.checkoutObject(context, workspaceId, null, null, target, signal, false)
+    try {
+      return await checkout.checkoutObject(context, workspaceId, null, null, target, signal, false)
+    } finally {
+      localCache?.invalidate(workspaceId, context.workspace.path)
+    }
   }, true)
 
   // Daily ABAP reads exposed to the panel. Each handler rechecks worktree focus
@@ -138,10 +142,12 @@ export function createRepositoryReads({
       throw new Error('Выберите от 1 до 500 строк таблицы SAP.')
     }
     const context = await ctx.active(workspaceId)
-    const definition = await readSap(context.executable, context.profile, 'sap_table_definition', { name: table }, signal, context.timeoutMs)
-    const data = await readSap(context.executable, context.profile, 'sap_table_data', {
-      table, ...(selected ? { fields: selected } : {}), ...(where ? { where } : {}), ...(maxRows ? { maxRows } : {})
-    }, signal, context.timeoutMs)
+    const [definition, data] = await Promise.all([
+      readSap(context.executable, context.profile, 'sap_table_definition', { name: table }, signal, context.timeoutMs),
+      readSap(context.executable, context.profile, 'sap_table_data', {
+        table, ...(selected ? { fields: selected } : {}), ...(where ? { where } : {}), ...(maxRows ? { maxRows } : {})
+      }, signal, context.timeoutMs)
+    ])
     await requireBoundFocus(context, signal)
     return boundedReadResult({ definition, data })
   })

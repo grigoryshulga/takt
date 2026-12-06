@@ -99,9 +99,51 @@ export type RpcEnvelope<T = unknown> =
 
 export type SapUiTopic =
   | 'sap.operations.changed'
+  | 'sap.operations.progress'
   | 'sap.binding.changed'
   | 'sap.agent.changed'
   | 'sap.navigation'
+
+export type OperationProgressKind = 'operation' | 'batch' | 'method' | 'source'
+
+export type OperationProgressStepState =
+  | 'pending'
+  | 'running'
+  | 'confirmed'
+  | 'failed_preflight'
+  | 'unknown'
+  | 'unattempted'
+
+export type OperationProgressPhase =
+  | 'starting'
+  | 'step_running'
+  | 'step_done'
+  | 'step_failed'
+  | 'step_unknown'
+  | 'settled'
+
+export type OperationProgressState =
+  | 'submitting'
+  | 'confirmed'
+  | 'partial_stopped'
+  | 'unknown'
+  | 'error'
+
+export interface OperationProgressEvent {
+  readonly workspaceId: string
+  readonly planId: string
+  readonly kind: OperationProgressKind
+  readonly phase: OperationProgressPhase
+  readonly state: OperationProgressState
+  readonly stepIndex: number
+  readonly totalSteps: number
+  readonly objectName?: string
+  readonly objectType?: string
+  readonly stepStates?: readonly OperationProgressStepState[]
+  readonly pct: number
+  readonly task?: string | null
+  readonly errorMessage?: string
+}
 
 export interface StatusBarItemUpdate {
   readonly id: 'agent-mcp' | 'sap-target' | 'sap-approvals' | string

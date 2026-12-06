@@ -3,13 +3,16 @@ export declare const panelTypesVersion = 1
 
 type Profile = { id: string; label: string; system: string; client: string }
 type Baseline = { sha: string; paths: string[]; transport: string | null; recordedAt?: number }
-type TransportCreation = { text: string; number?: string; requestId?: string }
+export type TransportCreation = { text: string; number?: string; requestId?: string; createdAt?: string | number }
 
-export type AgentTransport = { id: string; kind: 'transport'; state: 'pending'; text: string; packageName: string }
+export type AgentTransport = {
+  id: string; kind: 'transport'; state: 'pending'; text: string; packageName: string; createdAt?: string | number
+}
 
 export type AgentReview = {
   id: string; kind: 'review'; state: 'pending' | 'submitted'; name: string; title?: string; description: string
   transport: string | null; diagnostic?: string | null
+  method?: string; diffStats?: { added: number; deleted: number }; createdAt?: string | number
 }
 
 export type Workspace = {
@@ -24,7 +27,7 @@ export type TransportStatus = 'D' | 'R'
 export type TransportAddMode = 'list' | 'manual' | 'create'
 export type TransportOptions = { transports: { number: string; text: string }[]; limitReached: boolean }
 export type TransportDraft = { text: string; packageName: string }
-export type MainTab = 'objects' | 'transports' | 'local' | 'approvals'
+export type MainTab = 'objects' | 'transports' | 'approvals'
 export type ExportPlan = { id: string; total: number; unsupported: number }
 
 export type ExportStep = {
@@ -57,7 +60,8 @@ export type Pending =
 export type RunPanelAction = (
   pending: Pending,
   action: (isCurrent: () => boolean) => Promise<void>,
-  workspaceBound?: boolean
+  workspaceBound?: boolean,
+  rethrow?: boolean
 ) => Promise<void>
 
 export type DiffReviewProof = { token: string; reviewDigest: string; canApprove: boolean }

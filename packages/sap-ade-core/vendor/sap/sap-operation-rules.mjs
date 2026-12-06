@@ -26,6 +26,21 @@ export const mutations = new Map(Object.entries({
   ...lifecycleMutations
 }))
 
+export const goVerifiedFastPathMutations = new Set([
+  'sap_write_source',
+  'sap_write_ddic',
+  'sap_write_class_blocks',
+  'sap_patch_structure',
+  'sap_write_class_texts',
+  'sap_create_class_component',
+  'sap_create_interface_component',
+  'sap_move_method_visibility',
+  'sap_write_class_part',
+  'sap_create_function_group',
+  'sap_create_function_module',
+  'sap_delete_editor_buffer'
+])
+
 const maxInlineBytes = 24 * 1024
 const maxFileBytes = 4 * 1024 * 1024
 const maxEvidenceBytes = 12 * 1024

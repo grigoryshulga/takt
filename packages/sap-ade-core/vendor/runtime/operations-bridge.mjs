@@ -3,11 +3,11 @@ import { sourceTarget, writeOperationDiffDocument } from '../git/diff.mjs'
 import { withSapOperations } from '../sap/sap.mjs'
 
 export function createOperationsBridge({
-  ports, config = DEFAULT_CORE_CONFIG, handle, guards, ctx, operations, reviews, operationChanged, panelReview
+  ports, config = DEFAULT_CORE_CONFIG, handle, guards, ctx, operations, reviews, operationChanged, panelReview, localCache
 }) {
   const { operationsPanel, requireConfirmation } = guards
 
-  async function openOperationDiff({ workspaceId, id, refresh }, signal) {
+  async function openOperationDiff({ workspaceId, id, refresh, focusStep }, signal) {
     const context = await ctx.active(workspaceId)
     const review = await operations.reviewDocument(context, id, signal, { refresh: refresh === true })
     const object = sourceTarget(review.target)
@@ -16,7 +16,10 @@ export function createOperationsBridge({
       syntaxSummary: review.syntaxSummary, destructiveWarning: review.destructiveWarning
     })
     return reviews.open(context, { kind: 'operation', id, object, path }, review.reviewDigest,
-      (identity) => writeOperationDiffDocument(context.workspace.path, { ...review, ...identity, approval, path }, signal, config), signal)
+      (identity) => writeOperationDiffDocument(context.workspace.path, {
+        ...review, ...identity, approval, path,
+        ...(Number.isInteger(focusStep) && focusStep >= 0 ? { initialStep: focusStep } : {})
+      }, signal, config), signal)
   }
 
   async function confirmOperation({ workspaceId, id }, signal, review) {
@@ -25,6 +28,7 @@ export function createOperationsBridge({
       return await operations.confirm(context, id, signal, review?.reviewDigest,
         review ? (stop) => reviews.verify(review, stop) : undefined)
     } finally {
+      localCache?.invalidate(workspaceId)
       operationChanged(workspaceId)
     }
   }
@@ -101,18 +105,26 @@ export function createOperationsBridge({
   handle('sap.operations.recovery.dismiss', async ({ workspaceId, id, token, confirmed, ownPlan }, signal) => {
     if (confirmed !== true) throw new Error('Подтвердите сверку результата в SAP и CTS.')
     const context = await ctx.active(workspaceId, false)
-    const result = await operations.resolveRecovery(context, id, token, false,
-      { ownPlan: ownPlan === true, verify: () => ctx.requireBoundFocus(context, signal) })
-    operationChanged(workspaceId)
-    return result
+    try {
+      const result = await operations.resolveRecovery(context, id, token, false,
+        { ownPlan: ownPlan === true, verify: () => ctx.requireBoundFocus(context, signal) })
+      operationChanged(workspaceId)
+      return result
+    } finally {
+      localCache?.invalidate(workspaceId)
+    }
   }, true)
   handle('sap.operations.recovery.discard', async ({ workspaceId, id, confirmed }, signal) => {
     if (confirmed !== true) throw new Error('Подтвердите удаление неотправленного плана.')
     const context = await ctx.active(workspaceId, false)
-    const result = await operations.resolveRecovery(context, id, null, true,
-      { verify: () => ctx.requireBoundFocus(context, signal) })
-    operationChanged(workspaceId)
-    return result
+    try {
+      const result = await operations.resolveRecovery(context, id, null, true,
+        { verify: () => ctx.requireBoundFocus(context, signal) })
+      operationChanged(workspaceId)
+      return result
+    } finally {
+      localCache?.invalidate(workspaceId)
+    }
   }, true)
 
   handle('sap.bridge.status', async ({ workspaceId }, signal) => {

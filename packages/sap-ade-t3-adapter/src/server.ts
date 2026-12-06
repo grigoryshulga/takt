@@ -630,6 +630,16 @@ const websocketRoute = <const Path extends `/${string}`>(
         return HttpServerResponse.empty({ status: 401 });
       }
       const canOperate = auth.value.scopes.has(AuthOrchestrationOperateScope);
+      const subscribedWorkspaceId = (() => {
+        try {
+          const value = new URL(request.url, "http://localhost").searchParams
+            .get("workspaceId")
+            ?.trim();
+          return value && value.length > 0 ? value : undefined;
+        } catch {
+          return undefined;
+        }
+      })();
       const socket = yield* request.upgrade;
       yield* Effect.scoped(
         Effect.gen(function* () {
@@ -640,14 +650,22 @@ const websocketRoute = <const Path extends `/${string}`>(
           const write = (frame: SapAdeWsServerFrame) => writer.write(JSON.stringify(frame));
 
           yield* write({ type: "ready", canOperate, timestamp: nowMs() });
-          const events = Stream.runForEach(Stream.fromPubSub(runtime.pubsub), (event) =>
-            write({
+          const events = Stream.runForEach(Stream.fromPubSub(runtime.pubsub), (event) => {
+            if (
+              subscribedWorkspaceId !== undefined &&
+              typeof event.payload.workspaceId === "string" &&
+              event.payload.workspaceId.length > 0 &&
+              event.payload.workspaceId !== subscribedWorkspaceId
+            ) {
+              return Effect.void;
+            }
+            return write({
               type: "event",
               topic: event.topic,
               payload: event.payload,
               timestamp: event.timestamp,
-            }),
-          );
+            });
+          });
           const ping = Effect.forever(
             Effect.sleep(`${pingIntervalMs} millis`).pipe(
               Effect.andThen(Effect.suspend(() => write({ type: "ping", timestamp: nowMs() }))),

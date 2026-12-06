@@ -3,7 +3,9 @@ import type {
 } from './ports.js'
 
 export type {
-  CorePathsConfig, FocusedWorkspaceContext, SapAdeCoreInstance, SapAdeCoreOptions, SapAdePorts, WorkspaceRef
+  CorePathsConfig, FocusedWorkspaceContext, OperationProgressEvent, OperationProgressKind,
+  OperationProgressPhase, OperationProgressState, OperationProgressStepState, SapAdeCoreInstance,
+  SapAdeCoreOptions, SapAdePorts, SapUiTopic, WorkspaceRef
 } from './ports.js'
 
 export declare const coreVersion: string

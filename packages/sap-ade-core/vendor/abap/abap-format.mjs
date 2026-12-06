@@ -4,7 +4,7 @@
 // bodies stay byte-for-byte intact, and a token-equivalence guard rejects any other change.
 
 const aggregates = new Set(['COUNT', 'SUM', 'AVG', 'MIN', 'MAX'])
-const sectionKeywords = new Set(['EXPORTING', 'IMPORTING', 'CHANGING', 'RECEIVING', 'TABLES', 'EXCEPTIONS', 'USING', 'RAISING'])
+const sectionKeywords = new Set(['EXPORTING', 'IMPORTING', 'CHANGING', 'RETURNING', 'RECEIVING', 'TABLES', 'EXCEPTIONS', 'USING', 'RAISING'])
 const structOpener = new Set(['DATA', 'TYPES', 'CONSTANTS', 'STATICS', 'CLASS-DATA'])
 const hyphenatedKeywords = new Set([
   'CLASS-DATA', 'CLASS-METHODS', 'CLASS-EVENTS', 'FIELD-SYMBOLS', 'SELECT-OPTIONS', 'END-OF-DEFINITION',
@@ -17,9 +17,10 @@ const hyphenatedKeywords = new Set([
 // Uppercase only reserved words: a non-reserved identifier is never rewritten.
 const caseKeywords = new Set([...hyphenatedKeywords,
   'ADD', 'ALIAS', 'AND', 'APPEND', 'APPENDING', 'ASSIGN', 'ASSIGNED', 'ASSIGNING', 'AT', 'AUTHORITY-CHECK',
+  'ABSTRACT',
   'BEGIN', 'BETWEEN', 'BINARY', 'BLOCK', 'BREAK-POINT', 'BY', 'CALL', 'CASE', 'CATCH', 'CHANGING', 'CHECK',
   'CLASS', 'CLEANUP', 'CLEAR', 'COLLECT', 'COMMIT', 'COMMON', 'COMPONENTS', 'COMPUTE', 'CONCATENATE', 'CONDENSE',
-  'CONSTANTS', 'CONTINUE', 'CONTROLS', 'CONVERT', 'CORRESPONDING', 'CREATE', 'DATA', 'DEFINITION', 'DELETE',
+  'CONSTANTS', 'CONTINUE', 'CONTROLS', 'CONVERT', 'CORRESPONDING', 'CREATE', 'DATA', 'DEFAULT', 'DEFINITION', 'DELETE',
   'DESCENDING', 'DESCRIBE', 'DISTINCT', 'DIVIDE', 'DO', 'ELSE', 'ELSEIF', 'END', 'ENDAT', 'ENDCASE', 'ENDCLASS',
   'ENDDO', 'ENDENHANCEMENT', 'ENDEXEC', 'ENDFORM', 'ENDFUNCTION', 'ENDIF', 'ENDINTERFACE', 'ENDLOOP', 'ENDMETHOD',
   'ENDMODULE', 'ENDPROVIDE', 'ENDSELECT', 'ENDTRY', 'ENDWHILE', 'ENHANCEMENT', 'EVENTS', 'EXCEPTIONS', 'EXEC',
@@ -27,9 +28,9 @@ const caseKeywords = new Set([...hyphenatedKeywords,
   'FUNCTION', 'FUNCTION-POOL', 'GET', 'GROUP', 'HASHED', 'HEADER', 'IF', 'IMPLEMENTATION', 'IMPORT', 'IMPORTING',
   'IN', 'INCLUDE', 'INHERITING', 'INITIAL', 'INNER', 'INSERT', 'INTERFACE', 'INTERFACES', 'INTO', 'IS', 'LANGUAGE',
   'LEAVE', 'LIKE', 'LINE', 'LOOP', 'MACRO', 'MACROS', 'MESSAGE', 'METHOD', 'METHODS', 'MODIFY', 'MODULE', 'MOVE',
-  'NEW', 'NOT', 'OBJECT', 'OF', 'ON', 'OPEN', 'OPTIONAL', 'OTHERS', 'PACKAGE', 'PARAMETERS', 'PERFORM', 'PRIVATE',
+  'NEW', 'NOT', 'OBJECT', 'OF', 'ON', 'OPEN', 'OPTIONAL', 'OTHERS', 'PACKAGE', 'PARAMETERS', 'PERFORM', 'PREFERRED', 'PRIVATE',
   'PROCEDURE', 'PROGRAM', 'PROTECTED', 'PROVIDE', 'PUBLIC', 'RAISE', 'RAISING', 'RANGE', 'RANGES', 'READ',
-  'RECEIVING', 'REFERENCE', 'REFRESH', 'REPLACE', 'REPORT', 'RETURN', 'ROLLBACK', 'ROWS', 'SCAN', 'SECTION',
+  'RECEIVING', 'REDEFINITION', 'REFERENCE', 'REFRESH', 'REPLACE', 'REPORT', 'RESUMABLE', 'RETURN', 'RETURNING', 'ROLLBACK', 'ROWS', 'SCAN', 'SECTION',
   'SELECT', 'SELECT-OPTIONS', 'SELECTION-SCREEN', 'SET', 'SINGLE', 'SORT', 'SORTED', 'SPLIT', 'STANDARD', 'START',
   'STATICS', 'SUBMIT', 'SUM', 'SYSTEM-EXCEPTIONS', 'TABLE', 'TABLES', 'TEST-INJECTION', 'TEST-SEAM', 'THEN',
   'TIMES', 'TO', 'TOP', 'TOP-OF-PAGE', 'TRANSACTION', 'TRANSPORT', 'TRY', 'TYPE', 'TYPES', 'UNASSIGN', 'UNIQUE',
@@ -40,16 +41,16 @@ const nameKeywords = new Set([
   'DATA', 'TYPES', 'CONSTANTS', 'STATICS', 'CLASS-DATA', 'FIELD-SYMBOLS', 'METHOD', 'FORM', 'FUNCTION',
   'CLASS', 'INTERFACE', 'PERFORM', 'MODULE', 'ENHANCEMENT', 'TEST-SEAM', 'TEST-INJECTION', 'MACRO', 'METHODS',
   'EVENTS', 'CLASS-METHODS', 'CLASS-EVENTS', 'PARAMETERS', 'SELECT-OPTIONS', 'RANGES', 'TABLES', 'ASSIGNING',
-  'REFERENCE', 'INTO', 'FROM', 'APPENDING', 'EXPORTING', 'IMPORTING', 'CHANGING', 'RECEIVING', 'USING', 'RAISING',
+  'REFERENCE', 'INTO', 'FROM', 'APPENDING', 'EXPORTING', 'IMPORTING', 'CHANGING', 'RETURNING', 'RECEIVING', 'USING', 'RAISING',
   'EXCEPTIONS', 'TYPE', 'LIKE'
 ])
 const structuralAfterName = new Set([
   'BEGIN', 'END', 'TYPE', 'LIKE', 'VALUE', 'TABLE', 'OF', 'STANDARD', 'SORTED', 'HASHED', 'WITH', 'HEADER', 'LINE',
   'PUBLIC', 'PROTECTED', 'PRIVATE', 'SECTION', 'DEFINITION', 'IMPLEMENTATION', 'INHERITING', 'FINAL', 'ABSTRACT',
-  'CREATE', 'DEFERRED', 'LOAD', 'WHERE', 'AND', 'OR', 'NOT', 'EQ', 'NE', 'LT', 'LE', 'GT', 'GE', 'IN', 'IS',
+  'CREATE', 'DEFERRED', 'LOAD', 'REDEFINITION', 'WHERE', 'AND', 'OR', 'NOT', 'EQ', 'NE', 'LT', 'LE', 'GT', 'GE', 'IN', 'IS',
   'INITIAL', 'BOUND', 'ASSIGNED', 'CORRESPONDING', 'FIELDS', 'UP', 'TO', 'ROWS', 'SINGLE', 'DISTINCT', 'ORDER',
-  'GROUP', 'BY', 'ASCENDING', 'DESCENDING', 'EXPORTING', 'IMPORTING', 'CHANGING', 'RECEIVING', 'TABLES',
-  'EXCEPTIONS', 'USING', 'RAISING', 'OTHERS'
+  'GROUP', 'BY', 'ASCENDING', 'DESCENDING', 'EXPORTING', 'IMPORTING', 'CHANGING', 'RETURNING', 'RECEIVING', 'TABLES',
+  'EXCEPTIONS', 'USING', 'RAISING', 'OTHERS', 'RESUMABLE', 'PREFERRED', 'REFERENCE'
 ])
 const closers = new Map([
   ['ENDCLASS', ['CLASS_DEF', 'CLASS_IMPL']],
@@ -807,20 +808,25 @@ function caseLine(tokens, content, state) {
   let cursor = 0
   let output = ''
   let identifierExpected = false
+  let prevUpper = ''
   for (const token of tokens) {
     if (token.kind === 'INLINE_COMMENT') break
     const position = content.indexOf(token.raw, cursor)
     if (position < 0) return null
     output += content.slice(cursor, position)
     if (token.kind === 'WORD') {
-      const replacement = caseKeywords.has(token.upper) && !token.afterSelector &&
-        !(identifierExpected && !structuralAfterName.has(token.upper)) ?
-        (state.keywordCase === 'upper' ? token.raw.toUpperCase() : token.raw.toLowerCase()) : token.raw
+      const isKeyword = (caseKeywords.has(token.upper) || (prevUpper === 'PREFERRED' && token.upper === 'PARAMETER')) &&
+        !token.afterSelector && !(identifierExpected && !structuralAfterName.has(token.upper))
+      const replacement = isKeyword ? (state.keywordCase === 'upper' ? token.raw.toUpperCase() : token.raw.toLowerCase()) : token.raw
       output += replacement
-      identifierExpected = nameKeywords.has(token.upper)
+      identifierExpected = nameKeywords.has(token.upper) || (prevUpper === 'PREFERRED' && token.upper === 'PARAMETER')
+      prevUpper = token.upper
     } else {
       output += token.raw
-      if (token.kind !== 'PRAGMA') identifierExpected = false
+      if (token.kind !== 'PRAGMA') {
+        identifierExpected = false
+        prevUpper = ''
+      }
     }
     cursor = position + token.raw.length
   }

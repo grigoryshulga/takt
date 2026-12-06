@@ -11,6 +11,7 @@ export * from './repository-search.mjs'
 export * from './bridge-model.mjs'
 export * from './settings-model.mjs'
 export * from './panel-types.mjs'
+export * from './approval-model.mjs'
 export {
   planOutcomes, batchStepAfter, batchStepStatus, batchTransport, proposalSummary, objectCountRu,
   formatTransportLine, operationName, fieldName, asJsonObject, isReadTool, fieldKind,

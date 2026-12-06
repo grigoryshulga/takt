@@ -87,13 +87,18 @@ export function createSettings({ ports, config = DEFAULT_CORE_CONFIG, handle, bi
     return result?.protected === true
   }
 
-  async function credentialsFor(profile) {
+  async function credentialsFor(profile, { silent = false } = {}) {
+    if (!profile) return null
     if (!profile.credentialKey) return profile
-    if (!await protection()) throw new Error(`Защищённое хранилище ${config.hostName} недоступно. Разблокируйте системное хранилище паролей.`)
+    if (!await protection()) {
+      if (silent) return null
+      throw new Error(`Защищённое хранилище ${config.hostName} недоступно. Разблокируйте системное хранилище паролей.`)
+    }
     const reply = await ports.secrets.get(profile.credentialKey).catch(() => null)
     try {
       return { ...profile, credentials: credentialPair(JSON.parse(reply)) }
     } catch {
+      if (silent) return null
       throw new Error('Не удалось прочитать сохранённые реквизиты. Введите логин и пароль заново в настройках SAP.')
     }
   }

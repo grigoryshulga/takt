@@ -26,14 +26,14 @@ export function findFocusedWorkspace({ workspaces, truncated }, current, resolve
   return matches.length === 1 && isLocal(matches[0]) ? matches[0] : null
 }
 
-export function createWorktreeContext({ ports, config = DEFAULT_CORE_CONFIG, settings }) {
+export function createWorktreeContext({ ports, config = DEFAULT_CORE_CONFIG, settings, canWrite }) {
   const workspacePort = ports.workspace
   // A host resolver that exists owns the workspace-id format completely: a
   // malformed identity must not fall back to the untrusted GUI hostId.
   const resolveHost = workspacePort.resolveWorkspaceHost ?? ((context) => context?.hostId)
 
-  async function requireFocus(id, label = 'worktree', catalog) {
-    let current = await workspacePort.readFocusedContext()
+  async function requireFocus(id, label = 'worktree', catalog, prefetchedCurrent) {
+    let current = prefetchedCurrent !== undefined ? prefetchedCurrent : await workspacePort.readFocusedContext()
     if (id && current?.workspaceId === id) {
       const host = resolveHost(current)
       if (host === 'local') return current
@@ -49,8 +49,11 @@ export function createWorktreeContext({ ports, config = DEFAULT_CORE_CONFIG, set
   }
 
   async function activeWorktree(id, label) {
-    const catalog = await workspacePort.listWorkspaces()
-    const current = await requireFocus(id, label, catalog)
+    const [catalog, prefetchedCurrent] = await Promise.all([
+      workspacePort.listWorkspaces(),
+      workspacePort.readFocusedContext()
+    ])
+    const current = await requireFocus(id, label, catalog, prefetchedCurrent)
     const workspace = findFocusedWorkspace(catalog, current, resolveHost)
     if (workspace?.kind !== 'worktree') {
       throw new Error('Для этой операции требуется локальное Git-worktree.')
@@ -72,8 +75,11 @@ export function createWorktreeContext({ ports, config = DEFAULT_CORE_CONFIG, set
   }
 
   async function active(id, requireProfile = true) {
-    const workspace = await activeWorktree(id, 'SAP-worktree')
-    const saved = await ports.storage.get(storageKey(workspace.id))
+    const [workspace, prefetchedSaved] = await Promise.all([
+      activeWorktree(id, 'SAP-worktree'),
+      id ? ports.storage.get(storageKey(id)) : null
+    ])
+    const saved = workspace.id === id ? prefetchedSaved : await ports.storage.get(storageKey(workspace.id))
     return contextFor(workspace, saved, requireProfile)
   }
 
@@ -132,9 +138,14 @@ export function createWorktreeContext({ ports, config = DEFAULT_CORE_CONFIG, set
       const lifecycle = lifecycleTarget(name, args)
       const type = String(lifecycle?.type ?? args.type ?? (name === 'sap_write_class_blocks' ? 'CLASS' : '')).toUpperCase()
       const target = String(lifecycle?.name ?? args.name ?? '').toUpperCase()
-      if (type && target && ((await ports.storage.get(sourceJournalKey(profile, `${type}:${target}`)))?.pending ||
-          ((type === 'CLASS' || type === 'INTERFACE') && (await ports.storage.get(classKey(profile, target)))?.pending))) {
-        throw new Error('Сначала проверьте результат предыдущей загрузки этого SAP-объекта.')
+      if (type && target) {
+        const [sourceRecord, classRecord] = await Promise.all([
+          ports.storage.get(sourceJournalKey(profile, `${type}:${target}`)),
+          type === 'CLASS' || type === 'INTERFACE' ? ports.storage.get(classKey(profile, target)) : null
+        ])
+        if (sourceRecord?.pending || classRecord?.pending) {
+          throw new Error('Сначала проверьте результат предыдущей загрузки этого SAP-объекта.')
+        }
       }
       await requireFocus(context.workspace.id, 'SAP-worktree')
       signal.throwIfAborted()
@@ -149,6 +160,7 @@ export function createWorktreeContext({ ports, config = DEFAULT_CORE_CONFIG, set
     if (!publicationRoute(profile)) return checkpoints
     const keys = new Set(await ports.storage.keys())
     const workspaceKey = digest(workspaceId)
+    const candidates = []
     for (const [object, baseline] of Object.entries(baselines ?? {})) {
       if (onlyObject && object !== onlyObject) continue
       const paths = Array.isArray(baseline?.paths) ? baseline.paths.filter((path) =>
@@ -157,10 +169,16 @@ export function createWorktreeContext({ ports, config = DEFAULT_CORE_CONFIG, set
       const target = sourceFileTarget(paths[0], object)
       const sourceKey = sourceJournalKey(profile, object)
       const methodKey = target.type === 'CLASS' ? classKey(profile, target.name) : null
+      candidates.push({ object, baseline, paths, target, sourceKey, methodKey })
+    }
+    const loaded = await Promise.all(candidates.map(async (item) => {
       const [source, method] = await Promise.all([
-        keys.has(sourceKey) ? ports.storage.get(sourceKey) : null,
-        keys.has(methodKey) ? ports.storage.get(methodKey) : null
+        keys.has(item.sourceKey) ? ports.storage.get(item.sourceKey) : null,
+        item.methodKey && keys.has(item.methodKey) ? ports.storage.get(item.methodKey) : null
       ])
+      return { ...item, source, method }
+    }))
+    for (const { object, baseline, paths, target, source, method } of loaded) {
       const confirmedSource = source?.confirmed?.[workspaceKey]
       const confirmedMethod = method?.confirmed?.[workspaceKey]
       for (const path of paths) {
@@ -216,15 +234,18 @@ export function createWorktreeContext({ ports, config = DEFAULT_CORE_CONFIG, set
   }
 
   async function currentWorktree() {
-    const current = await workspacePort.readFocusedContext()
+    const [current, catalog] = await Promise.all([
+      workspacePort.readFocusedContext(),
+      workspacePort.listWorkspaces()
+    ])
     const host = resolveHost(current)
     if (!current?.workspaceId || (host != null && host !== 'local')) return null
-    const workspace = findFocusedWorkspace(await workspacePort.listWorkspaces(), current, resolveHost)
+    const workspace = findFocusedWorkspace(catalog, current, resolveHost)
     return workspace?.kind === 'worktree' ? workspace : null
   }
 
-  async function displayProfile(saved) {
-    const configuration = await settings.load().catch(() => null)
+  async function displayProfile(saved, prefetchedConfig = null) {
+    const configuration = prefetchedConfig ?? await settings.load().catch(() => null)
     const profile = configuration?.profiles.get(saved.profile.id)
     return profile && sameRoute(profile, saved.profile) ? describeProfile(profile) : describeProfile(saved.profile)
   }
@@ -244,7 +265,15 @@ export function createWorktreeContext({ ports, config = DEFAULT_CORE_CONFIG, set
   async function approvalMetadata(context, kind, id, transport, extra) {
     const profile = await displayProfile(context.saved)
     const tone = targetTone(`${profile.system} ${profile.label}`)
-    return { kind, id, systemLabel: formatTarget(profile), environmentTone: environmentTone(tone), transport, canApprove: true, ...extra }
+    const routeBlocked = typeof canWrite === 'function'
+      ? await Promise.resolve().then(() => canWrite(context))
+        .then(() => false)
+        .catch((error) => error?.sapCode === 'SAP_OPERATION_UNRESOLVED')
+      : false
+    return {
+      kind, id, systemLabel: formatTarget(profile), environmentTone: environmentTone(tone),
+      transport, canApprove: true, routeBlocked, ...extra
+    }
   }
 
   async function reviewSourcePath(context, object, signal) {

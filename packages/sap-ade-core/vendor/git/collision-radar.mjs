@@ -7,6 +7,20 @@ import { digest, isLocal, sameRoute, storageKey } from '../sap/sap-route.mjs'
 import { DEFAULT_CORE_CONFIG } from '../config.mjs'
 
 const maxSiblings = 20
+const siblingConcurrency = 4
+
+async function mapWithConcurrency(items, limit, fn) {
+  const results = new Array(items.length)
+  let index = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (index < items.length) {
+      const current = index++
+      results[current] = await fn(items[current], current)
+    }
+  })
+  await Promise.all(workers)
+  return results
+}
 const classPartSource = /^[a-z0-9_#]+\.clas\.(?:locals_def|locals_imp|macros|testclasses)\.abap$/i
 const classMainSource = /^([a-z0-9_#]+)\.clas\.abap$/i
 const interfaceSource = /^([a-z0-9_#]+)\.intf\.abap$/i
@@ -208,6 +222,21 @@ function collide(current, siblings) {
     left.objectName.localeCompare(right.objectName) || left.siblingName.localeCompare(right.siblingName))
 }
 
+async function cachedEditedTargets(workspace, saved, signal, options, config) {
+  const cache = options.localCache
+  if (!cache) return editedTargets(workspace, saved, signal, options, config)
+  const savedDigest = digest([saved?.profile ?? null, saved?.baselines ?? null])
+  const stamp = await cache.worktreeStamp(workspace.path, savedDigest, [...baselinesByPath(saved?.baselines).keys()])
+  return cache.getOrLoad(
+    'editedTargets',
+    workspace.id,
+    savedDigest,
+    { stamp, force: options.force === true },
+    (stop) => editedTargets(workspace, saved, stop, options, config),
+    signal
+  )
+}
+
 // Scan local sibling worktrees bound to the same immutable SAP route for
 // unpublished edits that overlap the current worktree's edited ABAP objects.
 export async function scanCollisions(context, options = {}, signal, config = options.config ?? DEFAULT_CORE_CONFIG) {
@@ -219,7 +248,7 @@ export async function scanCollisions(context, options = {}, signal, config = opt
   }
   let currentTargets
   try {
-    currentTargets = await editedTargets(current, saved, signal, options, config)
+    currentTargets = await cachedEditedTargets(current, saved, signal, options, config)
   } catch {
     signal?.throwIfAborted()
     return { collisions: [], scannedWorktrees: 0 }
@@ -233,31 +262,30 @@ export async function scanCollisions(context, options = {}, signal, config = opt
     return { collisions: [], scannedWorktrees: 0 }
   }
   const workspaces = Array.isArray(catalog?.workspaces) ? catalog.workspaces : []
-  const siblings = []
-  for (const workspace of workspaces) {
-    signal?.throwIfAborted()
-    if (!workspace || workspace.id === current.id || workspace.kind !== 'worktree' || remotePath.test(workspace.path ?? '') ||
-        !isLocal(workspace) || typeof workspace.path !== 'string' || !workspace.path) continue
-    let binding
+  const candidates = workspaces.filter((workspace) =>
+    workspace && workspace.id !== current.id && workspace.kind === 'worktree' &&
+    !remotePath.test(workspace.path ?? '') && isLocal(workspace) &&
+    typeof workspace.path === 'string' && workspace.path)
+  const bindings = await Promise.all(candidates.map(async (workspace) => {
     try {
-      binding = await options.storage.get(storageKey(workspace.id))
+      return { workspace, saved: await options.storage.get(storageKey(workspace.id)) }
     } catch {
       signal?.throwIfAborted()
-      continue
+      return null
     }
-    if (!binding || binding.detached || !binding.profile || !sameRoute(binding.profile, saved.profile)) continue
-    siblings.push({ workspace, saved: binding })
-    if (siblings.length >= maxSiblings) break
-  }
-  const scanned = []
-  for (const sibling of siblings) {
+  }))
+  const siblings = bindings
+    .filter((item) => item?.saved && !item.saved.detached && item.saved.profile && sameRoute(item.saved.profile, saved.profile))
+    .slice(0, maxSiblings)
+  const scanned = (await mapWithConcurrency(siblings, siblingConcurrency, async (sibling) => {
     signal?.throwIfAborted()
     try {
-      scanned.push({ ...sibling, targets: await editedTargets(sibling.workspace, sibling.saved, signal, options, config) })
+      return { ...sibling, targets: await cachedEditedTargets(sibling.workspace, sibling.saved, signal, options, config) }
     } catch {
       signal?.throwIfAborted()
       // A broken or removed sibling must never crash the radar.
+      return null
     }
-  }
+  })).filter(Boolean)
   return { collisions: collide(currentTargets, scanned), scannedWorktrees: siblings.length }
 }

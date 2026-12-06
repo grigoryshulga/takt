@@ -117,4 +117,57 @@ describe("SAP ADE UI bridge port", () => {
       reviewState: "unknown",
     });
   });
+
+  it("forwards sap.operations.progress with workspace scoping and zero secret leakage", async () => {
+    const events: Array<[SapAdePushTopic, Record<string, unknown>]> = [];
+    const bridge = createSapAdeUiBridge({
+      publish: (topic, payload) => events.push([topic, payload]),
+    });
+
+    await runWithSapAdeRpcCaller(
+      { sessionId: "session", canOperate: true, caller: { workspaceId: "wt:progress-1" } },
+      async () => {
+        bridge.port.postEvent("sap.operations.progress", {
+          planId: "plan-42",
+          kind: "batch",
+          phase: "step_failed",
+          state: "partial_stopped",
+          stepIndex: 1,
+          totalSteps: 3,
+          objectName: "ZCL_ORDERS",
+          objectType: "CLAS",
+          stepStates: ["confirmed", "failed_preflight", "unattempted"],
+          pct: 33,
+          task: "DEVK900123",
+          errorMessage:
+            "Auth failed Bearer secret.jwt.token password=sap-secret https://dev:topsecret@sap.local/sap",
+          credentials: { user: "DEV", password: "raw-password" },
+        });
+      },
+    );
+
+    expect(events).toHaveLength(1);
+    expect(events[0]?.[0]).toBe("sap.operations.progress");
+    const payload = events[0]?.[1];
+    expect(payload).toMatchObject({
+      workspaceId: "wt:progress-1",
+      planId: "plan-42",
+      kind: "batch",
+      phase: "step_failed",
+      state: "partial_stopped",
+      stepIndex: 1,
+      totalSteps: 3,
+      objectName: "ZCL_ORDERS",
+      objectType: "CLAS",
+      stepStates: ["confirmed", "failed_preflight", "unattempted"],
+      pct: 33,
+      task: "DEVK900123",
+      credentials: "[redacted]",
+    });
+    const serialized = JSON.stringify(payload);
+    expect(serialized).not.toContain("secret.jwt.token");
+    expect(serialized).not.toContain("sap-secret");
+    expect(serialized).not.toContain("topsecret");
+    expect(serialized).not.toContain("raw-password");
+  });
 });

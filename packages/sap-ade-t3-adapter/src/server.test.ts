@@ -619,3 +619,175 @@ it.live("keeps a real WebSocket alive with fresh pings and tears it down on clos
     );
   }).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+
+it.live(
+  "forwards sap.operations.progress over WebSocket with workspace scoping and secret redaction",
+  () =>
+    Effect.gen(function* () {
+      const projectRoot = makeRoot();
+      const host = makeHost({ authenticated: true, canOperate: true, projectRoot });
+      let postEvent:
+        | ((topic: "sap.operations.progress", payload: Record<string, unknown>) => void)
+        | undefined;
+      const core = makeFakeCore({
+        onPorts: (options) => {
+          postEvent = (topic, payload) => options.ports.ui.postEvent(topic, payload);
+        },
+      });
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* Layer.build(
+            HttpRouter.serve(
+              makeSapAdeHttpLayer(core, { wsPingIntervalMs: 60_000 }).pipe(
+                Layer.provide(flagsLayer(true)),
+                Layer.provide(Layer.succeed(SapAdeHostServices, host)),
+              ),
+              { disableLogger: true, disableListenLog: true },
+            ),
+          );
+          const server = yield* HttpServer.HttpServer;
+          const address = server.address as NetAddress.InetAddress;
+          const socketHost = address._tag === "InetAddressV6" ? "[::1]" : "127.0.0.1";
+
+          const openSocket = (path: string) => {
+            const frames: Array<Record<string, unknown>> = [];
+            const waiters: Array<(frame: Record<string, unknown>) => void> = [];
+            const socket = new WebSocket(`ws://${socketHost}:${address.port}${path}`);
+            socket.addEventListener("message", (event) => {
+              const frame = JSON.parse(String(event.data)) as Record<string, unknown>;
+              const waiter = waiters.shift();
+              if (waiter === undefined) frames.push(frame);
+              else waiter(frame);
+            });
+            const next = () => {
+              const frame = frames.shift();
+              if (frame !== undefined) return Promise.resolve(frame);
+              return new Promise<Record<string, unknown>>((resolve) => waiters.push(resolve));
+            };
+            const opened = Promise.withResolvers<void>();
+            socket.addEventListener("open", () => opened.resolve());
+            socket.addEventListener("error", () => opened.reject(new Error("WebSocket failed.")));
+            return { socket, next, opened: opened.promise };
+          };
+
+          const allClient = openSocket("/ws/sap-ade");
+          const scopedClient = openSocket("/api/sap-ade/ws?workspaceId=wt:alpha");
+
+          yield* Effect.promise(() => Promise.all([allClient.opened, scopedClient.opened])).pipe(
+            Effect.timeout("5 seconds"),
+          );
+          expect(
+            (yield* Effect.promise(allClient.next).pipe(Effect.timeout("5 seconds"))).type,
+          ).toBe("ready");
+          expect(
+            (yield* Effect.promise(scopedClient.next).pipe(Effect.timeout("5 seconds"))).type,
+          ).toBe("ready");
+
+          postEvent?.("sap.operations.progress", {
+            workspaceId: "wt:other",
+            planId: "plan-other",
+            kind: "operation",
+            phase: "starting",
+            state: "submitting",
+            stepIndex: 0,
+            totalSteps: 1,
+            pct: 10,
+          });
+          postEvent?.("sap.operations.progress", {
+            workspaceId: "wt:alpha",
+            planId: "plan-alpha",
+            kind: "batch",
+            phase: "settled",
+            state: "error",
+            stepIndex: 0,
+            totalSteps: 2,
+            objectName: "ZCL_ALPHA",
+            objectType: "CLAS",
+            stepStates: ["failed_preflight", "unattempted"],
+            pct: 50,
+            errorMessage: "Failed with Bearer leaked.token password=verysecret",
+          });
+
+          const allFirst = yield* Effect.promise(allClient.next).pipe(Effect.timeout("5 seconds"));
+          const allSecond = yield* Effect.promise(allClient.next).pipe(Effect.timeout("5 seconds"));
+          const scopedFirst = yield* Effect.promise(scopedClient.next).pipe(
+            Effect.timeout("5 seconds"),
+          );
+
+          expect(allFirst).toMatchObject({
+            type: "event",
+            topic: "sap.operations.progress",
+            payload: { workspaceId: "wt:other", planId: "plan-other", pct: 10 },
+          });
+          expect(allSecond).toMatchObject({
+            type: "event",
+            topic: "sap.operations.progress",
+            payload: { workspaceId: "wt:alpha", planId: "plan-alpha", pct: 50 },
+          });
+          expect(scopedFirst).toMatchObject({
+            type: "event",
+            topic: "sap.operations.progress",
+            payload: {
+              workspaceId: "wt:alpha",
+              planId: "plan-alpha",
+              kind: "batch",
+              phase: "settled",
+              state: "error",
+              objectName: "ZCL_ALPHA",
+              objectType: "CLAS",
+              stepStates: ["failed_preflight", "unattempted"],
+              pct: 50,
+            },
+          });
+          const serialized = JSON.stringify(scopedFirst);
+          expect(serialized).not.toContain("leaked.token");
+          expect(serialized).not.toContain("verysecret");
+
+          allClient.socket.close();
+          scopedClient.socket.close();
+        }),
+      );
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+describe("SAP ADE v0.5.0 RPC envelopes", () => {
+  it("preserves failedStepIndex and task on sap.diff.approve and { ok: true } on sap.agent.dismiss", async () => {
+    const core = makeFakeCore({
+      onPorts: (options) => {
+        options.ports.ui.handleRpc("sap.diff.approve", async () => ({
+          data: {
+            state: "partial_stopped",
+            message: "Step 2 failed preflight.",
+            failedStepIndex: 1,
+            task: "DEVK900123",
+          },
+        }));
+        options.ports.ui.handleRpc("sap.agent.dismiss", async () => ({
+          data: { ok: true },
+        }));
+      },
+    });
+    const host = makeHost({ authenticated: true, canOperate: true, projectRoot: makeRoot() });
+    const built = makeHandler({ enabled: true, host, core });
+    await built.ready();
+
+    const approveRes = await built.handler(rpcRequest("sap.diff.approve", { params: {} }));
+    expect(approveRes.status).toBe(200);
+    expect(await approveRes.json()).toEqual({
+      ok: true,
+      data: {
+        state: "partial_stopped",
+        message: "Step 2 failed preflight.",
+        failedStepIndex: 1,
+        task: "DEVK900123",
+      },
+    });
+
+    const dismissRes = await built.handler(rpcRequest("sap.agent.dismiss", { params: {} }));
+    expect(dismissRes.status).toBe(200);
+    expect(await dismissRes.json()).toEqual({
+      ok: true,
+      data: { ok: true },
+    });
+  });
+});

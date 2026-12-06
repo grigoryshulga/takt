@@ -15,11 +15,13 @@ export {
   panelTypesVersion
 } from './panel-types.mjs'
 export type {
-  AgentTransport, AgentReview, AttachableWorktree, AvailableProfile, TransportStatus, TransportAddMode,
+  TransportCreation, AgentTransport, AgentReview, AttachableWorktree, AvailableProfile, TransportStatus, TransportAddMode,
   TransportOptions, TransportDraft, MainTab, ExportPlan, ExportStep, ExportReport, Checkout, StatusArea,
   ChangesRead, Pending, RunPanelAction, DiffReviewProof, Collision, CollisionReport,
   Workspace as PanelWorkspace
 } from './panel-types.mjs'
+
+export * from './approval-model.mjs'
 
 export {
   planOutcomes, batchStepAfter, batchStepStatus, batchTransport, proposalSummary, objectCountRu,

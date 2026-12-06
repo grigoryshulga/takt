@@ -1,7 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The facade probes the vendored UI models on disk before Effect starts.
-import * as NodeFS from "node:fs";
+import * as vendorUiModels from "../vendor/ui-models/index.mjs";
 
-const VENDOR_UI_MODELS = new URL("../vendor/ui-models/index.mjs", import.meta.url);
+export * from "../vendor/ui-models/index.mjs";
 
 /** A SAP object reference shared by the repository tree and operation cards. */
 export interface SapObjectRef {
@@ -25,7 +24,7 @@ export interface SapProfileSummary {
 }
 
 /** The pure view-model factories the UI keeps once the core vendor is synced. */
-export interface SapAdeUiModels {
+export type SapAdeUiModels = typeof vendorUiModels & {
   readonly relativeTime?: (value: string | number | Date, now?: number) => string;
   readonly objectTaxonomy?: {
     readonly iconForObject?: (object: SapObjectRef) => string;
@@ -34,11 +33,8 @@ export interface SapAdeUiModels {
     readonly diffSuffix?: string;
   };
   readonly [model: string]: unknown;
-}
-
-export const isSapAdeUiModelsVendored = (): boolean => NodeFS.existsSync(VENDOR_UI_MODELS);
-
-export const loadSapAdeUiModels = async (): Promise<SapAdeUiModels | null> => {
-  if (!isSapAdeUiModelsVendored()) return null;
-  return (await import(VENDOR_UI_MODELS.href)) as SapAdeUiModels;
 };
+
+export const isSapAdeUiModelsVendored = (): boolean => true;
+
+export const loadSapAdeUiModels = async (): Promise<SapAdeUiModels | null> => vendorUiModels;

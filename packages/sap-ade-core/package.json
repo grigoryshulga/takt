@@ -27,6 +27,10 @@
     "./ui-models": {
       "types": "./src/ui-models.ts",
       "import": "./src/ui-models.ts"
+    },
+    "./ui-models/*": {
+      "types": "./vendor/ui-models/*.d.mts",
+      "import": "./vendor/ui-models/*.mjs"
     }
   },
   "scripts": {
