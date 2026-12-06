@@ -12,7 +12,7 @@ const backendLabels: Readonly<Record<SapSecretBackend, string>> = {
   "file-0600": "Файл 0600",
   keychain: "OS Keyring",
   none: "Нет",
-  safeStorage: "safeStorage",
+  safeStorage: "Хранилище T3Code",
 };
 
 export function credentialStoragePolicy(
@@ -57,7 +57,11 @@ export function SecretProtectionBanner({
 }: SecretProtectionBannerProps) {
   const policy = credentialStoragePolicy(protection, keyringAvailable);
   const backend = protection?.backend;
-  const label = backend ? backendLabels[backend] : keyringAvailable ? "OS Keyring" : "Нет данных";
+  const label = backend
+    ? backendLabels[backend]
+    : keyringAvailable
+      ? "Хранилище T3Code"
+      : "Нет данных";
 
   if (policy === "allowed") {
     return (
@@ -72,7 +76,7 @@ export function SecretProtectionBanner({
           description={
             backend === "1password"
               ? "Пароли читаются из 1Password по ссылкам op://."
-              : "Пароли хранятся в защищённом хранилище операционной системы."
+              : "Пароли хранятся в защищённом хранилище секретов T3Code."
           }
           title="Реквизиты защищены"
         />
@@ -131,8 +135,8 @@ export function SecretProtectionBanner({
         description={
           <div className="space-y-1 text-error-foreground/90">
             <p>
-              Разблокируйте OS Keyring, включите 1Password или используйте файлы реквизитов с
-              ограниченным доступом.
+              Настройте хранилище секретов T3Code, включите 1Password или используйте файлы
+              реквизитов с ограниченным доступом.
             </p>
             <p className="flex items-center gap-1 text-2xs">
               <KeyRoundIcon aria-hidden className="size-3 shrink-0" />

@@ -299,7 +299,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     if (editor.credentialMode === "stored" && !storedAllowed) {
       setError(
         policy === "file-fallback" && isPrdDraft
-          ? "Для PRD-профилей сохранение пароля в файл 0600 запрещено. Используйте OS Keyring, 1Password или файлы реквизитов."
+          ? "Для PRD-профилей сохранение пароля в файл 0600 запрещено. Используйте хранилище T3Code, 1Password или файлы реквизитов."
           : "Хранилище паролей недоступно. Выберите файлы реквизитов.",
       );
       return;

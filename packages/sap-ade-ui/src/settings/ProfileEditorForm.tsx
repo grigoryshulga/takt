@@ -32,7 +32,7 @@ import type { CredentialStoragePolicy } from "./SecretProtectionBanner";
 import { SapSettingsRow, SapSettingsSection } from "./SettingsLayout";
 
 const credentialModes = [
-  { label: "Хранилище ОС", value: "stored" },
+  { label: "Хранилище T3Code", value: "stored" },
   { label: "Файлы реквизитов", value: "files" },
 ] as const;
 
@@ -539,7 +539,7 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
 
         {prdFileFallbackBlocked ? (
           <SapAlert title="PRD и файл 0600 несовместимы" tone="danger">
-            Для PRD-профилей сохранение пароля в файл 0600 запрещено. Используйте OS Keyring,
+            Для PRD-профилей сохранение пароля в файл 0600 запрещено. Используйте хранилище T3Code,
             1Password или файлы реквизитов.
           </SapAlert>
         ) : saveNeedsStorage ? (
