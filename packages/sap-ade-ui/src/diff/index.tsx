@@ -15,3 +15,5 @@ export function SapDiffPane(props: SapDiffPaneProps) {
     />
   );
 }
+
+export { SapDiffPane as SapDiffView };

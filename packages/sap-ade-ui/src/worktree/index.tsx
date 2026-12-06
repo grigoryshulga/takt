@@ -158,6 +158,5 @@ export function SapWorktreePane({
   );
 }
 
-export function SapWorktreeLane(props: SapWorktreePaneProps): ReactElement {
-  return <SapWorktreePane {...props} />;
-}
+export const SapWorktreeLane = SapWorktreePane;
+export const SapWorktreeView = SapWorktreePane;

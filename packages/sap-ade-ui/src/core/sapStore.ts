@@ -33,6 +33,7 @@ export type RequestChannel =
   | "operations"
   | "repository"
   | "inspector"
+  | "diff"
   | "table";
 
 export type OperationsTab = "catalog" | "plans" | "recovery" | "bridge";
@@ -107,6 +108,7 @@ export interface SapStoreState {
     },
   ): void;
   openDiff(workspaceId: string, payload: DiffSnapshotPayload): void;
+  clearDiff(workspaceId: string): void;
   openInspector(workspaceId: string, document: InspectorViewDocument): void;
   openTable(workspaceId: string, document: TableViewDocument): void;
   setHistoryTarget(
@@ -137,18 +139,6 @@ export interface SapStoreState {
     attachable?: AttachableWorktree | null | undefined,
   ): void;
   disposeWorkspace(workspaceId: string): void;
-}
-
-const channelControllers = new Map<string, AbortController>();
-
-function abortWorkspaceChannels(workspaceId: string): void {
-  const prefix = `${workspaceId}::`;
-  for (const [key, controller] of channelControllers) {
-    if (key.startsWith(prefix)) {
-      controller.abort();
-      channelControllers.delete(key);
-    }
-  }
 }
 
 function emptySlice(workspaceId: string): WorkspaceSapSlice {
@@ -187,7 +177,30 @@ function errorMessage(error: unknown): string {
     : "Не удалось загрузить маршрут SAP.";
 }
 
+function sameWorkspaceRoute(
+  left: Workspace | null | undefined,
+  right: Workspace | null | undefined,
+): boolean {
+  if (!left || !right) return left === right;
+  return (
+    left.profile.id === right.profile.id &&
+    left.profile.system === right.profile.system &&
+    left.profile.client === right.profile.client
+  );
+}
+
 export function createSapStore() {
+  const channelControllers = new Map<string, AbortController>();
+  const abortWorkspaceChannels = (workspaceId: string): void => {
+    const prefix = `${workspaceId}::`;
+    for (const [key, controller] of channelControllers) {
+      if (key.startsWith(prefix)) {
+        controller.abort();
+        channelControllers.delete(key);
+      }
+    }
+  };
+
   return create<SapStoreState>()((set, get) => {
     const updateSlice = (
       workspaceId: string,
@@ -218,6 +231,7 @@ export function createSapStore() {
               byWorkspaceId[previousId] = {
                 ...previous,
                 generation: previous.generation + 1,
+                loadingContext: false,
               };
             }
           }
@@ -352,6 +366,14 @@ export function createSapStore() {
         }));
       },
 
+      clearDiff(workspaceId) {
+        updateSlice(workspaceId, (slice) => ({
+          ...slice,
+          activeSurface: "diff",
+          activeDiff: null,
+        }));
+      },
+
       openInspector(workspaceId, document) {
         updateSlice(workspaceId, (slice) => ({
           ...slice,
@@ -393,15 +415,51 @@ export function createSapStore() {
       },
 
       patchWorkspaceMetrics(workspaceId, patch) {
-        updateSlice(workspaceId, (slice) => ({ ...slice, ...patch }));
+        updateSlice(workspaceId, (slice) => {
+          const countPatched =
+            patch.unresolvedPlans !== undefined ||
+            patch.orphanedRecoveryPlans !== undefined ||
+            patch.activeAgentRequests !== undefined ||
+            patch.unresolvedTransportCreation !== undefined;
+          const clearsReported = countPatched && patch.reportedPendingApprovals === undefined;
+          return {
+            ...slice,
+            ...patch,
+            ...(clearsReported ? { reportedPendingApprovals: null } : {}),
+          };
+        });
       },
 
       applyWorkspaceMutation(workspaceId, workspace, attachable) {
-        updateSlice(workspaceId, (slice) => ({
-          ...slice,
-          workspace,
-          ...(attachable !== undefined ? { attachable } : {}),
-        }));
+        const currentSlice = get().byWorkspaceId[workspaceId];
+        const routeChanged =
+          !currentSlice ||
+          workspace === null ||
+          !sameWorkspaceRoute(currentSlice.workspace, workspace);
+        if (routeChanged) abortWorkspaceChannels(workspaceId);
+        set((state) => {
+          const slice = state.byWorkspaceId[workspaceId];
+          if (!slice) return state;
+          const next: WorkspaceSapSlice = {
+            ...slice,
+            workspace,
+            ...(attachable !== undefined ? { attachable } : {}),
+            ...(routeChanged
+              ? {
+                  generation: slice.generation + 1,
+                  loadingContext: false,
+                  activeDiff: null,
+                  activeInspector: null,
+                  activeTable: null,
+                  collisions: [],
+                  unresolvedPlans: [],
+                  orphanedRecoveryPlans: [],
+                  reportedPendingApprovals: null,
+                }
+              : {}),
+          };
+          return { ...state, byWorkspaceId: { ...state.byWorkspaceId, [workspaceId]: next } };
+        });
       },
 
       disposeWorkspace(workspaceId) {
@@ -444,7 +502,7 @@ export function selectPendingApprovalCount(
     slice.activeAgentRequests +
     slice.unresolvedTransportCreation +
     slice.unresolvedPlans.length +
-    slice.orphanedRecoveryPlans.length
+    slice.orphanedRecoveryPlans.filter((plan) => plan.orphaned).length
   );
 }
 

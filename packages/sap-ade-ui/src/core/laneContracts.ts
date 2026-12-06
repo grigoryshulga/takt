@@ -10,6 +10,12 @@ import type {
   Workspace,
 } from "./models";
 
+export interface SapUiNotification {
+  readonly title: string;
+  readonly body?: string | undefined;
+  readonly tone?: "info" | "warning" | "error" | "success" | undefined;
+}
+
 export interface SapLaneNavigation {
   openDiff(payload: DiffSnapshotPayload): void;
   openInspector(document: InspectorViewDocument): void;
@@ -26,6 +32,7 @@ export interface SapLaneNavigation {
   }): void;
   insertChatReference(text: string): void;
   requestMaximize(maximized: boolean): void;
+  setTaskCloseMode(mode: "close" | "history" | null): void;
   refreshShellMetrics(): Promise<void>;
 }
 
@@ -41,6 +48,7 @@ export interface SapLaneCommonProps {
 export interface SapWorktreePaneProps extends SapLaneCommonProps {
   readonly activeTab: MainTab;
   readonly objectFilter: string;
+  readonly taskCloseMode: "close" | "history" | null;
 }
 
 export interface SapOperationsPaneProps extends SapLaneCommonProps {
@@ -91,6 +99,7 @@ export interface SapSettingsPageProps {
   readonly activeWorkspaceId?: string | null | undefined;
   readonly initialProfileId?: string | undefined;
   readonly initialCreateProfile?: boolean | undefined;
+  readonly onNotify?: ((notification: SapUiNotification) => void) | undefined;
 }
 
 export type SapWorktreeLaneProps = SapWorktreePaneProps;

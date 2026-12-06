@@ -33,11 +33,3 @@ export function serializeDiffReviewDocument(
 ): string {
   return writeDiffDocument(metadata, patch, sources);
 }
-
-export async function computeDiffReviewDigest(
-  metadata: DiffDocumentMetadata,
-  patch: string,
-  sources: readonly DiffSource[] = [],
-): Promise<string> {
-  return computeRenderedDiffDigest(serializeDiffReviewDocument(metadata, patch, sources));
-}
