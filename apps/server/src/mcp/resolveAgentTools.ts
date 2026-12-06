@@ -11,9 +11,15 @@ import {
   type ThreadToolOverrides,
 } from "@t3tools/contracts";
 import { applyThreadToolOverrides, isSkillDisabled } from "@t3tools/shared/agentTools";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { resolveProjectSettings as resolveBaseProjectSettings } from "@t3tools/shared/projectSettings";
+import { withSapAdeMcpServers as injectSapAde } from "@sap-ade/t3-adapter/mcp-seam";
 
 import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
+
+const resolveProjectSettings = (settings: ServerSettings, projectId: ProjectId | null) => {
+  const resolved = resolveBaseProjectSettings(settings, projectId).settings;
+  return { settings: { ...resolved, mcpServers: injectSapAde(resolved.mcpServers, projectId) } };
+};
 
 /**
  * A thread's tools from secret-materialized settings: project overrides, then

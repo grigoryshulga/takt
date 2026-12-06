@@ -24,6 +24,7 @@ it.effect("resolves T3CODE_FEATURE_FLAGS lists", () =>
         secretProviders: false,
         tanstackSource: false,
         githubAppClientId: Option.none(),
+        sapAde: false,
         ...expected,
       });
     }

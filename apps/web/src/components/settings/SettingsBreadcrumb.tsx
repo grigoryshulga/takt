@@ -13,6 +13,7 @@ const SETTINGS_BREADCRUMB_LABELS: Readonly<Record<string, string>> = {
   ...SETTINGS_SECTION_LABELS,
   "/settings/diagnostics": msg("Diagnostics"),
   "/settings/open-source-licenses": msg("Open source licenses"),
+  "/settings/sap": "SAP",
 };
 
 function settingsBreadcrumbLabel(pathname: string): string | null {

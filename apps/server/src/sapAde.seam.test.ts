@@ -1,0 +1,656 @@
+// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalFetchInEffect:off - real HTTP, WebSocket, and temp filesystem boundary test.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import { it } from "@effect/vitest";
+import {
+  AuthOrchestrationOperateScope,
+  AuthSessionId,
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  GitCommandError,
+  ProjectId,
+  ProviderInstanceId,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2ThreadShellSnapshot,
+  type ServerSettings,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as SapAdeHttp from "@sap-ade/t3-adapter";
+import type { SapAdeHostServicesShape, SapAdeWorkspaceDomainEvent } from "@sap-ade/t3-adapter";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import { HttpRouter, HttpServer } from "effect/http";
+import type * as NetAddress from "effect/net/NetAddress";
+import { expect } from "vite-plus/test";
+
+import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import * as ServerConfig from "./config.ts";
+import * as GitManager from "./git/GitManager.ts";
+import type * as McpInvocationContext from "./mcp/McpInvocationContext.ts";
+import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
+import { resolveAgentTools } from "./mcp/resolveAgentTools.ts";
+import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
+import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
+import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
+import * as SapAde from "./sapAde.ts";
+import * as SecretResolverCore from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as ServerSettingsModule from "./serverSettings.ts";
+
+const projectId = ProjectId.make("sap-ade-seam");
+const providerInstanceId = ProviderInstanceId.make("codex");
+
+const settings = {
+  ...DEFAULT_SERVER_SETTINGS,
+  mcpServers: {
+    docs: {
+      enabled: true,
+      transport: { type: "stdio", command: "node", args: ["docs.mjs"], env: [] },
+    },
+  },
+  projectSettingsOverrides: {
+    [projectId]: {
+      mcpServers: {
+        tracker: {
+          enabled: true,
+          transport: { type: "stdio", command: "tracker-mcp", args: [], env: [] },
+        },
+      },
+    },
+  },
+} satisfies ServerSettings;
+
+const makeThread = (
+  id: ThreadId,
+  now: DateTime.Utc,
+  overrides: Partial<OrchestrationV2AppThread> = {},
+): OrchestrationV2AppThread => ({
+  id,
+  projectId,
+  title: `Thread ${id}`,
+  createdBy: "user",
+  creationSource: "web",
+  providerInstanceId,
+  modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  branch: "main",
+  worktreePath: null,
+  activeProviderThreadId: null,
+  lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+  forkedFrom: null,
+  createdAt: now,
+  updatedAt: now,
+  archivedAt: null,
+  deletedAt: null,
+  settledOverride: null,
+  settledAt: null,
+  snoozedUntil: null,
+  snoozedAt: null,
+  lastVisitedAt: null,
+  ...overrides,
+});
+
+const makeShell = (thread: OrchestrationV2AppThread): OrchestrationV2ThreadShell =>
+  ({
+    id: thread.id,
+    projectId: thread.projectId,
+    title: thread.title,
+    branch: thread.branch,
+    worktreePath: thread.worktreePath,
+    archivedAt: thread.archivedAt,
+    deletedAt: thread.deletedAt,
+  }) as unknown as OrchestrationV2ThreadShell;
+
+const snapshotWith = (
+  threads: ReadonlyArray<OrchestrationV2AppThread>,
+): OrchestrationV2ThreadShellSnapshot =>
+  ({
+    schemaVersion: 1,
+    snapshotSequence: 0,
+    threads: threads.map(makeShell),
+    archivedThreads: [],
+  }) as unknown as OrchestrationV2ThreadShellSnapshot;
+
+const threadEvent = (
+  type: "thread.created" | "thread.deleted",
+  thread: OrchestrationV2AppThread,
+  now: DateTime.Utc,
+): OrchestrationV2DomainEvent =>
+  ({
+    id: `event-${type}-${thread.id}`,
+    type,
+    threadId: thread.id,
+    occurredAt: now,
+    payload: thread,
+  }) as unknown as OrchestrationV2DomainEvent;
+
+const session = (
+  scopes: ReadonlyArray<EnvironmentAuth.AuthenticatedSession["scopes"][number]>,
+): EnvironmentAuth.AuthenticatedSession => ({
+  sessionId: AuthSessionId.make("seam-test"),
+  subject: "seam-test",
+  method: "bearer-access-token",
+  scopes,
+});
+
+const mcpScope = (threadId: ThreadId): McpInvocationContext.McpThreadInvocationScope =>
+  ({
+    environmentId: EnvironmentId.make("seam-environment"),
+    capabilities: new Set(),
+    issuedAt: 0,
+    requestNamespace: "seam-test",
+    thread: { threadId, providerSessionId: "provider-session", providerInstanceId },
+    client: undefined,
+  }) as unknown as McpInvocationContext.McpThreadInvocationScope;
+
+const projectRow = (workspaceRoot: string): ProjectStore.ProjectRow =>
+  ({
+    projectId,
+    title: "Seam project",
+    hasCustomTitle: true,
+    workspaceRoot,
+    defaultModelSelection: null,
+    defaultThreadEnvMode: null,
+    autoPull: false,
+    faviconPath: null,
+    projectIcon: null,
+    scripts: [],
+    trackedFolders: {},
+    pinnedAt: null,
+    archivedAt: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    deletedAt: null,
+  }) as unknown as ProjectStore.ProjectRow;
+
+interface HostDepsOptions {
+  readonly stateDir: string;
+  readonly mode?: "web" | "desktop" | undefined;
+  readonly resourceMonitorPath?: string | undefined;
+  readonly httpSession?: EnvironmentAuth.AuthenticatedSession | null | undefined;
+  readonly wsSession?: EnvironmentAuth.AuthenticatedSession | null | undefined;
+  readonly tokenScopes?: Readonly<Record<string, McpInvocationContext.McpThreadInvocationScope>>;
+  readonly threads?: ReadonlyArray<OrchestrationV2AppThread> | undefined;
+  readonly projects?: ReadonlyArray<ProjectStore.ProjectRow> | undefined;
+  readonly events?: Stream.Stream<OrchestrationV2DomainEvent> | undefined;
+  readonly secretReadError?: boolean | undefined;
+  readonly gitFailure?: boolean | undefined;
+}
+
+const hostDeps = (options: HostDepsOptions) => {
+  const threads = options.threads ?? [];
+  return Layer.mergeAll(
+    Layer.succeed(ServerConfig.ServerConfig, {
+      mode: options.mode ?? "web",
+      stateDir: options.stateDir,
+      secretsDir: NodePath.join(options.stateDir, "secrets"),
+      ...(options.resourceMonitorPath === undefined
+        ? {}
+        : { resourceMonitorPath: options.resourceMonitorPath }),
+    } as unknown as ServerConfig.ServerConfig["Service"]),
+    Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+      authenticateHttpRequest: () =>
+        options.httpSession === null
+          ? Effect.fail(new EnvironmentAuth.ServerAuthMissingCredentialError({}))
+          : Effect.succeed(options.httpSession ?? session([AuthOrchestrationOperateScope])),
+      authenticateWebSocketUpgrade: () =>
+        options.wsSession === null
+          ? Effect.fail(new EnvironmentAuth.ServerAuthMissingCredentialError({}))
+          : Effect.succeed(options.wsSession ?? session([AuthOrchestrationOperateScope])),
+    }),
+    Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+      resolve: (token) => Effect.succeed(options.tokenScopes?.[token]),
+    }),
+    Layer.mock(ServerSecretStore.ServerSecretStore)({
+      get: () =>
+        options.secretReadError === true
+          ? Effect.fail(
+              new ServerSecretStore.SecretStoreReadError({
+                resource: "seam secret",
+                cause: "unreadable",
+              }),
+            )
+          : Effect.succeedNone,
+      set: () =>
+        options.secretReadError === true
+          ? Effect.fail(
+              new ServerSecretStore.SecretStorePersistError({
+                resource: "seam secret",
+                cause: "unwritable",
+              }),
+            )
+          : Effect.void,
+      remove: () =>
+        options.secretReadError === true
+          ? Effect.fail(
+              new ServerSecretStore.SecretStoreRemoveError({
+                resource: "seam secret",
+                cause: "unremovable",
+              }),
+            )
+          : Effect.void,
+    }),
+    Layer.mock(ServerSettingsModule.ServerSettingsService)({
+      getSettings: Effect.succeed({
+        ...DEFAULT_SERVER_SETTINGS,
+        secretProviders: { "one-password": { kind: "onepassword", config: {} } },
+      } as unknown as ServerSettings),
+    }),
+    Layer.mock(SecretResolverCore.SecretResolver)({
+      read: (references) =>
+        Effect.succeed(
+          references.map((reference) =>
+            reference.reference === "op://vault/item/field" ? "resolved-secret" : undefined,
+          ),
+        ),
+    }),
+    Layer.mock(ProjectStore.ProjectStoreV2)({
+      list: () => Effect.succeed(options.projects ?? []),
+    }),
+    Layer.mock(ProjectionStore.ProjectionStoreV2)({
+      findThread: (threadId) =>
+        Effect.succeed(threads.find((thread) => thread.id === threadId) ?? null),
+      getShellSnapshot: () => Effect.succeed(snapshotWith(threads)),
+      listActiveThreads: () => Effect.succeed([]),
+    }),
+    Layer.mock(GitManager.GitManager)({
+      createWorktree: (input) =>
+        options.gitFailure === true
+          ? Effect.fail(
+              new GitCommandError({
+                operation: "createWorktree",
+                command: "git worktree add",
+                cwd: input.cwd,
+                argumentCount: 3,
+                detail: "boom",
+              }),
+            )
+          : Effect.succeed({
+              worktree: { path: `${input.cwd}/worktree`, refName: input.refName },
+            }),
+    }),
+    Layer.mock(Orchestrator.OrchestratorV2)({
+      streamDomainEvents: options.events ?? Stream.empty,
+    }),
+  );
+};
+
+const tempStateDir = (): string => {
+  // node:sqlite needs a disk-backed writable location; os.tmpdir() is tmpfs on some hosts.
+  const root = NodePath.resolve("node_modules/.cache/sap-ade-seam");
+  NodeFS.mkdirSync(root, { recursive: true });
+  return NodeFS.mkdtempSync(NodePath.join(root, "run-"));
+};
+
+const cleanupStateDir = (stateDir: string) =>
+  Effect.sync(() => NodeFS.rmSync(stateDir, { recursive: true, force: true }));
+
+const readHost = <A, E, R>(
+  options: HostDepsOptions,
+  run: (host: SapAdeHostServicesShape) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    const host = yield* SapAdeHttp.SapAdeHostServices;
+    return yield* run(host);
+  }).pipe(Effect.provide(SapAde.hostServicesLayer.pipe(Layer.provide(hostDeps(options)))));
+
+const serveRoutes = <E, R>(
+  routes: Layer.Layer<never, E, R>,
+  run: (baseUrl: string) => Effect.Effect<void>,
+) =>
+  Effect.gen(function* () {
+    yield* Layer.build(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }));
+    const server = yield* HttpServer.HttpServer;
+    const address = server.address as NetAddress.InetAddress;
+    const host = address._tag === "InetAddressV6" ? "[::1]" : "127.0.0.1";
+    yield* run(`http://${host}:${address.port}`);
+  }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest));
+
+const fetchStatus = (url: string, init?: Parameters<typeof fetch>[1]) =>
+  Effect.promise(async () => (await fetch(url, init)).status);
+
+const routesWith = (
+  stateDir: string,
+  options: { readonly sapAde: boolean } & Omit<HostDepsOptions, "stateDir">,
+  projectionStore: Layer.Layer<ProjectionStore.ProjectionStoreV2, never, never> = Layer.mock(
+    ProjectionStore.ProjectionStoreV2,
+  )({}),
+) => {
+  const { sapAde, ...hostOptions } = options;
+  return SapAde.makeLayer(projectionStore).pipe(
+    Layer.provide(hostDeps({ ...hostOptions, stateDir })),
+    Layer.provide(FeatureFlags.layerTest({ sapAde })),
+  );
+};
+
+const fakeCoreFactory =
+  (capture: {
+    postEvent: (topic: "sap.openLocalFile", payload: Record<string, unknown>) => void;
+  }) =>
+  (options: {
+    readonly ports: {
+      readonly ui: {
+        postEvent(topic: "sap.openLocalFile", payload: Record<string, unknown>): void;
+      };
+    };
+  }) => {
+    capture.postEvent = (topic, payload) => options.ports.ui.postEvent(topic, payload);
+    return {
+      ready: Promise.resolve({ status: "seam" }),
+      rpcMethods: [],
+      agentMcp: {
+        open: async (worktreeRoot: string) => ({
+          path: worktreeRoot,
+          workspaceId: "wt:seam",
+          profile: null,
+        }),
+        call: async () => ({ ok: true }),
+        timeoutMs: async () => 0,
+        listTools: async () => [
+          { name: "sap_task_context", description: "Reads the SAP task context." },
+        ],
+      },
+      dispose: async () => {},
+    };
+  };
+
+it.effect("keeps the sapAde flag off unless T3CODE_FEATURE_FLAGS names it", () =>
+  Effect.gen(function* () {
+    expect((yield* FeatureFlags.resolve(undefined)).sapAde).toBe(false);
+    expect((yield* FeatureFlags.resolve("tanstack_source")).sapAde).toBe(false);
+    expect((yield* FeatureFlags.resolve("sap_ade")).sapAde).toBe(true);
+    expect((yield* FeatureFlags.resolve("tanstack_source,sap_ade")).sapAde).toBe(true);
+  }),
+);
+
+it.effect("leaves agent tools untouched while no SAP MCP bridge is active", () =>
+  Effect.gen(function* () {
+    const names = yield* Effect.sync(() =>
+      resolveAgentTools(settings, projectId).servers.map((server) => server.name),
+    );
+    expect(names).toEqual(["docs", "tracker"]);
+  }),
+);
+
+it.effect("preserves deleted and archived thread state in the host records", () => {
+  const stateDir = tempStateDir();
+  return Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const deleted = makeThread(ThreadId.make("deleted"), now, { deletedAt: now });
+    const archived = makeThread(ThreadId.make("archived"), now, { archivedAt: now });
+    yield* readHost({ stateDir, threads: [deleted, archived] }, (host) =>
+      Effect.gen(function* () {
+        const found = yield* host.findThread(deleted.id);
+        expect(found?.deletedAt).toBe(DateTime.formatIso(now));
+        expect(found?.archivedAt).toBeNull();
+        const listed = yield* host.listActiveThreads();
+        expect(listed.map((thread) => [thread.id, thread.deletedAt, thread.archivedAt])).toEqual([
+          [deleted.id, DateTime.formatIso(now), null],
+          [archived.id, null, DateTime.formatIso(now)],
+        ]);
+      }),
+    );
+  }).pipe(Effect.ensuring(cleanupStateDir(stateDir)));
+});
+
+it.effect("maps thread deletion onto workspace events with the surviving-worktree check", () => {
+  const stateDir = tempStateDir();
+  return Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const shared = "/tmp/sap-ade-seam-shared";
+    const survivor = makeThread(ThreadId.make("survivor"), now, { worktreePath: shared });
+    const deleted = makeThread(ThreadId.make("deleted"), now, { worktreePath: shared });
+    const orphan = makeThread(ThreadId.make("orphan"), now, {
+      worktreePath: "/tmp/sap-ade-seam-orphan",
+    });
+    const recorded: Array<SapAdeWorkspaceDomainEvent> = [];
+    const finished = Promise.withResolvers<void>();
+    const domain = Stream.make(
+      threadEvent("thread.created", orphan, now),
+      threadEvent("thread.deleted", deleted, now),
+      threadEvent("thread.deleted", orphan, now),
+    );
+    yield* readHost({ stateDir, threads: [survivor, deleted, orphan], events: domain }, (host) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* host.subscribeWorkspaceEvents((event) => {
+            recorded.push(event);
+            if (recorded.length === 3) finished.resolve();
+          });
+          yield* Effect.promise(() => finished.promise);
+          const canonical = (path: string) => {
+            try {
+              return NodeFS.realpathSync.native(path);
+            } catch {
+              return NodePath.resolve(path);
+            }
+          };
+          expect(recorded).toEqual([
+            {
+              type: "workspace.changed",
+              threadId: orphan.id,
+              path: canonical("/tmp/sap-ade-seam-orphan"),
+            },
+            {
+              type: "workspace.changed",
+              threadId: deleted.id,
+              path: canonical(shared),
+            },
+            {
+              type: "workspace.removed",
+              threadId: orphan.id,
+              path: canonical("/tmp/sap-ade-seam-orphan"),
+            },
+          ]);
+        }),
+      ),
+    );
+  }).pipe(Effect.ensuring(cleanupStateDir(stateDir)));
+});
+
+it.effect("reports secret store failures instead of dying", () => {
+  const stateDir = tempStateDir();
+  return readHost({ stateDir, secretReadError: true }, (host) =>
+    Effect.gen(function* () {
+      expect(yield* host.serverSecretStore.get("sap-ade.test")).toBeNull();
+      expect(yield* host.serverSecretStore.set("sap-ade.test", new Uint8Array([1]))).toBe(false);
+      expect(yield* host.serverSecretStore.remove("sap-ade.test")).toBe(false);
+    }),
+  ).pipe(Effect.ensuring(cleanupStateDir(stateDir)));
+});
+
+it.effect("resolves external secret references and derives the desktop resources root", () => {
+  const stateDir = tempStateDir();
+  return readHost(
+    {
+      stateDir,
+      mode: "desktop",
+      resourceMonitorPath: "/opt/t3/resources/resource-monitor/t3-resource-monitor",
+    },
+    (host) =>
+      Effect.gen(function* () {
+        expect(host.resourcesPath).toBe("/opt/t3/resources");
+        expect(
+          yield* host.resolveExternalSecret?.("op://vault/item/field") ?? Effect.succeed(null),
+        ).toBe("resolved-secret");
+        expect(
+          yield* host.resolveExternalSecret?.("not-a-reference") ?? Effect.succeed(null),
+        ).toBeNull();
+      }),
+  ).pipe(Effect.ensuring(cleanupStateDir(stateDir)));
+});
+
+it.effect("maps authenticated sessions, MCP tokens, and worktree calls", () => {
+  const stateDir = tempStateDir();
+  const now = DateTime.makeUnsafe(0);
+  const thread = makeThread(ThreadId.make("thread"), now);
+  return readHost(
+    {
+      stateDir,
+      threads: [thread],
+      tokenScopes: { "provider-token": mcpScope(thread.id) },
+    },
+    (host) =>
+      Effect.gen(function* () {
+        const client = yield* host.authenticateHttp({} as never);
+        expect(client?.scopes.has(AuthOrchestrationOperateScope)).toBe(true);
+        expect(yield* host.resolveMcpSessionToken("provider-token")).toEqual({
+          threadId: thread.id,
+          providerSessionId: "provider-session",
+        });
+        expect(yield* host.resolveMcpSessionToken("other-token")).toBeNull();
+        expect(
+          yield* host.createGitWorktree({ projectCwd: "/tmp/project", branch: "main" }),
+        ).toEqual({ worktreePath: "/tmp/project/worktree", branch: "main" });
+        expect(yield* host.listProjects()).toEqual([]);
+      }),
+  ).pipe(Effect.ensuring(cleanupStateDir(stateDir)));
+});
+
+it.effect("maps git failures onto plain errors and hides unauthorized sessions", () => {
+  const stateDir = tempStateDir();
+  return readHost({ stateDir, gitFailure: true, httpSession: null }, (host) =>
+    Effect.gen(function* () {
+      expect(yield* host.authenticateHttp({} as never)).toBeNull();
+      const error = yield* host
+        .createGitWorktree({ projectCwd: "/tmp/project", branch: "main" })
+        .pipe(Effect.flip);
+      expect(error).toBeInstanceOf(Error);
+      expect(error.message).toContain("SAP ADE");
+    }),
+  ).pipe(Effect.ensuring(cleanupStateDir(stateDir)));
+});
+
+it.live("serves no SAP route when the flag is off", () => {
+  const stateDir = tempStateDir();
+  return serveRoutes(routesWith(stateDir, { sapAde: false }), (baseUrl) =>
+    Effect.gen(function* () {
+      expect(yield* fetchStatus(`${baseUrl}/api/sap-ade/health`)).toBe(404);
+    }),
+  ).pipe(Effect.ensuring(cleanupStateDir(stateDir)));
+});
+
+it.live("authenticates the SAP health route through the T3 host", () => {
+  const stateDir = tempStateDir();
+  return serveRoutes(routesWith(stateDir, { sapAde: true }), (baseUrl) =>
+    Effect.gen(function* () {
+      expect(yield* fetchStatus(`${baseUrl}/api/sap-ade/health`)).toBe(200);
+    }),
+  ).pipe(Effect.ensuring(cleanupStateDir(stateDir)));
+});
+
+it.live("opens /ws/sap-ade and pushes routed events", () => {
+  const stateDir = tempStateDir();
+  const capture = {
+    postEvent: (_topic: "sap.openLocalFile", _payload: Record<string, unknown>) => undefined,
+  };
+  const routes = SapAdeHttp.makeSapAdeHttpLayer(fakeCoreFactory(capture) as never, {
+    wsPingIntervalMs: 60_000,
+  }).pipe(
+    Layer.provide(SapAde.hostServicesLayer),
+    Layer.provide(hostDeps({ stateDir })),
+    Layer.provide(FeatureFlags.layerTest({ sapAde: true })),
+  );
+  return serveRoutes(routes, (baseUrl) =>
+    Effect.gen(function* () {
+      const socket = new WebSocket(`${baseUrl.replace(/^http/, "ws")}/ws/sap-ade`);
+      const frames: Array<Record<string, unknown>> = [];
+      const waiters: Array<(frame: Record<string, unknown>) => void> = [];
+      socket.addEventListener("message", ({ data }) => {
+        const frame = JSON.parse(String(data)) as Record<string, unknown>;
+        const waiter = waiters.shift();
+        if (waiter) waiter(frame);
+        else frames.push(frame);
+      });
+      const nextFrame = () =>
+        Effect.promise(
+          () =>
+            new Promise<Record<string, unknown>>((resolve) => {
+              const frame = frames.shift();
+              if (frame) resolve(frame);
+              else waiters.push(resolve);
+            }),
+        );
+      expect((yield* nextFrame()).type).toBe("ready");
+      capture.postEvent("sap.openLocalFile", { workspaceId: "wt:seam", relativePath: "z.abap" });
+      const event = yield* nextFrame();
+      expect(event).toMatchObject({
+        type: "event",
+        topic: "sap.openLocalFile",
+        payload: { relativePath: "z.abap" },
+      });
+      socket.close();
+    }),
+  ).pipe(Effect.ensuring(cleanupStateDir(stateDir)));
+});
+
+it.live("pins /mcp/sap-ade calls to live worktrees and rejects deleted threads", () => {
+  const stateDir = tempStateDir();
+  const now = DateTime.makeUnsafe(0);
+  const thread = makeThread(ThreadId.make("mcp-thread"), now, { worktreePath: stateDir });
+  const deleted = makeThread(ThreadId.make("mcp-deleted"), now, {
+    worktreePath: "/missing",
+    deletedAt: now,
+  });
+  const projectionStore = Layer.mock(ProjectionStore.ProjectionStoreV2)({
+    findThread: (threadId) => {
+      if (threadId === thread.id) return Effect.succeed(thread);
+      if (threadId === deleted.id) return Effect.succeed(deleted);
+      return Effect.succeed(null);
+    },
+  });
+  const routes = routesWith(
+    stateDir,
+    {
+      sapAde: true,
+      threads: [thread, deleted],
+      projects: [projectRow(stateDir)],
+      tokenScopes: {
+        "provider-token": mcpScope(thread.id),
+        "provider-token-deleted": mcpScope(deleted.id),
+      },
+    },
+    projectionStore,
+  );
+  const callMcp = (baseUrl: string, token: string) =>
+    Effect.promise(async () => {
+      const response = await fetch(`${baseUrl}/mcp/sap-ade`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: { protocolVersion: "2025-06-18" },
+        }),
+      });
+      return response.status;
+    });
+  return serveRoutes(routes, (baseUrl) =>
+    Effect.gen(function* () {
+      expect(yield* callMcp(baseUrl, "provider-token")).toBe(200);
+      expect(yield* callMcp(baseUrl, "provider-token-deleted")).toBe(403);
+    }),
+  ).pipe(Effect.ensuring(cleanupStateDir(stateDir)));
+});
+
+it.live("injects the SAP MCP server once the adapter layer registers the bridge", () => {
+  const stateDir = tempStateDir();
+  const routes = routesWith(stateDir, { sapAde: true });
+  return serveRoutes(routes, () =>
+    Effect.sync(() => {
+      const names = resolveAgentTools(settings, projectId).servers.map((server) => server.name);
+      expect(names).toContain("sap-ade");
+    }),
+  ).pipe(
+    Effect.ensuring(Effect.sync(() => SapAdeHttp.registerActiveSapAdeMcpBridge(undefined))),
+    Effect.ensuring(cleanupStateDir(stateDir)),
+  );
+});
