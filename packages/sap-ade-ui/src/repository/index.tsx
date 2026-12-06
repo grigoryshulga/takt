@@ -19,3 +19,5 @@ export function SapRepositoryPane(props: SapRepositoryPaneProps) {
 export function ObjectHistoryModal(_props: ObjectHistoryModalProps) {
   return null;
 }
+
+export { SapRepositoryPane as SapRepositoryLane };

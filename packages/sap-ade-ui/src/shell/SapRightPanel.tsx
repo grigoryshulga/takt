@@ -1,7 +1,7 @@
 import { DatabaseIcon, RefreshCwIcon, SettingsIcon } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { SapConnectionConfig } from "../core/sapApiClient";
-import type { SapLaneNavigation } from "../core/laneContracts";
+import type { SapLaneNavigation, SapUiNotification } from "../core/laneContracts";
 import type { DiffSnapshotPayload, InspectorViewDocument, TableViewDocument } from "../core/models";
 import {
   useSapStore,
@@ -40,19 +40,21 @@ export interface SapRightPanelProps {
   /** Canonical workspace id, for example `${environmentId}:${workspaceRoot}`; null when no worktree is open. */
   readonly workspaceId: string | null;
   readonly workspaceRoot?: string | undefined;
-  readonly projectId?: string | undefined;
+  readonly projectId?: string | null | undefined;
   readonly threadId?: string | undefined;
   readonly connection: SapConnectionConfig;
   readonly visible: boolean;
   readonly onOpenLocalFile?:
     | ((relativePath: string, line?: number | undefined) => void)
     | undefined;
+  readonly onOpenFile?: ((relativePath: string, line?: number | undefined) => void) | undefined;
   readonly onNavigateSettings?:
     | ((opts?: {
         readonly profileId?: string | undefined;
         readonly create?: boolean | undefined;
       }) => void)
     | undefined;
+  readonly onNotify?: ((notification: SapUiNotification) => void) | undefined;
   readonly onInsertChatText?: ((text: string) => void) | undefined;
   readonly onRequestMaximize?: ((maximized: boolean) => void) | undefined;
 }
@@ -65,13 +67,31 @@ export function SapRightPanel({
   connection,
   visible,
   onOpenLocalFile,
+  onOpenFile,
   onNavigateSettings,
+  onNotify,
   onInsertChatText,
   onRequestMaximize,
 }: SapRightPanelProps) {
   const client = useSapClient(connection);
   const slice = useSapStore((state) => selectWorkspaceSlice(state, workspaceId));
   const pending = useSapStore((state) => selectPendingApprovalCount(state, workspaceId));
+  const callbacksRef = useRef<{
+    onOpenLocalFile?: ((relativePath: string, line?: number | undefined) => void) | undefined;
+    onOpenFile?: ((relativePath: string, line?: number | undefined) => void) | undefined;
+    onNavigateSettings?: SapRightPanelProps["onNavigateSettings"];
+  }>({});
+  const onNotifyRef = useRef<SapRightPanelProps["onNotify"]>(onNotify);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps WS handlers on the host's latest callbacks without reconnecting
+  useEffect(() => {
+    callbacksRef.current = {
+      onOpenLocalFile,
+      onOpenFile,
+      onNavigateSettings,
+    };
+    onNotifyRef.current = onNotify;
+  }, [onOpenLocalFile, onOpenFile, onNavigateSettings, onNotify]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors the host's active worktree in the SAP store
   useEffect(() => {
@@ -80,57 +100,103 @@ export function SapRightPanel({
 
   const reload = () => {
     if (!workspaceId) return;
-    void useSapStore
-      .getState()
-      .loadWorkspaceContext(client, workspaceId, { workspaceRoot, projectId, threadId });
+    void useSapStore.getState().loadWorkspaceContext(client, workspaceId, {
+      workspaceRoot,
+      projectId: projectId ?? undefined,
+      threadId,
+    });
   };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the SAP route bound to this worktree from the RPC service
   useEffect(() => {
     if (!workspaceId) return;
-    void useSapStore
-      .getState()
-      .loadWorkspaceContext(client, workspaceId, { workspaceRoot, projectId, threadId });
+    void useSapStore.getState().loadWorkspaceContext(client, workspaceId, {
+      workspaceRoot,
+      projectId: projectId ?? undefined,
+      threadId,
+    });
   }, [client, workspaceId, workspaceRoot, projectId, threadId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forwards the SAP ADE WebSocket event stream into the shell store
   useEffect(() => {
     if (!workspaceId) return;
+    const loadSnapshot = (token: string) => {
+      void useSapStore.getState().runGuarded(workspaceId, "diff", async ({ isCurrent, signal }) => {
+        try {
+          const snapshot = await client.request(
+            "sap.diff.readSnapshot",
+            { workspaceId, token },
+            {
+              signal,
+              caller: { surface: "editor", contributionId: "sap-diff", workspaceId },
+            },
+          );
+          if (!isCurrent()) return;
+          useSapStore.getState().openDiff(workspaceId, {
+            version: 1,
+            files: [],
+            warnings: [],
+            rawText: snapshot.rawText,
+            state: "confirmed",
+            token,
+          });
+        } catch {
+          // Keep the cleared diff surface without a stale document.
+        }
+      });
+    };
     return client.subscribeEvents((event) => {
       if (event.workspaceId && event.workspaceId !== workspaceId) return;
       const store = useSapStore.getState();
       switch (event.topic) {
         case "sap.view.opened": {
           const document = event.document;
+          if (event.viewKind === "diff") {
+            if (document) {
+              const payload = document as DiffSnapshotPayload;
+              store.openDiff(workspaceId, {
+                ...payload,
+                ...(event.token ? { token: event.token } : {}),
+                ...(event.contentBytes !== undefined ? { contentBytes: event.contentBytes } : {}),
+                ...(event.contentDigest ? { contentDigest: event.contentDigest } : {}),
+              });
+            } else {
+              store.clearDiff(workspaceId);
+              if (event.token) loadSnapshot(event.token);
+            }
+            break;
+          }
           if (!document) {
             store.setSurface(workspaceId, event.viewKind);
             break;
           }
-          if (event.viewKind === "diff") {
-            store.openDiff(workspaceId, document as DiffSnapshotPayload);
-          } else if (event.viewKind === "inspector") {
+          if (event.viewKind === "inspector") {
             store.openInspector(workspaceId, document as InspectorViewDocument);
           } else {
             store.openTable(workspaceId, document as TableViewDocument);
           }
           break;
         }
-        case "sap.openLocalFile":
-          onOpenLocalFile?.(event.relativePath, event.line);
+        case "sap.openLocalFile": {
+          const openLocal = callbacksRef.current.onOpenLocalFile ?? callbacksRef.current.onOpenFile;
+          openLocal?.(event.relativePath, event.line);
           break;
+        }
         case "sap.navigation":
           if (event.panel === "repository") {
             store.navigateRepository(workspaceId);
           } else if (event.panel === "operations") {
             store.navigateOperations(workspaceId);
           } else if (event.screen === "settings") {
-            onNavigateSettings?.();
+            callbacksRef.current.onNavigateSettings?.();
           } else if (event.screen === "approvals") {
             store.navigateWorktreeTab(workspaceId, "approvals");
+          } else if (event.screen === "close") {
+            store.setTaskCloseMode(workspaceId, "close");
           } else if (event.screen === "refresh") {
             void store.loadWorkspaceContext(client, workspaceId, {
               workspaceRoot,
-              projectId,
+              projectId: projectId ?? undefined,
               threadId,
             });
           } else {
@@ -145,23 +211,22 @@ export function SapRightPanel({
         case "sap.agent.changed":
           void store.loadWorkspaceContext(client, workspaceId, {
             workspaceRoot,
-            projectId,
+            projectId: projectId ?? undefined,
             threadId,
           });
           break;
-        case "sap.notification":
+        case "sap.notification": {
+          const notification: SapUiNotification = {
+            title: event.title ?? "SAP",
+            ...(event.message ? { body: event.message } : {}),
+            ...(event.tone ? { tone: event.tone } : {}),
+          };
+          onNotifyRef.current?.(notification);
           break;
+        }
       }
     });
-  }, [
-    client,
-    workspaceId,
-    workspaceRoot,
-    projectId,
-    threadId,
-    onOpenLocalFile,
-    onNavigateSettings,
-  ]);
+  }, [client, workspaceId, workspaceRoot, projectId, threadId]);
 
   if (!workspaceId) {
     return (
@@ -204,7 +269,7 @@ export function SapRightPanel({
         .navigateRepository(workspaceId, initialQuery !== undefined ? { query: initialQuery } : {});
     },
     openLocalFile(relativePath, line) {
-      onOpenLocalFile?.(relativePath, line);
+      (onOpenLocalFile ?? onOpenFile)?.(relativePath, line);
     },
     openSettings(opts) {
       onNavigateSettings?.(opts);
@@ -215,10 +280,15 @@ export function SapRightPanel({
     requestMaximize(maximized) {
       onRequestMaximize?.(maximized);
     },
+    setTaskCloseMode(mode) {
+      useSapStore.getState().setTaskCloseMode(workspaceId, mode);
+    },
     async refreshShellMetrics() {
-      await useSapStore
-        .getState()
-        .loadWorkspaceContext(client, workspaceId, { workspaceRoot, projectId, threadId });
+      await useSapStore.getState().loadWorkspaceContext(client, workspaceId, {
+        workspaceRoot,
+        projectId: projectId ?? undefined,
+        threadId,
+      });
     },
   };
 
@@ -295,8 +365,10 @@ export function SapRightPanel({
             activeTab={slice?.worktreeTab ?? "objects"}
             attachable={attachable}
             client={client}
+            key={workspaceId}
             nav={nav}
             objectFilter={slice?.worktreeObjectFilter ?? ""}
+            taskCloseMode={slice?.taskCloseMode ?? null}
             visible={visible}
             workspace={workspace}
             workspaceId={workspaceId}
@@ -304,6 +376,7 @@ export function SapRightPanel({
         ) : surface === "diff" ? (
           <SapDiffPane
             client={client}
+            key={workspaceId}
             nav={nav}
             onDecisionSettled={reload}
             payload={slice?.activeDiff ?? null}
@@ -315,6 +388,7 @@ export function SapRightPanel({
             attachable={attachable}
             client={client}
             initialTab={slice?.operationsInitialTab}
+            key={workspaceId}
             nav={nav}
             visible={visible}
             workspace={workspace}
@@ -326,6 +400,7 @@ export function SapRightPanel({
             client={client}
             initialQuery={slice?.repositoryInitialQuery}
             inspectObject={slice?.inspectObjectTarget}
+            key={workspaceId}
             nav={nav}
             visible={visible}
             workspace={workspace}
@@ -335,6 +410,7 @@ export function SapRightPanel({
           <SapInspectorPane
             client={client}
             document={slice?.activeInspector ?? null}
+            key={workspaceId}
             nav={nav}
             visible={visible}
             workspaceId={workspaceId}
@@ -343,6 +419,7 @@ export function SapRightPanel({
           <SapTablePane
             client={client}
             document={slice?.activeTable ?? null}
+            key={workspaceId}
             nav={nav}
             visible={visible}
             workspaceId={workspaceId}

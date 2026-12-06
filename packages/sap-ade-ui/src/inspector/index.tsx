@@ -15,3 +15,5 @@ export function SapInspectorPane(props: SapInspectorPaneProps) {
     />
   );
 }
+
+export { SapInspectorPane as SapInspectorView };

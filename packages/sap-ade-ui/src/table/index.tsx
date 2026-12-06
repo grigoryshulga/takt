@@ -15,3 +15,5 @@ export function SapTablePane(props: SapTablePaneProps) {
     />
   );
 }
+
+export { SapTablePane as SapTableView };

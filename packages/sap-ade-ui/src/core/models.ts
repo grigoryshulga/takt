@@ -1366,11 +1366,7 @@ export interface DiffFileEntry {
   readonly collapsed?: boolean | undefined;
 }
 
-export interface DiffSource {
-  readonly path: string;
-  readonly title?: string | undefined;
-  readonly text?: string | undefined;
-}
+export type DiffSource = readonly [path: string, before: string, after: string];
 
 export interface DiffReviewIdentity {
   readonly workspaceId: string;
@@ -1391,6 +1387,13 @@ export interface DiffDocumentMetadata {
   readonly path?: string | undefined;
   readonly sourceFingerprint?: string | undefined;
   readonly stale?: boolean | undefined;
+  readonly title?: string | undefined;
+  readonly description?: string | undefined;
+  readonly detail?: string | undefined;
+  readonly comparedAt?: string | number | undefined;
+  readonly before?: string | undefined;
+  readonly after?: string | undefined;
+  readonly reviewDetails?: string | undefined;
 }
 
 export interface DiffDocument extends DiffDocumentMetadata {
@@ -1405,8 +1408,9 @@ export function writeDiffDocument(
   const hasContext =
     sources.length > 0 &&
     new TextEncoder().encode(JSON.stringify(sources)).byteLength <= 8 * 1024 * 1024;
+  const { version: _metadataVersion, ...metadataWithoutVersion } = metadata;
   const header = JSON.stringify(
-    { ...metadata, version: 1, ...(hasContext ? { sources } : {}) },
+    { version: 1, ...metadataWithoutVersion, ...(hasContext ? { sources } : {}) },
     null,
     2,
   );
@@ -1439,20 +1443,12 @@ export function readDiffDocument(text: string): DiffDocument {
     throw new Error("Неизвестный формат подтверждения SAP.");
   }
   return {
+    ...metadata,
     version: 1,
     files: metadata.files,
     warnings: metadata.warnings,
-    ...(approval ? { approval } : {}),
-    ...(metadata.sources ? { sources: metadata.sources } : {}),
-    ...(metadata.workspaceId ? { workspaceId: metadata.workspaceId } : {}),
-    ...(metadata.token ? { token: metadata.token } : {}),
-    ...(metadata.reviewDigest ? { reviewDigest: metadata.reviewDigest } : {}),
-    ...(metadata.target ? { target: metadata.target } : {}),
-    ...(metadata.path ? { path: metadata.path } : {}),
-    ...(metadata.sourceFingerprint ? { sourceFingerprint: metadata.sourceFingerprint } : {}),
-    ...(metadata.stale !== undefined ? { stale: metadata.stale } : {}),
     patch: text.slice(separator.index + separator[0].length),
-  };
+  } as DiffDocument;
 }
 
 export function reviewIdentity(snapshot: {
@@ -2162,6 +2158,8 @@ export interface DiffSnapshotPayload extends DiffDocumentMetadata {
   readonly state?: "confirmed" | "stale" | "unknown" | string | undefined;
   readonly viewKind?: "diff" | undefined;
   readonly viewId?: string | undefined;
+  readonly contentBytes?: number | undefined;
+  readonly contentDigest?: string | undefined;
 }
 
 export interface InspectorViewDocument {

@@ -76,14 +76,14 @@ function plan(id: string): Plan {
   return { id, name: "sap_write_source", state: "pending", preview: null };
 }
 
-function recoveryPlan(id: string): RecoveryPlan {
+function recoveryPlan(id: string, orphaned = true): RecoveryPlan {
   return {
     id,
     name: "sap_write_source",
     state: "unknown",
     preview: null,
     summary: null,
-    orphaned: true,
+    orphaned,
     routeProven: false,
     scope: { workspaceId: "A" },
   };
@@ -139,9 +139,11 @@ describe("sapStore generation guards", () => {
     store.getState().setActiveWorkspace("A");
     const pending = store.getState().loadWorkspaceContext(client, "A", { workspaceRoot: "/a" });
     expect(captured?.signal?.aborted).toBe(false);
+    expect(store.getState().byWorkspaceId["A"]?.loadingContext).toBe(true);
 
     store.getState().setActiveWorkspace("B");
     expect(captured?.signal?.aborted).toBe(true);
+    expect(store.getState().byWorkspaceId["A"]?.loadingContext).toBe(false);
 
     requests[0]?.resolve(context("A"));
     await pending;
@@ -197,8 +199,73 @@ describe("sapStore views and badges", () => {
     store.getState().applyStatusPatch("A", { pendingApprovals: 4 });
     expect(selectPendingApprovalCount(store.getState(), "A")).toBe(4);
 
+    store.getState().patchWorkspaceMetrics("A", {
+      activeAgentRequests: 0,
+      unresolvedTransportCreation: 0,
+      unresolvedPlans: [plan("plan-2")],
+      orphanedRecoveryPlans: [],
+    });
+    expect(selectPendingApprovalCount(store.getState(), "A")).toBe(1);
+
     store.getState().applyStatusPatch("A", { pendingApprovals: 0 });
     expect(selectPendingApprovalCount(store.getState(), "A")).toBe(0);
+  });
+
+  it("counts only orphaned recovery plans", () => {
+    const store = createSapStore();
+    store.getState().setActiveWorkspace("A");
+    store.getState().patchWorkspaceMetrics("A", {
+      orphanedRecoveryPlans: [recoveryPlan("orphan-1"), recoveryPlan("route-proven-1", false)],
+    });
+    expect(selectPendingApprovalCount(store.getState(), "A")).toBe(1);
+  });
+
+  it("clears route-scoped state when the bound profile route changes", () => {
+    const store = createSapStore();
+    store.getState().setActiveWorkspace("A");
+    store.getState().applyWorkspaceMutation("A", workspace("A", "dev-100"));
+    store.getState().openDiff("A", {
+      version: 1,
+      files: [],
+      warnings: [],
+      rawText: "old diff",
+    });
+    store.getState().patchWorkspaceMetrics("A", {
+      collisions: [
+        {
+          objectType: "CLAS",
+          objectName: "ZCL_TEST",
+          siblingWorkspaceId: "B",
+          siblingName: "B",
+          siblingBranch: "main",
+          paths: [],
+        },
+      ],
+      unresolvedPlans: [plan("plan-1")],
+      orphanedRecoveryPlans: [recoveryPlan("recovery-1")],
+      activeAgentRequests: 2,
+    });
+    const generation = store.getState().byWorkspaceId["A"]?.generation;
+
+    store.getState().applyWorkspaceMutation("A", workspace("A", "qas-200"));
+
+    const slice = store.getState().byWorkspaceId["A"];
+    expect(slice?.generation).toBe((generation ?? 0) + 1);
+    expect(slice?.workspace?.profile.system).toBe("qas-200");
+    expect(slice?.activeDiff).toBeNull();
+    expect(slice?.collisions).toEqual([]);
+    expect(slice?.unresolvedPlans).toEqual([]);
+    expect(slice?.orphanedRecoveryPlans).toEqual([]);
+    expect(slice?.reportedPendingApprovals).toBeNull();
+  });
+
+  it("keeps the generation when only attachable metadata changes", () => {
+    const store = createSapStore();
+    store.getState().setActiveWorkspace("A");
+    store.getState().applyWorkspaceMutation("A", workspace("A", "dev-100"));
+    const generation = store.getState().byWorkspaceId["A"]?.generation;
+    store.getState().applyWorkspaceMutation("A", workspace("A", "dev-100"));
+    expect(store.getState().byWorkspaceId["A"]?.generation).toBe(generation);
   });
 
   it("maps a bound workspace route to an environment tone", () => {
@@ -225,6 +292,9 @@ describe("sapStore views and badges", () => {
     store.getState().openDiff("A", diffDocument);
     expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("diff");
     expect(store.getState().byWorkspaceId["A"]?.activeDiff?.rawText).toBe("diff");
+
+    store.getState().clearDiff("A");
+    expect(store.getState().byWorkspaceId["A"]?.activeDiff).toBeNull();
 
     const inspector: InspectorViewDocument = {
       viewKind: "class",

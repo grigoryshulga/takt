@@ -15,3 +15,5 @@ export function SapWorktreePane(props: SapWorktreePaneProps) {
     />
   );
 }
+
+export { SapWorktreePane as SapWorktreeLane };

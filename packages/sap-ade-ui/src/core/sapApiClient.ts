@@ -33,6 +33,10 @@ export interface SapConnectionConfig {
         readonly httpBaseUrl: string;
       }) => string | Promise<string>)
     | undefined;
+  /** Ticket query parameters appended to every HTTP and WebSocket URL. */
+  readonly query?: Readonly<Record<string, string>> | undefined;
+  /** Overrides the cookie/omit credentials choice for DeviceHub ticket auth. */
+  readonly credentials?: RequestCredentials | undefined;
   /** Active GUI-focused workspace id used for ADR-0003 focus revalidation. */
   readonly getFocusedWorkspaceId?: (() => string | null) | undefined;
 }
@@ -119,8 +123,13 @@ function deterministicRejection(
   code: string,
   httpStatus: number,
   reviewState: "stale" | "unknown" | undefined,
+  uncertain: boolean | undefined,
 ): boolean {
-  if (reviewState === "unknown") return false;
+  if (reviewState === "unknown" || uncertain === true) return false;
+  if (code === "invalid_json" || code === "network_error" || code === "timeout") return false;
+  if (code === "rpc_error" || code === "worker_error") {
+    return httpStatus !== 0 && httpStatus !== 408 && httpStatus < 500;
+  }
   if (
     code === "auth_invalid" ||
     code === "insufficient_scope" ||
@@ -130,7 +139,16 @@ function deterministicRejection(
   ) {
     return true;
   }
+  if (httpStatus === 0 || httpStatus === 408 || httpStatus >= 500) return false;
   return httpStatus >= 400 && httpStatus < 500;
+}
+
+function withQuery(url: string, query: Readonly<Record<string, string>> | undefined): string {
+  if (!query) return url;
+  const entries = Object.entries(query).filter(([, value]) => value !== "");
+  if (entries.length === 0) return url;
+  const suffix = new URLSearchParams(entries).toString();
+  return `${url}${url.includes("?") ? "&" : "?"}${suffix}`;
 }
 
 function normalizeErrorCode(value: unknown): string {
@@ -161,13 +179,15 @@ async function resolveWsUrl(config: SapConnectionConfig): Promise<string> {
   if (custom) {
     if (custom.startsWith("/")) {
       const origin = base || browserOrigin() || "ws://localhost";
-      return `${httpToWebSocket(origin)}${custom}`;
+      return withQuery(`${httpToWebSocket(origin)}${custom}`, config.query);
     }
-    return custom;
+    return withQuery(custom, config.query);
   }
-  if (base) return `${httpToWebSocket(base)}/ws/sap-ade`;
+  if (base) return withQuery(`${httpToWebSocket(base)}/ws/sap-ade`, config.query);
   const origin = browserOrigin();
-  return origin ? `${httpToWebSocket(origin)}/ws/sap-ade` : "ws://localhost/ws/sap-ade";
+  return origin
+    ? withQuery(`${httpToWebSocket(origin)}/ws/sap-ade`, config.query)
+    : withQuery("ws://localhost/ws/sap-ade", config.query);
 }
 
 function parseServerEvent(frame: SapAdeWsServerFrame): SapServerEvent | null {
@@ -218,13 +238,19 @@ function parseServerEvent(frame: SapAdeWsServerFrame): SapServerEvent | null {
       }
       const viewId = asString(payload.viewId) ?? "";
       const snapshotPath = asString(payload.snapshotPath);
+      const token = asString(payload.token);
+      const contentBytes = asNumber(payload.contentBytes);
+      const contentDigest = asString(payload.contentDigest);
       const document = payload.document;
       return {
         topic: frame.topic,
         workspaceId,
         viewKind,
         viewId,
+        ...(token ? { token } : {}),
         ...(snapshotPath ? { snapshotPath } : {}),
+        ...(contentBytes !== undefined ? { contentBytes } : {}),
+        ...(contentDigest ? { contentDigest } : {}),
         document: isRecord(document)
           ? (document as unknown as DiffSnapshotPayload | InspectorViewDocument | TableViewDocument)
           : null,
@@ -243,15 +269,24 @@ function parseServerEvent(frame: SapAdeWsServerFrame): SapServerEvent | null {
       };
     }
     case "sap.status.changed": {
-      const workspaceId = asString(payload.workspaceId);
-      if (!workspaceId) return null;
-      const pendingApprovals = asNumber(payload.pendingApprovals);
-      const activeAgentRequests = asNumber(payload.activeAgentRequests);
-      const unresolvedTransportCreation = asNumber(payload.unresolvedTransportCreation);
-      const canOperate = payload.canOperate;
+      const item = isRecord(payload.item) ? payload.item : undefined;
+      const workspaceId = asString(payload.workspaceId) ?? asString(item?.workspaceId);
+      const id = asString(payload.id);
+      const pendingApprovals =
+        asNumber(payload.pendingApprovals) ??
+        asNumber(item?.pendingApprovals) ??
+        asNumber(item?.count) ??
+        asNumber(item?.value);
+      const activeAgentRequests =
+        asNumber(payload.activeAgentRequests) ?? asNumber(item?.activeAgentRequests);
+      const unresolvedTransportCreation =
+        asNumber(payload.unresolvedTransportCreation) ??
+        asNumber(item?.unresolvedTransportCreation);
+      const canOperate = payload.canOperate ?? item?.canOperate;
       return {
         topic: frame.topic,
-        workspaceId,
+        ...(id ? { id } : {}),
+        ...(workspaceId ? { workspaceId } : {}),
         ...(pendingApprovals !== undefined ? { pendingApprovals } : {}),
         ...(activeAgentRequests !== undefined ? { activeAgentRequests } : {}),
         ...(unresolvedTransportCreation !== undefined ? { unresolvedTransportCreation } : {}),
@@ -259,7 +294,7 @@ function parseServerEvent(frame: SapAdeWsServerFrame): SapServerEvent | null {
       };
     }
     case "sap.notification": {
-      const message = asString(payload.message);
+      const message = asString(payload.message) ?? asString(payload.body);
       if (!message) return null;
       const workspaceId = asString(payload.workspaceId);
       const title = asString(payload.title);
@@ -298,27 +333,34 @@ export function createSapApiClient(
     method: "GET" | "POST",
     url: string,
   ): Promise<Readonly<Record<string, string>>> {
-    return (await config.getAuthHeaders?.({ method, url })) ?? {};
+    try {
+      return (await config.getAuthHeaders?.({ method, url })) ?? {};
+    } catch {
+      throw new SapRpcError({
+        message: "Не удалось получить авторизацию для SAP ADE.",
+        code: "auth_unavailable",
+        httpStatus: 0,
+        deterministicRejection: false,
+      });
+    }
   }
 
   async function getHealth(options?: SapRequestOptions): Promise<SapAdeHealthResponse> {
     const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    const url = `${base}/api/sap-ade/health`;
+    const url = withQuery(`${base}/api/sap-ade/health`, config.query);
     const headers = await authHeaders("GET", url);
     const hasExplicitAuth = Object.keys(headers).length > 0;
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const signal = options?.signal
       ? AbortSignal.any([options.signal, timeoutSignal])
       : timeoutSignal;
-    const focused = config.getFocusedWorkspaceId?.() ?? "";
     let response: Response;
     try {
       response = await fetchImpl(url, {
         method: "GET",
-        credentials: hasExplicitAuth ? "omit" : "include",
+        credentials: config.credentials ?? (hasExplicitAuth ? "omit" : "include"),
         headers: {
           accept: "application/json",
-          ...(focused ? { "x-sap-ade-focused-workspace": focused } : {}),
           ...headers,
         },
         signal,
@@ -343,7 +385,17 @@ export function createSapApiClient(
         deterministicRejection: false,
       });
     }
-    const payload: unknown = await response.json();
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      throw new SapRpcError({
+        message: "Сервер вернул некорректный ответ проверки состояния.",
+        code: "invalid_json",
+        httpStatus: response.status,
+        deterministicRejection: false,
+      });
+    }
     if (!isRecord(payload) || payload.ok !== true) {
       throw new SapRpcError({
         message: "Сервер вернул некорректный ответ проверки состояния.",
@@ -361,7 +413,10 @@ export function createSapApiClient(
     options?: SapRequestOptions,
   ): Promise<SapRpcMethodMap[M]["output"]> {
     const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    const url = `${base}/api/sap-ade/rpc/${encodeURIComponent(String(method))}`;
+    const url = withQuery(
+      `${base}/api/sap-ade/rpc/${encodeURIComponent(String(method))}`,
+      config.query,
+    );
     const headers = await authHeaders("POST", url);
     const hasExplicitAuth = Object.keys(headers).length > 0;
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
@@ -372,19 +427,17 @@ export function createSapApiClient(
       surface: "panel",
       contributionId: "sap",
     };
-    const focused = config.getFocusedWorkspaceId?.() ?? "";
+    const focusedWorkspaceId = config.getFocusedWorkspaceId?.() ?? "";
+    const callerWorkspaceId = caller.workspaceId ?? (focusedWorkspaceId || undefined);
 
     let response: Response;
     try {
       response = await fetchImpl(url, {
         method: "POST",
-        credentials: hasExplicitAuth ? "omit" : "include",
+        credentials: config.credentials ?? (hasExplicitAuth ? "omit" : "include"),
         headers: {
           "content-type": "application/json",
           accept: "application/json",
-          "x-sap-ade-surface": caller.surface,
-          "x-sap-ade-contribution": caller.contributionId,
-          ...(focused ? { "x-sap-ade-focused-workspace": focused } : {}),
           ...headers,
         },
         body: JSON.stringify({
@@ -392,7 +445,7 @@ export function createSapApiClient(
           caller: {
             surface: caller.surface,
             contributionId: caller.contributionId,
-            ...(caller.workspaceId ? { workspaceId: caller.workspaceId } : {}),
+            ...(callerWorkspaceId ? { workspaceId: callerWorkspaceId } : {}),
             ...(caller.threadId ? { threadId: caller.threadId } : {}),
           },
         }),
@@ -417,7 +470,7 @@ export function createSapApiClient(
         message: `Сервер вернул некорректный ответ (HTTP ${response.status}).`,
         code: "invalid_json",
         httpStatus: response.status,
-        deterministicRejection: deterministicRejection("invalid_json", response.status, undefined),
+        deterministicRejection: false,
       });
     }
 
@@ -434,17 +487,31 @@ export function createSapApiClient(
     if ("ok" in envelope && envelope.ok === false) {
       const code = normalizeErrorCode(envelope.code);
       const reviewState = envelope.reviewState;
+      const uncertain = envelope.uncertain;
       throw new SapRpcError({
         message: envelope.error || `Операция не выполнена (HTTP ${response.status}).`,
         code,
         httpStatus: response.status,
         ...(envelope.requiredScope ? { requiredScope: envelope.requiredScope } : {}),
         ...(reviewState ? { reviewState } : {}),
-        deterministicRejection: deterministicRejection(code, response.status, reviewState),
+        deterministicRejection: deterministicRejection(
+          code,
+          response.status,
+          reviewState,
+          uncertain,
+        ),
       });
     }
 
     if ("ok" in envelope && envelope.ok === true) {
+      if (!response.ok) {
+        throw new SapRpcError({
+          message: `Операция не выполнена (HTTP ${response.status}).`,
+          code: "http_error",
+          httpStatus: response.status,
+          deterministicRejection: false,
+        });
+      }
       return envelope.data;
     }
 
@@ -453,16 +520,30 @@ export function createSapApiClient(
       const rawReviewState = payload.reviewState;
       const reviewState =
         rawReviewState === "stale" || rawReviewState === "unknown" ? rawReviewState : undefined;
+      const uncertain = payload.uncertain;
       throw new SapRpcError({
         message: payload.error,
         code,
         httpStatus: response.status,
         ...(reviewState ? { reviewState } : {}),
-        deterministicRejection: deterministicRejection(code, response.status, reviewState),
+        deterministicRejection: deterministicRejection(
+          code,
+          response.status,
+          reviewState,
+          typeof uncertain === "boolean" ? uncertain : undefined,
+        ),
       });
     }
 
     if ("data" in payload) {
+      if (!response.ok) {
+        throw new SapRpcError({
+          message: `Операция не выполнена (HTTP ${response.status}).`,
+          code: "http_error",
+          httpStatus: response.status,
+          deterministicRejection: false,
+        });
+      }
       return payload.data as SapRpcMethodMap[M]["output"];
     }
 
@@ -470,96 +551,123 @@ export function createSapApiClient(
       message: `Операция не выполнена (HTTP ${response.status}).`,
       code: "invalid_response",
       httpStatus: response.status,
-      deterministicRejection: response.status >= 400 && response.status < 500,
+      deterministicRejection: false,
     });
   }
 
+  const eventListeners = new Set<(event: SapServerEvent) => void>();
+  let eventLifecycle: AbortController | null = null;
+  let eventSocket: SapWebSocketLike | null = null;
+  let cancelEventReconnect: (() => void) | null = null;
+  let eventAttempt = 0;
+  let eventConnected = false;
+
+  const emitEvent = (event: SapServerEvent): void => {
+    for (const listener of eventListeners) listener(event);
+  };
+
+  const stopEventStream = (): void => {
+    eventLifecycle?.abort();
+    eventLifecycle = null;
+    cancelEventReconnect?.();
+    cancelEventReconnect = null;
+    const current = eventSocket;
+    eventSocket = null;
+    if (current) {
+      current.onopen = null;
+      current.onmessage = null;
+      current.onclose = null;
+      current.onerror = null;
+      current.close();
+    }
+    eventAttempt = 0;
+    eventConnected = false;
+  };
+
+  const scheduleNext = (): void => {
+    const lifecycle = eventLifecycle;
+    if (!lifecycle || lifecycle.signal.aborted) return;
+    cancelEventReconnect?.();
+    cancelEventReconnect = null;
+    const delay = reconnectDelays[Math.min(eventAttempt, reconnectDelays.length - 1)] ?? 15_000;
+    eventAttempt += 1;
+    cancelEventReconnect = scheduleReconnect(() => {
+      cancelEventReconnect = null;
+      void connectEventStream();
+    }, delay);
+  };
+
+  const handleFrame = (data: unknown): void => {
+    if (typeof data !== "string") return;
+    let frame: SapAdeWsServerFrame;
+    try {
+      frame = JSON.parse(data) as SapAdeWsServerFrame;
+    } catch {
+      return;
+    }
+    if (!isRecord(frame)) return;
+    if (frame.type === "ping") return;
+    if (frame.type === "ready") {
+      eventAttempt = 0;
+      if (eventConnected) {
+        emitEvent({ topic: "sap.binding.changed" });
+        emitEvent({ topic: "sap.operations.changed" });
+      }
+      eventConnected = true;
+      return;
+    }
+    if (frame.type !== "event") return;
+    const event = parseServerEvent(frame);
+    if (event) emitEvent(event);
+  };
+
+  const connectEventStream = async (): Promise<void> => {
+    const lifecycle = eventLifecycle;
+    if (!lifecycle || lifecycle.signal.aborted) return;
+    let url: string;
+    try {
+      url = await resolveWsUrl(config);
+    } catch {
+      scheduleNext();
+      return;
+    }
+    if (lifecycle !== eventLifecycle || lifecycle.signal.aborted) return;
+    let next: SapWebSocketLike;
+    try {
+      next = createWebSocket(url);
+    } catch {
+      scheduleNext();
+      return;
+    }
+    if (lifecycle !== eventLifecycle || lifecycle.signal.aborted) {
+      next.close();
+      return;
+    }
+    eventSocket = next;
+    next.onmessage = (event) => handleFrame(event.data);
+    next.onopen = null;
+    next.onerror = () => next.close();
+    next.onclose = () => {
+      if (eventSocket === next) eventSocket = null;
+      if (lifecycle !== eventLifecycle || lifecycle.signal.aborted) return;
+      scheduleNext();
+    };
+  };
+
+  const startEventStream = (): void => {
+    if (eventLifecycle) return;
+    eventLifecycle = new AbortController();
+    eventAttempt = 0;
+    eventConnected = false;
+    void connectEventStream();
+  };
+
   function subscribeEvents(listener: (event: SapServerEvent) => void): () => void {
-    const lifecycle = new AbortController();
-    let socket: SapWebSocketLike | null = null;
-    let cancelReconnect: (() => void) | null = null;
-    let attempt = 0;
-    let hasConnected = false;
-    let disposed = false;
-
-    const scheduleNext = () => {
-      if (disposed || lifecycle.signal.aborted) return;
-      const delay = reconnectDelays[Math.min(attempt, reconnectDelays.length - 1)] ?? 15_000;
-      attempt += 1;
-      cancelReconnect = scheduleReconnect(() => {
-        cancelReconnect = null;
-        void connect();
-      }, delay);
-    };
-
-    const handleFrame = (data: unknown) => {
-      if (disposed || typeof data !== "string") return;
-      let frame: SapAdeWsServerFrame;
-      try {
-        frame = JSON.parse(data) as SapAdeWsServerFrame;
-      } catch {
-        return;
-      }
-      if (!isRecord(frame)) return;
-      if (frame.type === "ping") return;
-      if (frame.type === "ready") {
-        attempt = 0;
-        if (hasConnected) {
-          listener({ topic: "sap.binding.changed" });
-          listener({ topic: "sap.operations.changed" });
-        }
-        hasConnected = true;
-        return;
-      }
-      if (frame.type !== "event") return;
-      const event = parseServerEvent(frame);
-      if (event) listener(event);
-    };
-
-    const connect = async () => {
-      if (disposed || lifecycle.signal.aborted) return;
-      let url: string;
-      try {
-        url = await resolveWsUrl(config);
-      } catch {
-        scheduleNext();
-        return;
-      }
-      if (disposed || lifecycle.signal.aborted) return;
-      let next: SapWebSocketLike;
-      try {
-        next = createWebSocket(url);
-      } catch {
-        scheduleNext();
-        return;
-      }
-      socket = next;
-      next.onmessage = (event) => handleFrame(event.data);
-      next.onopen = null;
-      next.onerror = () => next.close();
-      next.onclose = () => {
-        if (socket === next) socket = null;
-        if (disposed || lifecycle.signal.aborted) return;
-        scheduleNext();
-      };
-    };
-
-    void connect();
-
+    eventListeners.add(listener);
+    startEventStream();
     return () => {
-      disposed = true;
-      lifecycle.abort();
-      cancelReconnect?.();
-      cancelReconnect = null;
-      const current = socket;
-      socket = null;
-      if (current) {
-        current.onopen = null;
-        current.onmessage = null;
-        current.onclose = null;
-        current.onerror = null;
-        current.close();
-      }
+      eventListeners.delete(listener);
+      if (eventListeners.size === 0) stopEventStream();
     };
   }
 

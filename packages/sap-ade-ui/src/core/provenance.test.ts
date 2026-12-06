@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 import { readDiffDocument, type DiffDocumentMetadata } from "./models";
-import {
-  computeDiffReviewDigest,
-  computeRenderedDiffDigest,
-  isSha256Hex,
-  serializeDiffReviewDocument,
-} from "./provenance";
+import { computeRenderedDiffDigest, isSha256Hex, serializeDiffReviewDocument } from "./provenance";
+
+const title = "Пакетная загрузка (1)";
+const description = "Три объекта";
+const detail = "ERP DEV · erp-dev-100/100";
+const comparedAt = "2026-12-06T10:00:00.000Z";
+const before = "Активный SAP";
+const after = "Worktree";
+const reviewDetails = JSON.stringify({ steps: [{ index: 1 }] }, null, 2);
 
 describe("ADR-0004 rendered diff provenance", () => {
   it("hashes the exact UTF-8 bytes of the rendered comparison", async () => {
@@ -25,7 +28,7 @@ describe("ADR-0004 rendered diff provenance", () => {
     expect(isSha256Hex(digest)).toBe(true);
   });
 
-  it("serializes the canonical .sap-review.diff document", async () => {
+  it("serializes version first and preserves every ADR-0004 header field", async () => {
     const metadata: DiffDocumentMetadata = {
       version: 1,
       files: [
@@ -38,6 +41,13 @@ describe("ADR-0004 rendered diff provenance", () => {
         },
       ],
       warnings: [],
+      title,
+      description,
+      detail,
+      comparedAt,
+      before,
+      after,
+      reviewDetails,
       workspaceId: "workspace-1",
       token: "review-token",
       reviewDigest: "b".repeat(64),
@@ -46,35 +56,55 @@ describe("ADR-0004 rendered diff provenance", () => {
     const patch = "diff --git a/zcl_test.clas.abap b/zcl_test.clas.abap\n";
     const text = serializeDiffReviewDocument(metadata, patch);
 
-    expect(text.endsWith(`\n\n${patch}`)).toBe(true);
-    const header = text.slice(0, text.indexOf("\n\n"));
-    expect(JSON.parse(header)).toEqual({
-      version: 1,
-      files: metadata.files,
-      warnings: [],
-      workspaceId: "workspace-1",
-      token: "review-token",
-      reviewDigest: "b".repeat(64),
-      target: { type: "CLAS", name: "ZCL_TEST" },
-    });
+    const expectedHeader = JSON.stringify(
+      {
+        version: 1,
+        files: metadata.files,
+        warnings: [],
+        title,
+        description,
+        detail,
+        comparedAt,
+        before,
+        after,
+        reviewDetails,
+        workspaceId: "workspace-1",
+        token: "review-token",
+        reviewDigest: "b".repeat(64),
+        target: { type: "CLAS", name: "ZCL_TEST" },
+      },
+      null,
+      2,
+    );
+    const expectedText = `${expectedHeader}\n\n${patch}`;
+
+    expect(text.startsWith('{\n  "version": 1,')).toBe(true);
+    expect(text).toBe(expectedText);
+    expect(await computeRenderedDiffDigest(text)).toBe(
+      await computeRenderedDiffDigest(expectedText),
+    );
 
     const parsed = readDiffDocument(text);
-    expect(parsed.patch).toBe(patch);
-    expect(parsed.target?.name).toBe("ZCL_TEST");
-
-    const digest = await computeDiffReviewDigest(metadata, patch);
-    expect(digest).toBe(await computeRenderedDiffDigest(text));
+    expect(parsed).toEqual({ ...metadata, patch });
+    expect(parsed.title).toBe(title);
+    expect(parsed.description).toBe(description);
+    expect(parsed.detail).toBe(detail);
+    expect(parsed.comparedAt).toBe(comparedAt);
+    expect(parsed.before).toBe(before);
+    expect(parsed.after).toBe(after);
+    expect(parsed.reviewDetails).toBe(reviewDetails);
   });
 
-  it("keeps optional source context inside the eight megabyte header budget", () => {
+  it("keeps optional source tuples inside the eight megabyte header budget", () => {
     const metadata: DiffDocumentMetadata = { version: 1, files: [], warnings: [] };
     const included = serializeDiffReviewDocument(metadata, "patch", [
-      { path: "zcl_test.clas.abap", text: "REPORT ztest." },
+      ["zcl_test.clas.abap", "REPORT ztest.", "REPORT ztest."],
     ]);
     expect(included).toContain('"sources"');
+    expect(included).toContain('"zcl_test.clas.abap"');
 
     const tooLarge = serializeDiffReviewDocument(metadata, "patch", [
-      { path: "big.abap", text: "x".repeat(8 * 1024 * 1024 + 1) },
+      ["big.abap", "x".repeat(8 * 1024 * 1024 + 1), ""],
     ]);
     expect(tooLarge).not.toContain('"sources"');
   });

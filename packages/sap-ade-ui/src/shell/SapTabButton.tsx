@@ -10,12 +10,13 @@ import { useSapClient } from "./useSapClient";
 export interface SapTabButtonProps {
   readonly workspaceId: string | null;
   readonly workspaceRoot?: string | undefined;
-  readonly projectId?: string | undefined;
+  readonly projectId?: string | null | undefined;
   readonly threadId?: string | undefined;
   readonly connection: SapConnectionConfig;
   readonly active?: boolean | undefined;
   readonly disabled?: boolean | undefined;
-  readonly onClick: () => void;
+  readonly pendingCount?: number | undefined;
+  readonly onClick?: (() => void) | undefined;
 }
 
 export function SapTabButton({
@@ -26,10 +27,12 @@ export function SapTabButton({
   connection,
   active = false,
   disabled = false,
+  pendingCount,
   onClick,
 }: SapTabButtonProps) {
   const client = useSapClient(connection);
-  const pending = useSapStore((state) => selectPendingApprovalCount(state, workspaceId));
+  const storePending = useSapStore((state) => selectPendingApprovalCount(state, workspaceId));
+  const pending = pendingCount ?? storePending;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads SAP context for the tab badge from the RPC service
   useEffect(() => {
@@ -39,8 +42,8 @@ export function SapTabButton({
       .loadWorkspaceContext(
         client,
         workspaceId,
-        { workspaceRoot, projectId, threadId },
-        "approvals",
+        { workspaceRoot, projectId: projectId ?? undefined, threadId },
+        "context",
       );
   }, [client, workspaceId, workspaceRoot, projectId, threadId]);
 
@@ -63,8 +66,8 @@ export function SapTabButton({
           .loadWorkspaceContext(
             client,
             workspaceId,
-            { workspaceRoot, projectId, threadId },
-            "approvals",
+            { workspaceRoot, projectId: projectId ?? undefined, threadId },
+            "context",
           );
       }
     });
@@ -87,7 +90,7 @@ export function SapTabButton({
       >
         <DatabaseZapIcon aria-hidden className="size-3.5" />
         <span>SAP</span>
-        {pending > 0 ? <SapBadgeIndicator workspaceId={workspaceId} /> : null}
+        {pending > 0 ? <SapBadgeIndicator count={pending} workspaceId={workspaceId} /> : null}
       </button>
     </SapTooltip>
   );

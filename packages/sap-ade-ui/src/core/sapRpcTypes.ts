@@ -36,7 +36,7 @@ import type {
   Workspace,
 } from "./models";
 
-export type SapCallerSurface = "panel" | "editor" | "settings";
+export type SapCallerSurface = "panel" | "editor";
 
 export type SapContributionId =
   | "sap"
@@ -68,6 +68,7 @@ export type SapAdeRpcResponse<T> =
       readonly error: string;
       readonly requiredScope?: string | undefined;
       readonly reviewState?: "stale" | "unknown" | undefined;
+      readonly uncertain?: boolean | undefined;
     };
 
 export type SapSecretBackend = "keychain" | "safeStorage" | "1password" | "file-0600" | "none";
@@ -143,7 +144,10 @@ export type SapServerEvent =
       readonly workspaceId: string;
       readonly viewKind: "diff" | "inspector" | "table";
       readonly viewId: string;
+      readonly token?: string | undefined;
       readonly snapshotPath?: string | undefined;
+      readonly contentBytes?: number | undefined;
+      readonly contentDigest?: string | undefined;
       readonly document: DiffSnapshotPayload | InspectorViewDocument | TableViewDocument | null;
     }
   | {
@@ -154,7 +158,8 @@ export type SapServerEvent =
     }
   | {
       readonly topic: "sap.status.changed";
-      readonly workspaceId: string;
+      readonly id?: string | undefined;
+      readonly workspaceId?: string | undefined;
       readonly pendingApprovals?: number | undefined;
       readonly activeAgentRequests?: number | undefined;
       readonly unresolvedTransportCreation?: number | undefined;

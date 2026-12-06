@@ -11,3 +11,5 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
     />
   );
 }
+
+export { SapOperationsPane as SapOperationsLane };

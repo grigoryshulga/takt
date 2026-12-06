@@ -5,6 +5,7 @@ import {
   type SapConnectionConfig,
   type SapWebSocketLike,
 } from "./sapApiClient";
+import type { SapServerEvent } from "./sapRpcTypes";
 
 interface FetchCall {
   readonly url: string;
@@ -95,13 +96,51 @@ describe("sapApiClient HTTP", () => {
     expect(call.init?.credentials).toBe("omit");
     const headers = new Headers(call.init?.headers);
     expect(headers.get("authorization")).toBe("Bearer token");
-    expect(headers.get("x-sap-ade-surface")).toBe("editor");
-    expect(headers.get("x-sap-ade-contribution")).toBe("sap-diff");
-    expect(headers.get("x-sap-ade-focused-workspace")).toBe("focused-1");
+    expect([...headers.keys()].filter((name) => name.startsWith("x-sap-ade-"))).toEqual([]);
     expect(JSON.parse(String(call.init?.body))).toEqual({
       params: { workspaceRoot: "/work/tree" },
       caller: { surface: "editor", contributionId: "sap-diff", workspaceId: "w1" },
     });
+  });
+
+  it("falls back to the focused workspace in the JSON body and emits no custom headers", async () => {
+    const recorder = recordingFetch(() => jsonResponse({ ok: true, data: { workspace: null } }));
+    const client = createSapApiClient(
+      {
+        ...connection,
+        getFocusedWorkspaceId: () => "focused-1",
+      },
+      { fetch: recorder.fetch },
+    );
+
+    await client.request("sap.context", {});
+
+    const call = recorder.calls[0]!;
+    const headers = new Headers(call.init?.headers);
+    expect([...headers.keys()].filter((name) => name.startsWith("x-sap-ade-"))).toEqual([]);
+    expect(JSON.parse(String(call.init?.body))).toEqual({
+      params: {},
+      caller: { surface: "panel", contributionId: "sap", workspaceId: "focused-1" },
+    });
+  });
+
+  it("appends ticket query parameters and honors explicit credentials", async () => {
+    const recorder = recordingFetch(() => jsonResponse({ ok: true, data: { workspace: null } }));
+    const client = createSapApiClient(
+      {
+        ...connection,
+        credentials: "include",
+        query: { wsTicket: "ticket-1" },
+      },
+      { fetch: recorder.fetch },
+    );
+
+    await client.request("sap.context", {});
+
+    expect(recorder.calls[0]?.url).toBe(
+      "https://t3.example/api/sap-ade/rpc/sap.context?wsTicket=ticket-1",
+    );
+    expect(recorder.calls[0]?.init?.credentials).toBe("include");
   });
 
   it("normalizes a forbidden RPC into a deterministic SapRpcError", async () => {
@@ -163,6 +202,120 @@ describe("sapApiClient HTTP", () => {
     expect((gatewayError as SapRpcError).deterministicRejection).toBe(false);
   });
 
+  it("classifies structured rpc_error and uncertain responses under ADR-0003", async () => {
+    const rpcError = createSapApiClient(connection, {
+      fetch: (async () =>
+        jsonResponse(
+          { ok: false, code: "rpc_error", error: "Invalid object name" },
+          200,
+        )) as typeof fetch,
+    });
+    const deterministic = await rpcError
+      .request("sap.operations.prepare", {
+        workspaceId: "w1",
+        tool: "sap_write_source",
+      })
+      .catch((cause: unknown) => cause);
+    expect((deterministic as SapRpcError).deterministicRejection).toBe(true);
+
+    const uncertain = createSapApiClient(connection, {
+      fetch: (async () =>
+        jsonResponse(
+          { ok: false, code: "rpc_error", error: "Outcome unknown", uncertain: true },
+          200,
+        )) as typeof fetch,
+    });
+    const uncertainError = await uncertain
+      .request("sap.operations.prepare", {
+        workspaceId: "w1",
+        tool: "sap_write_source",
+      })
+      .catch((cause: unknown) => cause);
+    expect((uncertainError as SapRpcError).deterministicRejection).toBe(false);
+
+    const staleReview = createSapApiClient(connection, {
+      fetch: (async () =>
+        jsonResponse(
+          { ok: false, code: "rpc_error", error: "Review unknown", reviewState: "unknown" },
+          200,
+        )) as typeof fetch,
+    });
+    const staleError = await staleReview
+      .request("sap.diff.approve", {
+        workspaceId: "w1",
+        token: "review",
+        reviewDigest: "a".repeat(64),
+        confirmed: true,
+      })
+      .catch((cause: unknown) => cause);
+    expect((staleError as SapRpcError).deterministicRejection).toBe(false);
+  });
+
+  it("treats HTTP 408 and non-JSON proxy responses as uncertain", async () => {
+    const timeout = createSapApiClient(connection, {
+      fetch: (async () =>
+        jsonResponse(
+          { ok: false, code: "rpc_error", error: "Proxy timeout" },
+          408,
+        )) as typeof fetch,
+    });
+    const timeoutError = await timeout
+      .request("sap.operations.confirm", {
+        workspaceId: "w1",
+        id: "plan-1",
+        confirmed: true,
+      })
+      .catch((cause: unknown) => cause);
+    expect((timeoutError as SapRpcError).deterministicRejection).toBe(false);
+
+    const html = createSapApiClient(connection, {
+      fetch: (async () =>
+        new Response("<html>gateway</html>", {
+          status: 400,
+          headers: { "content-type": "text/html" },
+        })) as typeof fetch,
+    });
+    const invalidJson = await html.request("sap.context", {}).catch((cause: unknown) => cause);
+    expect((invalidJson as SapRpcError).code).toBe("invalid_json");
+    expect((invalidJson as SapRpcError).deterministicRejection).toBe(false);
+  });
+
+  it("checks response.ok before trusting a success envelope", async () => {
+    const client = createSapApiClient(connection, {
+      fetch: (async () => jsonResponse({ ok: true, data: { stale: true } }, 500)) as typeof fetch,
+    });
+    const error = await client.request("sap.context", {}).catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(SapRpcError);
+    expect((error as SapRpcError).code).toBe("http_error");
+    expect((error as SapRpcError).deterministicRejection).toBe(false);
+  });
+
+  it("wraps auth and health JSON failures as uncertain SapRpcError", async () => {
+    const authFailure = createSapApiClient(
+      {
+        ...connection,
+        getAuthHeaders: async () => {
+          throw new Error("device hub unavailable");
+        },
+      },
+      { fetch: (async () => jsonResponse({ ok: true, data: {} })) as typeof fetch },
+    );
+    const authError = await authFailure.request("sap.context", {}).catch((cause: unknown) => cause);
+    expect((authError as SapRpcError).code).toBe("auth_unavailable");
+    expect((authError as SapRpcError).deterministicRejection).toBe(false);
+
+    const health = createSapApiClient(connection, {
+      fetch: (async () =>
+        new Response("<html>login</html>", {
+          status: 200,
+          headers: { "content-type": "text/html" },
+        })) as typeof fetch,
+    });
+    const healthError = await health.getHealth().catch((cause: unknown) => cause);
+    expect((healthError as SapRpcError).code).toBe("invalid_json");
+    expect((healthError as SapRpcError).deterministicRejection).toBe(false);
+  });
+
   it("reads the health endpoint", async () => {
     const recorder = recordingFetch(() =>
       jsonResponse({
@@ -182,6 +335,8 @@ describe("sapApiClient HTTP", () => {
     expect(health.secretProtection.backend).toBe("keychain");
     expect(recorder.calls[0]?.url).toBe("https://t3.example/api/sap-ade/health");
     expect(recorder.calls[0]?.init?.method).toBe("GET");
+    const headers = new Headers(recorder.calls[0]?.init?.headers);
+    expect([...headers.keys()].filter((name) => name.startsWith("x-sap-ade-"))).toEqual([]);
   });
 
   it("propagates an external abort instead of reporting a network error", async () => {
@@ -285,6 +440,115 @@ describe("sapApiClient WebSocket", () => {
     const unsubscribe = client.subscribeEvents(() => {});
     await flushMicrotasks();
     expect(FakeSocket.instances[0]?.url).toBe("ws://localhost/ws/sap-ade");
+    unsubscribe();
+  });
+
+  it("normalizes notification body and id/item status payloads", async () => {
+    FakeSocket.instances = [];
+    const events: SapServerEvent[] = [];
+    const client = createSapApiClient(connection, {
+      createWebSocket: (url) => new FakeSocket(url),
+    });
+    const unsubscribe = client.subscribeEvents((event) => events.push(event));
+    await flushMicrotasks();
+    const socket = FakeSocket.instances[0]!;
+
+    socket.emit({
+      type: "event",
+      topic: "sap.notification",
+      payload: { title: "SAP", body: "Готово", tone: "success" },
+      timestamp: 1,
+    });
+    socket.emit({
+      type: "event",
+      topic: "sap.status.changed",
+      payload: { id: "evt-1", workspaceId: "w1", item: { pendingApprovals: 7 } },
+      timestamp: 2,
+    });
+    socket.emit({
+      type: "event",
+      topic: "sap.view.opened",
+      payload: {
+        workspaceId: "w1",
+        viewKind: "diff",
+        viewId: "diff-1",
+        token: "token-1",
+        contentBytes: 42,
+        contentDigest: "c".repeat(64),
+        document: null,
+      },
+      timestamp: 3,
+    });
+
+    expect(events[0]).toMatchObject({
+      topic: "sap.notification",
+      title: "SAP",
+      message: "Готово",
+      tone: "success",
+    });
+    expect(events[1]).toMatchObject({
+      topic: "sap.status.changed",
+      id: "evt-1",
+      workspaceId: "w1",
+      pendingApprovals: 7,
+    });
+    expect(events[2]).toMatchObject({
+      topic: "sap.view.opened",
+      viewKind: "diff",
+      token: "token-1",
+      contentBytes: 42,
+      contentDigest: "c".repeat(64),
+      document: null,
+    });
+    unsubscribe();
+  });
+
+  it("shares one WebSocket across all subscribers of a client", async () => {
+    FakeSocket.instances = [];
+    const first: SapServerEvent[] = [];
+    const second: SapServerEvent[] = [];
+    const client = createSapApiClient(connection, {
+      createWebSocket: (url) => new FakeSocket(url),
+    });
+    const unsubscribeFirst = client.subscribeEvents((event) => first.push(event));
+    const unsubscribeSecond = client.subscribeEvents((event) => second.push(event));
+    await flushMicrotasks();
+
+    expect(FakeSocket.instances).toHaveLength(1);
+    const socket = FakeSocket.instances[0]!;
+    socket.emit({
+      type: "event",
+      topic: "sap.notification",
+      payload: { message: "Общее" },
+      timestamp: 1,
+    });
+    expect(first).toHaveLength(1);
+    expect(second).toHaveLength(1);
+
+    unsubscribeFirst();
+    expect(socket.closed).toBe(false);
+    socket.emit({
+      type: "event",
+      topic: "sap.notification",
+      payload: { message: "Второй" },
+      timestamp: 2,
+    });
+    expect(first).toHaveLength(1);
+    expect(second).toHaveLength(2);
+
+    unsubscribeSecond();
+    expect(socket.closed).toBe(true);
+  });
+
+  it("appends ticket query parameters to the WebSocket URL", async () => {
+    FakeSocket.instances = [];
+    const client = createSapApiClient(
+      { ...connection, query: { wsTicket: "ticket-2" } },
+      { createWebSocket: (url) => new FakeSocket(url) },
+    );
+    const unsubscribe = client.subscribeEvents(() => {});
+    await flushMicrotasks();
+    expect(FakeSocket.instances[0]?.url).toBe("wss://t3.example/ws/sap-ade?wsTicket=ticket-2");
     unsubscribe();
   });
 });

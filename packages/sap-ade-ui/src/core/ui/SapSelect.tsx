@@ -18,6 +18,10 @@ export interface SapSelectProps {
   readonly className?: string | undefined;
 }
 
+/**
+ * Native select keeps keyboard and mobile behavior reliable. Catalogs above the
+ * select limit are composed by lane authors from SapSearchInput + visibleOptions.
+ */
 export function SapSelect({
   value,
   options,
