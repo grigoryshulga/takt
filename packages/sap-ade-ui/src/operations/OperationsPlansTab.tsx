@@ -11,7 +11,6 @@ import {
   planTransport,
   readDiffDocument,
   type DiffSnapshotPayload,
-  type JsonValue,
   type Plan,
   type Profile,
   type RecoveryReview,
@@ -126,8 +125,10 @@ export function OperationsPlansTab({
     [plans, selectedId],
   );
   const effectivePreview =
-    preview && selected && preview.planId === selected.id ? preview.plan : selected?.preview;
-  const deferredDiff = hasDeferredDiff(effectivePreview as JsonValue | undefined);
+    preview && selected && preview.planId === selected.id
+      ? preview.plan.preview
+      : selected?.preview;
+  const deferredDiff = hasDeferredDiff(effectivePreview);
   const token = selected ? getPlanDiffToken(workspaceId, selected.id) : undefined;
   const proof = selected && token ? getRenderedProof(workspaceId, token) : undefined;
   const uncertain = Boolean(selected && uncertainIds.has(selected.id));

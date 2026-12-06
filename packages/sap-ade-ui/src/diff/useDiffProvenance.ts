@@ -293,6 +293,36 @@ export function classifyDecisionError(error: unknown): {
   };
 }
 
+export interface DiffLifecycleController {
+  readonly ensure: () => AbortController;
+  readonly install: () => AbortController;
+  readonly dispose: (controller: AbortController) => void;
+}
+
+/**
+ * One request lifetime for the mounted diff. `install` always starts a fresh
+ * controller so a StrictMode cleanup cannot poison the remount with an aborted
+ * signal, and `dispose` only clears the slot it owns.
+ */
+export function createDiffLifecycleController(): DiffLifecycleController {
+  let current: AbortController | null = null;
+  return {
+    dispose(controller: AbortController) {
+      controller.abort();
+      if (current === controller) current = null;
+    },
+    ensure() {
+      if (!current || current.signal.aborted) current = new AbortController();
+      return current;
+    },
+    install() {
+      if (current) current.abort();
+      current = new AbortController();
+      return current;
+    },
+  };
+}
+
 export interface UseDiffProvenanceOptions {
   readonly workspaceId: string;
   readonly client: SapApiClient;
@@ -316,20 +346,22 @@ export function useDiffProvenance({
   const [sourceBusy, setSourceBusy] = useState<"openSource" | "refresh" | null>(null);
   const [reportedStale, setReportedStale] = useState(false);
   const startedRef = useRef(false);
+  const startedByRef = useRef<AbortController | null>(null);
+  const renderedDigestRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
-  const lifecycleRef = useRef<AbortController | null>(null);
+  const [lifecycle] = useState(createDiffLifecycleController);
   const identity = parsed.identity;
 
-  const ensureController = useCallback((): AbortController => {
-    if (!lifecycleRef.current) lifecycleRef.current = new AbortController();
-    return lifecycleRef.current;
-  }, []);
+  const ensureController = useCallback((): AbortController => lifecycle.ensure(), [lifecycle]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds the component lifetime to in-flight SAP diff RPCs and clears rendered proofs on SAP change events
   useEffect(() => {
     mountedRef.current = true;
-    const controller = lifecycleRef.current ?? new AbortController();
-    lifecycleRef.current = controller;
+    const controller = lifecycle.install();
+    if (!renderedDigestRef.current) {
+      startedRef.current = false;
+      startedByRef.current = null;
+    }
     pruneRenderedProofs(workspaceId);
     prunePlanDiffTokens(workspaceId);
     const unsubscribe = client.subscribeEvents((event) => {
@@ -342,21 +374,36 @@ export function useDiffProvenance({
     });
     return () => {
       mountedRef.current = false;
-      controller.abort();
+      lifecycle.dispose(controller);
       unsubscribe();
     };
-  }, [client, workspaceId]);
+  }, [client, lifecycle, workspaceId]);
 
   const markRendered = useCallback(() => {
     if (startedRef.current || !identity || !parsed.approval) return;
     const controller = ensureController();
-    if (controller.signal.aborted) return;
+    if (controller.signal.aborted || !mountedRef.current) {
+      if (controller.signal.aborted && startedByRef.current === controller) {
+        startedByRef.current = null;
+        startedRef.current = false;
+      }
+      return;
+    }
     startedRef.current = true;
+    startedByRef.current = controller;
     setStatus("verifying");
+    const stopBeforeConfirm = (): boolean => {
+      if (!controller.signal.aborted) return false;
+      if (startedByRef.current === controller) {
+        startedByRef.current = null;
+        startedRef.current = false;
+      }
+      return true;
+    };
     void (async () => {
       try {
         const digest = await computeRenderedDiffDigest(parsed.rawText);
-        if (!mountedRef.current || controller.signal.aborted) return;
+        if (!mountedRef.current || stopBeforeConfirm()) return;
         const result = await client.request(
           "sap.diff.rendered",
           {
@@ -370,8 +417,9 @@ export function useDiffProvenance({
             caller: { surface: "editor", contributionId: "sap-diff", workspaceId },
           },
         );
-        if (!mountedRef.current || controller.signal.aborted) return;
+        if (!mountedRef.current || stopBeforeConfirm()) return;
         if (result.state === "confirmed") {
+          renderedDigestRef.current = digest;
           setRenderedDigest(digest);
           setStatus("ready");
           if (parsed.approval?.canApprove === true && !parsed.stale) {
@@ -391,7 +439,7 @@ export function useDiffProvenance({
           setMessage(result.message ?? "Не удалось проверить отображаемый снимок сравнения.");
         }
       } catch (error) {
-        if (!mountedRef.current || controller.signal.aborted) return;
+        if (!mountedRef.current || stopBeforeConfirm()) return;
         setStatus("error");
         setMessage(
           error instanceof Error && error.message

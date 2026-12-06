@@ -130,11 +130,17 @@ export function SapDiffCodeView({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- signals that a metadata-only diff committed before asking the hook to hash it
   useEffect(() => {
+    let cancelled = false;
     trackerRef.current = tracker;
     notifiedRef.current = false;
     if (requiredPaths.length === 0) {
-      queueMicrotask(() => onRendered());
+      queueMicrotask(() => {
+        if (!cancelled) onRendered();
+      });
     }
+    return () => {
+      cancelled = true;
+    };
   }, [onRendered, requiredPaths, tracker]);
 
   const handleRenderedPath = useCallback(

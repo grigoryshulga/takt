@@ -5,6 +5,7 @@ import { SapRpcError } from "../core/sapApiClient";
 import {
   classifyDecisionError,
   classifyDecisionState,
+  createDiffLifecycleController,
   evaluateDiffGate,
   parseDiffPayload,
   partialStoppedDiffMessage,
@@ -253,5 +254,46 @@ describe("diff provenance decisions", () => {
         state: "confirmed",
       }),
     ).toThrow("Имена файлов в файле .patch и в сводке различаются.");
+  });
+});
+
+describe("diff lifecycle under StrictMode replay", () => {
+  it("replaces the aborted controller and lets sap.diff.rendered complete on remount", async () => {
+    const lifecycle = createDiffLifecycleController();
+    const firstMount = lifecycle.install();
+    expect(firstMount.signal.aborted).toBe(false);
+
+    lifecycle.dispose(firstMount);
+    expect(firstMount.signal.aborted).toBe(true);
+
+    const remount = lifecycle.ensure();
+    expect(remount).not.toBe(firstMount);
+    expect(remount.signal.aborted).toBe(false);
+
+    const request = async (
+      method: string,
+      options: { signal: AbortSignal },
+    ): Promise<{ state: "confirmed" }> => {
+      if (options.signal.aborted) throw new DOMException("Aborted", "AbortError");
+      expect(method).toBe("sap.diff.rendered");
+      return { state: "confirmed" };
+    };
+    await expect(request("sap.diff.rendered", { signal: remount.signal })).resolves.toEqual({
+      state: "confirmed",
+    });
+
+    const secondInstall = lifecycle.install();
+    expect(secondInstall).not.toBe(remount);
+    expect(remount.signal.aborted).toBe(true);
+    expect(secondInstall.signal.aborted).toBe(false);
+  });
+
+  it("does not reuse an aborted controller from ensure", () => {
+    const lifecycle = createDiffLifecycleController();
+    const first = lifecycle.ensure();
+    first.abort();
+    const second = lifecycle.ensure();
+    expect(second).not.toBe(first);
+    expect(second.signal.aborted).toBe(false);
   });
 });
