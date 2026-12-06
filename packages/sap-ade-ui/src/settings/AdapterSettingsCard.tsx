@@ -1,4 +1,4 @@
-import { SaveIcon, ServerIcon } from "lucide-react";
+import { SaveIcon } from "lucide-react";
 import { useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { SapAdeHealthResponse, SapSettingsSnapshot } from "../core/sapRpcTypes";
@@ -6,12 +6,11 @@ import { maxTimeoutSeconds } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
-import { SapCard, SapCardHeader } from "../core/ui/SapCard";
 import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
-import { SapField, SapInput } from "../core/ui/SapInput";
-import { SapKeyValue } from "../core/ui/SapKeyValue";
+import { SapInput } from "../core/ui/SapInput";
 import { SapSwitch } from "../core/ui/SapCheckbox";
 import { BridgeStatusCard } from "../operations/BridgeStatusCard";
+import { SapSettingsRow, SapSettingsSection } from "./SettingsLayout";
 
 function adapterTimeoutError(value: string): string | undefined {
   if (!/^\d+$/u.test(value.trim())) {
@@ -121,102 +120,119 @@ export function AdapterSettingsCard({
   };
 
   return (
-    <SapCard padding="sm">
-      <SapCardHeader
-        actions={
+    <div className="flex min-w-0 flex-col gap-6">
+      <SapSettingsSection
+        description="MCP для агентов, Go-адаптер и мост ZMCP_BRIDGE"
+        title="Адаптер и мост SAP"
+        titleAction={
           <SapBadge variant={sidecar?.available ? "success" : "warning"}>
             {sidecar?.available ? "готов" : "нет бинарника"}
           </SapBadge>
         }
-        subtitle="MCP для агентов, Go-адаптер и мост ZMCP_BRIDGE"
-        title="Адаптер и мост SAP"
-      />
-      <div className="mt-2 flex min-w-0 flex-col gap-3">
-        <SapSwitch
-          checked={snapshot.agentMcp === true}
+      >
+        <SapSettingsRow
+          control={
+            <SapSwitch
+              checked={snapshot.agentMcp === true}
+              disabled={busy !== null}
+              onCheckedChange={setAgentMcp}
+            />
+          }
           description="Разрешает агентам вызывать SAP через MCP-инструменты в этом окружении."
-          disabled={busy !== null}
-          label="MCP для агентов"
-          onCheckedChange={setAgentMcp}
+          title="MCP для агентов"
         />
 
-        <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-border/64 p-2">
-          <span className="flex items-center gap-1 font-medium text-xs">
-            <ServerIcon aria-hidden className="size-3.5 text-muted-foreground" />
-            Go-адаптер sap-headless-mcp
-          </span>
-          <SapKeyValue
-            dense
-            items={[
-              {
-                label: "Статус",
-                value: sidecar?.available ? "Найден" : "Не найден",
-                tone: sidecar?.available ? "success" : "warning",
-              },
-              { label: "Путь", mono: true, value: sidecar?.executable ?? "-" },
-            ]}
+        <SapSettingsRow
+          control={
+            <div className="w-full @min-[32rem]/sap-settings-row:w-72">
+              <SapInput
+                aria-label="Путь к Go-адаптеру"
+                className="font-mono"
+                disabled={busy !== null}
+                onChange={(event) => setExecutable(event.currentTarget.value)}
+                placeholder={sidecar?.executable ?? "/usr/local/bin/sap-headless-mcp"}
+                size="compact"
+                value={executable}
+              />
+            </div>
+          }
+          description={
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span>Пустое значение использует путь по умолчанию.</span>
+              {sidecar?.executable ? (
+                <span className="font-mono text-2xs">{sidecar.executable}</span>
+              ) : null}
+            </span>
+          }
+          title="Путь к исполняемому файлу"
+        />
+
+        <SapSettingsRow
+          control={
+            <div className="flex flex-col items-end gap-1">
+              <div className="flex items-center gap-2">
+                <SapInput
+                  aria-label="Таймаут запросов SAP"
+                  className="w-20 font-mono tabular-nums"
+                  disabled={busy !== null}
+                  invalid={Boolean(timeoutProblem)}
+                  maxLength={3}
+                  onChange={(event) => setTimeoutInput(event.currentTarget.value)}
+                  size="compact"
+                  value={timeoutInput}
+                />
+                <SapButton
+                  disabled={busy !== null || Boolean(timeoutProblem) || unchanged}
+                  loading={busy === "adapter"}
+                  onClick={saveAdapter}
+                  size="sm"
+                  variant="default"
+                >
+                  <SaveIcon aria-hidden />
+                  Сохранить адаптер
+                </SapButton>
+              </div>
+              {timeoutProblem ? (
+                <p className="text-destructive-foreground text-xs">{timeoutProblem}</p>
+              ) : null}
+            </div>
+          }
+          description={`От 1 до ${maxTimeoutSeconds} секунд.`}
+          title="Таймаут запросов SAP"
+        />
+
+        {activeWorkspaceId ? (
+          <SapSettingsRow
+            control={
+              <SapButton
+                disabled={busy !== null}
+                onClick={() => setDetachOpen(true)}
+                size="sm"
+                variant="destructive-outline"
+              >
+                Отвязать профиль от worktree…
+              </SapButton>
+            }
+            description="Отвязывает маршрут SAP, планы и подтверждения от активного worktree."
+            title="Привязка активного worktree"
           />
-          <SapField
-            hint="Пустое значение использует путь по умолчанию."
-            label="Путь к исполняемому файлу"
-          >
-            <SapInput
-              aria-label="Путь к Go-адаптеру"
-              disabled={busy !== null}
-              onChange={(event) => setExecutable(event.currentTarget.value)}
-              placeholder={sidecar?.executable ?? "/usr/local/bin/sap-headless-mcp"}
-              value={executable}
-            />
-          </SapField>
-          <SapField
-            error={timeoutProblem}
-            hint={`От 1 до ${maxTimeoutSeconds} секунд.`}
-            label="Таймаут запросов SAP, с"
-          >
-            <SapInput
-              aria-label="Таймаут запросов SAP"
-              disabled={busy !== null}
-              invalid={Boolean(timeoutProblem)}
-              maxLength={3}
-              onChange={(event) => setTimeoutInput(event.currentTarget.value)}
-              value={timeoutInput}
-            />
-          </SapField>
-          <div className="flex justify-end">
-            <SapButton
-              disabled={busy !== null || Boolean(timeoutProblem) || unchanged}
-              loading={busy === "adapter"}
-              onClick={saveAdapter}
-              size="sm"
-              variant="default"
-            >
-              <SaveIcon aria-hidden />
-              Сохранить адаптер
-            </SapButton>
-          </div>
-        </div>
-
-        {activeWorkspaceId ? (
-          <SapButton
-            disabled={busy !== null}
-            onClick={() => setDetachOpen(true)}
-            size="sm"
-            variant="destructive-outline"
-          >
-            Отвязать профиль от worktree…
-          </SapButton>
-        ) : null}
-
-        {activeWorkspaceId ? (
-          <BridgeStatusCard client={client} workspaceId={activeWorkspaceId} />
         ) : (
-          <p className="text-muted-foreground text-2xs">
-            Откройте worktree, чтобы проверить мост ZMCP_BRIDGE.
-          </p>
+          <SapSettingsRow
+            description="Откройте worktree, чтобы проверить мост ZMCP_BRIDGE или отвязать профиль."
+            title="Мост ZMCP_BRIDGE"
+          />
         )}
 
-        {error ? <SapAlert tone="danger">{error}</SapAlert> : null}
-      </div>
+        {error ? (
+          <div className="px-3 py-3 sm:px-4">
+            <SapAlert tone="danger">{error}</SapAlert>
+          </div>
+        ) : null}
+      </SapSettingsSection>
+
+      {activeWorkspaceId ? (
+        <BridgeStatusCard client={client} workspaceId={activeWorkspaceId} />
+      ) : null}
 
       <SapConfirmDialog
         busy={busy === "detach"}
@@ -228,6 +244,6 @@ export function AdapterSettingsCard({
         title="Отвязать профиль SAP?"
         tone="danger"
       />
-    </SapCard>
+    </div>
   );
 }

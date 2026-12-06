@@ -1,8 +1,9 @@
 import { KeyRoundIcon, ShieldAlertIcon, ShieldCheckIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import type { SapSecretBackend, SapSecretProtection } from "../core/sapRpcTypes";
-import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapCheckbox } from "../core/ui/SapCheckbox";
+import { SapSettingsRow, SapSettingsSection } from "./SettingsLayout";
 
 export type CredentialStoragePolicy = "allowed" | "file-fallback" | "blocked";
 
@@ -43,6 +44,7 @@ export interface SecretProtectionBannerProps {
   readonly fileFallbackAccepted: boolean;
   readonly onFileFallbackChange: (accepted: boolean) => void;
   readonly hasStoredProfiles?: boolean | undefined;
+  readonly headerAction?: ReactNode | undefined;
 }
 
 export function SecretProtectionBanner({
@@ -51,37 +53,60 @@ export function SecretProtectionBanner({
   fileFallbackAccepted,
   onFileFallbackChange,
   hasStoredProfiles = false,
+  headerAction,
 }: SecretProtectionBannerProps) {
   const policy = credentialStoragePolicy(protection, keyringAvailable);
   const backend = protection?.backend;
   const label = backend ? backendLabels[backend] : keyringAvailable ? "OS Keyring" : "Нет данных";
+
   if (policy === "allowed") {
     return (
-      <SapAlert
-        action={
-          <SapBadge variant="success">
-            <ShieldCheckIcon aria-hidden />
-            {label}
-          </SapBadge>
-        }
-        title="Реквизиты защищены"
-        tone="success"
-      >
-        {backend === "1password"
-          ? "Пароли читаются из 1Password по ссылкам op://."
-          : "Пароли хранятся в защищённом хранилище операционной системы."}
-      </SapAlert>
+      <SapSettingsSection headerAction={headerAction} title="Защита реквизитов">
+        <SapSettingsRow
+          control={
+            <SapBadge variant="success">
+              <ShieldCheckIcon aria-hidden />
+              {label}
+            </SapBadge>
+          }
+          description={
+            backend === "1password"
+              ? "Пароли читаются из 1Password по ссылкам op://."
+              : "Пароли хранятся в защищённом хранилище операционной системы."
+          }
+          title="Реквизиты защищены"
+        />
+      </SapSettingsSection>
     );
   }
+
   if (policy === "file-fallback") {
     return (
-      <SapAlert title="Хранилище ОС недоступно" tone="warning">
-        <div className="flex flex-col gap-2">
-          <p>
-            Сервер использует файл с правами 0600. Это допустимо для DEV и QAS, но не для
-            PRD-паролей. Рекомендуется 1Password или файлы реквизитов.
-          </p>
-          {hasStoredProfiles ? <p>Сохранённые профили из хранилища временно недоступны.</p> : null}
+      <SapSettingsSection headerAction={headerAction} title="Защита реквизитов">
+        <SapSettingsRow
+          className="bg-warning-surface/50"
+          control={
+            <SapBadge variant="warning">
+              <ShieldAlertIcon aria-hidden />
+              {label}
+            </SapBadge>
+          }
+          description={
+            <div className="space-y-1">
+              <p className="text-warning-foreground">
+                Сервер использует файл с правами 0600. Это допустимо для DEV и QAS, но не для
+                PRD-паролей. Рекомендуется 1Password или файлы реквизитов.
+              </p>
+              {hasStoredProfiles ? (
+                <p className="text-warning-foreground/85">
+                  Сохранённые профили из хранилища временно недоступны.
+                </p>
+              ) : null}
+            </div>
+          }
+          title={<span className="text-warning-foreground">Хранилище ОС недоступно</span>}
+        />
+        <div className="px-3 py-3 sm:px-4">
           <SapCheckbox
             checked={fileFallbackAccepted}
             description="Разрешает сохранять логин и пароль в файл 0600 для не-PRD профилей."
@@ -89,30 +114,34 @@ export function SecretProtectionBanner({
             onCheckedChange={onFileFallbackChange}
           />
         </div>
-      </SapAlert>
+      </SapSettingsSection>
     );
   }
+
   return (
-    <SapAlert
-      action={
-        <SapBadge variant="error">
-          <ShieldAlertIcon aria-hidden />
-          {label}
-        </SapBadge>
-      }
-      title="Защита реквизитов недоступна"
-      tone="danger"
-    >
-      <div className="flex flex-col gap-1">
-        <p>
-          Разблокируйте OS Keyring, включите 1Password или используйте файлы реквизитов с
-          ограниченным доступом.
-        </p>
-        <p className="flex items-center gap-1 text-2xs">
-          <KeyRoundIcon aria-hidden className="size-3" />
-          Сохранение паролей в хранилище заблокировано.
-        </p>
-      </div>
-    </SapAlert>
+    <SapSettingsSection headerAction={headerAction} title="Защита реквизитов">
+      <SapSettingsRow
+        className="rounded-xl bg-error-surface/50"
+        control={
+          <SapBadge variant="error">
+            <ShieldAlertIcon aria-hidden />
+            {label}
+          </SapBadge>
+        }
+        description={
+          <div className="space-y-1 text-error-foreground/90">
+            <p>
+              Разблокируйте OS Keyring, включите 1Password или используйте файлы реквизитов с
+              ограниченным доступом.
+            </p>
+            <p className="flex items-center gap-1 text-2xs">
+              <KeyRoundIcon aria-hidden className="size-3 shrink-0" />
+              Сохранение паролей в хранилище заблокировано.
+            </p>
+          </div>
+        }
+        title={<span className="text-error-foreground">Защита реквизитов недоступна</span>}
+      />
+    </SapSettingsSection>
   );
 }

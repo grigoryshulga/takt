@@ -1,10 +1,13 @@
 import type { KeyboardEvent, ReactNode } from "react";
 import { cn } from "./cn";
 
+export type SapTabBadgeTone = "neutral" | "warning" | "danger";
+
 export interface SapTabItem {
   readonly id: string;
   readonly label: string;
   readonly badge?: number | undefined;
+  readonly badgeTone?: SapTabBadgeTone | undefined;
   readonly disabled?: boolean | undefined;
 }
 
@@ -15,6 +18,14 @@ export interface SapTabsProps {
   readonly ariaLabel: string;
   readonly size?: "default" | "sm" | undefined;
   readonly className?: string | undefined;
+}
+
+function tabBadgeClass(tone: SapTabBadgeTone, selected: boolean): string {
+  if (tone === "warning") return "bg-warning/16 text-warning-foreground";
+  if (tone === "danger") return "bg-destructive/12 text-destructive-foreground";
+  return selected
+    ? "bg-foreground/[0.08] text-foreground"
+    : "bg-foreground/[0.08] text-muted-foreground";
 }
 
 export function SapTabs({
@@ -41,23 +52,25 @@ export function SapTabs({
     <div
       aria-label={ariaLabel}
       className={cn(
-        "flex min-w-0 items-center gap-0.5 overflow-x-auto p-0.5 [scrollbar-width:none]",
+        "inline-flex max-w-full min-w-0 items-center gap-0.5 overflow-x-auto rounded-lg bg-input/40 p-0.5 [scrollbar-width:none]",
         className,
       )}
+      data-slot="sap-tabs"
       onKeyDown={onKeyDown}
       role="tablist"
     >
       {items.map((item) => {
         const selected = item.id === value;
+        const badgeTone = item.badgeTone ?? "neutral";
         return (
           <button
             aria-selected={selected}
             className={cn(
-              "relative inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-transparent font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              size === "sm" ? "h-6 px-1.5 text-2xs" : "h-7 px-2 text-xs",
+              "relative inline-flex shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-md border border-transparent font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              size === "sm" ? "h-6 px-2 text-xs" : "h-7 px-2.5 text-xs",
               selected
-                ? "bg-card text-foreground shadow-xs/5"
-                : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                ? "bg-background text-foreground shadow-xs/10 dark:bg-input/72"
+                : "text-muted-foreground hover:bg-background/55 hover:text-foreground dark:hover:bg-input/32",
               item.disabled && "pointer-events-none opacity-64",
             )}
             data-active={selected}
@@ -69,7 +82,12 @@ export function SapTabs({
           >
             {item.label}
             {item.badge !== undefined && item.badge > 0 ? (
-              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-warning/16 px-1 font-medium text-2xs text-warning-foreground">
+              <span
+                className={cn(
+                  "inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-medium text-3xs leading-none tabular-nums",
+                  tabBadgeClass(badgeTone, selected),
+                )}
+              >
                 {item.badge > 99 ? "99+" : item.badge}
               </span>
             ) : null}

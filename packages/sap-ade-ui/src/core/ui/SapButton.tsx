@@ -6,7 +6,7 @@ import { cn } from "./cn";
 import { SapTooltip } from "./SapTooltip";
 
 const buttonVariants = cva(
-  "relative inline-flex shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--control-radius)] border font-medium outline-none transition-[box-shadow,background-color,border-color,scale] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
+  "relative inline-flex shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--control-radius)] border font-medium outline-none transition-[box-shadow,background-color,border-color,color,scale] [&:not(:disabled)]:active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
   {
     defaultVariants: {
       size: "default",
@@ -14,28 +14,29 @@ const buttonVariants = cva(
     },
     variants: {
       size: {
-        default: "h-8 px-2.5 text-xs sm:h-7",
-        icon: "size-8 p-0 sm:size-7",
-        "icon-sm": "size-7 p-0 sm:size-6",
-        lg: "h-9 px-3 text-sm sm:h-8",
-        sm: "h-7 gap-1 px-2 text-2xs sm:h-6",
-        xs: "h-6 gap-1 rounded-md px-1.5 text-2xs sm:h-5.5",
+        default: "h-8 px-3 text-xs sm:text-sm",
+        icon: "size-7 rounded-md p-0",
+        "icon-sm": "size-6 rounded-md p-0 [&_svg:not([class*='size-'])]:size-3.5",
+        lg: "h-9 px-3.5 text-sm",
+        sm: "h-7 gap-1.5 rounded-md px-2.5 text-xs",
+        xs: "h-6 gap-1 rounded-md px-2 text-xs",
       },
       variant: {
         default:
-          "border-primary bg-primary text-primary-foreground shadow-xs/5 hover:bg-primary/90",
+          "not-disabled:inset-shadow-[0_1px_--theme(--color-white/16%)] border-primary bg-primary text-primary-foreground shadow-primary/24 shadow-xs hover:bg-primary/90 active:inset-shadow-[0_1px_--theme(--color-black/8%)] disabled:shadow-none active:shadow-none",
         destructive:
-          "border-destructive bg-destructive text-white shadow-xs/5 hover:bg-destructive/90",
+          "not-disabled:inset-shadow-[0_1px_--theme(--color-white/16%)] border-destructive bg-destructive text-white shadow-destructive/24 shadow-xs hover:bg-destructive/90 active:inset-shadow-[0_1px_--theme(--color-black/8%)] disabled:shadow-none active:shadow-none",
         "destructive-outline":
-          "border-input bg-background text-destructive-foreground hover:border-destructive/32 hover:bg-destructive/4 dark:bg-input/32",
-        ghost: "border-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
+          "border-input bg-popover not-dark:bg-clip-padding text-destructive-foreground shadow-xs/5 hover:border-destructive/32 hover:bg-destructive/4 dark:bg-input/32 disabled:shadow-none active:shadow-none",
+        ghost:
+          "border-transparent text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground",
         link: "border-transparent text-primary underline-offset-4 hover:underline",
         outline:
-          "border-input bg-background text-foreground shadow-xs/5 hover:bg-accent/50 dark:bg-input/32",
+          "border-input bg-popover not-dark:bg-clip-padding text-foreground shadow-xs/5 hover:bg-accent/50 dark:bg-input/32 dark:hover:bg-input/64 disabled:shadow-none active:shadow-none",
         secondary:
-          "border-transparent bg-secondary text-secondary-foreground hover:bg-secondary/90",
+          "border-transparent bg-secondary text-secondary-foreground hover:bg-secondary/90 active:bg-secondary/80",
         warning:
-          "border-warning/32 bg-warning-surface text-warning-foreground shadow-xs/5 hover:border-warning/40 hover:bg-warning/16",
+          "border-warning/32 bg-warning-surface text-warning-foreground shadow-xs/5 hover:border-warning/40 hover:bg-warning/16 dark:hover:bg-warning/24 disabled:shadow-none active:shadow-none",
       },
     },
   },
@@ -108,7 +109,7 @@ export function SapIconButton({
         {loading ? (
           <LoaderCircleIcon aria-hidden className="size-3.5 animate-spin" />
         ) : (
-          <Icon aria-hidden className="size-4" />
+          <Icon aria-hidden className={size === "icon-sm" ? "size-3.5" : "size-4"} />
         )}
       </button>
     </SapTooltip>

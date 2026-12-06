@@ -11,6 +11,9 @@ export interface SapEmptyStateProps {
   readonly className?: string | undefined;
 }
 
+const iconCardClassName =
+  "flex size-9 shrink-0 items-center justify-center rounded-md border border-border/60 bg-card not-dark:bg-clip-padding text-foreground shadow-sm/5";
+
 export function SapEmptyState({
   icon: Icon,
   title,
@@ -29,17 +32,30 @@ export function SapEmptyState({
       data-slot="sap-empty-state"
     >
       {Icon ? (
-        <div
-          aria-hidden
-          className="flex size-9 shrink-0 items-center justify-center rounded-md border bg-card text-muted-foreground shadow-sm/5"
-        >
-          <Icon className="size-4.5" />
+        <div aria-hidden className="relative flex items-center justify-center">
+          <div
+            className={cn(
+              iconCardClassName,
+              "pointer-events-none absolute bottom-px -translate-x-0.5 origin-bottom-left -rotate-10 scale-84 shadow-none",
+            )}
+          />
+          <div
+            className={cn(
+              iconCardClassName,
+              "pointer-events-none absolute bottom-px translate-x-0.5 origin-bottom-right rotate-10 scale-84 shadow-none",
+            )}
+          />
+          <div className={cn(iconCardClassName, "relative text-muted-foreground")}>
+            <Icon className="size-4.5" />
+          </div>
         </div>
       ) : null}
       <div className="flex max-w-sm flex-col items-center gap-1">
-        <div className={cn("font-semibold", compact ? "text-sm" : "text-base")}>{title}</div>
+        <div className={cn("font-semibold text-foreground", compact ? "text-sm" : "text-base")}>
+          {title}
+        </div>
         {description ? (
-          <p className="text-muted-foreground text-xs leading-5">{description}</p>
+          <p className="text-muted-foreground text-xs leading-relaxed">{description}</p>
         ) : null}
       </div>
       {action ? <div className="flex items-center gap-2">{action}</div> : null}

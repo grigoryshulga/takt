@@ -46,3 +46,85 @@
   font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
+
+.sap-progress-track {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--border) 60%, transparent);
+}
+
+.sap-progress-fill {
+  height: 100%;
+  background: var(--primary);
+  transition: width 180ms ease-out;
+}
+
+.sap-progress-fill[data-progress-tone="success"] {
+  background: var(--success);
+}
+
+.sap-progress-fill[data-progress-tone="warning"] {
+  background: var(--warning);
+}
+
+.sap-progress-fill[data-progress-tone="danger"],
+.sap-progress-fill[data-progress-tone="error"] {
+  background: var(--error);
+}
+
+@keyframes sap-swoosh {
+  from {
+    stroke-dashoffset: 28;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes sap-wiggle {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-4px);
+  }
+  40% {
+    transform: translateX(4px);
+  }
+  60% {
+    transform: translateX(-2px);
+  }
+  80% {
+    transform: translateX(2px);
+  }
+}
+
+.sap-approval-swoosh {
+  stroke-dasharray: 28;
+  stroke-dashoffset: 28;
+  animation: sap-swoosh 480ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.sap-approval-wiggle {
+  animation: sap-wiggle 360ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sap-progress-fill {
+    transition: none;
+  }
+
+  .sap-approval-swoosh {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+
+  .sap-approval-wiggle {
+    animation: none;
+  }
+}

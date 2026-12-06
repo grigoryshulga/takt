@@ -1,19 +1,20 @@
 import type { ReactNode } from "react";
 import { cn } from "./cn";
 
-export type SapCardTone = "danger" | "default" | "warning";
+export type SapCardTone = "accent" | "danger" | "default" | "warning";
 
 const toneClasses: Readonly<Record<SapCardTone, string>> = {
-  default: "border-border",
-  danger: "border-error/32",
-  warning: "border-warning/32",
+  accent: "border-primary/40",
+  default: "border-border/60",
+  danger: "border-error/36",
+  warning: "border-warning/36",
 };
 
 const paddingClasses = {
   none: "",
   xs: "p-2",
-  sm: "p-2.5",
-  md: "p-3.5",
+  sm: "p-3",
+  md: "p-4",
 } as const;
 
 export interface SapCardProps {
@@ -27,7 +28,7 @@ export function SapCard({ tone = "default", padding = "md", className, children 
   return (
     <div
       className={cn(
-        "min-w-0 rounded-xl border bg-card text-card-foreground shadow-xs/5",
+        "min-w-0 rounded-xl border bg-card/60 text-card-foreground shadow-xs/5 dark:bg-card",
         toneClasses[tone],
         paddingClasses[padding],
         className,
@@ -51,7 +52,7 @@ export function SapCardHeader({ title, subtitle, actions, className }: SapCardHe
   return (
     <div className={cn("flex items-start justify-between gap-2", className)}>
       <div className="min-w-0">
-        <div className="truncate font-medium text-sm">{title}</div>
+        <div className="truncate font-medium text-foreground text-sm">{title}</div>
         {subtitle ? <div className="mt-0.5 text-muted-foreground text-xs">{subtitle}</div> : null}
       </div>
       {actions ? <div className="flex shrink-0 items-center gap-1">{actions}</div> : null}

@@ -8,13 +8,20 @@ import {
   notifySap,
   readSapWorkspaceId,
   recordSapActiveWorkspace,
+  useSapActiveWorkspaceId,
   useSapAdeAvailability,
   useSapAdeConnection,
 } from "./sapAde";
 import { usePrimaryEnvironmentId } from "./state/environments";
 
 export function SapBadgeSlot(props: { readonly workspaceId: string }) {
-  return <SapBadgeIndicator workspaceId={props.workspaceId} size="dot" />;
+  return (
+    <SapBadgeIndicator
+      className="pointer-events-none absolute -top-0.5 -right-0.5 ring-1 ring-background"
+      size="dot"
+      workspaceId={props.workspaceId}
+    />
+  );
 }
 
 export function SapRightPanelHost(props: {
@@ -77,6 +84,13 @@ export function SapSettingsRoutePage() {
   const environmentId = settingsEnvironmentId ?? primaryEnvironmentId;
   const availability = useSapAdeAvailability(environmentId);
   const connection = useSapAdeConnection(environmentId);
+  const activeWorkspaceId = useSapActiveWorkspaceId(environmentId);
   if (connection === null || availability !== "enabled") return null;
-  return <SapSettingsPage connection={connection} onNotify={notifySap} />;
+  return (
+    <SapSettingsPage
+      activeWorkspaceId={activeWorkspaceId}
+      connection={connection}
+      onNotify={notifySap}
+    />
+  );
 }

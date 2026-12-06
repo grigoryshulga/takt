@@ -17,11 +17,7 @@ export function SapSkeleton({ className, shape = "block", label }: SapSkeletonPr
     <div
       aria-label={label}
       aria-live={label ? "polite" : undefined}
-      className={cn(
-        "bg-muted-foreground/15 motion-safe:animate-pulse",
-        shapeClasses[shape],
-        className,
-      )}
+      className={cn("bg-accent animate-skeleton", shapeClasses[shape], className)}
       data-slot="sap-skeleton"
       role={label ? "status" : undefined}
     />

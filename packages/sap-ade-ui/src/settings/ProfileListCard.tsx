@@ -2,9 +2,8 @@ import { CopyIcon, DatabaseIcon, PlusIcon, StarIcon, Trash2Icon, UploadIcon } fr
 import { routeLabel, verificationLabels, type SettingsProfile } from "../core/models";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
-import { SapCard, SapCardHeader } from "../core/ui/SapCard";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
-import { cn } from "../core/ui/cn";
+import { SapSettingsSection } from "./SettingsLayout";
 
 const verificationVariant = {
   legacy: "outline",
@@ -40,33 +39,26 @@ export function ProfileListCard({
   onSetDefault,
 }: ProfileListCardProps) {
   return (
-    <SapCard padding="sm">
-      <SapCardHeader
-        actions={
-          <div className="flex items-center gap-1">
-            {legacyCount > 0 ? (
-              <SapIconButton
-                disabled={disabled}
-                icon={UploadIcon}
-                label="Перенести профили из JSON"
-                onClick={onImport}
-                size="icon-sm"
-              />
-            ) : null}
-            <SapIconButton
-              disabled={disabled}
-              icon={PlusIcon}
-              label="Добавить профиль SAP"
-              onClick={onCreate}
-              size="icon-sm"
-            />
-          </div>
-        }
-        subtitle="Профили маршрутов, реквизиты и проекты Git"
-        title="Профили SAP"
-      />
-      <div className="mt-2 flex flex-col gap-1">
-        {profiles.length === 0 ? (
+    <SapSettingsSection
+      description="Профили маршрутов, реквизиты и проекты Git"
+      headerAction={
+        <div className="flex items-center gap-1.5">
+          {legacyCount > 0 ? (
+            <SapButton disabled={disabled} onClick={onImport} size="xs" variant="outline">
+              <UploadIcon aria-hidden />
+              Перенести из JSON
+            </SapButton>
+          ) : null}
+          <SapButton disabled={disabled} onClick={onCreate} size="xs" variant="outline">
+            <PlusIcon aria-hidden />
+            Добавить профиль
+          </SapButton>
+        </div>
+      }
+      title="Профили SAP"
+    >
+      {profiles.length === 0 ? (
+        <div className="px-3 py-4 sm:px-4">
           <SapEmptyState
             action={
               <SapButton disabled={disabled} onClick={onCreate} size="sm" variant="outline">
@@ -79,23 +71,26 @@ export function ProfileListCard({
             icon={DatabaseIcon}
             title="Нет профилей SAP"
           />
-        ) : (
-          profiles.map((profile) => (
+        </div>
+      ) : (
+        profiles.map((profile) => {
+          const isDefault = profile.id === defaultProfileId;
+          return (
             <div
-              className="flex min-w-0 items-center gap-1 rounded-lg border border-border/64 px-2 py-1.5"
+              className="flex min-w-0 items-center justify-between gap-3 px-3 py-3 transition-colors hover:bg-accent/35 sm:px-4"
               key={profile.id}
             >
               <button
-                className={cn(
-                  "flex min-w-0 flex-1 cursor-pointer flex-col items-start gap-0.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                )}
+                className="flex min-w-0 flex-1 cursor-pointer flex-col items-start gap-1 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 disabled={disabled}
                 onClick={() => onEdit(profile)}
                 type="button"
               >
-                <span className="flex min-w-0 items-center gap-1">
-                  <span className="min-w-0 truncate font-medium text-xs">{profile.label}</span>
-                  {profile.id === defaultProfileId ? (
+                <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <span className="min-w-0 truncate font-medium text-foreground text-sm">
+                    {profile.label}
+                  </span>
+                  {isDefault ? (
                     <SapBadge size="sm" variant="outline">
                       по умолчанию
                     </SapBadge>
@@ -104,43 +99,61 @@ export function ProfileListCard({
                     {verificationLabels[profile.verification]}
                   </SapBadge>
                 </span>
-                <span className="flex min-w-0 items-center gap-1 text-muted-foreground text-2xs">
-                  <span className="min-w-0 truncate">{routeLabel(profile)}</span>
-                  <span className="truncate">{profile.baseUrl}</span>
+                <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground text-xs">
+                  <span className="font-mono text-2xs tabular-nums">{routeLabel(profile)}</span>
+                  <span aria-hidden className="text-border">
+                    ·
+                  </span>
+                  <span className="min-w-0 truncate font-mono text-2xs">{profile.baseUrl}</span>
+                  <span aria-hidden className="text-border">
+                    ·
+                  </span>
                   <span>{profile.credentialMode === "files" ? "файлы" : "хранилище"}</span>
                 </span>
               </button>
-              <SapIconButton
-                disabled={disabled}
-                icon={StarIcon}
-                label="Сделать профилем по умолчанию"
-                onClick={() => onSetDefault(profile)}
-                size="icon-sm"
-              />
-              <SapIconButton
-                disabled={disabled}
-                icon={CopyIcon}
-                label="Дублировать профиль"
-                onClick={() => onDuplicate(profile)}
-                size="icon-sm"
-              />
-              <SapIconButton
-                disabled={disabled}
-                icon={Trash2Icon}
-                label="Удалить профиль"
-                onClick={() => onDelete(profile)}
-                size="icon-sm"
-                variant="ghost"
-              />
+              <div className="flex shrink-0 items-center gap-1">
+                {!isDefault ? (
+                  <SapIconButton
+                    disabled={disabled}
+                    icon={StarIcon}
+                    label="Сделать профилем по умолчанию"
+                    onClick={() => onSetDefault(profile)}
+                    size="icon-sm"
+                  />
+                ) : null}
+                <SapIconButton
+                  disabled={disabled}
+                  icon={CopyIcon}
+                  label="Дублировать профиль"
+                  onClick={() => onDuplicate(profile)}
+                  size="icon-sm"
+                />
+                <SapButton
+                  disabled={disabled}
+                  onClick={() => onEdit(profile)}
+                  size="xs"
+                  variant="ghost"
+                >
+                  Изменить
+                </SapButton>
+                <SapIconButton
+                  disabled={disabled}
+                  icon={Trash2Icon}
+                  label="Удалить профиль"
+                  onClick={() => onDelete(profile)}
+                  size="icon-sm"
+                  variant="ghost"
+                />
+              </div>
             </div>
-          ))
-        )}
-      </div>
+          );
+        })
+      )}
       {legacyError ? (
-        <p className="mt-2 text-warning-foreground text-xs">
+        <p className="px-3 py-2.5 text-warning-foreground text-xs sm:px-4">
           Прежние настройки SAP не прочитаны: {legacyError}
         </p>
       ) : null}
-    </SapCard>
+    </SapSettingsSection>
   );
 }
