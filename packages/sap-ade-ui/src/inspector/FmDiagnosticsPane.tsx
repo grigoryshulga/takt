@@ -1,6 +1,6 @@
 import { AlertTriangleIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { SapApiClient } from "../core/sapApiClient";
+import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import {
   canDeleteBuffer,
@@ -11,7 +11,8 @@ import {
   type FmDiagnosticsStat,
   type InspectorViewDocument,
 } from "../core/models";
-import type { SapPublishPreview } from "../core/sapRpcTypes";
+import type { SapEditorBufferResult, SapPublishPreview } from "../core/sapRpcTypes";
+import { useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
@@ -23,6 +24,42 @@ const statToneClass: Readonly<Record<FmDiagnosticsStat["tone"], string>> = {
   warn: "text-warning-foreground",
   "": "text-muted-foreground",
 };
+
+const uncertainMessage =
+  "Итог операции неизвестен. Проверьте состояние в SAP и CTS и обновите диагностику.";
+
+export type FmActionRisk = "uncertain" | "stale" | "none";
+
+export function classifyFmActionError(cause: unknown): FmActionRisk {
+  if (!(cause instanceof SapRpcError)) return "none";
+  if (!cause.deterministicRejection || cause.reviewState === "unknown") return "uncertain";
+  if (cause.reviewState === "stale") return "stale";
+  return "none";
+}
+
+export interface FmActionGating {
+  readonly revertEtag: string;
+  readonly deleteEtag: string;
+  readonly disableRevert: boolean;
+  readonly disableDelete: boolean;
+}
+
+export function fmActionGating(
+  diagnostics: FmDiagnostics | null | undefined,
+  state: { readonly stale: boolean; readonly uncertain: boolean },
+): FmActionGating {
+  const revertEtag = diagnostics?.inactive?.etag ?? "";
+  const deleteEtag = diagnostics?.buffer?.etag ?? "";
+  const locked = diagnostics?.lock?.locks?.locked === true || diagnostics?.lock?.locked === true;
+  return {
+    revertEtag,
+    deleteEtag,
+    disableRevert:
+      !canRevert(diagnostics) || !revertEtag || locked || state.stale || state.uncertain,
+    disableDelete:
+      !canDeleteBuffer(diagnostics) || !deleteEtag || locked || state.stale || state.uncertain,
+  };
+}
 
 export interface FmDiagnosticsPaneProps {
   readonly workspaceId: string;
@@ -68,28 +105,45 @@ async function loadDiagnostics(
   client: SapApiClient,
   workspaceId: string,
   functionName: string,
+  signal: AbortSignal,
+  preloaded: FmDiagnostics | undefined,
 ): Promise<DiagnosticsLoad> {
-  let diagnostics: FmDiagnostics | null = null;
-  try {
-    const result = await client.request(
-      "sap.view.fmDiagnostics",
-      { workspaceId, functionName },
-      { timeoutMs: 90_000, caller: { surface: "editor", contributionId: "sap-inspect" } },
-    );
-    const document = result.document;
-    if (document && document.viewKind === "fm" && document.diagnostics) {
-      diagnostics = document.diagnostics;
+  const caller = {
+    surface: "editor" as const,
+    contributionId: "sap-inspect" as const,
+    workspaceId,
+  };
+  let diagnostics: FmDiagnostics | null = preloaded ?? null;
+  let diagnosticsError: unknown = null;
+  if (!diagnostics) {
+    try {
+      const result = await client.request(
+        "sap.view.fmDiagnostics",
+        { workspaceId, functionName },
+        { signal, timeoutMs: 90_000, caller },
+      );
+      const document = result.document;
+      if (document && document.viewKind === "fm" && document.diagnostics) {
+        diagnostics = document.diagnostics;
+      }
+    } catch (cause) {
+      diagnosticsError = cause;
     }
-  } catch {
-    diagnostics = null;
   }
 
-  const buffer = await client.request(
-    "sap.editorBuffer",
-    { workspaceId, functionName },
-    { timeoutMs: 45_000, caller: { surface: "editor", contributionId: "sap-inspect" } },
-  );
-  if (!diagnostics) {
+  let buffer: SapEditorBufferResult | null = null;
+  try {
+    buffer = await client.request(
+      "sap.editorBuffer",
+      { workspaceId, functionName },
+      { signal, timeoutMs: 45_000, caller },
+    );
+  } catch (cause) {
+    buffer = null;
+    if (!diagnostics) diagnosticsError = diagnosticsError ?? cause;
+  }
+
+  if (!diagnostics && buffer) {
     diagnostics = {
       buffer: {
         status: buffer.status ?? (buffer.exists ? "present" : "empty"),
@@ -99,20 +153,29 @@ async function loadDiagnostics(
       },
     };
   }
+  if (!diagnostics) {
+    throw diagnosticsError ?? new Error("Не удалось прочитать диагностику SE37.");
+  }
+  if (buffer?.etag && !diagnostics.buffer?.etag) {
+    diagnostics = {
+      ...diagnostics,
+      buffer: { ...diagnostics.buffer, etag: buffer.etag },
+    };
+  }
 
   let activeSource = "";
   try {
     const active = await client.request(
       "sap.repository.source",
       { workspaceId, type: "FUNC", name: functionName },
-      { timeoutMs: 75_000, caller: { surface: "editor", contributionId: "sap-inspect" } },
+      { signal, timeoutMs: 75_000, caller },
     );
     activeSource = active.source;
   } catch {
     activeSource = "";
   }
 
-  return { diagnostics, bufferSource: buffer.source ?? "", activeSource };
+  return { diagnostics, bufferSource: buffer?.source ?? "", activeSource };
 }
 
 export function FmDiagnosticsPane({
@@ -123,11 +186,12 @@ export function FmDiagnosticsPane({
   reloadToken,
 }: FmDiagnosticsPaneProps) {
   const [nonce, setNonce] = useState(0);
+  const functionName = document.functionName ?? document.objectName ?? "";
   return (
     <FmDiagnosticsBody
       client={client}
       document={document}
-      key={`${reloadToken}:${nonce}`}
+      key={`${workspaceId}:${functionName}:${reloadToken}:${nonce}`}
       nav={nav}
       onRetry={() => setNonce((value) => value + 1)}
       workspaceId={workspaceId}
@@ -162,62 +226,95 @@ function FmDiagnosticsBody({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [actionPending, setActionPending] = useState(false);
   const [actionError, setActionError] = useState("");
+  const [stale, setStale] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads SE37 buffer diagnostics for the inspected function module from the RPC service
   useEffect(() => {
-    let active = true;
-    void loadDiagnostics(client, workspaceId, functionName)
+    const controller = new AbortController();
+    void loadDiagnostics(client, workspaceId, functionName, controller.signal, document.diagnostics)
       .then((data) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setLoad(data);
+        setError(null);
         setPending(false);
       })
       .catch((cause: unknown) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setError(errorText(cause));
         setPending(false);
       });
-    return () => {
-      active = false;
-    };
-  }, [client, workspaceId, functionName]);
+    return () => controller.abort();
+  }, [client, workspaceId, functionName, document.diagnostics]);
 
   const diagnostics = load?.diagnostics ?? null;
-  const revertEtag = diagnostics?.inactive?.etag ?? "";
-  const deleteEtag = diagnostics?.buffer?.etag ?? "";
+  const gating = fmActionGating(diagnostics, { stale, uncertain });
   const stats = fmStats(diagnostics);
-  const disableRevert = !canRevert(diagnostics);
-  const disableDelete = !canDeleteBuffer(diagnostics) && deleteEtag === "";
+
+  const refresh = () => {
+    setStale(false);
+    setUncertain(false);
+    setActionError("");
+    onRetry();
+  };
 
   const prepare = async (kind: "revert" | "delete") => {
     if (actionPending) return;
-    const etag = kind === "revert" ? revertEtag : deleteEtag;
+    const etag = kind === "revert" ? gating.revertEtag : gating.deleteEtag;
     if (!etag) return;
     setActionPending(true);
     setActionError("");
     try {
-      const preview =
-        kind === "revert"
-          ? await client.request(
-              "sap.view.prepareRevert",
-              { workspaceId, functionName, etag },
-              { timeoutMs: 240_000, caller: { surface: "editor", contributionId: "sap-inspect" } },
-            )
-          : await client.request(
-              "sap.view.prepareDeleteEditorBuffer",
-              { workspaceId, functionName, etag },
-              { timeoutMs: 240_000, caller: { surface: "editor", contributionId: "sap-inspect" } },
-            );
+      const preview = await useSapStore
+        .getState()
+        .runGuarded(workspaceId, "inspector", async ({ signal, isCurrent }) => {
+          const options = {
+            signal,
+            timeoutMs: 240_000,
+            caller: {
+              surface: "editor" as const,
+              contributionId: "sap-inspect" as const,
+              workspaceId,
+            },
+          };
+          const result =
+            kind === "revert"
+              ? await client.request(
+                  "sap.view.prepareRevert",
+                  { workspaceId, functionName, etag },
+                  options,
+                )
+              : await client.request(
+                  "sap.view.prepareDeleteEditorBuffer",
+                  { workspaceId, functionName, etag },
+                  options,
+                );
+          return isCurrent() ? result : null;
+        });
+      if (!preview) return;
       nav.openDiff(payloadFromPreview(preview, { type: "FUNC", name: functionName }));
+      setStale(false);
+      setUncertain(false);
+    } catch (cause) {
+      const risk = classifyFmActionError(cause);
+      if (risk === "uncertain") {
+        setUncertain(true);
+        setActionError(uncertainMessage);
+      } else if (risk === "stale") {
+        setStale(true);
+        setActionError(
+          "Версия черновика в SAP изменилась. Обновите диагностику и повторите действие.",
+        );
+      } else {
+        setActionError(
+          cause instanceof Error && cause.message
+            ? cause.message
+            : "Не удалось подготовить изменение черновика SE37.",
+        );
+      }
+    } finally {
       setConfirmRevert(false);
       setConfirmDelete(false);
-    } catch (cause) {
-      setActionError(
-        cause instanceof Error && cause.message
-          ? cause.message
-          : "Не удалось подготовить изменение черновика SE37.",
-      );
-    } finally {
       setActionPending(false);
     }
   };
@@ -230,8 +327,8 @@ function FmDiagnosticsBody({
     return (
       <SapAlert
         action={
-          <SapButton onClick={onRetry} size="xs" variant="outline">
-            Повторить
+          <SapButton onClick={refresh} size="xs" variant="outline">
+            Обновить диагностику
           </SapButton>
         }
         title="Диагностика недоступна"
@@ -267,7 +364,12 @@ function FmDiagnosticsBody({
       </div>
 
       <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-        {disableRevert ? null : (
+        {stale || uncertain ? (
+          <SapButton onClick={refresh} size="xs" variant="outline">
+            Обновить диагностику
+          </SapButton>
+        ) : null}
+        {gating.disableRevert ? null : (
           <SapButton
             disabled={actionPending}
             onClick={() => setConfirmRevert(true)}
@@ -278,7 +380,7 @@ function FmDiagnosticsBody({
             Сбросить черновик…
           </SapButton>
         )}
-        {disableDelete ? null : (
+        {gating.disableDelete ? null : (
           <SapButton
             disabled={actionPending}
             onClick={() => setConfirmDelete(true)}
@@ -291,7 +393,13 @@ function FmDiagnosticsBody({
         )}
       </div>
 
-      {actionError ? (
+      {uncertain ? (
+        <SapAlert title="Итог операции неизвестен" tone="warning">
+          {uncertainMessage}
+        </SapAlert>
+      ) : null}
+
+      {actionError && !uncertain ? (
         <SapAlert title="Изменение не подготовлено" tone="danger">
           {actionError}
         </SapAlert>

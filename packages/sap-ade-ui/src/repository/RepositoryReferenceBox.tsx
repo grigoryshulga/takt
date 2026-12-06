@@ -22,10 +22,11 @@ export function repositoryReference(entry: RepoEntry, profile: TargetProfile): s
 }
 
 export function RepositoryReferenceBox({ entry, profile, onInsert }: RepositoryReferenceBoxProps) {
-  const [copied, setCopied] = useState(false);
+  const [copiedReference, setCopiedReference] = useState("");
   if (!profile) return null;
   const reference = repositoryReference(entry, profile);
   if (!reference) return null;
+  const copied = copiedReference === reference;
 
   return (
     <SapCollapsible title="Ссылка для чата">
@@ -39,7 +40,7 @@ export function RepositoryReferenceBox({ entry, profile, onInsert }: RepositoryR
         <div className="flex min-w-0 items-center justify-end gap-1">
           <SapButton
             onClick={() => {
-              void copyToClipboard(reference).then((ok) => setCopied(ok));
+              void copyToClipboard(reference).then((ok) => setCopiedReference(ok ? reference : ""));
             }}
             size="xs"
             variant="ghost"

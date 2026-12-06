@@ -8,6 +8,7 @@ import {
   memberParameters,
   memberTitle,
   members,
+  objectTypeCode,
   type ClassOverview,
   type ClassMember,
   type InspectorViewDocument,
@@ -40,8 +41,8 @@ export interface ClassOverviewPaneProps {
   readonly client: SapApiClient;
   readonly document: InspectorViewDocument;
   readonly reloadToken: number;
-  readonly onNavigateClass: (name: string) => void;
-  readonly onOpenSource: () => void;
+  readonly onNavigateObject: (type: "CLAS" | "INTF", name: string) => void;
+  readonly onOpenSource: (part?: string) => void;
   readonly onOpenUnit: () => void;
 }
 
@@ -56,18 +57,27 @@ async function loadOverview(
   workspaceId: string,
   objectType: string,
   objectName: string,
+  signal: AbortSignal,
 ): Promise<ClassOverview | null> {
   const result = await client.request(
     "sap.view.classOverview",
     { workspaceId, type: objectType, name: objectName },
-    { timeoutMs: 60_000, caller: { surface: "editor", contributionId: "sap-inspect" } },
+    {
+      signal,
+      timeoutMs: 60_000,
+      caller: { surface: "editor", contributionId: "sap-inspect", workspaceId },
+    },
   );
   const document = result.document;
   if (document && document.viewKind === "class" && document.overview) return document.overview;
   return client.request(
     "sap.classOverview",
     { workspaceId, type: objectType, name: objectName },
-    { timeoutMs: 60_000, caller: { surface: "editor", contributionId: "sap-inspect" } },
+    {
+      signal,
+      timeoutMs: 60_000,
+      caller: { surface: "editor", contributionId: "sap-inspect", workspaceId },
+    },
   );
 }
 
@@ -76,20 +86,23 @@ export function ClassOverviewPane({
   client,
   document,
   reloadToken,
-  onNavigateClass,
+  onNavigateObject,
   onOpenSource,
   onOpenUnit,
 }: ClassOverviewPaneProps) {
   const [nonce, setNonce] = useState(0);
+  const objectType = objectTypeCode(document.objectType ?? "CLAS");
+  const objectName = document.objectName ?? "";
   return (
     <ClassOverviewBody
       client={client}
       document={document}
-      key={`${reloadToken}:${nonce}`}
-      onNavigateClass={onNavigateClass}
+      key={`${workspaceId}:${objectType}:${objectName}:${reloadToken}:${nonce}`}
+      onNavigateObject={onNavigateObject}
       onOpenSource={onOpenSource}
       onOpenUnit={onOpenUnit}
       onRetry={() => setNonce((value) => value + 1)}
+      skipInitialFetch={document.overview !== undefined && reloadToken === 0 && nonce === 0}
       workspaceId={workspaceId}
     />
   );
@@ -97,18 +110,20 @@ export function ClassOverviewPane({
 
 interface ClassOverviewBodyProps extends Omit<ClassOverviewPaneProps, "reloadToken"> {
   readonly onRetry: () => void;
+  readonly skipInitialFetch: boolean;
 }
 
 function ClassOverviewBody({
   workspaceId,
   client,
   document,
-  onNavigateClass,
+  onNavigateObject,
   onOpenSource,
   onOpenUnit,
   onRetry,
+  skipInitialFetch,
 }: ClassOverviewBodyProps) {
-  const objectType = document.objectType ?? "CLAS";
+  const objectType = objectTypeCode(document.objectType ?? "CLAS");
   const objectName = document.objectName ?? "";
   const [overview, setOverview] = useState<ClassOverview | null>(document.overview ?? null);
   const [pending, setPending] = useState(document.overview === undefined);
@@ -120,22 +135,22 @@ function ClassOverviewBody({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the SAP class structure for the inspected class from the RPC service
   useEffect(() => {
-    let active = true;
-    void loadOverview(client, workspaceId, objectType, objectName)
+    if (skipInitialFetch) return;
+    const controller = new AbortController();
+    void loadOverview(client, workspaceId, objectType, objectName, controller.signal)
       .then((data) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setOverview(data);
+        setError(null);
         setPending(false);
       })
       .catch((cause: unknown) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setError(errorText(cause));
         setPending(false);
       });
-    return () => {
-      active = false;
-    };
-  }, [client, workspaceId, objectType, objectName]);
+    return () => controller.abort();
+  }, [client, workspaceId, objectType, objectName, skipInitialFetch]);
 
   const allMembers = members(overview);
   const visible = filterMembers(allMembers, { query, exposure, kind });
@@ -210,7 +225,7 @@ function ClassOverviewBody({
             <span className="shrink-0 text-muted-foreground">Суперкласс</span>
             <button
               className="min-w-0 cursor-pointer truncate font-mono text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              onClick={() => onNavigateClass(superClass)}
+              onClick={() => onNavigateObject("CLAS", superClass)}
               type="button"
             >
               {superClass}
@@ -224,7 +239,7 @@ function ClassOverviewBody({
               <button
                 className="min-w-0 cursor-pointer truncate font-mono text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 key={name}
-                onClick={() => onNavigateClass(name)}
+                onClick={() => onNavigateObject("INTF", name)}
                 type="button"
               >
                 {name}
@@ -277,13 +292,19 @@ function ClassOverviewBody({
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 {canOpenMethodSource(objectType, selected) ? (
-                  <SapButton onClick={onOpenSource} size="xs" variant="outline">
+                  <SapButton
+                    onClick={() => onOpenSource(selected.name)}
+                    size="xs"
+                    variant="outline"
+                  >
                     Код метода
                   </SapButton>
                 ) : null}
-                <SapButton onClick={onOpenUnit} size="xs" variant="ghost">
-                  ABAP Unit
-                </SapButton>
+                {objectType === "INTF" ? null : (
+                  <SapButton onClick={onOpenUnit} size="xs" variant="ghost">
+                    ABAP Unit
+                  </SapButton>
+                )}
               </div>
             </div>
             <pre className="min-w-0 overflow-x-auto rounded-md bg-code p-2 font-mono text-2xs">

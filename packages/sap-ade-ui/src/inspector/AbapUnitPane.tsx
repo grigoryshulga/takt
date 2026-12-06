@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import {
   assertionPair,
+  objectTypeCode,
   unitVerdict,
   type AbapUnitAssertion,
   type AbapUnitResult,
@@ -76,42 +77,49 @@ async function runUnit(
   objectType: string,
   objectName: string,
   mode: string,
+  signal: AbortSignal,
 ): Promise<AbapUnitResult | null> {
+  const requestOptions = {
+    signal,
+    timeoutMs: 120_000,
+    caller: {
+      surface: "editor" as const,
+      contributionId: "sap-inspect" as const,
+      workspaceId,
+    },
+  };
+  const runMode = mode === "S" || mode === "D" || mode === "C" ? mode : "A";
   const result = await client.request(
     "sap.view.unitRun",
-    {
-      workspaceId,
-      type: unitType(objectType),
-      name: objectName,
-      runMode: mode === "S" || mode === "D" || mode === "C" ? mode : "A",
-    },
-    { timeoutMs: 120_000, caller: { surface: "editor", contributionId: "sap-inspect" } },
+    { workspaceId, type: unitType(objectType), name: objectName, runMode },
+    requestOptions,
   );
   const document = result.document;
   if (document && document.viewKind === "unit" && document.unit) return document.unit;
   return client.request(
     "sap.unit.run",
-    {
-      workspaceId,
-      type: unitType(objectType),
-      name: objectName,
-      runMode: mode === "S" || mode === "D" || mode === "C" ? mode : "A",
-    },
-    { timeoutMs: 120_000, caller: { surface: "editor", contributionId: "sap-inspect" } },
+    { workspaceId, type: unitType(objectType), name: objectName, runMode },
+    requestOptions,
   );
 }
 
 export function AbapUnitPane({ workspaceId, client, document, reloadToken }: AbapUnitPaneProps) {
   const [mode, setMode] = useState("A");
   const [nonce, setNonce] = useState(0);
+  const objectType = objectTypeCode(document.objectType ?? "CLAS");
+  const objectName = document.objectName ?? "";
   return (
     <AbapUnitBody
       client={client}
       document={document}
-      key={`${reloadToken}:${nonce}:${mode}`}
+      key={`${workspaceId}:${objectType}:${objectName}:${reloadToken}:${nonce}:${mode}`}
       mode={mode}
-      onModeChange={setMode}
+      onModeChange={(value) => {
+        setMode(value);
+        setNonce((current) => current + 1);
+      }}
       onRetry={() => setNonce((value) => value + 1)}
+      skipInitialFetch={document.unit !== undefined && reloadToken === 0 && nonce === 0}
       workspaceId={workspaceId}
     />
   );
@@ -124,6 +132,7 @@ interface AbapUnitBodyProps {
   readonly mode: string;
   readonly onModeChange: (mode: string) => void;
   readonly onRetry: () => void;
+  readonly skipInitialFetch: boolean;
 }
 
 function AbapUnitBody({
@@ -133,33 +142,35 @@ function AbapUnitBody({
   mode,
   onModeChange,
   onRetry,
+  skipInitialFetch,
 }: AbapUnitBodyProps) {
-  const objectType = document.objectType ?? "CLAS";
+  const objectType = objectTypeCode(document.objectType ?? "CLAS");
   const objectName = document.objectName ?? "";
   const [unit, setUnit] = useState<AbapUnitResult | null>(document.unit ?? null);
   const [pending, setPending] = useState(document.unit === undefined);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [copied, setCopied] = useState(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs the SAP ABAP Unit runner for the inspected object from the RPC service
   useEffect(() => {
-    let active = true;
-    void runUnit(client, workspaceId, objectType, objectName, mode)
+    if (skipInitialFetch) return;
+    const controller = new AbortController();
+    void runUnit(client, workspaceId, objectType, objectName, mode, controller.signal)
       .then((data) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setUnit(data);
+        setError(null);
         setPending(false);
       })
       .catch((cause: unknown) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setError(errorText(cause));
         setPending(false);
       });
-    return () => {
-      active = false;
-    };
-  }, [client, workspaceId, objectType, objectName, mode]);
+    return () => controller.abort();
+  }, [client, workspaceId, objectType, objectName, mode, skipInitialFetch]);
 
   const verdict: UnitVerdict = unitVerdict(
     unit
@@ -180,6 +191,8 @@ function AbapUnitBody({
       )
     : tests;
   const selected = visible[selectedIndex] ?? visible[0];
+  const testKeys = new Map<string, number>();
+  const assertionKeys = new Map<string, number>();
 
   const exportText = () => {
     const text = [`ABAP Unit ${objectName}`, verdict.text, "", ...tests.map(testText)].join("\n");
@@ -187,9 +200,10 @@ function AbapUnitBody({
   };
 
   const copyForAgent = async () => {
-    await copyToClipboard(
+    const ok = await copyToClipboard(
       [`ABAP Unit ${objectName}: ${verdict.text}`, ...tests.map(testText)].join("\n"),
     );
+    setCopied(ok);
   };
 
   return (
@@ -205,7 +219,7 @@ function AbapUnitBody({
         />
         <span className="min-w-0 flex-1" />
         <SapButton onClick={() => void copyForAgent()} size="xs" variant="ghost">
-          Для агента
+          {copied ? "Скопировано" : "Для агента"}
         </SapButton>
         <SapButton onClick={exportText} size="xs" variant="ghost">
           <DownloadIcon aria-hidden />
@@ -255,13 +269,16 @@ function AbapUnitBody({
               <div className="flex min-w-0 flex-col gap-0.5">
                 {visible.map((test) => {
                   const active = selected !== undefined && selected.name === test.name;
+                  const baseKey = `${test.name}:${testStatus(test)}`;
+                  const occurrence = testKeys.get(baseKey) ?? 0;
+                  testKeys.set(baseKey, occurrence + 1);
                   return (
                     <button
                       className={[
                         "flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                         active ? "bg-accent" : "hover:bg-accent/60",
                       ].join(" ")}
-                      key={`${test.name}:${testStatus(test)}`}
+                      key={`${baseKey}:${occurrence}`}
                       onClick={() => setSelectedIndex(visible.indexOf(test))}
                       type="button"
                     >
@@ -304,12 +321,12 @@ function AbapUnitBody({
                   </SapBadge>
                 </div>
                 {selected.message ? <p className="text-xs">{selected.message}</p> : null}
-                {(selected.assertions ?? []).map((assertion) => (
-                  <AssertionCard
-                    assertion={assertion}
-                    key={`${assertion.kind ?? "assertion"}:${assertion.message ?? ""}:${String(assertion.expected ?? "")}`}
-                  />
-                ))}
+                {(selected.assertions ?? []).map((assertion) => {
+                  const baseKey = `${assertion.kind ?? "assertion"}:${assertion.message ?? ""}:${String(assertion.expected ?? "")}`;
+                  const occurrence = assertionKeys.get(baseKey) ?? 0;
+                  assertionKeys.set(baseKey, occurrence + 1);
+                  return <AssertionCard assertion={assertion} key={`${baseKey}:${occurrence}`} />;
+                })}
                 {(selected.assertions ?? []).length === 0 ? (
                   <p className="text-muted-foreground text-xs">Проверок в тесте нет.</p>
                 ) : null}
@@ -329,7 +346,15 @@ interface AssertionCardProps {
 }
 
 function AssertionCard({ assertion }: AssertionCardProps) {
-  const pair = assertionPair(assertion.message);
+  const textPair = assertionPair(assertion.message);
+  const pair =
+    textPair ??
+    (assertion.expected !== undefined || assertion.actual !== undefined
+      ? {
+          expected: String(assertion.expected ?? ""),
+          received: String(assertion.actual ?? ""),
+        }
+      : null);
   if (pair) {
     return (
       <div className="grid min-w-0 grid-cols-2 gap-2">

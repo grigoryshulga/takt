@@ -1,7 +1,7 @@
 import { CodeIcon, ExternalLinkIcon, SearchIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
-import { groupSourceMatches } from "../core/models";
+import { groupSourceMatches, objectTypeCode } from "../core/models";
 import type { Checkout } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
@@ -81,6 +81,16 @@ export function RepositoryCodeSearchTab({
   const [checkingOut, setCheckingOut] = useState("");
   const [checkout, setCheckout] = useState<Checkout | null>(null);
   const [actionError, setActionError] = useState("");
+  const controllers = useRef(new Map<string, AbortController>());
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight SAP code searches and checkouts when the tab unmounts
+  useEffect(
+    () => () => {
+      for (const controller of controllers.current.values()) controller.abort();
+      controllers.current.clear();
+    },
+    [],
+  );
 
   const addPackage = (raw: string) => {
     const name = raw.trim().toUpperCase();
@@ -96,6 +106,9 @@ export function RepositoryCodeSearchTab({
   async function find() {
     const text = query.trim();
     if (!text || packages.length === 0) return;
+    const controller = new AbortController();
+    controllers.current.get("search")?.abort();
+    controllers.current.set("search", controller);
     setResult((previous) => ({ ...previous, pending: true, error: null }));
     setSelectedKey("");
     setCheckout(null);
@@ -109,8 +122,13 @@ export function RepositoryCodeSearchTab({
           regex,
           maxResults: Number(limit),
         },
-        { timeoutMs: 120_000, caller: { surface: "panel", contributionId: "repository" } },
+        {
+          signal: controller.signal,
+          timeoutMs: 120_000,
+          caller: { surface: "panel", contributionId: "repository", workspaceId },
+        },
       );
+      if (controller.signal.aborted) return;
       setResult({
         matches: data.matches ?? [],
         skipped: data.skipped ?? [],
@@ -120,6 +138,7 @@ export function RepositoryCodeSearchTab({
         query: text,
       });
     } catch (cause) {
+      if (controller.signal.aborted) return;
       setResult({
         matches: [],
         skipped: [],
@@ -128,25 +147,39 @@ export function RepositoryCodeSearchTab({
         error: errorText(cause),
         query: text,
       });
+    } finally {
+      if (controllers.current.get("search") === controller) controllers.current.delete("search");
     }
   }
 
   async function checkoutGroup(group: SourceGroup) {
     if (checkingOut) return;
+    const controller = new AbortController();
+    controllers.current.get("checkout")?.abort();
+    controllers.current.set("checkout", controller);
     setActionError("");
     setCheckout(null);
     setCheckingOut(group.key);
     try {
       const outcome = await client.request(
         "sap.repository.checkout",
-        { workspaceId, type: group.objectType, name: group.objectName },
-        { timeoutMs: 120_000, caller: { surface: "panel", contributionId: "repository" } },
+        { workspaceId, type: objectTypeCode(group.objectType), name: group.objectName },
+        {
+          signal: controller.signal,
+          timeoutMs: 120_000,
+          caller: { surface: "panel", contributionId: "repository", workspaceId },
+        },
       );
+      if (controller.signal.aborted) return;
       setCheckout(outcome);
     } catch (cause) {
+      if (controller.signal.aborted) return;
       setActionError(errorText(cause));
     } finally {
-      setCheckingOut("");
+      if (controllers.current.get("checkout") === controller) {
+        controllers.current.delete("checkout");
+      }
+      if (!controller.signal.aborted) setCheckingOut("");
     }
   }
 

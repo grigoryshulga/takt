@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
-import type { SapApiClient } from "../core/sapApiClient";
+import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import {
   assertionPair,
   snippetLines,
@@ -9,6 +9,7 @@ import {
   type InspectorViewDocument,
 } from "../core/models";
 import type { SapLaneNavigation } from "../core/laneContracts";
+import { classifyFmActionError, fmActionGating } from "./FmDiagnosticsPane";
 import { SapInspectorPane } from "./SapInspectorPane";
 
 function stubClient(): SapApiClient {
@@ -228,6 +229,74 @@ describe("inspector lane", () => {
     expect(html).toContain("Блокировка SM12");
     expect(html).toContain("Буфер SE37");
     expect(html).toContain("Сбросить черновик…");
+  });
+
+  it("keeps the delete action disabled when the buffer is locked even with an ETag", () => {
+    const etag = `"${"a".repeat(64)}"`;
+    const free = { buffer: { exists: true, deleted: false, etag }, lock: { locked: false } };
+    const locked = { buffer: { exists: true, deleted: false, etag }, lock: { locked: true } };
+    const state = { stale: false, uncertain: false };
+
+    expect(fmActionGating(free, state)).toMatchObject({
+      deleteEtag: etag,
+      disableDelete: false,
+    });
+    expect(fmActionGating(locked, state)).toMatchObject({
+      deleteEtag: etag,
+      disableDelete: true,
+    });
+    expect(fmActionGating({ buffer: { exists: false, etag } }, state).disableDelete).toBe(true);
+  });
+
+  it("blocks both SE37 actions on stale and uncertain outcomes", () => {
+    const etag = `"${"b".repeat(64)}"`;
+    const diagnostics = {
+      active: { inactive: true },
+      buffer: { exists: true, deleted: false, etag },
+      inactive: { etag },
+      lock: { locked: false },
+    };
+
+    expect(fmActionGating(diagnostics, { stale: false, uncertain: false })).toMatchObject({
+      disableRevert: false,
+      disableDelete: false,
+    });
+    expect(fmActionGating(diagnostics, { stale: true, uncertain: false }).disableDelete).toBe(true);
+    expect(fmActionGating(diagnostics, { stale: false, uncertain: true }).disableRevert).toBe(true);
+  });
+
+  it("classifies SAP RPC outcomes into uncertain, stale and deterministic failures", () => {
+    expect(
+      classifyFmActionError(
+        new SapRpcError({ message: "timeout", httpStatus: 0, deterministicRejection: false }),
+      ),
+    ).toBe("uncertain");
+    expect(
+      classifyFmActionError(
+        new SapRpcError({
+          message: "unknown",
+          httpStatus: 502,
+          deterministicRejection: false,
+          reviewState: "unknown",
+        }),
+      ),
+    ).toBe("uncertain");
+    expect(
+      classifyFmActionError(
+        new SapRpcError({
+          message: "stale",
+          httpStatus: 409,
+          deterministicRejection: true,
+          reviewState: "stale",
+        }),
+      ),
+    ).toBe("stale");
+    expect(
+      classifyFmActionError(
+        new SapRpcError({ message: "invalid", httpStatus: 400, deterministicRejection: true }),
+      ),
+    ).toBe("none");
+    expect(classifyFmActionError(new Error("plain"))).toBe("none");
   });
 
   it("flattens where-used hits into one entry per snippet", () => {

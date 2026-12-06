@@ -1,7 +1,8 @@
 import { ExternalLinkIcon, SearchCodeIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import {
+  objectTypeCode,
   snippetLines,
   whereUsedEntries,
   type InspectorViewDocument,
@@ -49,11 +50,21 @@ async function loadWhereUsed(
   objectName: string,
   contextLines: number,
   maxResults: number,
+  signal: AbortSignal,
 ): Promise<WhereUsedResult | null> {
+  const requestOptions = {
+    signal,
+    timeoutMs: 90_000,
+    caller: {
+      surface: "editor" as const,
+      contributionId: "sap-inspect" as const,
+      workspaceId,
+    },
+  };
   const result = await client.request(
     "sap.view.whereUsed",
     { workspaceId, type: objectType, name: objectName, contextLines, maxResults },
-    { timeoutMs: 90_000, caller: { surface: "editor", contributionId: "sap-inspect" } },
+    requestOptions,
   );
   const document = result.document;
   if (document && document.viewKind === "whereUsed" && document.whereUsed) {
@@ -62,7 +73,7 @@ async function loadWhereUsed(
   const data = await client.request(
     "sap.whereUsed",
     { workspaceId, type: objectType, name: objectName, contextLines, maxResults },
-    { timeoutMs: 90_000, caller: { surface: "editor", contributionId: "sap-inspect" } },
+    requestOptions,
   );
   return {
     hits: (data.hits ?? []).map((hit) => ({
@@ -89,16 +100,25 @@ export function WhereUsedPane({ workspaceId, client, document, reloadToken }: Wh
   const [contextLines, setContextLines] = useState(1);
   const [maxResults, setMaxResults] = useState(50);
   const [nonce, setNonce] = useState(0);
+  const objectType = objectTypeCode(document.objectType ?? "CLAS");
+  const objectName = document.objectName ?? "";
   return (
     <WhereUsedBody
       client={client}
       contextLines={contextLines}
       document={document}
-      key={`${reloadToken}:${nonce}:${contextLines}:${maxResults}`}
+      key={`${workspaceId}:${objectType}:${objectName}:${reloadToken}:${nonce}:${contextLines}:${maxResults}`}
       maxResults={maxResults}
-      onContextChange={setContextLines}
-      onMaxResultsChange={setMaxResults}
+      onContextChange={(value) => {
+        setContextLines(value);
+        setNonce((current) => current + 1);
+      }}
+      onMaxResultsChange={(value) => {
+        setMaxResults(value);
+        setNonce((current) => current + 1);
+      }}
       onRetry={() => setNonce((value) => value + 1)}
+      skipInitialFetch={document.whereUsed !== undefined && reloadToken === 0 && nonce === 0}
       workspaceId={workspaceId}
     />
   );
@@ -113,6 +133,7 @@ interface WhereUsedBodyProps {
   readonly onContextChange: (value: number) => void;
   readonly onMaxResultsChange: (value: number) => void;
   readonly onRetry: () => void;
+  readonly skipInitialFetch: boolean;
 }
 
 function WhereUsedBody({
@@ -124,8 +145,9 @@ function WhereUsedBody({
   onContextChange,
   onMaxResultsChange,
   onRetry,
+  skipInitialFetch,
 }: WhereUsedBodyProps) {
-  const objectType = document.objectType ?? "CLAS";
+  const objectType = objectTypeCode(document.objectType ?? "CLAS");
   const objectName = document.objectName ?? "";
   const [result, setResult] = useState<WhereUsedResult | null>(document.whereUsed ?? null);
   const [pending, setPending] = useState(document.whereUsed === undefined);
@@ -135,25 +157,43 @@ function WhereUsedBody({
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [copied, setCopied] = useState(false);
+  const actionController = useRef<AbortController | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight SAP editor open when the pane unmounts
+  useEffect(
+    () => () => {
+      actionController.current?.abort();
+      actionController.current = null;
+    },
+    [],
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the SAP where-used index for the inspected object from the RPC service
   useEffect(() => {
-    let active = true;
-    void loadWhereUsed(client, workspaceId, objectType, objectName, contextLines, maxResults)
+    if (skipInitialFetch) return;
+    const controller = new AbortController();
+    void loadWhereUsed(
+      client,
+      workspaceId,
+      objectType,
+      objectName,
+      contextLines,
+      maxResults,
+      controller.signal,
+    )
       .then((data) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setResult(data);
+        setError(null);
         setPending(false);
       })
       .catch((cause: unknown) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setError(errorText(cause));
         setPending(false);
       });
-    return () => {
-      active = false;
-    };
-  }, [client, workspaceId, objectType, objectName, contextLines, maxResults]);
+    return () => controller.abort();
+  }, [client, workspaceId, objectType, objectName, contextLines, maxResults, skipInitialFetch]);
 
   const entries = whereUsedEntries(result);
   const needle = filter.trim().toLocaleLowerCase();
@@ -181,6 +221,9 @@ function WhereUsedBody({
 
   const openInEditor = async (entry: WhereUsedEntry) => {
     if (busy) return;
+    actionController.current?.abort();
+    const controller = new AbortController();
+    actionController.current = controller;
     setBusy(true);
     setActionError("");
     try {
@@ -188,20 +231,28 @@ function WhereUsedBody({
         "sap.view.openSource",
         {
           workspaceId,
-          type: entry.objectType,
+          type: objectTypeCode(entry.objectType),
           name: entry.objectName,
           ...(entry.line !== null ? { line: entry.line } : {}),
         },
-        { timeoutMs: 75_000, caller: { surface: "editor", contributionId: "sap-inspect" } },
+        {
+          signal: controller.signal,
+          timeoutMs: 75_000,
+          caller: { surface: "editor", contributionId: "sap-inspect", workspaceId },
+        },
       );
     } catch (cause) {
+      if (controller.signal.aborted) return;
       setActionError(
         cause instanceof Error && cause.message
           ? cause.message
           : "Не удалось открыть исходник в редакторе.",
       );
     } finally {
-      setBusy(false);
+      if (actionController.current === controller) {
+        actionController.current = null;
+        setBusy(false);
+      }
     }
   };
 

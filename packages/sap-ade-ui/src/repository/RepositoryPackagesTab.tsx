@@ -1,5 +1,5 @@
 import { ChevronRightIcon, FolderTreeIcon, RefreshCwIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
@@ -12,6 +12,7 @@ import {
   entryFromNode,
   isDirectory,
   listingKey,
+  pageOffset,
   repositoryCacheLimit,
   repositoryFetchLimit,
   repositoryPageSize,
@@ -52,6 +53,7 @@ async function fetchChildren(
   client: SapApiClient,
   workspaceId: string,
   entry: RepoEntry | null,
+  signal: AbortSignal,
 ): Promise<{ readonly nodes: readonly RepoEntry[]; readonly limitReached: boolean }> {
   const data = await client.request(
     "sap.repository.children",
@@ -60,7 +62,11 @@ async function fetchChildren(
       ...(entry ? { type: entry.type, name: entry.name } : {}),
       limit: repositoryFetchLimit,
     },
-    { timeoutMs: 75_000, caller: { surface: "panel", contributionId: "repository" } },
+    {
+      signal,
+      timeoutMs: 75_000,
+      caller: { surface: "panel", contributionId: "repository", workspaceId },
+    },
   );
   return {
     nodes: (data.nodes ?? []).map(entryFromNode).filter((node) => node.name !== ""),
@@ -77,18 +83,24 @@ export function RepositoryPackagesTab({
   onOpen,
   selectedKey,
 }: RepositoryPackagesTabProps) {
-  const [listings, setListings] = useState<Readonly<Record<string, ListingState>>>({});
+  const cacheKey = (entry: RepoEntry | null) => `${workspaceId}::${listingKey(entry)}`;
+  const rootKey = cacheKey(base);
+  const [listings, setListings] = useState<Readonly<Record<string, ListingState>>>(() => ({
+    [rootKey]: { ...emptyListing, pending: true },
+  }));
   const [path, setPath] = useState<readonly RepoEntry[]>([]);
   const [offsets, setOffsets] = useState<Readonly<Record<string, number>>>({});
-  const [initialPending, setInitialPending] = useState(true);
+  const controllers = useRef(new Map<string, AbortController>());
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the SAP package tree for the bound worktree when the tab mounts
   useEffect(() => {
-    let active = true;
-    const key = listingKey(base);
-    void fetchChildren(client, workspaceId, base)
+    const key = `${workspaceId}::${listingKey(base)}`;
+    const controller = new AbortController();
+    controllers.current.get(key)?.abort();
+    controllers.current.set(key, controller);
+    void fetchChildren(client, workspaceId, base, controller.signal)
       .then((data) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setListings((previous) => ({
           ...previous,
           [key]: {
@@ -98,33 +110,41 @@ export function RepositoryPackagesTab({
             limitReached: data.limitReached,
           },
         }));
-        setInitialPending(false);
       })
       .catch((cause: unknown) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setListings((previous) => ({
           ...previous,
           [key]: {
-            nodes: null,
+            nodes: previous[key]?.nodes ?? null,
             pending: false,
             error: errorText(cause),
             limitReached: false,
           },
         }));
-        setInitialPending(false);
       });
     return () => {
-      active = false;
+      controller.abort();
+      if (controllers.current.get(key) === controller) controllers.current.delete(key);
     };
   }, [client, workspaceId, base]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight SAP catalog reads when the worktree tab unmounts
+  useEffect(
+    () => () => {
+      for (const controller of controllers.current.values()) controller.abort();
+      controllers.current.clear();
+    },
+    [],
+  );
 
   const storeListing = (key: string, state: ListingState) => {
     setListings((previous) => {
       const next: Record<string, ListingState> = { ...previous, [key]: state };
       const visible = new Set<string>([
         key,
-        listingKey(base),
-        ...path.map((entry) => listingKey(entry)),
+        cacheKey(base),
+        ...path.map((entry) => cacheKey(entry)),
       ]);
       if (Object.keys(next).length > repositoryCacheLimit) {
         const oldest = Object.keys(next).find(
@@ -137,9 +157,12 @@ export function RepositoryPackagesTab({
   };
 
   async function load(entry: RepoEntry | null, refresh = false) {
-    const key = listingKey(entry);
+    const key = cacheKey(entry);
     const previous = listings[key] ?? emptyListing;
     if (previous.pending || (previous.nodes && !refresh)) return;
+    const controller = new AbortController();
+    controllers.current.get(key)?.abort();
+    controllers.current.set(key, controller);
     storeListing(key, {
       nodes: previous.nodes,
       pending: true,
@@ -147,7 +170,8 @@ export function RepositoryPackagesTab({
       limitReached: previous.limitReached,
     });
     try {
-      const data = await fetchChildren(client, workspaceId, entry);
+      const data = await fetchChildren(client, workspaceId, entry, controller.signal);
+      if (controller.signal.aborted) return;
       storeListing(key, {
         nodes: data.nodes,
         pending: false,
@@ -161,21 +185,26 @@ export function RepositoryPackagesTab({
           : previousOffsets;
       });
     } catch (cause) {
+      if (controller.signal.aborted) return;
       storeListing(key, {
         nodes: previous.nodes,
         pending: false,
         error: errorText(cause),
         limitReached: previous.limitReached,
       });
+    } finally {
+      if (controllers.current.get(key) === controller) controllers.current.delete(key);
     }
   }
 
   const activeEntries: (RepoEntry | null)[] = [base, ...path];
-  const activeKeys = activeEntries.map((entry) => listingKey(entry));
-  const pending = initialPending || activeKeys.some((key) => listings[key]?.pending === true);
+  const activeKeys = activeEntries.map((entry) => cacheKey(entry));
+  const pending = activeKeys.some(
+    (key) => listings[key] === undefined || listings[key]?.pending === true,
+  );
   const failedKey = [...activeKeys].reverse().find((key) => listings[key]?.error ?? "");
   const limitReached = activeKeys.some((key) => listings[key]?.limitReached === true);
-  const rootListing = listings[listingKey(base)] ?? emptyListing;
+  const rootListing = listings[rootKey] ?? emptyListing;
 
   const toggle = (depth: number, entry: RepoEntry, expanded: boolean) => {
     setPath((previous) => {
@@ -185,9 +214,9 @@ export function RepositoryPackagesTab({
     if (expanded) void load(entry);
   };
 
-  const changePage = (key: string, depth: number, offset: number) => {
+  const changePage = (key: string, depth: number, page: number) => {
     setPath((previous) => previous.slice(0, depth));
-    setOffsets((previous) => ({ ...previous, [key]: offset }));
+    setOffsets((previous) => ({ ...previous, [key]: pageOffset(page, repositoryPageSize) }));
   };
 
   return (
@@ -221,6 +250,7 @@ export function RepositoryPackagesTab({
           parent={base}
           path={path}
           selectedKey={selectedKey}
+          workspaceId={workspaceId}
         />
 
         {pending ? <SapSkeleton className="mt-2 h-3 w-40" label="Читаем каталог SAP" /> : null}
@@ -266,6 +296,7 @@ export function RepositoryPackagesTab({
 }
 
 interface PackageLevelProps {
+  readonly workspaceId: string;
   readonly parent: RepoEntry | null;
   readonly depth: number;
   readonly listings: Readonly<Record<string, ListingState>>;
@@ -275,10 +306,11 @@ interface PackageLevelProps {
   readonly onToggle: (depth: number, entry: RepoEntry, expanded: boolean) => void;
   readonly onSelect: (entry: RepoEntry) => void;
   readonly onOpen: (entry: RepoEntry) => void;
-  readonly onPage: (key: string, depth: number, offset: number) => void;
+  readonly onPage: (key: string, depth: number, page: number) => void;
 }
 
 function PackageLevel({
+  workspaceId,
   parent,
   depth,
   listings,
@@ -290,7 +322,7 @@ function PackageLevel({
   onOpen,
   onPage,
 }: PackageLevelProps) {
-  const key = listingKey(parent);
+  const key = `${workspaceId}::${listingKey(parent)}`;
   const listing = listings[key] ?? emptyListing;
   const nodes = listing.nodes;
   if (nodes === null || nodes.length === 0) return null;
@@ -371,6 +403,7 @@ function PackageLevel({
                     parent={entry}
                     path={path}
                     selectedKey={selectedKey}
+                    workspaceId={workspaceId}
                   />
                 </div>
               ) : null}

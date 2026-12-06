@@ -1,7 +1,8 @@
 import { CalendarClockIcon, DownloadIcon, GitCompareArrowsIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { ObjectHistoryModalProps } from "../core/laneContracts";
+import { objectTypeCode } from "../core/models";
 import type { SapHistoryVersion } from "../core/sapRpcTypes";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
@@ -13,6 +14,7 @@ import { SapPagination } from "../core/ui/SapPagination";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { diffPayloadFromSnapshot } from "./ObjectActionsFooter";
+import { pageOffset } from "./repositoryModel";
 const historyPageSize = 20;
 
 function formatAt(at: string): string {
@@ -49,7 +51,7 @@ export function ObjectHistoryModal(props: ObjectHistoryModalProps) {
       {target ? (
         <HistoryBody
           client={props.client}
-          key={`${target.type}:${target.name}:${nonce}`}
+          key={`${props.workspaceId}:${target.type}:${target.name}:${nonce}`}
           nav={props.nav}
           onClose={onClose}
           onReload={() => setNonce((value) => value + 1)}
@@ -71,7 +73,8 @@ interface HistoryBodyProps {
 }
 
 function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: HistoryBodyProps) {
-  const { type: objectType, name: objectName } = target;
+  const objectType = objectTypeCode(target.type);
+  const objectName = target.name;
   const [versions, setVersions] = useState<readonly SapHistoryVersion[]>([]);
   const [pending, setPending] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -80,18 +83,32 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
   const [actionError, setActionError] = useState<string | null>(null);
   const [exported, setExported] = useState("");
   const [offset, setOffset] = useState(0);
+  const actionController = useRef<AbortController | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight SAP version action when the modal closes
+  useEffect(
+    () => () => {
+      actionController.current?.abort();
+      actionController.current = null;
+    },
+    [],
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the SAP version history for the modal target from the RPC service
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
     void client
       .request(
         "sap.history.list",
         { workspaceId, type: objectType, name: objectName },
-        { timeoutMs: 45_000, caller: { surface: "panel", contributionId: "repository" } },
+        {
+          signal: controller.signal,
+          timeoutMs: 45_000,
+          caller: { surface: "panel", contributionId: "repository", workspaceId },
+        },
       )
       .then((data) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         const list = data.versions ?? [];
         setVersions(list);
         const first = list[0];
@@ -102,10 +119,11 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
               ? versionKey(first)
               : "",
         );
+        setError(null);
         setPending(false);
       })
       .catch((cause: unknown) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setError(
           cause instanceof Error && cause.message
             ? cause.message
@@ -113,9 +131,7 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
         );
         setPending(false);
       });
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
   }, [client, workspaceId, objectType, objectName]);
 
   const selected = versions.find((version) => versionKey(version) === selectedKey) ?? null;
@@ -126,6 +142,9 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
 
   const act = async (kind: "export" | "compare", version: SapHistoryVersion) => {
     if (disabled) return;
+    actionController.current?.abort();
+    const controller = new AbortController();
+    actionController.current = controller;
     setAction(kind);
     setActionError(null);
     setExported("");
@@ -134,26 +153,40 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
         const result = await client.request(
           "sap.history.export",
           { workspaceId, type: objectType, name: objectName, at: version.at },
-          { timeoutMs: 120_000, caller: { surface: "panel", contributionId: "repository" } },
+          {
+            signal: controller.signal,
+            timeoutMs: 120_000,
+            caller: { surface: "panel", contributionId: "repository", workspaceId },
+          },
         );
+        if (controller.signal.aborted) return;
         setExported(result.path ? `Версия сохранена в ${result.path}` : "Версия выгружена.");
       } else {
         const snapshot = await client.request(
           "sap.history.compare",
           { workspaceId, type: objectType, name: objectName, at: version.at },
-          { timeoutMs: 120_000, caller: { surface: "panel", contributionId: "repository" } },
+          {
+            signal: controller.signal,
+            timeoutMs: 120_000,
+            caller: { surface: "panel", contributionId: "repository", workspaceId },
+          },
         );
+        if (controller.signal.aborted) return;
         nav.openDiff(diffPayloadFromSnapshot(snapshot, { type: objectType, name: objectName }));
         onClose();
       }
     } catch (cause) {
+      if (controller.signal.aborted) return;
       setActionError(
         cause instanceof Error && cause.message
           ? cause.message
           : "Операция с версией SAP не выполнена.",
       );
     } finally {
-      setAction(null);
+      if (actionController.current === controller) {
+        actionController.current = null;
+        setAction(null);
+      }
     }
   };
 
@@ -227,7 +260,7 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
 
       {versions.length > historyPageSize ? (
         <SapPagination
-          onPageChange={setOffset}
+          onPageChange={(next) => setOffset(pageOffset(next, historyPageSize))}
           page={Math.floor(safeOffset / historyPageSize)}
           pageCount={pageCount}
           pageSize={historyPageSize}

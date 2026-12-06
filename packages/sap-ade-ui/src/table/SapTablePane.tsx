@@ -6,7 +6,7 @@ import {
   RefreshCwIcon,
   TableIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SapTablePaneProps } from "../core/laneContracts";
 import {
   csvText,
@@ -45,6 +45,21 @@ function documentKey(document: TableViewDocument): string {
   return `${document.viewId ?? document.tableName}|${document.kind ?? ""}|${document.mode ?? ""}`;
 }
 
+export function mergeQueryResult(
+  snapshot: TableViewDocument,
+  result: TableViewDocument,
+  requestedColumns: readonly string[],
+): { readonly snapshot: TableViewDocument; readonly columns: readonly string[] } {
+  const tooLarge = result.tooLarge === true;
+  const next: TableViewDocument = {
+    ...snapshot,
+    ...result,
+    tableName: result.tableName || snapshot.tableName,
+    ...(tooLarge ? { data: undefined } : {}),
+  };
+  return { snapshot: next, columns: requestedColumns };
+}
+
 function limitOptions() {
   return rowLimits.map((value) => ({ value: String(value), label: `${value} строк` }));
 }
@@ -73,7 +88,13 @@ export function SapTablePane(props: SapTablePaneProps) {
       />
     );
   }
-  return <TableSession key={documentKey(document)} {...props} document={document} />;
+  return (
+    <TableSession
+      key={`${props.workspaceId}:${documentKey(document)}`}
+      {...props}
+      document={document}
+    />
+  );
 }
 
 interface TableSessionProps extends SapTablePaneProps {
@@ -93,8 +114,18 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
   const [error, setError] = useState<string | null>(null);
   const [columnsOpen, setColumnsOpen] = useState(false);
   const [notice, setNotice] = useState("");
+  const controller = useRef<AbortController | null>(null);
 
-  const structureOnly = snapshot.kind === "structure" || snapshot.mode === "struct";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight SAP table query when the table session unmounts
+  useEffect(
+    () => () => {
+      controller.current?.abort();
+      controller.current = null;
+    },
+    [],
+  );
+
+  const structureOnly = snapshot.kind === "structure";
   const definition = definitionFields(snapshot);
   const fields = definition.length > 0 ? definition : returnedFields(snapshot);
   const effectiveMode: TableMode = structureOnly ? "struct" : mode;
@@ -106,6 +137,9 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
     readonly maxRows?: number;
   }) {
     if (pending) return;
+    controller.current?.abort();
+    const current = new AbortController();
+    controller.current = current;
     const requestedColumns = overrides?.columns ?? columns;
     const requestedLimit = overrides?.maxRows ?? limit;
     const requestedFields = queryFields(requestedColumns, keyFieldNames(snapshot));
@@ -122,25 +156,29 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
           ...(requestedFields.length > 0 ? { fields: requestedFields } : {}),
           maxRows: requestedLimit,
         },
-        { timeoutMs: 120_000, caller: { surface: "editor", contributionId: "sap-table" } },
+        {
+          signal: current.signal,
+          timeoutMs: 120_000,
+          caller: { surface: "editor", contributionId: "sap-table", workspaceId },
+        },
       );
-      const next: TableViewDocument = {
-        ...snapshot,
-        ...result,
-        tableName: result.tableName || snapshot.tableName,
-      };
-      setSnapshot(next);
-      const fetched = returnedFields(result).map((field) => field.fieldname);
-      if (fetched.length > 0) setColumns(fetched);
+      if (current.signal.aborted) return;
+      const merged = mergeQueryResult(snapshot, result, requestedColumns);
+      setSnapshot(merged.snapshot);
+      setColumns(merged.columns);
       setLimit(requestedLimit);
       setSelected(null);
-      if (tooLargeHint(next)) {
+      if (tooLargeHint(merged.snapshot)) {
         setNotice("Ответ SAP слишком велик. Ограничьте поля или строки выборки.");
       }
     } catch (cause) {
+      if (current.signal.aborted) return;
       setError(errorText(cause));
     } finally {
-      setPending(false);
+      if (controller.current === current) {
+        controller.current = null;
+        setPending(false);
+      }
     }
   }
 
@@ -219,12 +257,14 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
         <span className="min-w-0 flex-1 truncate text-muted-foreground text-2xs">
           {snapshot.description ?? ""}
         </span>
-        <SapIconButton
-          icon={RefreshCwIcon}
-          label="Обновить выборку"
-          onClick={() => void runQuery()}
-          size="icon-sm"
-        />
+        {effectiveMode === "struct" ? null : (
+          <SapIconButton
+            icon={RefreshCwIcon}
+            label="Обновить выборку"
+            onClick={() => void runQuery()}
+            size="icon-sm"
+          />
+        )}
       </div>
 
       <div className="flex min-w-0 items-center gap-1">
@@ -251,10 +291,12 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
           Структура
         </SapButton>
         <span className="min-w-0 flex-1" />
-        <SapButton onClick={keysOnly} size="xs" variant="ghost">
-          <KeyRoundIcon aria-hidden />
-          Только ключи
-        </SapButton>
+        {effectiveMode === "struct" ? null : (
+          <SapButton onClick={keysOnly} size="xs" variant="ghost">
+            <KeyRoundIcon aria-hidden />
+            Только ключи
+          </SapButton>
+        )}
         <SapButton onClick={exportCsv} size="xs" variant="ghost">
           <DownloadIcon aria-hidden />
           CSV

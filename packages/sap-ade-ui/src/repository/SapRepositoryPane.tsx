@@ -1,8 +1,7 @@
 import { FolderTreeIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SapRepositoryPaneProps } from "../core/laneContracts";
-import type { SapApiClient } from "../core/sapApiClient";
-import type { SourceGroup } from "../core/models";
+import { objectTypeCode, type SourceGroup } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapTabs } from "../core/ui/SapTabs";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
@@ -51,23 +50,51 @@ function RepositorySession({
     readonly name: string;
   } | null>(inspectObject ?? null);
   const [error, setError] = useState("");
+  const sourceController = useRef<AbortController | null>(null);
+  const sourcePending = useRef(false);
 
-  const openSourceInEditor = async (api: SapApiClient, group: SourceGroup) => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight SAP source open when the repository pane unmounts
+  useEffect(
+    () => () => {
+      sourceController.current?.abort();
+      sourceController.current = null;
+    },
+    [],
+  );
+
+  const openSource = async (objectType: string, objectName: string) => {
+    if (sourcePending.current) return;
+    sourceController.current?.abort();
+    const controller = new AbortController();
+    sourceController.current = controller;
+    sourcePending.current = true;
     setError("");
     try {
-      await api.request(
+      await client.request(
         "sap.repository.openSource",
-        { workspaceId, type: group.objectType, name: group.objectName },
-        { timeoutMs: 75_000, caller: { surface: "panel", contributionId: "repository" } },
+        { workspaceId, type: objectTypeCode(objectType), name: objectName },
+        {
+          signal: controller.signal,
+          timeoutMs: 75_000,
+          caller: { surface: "panel", contributionId: "repository", workspaceId },
+        },
       );
     } catch (cause) {
+      if (controller.signal.aborted) return;
       setError(
         cause instanceof Error && cause.message
           ? cause.message
           : "Не удалось открыть исходник SAP в редакторе.",
       );
+    } finally {
+      if (sourceController.current === controller) {
+        sourceController.current = null;
+        sourcePending.current = false;
+      }
     }
   };
+
+  const openSourceInEditor = (group: SourceGroup) => openSource(group.objectType, group.objectName);
 
   const openEntry = (entry: RepoEntry) => {
     setSelected(entry);
@@ -80,15 +107,7 @@ function RepositorySession({
       setMode("packages");
       return;
     }
-    if (isSourceObject(entry)) {
-      void client
-        .request(
-          "sap.repository.openSource",
-          { workspaceId, type: entry.type, name: entry.name },
-          { timeoutMs: 75_000, caller: { surface: "panel", contributionId: "repository" } },
-        )
-        .catch(() => undefined);
-    }
+    if (isSourceObject(entry)) void openSource(entry.type, entry.name);
   };
 
   const suggestions = [
@@ -161,7 +180,7 @@ function RepositorySession({
             ) : (
               <RepositoryCodeSearchTab
                 client={client}
-                onOpenSourceInEditor={(group) => void openSourceInEditor(client, group)}
+                onOpenSourceInEditor={openSourceInEditor}
                 suggestedPackages={suggestions}
                 workspaceId={workspaceId}
               />
@@ -171,6 +190,7 @@ function RepositorySession({
             <ObjectActionsFooter
               client={client}
               entry={selected}
+              key={`${selected.type}:${selected.name}`}
               nav={nav}
               onInspect={openEntry}
               {...(workspace?.profile ? { profile: workspace.profile } : {})}
@@ -180,6 +200,7 @@ function RepositorySession({
           {selected ? (
             <RepositoryReferenceBox
               entry={selected}
+              key={`${selected.type}:${selected.name}`}
               onInsert={(text) => nav.insertChatReference(text)}
               {...(workspace?.profile ? { profile: workspace.profile } : {})}
             />

@@ -7,7 +7,8 @@ import type { Workspace } from "../core/models";
 import { ObjectDefinitionView } from "./ObjectDefinitionView";
 import { SapRepositoryPane } from "./SapRepositoryPane";
 import { repositoryReference } from "./RepositoryReferenceBox";
-import { entryFromNode, isDirectory, listingKey } from "./repositoryModel";
+import { createSapStore } from "../core/sapStore";
+import { entryFromNode, isDirectory, listingKey, pageOffset } from "./repositoryModel";
 
 function stubClient(): SapApiClient {
   const request = () => Promise.reject(new Error("RPC is unavailable in the render test"));
@@ -125,6 +126,42 @@ describe("repository lane", () => {
         { system: "erp-dev", client: "10" },
       ),
     ).toBeNull();
+  });
+
+  it("maps zero-based pagination pages onto 30-row slices", () => {
+    const rows = Array.from({ length: 75 }, (_, index) => `row-${index + 1}`);
+    const slice = (pageIndex: number) =>
+      rows.slice(pageOffset(pageIndex, 30), pageOffset(pageIndex, 30) + 30);
+
+    expect(pageOffset(0, 30)).toBe(0);
+    expect(pageOffset(1, 30)).toBe(30);
+    expect(pageOffset(2, 30)).toBe(60);
+    expect(slice(0)[0]).toBe("row-1");
+    expect(slice(1)[0]).toBe("row-31");
+    expect(slice(2)[0]).toBe("row-61");
+    expect(slice(2)).toHaveLength(15);
+    expect(slice(1)).toHaveLength(30);
+    expect(pageOffset(2, 20)).toBe(40);
+  });
+
+  it("cancels in-flight repository work across an A to B to A workspace switch", async () => {
+    const store = createSapStore();
+    const api = store.getState();
+    api.setActiveWorkspace("ws-a");
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const run = api.runGuarded("ws-a", "repository", async ({ signal, isCurrent }) => {
+      await gate;
+      return { aborted: signal.aborted, current: isCurrent() };
+    });
+
+    api.setActiveWorkspace("ws-b");
+    api.setActiveWorkspace("ws-a");
+    release();
+
+    expect(await run).toEqual({ aborted: true, current: false });
   });
 
   it("normalizes repository nodes and recognises directories", () => {

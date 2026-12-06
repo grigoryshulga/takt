@@ -1,7 +1,7 @@
 import { ArrowLeftIcon, InfoIcon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
-import { objectTypeName, typedField, type TableField } from "../core/models";
+import { objectTypeCode, objectTypeName, typedField, type TableField } from "../core/models";
 import type { SapMessageEntry, SapObjectDetails } from "../core/sapRpcTypes";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
@@ -12,6 +12,7 @@ import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapPagination } from "../core/ui/SapPagination";
 import { SapSelect } from "../core/ui/SapSelect";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
+import { pageOffset } from "./repositoryModel";
 
 const definitionPageSize = 30;
 
@@ -48,13 +49,32 @@ function matchesMessage(message: SapMessageEntry, query: string): boolean {
   return `${message.number} ${message.text}`.toLocaleLowerCase().includes(needle);
 }
 
+function rowColumns(rows: readonly Readonly<Record<string, unknown>>[]): string[] {
+  const names = new Set<string>();
+  for (const row of rows) {
+    for (const name of Object.keys(row)) names.add(name);
+  }
+  return [...names];
+}
+
+function matchesRowValues(row: Readonly<Record<string, unknown>>, query: string): boolean {
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return true;
+  return Object.values(row).some((value) =>
+    String(value ?? "")
+      .toLocaleLowerCase()
+      .includes(needle),
+  );
+}
+
 export function ObjectDefinitionView(props: ObjectDefinitionViewProps) {
   const [language, setLanguage] = useState("R");
   const [nonce, setNonce] = useState(0);
+  const objectType = objectTypeCode(props.target.type);
   return (
     <DefinitionBody
       client={props.client}
-      key={`${nonce}:${language}`}
+      key={`${props.workspaceId}:${objectType}:${props.target.name}:${nonce}`}
       language={language}
       onClose={props.onClose}
       onLanguageChange={setLanguage}
@@ -80,23 +100,28 @@ function DefinitionBody({
   onLanguageChange,
   onReload,
 }: DefinitionBodyProps) {
-  const { type: objectType, name: objectName } = target;
+  const objectType = objectTypeCode(target.type);
+  const objectName = target.name;
   const isMessageClass = objectType === "MSAG";
   const requestedLanguage = isMessageClass ? language : undefined;
   const validLanguage = requestedLanguage === undefined || /^[A-Z0-9]$/.test(requestedLanguage);
-  const languageMode = language === "R" || language === "E" ? language : "custom";
   const [details, setDetails] = useState<SapObjectDetails | null>(null);
   const [pending, setPending] = useState(validLanguage);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [layout, setLayout] = useState<"table" | "kv">("table");
   const [offset, setOffset] = useState(0);
-  const [languageDraft, setLanguageDraft] = useState(language);
+  const [languageMode, setLanguageMode] = useState(
+    language === "R" || language === "E" ? language : "custom",
+  );
+  const [languageDraft, setLanguageDraft] = useState(
+    language === "R" || language === "E" ? "" : language,
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the SAP dictionary definition for the inspected object from the RPC service
   useEffect(() => {
     if (!validLanguage) return;
-    let active = true;
+    const controller = new AbortController();
     void client
       .request(
         "sap.objectDetails",
@@ -106,35 +131,56 @@ function DefinitionBody({
           name: objectName,
           ...(requestedLanguage !== undefined ? { language: requestedLanguage } : {}),
         },
-        { timeoutMs: 60_000, caller: { surface: "panel", contributionId: "repository" } },
+        {
+          signal: controller.signal,
+          timeoutMs: 60_000,
+          caller: { surface: "panel", contributionId: "repository", workspaceId },
+        },
       )
       .then((data) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setDetails(data);
+        setError(null);
         setPending(false);
       })
       .catch((cause: unknown) => {
-        if (!active) return;
-        setDetails(null);
+        if (controller.signal.aborted) return;
         setError(errorText(cause));
         setPending(false);
       });
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
   }, [client, workspaceId, objectType, objectName, requestedLanguage, validLanguage]);
 
   const fields = details?.fields ?? [];
   const messages = details?.messages ?? [];
+  const rows = details?.rows ?? [];
+  const columns = rowColumns(rows);
   const filteredFields = fields.filter((field) => matchesField(field, filter));
   const filteredMessages = messages.filter((message) => matchesMessage(message, filter));
-  const total = isMessageClass ? filteredMessages.length : filteredFields.length;
+  const filteredRows = rows.filter((row) => matchesRowValues(row, filter));
+  const total = isMessageClass
+    ? filteredMessages.length
+    : fields.length > 0
+      ? filteredFields.length
+      : filteredRows.length;
   const pageCount = Math.max(1, Math.ceil(total / definitionPageSize));
-  const safeOffset = Math.min(offset, (pageCount - 1) * definitionPageSize);
+  const page = Math.floor(offset / definitionPageSize);
+  const safeOffset = pageOffset(page, definitionPageSize);
   const visibleFields = filteredFields.slice(safeOffset, safeOffset + definitionPageSize);
   const visibleMessages = filteredMessages.slice(safeOffset, safeOffset + definitionPageSize);
+  const visibleRows = filteredRows.slice(safeOffset, safeOffset + definitionPageSize);
   const typeName = objectTypeName(details?.type ?? objectType) ?? "Объект SAP";
   const draftValid = /^[A-Z0-9]$/.test(languageDraft);
+  const hasFields = !isMessageClass && fields.length > 0;
+  const hasRows = !isMessageClass && fields.length === 0 && rows.length > 0;
+  const hasRaw =
+    !isMessageClass && fields.length === 0 && rows.length === 0 && details?.raw != null;
+
+  const submitLanguage = () => {
+    if (!draftValid) return;
+    setLanguageMode("custom");
+    onLanguageChange(languageDraft);
+  };
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
@@ -168,9 +214,10 @@ function DefinitionBody({
             className="w-44"
             onValueChange={(value) => {
               if (value === "custom") {
-                onLanguageChange("");
+                setLanguageMode("custom");
                 return;
               }
+              setLanguageMode(value);
               onLanguageChange(value);
             }}
             options={languageOptions}
@@ -183,12 +230,17 @@ function DefinitionBody({
                 className="w-20"
                 maxLength={1}
                 onChange={(event) => setLanguageDraft(event.currentTarget.value.toUpperCase())}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  submitLanguage();
+                }}
                 placeholder="E"
                 value={languageDraft}
               />
               <SapButton
-                disabled={!draftValid || pending}
-                onClick={() => onLanguageChange(languageDraft)}
+                disabled={!draftValid}
+                onClick={submitLanguage}
                 size="sm"
                 variant="outline"
               >
@@ -215,20 +267,32 @@ function DefinitionBody({
         </SapAlert>
       ) : null}
 
-      {details && (isMessageClass ? messages.length > 0 : fields.length > 0) ? (
+      {details && (isMessageClass ? messages.length > 0 : fields.length > 0 || rows.length > 0) ? (
         <SapInput
-          aria-label={isMessageClass ? "Поиск по сообщениям" : "Поиск по полям"}
+          aria-label={
+            isMessageClass
+              ? "Поиск по сообщениям"
+              : hasRows
+                ? "Поиск по значениям"
+                : "Поиск по полям"
+          }
           onChange={(event) => {
             setFilter(event.currentTarget.value);
             setOffset(0);
           }}
-          placeholder={isMessageClass ? "Поиск по сообщениям" : "Поиск по полям"}
+          placeholder={
+            isMessageClass
+              ? "Поиск по сообщениям"
+              : hasRows
+                ? "Поиск по значениям"
+                : "Поиск по полям"
+          }
           type="search"
           value={filter}
         />
       ) : null}
 
-      {details && !isMessageClass && fields.length > 0 ? (
+      {hasFields || hasRows ? (
         <div className="flex min-w-0 items-center justify-end gap-1">
           <SapButton
             onClick={() => setLayout(layout === "table" ? "kv" : "table")}
@@ -263,82 +327,151 @@ function DefinitionBody({
               title="Сообщений нет"
             />
           )
-        ) : visibleFields.length === 0 ? (
+        ) : hasFields ? (
+          visibleFields.length === 0 ? (
+            <SapEmptyState
+              compact
+              description="Фильтр не нашёл полей в определении объекта."
+              title="Полей нет"
+            />
+          ) : layout === "table" ? (
+            <table className="w-full border-collapse text-xs">
+              <thead className="sticky top-0 bg-card text-left text-muted-foreground text-2xs">
+                <tr>
+                  <th className="px-1.5 py-1 font-medium">Поле</th>
+                  <th className="px-1.5 py-1 font-medium">Тип</th>
+                  <th className="px-1.5 py-1 font-medium">Домен</th>
+                  <th className="px-1.5 py-1 font-medium">Описание</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleFields.map((field) => (
+                  <tr className="border-border/64 border-t" key={field.fieldname}>
+                    <td className="px-1.5 py-1 font-mono">
+                      {field.keyflag === "X" ? (
+                        <span aria-label="Ключевое поле" className="mr-1 text-warning-foreground">
+                          ★
+                        </span>
+                      ) : null}
+                      {field.fieldname}
+                    </td>
+                    <td className="px-1.5 py-1 font-mono text-muted-foreground">
+                      {typedField(field)}
+                    </td>
+                    <td className="px-1.5 py-1 font-mono text-muted-foreground">
+                      {field.domname || "-"}
+                    </td>
+                    <td className="px-1.5 py-1">{field.description || "-"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <div className="flex min-w-0 flex-col gap-2">
+              {visibleFields.map((field) => (
+                <div
+                  className="min-w-0 rounded-md border border-border/64 p-1.5"
+                  key={field.fieldname}
+                >
+                  <div className="flex min-w-0 items-baseline gap-2">
+                    <span className="font-mono font-semibold text-xs">{field.fieldname}</span>
+                    <span className="font-mono text-muted-foreground text-2xs">
+                      {typedField(field)}
+                    </span>
+                    {field.keyflag === "X" ? (
+                      <span className="text-warning-foreground text-2xs">★ ключ</span>
+                    ) : null}
+                  </div>
+                  {field.description ? (
+                    <p className="mt-0.5 text-muted-foreground text-2xs">{field.description}</p>
+                  ) : null}
+                  {field.domname ? (
+                    <p className="mt-0.5 font-mono text-muted-foreground text-2xs">
+                      {`Домен ${field.domname}`}
+                    </p>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          )
+        ) : hasRows ? (
+          visibleRows.length === 0 ? (
+            <SapEmptyState
+              compact
+              description="Фильтр не нашёл значений в определении объекта."
+              title="Значений нет"
+            />
+          ) : layout === "table" ? (
+            <table className="w-full border-collapse text-xs">
+              <thead className="sticky top-0 bg-card text-left text-muted-foreground text-2xs">
+                <tr>
+                  {columns.map((column) => (
+                    <th className="px-1.5 py-1 font-medium" key={column}>
+                      {column}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {visibleRows.map((row) => (
+                  <tr
+                    className="border-border/64 border-t"
+                    key={columns.map((column) => String(row[column] ?? "")).join("|")}
+                  >
+                    {columns.map((column) => (
+                      <td className="px-1.5 py-1 font-mono" key={column}>
+                        {String(row[column] ?? "") || "-"}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <div className="flex min-w-0 flex-col gap-2">
+              {visibleRows.map((row) => (
+                <div
+                  className="min-w-0 rounded-md border border-border/64 p-1.5"
+                  key={columns.map((column) => String(row[column] ?? "")).join("|")}
+                >
+                  <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5">
+                    {columns.map((column) => (
+                      <div className="contents" key={column}>
+                        <dt className="min-w-0 pr-2 font-mono text-muted-foreground text-2xs">
+                          {column}
+                        </dt>
+                        <dd className="min-w-0 break-words font-mono text-2xs">
+                          {String(row[column] ?? "") || "-"}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              ))}
+            </div>
+          )
+        ) : hasRaw ? (
+          <pre className="min-w-0 overflow-x-auto rounded-md bg-code p-2 font-mono text-2xs">
+            {JSON.stringify(details?.raw, null, 2)}
+          </pre>
+        ) : (
           <SapEmptyState
             compact
             description={
               details
-                ? "В определении нет полей или фильтр ничего не нашёл."
+                ? "В определении нет полей, значений или необработанных данных."
                 : "Определение объекта ещё не загружено."
             }
-            title="Полей нет"
+            icon={InfoIcon}
+            title="Данных нет"
           />
-        ) : layout === "table" ? (
-          <table className="w-full border-collapse text-xs">
-            <thead className="sticky top-0 bg-card text-left text-muted-foreground text-2xs">
-              <tr>
-                <th className="px-1.5 py-1 font-medium">Поле</th>
-                <th className="px-1.5 py-1 font-medium">Тип</th>
-                <th className="px-1.5 py-1 font-medium">Домен</th>
-                <th className="px-1.5 py-1 font-medium">Описание</th>
-              </tr>
-            </thead>
-            <tbody>
-              {visibleFields.map((field) => (
-                <tr className="border-border/64 border-t" key={field.fieldname}>
-                  <td className="px-1.5 py-1 font-mono">
-                    {field.keyflag === "X" ? (
-                      <span aria-label="Ключевое поле" className="mr-1 text-warning-foreground">
-                        ★
-                      </span>
-                    ) : null}
-                    {field.fieldname}
-                  </td>
-                  <td className="px-1.5 py-1 font-mono text-muted-foreground">
-                    {typedField(field)}
-                  </td>
-                  <td className="px-1.5 py-1 font-mono text-muted-foreground">
-                    {field.domname || "-"}
-                  </td>
-                  <td className="px-1.5 py-1">{field.description || "-"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : (
-          <div className="flex min-w-0 flex-col gap-2">
-            {visibleFields.map((field) => (
-              <div
-                className="min-w-0 rounded-md border border-border/64 p-1.5"
-                key={field.fieldname}
-              >
-                <div className="flex min-w-0 items-baseline gap-2">
-                  <span className="font-mono font-semibold text-xs">{field.fieldname}</span>
-                  <span className="font-mono text-muted-foreground text-2xs">
-                    {typedField(field)}
-                  </span>
-                  {field.keyflag === "X" ? (
-                    <span className="text-warning-foreground text-2xs">★ ключ</span>
-                  ) : null}
-                </div>
-                {field.description ? (
-                  <p className="mt-0.5 text-muted-foreground text-2xs">{field.description}</p>
-                ) : null}
-                {field.domname ? (
-                  <p className="mt-0.5 font-mono text-muted-foreground text-2xs">
-                    {`Домен ${field.domname}`}
-                  </p>
-                ) : null}
-              </div>
-            ))}
-          </div>
         )}
       </div>
 
       {total > definitionPageSize ? (
         <SapPagination
-          onPageChange={(page) => setOffset(page * definitionPageSize)}
-          page={Math.floor(safeOffset / definitionPageSize)}
+          onPageChange={(next) => setOffset(pageOffset(next, definitionPageSize))}
+          page={page}
           pageCount={pageCount}
           pageSize={definitionPageSize}
           total={total}

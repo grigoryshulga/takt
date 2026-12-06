@@ -1,5 +1,5 @@
 import { SearchIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   chipQuery,
   parseRepositoryQuery,
@@ -18,6 +18,7 @@ import { SapSkeleton } from "../core/ui/SapSkeleton";
 import {
   entryFromObject,
   isDirectory,
+  pageOffset,
   repositoryPageSize,
   repositoryTypeOptions,
   type RepoEntry,
@@ -70,6 +71,7 @@ async function searchObjects(
   query: string,
   type: string,
   typeGroup: "" | RepositoryTypeGroup,
+  signal: AbortSignal,
 ): Promise<SearchObjectsResult> {
   const data = await client.request(
     "sap.repository.search",
@@ -80,7 +82,11 @@ async function searchObjects(
       ...(typeGroup ? { typeGroup } : {}),
       limit: repositoryPageSize * 10,
     },
-    { timeoutMs: 60_000, caller: { surface: "panel", contributionId: "repository" } },
+    {
+      signal,
+      timeoutMs: 60_000,
+      caller: { surface: "panel", contributionId: "repository", workspaceId },
+    },
   );
   return {
     entries: (data.objects ?? []).map(entryFromObject).filter((entry) => entry.name),
@@ -100,8 +106,23 @@ export function RepositorySearchTab({
   const [mask, setMask] = useState(initialQuery);
   const [type, setType] = useState("all");
   const [typeGroup, setTypeGroup] = useState<"" | RepositoryTypeGroup>("");
-  const [search, setSearch] = useState<SearchState>(emptySearch);
+  const [search, setSearch] = useState<SearchState>(() => ({
+    ...emptySearch,
+    pending: initialQuery.trim() !== "",
+  }));
   const [offset, setOffset] = useState(0);
+  const controllers = useRef(new Map<string, AbortController>());
+
+  const track = (key: string) => {
+    const controller = new AbortController();
+    controllers.current.get(key)?.abort();
+    controllers.current.set(key, controller);
+    return controller;
+  };
+
+  const release = (key: string, controller: AbortController) => {
+    if (controllers.current.get(key) === controller) controllers.current.delete(key);
+  };
 
   async function run(
     raw: string,
@@ -119,22 +140,16 @@ export function RepositorySearchTab({
       setType(effectiveType);
       setTypeGroup(effectiveGroup);
     }
-    setSearch((previous) =>
-      previous.pending &&
-      previous.query === effectiveQuery &&
-      previous.type === effectiveType &&
-      previous.typeGroup === effectiveGroup
-        ? previous
-        : {
-            query: effectiveQuery,
-            type: effectiveType,
-            typeGroup: effectiveGroup,
-            entries: [],
-            limitReached: false,
-            pending: true,
-            error: null,
-          },
-    );
+    const controller = track("search");
+    setSearch({
+      query: effectiveQuery,
+      type: effectiveType,
+      typeGroup: effectiveGroup,
+      entries: [],
+      limitReached: false,
+      pending: true,
+      error: null,
+    });
     setOffset(0);
     try {
       const data = await searchObjects(
@@ -143,7 +158,9 @@ export function RepositorySearchTab({
         effectiveQuery,
         effectiveType,
         effectiveGroup,
+        controller.signal,
       );
+      if (controller.signal.aborted) return;
       setSearch({
         query: effectiveQuery,
         type: effectiveType,
@@ -154,6 +171,7 @@ export function RepositorySearchTab({
         error: null,
       });
     } catch (cause) {
+      if (controller.signal.aborted) return;
       setSearch({
         query: effectiveQuery,
         type: effectiveType,
@@ -163,23 +181,28 @@ export function RepositorySearchTab({
         pending: false,
         error: errorText(cause),
       });
+    } finally {
+      release("search", controller);
     }
   }
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs the repository search requested by a SAP navigation event
   useEffect(() => {
     if (!initialQuery.trim()) return;
-    let active = true;
     const parsed = parseRepositoryQuery(initialQuery);
     const query = parsed.query.trim();
     if (!query) return;
     const effectiveType = parsed.type;
     const effectiveGroup: "" | RepositoryTypeGroup = parsed.typeGroup ?? "";
-    void searchObjects(client, workspaceId, query, effectiveType, effectiveGroup)
+    const controller = new AbortController();
+    controllers.current.get("search")?.abort();
+    controllers.current.set("search", controller);
+    void searchObjects(client, workspaceId, query, effectiveType, effectiveGroup, controller.signal)
       .then((data) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setType(effectiveType);
         setTypeGroup(effectiveGroup);
+        setMask(query);
         setSearch({
           query,
           type: effectiveType,
@@ -191,7 +214,7 @@ export function RepositorySearchTab({
         });
       })
       .catch((cause: unknown) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setSearch({
           query,
           type: effectiveType,
@@ -201,11 +224,24 @@ export function RepositorySearchTab({
           pending: false,
           error: errorText(cause),
         });
+      })
+      .finally(() => {
+        if (controllers.current.get("search") === controller) controllers.current.delete("search");
       });
     return () => {
-      active = false;
+      controller.abort();
+      if (controllers.current.get("search") === controller) controllers.current.delete("search");
     };
   }, [client, workspaceId, initialQuery]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight SAP object searches when the tab unmounts
+  useEffect(
+    () => () => {
+      for (const controller of controllers.current.values()) controller.abort();
+      controllers.current.clear();
+    },
+    [],
+  );
 
   const page = search.entries.slice(offset, offset + repositoryPageSize);
   const trimmed = mask.trim();
@@ -344,7 +380,7 @@ export function RepositorySearchTab({
         {search.entries.length > repositoryPageSize ? (
           <SapPagination
             className="mt-1"
-            onPageChange={setOffset}
+            onPageChange={(next) => setOffset(pageOffset(next, repositoryPageSize))}
             page={Math.floor(offset / repositoryPageSize)}
             pageCount={Math.ceil(search.entries.length / repositoryPageSize)}
             pageSize={repositoryPageSize}

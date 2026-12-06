@@ -34,6 +34,11 @@ export function listingKey(entry: RepoEntry | null): string {
   return entry ? JSON.stringify([entry.type, entry.name]) : "root";
 }
 
+/** Converts a 0-based `SapPagination` page index into a row offset. */
+export function pageOffset(page: number, pageSize: number): number {
+  return Math.max(0, Math.trunc(page)) * Math.max(1, Math.trunc(pageSize));
+}
+
 export function isDirectory(entry: RepoEntry | null | undefined): boolean {
   return entry?.type === "DEVC" || entry?.type === "FUGR";
 }

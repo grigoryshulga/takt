@@ -9,9 +9,10 @@ import {
   PlusIcon,
   SearchCodeIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
+import { objectTypeCode } from "../core/models";
 import type {
   Checkout,
   DiffSnapshotPayload,
@@ -27,6 +28,7 @@ import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import {
   isClassObject,
   isCustomerFunction,
+  isDirectory,
   isSourceObject,
   isTableObject,
   isUnitObject,
@@ -78,57 +80,91 @@ export function ObjectActionsFooter({
   const [checkout, setCheckout] = useState<Checkout | null>(null);
   const [pending, setPending] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const controller = useRef<AbortController | null>(null);
+  const objectType = objectTypeCode(entry.type);
+  const source = isSourceObject(entry);
+  const table = isTableObject(entry);
+  const structure = objectType === "STRU";
 
-  const run = async (key: string, task: () => Promise<void>) => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight SAP object action when the footer unmounts or the selection changes
+  useEffect(
+    () => () => {
+      controller.current?.abort();
+      controller.current = null;
+    },
+    [],
+  );
+
+  const run = async (key: string, task: (signal: AbortSignal) => Promise<void>) => {
     if (pending) return;
+    controller.current?.abort();
+    const current = new AbortController();
+    controller.current = current;
     setPending(key);
     setError(null);
     try {
-      await task();
+      await task(current.signal);
     } catch (cause) {
+      if (current.signal.aborted) return;
       setError(
         cause instanceof Error && cause.message
           ? cause.message
           : "Не удалось выполнить действие с объектом SAP.",
       );
     } finally {
-      setPending("");
+      if (controller.current === current) {
+        controller.current = null;
+        setPending("");
+      }
     }
   };
 
   const openSource = () =>
-    run("source", async () => {
+    run("source", async (signal) => {
       await client.request(
         "sap.repository.openSource",
-        { workspaceId, type: entry.type, name: entry.name },
-        { timeoutMs: 75_000, caller: { surface: "panel", contributionId: "repository" } },
+        { workspaceId, type: objectType, name: entry.name },
+        {
+          signal,
+          timeoutMs: 75_000,
+          caller: { surface: "panel", contributionId: "repository", workspaceId },
+        },
       );
     });
 
   const checkoutObject = () =>
-    run("checkout", async () => {
+    run("checkout", async (signal) => {
       setCheckout(null);
       const outcome = await client.request(
         "sap.repository.checkout",
-        { workspaceId, type: entry.type, name: entry.name },
-        { timeoutMs: 120_000, caller: { surface: "panel", contributionId: "repository" } },
+        { workspaceId, type: objectType, name: entry.name },
+        {
+          signal,
+          timeoutMs: 120_000,
+          caller: { surface: "panel", contributionId: "repository", workspaceId },
+        },
       );
+      if (signal.aborted) return;
       setCheckout(outcome);
     });
 
   const openDiff = () =>
-    run("diff", async () => {
+    run("diff", async (signal) => {
       const snapshot = await client.request(
         "sap.openDiff",
-        { workspaceId, type: entry.type, name: entry.name },
-        { timeoutMs: 120_000, caller: { surface: "panel", contributionId: "repository" } },
+        { workspaceId, type: objectType, name: entry.name },
+        {
+          signal,
+          timeoutMs: 120_000,
+          caller: { surface: "panel", contributionId: "repository", workspaceId },
+        },
       );
-      nav.openDiff(diffPayloadFromSnapshot(snapshot, entry));
+      if (signal.aborted) return;
+      nav.openDiff(diffPayloadFromSnapshot(snapshot, { type: objectType, name: entry.name }));
     });
 
   const openTable = () =>
-    run("table", async () => {
-      const structure = entry.type === "STRU";
+    run("table", async (signal) => {
       const result = await client.request(
         "sap.view.openTable",
         {
@@ -137,8 +173,13 @@ export function ObjectActionsFooter({
           mode: structure ? "struct" : "data",
           maxRows: 100,
         },
-        { timeoutMs: 120_000, caller: { surface: "panel", contributionId: "repository" } },
+        {
+          signal,
+          timeoutMs: 120_000,
+          caller: { surface: "panel", contributionId: "repository", workspaceId },
+        },
       );
+      if (signal.aborted) return;
       const document = result.document;
       if (document && "tableName" in document) {
         nav.openTable(document as TableViewDocument);
@@ -151,24 +192,21 @@ export function ObjectActionsFooter({
     });
 
   const openInspector = (viewKind: InspectorViewDocument["viewKind"]) =>
-    run(viewKind, async () => {
+    run(viewKind, async (signal) => {
+      if (signal.aborted) return;
       nav.openInspector({
         viewKind,
-        objectType: entry.type,
+        objectType,
         objectName: entry.name,
         ...(viewKind === "fm" ? { functionName: entry.name } : {}),
       });
     });
 
-  const source = isSourceObject(entry);
-  const table = isTableObject(entry);
-  const structure = entry.type === "STRU";
-
   return (
     <div className="flex shrink-0 flex-col gap-1.5 border-border/64 border-t pt-2">
       <div className="flex min-w-0 items-center gap-1.5">
-        <SapObjectIcon type={entry.type} />
-        <SapBadge variant="outline">{entry.type}</SapBadge>
+        <SapObjectIcon type={objectType} />
+        <SapBadge variant="outline">{objectType}</SapBadge>
         <span className="min-w-0 truncate font-mono font-semibold text-xs">{entry.name}</span>
         {entry.description ? (
           <span className="min-w-0 flex-1 truncate text-muted-foreground text-2xs">
@@ -229,28 +267,34 @@ export function ObjectActionsFooter({
             Черновик SE37
           </SapButton>
         ) : null}
-        <SapButton
-          disabled={Boolean(pending)}
-          onClick={() => void openInspector("whereUsed")}
-          size="xs"
-          variant="ghost"
-        >
-          <SearchCodeIcon aria-hidden />
-          Где используется
-        </SapButton>
-        <SapButton disabled={Boolean(pending)} onClick={openDiff} size="xs" variant="ghost">
-          <GitCompareArrowsIcon aria-hidden />
-          Diff SAP
-        </SapButton>
-        <SapButton
-          disabled={Boolean(pending)}
-          onClick={() => nav.openHistory({ type: entry.type, name: entry.name })}
-          size="xs"
-          variant="ghost"
-        >
-          <CalendarClockIcon aria-hidden />
-          История
-        </SapButton>
+        {isDirectory(entry) ? null : (
+          <SapButton
+            disabled={Boolean(pending)}
+            onClick={() => void openInspector("whereUsed")}
+            size="xs"
+            variant="ghost"
+          >
+            <SearchCodeIcon aria-hidden />
+            Где используется
+          </SapButton>
+        )}
+        {source ? (
+          <SapButton disabled={Boolean(pending)} onClick={openDiff} size="xs" variant="ghost">
+            <GitCompareArrowsIcon aria-hidden />
+            Diff SAP
+          </SapButton>
+        ) : null}
+        {source ? (
+          <SapButton
+            disabled={Boolean(pending)}
+            onClick={() => nav.openHistory({ type: objectType, name: entry.name })}
+            size="xs"
+            variant="ghost"
+          >
+            <CalendarClockIcon aria-hidden />
+            История
+          </SapButton>
+        ) : null}
         {source ? (
           <SapButton
             disabled={Boolean(pending)}

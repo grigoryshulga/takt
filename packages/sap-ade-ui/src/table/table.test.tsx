@@ -10,7 +10,7 @@ import {
   structureFields,
   type TableViewDocument,
 } from "../core/models";
-import { SapTablePane } from "./SapTablePane";
+import { SapTablePane, mergeQueryResult } from "./SapTablePane";
 
 function stubClient(): SapApiClient {
   const request = () => Promise.reject(new Error("RPC is unavailable in the render test"));
@@ -120,6 +120,49 @@ describe("table lane", () => {
       "AMOUNT",
     ]);
     expect(structureFields(structureDocument, "")).toHaveLength(2);
+  });
+
+  it("neutralizes each formula trigger at the start of a CSV cell", () => {
+    expect(csvCell("=SUM(A1)")).toBe("'=SUM(A1)");
+    expect(csvCell("+1")).toBe("'+1");
+    expect(csvCell("-1")).toBe("'-1");
+    expect(csvCell("@cmd")).toBe("'@cmd");
+    expect(csvCell("\t=1")).toBe("'\t=1");
+    expect(csvCell("\r=1")).toBe('"\'\r=1"');
+    for (const cell of ["=1", "+1", "-1", "@1", "\t=1", "\r=1"]) {
+      const text = csvCell(cell);
+      const body = text.startsWith('"') ? text.slice(1, -1) : text;
+      expect(body.startsWith("'")).toBe(true);
+    }
+  });
+
+  it("clears stale rows on a too-large response and preserves selected columns", () => {
+    const result: TableViewDocument = {
+      viewKind: "table",
+      tableName: "ZORDER",
+      kind: "table",
+      tooLarge: true,
+      data: undefined,
+    };
+    const merged = mergeQueryResult(tableDocument, result, ["AMOUNT"]);
+
+    expect(merged.snapshot.tooLarge).toBe(true);
+    expect(merged.snapshot.data).toBeUndefined();
+    expect(merged.columns).toEqual(["AMOUNT"]);
+    expect(merged.snapshot.tableName).toBe("ZORDER");
+  });
+
+  it("keeps requested columns when a query returns key-augmented fields", () => {
+    const result: TableViewDocument = {
+      viewKind: "table",
+      tableName: "ZORDER",
+      kind: "table",
+      data: { fields: ["ORDER_ID", "AMOUNT"], rows: [{ ORDER_ID: "1", AMOUNT: "2" }] },
+    };
+    const merged = mergeQueryResult(tableDocument, result, ["AMOUNT"]);
+
+    expect(merged.columns).toEqual(["AMOUNT"]);
+    expect(merged.snapshot.data?.rows).toHaveLength(1);
   });
 
   it("renders a structure document without a data mode switch", () => {

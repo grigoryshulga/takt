@@ -1,7 +1,7 @@
 import { ArrowLeftIcon, PlayIcon, RefreshCwIcon, SearchCodeIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SapInspectorPaneProps } from "../core/laneContracts";
-import type { InspectorViewDocument } from "../core/models";
+import { objectTypeCode, type InspectorViewDocument } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
@@ -61,6 +61,23 @@ function InspectorSession({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [reloadToken, setReloadToken] = useState(0);
+  const requestController = useRef<AbortController | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight SAP inspector navigation when the pane unmounts
+  useEffect(
+    () => () => {
+      requestController.current?.abort();
+      requestController.current = null;
+    },
+    [],
+  );
+
+  const trackRequest = () => {
+    requestController.current?.abort();
+    const controller = new AbortController();
+    requestController.current = controller;
+    return controller;
+  };
 
   const objectType = current.objectType ?? "CLAS";
   const objectName = current.objectName ?? current.functionName ?? "";
@@ -81,24 +98,94 @@ function InspectorSession({
     setError("");
   };
 
-  const openSource = async () => {
+  const openSource = async (part?: string) => {
     if (busy) return;
+    const controller = trackRequest();
     setBusy(true);
     setError("");
     try {
       await client.request(
         "sap.view.openSource",
-        { workspaceId, type: objectType, name: objectName },
-        { timeoutMs: 75_000, caller: { surface: "editor", contributionId: "sap-inspect" } },
+        {
+          workspaceId,
+          type: objectTypeCode(objectType),
+          name: objectName,
+          ...(part ? { part } : {}),
+        },
+        {
+          signal: controller.signal,
+          timeoutMs: 75_000,
+          caller: { surface: "editor", contributionId: "sap-inspect", workspaceId },
+        },
       );
     } catch (cause) {
+      if (controller.signal.aborted) return;
       setError(
         cause instanceof Error && cause.message
           ? cause.message
           : "Не удалось открыть исходник SAP.",
       );
     } finally {
-      setBusy(false);
+      if (requestController.current === controller) {
+        requestController.current = null;
+        setBusy(false);
+      }
+    }
+  };
+
+  const navigateObject = async (type: "CLAS" | "INTF", name: string) => {
+    if (busy) return;
+    const controller = trackRequest();
+    setBusy(true);
+    setError("");
+    try {
+      const result = await client.request(
+        "sap.view.classOverview",
+        { workspaceId, type, name },
+        {
+          signal: controller.signal,
+          timeoutMs: 60_000,
+          caller: { surface: "editor", contributionId: "sap-inspect", workspaceId },
+        },
+      );
+      if (controller.signal.aborted) return;
+      const document = result.document;
+      let overview = document && document.viewKind === "class" ? document.overview : undefined;
+      if (!overview) {
+        try {
+          overview = await client.request(
+            "sap.classOverview",
+            { workspaceId, type, name },
+            {
+              signal: controller.signal,
+              timeoutMs: 60_000,
+              caller: { surface: "editor", contributionId: "sap-inspect", workspaceId },
+            },
+          );
+        } catch {
+          overview = undefined;
+        }
+      }
+      if (controller.signal.aborted) return;
+      const resolvedType = overview?.objectType ? objectTypeCode(overview.objectType) : type;
+      setStack((previous) => [...previous, current].slice(-8));
+      setCurrent({
+        viewKind: "class",
+        objectType: resolvedType,
+        objectName: name,
+        ...(overview ? { overview } : {}),
+      });
+      setTab("overview");
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      setError(
+        cause instanceof Error && cause.message ? cause.message : "Не удалось прочитать класс SAP.",
+      );
+    } finally {
+      if (requestController.current === controller) {
+        requestController.current = null;
+        setBusy(false);
+      }
     }
   };
 
@@ -163,10 +250,9 @@ function InspectorSession({
         <ClassOverviewPane
           client={client}
           document={current}
-          onNavigateClass={(name) =>
-            navigate({ viewKind: "class", objectType: "CLAS", objectName: name })
-          }
-          onOpenSource={() => void openSource()}
+          key={`${workspaceId}:${objectType}:${objectName}`}
+          onNavigateObject={(type, name) => void navigateObject(type, name)}
+          onOpenSource={(part) => void openSource(part)}
           onOpenUnit={openUnit}
           reloadToken={reloadToken}
           workspaceId={workspaceId}
@@ -175,6 +261,7 @@ function InspectorSession({
         <WhereUsedPane
           client={client}
           document={current}
+          key={`${workspaceId}:${objectType}:${objectName}`}
           reloadToken={reloadToken}
           workspaceId={workspaceId}
         />
@@ -182,6 +269,7 @@ function InspectorSession({
         <AbapUnitPane
           client={client}
           document={current}
+          key={`${workspaceId}:${objectType}:${objectName}`}
           reloadToken={reloadToken}
           workspaceId={workspaceId}
         />
@@ -189,6 +277,7 @@ function InspectorSession({
         <FmDiagnosticsPane
           client={client}
           document={current}
+          key={`${workspaceId}:${current.functionName ?? objectName}`}
           nav={nav}
           reloadToken={reloadToken}
           workspaceId={workspaceId}

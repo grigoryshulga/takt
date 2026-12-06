@@ -11,8 +11,12 @@ export interface TableRowDrawerProps {
 }
 
 export function TableRowDrawer({ snapshot, row, onClose }: TableRowDrawerProps) {
-  const [copied, setCopied] = useState<"" | "abap" | "tsv">("");
+  const [copied, setCopied] = useState<{
+    readonly row: Readonly<Record<string, unknown>>;
+    readonly kind: "abap" | "tsv";
+  } | null>(null);
   const fields = returnedFields(snapshot);
+  const copiedKind = copied?.row === row ? copied.kind : "";
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the row drawer from a global Escape key listener while it is mounted
   useEffect(() => {
@@ -25,14 +29,14 @@ export function TableRowDrawer({ snapshot, row, onClose }: TableRowDrawerProps) 
 
   const copyAbap = async () => {
     const ok = await copyToClipboard(abapRowValue(fields, row));
-    setCopied(ok ? "abap" : "");
+    setCopied(ok ? { row, kind: "abap" } : null);
   };
 
   const copyTsv = async () => {
     const ok = await copyToClipboard(
       fields.map((field) => String(row[field.fieldname] ?? "")).join("\t"),
     );
-    setCopied(ok ? "tsv" : "");
+    setCopied(ok ? { row, kind: "tsv" } : null);
   };
 
   return (
@@ -63,10 +67,10 @@ export function TableRowDrawer({ snapshot, row, onClose }: TableRowDrawerProps) 
       <div className="flex min-w-0 items-center justify-end gap-1">
         <SapButton onClick={() => void copyAbap()} size="xs" variant="ghost">
           <BracesIcon aria-hidden />
-          {copied === "abap" ? "ABAP скопирован" : "ABAP VALUE"}
+          {copiedKind === "abap" ? "ABAP скопирован" : "ABAP VALUE"}
         </SapButton>
         <SapButton onClick={() => void copyTsv()} size="xs" variant="outline">
-          {copied === "tsv" ? "Строка скопирована" : "Копировать TSV"}
+          {copiedKind === "tsv" ? "Строка скопирована" : "Копировать TSV"}
         </SapButton>
       </div>
     </aside>
