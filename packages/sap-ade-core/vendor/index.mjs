@@ -1,0 +1,260 @@
+import { resolveCoreConfig } from './config.mjs'
+import { saveDiffSnapshot } from './git/diff.mjs'
+import { createAgentMcpLifecycle, listAgentTools, resultContent } from './mcp/agent-mcp.mjs'
+import { createAgentTools } from './mcp/agent-tools.mjs'
+import { createMethodPublisher } from './publish/method-publish.mjs'
+import { createSourcePublisher } from './publish/source-publish.mjs'
+import { bindCredentialSnapshots, sweepCredentialSnapshotsOnStartup } from './sap/sap-credential-snapshots.mjs'
+import { createSapOperations } from './sap/sap-operations.mjs'
+import {
+  bindSapAdapterConfig, clearSapCatalogCache, disposeSapPool, withSapOperations, writeSapMethod, writeSapSourceFile
+} from './sap/sap.mjs'
+import { createReviewProvenance, staleReview } from './sap/review-provenance.mjs'
+import { storageKey } from './sap/sap-route.mjs'
+import { createObjectHistory } from './views/object-history.mjs'
+import { createRepositoryReader } from './views/repository.mjs'
+import { createTaskClosure } from './views/task-close.mjs'
+import { createTransportReader } from './views/transport-reader.mjs'
+import { createViewDocuments } from './views/view-documents.mjs'
+import { createWorktreeContext } from './runtime/context.mjs'
+import { createInspectorViews } from './runtime/inspector-views.mjs'
+import { createLocalPublishReviews } from './runtime/local-publish-reviews.mjs'
+import { createOperationsBridge } from './runtime/operations-bridge.mjs'
+import { createRepositoryReads } from './runtime/repository-reads.mjs'
+import { createCallerGuards, createMutationQueue, createRpcRegistrar } from './runtime/rpc.mjs'
+import { createSettings } from './runtime/settings.mjs'
+import { createStatusBar, registerStatusNavigation } from './runtime/status-navigation.mjs'
+import { createTransportCheckout, registerWorktreeAndTransportHandlers } from './runtime/worktree-transports.mjs'
+
+export { DEFAULT_CORE_CONFIG, ORCA_COMPAT_CONFIG, resolveCoreConfig } from './config.mjs'
+export { reviewOutcomeState } from './runtime/rpc.mjs'
+export { findFocusedWorkspace, storageKey } from './runtime/context.mjs'
+export const coreVersion = '0.5.0'
+
+function errorText(error) {
+  return error instanceof Error ? error.message : 'Операция SAP не выполнена.'
+}
+
+export function createSapAdeCore({ ports, config, mcpLauncher } = {}) {
+  if (!ports) throw new Error('createSapAdeCore requires the seven host ports.')
+  const cfg = resolveCoreConfig(config)
+  // Bind the host singleton configuration before any SAP adapter or credential
+  // snapshot call so ORCA_COMPAT_CONFIG and DEFAULT_CORE_CONFIG both follow it.
+  bindCredentialSnapshots(cfg)
+  bindSapAdapterConfig(cfg)
+  const ready = sweepCredentialSnapshotsOnStartup((message) => ports.events.log(message), cfg)
+  let refreshStatusBar = () => Promise.resolve()
+  const serialize = createMutationQueue(() => refreshStatusBar())
+  const { handle, methods } = createRpcRegistrar({ ui: ports.ui, serialize })
+  const guards = createCallerGuards(cfg.hostName)
+  const settings = createSettings({ ports, config: cfg, handle, bindingKey: storageKey })
+  const ctx = createWorktreeContext({ ports, config: cfg, settings })
+  const openEditor = (workspaceId, path) => ports.editor.openSapView({ workspaceId, viewKind: 'diff', snapshotPath: path })
+  const reviews = createReviewProvenance({ requireBoundFocus: ctx.requireBoundFocus, openEditor })
+  const views = createViewDocuments({
+    openEditor: (workspaceId, path, meta = {}) => ports.editor.openSapView({
+      workspaceId,
+      viewKind: meta.editorId === 'sap-table' ? 'table' : 'inspector',
+      viewId: meta.viewId,
+      snapshotPath: path,
+      document: meta.document
+    }),
+    config: cfg
+  })
+
+  async function panelReview(input, kind, signal) {
+    guards.requireConfirmation(input)
+    const review = reviews.find(input)
+    if (review.action.kind !== kind || review.action.id !== input.id ||
+        review.action.previewId !== input.previewId) throw staleReview()
+    guards.requireCompleteReview(review)
+    await reviews.verifyPanel(review, signal)
+    return review
+  }
+
+  // A host resolver that exists owns the workspace-id format completely: a
+  // malformed identity must not fall back to the untrusted GUI hostId.
+  const resolveWorkspaceHost = ports.workspace.resolveWorkspaceHost
+    ? (context) => ports.workspace.resolveWorkspaceHost(context)
+    : undefined
+  const operations = createSapOperations({
+    storage: ports.storage,
+    listWorkspaces: () => ports.workspace.listWorkspaces(),
+    resolveWorkspaceHost,
+    verifyLocalSource: (context, localSource, signal) =>
+      sourcePublisher.inspectFile({ ...localSource, workspaceId: context.workspace.id }, signal),
+    onLocalSourceConfirmed: ({ context, plan, args, result, receipt }) => sourcePublisher.recordConfirmed({
+      context, workspaceId: context.workspace.id, path: plan.localSource.path, transport: plan.localSource.transport,
+      type: plan.localSource.type, name: plan.localSource.name, source: args.source, etag: result.etag,
+      baselineSha: plan.localSource.baselineSha, fileDigest: plan.localSource.fileDigest,
+      sourceHash: plan.localSource.sourceHash, operationId: receipt?.id ?? plan.id,
+      task: receipt?.task ?? result.task ?? result.write?.task ?? null
+    }),
+    session: (context, signal, action, writeTool, options) => withSapOperations(context, signal, (session) => action({
+      ...session,
+      async call(name, args, beforeSend) {
+        if (name === writeTool) await ctx.verifyOperationWrite(context, name, args, session.signal)
+        await beforeSend?.(session.signal)
+        return session.call(name, args)
+      }
+    }), writeTool, options),
+    config: cfg
+  })
+  const operationChanged = (workspaceId) => ports.ui.postEvent('sap.operations.changed', { workspaceId })
+  const bindingChanged = (workspaceId) => ports.ui.postEvent('sap.binding.changed', { workspaceId })
+  const guardedSourceWrite = (write) => (context, args, signal, beforeSend) => write(context, args, signal, async (stop, call) => {
+    await operations.assertCanWrite(context)
+    stop.throwIfAborted()
+    return beforeSend(stop, call)
+  })
+
+  async function openDiffSnapshot(workspaceId, context, target, diff, signal) {
+    await ctx.requireSapFocus(workspaceId)
+    signal?.throwIfAborted()
+    const { path } = await saveDiffSnapshot(context.workspace.path, target, context.profile, diff, signal, {}, cfg)
+    await ctx.requireSapFocus(workspaceId)
+    signal?.throwIfAborted()
+    await openEditor(workspaceId, path)
+    return { path }
+  }
+
+  const transports = createTransportReader({
+    storage: ports.storage,
+    loadBoundContext: ctx.boundTransport,
+    requireFocus: ctx.requireSapFocus
+  })
+  const checkout = createTransportCheckout({ storage: ports.storage, config: cfg, context: ctx, transports, operations, openDiffSnapshot })
+  const repository = createRepositoryReader({ loadContext: ctx.active, requireFocus: ctx.requireSapFocus })
+  const agentRepository = createRepositoryReader({ loadContext: ctx.loadAgentContext, requireFocus: ctx.readAgentScope })
+  const history = createObjectHistory({
+    loadContext: ctx.active, requireFocus: ctx.requireSapFocus,
+    openEditor: (workspaceId, path) => path.endsWith('.abap')
+      ? ports.editor.openLocalFile(workspaceId, path, { readonly: true })
+      : openEditor(workspaceId, path),
+    config: cfg
+  })
+  const publisher = createMethodPublisher({
+    loadContext: ctx.active, requireFocus: ctx.requireSapFocus, storage: ports.storage,
+    writeSap: guardedSourceWrite(writeSapMethod), config: cfg
+  })
+  const sourcePublisher = createSourcePublisher({
+    loadContext: ctx.active, requireFocus: ctx.requireSapFocus, storage: ports.storage,
+    writeSap: guardedSourceWrite(writeSapSourceFile), config: cfg
+  })
+  // Agent proposals keep their registered worktree scope without depending on
+  // GUI focus. Resolve the current binding for every call so a reconnect after
+  // rebinding the same path cannot reuse the previous profile.
+  const agentSourceInspector = (scope) => createSourcePublisher({
+    loadContext: async () => ctx.loadAgentContext(scope),
+    requireFocus: async () => { await ctx.readAgentScope(scope) },
+    storage: ports.storage, config: cfg
+  })
+  const closure = createTaskClosure({
+    storage: ports.storage, load: ctx.active, requireFocus: ctx.requireSapFocus,
+    methods: publisher, sources: sourcePublisher, operations
+  })
+
+  const rollbackPreviews = new Map()
+  const preparedAgentReviews = new Map()
+  const navigation = new Map()
+  const statusBar = createStatusBar({ ports, ctx, operations, publisher })
+  refreshStatusBar = statusBar.refreshStatusBar
+
+  function removal(id) {
+    closure.reset(id)
+    rollbackPreviews.delete(id)
+    reviews.resetWorkspace(id)
+    views.resetWorkspace(id)
+    preparedAgentReviews.delete(id)
+    operations.resetWorkspace(id)
+    return serialize(async () => {
+      operations.resetWorkspace(id)
+      publisher.resetWorkspace(id)
+      sourcePublisher.resetWorkspace(id)
+      const saved = await ports.storage.get(storageKey(id))
+      if (saved?.profile) await transports.removeWorkspace(id, saved)
+      ports.ui.postEvent('sap.operations.changed', { workspaceId: id, removed: true })
+    }).catch((error) => ports.events.log(errorText(error)))
+  }
+
+  registerWorktreeAndTransportHandlers({
+    ports, config: cfg, handle, context: ctx, settings, operations, transports, checkout,
+    reviews, views, preparedAgentReviews, bindingChanged, openDiffSnapshot, guards,
+    publisher, sourcePublisher
+  })
+  const operationsBridge = createOperationsBridge({
+    ports, config: cfg, handle, guards, ctx, operations, reviews, operationChanged, panelReview
+  })
+  const repositoryReads = createRepositoryReads({
+    ports, config: cfg, handle, ctx, repository, history, reviews, checkout
+  })
+  createInspectorViews({
+    ports, config: cfg, handle, guards, ctx, views, operations,
+    openOperationDiff: operationsBridge.openOperationDiff
+  })
+  createLocalPublishReviews({
+    ports, config: cfg, handle, guards, ctx, settings, operations, publisher, sourcePublisher,
+    repository: repositoryReads, reviews, rollbackPreviews, preparedAgentReviews,
+    openOperationDiff: operationsBridge.openOperationDiff,
+    confirmOperation: operationsBridge.confirmOperation,
+    dismissOperation: operationsBridge.dismissOperation,
+    panelReview
+  })
+  const statusNavigation = registerStatusNavigation({
+    ports, config: cfg, handle, ctx, closure, navigation, removal, refreshStatusBar
+  })
+
+  function notifyApproval(body) {
+    void Promise.resolve().then(() => ports.ui.notify({ title: 'SAP Worktree · Подтверждения', body })).catch(() => {})
+  }
+  const agentTools = createAgentTools({
+    ports, context: ctx, settings, operations: {
+      ...operations,
+      prepare: (context, request, signal, notify = true) => operations.prepare(context, request, signal,
+        notify ? () => notifyApproval('Агент подготовил план изменения SAP. Откройте вкладку «Подтверждения».') : undefined)
+    }, transports, agentRepository, publisher, checkout, serialize, operationChanged, config: cfg,
+    inspectSourceFile: async (scope, input, signal) =>
+      agentSourceInspector(scope).inspectFile({ ...input, workspaceId: scope.workspaceId }, signal),
+    notifyApproval
+  })
+  const notifiedRequests = new Set()
+  async function callAgent(scope, tool, input, signal) {
+    if (tool !== 'sap_request_transport' && tool !== 'sap_request_approval') return agentTools.call(scope, tool, input, signal)
+    const saved = await ports.storage.get(storageKey(scope.workspaceId))
+    const result = await agentTools.call(scope, tool, input, signal)
+    if (!saved?.agentRequests?.some(({ id }) => id === result.id) && !notifiedRequests.has(result.id)) {
+      notifiedRequests.add(result.id)
+      if (notifiedRequests.size > 100) notifiedRequests.delete(notifiedRequests.values().next().value)
+      notifyApproval(tool === 'sap_request_transport'
+        ? 'Агент предложил создать запрос CTS. Откройте вкладку «Подтверждения».'
+        : 'Агент подготовил изменение метода. Откройте вкладку «Подтверждения».')
+    }
+    return result
+  }
+
+  const actions = {
+    open: (root) => ctx.openAgentScope(root),
+    call: callAgent,
+    timeoutMs: async () => settings.timeoutMs(await settings.load()),
+    listTools: () => listAgentTools(),
+    formatResult: resultContent
+  }
+  const lifecycle = ports.settings.supportsWatch === true
+    ? createAgentMcpLifecycle({ ports, config: cfg, actions, launcher: mcpLauncher })
+    : null
+  const stopAgentMcp = lifecycle?.start()
+
+  void refreshStatusBar()
+
+  return {
+    ready,
+    rpcMethods: [...methods],
+    agentMcp: actions,
+    async dispose() {
+      statusNavigation.dispose()
+      await stopAgentMcp?.()
+      await disposeSapPool()
+      clearSapCatalogCache()
+    }
+  }
+}
