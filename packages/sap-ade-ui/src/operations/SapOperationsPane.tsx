@@ -7,7 +7,6 @@ import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapTabs } from "../core/ui/SapTabs";
-import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { BridgeStatusCard } from "./BridgeStatusCard";
 import { OperationsCatalogTab } from "./OperationsCatalogTab";
 import { OperationsPlansTab } from "./OperationsPlansTab";
@@ -142,7 +141,7 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
 
   if (!props.workspace) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col" hidden={!props.visible}>
+      <div className="flex min-h-0 flex-1 flex-col bg-background" hidden={!props.visible}>
         <SapEmptyState
           description="Привяжите worktree к профилю SAP, чтобы готовить запросы и планы изменений."
           icon={WorkflowIcon}
@@ -164,15 +163,11 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
   const pendingPlans = plans?.filter((plan) => plan.state === "pending").length ?? 0;
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col" hidden={!props.visible}>
-      <div className="flex shrink-0 items-center gap-1.5 border-border/64 border-b px-2 py-1.5">
-        <span className="min-w-0 flex-1 truncate font-semibold text-xs">Операции SAP</span>
-        <SapTargetBadge profile={props.workspace.profile} />
-        {props.workspace.agentRequests?.length ? (
-          <SapBadge variant="outline">{props.workspace.agentRequests.length} агент</SapBadge>
-        ) : null}
-      </div>
-      <div className="shrink-0 border-border/64 border-b px-1 py-0.5">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" hidden={!props.visible}>
+      <div
+        className="flex shrink-0 items-center justify-between gap-2 border-border/60 border-b bg-background px-2.5 py-1.5"
+        data-surface-subheader
+      >
         <SapTabs
           ariaLabel="Операции SAP"
           items={[
@@ -185,10 +180,15 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
           size="sm"
           value={tab}
         />
+        {props.workspace.agentRequests?.length ? (
+          <SapBadge className="shrink-0 tabular-nums" size="sm" variant="outline">
+            {props.workspace.agentRequests.length} агент
+          </SapBadge>
+        ) : null}
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {loadError ? (
-          <div className="shrink-0 p-2">
+          <div className="flex shrink-0 items-center gap-2 border-border/50 border-b bg-error-surface px-2.5 py-1.5">
             <SapButton
               onClick={() => {
                 if (catalog === null) loadCatalog();
@@ -199,7 +199,9 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
             >
               Повторить
             </SapButton>
-            <span className="ml-2 text-error-foreground text-xs">{loadError}</span>
+            <span className="min-w-0 flex-1 truncate text-error-foreground text-xs">
+              {loadError}
+            </span>
           </div>
         ) : null}
         {tab === "catalog" ? (
@@ -226,7 +228,7 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
         ) : tab === "recovery" ? (
           <OperationsRecoveryTab client={props.client} workspaceId={props.workspaceId} />
         ) : (
-          <div className="min-h-0 flex-1 overflow-y-auto p-2">
+          <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
             <BridgeStatusCard
               client={props.client}
               onOpenDiff={(payload) => props.nav.openDiff(payload)}

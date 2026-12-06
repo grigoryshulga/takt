@@ -16,10 +16,10 @@ import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCollapsible } from "../core/ui/SapCollapsible";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
+import { SapField, SapSearchInput } from "../core/ui/SapInput";
 import { SapPagination } from "../core/ui/SapPagination";
-import { SapSearchInput } from "../core/ui/SapInput";
 import { SapSelect } from "../core/ui/SapSelect";
-import { SapField } from "../core/ui/SapInput";
+import { SapTabs } from "../core/ui/SapTabs";
 import { cn } from "../core/ui/cn";
 import { SchemaArgumentForm } from "./SchemaArgumentForm";
 import { operationErrorMessage as errorMessage } from "./errorText";
@@ -52,7 +52,7 @@ function CodeBlock({
   return (
     <pre
       className={cn(
-        "max-h-72 min-w-0 overflow-auto rounded-lg border border-border bg-muted/40 p-2 font-mono text-2xs leading-5",
+        "max-h-72 min-w-0 overflow-auto rounded-lg border border-border/60 bg-code p-2.5 font-mono text-2xs leading-5 tabular-nums",
         className,
       )}
     >
@@ -72,12 +72,12 @@ function OperationResult({ name, data }: { readonly name: string; readonly data:
       {removedColumns.length > 0 ? (
         <SapAlert title="Будут удалены столбцы DDIC" tone="danger">
           При активации данные в этих столбцах могут быть потеряны.
-          <CodeBlock className="mt-1" code={removedColumns.join("\n")} />
+          <CodeBlock className="mt-1.5" code={removedColumns.join("\n")} />
         </SapAlert>
       ) : null}
       {diff ? (
-        <div className="flex min-w-0 flex-col gap-1">
-          <span className="font-medium text-xs">Diff SAP · {name}</span>
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <span className="font-medium text-foreground text-xs">Diff SAP · {name}</span>
           <CodeBlock code={chunks[active] ?? ""} />
           {chunks.length > 1 ? (
             <SapPagination onPageChange={setPage} page={active} pageCount={chunks.length} />
@@ -172,38 +172,29 @@ export function OperationsCatalogTab({
   }
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
-      <div className="flex min-w-0 items-center gap-1">
-        <SapButton
-          aria-pressed={group === "read"}
-          onClick={() => {
-            setGroup("read");
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-y-auto p-2.5">
+      <div className="flex min-w-0 items-center">
+        <SapTabs
+          ariaLabel="Группа операций"
+          className="rounded-lg bg-input/40"
+          items={[
+            { id: "read", label: "Чтение и проверка" },
+            { id: "write", label: "Изменения с подтверждением" },
+          ]}
+          onValueChange={(id) => {
+            setGroup(id as ToolGroup);
             setDraft(emptyDraft);
             setResult(null);
             setError("");
           }}
           size="sm"
-          variant={group === "read" ? "secondary" : "ghost"}
-        >
-          Чтение и проверка
-        </SapButton>
-        <SapButton
-          aria-pressed={group === "write"}
-          onClick={() => {
-            setGroup("write");
-            setDraft(emptyDraft);
-            setResult(null);
-            setError("");
-          }}
-          size="sm"
-          variant={group === "write" ? "secondary" : "ghost"}
-        >
-          Изменения с подтверждением
-        </SapButton>
+          value={group}
+        />
       </div>
 
       <SapSearchInput
         aria-label="Поиск операции"
+        className="h-7 rounded-md text-xs sm:h-7"
         onChange={(event) => setQuery(event.currentTarget.value)}
         placeholder="Поиск по названию или ID"
         value={query}
@@ -212,6 +203,7 @@ export function OperationsCatalogTab({
       <SapField hint={`${available.length} из ${catalog.length} операций`} label="Операция SAP">
         <SapSelect
           ariaLabel="Операция SAP"
+          className="[&_select]:h-7 [&_select]:rounded-md [&_select]:text-xs"
           disabled={busy}
           onValueChange={(name) => {
             setDraft({ ...emptyDraft, name });
@@ -228,9 +220,9 @@ export function OperationsCatalogTab({
       </SapField>
 
       {selected ? (
-        <>
-          <div className="flex min-w-0 items-center gap-1">
-            <SapBadge variant={isReadTool(selected) ? "outline" : "warning"}>
+        <div className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-border/60 bg-card/40 p-3">
+          <div className="flex min-w-0 items-center gap-1.5 border-border/50 border-b pb-2">
+            <SapBadge size="sm" variant={isReadTool(selected) ? "outline" : "warning"}>
               {isReadTool(selected) ? "Чтение и проверка" : "Изменение с подтверждением"}
             </SapBadge>
             <span className="min-w-0 truncate font-mono text-2xs text-muted-foreground">
@@ -247,10 +239,12 @@ export function OperationsCatalogTab({
             tool={selected}
           />
           <SapCollapsible title="Документация операции">
-            <p className="text-sm">{selected.description}</p>
-            <CodeBlock code={JSON.stringify(selected.inputSchema, null, 2)} />
+            <div className="flex min-w-0 flex-col gap-2">
+              <p className="text-muted-foreground text-xs">{selected.description}</p>
+              <CodeBlock code={JSON.stringify(selected.inputSchema, null, 2)} />
+            </div>
           </SapCollapsible>
-          <div className="flex justify-end">
+          <div className="flex justify-end border-border/50 border-t pt-2">
             <SapButton
               disabled={busy}
               loading={busy}
@@ -262,7 +256,7 @@ export function OperationsCatalogTab({
               {isReadTool(selected) ? "Выполнить" : "Подготовить план"}
             </SapButton>
           </div>
-        </>
+        </div>
       ) : (
         <SapEmptyState
           compact

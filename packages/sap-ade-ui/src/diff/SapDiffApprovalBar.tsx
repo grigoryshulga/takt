@@ -1,12 +1,15 @@
-import { CheckCircle2Icon, ShieldAlertIcon } from "lucide-react";
+import { CheckCircle2Icon, PackageIcon, ShieldAlertIcon } from "lucide-react";
 import { useState } from "react";
 import type { DiffApproval } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
-import { SapCard } from "../core/ui/SapCard";
-import { SapKeyValue } from "../core/ui/SapKeyValue";
-import type { DiffGateDecision, DiffProvenanceOutcome } from "./useDiffProvenance";
+import { cn } from "../core/ui/cn";
+import type {
+  DiffGateDecision,
+  DiffProvenanceOutcome,
+  DiffProvenanceStatus,
+} from "./useDiffProvenance";
 
 const kindLabels: Readonly<Record<DiffApproval["kind"], string>> = {
   method: "Метод класса",
@@ -26,6 +29,7 @@ export interface SapDiffApprovalBarProps {
   readonly gate: DiffGateDecision;
   readonly message: string;
   readonly outcome: DiffProvenanceOutcome | null;
+  readonly status?: DiffProvenanceStatus | undefined;
   readonly busy: boolean;
   readonly stale: boolean;
   readonly uncertain: boolean;
@@ -38,43 +42,133 @@ export function SapDiffApprovalBar({
   gate,
   message,
   outcome,
+  status,
   busy,
   stale,
   uncertain,
   onApprove,
   onReject,
 }: SapDiffApprovalBarProps) {
-  const [confirmReject, setConfirmReject] = useState(false);
   const tone = approval?.environmentTone ?? "neutral";
   const prd = tone === "prd";
+  const destructive = prd || Boolean(approval?.destructiveWarning);
+  const errorSignal = busy
+    ? null
+    : outcome?.tone === "danger"
+      ? `outcome:${outcome.message}`
+      : status === "error" && message
+        ? `status:${message}`
+        : null;
+  const [seenError, setSeenError] = useState<string | null>(null);
+  const [wiggling, setWiggling] = useState(false);
+
+  if (seenError !== errorSignal) {
+    setSeenError(errorSignal);
+    if (errorSignal !== null) setWiggling(true);
+  }
+
+  const progressTone =
+    outcome?.tone === "success"
+      ? "success"
+      : outcome?.tone === "warning"
+        ? "warning"
+        : outcome?.tone === "danger" || status === "error"
+          ? "danger"
+          : undefined;
+  const showProgress = busy || outcome !== null || status === "error";
+
   return (
-    <SapCard className="shrink-0" padding="sm" tone={prd ? "danger" : "default"}>
+    <div
+      className={cn(
+        "surface-glass relative shrink-0 border-border/60 border-t bg-card/85 px-3 py-2.5 text-card-foreground",
+        destructive && "border-t-2 border-t-error/70",
+        wiggling && "sap-approval-wiggle motion-reduce:animate-none",
+      )}
+      data-destructive={Boolean(approval?.destructiveWarning)}
+      data-slot="sap-diff-approval-bar"
+      data-tone={tone}
+      onAnimationEnd={() => setWiggling(false)}
+    >
+      {showProgress ? (
+        <div
+          aria-label="Ход подтверждения в SAP"
+          aria-valuemax={100}
+          aria-valuemin={0}
+          aria-valuenow={busy ? 66 : 100}
+          className="sap-progress-track absolute inset-x-0 top-0 h-0.5 overflow-hidden bg-border/60"
+          role="progressbar"
+        >
+          <div
+            className={cn(
+              "sap-progress-fill h-full transition-[width] duration-200 ease-out motion-reduce:transition-none",
+              busy ? "w-2/3 animate-pulse motion-reduce:animate-none" : "w-full",
+              progressTone === "success"
+                ? "bg-success"
+                : progressTone === "warning"
+                  ? "bg-warning"
+                  : progressTone === "danger"
+                    ? "bg-error"
+                    : destructive
+                      ? "bg-error"
+                      : "bg-primary",
+            )}
+            data-progress-tone={progressTone}
+          />
+        </div>
+      ) : null}
+
       <div className="flex min-w-0 flex-col gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <SapBadge
+            size="sm"
             variant={
               prd ? "error" : tone === "qas" ? "warning" : tone === "dev" ? "success" : "outline"
             }
           >
             {toneLabels[tone]}
           </SapBadge>
-          {approval ? <SapBadge variant="outline">{kindLabels[approval.kind]}</SapBadge> : null}
-          <span className="min-w-0 flex-1 truncate font-medium text-sm">
+          {approval ? (
+            <SapBadge size="sm" variant="outline">
+              {kindLabels[approval.kind]}
+            </SapBadge>
+          ) : null}
+          <span className="min-w-0 truncate font-medium text-foreground text-xs">
             {approval?.systemLabel ?? "Подтверждение SAP"}
           </span>
-          {stale ? <SapBadge variant="warning">Устарело</SapBadge> : null}
-          {uncertain ? <SapBadge variant="error">Требуется сверка</SapBadge> : null}
+          {approval?.transport ? (
+            <SapBadge className="font-mono tabular-nums" size="sm" variant="outline">
+              <PackageIcon aria-hidden />
+              {approval.transport}
+            </SapBadge>
+          ) : null}
+          {approval?.syntaxSummary ? (
+            <span className="min-w-0 truncate text-2xs text-muted-foreground">
+              {approval.syntaxSummary}
+            </span>
+          ) : null}
+          <span className="ml-auto flex shrink-0 items-center gap-1">
+            {stale ? (
+              <SapBadge size="sm" variant="warning">
+                Устарело
+              </SapBadge>
+            ) : null}
+            {uncertain ? (
+              <SapBadge size="sm" variant="error">
+                Требуется сверка
+              </SapBadge>
+            ) : null}
+          </span>
         </div>
 
         {prd ? (
-          <SapAlert title="Целевая система PRD" tone="danger">
+          <SapAlert className="px-2.5 py-1.5 text-xs" title="Целевая система PRD" tone="danger">
             Изменения будут записаны в продуктивную систему {approval?.systemLabel ?? ""}. Проверьте
             каждый файл и транспорт перед подтверждением.
           </SapAlert>
         ) : null}
 
         {approval?.destructiveWarning ? (
-          <SapAlert title="Опасное изменение" tone="warning">
+          <SapAlert className="px-2.5 py-1.5 text-xs" title="Опасное изменение" tone="warning">
             <span className="flex items-start gap-1.5">
               <ShieldAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
               <span>{approval.destructiveWarning}</span>
@@ -82,79 +176,79 @@ export function SapDiffApprovalBar({
           </SapAlert>
         ) : null}
 
-        {approval ? (
-          <SapKeyValue
-            dense
-            items={[
-              { label: "Транспорт", mono: true, value: approval.transport || "-" },
-              { label: "Синтаксис", value: approval.syntaxSummary ?? "-" },
-            ]}
-          />
-        ) : null}
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+            <SapButton
+              disabled={!gate.canReject || busy || uncertain}
+              onClick={onReject}
+              size="sm"
+              variant="ghost"
+            >
+              Отклонить
+            </SapButton>
+            {outcome ? (
+              <span
+                aria-live="polite"
+                className={cn(
+                  "inline-flex min-w-0 items-center gap-1.5 font-medium text-xs",
+                  outcome.tone === "success"
+                    ? "text-success-foreground"
+                    : outcome.tone === "warning"
+                      ? "text-warning-foreground"
+                      : "text-error-foreground",
+                )}
+              >
+                {outcome.tone === "success" ? (
+                  <span aria-hidden className="inline-flex shrink-0 text-success-foreground">
+                    <svg className="size-4" fill="none" viewBox="0 0 16 16">
+                      <path
+                        className="sap-approval-swoosh motion-reduce:animate-none"
+                        d="M3.2 8.4L6.5 11.6L12.8 4.8"
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="1.75"
+                      />
+                    </svg>
+                  </span>
+                ) : null}
+                <span className="min-w-0 break-words">{outcome.message}</span>
+              </span>
+            ) : message ? (
+              <p
+                aria-live="polite"
+                className={cn(
+                  "min-w-0 break-words text-xs",
+                  status === "error"
+                    ? "font-medium text-error-foreground"
+                    : uncertain || stale
+                      ? "text-warning-foreground"
+                      : "text-muted-foreground",
+                )}
+              >
+                {message}
+              </p>
+            ) : null}
+          </div>
 
-        {outcome ? (
-          <SapAlert
-            tone={
-              outcome.tone === "success"
-                ? "success"
-                : outcome.tone === "warning"
-                  ? "warning"
-                  : "danger"
-            }
-          >
-            {outcome.message}
-          </SapAlert>
-        ) : message ? (
-          <p aria-live="polite" className="text-muted-foreground text-xs">
-            {message}
-          </p>
-        ) : null}
-
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <SapButton
             disabled={!gate.canApprove || busy}
             loading={busy}
             onClick={onApprove}
             size="sm"
-            variant="default"
+            variant={destructive ? "destructive" : "default"}
           >
             <CheckCircle2Icon aria-hidden />
             Подтвердить в SAP
           </SapButton>
-          {confirmReject ? (
-            <>
-              <SapButton
-                disabled={!gate.canReject || busy}
-                onClick={() => {
-                  setConfirmReject(false);
-                  onReject();
-                }}
-                size="sm"
-                variant="destructive"
-              >
-                Отклонить план
-              </SapButton>
-              <SapButton onClick={() => setConfirmReject(false)} size="sm" variant="ghost">
-                Отмена
-              </SapButton>
-            </>
-          ) : (
-            <SapButton
-              disabled={!gate.canReject || busy || uncertain}
-              onClick={() => setConfirmReject(true)}
-              size="sm"
-              variant="destructive-outline"
-            >
-              Отклонить…
-            </SapButton>
-          )}
         </div>
+
         {!approval ? (
-          <p className="text-muted-foreground text-2xs">
+          <p className="text-2xs text-muted-foreground">
             Для этого снимка нет подтверждаемого действия. Изменения можно только просмотреть.
           </p>
         ) : null}
       </div>
-    </SapCard>
+    </div>
   );
 }

@@ -5,13 +5,17 @@ import { cn } from "../core/ui/cn";
 
 const diffThemes: ThemesType = {
   dark: "pierre-dark",
-  light: "github-light-high-contrast",
+  light: "pierre-light",
 };
 
 const diffUnsafeCss = `
 :host {
   --diffs-bg: var(--code-background, var(--background));
   --diffs-fg: var(--code-foreground, var(--foreground));
+  --diffs-font-family: var(--font-mono);
+  --diffs-header-font-family: var(--font-sans);
+  --diffs-font-size: 12.5px;
+  --diffs-line-height: 20px;
 }
 [data-code]:focus-visible {
   outline: 2px solid var(--ring);
@@ -98,7 +102,7 @@ function DiffRow({ baseOptions, file, hidden, index, onRenderedPath }: DiffRowPr
   );
   return (
     <section
-      className="min-w-0 overflow-hidden rounded-lg border border-border bg-card"
+      className="min-w-0 overflow-hidden rounded-lg border border-border/60 bg-code"
       hidden={hidden}
       id={`sap-diff-file-${index}`}
     >
@@ -176,10 +180,10 @@ export function SapDiffCodeView({
 
   return (
     <div
-      className={cn("flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-2", className)}
+      className={cn("flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-2", className)}
     >
       {requiredPaths.length === 0 ? (
-        <div className="min-w-0 rounded-lg border border-border bg-card p-3">
+        <div className="min-w-0 rounded-lg border border-border/60 bg-code p-3">
           {reviewDetails ? (
             <pre className="overflow-auto whitespace-pre-wrap font-mono text-2xs leading-5">
               {reviewDetails}
