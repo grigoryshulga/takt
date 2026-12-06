@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { applyThreadToolOverrides, isSkillDisabled } from "@t3tools/shared/agentTools";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { withSapAdeMcpServers } from "@sap-ade/t3-adapter/mcp-seam";
 
 import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
 
@@ -25,8 +26,9 @@ export function resolveAgentTools(
   projectId: ProjectId | null,
   threadOverrides?: ThreadToolOverrides,
 ): McpProviderSessionTools {
+  const project = resolveProjectSettings(settings, projectId).settings;
   const effective = applyThreadToolOverrides(
-    resolveProjectSettings(settings, projectId).settings,
+    { ...project, mcpServers: withSapAdeMcpServers(project.mcpServers, projectId) },
     threadOverrides,
   );
   const servers: ResolvedMcpServer[] = Object.entries(effective.mcpServers)
@@ -65,7 +67,10 @@ export function listAgentTools(input: {
   readonly cwd?: string | undefined;
 }): AgentToolsList {
   const project = resolveProjectSettings(input.settings, input.projectId).settings;
-  const effective = applyThreadToolOverrides(project, input.overrides);
+  const effective = applyThreadToolOverrides(
+    { ...project, mcpServers: withSapAdeMcpServers(project.mcpServers, input.projectId) },
+    input.overrides,
+  );
   const projectEntries =
     input.projectId === null
       ? undefined

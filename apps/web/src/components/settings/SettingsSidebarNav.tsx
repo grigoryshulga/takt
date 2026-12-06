@@ -69,6 +69,7 @@ import {
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { SapSettingsNavSlot } from "../../sapAde";
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
   [
@@ -463,6 +464,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                     </div>
                   ))}
                 </div>
+                <SapSettingsNavSlot activePath={activePath} compactSearchOpen={compactSearchOpen} />
               </div>
             )}
           </div>

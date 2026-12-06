@@ -2867,6 +2867,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
+      { from: "packages/sap-ade-core/bin", to: "sap-ade/bin", filter: ["**/*"] },
     ],
   };
   const updateChannel = resolveDesktopUpdateChannel(version);

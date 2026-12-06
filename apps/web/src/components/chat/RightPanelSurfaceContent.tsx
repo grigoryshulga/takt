@@ -39,6 +39,9 @@ const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+const SapRightPanel = lazy(() =>
+  import("../../sapAde").then((module) => ({ default: module.SapRightPanelHost })),
+);
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -310,5 +313,18 @@ export function RightPanelSurfaceContent(props: {
         </Suspense>
       );
     }
+    case "sap":
+      return (
+        <Suspense fallback={null}>
+          <SapRightPanel
+            environmentId={props.environmentId}
+            threadRef={threadRef}
+            workspaceRoot={props.files.workspaceRoot}
+            projectId={props.files.projectId}
+            visible={visible && props.activeSurfaceId === surface.id}
+            onOpenFile={props.files.onOpenFile}
+          />
+        </Suspense>
+      );
   }
 }
