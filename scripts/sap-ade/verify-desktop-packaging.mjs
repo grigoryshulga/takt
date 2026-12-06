@@ -13,6 +13,7 @@ const JSON_OUTPUT = NodeProcess.argv.includes("--json");
 
 const BIN_DIR = NodePath.join(repoRoot, "packages", "sap-ade-core", "bin");
 const DESKTOP_BUILD = NodePath.join(repoRoot, "scripts", "build-desktop-artifact.ts");
+const DESKTOP_RESOURCE = NodePath.join(repoRoot, "scripts", "sap-ade", "desktop-resource.ts");
 const SIDECAR_PATH = NodePath.join(
   repoRoot,
   "packages",
@@ -128,14 +129,24 @@ const stripComments = (text) =>
 check("desktop-extra-resources", () => {
   const source = readText(DESKTOP_BUILD);
   const arrayText = normalize(stripComments(extractExtraResources(source)));
-  const entryPattern =
-    /\{\s*from: "packages\/sap-ade-core\/bin",\s*to: "sap-ade\/bin",\s*filter: \["\*\*\/\*"\]\s*\},?/;
-  if (!entryPattern.test(arrayText)) {
+  const helperCallPattern = /sapAdeExtraResource\(\s*yield\* RepoRoot,\s*platform,\s*arch\s*\),?/;
+  if (!helperCallPattern.test(arrayText)) {
     throw new Error(
-      'scripts/build-desktop-artifact.ts does not stage { from: "packages/sap-ade-core/bin", to: "sap-ade/bin", filter: ["**/*"] } in extraResources.',
+      "scripts/build-desktop-artifact.ts does not stage sapAdeExtraResource(yield* RepoRoot, platform, arch) in extraResources.",
     );
   }
-  return '{ from: "packages/sap-ade-core/bin", to: "sap-ade/bin", filter: ["**/*"] }';
+  const helperSource = normalize(stripComments(readText(DESKTOP_RESOURCE)));
+  const requiredHelper = [
+    'NodePath.join(repoRoot, "packages", "sap-ade-core", "bin")',
+    'to: "sap-ade/bin"',
+  ];
+  const missing = requiredHelper.filter((snippet) => !helperSource.includes(snippet));
+  if (missing.length > 0) {
+    throw new Error(
+      `scripts/sap-ade/desktop-resource.ts no longer resolves RepoRoot/packages/sap-ade-core/bin -> sap-ade/bin: ${missing.join(" | ")}`,
+    );
+  }
+  return "sapAdeExtraResource(yield* RepoRoot, platform, arch) -> sap-ade/bin";
 });
 
 check("sidecar-bin-directory", () => {
