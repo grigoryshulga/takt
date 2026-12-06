@@ -54,7 +54,6 @@ describe("SAP ADE editor host port", () => {
       await port.openSapView({
         workspaceId: "wt-1",
         viewKind: "diff",
-        token: "token-1",
         snapshotPath: "/tmp/zcl.sap-review.diff",
       }),
     ).toEqual({ opened: true });
@@ -64,7 +63,10 @@ describe("SAP ADE editor host port", () => {
     expect(document?.rawText).toBe(raw);
     expect(document?.patch).toContain("+new");
     expect(document?.target?.name).toBe("ZCL_TEST");
-    expect(port.findView("wt-1", "token-1")?.document).toEqual(document);
+    expect(events[0]?.[1]?.token).toBe("token-1");
+    const record = port.findView("wt-1", "token-1");
+    expect(record?.token).toBe("token-1");
+    expect(record?.document).toEqual(document);
   });
 
   it("reports a closed view when the snapshot cannot be read", async () => {

@@ -277,22 +277,19 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
       {
         steps: {
           type: "array",
-          items: objectSchema(
-            {
-              name: text(60, "^sap_[a-z0-9_]+$"),
-              args: { type: "object" },
-              argsFile: text(2048),
-              localSource: objectSchema(
-                {
-                  path: text(1024),
-                  transport: text(20, "^[A-Za-z0-9]+$"),
-                  description: text(60),
-                },
-                ["path"],
-              ),
-            },
-            ["path"],
-          ),
+          items: objectSchema({
+            name: text(60, "^sap_[a-z0-9_]+$"),
+            args: { type: "object" },
+            argsFile: text(2048),
+            localSource: objectSchema(
+              {
+                path: text(1024),
+                transport: text(20, "^[A-Za-z0-9]+$"),
+                description: text(60),
+              },
+              ["path"],
+            ),
+          }),
           minItems: 1,
           maxItems: 25,
         },

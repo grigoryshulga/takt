@@ -8,6 +8,7 @@ import type {
 
 import type { SapAdePushTopic } from "../protocol.ts";
 import { redactSapSecrets } from "./eventBus.ts";
+import { sapAdeRpcCallerStore } from "./workspaceT3.ts";
 
 export type SapAdeReviewState = "stale" | "unknown";
 
@@ -26,8 +27,6 @@ export interface SapAdeUiBridge {
   readonly port: UiBridgePort;
   readonly handlers: ReadonlyMap<string, SapAdeRpcHandler>;
   readonly statusItems: (workspaceId: string) => ReadonlyArray<StatusBarItemUpdate>;
-  /** The RPC caller's workspace, so status frames are not dropped for lacking one. */
-  setFocusedWorkspace(workspaceId: string | undefined): void;
   invoke(method: string, input: unknown, ctx: RpcContext): Promise<SapAdeRpcOutcome>;
   runCommand(name: string, args: unknown, ctx: { readonly signal?: AbortSignal }): Promise<unknown>;
 }
@@ -63,7 +62,10 @@ export function createSapAdeUiBridge(options: SapAdeUiBridgeOptions): SapAdeUiBr
   >();
   const statusByWorkspace = new Map<string, ReadonlyArray<StatusBarItemUpdate>>();
   const now = options.now ?? Date.now;
-  let focusedWorkspaceId: string | undefined;
+
+  // The active RPC's AsyncLocalStorage scope, never a shared closure: concurrent tabs stay apart.
+  const activeWorkspaceId = (): string | undefined =>
+    sapAdeRpcCallerStore.getStore()?.caller?.workspaceId;
 
   const publish = (topic: SapAdePushTopic, payload: Record<string, unknown>): void => {
     options.publish(topic, payload);
@@ -74,22 +76,22 @@ export function createSapAdeUiBridge(options: SapAdeUiBridgeOptions): SapAdeUiBr
       handlers.set(method, handler);
     },
     postEvent(topic: SapUiTopic, payload) {
-      if (typeof payload.workspaceId === "string") focusedWorkspaceId = payload.workspaceId;
       publish(topic, payload);
     },
     async notify(input) {
+      const workspaceId = activeWorkspaceId();
       publish("sap.notification", {
         title: input.title,
         body: input.body,
         message: input.body ?? input.title,
         tone: input.tone,
-        ...(focusedWorkspaceId === undefined ? {} : { workspaceId: focusedWorkspaceId }),
+        ...(workspaceId === undefined ? {} : { workspaceId }),
       });
     },
     async updateStatusBar(items) {
       let allSucceeded = true;
       const workspaceId =
-        focusedWorkspaceId ?? items.map(itemWorkspaceId).find((value) => value !== undefined);
+        activeWorkspaceId() ?? items.map(itemWorkspaceId).find((value) => value !== undefined);
       const pendingApprovals = numericText(items.find((item) => item.id === "sap-approvals"));
       const activeAgentRequests = numericText(items.find((item) => item.id === "agent-mcp"));
       for (const item of items) {
@@ -121,9 +123,6 @@ export function createSapAdeUiBridge(options: SapAdeUiBridgeOptions): SapAdeUiBr
     port,
     handlers,
     statusItems: (workspaceId) => statusByWorkspace.get(workspaceId) ?? [],
-    setFocusedWorkspace(workspaceId) {
-      focusedWorkspaceId = workspaceId;
-    },
     async invoke(method, input, ctx) {
       const handler = handlers.get(method);
       if (handler === undefined) return { error: `Unknown SAP ADE RPC: ${method}` };

@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import { createSapAdeUiBridge } from "./uiBridge.ts";
 import type { SapAdePushTopic } from "../protocol.ts";
+import { runWithSapAdeRpcCaller } from "./workspaceT3.ts";
 
 describe("SAP ADE UI bridge port", () => {
   it("registers and invokes core RPC handlers", async () => {
@@ -44,12 +45,18 @@ describe("SAP ADE UI bridge port", () => {
       publish: (topic, payload) => events.push([topic, payload]),
       now: () => 1_000,
     });
-    bridge.port.postEvent("sap.agent.changed", { workspaceId: "wt-1", pending: 2 });
-    await bridge.port.notify({ title: "SAP", body: "Prepared", tone: "info" });
-    const status = await bridge.port.updateStatusBar?.([
-      { id: "sap-approvals", text: "2", visible: true, tone: "warning" },
-    ]);
-    const panel = await bridge.port.openPanel?.("sap");
+    const { status, panel } = await runWithSapAdeRpcCaller(
+      { sessionId: "session", canOperate: true, caller: { workspaceId: "wt-1" } },
+      async () => {
+        bridge.port.postEvent("sap.agent.changed", { workspaceId: "wt-1", pending: 2 });
+        await bridge.port.notify({ title: "SAP", body: "Prepared", tone: "info" });
+        const result = await bridge.port.updateStatusBar?.([
+          { id: "sap-approvals", text: "2", visible: true, tone: "warning" },
+        ]);
+        const opened = await bridge.port.openPanel?.("sap");
+        return { status: result, panel: opened };
+      },
+    );
     expect(events[0]).toEqual(["sap.agent.changed", { workspaceId: "wt-1", pending: 2 }]);
     expect(events[1]).toEqual([
       "sap.notification",
@@ -87,8 +94,12 @@ describe("SAP ADE UI bridge port", () => {
     const bridge = createSapAdeUiBridge({
       publish: (topic, payload) => events.push([topic, payload]),
     });
-    bridge.setFocusedWorkspace("wt-rpc");
-    await bridge.port.updateStatusBar?.([{ id: "agent-mcp", text: "3", visible: true }]);
+    await runWithSapAdeRpcCaller(
+      { sessionId: "session", canOperate: true, caller: { workspaceId: "wt-rpc" } },
+      () =>
+        bridge.port.updateStatusBar?.([{ id: "agent-mcp", text: "3", visible: true }]) ??
+        Promise.resolve({ allSucceeded: true }),
+    );
     expect(events[0]?.[1]).toMatchObject({
       workspaceId: "wt-rpc",
       activeAgentRequests: 3,

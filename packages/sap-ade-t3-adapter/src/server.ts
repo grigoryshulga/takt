@@ -595,7 +595,6 @@ const rpcRoute = (runtime: SapAdeRuntime) =>
           ? {}
           : { workspaceId: parsed.caller.workspaceId }),
       };
-      runtime.ui.setFocusedWorkspace(parsed.caller?.workspaceId);
 
       const storeValue: SapAdeRpcCallerStoreValue = {
         sessionId: client.sessionId,
@@ -779,10 +778,10 @@ const dispatchMcp = async (
 
   const scope = await runtime.core.agentMcp.open(identity.worktreeRoot);
   const timeoutMs = await runtime.core.agentMcp.timeoutMs(scope);
-  const signal = AbortSignal.any([
-    cancellationSignal,
-    AbortSignal.timeout(Math.max(1, Math.floor(timeoutMs))),
-  ]);
+  const signal =
+    Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? AbortSignal.any([cancellationSignal, AbortSignal.timeout(Math.floor(timeoutMs))])
+      : cancellationSignal;
   const coreWithJsonRpc = runtime.core as SapAdeCoreInstance & {
     readonly agentMcp?: {
       readonly handleJsonRpc?: (

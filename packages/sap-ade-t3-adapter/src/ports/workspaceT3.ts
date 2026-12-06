@@ -202,6 +202,7 @@ export function createSapAdeWorkspacePort(
     async readFocusedContext(): Promise<FocusedWorkspaceContext | null> {
       const store = sapAdeRpcCallerStore.getStore();
       if (store === undefined) return null;
+      if (store.isMutating === true && !store.canOperate) return null;
       const requested = store.caller?.workspaceId;
       if (requested === undefined || requested.length === 0) return null;
       const threadId = store.caller?.threadId;

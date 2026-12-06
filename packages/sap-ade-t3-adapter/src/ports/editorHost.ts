@@ -81,6 +81,8 @@ export function createSapAdeEditorHostPort(options: SapAdeEditorHostOptions): Sa
         const contentDigest = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
         const rawText = new TextDecoder().decode(bytes);
         const diffDocument = input.viewKind === "diff" ? parseDiffSnapshot(rawText) : null;
+        const token =
+          input.token ?? (typeof diffDocument?.token === "string" ? diffDocument.token : undefined);
         const document =
           input.document ??
           diffDocument ??
@@ -89,7 +91,7 @@ export function createSapAdeEditorHostPort(options: SapAdeEditorHostOptions): Sa
           workspaceId: input.workspaceId,
           viewKind: input.viewKind,
           viewId: input.viewId,
-          token: input.token,
+          token,
           snapshotPath: input.snapshotPath,
           contentBytes: bytes.byteLength,
           contentDigest,
@@ -100,8 +102,8 @@ export function createSapAdeEditorHostPort(options: SapAdeEditorHostOptions): Sa
         options.publish("sap.view.opened", {
           workspaceId: input.workspaceId,
           viewKind: input.viewKind,
-          viewId: input.viewId ?? input.token ?? "",
-          token: input.token ?? null,
+          viewId: input.viewId ?? token ?? "",
+          token: token ?? null,
           snapshotPath: input.snapshotPath,
           document,
           rawText,
