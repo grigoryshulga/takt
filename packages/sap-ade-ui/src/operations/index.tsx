@@ -1,15 +1,4 @@
-import { WorkflowIcon } from "lucide-react";
-import { SapEmptyState } from "../core/ui/SapEmptyState";
-import type { SapOperationsPaneProps } from "../core/laneContracts";
-
-export function SapOperationsPane(props: SapOperationsPaneProps) {
-  return (
-    <SapEmptyState
-      icon={WorkflowIcon}
-      title="Операции SAP"
-      description={`Каталог операций, планы и журнал сверки · раздел ${props.initialTab ?? "catalog"}`}
-    />
-  );
-}
-
-export { SapOperationsPane as SapOperationsLane };
+export { SapOperationsPane } from "./SapOperationsPane";
+export { SapOperationsPane as SapOperationsLane } from "./SapOperationsPane";
+export { SapOperationsPane as SapOperationsView } from "./SapOperationsPane";
+export type { SapOperationsPaneProps, SapOperationsLaneProps } from "../core/laneContracts";
