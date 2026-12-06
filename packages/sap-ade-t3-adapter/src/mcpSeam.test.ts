@@ -46,8 +46,29 @@ describe("SAP ADE MCP seam", () => {
     expect(server.transport.env).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ name: "SAP_ADE_MCP_URL", value: bridge.url }),
-        expect.objectContaining({ name: "SAP_ADE_MCP_TOKEN", value: bridge.token }),
+        expect.objectContaining({
+          name: "SAP_ADE_MCP_TOKEN",
+          value: bridge.token,
+          sensitive: true,
+        }),
         expect.objectContaining({ name: "SAP_ADE_PROJECT_ID", value: "project-1" }),
+      ]),
+    );
+    expect(server.transport.env.some((entry) => entry.name === "ELECTRON_RUN_AS_NODE")).toBe(false);
+  });
+
+  it("runs the bridge as Node inside packaged Electron", () => {
+    registerActiveSapAdeMcpBridge({ ...bridge, electronRunAsNode: true });
+    const injected = withSapAdeMcpServers({});
+    const server = injected[SAP_ADE_MCP_SERVER_NAME];
+    if (server?.transport.type !== "stdio") throw new Error("expected stdio transport");
+    expect(server.transport.env).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: "ELECTRON_RUN_AS_NODE",
+          value: "1",
+          sensitive: false,
+        }),
       ]),
     );
   });

@@ -24,6 +24,24 @@ afterEach(() => {
 });
 
 describe("SAP ADE settings port", () => {
+  it("returns defaults from get() before any commit", async () => {
+    const port = makePort();
+    expect(await port.get("agentMcp")).toBe(true);
+    expect(await port.get("allowUnprotectedFileSecrets")).toBe(false);
+    expect(await port.get("executable")).toBe("");
+    expect(await port.get("unknown")).toBeUndefined();
+  });
+
+  it("removes the temporary file when the atomic rename fails", async () => {
+    const port = makePort();
+    const directory = NodePath.dirname(port.settingsPath);
+    NodeFS.mkdirSync(directory, { recursive: true });
+    NodeFS.mkdirSync(port.settingsPath, { recursive: true });
+    await expect(port.set("agentMcp", false)).rejects.toThrow();
+    const leftover = NodeFS.readdirSync(directory).filter((name) => name.endsWith(".tmp"));
+    expect(leftover).toEqual([]);
+  });
+
   it("starts from safe defaults", async () => {
     const port = makePort();
     expect(port.values).toEqual({

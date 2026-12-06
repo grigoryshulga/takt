@@ -4,12 +4,13 @@
  * pins the worktree from its own cwd and forwards JSON-RPC to the loopback HTTP route.
  */
 export const SAP_ADE_MCP_STDIO_BRIDGE_SOURCE = String.raw`#!/usr/bin/env node
+import * as NodeFS from "node:fs";
 import * as NodeHTTP from "node:http";
 import * as NodeProcess from "node:process";
 
 const baseUrl = NodeProcess.env.SAP_ADE_MCP_URL || "";
 const token = NodeProcess.env.SAP_ADE_MCP_TOKEN || "";
-const worktreeRoot = NodeProcess.cwd();
+const worktreeRoot = NodeFS.realpathSync.native(NodeProcess.cwd());
 const threadId = NodeProcess.env.T3CODE_THREAD_ID || "";
 
 if (!baseUrl || !token) {
@@ -34,13 +35,13 @@ const post = (body) =>
         port: url.port,
         path: url.pathname,
         method: "POST",
-        headers: { ...headers, "content-length": Buffer.byteLength(body) },
+        headers: { ...headers, "content-length": body.length },
       },
       (response) => {
         const chunks = [];
         response.on("data", (chunk) => chunks.push(chunk));
         response.on("end", () =>
-          resolve({ status: response.statusCode || 0, body: Buffer.concat(chunks).toString("utf8") }),
+          resolve({ status: response.statusCode || 0, body: Buffer.concat(chunks) }),
         );
       },
     );
@@ -52,14 +53,46 @@ const respond = (payload) => {
   NodeProcess.stdout.write(JSON.stringify(payload) + "\n");
 };
 
+const responseId = (message) => {
+  try {
+    const parsed = JSON.parse(message.toString("utf8"));
+    return parsed && typeof parsed === "object" && Object.hasOwn(parsed, "id") ? parsed.id : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const errorResponse = (id, code, message) => ({
+  jsonrpc: "2.0",
+  id,
+  error: { code, message },
+});
+
 const forward = async (message) => {
+  const id = responseId(message);
   const { status, body } = await post(message);
-  if (status === 202 || status === 204 || body.length === 0) return;
+  const text = body.toString("utf8");
+  if (status < 200 || status >= 300) {
+    if (id !== undefined) {
+      respond(
+        errorResponse(
+          id,
+          -32000,
+          "SAP ADE MCP bridge HTTP " + status + ": " + (text || "request failed"),
+        ),
+      );
+    }
+    return;
+  }
+  if (status === 202 || status === 204 || text.length === 0) return;
   let parsed;
   try {
-    parsed = JSON.parse(body);
+    parsed = JSON.parse(text);
   } catch {
-    throw new Error("SAP ADE MCP bridge received a non-JSON response.");
+    if (id !== undefined) {
+      respond(errorResponse(id, -32700, "SAP ADE MCP bridge received a non-JSON response."));
+    }
+    return;
   }
   if (Array.isArray(parsed)) {
     for (const entry of parsed) respond(entry);
@@ -68,24 +101,29 @@ const forward = async (message) => {
   respond(parsed);
 };
 
-let buffer = "";
+let buffer = Buffer.alloc(0);
 let draining = false;
 
+const CONTENT_LENGTH_HEADER = "content-length:";
+
 const takeMessage = () => {
-  if (buffer.startsWith("Content-Length:")) {
+  if (buffer.length >= CONTENT_LENGTH_HEADER.length &&
+      buffer.subarray(0, CONTENT_LENGTH_HEADER.length).toString("latin1").toLowerCase() === CONTENT_LENGTH_HEADER) {
     const separator = buffer.indexOf("\r\n\r\n");
     if (separator === -1) return undefined;
-    const length = Number(/content-length:\s*(\d+)/i.exec(buffer.slice(0, separator))?.[1] || 0);
+    const length = Number(
+      /content-length:\s*(\d+)/i.exec(buffer.subarray(0, separator).toString("latin1"))?.[1] || 0,
+    );
     const start = separator + 4;
     if (buffer.length < start + length) return undefined;
-    const message = buffer.slice(start, start + length);
-    buffer = buffer.slice(start + length);
+    const message = buffer.subarray(start, start + length);
+    buffer = buffer.subarray(start + length);
     return message;
   }
-  const newline = buffer.indexOf("\n");
+  const newline = buffer.indexOf(0x0a);
   if (newline === -1) return undefined;
-  const line = buffer.slice(0, newline).trim();
-  buffer = buffer.slice(newline + 1);
+  const line = buffer.subarray(0, newline);
+  buffer = buffer.subarray(newline + 1);
   return line.length === 0 ? undefined : line;
 };
 
@@ -103,12 +141,15 @@ const drain = async () => {
   }
 };
 
-NodeProcess.stdin.setEncoding("utf8");
+const fail = (error) => {
+  NodeProcess.stderr.write(
+    "SAP ADE MCP bridge: " + (error instanceof Error ? error.message : String(error)) + "\n",
+  );
+};
+
 NodeProcess.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  void drain().catch((error) => {
-    NodeProcess.stderr.write("SAP ADE MCP bridge: " + (error instanceof Error ? error.message : String(error)) + "\n");
-  });
+  buffer = Buffer.concat([buffer, chunk]);
+  void drain().catch(fail);
 });
 NodeProcess.stdin.on("end", () => NodeProcess.exit(0));
 `;

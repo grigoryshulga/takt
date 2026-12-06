@@ -64,9 +64,23 @@ export function createSapAdeSettingsPort(options: SapAdeSettingsPortOptions): Sa
   const writeAtomic = (next: Record<string, unknown>): void => {
     const directory = NodePath.dirname(settingsPath);
     NodeFS.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    try {
+      NodeFS.chmodSync(directory, 0o700);
+    } catch {
+      // A shared parent may refuse chmod; the file mode below is the hard guarantee.
+    }
     const temporary = `${settingsPath}.${NodeCrypto.randomUUID()}.tmp`;
     NodeFS.writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
-    NodeFS.renameSync(temporary, settingsPath);
+    try {
+      NodeFS.renameSync(temporary, settingsPath);
+    } catch (error) {
+      try {
+        NodeFS.unlinkSync(temporary);
+      } catch {
+        // The temporary file is already gone.
+      }
+      throw error;
+    }
     try {
       NodeFS.chmodSync(settingsPath, 0o600);
     } catch {
@@ -81,12 +95,15 @@ export function createSapAdeSettingsPort(options: SapAdeSettingsPortOptions): Sa
       return sanitize(record, defaults);
     },
     get<T = unknown>(key: string): Promise<T | undefined> {
-      return Promise.resolve(record[key] as T | undefined);
+      const stored = record[key];
+      if (stored !== undefined) return Promise.resolve(stored as T);
+      const fallback = (defaults as unknown as Record<string, unknown>)[key];
+      return Promise.resolve(fallback as T | undefined);
     },
     getAll(): Promise<Record<string, unknown>> {
       return Promise.resolve({ ...sanitize(record, defaults), ...record });
     },
-    set(key: string, value: unknown): Promise<void> {
+    async set(key: string, value: unknown): Promise<void> {
       const next = { ...record, [key]: value };
       writeAtomic(next);
       record = next;

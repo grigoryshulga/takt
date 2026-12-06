@@ -30,6 +30,41 @@ describe("SAP ADE editor host port", () => {
       contentDigest: expectedDigest,
     });
     expect(port.viewRecords.get("wt-1:view-1")?.contentDigest).toBe(expectedDigest);
+    expect(port.viewRecords.get("wt-1:view-1")?.rawText).toBe("BEGIN METHOD.\nENDMETHOD.");
+    expect(port.findView("wt-1", "view-1")?.workspaceId).toBe("wt-1");
+  });
+
+  it("parses a diff snapshot when the core omits the document", async () => {
+    const header = JSON.stringify({
+      version: 1,
+      workspaceId: "wt-1",
+      token: "token-1",
+      reviewDigest: "a".repeat(64),
+      target: { type: "CLAS", name: "ZCL_TEST" },
+      files: [],
+      warnings: [],
+    });
+    const raw = `${header}\n\n@@ -1 +1 @@\n-old\n+new`;
+    const events: Array<[SapAdePushTopic, Record<string, unknown>]> = [];
+    const port = createSapAdeEditorHostPort({
+      publish: (topic, payload) => events.push([topic, payload]),
+      readFile: () => new TextEncoder().encode(raw),
+    });
+    expect(
+      await port.openSapView({
+        workspaceId: "wt-1",
+        viewKind: "diff",
+        token: "token-1",
+        snapshotPath: "/tmp/zcl.sap-review.diff",
+      }),
+    ).toEqual({ opened: true });
+    const document = events[0]?.[1]?.document as
+      | { rawText?: string; patch?: string; target?: { name?: string } }
+      | undefined;
+    expect(document?.rawText).toBe(raw);
+    expect(document?.patch).toContain("+new");
+    expect(document?.target?.name).toBe("ZCL_TEST");
+    expect(port.findView("wt-1", "token-1")?.document).toEqual(document);
   });
 
   it("reports a closed view when the snapshot cannot be read", async () => {

@@ -9,7 +9,13 @@ import type {
 import type { SapAdePushTopic } from "../protocol.ts";
 import { redactSapSecrets } from "./eventBus.ts";
 
-export type SapAdeRpcHandler = (input: unknown, ctx: RpcContext) => Promise<RpcEnvelope>;
+export type SapAdeReviewState = "stale" | "unknown";
+
+export type SapAdeRpcOutcome = RpcEnvelope & {
+  readonly reviewState?: SapAdeReviewState | undefined;
+};
+
+export type SapAdeRpcHandler = (input: unknown, ctx: RpcContext) => Promise<SapAdeRpcOutcome>;
 
 export interface SapAdeUiBridgeOptions {
   readonly publish: (topic: SapAdePushTopic, payload: Record<string, unknown>) => void;
@@ -20,12 +26,30 @@ export interface SapAdeUiBridge {
   readonly port: UiBridgePort;
   readonly handlers: ReadonlyMap<string, SapAdeRpcHandler>;
   readonly statusItems: (workspaceId: string) => ReadonlyArray<StatusBarItemUpdate>;
-  invoke(method: string, input: unknown, ctx: RpcContext): Promise<RpcEnvelope>;
+  /** The RPC caller's workspace, so status frames are not dropped for lacking one. */
+  setFocusedWorkspace(workspaceId: string | undefined): void;
+  invoke(method: string, input: unknown, ctx: RpcContext): Promise<SapAdeRpcOutcome>;
   runCommand(name: string, args: unknown, ctx: { readonly signal?: AbortSignal }): Promise<unknown>;
 }
 
 const errorMessage = (error: unknown): string =>
   redactSapSecrets(error instanceof Error ? error.message : "SAP ADE request failed.");
+
+const reviewStateOf = (error: unknown): SapAdeReviewState | undefined => {
+  const state = (error as { reviewState?: unknown } | null | undefined)?.reviewState;
+  return state === "stale" || state === "unknown" ? state : undefined;
+};
+
+const numericText = (item: StatusBarItemUpdate | undefined): number | undefined => {
+  if (item?.text === undefined) return undefined;
+  const parsed = Number.parseInt(item.text, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+};
+
+const itemWorkspaceId = (item: StatusBarItemUpdate): string | undefined => {
+  const value = (item as StatusBarItemUpdate & { readonly workspaceId?: unknown }).workspaceId;
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+};
 
 /**
  * Registers every core RPC handler and turns core pushes into the single WebSocket event
@@ -56,20 +80,32 @@ export function createSapAdeUiBridge(options: SapAdeUiBridgeOptions): SapAdeUiBr
     async notify(input) {
       publish("sap.notification", {
         title: input.title,
-        ...(input.body === undefined ? {} : { body: input.body }),
-        ...(input.tone === undefined ? {} : { tone: input.tone }),
+        body: input.body,
+        message: input.body ?? input.title,
+        tone: input.tone,
+        ...(focusedWorkspaceId === undefined ? {} : { workspaceId: focusedWorkspaceId }),
       });
     },
     async updateStatusBar(items) {
       let allSucceeded = true;
+      const workspaceId =
+        focusedWorkspaceId ?? items.map(itemWorkspaceId).find((value) => value !== undefined);
+      const pendingApprovals = numericText(items.find((item) => item.id === "sap-approvals"));
+      const activeAgentRequests = numericText(items.find((item) => item.id === "agent-mcp"));
       for (const item of items) {
         try {
-          publish("sap.status.changed", { id: item.id, item });
+          publish("sap.status.changed", {
+            ...(workspaceId === undefined ? {} : { workspaceId }),
+            ...(pendingApprovals === undefined ? {} : { pendingApprovals }),
+            ...(activeAgentRequests === undefined ? {} : { activeAgentRequests }),
+            id: item.id,
+            item,
+          });
         } catch {
           allSucceeded = false;
         }
       }
-      if (items.length > 0) statusByWorkspace.set(focusedWorkspaceId ?? "latest", items);
+      if (items.length > 0) statusByWorkspace.set(workspaceId ?? "latest", items);
       return { allSucceeded };
     },
     registerCommand(name, handler) {
@@ -85,13 +121,20 @@ export function createSapAdeUiBridge(options: SapAdeUiBridgeOptions): SapAdeUiBr
     port,
     handlers,
     statusItems: (workspaceId) => statusByWorkspace.get(workspaceId) ?? [],
+    setFocusedWorkspace(workspaceId) {
+      focusedWorkspaceId = workspaceId;
+    },
     async invoke(method, input, ctx) {
       const handler = handlers.get(method);
       if (handler === undefined) return { error: `Unknown SAP ADE RPC: ${method}` };
       try {
         return await handler(input, ctx);
       } catch (error) {
-        return { error: errorMessage(error) };
+        const reviewState = reviewStateOf(error);
+        return {
+          error: errorMessage(error),
+          ...(reviewState === undefined ? {} : { reviewState }),
+        };
       }
     },
     async runCommand(name, args, ctx) {

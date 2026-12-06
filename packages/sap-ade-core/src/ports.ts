@@ -235,6 +235,8 @@ export interface SapAdeCoreInstance {
       signal: AbortSignal,
     ): Promise<unknown>;
     timeoutMs(scope?: unknown): Promise<number>;
+    /** Optional catalog of the agent tools the core serves, for HTTP MCP `tools/list`. */
+    listTools?(scope: unknown): Promise<ReadonlyArray<unknown>>;
   };
   /** Tears down agent MCP listener, disposes all pooled Go sidecars, clears catalog caches, and unsubscribes listeners. */
   dispose(): Promise<void>;

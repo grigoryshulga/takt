@@ -2,12 +2,17 @@ import type { EventBusPort } from "@sap-ade/core/ports";
 
 const REDACTED = "[redacted]";
 
+const SENSITIVE_KEY =
+  /^(?:password|passwd|secret|token|authorization|cookie|dpop|api[-_]?key|apikey|credentials)$/i;
+
+const SECRET_KEY_VALUE = String.raw`(\b(?:authorization|password|passwd|secret|token|api[-_]?key|cookie|dpop|apikey|credentials)\b["']?\s*[:=]\s*)`;
+
 const SECRET_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\b(Bearer)\s+[A-Za-z0-9._~+/=-]+/gi, `$1 ${REDACTED}`],
-  [
-    /(\b(?:authorization|password|passwd|secret|token|api[-_]?key)\b["']?\s*[:=]\s*["']?)[^\s"',;}]+/gi,
-    `$1${REDACTED}`,
-  ],
+  [/\b(Basic)\s+[A-Za-z0-9+/=]+/gi, `$1 ${REDACTED}`],
+  [new RegExp(`${SECRET_KEY_VALUE}"(?:\\\\.|[^"\\\\])*"`, "gi"), `$1"${REDACTED}"`],
+  [new RegExp(`${SECRET_KEY_VALUE}'[^']*'`, "gi"), `$1'${REDACTED}'`],
+  [new RegExp(`${SECRET_KEY_VALUE}(?!(?:Bearer|Basic)\\b)[^\\s"',;}]+`, "gi"), `$1${REDACTED}`],
   [/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi, `$1${REDACTED}@`],
   [/(?:\.sap-ade-credentials|\.orca-sap-worktrees-credentials)[^\s"']*/g, REDACTED],
 ];
@@ -20,16 +25,28 @@ export function redactSapSecrets(text: string): string {
   );
 }
 
+/** Walks metadata so a sensitive key's whole value is replaced, however deeply nested. */
+const redactValue = (value: unknown, key?: string): unknown => {
+  if (key !== undefined && SENSITIVE_KEY.test(key)) return REDACTED;
+  if (typeof value === "string") return redactSapSecrets(value);
+  if (Array.isArray(value)) return value.map((entry) => redactValue(entry));
+  if (typeof value === "object" && value !== null) {
+    return Object.fromEntries(
+      Object.entries(value).map(([entryKey, entryValue]) => [
+        entryKey,
+        redactValue(entryValue, entryKey),
+      ]),
+    );
+  }
+  return value;
+};
+
 const redactMeta = (
   meta: Record<string, unknown> | undefined,
 ): Record<string, unknown> | undefined => {
   if (meta === undefined) return undefined;
   try {
-    const serialized = redactSapSecrets(JSON.stringify(meta));
-    const parsed: unknown = JSON.parse(serialized);
-    return typeof parsed === "object" && parsed !== null
-      ? (parsed as Record<string, unknown>)
-      : { value: serialized };
+    return redactValue(meta) as Record<string, unknown>;
   } catch {
     return { redacted: REDACTED };
   }

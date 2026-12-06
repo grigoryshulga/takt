@@ -6,6 +6,7 @@ export const SAP_ADE_MCP_URL_VARIABLE = "SAP_ADE_MCP_URL";
 export const SAP_ADE_MCP_TOKEN_VARIABLE = "SAP_ADE_MCP_TOKEN";
 export const SAP_ADE_PROJECT_ID_VARIABLE = "SAP_ADE_PROJECT_ID";
 export const SAP_ADE_THREAD_ID_VARIABLE = "T3CODE_THREAD_ID";
+export const SAP_ADE_ELECTRON_RUN_AS_NODE_VARIABLE = "ELECTRON_RUN_AS_NODE";
 
 /**
  * What a spawned `mcp-stdio-bridge.mjs` needs to reach the loopback `/mcp/sap-ade` route.
@@ -19,6 +20,8 @@ export interface SapAdeMcpBridgeDescriptor {
   readonly nodeCommand: string;
   /** Absolute path to `<stateDir>/sap-ade/mcp-stdio-bridge.mjs`. */
   readonly scriptPath: string;
+  /** Packaged Electron runs the bridge with its own binary, which needs ELECTRON_RUN_AS_NODE. */
+  readonly electronRunAsNode?: boolean | undefined;
 }
 
 let activeBridge: SapAdeMcpBridgeDescriptor | undefined;
@@ -49,7 +52,16 @@ export const sapAdeMcpServerConfig = (
     args: [bridge.scriptPath],
     env: [
       { name: SAP_ADE_MCP_URL_VARIABLE, value: bridge.url, sensitive: false },
-      { name: SAP_ADE_MCP_TOKEN_VARIABLE, value: bridge.token, sensitive: false },
+      { name: SAP_ADE_MCP_TOKEN_VARIABLE, value: bridge.token, sensitive: true },
+      ...(bridge.electronRunAsNode === true
+        ? [
+            {
+              name: SAP_ADE_ELECTRON_RUN_AS_NODE_VARIABLE,
+              value: "1",
+              sensitive: false,
+            },
+          ]
+        : []),
       ...(projectId === undefined || projectId === null
         ? []
         : [{ name: SAP_ADE_PROJECT_ID_VARIABLE, value: projectId, sensitive: false }]),

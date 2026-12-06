@@ -6,13 +6,13 @@ export const SAP_ADE_API_WS_PATH = "/api/sap-ade/ws" as const;
 export const SAP_ADE_MCP_PATH = "/mcp/sap-ade" as const;
 
 export interface SapAdeCallerContext {
-  readonly surface: "panel" | "editor";
+  readonly surface: "panel" | "editor" | "settings";
   readonly contributionId:
     | "sap"
     | "repository"
     | "operations"
     | "sap-diff"
-    | "sap-inspector"
+    | "sap-inspect"
     | "sap-table";
   readonly workspaceId?: string | undefined;
   readonly threadId?: string | undefined;
@@ -32,6 +32,8 @@ export type SapAdeRpcResponse<T = unknown> =
       readonly code: "auth_invalid" | "insufficient_scope" | "not_found" | "rpc_error";
       readonly error: string;
       readonly requiredScope?: string | undefined;
+      /** Set when a stateful diff/review RPC could not prove the SAP outcome. */
+      readonly reviewState?: "stale" | "unknown" | undefined;
     };
 
 export interface SapAdeHealthResponse {

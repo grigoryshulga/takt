@@ -86,6 +86,20 @@ describe("SAP ADE sidecar resolution", () => {
     expect(resolution).toEqual({ available: true, executable: workspace, source: "workspace" });
   });
 
+  it("finds a .exe on Windows PATH without doubling PATHEXT", () => {
+    const root = makeTempDir();
+    const pathDir = NodePath.join(root, "win-bin");
+    const executable = NodePath.join(pathDir, "sap-headless-mcp.exe");
+    writeExecutable(executable);
+    const resolution = resolveSapAdeSidecar({
+      platform: "win32",
+      arch: "x64",
+      env: { PATH: pathDir, PATHEXT: ".EXE;.CMD;.BAT" },
+      workspaceBinDir: NodePath.join(root, "empty-bin"),
+    });
+    expect(resolution).toEqual({ available: true, executable, source: "path" });
+  });
+
   it("falls back to PATH and finally reports missing", () => {
     const root = makeTempDir();
     const pathDir = NodePath.join(root, "path-bin");

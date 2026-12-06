@@ -1,18 +1,26 @@
-// @effect-diagnostics nodeBuiltinImport:off globalErrorInEffectFailure:off -- Tests use real files to verify modes, worktree paths, and SQLite WAL behavior.
-import type { SapAdeCoreInstance } from "@sap-ade/core";
-import { AuthOrchestrationOperateScope, type AuthEnvironmentScope } from "@t3tools/contracts";
+// @effect-diagnostics nodeBuiltinImport:off globalErrorInEffectFailure:off -- Tests use real files, sockets, and timers to verify the seam.
+import type { SapAdeCoreInstance, SapAdeCoreOptions } from "@sap-ade/core";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import {
+  AuthOrchestrationOperateScope,
+  type AuthEnvironmentScope,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { HttpRouter } from "effect/http";
+import { HttpRouter, HttpServer } from "effect/http";
+import type * as NetAddress from "effect/net/NetAddress";
 import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
 import { makeTestTempDir } from "./testing/tempDir.ts";
 
 import { SapAdeHostServices } from "./hostServices.ts";
-import type { SapAdeHostServicesShape } from "./hostServices.ts";
+import type { SapAdeHostServicesShape, SapAdeThreadRecord } from "./hostServices.ts";
 import { getActiveSapAdeMcpBridge } from "./mcpSeam.ts";
 import { makeSapAdeHttpLayer } from "./server.ts";
 import type { SapAdeCoreFactory } from "./server.ts";
@@ -35,6 +43,8 @@ interface HostOptions {
   readonly authenticated: boolean;
   readonly canOperate: boolean;
   readonly projectRoot: string;
+  readonly providerToken?: string;
+  readonly thread?: SapAdeThreadRecord;
 }
 
 const makeHost = (options: HostOptions): SapAdeHostServicesShape => ({
@@ -44,7 +54,15 @@ const makeHost = (options: HostOptions): SapAdeHostServicesShape => ({
   authenticateHttp: () => Effect.succeed(options.authenticated ? client(options.canOperate) : null),
   authenticateWsUpgrade: () =>
     Effect.succeed(options.authenticated ? client(options.canOperate) : null),
-  resolveMcpSessionToken: () => Effect.succeed(null),
+  resolveMcpSessionToken: (token) =>
+    Effect.succeed(
+      options.providerToken === undefined || token !== options.providerToken
+        ? null
+        : {
+            threadId: (options.thread?.id ?? "thread-1") as ThreadId,
+            providerSessionId: "provider-session-1",
+          },
+    ),
   serverSecretStore: {
     get: () => Effect.succeed(null),
     set: () => Effect.succeed(true),
@@ -60,40 +78,66 @@ const makeHost = (options: HostOptions): SapAdeHostServicesShape => ({
       },
     ]),
   listActiveThreads: () => Effect.succeed([]),
-  findThread: () => Effect.succeed(null),
+  findThread: () => Effect.succeed(options.thread ?? null),
   createGitWorktree: () => Effect.fail(new Error("not available in this test")),
   subscribeWorkspaceEvents: () => Effect.void,
 });
 
-const fakeCore: SapAdeCoreFactory = (options) => {
-  options.ports.ui.handleRpc("sap.context", async (input) => ({ data: { context: true, input } }));
-  options.ports.ui.handleRpc("sap.attach", async () => ({ data: { attached: true } }));
-  const instance: SapAdeCoreInstance = {
-    ready: Promise.resolve(undefined),
-    rpcMethods: ["sap.context", "sap.attach"],
-    agentMcp: {
-      open: async (worktreeRoot) => ({ path: worktreeRoot, workspaceId: "wt", profile: null }),
-      call: async () => ({ content: [] }),
-      timeoutMs: async () => 0,
-    },
-    dispose: async () => undefined,
+interface FakeCoreBehavior {
+  readonly onPorts?: (options: SapAdeCoreOptions) => void;
+  readonly onReady?: (options: SapAdeCoreOptions) => Promise<void>;
+  readonly listTools?: (scope: unknown) => Promise<ReadonlyArray<unknown>>;
+  readonly call?: (
+    scope: unknown,
+    tool: string,
+    input: Record<string, unknown>,
+    signal: AbortSignal,
+  ) => Promise<unknown>;
+  readonly timeoutMs?: number;
+}
+
+const makeFakeCore =
+  (behavior: FakeCoreBehavior = {}): SapAdeCoreFactory =>
+  (options) => {
+    behavior.onPorts?.(options);
+    options.ports.ui.handleRpc("sap.context", async (input) => ({
+      data: { context: true, input },
+    }));
+    options.ports.ui.handleRpc("sap.attach", async () => ({ data: { attached: true } }));
+    const instance: SapAdeCoreInstance = {
+      ready: Promise.resolve(undefined).then(async () => {
+        await behavior.onReady?.(options);
+      }),
+      rpcMethods: ["sap.context", "sap.attach"],
+      agentMcp: {
+        open: async (worktreeRoot) => ({ path: worktreeRoot, workspaceId: "wt", profile: null }),
+        call: behavior.call ?? (async () => ({ ok: true })),
+        timeoutMs: async () => behavior.timeoutMs ?? 50,
+        ...(behavior.listTools === undefined ? {} : { listTools: behavior.listTools }),
+      },
+      dispose: async () => undefined,
+    };
+    return instance;
   };
-  return instance;
+
+const flagsLayer = (enabled: boolean) => {
+  const flags: FeatureFlags.FeatureFlagValues & { readonly sapAde: boolean } = {
+    secretProviders: false,
+    tanstackSource: false,
+    githubAppClientId: Option.none(),
+    sapAde: enabled,
+  };
+  return Layer.succeed(FeatureFlags.FeatureFlags, flags);
 };
 
 const makeHandler = (input: {
   readonly enabled: boolean;
   readonly host: SapAdeHostServicesShape;
+  readonly core?: SapAdeCoreFactory;
 }) => {
-  const flags: FeatureFlags.FeatureFlagValues & { readonly sapAde: boolean } = {
-    secretProviders: false,
-    tanstackSource: false,
-    githubAppClientId: Option.none(),
-    sapAde: input.enabled,
-  };
   const built = HttpRouter.toWebHandler(
-    makeSapAdeHttpLayer(fakeCore).pipe(
-      Layer.provide(Layer.succeed(FeatureFlags.FeatureFlags, flags)),
+    makeSapAdeHttpLayer(input.core ?? makeFakeCore()).pipe(
+      Layer.provide(flagsLayer(input.enabled)),
       Layer.provide(Layer.succeed(SapAdeHostServices, input.host)),
     ),
     { disableLogger: true },
@@ -106,6 +150,17 @@ const rpcRequest = (method: string, body: unknown): Request =>
   new Request(`http://localhost/api/sap-ade/rpc/${method}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+const mcpRequest = (token: string, worktreeRoot: string, body: unknown): Request =>
+  new Request("http://localhost/mcp/sap-ade", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+      "x-sap-ade-worktree-root": worktreeRoot,
+    },
     body: JSON.stringify(body),
   });
 
@@ -186,6 +241,26 @@ describe("SAP ADE HTTP layer", () => {
     expect(await response.json()).toEqual({ ok: true, data: { attached: true } });
   });
 
+  it("preserves reviewState for an uncertain diff outcome", async () => {
+    const core = makeFakeCore({
+      onPorts: (options) => {
+        options.ports.ui.handleRpc("sap.diff.refresh", async () => ({
+          data: { state: "unknown", message: "SAP did not confirm the outcome." },
+        }));
+      },
+    });
+    const host = makeHost({ authenticated: true, canOperate: true, projectRoot: makeRoot() });
+    const built = makeHandler({ enabled: true, host, core });
+    await built.ready();
+    const response = await built.handler(rpcRequest("sap.diff.refresh", {}));
+    expect(await response.json()).toEqual({
+      ok: false,
+      code: "rpc_error",
+      error: "SAP did not confirm the outcome.",
+      reviewState: "unknown",
+    });
+  });
+
   it("rejects unknown methods with 404", async () => {
     const host = makeHost({ authenticated: true, canOperate: true, projectRoot: makeRoot() });
     const built = makeHandler({ enabled: true, host });
@@ -206,6 +281,15 @@ describe("SAP ADE HTTP layer", () => {
       }),
     );
     expect(response.status).toBe(413);
+  });
+
+  it("rejects a non-object RPC body with 400", async () => {
+    const host = makeHost({ authenticated: true, canOperate: true, projectRoot: makeRoot() });
+    const built = makeHandler({ enabled: true, host });
+    await built.ready();
+    const response = await built.handler(rpcRequest("sap.context", []));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ ok: false, code: "rpc_error" });
   });
 
   it("refuses browser origins on the MCP route", async () => {
@@ -230,19 +314,11 @@ describe("SAP ADE HTTP layer", () => {
     const bridge = getActiveSapAdeMcpBridge();
     expect(bridge).toBeDefined();
     const response = await built.handler(
-      new Request("http://localhost/mcp/sap-ade", {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${bridge?.token ?? ""}`,
-          "content-type": "application/json",
-          "x-sap-ade-worktree-root": projectRoot,
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: { protocolVersion: "2025-06-18" },
-        }),
+      mcpRequest(bridge?.token ?? "", projectRoot, {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-06-18" },
       }),
     );
     expect(response.status).toBe(200);
@@ -260,15 +336,261 @@ describe("SAP ADE HTTP layer", () => {
     await built.ready();
     const bridge = getActiveSapAdeMcpBridge();
     const response = await built.handler(
-      new Request("http://localhost/mcp/sap-ade", {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${bridge?.token ?? ""}`,
-          "x-sap-ade-worktree-root": projectRoot,
-        },
-        body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+      mcpRequest(bridge?.token ?? "", projectRoot, {
+        jsonrpc: "2.0",
+        method: "notifications/initialized",
       }),
     );
     expect(response.status).toBe(202);
   });
+
+  it("returns 403 for an authenticated but unregistered worktree", async () => {
+    const projectRoot = makeRoot();
+    const host = makeHost({ authenticated: true, canOperate: true, projectRoot });
+    const built = makeHandler({ enabled: true, host });
+    await built.ready();
+    const bridge = getActiveSapAdeMcpBridge();
+    const response = await built.handler(
+      mcpRequest(bridge?.token ?? "", NodePath.join(projectRoot, "unknown"), {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "ping",
+      }),
+    );
+    expect(response.status).toBe(403);
+  });
+
+  it("lists the standard 25-tool catalog when the core exports none", async () => {
+    const projectRoot = makeRoot();
+    const host = makeHost({ authenticated: true, canOperate: true, projectRoot });
+    const built = makeHandler({ enabled: true, host });
+    await built.ready();
+    const bridge = getActiveSapAdeMcpBridge();
+    const response = await built.handler(
+      mcpRequest(bridge?.token ?? "", projectRoot, {
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/list",
+      }),
+    );
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      result?: { tools?: ReadonlyArray<{ name: string; inputSchema?: unknown }> };
+    };
+    expect(body.result?.tools).toHaveLength(25);
+    expect(body.result?.tools?.map((tool) => tool.name)).toContain("sap_task_context");
+    expect(body.result?.tools?.every((tool) => tool.inputSchema !== undefined)).toBe(true);
+  });
+
+  it("uses the core's own tool list when it provides one", async () => {
+    const projectRoot = makeRoot();
+    const host = makeHost({ authenticated: true, canOperate: true, projectRoot });
+    const core = makeFakeCore({
+      listTools: async () => [
+        { name: "core_tool", description: "From the core", inputSchema: { type: "object" } },
+      ],
+    });
+    const built = makeHandler({ enabled: true, host, core });
+    await built.ready();
+    const bridge = getActiveSapAdeMcpBridge();
+    const response = await built.handler(
+      mcpRequest(bridge?.token ?? "", projectRoot, {
+        jsonrpc: "2.0",
+        id: 6,
+        method: "tools/list",
+      }),
+    );
+    const body = (await response.json()) as { result?: { tools?: ReadonlyArray<unknown> } };
+    expect(body.result?.tools).toEqual([
+      { name: "core_tool", description: "From the core", inputSchema: { type: "object" } },
+    ]);
+  });
+
+  it("wraps tool results in the MCP content envelope", async () => {
+    const projectRoot = makeRoot();
+    const host = makeHost({ authenticated: true, canOperate: true, projectRoot });
+    const core = makeFakeCore({ call: async () => ({ path: "/repo", profile: "DEV" }) });
+    const built = makeHandler({ enabled: true, host, core });
+    await built.ready();
+    const bridge = getActiveSapAdeMcpBridge();
+    const response = await built.handler(
+      mcpRequest(bridge?.token ?? "", projectRoot, {
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: { name: "sap_task_context", arguments: {} },
+      }),
+    );
+    const body = (await response.json()) as {
+      result?: {
+        content?: ReadonlyArray<{ type: string; text: string }>;
+        structuredContent?: unknown;
+      };
+    };
+    expect(body.result?.content?.[0]).toEqual({
+      type: "text",
+      text: JSON.stringify({ path: "/repo", profile: "DEV" }),
+    });
+    expect(body.result?.structuredContent).toEqual({ path: "/repo", profile: "DEV" });
+  });
+
+  it("enforces the core tool timeout and returns an MCP error envelope", async () => {
+    const projectRoot = makeRoot();
+    const host = makeHost({ authenticated: true, canOperate: true, projectRoot });
+    const core = makeFakeCore({
+      timeoutMs: 5,
+      call: (_scope, _tool, _input, signal) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(new Error("tool timed out")), {
+            once: true,
+          });
+        }),
+    });
+    const built = makeHandler({ enabled: true, host, core });
+    await built.ready();
+    const bridge = getActiveSapAdeMcpBridge();
+    const response = await built.handler(
+      mcpRequest(bridge?.token ?? "", projectRoot, {
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: { name: "sap_search", arguments: { query: "ZCL" } },
+      }),
+    );
+    const body = (await response.json()) as {
+      result?: { isError?: boolean; content?: ReadonlyArray<{ text: string }> };
+    };
+    expect(body.result?.isError).toBe(true);
+    expect(body.result?.content?.[0]?.text).toContain("timed out");
+  });
+
+  it("serves a diff snapshot read back from the opened view registry", async () => {
+    const projectRoot = makeRoot();
+    const snapshotPath = NodePath.join(projectRoot, "zcl_test.sap-review.diff");
+    const header = JSON.stringify({
+      version: 1,
+      workspaceId: "wt-1",
+      token: "token-1",
+      reviewDigest: "a".repeat(64),
+      target: { type: "CLAS", name: "ZCL_TEST" },
+      files: [],
+      warnings: [],
+    });
+    NodeFS.writeFileSync(snapshotPath, `${header}\n\n@@ -1 +1 @@\n-old\n+new`);
+    const host = makeHost({ authenticated: true, canOperate: true, projectRoot });
+    const core = makeFakeCore({
+      onReady: async (options) => {
+        await options.ports.editor.openSapView({
+          workspaceId: "wt-1",
+          viewKind: "diff",
+          token: "token-1",
+          snapshotPath,
+        });
+      },
+    });
+    const built = makeHandler({ enabled: true, host, core });
+    await built.ready();
+    const response = await built.handler(
+      rpcRequest("sap.diff.readSnapshot", {
+        params: { workspaceId: "wt-1", token: "token-1" },
+      }),
+    );
+    const body = (await response.json()) as {
+      ok?: boolean;
+      data?: { rawText?: string; contentDigest?: string; document?: { patch?: string } };
+    };
+    expect(body.ok).toBe(true);
+    expect(body.data?.rawText).toContain("ZCL_TEST");
+    expect(body.data?.contentDigest).toMatch(/^[a-f0-9]{64}$/);
+    expect(body.data?.document?.patch).toContain("+new");
+  });
+
+  it("returns 403 when a provider session's thread is archived", async () => {
+    const projectRoot = makeRoot();
+    const host = makeHost({
+      authenticated: true,
+      canOperate: true,
+      projectRoot,
+      providerToken: "provider-token",
+      thread: {
+        id: "thread-1" as ThreadId,
+        projectId: "project-1" as ProjectId,
+        title: "Archived",
+        branch: "main",
+        worktreePath: projectRoot,
+        archivedAt: "2026-01-01T00:00:00.000Z",
+        deletedAt: null,
+      },
+    });
+    const built = makeHandler({ enabled: true, host });
+    await built.ready();
+    const response = await built.handler(
+      new Request("http://localhost/mcp/sap-ade", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer provider-token",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "ping" }),
+      }),
+    );
+    expect(response.status).toBe(403);
+  });
 });
+
+it.live("keeps a real WebSocket alive with fresh pings and tears it down on close", () =>
+  Effect.gen(function* () {
+    const projectRoot = makeRoot();
+    const host = makeHost({ authenticated: true, canOperate: true, projectRoot });
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* Layer.build(
+          HttpRouter.serve(
+            makeSapAdeHttpLayer(makeFakeCore(), { wsPingIntervalMs: 20 }).pipe(
+              Layer.provide(flagsLayer(true)),
+              Layer.provide(Layer.succeed(SapAdeHostServices, host)),
+            ),
+            { disableLogger: true, disableListenLog: true },
+          ),
+        );
+        const server = yield* HttpServer.HttpServer;
+        const address = server.address as NetAddress.InetAddress;
+        const socketHost = address._tag === "InetAddressV6" ? "[::1]" : "127.0.0.1";
+        const url = `ws://${socketHost}:${address.port}/ws/sap-ade`;
+
+        const frames: Array<Record<string, unknown>> = [];
+        const waiters: Array<(frame: Record<string, unknown>) => void> = [];
+        const socket = new WebSocket(url);
+        socket.addEventListener("message", (event) => {
+          const frame = JSON.parse(String(event.data)) as Record<string, unknown>;
+          const waiter = waiters.shift();
+          if (waiter === undefined) frames.push(frame);
+          else waiter(frame);
+        });
+        const next = () => {
+          const frame = frames.shift();
+          if (frame !== undefined) return Promise.resolve(frame);
+          return new Promise<Record<string, unknown>>((resolve) => waiters.push(resolve));
+        };
+        const opened = Promise.withResolvers<void>();
+        socket.addEventListener("open", () => opened.resolve());
+        socket.addEventListener("error", () => opened.reject(new Error("WebSocket failed.")));
+
+        yield* Effect.promise(() => opened.promise).pipe(Effect.timeout("5 seconds"));
+        const ready = yield* Effect.promise(next).pipe(Effect.timeout("5 seconds"));
+        expect(ready).toMatchObject({ type: "ready", canOperate: true });
+
+        const first = yield* Effect.promise(next).pipe(Effect.timeout("5 seconds"));
+        const second = yield* Effect.promise(next).pipe(Effect.timeout("5 seconds"));
+        expect(first.type).toBe("ping");
+        expect(second.type).toBe("ping");
+        expect(first.timestamp).not.toBe(second.timestamp);
+
+        const closed = Promise.withResolvers<void>();
+        socket.addEventListener("close", () => closed.resolve());
+        socket.close();
+        yield* Effect.promise(() => closed.promise).pipe(Effect.timeout("5 seconds"));
+      }),
+    );
+  }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);

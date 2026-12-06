@@ -74,12 +74,21 @@ describe("SAP ADE workspace port", () => {
   });
 
   it("keeps concurrent tabs' focus separate through AsyncLocalStorage", async () => {
+    const leftRoot = makeDir("sap-ade-left-");
+    const rightRoot = makeDir("sap-ade-right-");
     const port = createSapAdeWorkspacePort({
-      projectStore: { list: async () => [] },
+      projectStore: {
+        list: async () => [
+          { id: "left", title: "Left", workspaceRoot: leftRoot, deletedAt: null },
+          { id: "right", title: "Right", workspaceRoot: rightRoot, deletedAt: null },
+        ],
+      },
       projectionStore: { listActiveThreads: async () => [] },
       git: { createWorktree: async () => ({ worktreePath: "/tmp", branch: "main" }) },
       worktreesDir: "/tmp",
     });
+    const leftId = workspaceIdForPath(canonicalWorkspacePath(leftRoot));
+    const rightId = workspaceIdForPath(canonicalWorkspacePath(rightRoot));
 
     const focus = (workspaceId: string) =>
       runWithSapAdeRpcCaller(
@@ -90,9 +99,60 @@ describe("SAP ADE workspace port", () => {
         },
       );
 
-    const [left, right] = await Promise.all([focus("wt-left"), focus("wt-right")]);
-    expect(left).toEqual({ workspaceId: "wt-left", hostId: "local" });
-    expect(right).toEqual({ workspaceId: "wt-right", hostId: "local" });
+    const [left, right] = await Promise.all([focus(leftId), focus(rightId)]);
+    expect(left).toEqual({ workspaceId: leftId, hostId: "local" });
+    expect(right).toEqual({ workspaceId: rightId, hostId: "local" });
+  });
+
+  it("resolves read-only focus without the operate scope and normalizes a raw path", async () => {
+    const projectRoot = makeDir("sap-ade-project-");
+    const port = createSapAdeWorkspacePort({
+      projectStore: {
+        list: async () => [
+          { id: "project-1", title: "Orders", workspaceRoot: projectRoot, deletedAt: null },
+        ],
+      },
+      projectionStore: { listActiveThreads: async () => [] },
+      git: { createWorktree: async () => ({ worktreePath: "/tmp", branch: "main" }) },
+      worktreesDir: "/tmp",
+    });
+    const expectedId = workspaceIdForPath(canonicalWorkspacePath(projectRoot));
+    const focus = await runWithSapAdeRpcCaller(
+      { sessionId: "session", canOperate: false, caller: { workspaceId: projectRoot } },
+      () => port.readFocusedContext(),
+    );
+    expect(focus).toEqual({ workspaceId: expectedId, hostId: "local" });
+  });
+
+  it("fails closed for a mutation without a thread or for an unregistered workspace", async () => {
+    const projectRoot = makeDir("sap-ade-project-");
+    const port = createSapAdeWorkspacePort({
+      projectStore: {
+        list: async () => [
+          { id: "project-1", title: "Orders", workspaceRoot: projectRoot, deletedAt: null },
+        ],
+      },
+      projectionStore: { listActiveThreads: async () => [] },
+      git: { createWorktree: async () => ({ worktreePath: "/tmp", branch: "main" }) },
+      worktreesDir: "/tmp",
+    });
+    const expectedId = workspaceIdForPath(canonicalWorkspacePath(projectRoot));
+    const withoutThread = await runWithSapAdeRpcCaller(
+      {
+        sessionId: "session",
+        canOperate: true,
+        isMutating: true,
+        caller: { workspaceId: expectedId },
+      },
+      () => port.readFocusedContext(),
+    );
+    expect(withoutThread).toBeNull();
+
+    const unknown = await runWithSapAdeRpcCaller(
+      { sessionId: "session", canOperate: false, caller: { workspaceId: "wt-unknown" } },
+      () => port.readFocusedContext(),
+    );
+    expect(unknown).toBeNull();
   });
 
   it("rejects focus when the thread moved to another worktree", async () => {
@@ -131,18 +191,30 @@ describe("SAP ADE workspace port", () => {
     expect(current).toEqual({ workspaceId: expectedId, hostId: "local" });
   });
 
-  it("requires the operate scope for focus", async () => {
+  it("hides WSL projects from local workspaces", async () => {
+    const projectRoot = makeDir("sap-ade-project-");
     const port = createSapAdeWorkspacePort({
-      projectStore: { list: async () => [] },
+      projectStore: {
+        list: async () => [
+          { id: "local", title: "Local", workspaceRoot: projectRoot, deletedAt: null },
+          {
+            id: "wsl",
+            title: "WSL",
+            workspaceRoot: "/wsl-host/home/developer/orders",
+            deletedAt: null,
+          },
+        ],
+      },
       projectionStore: { listActiveThreads: async () => [] },
       git: { createWorktree: async () => ({ worktreePath: "/tmp", branch: "main" }) },
       worktreesDir: "/tmp",
+      isWslUncPath: (path) => path.includes("wsl-host"),
     });
-    const focus = await runWithSapAdeRpcCaller(
-      { sessionId: "session", canOperate: false, caller: { workspaceId: "wt-read-only" } },
-      () => port.readFocusedContext(),
-    );
-    expect(focus).toBeNull();
+    const { projects } = await port.listProjects();
+    expect(projects.find((project) => project.id === "wsl")?.hostId).toBe("wsl");
+    const { workspaces } = await port.listWorkspaces();
+    expect(workspaces).toHaveLength(1);
+    expect(workspaces[0]?.projectId).toBe("local");
   });
 
   it("creates a sap/<slug> worktree through GitManager", async () => {

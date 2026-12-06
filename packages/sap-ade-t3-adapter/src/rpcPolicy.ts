@@ -1,8 +1,8 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 
 /**
- * The 106 RPCs the SAP ADE core registers (95 from `worker/main.mjs` plus the 11
- * `sap.settings*` handlers). Keeping the policy here lets the HTTP seam classify a method
+ * The 107 RPCs the SAP ADE seam exposes (106 from the core plus the adapter-owned
+ * `sap.diff.readSnapshot`). Keeping the policy here lets the HTTP seam classify a method
  * before it reaches the core, including methods the vendored core has not registered yet.
  */
 export const SAP_ADE_RPC_METHODS = [
@@ -26,6 +26,7 @@ export const SAP_ADE_RPC_METHODS = [
   "sap.creationOptions",
   "sap.diff.approve",
   "sap.diff.openSource",
+  "sap.diff.readSnapshot",
   "sap.diff.refresh",
   "sap.diff.reject",
   "sap.diff.rendered",
@@ -120,7 +121,6 @@ export type SapAdeRpcMethod = (typeof SAP_ADE_RPC_METHODS)[number];
 export const SAP_ADE_READ_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
   "sap.context",
   "sap.settings",
-  "sap.settingsCatalog",
   "sap.settingsBranches",
   "sap.creationOptions",
   "sap.attachmentOptions",
@@ -154,10 +154,8 @@ export const SAP_ADE_READ_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
   "sap.transportPackages",
   "sap.workspacePackages",
   "sap.transportOptions",
-  "sap.objectDetails",
   "sap.compare",
-  "sap.local.diff",
-  "sap.local.objectDiff",
+  "sap.diff.readSnapshot",
 ]);
 
 /**
@@ -173,7 +171,7 @@ export type SapAdeRpcAccess = "read-only" | "operate";
 
 export const SAP_ADE_REQUIRED_OPERATE_SCOPE = AuthOrchestrationOperateScope;
 
-/** `unknown` is a method outside the 106; the HTTP seam answers it with 404. */
+/** `unknown` is a method outside the 107; the HTTP seam answers it with 404. */
 export function classifySapAdeRpc(method: string): SapAdeRpcAccess | "unknown" {
   if (SAP_ADE_READ_ONLY_RPC_METHODS.has(method)) return "read-only";
   if (SAP_ADE_OPERATE_RPC_METHODS.has(method)) return "operate";

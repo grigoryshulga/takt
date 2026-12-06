@@ -53,9 +53,20 @@ describe("SAP ADE UI bridge port", () => {
     expect(events[0]).toEqual(["sap.agent.changed", { workspaceId: "wt-1", pending: 2 }]);
     expect(events[1]).toEqual([
       "sap.notification",
-      { title: "SAP", body: "Prepared", tone: "info" },
+      {
+        title: "SAP",
+        body: "Prepared",
+        message: "Prepared",
+        tone: "info",
+        workspaceId: "wt-1",
+      },
     ]);
     expect(events[2]?.[0]).toBe("sap.status.changed");
+    expect(events[2]?.[1]).toMatchObject({
+      workspaceId: "wt-1",
+      pendingApprovals: 2,
+      id: "sap-approvals",
+    });
     expect(status).toEqual({ allSucceeded: true });
     expect(bridge.statusItems("wt-1")).toHaveLength(1);
     expect(panel).toEqual({ opened: true });
@@ -69,5 +80,30 @@ describe("SAP ADE UI bridge port", () => {
     await expect(bridge.runCommand("sap.missing", undefined, {})).rejects.toThrow(
       "Unknown SAP ADE command: sap.missing",
     );
+  });
+
+  it("uses the RPC caller workspace for status frames without a prior event", async () => {
+    const events: Array<[SapAdePushTopic, Record<string, unknown>]> = [];
+    const bridge = createSapAdeUiBridge({
+      publish: (topic, payload) => events.push([topic, payload]),
+    });
+    bridge.setFocusedWorkspace("wt-rpc");
+    await bridge.port.updateStatusBar?.([{ id: "agent-mcp", text: "3", visible: true }]);
+    expect(events[0]?.[1]).toMatchObject({
+      workspaceId: "wt-rpc",
+      activeAgentRequests: 3,
+      id: "agent-mcp",
+    });
+  });
+
+  it("preserves an uncertain reviewState from a stateful handler", async () => {
+    const bridge = createSapAdeUiBridge({ publish: () => undefined });
+    bridge.port.handleRpc("sap.diff.approve", async () => {
+      throw Object.assign(new Error("SAP did not answer."), { reviewState: "unknown" });
+    });
+    expect(await bridge.invoke("sap.diff.approve", {}, {})).toEqual({
+      error: "SAP did not answer.",
+      reviewState: "unknown",
+    });
   });
 });

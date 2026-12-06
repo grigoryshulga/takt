@@ -29,14 +29,33 @@ describe("SAP ADE event bus port", () => {
     expect(redacted).toContain("[redacted]");
   });
 
-  it("redacts log metadata before handing it to the host logger", () => {
+  it("redacts Basic auth and quoted passwords with spaces", () => {
+    const message = [
+      "Authorization: Basic dXNlcjpwYXNz",
+      '{"password":"my secret pass"}',
+      "password='another secret value'",
+    ].join(" | ");
+    const redacted = redactSapSecrets(message);
+    expect(redacted).not.toContain("dXNlcjpwYXNz");
+    expect(redacted).not.toContain("my secret pass");
+    expect(redacted).not.toContain("another secret value");
+    expect(redacted).toContain("Basic [redacted]");
+  });
+
+  it("replaces entire nested values for sensitive metadata keys", () => {
     const lines: Array<{ message: string; meta: Record<string, unknown> | undefined }> = [];
     const bus = createSapAdeEventBus({
       log: (message, meta) => lines.push({ message, meta }),
     });
-    bus.log("Bearer token leaked", { token: "super-secret", nested: { password: "p" } });
-    expect(lines[0]?.message).not.toContain("token leaked");
-    expect(JSON.stringify(lines[0]?.meta)).not.toContain("super-secret");
-    expect(JSON.stringify(lines[0]?.meta)).not.toContain('"p"');
+    bus.log("failed", {
+      authorization: "Basic abc",
+      nested: { password: "multi word secret", note: "visible" },
+      items: [{ cookie: "session=1" }],
+    });
+    expect(lines[0]?.meta).toEqual({
+      authorization: "[redacted]",
+      nested: { password: "[redacted]", note: "visible" },
+      items: [{ cookie: "[redacted]" }],
+    });
   });
 });

@@ -9,6 +9,7 @@ const BASE = (() => {
 })();
 const JSON_OUTPUT = NodeProcess.argv.includes("--json");
 const UPSTREAM_LINE_BUDGET = 55;
+const GENERATED_FILES = new Set(["pnpm-lock.yaml", "apps/web/src/routeTree.gen.ts"]);
 
 const RED_ZONE = new Set([
   "apps/server/src/ws.ts",
@@ -62,9 +63,14 @@ const existedAtBase = (path) => {
 
 const existingUpstreamFiles = [];
 const newFiles = [];
+const generatedFiles = [];
 const redZoneViolations = [];
 
 for (const file of files) {
+  if (GENERATED_FILES.has(file.path)) {
+    generatedFiles.push(file);
+    continue;
+  }
   if (RED_ZONE.has(file.path)) {
     redZoneViolations.push(file);
     continue;
@@ -88,6 +94,7 @@ const report = {
   upstreamLines,
   upstreamLineBudget: UPSTREAM_LINE_BUDGET,
   newFiles,
+  generatedFiles,
   redZoneViolations,
   ok: redZoneViolations.length === 0 && !budgetViolation,
 };
@@ -96,7 +103,7 @@ if (JSON_OUTPUT) {
   NodeProcess.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 } else {
   NodeProcess.stdout.write(
-    `Seam budget vs ${BASE}: ${upstreamLines}/${UPSTREAM_LINE_BUDGET} lines in ${existingUpstreamFiles.length} existing upstream files, ${newFiles.length} new files.\n`,
+    `Seam budget vs ${BASE}: ${upstreamLines}/${UPSTREAM_LINE_BUDGET} lines in ${existingUpstreamFiles.length} existing upstream files, ${newFiles.length} new files, ${generatedFiles.length} generated files exempt.\n`,
   );
   for (const file of existingUpstreamFiles) {
     NodeProcess.stdout.write(`  ${file.path} +${file.added} -${file.deleted}\n`);

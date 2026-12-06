@@ -39,6 +39,10 @@ const resolveSourcePackage = () => {
 };
 
 const sourcePackage = resolveSourcePackage();
+const sourceRepo = NodePath.resolve(sourcePackage, "..", "..");
+const sourceBinDirectory = NodeFS.existsSync(NodePath.join(sourcePackage, "bin"))
+  ? NodePath.join(sourcePackage, "bin")
+  : NodePath.join(sourceRepo, "bin");
 const vendorDirectory = NodePath.join(destinationPackage, "vendor");
 const binDirectory = NodePath.join(destinationPackage, "bin");
 
@@ -65,7 +69,8 @@ const sha256 = (filePath) =>
 const changedFiles = [];
 const removedFiles = [];
 
-const copyMirror = (sourceDirectory, destinationDirectory) => {
+const copyMirror = (sourceDirectory, destinationDirectory, preserved = []) => {
+  if (!NodeFS.existsSync(sourceDirectory)) return;
   const files = listFiles(sourceDirectory);
   NodeFS.mkdirSync(destinationDirectory, { recursive: true });
   for (const relative of files) {
@@ -89,6 +94,7 @@ const copyMirror = (sourceDirectory, destinationDirectory) => {
   }
   for (const relative of listFiles(destinationDirectory)) {
     if (relative === manifestName) continue;
+    if (preserved.includes(relative)) continue;
     if (files.includes(relative)) continue;
     removedFiles.push(`${NodePath.basename(destinationDirectory)}/${relative}`);
     if (!checkOnly) NodeFS.rmSync(NodePath.join(destinationDirectory, relative), { force: true });
@@ -96,7 +102,7 @@ const copyMirror = (sourceDirectory, destinationDirectory) => {
 };
 
 copyMirror(NodePath.join(sourcePackage, "src"), vendorDirectory);
-copyMirror(NodePath.join(sourcePackage, "bin"), binDirectory);
+copyMirror(sourceBinDirectory, binDirectory, [".gitkeep"]);
 
 const manifest = {
   files: Object.fromEntries(

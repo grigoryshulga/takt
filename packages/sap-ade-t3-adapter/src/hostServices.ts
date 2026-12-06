@@ -53,6 +53,8 @@ export interface SapAdeHostServicesShape {
     readonly set: (name: string, bytes: Uint8Array) => Effect.Effect<boolean>;
     readonly remove: (name: string) => Effect.Effect<boolean>;
   };
+  /** Resolves a `SecretReference` or `op://` URI through the host's SecretResolver. */
+  readonly resolveExternalSecret?: (reference: string) => Effect.Effect<string | null>;
   readonly listProjects: () => Effect.Effect<ReadonlyArray<SapAdeProjectRecord>>;
   readonly listActiveThreads: () => Effect.Effect<ReadonlyArray<SapAdeThreadRecord>>;
   readonly findThread: (threadId: ThreadId) => Effect.Effect<SapAdeThreadRecord | null>;

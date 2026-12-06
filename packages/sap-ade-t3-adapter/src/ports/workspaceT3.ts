@@ -58,6 +58,8 @@ export interface SapAdeWorkspacePortOptions {
 export interface SapAdeRpcCallerStoreValue {
   readonly sessionId: string;
   readonly canOperate: boolean;
+  /** True for RPCs that write SAP or worktree state; those fail closed without a live thread. */
+  readonly isMutating?: boolean | undefined;
   readonly caller:
     | {
         readonly workspaceId?: string | undefined;
@@ -136,14 +138,17 @@ export function createSapAdeWorkspacePort(
       (thread) => !thread.deletedAt && !thread.archivedAt,
     );
 
-  const projectRef = (project: SapAdeProjectRecordView): ProjectRef => ({
-    id: project.id,
-    name: project.title,
-    path: canonicalWorkspacePath(project.workspaceRoot),
-    kind: "git",
-    hostId: "local",
-    hidden: false,
-  });
+  const projectRef = (project: SapAdeProjectRecordView): ProjectRef => {
+    const path = canonicalWorkspacePath(project.workspaceRoot);
+    return {
+      id: project.id,
+      name: project.title,
+      path,
+      kind: "git",
+      hostId: isWsl(path) ? "wsl" : "local",
+      hidden: false,
+    };
+  };
 
   const listWorkspaces = async (): Promise<{
     readonly workspaces: readonly WorkspaceRef[];
@@ -154,6 +159,7 @@ export function createSapAdeWorkspacePort(
     const byPath = new Map<string, WorkspaceRef>();
     for (const project of projects) {
       const path = canonicalWorkspacePath(project.workspaceRoot);
+      if (isWsl(path)) continue;
       byPath.set(path, {
         id: workspaceIdForPath(path),
         kind: "repo",
@@ -195,10 +201,14 @@ export function createSapAdeWorkspacePort(
 
     async readFocusedContext(): Promise<FocusedWorkspaceContext | null> {
       const store = sapAdeRpcCallerStore.getStore();
-      if (store === undefined || !store.canOperate) return null;
-      const workspaceId = store.caller?.workspaceId;
-      if (workspaceId === undefined || workspaceId.length === 0) return null;
+      if (store === undefined) return null;
+      const requested = store.caller?.workspaceId;
+      if (requested === undefined || requested.length === 0) return null;
       const threadId = store.caller?.threadId;
+      const { workspaces, truncated } = await listWorkspaces();
+      if (truncated) return null;
+
+      let expectedPath: string;
       if (threadId !== undefined) {
         const thread = (await activeThreads()).find((candidate) => candidate.id === threadId);
         if (thread === undefined) return null;
@@ -206,12 +216,29 @@ export function createSapAdeWorkspacePort(
           (candidate) => candidate.id === thread.projectId,
         );
         if (project === undefined) return null;
-        const expectedPath = canonicalWorkspacePath(thread.worktreePath ?? project.workspaceRoot);
-        if (workspaceId !== expectedPath && workspaceId !== workspaceIdForPath(expectedPath)) {
-          return null;
-        }
+        expectedPath = canonicalWorkspacePath(thread.worktreePath ?? project.workspaceRoot);
+      } else {
+        // A mutation without a thread cannot prove which checkout the browser tab is on.
+        if (store.isMutating === true) return null;
+        const match = workspaces.find(
+          (workspace) =>
+            workspace.id === requested || workspace.path === canonicalWorkspacePath(requested),
+        );
+        if (match?.path === undefined) return null;
+        expectedPath = match.path;
       }
-      return { workspaceId, hostId: "local" };
+
+      if (isWsl(expectedPath)) return null;
+      const expectedId = workspaceIdForPath(expectedPath);
+      if (requested !== expectedId && requested !== expectedPath) return null;
+      const registered = workspaces.find(
+        (workspace) => workspace.id === expectedId && workspace.path === expectedPath,
+      );
+      if (registered === undefined) return null;
+      return {
+        workspaceId: expectedId,
+        hostId: registered.hostId === "wsl" ? "wsl" : "local",
+      };
     },
 
     resolveWorkspaceHost(context: FocusedWorkspaceContext | null | undefined): string | undefined {

@@ -58,7 +58,9 @@ const findOnPath = (
   env: NodeJS.ProcessEnv,
   binaryName: string,
 ): string | undefined => {
-  const extensions = platform === "win32" ? (env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";") : [""];
+  const hasExtension = platform === "win32" && binaryName.toLowerCase().endsWith(".exe");
+  const extensions =
+    platform === "win32" && !hasExtension ? (env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";") : [""];
   for (const directory of pathEntries(platform, env)) {
     for (const extension of extensions) {
       const candidate = NodePath.join(directory, binaryName + extension);

@@ -9,15 +9,15 @@ import {
 } from "./rpcPolicy.ts";
 
 describe("SAP ADE RPC policy", () => {
-  it("covers exactly the 106 core RPCs", () => {
-    expect(SAP_ADE_RPC_METHODS).toHaveLength(106);
-    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(106);
+  it("covers exactly the 107 seam RPCs", () => {
+    expect(SAP_ADE_RPC_METHODS).toHaveLength(107);
+    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(107);
   });
 
   it("splits the allowlist from the mutations with no overlap", () => {
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(40);
-    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(66);
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(106);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(37);
+    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(70);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(107);
     for (const method of SAP_ADE_READ_ONLY_RPC_METHODS) {
       expect(SAP_ADE_OPERATE_RPC_METHODS.has(method)).toBe(false);
       expect(isSapAdeRpcMethod(method)).toBe(true);
@@ -26,7 +26,7 @@ describe("SAP ADE RPC policy", () => {
 
   it("keeps read-only settings reads separate from settings mutations", () => {
     expect(classifySapAdeRpc("sap.settings")).toBe("read-only");
-    expect(classifySapAdeRpc("sap.settingsCatalog")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.settingsCatalog")).toBe("operate");
     expect(classifySapAdeRpc("sap.settingsBranches")).toBe("read-only");
     expect(classifySapAdeRpc("sap.settingsTest")).toBe("operate");
     expect(classifySapAdeRpc("sap.settingsSaveProfile")).toBe("operate");
@@ -53,12 +53,19 @@ describe("SAP ADE RPC policy", () => {
       "sap.diff.reject",
       "sap.attach",
       "sap.create",
+      "sap.local.diff",
+      "sap.local.objectDiff",
+      "sap.objectDetails",
     ]) {
       expect(classifySapAdeRpc(method)).toBe("operate");
     }
   });
 
-  it("rejects methods outside the 106", () => {
+  it("treats the adapter-owned readSnapshot as a read", () => {
+    expect(classifySapAdeRpc("sap.diff.readSnapshot")).toBe("read-only");
+  });
+
+  it("rejects methods outside the 107", () => {
     expect(classifySapAdeRpc("sap.deleteEverything")).toBe("unknown");
     expect(classifySapAdeRpc("")).toBe("unknown");
     expect(isSapAdeRpcMethod("sap.context")).toBe(true);
