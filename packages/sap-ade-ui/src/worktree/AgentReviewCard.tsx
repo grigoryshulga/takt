@@ -106,22 +106,27 @@ export function AgentReviewCard({
       ]}
       profile={profile}
       showTarget
-      state="pending"
+      state={review.state}
       title={review.title?.trim() || "Предложение агента"}
     >
       {!prepared && review.state === "pending" ? (
-        gate.canPrepare && transports.length ? (
-          <SapSelect
-            ariaLabel="Запрос для предложения"
-            disabled={pending}
-            onValueChange={onChooseTransport}
-            options={transports.map((transport) => ({
-              value: transport.number,
-              label: transport.text ? `${transport.number} · ${transport.text}` : transport.number,
-            }))}
-            placeholder="Выберите запрос"
-            value={chosenTransport}
-          />
+        transports.length ? (
+          <>
+            <SapSelect
+              ariaLabel="Запрос для предложения"
+              disabled={pending}
+              onValueChange={onChooseTransport}
+              options={transports.map((transport) => ({
+                value: transport.number,
+                label: transport.text
+                  ? `${transport.number} · ${transport.text}`
+                  : transport.number,
+              }))}
+              placeholder="Выберите запрос"
+              value={chosenTransport}
+            />
+            {!gate.canPrepare ? <SapAlert tone="warning">{gate.reason}</SapAlert> : null}
+          </>
         ) : (
           <SapAlert tone="warning">{gate.reason}</SapAlert>
         )

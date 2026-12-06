@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { Collision, Workspace } from "../core/models";
 import type { SapObjectChange, SapPackageNode, SapTransportDetails } from "../core/sapRpcTypes";
+import { useSapStore, type GuardedRunContext, type RequestChannel } from "../core/sapStore";
 import { collectPackageNames, errorText, mapObjectChanges } from "./worktreeHelpers";
 
 export interface WorktreeData {
@@ -47,131 +48,155 @@ export function useWorktreeData({
   const [objectChanges, setObjectChanges] = useState<Readonly<Record<string, SapObjectChange>>>({});
   const [collisions, setCollisions] = useState<readonly Collision[]>([]);
 
-  const packagesToken = useRef(0);
-  const transportsToken = useRef(0);
-  const changesToken = useRef(0);
-  const collisionsToken = useRef(0);
+  const mounted = useRef(true);
+  const transportKey = (workspace?.transports ?? []).join(",");
+  const bound = workspace !== null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the unmount guard when this keyed worktree lane closes
+  useEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    [],
+  );
+
+  const guarded = useCallback(
+    async <T>(
+      channel: RequestChannel,
+      task: (context: GuardedRunContext) => Promise<T>,
+    ): Promise<T | undefined> => useSapStore.getState().runGuarded(workspaceId, channel, task),
+    [workspaceId],
+  );
 
   const refreshTransports = useCallback(async () => {
-    if (!workspace) return;
-    const numbers = workspace.transports;
+    if (!bound) return;
+    const numbers = transportKey ? transportKey.split(",") : [];
     if (numbers.length === 0) {
       setTransports([]);
       setTransportsError("");
       return;
     }
-    const token = ++transportsToken.current;
     try {
-      const result = await client.request("sap.transportPackages", { workspaceId, numbers });
-      if (transportsToken.current !== token) return;
-      setTransports(result.transports);
-      setTransportsError("");
+      await guarded("transports", async ({ signal, isCurrent }) => {
+        const result = await client.request(
+          "sap.transportPackages",
+          { workspaceId, numbers },
+          { signal },
+        );
+        if (!isCurrent() || !mounted.current) return;
+        setTransports(result.transports);
+        setTransportsError("");
+      });
     } catch (error) {
-      if (transportsToken.current === token) {
+      if (mounted.current) {
         setTransportsError(errorText(error, "Не удалось прочитать запросы SAP."));
       }
     }
-  }, [client, workspace, workspaceId]);
+  }, [bound, client, guarded, transportKey, workspaceId]);
 
   const refreshPackages = useCallback(async () => {
-    if (!workspace) return;
-    const token = ++packagesToken.current;
+    if (!bound) return;
     try {
-      const result = await client.request("sap.workspacePackages", { workspaceId });
-      if (packagesToken.current !== token) return;
-      setPackages(result.packages);
-      setPackagesIncomplete(result.incomplete === true);
-      setHierarchyIncomplete(result.hierarchyIncomplete === true);
-      setPackagesError("");
-      const names = collectPackageNames(result.packages);
-      const resolved: Record<string, string | null> = {};
-      const failures: string[] = [];
-      const parallel = Math.min(2, names.length);
-      await Promise.all(
-        Array.from({ length: parallel }, async (_, start) => {
-          for (let index = start; index < names.length; index += parallel) {
-            const name = names[index];
-            if (name === undefined || packagesToken.current !== token) return;
-            try {
-              const transport = await client.request("sap.refreshPackageTransport", {
-                workspaceId,
-                packageName: name,
-              });
-              if (packagesToken.current !== token) return;
-              resolved[transport.packageName] = transport.transport;
-            } catch (error) {
-              if (packagesToken.current === token) {
-                failures.push(`${name} · ${errorText(error, "Запрос пакета недоступен.")}`);
+      await guarded("packages", async ({ signal, isCurrent }) => {
+        const result = await client.request("sap.workspacePackages", { workspaceId }, { signal });
+        if (!isCurrent() || !mounted.current) return;
+        setPackages(result.packages);
+        setPackagesIncomplete(result.incomplete === true);
+        setHierarchyIncomplete(result.hierarchyIncomplete === true);
+        setPackagesError("");
+        const names = collectPackageNames(result.packages);
+        const resolved: Record<string, string | null> = {};
+        const failures: string[] = [];
+        const parallel = Math.min(2, names.length);
+        await Promise.all(
+          Array.from({ length: parallel }, async (_, start) => {
+            for (let index = start; index < names.length; index += parallel) {
+              const name = names[index];
+              if (name === undefined || !isCurrent()) return;
+              try {
+                const transport = await client.request(
+                  "sap.refreshPackageTransport",
+                  { workspaceId, packageName: name },
+                  { signal },
+                );
+                if (!isCurrent() || !mounted.current) return;
+                resolved[transport.packageName] = transport.transport;
+              } catch (error) {
+                if (isCurrent() && !signal.aborted) {
+                  failures.push(`${name} · ${errorText(error, "Запрос пакета недоступен.")}`);
+                }
               }
             }
-          }
-        }),
-      );
-      if (packagesToken.current !== token) return;
-      setPackageTransport(resolved);
-      setPackageFailures(failures);
+          }),
+        );
+        if (!isCurrent() || !mounted.current) return;
+        setPackageTransport(resolved);
+        setPackageFailures(failures);
+      });
     } catch (error) {
-      if (packagesToken.current === token) {
+      if (mounted.current) {
         setPackagesError(errorText(error, "Не удалось прочитать пакеты SAP."));
       }
     }
-  }, [client, workspace, workspaceId]);
+  }, [bound, client, guarded, workspaceId]);
 
   const refreshObjectChanges = useCallback(async () => {
-    const token = ++changesToken.current;
+    if (!bound) return;
     try {
-      const result = await client.request("sap.local.objectChanges", { workspaceId });
-      if (changesToken.current !== token) return;
-      setObjectChanges(mapObjectChanges(result.changes));
+      await guarded("local", async ({ signal, isCurrent }) => {
+        const result = await client.request("sap.local.objectChanges", { workspaceId }, { signal });
+        if (!isCurrent() || !mounted.current) return;
+        setObjectChanges(mapObjectChanges(result.changes));
+      });
     } catch {
       // Keep the previous Git snapshot while the worktree is unavailable.
     }
-  }, [client, workspaceId]);
+  }, [bound, client, guarded, workspaceId]);
 
   const refreshCollisions = useCallback(async () => {
-    const token = ++collisionsToken.current;
+    if (!bound) return;
     try {
-      const report = await client.request("sap.collisions", { workspaceId });
-      if (collisionsToken.current !== token) return;
-      setCollisions(report.collisions);
+      await guarded("collisions", async ({ signal, isCurrent }) => {
+        const report = await client.request("sap.collisions", { workspaceId }, { signal });
+        if (!isCurrent() || !mounted.current) return;
+        setCollisions(report.collisions);
+      });
     } catch {
-      if (collisionsToken.current === token) setCollisions([]);
+      if (mounted.current) setCollisions([]);
     }
-  }, [client, workspaceId]);
+  }, [bound, client, guarded, workspaceId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads bound SAP transports and the package tree from the RPC service
   useEffect(() => {
-    if (!workspace) return;
+    if (!bound) return;
     // oxlint-disable-next-line react/set-state-in-effect -- the effect starts the RPC read that owns this state
     void refreshTransports();
     void refreshPackages();
-  }, [refreshPackages, refreshTransports, workspace]);
+  }, [bound, refreshPackages, refreshTransports]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads Git object status and Collision Radar from the RPC service
   useEffect(() => {
-    if (!workspace) return;
-    // oxlint-disable-next-line react/set-state-in-effect -- the effect starts the RPC read that owns this state
+    if (!bound) return;
     void refreshObjectChanges();
     void refreshCollisions();
-  }, [refreshCollisions, refreshObjectChanges, workspace]);
+  }, [bound, refreshCollisions, refreshObjectChanges]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Collision Radar is refreshed when the Правки tab becomes active
   useEffect(() => {
-    if (!workspace || activeTab !== "local") return;
-    // oxlint-disable-next-line react/set-state-in-effect -- the effect starts the RPC read that owns this state
+    if (!bound || activeTab !== "local") return;
     void refreshCollisions();
-  }, [activeTab, refreshCollisions, workspace]);
+  }, [activeTab, bound, refreshCollisions]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps visible worktree status in sync with SAP every 15 seconds
   useEffect(() => {
-    if (!workspace || !visible) return;
+    if (!bound || !visible) return;
     const timer = setInterval(() => {
       void refreshObjectChanges();
       void refreshCollisions();
       if (activeTab === "objects") void refreshPackages();
     }, 15_000);
     return () => clearInterval(timer);
-  }, [activeTab, refreshCollisions, refreshObjectChanges, refreshPackages, visible, workspace]);
+  }, [activeTab, bound, refreshCollisions, refreshObjectChanges, refreshPackages, visible]);
 
   return {
     packages,

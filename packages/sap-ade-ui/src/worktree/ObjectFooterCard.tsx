@@ -12,7 +12,7 @@ import {
   SquarePenIcon,
 } from "lucide-react";
 import type { Baseline } from "../core/models";
-import { relativeTimeRu } from "../core/models";
+import { objectTypeCode, relativeTimeRu } from "../core/models";
 import type { SapObjectChange } from "../core/sapRpcTypes";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
@@ -72,10 +72,10 @@ export function ObjectFooterCard({
   onInspector,
   onLocalChanges,
 }: ObjectFooterCardProps) {
-  const type = object.type.toUpperCase();
+  const code = objectTypeCode(object.type);
   const comparable = object.comparable === true;
   const canCheckout =
-    comparable && checkoutTypes.has(type) && transports.length > 0 && Boolean(selectedTransport);
+    comparable && checkoutTypes.has(code) && transports.length > 0 && Boolean(selectedTransport);
   const deleted = change?.status === "deleted";
   const metadata: SapKeyValueItem[] = [
     ...(object.packageName !== undefined
@@ -120,19 +120,15 @@ export function ObjectFooterCard({
   return (
     <SapCard padding="sm">
       <div className="flex min-w-0 items-center gap-1.5">
-        <SapObjectIcon type={type} />
+        <SapObjectIcon type={object.type} />
         <span className="min-w-0 flex-1 truncate font-semibold text-sm">{object.name}</span>
-        <SapBadge variant="outline">{type || "SAP"}</SapBadge>
+        <SapBadge variant="outline">{code || "SAP"}</SapBadge>
       </div>
 
       <div className="mt-2 flex flex-wrap items-center justify-end gap-1">
         {change ? (
           <SapButton disabled={busy || !comparable} onClick={onCompare} size="sm" variant="outline">
             Сравнить с SAP
-          </SapButton>
-        ) : comparable ? (
-          <SapButton disabled={busy || deleted} onClick={onOpenSource} size="sm" variant="outline">
-            Исходник
           </SapButton>
         ) : null}
         {mainAction}
@@ -173,18 +169,18 @@ export function ObjectFooterCard({
               <InfoIcon aria-hidden />
               Определение
             </SapButton>
-            {isTableObject(type) ? (
+            {isTableObject(code) ? (
               <SapButton
                 disabled={busy}
-                onClick={() => onTable(type === "STRU" || type === "STRUCTURE" ? "struct" : "data")}
+                onClick={() => onTable(code === "STRU" ? "struct" : "data")}
                 size="xs"
                 variant="ghost"
               >
                 <DatabaseIcon aria-hidden />
-                {type === "STRU" || type === "STRUCTURE" ? "Структура" : "Данные"}
+                {code === "STRU" ? "Структура" : "Данные"}
               </SapButton>
             ) : null}
-            {isClassObject(type) ? (
+            {isClassObject(code) ? (
               <SapButton
                 disabled={busy}
                 onClick={() => onInspector("class")}
@@ -204,7 +200,7 @@ export function ObjectFooterCard({
               <SearchIcon aria-hidden />
               Где используется
             </SapButton>
-            {isUnitObject(type) ? (
+            {isUnitObject(code) ? (
               <SapButton
                 disabled={busy}
                 onClick={() => onInspector("unit")}
@@ -215,7 +211,7 @@ export function ObjectFooterCard({
                 ABAP Unit
               </SapButton>
             ) : null}
-            {isCustomerFunction(type, object.name) ? (
+            {isCustomerFunction(code, object.name) ? (
               <SapButton
                 disabled={busy}
                 onClick={() => onInspector("fm")}

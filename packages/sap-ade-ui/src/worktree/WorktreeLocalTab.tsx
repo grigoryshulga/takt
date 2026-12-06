@@ -1,13 +1,14 @@
 import {
   ChevronDownIcon,
   ChevronRightIcon,
+  FileDiffIcon,
   GitBranchIcon,
   RefreshCwIcon,
   Undo2Icon,
   UploadIcon,
   WandSparklesIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { Workspace } from "../core/models";
@@ -25,7 +26,13 @@ import { LocalRollbackView } from "./LocalRollbackView";
 import { useWorktreeAction } from "./useWorktreeAction";
 import type { WorktreeData } from "./useWorktreeChanges";
 import { WorktreePublishWizard } from "./WorktreePublishWizard";
-import { errorText, localFileName, mergeSummary } from "./worktreeHelpers";
+import {
+  errorText,
+  localFileName,
+  mergeChangeCatalogue,
+  mergeSummary,
+  selectedChangesOf,
+} from "./worktreeHelpers";
 
 const pageLimit = 50;
 
@@ -43,6 +50,16 @@ interface MergeState {
   readonly result: SapLocalMergeResult;
 }
 
+interface LocalDiffState {
+  readonly path: string;
+  readonly diff: string;
+}
+
+interface ReconcileToken {
+  readonly kind: "method" | "source";
+  readonly token: string;
+}
+
 function matches(change: SapLocalChange, query: string): boolean {
   if (!query) return true;
   return `${change.path} ${change.objectType ?? ""} ${change.objectName ?? ""}`
@@ -58,58 +75,73 @@ export function WorktreeLocalTab({
   data,
   filter,
 }: WorktreeLocalTabProps) {
-  const action = useWorktreeAction();
+  const action = useWorktreeAction(workspaceId);
   const [primary, setPrimary] = useState<SapLocalListResult | null>(null);
   const [uploaded, setUploaded] = useState<SapLocalListResult | null>(null);
   const [other, setOther] = useState<SapLocalListResult | null>(null);
+  const [catalogue, setCatalogue] = useState<Record<string, SapLocalChange>>({});
   const [uploadedOpen, setUploadedOpen] = useState(false);
   const [otherOpen, setOtherOpen] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [expanded, setExpanded] = useState("");
   const [merge, setMerge] = useState<MergeState | null>(null);
+  const [localDiff, setLocalDiff] = useState<LocalDiffState | null>(null);
   const [formatPath, setFormatPath] = useState("");
   const [rollbackOpen, setRollbackOpen] = useState(false);
   const [publishFiles, setPublishFiles] = useState<readonly SapLocalChange[] | null>(null);
+  const [reconcileTokens, setReconcileTokens] = useState<Record<string, ReconcileToken>>({});
   const setActionError = action.setError;
+  const listAbort = useRef<AbortController | null>(null);
+
+  const remember = useCallback((changes: readonly SapLocalChange[]) => {
+    setCatalogue((current) => mergeChangeCatalogue(current, changes));
+  }, []);
 
   const loadPrimary = useCallback(
     async (offset = 0) => {
+      listAbort.current?.abort();
+      const controller = new AbortController();
+      listAbort.current = controller;
       try {
-        const result = await client.request("sap.local.list", {
-          workspaceId,
-          group: "new",
-          offset,
-          limit: pageLimit,
-        });
+        const result = await client.request(
+          "sap.local.list",
+          { workspaceId, group: "new", offset, limit: pageLimit },
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted) return;
         setPrimary(result);
-        setSelected((current) => {
-          const available = new Set(result.changes.map((change) => change.path));
-          return new Set([...current].filter((path) => available.has(path)));
-        });
+        remember(result.changes);
       } catch (error) {
+        if (controller.signal.aborted) return;
         setActionError(errorText(error, "Не удалось прочитать локальные файлы."));
       }
     },
-    [client, setActionError, workspaceId],
+    [client, remember, setActionError, workspaceId],
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the worktree local change list from the RPC service
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- the effect starts the RPC read that owns this state
     void loadPrimary(0);
+    return () => listAbort.current?.abort();
   }, [loadPrimary]);
 
   const loadExtra = async (group: "uploaded" | "other", offset = 0) => {
+    listAbort.current?.abort();
+    const controller = new AbortController();
+    listAbort.current = controller;
     try {
-      const result = await client.request("sap.local.list", {
-        workspaceId,
-        group,
-        offset,
-        limit: pageLimit,
-      });
+      const result = await client.request(
+        "sap.local.list",
+        { workspaceId, group, offset, limit: pageLimit },
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
       if (group === "uploaded") setUploaded(result);
       else setOther(result);
+      remember(result.changes);
     } catch (error) {
+      if (controller.signal.aborted) return;
       action.setError(errorText(error, "Не удалось прочитать локальные файлы."));
     }
   };
@@ -123,41 +155,71 @@ export function WorktreeLocalTab({
   };
 
   const selectAll = () =>
-    action.run(async () => {
-      const result = await client.request("sap.local.list", {
-        workspaceId,
-        group: "all",
-        offset: 0,
-        limit: 500,
-      });
+    action.run(async ({ isCurrent, signal }) => {
+      const result = await client.request(
+        "sap.local.list",
+        { workspaceId, group: "new", offset: 0, limit: 500 },
+        { signal },
+      );
+      if (!isCurrent()) return;
+      remember(result.changes);
       setSelected(new Set(result.changes.map((change) => change.path)));
       return result.changes.length
         ? `Выбрано файлов: ${result.changes.length}`
         : "Нет файлов, доступных к загрузке.";
     });
 
-  const known = new Map<string, SapLocalChange>();
-  for (const change of [
-    ...(primary?.changes ?? []),
-    ...(uploaded?.changes ?? []),
-    ...(other?.changes ?? []),
-  ]) {
-    known.set(change.path, change);
-  }
-  const selectedChanges = [...selected]
-    .map((path) => known.get(path))
-    .filter((change): change is SapLocalChange => change !== undefined);
+  const selectedChanges = selectedChangesOf(catalogue, selected);
 
   const mergeFile = (change: SapLocalChange) =>
-    action.run(async () => {
-      const result = await client.request("sap.local.merge", {
-        workspaceId,
-        path: change.path,
-      });
+    action.run(async ({ isCurrent, signal }) => {
+      const result = await client.request(
+        "sap.local.merge",
+        { workspaceId, path: change.path },
+        { signal },
+      );
+      if (!isCurrent()) return;
       setMerge({ path: change.path, result });
       await loadPrimary(primary?.offset ?? 0);
       return mergeSummary(result).text;
     });
+
+  const openLocalDiff = (change: SapLocalChange) =>
+    action.run(async ({ isCurrent, signal }) => {
+      const result = await client.request(
+        "sap.local.diff",
+        { workspaceId, path: change.path },
+        { signal },
+      );
+      if (!isCurrent()) return;
+      setLocalDiff({ path: result.path, diff: result.diff });
+      return "Локальный diff открыт.";
+    });
+
+  const reconcileMissing = (path: string) => {
+    const known = reconcileTokens[path];
+    if (!known) {
+      nav.openWorktreeTab("approvals");
+      return;
+    }
+    void action.run(async ({ isCurrent, signal }) => {
+      const result =
+        known.kind === "method"
+          ? await client.request(
+              "sap.publish.reconcile",
+              { workspaceId, token: known.token },
+              { signal },
+            )
+          : await client.request(
+              "sap.source.reconcile",
+              { workspaceId, token: known.token },
+              { signal },
+            );
+      if (!isCurrent()) return;
+      await loadPrimary(0);
+      return result.message ?? "Незавершённая загрузка сверена с SAP и CTS.";
+    });
+  };
 
   const transports = data.transports ?? [];
   const query = filter.trim().toLocaleLowerCase();
@@ -167,6 +229,11 @@ export function WorktreeLocalTab({
   const visibleUploadable = newFiles.filter((change) => change.group === "new");
   const allSelected =
     visibleUploadable.length > 0 && visibleUploadable.every((change) => selected.has(change.path));
+  const hasChanges =
+    (primary?.newCount ?? primary?.total ?? 0) +
+      (primary?.uploadedCount ?? uploaded?.total ?? 0) +
+      (primary?.otherCount ?? other?.total ?? 0) >
+    0;
 
   const toggleSelected = (change: SapLocalChange, checked: boolean) => {
     setSelected((current) => {
@@ -243,6 +310,15 @@ export function WorktreeLocalTab({
             <div className="flex flex-wrap items-center justify-end gap-1">
               <SapButton
                 disabled={action.busy}
+                onClick={() => void openLocalDiff(change)}
+                size="xs"
+                variant="outline"
+              >
+                <FileDiffIcon aria-hidden />
+                Diff
+              </SapButton>
+              <SapButton
+                disabled={action.busy}
                 onClick={() => setFormatPath(change.path)}
                 size="xs"
                 variant="outline"
@@ -283,10 +359,29 @@ export function WorktreeLocalTab({
           {action.error}
         </SapAlert>
       ) : null}
+      {action.uncertain ? (
+        <SapAlert title="Требуется сверка" tone="danger">
+          {action.uncertain}
+        </SapAlert>
+      ) : null}
       {action.notice ? <SapAlert tone="success">{action.notice}</SapAlert> : null}
       {primary?.missing?.length ? (
         <SapAlert title="Файлы отсутствуют на диске" tone="warning">
-          {primary.missing.join(" · ")}
+          <div className="flex flex-col gap-1">
+            {primary.missing.map((path) => (
+              <div className="flex min-w-0 items-center gap-1" key={path}>
+                <span className="min-w-0 flex-1 truncate font-mono text-2xs">{path}</span>
+                <SapButton
+                  disabled={action.busy}
+                  onClick={() => reconcileMissing(path)}
+                  size="xs"
+                  variant="outline"
+                >
+                  Сверить
+                </SapButton>
+              </div>
+            ))}
+          </div>
         </SapAlert>
       ) : null}
       {!workspace.profile.system ? (
@@ -296,6 +391,7 @@ export function WorktreeLocalTab({
       {formatPath ? (
         <LocalFormatBar
           client={client}
+          key={formatPath}
           onApplied={() => {
             void loadPrimary(primary?.offset ?? 0);
             void data.refreshObjectChanges();
@@ -329,6 +425,23 @@ export function WorktreeLocalTab({
         </SapCard>
       ) : null}
 
+      {localDiff ? (
+        <SapCard padding="sm">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <FileDiffIcon aria-hidden className="size-3.5 text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate text-xs">
+              Локальный diff · {localFileName(localDiff.path)}
+            </span>
+            <SapButton onClick={() => setLocalDiff(null)} size="xs" variant="ghost">
+              Скрыть
+            </SapButton>
+          </div>
+          <pre className="mt-2 max-h-56 overflow-auto scrollbar-gutter-both rounded-md bg-code p-2 font-mono text-2xs">
+            {localDiff.diff.slice(0, 8000)}
+          </pre>
+        </SapCard>
+      ) : null}
+
       {rollbackOpen ? (
         <LocalRollbackView
           client={client}
@@ -349,11 +462,20 @@ export function WorktreeLocalTab({
           files={publishFiles}
           nav={nav}
           onClose={() => setPublishFiles(null)}
+          onPrepared={(info) => {
+            const kind = info.kind;
+            if (kind !== "method" && kind !== "source") return;
+            setReconcileTokens((current) => ({
+              ...current,
+              [info.path]: { kind, token: info.token },
+            }));
+          }}
           onPublished={() => {
             void nav.refreshShellMetrics();
             void loadPrimary(primary?.offset ?? 0);
             void data.refreshObjectChanges();
           }}
+          profile={workspace.profile}
           transports={transports}
           workspaceId={workspaceId}
         />
@@ -429,7 +551,15 @@ export function WorktreeLocalTab({
                 uploaded === null ? (
                   <SapSkeleton className="mt-1 h-8" label="Читаем загруженные файлы" />
                 ) : uploadedFiles.length ? (
-                  uploadedFiles.map((change) => changeRow(change, true))
+                  <>
+                    {uploadedFiles.map((change) => changeRow(change, false))}
+                    <SapPagination
+                      onPageChange={(page) => void loadExtra("uploaded", page * pageLimit)}
+                      page={Math.floor((uploaded.offset ?? 0) / pageLimit)}
+                      pageCount={Math.max(1, Math.ceil(uploaded.total / pageLimit))}
+                      total={uploaded.total}
+                    />
+                  </>
                 ) : (
                   <p className="px-1 py-2 text-2xs text-muted-foreground">
                     Загруженных файлов нет.
@@ -463,7 +593,15 @@ export function WorktreeLocalTab({
                 other === null ? (
                   <SapSkeleton className="mt-1 h-8" label="Читаем остальные файлы" />
                 ) : otherFiles.length ? (
-                  otherFiles.map((change) => changeRow(change, false))
+                  <>
+                    {otherFiles.map((change) => changeRow(change, false))}
+                    <SapPagination
+                      onPageChange={(page) => void loadExtra("other", page * pageLimit)}
+                      page={Math.floor((other.offset ?? 0) / pageLimit)}
+                      pageCount={Math.max(1, Math.ceil(other.total / pageLimit))}
+                      total={other.total}
+                    />
+                  </>
                 ) : (
                   <p className="px-1 py-2 text-2xs text-muted-foreground">Остальных файлов нет.</p>
                 )
@@ -494,7 +632,7 @@ export function WorktreeLocalTab({
       <div className="flex flex-wrap items-center justify-end gap-1">
         {action.busy ? <SapSkeleton className="h-6 w-24" label="Выполняем действие" /> : null}
         <SapButton
-          disabled={action.busy || (primary?.total ?? 0) === 0}
+          disabled={action.busy || !hasChanges}
           onClick={() => setRollbackOpen(true)}
           size="xs"
           variant="destructive-outline"

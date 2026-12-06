@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { Workspace } from "../core/models";
+import { objectTypeCode } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
@@ -37,11 +38,9 @@ const sourceTypes = new Set([
   "PROG",
   "INCL",
   "FUNC",
-  "FUNCTION",
   "TABL",
   "VIEW",
   "STRU",
-  "STRUCTURE",
   "DDLS",
 ]);
 
@@ -49,6 +48,7 @@ interface TreeRowProps {
   readonly node: SapPackageNode;
   readonly path: string;
   readonly packageName?: string | undefined;
+  readonly ancestor: string;
   readonly expanded: ReadonlySet<string>;
   readonly selectedKey: string;
   readonly filter: string;
@@ -62,6 +62,7 @@ interface TreeRowProps {
     path: string,
     transport: string | null | undefined,
     packageName: string | undefined,
+    ancestor: string,
   ): ReactNode;
 }
 
@@ -71,10 +72,19 @@ function nodeMatches(node: SapPackageNode, query: string): boolean {
   return text.includes(query);
 }
 
+function subtreeMatches(node: SapPackageNode, query: string, ancestor: string): boolean {
+  if (!query) return true;
+  if (ancestor.includes(query) || nodeMatches(node, query)) return true;
+  return (node.children ?? []).some((child) =>
+    subtreeMatches(child, query, `${ancestor} ${node.name}`.trim()),
+  );
+}
+
 function TreeRow({
   node,
   path,
   packageName,
+  ancestor,
   expanded,
   selectedKey,
   filter,
@@ -89,8 +99,9 @@ function TreeRow({
   const isBranch = children.length > 0;
   const open = expanded.has(path);
   const query = filter.trim().toLocaleUpperCase();
-  if (!nodeMatches(node, query) && !isBranch) return null;
+  if (!isBranch && !nodeMatches(node, query) && !ancestor.includes(query)) return null;
   if (isBranch) {
+    if (!subtreeMatches(node, query, ancestor)) return null;
     return (
       <div className="flex flex-col">
         <button
@@ -121,15 +132,21 @@ function TreeRow({
         {open ? (
           <div className="ml-3 flex flex-col border-border/64 border-l pl-1">
             {children.map((child) =>
-              renderChild(child, `${path}/${child.name}`, transport ?? child.transport, node.name),
+              renderChild(
+                child,
+                `${path}/${child.name}`,
+                transport ?? child.transport,
+                node.name,
+                `${ancestor} ${node.name}`.trim(),
+              ),
             )}
           </div>
         ) : null}
       </div>
     );
   }
-  const type = node.type.toUpperCase();
-  if (type === "DEVC" || type === "") {
+  const code = objectTypeCode(node.type);
+  if (code === "DEVC" || code === "") {
     return (
       <div className="px-1 py-1 text-muted-foreground text-xs">
         {node.name}
@@ -160,7 +177,7 @@ function TreeRow({
           {node.description}
         </span>
       ) : null}
-      <span className="text-2xs text-muted-foreground">{node.type}</span>
+      <span className="text-2xs text-muted-foreground">{code}</span>
       {glyph ? (
         <span
           aria-label={glyph.label}
@@ -187,7 +204,7 @@ export function WorktreeObjectsTab({
   data,
   filter,
 }: WorktreeObjectsTabProps) {
-  const action = useWorktreeAction();
+  const action = useWorktreeAction(workspaceId);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [selectedKey, setSelectedKey] = useState("");
   const [selected, setSelected] = useState<FooterObject | null>(null);
@@ -210,40 +227,54 @@ export function WorktreeObjectsTab({
     action.clear();
   };
 
-  const comparable = (object: FooterObject): boolean => sourceTypes.has(object.type.toUpperCase());
+  const comparable = (object: FooterObject): boolean =>
+    sourceTypes.has(objectTypeCode(object.type));
 
   const checkout = (transport: string) =>
-    action.run(async () => {
+    action.run(async ({ isCurrent, signal }) => {
       if (!selected) return "Объект не выбран.";
-      const result = await client.request("sap.checkoutClass", {
-        workspaceId,
-        type: selected.type,
-        name: selected.name,
-        ...(transport ? { transport } : {}),
-      });
+      const result = await client.request(
+        "sap.checkoutClass",
+        {
+          workspaceId,
+          type: selected.type,
+          name: selected.name,
+          ...(transport ? { transport } : {}),
+        },
+        { signal },
+      );
+      if (!isCurrent()) return;
       setCheckoutWarnings(result.warnings);
       if (result.status === "blocked") {
         return result.diffOpenError
           ? `${result.message} Не удалось открыть diff. ${result.diffOpenError}`
           : result.message;
       }
+      if (!isCurrent()) return;
       await nav.refreshShellMetrics();
+      if (!isCurrent()) return;
       await data.refreshPackages();
       await data.refreshObjectChanges();
+      if (!isCurrent()) return;
       return result.created
         ? "Объект выгружен. Git-база зафиксирована."
         : "Объект совпадает с SAP. Git-база зафиксирована.";
     });
 
   const compare = () =>
-    action.run(async () => {
+    action.run(async ({ isCurrent, signal }) => {
       if (!selected) return "Объект не выбран.";
-      const snapshot = await client.request("sap.openDiff", {
-        workspaceId,
-        type: selected.type,
-        name: selected.name,
-        ...(checkoutTransport ? { transport: checkoutTransport } : {}),
-      });
+      const snapshot = await client.request(
+        "sap.openDiff",
+        {
+          workspaceId,
+          type: selected.type,
+          name: selected.name,
+          ...(checkoutTransport ? { transport: checkoutTransport } : {}),
+        },
+        { signal },
+      );
+      if (!isCurrent()) return;
       const payload = asDiffPayload(snapshot);
       if (!payload) return "Снимок сравнения недоступен.";
       nav.openDiff(payload);
@@ -251,13 +282,14 @@ export function WorktreeObjectsTab({
     });
 
   const openLocalDiff = () =>
-    action.run(async () => {
+    action.run(async ({ isCurrent, signal }) => {
       if (!selected) return "Объект не выбран.";
-      const snapshot = await client.request("sap.local.objectDiff", {
-        workspaceId,
-        type: selected.type,
-        name: selected.name,
-      });
+      const snapshot = await client.request(
+        "sap.local.objectDiff",
+        { workspaceId, type: selected.type, name: selected.name },
+        { signal },
+      );
+      if (!isCurrent()) return;
       const payload = asDiffPayload(snapshot);
       if (!payload) return "Снимок сравнения недоступен.";
       nav.openDiff(payload);
@@ -265,60 +297,81 @@ export function WorktreeObjectsTab({
     });
 
   const openSource = () =>
-    action.run(async () => {
+    action.run(async ({ isCurrent, signal }) => {
       if (!selected) return "Объект не выбран.";
-      const result = await client.request("sap.openLocal", {
-        workspaceId,
-        type: selected.type,
-        name: selected.name,
-      });
+      const result = await client.request(
+        "sap.openLocal",
+        { workspaceId, type: selected.type, name: selected.name },
+        { signal },
+      );
+      if (!isCurrent()) return;
       if (!result.opened || !result.path) return "Локальный исходник не найден.";
       nav.openLocalFile(result.path);
       return "Исходник открыт.";
     });
 
   const openTable = (mode: "data" | "struct") =>
-    action.run(async () => {
+    action.run(async ({ isCurrent, signal }) => {
       if (!selected) return "Объект не выбран.";
       if (mode === "struct") {
-        const opened = await client.request("sap.view.openTable", {
-          workspaceId,
-          table: selected.name,
-          mode: "struct",
-        });
+        const opened = await client.request(
+          "sap.view.openTable",
+          { workspaceId, table: selected.name, mode: "struct" },
+          { signal },
+        );
+        if (!isCurrent()) return;
         if (opened.document && "tableName" in opened.document) {
           nav.openTable(opened.document);
           return "Структура SAP открыта.";
         }
+        const details = await client.request(
+          "sap.objectDetails",
+          { workspaceId, type: "STRU", name: selected.name },
+          { signal },
+        );
+        if (!isCurrent()) return;
+        nav.openTable({
+          tableName: selected.name,
+          kind: "structure",
+          definition: { fields: details.fields ?? [] },
+        });
+        return "Структура SAP открыта.";
       }
-      const document = await client.request("sap.table.data", {
-        workspaceId,
-        table: selected.name,
-        maxRows: 500,
-      });
+      const document = await client.request(
+        "sap.table.data",
+        { workspaceId, table: selected.name, maxRows: 500 },
+        { signal },
+      );
+      if (!isCurrent()) return;
       nav.openTable(document);
       return "Данные SAP открыты.";
     });
 
   const openInspector = (kind: "class" | "where" | "unit" | "fm") =>
-    action.run(async () => {
+    action.run(async ({ isCurrent, signal }) => {
       if (!selected) return "Объект не выбран.";
       const viewKind = kind === "where" ? "whereUsed" : kind;
-      const opened = await client.request("sap.view.openInspector", {
-        workspaceId,
-        document: { viewKind, objectType: selected.type, objectName: selected.name },
-      });
+      const opened = await client.request(
+        "sap.view.openInspector",
+        {
+          workspaceId,
+          document: { viewKind, objectType: selected.type, objectName: selected.name },
+        },
+        { signal },
+      );
+      if (!isCurrent()) return;
       const document = opened.document;
       if (document && "objectName" in document) {
         nav.openInspector(document);
         return "Представление SAP открыто.";
       }
       if (kind === "class") {
-        const overview = await client.request("sap.classOverview", {
-          workspaceId,
-          type: selected.type,
-          name: selected.name,
-        });
+        const overview = await client.request(
+          "sap.classOverview",
+          { workspaceId, type: selected.type, name: selected.name },
+          { signal },
+        );
+        if (!isCurrent()) return;
         nav.openInspector({
           viewKind: "class",
           objectType: selected.type,
@@ -328,11 +381,12 @@ export function WorktreeObjectsTab({
         return "Обзор класса открыт.";
       }
       if (kind === "where") {
-        const result = await client.request("sap.whereUsed", {
-          workspaceId,
-          type: selected.type,
-          name: selected.name,
-        });
+        const result = await client.request(
+          "sap.whereUsed",
+          { workspaceId, type: selected.type, name: selected.name },
+          { signal },
+        );
+        if (!isCurrent()) return;
         nav.openInspector({
           viewKind: "whereUsed",
           objectType: selected.type,
@@ -342,11 +396,12 @@ export function WorktreeObjectsTab({
         return "Где используется открыто.";
       }
       if (kind === "unit") {
-        const unit = await client.request("sap.unit.run", {
-          workspaceId,
-          type: selected.type,
-          name: selected.name,
-        });
+        const unit = await client.request(
+          "sap.unit.run",
+          { workspaceId, type: selected.type, name: selected.name },
+          { signal },
+        );
+        if (!isCurrent()) return;
         nav.openInspector({
           viewKind: "unit",
           objectType: selected.type,
@@ -354,6 +409,16 @@ export function WorktreeObjectsTab({
           unit,
         });
         return "ABAP Unit открыт.";
+      }
+      const diagnostics = await client.request(
+        "sap.view.fmDiagnostics",
+        { workspaceId, functionName: selected.name },
+        { signal },
+      );
+      if (!isCurrent()) return;
+      if (diagnostics.document && "objectName" in diagnostics.document) {
+        nav.openInspector(diagnostics.document);
+        return "Диагностика SE37 открыта.";
       }
       return "Диагностика SE37 недоступна.";
     });
@@ -369,13 +434,23 @@ export function WorktreeObjectsTab({
         .includes(query),
   ).length;
 
+  const toggle = (target: string) =>
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (next.has(target)) next.delete(target);
+      else next.add(target);
+      return next;
+    });
+
   const renderChild = (
     node: SapPackageNode,
     path: string,
     transport: string | null | undefined,
     parentPackage: string | undefined,
+    ancestor: string,
   ): ReactNode => (
     <TreeRow
+      ancestor={ancestor}
       busy={action.busy}
       changes={data.objectChanges}
       expanded={expanded}
@@ -383,14 +458,7 @@ export function WorktreeObjectsTab({
       key={path}
       node={node}
       onSelect={(object, key) => select({ ...object, comparable: comparable(object) }, key)}
-      onToggle={(target) =>
-        setExpanded((current) => {
-          const next = new Set(current);
-          if (next.has(target)) next.delete(target);
-          else next.add(target);
-          return next;
-        })
-      }
+      onToggle={toggle}
       packageName={parentPackage}
       path={path}
       renderChild={renderChild}
@@ -401,6 +469,7 @@ export function WorktreeObjectsTab({
 
   const renderRoot = (node: SapPackageNode): ReactNode => (
     <TreeRow
+      ancestor=""
       busy={action.busy}
       changes={data.objectChanges}
       expanded={expanded}
@@ -408,14 +477,7 @@ export function WorktreeObjectsTab({
       key={node.name}
       node={node}
       onSelect={(object, key) => select({ ...object, comparable: comparable(object) }, key)}
-      onToggle={(target) =>
-        setExpanded((current) => {
-          const next = new Set(current);
-          if (next.has(target)) next.delete(target);
-          else next.add(target);
-          return next;
-        })
-      }
+      onToggle={toggle}
       path={node.name}
       renderChild={renderChild}
       selectedKey={selectedKey}
@@ -428,6 +490,11 @@ export function WorktreeObjectsTab({
       {action.error ? (
         <SapAlert title="Операция не выполнена" tone="danger">
           {action.error}
+        </SapAlert>
+      ) : null}
+      {action.uncertain ? (
+        <SapAlert title="Требуется сверка" tone="danger">
+          {action.uncertain}
         </SapAlert>
       ) : null}
       {action.notice ? <SapAlert tone="success">{action.notice}</SapAlert> : null}

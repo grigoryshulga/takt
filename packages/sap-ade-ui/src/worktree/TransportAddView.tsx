@@ -1,5 +1,5 @@
 import { PlusIcon, RefreshCwIcon } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { TransportAddMode, TransportDraft, TransportStatus, Workspace } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
@@ -18,6 +18,7 @@ export interface TransportAddViewProps {
   onBound(workspace: Workspace, number: string): void;
   onCreated(workspace: Workspace, number?: string | undefined): void;
   onCancel(): void;
+  onRefresh(): void;
 }
 
 const modeItems = [
@@ -34,6 +35,7 @@ export function TransportAddView({
   onBound,
   onCreated,
   onCancel,
+  onRefresh,
 }: TransportAddViewProps) {
   const [mode, setMode] = useState<TransportAddMode>(initialMode);
   const [status, setStatus] = useState<TransportStatus>("D");
@@ -44,7 +46,8 @@ export function TransportAddView({
   const [query, setQuery] = useState("");
   const [number, setNumber] = useState("");
   const [draft, setDraft] = useState<TransportDraft>({ text: "", packageName: "" });
-  const action = useWorktreeAction();
+  const action = useWorktreeAction(workspaceId);
+  const abortRef = useRef<AbortController | null>(null);
 
   const loadOptions = useCallback(
     async (nextStatus: TransportStatus) => {
@@ -53,20 +56,26 @@ export function TransportAddView({
       setOptionsPending(true);
       setOptionsError("");
       setOptions(null);
+      const controller = new AbortController();
+      abortRef.current?.abort();
+      abortRef.current = controller;
       try {
-        const result = await client.request("sap.transportOptions", {
-          workspaceId,
-          status: nextStatus,
-        });
+        const result = await client.request(
+          "sap.transportOptions",
+          { workspaceId, status: nextStatus },
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted) return;
         setOptions(result);
       } catch (error) {
+        if (controller.signal.aborted) return;
         setOptionsError(
           error instanceof Error && error.message
             ? error.message
             : "Не удалось прочитать список SAP.",
         );
       } finally {
-        setOptionsPending(false);
+        if (!controller.signal.aborted) setOptionsPending(false);
       }
     },
     [client, workspaceId],
@@ -77,6 +86,7 @@ export function TransportAddView({
     if (initialMode !== "list") return;
     // oxlint-disable-next-line react/set-state-in-effect -- the effect starts the RPC read that owns this state
     void loadOptions("D");
+    return () => abortRef.current?.abort();
   }, [initialMode, loadOptions]);
 
   const pickMode = (next: string) => {
@@ -87,33 +97,40 @@ export function TransportAddView({
   };
 
   const bind = (requestNumber: string) =>
-    action.run(async () => {
+    action.run(async ({ isCurrent, signal }) => {
       const trimmed = requestNumber.trim();
       if (!trimmed) return "Укажите номер запроса.";
-      const result = await client.request("sap.bindTransport", {
-        workspaceId,
-        number: trimmed,
-      });
+      const result = await client.request(
+        "sap.bindTransport",
+        { workspaceId, number: trimmed },
+        { signal },
+      );
+      if (!isCurrent()) return;
       onBound(result.workspace, trimmed);
       return `Запрос ${trimmed} привязан.`;
     });
 
   const create = () =>
-    action.run(async () => {
+    action.run(async ({ isCurrent, signal }) => {
       const text = draft.text.trim();
       const packageName = draft.packageName.trim();
       if (!text) return "Укажите описание запроса.";
       if (text.length > 60) return "Описание запроса длиннее 60 символов.";
       if (packageName.length > 30) return "Имя пакета длиннее 30 символов.";
-      const result = await client.request("sap.createTransport", {
-        workspaceId,
-        text,
-        packageName,
-      });
-      onCreated(result.workspace, result.number);
-      return result.number
-        ? `Запрос ${result.number} создан и привязан.`
-        : "Запрос создан и привязан.";
+      try {
+        const result = await client.request(
+          "sap.createTransport",
+          { workspaceId, text, packageName },
+          { signal },
+        );
+        if (!isCurrent()) return;
+        onCreated(result.workspace, result.number);
+        return result.number
+          ? `Запрос ${result.number} создан и привязан.`
+          : "Запрос создан и привязан.";
+      } finally {
+        onRefresh();
+      }
     });
 
   const available = (options?.transports ?? [])
@@ -149,6 +166,11 @@ export function TransportAddView({
       {action.error ? (
         <SapAlert title="Не удалось добавить запрос" tone="danger">
           {action.error}
+        </SapAlert>
+      ) : null}
+      {action.uncertain ? (
+        <SapAlert title="Требуется сверка" tone="danger">
+          {action.uncertain}
         </SapAlert>
       ) : null}
       {action.notice ? <SapAlert tone="success">{action.notice}</SapAlert> : null}

@@ -14,6 +14,7 @@ import {
   type TargetProfile,
   type WhereUsedResult,
 } from "../core/models";
+import { SapRpcError } from "../core/sapApiClient";
 import type {
   SapAttachRequest,
   SapDiffSnapshot,
@@ -212,21 +213,64 @@ export function transportStatusLabel(status: "D" | "R"): string {
   return status === "D" ? "Изменяемый" : "Выпущен";
 }
 
-export function modifiableTransports(
-  transports: readonly SapTransportDetails[],
-): SapTransportDetails[] {
-  return transports.filter((transport) => transport.status === "D");
-}
-
 export interface ApprovalProof {
   readonly token: string;
   readonly reviewDigest: string;
+  readonly canApprove: boolean;
 }
 
+export const uncertainOutcomeMessage = "Итог операции неизвестен. Сверьте состояние в SAP и CTS.";
+export const incompleteComparisonMessage =
+  "Сравнение неполное. Проверьте изменения перед подтверждением.";
+
 export function proofOf(preview: SapPublishPreview | null | undefined): ApprovalProof | null {
-  return preview?.token && preview.reviewDigest
-    ? { token: preview.token, reviewDigest: preview.reviewDigest }
-    : null;
+  if (!preview?.token || !preview.reviewDigest) return null;
+  return {
+    token: preview.token,
+    reviewDigest: preview.reviewDigest,
+    canApprove: preview.approval?.canApprove !== false,
+  };
+}
+
+export function proofFromSnapshot(snapshot: SapDiffSnapshot): ApprovalProof | null {
+  if (!snapshot.token || !snapshot.reviewDigest) return null;
+  return {
+    token: snapshot.token,
+    reviewDigest: snapshot.reviewDigest,
+    canApprove:
+      snapshot.approval?.canApprove !== false &&
+      snapshot.stale !== true &&
+      snapshot.state !== "stale",
+  };
+}
+
+export function proofFromPayload(payload: DiffSnapshotPayload): ApprovalProof | null {
+  if (!payload.token || !payload.reviewDigest) return null;
+  return {
+    token: payload.token,
+    reviewDigest: payload.reviewDigest,
+    canApprove: payload.approval?.canApprove !== false && payload.stale !== true,
+  };
+}
+
+export function isUncertainFailure(error: unknown): boolean {
+  return (
+    error instanceof SapRpcError &&
+    (!error.deterministicRejection || error.reviewState === "unknown")
+  );
+}
+
+const uncertainStates = new Set([
+  "unknown",
+  "submitted",
+  "partial",
+  "conflict",
+  "partial_stopped",
+  "confirmed",
+]);
+
+export function isUncertainState(state: string | null | undefined): boolean {
+  return state !== null && state !== undefined && uncertainStates.has(state);
 }
 
 export function publishGate(
@@ -241,6 +285,9 @@ export function publishGate(
       canSubmit: false,
       reason: "Откройте и проверьте Diff SAP перед подтверждением.",
     };
+  if (!proof.canApprove) {
+    return { canSubmit: false, reason: incompleteComparisonMessage };
+  }
   return { canSubmit: true, reason: "" };
 }
 
@@ -256,6 +303,9 @@ export function operationConfirmGate(
       canConfirm: false,
       reason: "Откройте Diff SAP: подтверждение без снимка сравнения запрещено.",
     };
+  }
+  if (!proof.canApprove) {
+    return { canConfirm: false, reason: incompleteComparisonMessage };
   }
   return { canConfirm: true, reason: "" };
 }
@@ -398,6 +448,31 @@ export function resolvePublishTransport(
   const chosen = choices[file.path];
   if (chosen && modifiable.some((transport) => transport.number === chosen)) return chosen;
   return modifiable[0]?.number ?? "";
+}
+
+export function mergeChangeCatalogue(
+  current: Readonly<Record<string, SapLocalChange>>,
+  changes: readonly SapLocalChange[],
+): Record<string, SapLocalChange> {
+  const next = { ...current };
+  for (const change of changes) next[change.path] = change;
+  return next;
+}
+
+export function selectedChangesOf(
+  catalogue: Readonly<Record<string, SapLocalChange>>,
+  selected: Iterable<string>,
+): SapLocalChange[] {
+  const resolved: SapLocalChange[] = [];
+  for (const path of selected) {
+    const change = catalogue[path];
+    if (change) resolved.push(change);
+  }
+  return resolved;
+}
+
+export function argsFileMissing(plan: Plan, argsFile: string): boolean {
+  return plan.recoveryArgsFileRequired === true && !argsFile.trim();
 }
 
 export function localFileName(path: string): string {

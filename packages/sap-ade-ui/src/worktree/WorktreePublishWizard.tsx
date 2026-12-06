@@ -2,11 +2,12 @@ import { UploadIcon } from "lucide-react";
 import { useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
-import type { Plan, PlanState } from "../core/models";
+import type { Plan, PlanState, TargetProfile } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCard } from "../core/ui/SapCard";
 import { SapSelect } from "../core/ui/SapSelect";
+import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import type {
   SapBatchStepRequest,
   SapLocalChange,
@@ -17,12 +18,17 @@ import type {
 import { useWorktreeAction } from "./useWorktreeAction";
 import {
   asDiffPayload,
+  isPrdProfile,
+  isUncertainState,
   localFileName,
   payloadFromRawText,
+  proofFromPayload,
+  proofFromSnapshot,
   proofOf,
   publishGate,
   publishKindFor,
   resolvePublishTransport,
+  uncertainOutcomeMessage,
   type ApprovalProof,
 } from "./worktreeHelpers";
 
@@ -32,8 +38,50 @@ export interface WorktreePublishWizardProps {
   readonly nav: SapLaneNavigation;
   readonly files: readonly SapLocalChange[];
   readonly transports: readonly SapTransportDetails[];
+  readonly profile: TargetProfile;
   onClose(): void;
   onPublished(): void;
+  onPrepared?(info: {
+    readonly kind: "method" | "source" | "batch";
+    readonly path: string;
+    readonly token: string;
+  }): void;
+}
+
+export interface PublishSafetyAlertsProps {
+  readonly profile: TargetProfile;
+  readonly plan?: Plan | null | undefined;
+  readonly preview?: SapPublishPreview | null | undefined;
+}
+
+export function PublishSafetyAlerts({ profile, plan, preview }: PublishSafetyAlertsProps) {
+  return (
+    <>
+      {isPrdProfile(profile) ? (
+        <SapAlert className="mt-2" title="Маршрут PRD" tone="danger">
+          Загрузка изменит продуктивную систему. Проверьте Diff SAP и подтверждение в CTS.
+        </SapAlert>
+      ) : null}
+      {plan?.destructiveWarning ? (
+        <SapAlert
+          className="mt-2"
+          title="Удаление столбцов может привести к потере данных"
+          tone="danger"
+        >
+          {plan.destructiveWarning}
+        </SapAlert>
+      ) : null}
+      {preview?.warnings?.length ? (
+        <SapAlert className="mt-2" title="Предупреждения SAP" tone="warning">
+          <ul className="flex flex-col gap-0.5">
+            {preview.warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        </SapAlert>
+      ) : null}
+    </>
+  );
 }
 
 const kindLabels = {
@@ -48,11 +96,13 @@ export function WorktreePublishWizard({
   nav,
   files,
   transports,
+  profile,
   onClose,
   onPublished,
+  onPrepared,
 }: WorktreePublishWizardProps) {
   const kind = publishKindFor(files);
-  const action = useWorktreeAction();
+  const action = useWorktreeAction(workspaceId);
   const [choices, setChoices] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<SapPublishPreview | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -66,36 +116,60 @@ export function WorktreePublishWizard({
     file,
     transport: resolvePublishTransport(file, choices, transports),
   }));
+  const uncertain =
+    action.uncertain !== "" ||
+    (result !== null && isUncertainState(result.state)) ||
+    (batchState !== null && isUncertainState(batchState));
+
+  const invalidate = () => {
+    setPreview(null);
+    setPlan(null);
+    setProof(null);
+    setDiffOpened(false);
+    setResult(null);
+    setBatchState(null);
+  };
+
+  const chooseTransport = (path: string, value: string) => {
+    setChoices((current) => ({ ...current, [path]: value }));
+    invalidate();
+    action.clear();
+  };
 
   const prepare = () =>
-    action.run(async () => {
+    action.run(async ({ isCurrent, signal }) => {
       if (modifiable.length === 0) {
-        return "Привяжите изменяемый запрос на вкладке «Транспорты».";
+        return "Привяжите изменяемый запрос на вкладке «Запросы».";
       }
       const missing = routes.find((route) => !route.transport);
       if (missing) return `Выберите запрос для ${missing.file.path}.`;
-      setResult(null);
-      setBatchState(null);
-      setDiffOpened(false);
+      invalidate();
       if (kind === "batch") {
         const steps: SapBatchStepRequest[] = routes.map((route) => ({
           tool: "sap_write_source",
           args: { localSource: { path: route.file.path, transport: route.transport } },
           transport: route.transport,
         }));
-        const created = await client.request("sap.operations.prepareBatch", {
-          workspaceId,
-          steps,
-        });
+        const created = await client.request(
+          "sap.operations.prepareBatch",
+          { workspaceId, steps },
+          { signal },
+        );
+        if (!isCurrent()) return;
         setPlan(created.plan);
-        const diff = await client.request("sap.operations.diff", {
-          workspaceId,
-          id: created.plan.id,
-        });
+        const diff = await client.request(
+          "sap.operations.diff",
+          { workspaceId, id: created.plan.id },
+          { signal },
+        );
+        if (!isCurrent()) return;
+        const payload = payloadFromRawText(diff.rawText ?? "");
         setProof(
-          diff.token && diff.reviewDigest
-            ? { token: diff.token, reviewDigest: diff.reviewDigest }
-            : null,
+          payload
+            ? proofFromPayload(payload)
+            : diff.token && diff.reviewDigest
+              ? { token: diff.token, reviewDigest: diff.reviewDigest, canApprove: true }
+              : null,
         );
         setPreview(null);
         return "Пакет подготовлен к проверке.";
@@ -104,35 +178,37 @@ export function WorktreePublishWizard({
       if (!route) return "Выберите файл для загрузки.";
       const next =
         kind === "method"
-          ? await client.request("sap.publish.prepare", {
-              workspaceId,
-              path: route.file.path,
-              transport: route.transport,
-            })
-          : await client.request("sap.source.prepare", {
-              workspaceId,
-              path: route.file.path,
-              transport: route.transport,
-            });
+          ? await client.request(
+              "sap.publish.prepare",
+              { workspaceId, path: route.file.path, transport: route.transport },
+              { signal },
+            )
+          : await client.request(
+              "sap.source.prepare",
+              { workspaceId, path: route.file.path, transport: route.transport },
+              { signal },
+            );
+      if (!isCurrent()) return;
       setPreview(next);
       setProof(proofOf(next));
       setPlan(null);
+      onPrepared?.({ kind, path: route.file.path, token: next.token });
       return "Загрузка подготовлена к проверке.";
     });
 
   const openDiff = () =>
-    action.run(async () => {
+    action.run(async ({ isCurrent, signal }) => {
       if (kind === "batch") {
         if (!plan) return "Сначала подготовьте пакет.";
-        const diff = await client.request("sap.operations.diff", {
-          workspaceId,
-          id: plan.id,
-        });
-        if (diff.token && diff.reviewDigest) {
-          setProof({ token: diff.token, reviewDigest: diff.reviewDigest });
-        }
+        const diff = await client.request(
+          "sap.operations.diff",
+          { workspaceId, id: plan.id },
+          { signal },
+        );
+        if (!isCurrent()) return;
         const payload = payloadFromRawText(diff.rawText ?? "");
         if (!payload) return "Снимок сравнения недоступен.";
+        setProof(proofFromPayload(payload));
         nav.openDiff(payload);
         setDiffOpened(true);
         return "Diff SAP открыт.";
@@ -140,71 +216,101 @@ export function WorktreePublishWizard({
       if (!preview) return "Сначала подготовьте загрузку.";
       const snapshot =
         kind === "method"
-          ? await client.request("sap.publish.diff", {
-              workspaceId,
-              token: preview.token,
-            })
-          : await client.request("sap.source.diff", {
-              workspaceId,
-              token: preview.token,
-            });
+          ? await client.request(
+              "sap.publish.diff",
+              { workspaceId, token: preview.token },
+              { signal },
+            )
+          : await client.request(
+              "sap.source.diff",
+              { workspaceId, token: preview.token },
+              { signal },
+            );
+      if (!isCurrent()) return;
       const payload = asDiffPayload(snapshot);
       if (!payload) return "Снимок сравнения недоступен.";
+      setProof(proofFromSnapshot(snapshot));
       nav.openDiff(payload);
       setDiffOpened(true);
       return "Diff SAP открыт.";
     });
 
   const submit = () =>
-    action.run(async () => {
-      if (!proof || !gate.canSubmit) return gate.reason || "Подтверждение недоступно.";
-      if (kind === "batch") {
-        if (!plan) return "Пакет не подготовлен.";
-        const confirmed = await client.request("sap.operations.confirm", {
+    action.run(
+      async ({ isCurrent, signal }) => {
+        if (!proof || !gate.canSubmit) return gate.reason || "Подтверждение недоступно.";
+        if (kind === "batch") {
+          if (!plan) return "Пакет не подготовлен.";
+          const confirmed = await client.request(
+            "sap.operations.confirm",
+            {
+              workspaceId,
+              id: plan.id,
+              token: proof.token,
+              reviewDigest: proof.reviewDigest,
+              confirmed: true,
+            },
+            { signal },
+          );
+          if (!isCurrent()) return;
+          setBatchState(confirmed.state);
+          onPublished();
+          setProof(null);
+          setDiffOpened(false);
+          if (confirmed.state !== "confirmed" && isUncertainState(confirmed.state)) {
+            return uncertainOutcomeMessage;
+          }
+          return "Пакетная загрузка подтверждена в SAP.";
+        }
+        if (!preview) return "Загрузка не подготовлена.";
+        const request = {
           workspaceId,
-          id: plan.id,
-          token: proof.token,
+          token: preview.token,
           reviewDigest: proof.reviewDigest,
-          confirmed: true,
-        });
-        setBatchState(confirmed.state);
+          confirmed: true as const,
+        };
+        const next =
+          kind === "method"
+            ? await client.request("sap.publish.submit", request, { signal })
+            : await client.request("sap.source.submit", request, { signal });
+        if (!isCurrent()) return;
+        setResult(next);
         onPublished();
-        return confirmed.state === "confirmed"
-          ? "Пакетная загрузка подтверждена в SAP."
-          : confirmed.state === "partial_stopped"
-            ? "Загрузка остановлена. Часть объектов подтверждена."
-            : "Итог загрузки неизвестен. Проверьте шаги в «Подтверждениях».";
-      }
-      if (!preview) return "Загрузка не подготовлена.";
-      const request = {
-        workspaceId,
-        token: preview.token,
-        reviewDigest: proof.reviewDigest,
-        confirmed: true as const,
-      };
-      const next =
-        kind === "method"
-          ? await client.request("sap.publish.submit", request)
-          : await client.request("sap.source.submit", request);
-      setResult(next);
-      onPublished();
-      return next.message ?? `Состояние загрузки: ${next.state}.`;
-    });
+        setProof(null);
+        setDiffOpened(false);
+        if (next.state !== "confirmed" && isUncertainState(next.state)) {
+          return uncertainOutcomeMessage;
+        }
+        return next.message ?? `Состояние загрузки: ${next.state}.`;
+      },
+      {
+        onUncertain: () => {
+          setProof(null);
+          setDiffOpened(false);
+        },
+      },
+    );
 
   const reconcile = () =>
-    action.run(async () => {
-      if (kind === "batch") return "Сверьте шаги пакета на вкладке «Подтверждения».";
+    action.run(async ({ isCurrent, signal }) => {
+      if (kind === "batch") {
+        nav.openWorktreeTab("approvals");
+        return "Откройте шаги пакета на вкладке «Подтверждения».";
+      }
       if (!preview) return "Загрузка не подготовлена.";
       const next =
         kind === "method"
-          ? await client.request("sap.publish.reconcile", {
-              workspaceId,
-              token: preview.token,
-            })
-          : await client.request("sap.source.reconcile", {
-              workspaceId,
-              token: preview.token,
-            });
+          ? await client.request(
+              "sap.publish.reconcile",
+              { workspaceId, token: preview.token },
+              { signal },
+            )
+          : await client.request(
+              "sap.source.reconcile",
+              { workspaceId, token: preview.token },
+              { signal },
+            );
+      if (!isCurrent()) return;
       setResult(next);
       onPublished();
       return "Результат сверен с SAP и CTS.";
@@ -215,17 +321,24 @@ export function WorktreePublishWizard({
       <div className="flex min-w-0 items-center gap-1.5">
         <UploadIcon aria-hidden className="size-3.5 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate font-medium text-xs">{kindLabels[kind]}</span>
+        <SapTargetBadge emphasizePrd profile={profile} />
         <SapButton onClick={onClose} size="xs" variant="ghost">
           Закрыть
         </SapButton>
       </div>
 
+      <PublishSafetyAlerts plan={plan} preview={preview} profile={profile} />
       {action.error ? (
         <SapAlert className="mt-2" title="Загрузка не выполнена" tone="danger">
           {action.error}
         </SapAlert>
       ) : null}
-      {action.notice ? (
+      {uncertain ? (
+        <SapAlert className="mt-2" title="Требуется сверка" tone="danger">
+          {uncertainOutcomeMessage}
+        </SapAlert>
+      ) : null}
+      {action.notice && !uncertain ? (
         <SapAlert className="mt-2" tone="success">
           {action.notice}
         </SapAlert>
@@ -233,11 +346,9 @@ export function WorktreePublishWizard({
 
       <div className="mt-2 flex flex-col gap-1.5">
         {routes.map(({ file, transport }) => {
-          const baseReleased =
+          const baseInModifiable =
             file.baseTransport !== undefined &&
-            transports.some(
-              (candidate) => candidate.number === file.baseTransport && candidate.status === "R",
-            );
+            modifiable.some((candidate) => candidate.number === file.baseTransport);
           return (
             <div className="flex min-w-0 flex-col gap-1" key={file.path}>
               <div className="flex min-w-0 items-center gap-1">
@@ -251,9 +362,7 @@ export function WorktreePublishWizard({
               <SapSelect
                 ariaLabel={`Запрос для ${file.path}`}
                 disabled={action.busy}
-                onValueChange={(value) =>
-                  setChoices((current) => ({ ...current, [file.path]: value }))
-                }
+                onValueChange={(value) => chooseTransport(file.path, value)}
                 options={modifiable.map((candidate) => ({
                   value: candidate.number,
                   label: candidate.text
@@ -263,10 +372,9 @@ export function WorktreePublishWizard({
                 placeholder="Выберите запрос"
                 value={transport}
               />
-              {file.baseTransport ? (
+              {file.baseTransport && !baseInModifiable ? (
                 <span className="text-2xs text-muted-foreground">
-                  База выгрузки · {file.baseTransport} ·{" "}
-                  {baseReleased ? "запрос выпущен" : "запрос отвязан"}
+                  База выгрузки · {file.baseTransport} · запрос нельзя использовать
                 </span>
               ) : null}
             </div>
@@ -289,6 +397,11 @@ export function WorktreePublishWizard({
       {batchState ? (
         <p className="mt-2 text-2xs text-muted-foreground">Состояние пакета: {batchState}</p>
       ) : null}
+      {proof && !proof.canApprove ? (
+        <SapAlert className="mt-2" tone="warning">
+          Сравнение неполное. Проверьте изменения перед подтверждением.
+        </SapAlert>
+      ) : null}
 
       <div className="mt-2 flex flex-wrap items-center justify-end gap-1">
         <SapButton
@@ -310,7 +423,7 @@ export function WorktreePublishWizard({
         <SapButton disabled={!gate.canSubmit} onClick={() => void submit()} size="xs">
           Подтвердить в SAP
         </SapButton>
-        {result || batchState ? (
+        {uncertain || result || batchState ? (
           <SapButton
             disabled={action.busy}
             onClick={() => void reconcile()}
@@ -321,8 +434,8 @@ export function WorktreePublishWizard({
           </SapButton>
         ) : null}
       </div>
-      {!gate.canSubmit && action.notice ? (
-        <p className="mt-1 text-2xs text-muted-foreground">{gate.reason}</p>
+      {proof && !gate.canSubmit && !proof.canApprove ? (
+        <p className="mt-1 text-2xs text-warning-foreground">{gate.reason}</p>
       ) : null}
     </SapCard>
   );

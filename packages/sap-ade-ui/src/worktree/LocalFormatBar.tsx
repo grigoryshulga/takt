@@ -24,21 +24,26 @@ export function LocalFormatBar({
   onClose,
   onApplied,
 }: LocalFormatBarProps) {
-  const action = useWorktreeAction();
+  const action = useWorktreeAction(workspaceId);
   const [indentSize, setIndentSize] = useState("2");
   const [keywordCase, setKeywordCase] = useState("preserve");
   const [result, setResult] = useState<SapLocalFormatResult | null>(null);
 
   const format = (write: boolean) =>
-    action.run(async () => {
-      const next = await client.request("sap.local.format", {
-        workspaceId,
-        path,
-        write,
-        indentSize: Number(indentSize),
-        keywordCase:
-          keywordCase === "upper" ? "upper" : keywordCase === "lower" ? "lower" : "preserve",
-      });
+    action.run(async ({ isCurrent, signal }) => {
+      const next = await client.request(
+        "sap.local.format",
+        {
+          workspaceId,
+          path,
+          write,
+          indentSize: Number(indentSize),
+          keywordCase:
+            keywordCase === "upper" ? "upper" : keywordCase === "lower" ? "lower" : "preserve",
+        },
+        { signal },
+      );
+      if (!isCurrent()) return;
       setResult(next);
       if (write) onApplied();
       return write ? "Формат записан в файл." : formatResultLabel(next);

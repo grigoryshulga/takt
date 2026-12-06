@@ -1,7 +1,8 @@
 import { DatabaseIcon, RefreshCwIcon } from "lucide-react";
-import { useState, type ReactElement } from "react";
+import type { ReactElement } from "react";
 import type { MainTab } from "../core/models";
 import type { SapWorktreePaneProps } from "../core/laneContracts";
+import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
 import { SapButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { CollisionRadarBanner } from "./CollisionRadarBanner";
@@ -15,7 +16,7 @@ import { WorktreeLocalTab } from "./WorktreeLocalTab";
 import { WorktreeObjectsTab } from "./WorktreeObjectsTab";
 import { WorktreeTransportsTab } from "./WorktreeTransportsTab";
 
-export function SapWorktreePane({
+function SapWorktreeContent({
   workspaceId,
   workspace,
   attachable,
@@ -24,8 +25,9 @@ export function SapWorktreePane({
   visible,
   activeTab,
   objectFilter,
+  taskCloseMode,
 }: SapWorktreePaneProps): ReactElement {
-  const [taskClose, setTaskClose] = useState<"close" | "history" | null>(null);
+  const slice = useSapStore((state) => selectWorkspaceSlice(state, workspaceId));
   const data = useWorktreeData({
     activeTab,
     client,
@@ -71,7 +73,15 @@ export function SapWorktreePane({
   const changedFiles = Object.values(data.objectChanges).filter(
     (change) => change.status !== "unchanged",
   ).length;
-  const approvals = (workspace.agentRequests?.length ?? 0) + (workspace.transportCreation ? 1 : 0);
+  const agentRequests = workspace.agentRequests ?? [];
+  const creationDeduplicated =
+    workspace.transportCreation &&
+    !agentRequests.some((request) => request.id === workspace.transportCreation?.requestId);
+  const approvals =
+    agentRequests.length +
+    (creationDeduplicated ? 1 : 0) +
+    (slice?.unresolvedPlans.length ?? 0) +
+    (slice?.orphanedRecoveryPlans.filter((plan) => plan.orphaned).length ?? 0);
 
   const renderTab = (tab: MainTab): ReactElement => {
     switch (tab) {
@@ -134,11 +144,11 @@ export function SapWorktreePane({
           approvals,
         }}
         filter={objectFilter}
-        onCloseTask={() => setTaskClose("close")}
+        onCloseTask={() => nav.setTaskCloseMode("close")}
         onFilterChange={(value) => nav.openWorktreeTab(activeTab, value)}
-        onOpenHistory={() => setTaskClose("history")}
+        onOpenHistory={() => nav.setTaskCloseMode("history")}
         onOpenSettings={() => nav.openSettings()}
-        onTabChange={(tab) => nav.openWorktreeTab(tab)}
+        onTabChange={(tab) => nav.openWorktreeTab(tab, "")}
         profile={workspace.profile}
       />
       <CollisionRadarBanner collisions={data.collisions} />
@@ -147,15 +157,19 @@ export function SapWorktreePane({
       </div>
       <TaskCloseModal
         client={client}
-        key={taskClose ?? "closed"}
-        mode={taskClose ?? "close"}
-        onClose={() => setTaskClose(null)}
-        open={taskClose !== null}
+        key={`${workspaceId}:${taskCloseMode ?? "closed"}`}
+        mode={taskCloseMode ?? "close"}
+        onClose={() => nav.setTaskCloseMode(null)}
+        open={taskCloseMode !== null}
         profile={workspace.profile}
         workspaceId={workspaceId}
       />
     </div>
   );
+}
+
+export function SapWorktreePane(props: SapWorktreePaneProps): ReactElement {
+  return <SapWorktreeContent key={props.workspaceId} {...props} />;
 }
 
 export const SapWorktreeLane = SapWorktreePane;

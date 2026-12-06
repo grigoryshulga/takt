@@ -3,7 +3,6 @@ import {
   asJsonObject,
   batchStepStatus,
   batchTransport,
-  formatTransportLine,
   objectCountRu,
   operationName,
   proposalSummary,
@@ -13,8 +12,10 @@ import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCheckbox } from "../core/ui/SapCheckbox";
+import { SapInput } from "../core/ui/SapInput";
 import { MrApprovalCard, type ApprovalMetaItem } from "./MrApprovalCard";
 import {
+  argsFileMissing,
   batchRecovery,
   operationConfirmGate,
   operationTransport,
@@ -26,18 +27,21 @@ export interface BatchApprovalCardProps {
   readonly profile: TargetProfile;
   readonly proof: ApprovalProof | null;
   readonly busy: boolean;
-  readonly rejecting: boolean;
   readonly checked: boolean;
+  readonly uncertain?: boolean | undefined;
+  readonly orphaned?: boolean | undefined;
+  readonly routeProven?: boolean | undefined;
   readonly inspection?: RecoveryReview | null | undefined;
+  readonly argsFile?: string | undefined;
   onDiff(): void;
   onConfirm(): void;
-  onReject(): void;
-  onCancelReject(): void;
+  onStartReject(): void;
   onPrepareRemaining(): void;
   onCloseBatch(): void;
   onInspect(): void;
   onCheckedChange(checked: boolean): void;
   onResolve(): void;
+  onArgsFileChange?(value: string): void;
 }
 
 export function BatchApprovalCard({
@@ -45,23 +49,26 @@ export function BatchApprovalCard({
   profile,
   proof,
   busy,
-  rejecting,
   checked,
+  uncertain = false,
+  orphaned = false,
+  routeProven = false,
   inspection,
+  argsFile = "",
   onDiff,
   onConfirm,
-  onReject,
-  onCancelReject,
+  onStartReject,
   onPrepareRemaining,
   onCloseBatch,
   onInspect,
   onCheckedChange,
   onResolve,
+  onArgsFileChange,
 }: BatchApprovalCardProps) {
   const steps = plan.steps ?? [];
   const recovery = batchRecovery(plan);
   const gate = operationConfirmGate(plan, proof);
-  const transport = formatTransportLine(operationTransport(plan) || undefined);
+  const transport = operationTransport(plan);
   const batch = batchTransport(plan);
   const { title, description } = proposalSummary(plan);
   const createdAt = plan.createdAt ? Date.parse(plan.createdAt) : Number.NaN;
@@ -76,31 +83,50 @@ export function BatchApprovalCard({
     typeof failedError?.message === "string"
       ? failedError.message
       : "Проверьте шаг и подготовьте оставшиеся объекты.";
-  const meta: ApprovalMetaItem[] = [{ label: "Объекты", value: objectCountRu(steps.length) }];
-  if (batch) meta.push({ label: "Запрос", value: batch, mono: true });
-  if (transport) meta.push({ label: "Транспорт", value: transport });
-  if (Number.isFinite(createdAt)) meta.push({ label: "Создано", value: relativeTimeRu(createdAt) });
   const evidence = inspection?.comparison
     ? JSON.stringify(inspection.comparison, null, 2)
     : inspection
       ? JSON.stringify(inspection.reads, null, 2)
       : "";
+  const recoverable = !orphaned || routeProven;
+  const argsMissing = argsFileMissing(plan, argsFile);
+  const meta: ApprovalMetaItem[] = [{ label: "Объекты", value: objectCountRu(steps.length) }];
+  if (batch ?? transport) {
+    meta.push({ label: "Запрос", value: batch ?? transport, mono: true });
+  }
+  if (Number.isFinite(createdAt)) {
+    meta.push({ label: "Создано", value: relativeTimeRu(createdAt) });
+  }
 
   return (
     <MrApprovalCard
       actions={
-        rejecting ? (
+        orphaned ? (
           <>
-            <SapButton disabled={busy} onClick={onReject} size="xs" variant="destructive">
-              Отклонить план
-            </SapButton>
-            <SapButton onClick={onCancelReject} size="xs" variant="ghost">
-              Отмена
-            </SapButton>
+            {recoverable ? (
+              <SapButton
+                disabled={busy}
+                onClick={onStartReject}
+                size="xs"
+                variant="destructive-outline"
+              >
+                Отклонить план
+              </SapButton>
+            ) : null}
+            {(plan.state === "unknown" || uncertain) && recoverable ? (
+              <SapButton disabled={busy} onClick={onInspect} size="xs" variant="outline">
+                Сверить с SAP и CTS
+              </SapButton>
+            ) : null}
           </>
         ) : plan.state === "pending" ? (
           <>
-            <SapButton disabled={busy} onClick={onReject} size="xs" variant="destructive-outline">
+            <SapButton
+              disabled={busy}
+              onClick={onStartReject}
+              size="xs"
+              variant="destructive-outline"
+            >
               Отклонить
             </SapButton>
             <SapButton disabled={busy} onClick={onDiff} size="xs" variant="outline">
@@ -121,18 +147,15 @@ export function BatchApprovalCard({
               Закрыть
             </SapButton>
           </>
-        ) : plan.state === "unknown" ? (
-          <>
-            <SapButton disabled={busy} onClick={onInspect} size="xs" variant="outline">
-              Сверить с SAP и CTS
-            </SapButton>
-          </>
         ) : null
       }
       description={description}
       meta={meta}
+      orphaned={orphaned}
+      orphanedWorkspaceId={plan.scope?.workspaceId}
       planName={plan.name}
       profile={profile}
+      routeProven={routeProven}
       showTarget
       state={plan.state}
       stats={plan.diffStats}
@@ -178,13 +201,25 @@ export function BatchApprovalCard({
         </SapAlert>
       ) : null}
 
-      {plan.state === "unknown" ? (
+      {(plan.state === "unknown" || uncertain) && recoverable ? (
         <>
           {recovery.uncertain ? (
             <p className="text-2xs text-warning-foreground">
               Неподтверждённый шаг {recovery.uncertain.index + 1}: {uncertainName}
             </p>
           ) : null}
+          {plan.recoveryArgsFileRequired && onArgsFileChange ? (
+            <SapInput
+              aria-label="Путь к копии аргументов JSON"
+              disabled={busy}
+              onChange={(event) => onArgsFileChange(event.currentTarget.value)}
+              placeholder="Путь к JSON внутри worktree"
+              value={argsFile}
+            />
+          ) : null}
+          <SapButton disabled={busy || argsMissing} onClick={onInspect} size="xs" variant="outline">
+            Сверить с SAP и CTS
+          </SapButton>
           {evidence ? (
             <pre className="max-h-40 overflow-auto scrollbar-gutter-both rounded-md bg-code p-2 font-mono text-2xs">
               {evidence.slice(0, 6000)}

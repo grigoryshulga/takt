@@ -33,7 +33,7 @@ export function RollbackReview({ preview, offset, onOffset }: RollbackReviewProp
         </div>
       ))}
       <SapPagination
-        onPageChange={onOffset}
+        onPageChange={(nextPage) => onOffset(nextPage * pageSize)}
         page={Math.floor(offset / pageSize)}
         pageCount={pageCount}
         total={preview.files.length}
@@ -57,7 +57,7 @@ export function LocalRollbackView({
   onClose,
   onApplied,
 }: LocalRollbackViewProps) {
-  const action = useWorktreeAction();
+  const action = useWorktreeAction(workspaceId);
   const [preview, setPreview] = useState<SapRollbackPreviewResult | null>(null);
   const [offset, setOffset] = useState(0);
   const [confirming, setConfirming] = useState(false);
@@ -67,30 +67,34 @@ export function LocalRollbackView({
   const gate = rollbackGate(preview);
 
   const prepare = () =>
-    action.run(async () => {
-      const next = await client.request("sap.local.rollback.preview", {
-        workspaceId,
-        selection,
-      });
+    action.run(async ({ isCurrent, signal }) => {
+      const next = await client.request(
+        "sap.local.rollback.preview",
+        { workspaceId, selection },
+        { signal },
+      );
+      if (!isCurrent()) return;
       setPreview(next);
       setOffset(0);
     });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the rollback preview and file fingerprints for this worktree
   useEffect(() => {
+    const controller = new AbortController();
     let active = true;
     void client
-      .request("sap.local.rollback.preview", {
-        workspaceId,
-        selection: selectionRef.current,
-      })
+      .request(
+        "sap.local.rollback.preview",
+        { workspaceId, selection: selectionRef.current },
+        { signal: controller.signal },
+      )
       .then((next) => {
         if (!active) return;
         setPreview(next);
         setOffset(0);
       })
       .catch((error: unknown) => {
-        if (active) {
+        if (active && !controller.signal.aborted) {
           setPreview(null);
           setActionError(
             error instanceof Error && error.message
@@ -101,17 +105,20 @@ export function LocalRollbackView({
       });
     return () => {
       active = false;
+      controller.abort();
     };
   }, [client, setActionError, workspaceId]);
 
   const apply = () => {
     if (!preview || !gate.canApply) return;
     setConfirming(false);
-    void action.run(async () => {
-      const result = await client.request("sap.local.rollback.apply", {
-        workspaceId,
-        token: preview.token,
-      });
+    void action.run(async ({ isCurrent, signal }) => {
+      const result = await client.request(
+        "sap.local.rollback.apply",
+        { workspaceId, token: preview.token },
+        { signal },
+      );
+      if (!isCurrent()) return;
       setRestored(result.restored);
       setPreview(null);
       onApplied();

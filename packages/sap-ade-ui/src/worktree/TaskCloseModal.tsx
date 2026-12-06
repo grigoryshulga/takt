@@ -1,5 +1,5 @@
 import { CopyIcon, DownloadIcon, FileTextIcon, RefreshCwIcon } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { TargetProfile } from "../core/models";
 import { relativeTimeRu } from "../core/models";
@@ -58,42 +58,55 @@ export function TaskCloseModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const controllerRef = useRef<AbortController | null>(null);
 
   const prepare = useCallback(async () => {
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
     setBusy(true);
     setError("");
+    setPreview(null);
     try {
-      const result = await client.request("sap.taskClose.prepare", {
-        workspaceId,
-        allowDrafts,
-      });
+      const result = await client.request(
+        "sap.taskClose.prepare",
+        { workspaceId, allowDrafts },
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
       setPreview(result);
       setDocument(null);
       setJiraKey((current) => current || result.suggestedJiraKey || "");
     } catch (cause) {
+      if (controller.signal.aborted) return;
       setError(errorText(cause, "Не удалось подготовить итог SAP-задачи."));
     } finally {
-      setBusy(false);
+      if (!controller.signal.aborted) setBusy(false);
     }
   }, [allowDrafts, client, workspaceId]);
 
   const loadHistory = useCallback(
     async (nextOffset: number) => {
+      controllerRef.current?.abort();
+      const controller = new AbortController();
+      controllerRef.current = controller;
       setBusy(true);
       setError("");
       try {
-        const result = await client.request("sap.taskClose.list", {
-          workspaceId,
-          offset: nextOffset,
-          limit: pageSize,
-        });
+        const result = await client.request(
+          "sap.taskClose.list",
+          { workspaceId, offset: nextOffset, limit: pageSize },
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted) return;
         setReceipts(result.receipts);
         setTotal(result.total);
         setOffset(nextOffset);
       } catch (cause) {
+        if (controller.signal.aborted) return;
         setError(errorText(cause, "Не удалось прочитать итоги SAP-задач."));
       } finally {
-        setBusy(false);
+        if (!controller.signal.aborted) setBusy(false);
       }
     },
     [client, workspaceId],
@@ -104,6 +117,7 @@ export function TaskCloseModal({
     if (!open || mode !== "close") return;
     // oxlint-disable-next-line react/set-state-in-effect -- the effect starts the RPC read that owns this state
     void prepare();
+    return () => controllerRef.current?.abort();
   }, [mode, open, prepare]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the historical SAP task receipts from the RPC service
@@ -111,43 +125,59 @@ export function TaskCloseModal({
     if (!open || mode !== "history") return;
     // oxlint-disable-next-line react/set-state-in-effect -- the effect starts the RPC read that owns this state
     void loadHistory(0);
+    return () => controllerRef.current?.abort();
   }, [loadHistory, mode, open]);
 
   const confirm = async () => {
     if (!preview) return;
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const result = await client.request("sap.taskClose.confirm", {
-        workspaceId,
-        token: preview.token,
-        ...(jiraKey.trim() ? { jiraKey: jiraKey.trim() } : {}),
-        allowDrafts,
-      });
+      const result = await client.request(
+        "sap.taskClose.confirm",
+        {
+          workspaceId,
+          token: preview.token,
+          ...(jiraKey.trim() ? { jiraKey: jiraKey.trim() } : {}),
+          allowDrafts,
+        },
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
       setDocument({ receipt: result.receipt, markdown: result.markdown });
       setPreview(null);
       setNotice("Итог SAP-задачи сохранён.");
     } catch (cause) {
+      if (controller.signal.aborted) return;
       setError(errorText(cause, "Не удалось сохранить итог SAP-задачи."));
     } finally {
-      setBusy(false);
+      if (!controller.signal.aborted) setBusy(false);
     }
   };
 
   const openReceipt = async (receipt: SapTaskCloseReceipt) => {
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
     setBusy(true);
     setError("");
     try {
-      const result = await client.request("sap.taskClose.get", {
-        workspaceId,
-        id: receipt.id,
-      });
+      const result = await client.request(
+        "sap.taskClose.get",
+        { workspaceId, id: receipt.id },
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
       setDocument(result);
     } catch (cause) {
+      if (controller.signal.aborted) return;
       setError(errorText(cause, "Не удалось открыть итог SAP-задачи."));
     } finally {
-      setBusy(false);
+      if (!controller.signal.aborted) setBusy(false);
     }
   };
 
@@ -177,7 +207,11 @@ export function TaskCloseModal({
             Закрыть
           </SapButton>
           {mode === "close" && !document ? (
-            <SapButton disabled={busy || !preview} onClick={() => void confirm()} size="sm">
+            <SapButton
+              disabled={busy || !preview || !preview.token || preview.blockers.length > 0}
+              onClick={() => void confirm()}
+              size="sm"
+            >
               Сохранить итог
             </SapButton>
           ) : null}
@@ -208,7 +242,7 @@ export function TaskCloseModal({
           <>
             <SapAlert title="Итог сохранён" tone="success">
               {mode === "close"
-                ? "SAP-worktree можно удалить через его меню в Projects. Итог останется в истории."
+                ? "SAP-worktree можно удалить через меню проекта. Итог останется в истории."
                 : `Сохранено · ${relativeTimeRu(Date.parse(document.receipt.createdAt))}`}
             </SapAlert>
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 text-xs">
@@ -284,6 +318,7 @@ export function TaskCloseModal({
                 <SapCheckbox
                   checked={allowDrafts}
                   description="Записи с черновиком SAP попадут в итог задачи"
+                  disabled={busy}
                   label="Проверенные черновики: согласованный итог задачи"
                   onCheckedChange={setAllowDrafts}
                 />

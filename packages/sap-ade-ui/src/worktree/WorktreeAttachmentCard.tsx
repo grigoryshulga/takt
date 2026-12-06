@@ -1,8 +1,9 @@
 import { DatabaseIcon, RefreshCwIcon, SettingsIcon } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { AttachableWorktree, AvailableProfile, Workspace } from "../core/models";
+import { visibleOptions } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
@@ -50,6 +51,12 @@ export function AttachmentPicker({
   const options = attachmentProfileOptions(profiles ?? []);
   const selected = options.find((option) => option.value === selectedProfileId);
   const unverified = selected?.unverified === true;
+  const searchable = options.length > 8;
+  const visible = visibleOptions(
+    options.map((option) => ({ label: option.label, value: option.value })),
+    searchable ? query : "",
+    selectedProfileId,
+  );
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto scrollbar-gutter-both p-2">
       <SapCard padding="sm">
@@ -99,10 +106,7 @@ export function AttachmentPicker({
                 ariaLabel="Целевая SAP-система"
                 disabled={disabled}
                 onValueChange={onSelect}
-                options={options.map((option) => ({
-                  value: option.value,
-                  label: option.label,
-                }))}
+                options={visible}
                 placeholder="Выберите профиль SAP"
                 value={selectedProfileId}
               />
@@ -115,7 +119,7 @@ export function AttachmentPicker({
               />
             </div>
           </SapField>
-          {options.length > 8 ? (
+          {searchable ? (
             <SapInput
               aria-label="Поиск профиля SAP"
               disabled={disabled}
@@ -174,13 +178,20 @@ export function WorktreeAttachmentCard({
   const [query, setQuery] = useState("");
   const action = useWorktreeAction();
   const setActionError = action.setError;
+  const controllerRef = useRef<AbortController | null>(null);
 
   const loadProfiles = useCallback(async () => {
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
     setProfiles(null);
     try {
-      const result = await client.request("sap.attachmentOptions", {
-        workspaceId: attachable.workspaceId,
-      });
+      const result = await client.request(
+        "sap.attachmentOptions",
+        { workspaceId: attachable.workspaceId },
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
       setProfiles(result.profiles);
       setSelectedProfileId((current) =>
         result.profiles.some((profile) => profile.id === current)
@@ -190,6 +201,7 @@ export function WorktreeAttachmentCard({
             : "",
       );
     } catch (error) {
+      if (controller.signal.aborted) return;
       setProfiles([]);
       setActionError(errorText(error, "Не удалось загрузить профили SAP."));
     }
@@ -199,13 +211,17 @@ export function WorktreeAttachmentCard({
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- the effect starts the RPC read that owns this state
     void loadProfiles();
+    return () => controllerRef.current?.abort();
   }, [loadProfiles]);
 
   const selected = (profiles ?? []).find((profile) => profile.id === selectedProfileId);
   const attach = () =>
-    action.run(async () => {
+    action.run(async ({ isCurrent, signal }) => {
       if (!selected) return "Выберите профиль SAP.";
-      const result = await client.request("sap.attach", attachParams(workspaceId, selected));
+      const result = await client.request("sap.attach", attachParams(workspaceId, selected), {
+        signal,
+      });
+      if (!isCurrent()) return;
       onAttached(result.workspace);
       return "Профиль SAP привязан к worktree.";
     });

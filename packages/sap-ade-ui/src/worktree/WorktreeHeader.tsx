@@ -76,7 +76,7 @@ export function WorktreeHeader({
         ariaLabel="Разделы SAP Worktree"
         items={[
           { id: "objects", label: "Объекты", badge: counts.objects },
-          { id: "transports", label: "Транспорты", badge: counts.transports },
+          { id: "transports", label: "Запросы", badge: counts.transports },
           { id: "local", label: "Правки", badge: counts.local },
           { id: "approvals", label: "Подтверждения", badge: counts.approvals },
         ]}

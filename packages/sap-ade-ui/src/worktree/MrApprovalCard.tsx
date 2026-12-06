@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { DiffStats, PlanState, TargetProfile } from "../core/models";
 import { planOutcomes } from "../core/models";
+import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapCard } from "../core/ui/SapCard";
 import { SapKeyValue } from "../core/ui/SapKeyValue";
@@ -37,6 +38,9 @@ export interface MrApprovalCardProps {
   readonly state?: PlanState | undefined;
   readonly profile?: TargetProfile | undefined;
   readonly showTarget?: boolean | undefined;
+  readonly orphaned?: boolean | undefined;
+  readonly routeProven?: boolean | undefined;
+  readonly orphanedWorkspaceId?: string | undefined;
   readonly meta?: readonly ApprovalMetaItem[] | undefined;
   readonly stats?: DiffStats | undefined;
   readonly footer?: ReactNode;
@@ -61,6 +65,9 @@ export function MrApprovalCard({
   state,
   profile,
   showTarget = false,
+  orphaned = false,
+  routeProven = false,
+  orphanedWorkspaceId,
   meta,
   stats,
   footer,
@@ -95,6 +102,17 @@ export function MrApprovalCard({
         <div className="mt-1.5 flex flex-wrap items-center gap-1">
           <SapTargetBadge emphasizePrd profile={profile} />
         </div>
+      ) : null}
+      {orphaned ? (
+        <p className="mt-1 text-2xs text-warning-foreground">
+          Исходное worktree удалено
+          {orphanedWorkspaceId ? `: ${orphanedWorkspaceId}` : ""}
+        </p>
+      ) : null}
+      {orphaned && !routeProven ? (
+        <SapAlert className="mt-1.5" tone="warning">
+          Выберите исходный профиль SAP для подтверждения шлюза.
+        </SapAlert>
       ) : null}
       {meta?.length ? <SapKeyValue className="mt-1.5" dense items={meta} /> : null}
       {children ? <div className="mt-2 flex flex-col gap-1.5">{children}</div> : null}
