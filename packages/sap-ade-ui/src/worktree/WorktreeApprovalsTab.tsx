@@ -672,7 +672,15 @@ export function WorktreeApprovalsTab({
                 >
                   Сверить с SAP и CTS
                 </SapButton>
-              ) : null}
+              ) : (
+                <SapButton
+                  disabled={Boolean(busyId)}
+                  onClick={() => nav.openWorktreeTab("transports")}
+                  size="xs"
+                >
+                  Привязать найденный запрос
+                </SapButton>
+              )}
             </div>
           </div>
         </SapAlert>
@@ -809,7 +817,7 @@ export function WorktreeApprovalsTab({
                       Отклонить план
                     </SapButton>
                   ) : null
-                ) : plan.state === "pending" ? (
+                ) : plan.state === "pending" && !uncertainPlans.has(plan.id) ? (
                   <>
                     <SapButton
                       disabled={busyId === plan.id}
@@ -928,7 +936,7 @@ export function WorktreeApprovalsTab({
                   ) : null}
                 </>
               ) : null}
-              {plan.state === "pending" && !gate.canConfirm ? (
+              {plan.state === "pending" && !uncertainPlans.has(plan.id) && !gate.canConfirm ? (
                 <p className="text-2xs text-warning-foreground">{gate.reason}</p>
               ) : null}
             </MrApprovalCard>

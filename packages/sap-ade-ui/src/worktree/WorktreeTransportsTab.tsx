@@ -56,6 +56,17 @@ type ConfirmAction =
   | null;
 
 const objectPageSize = 30;
+const sourceTypes = new Set([
+  "CLAS",
+  "INTF",
+  "PROG",
+  "INCL",
+  "FUNC",
+  "TABL",
+  "VIEW",
+  "STRU",
+  "DDLS",
+]);
 
 export function WorktreeTransportsTab({
   workspaceId,
@@ -472,7 +483,7 @@ export function WorktreeTransportsTab({
                                       setSelected({
                                         number,
                                         object: {
-                                          comparable: true,
+                                          comparable: sourceTypes.has(objectTypeCode(object.type)),
                                           name: object.name,
                                           type: object.type,
                                         },

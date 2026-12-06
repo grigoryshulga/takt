@@ -72,6 +72,7 @@ export function useWorktreeData({
     if (!bound) return;
     const numbers = transportKey ? transportKey.split(",") : [];
     if (numbers.length === 0) {
+      await guarded("transports", async () => {});
       setTransports([]);
       setTransportsError("");
       return;

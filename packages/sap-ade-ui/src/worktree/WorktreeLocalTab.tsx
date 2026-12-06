@@ -91,7 +91,11 @@ export function WorktreeLocalTab({
   const [publishFiles, setPublishFiles] = useState<readonly SapLocalChange[] | null>(null);
   const [reconcileTokens, setReconcileTokens] = useState<Record<string, ReconcileToken>>({});
   const setActionError = action.setError;
-  const listAbort = useRef<AbortController | null>(null);
+  const listAborts = useRef<{
+    new: AbortController | null;
+    uploaded: AbortController | null;
+    other: AbortController | null;
+  }>({ new: null, other: null, uploaded: null });
 
   const remember = useCallback((changes: readonly SapLocalChange[]) => {
     setCatalogue((current) => mergeChangeCatalogue(current, changes));
@@ -99,9 +103,9 @@ export function WorktreeLocalTab({
 
   const loadPrimary = useCallback(
     async (offset = 0) => {
-      listAbort.current?.abort();
+      listAborts.current.new?.abort();
       const controller = new AbortController();
-      listAbort.current = controller;
+      listAborts.current.new = controller;
       try {
         const result = await client.request(
           "sap.local.list",
@@ -123,13 +127,17 @@ export function WorktreeLocalTab({
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- the effect starts the RPC read that owns this state
     void loadPrimary(0);
-    return () => listAbort.current?.abort();
+    return () => {
+      listAborts.current.new?.abort();
+      listAborts.current.uploaded?.abort();
+      listAborts.current.other?.abort();
+    };
   }, [loadPrimary]);
 
   const loadExtra = async (group: "uploaded" | "other", offset = 0) => {
-    listAbort.current?.abort();
+    listAborts.current[group]?.abort();
     const controller = new AbortController();
-    listAbort.current = controller;
+    listAborts.current[group] = controller;
     try {
       const result = await client.request(
         "sap.local.list",

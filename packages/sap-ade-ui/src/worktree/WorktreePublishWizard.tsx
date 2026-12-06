@@ -405,7 +405,7 @@ export function WorktreePublishWizard({
 
       <div className="mt-2 flex flex-wrap items-center justify-end gap-1">
         <SapButton
-          disabled={action.busy || routes.some((route) => !route.transport)}
+          disabled={action.busy || uncertain || routes.some((route) => !route.transport)}
           onClick={() => void prepare()}
           size="xs"
           variant="outline"

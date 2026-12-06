@@ -260,14 +260,7 @@ export function isUncertainFailure(error: unknown): boolean {
   );
 }
 
-const uncertainStates = new Set([
-  "unknown",
-  "submitted",
-  "partial",
-  "conflict",
-  "partial_stopped",
-  "confirmed",
-]);
+const uncertainStates = new Set(["unknown", "submitted", "partial", "conflict", "partial_stopped"]);
 
 export function isUncertainState(state: string | null | undefined): boolean {
   return state !== null && state !== undefined && uncertainStates.has(state);
@@ -404,8 +397,10 @@ const unitTypes = new Set(["CLAS", "PROG", "FUGR", "CLASS", "REPORT"]);
 export const isTableObject = (type: string): boolean => tableTypes.has(type.toUpperCase());
 export const isClassObject = (type: string): boolean => classTypes.has(type.toUpperCase());
 export const isUnitObject = (type: string): boolean => unitTypes.has(type.toUpperCase());
-export const isCustomerFunction = (type: string, name: string): boolean =>
-  type.toUpperCase() === "FUNCTION" && /^[ZY][A-Z0-9_]{0,29}$/i.test(name);
+export const isCustomerFunction = (type: string, name: string): boolean => {
+  const code = type.toUpperCase();
+  return (code === "FUNC" || code === "FUNCTION") && /^[ZY][A-Z0-9_]{0,29}$/i.test(name);
+};
 
 export function formatResultLabel(result: SapLocalFormatResult): string {
   return result.changed ? "Формат изменил файл." : "Формат не изменил файл.";

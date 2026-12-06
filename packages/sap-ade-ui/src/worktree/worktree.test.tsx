@@ -11,6 +11,7 @@ import { BatchApprovalCard } from "./BatchApprovalCard";
 import { CollisionRadarBanner } from "./CollisionRadarBanner";
 import { RollbackReview } from "./LocalRollbackView";
 import { MrApprovalCard } from "./MrApprovalCard";
+import { ObjectFooterCard } from "./ObjectFooterCard";
 import { PublishSafetyAlerts } from "./WorktreePublishWizard";
 import {
   argsFileMissing,
@@ -575,5 +576,37 @@ describe("local change catalogue", () => {
       false,
     );
     expect(argsFileMissing(batchPlan(), "")).toBe(false);
+  });
+});
+
+describe("round-2 regressions", () => {
+  it("does not classify a confirmed state as uncertain", () => {
+    expect(isUncertainState("confirmed")).toBe(false);
+    expect(isUncertainState("unknown")).toBe(true);
+    expect(isUncertainState("partial_stopped")).toBe(true);
+  });
+
+  it("offers the SE37 draft action for FUNCTION and FUNC objects", () => {
+    for (const type of ["FUNCTION", "FUNC"]) {
+      const html = renderToStaticMarkup(
+        <ObjectFooterCard
+          busy={false}
+          object={{ comparable: true, name: "Z_FM_TEST", type }}
+          onCheckout={() => {}}
+          onCompare={() => {}}
+          onDefinition={() => {}}
+          onHistory={() => {}}
+          onInspector={() => {}}
+          onLocalChanges={() => {}}
+          onOpenLocalDiff={() => {}}
+          onOpenSource={() => {}}
+          onSelectTransport={() => {}}
+          onTable={() => {}}
+          selectedTransport=""
+          transports={[]}
+        />,
+      );
+      expect(html).toContain("Черновик SE37");
+    }
   });
 });

@@ -113,13 +113,8 @@ export function BatchApprovalCard({
                 Отклонить план
               </SapButton>
             ) : null}
-            {(plan.state === "unknown" || uncertain) && recoverable ? (
-              <SapButton disabled={busy} onClick={onInspect} size="xs" variant="outline">
-                Сверить с SAP и CTS
-              </SapButton>
-            ) : null}
           </>
-        ) : plan.state === "pending" ? (
+        ) : plan.state === "pending" && !uncertain ? (
           <>
             <SapButton
               disabled={busy}
@@ -244,7 +239,7 @@ export function BatchApprovalCard({
         </>
       ) : null}
 
-      {plan.state === "pending" && !gate.canConfirm ? (
+      {plan.state === "pending" && !uncertain && !gate.canConfirm ? (
         <p className="text-2xs text-warning-foreground">{gate.reason}</p>
       ) : null}
     </MrApprovalCard>
