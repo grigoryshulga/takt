@@ -1,181 +1,204 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Hashing test verifies compatibility with existing sap-ade.<sha256> keys.
+import * as NodeCrypto from "node:crypto";
 import { describe, expect, it } from "@effect/vitest";
 
 import { createSapAdeSecretStore } from "./secretStore.ts";
-import type {
-  SapAdeFileSecretStore,
-  SapAdeKeyringEntry,
-  SapAdeKeyringModule,
-} from "./secretStore.ts";
+import type { SapAdeNativeSecretStore } from "./secretStore.ts";
 
-const makeKeyring = (): SapAdeKeyringModule => {
-  const values = new Map<string, string>();
-  class AsyncEntry implements SapAdeKeyringEntry {
-    private readonly service: string;
-    private readonly account: string;
-    constructor(service: string, account: string) {
-      this.service = service;
-      this.account = account;
-    }
-    async getPassword(): Promise<string | undefined> {
-      return values.get(`${this.service}:${this.account}`);
-    }
-    async setPassword(value: string): Promise<void> {
-      values.set(`${this.service}:${this.account}`, value);
-    }
-    async deleteCredential(): Promise<boolean> {
-      return values.delete(`${this.service}:${this.account}`);
-    }
-  }
-  return { AsyncEntry };
-};
-
-const makeFileStore = (): SapAdeFileSecretStore => {
-  const values = new Map<string, Uint8Array>();
+const makeNativeStore = (
+  options: {
+    readonly available?: boolean;
+    readonly failSet?: boolean;
+    readonly failRemove?: boolean;
+    readonly initial?: Record<string, string>;
+  } = {},
+): SapAdeNativeSecretStore & { readonly entries: Map<string, Uint8Array> } => {
+  const entries = new Map<string, Uint8Array>(
+    Object.entries(options.initial ?? {}).map(([key, value]) => [key, Buffer.from(value, "utf8")]),
+  );
   return {
-    get: async (name) => values.get(name) ?? null,
+    entries,
+    isAvailable: async () => options.available ?? true,
+    get: async (name) => entries.get(name) ?? null,
     set: async (name, bytes) => {
-      values.set(name, bytes);
+      if (options.failSet === true) return false;
+      entries.set(name, bytes);
       return true;
     },
-    remove: async (name) => values.delete(name),
+    remove: async (name) => {
+      if (options.failRemove === true) return false;
+      entries.delete(name);
+      return true;
+    },
   };
 };
 
-const withKeyring = (keyring: SapAdeKeyringModule, overrides: Record<string, unknown> = {}) =>
-  createSapAdeSecretStore({
-    platform: "linux",
-    env: { DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus" },
-    keyringLoader: async () => keyring,
-    ...overrides,
-  });
+describe("SAP ADE secret store port (T3Code native ServerSecretStore)", () => {
+  it("stores, reads, and deletes secrets through T3Code ServerSecretStore without any OS keyring", async () => {
+    const nativeStore = makeNativeStore();
+    const store = createSapAdeSecretStore({ serverSecretStore: nativeStore });
 
-describe("SAP ADE secret store port", () => {
-  it("matches the real @napi-rs/keyring AsyncEntry constructor shape", async () => {
-    const keyring = await import("@napi-rs/keyring").catch(() => null);
-    if (keyring === null) return;
-    expect(typeof keyring.AsyncEntry).toBe("function");
-    const entry = new keyring.AsyncEntry("t3code-sap-ade-test", "shape-probe");
-    expect(typeof entry.getPassword).toBe("function");
-    expect(typeof entry.setPassword).toBe("function");
-    expect(typeof entry.deleteCredential).toBe("function");
-  });
+    expect(await store.protectionStatus()).toEqual({
+      protected: true,
+      backend: "safeStorage",
+      detail: expect.stringContaining("ServerSecretStore"),
+    });
 
-  it("uses AsyncEntry on the OS keyring first", async () => {
-    const store = withKeyring(makeKeyring());
-    expect(await store.protectionStatus()).toEqual({ protected: true, backend: "keychain" });
-    expect(await store.set("sap-login-1", "secret-value")).toEqual({ ok: true });
-    expect(await store.get("sap-login-1")).toBe("secret-value");
+    const credential = JSON.stringify({ user: "DEVELOPER", password: "sap-password-123" });
+    expect(await store.set("sap-login-1", credential)).toEqual({ ok: true });
+    expect(await store.get("sap-login-1")).toBe(credential);
+
+    const expectedHash = NodeCrypto.createHash("sha256").update("sap-login-1").digest("hex");
+    expect(nativeStore.entries.has(`sap-ade.${expectedHash}`)).toBe(true);
+
     expect(await store.delete("sap-login-1")).toEqual({ ok: true });
     expect(await store.get("sap-login-1")).toBeNull();
+    expect(nativeStore.entries.size).toBe(0);
   });
 
-  it("treats a missing keyring entry as null and a missing delete as success", async () => {
-    class MissingEntry implements SapAdeKeyringEntry {
-      async getPassword(): Promise<string | undefined> {
-        throw new Error("No matching entry");
-      }
-      async setPassword(): Promise<void> {
-        throw new Error("No matching entry");
-      }
-      async deleteCredential(): Promise<boolean> {
-        throw new Error("No matching entry");
-      }
-    }
-    const store = withKeyring(
-      { AsyncEntry: MissingEntry },
-      { fileStore: null, allowUnprotectedFileSecrets: () => false },
+  it("treats deleting a missing secret as success and reports removal failures", async () => {
+    const okStore = createSapAdeSecretStore({ serverSecretStore: makeNativeStore() });
+    expect(await okStore.get("sap-login-missing")).toBeNull();
+    expect(await okStore.delete("sap-login-missing")).toEqual({ ok: true });
+
+    const failingStore = createSapAdeSecretStore({
+      serverSecretStore: makeNativeStore({ failRemove: true }),
+    });
+    expect(await failingStore.delete("sap-login-fail")).toEqual({
+      ok: false,
+      error: "Could not remove the SAP ADE secret.",
+    });
+  });
+
+  it("resolves t3-secret:<name> references directly from T3Code ServerSecretStore without duplicating plaintext", async () => {
+    const nativeStore = makeNativeStore({
+      initial: { "sap-prd-pass": "super-secret-prd-pass" },
+    });
+    const store = createSapAdeSecretStore({ serverSecretStore: nativeStore });
+
+    expect(await store.get("t3-secret:sap-prd-pass")).toBe("super-secret-prd-pass");
+
+    const credential = JSON.stringify({ user: "PRD_USER", password: "t3-secret:sap-prd-pass" });
+    expect(await store.set("sap-login-prd", credential)).toEqual({ ok: true });
+
+    // Stored bytes must keep the reference, never the resolved plaintext password.
+    const storedKey = `sap-ade.${NodeCrypto.createHash("sha256").update("sap-login-prd").digest("hex")}`;
+    const storedRaw = Buffer.from(nativeStore.entries.get(storedKey) ?? new Uint8Array()).toString(
+      "utf8",
     );
-    expect(await store.get("sap-login-missing")).toBeNull();
-    expect(await store.delete("sap-login-missing")).toEqual({ ok: true });
-  });
+    expect(storedRaw).toContain("t3-secret:sap-prd-pass");
+    expect(storedRaw).not.toContain("super-secret-prd-pass");
 
-  it("deletes keyring-only credentials without failing when the file is absent", async () => {
-    const fileStore = makeFileStore();
-    const store = withKeyring(makeKeyring(), { fileStore });
-    await store.set("sap-login-keyring", "secret-value");
-    expect(await store.delete("sap-login-keyring")).toEqual({ ok: true });
-  });
-
-  it("refuses unencrypted file storage unless explicitly allowed", async () => {
-    const store = createSapAdeSecretStore({
-      platform: "linux",
-      env: {},
-      fileStore: makeFileStore(),
-      allowUnprotectedFileSecrets: () => false,
-    });
-    const status = await store.protectionStatus();
-    expect(status.protected).toBe(false);
-    expect(status.backend).toBe("none");
-    expect(status.detail).toContain("System keyring unavailable");
-    expect((await store.set("sap-login-2", "secret-value")).ok).toBe(false);
-  });
-
-  it("does not report file-0600 protection when no file store is wired", async () => {
-    const store = createSapAdeSecretStore({
-      platform: "linux",
-      env: {},
-      fileStore: null,
-      allowUnprotectedFileSecrets: () => true,
-    });
-    expect(await store.protectionStatus()).toEqual(
-      expect.objectContaining({ protected: false, backend: "none" }),
+    expect(await store.get("sap-login-prd")).toBe(
+      JSON.stringify({ user: "PRD_USER", password: "super-secret-prd-pass" }),
     );
+
+    // Deleting a t3-secret: key must not remove shared T3Code secrets.
+    expect(await store.delete("t3-secret:sap-prd-pass")).toEqual({ ok: true });
+    expect(nativeStore.entries.has("sap-prd-pass")).toBe(true);
   });
 
-  it("uses the 0o600 file fallback when the user opts in", async () => {
-    const store = createSapAdeSecretStore({
-      platform: "linux",
-      env: {},
-      fileStore: makeFileStore(),
-      allowUnprotectedFileSecrets: () => true,
+  it("rejects invalid or path-traversing t3-secret references fail-closed", async () => {
+    const nativeStore = makeNativeStore();
+    const store = createSapAdeSecretStore({ serverSecretStore: nativeStore });
+
+    expect(await store.set("sap-login-bad-1", "t3-secret:../escape")).toEqual({
+      ok: false,
+      error: "Invalid T3Code secret reference.",
     });
-    expect(await store.protectionStatus()).toEqual({ protected: true, backend: "file-0600" });
-    expect(await store.set("sap-login-3", "secret-value")).toEqual({ ok: true });
-    expect(await store.get("sap-login-3")).toBe("secret-value");
-    expect(await store.delete("sap-login-3")).toEqual({ ok: true });
-  });
-
-  it("keeps an external reference as a marker and resolves it on read", async () => {
-    const store = createSapAdeSecretStore({
-      platform: "linux",
-      env: {},
-      allowUnprotectedFileSecrets: () => false,
-      resolveExternal: async (reference) =>
-        reference === "op://vault/item/password" ? "resolved-secret" : null,
+    expect(
+      await store.set(
+        "sap-login-bad-2",
+        JSON.stringify({ user: "DEV", password: "t3-secret:nested/path" }),
+      ),
+    ).toEqual({
+      ok: false,
+      error: "Invalid T3Code secret reference.",
     });
-    expect(await store.protectionStatus()).toEqual({ protected: true, backend: "1password" });
-    expect(await store.set("sap-login-4", "op://vault/item/password")).toEqual({ ok: true });
-    expect(await store.get("sap-login-4")).toBe("resolved-secret");
+    expect(await store.get("t3-secret:../escape")).toBeNull();
   });
 
-  it("resolves an op:// password inside a JSON credential snapshot", async () => {
+  it("stores op:// references as external markers in ServerSecretStore and resolves via SecretResolver", async () => {
+    const nativeStore = makeNativeStore();
     const store = createSapAdeSecretStore({
-      platform: "linux",
-      env: {},
-      allowUnprotectedFileSecrets: () => false,
+      serverSecretStore: nativeStore,
+      hasExternalProviders: () => true,
       resolveExternal: async (reference) =>
         reference === "op://vault/sap/password" ? "vault-password" : null,
     });
+
     const credential = JSON.stringify({ user: "DEVELOPER", password: "op://vault/sap/password" });
     expect(await store.set("sap-login-json", credential)).toEqual({ ok: true });
+
+    const storedKey = `sap-ade.${NodeCrypto.createHash("sha256").update("sap-login-json").digest("hex")}`;
+    const storedRaw = Buffer.from(nativeStore.entries.get(storedKey) ?? new Uint8Array()).toString(
+      "utf8",
+    );
+    expect(storedRaw).toContain("external:op://vault/sap/password");
+    expect(storedRaw).not.toContain("vault-password");
+
     expect(await store.get("sap-login-json")).toBe(
       JSON.stringify({ user: "DEVELOPER", password: "vault-password" }),
     );
   });
 
-  it("never calls a keyring on headless Linux without a session bus", async () => {
-    let loaded = false;
+  it("fails closed when T3Code ServerSecretStore is unavailable and no external provider is configured", async () => {
     const store = createSapAdeSecretStore({
-      platform: "linux",
-      env: {},
-      keyringLoader: async () => {
-        loaded = true;
-        return makeKeyring();
-      },
+      serverSecretStore: makeNativeStore({ available: false }),
+      resolveExternal: async () => null,
+      hasExternalProviders: () => false,
     });
-    expect(await store.protectionStatus()).toEqual(
-      expect.objectContaining({ protected: false, backend: "none" }),
+
+    const status = await store.protectionStatus();
+    expect(status.protected).toBe(false);
+    expect(status.backend).toBe("none");
+    expect(status.detail).toContain("T3Code native secret storage is unavailable");
+    expect(status.detail).not.toContain("keyring");
+
+    const writeResult = await store.set("sap-login-prd", "my-sensitive-prd-password");
+    expect(writeResult.ok).toBe(false);
+    expect(writeResult.error).not.toContain("my-sensitive-prd-password");
+    expect(await store.get("sap-login-prd")).toBeNull();
+  });
+
+  it("falls back to 1Password reporting only when an external provider is configured and still refuses literal password writes", async () => {
+    const store = createSapAdeSecretStore({
+      serverSecretStore: makeNativeStore({ available: false }),
+      hasExternalProviders: () => true,
+      resolveExternal: async (reference) =>
+        reference === "op://vault/item/password" ? "resolved-secret" : null,
+    });
+
+    expect(await store.protectionStatus()).toEqual({
+      protected: true,
+      backend: "1password",
+      detail: expect.stringContaining("SecretResolver"),
+    });
+
+    // External reference succeeds without persisting plaintext.
+    expect(await store.set("sap-login-op", "op://vault/item/password")).toEqual({ ok: true });
+    expect(await store.get("sap-login-op")).toBe("resolved-secret");
+
+    // Literal password MUST still fail closed when ServerSecretStore is unavailable.
+    const literalWrite = await store.set(
+      "sap-login-prd-literal",
+      JSON.stringify({ user: "PRD", password: "never-leak-this-password" }),
     );
-    expect(loaded).toBe(false);
+    expect(literalWrite.ok).toBe(false);
+    expect(literalWrite.error).not.toContain("never-leak-this-password");
+  });
+
+  it("never leaks plaintext secrets in error responses when native writes fail", async () => {
+    const store = createSapAdeSecretStore({
+      serverSecretStore: makeNativeStore({ failSet: true }),
+    });
+    const result = await store.set(
+      "sap-login-error",
+      JSON.stringify({ user: "ADMIN", password: "ultra-secret-value-xyz" }),
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error).toBeDefined();
+    expect(result.error).not.toContain("ultra-secret-value-xyz");
+    expect(result.error).not.toContain("ADMIN");
   });
 });

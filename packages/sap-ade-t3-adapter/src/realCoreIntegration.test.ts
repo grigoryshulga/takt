@@ -52,6 +52,7 @@ describe("Real vendored @sap-ade/core integration", () => {
       deletedAt: null,
     };
 
+    const secretEntries = new Map<string, Uint8Array>();
     const host: SapAdeHostServicesShape = {
       mode: "web",
       stateDir,
@@ -76,9 +77,18 @@ describe("Real vendored @sap-ade/core integration", () => {
             : null,
         ),
       serverSecretStore: {
-        get: () => Effect.succeed(null),
-        set: () => Effect.succeed(true),
-        remove: () => Effect.succeed(true),
+        get: (name) => Effect.succeed(secretEntries.get(name) ?? null),
+        set: (name, bytes) =>
+          Effect.sync(() => {
+            secretEntries.set(name, bytes);
+            return true;
+          }),
+        remove: (name) =>
+          Effect.sync(() => {
+            secretEntries.delete(name);
+            return true;
+          }),
+        isAvailable: () => Effect.succeed(true),
       },
       listProjects: () =>
         Effect.succeed([
@@ -119,11 +129,13 @@ describe("Real vendored @sap-ade/core integration", () => {
       readonly ok: boolean;
       readonly enabled: boolean;
       readonly canOperate: boolean;
+      readonly secretProtection: { readonly protected: boolean; readonly backend: string };
       readonly goSidecar: { readonly available: boolean };
     };
     expect(health.ok).toBe(true);
     expect(health.enabled).toBe(true);
     expect(health.canOperate).toBe(true);
+    expect(health.secretProtection).toMatchObject({ protected: true, backend: "safeStorage" });
     expect(health.goSidecar.available).toBe(true);
 
     // 2. Real sap.context resolves canonical wt:<sha256> from raw projectRoot
@@ -170,10 +182,52 @@ describe("Real vendored @sap-ade/core integration", () => {
     expect(settingsRes.status).toBe(200);
     const settingsBody = (await settingsRes.json()) as {
       readonly ok: boolean;
-      readonly data: { readonly revision?: unknown; readonly profiles?: unknown };
+      readonly data: {
+        readonly revision?: number;
+        readonly profiles?: unknown;
+        readonly keyringAvailable?: boolean;
+      };
     };
     expect(settingsBody.ok).toBe(true);
     expect(Array.isArray(settingsBody.data.profiles)).toBe(true);
+    expect(settingsBody.data.keyringAvailable).toBe(true);
+
+    // 3b. Saving a profile stores credentials in T3Code's native ServerSecretStore and never returns plaintext
+    const saveRes = await built.handler(
+      new Request("http://localhost/api/sap-ade/rpc/sap.settingsSaveProfile", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          params: {
+            revision: settingsBody.data.revision,
+            verify: false,
+            profile: {
+              label: "ERP DEV 100",
+              system: "erp-dev-100",
+              client: "100",
+              baseUrl: "https://sap-gateway.example.com",
+              credentials: { user: "DEVUSER", password: "sap-top-secret-password" },
+            },
+          },
+          caller: {
+            surface: "settings",
+            contributionId: "sap",
+            workspaceId: canonicalWorkspaceId,
+            threadId: thread.id,
+          },
+        }),
+      }),
+    );
+    expect(saveRes.status).toBe(200);
+    const saveRaw = await saveRes.text();
+    expect(saveRaw).not.toContain("sap-top-secret-password");
+    const saveBody = JSON.parse(saveRaw) as {
+      readonly ok: boolean;
+      readonly data?: { readonly profiles?: ReadonlyArray<{ readonly credentialMode?: string }> };
+    };
+    expect(saveBody.ok).toBe(true);
+    expect(saveBody.data?.profiles?.[0]?.credentialMode).toBe("stored");
+    expect(secretEntries.size).toBe(1);
 
     // 4. Real POST /mcp/sap-ade tools/list returns all 25 vendored tools from core
     const mcpRes = await built.handler(
@@ -225,5 +279,103 @@ describe("Real vendored @sap-ade/core integration", () => {
       (approveBody.data?.state !== undefined && approveBody.data.state !== "confirmed");
     expect(rejected).toBe(true);
     expect(approveBody.data?.state).not.toBe("confirmed");
+  });
+
+  it("fails closed on PRD profile saves when T3Code ServerSecretStore is unavailable", async () => {
+    const projectRoot = makeRoot();
+    const stateDir = makeRoot();
+    const secretsDir = makeRoot();
+    const host: SapAdeHostServicesShape = {
+      mode: "desktop",
+      stateDir,
+      secretsDir,
+      authenticateHttp: () =>
+        Effect.succeed({
+          sessionId: "session-prd-closed",
+          scopes: new Set<AuthEnvironmentScope>([AuthOrchestrationOperateScope]),
+        }),
+      authenticateWsUpgrade: () =>
+        Effect.succeed({
+          sessionId: "session-prd-closed",
+          scopes: new Set<AuthEnvironmentScope>([AuthOrchestrationOperateScope]),
+        }),
+      resolveMcpSessionToken: () => Effect.succeed(null),
+      serverSecretStore: {
+        get: () => Effect.succeed(null),
+        set: () => Effect.succeed(false),
+        remove: () => Effect.succeed(true),
+        isAvailable: () => Effect.succeed(false),
+      },
+      hasExternalSecretProviders: () => Effect.succeed(false),
+      listProjects: () => Effect.succeed([]),
+      listActiveThreads: () => Effect.succeed([]),
+      findThread: () => Effect.succeed(null),
+      createGitWorktree: () => Effect.fail(new Error("not used")),
+      subscribeWorkspaceEvents: () => Effect.void,
+    };
+
+    const flags: FeatureFlags.FeatureFlagValues & { readonly sapAde: boolean } = {
+      secretProviders: false,
+      tanstackSource: false,
+      githubAppClientId: Option.none(),
+      sapAde: true,
+    };
+
+    const built = HttpRouter.toWebHandler(
+      makeSapAdeHttpLayer(createSapAdeCore).pipe(
+        Layer.provide(Layer.succeed(FeatureFlags.FeatureFlags, flags)),
+        Layer.provide(Layer.succeed(SapAdeHostServices, host)),
+      ),
+      { disableLogger: true },
+    );
+    disposers.push(built.dispose);
+    await built.ready();
+
+    const health = (await (
+      await built.handler(new Request("http://localhost/api/sap-ade/health"))
+    ).json()) as {
+      readonly secretProtection: { readonly protected: boolean; readonly backend: string };
+    };
+    expect(health.secretProtection).toMatchObject({ protected: false, backend: "none" });
+
+    const settingsRes = await built.handler(
+      new Request("http://localhost/api/sap-ade/rpc/sap.settings", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ params: {} }),
+      }),
+    );
+    const settingsBody = (await settingsRes.json()) as {
+      readonly ok: boolean;
+      readonly data: { readonly revision: number; readonly keyringAvailable: boolean };
+    };
+    expect(settingsBody.ok).toBe(true);
+    expect(settingsBody.data.keyringAvailable).toBe(false);
+
+    const prdSaveRes = await built.handler(
+      new Request("http://localhost/api/sap-ade/rpc/sap.settingsSaveProfile", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          params: {
+            revision: settingsBody.data.revision,
+            verify: false,
+            profile: {
+              label: "ERP PRD 100",
+              system: "erp-prd-100",
+              client: "100",
+              baseUrl: "https://sap-gateway.example.com",
+              credentials: { user: "PRDUSER", password: "prd-never-stored-password" },
+            },
+          },
+          caller: { surface: "settings", contributionId: "sap", workspaceId: projectRoot },
+        }),
+      }),
+    );
+    const prdSaveRaw = await prdSaveRes.text();
+    expect(prdSaveRaw).not.toContain("prd-never-stored-password");
+    const prdSaveBody = JSON.parse(prdSaveRaw) as { readonly ok: boolean; readonly error?: string };
+    expect(prdSaveBody.ok).toBe(false);
+    expect(prdSaveBody.error).toBeDefined();
   });
 });

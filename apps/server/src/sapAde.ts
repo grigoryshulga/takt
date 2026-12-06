@@ -14,6 +14,7 @@ import type {
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -79,6 +80,7 @@ export const hostServicesLayer = Layer.effect(
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const git = yield* GitManager.GitManager;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
 
     const resourcesPath =
       desktopResourcesPath() ??
@@ -166,6 +168,39 @@ export const hostServicesLayer = Layer.effect(
         Effect.orElseSucceed((): null => null),
       );
 
+    const hasExternalSecretProviders = () =>
+      settings.getSettings.pipe(
+        Effect.map((current) => Object.keys(current.secretProviders).length > 0),
+        Effect.orElseSucceed(() => false),
+      );
+
+    const checkServerSecretStoreAvailable = () => {
+      const directory = secretStore.directory;
+      const probeDirectory =
+        directory !== undefined && Option.isSome(fileSystem)
+          ? fileSystem.value.stat(directory).pipe(
+              Effect.flatMap((info) =>
+                info.type === "Directory"
+                  ? fileSystem.value
+                      .access(directory, { readable: true, writable: true })
+                      .pipe(Effect.as(true))
+                  : Effect.succeed(false),
+              ),
+              Effect.orElseSucceed(() => false),
+            )
+          : Effect.succeed(true);
+      return probeDirectory.pipe(
+        Effect.flatMap((directoryReady) =>
+          directoryReady
+            ? secretStore.get("sap-ade.health-probe").pipe(
+                Effect.as(true),
+                Effect.orElseSucceed(() => false),
+              )
+            : Effect.succeed(false),
+        ),
+      );
+    };
+
     const services: SapAdeHostServicesShape = {
       mode: config.mode,
       stateDir: config.stateDir,
@@ -197,31 +232,33 @@ export const hostServicesLayer = Layer.effect(
           secretStore.get(name).pipe(
             Effect.map(Option.getOrNull),
             Effect.catch((cause) =>
-              Effect.logWarning("SAP ADE could not read a server secret.", cause).pipe(
-                Effect.as(null),
-              ),
+              Effect.logWarning("SAP ADE could not read a server secret.", {
+                errorTag: cause._tag,
+              }).pipe(Effect.as(null)),
             ),
           ),
         set: (name, bytes) =>
           secretStore.set(name, bytes).pipe(
             Effect.as(true),
             Effect.catch((cause) =>
-              Effect.logWarning("SAP ADE could not store a server secret.", cause).pipe(
-                Effect.as(false),
-              ),
+              Effect.logWarning("SAP ADE could not store a server secret.", {
+                errorTag: cause._tag,
+              }).pipe(Effect.as(false)),
             ),
           ),
         remove: (name) =>
           secretStore.remove(name).pipe(
             Effect.as(true),
             Effect.catch((cause) =>
-              Effect.logWarning("SAP ADE could not remove a server secret.", cause).pipe(
-                Effect.as(false),
-              ),
+              Effect.logWarning("SAP ADE could not remove a server secret.", {
+                errorTag: cause._tag,
+              }).pipe(Effect.as(false)),
             ),
           ),
+        isAvailable: checkServerSecretStoreAvailable,
       },
       resolveExternalSecret,
+      hasExternalSecretProviders,
       listProjects: () =>
         projects.list().pipe(
           Effect.map((rows) =>

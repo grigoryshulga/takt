@@ -178,27 +178,26 @@ const makeWorkspacePort = (host: SapAdeHostServicesShape, stateDir: string) =>
     worktreesDir: NodePath.join(stateDir, "sap-ade", "worktrees"),
   });
 
-const makeSecretStore = (
-  host: SapAdeHostServicesShape,
-  settings: SapAdeSettingsPort,
-  platform: NodeJS.Platform,
-  env: NodeJS.ProcessEnv,
-): SecretStorePort =>
-  createSapAdeSecretStore({
-    platform,
-    env,
-    fileStore: {
+const makeSecretStore = (host: SapAdeHostServicesShape): SecretStorePort => {
+  const isAvailable = host.serverSecretStore.isAvailable;
+  const resolveExternalSecret = host.resolveExternalSecret;
+  const hasExternalSecretProviders = host.hasExternalSecretProviders;
+  return createSapAdeSecretStore({
+    serverSecretStore: {
       get: (name) => Effect.runPromise(host.serverSecretStore.get(name)),
       set: (name, bytes) => Effect.runPromise(host.serverSecretStore.set(name, bytes)),
       remove: (name) => Effect.runPromise(host.serverSecretStore.remove(name)),
+      ...(isAvailable === undefined ? {} : { isAvailable: () => Effect.runPromise(isAvailable()) }),
     },
-    allowUnprotectedFileSecrets: () => settings.values.allowUnprotectedFileSecrets,
     resolveExternal:
-      host.resolveExternalSecret === undefined
+      resolveExternalSecret === undefined
         ? null
-        : (reference) =>
-            Effect.runPromise(host.resolveExternalSecret?.(reference) ?? Effect.succeed(null)),
+        : (reference) => Effect.runPromise(resolveExternalSecret(reference)),
+    ...(hasExternalSecretProviders === undefined
+      ? {}
+      : { hasExternalProviders: () => Effect.runPromise(hasExternalSecretProviders()) }),
   });
+};
 
 const adapterBinDirFor = (
   sidecar: SapAdeSidecarResolution,
@@ -242,7 +241,7 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (factory: SapAdeCo
   const settings = createSapAdeSettingsPort({
     settingsPath: NodePath.join(sapDirectory, "settings.json"),
   });
-  const secrets = makeSecretStore(host, settings, platform, env);
+  const secrets = makeSecretStore(host);
   const events = createSapAdeEventBus({
     log: (message, meta) => {
       Effect.runForkWith(effectContext)(Effect.logInfo(message, meta));

@@ -45,6 +45,7 @@ interface HostOptions {
   readonly projectRoot: string;
   readonly providerToken?: string;
   readonly thread?: SapAdeThreadRecord;
+  readonly secretStoreAvailable?: boolean;
 }
 
 const makeHost = (options: HostOptions): SapAdeHostServicesShape => ({
@@ -67,6 +68,7 @@ const makeHost = (options: HostOptions): SapAdeHostServicesShape => ({
     get: () => Effect.succeed(null),
     set: () => Effect.succeed(true),
     remove: () => Effect.succeed(true),
+    isAvailable: () => Effect.succeed(options.secretStoreAvailable ?? true),
   },
   listProjects: () =>
     Effect.succeed([
@@ -188,8 +190,31 @@ describe("SAP ADE HTTP layer", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     const body = (await response.json()) as Record<string, unknown>;
-    expect(body).toMatchObject({ ok: true, enabled: true, version: "0.5.0", canOperate: true });
+    expect(body).toMatchObject({
+      ok: true,
+      enabled: true,
+      version: "0.5.0",
+      canOperate: true,
+      secretProtection: { protected: true, backend: "safeStorage" },
+    });
     expect(body.goSidecar).toMatchObject({ executable: expect.any(String) });
+  });
+
+  it("reports secretProtection as unprotected when T3Code secret storage is unavailable", async () => {
+    const host = makeHost({
+      authenticated: true,
+      canOperate: true,
+      projectRoot: makeRoot(),
+      secretStoreAvailable: false,
+    });
+    const built = makeHandler({ enabled: true, host });
+    await built.ready();
+    const response = await built.handler(new Request("http://localhost/api/sap-ade/health"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      ok: true,
+      secretProtection: { protected: false, backend: "none" },
+    });
   });
 
   it("requires authentication for health and RPC", async () => {

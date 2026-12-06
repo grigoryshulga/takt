@@ -1,7 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalFetchInEffect:off - real HTTP, WebSocket, and temp filesystem boundary test.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
@@ -24,6 +26,7 @@ import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServer } from "effect/http";
 import type * as NetAddress from "effect/net/NetAddress";
@@ -181,6 +184,7 @@ interface HostDepsOptions {
   readonly projects?: ReadonlyArray<ProjectStore.ProjectRow> | undefined;
   readonly events?: Stream.Stream<OrchestrationV2DomainEvent> | undefined;
   readonly secretReadError?: boolean | undefined;
+  readonly secretProviders?: ServerSettings["secretProviders"] | undefined;
   readonly gitFailure?: boolean | undefined;
 }
 
@@ -240,7 +244,9 @@ const hostDeps = (options: HostDepsOptions) => {
     Layer.mock(ServerSettingsModule.ServerSettingsService)({
       getSettings: Effect.succeed({
         ...DEFAULT_SERVER_SETTINGS,
-        secretProviders: { "one-password": { kind: "onepassword", config: {} } },
+        secretProviders: options.secretProviders ?? {
+          "one-password": { kind: "onepassword", config: {} },
+        },
       } as unknown as ServerSettings),
     }),
     Layer.mock(SecretResolverCore.SecretResolver)({
@@ -455,16 +461,111 @@ it.effect("maps thread deletion onto workspace events with the surviving-worktre
   }).pipe(Effect.ensuring(cleanupStateDir(stateDir)));
 });
 
-it.effect("reports secret store failures instead of dying", () => {
-  const stateDir = tempStateDir();
-  return readHost({ stateDir, secretReadError: true }, (host) =>
-    Effect.gen(function* () {
-      expect(yield* host.serverSecretStore.get("sap-ade.test")).toBeNull();
-      expect(yield* host.serverSecretStore.set("sap-ade.test", new Uint8Array([1]))).toBe(false);
-      expect(yield* host.serverSecretStore.remove("sap-ade.test")).toBe(false);
-    }),
-  ).pipe(Effect.ensuring(cleanupStateDir(stateDir)));
-});
+it.effect(
+  "reports secret store failures instead of dying, marks availability false, and never logs secret bytes",
+  () => {
+    const stateDir = tempStateDir();
+    const logged: Array<string> = [];
+    const captureLogger = Logger.layer([
+      Logger.make(({ message }) => {
+        logged.push(JSON.stringify(message));
+      }),
+    ]);
+    return readHost({ stateDir, secretReadError: true, secretProviders: {} }, (host) =>
+      Effect.gen(function* () {
+        expect(yield* host.serverSecretStore.get("sap-ade.test")).toBeNull();
+        expect(
+          yield* host.serverSecretStore.set(
+            "sap-ade.test",
+            new TextEncoder().encode("super-secret-sap-password"),
+          ),
+        ).toBe(false);
+        expect(yield* host.serverSecretStore.remove("sap-ade.test")).toBe(false);
+        expect(yield* host.serverSecretStore.isAvailable?.() ?? Effect.succeed(true)).toBe(false);
+        expect(yield* host.hasExternalSecretProviders?.() ?? Effect.succeed(true)).toBe(false);
+        expect(logged.length).toBeGreaterThan(0);
+        expect(logged.join("\n")).not.toContain("super-secret-sap-password");
+      }),
+    ).pipe(Effect.provide(captureLogger), Effect.ensuring(cleanupStateDir(stateDir)));
+  },
+);
+
+it.live(
+  "roundtrips secrets through real T3Code ServerSecretStore and exposes safeStorage protection on health",
+  () => {
+    const stateDir = tempStateDir();
+    const realConfig = Layer.succeed(ServerConfig.ServerConfig, {
+      mode: "desktop",
+      stateDir,
+      secretsDir: NodePath.join(stateDir, "secrets"),
+    } as unknown as ServerConfig.ServerConfig["Service"]);
+    const realSecretStore = ServerSecretStore.layer.pipe(
+      Layer.provide(realConfig),
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+    const deps = Layer.mergeAll(
+      hostDeps({ stateDir, mode: "desktop", secretProviders: {} }),
+      realSecretStore,
+      NodeServices.layer,
+    );
+    const routes = SapAde.makeLayer(Layer.mock(ProjectionStore.ProjectionStoreV2)({})).pipe(
+      Layer.provide(deps),
+      Layer.provide(FeatureFlags.layerTest({ sapAde: true })),
+    );
+    return Effect.gen(function* () {
+      // 1. Direct roundtrip through hostServicesLayer -> real ServerSecretStore on disk (0o600)
+      const host = yield* SapAdeHttp.SapAdeHostServices.pipe(
+        Effect.provide(SapAde.hostServicesLayer.pipe(Layer.provide(deps))),
+      );
+      expect(yield* host.serverSecretStore.isAvailable?.() ?? Effect.succeed(false)).toBe(true);
+      expect(yield* host.hasExternalSecretProviders?.() ?? Effect.succeed(true)).toBe(false);
+      const payload = new TextEncoder().encode(
+        JSON.stringify({ user: "DEV", password: "native-secret-value" }),
+      );
+      expect(yield* host.serverSecretStore.set("sap-ade.seam-roundtrip", payload)).toBe(true);
+      const readBack = yield* host.serverSecretStore.get("sap-ade.seam-roundtrip");
+      expect(readBack).not.toBeNull();
+      expect(new TextDecoder().decode(readBack ?? new Uint8Array())).toBe(
+        JSON.stringify({ user: "DEV", password: "native-secret-value" }),
+      );
+      expect(yield* host.serverSecretStore.remove("sap-ade.seam-roundtrip")).toBe(true);
+      expect(yield* host.serverSecretStore.get("sap-ade.seam-roundtrip")).toBeNull();
+
+      // 2. /api/sap-ade/health reports T3Code native secret storage as protected without keyring errors
+      yield* serveRoutes(routes, (baseUrl) =>
+        Effect.gen(function* () {
+          const response = yield* Effect.promise(() => fetch(`${baseUrl}/api/sap-ade/health`));
+          expect(response.status).toBe(200);
+          const body = (yield* Effect.promise(() => response.json())) as Record<string, unknown>;
+          expect(body.secretProtection).toMatchObject({
+            protected: true,
+            backend: "safeStorage",
+          });
+        }),
+      );
+    }).pipe(Effect.ensuring(cleanupStateDir(stateDir)));
+  },
+);
+
+it.live(
+  "fails closed on /api/sap-ade/health when T3Code ServerSecretStore is unavailable and no external provider is configured",
+  () => {
+    const stateDir = tempStateDir();
+    return serveRoutes(
+      routesWith(stateDir, { sapAde: true, secretReadError: true, secretProviders: {} }),
+      (baseUrl) =>
+        Effect.gen(function* () {
+          const response = yield* Effect.promise(() => fetch(`${baseUrl}/api/sap-ade/health`));
+          expect(response.status).toBe(200);
+          const body = (yield* Effect.promise(() => response.json())) as Record<string, unknown>;
+          expect(body.secretProtection).toMatchObject({
+            protected: false,
+            backend: "none",
+          });
+        }),
+    ).pipe(Effect.ensuring(cleanupStateDir(stateDir)));
+  },
+);
 
 it.effect("resolves external secret references and derives the desktop resources root", () => {
   const stateDir = tempStateDir();

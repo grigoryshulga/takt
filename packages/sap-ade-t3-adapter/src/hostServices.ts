@@ -47,14 +47,18 @@ export interface SapAdeHostServicesShape {
   readonly resolveMcpSessionToken: (
     bearerToken: string,
   ) => Effect.Effect<{ readonly threadId: ThreadId; readonly providerSessionId: string } | null>;
-  /** Encrypted/0o600 server secret file fallback inside `<secretsDir>` (`ServerSecretStore`). */
+  /** T3Code's native server secret store (`ServerSecretStore`, 0o700 dir / 0o600 atomic files). */
   readonly serverSecretStore: {
     readonly get: (name: string) => Effect.Effect<Uint8Array | null>;
     readonly set: (name: string, bytes: Uint8Array) => Effect.Effect<boolean>;
     readonly remove: (name: string) => Effect.Effect<boolean>;
+    /** Verifies that T3Code's native secret store is accessible and operational. */
+    readonly isAvailable?: () => Effect.Effect<boolean>;
   };
   /** Resolves a `SecretReference` or `op://` URI through the host's SecretResolver. */
   readonly resolveExternalSecret?: (reference: string) => Effect.Effect<string | null>;
+  /** Reports whether at least one external secret provider is configured in T3Code settings. */
+  readonly hasExternalSecretProviders?: () => Effect.Effect<boolean>;
   readonly listProjects: () => Effect.Effect<ReadonlyArray<SapAdeProjectRecord>>;
   readonly listActiveThreads: () => Effect.Effect<ReadonlyArray<SapAdeThreadRecord>>;
   readonly findThread: (threadId: ThreadId) => Effect.Effect<SapAdeThreadRecord | null>;
