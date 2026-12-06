@@ -25,12 +25,15 @@ node scripts/sap-ade/sync-core.mjs --source ../orca-sap-ade
 ```sh
 node scripts/sap-ade/check-seam-budget.mjs
 node scripts/sap-ade/check-seam-budget.mjs --base v0.1.14 --json
+node scripts/sap-ade/check-seam-budget.mjs --base v0.1.15 --staged --json
 ```
 
 Fails when a change touches a red-zone upstream file or when existing upstream
 files exceed 55 added plus deleted lines. New files, `pnpm-lock.yaml`, and
 `apps/web/src/routeTree.gen.ts` are exempt. The red-zone list and budget live in
-`seam-budget-config.mjs`.
+`seam-budget-config.mjs`. `--staged` (alias `--cached`) compares the tag against
+the staged index instead of `HEAD`, which is what `sync-upstream.mjs` uses while
+a merge is uncommitted.
 
 ## Verify desktop packaging
 
@@ -57,8 +60,10 @@ node scripts/sap-ade/sync-upstream.mjs --tag v0.1.15 --json
 ```
 
 `--list` prints release tags (nightly tags are marked). `--dry-run` uses
-`git merge-tree` to preview affected files, generated files, red-zone overlap,
-and conflicts without changing `HEAD` or the working tree. A real run:
+`git merge-tree` to preview the upstream-only affected files, generated files,
+fork red-zone overlap, and conflicts without changing `HEAD`, the index, the
+working tree, or `refs/sap-ade-backups/*`. Unless `--no-fetch` is passed it still
+fetches tags from the remote (`refs/tags/*`). A real run:
 
 1. Refuses a dirty working tree.
 2. Fetches tags from `--remote` (default `upstream`) unless `--no-fetch`.
@@ -80,7 +85,9 @@ inspection. The script never pushes.
 
 Options: `--allow-nightly` permits a nightly tag, `--skip-gates` skips
 verification (debugging only), `--gate <name>` runs only a named gate, and
-`--regen-cmd <command>` overrides the regeneration command (testing hook).
+`--regen-script <path>` runs a Node script that regenerates generated files
+(testing hook). Unknown flags and positional arguments are rejected with exit
+code `2` before anything touches the repository.
 
 ### Rollback
 
@@ -101,6 +108,7 @@ mkdir -p /var/tmp/sap-testtmp
 TMPDIR=/var/tmp/sap-testtmp node --test scripts/sap-ade/sync-upstream.test.mjs
 ```
 
-The suite builds throwaway repositories for clean merges, non-generated
-conflicts, generated-file regeneration, nightly tag rejection, and dry-run
-safety, then runs the desktop packaging verifier against this checkout.
+The suite builds throwaway repositories for clean merges, non-generated and
+generated-only conflicts, upstream-only red-zone edits, nightly and unknown-flag
+rejection, staged red-zone gate failures, regenerated files, and dry-run safety,
+then runs the desktop packaging verifier against this checkout.

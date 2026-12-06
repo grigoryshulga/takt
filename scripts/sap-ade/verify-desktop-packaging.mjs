@@ -63,13 +63,79 @@ const readJson = (filePath) => {
 
 const normalize = (text) => text.replace(/\s+/g, " ");
 
-check("desktop-extra-resources", () => {
-  const source = normalize(readText(DESKTOP_BUILD));
-  const entry = '{ from: "packages/sap-ade-core/bin", to: "sap-ade/bin", filter: ["**/*"] }';
-  if (!source.includes(entry)) {
-    throw new Error(`scripts/build-desktop-artifact.ts does not stage ${entry} in extraResources.`);
+const extractExtraResources = (source) => {
+  const marker = "extraResources: [";
+  const start = source.indexOf(marker);
+  if (start === -1) {
+    throw new Error("scripts/build-desktop-artifact.ts has no extraResources: [...] array.");
   }
-  return entry;
+  let depth = 0;
+  let inString = null;
+  let inLineComment = false;
+  let inBlockComment = false;
+  for (let index = start + marker.length - 1; index < source.length; index += 1) {
+    const character = source[index];
+    const next = source[index + 1];
+    if (inLineComment) {
+      if (character === "\n") inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      if (character === "*" && next === "/") {
+        inBlockComment = false;
+        index += 1;
+      }
+      continue;
+    }
+    if (inString !== null) {
+      if (character === "\\") {
+        index += 1;
+        continue;
+      }
+      if (character === inString) inString = null;
+      continue;
+    }
+    if (character === '"' || character === "'" || character === "`") {
+      inString = character;
+      continue;
+    }
+    if (character === "/" && next === "/") {
+      inLineComment = true;
+      index += 1;
+      continue;
+    }
+    if (character === "/" && next === "*") {
+      inBlockComment = true;
+      index += 1;
+      continue;
+    }
+    if (character === "[") depth += 1;
+    if (character === "]") {
+      depth -= 1;
+      if (depth === 0) return source.slice(start, index + 1);
+    }
+  }
+  throw new Error("Could not find the end of extraResources: [...].");
+};
+
+const stripComments = (text) =>
+  text
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .split("\n")
+    .filter((line) => !line.trim().startsWith("//"))
+    .join("\n");
+
+check("desktop-extra-resources", () => {
+  const source = readText(DESKTOP_BUILD);
+  const arrayText = normalize(stripComments(extractExtraResources(source)));
+  const entryPattern =
+    /\{\s*from: "packages\/sap-ade-core\/bin",\s*to: "sap-ade\/bin",\s*filter: \["\*\*\/\*"\]\s*\},?/;
+  if (!entryPattern.test(arrayText)) {
+    throw new Error(
+      'scripts/build-desktop-artifact.ts does not stage { from: "packages/sap-ade-core/bin", to: "sap-ade/bin", filter: ["**/*"] } in extraResources.',
+    );
+  }
+  return '{ from: "packages/sap-ade-core/bin", to: "sap-ade/bin", filter: ["**/*"] }';
 });
 
 check("sidecar-bin-directory", () => {
@@ -128,7 +194,13 @@ for (const packageName of LICENSE_PACKAGES) {
   check(`license:${packageName}`, () => {
     const packageDir = NodePath.join(repoRoot, "packages", packageName);
     const licensePath = NodePath.join(packageDir, "LICENSE");
-    if (!NodeFS.existsSync(licensePath) || NodeFS.statSync(licensePath).size === 0) {
+    let licenseStats;
+    try {
+      licenseStats = NodeFS.statSync(licensePath);
+    } catch {
+      throw new Error(`Missing packages/${packageName}/LICENSE`);
+    }
+    if (!licenseStats.isFile() || licenseStats.size === 0) {
       throw new Error(`Missing or empty packages/${packageName}/LICENSE`);
     }
     const manifest = readJson(NodePath.join(packageDir, "package.json"));

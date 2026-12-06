@@ -7,8 +7,8 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
-import * as NodeURL from "node:url";
 import * as NodeTest from "node:test";
+import * as NodeURL from "node:url";
 
 const REAL_REPO_ROOT = NodePath.resolve(NodeURL.fileURLToPath(new URL("../..", import.meta.url)));
 const SCRIPT_NAMES = ["sync-upstream.mjs", "check-seam-budget.mjs", "seam-budget-config.mjs"];
@@ -37,10 +37,10 @@ const write = (root, relativePath, contents) => {
   NodeFS.writeFileSync(filePath, contents);
 };
 
-const temporaryDirectory = (parent) => {
+const temporaryDirectory = () => {
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "sap-ade-sync-"));
   TEMP_DIRECTORIES.push(directory);
-  return parent === undefined ? directory : NodePath.join(parent, directory);
+  return directory;
 };
 
 const commitAll = (root, message) => {
@@ -63,6 +63,7 @@ const initRepo = (root) => {
   }
   write(root, "package.json", '{ "name": "sync-fixture", "private": true }\n');
   write(root, "README.md", "# sync fixture\n");
+  write(root, "apps/server/src/ws.ts", "export const ws = 1;\n");
   write(root, "apps/web/src/App.tsx", 'export const appName = "fixture";\n');
   write(root, "apps/web/src/routeTree.gen.ts", "// generated\nexport const routeTree = {};\n");
   write(root, "pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
@@ -99,12 +100,24 @@ const runSync = (root, args, env = {}) =>
     expectFailure: true,
   });
 
+const createRepo = () => {
+  const root = temporaryDirectory();
+  initRepo(root);
+  withSeamCommit(root);
+  return root;
+};
+
 const parseJson = (stdout) => JSON.parse(stdout);
 
 const headOf = (root) => git(root, ["rev-parse", "HEAD"]).stdout.trim();
 
 const backupRefs = (root) =>
   git(root, ["for-each-ref", "--format=%(refname)", "refs/sap-ade-backups/"]).stdout.trim();
+
+const mergeInProgress = (root) =>
+  git(root, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], {
+    expectFailure: true,
+  }).status === 0;
 
 NodeTest.after(() => {
   for (const directory of TEMP_DIRECTORIES) {
@@ -113,9 +126,7 @@ NodeTest.after(() => {
 });
 
 NodeTest.test("rejects nightly tags unless --allow-nightly is passed", () => {
-  const root = temporaryDirectory();
-  initRepo(root);
-  withSeamCommit(root);
+  const root = createRepo();
   createUpstreamRelease(root, (repo) => {
     write(repo, "docs/upstream.md", "# upstream v0.1.16\n");
   });
@@ -146,9 +157,7 @@ NodeTest.test("rejects nightly tags unless --allow-nightly is passed", () => {
 NodeTest.test(
   "--dry-run --no-fetch previews a clean upstream tag without touching HEAD or the worktree",
   () => {
-    const root = temporaryDirectory();
-    initRepo(root);
-    withSeamCommit(root);
+    const root = createRepo();
     createUpstreamRelease(root, (repo) => {
       write(repo, "docs/upstream.md", "# upstream v0.1.15\n");
       write(repo, "docs/new-upstream-file.md", "new upstream file\n");
@@ -163,8 +172,7 @@ NodeTest.test(
     NodeAssert.equal(report.dryRun, true);
     NodeAssert.equal(report.ok, true);
     NodeAssert.equal(report.feasible, true);
-    NodeAssert.ok(report.affectedFiles.includes("docs/upstream.md"));
-    NodeAssert.ok(report.affectedFiles.includes("docs/new-upstream-file.md"));
+    NodeAssert.deepEqual(report.affectedFiles, ["docs/new-upstream-file.md", "docs/upstream.md"]);
     NodeAssert.deepEqual(report.conflicts, { generated: [], nonGenerated: [] });
     NodeAssert.deepEqual(report.redZoneTouched, []);
     NodeAssert.ok(report.plannedSteps.length > 0);
@@ -176,9 +184,7 @@ NodeTest.test(
 );
 
 NodeTest.test("--no-fetch merges a simulated upstream release through the seam budget gate", () => {
-  const root = temporaryDirectory();
-  initRepo(root);
-  withSeamCommit(root);
+  const root = createRepo();
   createUpstreamRelease(root, (repo) => {
     write(repo, "docs/upstream.md", "# upstream v0.1.15\n");
   });
@@ -213,9 +219,7 @@ NodeTest.test("--no-fetch merges a simulated upstream release through the seam b
 });
 
 NodeTest.test("stops cleanly with a conflict list for non-generated files", () => {
-  const root = temporaryDirectory();
-  initRepo(root);
-  withSeamCommit(root);
+  const root = createRepo();
   createUpstreamRelease(root, (repo) => {
     write(repo, "apps/web/src/App.tsx", 'export const appName = "upstream";\n');
   });
@@ -233,7 +237,62 @@ NodeTest.test("stops cleanly with a conflict list for non-generated files", () =
   NodeAssert.equal(git(root, ["status", "--porcelain"]).stdout, "");
 });
 
-NodeTest.test("auto-resolves a generated-file-only conflict through the regen hook", () => {
+NodeTest.test(
+  "dry-run reports non-generated conflicts instead of failing on merge-tree exit 1",
+  () => {
+    const root = createRepo();
+    createUpstreamRelease(root, (repo) => {
+      write(repo, "apps/web/src/App.tsx", 'export const appName = "upstream";\n');
+    });
+
+    const before = headOf(root);
+    const result = runSync(root, ["--tag", "v0.1.15", "--no-fetch", "--dry-run", "--json"]);
+
+    NodeAssert.equal(result.status, 1);
+    const report = parseJson(result.stdout);
+    NodeAssert.equal(report.ok, false);
+    NodeAssert.equal(report.feasible, false);
+    NodeAssert.deepEqual(report.conflicts.nonGenerated, ["apps/web/src/App.tsx"]);
+    NodeAssert.deepEqual(report.conflicts.generated, []);
+    NodeAssert.equal(headOf(root), before);
+    NodeAssert.equal(git(root, ["status", "--porcelain"]).stdout, "");
+  },
+);
+
+NodeTest.test("dry-run treats a generated-only conflict as feasible and classifies it", () => {
+  const root = createRepo();
+  createUpstreamRelease(root, (repo) => {
+    write(repo, "pnpm-lock.yaml", "lockfileVersion: '9.0'\n# upstream\n");
+  });
+
+  const result = runSync(root, ["--tag", "v0.1.15", "--no-fetch", "--dry-run", "--json"]);
+
+  NodeAssert.equal(result.status, 0, result.stderr);
+  const report = parseJson(result.stdout);
+  NodeAssert.equal(report.ok, true);
+  NodeAssert.equal(report.feasible, true);
+  NodeAssert.deepEqual(report.conflicts.generated, ["pnpm-lock.yaml"]);
+  NodeAssert.deepEqual(report.conflicts.nonGenerated, []);
+  NodeAssert.deepEqual(report.generatedFiles, ["pnpm-lock.yaml"]);
+});
+
+NodeTest.test("dry-run keeps clean upstream-only red-zone edits feasible", () => {
+  const root = createRepo();
+  createUpstreamRelease(root, (repo) => {
+    write(repo, "apps/server/src/ws.ts", "export const ws = 2;\n");
+  });
+
+  const result = runSync(root, ["--tag", "v0.1.15", "--no-fetch", "--dry-run", "--json"]);
+
+  NodeAssert.equal(result.status, 0, result.stderr);
+  const report = parseJson(result.stdout);
+  NodeAssert.equal(report.ok, true);
+  NodeAssert.equal(report.feasible, true);
+  NodeAssert.ok(report.affectedFiles.includes("apps/server/src/ws.ts"));
+  NodeAssert.deepEqual(report.redZoneTouched, []);
+});
+
+NodeTest.test("auto-resolves a generated-file-only conflict through --regen-script", () => {
   const base = temporaryDirectory();
   const root = NodePath.join(base, "repo");
   NodeFS.mkdirSync(root);
@@ -254,8 +313,8 @@ NodeTest.test("auto-resolves a generated-file-only conflict through the regen ho
     "v0.1.15",
     "--no-fetch",
     "--skip-gates",
-    "--regen-cmd",
-    `node "${regenPath}"`,
+    "--regen-script",
+    regenPath,
     "--json",
   ]);
 
@@ -270,6 +329,104 @@ NodeTest.test("auto-resolves a generated-file-only conflict through the regen ho
   );
   const parents = git(root, ["rev-list", "--parents", "-n", "1", "HEAD"]).stdout.trim().split(" ");
   NodeAssert.equal(parents.length, 3);
+});
+
+NodeTest.test(
+  "blocks the merge commit when a staged red-zone edit appears during the merge",
+  () => {
+    const root = createRepo();
+    createUpstreamRelease(root, (repo) => {
+      write(repo, "docs/upstream.md", "# upstream v0.1.15\n");
+    });
+
+    const scriptsDir = NodePath.join(root, "scripts", "sap-ade");
+    NodeFS.copyFileSync(
+      NodePath.join(scriptsDir, "check-seam-budget.mjs"),
+      NodePath.join(scriptsDir, "check-seam-budget-real.mjs"),
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(scriptsDir, "check-seam-budget.mjs"),
+      `import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeProcess from "node:process";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+const args = NodeProcess.argv.slice(2);
+if (!args.includes("--staged") && !args.includes("--cached")) {
+  NodeProcess.stderr.write("expected --staged\\n");
+  NodeProcess.exit(9);
+}
+NodeFS.writeFileSync("apps/server/src/ws.ts", "export const ws = 2; // staged red-zone edit\\n");
+NodeChildProcess.spawnSync("git", ["add", "apps/server/src/ws.ts"], { stdio: "inherit" });
+const real = NodePath.join(NodeURL.fileURLToPath(new URL(".", import.meta.url)), "check-seam-budget-real.mjs");
+const result = NodeChildProcess.spawnSync(NodeProcess.execPath, [real, ...args], { stdio: "inherit" });
+NodeProcess.exit(result.status ?? 1);
+`,
+    );
+    commitAll(root, "test hook: staging wrapper");
+
+    const before = headOf(root);
+    const result = runSync(root, [
+      "--tag",
+      "v0.1.15",
+      "--no-fetch",
+      "--gate",
+      "seam-budget",
+      "--json",
+    ]);
+
+    NodeAssert.equal(result.status, 1);
+    const report = parseJson(result.stdout);
+    NodeAssert.equal(report.error, undefined, `unexpected error: ${report.error}`);
+    NodeAssert.equal(report.ok, false);
+    NodeAssert.equal(report.skippedCommit, true);
+    NodeAssert.equal(headOf(root), before);
+    NodeAssert.equal(mergeInProgress(root), true, "the failed gate should leave the merge staged");
+    const seamGate = report.gates.find((gate) => gate.name === "seam-budget");
+    NodeAssert.ok(seamGate);
+    NodeAssert.equal(seamGate.ok, false);
+  },
+);
+
+NodeTest.test("rejects --remote values that start with a dash", () => {
+  const root = createRepo();
+  createUpstreamRelease(root, (repo) => {
+    write(repo, "docs/upstream.md", "# upstream v0.1.15\n");
+  });
+
+  const before = headOf(root);
+  const result = runSync(root, ["--tag", "v0.1.15", "--remote", "-u", "--json"]);
+
+  NodeAssert.equal(result.status, 2);
+  NodeAssert.match(result.stderr, /requires a value/);
+  NodeAssert.equal(headOf(root), before);
+  NodeAssert.equal(git(root, ["status", "--porcelain"]).stdout, "");
+});
+
+NodeTest.test("rejects unknown flags without running a merge", () => {
+  const root = createRepo();
+  createUpstreamRelease(root, (repo) => {
+    write(repo, "docs/upstream.md", "# upstream v0.1.15\n");
+  });
+
+  const before = headOf(root);
+  const result = runSync(root, ["--tag", "v0.1.15", "--no-fetch", "--dryrun", "--json"]);
+
+  NodeAssert.equal(result.status, 2);
+  NodeAssert.match(result.stderr, /Unknown option/);
+  NodeAssert.equal(headOf(root), before);
+  NodeAssert.equal(backupRefs(root), "");
+  NodeAssert.equal(git(root, ["status", "--porcelain"]).stdout, "");
+});
+
+NodeTest.test("human-mode --dry-run reports a missing tag without a TypeError", () => {
+  const root = createRepo();
+
+  const result = runSync(root, ["--tag", "v9.9.9", "--no-fetch", "--dry-run"]);
+
+  NodeAssert.equal(result.status, 1);
+  NodeAssert.match(result.stderr, /does not exist/);
+  NodeAssert.doesNotMatch(`${result.stdout}${result.stderr}`, /TypeError/);
 });
 
 NodeTest.test("verify-desktop-packaging.mjs passes on the real checkout", () => {
