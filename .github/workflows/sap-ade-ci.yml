@@ -1,0 +1,89 @@
+name: SAP ADE CI
+
+# Isolated from the upstream T3 Code CI. Runs only for SAP ADE work so fork
+# changes never compete with or depend on the upstream runners.
+on:
+  pull_request:
+    branches:
+      - "sap-ade/**"
+  push:
+    branches:
+      - "sap-ade/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sap-ade-ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  TMPDIR: /var/tmp/sap-testtmp
+
+jobs:
+  gates:
+    name: SAP ADE gates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # check-seam-budget.mjs diffs against the upstream base tag, so the
+          # full history and tags must be present.
+          fetch-depth: 0
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Prepare temp directory
+        run: mkdir -p /var/tmp/sap-testtmp
+
+      - name: Setup CI dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Seam budget
+        run: node scripts/sap-ade/check-seam-budget.mjs --json
+
+      - name: Desktop packaging
+        run: node scripts/sap-ade/verify-desktop-packaging.mjs --json
+
+      - name: SAP ADE script tests
+        run: mkdir -p /var/tmp/sap-testtmp && TMPDIR=/var/tmp/sap-testtmp node --test scripts/sap-ade/*.test.mjs
+
+      - name: Typecheck SAP ADE packages
+        run: |
+          pnpm --filter @sap-ade/core typecheck
+          pnpm --filter @sap-ade/t3-adapter typecheck
+          pnpm --filter @sap-ade/ui typecheck
+
+      - name: Test SAP ADE packages
+        run: |
+          pnpm --filter @sap-ade/core test
+          pnpm --filter @sap-ade/t3-adapter test
+          pnpm --filter @sap-ade/ui test
+
+      - name: Seam tests
+        run: pnpm exec vp test run apps/server/src/sapAde.seam.test.ts packages/shared/src/FeatureFlags.test.ts
+
+      - name: Lint SAP ADE files
+        run: >-
+          pnpm exec vp lint --report-unused-disable-directives
+          scripts/sap-ade
+          packages/sap-ade-core
+          packages/sap-ade-t3-adapter
+          packages/sap-ade-ui
+
+      - name: Format check SAP ADE files
+        run: >-
+          pnpm exec vp fmt --check
+          scripts/sap-ade
+          docs/sap-ade
+          packages/sap-ade-core
+          packages/sap-ade-t3-adapter
+          packages/sap-ade-ui
+
+      - name: Check unused code
+        run: pnpm run knip:check

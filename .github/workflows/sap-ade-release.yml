@@ -1,0 +1,211 @@
+name: SAP ADE Release
+
+# Builds the SAP ADE desktop artifacts for Linux, macOS, and Windows and
+# publishes them as an unofficial internal fork release. Runtime feature
+# activation is deliberately explicit: launchers or the environment must set
+# T3CODE_FEATURE_FLAGS=sap_ade and T3CODE_DISABLE_AUTO_UPDATE=true.
+on:
+  push:
+    tags:
+      - "sap-ade-v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version/tag override (empty uses the ref name)"
+        required: false
+        default: ""
+      publish_release:
+        description: "Create a GitHub Release for the built artifacts"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sap-ade-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gates:
+    name: SAP ADE gates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      TMPDIR: /var/tmp/sap-testtmp
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Prepare temp directory
+        run: mkdir -p /var/tmp/sap-testtmp
+
+      - name: Setup CI dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Seam budget
+        run: node scripts/sap-ade/check-seam-budget.mjs --json
+
+      - name: Desktop packaging
+        run: node scripts/sap-ade/verify-desktop-packaging.mjs --json
+
+      - name: SAP ADE script tests
+        run: mkdir -p /var/tmp/sap-testtmp && TMPDIR=/var/tmp/sap-testtmp node --test scripts/sap-ade/*.test.mjs
+
+      - name: Typecheck SAP ADE packages
+        run: |
+          pnpm --filter @sap-ade/core typecheck
+          pnpm --filter @sap-ade/t3-adapter typecheck
+          pnpm --filter @sap-ade/ui typecheck
+
+      - name: Test SAP ADE packages
+        run: |
+          pnpm --filter @sap-ade/core test
+          pnpm --filter @sap-ade/t3-adapter test
+          pnpm --filter @sap-ade/ui test
+
+  build-desktop:
+    name: Build ${{ matrix.label }}
+    needs: gates
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Linux x64
+            os: ubuntu-24.04
+            platform: linux
+            target: AppImage
+            arch: x64
+            rust_target: x86_64-unknown-linux-gnu
+          - label: macOS arm64
+            os: macos-15
+            platform: mac
+            target: dmg
+            arch: arm64
+            rust_target: aarch64-apple-darwin
+          - label: Windows x64
+            os: windows-2022
+            platform: win
+            target: nsis
+            arch: x64
+            rust_target: x86_64-pc-windows-msvc
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Prepare temp directory
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          mkdir -p /var/tmp/sap-testtmp
+          echo "TMPDIR=/var/tmp/sap-testtmp" >> "$GITHUB_ENV"
+
+      - name: Setup CI dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.rust_target }}
+
+      - name: Install Linux desktop build libraries
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsecret-1-dev pkg-config imagemagick
+
+      # Feature activation is not compiled in: a user launching the app directly
+      # must set T3CODE_FEATURE_FLAGS=sap_ade, and auto-update must stay off for
+      # this unofficial fork. install-local-linux.mjs writes launchers that do both.
+      - name: Build desktop artifact
+        shell: bash
+        run: >-
+          node scripts/build-desktop-artifact.ts
+          --platform ${{ matrix.platform }}
+          --target ${{ matrix.target }}
+          --arch ${{ matrix.arch }}
+          --output-dir release-artifacts
+
+      - name: Generate checksums (Unix)
+        if: matrix.platform != 'win'
+        shell: bash
+        run: |
+          out="SHA256SUMS-${{ matrix.platform }}-${{ matrix.arch }}.txt"
+          (
+            cd release-artifacts
+            if command -v sha256sum >/dev/null 2>&1; then
+              find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' -printf '%f\n' | sort | xargs -d '\n' sha256sum > "../$out"
+            else
+              find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' -exec basename {} \; | sort | tr '\n' '\0' | xargs -0 shasum -a 256 > "../$out"
+            fi
+          )
+          mv "$out" "release-artifacts/$out"
+
+      - name: Generate checksums (Windows)
+        if: matrix.platform == 'win'
+        shell: pwsh
+        run: |
+          $lines = Get-ChildItem release-artifacts -File | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+          }
+          $lines | Set-Content "release-artifacts/SHA256SUMS-${{ matrix.platform }}-${{ matrix.arch }}.txt"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sap-ade-${{ matrix.platform }}-${{ matrix.arch }}
+          path: release-artifacts/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub release
+    needs: build-desktop
+    if: startsWith(github.ref, 'refs/tags/sap-ade-v') || inputs.publish_release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Combine checksums
+        shell: bash
+        run: |
+          cd release-artifacts
+          cat SHA256SUMS-*.txt | sort > SHA256SUMS.txt
+
+      - name: Create release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version || format('sap-ade-dispatch-{0}', github.run_number) }}
+        run: |
+          args=(release create "$RELEASE_TAG" release-artifacts/*)
+          if [[ "$RELEASE_TAG" =~ -(alpha|beta|rc|nightly|dispatch) ]]; then
+            args+=(--prerelease)
+          fi
+          args+=(--title "$RELEASE_TAG")
+          args+=(--notes "Unofficial internal SAP ADE fork build. This is not an official T3 Code release and is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. Feature activation requires T3CODE_FEATURE_FLAGS=sap_ade and T3CODE_DISABLE_AUTO_UPDATE=true.")
+          gh "${args[@]}"

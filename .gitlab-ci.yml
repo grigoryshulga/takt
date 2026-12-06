@@ -1,0 +1,132 @@
+# SAP ADE pipeline for the corporate GitLab (gl.sdvor.com/sap-agent-tools/t3code-sap-ade).
+# Isolated from the upstream GitHub workflows: it only runs for SAP ADE
+# branches, merge requests, and tags, and it needs no static credentials.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "sap-ade/main"
+    - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
+
+stages:
+  - gates
+  - test
+  - package
+  - release
+
+variables:
+  # Node image used by the Docker executor. Override per installed runner if needed.
+  NODE_IMAGE: "node:26-bookworm"
+  # Runner tag for the Linux packaging job (Ubuntu 24.04 with Docker or shell).
+  LINUX_RUNNER_TAG: "ubuntu-24.04"
+  # Upstream base tag used by the seam-budget gate. Bump it when syncing upstream.
+  SAP_ADE_BASE_TAG: "v0.1.14"
+  # Runtime activation for builds produced here; launchers must set these too.
+  T3CODE_FEATURE_FLAGS: "sap_ade"
+  TMPDIR: "/var/tmp/sap-testtmp"
+  PNPM_VERSION: "12.14.0"
+
+# Pure Node gates. No workspace install is required: the scripts only read the
+# checkout (and the base tag for the seam budget).
+sap-ade:gates:
+  stage: gates
+  image: $NODE_IMAGE
+  tags:
+    - $LINUX_RUNNER_TAG
+  # The seam budget diffs against the upstream base tag, so the full history and
+  # tags must be present.
+  variables:
+    GIT_DEPTH: "0"
+  before_script:
+    - mkdir -p "$TMPDIR"
+    - git fetch --tags --force origin
+  script:
+    - node scripts/sap-ade/check-seam-budget.mjs --base "$SAP_ADE_BASE_TAG" --json
+    - node scripts/sap-ade/verify-desktop-packaging.mjs --json
+    - node --test scripts/sap-ade/*.test.mjs
+
+# Workspace typecheck, package tests, seam tests, lint, format, and knip.
+sap-ade:test:
+  stage: test
+  image: $NODE_IMAGE
+  tags:
+    - $LINUX_RUNNER_TAG
+  before_script:
+    - mkdir -p "$TMPDIR"
+    - corepack enable
+    - corepack prepare "pnpm@${PNPM_VERSION}" --activate
+    - pnpm install --frozen-lockfile
+  script:
+    - pnpm --filter @sap-ade/core typecheck
+    - pnpm --filter @sap-ade/t3-adapter typecheck
+    - pnpm --filter @sap-ade/ui typecheck
+    - pnpm --filter @sap-ade/core test
+    - pnpm --filter @sap-ade/t3-adapter test
+    - pnpm --filter @sap-ade/ui test
+    - pnpm exec vp test run apps/server/src/sapAde.seam.test.ts packages/shared/src/FeatureFlags.test.ts
+    - pnpm exec vp lint --report-unused-disable-directives scripts/sap-ade packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
+    - pnpm exec vp fmt --check scripts/sap-ade docs/sap-ade packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
+    - pnpm run knip:check
+
+# Linux AppImage packaging on tags, or manually from sap-ade/main.
+sap-ade:package-linux:
+  stage: package
+  image: $NODE_IMAGE
+  tags:
+    - $LINUX_RUNNER_TAG
+  needs:
+    - sap-ade:gates
+    - sap-ade:test
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
+    - if: $CI_COMMIT_BRANCH == "sap-ade/main"
+      when: manual
+      allow_failure: true
+  before_script:
+    - mkdir -p "$TMPDIR"
+    - corepack enable
+    - corepack prepare "pnpm@${PNPM_VERSION}" --activate
+    - apt-get update
+    - apt-get install -y --no-install-recommends libsecret-1-dev pkg-config imagemagick build-essential curl
+    - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+    - . "$HOME/.cargo/env"
+    - rustup target add x86_64-unknown-linux-gnu
+    - pnpm install --frozen-lockfile
+  script:
+    - node scripts/build-desktop-artifact.ts --platform linux --target AppImage --arch x64 --output-dir release-artifacts
+    - |
+      (
+        cd release-artifacts
+        find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' -printf '%f\n' | sort | xargs -d '\n' sha256sum > ../SHA256SUMS-linux-x64.txt
+      )
+      mv SHA256SUMS-linux-x64.txt release-artifacts/SHA256SUMS-linux-x64.txt
+  artifacts:
+    name: "t3code-sap-ade-linux-x64-$CI_COMMIT_REF_SLUG"
+    paths:
+      - release-artifacts/
+    expire_in: 1 week
+
+# Upload the packaged files to the GitLab Generic Package Registry using the
+# per-job token. No static registry token exists anywhere in this repository.
+sap-ade:publish-gitlab-package:
+  stage: release
+  image: $NODE_IMAGE
+  tags:
+    - $LINUX_RUNNER_TAG
+  needs:
+    - sap-ade:package-linux
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
+    - if: $CI_COMMIT_BRANCH == "sap-ade/main"
+      when: manual
+      allow_failure: true
+  script:
+    - |
+      version="${CI_COMMIT_TAG:-${CI_COMMIT_SHORT_SHA}}"
+      for file in release-artifacts/*; do
+        [ -f "$file" ] || continue
+        echo "Uploading $(basename "$file") to t3code-sap-ade/${version}"
+        curl --fail --silent --show-error \
+          --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+          --upload-file "$file" \
+          "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/t3code-sap-ade/${version}/$(basename "$file")"
+      done

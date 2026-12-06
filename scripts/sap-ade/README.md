@@ -50,6 +50,40 @@ Unix, that `.gitkeep` is present, that `sidecarPath.ts` resolves the same
 `@sap-ade/*` package ships `LICENSE`, `"license": "MIT"`, and a `repository`
 entry for `thirdPartyLicensesPlugin`.
 
+## Local Linux install
+
+```sh
+node scripts/sap-ade/install-local-linux.mjs --dry-run --json
+node scripts/sap-ade/install-local-linux.mjs --profile shared
+node scripts/sap-ade/install-local-linux.mjs --profile isolated --arch arm64
+node scripts/sap-ade/install-local-linux.mjs --prebuilt-dir /path/to/linux-unpacked
+node scripts/sap-ade/install-local-linux.mjs --uninstall
+```
+
+`install-local-linux.mjs` builds a Linux desktop bundle (`--target dir`) and
+installs it into the current user's home:
+
+- `~/.local/share/t3code-sap-ade/app` — the atomic app payload
+- `~/.local/bin/t3code-sap-ade` — desktop launcher (`sap_ade` flag,
+  `T3CODE_DISABLE_AUTO_UPDATE=true`)
+- `~/.local/bin/t3-sap-ade` — server CLI launcher
+- `~/.local/share/applications/t3code-sap-ade.desktop` and a `T3 + SAP` icon
+- `~/.local/share/t3code-sap-ade/install-manifest.json`
+
+Profiles: `shared` uses `~/.t3`; `isolated` uses `~/.t3-sap-ade` plus a
+`--user-data-dir` under `~/.config/t3code-sap-ade`. `--uninstall` removes only
+the installed files and always preserves `~/.t3`, `~/.t3-sap-ade`, and
+`~/.config/t3code-sap-ade`. `--prebuilt-dir` reuses an existing unpacked build
+but still verifies the packaged SAP ADE payload and swaps atomically. All
+child processes run without a shell, and unknown flags or positional arguments
+exit with code `2`.
+
+On Arch Linux hosts with glibc newer than `2.39`, the upstream build ceiling
+fails after staging; the script recovers the staged build, validates its glibc
+requirements against the host, and records `glibcHostRecovery` in the report.
+That local build is not portable to older distributions. Set
+`TMPDIR=/var/tmp/sap-testtmp` when `/tmp` has a tight quota.
+
 ## Merge an upstream release tag
 
 ```sh
@@ -105,10 +139,13 @@ List backups with `git for-each-ref refs/sap-ade-backups/`. Delete one with
 
 ```sh
 mkdir -p /var/tmp/sap-testtmp
-TMPDIR=/var/tmp/sap-testtmp node --test scripts/sap-ade/sync-upstream.test.mjs
+TMPDIR=/var/tmp/sap-testtmp node --test scripts/sap-ade/*.test.mjs
 ```
 
 The suite builds throwaway repositories for clean merges, non-generated and
 generated-only conflicts, upstream-only red-zone edits, nightly and unknown-flag
 rejection, staged red-zone gate failures, regenerated files, and dry-run safety,
 then runs the desktop packaging verifier against this checkout.
+`install-local-linux.test.mjs` covers argument validation, glibc helpers,
+launcher/desktop-entry rendering, SAP ADE payload verification, atomic swaps,
+and install/uninstall against throwaway homes.
