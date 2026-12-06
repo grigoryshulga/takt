@@ -2,32 +2,13 @@
 // Fails when a change touches a red-zone upstream file or grows the thin seam past its budget.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeProcess from "node:process";
+import { GENERATED_FILES, RED_ZONE, UPSTREAM_LINE_BUDGET } from "./seam-budget-config.mjs";
 
 const BASE = (() => {
   const index = NodeProcess.argv.indexOf("--base");
   return index === -1 ? "v0.1.14" : NodeProcess.argv[index + 1];
 })();
 const JSON_OUTPUT = NodeProcess.argv.includes("--json");
-const UPSTREAM_LINE_BUDGET = 55;
-const GENERATED_FILES = new Set(["pnpm-lock.yaml", "apps/web/src/routeTree.gen.ts"]);
-
-const RED_ZONE = new Set([
-  "apps/server/src/ws.ts",
-  "packages/contracts/src/rpc.ts",
-  "packages/contracts/src/settings.ts",
-  "apps/web/src/components/Sidebar.tsx",
-  "pnpm-workspace.yaml",
-  "apps/web/src/components/settings/settingsSearch.ts",
-  "apps/server/src/mcp/McpHttpServer.ts",
-  "apps/server/src/serverSettings.ts",
-  "apps/web/src/components/ChatView.tsx",
-  "apps/server/src/httpCors.ts",
-  "apps/web/vite.config.ts",
-  "packages/shared/src/devProxy.ts",
-  "apps/web/src/lib/syntaxHighlighting.ts",
-  "apps/web/src/components/DiffWorkerPoolProvider.tsx",
-  "packages/client-runtime/src/highlightingExtensions.ts",
-]);
 
 const git = (args) => {
   const result = NodeChildProcess.spawnSync("git", args, { encoding: "utf8" });
