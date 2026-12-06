@@ -1,0 +1,211 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vite-plus/test";
+import type { SapApiClient } from "../core/sapApiClient";
+import type { SapLaneNavigation } from "../core/laneContracts";
+import {
+  csvCell,
+  csvText,
+  filterTableRows,
+  initialMode,
+  structureFields,
+  type TableViewDocument,
+} from "../core/models";
+import { SapTablePane, mergeQueryResult } from "./SapTablePane";
+
+function stubClient(): SapApiClient {
+  const request = () => Promise.reject(new Error("RPC is unavailable in the render test"));
+  return {
+    environmentId: "test",
+    getHealth: request as SapApiClient["getHealth"],
+    request: request as SapApiClient["request"],
+    subscribeEvents: () => () => {},
+  };
+}
+
+function stubNav(): SapLaneNavigation {
+  const noop = () => {};
+  return {
+    openDiff: noop,
+    openInspector: noop,
+    openTable: noop,
+    openHistory: noop,
+    openObjectDefinition: noop,
+    openWorktreeTab: noop,
+    openOperations: noop,
+    openRepository: noop,
+    openLocalFile: noop,
+    openSettings: noop,
+    insertChatReference: noop,
+    requestMaximize: noop,
+    setTaskCloseMode: noop,
+    refreshShellMetrics: () => Promise.resolve(),
+  };
+}
+
+const structureDocument: TableViewDocument = {
+  viewKind: "table",
+  viewId: "structure-1",
+  tableName: "ZORDER_S",
+  kind: "structure",
+  definition: {
+    fields: [
+      {
+        fieldname: "ORDER_ID",
+        datatype: "CHAR",
+        leng: "10",
+        domname: "ZORDER_ID",
+        description: "Номер заказа",
+        keyflag: "X",
+      },
+      {
+        fieldname: "AMOUNT",
+        datatype: "DEC",
+        leng: "13",
+        domname: "ZAMOUNT",
+        description: "Сумма",
+        keyflag: "",
+      },
+    ],
+  },
+};
+
+const tableDocument: TableViewDocument = {
+  viewKind: "table",
+  viewId: "table-1",
+  tableName: "ZORDER",
+  kind: "table",
+  maxRows: 100,
+  tooLarge: true,
+  definition: {
+    fields: [
+      { fieldname: "ORDER_ID", datatype: "CHAR", leng: "10", keyflag: "X", description: "Номер" },
+      { fieldname: "AMOUNT", datatype: "DEC", leng: "13", keyflag: "", description: "Сумма" },
+    ],
+  },
+  data: {
+    fields: ["ORDER_ID", "AMOUNT"],
+    rows: [
+      { ORDER_ID: "0001", AMOUNT: "10.50" },
+      { ORDER_ID: "0002", AMOUNT: "20.00" },
+    ],
+  },
+};
+
+describe("table lane", () => {
+  it("neutralizes spreadsheet formula injection in CSV cells", () => {
+    expect(csvCell("=1+1")).toBe("'=1+1");
+    expect(csvCell("+SUM(A1)")).toBe("'+SUM(A1)");
+    expect(csvCell("-2")).toBe("'-2");
+    expect(csvCell("@cmd")).toBe("'@cmd");
+    expect(csvCell("plain")).toBe("plain");
+    expect(csvCell("semi,col")).toBe('"semi,col"');
+
+    const csv = csvText(["ORDER_ID", "NOTE"], [{ ORDER_ID: "0001", NOTE: "=HYPERLINK(1)" }]);
+    expect(csv).toContain("'=HYPERLINK(1)");
+    expect(csv.endsWith("\r\n")).toBe(true);
+  });
+
+  it("filters ordered-table rows by the visible columns", () => {
+    const rows = tableDocument.data?.rows ?? [];
+    expect(filterTableRows(rows, ["ORDER_ID"], "0002")).toHaveLength(1);
+    expect(filterTableRows(rows, ["AMOUNT"], "10.")).toHaveLength(1);
+    expect(filterTableRows(rows, ["ORDER_ID"], "missing")).toHaveLength(0);
+    expect(filterTableRows(rows, ["ORDER_ID"], "  ")).toHaveLength(2);
+  });
+
+  it("detects structure mode and filters structure fields", () => {
+    expect(initialMode(structureDocument)).toBe("struct");
+    expect(initialMode(tableDocument)).toBe("data");
+    expect(structureFields(structureDocument, "amount").map((field) => field.fieldname)).toEqual([
+      "AMOUNT",
+    ]);
+    expect(structureFields(structureDocument, "")).toHaveLength(2);
+  });
+
+  it("neutralizes each formula trigger at the start of a CSV cell", () => {
+    expect(csvCell("=SUM(A1)")).toBe("'=SUM(A1)");
+    expect(csvCell("+1")).toBe("'+1");
+    expect(csvCell("-1")).toBe("'-1");
+    expect(csvCell("@cmd")).toBe("'@cmd");
+    expect(csvCell("\t=1")).toBe("'\t=1");
+    expect(csvCell("\r=1")).toBe('"\'\r=1"');
+    for (const cell of ["=1", "+1", "-1", "@1", "\t=1", "\r=1"]) {
+      const text = csvCell(cell);
+      const body = text.startsWith('"') ? text.slice(1, -1) : text;
+      expect(body.startsWith("'")).toBe(true);
+    }
+  });
+
+  it("clears stale rows on a too-large response and preserves selected columns", () => {
+    const result: TableViewDocument = {
+      viewKind: "table",
+      tableName: "ZORDER",
+      kind: "table",
+      tooLarge: true,
+      data: undefined,
+    };
+    const merged = mergeQueryResult(tableDocument, result, ["AMOUNT"]);
+
+    expect(merged.snapshot.tooLarge).toBe(true);
+    expect(merged.snapshot.data).toBeUndefined();
+    expect(merged.columns).toEqual(["AMOUNT"]);
+    expect(merged.snapshot.tableName).toBe("ZORDER");
+  });
+
+  it("keeps requested columns when a query returns key-augmented fields", () => {
+    const result: TableViewDocument = {
+      viewKind: "table",
+      tableName: "ZORDER",
+      kind: "table",
+      data: { fields: ["ORDER_ID", "AMOUNT"], rows: [{ ORDER_ID: "1", AMOUNT: "2" }] },
+    };
+    const merged = mergeQueryResult(tableDocument, result, ["AMOUNT"]);
+
+    expect(merged.columns).toEqual(["AMOUNT"]);
+    expect(merged.snapshot.data?.rows).toHaveLength(1);
+  });
+
+  it("renders a structure document without a data mode switch", () => {
+    const html = renderToStaticMarkup(
+      <SapTablePane
+        client={stubClient()}
+        document={structureDocument}
+        nav={stubNav()}
+        workspaceId="test"
+      />,
+    );
+
+    expect(html).toContain("ZORDER_S");
+    expect(html).toContain("ORDER_ID");
+    expect(html).toContain("Номер заказа");
+    expect(html).toContain("Структура");
+    expect(html).not.toContain(">Данные<");
+    expect(html).not.toContain("WHERE");
+  });
+
+  it("renders a data document with the query bar and the too-large warning", () => {
+    const html = renderToStaticMarkup(
+      <SapTablePane
+        client={stubClient()}
+        document={tableDocument}
+        nav={stubNav()}
+        workspaceId="test"
+      />,
+    );
+
+    expect(html).toContain("Данные");
+    expect(html).toContain("WHERE");
+    expect(html).toContain("Только ключи");
+    expect(html).toContain("Выборка ограничена");
+    expect(html).toContain("0002");
+  });
+
+  it("renders an empty state without a document", () => {
+    const html = renderToStaticMarkup(
+      <SapTablePane client={stubClient()} document={null} nav={stubNav()} workspaceId="test" />,
+    );
+
+    expect(html).toContain("Таблица SAP");
+    expect(html).toContain("структуру таблицы");
+  });
+});

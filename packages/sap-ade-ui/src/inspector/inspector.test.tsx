@@ -1,0 +1,321 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vite-plus/test";
+import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
+import {
+  assertionPair,
+  snippetLines,
+  unitVerdict,
+  whereUsedEntries,
+  type InspectorViewDocument,
+} from "../core/models";
+import type { SapLaneNavigation } from "../core/laneContracts";
+import { classifyFmActionError, fmActionGating } from "./FmDiagnosticsPane";
+import { SapInspectorPane } from "./SapInspectorPane";
+
+function stubClient(): SapApiClient {
+  const request = () => Promise.reject(new Error("RPC is unavailable in the render test"));
+  return {
+    environmentId: "test",
+    getHealth: request as SapApiClient["getHealth"],
+    request: request as SapApiClient["request"],
+    subscribeEvents: () => () => {},
+  };
+}
+
+function stubNav(): SapLaneNavigation {
+  const noop = () => {};
+  return {
+    openDiff: noop,
+    openInspector: noop,
+    openTable: noop,
+    openHistory: noop,
+    openObjectDefinition: noop,
+    openWorktreeTab: noop,
+    openOperations: noop,
+    openRepository: noop,
+    openLocalFile: noop,
+    openSettings: noop,
+    insertChatReference: noop,
+    requestMaximize: noop,
+    setTaskCloseMode: noop,
+    refreshShellMetrics: () => Promise.resolve(),
+  };
+}
+
+const classDocument: InspectorViewDocument = {
+  viewKind: "class",
+  viewId: "class-1",
+  objectType: "CLAS",
+  objectName: "ZCL_ORDER",
+  overview: {
+    objectType: "CLAS",
+    objectName: "ZCL_ORDER",
+    superClass: "ZCL_ORDER_BASE",
+    interfaces: ["ZIF_ORDER"],
+    methods: [
+      {
+        name: "SAVE",
+        exposure: "PUBLIC",
+        description: "Сохранить заказ",
+        declaration: "METHODS save.",
+      },
+    ],
+    attributes: [{ name: "MO_ORDER", exposure: "PRIVATE", type: "ref to zcl_order" }],
+    parameters: [{ method: "SAVE", name: "IV_COMMIT", description: "Подтвердить" }],
+  },
+};
+
+describe("inspector lane", () => {
+  it("renders the class overview with members, superclass and interfaces", () => {
+    const html = renderToStaticMarkup(
+      <SapInspectorPane
+        client={stubClient()}
+        document={classDocument}
+        nav={stubNav()}
+        workspaceId="test"
+      />,
+    );
+
+    expect(html).toContain("ZCL_ORDER");
+    expect(html).toContain("Структура");
+    expect(html).toContain("Где используется");
+    expect(html).toContain("ZCL_ORDER_BASE");
+    expect(html).toContain("ZIF_ORDER");
+    expect(html).toContain("SAVE");
+    expect(html).toContain("ABAP Unit");
+  });
+
+  it("renders an empty inspector when no document is open", () => {
+    const html = renderToStaticMarkup(
+      <SapInspectorPane client={stubClient()} document={null} nav={stubNav()} workspaceId="test" />,
+    );
+
+    expect(html).toContain("Инспектор SAP");
+    expect(html).toContain("Откройте обзор класса");
+  });
+
+  it("derives the ABAP Unit verdict from failures and missing tests", () => {
+    expect(unitVerdict({ passed: true, testsFound: true, failureCount: 0 }).text).toBe(
+      "ABAP Unit пройден",
+    );
+    expect(unitVerdict({ passed: false, testsFound: true, failureCount: 2 })).toMatchObject({
+      tone: "fail",
+      text: "Ошибки ABAP Unit · 2",
+    });
+    expect(unitVerdict({ testsFound: false, passed: null, failureCount: 0 })).toMatchObject({
+      tone: "quiet",
+      text: "Тесты не найдены",
+    });
+  });
+
+  it("extracts expected and actual values from assertion messages", () => {
+    expect(assertionPair("Expected: 10, Actual: 12")).toEqual({
+      expected: "10",
+      received: "12",
+    });
+    expect(assertionPair("no comparison here")).toBeNull();
+  });
+
+  it("numbers snippet lines and highlights the target line", () => {
+    const lines = snippetLines(
+      { snippet: "FIRST\nSECOND\nTHIRD", snippetStartLine: 10, lineNumber: 11 },
+      11,
+    );
+    expect(lines.map((line) => line.number)).toEqual([10, 11, 12]);
+    expect(lines.find((line) => line.highlight)?.text).toBe("SECOND");
+  });
+
+  it("renders an ABAP Unit result with expected and received values", () => {
+    const document: InspectorViewDocument = {
+      viewKind: "unit",
+      viewId: "unit-1",
+      objectType: "CLAS",
+      objectName: "ZCL_ORDER",
+      unit: {
+        passed: false,
+        testsFound: true,
+        failureCount: 1,
+        tests: [
+          {
+            name: "TEST_SAVE",
+            status: "FAILED",
+            message: "Order was not saved",
+            assertions: [
+              {
+                kind: "ASSERT_EQUALS",
+                message: "Expected: 2, Actual: 3",
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const html = renderToStaticMarkup(
+      <SapInspectorPane
+        client={stubClient()}
+        document={document}
+        nav={stubNav()}
+        workspaceId="test"
+      />,
+    );
+
+    expect(html).toContain("TEST_SAVE");
+    expect(html).toContain("Ожидалось");
+    expect(html).toContain("Получено");
+    expect(html).toContain("Ошибки ABAP Unit");
+  });
+
+  it("renders where-used snippets with the evidence warning strip", () => {
+    const document: InspectorViewDocument = {
+      viewKind: "whereUsed",
+      viewId: "where-1",
+      objectType: "CLAS",
+      objectName: "ZCL_ORDER",
+      whereUsed: {
+        hits: [
+          {
+            objectType: "PROG",
+            objectName: "ZORDER_PROG",
+            include: "ZORDER_INCL",
+            evidenceStatus: "verified",
+            sourceReadError: "Исходник недоступен",
+            snippets: [{ snippet: "CALL METHOD", lineNumber: 7, snippetStartLine: 6 }],
+          },
+        ],
+      },
+    };
+
+    const html = renderToStaticMarkup(
+      <SapInspectorPane
+        client={stubClient()}
+        document={document}
+        nav={stubNav()}
+        workspaceId="test"
+      />,
+    );
+
+    expect(html).toContain("ZORDER_PROG");
+    expect(html).toContain("CALL METHOD");
+    expect(html).toContain("Исходник недоступен");
+    expect(html).toContain("Для агента");
+  });
+
+  it("renders SE37 diagnostics as a three-stat grid", () => {
+    const document: InspectorViewDocument = {
+      viewKind: "fm",
+      viewId: "fm-1",
+      objectType: "FUNC",
+      objectName: "Z_ORDER_SAVE",
+      functionName: "Z_ORDER_SAVE",
+      diagnostics: {
+        active: { inactive: true },
+        lock: { locked: false },
+        buffer: { exists: true, savedAt: "2026-12-06T10:00:00.000Z", etag: null },
+        inactive: { etag: '"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' },
+      },
+    };
+
+    const html = renderToStaticMarkup(
+      <SapInspectorPane
+        client={stubClient()}
+        document={document}
+        nav={stubNav()}
+        workspaceId="test"
+      />,
+    );
+
+    expect(html).toContain("Версия в SAP");
+    expect(html).toContain("Блокировка SM12");
+    expect(html).toContain("Буфер SE37");
+    expect(html).toContain("Сбросить черновик…");
+  });
+
+  it("keeps the delete action disabled when the buffer is locked even with an ETag", () => {
+    const etag = `"${"a".repeat(64)}"`;
+    const free = { buffer: { exists: true, deleted: false, etag }, lock: { locked: false } };
+    const locked = { buffer: { exists: true, deleted: false, etag }, lock: { locked: true } };
+    const state = { stale: false, uncertain: false };
+
+    expect(fmActionGating(free, state)).toMatchObject({
+      deleteEtag: etag,
+      disableDelete: false,
+    });
+    expect(fmActionGating(locked, state)).toMatchObject({
+      deleteEtag: etag,
+      disableDelete: true,
+    });
+    expect(fmActionGating({ buffer: { exists: false, etag } }, state).disableDelete).toBe(true);
+  });
+
+  it("blocks both SE37 actions on stale and uncertain outcomes", () => {
+    const etag = `"${"b".repeat(64)}"`;
+    const diagnostics = {
+      active: { inactive: true },
+      buffer: { exists: true, deleted: false, etag },
+      inactive: { etag },
+      lock: { locked: false },
+    };
+
+    expect(fmActionGating(diagnostics, { stale: false, uncertain: false })).toMatchObject({
+      disableRevert: false,
+      disableDelete: false,
+    });
+    expect(fmActionGating(diagnostics, { stale: true, uncertain: false }).disableDelete).toBe(true);
+    expect(fmActionGating(diagnostics, { stale: false, uncertain: true }).disableRevert).toBe(true);
+  });
+
+  it("classifies SAP RPC outcomes into uncertain, stale and deterministic failures", () => {
+    expect(
+      classifyFmActionError(
+        new SapRpcError({ message: "timeout", httpStatus: 0, deterministicRejection: false }),
+      ),
+    ).toBe("uncertain");
+    expect(
+      classifyFmActionError(
+        new SapRpcError({
+          message: "unknown",
+          httpStatus: 502,
+          deterministicRejection: false,
+          reviewState: "unknown",
+        }),
+      ),
+    ).toBe("uncertain");
+    expect(
+      classifyFmActionError(
+        new SapRpcError({
+          message: "stale",
+          httpStatus: 409,
+          deterministicRejection: true,
+          reviewState: "stale",
+        }),
+      ),
+    ).toBe("stale");
+    expect(
+      classifyFmActionError(
+        new SapRpcError({ message: "invalid", httpStatus: 400, deterministicRejection: true }),
+      ),
+    ).toBe("none");
+    expect(classifyFmActionError(new Error("plain"))).toBe("none");
+  });
+
+  it("flattens where-used hits into one entry per snippet", () => {
+    const entries = whereUsedEntries({
+      hits: [
+        {
+          objectType: "PROG",
+          objectName: "ZORDER_PROG",
+          include: "ZORDER_INCL",
+          evidenceStatus: "verified",
+          snippets: [
+            { snippet: "SELECT *", lineNumber: 7, snippetStartLine: 6 },
+            { snippet: "SELECT SINGLE", lineNumber: 20, snippetStartLine: 19 },
+          ],
+        },
+      ],
+    });
+    expect(entries).toHaveLength(2);
+    expect(entries[0]?.line).toBe(7);
+    expect(entries[1]?.objectName).toBe("ZORDER_PROG");
+  });
+});
