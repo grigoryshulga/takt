@@ -244,12 +244,15 @@ async function resolveSapWorkspaceId(
   const envelope = (await response.json().catch(() => null)) as {
     readonly ok?: boolean;
     readonly data?: {
+      readonly workspaceId?: string;
       readonly workspace?: { readonly workspaceId?: string } | null;
       readonly attachable?: { readonly workspaceId?: string } | null;
     } | null;
   } | null;
-  if (envelope?.ok !== true) return null;
-  return envelope.data?.workspace?.workspaceId ?? envelope.data?.attachable?.workspaceId ?? null;
+  const data = envelope?.ok === true ? envelope.data : null;
+  const candidate =
+    data?.workspaceId ?? data?.workspace?.workspaceId ?? data?.attachable?.workspaceId;
+  return typeof candidate === "string" && candidate.length > 0 ? candidate : null;
 }
 
 export function sapSurfaceProps(

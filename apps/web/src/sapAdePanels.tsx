@@ -27,24 +27,33 @@ export function SapRightPanelHost(props: {
 }) {
   const connection = useSapAdeConnection(props.environmentId);
   const navigate = useNavigate();
-  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
+  const [resolved, setResolved] = useState<{
+    readonly key: string;
+    readonly workspaceId: string | null;
+  }>({ key: "", workspaceId: null });
   const workspaceRoot = props.workspaceRoot;
   const threadId = props.threadRef.threadId;
   const environmentId = props.environmentId;
+  const requestKey = `${connection?.environmentId ?? ""}\n${workspaceRoot ?? ""}\n${threadId ?? ""}`;
+  const workspaceId = resolved.key === requestKey ? resolved.workspaceId : null;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resolves the canonical workspace id from the SAP RPC service
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resolves the canonical workspace id from the SAP RPC service and clears the previous worktree's badge
   useEffect(() => {
-    if (connection === null || workspaceRoot === undefined) return;
+    if (connection === null || workspaceRoot === undefined) {
+      recordSapActiveWorkspace(environmentId, null);
+      return;
+    }
     let active = true;
-    void readSapWorkspaceId(connection, workspaceRoot, threadId).then((resolved) => {
+    void readSapWorkspaceId(connection, workspaceRoot, threadId).then((nextWorkspaceId) => {
       if (!active) return;
-      setWorkspaceId(resolved);
-      recordSapActiveWorkspace(environmentId, resolved);
+      setResolved({ key: requestKey, workspaceId: nextWorkspaceId });
+      recordSapActiveWorkspace(environmentId, nextWorkspaceId);
     });
     return () => {
       active = false;
+      recordSapActiveWorkspace(environmentId, null);
     };
-  }, [connection, workspaceRoot, threadId, environmentId]);
+  }, [connection, workspaceRoot, threadId, environmentId, requestKey]);
 
   if (connection === null || workspaceRoot === undefined) return null;
   return (
