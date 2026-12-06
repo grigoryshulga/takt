@@ -1,22 +1,40 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import {
-  type DeviceHubAccess,
+  resolveDeviceHubAccess,
   withDeviceHubQuery,
 } from "@t3tools/client-runtime/state/deviceHubAccess";
+import { createRuntimeCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
-import { SapBadgeIndicator, SapRightPanel, SapSettingsPage, SapTabButton } from "@sap-ade/ui";
+import type { SapConnectionConfig, SapUiNotification } from "@sap-ade/ui";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { DatabaseIcon } from "lucide-react";
-import { useEffect, useState, type ComponentType } from "react";
+import { lazy, Suspense, type ComponentType } from "react";
 
+import { connectionAtomRuntime } from "./connection/runtime";
 import { useSettingsScope } from "./components/settings/SettingsScopeContext";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./components/ui/sidebar";
 import { toastManager } from "./components/ui/toast";
 import { useRightPanelStore } from "./rightPanelStore";
-import { useDeviceHubAccess } from "./state/device";
+import { appAtomRegistry } from "./rpc/atomRegistry";
 import { usePrimaryEnvironmentId } from "./state/environments";
+import { environmentSession, readPreparedConnection } from "./state/session";
+
+const SapBadgeSlot = lazy(() =>
+  import("./sapAdePanels").then((module) => ({ default: module.SapBadgeSlot })),
+);
 
 type SapAdeAvailability = "checking" | "enabled" | "disabled";
+
+type SapAuthRequest = {
+  readonly environmentId: EnvironmentId;
+  readonly method: "GET" | "POST";
+  readonly url: string;
+};
 
 export type SapSurfaceAction = {
   readonly label: string;
@@ -27,57 +45,253 @@ export type SapSurfaceAction = {
   readonly onClick: () => void;
 };
 
-function useSapAdeConnection(environmentId: EnvironmentId | null): DeviceHubAccess | null {
-  return useDeviceHubAccess(environmentId);
-}
-
-function useSapAdeAvailability(environmentId: EnvironmentId | null): SapAdeAvailability {
-  const connection = useSapAdeConnection(environmentId);
-  const [availability, setAvailability] = useState<SapAdeAvailability>("checking");
-  const healthUrl =
-    connection === null ? null : withDeviceHubQuery(`${connection.httpBase}/health`, connection);
-  const credentials = connection?.credentials === true;
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- probes the SAP health endpoint on the host server, an external system
-  useEffect(() => {
-    if (healthUrl === null) return;
-    let active = true;
-    void fetch(healthUrl, { credentials: credentials ? "include" : "omit" })
-      .then((response) => {
-        if (active) setAvailability(response.ok ? "enabled" : "disabled");
-      })
-      .catch(() => {
-        if (active) setAvailability("disabled");
-      });
-    return () => {
-      active = false;
-    };
-  }, [healthUrl, credentials]);
-
-  return availability;
-}
-
-function notifySap(input: string | { readonly title: string; readonly description?: string }) {
-  if (typeof input === "string") {
-    toastManager.add({ title: input });
-    return;
+const declaredAuthHeaders = Effect.fn("sapAde.authHeaders")(function* (input: {
+  readonly prepared: NonNullable<ReturnType<typeof readPreparedConnection>>;
+  readonly method: "GET" | "POST";
+  readonly url: string;
+}) {
+  const authorization = input.prepared.httpAuthorization;
+  if (authorization === null) return {};
+  if (authorization._tag === "Bearer") {
+    return { Authorization: `Bearer ${authorization.token}` };
   }
-  toastManager.add({
-    title: input.title,
-    ...(input.description === undefined ? {} : { description: input.description }),
+  const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
+  if (Option.isNone(signer)) return {};
+  const proof = yield* signer.value.createProof({
+    method: input.method,
+    url: input.url,
+    accessToken: authorization.accessToken,
   });
+  return { Authorization: `DPoP ${authorization.accessToken}`, DPoP: proof };
+});
+
+const sapAdeHeadersCommand = createRuntimeCommand(connectionAtomRuntime, {
+  label: "sap-ade-auth-headers",
+  execute: Effect.fn("sapAde.headersCommand")(function* (input: SapAuthRequest) {
+    const prepared = readPreparedConnection(input.environmentId);
+    if (prepared === null) return {};
+    return yield* declaredAuthHeaders({
+      prepared,
+      method: input.method,
+      url: input.url,
+    });
+  }),
+});
+
+const sapAdeWsUrlCommand = createRuntimeCommand(connectionAtomRuntime, {
+  label: "sap-ade-ws-url",
+  execute: Effect.fn("sapAde.wsUrlCommand")(function* (environmentId: EnvironmentId) {
+    const prepared = readPreparedConnection(environmentId);
+    if (prepared === null) return null;
+    const access = yield* resolveDeviceHubAccess({ prepared, hubBasePath: "/api/sap-ade" });
+    return withDeviceHubQuery(`${access.wsBase}/ws`, access);
+  }),
+});
+
+async function requestAuthHeaders(
+  environmentId: EnvironmentId,
+  method: "GET" | "POST",
+  url: string,
+): Promise<Record<string, string>> {
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    sapAdeHeadersCommand,
+    { environmentId, method, url },
+    { reportFailure: false, reportDefect: false },
+  );
+  return result._tag === "Success" ? result.value : {};
+}
+
+async function requestSapAdeWsUrl(
+  environmentId: EnvironmentId,
+  httpBaseUrl: string,
+): Promise<string> {
+  const result = await runAtomCommand(appAtomRegistry, sapAdeWsUrlCommand, environmentId, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  if (result._tag === "Success" && result.value !== null) return result.value;
+  return `${httpBaseUrl.replace(/^http/i, "ws")}/ws/sap-ade`;
+}
+
+const sapActiveWorkspaceAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make<string | null>(null).pipe(Atom.withLabel(`sap-ade-active-workspace:${environmentId}`)),
+);
+
+const EMPTY_ACTIVE_WORKSPACE_ATOM = Atom.make<string | null>(null);
+
+export function recordSapActiveWorkspace(
+  environmentId: EnvironmentId,
+  workspaceId: string | null,
+): void {
+  appAtomRegistry.set(sapActiveWorkspaceAtom(environmentId), workspaceId);
+}
+
+function readSapActiveWorkspaceId(environmentId: EnvironmentId): string | null {
+  return appAtomRegistry.get(sapActiveWorkspaceAtom(environmentId));
+}
+
+const sapAdeConnectionAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): SapConnectionConfig | null => {
+    const prepared = Option.getOrNull(
+      get(environmentSession.preparedConnectionValueAtom(environmentId)),
+    );
+    if (prepared === null) return null;
+    const httpBaseUrl = prepared.httpBaseUrl.replace(/\/+$/, "");
+    return {
+      environmentId,
+      httpBaseUrl,
+      credentials: prepared.httpAuthorization === null ? "include" : "omit",
+      getAuthHeaders: (request) => requestAuthHeaders(environmentId, request.method, request.url),
+      getWsUrl: () => requestSapAdeWsUrl(environmentId, httpBaseUrl),
+      getFocusedWorkspaceId: () => readSapActiveWorkspaceId(environmentId),
+    };
+  }).pipe(Atom.withLabel(`sap-ade-connection:${environmentId}`)),
+);
+
+const EMPTY_CONNECTION_ATOM = Atom.make<SapConnectionConfig | null>(null);
+
+const sapAdeHealthAtom = Atom.family((environmentId: EnvironmentId) =>
+  connectionAtomRuntime
+    .atom((get) =>
+      Effect.gen(function* () {
+        const prepared = Option.getOrNull(
+          get(environmentSession.preparedConnectionValueAtom(environmentId)),
+        );
+        if (prepared === null) return false;
+        const url = `${prepared.httpBaseUrl.replace(/\/+$/, "")}/api/sap-ade/health`;
+        const headers = yield* declaredAuthHeaders({ prepared, method: "GET", url });
+        // @effect-diagnostics-next-line globalFetchInEffect:off -- the availability probe targets the SAP endpoint, not the T3 HTTP API.
+        const response = yield* Effect.promise(() =>
+          // @effect-diagnostics-next-line globalFetchInEffect:off -- the availability probe targets the SAP endpoint, not the T3 HTTP API.
+          fetch(url, {
+            credentials: prepared.httpAuthorization === null ? "include" : "omit",
+            headers,
+          }).catch(() => null),
+        );
+        return response?.ok === true;
+      }).pipe(Effect.orElseSucceed(() => false)),
+    )
+    .pipe(Atom.withLabel(`sap-ade-health:${environmentId}`)),
+);
+
+const EMPTY_HEALTH_ATOM = Atom.make(AsyncResult.initial<boolean>());
+
+export function useSapAdeConnection(
+  environmentId: EnvironmentId | null,
+): SapConnectionConfig | null {
+  return useAtomValue(
+    environmentId === null ? EMPTY_CONNECTION_ATOM : sapAdeConnectionAtom(environmentId),
+  );
+}
+
+export function useSapAdeAvailability(environmentId: EnvironmentId | null): SapAdeAvailability {
+  const result = useAtomValue(
+    environmentId === null ? EMPTY_HEALTH_ATOM : sapAdeHealthAtom(environmentId),
+  );
+  if (result.waiting) return "checking";
+  return result._tag === "Success" && result.value ? "enabled" : "disabled";
+}
+
+export function notifySap(notification: SapUiNotification): void {
+  toastManager.add({
+    title: notification.title,
+    ...(notification.body === undefined ? {} : { description: notification.body }),
+    ...(notification.tone === undefined ? {} : { type: notification.tone }),
+  });
+}
+
+const workspaceIdRequests = new Map<string, Promise<string | null>>();
+
+export function readSapWorkspaceId(
+  connection: SapConnectionConfig,
+  workspaceRoot: string,
+  threadId: string | undefined,
+): Promise<string | null> {
+  const key = `${connection.environmentId}\n${workspaceRoot}\n${threadId ?? ""}`;
+  const cached = workspaceIdRequests.get(key);
+  if (cached !== undefined) return cached;
+  const pending = resolveSapWorkspaceId(connection, workspaceRoot, threadId).then((workspaceId) => {
+    if (workspaceId === null) workspaceIdRequests.delete(key);
+    return workspaceId;
+  });
+  workspaceIdRequests.set(key, pending);
+  return pending;
+}
+
+async function resolveSapWorkspaceId(
+  connection: SapConnectionConfig,
+  workspaceRoot: string,
+  threadId: string | undefined,
+): Promise<string | null> {
+  const url = `${connection.httpBaseUrl}/api/sap-ade/rpc/sap.context`;
+  const headers = (await connection.getAuthHeaders?.({ method: "POST", url })) ?? {};
+  const response = await fetch(url, {
+    method: "POST",
+    ...(connection.credentials === undefined ? {} : { credentials: connection.credentials }),
+    headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify({
+      params: { workspaceRoot, threadId },
+      caller: {
+        surface: "panel",
+        contributionId: "sap",
+        workspaceId: workspaceRoot,
+        threadId,
+      },
+    }),
+  }).catch(() => null);
+  if (response?.ok !== true) return null;
+  const envelope = (await response.json().catch(() => null)) as {
+    readonly ok?: boolean;
+    readonly data?: {
+      readonly workspace?: { readonly workspaceId?: string } | null;
+      readonly attachable?: { readonly workspaceId?: string } | null;
+    } | null;
+  } | null;
+  if (envelope?.ok !== true) return null;
+  return envelope.data?.workspace?.workspaceId ?? envelope.data?.attachable?.workspaceId ?? null;
+}
+
+export function sapSurfaceProps(
+  input: {
+    readonly environmentId: EnvironmentId;
+    readonly threadRef: ScopedThreadRef;
+    readonly visible: boolean;
+    readonly activeSurfaceId: string | null;
+    readonly files: {
+      readonly workspaceRoot?: string | undefined;
+      readonly projectId?: ProjectId | undefined;
+      readonly onOpenFile: (relativePath: string) => void;
+    };
+  },
+  surfaceId: string,
+) {
+  return {
+    environmentId: input.environmentId,
+    threadRef: input.threadRef,
+    workspaceRoot: input.files.workspaceRoot,
+    projectId: input.files.projectId,
+    visible: input.visible && input.activeSurfaceId === surfaceId,
+    onOpenFile: input.files.onOpenFile,
+  };
 }
 
 export function SapTabSurfaceIcon(props: {
   readonly environmentId?: EnvironmentId | null;
   readonly className?: string;
 }) {
-  const connection = useSapAdeConnection(props.environmentId ?? null);
-  if (connection === null) return <DatabaseIcon className={props.className ?? "size-3 shrink-0"} />;
+  const environmentId = props.environmentId ?? null;
+  const workspaceId = useAtomValue(
+    environmentId === null ? EMPTY_ACTIVE_WORKSPACE_ATOM : sapActiveWorkspaceAtom(environmentId),
+  );
   return (
     <span className="relative inline-flex shrink-0">
-      <SapTabButton connection={connection} workspaceId="" pendingCount={0} />
-      <SapBadgeIndicator count={0} tone="warning" />
+      <DatabaseIcon className={props.className ?? "size-3 shrink-0"} />
+      {workspaceId === null ? null : (
+        <Suspense fallback={null}>
+          <SapBadgeSlot workspaceId={workspaceId} />
+        </Suspense>
+      )}
     </span>
   );
 }
@@ -99,47 +313,13 @@ export function useSapSurfaceAction(
   };
 }
 
-export function SapRightPanelHost(props: {
-  readonly environmentId: EnvironmentId;
-  readonly threadRef: ScopedThreadRef;
-  readonly workspaceRoot: string | undefined;
-  readonly projectId: ProjectId | undefined;
-  readonly visible: boolean;
-  readonly onOpenFile: (relativePath: string) => void;
-}) {
-  const availability = useSapAdeAvailability(props.environmentId);
-  const connection = useSapAdeConnection(props.environmentId);
-  if (connection === null || availability !== "enabled" || props.workspaceRoot === undefined) {
-    return null;
-  }
-  return (
-    <SapRightPanel
-      connection={connection}
-      workspaceId={props.workspaceRoot}
-      workspaceRoot={props.workspaceRoot}
-      projectId={props.projectId ?? null}
-      threadId={props.threadRef.threadId}
-      visible={props.visible}
-      onOpenFile={props.onOpenFile}
-      onNotify={notifySap}
-    />
-  );
-}
-
-export function SapSettingsRoutePage() {
-  const environment = useSettingsScope().environment;
-  const environmentId = environment?.environmentId ?? null;
-  const availability = useSapAdeAvailability(environmentId);
-  const connection = useSapAdeConnection(environmentId);
-  if (connection === null || availability !== "enabled") return null;
-  return <SapSettingsPage connection={connection} onNotify={notifySap} />;
-}
-
 export function SapSettingsNavSlot(props: {
   readonly activePath: string;
   readonly compactSearchOpen: boolean;
 }) {
-  const environmentId = usePrimaryEnvironmentId();
+  const settingsEnvironmentId = useSettingsScope().environment?.environmentId ?? null;
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const environmentId = settingsEnvironmentId ?? primaryEnvironmentId;
   const availability = useSapAdeAvailability(environmentId);
   const navigate = useNavigate();
   if (availability !== "enabled") return null;

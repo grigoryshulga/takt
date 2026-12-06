@@ -3,14 +3,15 @@ import type {
   OrchestrationV2DomainEvent,
   ThreadId,
 } from "@t3tools/contracts";
-import { SapAdeHttp } from "@sap-ade/t3-adapter";
-import {
-  SapAdeHostServices,
-  type SapAdeAuthenticatedClient,
-  type SapAdeHostServicesShape,
-  type SapAdeThreadRecord,
-  type SapAdeWorkspaceDomainEvent,
-} from "@sap-ade/t3-adapter/host-services";
+import { SecretReference as SecretReferenceSchema } from "@t3tools/contracts";
+import * as SapAdeHttp from "@sap-ade/t3-adapter";
+import type {
+  SapAdeAuthenticatedClient,
+  SapAdeHostServicesShape,
+  SapAdeThreadRecord,
+  SapAdeWorkspaceDomainEvent,
+} from "@sap-ade/t3-adapter";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -23,6 +24,8 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ServerConfig from "./config.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
+import * as SecretResolverCore from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as ServerSettings from "./serverSettings.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
@@ -38,34 +41,48 @@ const toClient = (session: EnvironmentAuth.AuthenticatedSession): SapAdeAuthenti
 class SapAdeWorktreeFailure extends Schema.TaggedError<SapAdeWorktreeFailure>()(
   "SapAdeWorktreeFailure",
   { cause: Schema.Defect() },
-) {}
+) {
+  override get message(): string {
+    return `SAP ADE could not create the git worktree: ${String(this.cause)}`;
+  }
+}
 
 const isThreadPayload = (
   payload: OrchestrationV2DomainEvent["payload"],
 ): payload is OrchestrationV2AppThread =>
   "worktreePath" in payload && "projectId" in payload && "title" in payload;
 
-const toThreadEvent = (event: OrchestrationV2DomainEvent): SapAdeWorkspaceDomainEvent | null => {
-  const payload = event.payload;
-  if (!isThreadPayload(payload)) return null;
-  const threadId = payload.id;
-  if (event.type === "thread.deleted") return { type: "workspace.removed", threadId };
-  if (payload.worktreePath === null) return { type: "workspace.changed", threadId };
-  return { type: "workspace.changed", threadId, path: payload.worktreePath };
+const decodeSecretReference = Schema.decodeUnknownOption(SecretReferenceSchema);
+
+const desktopResourcesPath = (): string | undefined =>
+  (globalThis as { readonly process?: { readonly resourcesPath?: string } }).process?.resourcesPath;
+
+const resourcesRootFor = (resourceMonitorPath: string | undefined): string | undefined => {
+  if (resourceMonitorPath === undefined) return undefined;
+  const separator = resourceMonitorPath.includes("\\") ? "\\" : "/";
+  const parts = resourceMonitorPath.split(separator);
+  const marker = parts.lastIndexOf("resource-monitor");
+  return marker <= 0 ? undefined : parts.slice(0, marker).join(separator);
 };
 
 /** T3's Effect services, mapped onto the adapter's host port without exporting them. */
-const hostServicesLayer = Layer.effect(
-  SapAdeHostServices,
+export const hostServicesLayer = Layer.effect(
+  SapAdeHttp.SapAdeHostServices,
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     const mcpSessions = yield* McpSessionRegistry.McpSessionRegistry;
     const secretStore = yield* ServerSecretStore.ServerSecretStore;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const secretResolver = yield* SecretResolverCore.SecretResolver;
     const projects = yield* ProjectStore.ProjectStoreV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const git = yield* GitManager.GitManager;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
+
+    const resourcesPath =
+      desktopResourcesPath() ??
+      (config.mode === "desktop" ? resourcesRootFor(config.resourceMonitorPath) : undefined);
 
     const findThread = (threadId: ThreadId) =>
       projections.findThread(threadId).pipe(
@@ -79,16 +96,81 @@ const hostServicesLayer = Layer.effect(
                 branch: thread.branch,
                 worktreePath: thread.worktreePath,
                 archivedAt: isoOrNull(thread.archivedAt),
-                deletedAt: null,
+                deletedAt: isoOrNull(thread.deletedAt),
               },
         ),
         Effect.orDie,
+      );
+
+    const survivingThreadUsesWorktree = (thread: OrchestrationV2AppThread, path: string) =>
+      projections.getShellSnapshot().pipe(
+        Effect.map((snapshot) =>
+          snapshot.threads.some(
+            (candidate) =>
+              candidate.id !== thread.id &&
+              candidate.deletedAt === null &&
+              candidate.archivedAt === null &&
+              candidate.worktreePath !== null &&
+              SapAdeHttp.canonicalWorkspacePath(candidate.worktreePath) === path,
+          ),
+        ),
+        Effect.orDie,
+      );
+
+    const toThreadEvent = (
+      event: OrchestrationV2DomainEvent,
+    ): Effect.Effect<SapAdeWorkspaceDomainEvent | null> => {
+      const payload = event.payload;
+      if (!isThreadPayload(payload)) return Effect.succeed(null);
+      const threadId = payload.id;
+      if (event.type !== "thread.deleted") {
+        if (payload.worktreePath === null)
+          return Effect.succeed({ type: "workspace.changed", threadId });
+        return Effect.succeed({
+          type: "workspace.changed",
+          threadId,
+          path: SapAdeHttp.canonicalWorkspacePath(payload.worktreePath),
+        });
+      }
+      if (payload.worktreePath === null) {
+        return Effect.succeed({ type: "workspace.removed", threadId });
+      }
+      const path = SapAdeHttp.canonicalWorkspacePath(payload.worktreePath);
+      return survivingThreadUsesWorktree(payload, path).pipe(
+        Effect.map((survives): SapAdeWorkspaceDomainEvent => ({
+          type: survives ? "workspace.changed" : "workspace.removed",
+          threadId,
+          path,
+        })),
+      );
+    };
+
+    const resolveExternalSecret = (reference: string) =>
+      settings.getSettings.pipe(
+        Effect.flatMap((current) => {
+          const candidates = Object.keys(current.secretProviders).flatMap((provider) => {
+            const decoded = decodeSecretReference({ provider, reference });
+            return Option.isSome(decoded) ? [decoded.value] : [];
+          });
+          if (candidates.length === 0) return Effect.succeed(null);
+          return secretResolver
+            .read(candidates)
+            .pipe(
+              Effect.map(
+                (values) =>
+                  values.find((value): value is string => value !== undefined && value !== "") ??
+                  null,
+              ),
+            );
+        }),
+        Effect.orElseSucceed((): null => null),
       );
 
     const services: SapAdeHostServicesShape = {
       mode: config.mode,
       stateDir: config.stateDir,
       secretsDir: config.secretsDir,
+      ...(resourcesPath === undefined ? {} : { resourcesPath }),
       authenticateHttp: (request) =>
         auth.authenticateHttpRequest(request).pipe(
           Effect.map(toClient),
@@ -111,10 +193,35 @@ const hostServicesLayer = Layer.effect(
           ),
         ),
       serverSecretStore: {
-        get: (name) => secretStore.get(name).pipe(Effect.map(Option.getOrNull), Effect.orDie),
-        set: (name, bytes) => secretStore.set(name, bytes).pipe(Effect.as(true), Effect.orDie),
-        remove: (name) => secretStore.remove(name).pipe(Effect.as(true), Effect.orDie),
+        get: (name) =>
+          secretStore.get(name).pipe(
+            Effect.map(Option.getOrNull),
+            Effect.catch((cause) =>
+              Effect.logWarning("SAP ADE could not read a server secret.", cause).pipe(
+                Effect.as(null),
+              ),
+            ),
+          ),
+        set: (name, bytes) =>
+          secretStore.set(name, bytes).pipe(
+            Effect.as(true),
+            Effect.catch((cause) =>
+              Effect.logWarning("SAP ADE could not store a server secret.", cause).pipe(
+                Effect.as(false),
+              ),
+            ),
+          ),
+        remove: (name) =>
+          secretStore.remove(name).pipe(
+            Effect.as(true),
+            Effect.catch((cause) =>
+              Effect.logWarning("SAP ADE could not remove a server secret.", cause).pipe(
+                Effect.as(false),
+              ),
+            ),
+          ),
       },
+      resolveExternalSecret,
       listProjects: () =>
         projects.list().pipe(
           Effect.map((rows) =>
@@ -161,10 +268,9 @@ const hostServicesLayer = Layer.effect(
       subscribeWorkspaceEvents: (listener) =>
         orchestrator.streamDomainEvents.pipe(
           Stream.runForEach((event) =>
-            Effect.sync(() => {
-              const workspaceEvent = toThreadEvent(event);
-              if (workspaceEvent !== null) listener(workspaceEvent);
-            }),
+            Effect.flatMap(toThreadEvent(event), (workspaceEvent) =>
+              workspaceEvent === null ? Effect.void : Effect.sync(() => listener(workspaceEvent)),
+            ),
           ),
           Effect.orDie,
           Effect.forkScoped,
@@ -176,7 +282,20 @@ const hostServicesLayer = Layer.effect(
   }),
 );
 
-export const layer = SapAdeHttp.layer.pipe(
-  Layer.provide(hostServicesLayer),
-  Layer.provide(ProjectionStore.layer),
-);
+export const makeLayer = <E, R>(
+  projectionStoreLayer: Layer.Layer<ProjectionStore.ProjectionStoreV2, E, R>,
+) =>
+  Layer.unwrap(
+    Effect.flatMap(FeatureFlags.FeatureFlags, (flags) =>
+      flags.sapAde
+        ? Effect.succeed(
+            SapAdeHttp.layer.pipe(
+              Layer.provide(hostServicesLayer),
+              Layer.provide(projectionStoreLayer),
+            ),
+          )
+        : Effect.succeed(Layer.empty),
+    ),
+  );
+
+export const layer = makeLayer(ProjectionStore.layer);

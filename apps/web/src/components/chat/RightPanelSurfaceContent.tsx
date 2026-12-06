@@ -19,6 +19,7 @@ import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore"
 import type { ShortcutMatchContext } from "../../keybindings";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { type RightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
+import { sapSurfaceProps } from "~/sapAde";
 import {
   PersistentThreadTerminalPanel,
   type PersistentThreadTerminalPanelProps,
@@ -40,7 +41,7 @@ const DevicePanel = lazy(() =>
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
 const SapRightPanel = lazy(() =>
-  import("../../sapAde").then((module) => ({ default: module.SapRightPanelHost })),
+  import("../../sapAdePanels").then((module) => ({ default: module.SapRightPanelHost })),
 );
 
 type RightPanelTerminalProps = Omit<
@@ -316,14 +317,7 @@ export function RightPanelSurfaceContent(props: {
     case "sap":
       return (
         <Suspense fallback={null}>
-          <SapRightPanel
-            environmentId={props.environmentId}
-            threadRef={threadRef}
-            workspaceRoot={props.files.workspaceRoot}
-            projectId={props.files.projectId}
-            visible={visible && props.activeSurfaceId === surface.id}
-            onOpenFile={props.files.onOpenFile}
-          />
+          <SapRightPanel {...sapSurfaceProps(props, surface.id)} />
         </Suspense>
       );
   }
