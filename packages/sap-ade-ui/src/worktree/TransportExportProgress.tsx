@@ -63,21 +63,21 @@ export function TransportExportProgress({
       ? `Выгружаем ${number} · ${done} из ${total}`
       : `Читаем состав ${number} для выгрузки`;
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1 rounded-xl border border-border/60 bg-card/40 p-2">
       <div className="flex items-center justify-between gap-2 text-muted-foreground text-xs">
-        <span className="truncate">{label}</span>
-        <span className="tabular-nums">{percent}%</span>
+        <span className="truncate font-mono">{label}</span>
+        <span className="font-mono tabular-nums">{percent}%</span>
       </div>
       <div
         aria-label={label}
         aria-valuemax={100}
         aria-valuemin={0}
         aria-valuenow={percent}
-        className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+        className="sap-progress-track h-1.5 w-full overflow-hidden rounded-full bg-muted"
         role="progressbar"
       >
         <div
-          className="h-full rounded-full bg-primary transition-[width]"
+          className="sap-progress-fill h-full rounded-full bg-primary transition-[width] duration-150"
           style={{ width: `${percent}%` }}
         />
       </div>

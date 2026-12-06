@@ -281,282 +281,305 @@ export function WorktreeTransportsTab({
   const attempt = workspace.transportCreation;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
-      {action.error ? (
-        <SapAlert title="Операция не выполнена" tone="danger">
-          {action.error}
-        </SapAlert>
-      ) : null}
-      {action.uncertain ? (
-        <SapAlert title="Требуется сверка" tone="danger">
-          {action.uncertain}
-        </SapAlert>
-      ) : null}
-      {action.notice ? <SapAlert tone="success">{action.notice}</SapAlert> : null}
-      {data.transportsError ? (
-        <SapAlert title="Не удалось прочитать запросы SAP" tone="warning">
-          {data.transportsError}
-        </SapAlert>
-      ) : null}
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2.5">
+        {action.error ? (
+          <SapAlert title="Операция не выполнена" tone="danger">
+            {action.error}
+          </SapAlert>
+        ) : null}
+        {action.uncertain ? (
+          <SapAlert title="Требуется сверка" tone="danger">
+            {action.uncertain}
+          </SapAlert>
+        ) : null}
+        {action.notice ? <SapAlert tone="success">{action.notice}</SapAlert> : null}
+        {data.transportsError ? (
+          <SapAlert title="Не удалось прочитать запросы SAP" tone="warning">
+            {data.transportsError}
+          </SapAlert>
+        ) : null}
 
-      {attempt ? (
-        <SapAlert title="Создание приостановлено до проверки SAP" tone="warning">
-          <div className="flex flex-col gap-1">
-            <span>
-              {attempt.number
-                ? `Проверьте запрос ${attempt.number} в SAP.`
-                : `Найдите в SAP запрос с описанием «${attempt.text}». Если он появился, привяжите его по номеру.`}
-            </span>
-            <div className="flex flex-wrap items-center justify-end gap-1">
-              <SapButton
-                disabled={action.busy}
-                onClick={() => setConfirmAction({ kind: "reset" })}
-                size="xs"
-                variant="ghost"
-              >
-                Запрос не найден…
-              </SapButton>
-              {attempt.number ? (
+        {attempt ? (
+          <SapAlert title="Создание приостановлено до проверки SAP" tone="warning">
+            <div className="flex flex-col gap-1.5">
+              <span>
+                {attempt.number
+                  ? `Проверьте запрос ${attempt.number} в SAP.`
+                  : `Найдите в SAP запрос с описанием «${attempt.text}». Если он появился, привяжите его по номеру.`}
+              </span>
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
                 <SapButton
+                  className="mr-auto"
                   disabled={action.busy}
-                  onClick={() => void bindFromRecovery(attempt.number ?? "")}
+                  onClick={() => setConfirmAction({ kind: "reset" })}
                   size="xs"
+                  variant="ghost"
                 >
-                  Сверить с SAP и CTS
+                  Запрос не найден…
                 </SapButton>
-              ) : (
-                <SapButton disabled={action.busy} onClick={() => setAddMode("manual")} size="xs">
-                  Привязать найденный запрос
-                </SapButton>
-              )}
+                {attempt.number ? (
+                  <SapButton
+                    disabled={action.busy}
+                    onClick={() => void bindFromRecovery(attempt.number ?? "")}
+                    size="xs"
+                  >
+                    Сверить с SAP и CTS
+                  </SapButton>
+                ) : (
+                  <SapButton disabled={action.busy} onClick={() => setAddMode("manual")} size="xs">
+                    Привязать найденный запрос
+                  </SapButton>
+                )}
+              </div>
             </div>
-          </div>
-        </SapAlert>
-      ) : null}
+          </SapAlert>
+        ) : null}
 
-      {exportState ? (
-        <TransportExportProgress
-          done={exportState.done}
-          number={exportState.number}
-          report={exportState.report}
-          total={exportState.total}
-        />
-      ) : null}
-
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-muted-foreground text-xs">
-          {numbers.length ? `Запросов: ${numbers.length}` : "Запросы SAP"}
-        </span>
-        <div className="flex items-center gap-1">
-          <SapIconButton
-            disabled={action.busy}
-            icon={RefreshCwIcon}
-            label="Обновить запросы SAP"
-            onClick={reload}
-            size="icon-sm"
+        {exportState ? (
+          <TransportExportProgress
+            done={exportState.done}
+            number={exportState.number}
+            report={exportState.report}
+            total={exportState.total}
           />
-          <SapButton
-            disabled={action.busy}
-            onClick={() => setAddMode("list")}
-            size="xs"
-            variant="outline"
-          >
-            <PlusIcon aria-hidden />
-            Добавить запрос
-          </SapButton>
+        ) : null}
+
+        <div className="flex shrink-0 items-center justify-between gap-2">
+          <span className="text-2xs text-muted-foreground tabular-nums">
+            {numbers.length ? `Запросов: ${numbers.length}` : "Запросы SAP"}
+          </span>
+          <div className="flex items-center gap-1">
+            <SapIconButton
+              disabled={action.busy}
+              icon={RefreshCwIcon}
+              label="Обновить запросы SAP"
+              onClick={reload}
+              size="icon-sm"
+            />
+            <SapButton
+              disabled={action.busy}
+              onClick={() => setAddMode("list")}
+              size="xs"
+              variant="outline"
+            >
+              <PlusIcon aria-hidden />
+              Добавить запрос
+            </SapButton>
+          </div>
         </div>
-      </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-1">
-        {data.transports === null && workspace.transports.length > 0 ? (
-          <SapSkeleton className="h-12" label="Читаем запросы SAP" />
-        ) : numbers.length === 0 ? (
-          <SapEmptyState
-            action={
-              <SapButton disabled={action.busy} onClick={() => setAddMode("list")} size="sm">
-                Добавить запрос
-              </SapButton>
-            }
-            description={
-              workspace.transports.length
-                ? "Измените фильтр по номеру или описанию."
-                : "Привяжите существующий запрос SAP или создайте новый для этого worktree."
-            }
-            icon={PackageIcon}
-            title={workspace.transports.length ? "Запросы не найдены" : "Нет привязанных запросов"}
-          />
-        ) : (
-          <div className="flex flex-col gap-1.5">
-            {numbers.map((number) => {
-              const details = detailsFor(number);
-              const open = expanded === number;
-              const released = details?.status === "R";
-              const objects = details?.objects ?? [];
-              const offset = objectPages[number] ?? 0;
-              const page = objects.slice(offset, offset + objectPageSize);
-              return (
-                <div className="min-w-0 rounded-lg border border-border bg-card" key={number}>
-                  <div className="flex min-w-0 items-center gap-1 pr-1">
-                    <button
-                      aria-expanded={open}
-                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 rounded-md px-1.5 py-1.5 text-left hover:bg-accent/60"
-                      onClick={() => setExpanded(open ? "" : number)}
-                      type="button"
-                    >
-                      {open ? (
-                        <ChevronDownIcon
-                          aria-hidden
-                          className="size-3.5 shrink-0 text-muted-foreground"
-                        />
-                      ) : (
-                        <ChevronRightIcon
-                          aria-hidden
-                          className="size-3.5 shrink-0 text-muted-foreground"
-                        />
-                      )}
-                      <PackageIcon
-                        aria-hidden
-                        className="size-3.5 shrink-0 text-muted-foreground"
-                      />
-                      <span
-                        className={`shrink-0 font-mono text-xs ${released ? "text-muted-foreground" : ""}`}
+        <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-0.5">
+          {data.transports === null && workspace.transports.length > 0 ? (
+            <SapSkeleton className="h-12" label="Читаем запросы SAP" />
+          ) : numbers.length === 0 ? (
+            <SapEmptyState
+              action={
+                <SapButton disabled={action.busy} onClick={() => setAddMode("list")} size="sm">
+                  Добавить запрос
+                </SapButton>
+              }
+              description={
+                workspace.transports.length
+                  ? "Измените фильтр по номеру или описанию."
+                  : "Привяжите существующий запрос SAP или создайте новый для этого worktree."
+              }
+              icon={PackageIcon}
+              title={
+                workspace.transports.length ? "Запросы не найдены" : "Нет привязанных запросов"
+              }
+            />
+          ) : (
+            <div className="flex flex-col gap-1.5">
+              {numbers.map((number) => {
+                const details = detailsFor(number);
+                const open = expanded === number;
+                const released = details?.status === "R";
+                const objects = details?.objects ?? [];
+                const offset = objectPages[number] ?? 0;
+                const page = objects.slice(offset, offset + objectPageSize);
+                return (
+                  <div
+                    className="min-w-0 rounded-xl border border-border/60 bg-card/40 dark:bg-card"
+                    key={number}
+                  >
+                    <div className="flex min-w-0 items-center gap-1 p-0.5 pr-1">
+                      <button
+                        aria-expanded={open}
+                        className="flex min-h-7 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-accent/60"
+                        onClick={() => setExpanded(open ? "" : number)}
+                        type="button"
                       >
-                        {number}
-                      </span>
-                      {details?.text ? (
-                        <span className="min-w-0 flex-1 truncate text-muted-foreground text-xs">
-                          {details.text}
+                        {open ? (
+                          <ChevronDownIcon
+                            aria-hidden
+                            className="size-3.5 shrink-0 text-muted-foreground"
+                          />
+                        ) : (
+                          <ChevronRightIcon
+                            aria-hidden
+                            className="size-3.5 shrink-0 text-muted-foreground"
+                          />
+                        )}
+                        <PackageIcon
+                          aria-hidden
+                          className="size-3.5 shrink-0 text-muted-foreground"
+                        />
+                        <span
+                          className={`shrink-0 font-mono font-medium text-xs ${released ? "text-muted-foreground" : "text-foreground"}`}
+                        >
+                          {number}
                         </span>
-                      ) : null}
-                      <SapBadge size="sm" variant={released ? "warning" : "success"}>
-                        {details ? transportStatusLabel(details.status) : "Запрос"}
-                      </SapBadge>
-                    </button>
-                    <SapIconButton
-                      disabled={action.busy}
-                      icon={RefreshCwIcon}
-                      label={`Обновить состав ${number}`}
-                      onClick={() => void refreshOne(number)}
-                      size="icon-sm"
-                    />
-                  </div>
-
-                  {open ? (
-                    <div className="flex flex-col gap-2 border-border/64 border-t px-2 py-1.5">
-                      {details ? (
-                        <>
-                          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 text-2xs">
-                            <dt className="text-muted-foreground">Статус</dt>
-                            <dd>{transportStatusLabel(details.status)}</dd>
-                            <dt className="text-muted-foreground">Задачи</dt>
-                            <dd>{details.tasks?.length ?? 0}</dd>
-                            <dt className="text-muted-foreground">Объекты</dt>
-                            <dd>{objects.length}</dd>
-                          </dl>
-                          {details.tasks?.length ? (
-                            <ul className="flex flex-col gap-0.5">
-                              {details.tasks.map((task) => (
-                                <li className="truncate text-2xs" key={task.task}>
-                                  <span className="font-mono">{task.task}</span>
-                                  {task.text ? ` · ${task.text}` : ""}
-                                </li>
-                              ))}
-                            </ul>
-                          ) : null}
-                          {objects.length ? (
-                            <div className="flex flex-col gap-0.5">
-                              {page.map((object) => {
-                                const code = objectTypeCode(object.type);
-                                const key = objectKeyOf(object.type, object.name);
-                                const active =
-                                  selected?.number === number &&
-                                  objectKeyOf(selected.object.type, selected.object.name) === key;
-                                return (
-                                  <button
-                                    aria-current={active ? "true" : undefined}
-                                    className={`flex min-w-0 cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-left hover:bg-accent/60 ${
-                                      active ? "bg-accent" : ""
-                                    }`}
-                                    disabled={action.busy}
-                                    key={key}
-                                    onClick={() =>
-                                      setSelected({
-                                        number,
-                                        object: {
-                                          comparable: sourceTypes.has(objectTypeCode(object.type)),
-                                          name: object.name,
-                                          type: object.type,
-                                        },
-                                      })
-                                    }
-                                    type="button"
-                                  >
-                                    <SapObjectIcon type={object.type} />
-                                    <span className="min-w-0 flex-1 truncate text-xs">
-                                      {object.name}
-                                    </span>
-                                    <span className="text-2xs text-muted-foreground">{code}</span>
-                                    {object.task ? (
-                                      <span className="text-2xs text-muted-foreground">
-                                        {object.task}
-                                      </span>
-                                    ) : null}
-                                  </button>
-                                );
-                              })}
-                              <SapPagination
-                                onPageChange={(nextPage) =>
-                                  setObjectPages((current) => ({
-                                    ...current,
-                                    [number]: nextPage * objectPageSize,
-                                  }))
-                                }
-                                page={Math.floor(offset / objectPageSize)}
-                                pageCount={Math.max(1, Math.ceil(objects.length / objectPageSize))}
-                                total={objects.length}
-                              />
-                            </div>
-                          ) : (
-                            <p className="text-2xs text-muted-foreground">
-                              В запросе нет объектов.
-                            </p>
-                          )}
-                          {details.incomplete ? (
-                            <SapAlert tone="warning">SAP вернул неполный состав запроса.</SapAlert>
-                          ) : null}
-                        </>
-                      ) : (
-                        <p className="text-2xs text-muted-foreground">
-                          Состав запроса не прочитан.
-                        </p>
-                      )}
-                      <div className="flex flex-wrap items-center justify-end gap-1">
-                        <SapButton
-                          disabled={action.busy}
-                          onClick={() => void exportTransport(number)}
-                          size="xs"
-                          variant="outline"
-                        >
-                          <DownloadIcon aria-hidden />
-                          Выгрузить исходники
-                        </SapButton>
-                        <SapButton
-                          disabled={action.busy}
-                          onClick={() => setConfirmAction({ kind: "unbind", number })}
-                          size="xs"
-                          variant="destructive-outline"
-                        >
-                          <UnlinkIcon aria-hidden />
-                          Отвязать запрос…
-                        </SapButton>
-                      </div>
+                        {details?.text ? (
+                          <span className="min-w-0 flex-1 truncate text-muted-foreground text-xs">
+                            {details.text}
+                          </span>
+                        ) : (
+                          <span className="min-w-0 flex-1" />
+                        )}
+                        <SapBadge size="sm" variant={released ? "warning" : "success"}>
+                          {details ? transportStatusLabel(details.status) : "Запрос"}
+                        </SapBadge>
+                      </button>
+                      <SapIconButton
+                        disabled={action.busy}
+                        icon={RefreshCwIcon}
+                        label={`Обновить состав ${number}`}
+                        onClick={() => void refreshOne(number)}
+                        size="icon-sm"
+                      />
                     </div>
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
-        )}
+
+                    {open ? (
+                      <div className="flex flex-col gap-2 border-border/50 border-t px-2.5 py-2">
+                        {details ? (
+                          <>
+                            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-2xs">
+                              <dt className="text-muted-foreground">Статус</dt>
+                              <dd>{transportStatusLabel(details.status)}</dd>
+                              <dt className="text-muted-foreground">Задачи</dt>
+                              <dd className="tabular-nums">{details.tasks?.length ?? 0}</dd>
+                              <dt className="text-muted-foreground">Объекты</dt>
+                              <dd className="tabular-nums">{objects.length}</dd>
+                            </dl>
+                            {details.tasks?.length ? (
+                              <ul className="flex flex-col gap-0.5 rounded-md border border-border/50 bg-muted/20 p-1.5">
+                                {details.tasks.map((task) => (
+                                  <li className="truncate text-2xs" key={task.task}>
+                                    <span className="font-mono text-foreground">{task.task}</span>
+                                    {task.text ? (
+                                      <span className="text-muted-foreground"> · {task.text}</span>
+                                    ) : null}
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : null}
+                            {objects.length ? (
+                              <div className="flex flex-col gap-0.5">
+                                {page.map((object) => {
+                                  const code = objectTypeCode(object.type);
+                                  const key = objectKeyOf(object.type, object.name);
+                                  const active =
+                                    selected?.number === number &&
+                                    objectKeyOf(selected.object.type, selected.object.name) === key;
+                                  return (
+                                    <button
+                                      aria-current={active ? "true" : undefined}
+                                      className={`flex min-h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs transition-colors ${
+                                        active
+                                          ? "bg-accent text-accent-foreground"
+                                          : "hover:bg-accent/60"
+                                      }`}
+                                      disabled={action.busy}
+                                      key={key}
+                                      onClick={() =>
+                                        setSelected({
+                                          number,
+                                          object: {
+                                            comparable: sourceTypes.has(
+                                              objectTypeCode(object.type),
+                                            ),
+                                            name: object.name,
+                                            type: object.type,
+                                          },
+                                        })
+                                      }
+                                      type="button"
+                                    >
+                                      <SapObjectIcon type={object.type} />
+                                      <span className="min-w-0 flex-1 truncate font-mono text-xs">
+                                        {object.name}
+                                      </span>
+                                      <span className="font-mono text-2xs text-muted-foreground">
+                                        {code}
+                                      </span>
+                                      {object.task ? (
+                                        <span className="font-mono text-2xs text-muted-foreground">
+                                          {object.task}
+                                        </span>
+                                      ) : null}
+                                    </button>
+                                  );
+                                })}
+                                <SapPagination
+                                  onPageChange={(nextPage) =>
+                                    setObjectPages((current) => ({
+                                      ...current,
+                                      [number]: nextPage * objectPageSize,
+                                    }))
+                                  }
+                                  page={Math.floor(offset / objectPageSize)}
+                                  pageCount={Math.max(
+                                    1,
+                                    Math.ceil(objects.length / objectPageSize),
+                                  )}
+                                  total={objects.length}
+                                />
+                              </div>
+                            ) : (
+                              <p className="text-2xs text-muted-foreground">
+                                В запросе нет объектов.
+                              </p>
+                            )}
+                            {details.incomplete ? (
+                              <SapAlert tone="warning">
+                                SAP вернул неполный состав запроса.
+                              </SapAlert>
+                            ) : null}
+                          </>
+                        ) : (
+                          <p className="text-2xs text-muted-foreground">
+                            Состав запроса не прочитан.
+                          </p>
+                        )}
+                        <div className="flex flex-wrap items-center justify-end gap-1.5 border-border/50 border-t pt-2">
+                          <SapButton
+                            disabled={action.busy}
+                            onClick={() => void exportTransport(number)}
+                            size="xs"
+                            variant="outline"
+                          >
+                            <DownloadIcon aria-hidden />
+                            Выгрузить исходники
+                          </SapButton>
+                          <SapButton
+                            disabled={action.busy}
+                            onClick={() => setConfirmAction({ kind: "unbind", number })}
+                            size="xs"
+                            variant="destructive-outline"
+                          >
+                            <UnlinkIcon aria-hidden />
+                            Отвязать запрос…
+                          </SapButton>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
       {selected ? (

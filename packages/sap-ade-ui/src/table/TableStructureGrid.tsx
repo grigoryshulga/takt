@@ -9,19 +9,22 @@ export function TableStructureGrid({ snapshot, filter }: TableStructureGridProps
   const fields = structureFields(snapshot, filter);
   return (
     <div className="min-h-0 min-w-0 flex-1 overflow-auto scrollbar-gutter-both">
-      <table className="w-full border-collapse text-xs">
-        <thead className="sticky top-0 bg-card text-left text-muted-foreground text-2xs">
+      <table className="w-full caption-bottom border-collapse text-xs">
+        <thead className="sticky top-0 z-10 border-border/60 border-b bg-background/95 text-left font-medium text-muted-foreground text-2xs backdrop-blur-xs">
           <tr>
-            <th className="px-1.5 py-1 font-medium">Поле</th>
-            <th className="px-1.5 py-1 font-medium">Тип</th>
-            <th className="px-1.5 py-1 font-medium">Домен</th>
-            <th className="px-1.5 py-1 font-medium">Описание</th>
+            <th className="h-8 px-2 align-middle font-medium">Поле</th>
+            <th className="h-8 px-2 align-middle font-medium">Тип</th>
+            <th className="h-8 px-2 align-middle font-medium">Домен</th>
+            <th className="h-8 px-2 align-middle font-medium">Описание</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody className="[&_tr:last-child]:border-0">
           {fields.map((field) => (
-            <tr className="border-border/64 border-t" key={field.fieldname}>
-              <td className="whitespace-nowrap px-1.5 py-1 font-mono">
+            <tr
+              className="border-border/50 border-b transition-colors hover:bg-muted/50"
+              key={field.fieldname}
+            >
+              <td className="whitespace-nowrap px-2 py-1.5 align-middle font-mono font-medium">
                 {field.keyflag === "X" ? (
                   <span aria-label="Ключевое поле" className="mr-1 text-warning-foreground">
                     ★
@@ -29,19 +32,19 @@ export function TableStructureGrid({ snapshot, filter }: TableStructureGridProps
                 ) : null}
                 {field.fieldname}
               </td>
-              <td className="whitespace-nowrap px-1.5 py-1 font-mono text-muted-foreground">
+              <td className="whitespace-nowrap px-2 py-1.5 align-middle font-mono text-muted-foreground tabular-nums">
                 {typedField(field)}
               </td>
-              <td className="px-1.5 py-1 font-mono text-muted-foreground">
+              <td className="px-2 py-1.5 align-middle font-mono text-muted-foreground">
                 {field.domname || "-"}
               </td>
-              <td className="px-1.5 py-1">{field.description || "-"}</td>
+              <td className="px-2 py-1.5 align-middle">{field.description || "-"}</td>
             </tr>
           ))}
         </tbody>
       </table>
       {fields.length === 0 ? (
-        <p className="px-2 py-3 text-muted-foreground text-xs">
+        <p className="px-3 py-4 text-muted-foreground text-xs">
           {snapshot.definition ? "Полей нет." : "Структура ещё не загружена."}
         </p>
       ) : null}

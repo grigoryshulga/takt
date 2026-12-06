@@ -317,10 +317,10 @@ export function WorktreePublishWizard({
     });
 
   return (
-    <SapCard padding="sm">
+    <SapCard className="border-border/60 bg-card/60 dark:bg-card" padding="sm">
       <div className="flex min-w-0 items-center gap-1.5">
         <UploadIcon aria-hidden className="size-3.5 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate font-medium text-xs">{kindLabels[kind]}</span>
+        <span className="min-w-0 flex-1 truncate font-semibold text-xs">{kindLabels[kind]}</span>
         <SapTargetBadge emphasizePrd profile={profile} />
         <SapButton onClick={onClose} size="xs" variant="ghost">
           Закрыть
@@ -351,9 +351,11 @@ export function WorktreePublishWizard({
             modifiable.some((candidate) => candidate.number === file.baseTransport);
           return (
             <div className="flex min-w-0 flex-col gap-1" key={file.path}>
-              <div className="flex min-w-0 items-center gap-1">
-                <span className="min-w-0 flex-1 truncate text-xs">{localFileName(file.path)}</span>
-                <span className="text-2xs text-muted-foreground">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="min-w-0 flex-1 truncate font-mono text-xs">
+                  {localFileName(file.path)}
+                </span>
+                <span className="font-mono text-2xs text-muted-foreground">
                   {file.objectType && file.objectName
                     ? `${file.objectType} ${file.objectName}`
                     : ""}
@@ -374,7 +376,8 @@ export function WorktreePublishWizard({
               />
               {file.baseTransport && !baseInModifiable ? (
                 <span className="text-2xs text-muted-foreground">
-                  База выгрузки · {file.baseTransport} · запрос нельзя использовать
+                  База выгрузки · <span className="font-mono">{file.baseTransport}</span> · запрос
+                  нельзя использовать
                 </span>
               ) : null}
             </div>
@@ -383,7 +386,7 @@ export function WorktreePublishWizard({
       </div>
 
       {plan ? (
-        <p className="mt-2 text-2xs text-muted-foreground">
+        <p className="mt-2 text-2xs text-muted-foreground tabular-nums">
           Пакет · шагов: {plan.steps?.length ?? 0} · состояние: {plan.state}
         </p>
       ) : null}
@@ -403,7 +406,7 @@ export function WorktreePublishWizard({
         </SapAlert>
       ) : null}
 
-      <div className="mt-2 flex flex-wrap items-center justify-end gap-1">
+      <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5 border-border/50 border-t pt-2">
         <SapButton
           disabled={action.busy || uncertain || routes.some((route) => !route.transport)}
           onClick={() => void prepare()}
@@ -420,7 +423,12 @@ export function WorktreePublishWizard({
         >
           Открыть Diff SAP
         </SapButton>
-        <SapButton disabled={!gate.canSubmit} onClick={() => void submit()} size="xs">
+        <SapButton
+          disabled={!gate.canSubmit}
+          onClick={() => void submit()}
+          size="xs"
+          variant={isPrdProfile(profile) ? "destructive" : "default"}
+        >
           Подтвердить в SAP
         </SapButton>
         {uncertain || result || batchState ? (

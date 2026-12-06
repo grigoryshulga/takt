@@ -43,13 +43,16 @@ export function TableDataGrid({
 
   return (
     <div className="min-h-0 min-w-0 flex-1 overflow-auto scrollbar-gutter-both">
-      <table className="w-full border-collapse text-xs">
-        <thead className="sticky top-0 bg-card text-left text-muted-foreground text-2xs">
+      <table className="w-full caption-bottom border-collapse text-xs">
+        <thead className="sticky top-0 z-10 border-border/60 border-b bg-background/95 text-left font-medium text-muted-foreground text-2xs backdrop-blur-xs">
           <tr>
             {columns.map((column) => (
-              <th className="whitespace-nowrap px-1.5 py-1 font-medium" key={column}>
+              <th
+                className="h-8 whitespace-nowrap px-2 align-middle font-medium font-mono"
+                key={column}
+              >
                 <button
-                  className="inline-flex cursor-pointer items-center gap-1 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="inline-flex cursor-pointer items-center gap-1 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   onClick={() => onSort(column)}
                   type="button"
                 >
@@ -66,7 +69,7 @@ export function TableDataGrid({
             ))}
           </tr>
         </thead>
-        <tbody>
+        <tbody className="[&_tr:last-child]:border-0">
           {rows.map((row) => {
             const fingerprint = columns.map((column) => String(row[column] ?? "")).join("|");
             const occurrence = seen.get(fingerprint) ?? 0;
@@ -75,24 +78,34 @@ export function TableDataGrid({
             return (
               <tr
                 className={[
-                  "cursor-pointer border-border/64 border-t",
-                  active ? "bg-accent" : "hover:bg-accent/60",
+                  "cursor-pointer border-border/50 border-b transition-colors",
+                  active ? "bg-accent text-accent-foreground" : "hover:bg-muted/50",
                 ].join(" ")}
+                data-state={active ? "selected" : undefined}
                 key={`${fingerprint}:${occurrence}`}
                 onClick={() => onSelect(row)}
               >
-                {columns.map((column) => (
-                  <td className="max-w-72 truncate px-1.5 py-1" key={column}>
-                    {cellText(row[column])}
-                  </td>
-                ))}
+                {columns.map((column) => {
+                  const text = cellText(row[column]);
+                  const isKey = keys.has(column);
+                  return (
+                    <td
+                      className={`max-w-72 truncate px-2 py-1.5 align-middle tabular-nums ${
+                        isKey ? "font-mono font-medium" : ""
+                      } ${!text ? "text-muted-foreground" : ""}`}
+                      key={column}
+                    >
+                      {text || "-"}
+                    </td>
+                  );
+                })}
               </tr>
             );
           })}
         </tbody>
       </table>
       {rows.length === 0 ? (
-        <p className="px-2 py-3 text-muted-foreground text-xs">
+        <p className="px-3 py-4 text-muted-foreground text-xs">
           {snapshot.data ? "Строк нет." : "Нет данных. Загрузите выборку."}
         </p>
       ) : null}

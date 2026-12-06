@@ -231,8 +231,8 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
           return (
             <button
               className={[
-                "flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                active ? "bg-accent" : "hover:bg-accent/60",
+                "flex min-h-7 min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                active ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
               ].join(" ")}
               key={key}
               onClick={() => {
@@ -269,7 +269,7 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
       ) : null}
 
       {selected ? (
-        <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-card p-2.5">
+        <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-border/60 bg-card/40 p-2.5 dark:bg-card">
           <div className="flex min-w-0 items-baseline gap-2">
             <span className="font-mono font-semibold text-sm">
               {selected.trkorr || formatAt(selected.at)}

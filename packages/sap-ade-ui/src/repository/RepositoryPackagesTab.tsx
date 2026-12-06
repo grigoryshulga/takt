@@ -221,13 +221,13 @@ export function RepositoryPackagesTab({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
-      <div className="flex min-w-0 items-center gap-1.5">
+      <div className="flex shrink-0 min-w-0 items-center gap-1.5">
         {base ? (
           <SapButton onClick={() => onBaseChange(null)} size="xs" variant="ghost">
             Все пакеты
           </SapButton>
         ) : null}
-        <span className="min-w-0 flex-1 truncate font-medium text-xs">
+        <span className="min-w-0 flex-1 truncate font-medium font-mono text-xs text-muted-foreground">
           {base ? base.name : "Пакеты SAP"}
         </span>
         <SapIconButton
@@ -238,7 +238,7 @@ export function RepositoryPackagesTab({
         />
       </div>
 
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-1">
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-0.5">
         <PackageLevel
           depth={0}
           listings={listings}
@@ -344,8 +344,8 @@ function PackageLevel({
             <div className="min-w-0" key={`${depth}:${entryKey}`}>
               <div
                 className={[
-                  "flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5",
-                  selected ? "bg-accent" : "hover:bg-accent/60",
+                  "flex min-h-7 min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors",
+                  selected ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
                 ].join(" ")}
               >
                 {expandable ? (
@@ -372,7 +372,9 @@ function PackageLevel({
                 >
                   <SapObjectIcon type={entry.type} />
                   <span className="min-w-0 truncate font-mono text-xs">{entry.name}</span>
-                  <span className="shrink-0 text-muted-foreground text-2xs">{entry.type}</span>
+                  <span className="shrink-0 font-mono text-muted-foreground text-2xs">
+                    {entry.type}
+                  </span>
                   {entry.description ? (
                     <span className="min-w-0 truncate text-muted-foreground text-2xs">
                       {entry.description}
@@ -391,7 +393,7 @@ function PackageLevel({
                 ) : null}
               </div>
               {expanded ? (
-                <div className="ml-4 border-border/64 border-l pl-1">
+                <div className="ml-3.5 border-border/50 border-l pl-1.5">
                   <PackageLevel
                     depth={depth + 1}
                     listings={listings}

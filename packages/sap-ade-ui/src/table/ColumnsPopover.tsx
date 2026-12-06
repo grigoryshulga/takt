@@ -30,7 +30,7 @@ export function ColumnsPopover({
         {`Столбцы (${columns.length})`}
       </SapButton>
       {open ? (
-        <div className="absolute right-0 z-30 mt-1 max-h-72 w-56 overflow-y-auto scrollbar-gutter-both rounded-lg border border-border bg-popover p-1.5 shadow-md">
+        <div className="dropdown-glass absolute right-0 z-30 mt-1 max-h-72 w-56 overflow-y-auto scrollbar-gutter-both rounded-xl border border-border/60 p-1.5 shadow-lg">
           <div className="flex min-w-0 flex-col gap-0.5">
             {fields.map((field) => {
               const name = field.fieldname;
@@ -38,12 +38,12 @@ export function ColumnsPopover({
               const disableUncheck = checked && columns.length <= 1;
               return (
                 <label
-                  className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 hover:bg-accent/60"
+                  className="flex min-h-6 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-accent/60"
                   key={name}
                 >
                   <input
                     checked={checked}
-                    className="size-3.5 shrink-0 rounded border-input accent-primary"
+                    className="size-3.5 shrink-0 rounded-[.25rem] border border-input accent-primary"
                     disabled={disableUncheck}
                     onChange={(event) => onToggle(name, event.currentTarget.checked)}
                     type="checkbox"
@@ -59,9 +59,9 @@ export function ColumnsPopover({
             })}
           </div>
           {fields.length === 0 ? (
-            <p className="px-1 py-1 text-muted-foreground text-2xs">Полей нет.</p>
+            <p className="px-1.5 py-1 text-muted-foreground text-2xs">Полей нет.</p>
           ) : null}
-          <p className="mt-1 border-border/64 border-t px-1 pt-1 text-muted-foreground text-2xs">
+          <p className="mt-1 border-border/50 border-t px-1.5 pt-1 text-muted-foreground text-2xs">
             Минимум один столбец
           </p>
         </div>

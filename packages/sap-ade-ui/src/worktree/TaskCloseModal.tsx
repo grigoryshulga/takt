@@ -272,7 +272,7 @@ export function TaskCloseModal({
                 </SapButton>
               ) : null}
             </div>
-            <pre className="max-h-[50dvh] overflow-auto scrollbar-gutter-both rounded-md bg-code p-2 font-mono text-2xs">
+            <pre className="max-h-[50dvh] overflow-auto scrollbar-gutter-both rounded-lg border border-border/60 bg-code p-2.5 font-mono text-2xs">
               {document.markdown ?? "Markdown недоступен."}
             </pre>
           </>
@@ -280,13 +280,13 @@ export function TaskCloseModal({
           <>
             {preview ? (
               <>
-                <ul className="flex flex-col gap-1">
+                <ul className="divide-y divide-border/50 rounded-xl border border-border/60 bg-card/40">
                   {outcomes.map((outcome) => (
                     <li
-                      className="flex min-w-0 flex-col"
+                      className="flex min-w-0 flex-col px-2.5 py-1.5"
                       key={`${outcome.objectType}:${outcome.objectName}`}
                     >
-                      <span className="truncate text-xs">
+                      <span className="truncate font-mono text-xs">
                         {outcome.objectType} {outcome.objectName}
                       </span>
                       <span className="text-2xs text-muted-foreground">
@@ -349,18 +349,18 @@ export function TaskCloseModal({
         ) : (
           <>
             {receipts.length ? (
-              <ul className="flex flex-col gap-1">
+              <ul className="flex flex-col gap-0.5">
                 {receipts.map((receipt) => (
                   <li key={receipt.id}>
                     <button
-                      className="flex w-full min-w-0 flex-col rounded-md px-1.5 py-1 text-left hover:bg-accent/60"
+                      className="flex min-h-7 w-full min-w-0 cursor-pointer flex-col rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent/60"
                       onClick={() => void openReceipt(receipt)}
                       type="button"
                     >
-                      <span className="truncate text-xs">
+                      <span className="truncate font-mono font-medium text-xs">
                         {receipt.jiraKey ?? receipt.workspaceId}
                       </span>
-                      <span className="text-2xs text-muted-foreground">
+                      <span className="text-2xs text-muted-foreground tabular-nums">
                         {receipt.outcomes.length} записей ·{" "}
                         {relativeTimeRu(Date.parse(receipt.createdAt))}
                       </span>

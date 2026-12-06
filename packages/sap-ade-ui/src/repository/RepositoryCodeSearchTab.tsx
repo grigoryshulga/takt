@@ -7,7 +7,7 @@ import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCollapsible } from "../core/ui/SapCollapsible";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
-import { SapInput } from "../core/ui/SapInput";
+import { SapInput, SapSearchInput } from "../core/ui/SapInput";
 import { SapSelect } from "../core/ui/SapSelect";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { SapSwitch } from "../core/ui/SapCheckbox";
@@ -198,9 +198,9 @@ export function RepositoryCodeSearchTab({
           void find();
         }}
       >
-        <SapInput
+        <SapSearchInput
           aria-label="Строка в исходниках SAP"
-          className="min-w-0 flex-1"
+          className="h-7 min-w-0 flex-1 rounded-md text-xs sm:h-7"
           maxLength={512}
           onChange={(event) => setQuery(event.currentTarget.value)}
           placeholder="Строка или выражение в исходниках SAP"
@@ -208,6 +208,7 @@ export function RepositoryCodeSearchTab({
         />
         <SapButton
           disabled={!query.trim() || packages.length === 0}
+          size="sm"
           type="submit"
           variant="default"
         >
@@ -240,7 +241,7 @@ export function RepositoryCodeSearchTab({
       <div className="flex min-w-0 items-center gap-1.5">
         <SapInput
           aria-label="Пакет SAP"
-          className="min-w-0 flex-1"
+          className="h-7 min-w-0 flex-1 rounded-md font-mono text-xs sm:h-7"
           maxLength={30}
           onChange={(event) => setDraft(event.currentTarget.value)}
           onKeyDown={(event) => {
@@ -320,13 +321,15 @@ export function RepositoryCodeSearchTab({
             return (
               <div
                 className={[
-                  "min-w-0 rounded-lg border px-2 py-1.5",
-                  isSelected ? "border-primary/40 bg-accent/40" : "border-border bg-card",
+                  "min-w-0 rounded-xl border px-2.5 py-2 transition-colors",
+                  isSelected
+                    ? "border-primary/40 bg-accent/50"
+                    : "border-border/60 bg-card/40 dark:bg-card",
                 ].join(" ")}
                 key={group.key}
               >
                 <button
-                  className="flex min-w-0 w-full cursor-pointer items-center gap-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="flex min-h-6 w-full min-w-0 cursor-pointer items-center gap-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   onClick={() => {
                     setSelectedKey(group.key);
                     setCheckout(null);
@@ -335,17 +338,19 @@ export function RepositoryCodeSearchTab({
                   type="button"
                 >
                   <SapObjectIcon type={group.objectType} />
-                  <span className="min-w-0 truncate font-mono text-xs">{group.objectName}</span>
-                  <span className="shrink-0 text-muted-foreground text-2xs">
+                  <span className="min-w-0 truncate font-medium font-mono text-xs">
+                    {group.objectName}
+                  </span>
+                  <span className="shrink-0 font-mono text-muted-foreground text-2xs">
                     {group.objectType}
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-muted-foreground text-2xs">
+                  <span className="min-w-0 flex-1 truncate text-right text-muted-foreground text-2xs tabular-nums">
                     {group.matches.length > 1
                       ? `${group.matches.length} совпадений`
                       : "1 совпадение"}
                   </span>
                 </button>
-                <div className="mt-1 flex min-w-0 flex-col gap-0.5">
+                <div className="mt-1.5 flex min-w-0 flex-col gap-0.5 rounded-lg border border-border/50 bg-code p-1.5">
                   {group.matches.slice(0, 10).map((match) => {
                     const line =
                       match.lineNumber ??
@@ -355,15 +360,17 @@ export function RepositoryCodeSearchTab({
                         className="flex min-w-0 items-baseline gap-2 font-mono text-2xs"
                         key={`${group.key}:${String(line ?? "x")}:${String(match.text ?? "").slice(0, 48)}`}
                       >
-                        <span className="shrink-0 text-muted-foreground tabular-nums">
+                        <span className="w-7 shrink-0 text-right text-muted-foreground tabular-nums">
                           {line ?? "-"}
                         </span>
-                        <span className="min-w-0 truncate">{String(match.text ?? "").trim()}</span>
+                        <span className="min-w-0 truncate text-foreground">
+                          {String(match.text ?? "").trim()}
+                        </span>
                       </div>
                     );
                   })}
                   {group.matches.length > 10 ? (
-                    <span className="text-muted-foreground text-2xs">
+                    <span className="pl-9 text-muted-foreground text-2xs tabular-nums">
                       {`Ещё ${group.matches.length - 10} совпадений`}
                     </span>
                   ) : null}
@@ -399,7 +406,7 @@ export function RepositoryCodeSearchTab({
       </div>
 
       {selected ? (
-        <div className="flex shrink-0 items-center justify-end gap-1.5 border-border/64 border-t pt-2">
+        <div className="flex shrink-0 items-center justify-end gap-1.5 border-border/60 border-t pt-2">
           <SapButton
             disabled={Boolean(checkingOut)}
             onClick={() => void checkoutGroup(selected)}

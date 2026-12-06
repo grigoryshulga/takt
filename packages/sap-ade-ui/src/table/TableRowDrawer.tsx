@@ -40,38 +40,37 @@ export function TableRowDrawer({ snapshot, row, onClose }: TableRowDrawerProps) 
   };
 
   return (
-    <aside className="flex min-h-0 w-[46%] min-w-0 shrink-0 flex-col gap-1.5 border-border/64 border-l pl-2">
+    <aside className="flex max-h-[45%] min-h-0 min-w-0 shrink-0 flex-col gap-2 border-border/60 border-t bg-card/80 p-3 surface-glass">
       <div className="flex min-w-0 items-center gap-1.5">
-        <span className="font-medium text-xs">Строка</span>
-        <span className="min-w-0 flex-1 truncate text-muted-foreground text-2xs">
+        <span className="font-semibold text-xs">Строка</span>
+        <span className="min-w-0 flex-1 truncate text-muted-foreground text-2xs tabular-nums">
           {fields.length > 0 ? `${fields.length} полей` : ""}
         </span>
-        <SapIconButton icon={XIcon} label="Закрыть строку" onClick={onClose} size="icon-sm" />
+        <div className="flex shrink-0 items-center gap-1">
+          <SapButton onClick={() => void copyAbap()} size="xs" variant="ghost">
+            <BracesIcon aria-hidden />
+            {copiedKind === "abap" ? "ABAP скопирован" : "ABAP VALUE"}
+          </SapButton>
+          <SapButton onClick={() => void copyTsv()} size="xs" variant="outline">
+            {copiedKind === "tsv" ? "Строка скопирована" : "Копировать TSV"}
+          </SapButton>
+          <SapIconButton icon={XIcon} label="Закрыть строку" onClick={onClose} size="icon-sm" />
+        </div>
       </div>
 
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-1">
-        <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1">
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-0.5">
+        <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
           {fields.map((field) => (
             <div className="contents" key={field.fieldname}>
               <dt className="min-w-0 truncate font-mono text-muted-foreground text-2xs">
                 {field.fieldname}
               </dt>
-              <dd className="min-w-0 break-words font-mono text-2xs">
-                {cellText(row[field.fieldname])}
+              <dd className="min-w-0 break-words font-mono text-2xs tabular-nums">
+                {cellText(row[field.fieldname]) || "-"}
               </dd>
             </div>
           ))}
         </dl>
-      </div>
-
-      <div className="flex min-w-0 items-center justify-end gap-1">
-        <SapButton onClick={() => void copyAbap()} size="xs" variant="ghost">
-          <BracesIcon aria-hidden />
-          {copiedKind === "abap" ? "ABAP скопирован" : "ABAP VALUE"}
-        </SapButton>
-        <SapButton onClick={() => void copyTsv()} size="xs" variant="outline">
-          {copiedKind === "tsv" ? "Строка скопирована" : "Копировать TSV"}
-        </SapButton>
       </div>
     </aside>
   );
