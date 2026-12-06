@@ -1,0 +1,110 @@
+import type { SapApiClient, SapConnectionConfig } from "./sapApiClient";
+import type { OperationsTab } from "./sapStore";
+import type {
+  AttachableWorktree,
+  DiffSnapshotPayload,
+  InspectorViewDocument,
+  MainTab,
+  TableViewDocument,
+  TargetProfile,
+  Workspace,
+} from "./models";
+
+export interface SapUiNotification {
+  readonly title: string;
+  readonly body?: string | undefined;
+  readonly tone?: "info" | "warning" | "error" | "success" | undefined;
+}
+
+export interface SapLaneNavigation {
+  openDiff(payload: DiffSnapshotPayload): void;
+  openInspector(document: InspectorViewDocument): void;
+  openTable(document: TableViewDocument): void;
+  openHistory(target: { readonly type: string; readonly name: string }): void;
+  openObjectDefinition(target: { readonly type: string; readonly name: string }): void;
+  openWorktreeTab(tab: MainTab, filterObject?: string | undefined): void;
+  openOperations(tab?: OperationsTab | undefined): void;
+  openRepository(initialQuery?: string | undefined): void;
+  openLocalFile(relativePath: string, line?: number | undefined): void;
+  openSettings(opts?: {
+    readonly profileId?: string | undefined;
+    readonly create?: boolean | undefined;
+  }): void;
+  insertChatReference(text: string): void;
+  requestMaximize(maximized: boolean): void;
+  setTaskCloseMode(mode: "close" | "history" | null): void;
+  refreshShellMetrics(): Promise<void>;
+}
+
+export interface SapLaneCommonProps {
+  readonly workspaceId: string;
+  readonly workspace: Workspace | null;
+  readonly attachable: AttachableWorktree | null;
+  readonly client: SapApiClient;
+  readonly nav: SapLaneNavigation;
+  readonly visible: boolean;
+}
+
+export interface SapWorktreePaneProps extends SapLaneCommonProps {
+  readonly activeTab: MainTab;
+  readonly objectFilter: string;
+  readonly taskCloseMode: "close" | "history" | null;
+}
+
+export interface SapOperationsPaneProps extends SapLaneCommonProps {
+  readonly initialTab?: OperationsTab | undefined;
+}
+
+export interface SapRepositoryPaneProps extends SapLaneCommonProps {
+  readonly initialQuery?: string | undefined;
+  readonly inspectObject?: { readonly type: string; readonly name: string } | null | undefined;
+}
+
+export interface SapDiffPaneProps {
+  readonly workspaceId: string;
+  readonly payload: DiffSnapshotPayload | null;
+  readonly client: SapApiClient;
+  readonly nav: SapLaneNavigation;
+  readonly visible: boolean;
+  readonly onDecisionSettled?: (() => void) | undefined;
+}
+
+export interface SapInspectorPaneProps {
+  readonly workspaceId: string;
+  readonly document: InspectorViewDocument | null;
+  readonly client: SapApiClient;
+  readonly nav: SapLaneNavigation;
+  readonly visible?: boolean | undefined;
+}
+
+export interface SapTablePaneProps {
+  readonly workspaceId: string;
+  readonly document: TableViewDocument | null;
+  readonly client: SapApiClient;
+  readonly nav: SapLaneNavigation;
+  readonly visible?: boolean | undefined;
+}
+
+export interface ObjectHistoryModalProps {
+  readonly workspaceId: string;
+  readonly target: { readonly type: string; readonly name: string } | null;
+  readonly profile?: TargetProfile | undefined;
+  readonly client: SapApiClient;
+  readonly nav: SapLaneNavigation;
+  readonly onClose: () => void;
+}
+
+export interface SapSettingsPageProps {
+  readonly connection: SapConnectionConfig;
+  readonly activeWorkspaceId?: string | null | undefined;
+  readonly initialProfileId?: string | undefined;
+  readonly initialCreateProfile?: boolean | undefined;
+  readonly onNotify?: ((notification: SapUiNotification) => void) | undefined;
+}
+
+export type SapWorktreeLaneProps = SapWorktreePaneProps;
+export type SapOperationsLaneProps = SapOperationsPaneProps;
+export type SapRepositoryLaneProps = SapRepositoryPaneProps;
+export type SapDiffViewProps = SapDiffPaneProps;
+export type SapInspectorViewProps = SapInspectorPaneProps;
+export type SapTableViewProps = SapTablePaneProps;
