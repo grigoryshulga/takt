@@ -1,0 +1,349 @@
+import { ArrowLeftIcon, InfoIcon, XIcon } from "lucide-react";
+import { useEffect, useState } from "react";
+import type { SapApiClient } from "../core/sapApiClient";
+import { objectTypeName, typedField, type TableField } from "../core/models";
+import type { SapMessageEntry, SapObjectDetails } from "../core/sapRpcTypes";
+import { SapAlert } from "../core/ui/SapAlert";
+import { SapBadge } from "../core/ui/SapBadge";
+import { SapButton } from "../core/ui/SapButton";
+import { SapEmptyState } from "../core/ui/SapEmptyState";
+import { SapInput } from "../core/ui/SapInput";
+import { SapObjectIcon } from "../core/ui/SapObjectIcon";
+import { SapPagination } from "../core/ui/SapPagination";
+import { SapSelect } from "../core/ui/SapSelect";
+import { SapSkeleton } from "../core/ui/SapSkeleton";
+
+const definitionPageSize = 30;
+
+const languageOptions = [
+  { value: "R", label: "Русский (R)" },
+  { value: "E", label: "Английский (E)" },
+  { value: "custom", label: "Другой код SAP" },
+];
+
+export interface ObjectDefinitionViewProps {
+  readonly workspaceId: string;
+  readonly client: SapApiClient;
+  readonly target: { readonly type: string; readonly name: string };
+  readonly onClose: () => void;
+}
+
+function errorText(cause: unknown): string {
+  return cause instanceof Error && cause.message
+    ? cause.message
+    : "Не удалось прочитать определение объекта SAP.";
+}
+
+function matchesField(field: TableField, query: string): boolean {
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return true;
+  return `${field.fieldname} ${field.datatype ?? ""} ${field.domname ?? ""} ${field.description ?? ""}`
+    .toLocaleLowerCase()
+    .includes(needle);
+}
+
+function matchesMessage(message: SapMessageEntry, query: string): boolean {
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return true;
+  return `${message.number} ${message.text}`.toLocaleLowerCase().includes(needle);
+}
+
+export function ObjectDefinitionView(props: ObjectDefinitionViewProps) {
+  const [language, setLanguage] = useState("R");
+  const [nonce, setNonce] = useState(0);
+  return (
+    <DefinitionBody
+      client={props.client}
+      key={`${nonce}:${language}`}
+      language={language}
+      onClose={props.onClose}
+      onLanguageChange={setLanguage}
+      onReload={() => setNonce((value) => value + 1)}
+      target={props.target}
+      workspaceId={props.workspaceId}
+    />
+  );
+}
+
+interface DefinitionBodyProps extends ObjectDefinitionViewProps {
+  readonly language: string;
+  readonly onLanguageChange: (language: string) => void;
+  readonly onReload: () => void;
+}
+
+function DefinitionBody({
+  workspaceId,
+  client,
+  target,
+  onClose,
+  language,
+  onLanguageChange,
+  onReload,
+}: DefinitionBodyProps) {
+  const { type: objectType, name: objectName } = target;
+  const isMessageClass = objectType === "MSAG";
+  const requestedLanguage = isMessageClass ? language : undefined;
+  const validLanguage = requestedLanguage === undefined || /^[A-Z0-9]$/.test(requestedLanguage);
+  const languageMode = language === "R" || language === "E" ? language : "custom";
+  const [details, setDetails] = useState<SapObjectDetails | null>(null);
+  const [pending, setPending] = useState(validLanguage);
+  const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
+  const [layout, setLayout] = useState<"table" | "kv">("table");
+  const [offset, setOffset] = useState(0);
+  const [languageDraft, setLanguageDraft] = useState(language);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the SAP dictionary definition for the inspected object from the RPC service
+  useEffect(() => {
+    if (!validLanguage) return;
+    let active = true;
+    void client
+      .request(
+        "sap.objectDetails",
+        {
+          workspaceId,
+          type: objectType,
+          name: objectName,
+          ...(requestedLanguage !== undefined ? { language: requestedLanguage } : {}),
+        },
+        { timeoutMs: 60_000, caller: { surface: "panel", contributionId: "repository" } },
+      )
+      .then((data) => {
+        if (!active) return;
+        setDetails(data);
+        setPending(false);
+      })
+      .catch((cause: unknown) => {
+        if (!active) return;
+        setDetails(null);
+        setError(errorText(cause));
+        setPending(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [client, workspaceId, objectType, objectName, requestedLanguage, validLanguage]);
+
+  const fields = details?.fields ?? [];
+  const messages = details?.messages ?? [];
+  const filteredFields = fields.filter((field) => matchesField(field, filter));
+  const filteredMessages = messages.filter((message) => matchesMessage(message, filter));
+  const total = isMessageClass ? filteredMessages.length : filteredFields.length;
+  const pageCount = Math.max(1, Math.ceil(total / definitionPageSize));
+  const safeOffset = Math.min(offset, (pageCount - 1) * definitionPageSize);
+  const visibleFields = filteredFields.slice(safeOffset, safeOffset + definitionPageSize);
+  const visibleMessages = filteredMessages.slice(safeOffset, safeOffset + definitionPageSize);
+  const typeName = objectTypeName(details?.type ?? objectType) ?? "Объект SAP";
+  const draftValid = /^[A-Z0-9]$/.test(languageDraft);
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <SapButton onClick={onClose} size="xs" variant="ghost">
+          <ArrowLeftIcon aria-hidden />
+          Назад
+        </SapButton>
+        <SapObjectIcon type={details?.type ?? objectType} />
+        <SapBadge variant="outline">{details?.type ?? objectType}</SapBadge>
+        <span className="min-w-0 truncate font-mono font-semibold text-xs">{objectName}</span>
+        <span className="min-w-0 flex-1 truncate text-muted-foreground text-2xs">{typeName}</span>
+        <SapButton
+          aria-label="Закрыть определение"
+          onClick={onClose}
+          size="icon-sm"
+          variant="ghost"
+        >
+          <XIcon aria-hidden />
+        </SapButton>
+      </div>
+
+      {details?.description ? (
+        <p className="text-muted-foreground text-xs">{details.description}</p>
+      ) : null}
+
+      {isMessageClass ? (
+        <div className="flex min-w-0 flex-wrap items-end gap-2">
+          <SapSelect
+            ariaLabel="Язык сообщений"
+            className="w-44"
+            onValueChange={(value) => {
+              if (value === "custom") {
+                onLanguageChange("");
+                return;
+              }
+              onLanguageChange(value);
+            }}
+            options={languageOptions}
+            value={languageMode}
+          />
+          {languageMode === "custom" ? (
+            <>
+              <SapInput
+                aria-label="Код языка SAP"
+                className="w-20"
+                maxLength={1}
+                onChange={(event) => setLanguageDraft(event.currentTarget.value.toUpperCase())}
+                placeholder="E"
+                value={languageDraft}
+              />
+              <SapButton
+                disabled={!draftValid || pending}
+                onClick={() => onLanguageChange(languageDraft)}
+                size="sm"
+                variant="outline"
+              >
+                Загрузить сообщения
+              </SapButton>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+
+      {pending ? <SapSkeleton className="h-3 w-44" label="Читаем определение из SAP" /> : null}
+
+      {error ? (
+        <SapAlert
+          action={
+            <SapButton onClick={onReload} size="xs" variant="outline">
+              Повторить
+            </SapButton>
+          }
+          title="Не удалось прочитать объект"
+          tone="danger"
+        >
+          {error}
+        </SapAlert>
+      ) : null}
+
+      {details && (isMessageClass ? messages.length > 0 : fields.length > 0) ? (
+        <SapInput
+          aria-label={isMessageClass ? "Поиск по сообщениям" : "Поиск по полям"}
+          onChange={(event) => {
+            setFilter(event.currentTarget.value);
+            setOffset(0);
+          }}
+          placeholder={isMessageClass ? "Поиск по сообщениям" : "Поиск по полям"}
+          type="search"
+          value={filter}
+        />
+      ) : null}
+
+      {details && !isMessageClass && fields.length > 0 ? (
+        <div className="flex min-w-0 items-center justify-end gap-1">
+          <SapButton
+            onClick={() => setLayout(layout === "table" ? "kv" : "table")}
+            size="xs"
+            variant="ghost"
+          >
+            {layout === "table" ? "Ключ-значение" : "Таблица"}
+          </SapButton>
+        </div>
+      ) : null}
+
+      <div className="min-h-0 min-w-0 flex-1 overflow-auto scrollbar-gutter-both">
+        {isMessageClass ? (
+          visibleMessages.length > 0 ? (
+            <div className="flex min-w-0 flex-col gap-1">
+              {visibleMessages.map((message) => (
+                <div className="flex min-w-0 items-baseline gap-2" key={message.number}>
+                  <span className="shrink-0 font-mono font-semibold text-xs">{message.number}</span>
+                  <span className="min-w-0 text-xs">{message.text}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <SapEmptyState
+              compact
+              description={
+                details
+                  ? "На выбранном языке сообщений нет."
+                  : "Определение класса сообщений ещё не загружено."
+              }
+              icon={InfoIcon}
+              title="Сообщений нет"
+            />
+          )
+        ) : visibleFields.length === 0 ? (
+          <SapEmptyState
+            compact
+            description={
+              details
+                ? "В определении нет полей или фильтр ничего не нашёл."
+                : "Определение объекта ещё не загружено."
+            }
+            title="Полей нет"
+          />
+        ) : layout === "table" ? (
+          <table className="w-full border-collapse text-xs">
+            <thead className="sticky top-0 bg-card text-left text-muted-foreground text-2xs">
+              <tr>
+                <th className="px-1.5 py-1 font-medium">Поле</th>
+                <th className="px-1.5 py-1 font-medium">Тип</th>
+                <th className="px-1.5 py-1 font-medium">Домен</th>
+                <th className="px-1.5 py-1 font-medium">Описание</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleFields.map((field) => (
+                <tr className="border-border/64 border-t" key={field.fieldname}>
+                  <td className="px-1.5 py-1 font-mono">
+                    {field.keyflag === "X" ? (
+                      <span aria-label="Ключевое поле" className="mr-1 text-warning-foreground">
+                        ★
+                      </span>
+                    ) : null}
+                    {field.fieldname}
+                  </td>
+                  <td className="px-1.5 py-1 font-mono text-muted-foreground">
+                    {typedField(field)}
+                  </td>
+                  <td className="px-1.5 py-1 font-mono text-muted-foreground">
+                    {field.domname || "-"}
+                  </td>
+                  <td className="px-1.5 py-1">{field.description || "-"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <div className="flex min-w-0 flex-col gap-2">
+            {visibleFields.map((field) => (
+              <div
+                className="min-w-0 rounded-md border border-border/64 p-1.5"
+                key={field.fieldname}
+              >
+                <div className="flex min-w-0 items-baseline gap-2">
+                  <span className="font-mono font-semibold text-xs">{field.fieldname}</span>
+                  <span className="font-mono text-muted-foreground text-2xs">
+                    {typedField(field)}
+                  </span>
+                  {field.keyflag === "X" ? (
+                    <span className="text-warning-foreground text-2xs">★ ключ</span>
+                  ) : null}
+                </div>
+                {field.description ? (
+                  <p className="mt-0.5 text-muted-foreground text-2xs">{field.description}</p>
+                ) : null}
+                {field.domname ? (
+                  <p className="mt-0.5 font-mono text-muted-foreground text-2xs">
+                    {`Домен ${field.domname}`}
+                  </p>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {total > definitionPageSize ? (
+        <SapPagination
+          onPageChange={(page) => setOffset(page * definitionPageSize)}
+          page={Math.floor(safeOffset / definitionPageSize)}
+          pageCount={pageCount}
+          pageSize={definitionPageSize}
+          total={total}
+        />
+      ) : null}
+    </div>
+  );
+}
