@@ -268,7 +268,7 @@ export function TaskCloseModal({
   });
 
   const postToJira = async () => {
-    if (!receipt?.markdown || !targetJiraKey || postingJira) return;
+    if (mode !== "close" || !receipt?.markdown || !targetJiraKey || postingJira) return;
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -382,7 +382,7 @@ export function TaskCloseModal({
                 <DownloadIcon aria-hidden />
                 Сохранить .md
               </SapButton>
-              {receipt.markdown && targetJiraKey ? (
+              {mode === "close" && receipt.markdown && targetJiraKey ? (
                 <SapButton
                   disabled={postingJira || busy || jiraPosted === targetJiraKey}
                   loading={postingJira}

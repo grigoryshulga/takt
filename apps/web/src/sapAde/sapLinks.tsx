@@ -3,6 +3,8 @@ import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   createSapApiClient,
   loadDiffSnapshotPayload,
+  normalizeInspectorDocument,
+  normalizeTableDocument,
   useSapStore,
   type DiffSnapshotPayload,
   type InspectorViewDocument,
@@ -324,12 +326,14 @@ function toDiffSnapshotPayload(
   };
 }
 
-function isInspectorDocument(value: unknown): value is InspectorViewDocument {
-  return typeof value === "object" && value !== null && "viewKind" in value;
+function isInspectorDocument(value: unknown): value is Partial<InspectorViewDocument> {
+  return typeof value === "object" && value !== null && ("viewKind" in value || "kind" in value);
 }
 
-function isTableDocument(value: unknown): value is TableViewDocument {
-  return typeof value === "object" && value !== null && "tableName" in value;
+function isTableDocument(
+  value: unknown,
+): value is Partial<TableViewDocument> & { readonly table?: string | undefined } {
+  return typeof value === "object" && value !== null && ("tableName" in value || "table" in value);
 }
 
 async function resolveDiffFromOpened(
@@ -521,10 +525,10 @@ export async function dispatchSapLink(
               { caller: makeCaller("repository", "panel") },
             );
             if (isInspectorDocument(opened.document)) {
-              store.openInspector(workspaceId, {
-                ...opened.document,
-                ...(opened.viewId ? { viewId: opened.viewId } : {}),
-              });
+              store.openInspector(
+                workspaceId,
+                normalizeInspectorDocument(opened.document, opened.viewId),
+              );
               return;
             }
             if (opened.viewId) return;
@@ -588,12 +592,12 @@ export async function dispatchSapLink(
           { caller: makeCaller("repository", "panel") },
         );
         if (isTableDocument(opened.document)) {
-          const nextDoc = {
-            ...opened.document,
-            tableName: opened.document.tableName || parsed.table,
-            ...(opened.viewId ? { viewId: opened.viewId } : {}),
+          const normalized = normalizeTableDocument(opened.document, opened.viewId);
+          const nextDoc: TableViewDocument = {
+            ...normalized,
+            tableName: normalized.tableName || parsed.table,
             ...(parsed.where ? { where: parsed.where } : {}),
-          } as TableViewDocument;
+          };
           store.openTable(workspaceId, nextDoc);
           return;
         }
@@ -652,10 +656,10 @@ export async function dispatchSapLink(
             { caller: makeCaller("repository", "panel") },
           );
           if (isInspectorDocument(opened.document)) {
-            store.openInspector(workspaceId, {
-              ...opened.document,
-              ...(opened.viewId ? { viewId: opened.viewId } : {}),
-            });
+            store.openInspector(
+              workspaceId,
+              normalizeInspectorDocument(opened.document, opened.viewId),
+            );
             return;
           }
           if (opened.viewId) return;
@@ -680,10 +684,10 @@ export async function dispatchSapLink(
             { caller: makeCaller("repository", "panel") },
           );
           if (isInspectorDocument(opened.document)) {
-            store.openInspector(workspaceId, {
-              ...opened.document,
-              ...(opened.viewId ? { viewId: opened.viewId } : {}),
-            });
+            store.openInspector(
+              workspaceId,
+              normalizeInspectorDocument(opened.document, opened.viewId),
+            );
             return;
           }
           if (opened.viewId) return;
@@ -730,10 +734,10 @@ export async function dispatchSapLink(
             { caller: makeCaller("repository", "panel") },
           );
           if (isInspectorDocument(opened.document)) {
-            store.openInspector(workspaceId, {
-              ...opened.document,
-              ...(opened.viewId ? { viewId: opened.viewId } : {}),
-            });
+            store.openInspector(
+              workspaceId,
+              normalizeInspectorDocument(opened.document, opened.viewId),
+            );
             return;
           }
           if (opened.viewId) return;

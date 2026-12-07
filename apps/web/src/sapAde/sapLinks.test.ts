@@ -288,7 +288,10 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
           return {
             viewId: "view-vbak-1",
             document: {
-              tableName: "VBAK",
+              version: 1,
+              editorId: "sap-table",
+              kind: "table",
+              table: "VBAK",
               data: { fields: ["VBELN", "KUNNR"], rows: [{ VBELN: "0001", KUNNR: "C100" }] },
             },
           };
@@ -349,6 +352,64 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
       request: vi.fn(async (method: string, params: unknown, options: unknown) => {
         calls.push({ method, params, options });
         if (method === "sap.view.openInspector") {
+          const req = params as { kind: string; name: string; objectType?: string };
+          if (req.kind === "fm") {
+            return {
+              viewId: "view-fm-1",
+              document: {
+                version: 1,
+                editorId: "sap-inspect",
+                kind: "fm",
+                objectName: req.name,
+                objectType: "FUNCTION",
+                fm: {
+                  functionName: req.name,
+                  interface: { importing: [{ name: "IV_ID", type: "STRING" }] },
+                },
+              },
+            };
+          }
+          if (req.kind === "unit") {
+            return {
+              viewId: "view-unit-1",
+              document: {
+                version: 1,
+                editorId: "sap-inspect",
+                kind: "unit",
+                objectName: req.name,
+                objectType: req.objectType ?? "CLAS",
+                unit: { passed: true, testsFound: true, failureCount: 0, tests: [] },
+              },
+            };
+          }
+          if (req.kind === "class") {
+            return {
+              viewId: "view-class-1",
+              document: {
+                version: 1,
+                editorId: "sap-inspect",
+                kind: "class",
+                objectName: req.name,
+                objectType: req.objectType ?? "CLAS",
+                overview: { name: req.name, methods: [] },
+              },
+            };
+          }
+          if (req.kind === "whereUsed") {
+            return {
+              viewId: "view-wu-1",
+              document: {
+                version: 1,
+                editorId: "sap-inspect",
+                kind: "whereUsed",
+                objectName: req.name,
+                objectType: req.objectType ?? "CLAS",
+                whereUsed: {
+                  hits: [{ objectType: "PROG", objectName: "ZREPORT_1" }],
+                },
+              },
+            };
+          }
           return { viewId: "view-insp-1" };
         }
         if (method === "sap.openLocal") {
@@ -373,7 +434,50 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
     };
 
     await dispatchSapLink(parseSapUri("sap://fm//SCWM/PACK_READ")!, ctx);
+    let slice = useSapStore.getState().byWorkspaceId["ws-core"];
+    expect(slice?.activeSurface).toBe("inspector");
+    expect(slice?.activeInspector).toMatchObject({
+      viewId: "view-fm-1",
+      viewKind: "fm",
+      objectName: "/SCWM/PACK_READ",
+      functionName: "/SCWM/PACK_READ",
+      diagnostics: {
+        functionName: "/SCWM/PACK_READ",
+        interface: { importing: [{ name: "IV_ID", type: "STRING" }] },
+      },
+    });
+
     await dispatchSapLink(parseSapUri("sap://unit/CLAS/ZCL_ORDER")!, ctx);
+    slice = useSapStore.getState().byWorkspaceId["ws-core"];
+    expect(slice?.activeSurface).toBe("inspector");
+    expect(slice?.activeInspector).toMatchObject({
+      viewId: "view-unit-1",
+      viewKind: "unit",
+      objectName: "ZCL_ORDER",
+      objectType: "CLAS",
+      unit: { passed: true, testsFound: true, failureCount: 0, tests: [] },
+    });
+
+    await dispatchSapLink(parseSapUri("sap://object/CLAS/ZCL_ORDER")!, ctx);
+    slice = useSapStore.getState().byWorkspaceId["ws-core"];
+    expect(slice?.activeSurface).toBe("inspector");
+    expect(slice?.activeInspector).toMatchObject({
+      viewId: "view-class-1",
+      viewKind: "class",
+      objectName: "ZCL_ORDER",
+      objectType: "CLAS",
+    });
+
+    await dispatchSapLink(parseSapUri("sap://where-used/CLAS/ZCL_ORDER")!, ctx);
+    slice = useSapStore.getState().byWorkspaceId["ws-core"];
+    expect(slice?.activeSurface).toBe("inspector");
+    expect(slice?.activeInspector).toMatchObject({
+      viewId: "view-wu-1",
+      viewKind: "whereUsed",
+      objectName: "ZCL_ORDER",
+      whereUsed: { hits: [{ objectType: "PROG", objectName: "ZREPORT_1" }] },
+    });
+
     await dispatchSapLink(parseSapUri("sap://object/CLAS/ZCL_ORDER?view=source")!, ctx);
     await dispatchSapLink(
       parseSapUri("sap://diff/ZCL_ORDER?kind=object&type=CLAS&name=/SCWM/CL_ORDER")!,
@@ -398,6 +502,40 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
         params: {
           workspaceId: "ws-core",
           kind: "unit",
+          name: "ZCL_ORDER",
+          objectType: "CLAS",
+        },
+        options: {
+          caller: {
+            surface: "panel",
+            contributionId: "repository",
+            workspaceId: "ws-core",
+            threadId,
+          },
+        },
+      },
+      {
+        method: "sap.view.openInspector",
+        params: {
+          workspaceId: "ws-core",
+          kind: "class",
+          name: "ZCL_ORDER",
+          objectType: "CLAS",
+        },
+        options: {
+          caller: {
+            surface: "panel",
+            contributionId: "repository",
+            workspaceId: "ws-core",
+            threadId,
+          },
+        },
+      },
+      {
+        method: "sap.view.openInspector",
+        params: {
+          workspaceId: "ws-core",
+          kind: "whereUsed",
           name: "ZCL_ORDER",
           objectType: "CLAS",
         },
