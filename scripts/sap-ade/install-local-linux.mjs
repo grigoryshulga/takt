@@ -672,7 +672,7 @@ const validateHostGlibcBuild = async ({ stageDistDir, unpackedDir, hostGlibc, ve
   const Effect = await import("effect/Effect");
   const NodeServices = await import("@effect/platform-node/NodeServices");
   await Effect.runPromise(
-    validateLinuxPackagedPayload({ stageDistDir, verbose }).pipe(
+    Effect.scoped(validateLinuxPackagedPayload({ stageDistDir, verbose })).pipe(
       Effect.provide(NodeServices.layer),
     ),
   );
