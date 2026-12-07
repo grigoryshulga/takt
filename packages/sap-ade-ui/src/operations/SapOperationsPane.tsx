@@ -172,7 +172,11 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
           ariaLabel="Операции SAP"
           items={[
             { id: "catalog", label: "Каталог" },
-            { id: "plans", label: "Планы", ...(pendingPlans > 0 ? { badge: pendingPlans } : {}) },
+            {
+              id: "plans",
+              label: "Планы",
+              ...(pendingPlans > 0 ? { badge: pendingPlans, badgeTone: "warning" as const } : {}),
+            },
             { id: "recovery", label: "Восстановление" },
             { id: "bridge", label: "SAP Bridge" },
           ]}

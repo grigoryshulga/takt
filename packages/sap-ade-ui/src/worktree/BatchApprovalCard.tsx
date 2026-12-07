@@ -1,4 +1,5 @@
 import type { Plan, RecoveryReview, TargetProfile } from "../core/models";
+import type { SapOperationProgressEvent } from "../core/sapRpcTypes";
 import {
   asJsonObject,
   batchStepStatus,
@@ -29,6 +30,7 @@ export interface BatchApprovalCardProps {
   readonly proof: ApprovalProof | null;
   readonly busy: boolean;
   readonly submitting?: boolean | undefined;
+  readonly progress?: SapOperationProgressEvent | undefined;
   readonly checked: boolean;
   readonly uncertain?: boolean | undefined;
   readonly orphaned?: boolean | undefined;
@@ -64,6 +66,7 @@ export function BatchApprovalCard({
   proof,
   busy,
   submitting = false,
+  progress,
   checked,
   uncertain = false,
   orphaned = false,
@@ -115,6 +118,20 @@ export function BatchApprovalCard({
       : "";
   const recoverable = !orphaned || routeProven;
   const argsMissing = argsFileMissing(plan, argsFile);
+  const isSubmitting = submitting || progress?.state === "submitting";
+  const progressObject = [progress?.objectType, progress?.objectName].filter(Boolean).join(" ");
+  const submittingDetail = progress
+    ? [
+        progress.totalSteps > 1
+          ? `Шаг ${Math.min(progress.totalSteps, progress.stepIndex + 1)} из ${progress.totalSteps}`
+          : "",
+        progressObject,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : steps.length > 0
+      ? `Шагов: ${steps.length}`
+      : undefined;
 
   return (
     <MrApprovalCard
@@ -186,10 +203,11 @@ export function BatchApprovalCard({
       state={plan.state}
       stats={plan.diffStats}
       submitting={
-        submitting
+        isSubmitting
           ? {
               label: "Выполняется пакетная загрузка в SAP…",
-              detail: steps.length > 0 ? `Шагов: ${steps.length}` : undefined,
+              ...(submittingDetail ? { detail: submittingDetail } : {}),
+              ...(progress ? { pct: progress.pct } : {}),
             }
           : undefined
       }
@@ -215,8 +233,13 @@ export function BatchApprovalCard({
         <SapCollapsible defaultOpen={steps.length <= 4} title={`Состав (${steps.length})`}>
           <ul className="flex flex-col gap-0.5 rounded-md border border-border/50 bg-muted/20 p-1">
             {steps.slice(0, 25).map((step) => {
-              const issue = step.state === "failed_preflight" || step.state === "unknown";
-              const confirmed = step.state === "confirmed";
+              const liveState = progress?.stepStates?.[step.index];
+              const effectiveStep =
+                liveState && liveState !== "running" ? { ...step, state: liveState } : step;
+              const running = liveState === "running";
+              const issue =
+                effectiveStep.state === "failed_preflight" || effectiveStep.state === "unknown";
+              const confirmed = effectiveStep.state === "confirmed";
               return (
                 <li
                   className="flex min-w-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-2xs"
@@ -239,7 +262,7 @@ export function BatchApprovalCard({
                     size="sm"
                     variant={issue ? "warning" : confirmed ? "success" : "outline"}
                   >
-                    {batchStepStatus(step, steps)}
+                    {running ? "Выполняется" : batchStepStatus(effectiveStep, steps)}
                   </SapBadge>
                 </li>
               );

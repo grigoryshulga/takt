@@ -5,6 +5,7 @@ import type {
   SapAdeRpcResponse,
   SapAdeWsServerFrame,
   SapCallerContext,
+  SapOperationProgressEvent,
   SapRpcMethodMap,
   SapServerEvent,
 } from "./sapRpcTypes";
@@ -200,6 +201,69 @@ function parseServerEvent(frame: SapAdeWsServerFrame): SapServerEvent | null {
         topic: frame.topic,
         ...(workspaceId ? { workspaceId } : {}),
         ...(payload.removed === true ? { removed: true } : {}),
+      };
+    }
+    case "sap.operations.progress": {
+      const workspaceId = asString(payload.workspaceId);
+      const planId = asString(payload.planId);
+      const kind = payload.kind;
+      const phase = payload.phase;
+      const state = payload.state;
+      const stepIndex = asNumber(payload.stepIndex);
+      const totalSteps = asNumber(payload.totalSteps);
+      const pct = asNumber(payload.pct);
+      if (
+        !workspaceId ||
+        !planId ||
+        (kind !== "operation" && kind !== "batch" && kind !== "method" && kind !== "source") ||
+        (phase !== "starting" &&
+          phase !== "step_running" &&
+          phase !== "step_done" &&
+          phase !== "step_failed" &&
+          phase !== "step_unknown" &&
+          phase !== "settled") ||
+        (state !== "submitting" &&
+          state !== "confirmed" &&
+          state !== "partial_stopped" &&
+          state !== "unknown" &&
+          state !== "error") ||
+        stepIndex === undefined ||
+        totalSteps === undefined ||
+        pct === undefined
+      ) {
+        return null;
+      }
+      const objectName = asString(payload.objectName);
+      const objectType = asString(payload.objectType);
+      const stepStates = Array.isArray(payload.stepStates)
+        ? payload.stepStates.filter(
+            (item): item is NonNullable<SapOperationProgressEvent["stepStates"]>[number] =>
+              item === "pending" ||
+              item === "running" ||
+              item === "confirmed" ||
+              item === "failed_preflight" ||
+              item === "unknown" ||
+              item === "unattempted",
+          )
+        : undefined;
+      const task =
+        payload.task === null ? null : typeof payload.task === "string" ? payload.task : undefined;
+      const errorMessage = asString(payload.errorMessage);
+      return {
+        topic: frame.topic,
+        workspaceId,
+        planId,
+        kind,
+        phase,
+        state,
+        stepIndex,
+        totalSteps,
+        pct,
+        ...(objectName ? { objectName } : {}),
+        ...(objectType ? { objectType } : {}),
+        ...(stepStates ? { stepStates } : {}),
+        ...(task !== undefined ? { task } : {}),
+        ...(errorMessage ? { errorMessage } : {}),
       };
     }
     case "sap.binding.changed": {

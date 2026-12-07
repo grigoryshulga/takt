@@ -31,6 +31,8 @@ export interface SapDiffApprovalBarProps {
   readonly outcome: DiffProvenanceOutcome | null;
   readonly status?: DiffProvenanceStatus | undefined;
   readonly busy: boolean;
+  readonly progressPct?: number | undefined;
+  readonly progressLabel?: string | undefined;
   readonly stale: boolean;
   readonly uncertain: boolean;
   readonly onApprove: () => void;
@@ -44,6 +46,8 @@ export function SapDiffApprovalBar({
   outcome,
   status,
   busy,
+  progressPct,
+  progressLabel,
   stale,
   uncertain,
   onApprove,
@@ -75,7 +79,10 @@ export function SapDiffApprovalBar({
         : outcome?.tone === "danger" || status === "error"
           ? "danger"
           : undefined;
-  const showProgress = busy || outcome !== null || status === "error";
+  const liveBusy = busy || (progressPct !== undefined && outcome === null && status !== "error");
+  const barPct = liveBusy ? Math.max(12, Math.min(100, Math.round(progressPct ?? 66))) : 100;
+  const showProgress = liveBusy || outcome !== null || status === "error";
+  const statusText = progressLabel && liveBusy ? progressLabel : message;
 
   return (
     <div
@@ -94,14 +101,13 @@ export function SapDiffApprovalBar({
           aria-label="Ход подтверждения в SAP"
           aria-valuemax={100}
           aria-valuemin={0}
-          aria-valuenow={busy ? 66 : 100}
+          aria-valuenow={barPct}
           className="sap-progress-track absolute inset-x-0 top-0 h-0.5 overflow-hidden bg-border/60"
           role="progressbar"
         >
           <div
             className={cn(
               "sap-progress-fill h-full transition-[width] duration-200 ease-out motion-reduce:transition-none",
-              busy ? "w-2/3 animate-pulse motion-reduce:animate-none" : "w-full",
               progressTone === "success"
                 ? "bg-success"
                 : progressTone === "warning"
@@ -113,6 +119,7 @@ export function SapDiffApprovalBar({
                       : "bg-primary",
             )}
             data-progress-tone={progressTone}
+            style={{ width: `${barPct}%` }}
           />
         </div>
       ) : null}
@@ -214,7 +221,7 @@ export function SapDiffApprovalBar({
                 ) : null}
                 <span className="min-w-0 break-words">{outcome.message}</span>
               </span>
-            ) : message ? (
+            ) : statusText ? (
               <p
                 aria-live="polite"
                 className={cn(
@@ -226,7 +233,7 @@ export function SapDiffApprovalBar({
                       : "text-muted-foreground",
                 )}
               >
-                {message}
+                {statusText}
               </p>
             ) : null}
           </div>

@@ -1,7 +1,15 @@
 import { GitCompareArrowsIcon } from "lucide-react";
-import { useCallback, useMemo, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+} from "react";
 import type { SapDiffPaneProps } from "../core/laneContracts";
 import type { DiffFileEntry } from "../core/models";
+import type { SapOperationProgressEvent } from "../core/sapRpcTypes";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { downloadTextFile } from "../core/ui/fileActions";
@@ -124,9 +132,26 @@ function DiffWorkspace({
   const [collapsedPaths, setCollapsedPaths] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [activeHunk, setActiveHunk] = useState(0);
+  const [liveProgress, setLiveProgress] = useState<SapOperationProgressEvent | null>(null);
   const narrow = useSyncExternalStore(subscribeNarrow, getNarrowSnapshot, () => false);
   const effectiveLayout = narrow ? "unified" : layout;
   const provenance = useDiffProvenance({ client, nav, onDecisionSettled, parsed, workspaceId });
+  const approvalId = parsed.approval?.id;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- streams live SAP operation progress for the active diff approval snapshot
+  useEffect(() => {
+    if (!approvalId) return;
+    return client.subscribeEvents((event) => {
+      if (
+        event.topic !== "sap.operations.progress" ||
+        event.workspaceId !== workspaceId ||
+        event.planId !== approvalId
+      ) {
+        return;
+      }
+      setLiveProgress(event.phase === "settled" && event.state !== "submitting" ? null : event);
+    });
+  }, [approvalId, client, workspaceId]);
 
   const matchingFiles = useMemo(
     () => parsed.files.filter((file) => fileMatchesQuery(file.entry, fileFilter)),
@@ -216,6 +241,20 @@ function DiffWorkspace({
     "Diff SAP";
   const tone = parsed.approval?.environmentTone ?? "neutral";
   const hasMultipleFiles = parsed.files.length > 1;
+  const progressObject = [liveProgress?.objectType, liveProgress?.objectName]
+    .filter(Boolean)
+    .join(" ");
+  const progressLabel =
+    liveProgress?.state === "submitting"
+      ? [
+          liveProgress.totalSteps > 1
+            ? `Шаг ${Math.min(liveProgress.totalSteps, liveProgress.stepIndex + 1)} из ${liveProgress.totalSteps}`
+            : "Выполняется загрузка в SAP…",
+          progressObject,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : undefined;
 
   return (
     <div
@@ -350,6 +389,8 @@ function DiffWorkspace({
           onApprove={provenance.approve}
           onReject={provenance.reject}
           outcome={provenance.outcome}
+          progressLabel={progressLabel}
+          progressPct={liveProgress?.state === "submitting" ? liveProgress.pct : undefined}
           stale={provenance.stale}
           status={provenance.status}
           uncertain={provenance.uncertain}

@@ -63,7 +63,9 @@ export function WorktreeHeader({
             {
               id: "approvals",
               label: "Подтверждения",
-              ...(counts.approvals > 0 ? { badge: counts.approvals } : {}),
+              ...(counts.approvals > 0
+                ? { badge: counts.approvals, badgeTone: "warning" as const }
+                : {}),
             },
           ]}
           onValueChange={(id) => onTabChange(id as MainTab)}

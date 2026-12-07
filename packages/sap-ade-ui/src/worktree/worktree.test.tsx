@@ -609,4 +609,45 @@ describe("round-2 regressions", () => {
       expect(html).toContain("Черновик SE37");
     }
   });
+
+  it("renders live sap.operations.progress percentage and running step state in BatchApprovalCard", () => {
+    const html = renderToStaticMarkup(
+      <BatchApprovalCard
+        busy={true}
+        checked={false}
+        onCheckedChange={() => {}}
+        onCloseBatch={() => {}}
+        onConfirm={() => {}}
+        onDiff={() => {}}
+        onInspect={() => {}}
+        onPrepareRemaining={() => {}}
+        onResolve={() => {}}
+        onStartReject={() => {}}
+        plan={batchPlan({
+          state: "pending",
+          steps: [step(0, "pending"), step(1, "pending"), step(2, "pending")],
+        })}
+        profile={devProfile}
+        progress={{
+          topic: "sap.operations.progress",
+          workspaceId: "ws-1",
+          planId: "plan-batch",
+          kind: "batch",
+          phase: "step_running",
+          state: "submitting",
+          stepIndex: 1,
+          totalSteps: 3,
+          objectType: "CLAS",
+          objectName: "ZCL_A1",
+          stepStates: ["confirmed", "running", "pending"],
+          pct: 52,
+        }}
+        proof={null}
+        submitting={true}
+      />,
+    );
+    expect(html).toContain("Шаг 2 из 3 · CLAS ZCL_A1");
+    expect(html).toContain("52%");
+    expect(html).toContain("Выполняется");
+  });
 });

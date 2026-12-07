@@ -2,7 +2,7 @@ import type { AgentReview, TargetProfile } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapSelect } from "../core/ui/SapSelect";
-import type { SapTransportDetails } from "../core/sapRpcTypes";
+import type { SapOperationProgressEvent, SapTransportDetails } from "../core/sapRpcTypes";
 import { MrApprovalCard } from "./MrApprovalCard";
 import { agentPrepareGate, isPrdProfile } from "./worktreeHelpers";
 
@@ -13,6 +13,7 @@ export interface AgentReviewCardProps {
   readonly chosenTransport: string;
   readonly pending: boolean;
   readonly submitting?: boolean | undefined;
+  readonly progress?: SapOperationProgressEvent | undefined;
   readonly rejecting: boolean;
   readonly prepared: boolean;
   readonly canSubmit: boolean;
@@ -34,6 +35,7 @@ export function AgentReviewCard({
   chosenTransport,
   pending,
   submitting = false,
+  progress,
   rejecting,
   prepared,
   canSubmit,
@@ -125,7 +127,17 @@ export function AgentReviewCard({
       profile={mismatched ?? profile}
       showTarget={showTarget}
       state={review.state}
-      submitting={submitting ? { label: "Отправляем изменение метода в SAP…" } : undefined}
+      submitting={
+        submitting || progress?.state === "submitting"
+          ? {
+              label: "Отправляем изменение метода в SAP…",
+              ...(progress?.objectName
+                ? { detail: [progress.objectType, progress.objectName].filter(Boolean).join(" ") }
+                : {}),
+              ...(progress ? { pct: progress.pct } : {}),
+            }
+          : undefined
+      }
       title={review.title?.trim() || "Предложение агента"}
       transportChip={
         activeTransport

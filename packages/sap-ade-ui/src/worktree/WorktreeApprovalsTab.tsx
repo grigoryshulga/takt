@@ -25,7 +25,11 @@ import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapInput } from "../core/ui/SapInput";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
-import type { SapPublishPreview, SapRpcMethodMap } from "../core/sapRpcTypes";
+import type {
+  SapOperationProgressEvent,
+  SapPublishPreview,
+  SapRpcMethodMap,
+} from "../core/sapRpcTypes";
 import { AgentReviewCard } from "./AgentReviewCard";
 import { BatchApprovalCard } from "./BatchApprovalCard";
 import { MrApprovalCard } from "./MrApprovalCard";
@@ -118,6 +122,9 @@ export function WorktreeApprovalsTab({
   const [checkedId, setCheckedId] = useState("");
   const [busyId, setBusyId] = useState("");
   const [submittingId, setSubmittingId] = useState("");
+  const [progressById, setProgressById] = useState<
+    Readonly<Record<string, SapOperationProgressEvent>>
+  >({});
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const [agentPrepared, setAgentPrepared] = useState<Record<string, AgentPrepared>>({});
   const [agentTransport, setAgentTransport] = useState<Record<string, string>>({});
@@ -202,6 +209,26 @@ export function WorktreeApprovalsTab({
         void load();
       }),
     [load, workspaceId],
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- streams live SAP operation step progress into active approval cards
+  useEffect(
+    () =>
+      client.subscribeEvents((event) => {
+        if (event.topic !== "sap.operations.progress" || event.workspaceId !== workspaceId) {
+          return;
+        }
+        setProgressById((current) => {
+          if (event.phase === "settled" && event.state !== "submitting") {
+            if (!(event.planId in current)) return current;
+            const next = { ...current };
+            delete next[event.planId];
+            return next;
+          }
+          return { ...current, [event.planId]: event };
+        });
+      }),
+    [client, workspaceId],
   );
 
   const clearEvidence = (id: string) => {
@@ -858,6 +885,7 @@ export function WorktreeApprovalsTab({
           pending={Boolean(busyId)}
           prepared={Boolean(prepared)}
           profile={profile}
+          progress={progressById[reviewProposal.id]}
           reason={reviewGate.reason}
           rejecting={false}
           review={reviewProposal}
@@ -915,6 +943,7 @@ export function WorktreeApprovalsTab({
                 orphaned={orphaned}
                 plan={plan}
                 profile={profile}
+                progress={progressById[plan.id]}
                 proof={proofs[plan.id] ?? null}
                 routeProven={proven}
                 submitting={submittingId === plan.id}
@@ -944,6 +973,11 @@ export function WorktreeApprovalsTab({
             summary.description ||
             [target.type, target.name].filter(Boolean).join(" ") ||
             undefined;
+          const planProgress = progressById[plan.id];
+          const isPlanSubmitting = submittingId === plan.id || planProgress?.state === "submitting";
+          const planProgressObject = [planProgress?.objectType, planProgress?.objectName]
+            .filter(Boolean)
+            .join(" ");
           return (
             <MrApprovalCard
               key={plan.id}
@@ -1006,7 +1040,13 @@ export function WorktreeApprovalsTab({
               state={plan.state}
               stats={plan.diffStats}
               submitting={
-                submittingId === plan.id ? { label: "Выполняется загрузка в SAP…" } : undefined
+                isPlanSubmitting
+                  ? {
+                      label: "Выполняется загрузка в SAP…",
+                      ...(planProgressObject ? { detail: planProgressObject } : {}),
+                      ...(planProgress ? { pct: planProgress.pct } : {}),
+                    }
+                  : undefined
               }
               title={summary.title ?? plan.name}
               transportChip={

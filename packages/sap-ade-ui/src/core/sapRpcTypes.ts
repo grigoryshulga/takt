@@ -93,6 +93,7 @@ export interface SapAdeHealthResponse {
 
 export type SapAdePushTopic =
   | "sap.operations.changed"
+  | "sap.operations.progress"
   | "sap.binding.changed"
   | "sap.agent.changed"
   | "sap.navigation"
@@ -119,7 +120,39 @@ export interface SapNavigationRef {
 
 export type SapNotificationTone = "info" | "success" | "warning" | "error";
 
+type SapOperationProgressStepState =
+  | "pending"
+  | "running"
+  | "confirmed"
+  | "failed_preflight"
+  | "unknown"
+  | "unattempted";
+
+export interface SapOperationProgressEvent {
+  readonly topic: "sap.operations.progress";
+  readonly workspaceId: string;
+  readonly planId: string;
+  readonly kind: "operation" | "batch" | "method" | "source";
+  readonly phase:
+    | "starting"
+    | "step_running"
+    | "step_done"
+    | "step_failed"
+    | "step_unknown"
+    | "settled";
+  readonly state: "submitting" | "confirmed" | "partial_stopped" | "unknown" | "error";
+  readonly stepIndex: number;
+  readonly totalSteps: number;
+  readonly objectName?: string | undefined;
+  readonly objectType?: string | undefined;
+  readonly stepStates?: readonly SapOperationProgressStepState[] | undefined;
+  readonly pct: number;
+  readonly task?: string | null | undefined;
+  readonly errorMessage?: string | undefined;
+}
+
 export type SapServerEvent =
+  | SapOperationProgressEvent
   | {
       readonly topic: "sap.operations.changed";
       readonly workspaceId?: string | undefined;
