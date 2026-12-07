@@ -140,7 +140,7 @@ export function OperationsCatalogTab({
     setResult(null);
     void (async () => {
       try {
-        const input = { workspaceId, tool: tool.name, ...buildArgumentInput(tool, draft) };
+        const input = { workspaceId, name: tool.name, ...buildArgumentInput(tool, draft) };
         if (isReadTool(tool)) {
           const data = await client.request("sap.operations.read", input, {
             signal: controller.signal,

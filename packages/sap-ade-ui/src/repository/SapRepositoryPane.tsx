@@ -71,7 +71,7 @@ function RepositorySession({
     try {
       await client.request(
         "sap.repository.openSource",
-        { workspaceId, type: objectTypeCode(objectType), name: objectName },
+        { workspaceId, object: { type: objectTypeCode(objectType), name: objectName } },
         {
           signal: controller.signal,
           timeoutMs: 75_000,

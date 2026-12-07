@@ -14,7 +14,6 @@ import {
   listingKey,
   pageOffset,
   repositoryCacheLimit,
-  repositoryFetchLimit,
   repositoryPageSize,
   type RepoEntry,
 } from "./repositoryModel";
@@ -59,8 +58,7 @@ async function fetchChildren(
     "sap.repository.children",
     {
       workspaceId,
-      ...(entry ? { type: entry.type, name: entry.name } : {}),
-      limit: repositoryFetchLimit,
+      parent: entry ? { type: entry.type, name: entry.name } : null,
     },
     {
       signal,
@@ -69,8 +67,10 @@ async function fetchChildren(
     },
   );
   return {
-    nodes: (data.nodes ?? []).map(entryFromNode).filter((node) => node.name !== ""),
-    limitReached: data.limitReached === true || data.truncated === true,
+    nodes: (Array.isArray(data.entries) ? data.entries : [])
+      .map(entryFromNode)
+      .filter((node) => node.name !== ""),
+    limitReached: data.limitReached === true,
   };
 }
 

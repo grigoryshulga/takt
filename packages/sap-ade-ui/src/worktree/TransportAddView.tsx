@@ -15,7 +15,7 @@ export interface TransportAddViewProps {
   readonly workspace: Workspace;
   readonly client: SapApiClient;
   readonly initialMode?: TransportAddMode | undefined;
-  onBound(workspace: Workspace, number: string): void;
+  onBound(number: string): void;
   onCreated(workspace: Workspace, number?: string | undefined): void;
   onCancel(): void;
   onRefresh(): void;
@@ -106,8 +106,8 @@ export function TransportAddView({
         { signal },
       );
       if (!isCurrent()) return;
-      onBound(result.workspace, trimmed);
-      return `Запрос ${trimmed} привязан.`;
+      onBound(result.number || trimmed);
+      return `Запрос ${result.number || trimmed} привязан.`;
     });
 
   const create = () =>

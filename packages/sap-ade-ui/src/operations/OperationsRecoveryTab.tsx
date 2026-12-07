@@ -107,7 +107,7 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
           { signal: controller.signal },
         );
         if (!mountedRef.current || controller.signal.aborted) return;
-        setPlans(result.plans);
+        setPlans(Array.isArray(result) ? result : []);
         setError("");
       } catch (failure) {
         if (mountedRef.current && !controller.signal.aborted) {
@@ -201,13 +201,20 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
   };
 
   const dismiss = () => {
-    if (!selected || !boundReview || !canDismissRecovery(selected, boundReview, reconciled)) return;
+    if (
+      !selected ||
+      !boundReview?.token ||
+      !canDismissRecovery(selected, boundReview, reconciled)
+    ) {
+      return;
+    }
     const targetPlanId = selected.id;
+    const reviewToken = boundReview.token;
     run(async (signal) => {
       try {
         await client.request(
           "sap.operations.recovery.dismiss",
-          { id: targetPlanId, reconciled: true, workspaceId },
+          { confirmed: true, id: targetPlanId, token: reviewToken, workspaceId },
           { signal },
         );
         if (!isActive(targetPlanId, signal)) return;
@@ -231,7 +238,7 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
       try {
         await client.request(
           "sap.operations.recovery.discard",
-          { id: targetPlanId, workspaceId },
+          { confirmed: true, id: targetPlanId, workspaceId },
           { signal },
         );
         if (!isActive(targetPlanId, signal)) return;

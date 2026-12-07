@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { SapAdeHealthResponse, SapSettingsSnapshot } from "../core/sapRpcTypes";
 import { maxTimeoutSeconds } from "../core/models";
+import { useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
@@ -63,9 +64,9 @@ export function AdapterSettingsCard({
     setError("");
     void (async () => {
       try {
-        const next = await client.request("sap.settingsSetAgentMcp", { enabled });
-        onSnapshot(next);
-        onFeedback?.(enabled ? "MCP для агентов включён." : "MCP для агентов выключен.");
+        const result = await client.request("sap.settingsSetAgentMcp", { enabled });
+        onSnapshot({ ...snapshot, agentMcp: result.enabled });
+        onFeedback?.(result.enabled ? "MCP для агентов включён." : "MCP для агентов выключен.");
       } catch (failure) {
         setError(
           failure instanceof Error ? failure.message : "Не удалось изменить MCP для агентов.",
@@ -82,11 +83,9 @@ export function AdapterSettingsCard({
     setError("");
     void (async () => {
       try {
-        const trimmedExecutable = executable.trim();
         const next = await client.request("sap.settingsSetAdapter", {
           revision: snapshot.revision,
           timeoutSeconds: Number(timeoutInput),
-          ...(trimmedExecutable !== savedExecutable ? { executable: trimmedExecutable } : {}),
         });
         onSnapshot(next);
         setTimeoutInput(String(next.timeoutSeconds));
@@ -107,7 +106,31 @@ export function AdapterSettingsCard({
     setError("");
     void (async () => {
       try {
-        await client.request("sap.settingsDetach", { workspaceId: activeWorkspaceId });
+        let profileId =
+          useSapStore.getState().byWorkspaceId[activeWorkspaceId]?.workspace?.profile.id;
+        if (!profileId) {
+          const context = await client.request("sap.context", { workspaceId: activeWorkspaceId });
+          if (context && typeof context === "object") {
+            if ("profile" in context && context.profile && typeof context.profile.id === "string") {
+              profileId = context.profile.id;
+            } else if (
+              "workspace" in context &&
+              context.workspace &&
+              typeof context.workspace.profile?.id === "string"
+            ) {
+              profileId = context.workspace.profile.id;
+            }
+          }
+        }
+        if (!profileId) {
+          setError("Активный worktree не привязан к профилю SAP.");
+          return;
+        }
+        await client.request("sap.settingsDetach", {
+          confirmed: true,
+          profileId,
+          workspaceId: activeWorkspaceId,
+        });
         setDetachOpen(false);
         onDetached?.();
         onFeedback?.("Профиль отвязан от worktree.");

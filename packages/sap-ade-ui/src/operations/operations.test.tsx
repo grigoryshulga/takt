@@ -1,9 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
+import { createSapApiClient } from "../core/sapApiClient";
 import {
   bridgeCapabilities,
   bridgeStatusView,
   type BridgeStatus,
+  type Plan,
   type RecoveryPlan,
   type Tool,
 } from "../core/models";
@@ -202,5 +204,65 @@ describe("bridge status", () => {
     expect(html).toContain("Создание типа класса");
     expect(html).toContain("install-action");
     expect(html).toContain("Модули");
+  });
+
+  it("handles omitted optional arrays on BridgeStatus without throwing", () => {
+    const view = bridgeStatusView({} as BridgeStatus);
+    expect(view.total).toBe(bridgeCapabilities.length);
+    expect(view.available).toBe(0);
+    expect(view.allAvailable).toBe(false);
+    expect(view.missing).toHaveLength(bridgeCapabilities.length);
+    expect(view.manual.every((entry) => entry.status === "не установлен")).toBe(true);
+  });
+
+  it("matches raw-array and flat-plan core RPC contracts for operations and bridge", async () => {
+    const plan: Plan = { id: "plan-1", name: "sap_write_source", state: "pending", preview: null };
+    const client = createSapApiClient(
+      { environmentId: "test", httpBaseUrl: "https://t3.example" },
+      {
+        fetch: (async (input: RequestInfo | URL) => {
+          const method = String(input).split("/").at(-1);
+          const data =
+            method === "sap.operations.catalog"
+              ? tools
+              : method === "sap.operations.list"
+                ? [plan]
+                : method === "sap.operations.recovery.list"
+                  ? [recoveryPlan]
+                  : method === "sap.bridge.prepareInstall"
+                    ? { plan, review: { path: "/tmp/bridge.sapdiff", token: "tok-1" } }
+                    : plan;
+          return new Response(JSON.stringify({ ok: true, data }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }) as typeof fetch,
+      },
+    );
+
+    const catalog = await client.request("sap.operations.catalog", { workspaceId: "ws-1" });
+    expect(Array.isArray(catalog)).toBe(true);
+    expect(catalog.map((t) => t.name)).toContain("sap_read_source");
+
+    const list = await client.request("sap.operations.list", { workspaceId: "ws-1" });
+    expect(Array.isArray(list)).toBe(true);
+    expect(list[0]?.id).toBe("plan-1");
+
+    const recovery = await client.request("sap.operations.recovery.list", { workspaceId: "ws-1" });
+    expect(Array.isArray(recovery)).toBe(true);
+    expect(recovery[0]?.id).toBe("plan-1");
+
+    const previewed = await client.request("sap.operations.preview", {
+      workspaceId: "ws-1",
+      id: "plan-1",
+    });
+    expect(previewed.id).toBe("plan-1");
+
+    const bridge = await client.request("sap.bridge.prepareInstall", {
+      workspaceId: "ws-1",
+      transport: "DEVK900123",
+    });
+    expect(bridge.plan.id).toBe("plan-1");
+    expect(bridge.review?.token).toBe("tok-1");
   });
 });

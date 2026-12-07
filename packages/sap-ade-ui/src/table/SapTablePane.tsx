@@ -26,6 +26,7 @@ import {
   typedField,
   type TableViewDocument,
 } from "../core/models";
+import type { SapTableQueryResult } from "../core/sapRpcTypes";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
@@ -47,14 +48,16 @@ function documentKey(document: TableViewDocument): string {
 
 export function mergeQueryResult(
   snapshot: TableViewDocument,
-  result: TableViewDocument,
+  result: SapTableQueryResult | TableViewDocument,
   requestedColumns: readonly string[],
 ): { readonly snapshot: TableViewDocument; readonly columns: readonly string[] } {
   const tooLarge = result.tooLarge === true;
+  const resultTableName =
+    "tableName" in result && typeof result.tableName === "string" ? result.tableName : "";
   const next: TableViewDocument = {
     ...snapshot,
     ...result,
-    tableName: result.tableName || snapshot.tableName,
+    tableName: resultTableName || snapshot.tableName,
     ...(tooLarge ? { data: undefined } : {}),
   };
   return { snapshot: next, columns: requestedColumns };
@@ -147,21 +150,33 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
     setError(null);
     setNotice("");
     try {
-      const result = await client.request(
-        "sap.view.queryTable",
-        {
-          workspaceId,
-          table: snapshot.tableName,
-          where: where.trim(),
-          ...(requestedFields.length > 0 ? { fields: requestedFields } : {}),
-          maxRows: requestedLimit,
-        },
-        {
-          signal: current.signal,
-          timeoutMs: 120_000,
-          caller: { surface: "editor", contributionId: "sap-table", workspaceId },
-        },
-      );
+      const requestOptions = {
+        signal: current.signal,
+        timeoutMs: 120_000,
+        caller: { surface: "editor" as const, contributionId: "sap-table" as const, workspaceId },
+      };
+      const result = snapshot.viewId
+        ? await client.request(
+            "sap.view.queryTable",
+            {
+              viewId: snapshot.viewId,
+              where: where.trim(),
+              ...(requestedFields.length > 0 ? { fields: requestedFields } : {}),
+              maxRows: requestedLimit,
+            },
+            requestOptions,
+          )
+        : await client.request(
+            "sap.table.data",
+            {
+              workspaceId,
+              name: snapshot.tableName,
+              where: where.trim(),
+              ...(requestedFields.length > 0 ? { fields: requestedFields } : {}),
+              maxRows: requestedLimit,
+            },
+            requestOptions,
+          );
       if (current.signal.aborted) return;
       const merged = mergeQueryResult(snapshot, result, requestedColumns);
       setSnapshot(merged.snapshot);

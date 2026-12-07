@@ -1,6 +1,6 @@
 import { CheckCircle2Icon, RefreshCwIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { SapApiClient } from "../core/sapApiClient";
+import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type {
   AgentReview,
@@ -26,8 +26,8 @@ import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapInput } from "../core/ui/SapInput";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import type {
+  SapMethodPublishPreview,
   SapOperationProgressEvent,
-  SapPublishPreview,
   SapRpcMethodMap,
 } from "../core/sapRpcTypes";
 import { AgentReviewCard } from "./AgentReviewCard";
@@ -35,7 +35,6 @@ import { BatchApprovalCard } from "./BatchApprovalCard";
 import { MrApprovalCard } from "./MrApprovalCard";
 import type { WorktreeData } from "./useWorktreeChanges";
 import {
-  asDiffPayload,
   argsFileMissing,
   errorText,
   isPrdProfile,
@@ -44,10 +43,8 @@ import {
   operationConfirmGate,
   operationTarget,
   operationTransport,
-  payloadFromRawText,
   proofFromPayload,
-  proofFromSnapshot,
-  proofOf,
+  proofFromReviewDiff,
   publishGate,
   uncertainOutcomeMessage,
   type ApprovalProof,
@@ -63,7 +60,7 @@ export interface WorktreeApprovalsTabProps {
 }
 
 interface AgentPrepared {
-  readonly preview: SapPublishPreview;
+  readonly preview: SapMethodPublishPreview;
   readonly diffOpened: boolean;
   readonly proof: ApprovalProof | null;
 }
@@ -102,7 +99,8 @@ function primaryTransportNumber(label: string): string {
 
 type ConfirmTarget =
   | { readonly kind: "plan"; readonly id: string }
-  | { readonly kind: "agent"; readonly id: string }
+  | { readonly kind: "agent"; readonly agentKind: "review" | "transport"; readonly id: string }
+  | { readonly kind: "transport-creation"; readonly id: "transport-creation" }
   | null;
 
 export function WorktreeApprovalsTab({
@@ -167,11 +165,13 @@ export function WorktreeApprovalsTab({
     const previousOrphans = orphansRef.current;
     const localPlans =
       local.status === "fulfilled"
-        ? local.value.plans.filter(unresolved)
+        ? (Array.isArray(local.value) ? local.value : []).filter(unresolved)
         : previous.filter((plan) => !previousOrphans.has(plan.id));
     const orphanPlans: readonly RecoveryPlan[] =
       recovery.status === "fulfilled"
-        ? recovery.value.plans.filter((plan) => plan.orphaned && unresolved(plan))
+        ? (Array.isArray(recovery.value) ? recovery.value : []).filter(
+            (plan) => plan.orphaned && unresolved(plan),
+          )
         : previous.filter((plan) => previousOrphans.has(plan.id)).filter(isRecoveryPlan);
     if (local.status === "rejected") {
       setError(errorText(local.reason, "Не удалось прочитать планы операций."));
@@ -307,13 +307,15 @@ export function WorktreeApprovalsTab({
         { signal },
       );
       if (!isCurrent()) return;
-      const payload = payloadFromRawText(result.rawText ?? "");
-      if (!payload) return "Снимок сравнения недоступен.";
-      const nextProof = proofFromPayload(payload);
+      const payload = await loadDiffSnapshotPayload(client, workspaceId, result, { signal }).catch(
+        () => null,
+      );
+      if (!isCurrent()) return;
+      const nextProof = (payload ? proofFromPayload(payload) : null) ?? proofFromReviewDiff(result);
       if (nextProof) {
         setProofs((current) => ({ ...current, [plan.id]: nextProof }));
       }
-      nav.openDiff(payload);
+      if (payload) nav.openDiff(payload);
       return "Diff SAP открыт.";
     });
 
@@ -347,7 +349,7 @@ export function WorktreeApprovalsTab({
             id: plan.id,
             title:
               summary.title ??
-              (result.plan.kind === "batch"
+              (result.kind === "batch"
                 ? `Пакетная загрузка (${plan.steps?.length ?? 0})`
                 : plan.name),
             ...(transport ? { detail: transport } : {}),
@@ -386,15 +388,11 @@ export function WorktreeApprovalsTab({
       if (orphans.has(plan.id)) {
         await client.request(
           "sap.operations.recovery.discard",
-          { workspaceId, id: plan.id },
-          { signal },
-        );
-      } else {
-        await client.request(
-          "sap.operations.dismiss",
           { workspaceId, id: plan.id, confirmed: true },
           { signal },
         );
+      } else {
+        await client.request("sap.operations.dismiss", { workspaceId, id: plan.id }, { signal });
       }
       if (!isCurrent()) return;
       setClosed((current) => new Set([...current, plan.id]));
@@ -412,13 +410,14 @@ export function WorktreeApprovalsTab({
       if (!isCurrent()) return;
       setClosed((current) => new Set([...current, plan.id]));
       await load();
-      return `Подготовлен новый план для оставшихся объектов (${result.plan.steps.length}).`;
+      return `Подготовлен новый план для оставшихся объектов (${(result.steps ?? []).length}).`;
     });
 
   const inspectPlan = (plan: Plan) =>
     act(plan.id, async (signal, isCurrent) => {
       const argsFile = (argsFiles[plan.id] ?? "").trim();
-      if (orphans.has(plan.id) && routeProven[plan.id] !== true) {
+      const orphaned = orphans.has(plan.id);
+      if (orphaned && routeProven[plan.id] !== true) {
         return "Выберите исходный профиль SAP для подтверждения шлюза.";
       }
       if (plan.recoveryArgsFileRequired && !argsFile) {
@@ -426,7 +425,12 @@ export function WorktreeApprovalsTab({
       }
       const result = await client.request(
         "sap.operations.recovery.inspect",
-        { workspaceId, id: plan.id, ...(argsFile ? { argsFile } : {}) },
+        {
+          workspaceId,
+          id: plan.id,
+          ...(argsFile ? { argsFile } : {}),
+          ...(!orphaned ? { ownPlan: true } : {}),
+        },
         { signal },
       );
       if (!isCurrent()) return;
@@ -439,12 +443,19 @@ export function WorktreeApprovalsTab({
     act(plan.id, async (signal, isCurrent) => {
       const review = inspections[plan.id];
       if (!review?.token || checkedId !== plan.id) return "Подтвердите результат сверки.";
-      if (orphans.has(plan.id) && routeProven[plan.id] !== true) {
+      const orphaned = orphans.has(plan.id);
+      if (orphaned && routeProven[plan.id] !== true) {
         return "Выберите исходный профиль SAP для подтверждения шлюза.";
       }
       await client.request(
         "sap.operations.recovery.dismiss",
-        { workspaceId, id: plan.id, reconciled: true },
+        {
+          workspaceId,
+          id: plan.id,
+          token: review.token,
+          confirmed: true,
+          ...(!orphaned ? { ownPlan: true } : {}),
+        },
         { signal },
       );
       if (!isCurrent()) return;
@@ -458,10 +469,10 @@ export function WorktreeApprovalsTab({
       return "Сверка завершена.";
     });
 
-  const dismissAgent = (id: string) =>
+  const dismissAgent = (kind: "review" | "transport", id: string) =>
     act(id, async (signal, isCurrent) => {
       setConfirmTarget(null);
-      await client.request("sap.agent.dismiss", { workspaceId, id }, { signal });
+      await client.request("sap.agent.dismiss", { workspaceId, kind, id }, { signal });
       if (!isCurrent()) return;
       setAgentPrepared((current) => {
         const next = { ...current };
@@ -480,11 +491,9 @@ export function WorktreeApprovalsTab({
         try {
           const result = await client.request(
             "sap.createTransport",
-            { workspaceId, text, packageName },
+            { workspaceId, text, packageName, requestId: id },
             { signal },
           );
-          if (!isCurrent()) return;
-          await client.request("sap.agent.dismiss", { workspaceId, id }, { signal });
           if (!isCurrent()) return;
           await nav.refreshShellMetrics();
           await data.refreshTransports();
@@ -549,23 +558,27 @@ export function WorktreeApprovalsTab({
         return next;
       });
       const preview = await client.request("sap.agent.prepareReview", params, { signal });
-      const snapshot = await client.request(
+      const diff = await client.request(
         "sap.agent.reviewDiff",
-        { workspaceId, id },
+        { workspaceId, id, previewId: preview.id },
         { signal },
       );
       if (!isCurrent()) return;
-      const payload = asDiffPayload(snapshot);
-      if (!payload) return "Снимок сравнения недоступен.";
+      const payload = await loadDiffSnapshotPayload(client, workspaceId, diff, { signal }).catch(
+        () => null,
+      );
+      if (!isCurrent()) return;
+      const nextProof = (payload ? proofFromPayload(payload) : null) ?? proofFromReviewDiff(diff);
+      if (!nextProof) return "Снимок сравнения недоступен.";
       setAgentPrepared((current) => ({
         ...current,
         [id]: {
           preview,
           diffOpened: true,
-          proof: proofFromSnapshot(snapshot) ?? proofOf(preview),
+          proof: nextProof,
         },
       }));
-      nav.openDiff(payload);
+      if (payload) nav.openDiff(payload);
       return "Diff SAP открыт.";
     });
 
@@ -573,23 +586,27 @@ export function WorktreeApprovalsTab({
     act(id, async (signal, isCurrent) => {
       const prepared = agentPrepared[id];
       if (!prepared) return "Сначала подготовьте проверку.";
-      const snapshot = await client.request(
+      const diff = await client.request(
         "sap.agent.reviewDiff",
-        { workspaceId, id },
+        { workspaceId, id, previewId: prepared.preview.id },
         { signal },
       );
       if (!isCurrent()) return;
-      const payload = asDiffPayload(snapshot);
-      if (!payload) return "Снимок сравнения недоступен.";
+      const payload = await loadDiffSnapshotPayload(client, workspaceId, diff, { signal }).catch(
+        () => null,
+      );
+      if (!isCurrent()) return;
+      const nextProof =
+        (payload ? proofFromPayload(payload) : null) ?? proofFromReviewDiff(diff) ?? prepared.proof;
       setAgentPrepared((current) => ({
         ...current,
         [id]: {
           ...prepared,
           diffOpened: true,
-          proof: proofFromSnapshot(snapshot) ?? prepared.proof,
+          proof: nextProof,
         },
       }));
-      nav.openDiff(payload);
+      if (payload) nav.openDiff(payload);
       return "Diff SAP открыт.";
     });
 
@@ -598,7 +615,7 @@ export function WorktreeApprovalsTab({
       id,
       async (signal, isCurrent) => {
         const prepared = agentPrepared[id];
-        if (!prepared) return "Сначала подготовьте проверку.";
+        if (!prepared || !prepared.proof) return "Сначала подготовьте проверку.";
         const gate = publishGate(prepared.proof, prepared.diffOpened, false);
         if (!gate.canSubmit) return gate.reason;
         try {
@@ -607,7 +624,9 @@ export function WorktreeApprovalsTab({
             {
               workspaceId,
               id,
-              reviewDigest: prepared.preview.reviewDigest,
+              previewId: prepared.preview.id,
+              token: prepared.proof.token,
+              reviewDigest: prepared.proof.reviewDigest,
               confirmed: true,
             },
             { signal },
@@ -622,7 +641,7 @@ export function WorktreeApprovalsTab({
           await load();
           if (isUncertainState(result.state) && result.state !== "confirmed") {
             setUncertain(uncertainOutcomeMessage);
-            return result.message ?? uncertainOutcomeMessage;
+            return result.diagnostic ?? uncertainOutcomeMessage;
           }
           const review = (workspace.agentRequests ?? []).find(
             (request): request is AgentReview => request.id === id && request.kind === "review",
@@ -664,7 +683,7 @@ export function WorktreeApprovalsTab({
       });
       await nav.refreshShellMetrics();
       await load();
-      return result.message ?? "Результат сверен с SAP и CTS.";
+      return result.diagnostic ?? "Результат сверен с SAP и CTS.";
     });
 
   const reconcileUncertain = () => {
@@ -792,7 +811,9 @@ export function WorktreeApprovalsTab({
               <SapButton
                 className="mr-auto"
                 disabled={Boolean(busyId)}
-                onClick={() => setConfirmTarget({ id: "transport-creation", kind: "agent" })}
+                onClick={() =>
+                  setConfirmTarget({ id: "transport-creation", kind: "transport-creation" })
+                }
                 size="xs"
                 variant="ghost"
               >
@@ -827,7 +848,7 @@ export function WorktreeApprovalsTab({
               <SapButton
                 className="mr-auto"
                 disabled={Boolean(busyId)}
-                onClick={() => void dismissAgent(transportProposal.id)}
+                onClick={() => void dismissAgent("transport", transportProposal.id)}
                 size="xs"
                 variant="ghost"
               >
@@ -876,7 +897,7 @@ export function WorktreeApprovalsTab({
           onChooseTransport={(number) =>
             setAgentTransport((current) => ({ ...current, [reviewProposal.id]: number }))
           }
-          onDismiss={() => void dismissAgent(reviewProposal.id)}
+          onDismiss={() => void dismissAgent("review", reviewProposal.id)}
           onOpenDiff={() => void openAgentDiff(reviewProposal.id)}
           onOpenTransport={openTransport}
           onPrepare={() => void prepareAgentReview(reviewProposal.id)}
@@ -1154,12 +1175,12 @@ export function WorktreeApprovalsTab({
         }
         onConfirm={() => {
           if (!confirmTarget) return;
-          if (confirmTarget.id === "transport-creation") {
+          if (confirmTarget.kind === "transport-creation") {
             void resetTransportCreation();
             return;
           }
           if (confirmTarget.kind === "agent") {
-            void dismissAgent(confirmTarget.id);
+            void dismissAgent(confirmTarget.agentKind, confirmTarget.id);
             return;
           }
           const plan = confirmPlanTarget;

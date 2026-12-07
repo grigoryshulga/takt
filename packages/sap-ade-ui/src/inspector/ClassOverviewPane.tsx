@@ -55,30 +55,19 @@ function errorText(cause: unknown): string {
 async function loadOverview(
   client: SapApiClient,
   workspaceId: string,
-  objectType: string,
+  viewId: string | undefined,
   objectName: string,
   signal: AbortSignal,
 ): Promise<ClassOverview | null> {
-  const result = await client.request(
-    "sap.view.classOverview",
-    { workspaceId, type: objectType, name: objectName },
-    {
-      signal,
-      timeoutMs: 60_000,
-      caller: { surface: "editor", contributionId: "sap-inspect", workspaceId },
-    },
-  );
-  const document = result.document;
-  if (document && document.viewKind === "class" && document.overview) return document.overview;
-  return client.request(
-    "sap.classOverview",
-    { workspaceId, type: objectType, name: objectName },
-    {
-      signal,
-      timeoutMs: 60_000,
-      caller: { surface: "editor", contributionId: "sap-inspect", workspaceId },
-    },
-  );
+  const options = {
+    signal,
+    timeoutMs: 60_000,
+    caller: { surface: "editor" as const, contributionId: "sap-inspect" as const, workspaceId },
+  };
+  if (viewId) {
+    return client.request("sap.view.classOverview", { viewId, name: objectName }, options);
+  }
+  return client.request("sap.classOverview", { workspaceId, name: objectName }, options);
 }
 
 export function ClassOverviewPane({
@@ -137,7 +126,7 @@ function ClassOverviewBody({
   useEffect(() => {
     if (skipInitialFetch) return;
     const controller = new AbortController();
-    void loadOverview(client, workspaceId, objectType, objectName, controller.signal)
+    void loadOverview(client, workspaceId, document.viewId, objectName, controller.signal)
       .then((data) => {
         if (controller.signal.aborted) return;
         setOverview(data);
@@ -150,7 +139,7 @@ function ClassOverviewBody({
         setPending(false);
       });
     return () => controller.abort();
-  }, [client, workspaceId, objectType, objectName, skipInitialFetch]);
+  }, [client, workspaceId, document.viewId, objectName, skipInitialFetch]);
 
   const allMembers = members(overview);
   const visible = filterMembers(allMembers, { query, exposure, kind });

@@ -47,7 +47,7 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
           { signal: controller.signal },
         );
         if (controller.signal.aborted) return;
-        setPlans(list.plans);
+        setPlans(Array.isArray(list) ? list : []);
         setLoadError("");
       } catch (error) {
         if (!controller.signal.aborted) {
@@ -74,7 +74,7 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
           { signal: controller.signal },
         );
         if (controller.signal.aborted) return;
-        setCatalog(result.tools);
+        setCatalog(Array.isArray(result) ? result : []);
         setLoadError("");
       } catch (error) {
         if (!controller.signal.aborted) {
@@ -106,8 +106,8 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
           ),
         ]);
         if (controller.signal.aborted) return;
-        setCatalog(catalogResult.tools);
-        setPlans(plansResult.plans);
+        setCatalog(Array.isArray(catalogResult) ? catalogResult : []);
+        setPlans(Array.isArray(plansResult) ? plansResult : []);
         setLoadError("");
       } catch (error) {
         if (!controller.signal.aborted) {

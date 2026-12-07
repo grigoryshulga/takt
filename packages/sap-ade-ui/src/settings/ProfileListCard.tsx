@@ -1,5 +1,10 @@
 import { CopyIcon, DatabaseIcon, PlusIcon, StarIcon, Trash2Icon, UploadIcon } from "lucide-react";
-import { routeLabel, verificationLabels, type SettingsProfile } from "../core/models";
+import {
+  routeLabel,
+  verificationLabels,
+  type GitChoice,
+  type SettingsProfile,
+} from "../core/models";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
@@ -13,7 +18,7 @@ const verificationVariant = {
 
 export interface ProfileListCardProps {
   readonly profiles: readonly SettingsProfile[];
-  readonly defaultProfileId?: string | null | undefined;
+  readonly defaultGit?: GitChoice | null | undefined;
   readonly disabled: boolean;
   readonly legacyCount: number;
   readonly legacyError: string | null;
@@ -27,7 +32,7 @@ export interface ProfileListCardProps {
 
 export function ProfileListCard({
   profiles,
-  defaultProfileId,
+  defaultGit,
   disabled,
   legacyCount,
   legacyError,
@@ -74,7 +79,12 @@ export function ProfileListCard({
         </div>
       ) : (
         profiles.map((profile) => {
-          const isDefault = profile.id === defaultProfileId;
+          const isDefault = Boolean(
+            profile.git &&
+            defaultGit &&
+            profile.git.projectId === defaultGit.projectId &&
+            profile.git.baseBranch === defaultGit.baseBranch,
+          );
           return (
             <div
               className="flex min-w-0 items-center justify-between gap-3 px-3 py-3 transition-colors hover:bg-accent/35 sm:px-4"
@@ -112,11 +122,11 @@ export function ProfileListCard({
                 </span>
               </button>
               <div className="flex shrink-0 items-center gap-1">
-                {!isDefault ? (
+                {profile.git && !isDefault ? (
                   <SapIconButton
                     disabled={disabled}
                     icon={StarIcon}
-                    label="Сделать профилем по умолчанию"
+                    label="Сделать Git-проект по умолчанию"
                     onClick={() => onSetDefault(profile)}
                     size="icon-sm"
                   />

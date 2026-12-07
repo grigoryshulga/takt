@@ -10,17 +10,15 @@ import {
   SearchCodeIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { SapApiClient } from "../core/sapApiClient";
+import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
-import { objectTypeCode } from "../core/models";
-import type {
-  Checkout,
-  DiffSnapshotPayload,
-  InspectorViewDocument,
-  TableViewDocument,
-  TargetProfile,
+import {
+  normalizeInspectorDocument,
+  normalizeTableDocument,
+  normalizeUnitObjectType,
+  objectTypeCode,
 } from "../core/models";
-import type { SapDiffSnapshot } from "../core/sapRpcTypes";
+import type { Checkout, InspectorViewDocument, TargetProfile } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
@@ -34,23 +32,6 @@ import {
   isUnitObject,
   type RepoEntry,
 } from "./repositoryModel";
-
-export function diffPayloadFromSnapshot(
-  snapshot: SapDiffSnapshot,
-  target: { readonly type: string; readonly name: string },
-): DiffSnapshotPayload {
-  return {
-    version: 1,
-    files: snapshot.files ?? [],
-    warnings: snapshot.warnings ?? [],
-    rawText: snapshot.rawText,
-    token: snapshot.token,
-    reviewDigest: snapshot.reviewDigest,
-    ...(snapshot.state ? { state: snapshot.state } : {}),
-    ...(snapshot.approval ? { approval: snapshot.approval } : {}),
-    target: snapshot.target ?? target,
-  };
-}
 
 function checkoutSummary(checkout: Checkout): string {
   return checkout.status === "ready"
@@ -123,7 +104,7 @@ export function ObjectActionsFooter({
     run("source", async (signal) => {
       await client.request(
         "sap.repository.openSource",
-        { workspaceId, type: objectType, name: entry.name },
+        { workspaceId, object: { type: objectType, name: entry.name } },
         {
           signal,
           timeoutMs: 75_000,
@@ -137,7 +118,7 @@ export function ObjectActionsFooter({
       setCheckout(null);
       const outcome = await client.request(
         "sap.repository.checkout",
-        { workspaceId, type: objectType, name: entry.name },
+        { workspaceId, object: { type: objectType, name: entry.name } },
         {
           signal,
           timeoutMs: 120_000,
@@ -150,9 +131,9 @@ export function ObjectActionsFooter({
 
   const openDiff = () =>
     run("diff", async (signal) => {
-      const snapshot = await client.request(
+      const opened = await client.request(
         "sap.openDiff",
-        { workspaceId, type: objectType, name: entry.name },
+        { workspaceId, object: { type: objectType, name: entry.name } },
         {
           signal,
           timeoutMs: 120_000,
@@ -160,7 +141,14 @@ export function ObjectActionsFooter({
         },
       );
       if (signal.aborted) return;
-      nav.openDiff(diffPayloadFromSnapshot(snapshot, { type: objectType, name: entry.name }));
+      const payload = await loadDiffSnapshotPayload(
+        client,
+        workspaceId,
+        { path: opened.path },
+        { signal },
+      ).catch(() => null);
+      if (signal.aborted) return;
+      if (payload) nav.openDiff(payload);
     });
 
   const openTable = () =>
@@ -169,7 +157,7 @@ export function ObjectActionsFooter({
         "sap.view.openTable",
         {
           workspaceId,
-          table: entry.name,
+          name: entry.name,
           mode: structure ? "struct" : "data",
           maxRows: 100,
         },
@@ -180,9 +168,8 @@ export function ObjectActionsFooter({
         },
       );
       if (signal.aborted) return;
-      const document = result.document;
-      if (document && "tableName" in document) {
-        nav.openTable(document as TableViewDocument);
+      if (result.document) {
+        nav.openTable(normalizeTableDocument(result.document, result.viewId));
         return;
       }
       nav.openTable({
@@ -193,7 +180,25 @@ export function ObjectActionsFooter({
 
   const openInspector = (viewKind: InspectorViewDocument["viewKind"]) =>
     run(viewKind, async (signal) => {
+      const result = await client.request(
+        "sap.view.openInspector",
+        {
+          workspaceId,
+          kind: viewKind,
+          name: entry.name,
+          objectType: viewKind === "unit" ? normalizeUnitObjectType(objectType) : objectType,
+        },
+        {
+          signal,
+          timeoutMs: 120_000,
+          caller: { surface: "panel", contributionId: "repository", workspaceId },
+        },
+      );
       if (signal.aborted) return;
+      if (result.document) {
+        nav.openInspector(normalizeInspectorDocument(result.document, result.viewId));
+        return;
+      }
       nav.openInspector({
         viewKind,
         objectType,
@@ -341,8 +346,8 @@ export function ObjectActionsFooter({
           tone={checkout.status === "ready" ? "success" : "warning"}
         >
           {checkoutSummary(checkout)}
-          {checkout.warnings.length > 0 ? (
-            <span className="mt-1 block">{checkout.warnings.join(" · ")}</span>
+          {(checkout.warnings ?? []).length > 0 ? (
+            <span className="mt-1 block">{(checkout.warnings ?? []).join(" · ")}</span>
           ) : null}
         </SapAlert>
       ) : null}

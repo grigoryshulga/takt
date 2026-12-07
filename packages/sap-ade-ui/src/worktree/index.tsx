@@ -71,7 +71,7 @@ function SapWorktreeContent({
 
   const objects = data.packages ? packageObjects(data.packages) : [];
   const changedFiles = Object.values(data.objectChanges).filter(
-    (change) => change.status !== "unchanged",
+    (change) => change.state === "uncommitted",
   ).length;
   const agentRequests = workspace.agentRequests ?? [];
   const creationDeduplicated =

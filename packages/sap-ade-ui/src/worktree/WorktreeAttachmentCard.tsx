@@ -171,6 +171,43 @@ export interface WorktreeAttachmentCardProps {
   onAttached(workspace: Workspace): void;
 }
 
+export async function loadAttachmentProfiles(
+  client: SapApiClient,
+  workspaceId: string,
+  signal?: AbortSignal,
+): Promise<readonly AvailableProfile[]> {
+  const result = await client.request(
+    "sap.attachmentOptions",
+    { workspaceId },
+    signal ? { signal } : undefined,
+  );
+  return Array.isArray(result) ? result : [];
+}
+
+export function resolveSelectedProfileId(
+  profiles: readonly AvailableProfile[],
+  current: string,
+): string {
+  return profiles.some((profile) => profile.id === current)
+    ? current
+    : profiles.length === 1
+      ? (profiles[0]?.id ?? "")
+      : "";
+}
+
+export async function attachWorktreeProfile(
+  client: SapApiClient,
+  workspaceId: string,
+  profile: AvailableProfile,
+  signal?: AbortSignal,
+): Promise<Workspace> {
+  return client.request(
+    "sap.attach",
+    attachParams(workspaceId, profile),
+    signal ? { signal } : undefined,
+  );
+}
+
 export function WorktreeAttachmentCard({
   workspaceId,
   attachable,
@@ -191,20 +228,10 @@ export function WorktreeAttachmentCard({
     controllerRef.current = controller;
     setProfiles(null);
     try {
-      const result = await client.request(
-        "sap.attachmentOptions",
-        { workspaceId: attachable.workspaceId },
-        { signal: controller.signal },
-      );
+      const list = await loadAttachmentProfiles(client, attachable.workspaceId, controller.signal);
       if (controller.signal.aborted) return;
-      setProfiles(result.profiles);
-      setSelectedProfileId((current) =>
-        result.profiles.some((profile) => profile.id === current)
-          ? current
-          : result.profiles.length === 1
-            ? (result.profiles[0]?.id ?? "")
-            : "",
-      );
+      setProfiles(list);
+      setSelectedProfileId((current) => resolveSelectedProfileId(list, current));
     } catch (error) {
       if (controller.signal.aborted) return;
       setProfiles([]);
@@ -223,11 +250,9 @@ export function WorktreeAttachmentCard({
   const attach = () =>
     action.run(async ({ isCurrent, signal }) => {
       if (!selected) return "Выберите профиль SAP.";
-      const result = await client.request("sap.attach", attachParams(workspaceId, selected), {
-        signal,
-      });
+      const result = await attachWorktreeProfile(client, workspaceId, selected, signal);
       if (!isCurrent()) return;
-      onAttached(result.workspace);
+      onAttached(result);
       return "Профиль SAP привязан к worktree.";
     });
 

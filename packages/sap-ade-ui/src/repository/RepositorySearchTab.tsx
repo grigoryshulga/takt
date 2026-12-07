@@ -80,7 +80,6 @@ async function searchObjects(
       query,
       ...(type !== "all" ? { type } : {}),
       ...(typeGroup ? { typeGroup } : {}),
-      limit: repositoryPageSize * 10,
     },
     {
       signal,
@@ -88,9 +87,14 @@ async function searchObjects(
       caller: { surface: "panel", contributionId: "repository", workspaceId },
     },
   );
+  const raw = Array.isArray(data.entries)
+    ? data.entries
+    : Array.isArray(data.items)
+      ? data.items
+      : [];
   return {
-    entries: (data.objects ?? []).map(entryFromObject).filter((entry) => entry.name),
-    limitReached: data.truncated === true,
+    entries: raw.map(entryFromObject).filter((entry) => entry.name),
+    limitReached: data.limitReached === true,
   };
 }
 

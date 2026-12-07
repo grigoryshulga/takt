@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import type { Baseline } from "../core/models";
 import { objectTypeCode, relativeTimeRu } from "../core/models";
-import type { SapObjectChange } from "../core/sapRpcTypes";
+import type { SapObjectChangeEntry } from "../core/sapRpcTypes";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
@@ -37,7 +37,7 @@ export interface ObjectFooterCardProps {
   readonly transports: readonly string[];
   readonly selectedTransport: string;
   readonly baseline?: Baseline | undefined;
-  readonly change?: SapObjectChange | undefined;
+  readonly change?: SapObjectChangeEntry | undefined;
   readonly busy?: boolean | undefined;
   readonly checkoutWarnings?: readonly string[] | undefined;
   onSelectTransport(number: string): void;
@@ -75,7 +75,7 @@ export function ObjectFooterCard({
   const comparable = object.comparable === true;
   const canCheckout =
     comparable && checkoutTypes.has(code) && transports.length > 0 && Boolean(selectedTransport);
-  const deleted = change?.status === "deleted";
+  const deleted = change?.kind === "deleted";
   const metadata: SapKeyValueItem[] = [
     ...(object.packageName !== undefined
       ? [{ label: "Пакет", value: object.packageName || "Не определён" }]

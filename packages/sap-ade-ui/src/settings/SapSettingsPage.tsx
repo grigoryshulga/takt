@@ -30,9 +30,7 @@ import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
-import { SapModal } from "../core/ui/SapModal";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
-import { SapTextarea } from "../core/ui/SapInput";
 import { useSapClient } from "../shell/useSapClient";
 import { AdapterSettingsCard } from "./AdapterSettingsCard";
 import { ProfileEditorForm } from "./ProfileEditorForm";
@@ -71,7 +69,7 @@ function editorForProfile(
 ): SettingsEditor | null {
   if (create) return createEditor(undefined, snapshot);
   if (!profileId) return null;
-  const profile = snapshot.profiles.find((item) => item.id === profileId);
+  const profile = (snapshot.profiles ?? []).find((item) => item.id === profileId);
   return profile ? createEditor(profile, snapshot) : null;
 }
 
@@ -114,9 +112,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
   const [fileFallbackAccepted, setFileFallbackAccepted] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<SettingsProfile | null>(null);
   const [leaveConfirm, setLeaveConfirm] = useState(false);
-  const [importOpen, setImportOpen] = useState(false);
-  const [importJson, setImportJson] = useState("");
-  const [defaultProfileId, setDefaultProfileId] = useState<string | null>(null);
+  const [importConfirm, setImportConfirm] = useState(false);
   const testAbort = useRef<AbortController | null>(null);
   const catalogAbort = useRef<AbortController | null>(null);
   const branchAbort = useRef(new Map<string, AbortController>());
@@ -220,22 +216,23 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
       try {
         const result = await client.request(
           "sap.settingsCatalog",
-          { refresh: true },
+          { baseUrl, refresh: true },
           { signal: controller.signal, timeoutMs: 45_000 },
         );
         if (controller.signal.aborted) return;
-        setCatalogTruncated(result.truncated === true);
+        const systems = Array.isArray(result.systems) ? result.systems : [];
+        setCatalogTruncated(false);
         setEditor((current) => {
           if (!current || current.draft.baseUrl !== baseUrl) return current;
-          const chosen = result.systems.find(
+          const chosen = systems.find(
             (system) =>
               system.id === current.draft.system && system.client === current.draft.client,
           );
           const suggested =
             baseUrl.replace(/\/+$/u, "") === defaultGateway
-              ? result.systems.find((system) => system.id === defaultSystem)
-              : result.systems.length === 1
-                ? result.systems[0]
+              ? systems.find((system) => system.id === defaultSystem)
+              : systems.length === 1
+                ? systems[0]
                 : undefined;
           const draft =
             current.manual || chosen
@@ -243,7 +240,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
               : suggested
                 ? applySelectedSystem(suggested, current.draft, current.systems)
                 : { ...current.draft, client: "", system: "" };
-          return { ...current, draft, systems: result.systems };
+          return { ...current, draft, systems };
         });
       } catch (failure) {
         if (!controller.signal.aborted) {
@@ -306,12 +303,12 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     }
     run(verify ? "Проверяем чтение и сохраняем профиль" : "Сохраняем профиль SAP", async () => {
       try {
-        const result = await client.request("sap.settingsSaveProfile", {
+        const next = await client.request("sap.settingsSaveProfile", {
           profile: buildProfileInput(editor, login),
           revision: snapshot.revision,
           verify,
         });
-        setSnapshot(result.snapshot);
+        setSnapshot(next);
         closeEditor();
         setMessage(verify ? "Профиль сохранён. Чтение подтверждено." : "Профиль сохранён.");
       } catch (failure) {
@@ -340,16 +337,16 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
 
   const duplicateProfile = (profile: SettingsProfile) => {
     if (!snapshot) return;
-    const previousIds = new Set(snapshot.profiles.map((item) => item.id));
+    const previousIds = new Set((snapshot.profiles ?? []).map((item) => item.id));
     run("Копируем профиль SAP", async () => {
-      const result = await client.request("sap.settingsDuplicateProfile", {
+      const next = await client.request("sap.settingsDuplicateProfile", {
         id: profile.id,
         revision: snapshot.revision,
       });
-      setSnapshot(result.snapshot);
-      const copy = result.snapshot.profiles.find((item) => !previousIds.has(item.id));
+      setSnapshot(next);
+      const copy = (next.profiles ?? []).find((item) => !previousIds.has(item.id));
       if (copy) {
-        setEditor(createEditor(copy, result.snapshot));
+        setEditor(createEditor(copy, next));
         setLogin(emptyLogin);
         setFieldErrors({});
         if (copy.git?.projectId) void loadBranches(copy.git.projectId);
@@ -361,16 +358,16 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
   const duplicate = () => {
     if (!editor?.original || !snapshot) return;
     const original = editor.original;
-    const previousIds = new Set(snapshot.profiles.map((item) => item.id));
+    const previousIds = new Set((snapshot.profiles ?? []).map((item) => item.id));
     run("Копируем профиль SAP", async () => {
-      const result = await client.request("sap.settingsDuplicateProfile", {
+      const next = await client.request("sap.settingsDuplicateProfile", {
         id: original.id,
         revision: snapshot.revision,
       });
-      setSnapshot(result.snapshot);
-      const copy = result.snapshot.profiles.find((item) => !previousIds.has(item.id));
+      setSnapshot(next);
+      const copy = (next.profiles ?? []).find((item) => !previousIds.has(item.id));
       if (copy) {
-        setEditor(createEditor(copy, result.snapshot));
+        setEditor(createEditor(copy, next));
         setLogin(emptyLogin);
         setFieldErrors({});
         if (copy.git?.projectId) void loadBranches(copy.git.projectId);
@@ -382,11 +379,12 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
   const confirmDelete = () => {
     if (!deleteTarget || !snapshot) return;
     run("Удаляем профиль SAP", async () => {
-      const result = await client.request("sap.settingsDeleteProfile", {
+      const next = await client.request("sap.settingsDeleteProfile", {
+        confirmed: true,
         id: deleteTarget.id,
         revision: snapshot.revision,
       });
-      setSnapshot(result.snapshot);
+      setSnapshot(next);
       setDeleteTarget(null);
       closeEditor();
       setMessage("Профиль удалён.");
@@ -394,24 +392,25 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
   };
 
   const setDefault = (profile: SettingsProfile) => {
-    run("Назначаем профиль по умолчанию", async () => {
-      const next = await client.request("sap.settingsSetDefault", { profileId: profile.id });
+    if (!snapshot || !profile.git) return;
+    run("Назначаем Git-проект по умолчанию", async () => {
+      const next = await client.request("sap.settingsSetDefault", {
+        git: profile.git,
+        revision: snapshot.revision,
+      });
       setSnapshot(next);
-      setDefaultProfileId(profile.id);
-      setMessage(`Профиль «${profile.label}» назначен по умолчанию.`);
+      setMessage(`Git-проект профиля «${profile.label}» назначен по умолчанию.`);
     });
   };
 
   const importProfiles = () => {
     if (!snapshot) return;
-    run("Переносим профили из JSON", async () => {
-      const result = await client.request("sap.settingsImport", {
-        json: importJson,
+    run("Переносим профили из прежних настроек", async () => {
+      const next = await client.request("sap.settingsImport", {
         revision: snapshot.revision,
       });
-      setSnapshot(result.snapshot);
-      setImportOpen(false);
-      setImportJson("");
+      setSnapshot(next);
+      setImportConfirm(false);
       setMessage("Перенос профилей завершён.");
     });
   };
@@ -473,20 +472,15 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
       try {
         const result = await client.request(
           "sap.settingsTest",
-          {
-            profile: buildProfileInput(editor, login),
-            login,
-            credentialMode: editor.credentialMode,
-            files: editor.files,
-          },
+          { profile: buildProfileInput(editor, login) },
           { signal: controller.signal, timeoutMs: 45_000 },
         );
         if (controller.signal.aborted) return;
-        if (result.ok) {
+        if (result.connected) {
           setEditor((current) => (current ? { ...current, tested: true } : current));
           setMessage("Чтение подтверждено.");
         } else {
-          setError(result.message ?? "Проверка входа не прошла.");
+          setError("Проверка входа не прошла.");
         }
       } catch (failure) {
         if (testAbort.current === controller && !controller.signal.aborted) {
@@ -537,9 +531,9 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-8 px-5 pt-6 pb-12 sm:px-6">
         <SecretProtectionBanner
           fileFallbackAccepted={fileFallbackAccepted}
-          hasStoredProfiles={
-            snapshot?.profiles.some((profile) => profile.credentialMode === "stored") ?? false
-          }
+          hasStoredProfiles={(snapshot?.profiles ?? []).some(
+            (profile) => profile.credentialMode === "stored",
+          )}
           headerAction={refreshAction}
           keyringAvailable={snapshot?.keyringAvailable ?? false}
           onFileFallbackChange={setFileFallbackAccepted}
@@ -617,7 +611,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
         ) : (
           <div className="flex min-w-0 flex-col gap-8">
             <ProfileListCard
-              defaultProfileId={defaultProfileId}
+              defaultGit={snapshot.defaultGit}
               disabled={Boolean(pending)}
               legacyCount={snapshot.legacyCount}
               legacyError={snapshot.legacyError}
@@ -625,9 +619,9 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
               onDelete={setDeleteTarget}
               onDuplicate={duplicateProfile}
               onEdit={beginEdit}
-              onImport={() => setImportOpen(true)}
+              onImport={() => setImportConfirm(true)}
               onSetDefault={setDefault}
-              profiles={snapshot.profiles}
+              profiles={snapshot.profiles ?? []}
             />
             <AdapterSettingsCard
               activeWorkspaceId={props.activeWorkspaceId}
@@ -689,38 +683,15 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
         tone="danger"
       />
 
-      <SapModal
-        footer={
-          <div className="flex items-center gap-1.5">
-            <SapButton onClick={() => setImportOpen(false)} size="sm" variant="ghost">
-              Отмена
-            </SapButton>
-            <SapButton
-              disabled={Boolean(pending) || !importJson.trim()}
-              loading={Boolean(pending)}
-              onClick={importProfiles}
-              size="sm"
-              variant="default"
-            >
-              Перенести
-            </SapButton>
-          </div>
-        }
-        onOpenChange={setImportOpen}
-        open={importOpen}
-        subtitle="Вставьте JSON прежних настроек SAP"
-        title="Импорт профилей"
-      >
-        <SapTextarea
-          aria-label="JSON прежних настроек SAP"
-          disabled={Boolean(pending)}
-          mono
-          onChange={(event) => setImportJson(event.currentTarget.value)}
-          placeholder='{"profiles": []}'
-          rows={10}
-          value={importJson}
-        />
-      </SapModal>
+      <SapConfirmDialog
+        busy={Boolean(pending)}
+        confirmLabel="Перенести"
+        description={`Перенести ${snapshot?.legacyCount ?? 0} профилей из прежних настроек SAP?`}
+        onConfirm={importProfiles}
+        onOpenChange={setImportConfirm}
+        open={importConfirm}
+        title="Импорт прежних профилей SAP"
+      />
     </div>
   );
 

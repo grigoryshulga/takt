@@ -130,8 +130,8 @@ export function RepositoryCodeSearchTab({
       );
       if (controller.signal.aborted) return;
       setResult({
-        matches: data.matches ?? [],
-        skipped: data.skipped ?? [],
+        matches: Array.isArray(data.matches) ? data.matches : [],
+        skipped: Array.isArray(data.skippedObjects) ? data.skippedObjects : [],
         truncated: data.truncated === true,
         pending: false,
         error: null,
@@ -163,7 +163,7 @@ export function RepositoryCodeSearchTab({
     try {
       const outcome = await client.request(
         "sap.repository.checkout",
-        { workspaceId, type: objectTypeCode(group.objectType), name: group.objectName },
+        { workspaceId, object: { type: objectTypeCode(group.objectType), name: group.objectName } },
         {
           signal: controller.signal,
           timeoutMs: 120_000,
@@ -299,8 +299,8 @@ export function RepositoryCodeSearchTab({
           tone={checkout.status === "ready" ? "success" : "warning"}
         >
           {checkoutSummary(checkout)}
-          {checkout.warnings.length > 0 ? (
-            <span className="mt-1 block">{checkout.warnings.join(" · ")}</span>
+          {(checkout.warnings ?? []).length > 0 ? (
+            <span className="mt-1 block">{(checkout.warnings ?? []).join(" · ")}</span>
           ) : null}
         </SapAlert>
       ) : null}

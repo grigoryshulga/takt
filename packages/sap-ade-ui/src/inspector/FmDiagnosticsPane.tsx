@@ -1,17 +1,16 @@
 import { AlertTriangleIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
-import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
+import { loadDiffSnapshotPayload, SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import {
   canDeleteBuffer,
   canRevert,
   fmStats,
-  type DiffSnapshotPayload,
   type FmDiagnostics,
   type FmDiagnosticsStat,
   type InspectorViewDocument,
 } from "../core/models";
-import type { SapEditorBufferResult, SapPublishPreview } from "../core/sapRpcTypes";
+import type { SapEditorBufferResult } from "../core/sapRpcTypes";
 import { useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
@@ -75,22 +74,6 @@ function errorText(cause: unknown): string {
     : "Не удалось прочитать диагностику функционального модуля.";
 }
 
-function payloadFromPreview(
-  preview: SapPublishPreview,
-  target: { readonly type: string; readonly name: string },
-): DiffSnapshotPayload {
-  return {
-    version: 1,
-    files: preview.files ?? [],
-    warnings: preview.warnings ?? [],
-    rawText: preview.rawText ?? "",
-    token: preview.token,
-    reviewDigest: preview.reviewDigest,
-    ...(preview.approval ? { approval: preview.approval } : {}),
-    target,
-  };
-}
-
 function sourceLines(source: string): readonly string[] {
   return source.replace(/\r\n?/g, "\n").split("\n");
 }
@@ -104,6 +87,7 @@ interface DiagnosticsLoad {
 async function loadDiagnostics(
   client: SapApiClient,
   workspaceId: string,
+  viewId: string | undefined,
   functionName: string,
   signal: AbortSignal,
   preloaded: FmDiagnostics | undefined,
@@ -115,17 +99,13 @@ async function loadDiagnostics(
   };
   let diagnostics: FmDiagnostics | null = preloaded ?? null;
   let diagnosticsError: unknown = null;
-  if (!diagnostics) {
+  if (!diagnostics && viewId) {
     try {
-      const result = await client.request(
+      diagnostics = await client.request(
         "sap.view.fmDiagnostics",
-        { workspaceId, functionName },
+        { viewId, name: functionName },
         { signal, timeoutMs: 90_000, caller },
       );
-      const document = result.document;
-      if (document && document.viewKind === "fm" && document.diagnostics) {
-        diagnostics = document.diagnostics;
-      }
     } catch (cause) {
       diagnosticsError = cause;
     }
@@ -135,7 +115,7 @@ async function loadDiagnostics(
   try {
     buffer = await client.request(
       "sap.editorBuffer",
-      { workspaceId, functionName },
+      { workspaceId, name: functionName },
       { signal, timeoutMs: 45_000, caller },
     );
   } catch (cause) {
@@ -167,15 +147,16 @@ async function loadDiagnostics(
   try {
     const active = await client.request(
       "sap.repository.source",
-      { workspaceId, type: "FUNC", name: functionName },
+      { workspaceId, object: { type: "FUNC", name: functionName } },
       { signal, timeoutMs: 75_000, caller },
     );
-    activeSource = active.source;
+    activeSource = active.code ?? "";
   } catch {
     activeSource = "";
   }
 
-  return { diagnostics, bufferSource: buffer?.source ?? "", activeSource };
+  const bufferSource = Array.isArray(buffer?.lines) ? buffer.lines.join("\n") : "";
+  return { diagnostics, bufferSource, activeSource };
 }
 
 export function FmDiagnosticsPane({
@@ -187,7 +168,8 @@ export function FmDiagnosticsPane({
 }: FmDiagnosticsPaneProps) {
   const [nonce, setNonce] = useState(0);
   const functionName = document.functionName ?? document.objectName ?? "";
-  const preloaded = reloadToken === 0 && nonce === 0 ? document.diagnostics : undefined;
+  const preloaded =
+    reloadToken === 0 && nonce === 0 ? (document.diagnostics ?? document.fm) : undefined;
   return (
     <FmDiagnosticsBody
       client={client}
@@ -234,7 +216,14 @@ function FmDiagnosticsBody({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads SE37 buffer diagnostics for the inspected function module from the RPC service
   useEffect(() => {
     const controller = new AbortController();
-    void loadDiagnostics(client, workspaceId, functionName, controller.signal, preloaded)
+    void loadDiagnostics(
+      client,
+      workspaceId,
+      document.viewId,
+      functionName,
+      controller.signal,
+      preloaded,
+    )
       .then((data) => {
         if (controller.signal.aborted) return;
         setLoad(data);
@@ -247,7 +236,7 @@ function FmDiagnosticsBody({
         setPending(false);
       });
     return () => controller.abort();
-  }, [client, workspaceId, functionName, preloaded]);
+  }, [client, workspaceId, document.viewId, functionName, preloaded]);
 
   const diagnostics = load?.diagnostics ?? null;
   const gating = fmActionGating(diagnostics, { stale, uncertain });
@@ -264,10 +253,16 @@ function FmDiagnosticsBody({
     if (actionPending) return;
     const etag = kind === "revert" ? gating.revertEtag : gating.deleteEtag;
     if (!etag) return;
+    const viewId = document.viewId;
+    if (!viewId) {
+      setStale(true);
+      setActionError("Представление SE37 устарело. Откройте его заново из панели SAP.");
+      return;
+    }
     setActionPending(true);
     setActionError("");
     try {
-      const preview = await useSapStore
+      const prepared = await useSapStore
         .getState()
         .runGuarded(workspaceId, "inspector", async ({ signal, isCurrent }) => {
           const options = {
@@ -283,18 +278,21 @@ function FmDiagnosticsBody({
             kind === "revert"
               ? await client.request(
                   "sap.view.prepareRevert",
-                  { workspaceId, functionName, etag },
+                  { viewId, name: functionName, expectedEtag: etag },
                   options,
                 )
               : await client.request(
                   "sap.view.prepareDeleteEditorBuffer",
-                  { workspaceId, functionName, etag },
+                  { viewId, name: functionName, expectedEtag: etag },
                   options,
                 );
-          return isCurrent() ? result : null;
+          if (!isCurrent()) return null;
+          const payload = await loadDiffSnapshotPayload(client, workspaceId, result.review, {
+            signal,
+          }).catch(() => null);
+          return isCurrent() ? payload : null;
         });
-      if (!preview) return;
-      nav.openDiff(payloadFromPreview(preview, { type: "FUNC", name: functionName }));
+      if (prepared) nav.openDiff(prepared);
       setStale(false);
       setUncertain(false);
     } catch (cause) {

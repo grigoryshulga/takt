@@ -74,6 +74,7 @@ function testText(test: AbapUnitTest): string {
 async function runUnit(
   client: SapApiClient,
   workspaceId: string,
+  viewId: string | undefined,
   objectType: string,
   objectName: string,
   mode: string,
@@ -89,13 +90,13 @@ async function runUnit(
     },
   };
   const runMode = mode === "S" || mode === "D" || mode === "C" ? mode : "A";
-  const result = await client.request(
-    "sap.view.unitRun",
-    { workspaceId, type: unitType(objectType), name: objectName, runMode },
-    requestOptions,
-  );
-  const document = result.document;
-  if (document && document.viewKind === "unit" && document.unit) return document.unit;
+  if (viewId) {
+    return client.request(
+      "sap.view.unitRun",
+      { viewId, type: unitType(objectType), name: objectName, runMode },
+      requestOptions,
+    );
+  }
   return client.request(
     "sap.unit.run",
     { workspaceId, type: unitType(objectType), name: objectName, runMode },
@@ -157,7 +158,15 @@ function AbapUnitBody({
   useEffect(() => {
     if (skipInitialFetch) return;
     const controller = new AbortController();
-    void runUnit(client, workspaceId, objectType, objectName, mode, controller.signal)
+    void runUnit(
+      client,
+      workspaceId,
+      document.viewId,
+      objectType,
+      objectName,
+      mode,
+      controller.signal,
+    )
       .then((data) => {
         if (controller.signal.aborted) return;
         setUnit(data);
@@ -170,7 +179,7 @@ function AbapUnitBody({
         setPending(false);
       });
     return () => controller.abort();
-  }, [client, workspaceId, objectType, objectName, mode, skipInitialFetch]);
+  }, [client, workspaceId, document.viewId, objectType, objectName, mode, skipInitialFetch]);
 
   const verdict: UnitVerdict = unitVerdict(
     unit

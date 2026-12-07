@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   createSapApiClient,
+  loadDiffSnapshotPayload,
   SapRpcError,
   type SapConnectionConfig,
   type SapWebSocketLike,
 } from "./sapApiClient";
+import { writeDiffDocument, type DiffDocumentMetadata } from "./models";
 import type { SapServerEvent } from "./sapRpcTypes";
 
 interface FetchCall {
@@ -213,7 +215,7 @@ describe("sapApiClient HTTP", () => {
     const deterministic = await rpcError
       .request("sap.operations.prepare", {
         workspaceId: "w1",
-        tool: "sap_write_source",
+        name: "sap_write_source",
       })
       .catch((cause: unknown) => cause);
     expect((deterministic as SapRpcError).deterministicRejection).toBe(true);
@@ -228,7 +230,7 @@ describe("sapApiClient HTTP", () => {
     const uncertainError = await uncertain
       .request("sap.operations.prepare", {
         workspaceId: "w1",
-        tool: "sap_write_source",
+        name: "sap_write_source",
       })
       .catch((cause: unknown) => cause);
     expect((uncertainError as SapRpcError).deterministicRejection).toBe(false);
@@ -359,6 +361,44 @@ describe("sapApiClient HTTP", () => {
     const error = await pending.catch((cause: unknown) => cause);
     expect(error).toBeInstanceOf(DOMException);
     expect((error as DOMException).name).toBe("AbortError");
+  });
+
+  it("hydrates a diff snapshot via sap.diff.readSnapshot using token or path", async () => {
+    const metadata: DiffDocumentMetadata = {
+      version: 1,
+      files: [],
+      warnings: [],
+      reviewDigest: "a".repeat(64),
+      token: "review-token-1",
+      workspaceId: "w1",
+    };
+    const rawText = writeDiffDocument(metadata, "");
+    const recorder = recordingFetch(() =>
+      jsonResponse({
+        ok: true,
+        data: {
+          rawText,
+          contentBytes: rawText.length,
+          contentDigest: "b".repeat(64),
+          document: { ...metadata, rawText },
+        },
+      }),
+    );
+    const client = createSapApiClient(connection, { fetch: recorder.fetch });
+
+    const byPath = await loadDiffSnapshotPayload(client, "w1", { path: "/tmp/review.sapdiff" });
+    expect(byPath).not.toBeNull();
+    expect(byPath?.rawText).toBe(rawText);
+    expect(byPath?.contentDigest).toBe("b".repeat(64));
+    expect(byPath?.token).toBe("review-token-1");
+    expect(byPath?.path).toBe("/tmp/review.sapdiff");
+    expect(JSON.parse(String(recorder.calls[0]?.init?.body)).params).toEqual({
+      workspaceId: "w1",
+      token: "/tmp/review.sapdiff",
+    });
+
+    const missing = await loadDiffSnapshotPayload(client, "w1", {});
+    expect(missing).toBeNull();
   });
 });
 

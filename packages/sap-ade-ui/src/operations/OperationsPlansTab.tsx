@@ -1,7 +1,7 @@
 import { CheckCircle2Icon, GitCompareArrowsIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SapLaneNavigation } from "../core/laneContracts";
-import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
+import { loadDiffSnapshotPayload, SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import {
   destructiveImpact,
   hasDeferredDiff,
@@ -9,14 +9,11 @@ import {
   planDescription,
   planOutcomes,
   planTransport,
-  readDiffDocument,
   targetTone,
-  type DiffSnapshotPayload,
   type Plan,
   type Profile,
   type RecoveryReview,
 } from "../core/models";
-import type { SapOperationsPreviewResult } from "../core/sapRpcTypes";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
@@ -51,19 +48,6 @@ export function canConfirmPlan(
 
 export function canSelectPlan(busy: boolean): boolean {
   return !busy;
-}
-
-export function payloadFromPreview(preview: SapOperationsPreviewResult): DiffSnapshotPayload {
-  if (!preview.rawText) throw new Error("Предпросмотр не содержит сравнения.");
-  const document = readDiffDocument(preview.rawText);
-  return {
-    ...document,
-    rawText: preview.rawText,
-    state: "confirmed",
-    viewKind: "diff",
-    ...(preview.token ? { token: preview.token } : {}),
-    ...(preview.reviewDigest ? { reviewDigest: preview.reviewDigest } : {}),
-  };
 }
 
 function PlanPreview({
@@ -212,7 +196,7 @@ export function OperationsPlansTab({
           { signal, timeoutMs: 120_000 },
         );
         if (!isActive(targetPlanId, signal)) return;
-        setPreview({ plan: result.plan, planId: targetPlanId });
+        setPreview({ plan: result, planId: targetPlanId });
       } catch (failure) {
         if (isActive(targetPlanId, signal)) {
           setError(errorMessage(failure, "Не удалось загрузить сравнение."));
@@ -234,7 +218,9 @@ export function OperationsPlansTab({
         if (!isActive(targetPlanId, signal)) return;
         if (!result.token) throw new Error("Предпросмотр не содержит токен сравнения.");
         rememberPlanDiffToken(workspaceId, targetPlanId, result.token);
-        nav.openDiff(payloadFromPreview(result));
+        const payload = await loadDiffSnapshotPayload(client, workspaceId, result, { signal });
+        if (!isActive(targetPlanId, signal)) return;
+        if (payload) nav.openDiff(payload);
       } catch (failure) {
         if (isActive(targetPlanId, signal)) {
           setError(errorMessage(failure, "Не удалось открыть Diff SAP."));
@@ -300,7 +286,7 @@ export function OperationsPlansTab({
       try {
         const result = await client.request(
           "sap.operations.dismiss",
-          { confirmed: true, id: targetPlanId, workspaceId },
+          { id: targetPlanId, workspaceId },
           {
             signal,
             caller: { surface: "panel", contributionId: "operations", workspaceId },
@@ -353,6 +339,7 @@ export function OperationsPlansTab({
           "sap.operations.recovery.inspect",
           {
             id: targetPlanId,
+            ownPlan: true,
             workspaceId,
             ...(recoveryArgsFile.trim() ? { argsFile: recoveryArgsFile.trim() } : {}),
           },
@@ -372,16 +359,17 @@ export function OperationsPlansTab({
     if (!selected || selected.state !== "unknown") return;
     if (!boundReview?.token || !reconciled) return;
     const targetPlanId = selected.id;
+    const reviewToken = boundReview.token;
     run(async (signal) => {
       try {
         const result = await client.request(
           "sap.operations.recovery.dismiss",
-          { id: targetPlanId, reconciled: true, workspaceId },
+          { confirmed: true, id: targetPlanId, ownPlan: true, token: reviewToken, workspaceId },
           { signal },
         );
         if (!isActive(targetPlanId, signal)) return;
         removeUncertain(targetPlanId);
-        setMessage(`Сверка завершена: ${planOutcomes[result.plan.state].label}.`);
+        setMessage(`Сверка завершена: ${planOutcomes[result.state].label}.`);
         setRecoveryReview(null);
         setReconciled(false);
         setRecoveryArgsFile("");

@@ -1080,27 +1080,30 @@ function plural(count: number, one: string, few: string, many: string): string {
 }
 
 export function bridgeStatusView(status: BridgeStatus): BridgeView {
+  const capabilities = status.capabilities ?? {};
+  const statusMissing = Array.isArray(status.missing) ? status.missing : [];
+  const statusInstalled = Array.isArray(status.installed) ? status.installed : [];
   const known = new Set<string>(bridgeCapabilities.map((item) => item.key));
-  const unknown = Object.keys(status.capabilities)
+  const unknown = Object.keys(capabilities)
     .filter((key) => !known.has(key))
     .sort();
   const missing: BridgeRow[] = [];
   const represented = new Set<string>();
   for (const key of [...bridgeCapabilities.map((item) => item.key), ...unknown]) {
-    if (status.capabilities[key] === true) continue;
+    if (capabilities[key] === true) continue;
     missing.push({ key, label: bridgeCapabilityLabel(key), status: "Отсутствует" });
     for (const module of bridgeCapabilities.find((item) => item.key === key)?.modules ?? []) {
       represented.add(module);
     }
   }
-  for (const { name } of status.missing) {
+  for (const { name } of statusMissing) {
     if (represented.has(name)) continue;
     missing.push({ key: name, label: bridgeModuleLabel(name), status: "Отсутствует" });
   }
   const manual = manualBridgeModules
-    .filter(({ name }) => status.installed.some((module) => module === name))
+    .filter(({ name }) => statusInstalled.some((module) => module === name))
     .map(({ name, label }) => ({ key: name, label, status: "Вручную" }));
-  const total = Math.max(bridgeCapabilities.length, Object.keys(status.capabilities).length);
+  const total = Math.max(bridgeCapabilities.length, Object.keys(capabilities).length);
   const available = Math.max(0, total - missing.length);
   const allAvailable = missing.length === 0;
   return {
@@ -2164,20 +2167,66 @@ export interface DiffSnapshotPayload extends DiffDocumentMetadata {
 
 export interface InspectorViewDocument {
   readonly viewKind: "class" | "whereUsed" | "unit" | "fm";
+  readonly kind?: "class" | "whereUsed" | "unit" | "fm" | undefined;
   readonly viewId?: string | undefined;
   readonly objectType?: string | undefined;
   readonly objectName?: string | undefined;
   readonly functionName?: string | undefined;
+  readonly runMode?: "A" | "S" | "D" | "C" | undefined;
   readonly overview?: ClassOverview | undefined;
   readonly whereUsed?: WhereUsedResult | undefined;
   readonly unit?: AbapUnitResult | undefined;
   readonly diagnostics?: FmDiagnostics | undefined;
+  readonly fm?: FmDiagnostics | undefined;
 }
 
 export interface TableViewDocument extends TableSnapshot {
   readonly viewKind?: "table" | undefined;
   readonly viewId?: string | undefined;
   readonly tableName: string;
+  readonly table?: string | undefined;
+  readonly where?: string | undefined;
   readonly title?: string | undefined;
   readonly description?: string | undefined;
+}
+
+export function normalizeUnitObjectType(type: string | null | undefined): string {
+  const upper = String(type ?? "")
+    .trim()
+    .toUpperCase();
+  if (upper === "CLAS") return "CLASS";
+  if (upper === "PROG") return "REPORT";
+  return upper || "CLASS";
+}
+
+export function normalizeInspectorDocument(
+  raw: Partial<InspectorViewDocument> & {
+    readonly kind?: "class" | "whereUsed" | "unit" | "fm" | undefined;
+    readonly fm?: FmDiagnostics | undefined;
+  },
+  fallbackViewId?: string | undefined,
+): InspectorViewDocument {
+  const viewKind = raw.viewKind ?? raw.kind ?? "class";
+  const diagnostics = raw.diagnostics ?? raw.fm;
+  const viewId = raw.viewId ?? fallbackViewId;
+  const functionName = raw.functionName ?? (viewKind === "fm" ? raw.objectName : undefined);
+  return {
+    ...raw,
+    viewKind,
+    ...(viewId ? { viewId } : {}),
+    ...(functionName ? { functionName } : {}),
+    ...(diagnostics ? { diagnostics } : {}),
+  };
+}
+
+export function normalizeTableDocument(
+  raw: Partial<TableViewDocument> & { readonly table?: string | undefined },
+  fallbackViewId?: string | undefined,
+): TableViewDocument {
+  const viewId = raw.viewId ?? fallbackViewId;
+  return {
+    ...raw,
+    tableName: raw.tableName ?? raw.table ?? "",
+    ...(viewId ? { viewId } : {}),
+  };
 }

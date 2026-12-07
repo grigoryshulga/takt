@@ -1,6 +1,6 @@
 import { PackageIcon, RefreshCwIcon, WrenchIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import type { SapApiClient } from "../core/sapApiClient";
+import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient";
 import {
   bridgeCapabilities,
   bridgeStatusView,
@@ -19,8 +19,8 @@ import { SapInput } from "../core/ui/SapInput";
 import { SapKeyValue } from "../core/ui/SapKeyValue";
 import { SapSelect } from "../core/ui/SapSelect";
 import { cn } from "../core/ui/cn";
+import { rememberPlanDiffToken } from "../diff/renderedProofRegistry";
 import { operationErrorMessage as errorMessage } from "./errorText";
-import { payloadFromPreview } from "./OperationsPlansTab";
 
 export interface BridgeStatusViewProps {
   readonly view: BridgeView;
@@ -91,7 +91,7 @@ export function BridgeStatusView({
         <SapCollapsible title={`Возможности (${bridgeCapabilities.length})`}>
           <div className="flex flex-col gap-0.5">
             {bridgeCapabilities.map((capability) => {
-              const available = status.capabilities[capability.key] === true;
+              const available = status.capabilities?.[capability.key] === true;
               return (
                 <div
                   className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/50"
@@ -113,7 +113,8 @@ export function BridgeStatusView({
               );
             })}
             {manualBridgeModules.map((module) => {
-              const installed = status.installed.includes(module.name);
+              const installed =
+                Array.isArray(status.installed) && status.installed.includes(module.name);
               return (
                 <div
                   className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/50"
@@ -243,18 +244,24 @@ export function BridgeStatusCard({
           "sap.bridge.prepareInstall",
           {
             workspaceId,
-            ...(transport.trim() ? { transport: transport.trim().toUpperCase() } : {}),
+            transport: transport.trim().toUpperCase(),
           },
           { signal: controller.signal, timeoutMs: 120_000 },
         );
-        const diff = await client.request(
-          "sap.operations.diff",
-          { id: prepared.plan.id, workspaceId },
-          { signal: controller.signal, timeoutMs: 120_000 },
-        );
         if (!mountedRef.current || controller.signal.aborted) return;
-        if (onOpenDiff) {
-          onOpenDiff(payloadFromPreview(diff));
+        if (prepared.review?.token) {
+          rememberPlanDiffToken(workspaceId, prepared.plan.id, prepared.review.token);
+        }
+        if (onOpenDiff && prepared.review) {
+          const payload = await loadDiffSnapshotPayload(client, workspaceId, prepared.review, {
+            signal: controller.signal,
+          }).catch(() => null);
+          if (!mountedRef.current || controller.signal.aborted) return;
+          if (payload) {
+            onOpenDiff(payload);
+          } else {
+            setMessage("Установка подготовлена. Откройте Diff SAP в панели SAP.");
+          }
         } else {
           setMessage("Установка подготовлена. Откройте Diff SAP в панели SAP.");
         }

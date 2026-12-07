@@ -14,14 +14,17 @@ import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { copyToClipboard, downloadMarkdownFile } from "../core/ui/fileActions";
 import type {
-  SapTaskCloseGetResult,
   SapTaskCloseOutcome,
   SapTaskClosePreview,
   SapTaskCloseReceipt,
+  SapTaskCloseSummary,
 } from "../core/sapRpcTypes";
 import { errorText } from "./worktreeHelpers";
 
 const outcomeLabels: Readonly<Record<string, string>> = {
+  ACTIVE: "Активен",
+  INACTIVE: "Черновик SAP",
+  REVERTED: "Черновик сброшен",
   active: "Активен",
   draft: "Черновик SAP",
   "draft-reset": "Черновик сброшен",
@@ -29,7 +32,7 @@ const outcomeLabels: Readonly<Record<string, string>> = {
   skipped: "Пропущен",
 };
 
-const pageSize = 10;
+const pageSize = 20;
 
 export interface TaskCloseModalProps {
   readonly open: boolean;
@@ -49,8 +52,8 @@ export function TaskCloseModal({
   onClose,
 }: TaskCloseModalProps) {
   const [preview, setPreview] = useState<SapTaskClosePreview | null>(null);
-  const [document, setDocument] = useState<SapTaskCloseGetResult | null>(null);
-  const [receipts, setReceipts] = useState<readonly SapTaskCloseReceipt[]>([]);
+  const [receipt, setReceipt] = useState<SapTaskCloseReceipt | null>(null);
+  const [records, setRecords] = useState<readonly SapTaskCloseSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
   const [jiraKey, setJiraKey] = useState("");
@@ -75,8 +78,8 @@ export function TaskCloseModal({
       );
       if (controller.signal.aborted) return;
       setPreview(result);
-      setDocument(null);
-      setJiraKey((current) => current || result.suggestedJiraKey || "");
+      setReceipt(null);
+      setJiraKey((current) => current || result.suggestedIssue || "");
     } catch (cause) {
       if (controller.signal.aborted) return;
       setError(errorText(cause, "Не удалось подготовить итог SAP-задачи."));
@@ -95,11 +98,11 @@ export function TaskCloseModal({
       try {
         const result = await client.request(
           "sap.taskClose.list",
-          { workspaceId, offset: nextOffset, limit: pageSize },
+          { offset: nextOffset },
           { signal: controller.signal },
         );
         if (controller.signal.aborted) return;
-        setReceipts(result.receipts);
+        setRecords(Array.isArray(result.records) ? result.records : []);
         setTotal(result.total);
         setOffset(nextOffset);
       } catch (cause) {
@@ -109,7 +112,7 @@ export function TaskCloseModal({
         if (!controller.signal.aborted) setBusy(false);
       }
     },
-    [client, workspaceId],
+    [client],
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prepares the task close preview from verified SAP write outcomes
@@ -129,7 +132,7 @@ export function TaskCloseModal({
   }, [loadHistory, mode, open]);
 
   const confirm = async () => {
-    if (!preview) return;
+    if (!preview?.id) return;
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -141,14 +144,13 @@ export function TaskCloseModal({
         "sap.taskClose.confirm",
         {
           workspaceId,
-          token: preview.token,
-          ...(jiraKey.trim() ? { jiraKey: jiraKey.trim() } : {}),
-          allowDrafts,
+          previewId: preview.id,
+          ...(jiraKey.trim() ? { issue: jiraKey.trim() } : {}),
         },
         { signal: controller.signal },
       );
       if (controller.signal.aborted) return;
-      setDocument({ receipt: result.receipt, markdown: result.markdown });
+      setReceipt(result);
       setPreview(null);
       setNotice("Итог SAP-задачи сохранён.");
     } catch (cause) {
@@ -159,7 +161,7 @@ export function TaskCloseModal({
     }
   };
 
-  const openReceipt = async (receipt: SapTaskCloseReceipt) => {
+  const openReceipt = async (summary: SapTaskCloseSummary) => {
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -168,11 +170,11 @@ export function TaskCloseModal({
     try {
       const result = await client.request(
         "sap.taskClose.get",
-        { workspaceId, id: receipt.id },
+        { id: summary.id },
         { signal: controller.signal },
       );
       if (controller.signal.aborted) return;
-      setDocument(result);
+      setReceipt(result);
     } catch (cause) {
       if (controller.signal.aborted) return;
       setError(errorText(cause, "Не удалось открыть итог SAP-задачи."));
@@ -182,21 +184,23 @@ export function TaskCloseModal({
   };
 
   const copy = async () => {
-    if (!document?.markdown) return;
-    const copied = await copyToClipboard(document.markdown);
+    if (!receipt?.markdown) return;
+    const copied = await copyToClipboard(receipt.markdown);
     setNotice(copied ? "Markdown скопирован." : "Не удалось скопировать Markdown.");
   };
 
   const download = () => {
-    if (!document?.markdown) return;
-    const key = document.receipt.jiraKey ?? document.receipt.id.slice(0, 12);
-    const saved = downloadMarkdownFile(`sap-${key}.md`, document.markdown);
+    if (!receipt?.markdown) return;
+    const key = receipt.issue ?? receipt.id.slice(0, 12);
+    const saved = downloadMarkdownFile(`sap-${key}.md`, receipt.markdown);
     setNotice(saved ? "Файл сохранён." : "Не удалось сохранить файл.");
   };
 
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const outcomes: readonly SapTaskCloseOutcome[] =
-    document?.receipt.outcomes ?? preview?.outcomes ?? [];
+    receipt?.outcomes ?? preview?.record?.outcomes ?? [];
+  const blockers = Array.isArray(preview?.blockers) ? preview.blockers : [];
+  const remaining = Array.isArray(preview?.remaining) ? preview.remaining : [];
 
   return (
     <SapModal
@@ -206,9 +210,9 @@ export function TaskCloseModal({
           <SapButton onClick={onClose} size="sm" variant="ghost">
             Закрыть
           </SapButton>
-          {mode === "close" && !document ? (
+          {mode === "close" && !receipt ? (
             <SapButton
-              disabled={busy || !preview || !preview.token || preview.blockers.length > 0}
+              disabled={busy || !preview?.id || blockers.length > 0 || remaining.length > 0}
               onClick={() => void confirm()}
               size="sm"
             >
@@ -238,24 +242,24 @@ export function TaskCloseModal({
         {notice ? <SapAlert tone="success">{notice}</SapAlert> : null}
         {busy ? <SapSkeleton className="h-8" label="Выполняем проверку" /> : null}
 
-        {document ? (
+        {receipt ? (
           <>
             <SapAlert title="Итог сохранён" tone="success">
               {mode === "close"
                 ? "SAP-worktree можно удалить через меню проекта. Итог останется в истории."
-                : `Сохранено · ${relativeTimeRu(Date.parse(document.receipt.createdAt))}`}
+                : `Сохранено · ${relativeTimeRu(Date.parse(receipt.closedAt))}`}
             </SapAlert>
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 text-xs">
               <dt className="text-muted-foreground">Записей</dt>
               <dd>{outcomes.length}</dd>
-              {document.receipt.jiraKey ? (
+              {receipt.issue ? (
                 <>
                   <dt className="text-muted-foreground">Jira</dt>
-                  <dd className="font-mono">{document.receipt.jiraKey}</dd>
+                  <dd className="font-mono">{receipt.issue}</dd>
                 </>
               ) : null}
               <dt className="text-muted-foreground">Создан</dt>
-              <dd>{relativeTimeRu(Date.parse(document.receipt.createdAt))}</dd>
+              <dd>{relativeTimeRu(Date.parse(receipt.closedAt))}</dd>
             </dl>
             <div className="flex flex-wrap items-center gap-1">
               <SapButton onClick={() => void copy()} size="xs" variant="outline">
@@ -267,13 +271,13 @@ export function TaskCloseModal({
                 Сохранить .md
               </SapButton>
               {mode === "history" ? (
-                <SapButton onClick={() => setDocument(null)} size="xs" variant="ghost">
+                <SapButton onClick={() => setReceipt(null)} size="xs" variant="ghost">
                   К истории
                 </SapButton>
               ) : null}
             </div>
             <pre className="max-h-[50dvh] overflow-auto scrollbar-gutter-both rounded-lg border border-border/60 bg-code p-2.5 font-mono text-2xs">
-              {document.markdown ?? "Markdown недоступен."}
+              {receipt.markdown ?? "Markdown недоступен."}
             </pre>
           </>
         ) : mode === "close" ? (
@@ -281,35 +285,37 @@ export function TaskCloseModal({
             {preview ? (
               <>
                 <ul className="divide-y divide-border/50 rounded-xl border border-border/60 bg-card/40">
-                  {outcomes.map((outcome) => (
-                    <li
-                      className="flex min-w-0 flex-col px-2.5 py-1.5"
-                      key={`${outcome.objectType}:${outcome.objectName}`}
-                    >
-                      <span className="truncate font-mono text-xs">
-                        {outcome.objectType} {outcome.objectName}
-                      </span>
-                      <span className="text-2xs text-muted-foreground">
-                        {outcomeLabels[outcome.state] ?? outcome.state}
-                        {outcome.message ? ` · ${outcome.message}` : ""}
-                      </span>
-                    </li>
-                  ))}
+                  {outcomes.map((outcome, index) => {
+                    const state = outcome.sourceState ?? "ACTIVE";
+                    return (
+                      <li
+                        className="flex min-w-0 flex-col px-2.5 py-1.5"
+                        key={`${outcome.object}:${outcome.task ?? index}`}
+                      >
+                        <span className="truncate font-mono text-xs">{outcome.object}</span>
+                        <span className="text-2xs text-muted-foreground">
+                          {outcomeLabels[state] ?? state}
+                          {outcome.transport ? ` · ${outcome.transport}` : ""}
+                          {outcome.task ? ` (${outcome.task})` : ""}
+                        </span>
+                      </li>
+                    );
+                  })}
                 </ul>
-                {preview.blockers.map((blocker) => (
+                {blockers.map((blocker) => (
                   <SapAlert key={blocker} tone="warning">
                     {blocker}
                   </SapAlert>
                 ))}
-                {preview.dirtyPaths.length ? (
+                {remaining.length ? (
                   <SapAlert
-                    title={`Незафиксированные изменения (${preview.dirtyPaths.length})`}
+                    title={`Незафиксированные изменения (${preview.remainingCount ?? remaining.length})`}
                     tone="warning"
                   >
                     <ul className="flex flex-col gap-0.5">
-                      {preview.dirtyPaths.slice(0, 15).map((path) => (
-                        <li className="truncate font-mono text-2xs" key={path}>
-                          {path}
+                      {remaining.slice(0, 15).map((item) => (
+                        <li className="truncate font-mono text-2xs" key={item.path}>
+                          {item.path} · {item.reason}
                         </li>
                       ))}
                     </ul>
@@ -348,21 +354,20 @@ export function TaskCloseModal({
           </>
         ) : (
           <>
-            {receipts.length ? (
+            {records.length ? (
               <ul className="flex flex-col gap-0.5">
-                {receipts.map((receipt) => (
-                  <li key={receipt.id}>
+                {records.map((record) => (
+                  <li key={record.id}>
                     <button
                       className="flex min-h-7 w-full min-w-0 cursor-pointer flex-col rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent/60"
-                      onClick={() => void openReceipt(receipt)}
+                      onClick={() => void openReceipt(record)}
                       type="button"
                     >
                       <span className="truncate font-mono font-medium text-xs">
-                        {receipt.jiraKey ?? receipt.workspaceId}
+                        {record.issue ?? record.worktree}
                       </span>
                       <span className="text-2xs text-muted-foreground tabular-nums">
-                        {receipt.outcomes.length} записей ·{" "}
-                        {relativeTimeRu(Date.parse(receipt.createdAt))}
+                        {record.objectCount} записей · {relativeTimeRu(Date.parse(record.closedAt))}
                       </span>
                     </button>
                   </li>
