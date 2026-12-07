@@ -2,12 +2,16 @@
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   createSapApiClient,
+  loadDiffSnapshotPayload,
   useSapStore,
   type DiffSnapshotPayload,
   type InspectorViewDocument,
   type MainTab,
   type SapApiClient,
+  type SapCallerContext,
+  type SapCallerSurface,
   type SapConnectionConfig,
+  type SapContributionId,
   type SapUiNotification,
   type TableViewDocument,
 } from "@sap-ade/ui";
@@ -138,7 +142,7 @@ function parseMaxRows(raw: string | null): number {
   if (!raw) return 100;
   const parsed = Number.parseInt(raw, 10);
   if (!Number.isFinite(parsed) || parsed <= 0) return 100;
-  return Math.min(5000, Math.max(1, parsed));
+  return Math.min(500, Math.max(1, parsed));
 }
 
 export function parseSapUri(href: string): SapParsedLink | null {
@@ -154,9 +158,28 @@ export function parseSapUri(href: string): SapParsedLink | null {
   const params = new URLSearchParams(queryString);
 
   const firstSlash = pathPart.indexOf("/");
+  if (firstSlash === -1) {
+    if (pathPart.toLowerCase() === "approvals") {
+      const filter = params.get("filter") ?? undefined;
+      return {
+        kind: "worktree",
+        tab: "approvals",
+        ...(filter !== undefined ? { filter } : {}),
+      };
+    }
+    return null;
+  }
   if (firstSlash <= 0) return null;
   const host = pathPart.slice(0, firstSlash).toLowerCase();
   const rest = pathPart.slice(firstSlash + 1);
+  if (host === "approvals" && !rest) {
+    const filter = params.get("filter") ?? undefined;
+    return {
+      kind: "worktree",
+      tab: "approvals",
+      ...(filter !== undefined ? { filter } : {}),
+    };
+  }
   if (!rest) return null;
 
   switch (host) {
@@ -309,48 +332,104 @@ function isTableDocument(value: unknown): value is TableViewDocument {
   return typeof value === "object" && value !== null && "tableName" in value;
 }
 
+async function resolveDiffFromOpened(
+  client: SapApiClient,
+  workspaceId: string,
+  opened: unknown,
+  makeCaller: (contributionId: SapContributionId, surface?: SapCallerSurface) => SapCallerContext,
+  fallbackToken?: string,
+): Promise<DiffSnapshotPayload | null> {
+  const direct = toDiffSnapshotPayload(opened, workspaceId, fallbackToken);
+  if (direct) return direct;
+  if (!opened || typeof opened !== "object") return null;
+  const record = opened as Readonly<Record<string, unknown>>;
+  const path = typeof record.path === "string" ? record.path : undefined;
+  const token = typeof record.token === "string" ? record.token : undefined;
+  const reviewDigest = typeof record.reviewDigest === "string" ? record.reviewDigest : undefined;
+  if (!path && !token) return null;
+  return loadDiffSnapshotPayload(
+    client,
+    workspaceId,
+    {
+      ...(path ? { path } : {}),
+      ...(token ? { token } : {}),
+      ...(reviewDigest ? { reviewDigest } : {}),
+    },
+    { caller: makeCaller("sap-diff", "editor") },
+  );
+}
+
 async function resolveDiffSnapshotReadOnly(
   client: SapApiClient,
   workspaceId: string,
   parsed: Extract<SapParsedLink, { readonly kind: "diff" }>,
+  makeCaller: (contributionId: SapContributionId, surface?: SapCallerSurface) => SapCallerContext,
 ): Promise<DiffSnapshotPayload | null> {
+  const sapCaller = makeCaller("sap", "panel");
   if (parsed.diffKind === "object") {
     const objectType = parsed.objectType ?? "CLAS";
     const objectName = parsed.objectName ?? parsed.id;
-    const snap = await client.request("sap.local.objectDiff", {
-      workspaceId,
-      type: objectType,
-      name: objectName,
-    });
-    return toDiffSnapshotPayload(snap, workspaceId);
+    const snap = await client.request(
+      "sap.local.objectDiff",
+      {
+        workspaceId,
+        object: `${objectType}:${objectName}`,
+      },
+      { caller: sapCaller },
+    );
+    return resolveDiffFromOpened(client, workspaceId, snap, makeCaller);
   }
   if (parsed.diffKind === "operation" || (!parsed.diffKind && HEX_64_RE.test(parsed.id))) {
-    const snap = await client.request("sap.operations.diff", { workspaceId, id: parsed.id });
-    return toDiffSnapshotPayload(snap, workspaceId, parsed.id);
+    const snap = await client.request(
+      "sap.operations.diff",
+      { workspaceId, id: parsed.id },
+      { caller: sapCaller },
+    );
+    return resolveDiffFromOpened(client, workspaceId, snap, makeCaller, parsed.id);
   }
   if (parsed.diffKind === "publish") {
-    const snap = await client.request("sap.publish.diff", { workspaceId, token: parsed.id });
-    return toDiffSnapshotPayload(snap, workspaceId, parsed.id);
+    const snap = await client.request(
+      "sap.publish.diff",
+      { workspaceId, previewId: parsed.id },
+      { caller: sapCaller },
+    );
+    return resolveDiffFromOpened(client, workspaceId, snap, makeCaller, parsed.id);
   }
   if (parsed.diffKind === "review") {
-    const snap = await client.request("sap.agent.reviewDiff", { workspaceId, id: parsed.id });
-    return toDiffSnapshotPayload(snap, workspaceId, parsed.id);
+    const snap = await client.request(
+      "sap.agent.reviewDiff",
+      { workspaceId, id: parsed.id, previewId: parsed.id },
+      { caller: sapCaller },
+    );
+    return resolveDiffFromOpened(client, workspaceId, snap, makeCaller, parsed.id);
   }
   try {
-    const snap = await client.request("sap.agent.reviewDiff", { workspaceId, id: parsed.id });
-    const payload = toDiffSnapshotPayload(snap, workspaceId, parsed.id);
+    const snap = await client.request(
+      "sap.agent.reviewDiff",
+      { workspaceId, id: parsed.id, previewId: parsed.id },
+      { caller: sapCaller },
+    );
+    const payload = await resolveDiffFromOpened(client, workspaceId, snap, makeCaller, parsed.id);
     if (payload) return payload;
   } catch {
     // Fall through to operation/raw snapshot lookup.
   }
   try {
-    const snap = await client.request("sap.operations.diff", { workspaceId, id: parsed.id });
-    const payload = toDiffSnapshotPayload(snap, workspaceId, parsed.id);
+    const snap = await client.request(
+      "sap.operations.diff",
+      { workspaceId, id: parsed.id },
+      { caller: sapCaller },
+    );
+    const payload = await resolveDiffFromOpened(client, workspaceId, snap, makeCaller, parsed.id);
     if (payload) return payload;
   } catch {
     // Fall through to raw snapshot lookup.
   }
-  const rawSnap = await client.request("sap.diff.readSnapshot", { workspaceId, token: parsed.id });
+  const rawSnap = await client.request(
+    "sap.diff.readSnapshot",
+    { workspaceId, token: parsed.id },
+    { caller: makeCaller("sap-diff", "editor") },
+  );
   return toDiffSnapshotPayload(rawSnap, workspaceId, parsed.id);
 }
 
@@ -403,6 +482,15 @@ export async function dispatchSapLink(
   const store = useSapStore.getState();
   store.setActiveWorkspace(workspaceId);
   const client = (context.createClient ?? createSapApiClient)(connection);
+  const makeCaller = (
+    contributionId: SapContributionId,
+    surface: SapCallerSurface = "panel",
+  ): SapCallerContext => ({
+    surface,
+    contributionId,
+    workspaceId,
+    ...(context.threadRef?.threadId ? { threadId: context.threadRef.threadId } : {}),
+  });
 
   try {
     switch (parsed.kind) {
@@ -422,24 +510,36 @@ export async function dispatchSapLink(
           parsed.objectType === "INTERFACE";
         if (parsed.view === "overview" || (parsed.view === undefined && isClassLike)) {
           try {
-            const opened = await client.request("sap.view.classOverview", {
-              workspaceId,
-              type: parsed.objectType,
-              name: parsed.objectName,
-            });
+            const opened = await client.request(
+              "sap.view.openInspector",
+              {
+                workspaceId,
+                kind: "class",
+                name: parsed.objectName,
+                objectType: parsed.objectType,
+              },
+              { caller: makeCaller("repository", "panel") },
+            );
             if (isInspectorDocument(opened.document)) {
-              store.openInspector(workspaceId, opened.document);
+              store.openInspector(workspaceId, {
+                ...opened.document,
+                ...(opened.viewId ? { viewId: opened.viewId } : {}),
+              });
               return;
             }
+            if (opened.viewId) return;
           } catch {
             // Fall back to direct class overview or repository inspector.
           }
           try {
-            const overview = await client.request("sap.classOverview", {
-              workspaceId,
-              type: parsed.objectType,
-              name: parsed.objectName,
-            });
+            const overview = await client.request(
+              "sap.classOverview",
+              {
+                workspaceId,
+                name: parsed.objectName,
+              },
+              { caller: makeCaller("repository", "panel") },
+            );
             store.openInspector(workspaceId, {
               viewKind: "class",
               objectType: parsed.objectType,
@@ -456,12 +556,15 @@ export async function dispatchSapLink(
         }
         if (parsed.view === "source") {
           try {
-            const opened = await client.request("sap.view.openSource", {
-              workspaceId,
-              type: parsed.objectType,
-              name: parsed.objectName,
-            });
-            if (opened.opened) return;
+            const opened = await client.request(
+              "sap.openLocal",
+              {
+                workspaceId,
+                object: { type: parsed.objectType, name: parsed.objectName },
+              },
+              { caller: makeCaller("sap", "panel") },
+            );
+            if (opened.path) return;
           } catch {
             // Fall back to repository inspector.
           }
@@ -472,46 +575,56 @@ export async function dispatchSapLink(
         return;
       }
       case "table": {
-        if (parsed.mode === "struct") {
-          const opened = await client.request("sap.view.openTable", {
+        const opened = await client.request(
+          "sap.view.openTable",
+          {
             workspaceId,
-            table: parsed.table,
-            mode: "struct",
-            maxRows: parsed.maxRows,
-          });
-          if (isTableDocument(opened.document)) {
-            store.openTable(workspaceId, opened.document);
-            return;
-          }
-          const details = await client.request("sap.objectDetails", {
-            workspaceId,
-            type: "STRU",
             name: parsed.table,
-          });
+            mode: parsed.mode,
+            ...(parsed.where ? { where: parsed.where } : {}),
+            ...(parsed.fields ? { fields: parsed.fields } : {}),
+            maxRows: parsed.maxRows,
+          },
+          { caller: makeCaller("repository", "panel") },
+        );
+        if (isTableDocument(opened.document)) {
+          const nextDoc = {
+            ...opened.document,
+            tableName: opened.document.tableName || parsed.table,
+            ...(opened.viewId ? { viewId: opened.viewId } : {}),
+            ...(parsed.where ? { where: parsed.where } : {}),
+          } as TableViewDocument;
+          store.openTable(workspaceId, nextDoc);
+          return;
+        }
+        if (opened.viewId) return;
+        if (parsed.mode === "struct") {
+          const details = await client.request(
+            "sap.objectDetails",
+            {
+              workspaceId,
+              object: { type: "TABL", name: parsed.table },
+            },
+            { caller: makeCaller("repository", "panel") },
+          );
+          const fields = details.sections.flatMap((section) =>
+            section.entries.map((entry) => ({
+              fieldname: entry.name,
+              datatype: entry.detail,
+              description: entry.description,
+            })),
+          );
           store.openTable(workspaceId, {
             tableName: parsed.table,
             kind: "structure",
-            definition: { fields: details.fields ?? [] },
+            ...(details.description ? { description: details.description } : {}),
+            definition: { fields },
           });
-          return;
         }
-        const doc = await client.request("sap.view.queryTable", {
-          workspaceId,
-          table: parsed.table,
-          where: parsed.where ?? "",
-          ...(parsed.fields ? { fields: parsed.fields } : {}),
-          maxRows: parsed.maxRows,
-        });
-        const nextDoc = {
-          ...doc,
-          tableName: doc.tableName || parsed.table,
-          ...(parsed.where ? { where: parsed.where } : {}),
-        } as TableViewDocument;
-        store.openTable(workspaceId, nextDoc);
         return;
       }
       case "diff": {
-        const snapshot = await resolveDiffSnapshotReadOnly(client, workspaceId, parsed);
+        const snapshot = await resolveDiffSnapshotReadOnly(client, workspaceId, parsed, makeCaller);
         if (snapshot) {
           store.openDiff(workspaceId, snapshot);
         } else {
@@ -528,13 +641,26 @@ export async function dispatchSapLink(
         return;
       }
       case "fm": {
-        const opened = await client.request("sap.view.fmDiagnostics", {
-          workspaceId,
-          functionName: parsed.functionName,
-        });
-        if (isInspectorDocument(opened.document)) {
-          store.openInspector(workspaceId, opened.document);
-          return;
+        try {
+          const opened = await client.request(
+            "sap.view.openInspector",
+            {
+              workspaceId,
+              kind: "fm",
+              name: parsed.functionName,
+            },
+            { caller: makeCaller("repository", "panel") },
+          );
+          if (isInspectorDocument(opened.document)) {
+            store.openInspector(workspaceId, {
+              ...opened.document,
+              ...(opened.viewId ? { viewId: opened.viewId } : {}),
+            });
+            return;
+          }
+          if (opened.viewId) return;
+        } catch {
+          // Fall back to repository inspector.
         }
         store.navigateRepository(workspaceId, {
           inspectObject: { type: "FUNC", name: parsed.functionName },
@@ -542,25 +668,36 @@ export async function dispatchSapLink(
         return;
       }
       case "where-used": {
-        const objectType = parsed.objectType ?? "";
         try {
-          const opened = await client.request("sap.view.whereUsed", {
-            workspaceId,
-            type: objectType,
-            name: parsed.objectName,
-          });
+          const opened = await client.request(
+            "sap.view.openInspector",
+            {
+              workspaceId,
+              kind: "whereUsed",
+              name: parsed.objectName,
+              ...(parsed.objectType ? { objectType: parsed.objectType } : {}),
+            },
+            { caller: makeCaller("repository", "panel") },
+          );
           if (isInspectorDocument(opened.document)) {
-            store.openInspector(workspaceId, opened.document);
+            store.openInspector(workspaceId, {
+              ...opened.document,
+              ...(opened.viewId ? { viewId: opened.viewId } : {}),
+            });
             return;
           }
+          if (opened.viewId) return;
         } catch {
           // Fall back to direct sap.whereUsed RPC.
         }
-        const result = await client.request("sap.whereUsed", {
-          workspaceId,
-          type: objectType,
-          name: parsed.objectName,
-        });
+        const result = await client.request(
+          "sap.whereUsed",
+          {
+            workspaceId,
+            name: parsed.objectName,
+          },
+          { caller: makeCaller("repository", "panel") },
+        );
         store.openInspector(workspaceId, {
           viewKind: "whereUsed",
           ...(parsed.objectType ? { objectType: parsed.objectType } : {}),
@@ -582,18 +719,24 @@ export async function dispatchSapLink(
       }
       case "unit": {
         try {
-          const opened = await client.request("sap.view.openInspector", {
-            workspaceId,
-            document: {
-              viewKind: "unit",
+          const opened = await client.request(
+            "sap.view.openInspector",
+            {
+              workspaceId,
+              kind: "unit",
+              name: parsed.objectName,
               objectType: parsed.objectType,
-              objectName: parsed.objectName,
             },
-          });
+            { caller: makeCaller("repository", "panel") },
+          );
           if (isInspectorDocument(opened.document)) {
-            store.openInspector(workspaceId, opened.document);
+            store.openInspector(workspaceId, {
+              ...opened.document,
+              ...(opened.viewId ? { viewId: opened.viewId } : {}),
+            });
             return;
           }
+          if (opened.viewId) return;
         } catch {
           // Fall back to repository inspector without running mutations.
         }

@@ -55,6 +55,14 @@ class SapAdeWorktreeFailure extends Schema.TaggedError<SapAdeWorktreeFailure>()(
   }
 }
 
+class SapAdeJiraFailure extends Schema.TaggedError<SapAdeJiraFailure>()("SapAdeJiraFailure", {
+  detail: Schema.String,
+}) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
 const isThreadPayload = (
   payload: OrchestrationV2DomainEvent["payload"],
 ): payload is OrchestrationV2AppThread =>
@@ -303,7 +311,7 @@ export const hostServicesLayer = Layer.effect(
         readonly worktreePath?: string | undefined;
         readonly transportNumber: string;
         readonly transportText: string;
-      }): Effect.fn.Return<SapAdeThreadIssueSummary | null, unknown> {
+      }) {
         if (Option.isNone(issueService) || Option.isNone(threadIssueService)) return null;
         if (input.transportText.trim().length === 0) return null;
         const target = yield* resolveTargetThread({
@@ -348,7 +356,7 @@ export const hostServicesLayer = Layer.effect(
               tracker: scopeRef.tracker,
               host: scopeRef.host,
               scope: scopeRef.scope,
-              key: meta.key,
+              key,
             },
             url: meta.url,
             displayKey: meta.displayKey,
@@ -376,7 +384,9 @@ export const hostServicesLayer = Layer.effect(
     const postTaskCloseToJira: NonNullable<SapAdeHostServicesShape["postTaskCloseToJira"]> =
       Effect.fn("SapAdeHostServices.postTaskCloseToJira")(function* (input) {
         if (Option.isNone(issueService)) {
-          return yield* Effect.fail(new Error("Интеграция Jira не настроена для этого проекта."));
+          return yield* new SapAdeJiraFailure({
+            detail: "Интеграция Jira не настроена для этого проекта.",
+          });
         }
         let projectId = input.projectId;
         if (projectId === undefined) {
@@ -387,23 +397,29 @@ export const hostServicesLayer = Layer.effect(
           projectId = target?.projectId;
         }
         if (projectId === undefined) {
-          return yield* Effect.fail(new Error("Интеграция Jira не настроена для этого проекта."));
+          return yield* new SapAdeJiraFailure({
+            detail: "Интеграция Jira не настроена для этого проекта.",
+          });
         }
         const jiraKey = input.jiraKey.trim().toUpperCase();
-        const scopeRef = yield* issueService.value
-          .projectScope(projectId, { key: jiraKey })
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new Error(
+        const scopeRef = yield* issueService.value.projectScope(projectId, { key: jiraKey }).pipe(
+          Effect.mapError(
+            (cause) =>
+              new SapAdeJiraFailure({
+                detail:
                   "detail" in cause &&
-                    typeof cause.detail === "string" &&
-                    cause.detail.trim().length > 0
+                  typeof cause.detail === "string" &&
+                  cause.detail.trim().length > 0
                     ? cause.detail
                     : "Интеграция Jira не настроена для этого проекта.",
-                ),
-            ),
-          );
+              }),
+          ),
+        );
+        if (scopeRef.tracker !== "jira") {
+          return yield* new SapAdeJiraFailure({
+            detail: "Интеграция Jira не настроена для этого проекта.",
+          });
+        }
         yield* issueService.value
           .comment({
             projectId,
@@ -416,13 +432,14 @@ export const hostServicesLayer = Layer.effect(
           .pipe(
             Effect.mapError(
               (cause) =>
-                new Error(
-                  "detail" in cause &&
+                new SapAdeJiraFailure({
+                  detail:
+                    "detail" in cause &&
                     typeof cause.detail === "string" &&
                     cause.detail.trim().length > 0
-                    ? cause.detail
-                    : "Не удалось отправить комментарий в Jira.",
-                ),
+                      ? cause.detail
+                      : "Не удалось отправить комментарий в Jira.",
+                }),
             ),
           );
         return { posted: true, jiraKey } satisfies SapTaskClosePostToJiraResult;

@@ -10,7 +10,7 @@ export { SapSettingsPage } from "./settings/index";
 export type { SapSettingsPageProps, SapUiNotification } from "./core/laneContracts";
 
 export type { SapApiClient, SapConnectionConfig } from "./core/sapApiClient";
-export { createSapApiClient, SapRpcError } from "./core/sapApiClient";
+export { createSapApiClient, loadDiffSnapshotPayload, SapRpcError } from "./core/sapApiClient";
 export type {
   DiffSnapshotPayload,
   InspectorViewDocument,
@@ -18,7 +18,12 @@ export type {
   TableViewDocument,
 } from "./core/models";
 export { useSapStore, type OperationsTab, type SapSurfaceMode } from "./core/sapStore";
-export type { SapServerEvent } from "./core/sapRpcTypes";
+export type {
+  SapCallerContext,
+  SapCallerSurface,
+  SapContributionId,
+  SapServerEvent,
+} from "./core/sapRpcTypes";
 export { useSapClient } from "./shell/useSapClient";
 export {
   SapTransportThreadDialog,

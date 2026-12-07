@@ -132,6 +132,23 @@ describe("parseSapUri & isSapMarkdownHref", () => {
       filter: "ZCL",
     });
 
+    expect(parseSapUri("sap://approvals")).toEqual({
+      kind: "worktree",
+      tab: "approvals",
+    });
+
+    expect(parseSapUri("sap://approvals/")).toEqual({
+      kind: "worktree",
+      tab: "approvals",
+    });
+
+    expect(parseSapUri("sap://table/VBAK?maxRows=9999")).toEqual({
+      kind: "table",
+      table: "VBAK",
+      maxRows: 500,
+      mode: "data",
+    });
+
     expect(parseSapUri("sap://search/ZSD_*")).toEqual({
       kind: "search",
       query: "ZSD_*",
@@ -177,21 +194,26 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
     useRightPanelStore.setState({ byThreadKey: {} });
   });
 
-  it("opens Diff SAP read-only from cold start and never calls any mutating RPC", async () => {
-    const calledMethods: string[] = [];
+  it("opens Diff SAP read-only from cold start with explicit caller and never calls any mutating RPC", async () => {
+    const calls: Array<{ method: string; params: unknown; options: unknown }> = [];
     const mockClient: SapApiClient = {
       environmentId: envId,
       getHealth: vi.fn(),
       subscribeEvents: vi.fn(() => () => {}),
-      request: vi.fn(async (method: string) => {
-        calledMethods.push(method);
+      request: vi.fn(async (method: string, params: unknown, options: unknown) => {
+        calls.push({ method, params, options });
         if (method === "sap.agent.reviewDiff") {
           return {
+            path: "/tmp/diff-1.json",
             token: "tok-1",
             reviewDigest: "dig-1",
+            canApprove: false,
+          };
+        }
+        if (method === "sap.diff.readSnapshot") {
+          return {
             rawText: "--- a/ZCL_ORDER\n+++ b/ZCL_ORDER",
-            files: [],
-            warnings: [],
+            document: { files: [], warnings: [] },
           };
         }
         throw new Error(`Unexpected RPC: ${method}`);
@@ -215,9 +237,33 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
     });
 
     expect(readWorkspaceId).toHaveBeenCalledWith(connection, "/repo/wt-sap", threadId);
-    expect(calledMethods).toEqual(["sap.agent.reviewDiff"]);
-    for (const method of calledMethods) {
-      expect(FORBIDDEN_WRITE_RPCS.has(method)).toBe(false);
+    expect(calls.map((c) => c.method)).toEqual(["sap.agent.reviewDiff", "sap.diff.readSnapshot"]);
+    expect(calls[0]).toEqual({
+      method: "sap.agent.reviewDiff",
+      params: { workspaceId: "ws-cold-1", id: "rev-uuid-42", previewId: "rev-uuid-42" },
+      options: {
+        caller: {
+          surface: "panel",
+          contributionId: "sap",
+          workspaceId: "ws-cold-1",
+          threadId,
+        },
+      },
+    });
+    expect(calls[1]).toEqual({
+      method: "sap.diff.readSnapshot",
+      params: { workspaceId: "ws-cold-1", token: "tok-1" },
+      options: {
+        caller: {
+          surface: "editor",
+          contributionId: "sap-diff",
+          workspaceId: "ws-cold-1",
+          threadId,
+        },
+      },
+    });
+    for (const call of calls) {
+      expect(FORBIDDEN_WRITE_RPCS.has(call.method)).toBe(false);
     }
 
     const panelState = useRightPanelStore.getState().byThreadKey[`${envId}:${threadId}`];
@@ -230,16 +276,21 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
-  it("queries SE16 table data and preserves where filter on activeTable", async () => {
+  it("opens SE16 table via core-aligned sap.view.openTable with repository caller and preserves where", async () => {
+    const calls: Array<{ method: string; params: unknown; options: unknown }> = [];
     const mockClient: SapApiClient = {
       environmentId: envId,
       getHealth: vi.fn(),
       subscribeEvents: vi.fn(() => () => {}),
-      request: vi.fn(async (method: string) => {
-        if (method === "sap.view.queryTable") {
+      request: vi.fn(async (method: string, params: unknown, options: unknown) => {
+        calls.push({ method, params, options });
+        if (method === "sap.view.openTable") {
           return {
-            tableName: "VBAK",
-            data: { fields: ["VBELN", "KUNNR"], rows: [{ VBELN: "0001", KUNNR: "C100" }] },
+            viewId: "view-vbak-1",
+            document: {
+              tableName: "VBAK",
+              data: { fields: ["VBELN", "KUNNR"], rows: [{ VBELN: "0001", KUNNR: "C100" }] },
+            },
           };
         }
         throw new Error(`Unexpected RPC: ${method}`);
@@ -260,10 +311,130 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
       createClient: () => mockClient,
     });
 
+    expect(calls).toEqual([
+      {
+        method: "sap.view.openTable",
+        params: {
+          workspaceId: "ws-1",
+          name: "VBAK",
+          mode: "data",
+          where: "AUART = 'OR'",
+          fields: ["VBELN", "KUNNR"],
+          maxRows: 50,
+        },
+        options: {
+          caller: {
+            surface: "panel",
+            contributionId: "repository",
+            workspaceId: "ws-1",
+            threadId,
+          },
+        },
+      },
+    ]);
+
     const slice = useSapStore.getState().byWorkspaceId["ws-1"];
     expect(slice?.activeSurface).toBe("table");
     expect(slice?.activeTable?.tableName).toBe("VBAK");
+    expect(slice?.activeTable?.viewId).toBe("view-vbak-1");
     expect((slice?.activeTable as unknown as { where?: string })?.where).toBe("AUART = 'OR'");
+  });
+
+  it("dispatches core-aligned RPCs and callers for fm, unit, object source, and object diff links", async () => {
+    const calls: Array<{ method: string; params: unknown; options: unknown }> = [];
+    const mockClient: SapApiClient = {
+      environmentId: envId,
+      getHealth: vi.fn(),
+      subscribeEvents: vi.fn(() => () => {}),
+      request: vi.fn(async (method: string, params: unknown, options: unknown) => {
+        calls.push({ method, params, options });
+        if (method === "sap.view.openInspector") {
+          return { viewId: "view-insp-1" };
+        }
+        if (method === "sap.openLocal") {
+          return { path: "src/zcl_order.clas.abap" };
+        }
+        if (method === "sap.local.objectDiff") {
+          return { rawText: "--- a\n+++ b", files: [], warnings: [] };
+        }
+        throw new Error(`Unexpected RPC: ${method}`);
+      }) as unknown as SapApiClient["request"],
+    };
+
+    const ctx = {
+      environmentId: envId,
+      threadRef,
+      cwd: "/repo/wt-sap",
+      readConnection: () => connection,
+      readActiveWorkspaceId: () => "ws-core",
+      readWorkspaceId: vi.fn(async () => "ws-core"),
+      notify: vi.fn(),
+      createClient: () => mockClient,
+    };
+
+    await dispatchSapLink(parseSapUri("sap://fm//SCWM/PACK_READ")!, ctx);
+    await dispatchSapLink(parseSapUri("sap://unit/CLAS/ZCL_ORDER")!, ctx);
+    await dispatchSapLink(parseSapUri("sap://object/CLAS/ZCL_ORDER?view=source")!, ctx);
+    await dispatchSapLink(
+      parseSapUri("sap://diff/ZCL_ORDER?kind=object&type=CLAS&name=/SCWM/CL_ORDER")!,
+      ctx,
+    );
+
+    expect(calls).toEqual([
+      {
+        method: "sap.view.openInspector",
+        params: { workspaceId: "ws-core", kind: "fm", name: "/SCWM/PACK_READ" },
+        options: {
+          caller: {
+            surface: "panel",
+            contributionId: "repository",
+            workspaceId: "ws-core",
+            threadId,
+          },
+        },
+      },
+      {
+        method: "sap.view.openInspector",
+        params: {
+          workspaceId: "ws-core",
+          kind: "unit",
+          name: "ZCL_ORDER",
+          objectType: "CLAS",
+        },
+        options: {
+          caller: {
+            surface: "panel",
+            contributionId: "repository",
+            workspaceId: "ws-core",
+            threadId,
+          },
+        },
+      },
+      {
+        method: "sap.openLocal",
+        params: { workspaceId: "ws-core", object: { type: "CLAS", name: "ZCL_ORDER" } },
+        options: {
+          caller: {
+            surface: "panel",
+            contributionId: "sap",
+            workspaceId: "ws-core",
+            threadId,
+          },
+        },
+      },
+      {
+        method: "sap.local.objectDiff",
+        params: { workspaceId: "ws-core", object: "CLAS:/SCWM/CL_ORDER" },
+        options: {
+          caller: {
+            surface: "panel",
+            contributionId: "sap",
+            workspaceId: "ws-core",
+            threadId,
+          },
+        },
+      },
+    ]);
   });
 
   it("navigates transport, worktree, search, and object history links without mutating RPCs", async () => {

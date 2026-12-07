@@ -416,29 +416,69 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (factory: SapAdeCo
       );
       const resolvedWorkspaceId = ws?.id ?? workspaceId;
 
-      const keys = await storage.keys();
-      const hasOutcome = keys.some((key) => key.startsWith("sap-task-outcome-"));
-      const bindingKey = `workspace-${NodeCrypto.createHash("sha256").update(resolvedWorkspaceId).digest("hex")}`;
-      const hasBinding = keys.includes(bindingKey);
-      if (!hasOutcome && !hasBinding) {
-        return { error: "Для этого worktree нет подтверждённого итога или SAP-привязки." };
+      const caller = sapAdeRpcCallerStore.getStore()?.caller;
+      const focused = await workspace.readFocusedContext();
+      if (focused === null || focused.workspaceId !== resolvedWorkspaceId) {
+        return {
+          error: "Откройте нужное worktree и повторите отправку итога в Jira.",
+        };
+      }
+      const verifiedThreadId =
+        typeof caller?.threadId === "string" && caller.threadId.trim().length > 0
+          ? (caller.threadId.trim() as ThreadId)
+          : undefined;
+
+      const outcomeId = NodeCrypto.createHash("sha256")
+        .update(JSON.stringify(resolvedWorkspaceId))
+        .digest("hex");
+      let verifiedMarkdown: string | undefined;
+      if (ui.handlers.has("sap.taskClose.get")) {
+        const receiptResult = await ui.invoke(
+          "sap.taskClose.get",
+          { id: outcomeId },
+          {
+            caller: {
+              surface: "panel",
+              contributionId: "sap",
+              workspaceId: resolvedWorkspaceId,
+            },
+          },
+        );
+        if (
+          receiptResult.error === undefined &&
+          isPlainRecord(receiptResult.data) &&
+          typeof receiptResult.data.markdown === "string" &&
+          receiptResult.data.markdown.trim().length > 0
+        ) {
+          verifiedMarkdown = receiptResult.data.markdown.trim();
+        }
+      } else {
+        const storedOutcome = await storage.get(`sap-task-outcome-${outcomeId}`);
+        if (
+          isPlainRecord(storedOutcome) &&
+          typeof storedOutcome.markdown === "string" &&
+          storedOutcome.markdown.trim().length > 0
+        ) {
+          verifiedMarkdown = storedOutcome.markdown.trim();
+        }
+      }
+      if (verifiedMarkdown === undefined) {
+        return { error: "Для этого worktree нет подтверждённого итога SAP-задачи." };
+      }
+      if (markdown !== verifiedMarkdown) {
+        return {
+          error: "Текст итога не совпадает с подтверждённой квитанцией SAP-задачи.",
+        };
       }
 
-      const storeThreadId = sapAdeRpcCallerStore.getStore()?.caller?.threadId;
-      const threadId =
-        typeof params.threadId === "string" && params.threadId.trim().length > 0
-          ? (params.threadId.trim() as ThreadId)
-          : storeThreadId !== undefined && storeThreadId.trim().length > 0
-            ? (storeThreadId.trim() as ThreadId)
-            : undefined;
       try {
         const result = await Effect.runPromiseWith(effectContext)(
           host.postTaskCloseToJira({
-            ...(threadId === undefined ? {} : { threadId }),
+            ...(verifiedThreadId === undefined ? {} : { threadId: verifiedThreadId }),
             ...(ws?.projectId === undefined ? {} : { projectId: ws.projectId as ProjectId }),
             ...(ws?.path === undefined ? {} : { worktreePath: ws.path }),
             jiraKey,
-            markdown,
+            markdown: verifiedMarkdown,
           }),
         );
         return { data: result };
@@ -850,17 +890,20 @@ const invokeSapAdeRpc = async (
     const ws = await resolveWorkspaceRef(runtime, wsId);
     const issues = await resolveLinkedIssues(runtime, callerThreadId, ws?.path);
     const existingSuggested =
-      typeof data.suggestedJiraKey === "string" && data.suggestedJiraKey.trim().length > 0
-        ? data.suggestedJiraKey.trim()
-        : undefined;
+      typeof data.suggestedIssue === "string" && data.suggestedIssue.trim().length > 0
+        ? data.suggestedIssue.trim()
+        : typeof data.suggestedJiraKey === "string" && data.suggestedJiraKey.trim().length > 0
+          ? data.suggestedJiraKey.trim()
+          : undefined;
     const fallbackJiraKey = issues[0]?.displayKey;
+    const resolvedSuggested = existingSuggested ?? fallbackJiraKey;
     return {
       ...outcome,
       data: {
         ...data,
         issues,
-        ...(existingSuggested === undefined && fallbackJiraKey !== undefined
-          ? { suggestedJiraKey: fallbackJiraKey }
+        ...(resolvedSuggested !== undefined
+          ? { suggestedIssue: resolvedSuggested, suggestedJiraKey: resolvedSuggested }
           : {}),
       },
     };

@@ -894,6 +894,7 @@ it.live(
     const wsId = SapAdeHttp.workspaceIdForPath(canonicalWt);
     const now = DateTime.makeUnsafe(0);
     const linkedIssue = {
+      projectId,
       tracker: IssueTrackerKind.make("jira"),
       host: "jira.example.com",
       scope: "LT",
@@ -902,7 +903,7 @@ it.live(
       title: "Fix sales order pricing",
       url: "https://jira.example.com/browse/LT-1234",
       source: "manual" as const,
-      linkedAt: now,
+      linkedAt: DateTime.formatIso(now),
     };
     const thread = makeThread(ThreadId.make("jira-thread"), now, {
       worktreePath: canonicalWt,
@@ -911,6 +912,10 @@ it.live(
 
     const linkedCalls: Array<{ threadId: string; key: string; source: string }> = [];
     const commentCalls: Array<{ key: string; body: string }> = [];
+
+    const outcomeId = NodeCrypto.createHash("sha256").update(JSON.stringify(wsId)).digest("hex");
+    let hasConfirmedReceipt = false;
+    let activeTracker = IssueTrackerKind.make("jira");
 
     const jiraCoreFactory = (options: {
       readonly ports: {
@@ -932,6 +937,20 @@ it.live(
       options.ports.ui.handleRpc("sap.taskClose.prepare", async () => ({
         data: { id: "preview-1", blockers: [], remaining: [] },
       }));
+      options.ports.ui.handleRpc("sap.taskClose.get", async (input) => {
+        const requestedId =
+          typeof input === "object" && input !== null && "id" in input ? input.id : undefined;
+        if (!hasConfirmedReceipt || requestedId !== outcomeId) {
+          return { error: "Итог SAP-задачи не найден." };
+        }
+        return {
+          data: {
+            id: outcomeId,
+            issue: "LT-1234",
+            markdown: "## Summary\n- S4DK900555",
+          },
+        };
+      });
       options.ports.ui.handleRpc("sap.bindTransport", async () => ({
         data: { number: "S4DK900555", text: "LT-5678 Pricing hotfix", status: "D", total: 2 },
       }));
@@ -939,12 +958,19 @@ it.live(
         data: { number: "S4DK900556", text: "LT-5678 Follow-up", status: "D", total: 0 },
       }));
       const hash = NodeCrypto.createHash("sha256").update(wsId).digest("hex");
-      const ready = options.ports.storage
-        .set(`workspace-${hash}`, {
+      const otherOutcomeId = NodeCrypto.createHash("sha256")
+        .update(JSON.stringify("other-workspace"))
+        .digest("hex");
+      const ready = Promise.all([
+        options.ports.storage.set(`workspace-${hash}`, {
           profile: { id: "dev-100", system: "S4D", client: "100", baseUrl: "https://sap.local" },
           transports: ["S4DK900555"],
-        })
-        .then(() => ({ status: "seam" }));
+        }),
+        options.ports.storage.set(`sap-task-outcome-${otherOutcomeId}`, {
+          id: otherOutcomeId,
+          markdown: "## Other workspace",
+        }),
+      ]).then(() => ({ status: "seam" }));
       return {
         ready,
         rpcMethods: [],
@@ -967,13 +993,12 @@ it.live(
         projectScope: (_projectId, select) =>
           Effect.succeed({
             projectId,
-            tracker: IssueTrackerKind.make("jira"),
+            tracker: activeTracker,
             host: "jira.example.com",
             scope: select?.key?.split("-")[0] ?? "LT",
           }),
         linkMetadata: (ref) =>
           Effect.succeed({
-            key: ref.key,
             displayKey: ref.key,
             title: `Issue ${ref.key}`,
             url: `https://jira.example.com/browse/${ref.key}`,
@@ -1071,6 +1096,7 @@ it.live(
         expect(prep.json).toMatchObject({
           ok: true,
           data: {
+            suggestedIssue: "LT-1234",
             suggestedJiraKey: "LT-1234",
             issues: [{ tracker: "jira", displayKey: "LT-1234" }],
           },
@@ -1106,7 +1132,88 @@ it.live(
         expect(unconfirmed.json).toMatchObject({ ok: false, code: "rpc_error" });
         expect(commentCalls).toHaveLength(0);
 
-        // ADR-0003: confirmed: true posts the Markdown comment to Jira.
+        // ADR-0003: postToJira rejects when no confirmed receipt exists for this workspace
+        // (even though a binding exists and another workspace has a stored outcome).
+        const missingReceipt = yield* postRpc(baseUrl, "sap.taskClose.postToJira", {
+          params: {
+            workspaceId: wsId,
+            jiraKey: "LT-1234",
+            markdown: "## Summary\n- S4DK900555",
+            confirmed: true,
+          },
+          caller: {
+            surface: "panel",
+            contributionId: "sap",
+            workspaceId: wsId,
+            threadId: thread.id,
+          },
+        });
+        expect(missingReceipt.status).toBe(200);
+        expect(missingReceipt.json).toMatchObject({ ok: false, code: "rpc_error" });
+        expect(commentCalls).toHaveLength(0);
+
+        hasConfirmedReceipt = true;
+
+        // ADR-0003: postToJira rejects when caller.threadId is missing or focused elsewhere.
+        const unfocused = yield* postRpc(baseUrl, "sap.taskClose.postToJira", {
+          params: {
+            workspaceId: wsId,
+            threadId: thread.id,
+            jiraKey: "LT-1234",
+            markdown: "## Summary\n- S4DK900555",
+            confirmed: true,
+          },
+          caller: {
+            surface: "panel",
+            contributionId: "sap",
+            workspaceId: wsId,
+          },
+        });
+        expect(unfocused.status).toBe(200);
+        expect(unfocused.json).toMatchObject({ ok: false, code: "rpc_error" });
+        expect(commentCalls).toHaveLength(0);
+
+        // ADR-0003: postToJira rejects tampered markdown that does not match the confirmed receipt.
+        const tampered = yield* postRpc(baseUrl, "sap.taskClose.postToJira", {
+          params: {
+            workspaceId: wsId,
+            jiraKey: "LT-1234",
+            markdown: "## Tampered summary",
+            confirmed: true,
+          },
+          caller: {
+            surface: "panel",
+            contributionId: "sap",
+            workspaceId: wsId,
+            threadId: thread.id,
+          },
+        });
+        expect(tampered.status).toBe(200);
+        expect(tampered.json).toMatchObject({ ok: false, code: "rpc_error" });
+        expect(commentCalls).toHaveLength(0);
+
+        // Reject when the bound tracker is not Jira.
+        activeTracker = IssueTrackerKind.make("github");
+        const wrongTracker = yield* postRpc(baseUrl, "sap.taskClose.postToJira", {
+          params: {
+            workspaceId: wsId,
+            jiraKey: "LT-1234",
+            markdown: "## Summary\n- S4DK900555",
+            confirmed: true,
+          },
+          caller: {
+            surface: "panel",
+            contributionId: "sap",
+            workspaceId: wsId,
+            threadId: thread.id,
+          },
+        });
+        expect(wrongTracker.status).toBe(200);
+        expect(wrongTracker.json).toMatchObject({ ok: false, code: "rpc_error" });
+        expect(commentCalls).toHaveLength(0);
+        activeTracker = IssueTrackerKind.make("jira");
+
+        // ADR-0003: confirmed: true with focus + verified receipt posts the Markdown comment to Jira.
         const confirmed = yield* postRpc(baseUrl, "sap.taskClose.postToJira", {
           params: {
             workspaceId: wsId,

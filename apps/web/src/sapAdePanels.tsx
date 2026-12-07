@@ -167,7 +167,9 @@ export function SapNewThreadRoutePage(props: { readonly search?: SapNewThreadRou
       envMode: "worktree",
     });
     if (!created) return;
-    useRightPanelStore.getState().open(scopeThreadRef(environmentId, created.threadId), "sap");
+    useRightPanelStore
+      .getState()
+      .open(scopeThreadRef(matchedProject.environmentId, created.threadId), "sap");
     const store = useSapStore.getState();
     store.setActiveWorkspace(result.workspaceId);
     store.navigateWorktreeTab(result.workspaceId, "transports", result.trkorr);

@@ -185,6 +185,8 @@ const callSidecarListTransports = (
       }
     });
 
+    child.stdin.on("error", () => {});
+
     const writeMessage = (message: Record<string, unknown>) => {
       child.stdin.write(`${JSON.stringify(message)}\n`);
     };
@@ -307,6 +309,7 @@ export async function listTransportsForProfile(
 
   const unique = new Map<string, ProfileTransportOption>();
   for (const row of rows) {
+    if (typeof row.strkorr === "string" && row.strkorr.trim().length > 0) continue;
     const rawNumber =
       typeof row.trkorr === "string"
         ? row.trkorr
