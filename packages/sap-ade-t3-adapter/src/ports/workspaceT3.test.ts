@@ -353,6 +353,89 @@ describe("SAP ADE workspace port", () => {
     expect((await port.listWorkspaces()).workspaces.some((w) => w.id === workspaceId)).toBe(false);
   });
 
+  it("allows mutating focus on a pending /sap/new worktree without a persisted thread while failing closed for non-pending workspaces", async () => {
+    const projectRoot = makeDir("sap-ade-project-");
+    const existingWtPath = makeDir("sap-ade-existing-wt-");
+    const worktreesDir = makeDir("sap-ade-worktrees-");
+    const createdPath = NodePath.join(worktreesDir, "orders", "sap-new-wt");
+    NodeFS.mkdirSync(createdPath, { recursive: true });
+    let activeThreads: ReadonlyArray<SapAdeThreadRecordView> = [
+      thread({ id: "thread-live", worktreePath: existingWtPath }),
+    ];
+
+    const port = createSapAdeWorkspacePort({
+      projectStore: {
+        list: async () => [
+          { id: "project-1", title: "Orders", workspaceRoot: projectRoot, deletedAt: null },
+        ],
+      },
+      projectionStore: { listActiveThreads: async () => activeThreads },
+      git: {
+        createWorktree: async (input) => ({
+          worktreePath: createdPath,
+          branch: input.newBranch ?? "sap/sap-new-wt",
+        }),
+      },
+      worktreesDir,
+    });
+
+    const { workspaceId: pendingId } = await port.createWorktree({
+      projectId: "project-1",
+      name: "SAP New WT",
+    });
+    const existingId = workspaceIdForPath(canonicalWorkspacePath(existingWtPath));
+    const projectId = workspaceIdForPath(canonicalWorkspacePath(projectRoot));
+
+    // Pending worktree: mutating focus succeeds without threadId or with an unpersisted draft threadId.
+    const pendingNoThread = await runWithSapAdeRpcCaller(
+      { sessionId: "s", canOperate: true, isMutating: true, caller: { workspaceId: pendingId } },
+      () => port.readFocusedContext(),
+    );
+    expect(pendingNoThread).toEqual({ workspaceId: pendingId, hostId: "local" });
+
+    const pendingDraftThread = await runWithSapAdeRpcCaller(
+      {
+        sessionId: "s",
+        canOperate: true,
+        isMutating: true,
+        caller: { workspaceId: pendingId, threadId: "draft-thread-not-persisted" },
+      },
+      () => port.readFocusedContext(),
+    );
+    expect(pendingDraftThread).toEqual({ workspaceId: pendingId, hostId: "local" });
+
+    // Pending worktree still requires operate scope for mutations.
+    const pendingReadOnly = await runWithSapAdeRpcCaller(
+      { sessionId: "s", canOperate: false, isMutating: true, caller: { workspaceId: pendingId } },
+      () => port.readFocusedContext(),
+    );
+    expect(pendingReadOnly).toBeNull();
+
+    // Non-pending workspaces still fail closed when threadId is missing or unknown.
+    const existingNoThread = await runWithSapAdeRpcCaller(
+      { sessionId: "s", canOperate: true, isMutating: true, caller: { workspaceId: existingId } },
+      () => port.readFocusedContext(),
+    );
+    expect(existingNoThread).toBeNull();
+
+    const projectNoThread = await runWithSapAdeRpcCaller(
+      { sessionId: "s", canOperate: true, isMutating: true, caller: { workspaceId: projectId } },
+      () => port.readFocusedContext(),
+    );
+    expect(projectNoThread).toBeNull();
+
+    // Once the pending worktree graduates to a live thread, mutating without threadId fails closed.
+    activeThreads = [
+      ...activeThreads,
+      thread({ id: "thread-persisted", worktreePath: createdPath }),
+    ];
+    const graduatedNoThread = await runWithSapAdeRpcCaller(
+      { sessionId: "s", canOperate: true, isMutating: true, caller: { workspaceId: pendingId } },
+      () => port.readFocusedContext(),
+    );
+    expect(graduatedNoThread).toBeNull();
+  });
+
   it("decodes an Orca host identity and falls back to the context host", () => {
     const port = createSapAdeWorkspacePort({
       projectStore: { list: async () => [] },

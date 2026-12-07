@@ -227,23 +227,33 @@ export function createSapAdeWorkspacePort(
       const { workspaces, truncated } = await listWorkspaces();
       if (truncated) return null;
 
+      const matchInWorkspaces = () => {
+        const canonicalRequested = canonicalWorkspacePath(requested);
+        return workspaces.find(
+          (workspace) => workspace.id === requested || workspace.path === canonicalRequested,
+        );
+      };
+
       let expectedPath: string;
       if (threadId !== undefined) {
         const thread = (await activeThreads()).find((candidate) => candidate.id === threadId);
-        if (thread === undefined) return null;
-        const project = (await activeProjects()).find(
-          (candidate) => candidate.id === thread.projectId,
-        );
-        if (project === undefined) return null;
-        expectedPath = canonicalWorkspacePath(thread.worktreePath ?? project.workspaceRoot);
+        if (thread !== undefined) {
+          const project = (await activeProjects()).find(
+            (candidate) => candidate.id === thread.projectId,
+          );
+          if (project === undefined) return null;
+          expectedPath = canonicalWorkspacePath(thread.worktreePath ?? project.workspaceRoot);
+        } else {
+          // Allow /sap/new bootstrap RPCs while the client draft thread is not yet persisted.
+          const match = matchInWorkspaces();
+          if (match?.path === undefined || !pendingWorktrees.has(match.path)) return null;
+          expectedPath = match.path;
+        }
       } else {
-        // A mutation without a thread cannot prove which checkout the browser tab is on.
-        if (store.isMutating === true) return null;
-        const match = workspaces.find(
-          (workspace) =>
-            workspace.id === requested || workspace.path === canonicalWorkspacePath(requested),
-        );
+        const match = matchInWorkspaces();
         if (match?.path === undefined) return null;
+        // A mutation without a thread fails closed unless this is a just-created pending worktree.
+        if (store.isMutating === true && !pendingWorktrees.has(match.path)) return null;
         expectedPath = match.path;
       }
 

@@ -1,9 +1,10 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 
 /**
- * The 107 RPCs the SAP ADE seam exposes (106 from the core plus the adapter-owned
- * `sap.diff.readSnapshot`). Keeping the policy here lets the HTTP seam classify a method
- * before it reaches the core, including methods the vendored core has not registered yet.
+ * The 109 RPCs the SAP ADE seam exposes (106 from the core plus adapter-owned
+ * `sap.diff.readSnapshot`, `sap.bindings.summary`, and `sap.taskClose.postToJira`).
+ * Keeping the policy here lets the HTTP seam classify a method before it reaches the core,
+ * including methods the vendored core has not registered yet.
  */
 export const SAP_ADE_RPC_METHODS = [
   "sap.agent.dismiss",
@@ -14,6 +15,7 @@ export const SAP_ADE_RPC_METHODS = [
   "sap.attach",
   "sap.attachmentOptions",
   "sap.bindTransport",
+  "sap.bindings.summary",
   "sap.bridge.prepareInstall",
   "sap.bridge.status",
   "sap.checkoutClass",
@@ -95,6 +97,7 @@ export const SAP_ADE_RPC_METHODS = [
   "sap.taskClose.confirm",
   "sap.taskClose.get",
   "sap.taskClose.list",
+  "sap.taskClose.postToJira",
   "sap.taskClose.prepare",
   "sap.transport",
   "sap.transportOptions",
@@ -156,6 +159,7 @@ export const SAP_ADE_READ_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
   "sap.transportOptions",
   "sap.compare",
   "sap.diff.readSnapshot",
+  "sap.bindings.summary",
 ]);
 
 /**
@@ -171,7 +175,7 @@ export type SapAdeRpcAccess = "read-only" | "operate";
 
 export const SAP_ADE_REQUIRED_OPERATE_SCOPE = AuthOrchestrationOperateScope;
 
-/** `unknown` is a method outside the 107; the HTTP seam answers it with 404. */
+/** `unknown` is a method outside the 109; the HTTP seam answers it with 404. */
 export function classifySapAdeRpc(method: string): SapAdeRpcAccess | "unknown" {
   if (SAP_ADE_READ_ONLY_RPC_METHODS.has(method)) return "read-only";
   if (SAP_ADE_OPERATE_RPC_METHODS.has(method)) return "operate";

@@ -1,15 +1,19 @@
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2DomainEvent,
+  ProjectId,
   ThreadId,
+  ThreadIssueLink,
 } from "@t3tools/contracts";
 import { SecretReference as SecretReferenceSchema } from "@t3tools/contracts";
 import * as SapAdeHttp from "@sap-ade/t3-adapter";
 import type {
   SapAdeAuthenticatedClient,
   SapAdeHostServicesShape,
+  SapAdeThreadIssueSummary,
   SapAdeThreadRecord,
   SapAdeWorkspaceDomainEvent,
+  SapTaskClosePostToJiraResult,
 } from "@sap-ade/t3-adapter";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as DateTime from "effect/DateTime";
@@ -24,12 +28,15 @@ import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ServerConfig from "./config.ts";
 import * as GitManager from "./git/GitManager.ts";
+import * as IssueService from "./issue/IssueService.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as SecretResolverCore from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ServerSettings from "./serverSettings.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
+import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
+import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
 
 const isoOrNull = (value: string | DateTime.Utc | null): string | null =>
   value === null ? null : typeof value === "string" ? value : DateTime.formatIso(value);
@@ -66,6 +73,55 @@ const resourcesRootFor = (resourceMonitorPath: string | undefined): string | und
   return marker <= 0 ? undefined : parts.slice(0, marker).join(separator);
 };
 
+const mapThreadIssues = (
+  issues: ReadonlyArray<ThreadIssueLink> | undefined,
+): ReadonlyArray<SapAdeThreadIssueSummary> | undefined =>
+  issues === undefined
+    ? undefined
+    : issues.map((link) => ({
+        tracker: link.tracker,
+        displayKey: link.displayKey,
+        title: link.title,
+        url: link.url,
+        scope: link.scope,
+        host: link.host,
+      }));
+
+const GENERIC_JIRA_KEY_PATTERN = /\b[A-Z][A-Z0-9]+-\d+\b/gi;
+
+const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const extractCandidateJiraKeys = (
+  text: string,
+  scopes: ReadonlyArray<string>,
+): ReadonlyArray<string> => {
+  const ordered: Array<string> = [];
+  const seen = new Set<string>();
+  const addMatch = (raw: string) => {
+    const normalized = raw.trim().toUpperCase();
+    if (normalized.length > 0 && !seen.has(normalized)) {
+      seen.add(normalized);
+      ordered.push(normalized);
+    }
+  };
+  const validScopes = scopes
+    .map((scope) => scope.trim())
+    .filter((scope) => /^[A-Za-z][A-Za-z0-9]*$/.test(scope));
+  if (validScopes.length > 0) {
+    const scopedPattern = new RegExp(
+      `\\b(?:${validScopes.map(escapeRegex).join("|")})-\\d+\\b`,
+      "gi",
+    );
+    for (const match of text.matchAll(scopedPattern)) {
+      if (match[0]) addMatch(match[0]);
+    }
+  }
+  for (const match of text.matchAll(GENERIC_JIRA_KEY_PATTERN)) {
+    if (match[0]) addMatch(match[0]);
+  }
+  return ordered;
+};
+
 /** T3's Effect services, mapped onto the adapter's host port without exporting them. */
 export const hostServicesLayer = Layer.effect(
   SapAdeHttp.SapAdeHostServices,
@@ -81,6 +137,11 @@ export const hostServicesLayer = Layer.effect(
     const git = yield* GitManager.GitManager;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
+    const issueService = yield* Effect.serviceOption(IssueService.IssueService);
+    const threadIssueService = yield* Effect.serviceOption(ThreadIssueService.ThreadIssueService);
+    const issueTrackerBindings = yield* Effect.serviceOption(
+      IssueTrackerBindings.IssueTrackerBindingsRepository,
+    );
 
     const resourcesPath =
       desktopResourcesPath() ??
@@ -88,19 +149,20 @@ export const hostServicesLayer = Layer.effect(
 
     const findThread = (threadId: ThreadId) =>
       projections.findThread(threadId).pipe(
-        Effect.map((thread): SapAdeThreadRecord | null =>
-          thread === null
-            ? null
-            : {
-                id: thread.id,
-                projectId: thread.projectId,
-                title: thread.title,
-                branch: thread.branch,
-                worktreePath: thread.worktreePath,
-                archivedAt: isoOrNull(thread.archivedAt),
-                deletedAt: isoOrNull(thread.deletedAt),
-              },
-        ),
+        Effect.map((thread): SapAdeThreadRecord | null => {
+          if (thread === null) return null;
+          const issues = mapThreadIssues(thread.issues);
+          return {
+            id: thread.id,
+            projectId: thread.projectId,
+            title: thread.title,
+            branch: thread.branch,
+            worktreePath: thread.worktreePath,
+            archivedAt: isoOrNull(thread.archivedAt),
+            deletedAt: isoOrNull(thread.deletedAt),
+            ...(issues === undefined ? {} : { issues }),
+          };
+        }),
         Effect.orDie,
       );
 
@@ -201,6 +263,171 @@ export const hostServicesLayer = Layer.effect(
       );
     };
 
+    const resolveTargetThread = Effect.fn("SapAdeHostServices.resolveTargetThread")(
+      function* (input: {
+        readonly threadId?: ThreadId | undefined;
+        readonly worktreePath?: string | undefined;
+      }): Effect.fn.Return<{ readonly id: ThreadId; readonly projectId: ProjectId } | null> {
+        if (input.threadId !== undefined) {
+          const direct = yield* projections
+            .findThread(input.threadId)
+            .pipe(Effect.orElseSucceed(() => null));
+          if (direct !== null && direct.deletedAt === null && direct.archivedAt === null) {
+            return { id: direct.id, projectId: direct.projectId };
+          }
+        }
+        if (input.worktreePath !== undefined && input.worktreePath.length > 0) {
+          const expected = SapAdeHttp.canonicalWorkspacePath(input.worktreePath);
+          const snapshot = yield* projections
+            .getShellSnapshot()
+            .pipe(Effect.orElseSucceed(() => null));
+          const match = snapshot?.threads.find(
+            (candidate) =>
+              candidate.deletedAt === null &&
+              candidate.archivedAt === null &&
+              candidate.worktreePath !== null &&
+              SapAdeHttp.canonicalWorkspacePath(candidate.worktreePath) === expected,
+          );
+          if (match !== undefined) {
+            return { id: match.id, projectId: match.projectId };
+          }
+        }
+        return null;
+      },
+    );
+
+    const linkTransportJiraIssueImpl = Effect.fn("SapAdeHostServices.linkTransportJiraIssue")(
+      function* (input: {
+        readonly threadId?: ThreadId | undefined;
+        readonly projectId?: ProjectId | undefined;
+        readonly worktreePath?: string | undefined;
+        readonly transportNumber: string;
+        readonly transportText: string;
+      }): Effect.fn.Return<SapAdeThreadIssueSummary | null, unknown> {
+        if (Option.isNone(issueService) || Option.isNone(threadIssueService)) return null;
+        if (input.transportText.trim().length === 0) return null;
+        const target = yield* resolveTargetThread({
+          threadId: input.threadId,
+          worktreePath: input.worktreePath,
+        });
+        if (target === null) return null;
+
+        const scopes: Array<string> = [];
+        if (Option.isSome(issueTrackerBindings)) {
+          const bindings = yield* issueTrackerBindings.value
+            .list(target.projectId)
+            .pipe(Effect.orElseSucceed(() => new Map()));
+          const binding = bindings.get(target.projectId);
+          if (binding !== undefined && binding.tracker === "jira") {
+            scopes.push(binding.scope, ...(binding.additionalScopes ?? []));
+          }
+        }
+
+        const candidateKeys = extractCandidateJiraKeys(input.transportText, scopes);
+        for (const key of candidateKeys) {
+          const scopeRef = yield* issueService.value
+            .projectScope(target.projectId, { key })
+            .pipe(Effect.orElseSucceed(() => null));
+          if (scopeRef === null || scopeRef.tracker !== "jira") continue;
+
+          const meta = yield* issueService.value
+            .linkMetadata({
+              projectId: target.projectId,
+              tracker: scopeRef.tracker,
+              host: scopeRef.host,
+              scope: scopeRef.scope,
+              key,
+            })
+            .pipe(Effect.orElseSucceed(() => null));
+          if (meta === null) continue;
+
+          yield* threadIssueService.value.link({
+            threadId: target.id,
+            ref: {
+              projectId: target.projectId,
+              tracker: scopeRef.tracker,
+              host: scopeRef.host,
+              scope: scopeRef.scope,
+              key: meta.key,
+            },
+            url: meta.url,
+            displayKey: meta.displayKey,
+            title: meta.title,
+            source: "manual",
+          });
+
+          return {
+            tracker: scopeRef.tracker,
+            displayKey: meta.displayKey,
+            title: meta.title,
+            url: meta.url,
+            scope: scopeRef.scope,
+            host: scopeRef.host,
+          } satisfies SapAdeThreadIssueSummary;
+        }
+        return null;
+      },
+    );
+
+    const linkTransportJiraIssue: NonNullable<SapAdeHostServicesShape["linkTransportJiraIssue"]> = (
+      input,
+    ) => linkTransportJiraIssueImpl(input).pipe(Effect.orElseSucceed((): null => null));
+
+    const postTaskCloseToJira: NonNullable<SapAdeHostServicesShape["postTaskCloseToJira"]> =
+      Effect.fn("SapAdeHostServices.postTaskCloseToJira")(function* (input) {
+        if (Option.isNone(issueService)) {
+          return yield* Effect.fail(new Error("Интеграция Jira не настроена для этого проекта."));
+        }
+        let projectId = input.projectId;
+        if (projectId === undefined) {
+          const target = yield* resolveTargetThread({
+            threadId: input.threadId,
+            worktreePath: input.worktreePath,
+          });
+          projectId = target?.projectId;
+        }
+        if (projectId === undefined) {
+          return yield* Effect.fail(new Error("Интеграция Jira не настроена для этого проекта."));
+        }
+        const jiraKey = input.jiraKey.trim().toUpperCase();
+        const scopeRef = yield* issueService.value
+          .projectScope(projectId, { key: jiraKey })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new Error(
+                  "detail" in cause &&
+                    typeof cause.detail === "string" &&
+                    cause.detail.trim().length > 0
+                    ? cause.detail
+                    : "Интеграция Jira не настроена для этого проекта.",
+                ),
+            ),
+          );
+        yield* issueService.value
+          .comment({
+            projectId,
+            tracker: scopeRef.tracker,
+            host: scopeRef.host,
+            scope: scopeRef.scope,
+            key: jiraKey,
+            body: input.markdown,
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new Error(
+                  "detail" in cause &&
+                    typeof cause.detail === "string" &&
+                    cause.detail.trim().length > 0
+                    ? cause.detail
+                    : "Не удалось отправить комментарий в Jira.",
+                ),
+            ),
+          );
+        return { posted: true, jiraKey } satisfies SapTaskClosePostToJiraResult;
+      });
+
     const services: SapAdeHostServicesShape = {
       mode: config.mode,
       stateDir: config.stateDir,
@@ -274,15 +501,19 @@ export const hostServicesLayer = Layer.effect(
       listActiveThreads: () =>
         projections.getShellSnapshot().pipe(
           Effect.map((snapshot) =>
-            snapshot.threads.map((thread): SapAdeThreadRecord => ({
-              id: thread.id,
-              projectId: thread.projectId,
-              title: thread.title,
-              branch: thread.branch,
-              worktreePath: thread.worktreePath,
-              archivedAt: isoOrNull(thread.archivedAt),
-              deletedAt: isoOrNull(thread.deletedAt),
-            })),
+            snapshot.threads.map((thread): SapAdeThreadRecord => {
+              const issues = mapThreadIssues(thread.issues);
+              return {
+                id: thread.id,
+                projectId: thread.projectId,
+                title: thread.title,
+                branch: thread.branch,
+                worktreePath: thread.worktreePath,
+                archivedAt: isoOrNull(thread.archivedAt),
+                deletedAt: isoOrNull(thread.deletedAt),
+                ...(issues === undefined ? {} : { issues }),
+              };
+            }),
           ),
           Effect.orDie,
         ),
@@ -313,6 +544,8 @@ export const hostServicesLayer = Layer.effect(
           Effect.forkScoped,
           Effect.asVoid,
         ),
+      linkTransportJiraIssue,
+      postTaskCloseToJira,
     };
 
     return services;

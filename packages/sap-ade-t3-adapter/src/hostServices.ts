@@ -3,7 +3,7 @@ import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type { HttpServerRequest } from "effect/http";
 import type * as Scope from "effect/Scope";
-import type { SapAdeThreadIssueSummary } from "./protocol.ts";
+import type { SapAdeThreadIssueSummary, SapTaskClosePostToJiraResult } from "./protocol.ts";
 
 export interface SapAdeAuthenticatedClient {
   readonly sessionId: string;
@@ -73,6 +73,20 @@ export interface SapAdeHostServicesShape {
   readonly subscribeWorkspaceEvents: (
     listener: (event: SapAdeWorkspaceDomainEvent) => void,
   ) => Effect.Effect<void, never, Scope.Scope>;
+  readonly linkTransportJiraIssue?: (input: {
+    readonly threadId?: ThreadId | undefined;
+    readonly projectId?: ProjectId | undefined;
+    readonly worktreePath?: string | undefined;
+    readonly transportNumber: string;
+    readonly transportText: string;
+  }) => Effect.Effect<SapAdeThreadIssueSummary | null>;
+  readonly postTaskCloseToJira?: (input: {
+    readonly threadId?: ThreadId | undefined;
+    readonly projectId?: ProjectId | undefined;
+    readonly worktreePath?: string | undefined;
+    readonly jiraKey: string;
+    readonly markdown: string;
+  }) => Effect.Effect<SapTaskClosePostToJiraResult, Error>;
 }
 
 export class SapAdeHostServices extends Context.Service<

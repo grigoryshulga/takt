@@ -9,15 +9,15 @@ import {
 } from "./rpcPolicy.ts";
 
 describe("SAP ADE RPC policy", () => {
-  it("covers exactly the 107 seam RPCs", () => {
-    expect(SAP_ADE_RPC_METHODS).toHaveLength(107);
-    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(107);
+  it("covers exactly the 109 seam RPCs", () => {
+    expect(SAP_ADE_RPC_METHODS).toHaveLength(109);
+    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(109);
   });
 
   it("splits the allowlist from the mutations with no overlap", () => {
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(37);
-    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(70);
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(107);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(38);
+    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(71);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(109);
     for (const method of SAP_ADE_READ_ONLY_RPC_METHODS) {
       expect(SAP_ADE_OPERATE_RPC_METHODS.has(method)).toBe(false);
       expect(isSapAdeRpcMethod(method)).toBe(true);
@@ -61,11 +61,13 @@ describe("SAP ADE RPC policy", () => {
     }
   });
 
-  it("treats the adapter-owned readSnapshot as a read", () => {
+  it("treats the adapter-owned readSnapshot and bindings.summary as reads and postToJira as operate", () => {
     expect(classifySapAdeRpc("sap.diff.readSnapshot")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.bindings.summary")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.taskClose.postToJira")).toBe("operate");
   });
 
-  it("rejects methods outside the 107", () => {
+  it("rejects methods outside the 109", () => {
     expect(classifySapAdeRpc("sap.deleteEverything")).toBe("unknown");
     expect(classifySapAdeRpc("")).toBe("unknown");
     expect(isSapAdeRpcMethod("sap.context")).toBe(true);

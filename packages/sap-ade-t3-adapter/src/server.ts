@@ -2,7 +2,7 @@
 import type { SapAdeCoreInstance, SapAdeCoreOptions } from "@sap-ade/core";
 import { createSapAdeCore, loadSapAdeAgentToolCatalog } from "@sap-ade/core";
 import type { RpcCaller, SecretStorePort } from "@sap-ade/core/ports";
-import { AuthOrchestrationOperateScope, type ThreadId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, type ProjectId, type ThreadId } from "@t3tools/contracts";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -33,6 +33,13 @@ import {
 } from "./mcpSeam.ts";
 import { SAP_ADE_AGENT_TOOLS } from "./mcpToolCatalog.ts";
 import {
+  collectSapBindingsSummary,
+  transportMetaKey,
+  type SapAdeTransportMetaEntry,
+} from "./bindingsSummary.ts";
+import { listTransportsForProfile } from "./profileTransports.ts";
+import { materializeSapWorktreeSkill } from "./skillMaterializer.ts";
+import {
   SAP_ADE_API_WS_PATH,
   SAP_ADE_HEALTH_PATH,
   SAP_ADE_MCP_PATH,
@@ -44,6 +51,7 @@ import {
   type SapAdePushTopic,
   type SapAdeRpcRequest,
   type SapAdeRpcResponse,
+  type SapAdeThreadIssueSummary,
   type SapAdeWsServerFrame,
 } from "./protocol.ts";
 import {
@@ -62,6 +70,7 @@ import {
   createSapAdeWorkspacePort,
   defaultIsWslUncPath,
   runWithSapAdeRpcCaller,
+  sapAdeRpcCallerStore,
   workspaceIdForPath,
   type SapAdeRpcCallerStoreValue,
   type SapAdeWorkspacePort,
@@ -139,6 +148,7 @@ const toThreadRecord = (record: {
   readonly worktreePath: string | null;
   readonly archivedAt: string | null;
   readonly deletedAt: string | null;
+  readonly issues?: ReadonlyArray<SapAdeThreadIssueSummary> | undefined;
 }) => ({
   id: record.id,
   projectId: record.projectId,
@@ -147,6 +157,7 @@ const toThreadRecord = (record: {
   worktreePath: record.worktreePath,
   archivedAt: record.archivedAt,
   deletedAt: record.deletedAt,
+  ...(record.issues === undefined ? {} : { issues: record.issues }),
 });
 
 const makeWorkspacePort = (host: SapAdeHostServicesShape, stateDir: string) =>
@@ -256,12 +267,44 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (factory: SapAdeCo
 
   yield* host
     .subscribeWorkspaceEvents((event) => {
-      const workspaceId =
-        event.path === undefined
-          ? undefined
-          : workspaceIdForPath(canonicalWorkspacePath(event.path));
+      const worktreePath =
+        event.path === undefined ? undefined : canonicalWorkspacePath(event.path);
+      const workspaceId = worktreePath === undefined ? undefined : workspaceIdForPath(worktreePath);
+      publish("sap.binding.changed", {
+        ...(workspaceId === undefined ? {} : { workspaceId }),
+        ...(worktreePath === undefined ? {} : { worktreePath }),
+        ...(event.threadId === undefined ? {} : { threadId: event.threadId }),
+      });
       if (event.type === "workspace.changed") {
         workspace.emitWorkspaceChanged(workspaceId === undefined ? undefined : { workspaceId });
+        if (
+          event.threadId !== undefined &&
+          worktreePath !== undefined &&
+          workspaceId !== undefined &&
+          host.linkTransportJiraIssue !== undefined
+        ) {
+          const linkIssue = host.linkTransportJiraIssue;
+          const threadId = event.threadId as ThreadId;
+          void storage
+            .get(transportMetaKey(workspaceId))
+            .then(async (meta) => {
+              if (!isPlainRecord(meta)) return;
+              for (const [trkorr, entry] of Object.entries(meta)) {
+                if (!isPlainRecord(entry) || typeof entry.description !== "string") continue;
+                const description = entry.description.trim();
+                if (description.length === 0) continue;
+                await Effect.runPromiseWith(effectContext)(
+                  linkIssue({
+                    threadId,
+                    worktreePath,
+                    transportNumber: trkorr,
+                    transportText: description,
+                  }),
+                ).catch(() => null);
+              }
+            })
+            .catch(() => undefined);
+        }
         return;
       }
       const removed: { workspaceId?: string; workspaceListId?: string } = {};
@@ -327,6 +370,85 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (factory: SapAdeCo
           document: record.document,
         },
       };
+    });
+  }
+
+  if (!ui.handlers.has("sap.bindings.summary")) {
+    ui.port.handleRpc("sap.bindings.summary", async () => {
+      const data = await collectSapBindingsSummary({ workspace, settings, storage });
+      return { data };
+    });
+  }
+
+  if (!ui.handlers.has("sap.taskClose.postToJira")) {
+    ui.port.handleRpc("sap.taskClose.postToJira", async (input) => {
+      const params = isPlainRecord(input) ? input : {};
+      if (params.confirmed !== true) {
+        return {
+          error:
+            "Отправка итога в Jira требует явного подтверждения разработчика (confirmed: true).",
+        };
+      }
+      const workspaceId = typeof params.workspaceId === "string" ? params.workspaceId.trim() : "";
+      if (workspaceId.length === 0) {
+        return { error: "Укажите worktree для отправки итога в Jira." };
+      }
+      const rawJiraKey = typeof params.jiraKey === "string" ? params.jiraKey.trim() : "";
+      if (!/^[A-Z][A-Z0-9]+-\d+$/i.test(rawJiraKey)) {
+        return { error: "Укажите корректный ключ задачи Jira, например LT-1234." };
+      }
+      const jiraKey = rawJiraKey.toUpperCase();
+      const markdown = typeof params.markdown === "string" ? params.markdown.trim() : "";
+      if (markdown.length === 0) {
+        return { error: "Текст итога для отправки в Jira не может быть пустым." };
+      }
+      if (host.postTaskCloseToJira === undefined) {
+        return { error: "Интеграция Jira не настроена для этого проекта." };
+      }
+
+      const { workspaces } = await workspace.listWorkspaces();
+      const canonicalRequested = canonicalWorkspacePath(workspaceId);
+      const ws = workspaces.find(
+        (candidate) =>
+          candidate.id === workspaceId ||
+          (candidate.path !== undefined &&
+            canonicalWorkspacePath(candidate.path) === canonicalRequested),
+      );
+      const resolvedWorkspaceId = ws?.id ?? workspaceId;
+
+      const keys = await storage.keys();
+      const hasOutcome = keys.some((key) => key.startsWith("sap-task-outcome-"));
+      const bindingKey = `workspace-${NodeCrypto.createHash("sha256").update(resolvedWorkspaceId).digest("hex")}`;
+      const hasBinding = keys.includes(bindingKey);
+      if (!hasOutcome && !hasBinding) {
+        return { error: "Для этого worktree нет подтверждённого итога или SAP-привязки." };
+      }
+
+      const storeThreadId = sapAdeRpcCallerStore.getStore()?.caller?.threadId;
+      const threadId =
+        typeof params.threadId === "string" && params.threadId.trim().length > 0
+          ? (params.threadId.trim() as ThreadId)
+          : storeThreadId !== undefined && storeThreadId.trim().length > 0
+            ? (storeThreadId.trim() as ThreadId)
+            : undefined;
+      try {
+        const result = await Effect.runPromiseWith(effectContext)(
+          host.postTaskCloseToJira({
+            ...(threadId === undefined ? {} : { threadId }),
+            ...(ws?.projectId === undefined ? {} : { projectId: ws.projectId as ProjectId }),
+            ...(ws?.path === undefined ? {} : { worktreePath: ws.path }),
+            jiraKey,
+            markdown,
+          }),
+        );
+        return { data: result };
+      } catch (error) {
+        return {
+          error: redactSapSecrets(
+            error instanceof Error ? error.message : "Не удалось отправить итог в Jira.",
+          ),
+        };
+      }
     });
   }
 
@@ -524,6 +646,289 @@ const healthRoute = (runtime: SapAdeRuntime) =>
     }),
   );
 
+const resolveWorkspaceRef = async (
+  runtime: SapAdeRuntime,
+  workspaceId: string | undefined,
+): Promise<{
+  readonly id: string;
+  readonly path?: string | undefined;
+  readonly kind?: string | undefined;
+  readonly projectId?: string | undefined;
+  readonly branch?: string | null | undefined;
+} | null> => {
+  if (workspaceId === undefined || workspaceId.trim().length === 0) return null;
+  const { workspaces } = await runtime.workspace.listWorkspaces();
+  const canonicalRequested = canonicalWorkspacePath(workspaceId);
+  const found = workspaces.find(
+    (candidate) =>
+      candidate.id === workspaceId ||
+      (candidate.path !== undefined &&
+        canonicalWorkspacePath(candidate.path) === canonicalRequested),
+  );
+  return found ?? null;
+};
+
+const resolveLinkedIssues = async (
+  runtime: SapAdeRuntime,
+  threadId: string | undefined,
+  worktreePath: string | undefined,
+): Promise<ReadonlyArray<SapAdeThreadIssueSummary>> => {
+  if (threadId !== undefined && threadId.trim().length > 0) {
+    const thread = await Effect.runPromise(
+      runtime.host.findThread(threadId.trim() as ThreadId).pipe(Effect.orElseSucceed(() => null)),
+    );
+    if (thread?.issues !== undefined && thread.issues.length > 0) {
+      return thread.issues;
+    }
+  }
+  if (worktreePath !== undefined && worktreePath.trim().length > 0) {
+    const canonical = canonicalWorkspacePath(worktreePath);
+    const threads = await Effect.runPromise(
+      runtime.host.listActiveThreads().pipe(Effect.orElseSucceed(() => [])),
+    );
+    const match = threads.find(
+      (candidate) =>
+        candidate.deletedAt === null &&
+        candidate.archivedAt === null &&
+        candidate.worktreePath !== null &&
+        canonicalWorkspacePath(candidate.worktreePath) === canonical &&
+        candidate.issues !== undefined &&
+        candidate.issues.length > 0,
+    );
+    if (match?.issues !== undefined) return match.issues;
+  }
+  return [];
+};
+
+const persistTransportMeta = async (
+  runtime: SapAdeRuntime,
+  workspaceId: string,
+  trkorr: string,
+  entry: SapAdeTransportMetaEntry,
+): Promise<void> => {
+  const key = transportMetaKey(workspaceId);
+  const existing = await runtime.storage.get(key).catch(() => undefined);
+  const record: Record<string, unknown> = isPlainRecord(existing) ? { ...existing } : {};
+  const prior = isPlainRecord(record[trkorr]) ? record[trkorr] : {};
+  record[trkorr] = {
+    ...prior,
+    ...(entry.description !== undefined ? { description: entry.description } : {}),
+    ...(entry.status !== undefined ? { status: entry.status } : {}),
+    ...(entry.objectCount !== undefined ? { objectCount: entry.objectCount } : {}),
+  };
+  await runtime.storage.set(key, record).catch(() => undefined);
+};
+
+const invokeSapAdeRpc = async (
+  runtime: SapAdeRuntime,
+  method: string,
+  rawParams: unknown,
+  caller: RpcCaller,
+  callerThreadId: string | undefined,
+  signal: AbortSignal,
+): Promise<SapAdeRpcOutcome> => {
+  const params = isPlainRecord(rawParams) ? rawParams : {};
+
+  if (method === "sap.transportOptions") {
+    const profileId = typeof params.profileId === "string" ? params.profileId.trim() : "";
+    const workspaceId = typeof params.workspaceId === "string" ? params.workspaceId.trim() : "";
+    if (profileId.length > 0 && workspaceId.length === 0) {
+      const status =
+        params.status === "R"
+          ? "R"
+          : params.status === "D" || params.status === undefined
+            ? "D"
+            : null;
+      if (status === null) {
+        return { error: "Выберите статус транспорта." };
+      }
+      try {
+        const data = await listTransportsForProfile(
+          {
+            settings: runtime.settings,
+            storage: runtime.storage,
+            secrets: runtime.secrets,
+            sidecar: runtime.sidecar,
+          },
+          { profileId, status, signal },
+        );
+        return { data };
+      } catch (error) {
+        return {
+          error: redactSapSecrets(
+            error instanceof Error ? error.message : "Не удалось загрузить список транспортов SAP.",
+          ),
+        };
+      }
+    }
+  }
+
+  const outcome = await runtime.ui.invoke(method, rawParams, { caller, signal });
+  if (outcome.error !== undefined) return outcome;
+
+  if (method === "sap.create") {
+    const data = isPlainRecord(outcome.data) ? outcome.data : {};
+    const nestedWorkspace = isPlainRecord(data.workspace) ? data.workspace : undefined;
+    const rawWorkspaceId =
+      typeof data.workspaceId === "string"
+        ? data.workspaceId
+        : typeof nestedWorkspace?.id === "string"
+          ? nestedWorkspace.id
+          : caller.workspaceId;
+    const ws = await resolveWorkspaceRef(runtime, rawWorkspaceId);
+    if (ws !== null) {
+      if (ws.path !== undefined) {
+        await materializeSapWorktreeSkill(ws.path).catch(() => undefined);
+      }
+      return {
+        ...outcome,
+        data: {
+          ...data,
+          workspaceId: ws.id,
+          ...(ws.path === undefined ? {} : { worktreePath: ws.path }),
+          branch: ws.branch ?? (typeof data.branch === "string" ? data.branch : null),
+        },
+      };
+    }
+    return outcome;
+  }
+
+  if (method === "sap.attach") {
+    const data = isPlainRecord(outcome.data) ? outcome.data : {};
+    const nestedWorkspace = isPlainRecord(data.workspace) ? data.workspace : undefined;
+    const rawWorkspaceId =
+      typeof params.workspaceId === "string"
+        ? params.workspaceId
+        : typeof data.workspaceId === "string"
+          ? data.workspaceId
+          : typeof nestedWorkspace?.id === "string"
+            ? nestedWorkspace.id
+            : caller.workspaceId;
+    const ws = await resolveWorkspaceRef(runtime, rawWorkspaceId);
+    if (ws !== null && ws.kind === "worktree" && ws.path !== undefined) {
+      await materializeSapWorktreeSkill(ws.path).catch(() => undefined);
+    }
+    return outcome;
+  }
+
+  if (method === "sap.context" && isPlainRecord(outcome.data)) {
+    const data = outcome.data;
+    const workspaceData = isPlainRecord(data.workspace) ? data.workspace : null;
+    const wsId =
+      (typeof workspaceData?.id === "string" ? workspaceData.id : undefined) ??
+      (typeof params.workspaceId === "string" ? params.workspaceId : undefined) ??
+      caller.workspaceId;
+    const ws = await resolveWorkspaceRef(runtime, wsId);
+    const worktreePath =
+      (typeof workspaceData?.path === "string" ? workspaceData.path : undefined) ?? ws?.path;
+
+    if (
+      workspaceData !== null &&
+      worktreePath !== undefined &&
+      (workspaceData.kind === "worktree" || ws?.kind === "worktree")
+    ) {
+      await materializeSapWorktreeSkill(worktreePath).catch(() => undefined);
+    }
+
+    const issues = await resolveLinkedIssues(runtime, callerThreadId, worktreePath);
+    if (issues.length === 0 && workspaceData === null) return outcome;
+    return {
+      ...outcome,
+      data: {
+        ...data,
+        issues,
+        ...(workspaceData === null ? {} : { workspace: { ...workspaceData, issues } }),
+      },
+    };
+  }
+
+  if (method === "sap.taskClose.prepare" && isPlainRecord(outcome.data)) {
+    const data = outcome.data;
+    const wsId =
+      (typeof params.workspaceId === "string" ? params.workspaceId : undefined) ??
+      caller.workspaceId;
+    const ws = await resolveWorkspaceRef(runtime, wsId);
+    const issues = await resolveLinkedIssues(runtime, callerThreadId, ws?.path);
+    const existingSuggested =
+      typeof data.suggestedJiraKey === "string" && data.suggestedJiraKey.trim().length > 0
+        ? data.suggestedJiraKey.trim()
+        : undefined;
+    const fallbackJiraKey = issues[0]?.displayKey;
+    return {
+      ...outcome,
+      data: {
+        ...data,
+        issues,
+        ...(existingSuggested === undefined && fallbackJiraKey !== undefined
+          ? { suggestedJiraKey: fallbackJiraKey }
+          : {}),
+      },
+    };
+  }
+
+  if (method === "sap.bindTransport" || method === "sap.createTransport") {
+    const data = isPlainRecord(outcome.data) ? outcome.data : {};
+    const rawTrkorr =
+      typeof data.number === "string"
+        ? data.number
+        : typeof data.trkorr === "string"
+          ? data.trkorr
+          : typeof params.number === "string"
+            ? params.number
+            : "";
+    const trkorr = rawTrkorr.trim().toUpperCase();
+    const transportText =
+      typeof data.text === "string"
+        ? data.text
+        : typeof data.description === "string"
+          ? data.description
+          : typeof params.text === "string"
+            ? params.text
+            : "";
+    const status: "D" | "R" | "unknown" =
+      data.status === "R" ? "R" : data.status === "unknown" ? "unknown" : "D";
+    const objectCount =
+      typeof data.total === "number" && Number.isFinite(data.total)
+        ? Math.max(0, Math.trunc(data.total))
+        : typeof data.objectCount === "number" && Number.isFinite(data.objectCount)
+          ? Math.max(0, Math.trunc(data.objectCount))
+          : Array.isArray(data.objects)
+            ? data.objects.length
+            : 0;
+    const wsId =
+      (typeof params.workspaceId === "string" ? params.workspaceId : undefined) ??
+      (typeof data.workspaceId === "string" ? data.workspaceId : undefined) ??
+      caller.workspaceId;
+    const ws = await resolveWorkspaceRef(runtime, wsId);
+    const resolvedWorkspaceId = ws?.id ?? wsId;
+    if (resolvedWorkspaceId !== undefined && trkorr.length > 0) {
+      await persistTransportMeta(runtime, resolvedWorkspaceId, trkorr, {
+        description: transportText,
+        status,
+        objectCount,
+      });
+    }
+    if (
+      runtime.host.linkTransportJiraIssue !== undefined &&
+      trkorr.length > 0 &&
+      transportText.trim().length > 0
+    ) {
+      await Effect.runPromise(
+        runtime.host.linkTransportJiraIssue({
+          ...(callerThreadId === undefined ? {} : { threadId: callerThreadId as ThreadId }),
+          ...(ws?.projectId === undefined ? {} : { projectId: ws.projectId as ProjectId }),
+          ...(ws?.path === undefined ? {} : { worktreePath: ws.path }),
+          transportNumber: trkorr,
+          transportText,
+        }),
+      ).catch(() => null);
+    }
+    return outcome;
+  }
+
+  return outcome;
+};
+
 const rpcRoute = (runtime: SapAdeRuntime) =>
   HttpRouter.add("POST", `${SAP_ADE_RPC_PREFIX}:method`, (request) =>
     Effect.gen(function* () {
@@ -609,7 +1014,14 @@ const rpcRoute = (runtime: SapAdeRuntime) =>
 
       const result = yield* Effect.promise((signal) =>
         runWithSapAdeRpcCaller(storeValue, () =>
-          runtime.ui.invoke(method, parsed.params ?? {}, { caller, signal }),
+          invokeSapAdeRpc(
+            runtime,
+            method,
+            parsed.params ?? {},
+            caller,
+            parsed.caller?.threadId,
+            signal,
+          ),
         ),
       );
 
