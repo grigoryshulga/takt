@@ -5,6 +5,7 @@ import {
   assertionPair,
   normalizeInspectorDocument,
   normalizeUnitObjectType,
+  overviewInterfaces,
   snippetLines,
   unitVerdict,
   whereUsedEntries,
@@ -53,7 +54,7 @@ const classDocument: InspectorViewDocument = {
     objectType: "CLAS",
     objectName: "ZCL_ORDER",
     superClass: "ZCL_ORDER_BASE",
-    interfaces: ["ZIF_ORDER"],
+    interfaces: [{ name: "ZIF_ORDER", description: "Интерфейс заказа" }, "ZIF_LEGACY"],
     methods: [
       {
         name: "SAVE",
@@ -83,8 +84,13 @@ describe("inspector lane", () => {
     expect(html).toContain("Где используется");
     expect(html).toContain("ZCL_ORDER_BASE");
     expect(html).toContain("ZIF_ORDER");
+    expect(html).toContain("ZIF_LEGACY");
     expect(html).toContain("SAVE");
     expect(html).toContain("ABAP Unit");
+    expect(overviewInterfaces(classDocument.overview)).toEqual([
+      { name: "ZIF_ORDER", description: "Интерфейс заказа" },
+      { name: "ZIF_LEGACY" },
+    ]);
   });
 
   it("renders an empty inspector when no document is open", () => {

@@ -1505,17 +1505,49 @@ export interface MethodParameter {
   readonly description: string;
 }
 
+export interface ClassInterface {
+  readonly name: string;
+  readonly description?: string | null | undefined;
+}
+
+export type ClassOverviewInterface = string | ClassInterface;
+
 export interface ClassOverview {
+  readonly name?: string | undefined;
   readonly objectType?: string | undefined;
   readonly objectName?: string | undefined;
   readonly superClass?: string | null | undefined;
-  readonly interfaces?: readonly string[] | undefined;
+  readonly interfaces?: readonly ClassOverviewInterface[] | undefined;
   readonly methods?: readonly ClassMember[] | undefined;
   readonly attributes?: readonly ClassMember[] | undefined;
   readonly events?: readonly ClassMember[] | undefined;
   readonly types?: readonly ClassMember[] | undefined;
   readonly aliases?: readonly ClassMember[] | undefined;
   readonly parameters?: readonly MethodParameter[] | undefined;
+}
+
+export function overviewInterfaces(overview: ClassOverview | null | undefined): ClassInterface[] {
+  const raw = Array.isArray(overview?.interfaces) ? overview.interfaces : [];
+  const seen = new Set<string>();
+  const result: ClassInterface[] = [];
+  for (const item of raw) {
+    const name =
+      typeof item === "string"
+        ? item.trim()
+        : item && typeof item === "object" && typeof item.name === "string"
+          ? item.name.trim()
+          : "";
+    if (!name) continue;
+    const key = name.toUpperCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const description =
+      item && typeof item === "object" && typeof item.description === "string"
+        ? item.description.trim() || null
+        : null;
+    result.push(description ? { name, description } : { name });
+  }
+  return result;
 }
 
 export interface UnitVerdict {

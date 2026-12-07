@@ -972,9 +972,16 @@ export interface SapSourceSearchRequest {
   readonly maxResults?: number | undefined;
 }
 
+export interface SapSourceSkippedObject {
+  readonly objectType?: string | undefined;
+  readonly objectName?: string | undefined;
+}
+
+export type SapSourceSkippedItem = string | SapSourceSkippedObject;
+
 export interface SapSourceSearchResult {
   readonly matches: readonly SourceMatch[];
-  readonly skippedObjects?: readonly string[] | undefined;
+  readonly skippedObjects?: readonly SapSourceSkippedItem[] | undefined;
   readonly truncated?: boolean | undefined;
 }
 

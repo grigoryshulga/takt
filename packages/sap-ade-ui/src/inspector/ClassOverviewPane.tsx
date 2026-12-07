@@ -8,6 +8,7 @@ import {
   memberTitle,
   members,
   objectTypeCode,
+  overviewInterfaces,
   type ClassOverview,
   type ClassMember,
   type InspectorViewDocument,
@@ -18,6 +19,7 @@ import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapSearchInput } from "../core/ui/SapInput";
 import { SapSelect } from "../core/ui/SapSelect";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
+import { SapTooltip } from "../core/ui/SapTooltip";
 
 const exposureOptions = [
   { value: "all", label: "Все области" },
@@ -145,8 +147,8 @@ function ClassOverviewBody({
   const selected: ClassMember | undefined =
     visible.find((member) => member.name === selectedName) ?? visible[0];
   const parameters = selected ? memberParameters(overview, selected.name) : [];
-  const superClass = overview?.superClass ?? "";
-  const interfaces = overview?.interfaces ?? [];
+  const superClass = typeof overview?.superClass === "string" ? overview.superClass : "";
+  const interfaces = overviewInterfaces(overview);
 
   if (pending) {
     return <SapSkeleton className="h-3 w-48" label="Читаем структуру класса SAP" />;
@@ -217,15 +219,16 @@ function ClassOverviewBody({
         {interfaces.length > 0 ? (
           <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-2xs">
             <span className="shrink-0 text-muted-foreground">Интерфейсы</span>
-            {interfaces.map((name) => (
-              <button
-                className="min-w-0 cursor-pointer truncate font-mono text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                key={name}
-                onClick={() => onNavigateObject("INTF", name)}
-                type="button"
-              >
-                {name}
-              </button>
+            {interfaces.map((iface) => (
+              <SapTooltip key={iface.name} label={iface.description ?? ""}>
+                <button
+                  className="min-w-0 cursor-pointer truncate font-mono text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  onClick={() => onNavigateObject("INTF", iface.name)}
+                  type="button"
+                >
+                  {iface.name}
+                </button>
+              </SapTooltip>
             ))}
           </div>
         ) : null}

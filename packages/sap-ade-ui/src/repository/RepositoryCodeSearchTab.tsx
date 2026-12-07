@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
+import type { SapSourceSkippedItem } from "../core/sapRpcTypes";
 import { groupSourceMatches, objectTypeCode } from "../core/models";
 import type { Checkout } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
@@ -48,6 +49,14 @@ export interface RepositoryCodeSearchTabProps {
   readonly client: SapApiClient;
   readonly suggestedPackages: readonly string[];
   readonly onOpenSourceInEditor: (group: SourceGroup) => void;
+}
+
+function formatSkippedObject(item: SapSourceSkippedItem): string {
+  if (typeof item === "string") return item.trim();
+  if (!item || typeof item !== "object") return "";
+  const type = typeof item.objectType === "string" ? item.objectType.trim() : "";
+  const name = typeof item.objectName === "string" ? item.objectName.trim() : "";
+  return [type, name].filter(Boolean).join(" ");
 }
 
 function errorText(cause: unknown): string {
@@ -128,9 +137,12 @@ export function RepositoryCodeSearchTab({
         },
       );
       if (controller.signal.aborted) return;
+      const skipped = Array.isArray(data.skippedObjects)
+        ? [...new Set(data.skippedObjects.map(formatSkippedObject).filter(Boolean))]
+        : [];
       setResult({
         matches: Array.isArray(data.matches) ? data.matches : [],
-        skipped: Array.isArray(data.skippedObjects) ? data.skippedObjects : [],
+        skipped,
         truncated: data.truncated === true,
         pending: false,
         error: null,
