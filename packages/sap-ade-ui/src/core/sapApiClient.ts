@@ -40,6 +40,8 @@ export interface SapConnectionConfig {
   readonly credentials?: RequestCredentials | undefined;
   /** Active GUI-focused workspace id used for ADR-0003 focus revalidation. */
   readonly getFocusedWorkspaceId?: (() => string | null) | undefined;
+  /** Active GUI-focused thread id used for server-side thread context resolution. */
+  readonly getFocusedThreadId?: (() => string | null) | undefined;
 }
 
 export interface SapRequestOptions {
@@ -493,6 +495,7 @@ export function createSapApiClient(
     };
     const focusedWorkspaceId = config.getFocusedWorkspaceId?.() ?? "";
     const callerWorkspaceId = caller.workspaceId ?? (focusedWorkspaceId || undefined);
+    const callerThreadId = caller.threadId ?? (config.getFocusedThreadId?.() || undefined);
 
     let response: Response;
     try {
@@ -510,7 +513,7 @@ export function createSapApiClient(
             surface: caller.surface,
             contributionId: caller.contributionId,
             ...(callerWorkspaceId ? { workspaceId: callerWorkspaceId } : {}),
-            ...(caller.threadId ? { threadId: caller.threadId } : {}),
+            ...(callerThreadId ? { threadId: callerThreadId } : {}),
           },
         }),
         signal,

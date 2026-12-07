@@ -1,8 +1,9 @@
-import { CopyIcon, DownloadIcon, FileTextIcon, RefreshCwIcon } from "lucide-react";
+import { CopyIcon, DownloadIcon, FileTextIcon, RefreshCwIcon, SendIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
-import type { TargetProfile } from "../core/models";
+import type { TargetProfile, Workspace } from "../core/models";
 import { relativeTimeRu } from "../core/models";
+import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCheckbox } from "../core/ui/SapCheckbox";
@@ -19,7 +20,49 @@ import type {
   SapTaskClosePreview,
   SapTaskCloseReceipt,
 } from "../core/sapRpcTypes";
+import type {
+  SapAdeThreadIssueSummary,
+  SapTaskClosePostToJiraParams,
+  SapTaskClosePostToJiraResult,
+} from "../core/wave1Contracts";
 import { errorText } from "./worktreeHelpers";
+
+interface RawSapClientRequest {
+  (
+    method: string,
+    params: unknown,
+    options?: { readonly signal?: AbortSignal | undefined },
+  ): Promise<unknown>;
+}
+
+export function resolveFallbackJiraKey(sources: {
+  readonly suggestedJiraKey?: string | null | undefined;
+  readonly linkedIssues?: readonly SapAdeThreadIssueSummary[] | undefined;
+  readonly previewIssues?: readonly SapAdeThreadIssueSummary[] | undefined;
+  readonly storeIssues?: readonly SapAdeThreadIssueSummary[] | undefined;
+}): string {
+  const candidates = [
+    sources.suggestedJiraKey,
+    sources.linkedIssues?.[0]?.displayKey,
+    sources.previewIssues?.[0]?.displayKey,
+    sources.storeIssues?.[0]?.displayKey,
+  ];
+  for (const candidate of candidates) {
+    const trimmed = candidate?.trim();
+    if (trimmed) return trimmed;
+  }
+  return "";
+}
+
+export async function postTaskCloseToJira(
+  client: SapApiClient,
+  params: SapTaskClosePostToJiraParams,
+  options?: { readonly signal?: AbortSignal | undefined },
+): Promise<SapTaskClosePostToJiraResult> {
+  const rawRequest = client.request as unknown as RawSapClientRequest;
+  const response = await rawRequest("sap.taskClose.postToJira", params, options);
+  return response as SapTaskClosePostToJiraResult;
+}
 
 const outcomeLabels: Readonly<Record<string, string>> = {
   active: "Активен",
@@ -36,6 +79,7 @@ export interface TaskCloseModalProps {
   readonly mode: "close" | "history";
   readonly workspaceId: string;
   readonly profile?: TargetProfile | undefined;
+  readonly linkedIssues?: readonly SapAdeThreadIssueSummary[] | undefined;
   readonly client: SapApiClient;
   onClose(): void;
 }
@@ -45,9 +89,18 @@ export function TaskCloseModal({
   mode,
   workspaceId,
   profile,
+  linkedIssues,
   client,
   onClose,
 }: TaskCloseModalProps) {
+  const storeWorkspace = useSapStore(
+    (state) => selectWorkspaceSlice(state, workspaceId)?.workspace ?? null,
+  );
+  const storeIssues = (
+    storeWorkspace as
+      | (Workspace & { readonly issues?: readonly SapAdeThreadIssueSummary[] | undefined })
+      | null
+  )?.issues;
   const [preview, setPreview] = useState<SapTaskClosePreview | null>(null);
   const [document, setDocument] = useState<SapTaskCloseGetResult | null>(null);
   const [receipts, setReceipts] = useState<readonly SapTaskCloseReceipt[]>([]);
@@ -56,6 +109,8 @@ export function TaskCloseModal({
   const [jiraKey, setJiraKey] = useState("");
   const [allowDrafts, setAllowDrafts] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [postingJira, setPostingJira] = useState(false);
+  const [jiraPosted, setJiraPosted] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const controllerRef = useRef<AbortController | null>(null);
@@ -67,6 +122,7 @@ export function TaskCloseModal({
     setBusy(true);
     setError("");
     setPreview(null);
+    setJiraPosted(null);
     try {
       const result = await client.request(
         "sap.taskClose.prepare",
@@ -76,14 +132,25 @@ export function TaskCloseModal({
       if (controller.signal.aborted) return;
       setPreview(result);
       setDocument(null);
-      setJiraKey((current) => current || result.suggestedJiraKey || "");
+      const previewIssues = (
+        result as SapTaskClosePreview & {
+          readonly issues?: readonly SapAdeThreadIssueSummary[] | undefined;
+        }
+      ).issues;
+      const fallbackJiraKey = resolveFallbackJiraKey({
+        suggestedJiraKey: result.suggestedJiraKey,
+        linkedIssues,
+        previewIssues,
+        storeIssues,
+      });
+      setJiraKey((current) => current || fallbackJiraKey);
     } catch (cause) {
       if (controller.signal.aborted) return;
       setError(errorText(cause, "Не удалось подготовить итог SAP-задачи."));
     } finally {
       if (!controller.signal.aborted) setBusy(false);
     }
-  }, [allowDrafts, client, workspaceId]);
+  }, [allowDrafts, client, linkedIssues, storeIssues, workspaceId]);
 
   const loadHistory = useCallback(
     async (nextOffset: number) => {
@@ -136,6 +203,7 @@ export function TaskCloseModal({
     setBusy(true);
     setError("");
     setNotice("");
+    setJiraPosted(null);
     try {
       const result = await client.request(
         "sap.taskClose.confirm",
@@ -165,6 +233,7 @@ export function TaskCloseModal({
     controllerRef.current = controller;
     setBusy(true);
     setError("");
+    setJiraPosted(null);
     try {
       const result = await client.request(
         "sap.taskClose.get",
@@ -178,6 +247,49 @@ export function TaskCloseModal({
       setError(errorText(cause, "Не удалось открыть итог SAP-задачи."));
     } finally {
       if (!controller.signal.aborted) setBusy(false);
+    }
+  };
+
+  const targetJiraKey = resolveFallbackJiraKey({
+    suggestedJiraKey: document?.receipt.jiraKey || jiraKey,
+    linkedIssues,
+    previewIssues: (
+      preview as
+        | (SapTaskClosePreview & {
+            readonly issues?: readonly SapAdeThreadIssueSummary[] | undefined;
+          })
+        | null
+    )?.issues,
+    storeIssues,
+  });
+
+  const postToJira = async () => {
+    if (!document?.markdown || !targetJiraKey || postingJira) return;
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setPostingJira(true);
+    setError("");
+    setNotice("");
+    try {
+      await postTaskCloseToJira(
+        client,
+        {
+          workspaceId,
+          jiraKey: targetJiraKey,
+          markdown: document.markdown,
+          confirmed: true,
+        },
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
+      setJiraPosted(targetJiraKey);
+      setNotice(`Итог отправлен в Jira (${targetJiraKey}).`);
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      setError(errorText(cause, "Не удалось отправить итог в Jira."));
+    } finally {
+      if (!controller.signal.aborted) setPostingJira(false);
     }
   };
 
@@ -219,7 +331,10 @@ export function TaskCloseModal({
       }
       maxWidth="lg"
       onOpenChange={(next) => {
-        if (!next) onClose();
+        if (!next) {
+          setJiraPosted(null);
+          onClose();
+        }
       }}
       open={open}
       subtitle={
@@ -266,8 +381,29 @@ export function TaskCloseModal({
                 <DownloadIcon aria-hidden />
                 Сохранить .md
               </SapButton>
+              {document.markdown && targetJiraKey ? (
+                <SapButton
+                  disabled={postingJira || busy || jiraPosted === targetJiraKey}
+                  loading={postingJira}
+                  onClick={() => void postToJira()}
+                  size="xs"
+                  variant="default"
+                >
+                  <SendIcon aria-hidden />
+                  {jiraPosted === targetJiraKey
+                    ? "Отправлено в Jira"
+                    : `Отправить итог в Jira (${targetJiraKey})`}
+                </SapButton>
+              ) : null}
               {mode === "history" ? (
-                <SapButton onClick={() => setDocument(null)} size="xs" variant="ghost">
+                <SapButton
+                  onClick={() => {
+                    setJiraPosted(null);
+                    setDocument(null);
+                  }}
+                  size="xs"
+                  variant="ghost"
+                >
                   К истории
                 </SapButton>
               ) : null}

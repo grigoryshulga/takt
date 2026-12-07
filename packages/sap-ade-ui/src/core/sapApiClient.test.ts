@@ -124,6 +124,44 @@ describe("sapApiClient HTTP", () => {
     });
   });
 
+  it("falls back to getFocusedThreadId and preserves explicit caller.threadId", async () => {
+    const recorder = recordingFetch(() => jsonResponse({ ok: true, data: { workspace: null } }));
+    const client = createSapApiClient(
+      {
+        ...connection,
+        getFocusedWorkspaceId: () => "focused-ws",
+        getFocusedThreadId: () => "focused-thread-1",
+      },
+      { fetch: recorder.fetch },
+    );
+
+    await client.request("sap.context", {});
+    expect(JSON.parse(String(recorder.calls[0]?.init?.body))).toEqual({
+      params: {},
+      caller: {
+        surface: "panel",
+        contributionId: "sap",
+        workspaceId: "focused-ws",
+        threadId: "focused-thread-1",
+      },
+    });
+
+    await client.request(
+      "sap.context",
+      {},
+      { caller: { surface: "editor", contributionId: "sap-diff", threadId: "explicit-thread" } },
+    );
+    expect(JSON.parse(String(recorder.calls[1]?.init?.body))).toEqual({
+      params: {},
+      caller: {
+        surface: "editor",
+        contributionId: "sap-diff",
+        workspaceId: "focused-ws",
+        threadId: "explicit-thread",
+      },
+    });
+  });
+
   it("appends ticket query parameters and honors explicit credentials", async () => {
     const recorder = recordingFetch(() => jsonResponse({ ok: true, data: { workspace: null } }));
     const client = createSapApiClient(

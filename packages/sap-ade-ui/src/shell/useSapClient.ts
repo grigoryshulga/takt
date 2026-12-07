@@ -44,6 +44,9 @@ function createProxyConnection(configRef: ConnectionRef): SapConnectionConfig {
     get getFocusedWorkspaceId() {
       return configRef.current.getFocusedWorkspaceId;
     },
+    get getFocusedThreadId() {
+      return configRef.current.getFocusedThreadId;
+    },
   };
 }
 
