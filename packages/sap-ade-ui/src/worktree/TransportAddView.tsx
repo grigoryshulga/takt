@@ -8,13 +8,25 @@ import { SapField, SapInput, SapSearchInput } from "../core/ui/SapInput";
 import { SapSelect } from "../core/ui/SapSelect";
 import { SapTabs } from "../core/ui/SapTabs";
 import type { SapTransportOptionsResult } from "../core/sapRpcTypes";
+import type { SapAdeThreadIssueSummary } from "../core/wave1Contracts";
 import { useWorktreeAction } from "./useWorktreeAction";
+
+export function formatJiraTransportDescription(
+  issue: Pick<SapAdeThreadIssueSummary, "displayKey" | "title"> | null | undefined,
+): string {
+  const displayKey = issue?.displayKey?.trim() ?? "";
+  if (!displayKey) return "";
+  const title = issue?.title?.trim() ?? "";
+  const combined = title ? `${displayKey}: ${title}` : displayKey;
+  return combined.replace(/\s+/g, " ").trim().slice(0, 60).trimEnd();
+}
 
 export interface TransportAddViewProps {
   readonly workspaceId: string;
   readonly workspace: Workspace;
   readonly client: SapApiClient;
   readonly initialMode?: TransportAddMode | undefined;
+  readonly linkedIssue?: SapAdeThreadIssueSummary | null | undefined;
   onBound(workspace: Workspace, number: string): void;
   onCreated(workspace: Workspace, number?: string | undefined): void;
   onCancel(): void;
@@ -32,11 +44,18 @@ export function TransportAddView({
   workspace,
   client,
   initialMode = "list",
+  linkedIssue,
   onBound,
   onCreated,
   onCancel,
   onRefresh,
 }: TransportAddViewProps) {
+  const effectiveIssue =
+    linkedIssue ??
+    (workspace as Workspace & { readonly issues?: readonly SapAdeThreadIssueSummary[] | undefined })
+      .issues?.[0] ??
+    null;
+  const prefilledText = formatJiraTransportDescription(effectiveIssue);
   const [mode, setMode] = useState<TransportAddMode>(initialMode);
   const [status, setStatus] = useState<TransportStatus>("D");
   const [options, setOptions] = useState<SapTransportOptionsResult | null>(null);
@@ -45,9 +64,19 @@ export function TransportAddView({
   const [choice, setChoice] = useState("");
   const [query, setQuery] = useState("");
   const [number, setNumber] = useState("");
-  const [draft, setDraft] = useState<TransportDraft>({ text: "", packageName: "" });
+  const [draft, setDraft] = useState<TransportDraft>(() => ({
+    text: prefilledText,
+    packageName: "",
+  }));
+  const userEditedTextRef = useRef(false);
   const action = useWorktreeAction(workspaceId);
   const abortRef = useRef<AbortController | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pre-fills transport description once when a linked Jira issue arrives asynchronously
+  useEffect(() => {
+    if (!prefilledText || userEditedTextRef.current) return;
+    setDraft((current) => (current.text === "" ? { ...current, text: prefilledText } : current));
+  }, [prefilledText]);
 
   const loadOptions = useCallback(
     async (nextStatus: TransportStatus) => {
@@ -181,7 +210,10 @@ export function TransportAddView({
             <SapInput
               disabled={action.busy || unresolved}
               maxLength={60}
-              onChange={(event) => setDraft({ ...draft, text: event.currentTarget.value })}
+              onChange={(event) => {
+                userEditedTextRef.current = true;
+                setDraft({ ...draft, text: event.currentTarget.value });
+              }}
               value={draft.text}
             />
           </SapField>

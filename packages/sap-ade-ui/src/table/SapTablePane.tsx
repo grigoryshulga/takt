@@ -41,8 +41,16 @@ import { TableStructureGrid } from "./TableStructureGrid";
 
 type TableMode = "data" | "struct";
 
-function documentKey(document: TableViewDocument): string {
-  return `${document.viewId ?? document.tableName}|${document.kind ?? ""}|${document.mode ?? ""}`;
+export function initialWhere(document: TableViewDocument): string {
+  const direct = (document as { readonly where?: unknown }).where;
+  if (typeof direct === "string") return direct;
+  const nested = (document.data as { readonly where?: unknown } | undefined)?.where;
+  if (typeof nested === "string") return nested;
+  return "";
+}
+
+export function documentKey(document: TableViewDocument): string {
+  return `${document.viewId ?? document.tableName}|${document.kind ?? ""}|${document.mode ?? ""}|${initialWhere(document)}`;
 }
 
 export function mergeQueryResult(
@@ -105,7 +113,7 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
   const [snapshot, setSnapshot] = useState<TableViewDocument>(document);
   const [mode, setMode] = useState<TableMode>(initialMode(document));
   const [columns, setColumns] = useState<readonly string[]>(initialColumns(document));
-  const [where, setWhere] = useState("");
+  const [where, setWhere] = useState(() => initialWhere(document));
   const [limit, setLimit] = useState(initialLimit(document));
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState<TableSort | null>(null);
