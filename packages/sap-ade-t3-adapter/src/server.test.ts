@@ -22,7 +22,7 @@ import { makeTestTempDir } from "./testing/tempDir.ts";
 import { SapAdeHostServices } from "./hostServices.ts";
 import type { SapAdeHostServicesShape, SapAdeThreadRecord } from "./hostServices.ts";
 import { getActiveSapAdeMcpBridge } from "./mcpSeam.ts";
-import { makeSapAdeHttpLayer } from "./server.ts";
+import { makeSapAdeHttpLayer, SAP_ADE_MCP_INSTRUCTIONS } from "./server.ts";
 import type { SapAdeCoreFactory } from "./server.ts";
 
 const tempDirs: string[] = [];
@@ -350,7 +350,10 @@ describe("SAP ADE HTTP layer", () => {
     expect(await response.json()).toMatchObject({
       jsonrpc: "2.0",
       id: 1,
-      result: { serverInfo: { name: "sap-ade", version: "0.5.0" } },
+      result: {
+        serverInfo: { name: "sap-ade", version: "0.5.0" },
+        instructions: SAP_ADE_MCP_INSTRUCTIONS,
+      },
     });
   });
 

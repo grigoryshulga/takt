@@ -2,6 +2,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
 import {
@@ -43,6 +44,15 @@ afterEach(() => {
 });
 
 describe("SAP ADE $sap-worktree skill materializer", () => {
+  it("stays in sync with skills/sap-worktree/SKILL.md", () => {
+    const sourcePath = NodeURL.fileURLToPath(
+      new URL("../skills/sap-worktree/SKILL.md", import.meta.url),
+    );
+    const sourceMarkdown = NodeFS.readFileSync(sourcePath, "utf8").replace(/\r\n/g, "\n");
+    expect(SAP_WORKTREE_SKILL_CONTENT).toBe(sourceMarkdown);
+    expect(sourceMarkdown).toContain(SAP_WORKTREE_SKILL_MARKER);
+  });
+
   it("materializes SKILL.md in a standard git repo while keeping git status empty and .gitignore untouched", async () => {
     const repoDir = makeDir("sap-ade-skill-repo-");
     initGitRepo(repoDir);
@@ -86,6 +96,24 @@ describe("SAP ADE $sap-worktree skill materializer", () => {
       "node_modules/\n",
     );
     expect(runGit(worktreeDir, ["status", "--porcelain"])).toBe("");
+    expect(runGit(repoDir, ["status", "--porcelain"])).toBe("");
+  });
+
+  it("upgrades an older managed SKILL.md version in place", async () => {
+    const repoDir = makeDir("sap-ade-skill-upgrade-");
+    initGitRepo(repoDir);
+    const skillPath = NodePath.join(repoDir, ".agents", "skills", "sap-worktree", "SKILL.md");
+    NodeFS.mkdirSync(NodePath.dirname(skillPath), { recursive: true });
+    NodeFS.writeFileSync(
+      skillPath,
+      "---\nname: sap-worktree\n---\n<!-- sap-ade-managed-skill: v1 -->\n# Old\n",
+      "utf8",
+    );
+
+    const result = await materializeSapWorktreeSkill(repoDir);
+    expect(result.materialized).toBe(true);
+    expect(NodeFS.readFileSync(skillPath, "utf8")).toBe(SAP_WORKTREE_SKILL_CONTENT);
+    expect(NodeFS.readFileSync(skillPath, "utf8")).toContain(SAP_WORKTREE_SKILL_MARKER);
     expect(runGit(repoDir, ["status", "--porcelain"])).toBe("");
   });
 

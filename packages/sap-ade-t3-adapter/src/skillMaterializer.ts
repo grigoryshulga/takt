@@ -4,46 +4,16 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { defaultIsWslUncPath } from "./ports/workspaceT3.ts";
+import {
+  SAP_WORKTREE_SKILL_CONTENT,
+  SAP_WORKTREE_SKILL_MARKER,
+} from "./sapWorktreeSkill.generated.ts";
+
+export { SAP_WORKTREE_SKILL_CONTENT, SAP_WORKTREE_SKILL_MARKER };
 
 export const SAP_WORKTREE_SKILL_MARKER_PREFIX = "<!-- sap-ade-managed-skill:";
-export const SAP_WORKTREE_SKILL_MARKER = "<!-- sap-ade-managed-skill: v1 -->";
 
 const EXCLUDE_ENTRIES = [".agents/skills/sap-worktree/", ".sap-ade/"] as const;
-
-export const SAP_WORKTREE_SKILL_CONTENT = `---
-name: sap-worktree
-description: SAP ADE worktree development workflow, interactive sap:// deep links, local ABAP file citations, and ADR-0003 human-confirmed SAP writes.
----
-${SAP_WORKTREE_SKILL_MARKER}
-
-# SAP Worktree Workflow
-
-You are working inside a Git worktree bound to an SAP system via SAP ADE.
-
-## 1. Interactive \`sap://\` Deep Links
-
-Always link SAP artifacts in your replies using Markdown links \`[Label](sap://...)\` so the developer can inspect them directly in the SAP ADE panel:
-
-- **Repository object:** \`sap://object/<TYPE>/<NAME>[?view=definition|source|overview|history]\`
-  - For slash-namespaced objects (e.g. \`/SCWM/CL_WM_PACKING\`), percent-encode slashes as \`%2FSCWM%2FCL_WM_PACKING\` or write \`sap://object/CLAS//SCWM/CL_WM_PACKING\`.
-- **DDIC table / structure:** \`sap://table/<TABLE>[?where=...&fields=F1,F2&maxRows=100&mode=data|struct]\`
-- **Approval / Diff SAP:** \`sap://diff/<proposalOrPlanId>[?kind=review|operation|publish|object&type=...&name=...]\`
-- **CTS transport:** \`sap://transport/<TRKORR>[?tab=transports|objects]\`
-- **Function module:** \`sap://fm/<FUNCNAME>\`
-- **Where-used list:** \`sap://where-used/[<TYPE>/]<NAME>\`
-- **ABAP Unit:** \`sap://unit/<TYPE>/<NAME>\`
-- **Worktree panel tab:** \`sap://worktree/<objects|transports|local|approvals>[?filter=...]\`
-- **Repository search:** \`sap://search/<QUERY>\`
-
-## 2. Checked-Out Local ABAP File Links
-
-When citing checked-out ABAP files in this worktree, link directly to the relative path with a line anchor, for example:
-\`[zcl_order.clas.abap](src/zcl_order.clas.abap#L42)\`.
-
-## 3. Human-Confirmed SAP Writes (ADR-0003)
-
-Never attempt to bypass human review for SAP mutations. Propose changes through the SAP MCP tools (\`sap_request_approval\`, \`sap_operation_propose\`, \`sap_request_transport\`) and share the review link \`[Review in Diff SAP](sap://diff/<id>)\` so the developer can inspect and confirm the write in Diff SAP.
-`;
 
 export interface MaterializeSapWorktreeSkillResult {
   readonly materialized: boolean;
