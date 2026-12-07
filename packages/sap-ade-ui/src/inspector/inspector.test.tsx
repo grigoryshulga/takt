@@ -87,6 +87,8 @@ describe("inspector lane", () => {
     expect(html).toContain("ZIF_LEGACY");
     expect(html).toContain("SAVE");
     expect(html).toContain("ABAP Unit");
+    expect(html).toContain("Открыть код");
+    expect(html).toContain("px-5 py-2.5");
     expect(overviewInterfaces(classDocument.overview)).toEqual([
       { name: "ZIF_ORDER", description: "Интерфейс заказа" },
       { name: "ZIF_LEGACY" },

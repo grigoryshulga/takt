@@ -1,10 +1,10 @@
-import { DatabaseIcon, RefreshCwIcon } from "lucide-react";
+import { RefreshCwIcon } from "lucide-react";
 import type { ReactElement } from "react";
 import type { MainTab } from "../core/models";
 import type { SapWorktreePaneProps } from "../core/laneContracts";
 import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
 import { SapButton } from "../core/ui/SapButton";
-import { SapEmptyState } from "../core/ui/SapEmptyState";
+import { SapLogoIcon } from "../core/ui/SapLogoIcon";
 import { CollisionRadarBanner } from "./CollisionRadarBanner";
 import { TaskCloseModal } from "./TaskCloseModal";
 import { useWorktreeData } from "./useWorktreeChanges";
@@ -54,17 +54,25 @@ function SapWorktreeContent({
     }
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <SapEmptyState
-          action={
+        <div
+          className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-3 overflow-y-auto scrollbar-gutter-both p-6 text-balance text-center"
+          data-slot="sap-empty-state"
+        >
+          <SapLogoIcon className="size-7 text-muted-foreground/60" />
+          <div className="flex max-w-sm flex-col items-center gap-1">
+            <div className="font-medium text-foreground text-sm">Нет открытого Git-worktree</div>
+            <p className="text-muted-foreground text-xs">
+              Откройте локальный Git-worktree в T3 Code. Если дерево создано вне приложения, найдите
+              его в списке worktree проекта.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
             <SapButton onClick={() => void nav.refreshShellMetrics()} size="sm" variant="outline">
               <RefreshCwIcon aria-hidden />
               Обновить
             </SapButton>
-          }
-          description="Откройте локальный Git-worktree в T3 Code. Если дерево создано вне приложения, найдите его в списке worktree проекта."
-          icon={DatabaseIcon}
-          title="Нет открытого Git-worktree"
-        />
+          </div>
+        </div>
       </div>
     );
   }
@@ -157,7 +165,7 @@ function SapWorktreeContent({
       {showObjectsSubBar ? (
         <div
           aria-label="Режим вкладки Объекты"
-          className="flex shrink-0 items-center justify-between gap-2 border-border/50 border-b bg-muted/20 px-2.5 py-1"
+          className="flex shrink-0 items-center justify-between gap-2 border-border/50 border-b bg-muted/20 px-3.5 py-1.5"
           role="tablist"
         >
           <div className="inline-flex min-w-0 items-center gap-0.5 rounded-md bg-input/40 p-0.5">

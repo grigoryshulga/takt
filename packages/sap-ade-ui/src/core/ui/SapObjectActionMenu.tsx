@@ -1,0 +1,188 @@
+import { Popover } from "@base-ui/react/popover";
+import { MoreHorizontalIcon, type LucideIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { SapBadge } from "./SapBadge";
+import { SapObjectIcon } from "./SapObjectIcon";
+import { cn } from "./cn";
+
+export interface SapObjectActionItem {
+  readonly id: string;
+  readonly label: string;
+  readonly icon?: LucideIcon | undefined;
+  readonly disabled?: boolean | undefined;
+  readonly tone?: "default" | "danger" | undefined;
+  readonly badge?: string | undefined;
+  readonly onSelect: () => void;
+}
+
+export interface SapObjectActionGroup {
+  readonly id: string;
+  readonly label?: string | undefined;
+  readonly items: readonly SapObjectActionItem[];
+}
+
+export interface SapObjectActionMetadataItem {
+  readonly label: string;
+  readonly value: string;
+  readonly mono?: boolean | undefined;
+}
+
+export interface SapObjectActionMenuProps {
+  readonly title: string;
+  readonly objectType?: string | undefined;
+  readonly subtitle?: string | undefined;
+  readonly groups: readonly SapObjectActionGroup[];
+  readonly metadata?: readonly SapObjectActionMetadataItem[] | undefined;
+  readonly footerSlot?: ReactNode | undefined;
+  readonly triggerLabel?: string | undefined;
+  readonly disabled?: boolean | undefined;
+  readonly open?: boolean | undefined;
+  readonly onOpenChange?: ((open: boolean) => void) | undefined;
+  readonly className?: string | undefined;
+}
+
+export function SapObjectActionMenu({
+  title,
+  objectType,
+  subtitle,
+  groups,
+  metadata,
+  footerSlot,
+  triggerLabel,
+  disabled = false,
+  open,
+  onOpenChange,
+  className,
+}: SapObjectActionMenuProps) {
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const isControlled = open !== undefined;
+  const isOpen = isControlled ? open : uncontrolledOpen;
+
+  const setOpen = (nextOpen: boolean) => {
+    if (!isControlled) {
+      setUncontrolledOpen(nextOpen);
+    }
+    onOpenChange?.(nextOpen);
+  };
+
+  const visibleGroups = groups.filter((group) => group.items.length > 0);
+  const visibleMetadata = metadata?.filter((entry) => entry.value.trim().length > 0) ?? [];
+
+  return (
+    <Popover.Root onOpenChange={setOpen} open={isOpen}>
+      <Popover.Trigger
+        aria-label={triggerLabel ?? `Действия для ${title}`}
+        className={cn(
+          "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 data-popup-open:bg-accent data-popup-open:text-foreground",
+          className,
+        )}
+        data-slot="sap-object-action-menu-trigger"
+        disabled={disabled}
+        onClick={(event) => event.stopPropagation()}
+        onDoubleClick={(event) => event.stopPropagation()}
+        type="button"
+      >
+        <MoreHorizontalIcon aria-hidden className="size-3.5" />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner align="end" className="z-50" side="bottom" sideOffset={4}>
+          <Popover.Popup
+            className="w-64 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border/70 bg-popover text-popover-foreground shadow-lg outline-none transition-[transform,opacity] duration-120 data-ending-style:scale-97 data-starting-style:scale-97 data-ending-style:opacity-0 data-starting-style:opacity-0 [-webkit-app-region:no-drag]"
+            data-slot="sap-object-action-menu"
+            onClick={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+          >
+            <div className="px-3 py-2.5">
+              <div className="flex min-w-0 items-center gap-1.5">
+                {objectType ? <SapObjectIcon type={objectType} /> : null}
+                <span className="min-w-0 flex-1 truncate font-medium font-mono text-foreground text-xs">
+                  {title}
+                </span>
+                {objectType ? (
+                  <SapBadge size="sm" variant="outline">
+                    {objectType}
+                  </SapBadge>
+                ) : null}
+              </div>
+              {subtitle ? (
+                <p className="mt-0.5 truncate text-2xs text-muted-foreground">{subtitle}</p>
+              ) : null}
+            </div>
+
+            {visibleMetadata.length > 0 ? (
+              <dl className="grid grid-cols-2 gap-x-2 gap-y-1 border-border/50 border-t bg-muted/25 px-3 py-2">
+                {visibleMetadata.map((item) => (
+                  <div className="min-w-0" key={`${item.label}:${item.value}`}>
+                    <dt className="truncate text-3xs text-muted-foreground">{item.label}</dt>
+                    <dd
+                      className={cn(
+                        "truncate text-2xs text-foreground",
+                        item.mono ? "font-mono" : undefined,
+                      )}
+                    >
+                      {item.value}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            ) : null}
+
+            {visibleGroups.map((group) => (
+              <div className="border-border/50 border-t p-1" key={group.id}>
+                {group.label ? (
+                  <div className="px-2.5 py-1 font-medium text-3xs text-muted-foreground uppercase tracking-wide">
+                    {group.label}
+                  </div>
+                ) : null}
+                <div className="flex flex-col gap-0.5">
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        className={cn(
+                          "flex min-h-7.5 w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+                          item.tone === "danger"
+                            ? "text-destructive-foreground hover:bg-destructive/10"
+                            : "text-popover-foreground hover:bg-accent hover:text-accent-foreground",
+                        )}
+                        disabled={item.disabled}
+                        key={item.id}
+                        onClick={() => {
+                          setOpen(false);
+                          item.onSelect();
+                        }}
+                        type="button"
+                      >
+                        {Icon ? (
+                          <Icon
+                            aria-hidden
+                            className={cn(
+                              "size-3.5 shrink-0",
+                              item.tone === "danger"
+                                ? "text-destructive-foreground"
+                                : "text-muted-foreground",
+                            )}
+                          />
+                        ) : null}
+                        <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                        {item.badge ? (
+                          <SapBadge size="sm" variant="secondary">
+                            {item.badge}
+                          </SapBadge>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+
+            {footerSlot ? (
+              <div className="border-border/50 border-t bg-muted/20 px-2.5 py-2">{footerSlot}</div>
+            ) : null}
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}

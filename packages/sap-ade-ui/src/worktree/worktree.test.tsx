@@ -31,6 +31,8 @@ import { MrApprovalCard } from "./MrApprovalCard";
 import { ObjectFooterCard } from "./ObjectFooterCard";
 import { createObjectLaunchers } from "./objectLaunchers";
 import { PublishSafetyAlerts } from "./WorktreePublishWizard";
+import { WorktreeObjectsTab } from "./WorktreeObjectsTab";
+import { isTransportNumberQuery, WorktreeTransportsTab } from "./WorktreeTransportsTab";
 import {
   argsFileMissing,
   attachmentProfileOptions,
@@ -936,5 +938,163 @@ describe("round-2 regressions", () => {
       { workspaceId: "ws-1", kind: "fm", name: "Z_ORDER", objectType: "FUNC" },
       { workspaceId: "ws-1", kind: "unit", name: "ZCL_ORDER", objectType: "CLASS" },
     ]);
+  });
+
+  it("falls back from sap.openLocal to sap.repository.openSource and dispatches defaultOpen by object type", async () => {
+    const calls: { method: string; params: unknown }[] = [];
+    const openedFiles: string[] = [];
+    const openedTables: TableViewDocument[] = [];
+    const openedDefinitions: { type: string; name: string }[] = [];
+    const client: SapApiClient = {
+      environmentId: "test",
+      getHealth: () => Promise.reject(new Error("unused")),
+      subscribeEvents: () => () => {},
+      request: (async (method: string, params: unknown) => {
+        calls.push({ method, params });
+        if (method === "sap.openLocal") {
+          throw new Error("Локальные файлы объекта не найдены.");
+        }
+        if (method === "sap.repository.openSource") {
+          return { path: ".sap-ade/cache/zcl_remote.clas.abap", opened: true };
+        }
+        if (method === "sap.view.openTable") {
+          return {
+            viewId: "tbl-2",
+            path: "/tmp/tbl-2.json",
+            document: { table: "VBAK", kind: "table" },
+          };
+        }
+        throw new Error(`Unexpected RPC: ${method}`);
+      }) as SapApiClient["request"],
+    };
+    const launchers = createObjectLaunchers({
+      client,
+      nav: {
+        openDiff: () => {},
+        openInspector: () => {},
+        openTable: (doc) => openedTables.push(doc),
+        openHistory: () => {},
+        openObjectDefinition: (ref) => openedDefinitions.push(ref),
+        openWorktreeTab: () => {},
+        openOperations: () => {},
+        openRepository: () => {},
+        openLocalFile: (path) => openedFiles.push(path),
+        openSettings: () => {},
+        insertChatReference: () => {},
+        requestMaximize: () => {},
+        setTaskCloseMode: () => {},
+        refreshShellMetrics: () => Promise.resolve(),
+      },
+      workspaceId: "ws-1",
+    });
+
+    const signal = new AbortController().signal;
+    const isCurrent = () => true;
+    await launchers.defaultOpen({ type: "CLAS", name: "ZCL_REMOTE" }, signal, isCurrent);
+    await launchers.defaultOpen({ type: "TABL", name: "VBAK" }, signal, isCurrent);
+    await launchers.defaultOpen({ type: "DTEL", name: "ZORDER_ID" }, signal, isCurrent);
+
+    expect(calls.map((c) => c.method)).toEqual([
+      "sap.openLocal",
+      "sap.repository.openSource",
+      "sap.view.openTable",
+    ]);
+    expect(openedFiles).toEqual([".sap-ade/cache/zcl_remote.clas.abap"]);
+    expect(openedTables[0]).toMatchObject({ tableName: "VBAK" });
+    expect(openedDefinitions).toEqual([{ type: "DTEL", name: "ZORDER_ID" }]);
+  });
+
+  it("renders WorktreeObjectsTab and WorktreeTransportsTab with SapObjectActionMenu and transport query detection", () => {
+    expect(isTransportNumberQuery("DEVK900123")).toBe(true);
+    expect(isTransportNumberQuery("S4DK900142")).toBe(true);
+    expect(isTransportNumberQuery("order fix")).toBe(false);
+    expect(isTransportNumberQuery("AB")).toBe(false);
+
+    const nav = {
+      insertChatReference() {},
+      openDiff() {},
+      openHistory() {},
+      openInspector() {},
+      openLocalFile() {},
+      openObjectDefinition() {},
+      openOperations() {},
+      openRepository() {},
+      openSettings() {},
+      openTable() {},
+      openWorktreeTab() {},
+      requestMaximize() {},
+      setTaskCloseMode() {},
+      async refreshShellMetrics() {},
+    };
+    const client = {
+      environmentId: "test",
+      getHealth: () => Promise.reject(new Error("unused")),
+      subscribeEvents: () => () => {},
+      request: async () => ({}),
+    } as unknown as SapApiClient;
+    const workspace: Workspace = {
+      workspaceId: "ws-1",
+      profile: { id: "dev", label: "DEV", system: "ERP", client: "100" },
+      transports: ["DEVK900123"],
+    };
+    const data = {
+      collisions: [],
+      hierarchyIncomplete: false,
+      objectChanges: {},
+      packageFailures: [],
+      packageTransport: { ZPKG: "DEVK900123" },
+      packages: [
+        {
+          name: "ZPKG",
+          type: "DEVC",
+          children: [{ name: "ZCL_ORDER", type: "CLAS" }],
+        },
+      ],
+      packagesError: "",
+      packagesIncomplete: false,
+      refreshCollisions: async () => {},
+      refreshObjectChanges: async () => {},
+      refreshPackages: async () => {},
+      refreshTransports: async () => {},
+      transports: [
+        {
+          number: "DEVK900123",
+          status: "D" as const,
+          text: "Order feature",
+          objects: [{ type: "CLAS", name: "ZCL_ORDER" }],
+          offset: 0,
+          total: 1,
+          pageSize: 30,
+        },
+      ],
+      transportsError: "",
+    };
+
+    const objectsHtml = renderToStaticMarkup(
+      <WorktreeObjectsTab
+        client={client}
+        data={data}
+        filter=""
+        nav={nav}
+        workspace={workspace}
+        workspaceId="ws-1"
+      />,
+    );
+    expect(objectsHtml).toContain("ZPKG");
+    expect(objectsHtml).not.toContain("Дата базы");
+
+    const transportsHtml = renderToStaticMarkup(
+      <WorktreeTransportsTab
+        client={client}
+        data={data}
+        filter="DEVK900123"
+        nav={nav}
+        workspace={workspace}
+        workspaceId="ws-1"
+      />,
+    );
+    expect(transportsHtml).toContain("DEVK900123");
+    expect(transportsHtml).toContain("ZCL_ORDER");
+    expect(transportsHtml).toContain('data-slot="sap-object-action-menu-trigger"');
   });
 });

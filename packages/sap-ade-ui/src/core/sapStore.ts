@@ -8,6 +8,7 @@ import type {
   MainTab,
   Plan,
   RecoveryPlan,
+  RepositoryTypeGroup,
   TableViewDocument,
   TargetTone,
   Workspace,
@@ -17,11 +18,19 @@ import type { SapContextRequest, SapContextResult } from "./sapRpcTypes";
 
 export type SapSurfaceMode =
   | "worktree"
-  | "diff"
-  | "operations"
   | "repository"
+  | "diff"
+  | "history"
+  | "operations"
   | "inspector"
   | "table";
+
+export interface SapNavEntry {
+  readonly surface: SapSurfaceMode;
+  readonly worktreeTab: MainTab;
+  readonly worktreeObjectFilter: string;
+  readonly label: string;
+}
 
 export type RequestChannel =
   | "context"
@@ -38,6 +47,74 @@ export type RequestChannel =
 
 export type OperationsTab = "catalog" | "plans" | "recovery" | "bridge";
 
+export interface SapRepositorySearchEntryCache {
+  readonly type: string;
+  readonly name: string;
+  readonly description?: string | undefined;
+  readonly packageName?: string | undefined;
+  readonly isLeaf?: boolean | undefined;
+}
+
+export interface SapRepositorySearchCache {
+  readonly mask: string;
+  readonly type: string;
+  readonly typeGroup: "" | RepositoryTypeGroup;
+  readonly query: string;
+  readonly entries: readonly SapRepositorySearchEntryCache[];
+  readonly limitReached: boolean;
+  readonly offset: number;
+}
+
+export interface SapRepositoryCodeMatchCache {
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly line?: number | undefined;
+  readonly lineNumber?: number | undefined;
+  readonly text?: string | undefined;
+}
+
+export interface SapRepositoryCodeSearchCache {
+  readonly query: string;
+  readonly packages: readonly string[];
+  readonly regex: boolean;
+  readonly limit: string;
+  readonly searchedQuery: string;
+  readonly matches: readonly SapRepositoryCodeMatchCache[];
+  readonly skipped: readonly string[];
+  readonly truncated: boolean;
+}
+
+export interface SapRepositoryWorkspaceState {
+  readonly mode: "search" | "code";
+  readonly search: SapRepositorySearchCache;
+  readonly codeSearch: SapRepositoryCodeSearchCache;
+}
+
+function emptyRepositoryState(): SapRepositoryWorkspaceState {
+  return {
+    mode: "search",
+    search: {
+      mask: "",
+      type: "all",
+      typeGroup: "",
+      query: "",
+      entries: [],
+      limitReached: false,
+      offset: 0,
+    },
+    codeSearch: {
+      query: "",
+      packages: [],
+      regex: false,
+      limit: "150",
+      searchedQuery: "",
+      matches: [],
+      skipped: [],
+      truncated: false,
+    },
+  };
+}
+
 export interface WorkspaceSapSlice {
   readonly workspaceId: string;
   /**
@@ -51,10 +128,12 @@ export interface WorkspaceSapSlice {
   readonly attachable: AttachableWorktree | null;
   readonly canOperate: boolean;
   readonly activeSurface: SapSurfaceMode;
+  readonly navStack: readonly SapNavEntry[];
   readonly worktreeTab: MainTab;
   readonly worktreeObjectFilter: string;
   readonly operationsInitialTab: OperationsTab;
   readonly repositoryInitialQuery: string;
+  readonly repositoryState: SapRepositoryWorkspaceState;
   readonly inspectObjectTarget: { readonly type: string; readonly name: string } | null;
   readonly collisions: readonly Collision[];
   readonly newFileCount: number | null;
@@ -110,12 +189,23 @@ export interface SapStoreState {
   openDiff(workspaceId: string, payload: DiffSnapshotPayload): void;
   clearDiff(workspaceId: string): void;
   openInspector(workspaceId: string, document: InspectorViewDocument): void;
+  closeInspector(workspaceId: string): void;
   openTable(workspaceId: string, document: TableViewDocument): void;
+  closeTable(workspaceId: string): void;
+  goBack(workspaceId: string): void;
   setHistoryTarget(
     workspaceId: string,
     target: { readonly type: string; readonly name: string } | null,
   ): void;
   setTaskCloseMode(workspaceId: string, mode: "close" | "history" | null): void;
+  patchRepositoryState(
+    workspaceId: string,
+    patch: {
+      readonly mode?: "search" | "code" | undefined;
+      readonly search?: Partial<SapRepositorySearchCache> | undefined;
+      readonly codeSearch?: Partial<SapRepositoryCodeSearchCache> | undefined;
+    },
+  ): void;
   applyStatusPatch(workspaceId: string, patch: SapStatusPatch): void;
   patchWorkspaceMetrics(
     workspaceId: string,
@@ -151,10 +241,12 @@ function emptySlice(workspaceId: string): WorkspaceSapSlice {
     attachable: null,
     canOperate: false,
     activeSurface: "worktree",
+    navStack: [],
     worktreeTab: "objects",
     worktreeObjectFilter: "",
     operationsInitialTab: "catalog",
     repositoryInitialQuery: "",
+    repositoryState: emptyRepositoryState(),
     inspectObjectTarget: null,
     collisions: [],
     newFileCount: null,
@@ -226,6 +318,68 @@ function errorMessage(error: unknown): string {
   return error instanceof Error && error.message
     ? error.message
     : "Не удалось загрузить маршрут SAP.";
+}
+
+const MAX_NAV_STACK = 16;
+
+function worktreeTabLabel(tab: MainTab): string {
+  switch (tab) {
+    case "objects":
+      return "Объекты";
+    case "transports":
+      return "Запросы";
+    case "local":
+      return "Локальные правки";
+    case "approvals":
+      return "Подтверждения";
+    default:
+      return "Worktree";
+  }
+}
+
+export function navEntryForSlice(slice: WorkspaceSapSlice): SapNavEntry {
+  let label: string;
+  switch (slice.activeSurface) {
+    case "worktree":
+      label = worktreeTabLabel(slice.worktreeTab);
+      break;
+    case "repository":
+      label = "Репозиторий";
+      break;
+    case "diff":
+      label = "Diff SAP";
+      break;
+    case "history":
+      label = "История версий";
+      break;
+    case "operations":
+      label = "Операции";
+      break;
+    default:
+      label = "Worktree";
+      break;
+  }
+  return {
+    surface: slice.activeSurface,
+    worktreeTab: slice.worktreeTab,
+    worktreeObjectFilter: slice.worktreeObjectFilter,
+    label,
+  };
+}
+
+function pushNavEntry(stack: readonly SapNavEntry[], entry: SapNavEntry): readonly SapNavEntry[] {
+  const top = stack[stack.length - 1];
+  if (
+    top &&
+    top.surface === entry.surface &&
+    top.worktreeTab === entry.worktreeTab &&
+    top.worktreeObjectFilter === entry.worktreeObjectFilter &&
+    top.label === entry.label
+  ) {
+    return stack;
+  }
+  const next = [...stack, entry];
+  return next.length > MAX_NAV_STACK ? next.slice(-MAX_NAV_STACK) : next;
 }
 
 function sameWorkspaceRoute(
@@ -379,13 +533,18 @@ export function createSapStore() {
       },
 
       setSurface(workspaceId, surface) {
-        updateSlice(workspaceId, (slice) => ({ ...slice, activeSurface: surface }));
+        updateSlice(workspaceId, (slice) => ({
+          ...slice,
+          activeSurface: surface,
+          ...(surface === "worktree" || surface === "repository" ? { navStack: [] } : {}),
+        }));
       },
 
       navigateWorktreeTab(workspaceId, tab, objectFilter) {
         updateSlice(workspaceId, (slice) => ({
           ...slice,
           activeSurface: "worktree",
+          navStack: [],
           worktreeTab: tab,
           ...(objectFilter !== undefined ? { worktreeObjectFilter: objectFilter } : {}),
         }));
@@ -395,6 +554,9 @@ export function createSapStore() {
         updateSlice(workspaceId, (slice) => ({
           ...slice,
           activeSurface: "operations",
+          ...(slice.activeSurface !== "operations"
+            ? { navStack: pushNavEntry(slice.navStack, navEntryForSlice(slice)) }
+            : {}),
           ...(tab ? { operationsInitialTab: tab } : {}),
         }));
       },
@@ -403,6 +565,7 @@ export function createSapStore() {
         updateSlice(workspaceId, (slice) => ({
           ...slice,
           activeSurface: "repository",
+          navStack: [],
           ...(opts?.query !== undefined ? { repositoryInitialQuery: opts.query } : {}),
           ...(opts && "inspectObject" in opts
             ? { inspectObjectTarget: opts.inspectObject ?? null }
@@ -414,6 +577,9 @@ export function createSapStore() {
         updateSlice(workspaceId, (slice) => ({
           ...slice,
           activeSurface: "diff",
+          ...(slice.activeSurface !== "diff"
+            ? { navStack: pushNavEntry(slice.navStack, navEntryForSlice(slice)) }
+            : {}),
           activeDiff: payload,
         }));
       },
@@ -429,25 +595,114 @@ export function createSapStore() {
       openInspector(workspaceId, document) {
         updateSlice(workspaceId, (slice) => ({
           ...slice,
-          activeSurface: "inspector",
           activeInspector: document,
+        }));
+      },
+
+      closeInspector(workspaceId) {
+        updateSlice(workspaceId, (slice) => ({
+          ...slice,
+          activeInspector: null,
+          ...(slice.activeSurface === "inspector" ? { activeSurface: "worktree" } : {}),
         }));
       },
 
       openTable(workspaceId, document) {
         updateSlice(workspaceId, (slice) => ({
           ...slice,
-          activeSurface: "table",
           activeTable: document,
         }));
       },
 
+      closeTable(workspaceId) {
+        updateSlice(workspaceId, (slice) => ({
+          ...slice,
+          activeTable: null,
+          ...(slice.activeSurface === "table" ? { activeSurface: "worktree" } : {}),
+        }));
+      },
+
+      goBack(workspaceId) {
+        updateSlice(workspaceId, (slice) => {
+          const leavingHistory = slice.activeSurface === "history";
+          const previous = slice.navStack[slice.navStack.length - 1];
+          if (!previous) {
+            return {
+              ...slice,
+              activeSurface: "worktree",
+              navStack: [],
+              historyTarget: null,
+            };
+          }
+          return {
+            ...slice,
+            activeSurface: previous.surface,
+            worktreeTab: previous.worktreeTab,
+            worktreeObjectFilter: previous.worktreeObjectFilter,
+            navStack: slice.navStack.slice(0, -1),
+            ...(leavingHistory ? { historyTarget: null } : {}),
+          };
+        });
+      },
+
       setHistoryTarget(workspaceId, target) {
-        updateSlice(workspaceId, (slice) => ({ ...slice, historyTarget: target }));
+        updateSlice(workspaceId, (slice) => {
+          if (target !== null) {
+            return {
+              ...slice,
+              activeSurface: "history",
+              ...(slice.activeSurface !== "history"
+                ? { navStack: pushNavEntry(slice.navStack, navEntryForSlice(slice)) }
+                : {}),
+              historyTarget: target,
+            };
+          }
+          if (slice.activeSurface === "history") {
+            const previous = slice.navStack[slice.navStack.length - 1];
+            if (previous) {
+              return {
+                ...slice,
+                activeSurface: previous.surface,
+                worktreeTab: previous.worktreeTab,
+                worktreeObjectFilter: previous.worktreeObjectFilter,
+                navStack: slice.navStack.slice(0, -1),
+                historyTarget: null,
+              };
+            }
+            return {
+              ...slice,
+              activeSurface: "worktree",
+              navStack: [],
+              historyTarget: null,
+            };
+          }
+          return { ...slice, historyTarget: null };
+        });
       },
 
       setTaskCloseMode(workspaceId, mode) {
         updateSlice(workspaceId, (slice) => ({ ...slice, taskCloseMode: mode }));
+      },
+
+      patchRepositoryState(workspaceId, patch) {
+        set((state) => {
+          const slice = state.byWorkspaceId[workspaceId] ?? emptySlice(workspaceId);
+          const current = slice.repositoryState;
+          const nextRepo: SapRepositoryWorkspaceState = {
+            mode: patch.mode ?? current.mode,
+            search: patch.search ? { ...current.search, ...patch.search } : current.search,
+            codeSearch: patch.codeSearch
+              ? { ...current.codeSearch, ...patch.codeSearch }
+              : current.codeSearch,
+          };
+          return {
+            ...state,
+            byWorkspaceId: {
+              ...state.byWorkspaceId,
+              [workspaceId]: { ...slice, repositoryState: nextRepo },
+            },
+          };
+        });
       },
 
       applyStatusPatch(workspaceId, patch) {
@@ -500,6 +755,8 @@ export function createSapStore() {
               ? {
                   generation: slice.generation + 1,
                   loadingContext: false,
+                  navStack: [],
+                  repositoryState: emptyRepositoryState(),
                   activeDiff: null,
                   activeInspector: null,
                   activeTable: null,
@@ -536,6 +793,10 @@ export type SapStore = ReturnType<typeof createSapStore>;
 
 export const useSapStore = createSapStore();
 
+export function readSapWorkspaceSlice(workspaceId: string | null): WorkspaceSapSlice | null {
+  return workspaceId ? (useSapStore.getState().byWorkspaceId[workspaceId] ?? null) : null;
+}
+
 export function selectWorkspaceSlice(
   state: SapStoreState,
   workspaceId: string | null,
@@ -569,4 +830,14 @@ export function selectEnvironmentTone(
 
 export function selectCanOperate(state: SapStoreState, workspaceId: string | null): boolean {
   return selectWorkspaceSlice(state, workspaceId)?.canOperate ?? false;
+}
+
+export function selectCanGoBack(state: SapStoreState, workspaceId: string | null): boolean {
+  return (selectWorkspaceSlice(state, workspaceId)?.navStack.length ?? 0) > 0;
+}
+
+export function selectBackLabel(state: SapStoreState, workspaceId: string | null): string | null {
+  const stack = selectWorkspaceSlice(state, workspaceId)?.navStack;
+  if (!stack || stack.length === 0) return null;
+  return stack[stack.length - 1]?.label ?? null;
 }

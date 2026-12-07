@@ -1,3 +1,4 @@
+import { ArrowLeftIcon } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -10,6 +11,7 @@ import type { SapDiffPaneProps } from "../core/laneContracts";
 import type { DiffFileEntry } from "../core/models";
 import type { SapOperationProgressEvent } from "../core/sapRpcTypes";
 import { SapAlert } from "../core/ui/SapAlert";
+import { SapButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { downloadTextFile } from "../core/ui/fileActions";
 import { SapDiffApprovalBar } from "./SapDiffApprovalBar";
@@ -64,6 +66,17 @@ export function SapDiffPane(props: SapDiffPaneProps) {
   if (!props.payload) {
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-background" hidden={!props.visible}>
+        {props.onBack ? (
+          <div
+            className="flex shrink-0 items-center gap-2 border-border/60 border-b bg-background px-2.5 py-1.5"
+            data-surface-subheader
+          >
+            <SapButton onClick={props.onBack} size="xs" variant="ghost">
+              <ArrowLeftIcon aria-hidden className="size-3.5" />
+              <span>{props.backLabel ?? "Назад"}</span>
+            </SapButton>
+          </div>
+        ) : null}
         <SapEmptyState compact title="Нет активного сравнения" />
       </div>
     );
@@ -71,13 +84,23 @@ export function SapDiffPane(props: SapDiffPaneProps) {
 
   if (!parsedState || parsedState.error || !parsedState.parsed) {
     return (
-      <div
-        className="flex min-h-0 flex-1 flex-col gap-2 bg-background p-2.5"
-        hidden={!props.visible}
-      >
-        <SapAlert title="Снимок сравнения недоступен" tone="danger">
-          {parsedState?.error ?? "Не удалось прочитать снимок сравнения."}
-        </SapAlert>
+      <div className="flex min-h-0 flex-1 flex-col bg-background" hidden={!props.visible}>
+        {props.onBack ? (
+          <div
+            className="flex shrink-0 items-center gap-2 border-border/60 border-b bg-background px-2.5 py-1.5"
+            data-surface-subheader
+          >
+            <SapButton onClick={props.onBack} size="xs" variant="ghost">
+              <ArrowLeftIcon aria-hidden className="size-3.5" />
+              <span>{props.backLabel ?? "Назад"}</span>
+            </SapButton>
+          </div>
+        ) : null}
+        <div className="p-2.5">
+          <SapAlert title="Снимок сравнения недоступен" tone="danger">
+            {parsedState?.error ?? "Не удалось прочитать снимок сравнения."}
+          </SapAlert>
+        </div>
       </div>
     );
   }
@@ -90,9 +113,11 @@ export function SapDiffPane(props: SapDiffPaneProps) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" hidden={!props.visible}>
       <DiffWorkspace
+        backLabel={props.backLabel}
         client={props.client}
         key={key}
         nav={props.nav}
+        onBack={props.onBack}
         onDecisionSettled={props.onDecisionSettled}
         parsed={parsedState.parsed}
         workspaceId={props.workspaceId}
@@ -107,6 +132,8 @@ interface DiffWorkspaceProps {
   readonly nav: SapDiffPaneProps["nav"];
   readonly parsed: ParsedDiffPayload;
   readonly onDecisionSettled?: (() => void) | undefined;
+  readonly onBack?: (() => void) | undefined;
+  readonly backLabel?: string | undefined;
 }
 
 function DiffWorkspace({
@@ -115,6 +142,8 @@ function DiffWorkspace({
   nav,
   parsed,
   onDecisionSettled,
+  onBack,
+  backLabel,
 }: DiffWorkspaceProps) {
   const [layout, setLayout] = useState<"split" | "unified">("split");
   const [wrap, setWrap] = useState(false);
@@ -220,6 +249,11 @@ function DiffWorkspace({
     }
     if (isTypingTarget(event.target)) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key === "Escape" && !findOpen && !query && onBack) {
+      event.preventDefault();
+      onBack();
+      return;
+    }
     const key = event.key.toLocaleLowerCase();
     if (key === "j" && activeBlock < blocks.length - 1) {
       event.preventDefault();
@@ -259,6 +293,7 @@ function DiffWorkspace({
     >
       <SapDiffToolbar
         activeHunk={activeBlock}
+        backLabel={backLabel}
         busy={provenance.busy || provenance.sourceBusy !== null}
         canOpenSource={Boolean(parsed.identity && parsed.document.path)}
         canRefresh={Boolean(parsed.identity)}
@@ -271,6 +306,7 @@ function DiffWorkspace({
         layout={effectiveLayout}
         lineNumbers={lineNumbers}
         matchCount={matchCount}
+        onBack={onBack}
         onExpandContextChange={setExpandContext}
         onExportPatch={() => {
           const name = parsed.document.target?.name?.trim() || "sap-diff";

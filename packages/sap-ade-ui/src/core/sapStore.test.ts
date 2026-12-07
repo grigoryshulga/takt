@@ -10,6 +10,8 @@ import type {
 import type { SapContextResult } from "./sapRpcTypes";
 import {
   createSapStore,
+  selectBackLabel,
+  selectCanGoBack,
   selectEnvironmentTone,
   selectPendingApprovalCount,
   type RequestChannel,
@@ -252,6 +254,7 @@ describe("sapStore views and badges", () => {
     const slice = store.getState().byWorkspaceId["A"];
     expect(slice?.generation).toBe((generation ?? 0) + 1);
     expect(slice?.workspace?.profile.system).toBe("qas-200");
+    expect(slice?.navStack).toEqual([]);
     expect(slice?.activeDiff).toBeNull();
     expect(slice?.collisions).toEqual([]);
     expect(slice?.unresolvedPlans).toEqual([]);
@@ -280,9 +283,41 @@ describe("sapStore views and badges", () => {
     expect(selectEnvironmentTone(store.getState(), "A")).toBeNull();
   });
 
-  it("opens live diff, inspector and table documents on their surfaces", () => {
+  it("opens diff on its surface and inspector/table as contextual popups without changing activeSurface", () => {
     const store = createSapStore();
     store.getState().setActiveWorkspace("A");
+    store.getState().navigateRepository("A", { query: "ZCL" });
+
+    const inspector: InspectorViewDocument = {
+      viewKind: "class",
+      objectType: "CLAS",
+      objectName: "ZCL_TEST",
+    };
+    store.getState().openInspector("A", inspector);
+    expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("repository");
+    expect(store.getState().byWorkspaceId["A"]?.activeInspector?.objectName).toBe("ZCL_TEST");
+
+    const table: TableViewDocument = { tableName: "T000", kind: "table" };
+    store.getState().openTable("A", table);
+    expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("repository");
+    expect(store.getState().byWorkspaceId["A"]?.activeTable?.tableName).toBe("T000");
+
+    store.getState().closeInspector("A");
+    expect(store.getState().byWorkspaceId["A"]?.activeInspector).toBeNull();
+    expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("repository");
+
+    store.getState().closeTable("A");
+    expect(store.getState().byWorkspaceId["A"]?.activeTable).toBeNull();
+    expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("repository");
+
+    store.getState().setSurface("A", "inspector");
+    store.getState().closeInspector("A");
+    expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("worktree");
+
+    store.getState().setSurface("A", "table");
+    store.getState().closeTable("A");
+    expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("worktree");
+
     const diffDocument = {
       version: 1 as const,
       files: [],
@@ -295,18 +330,68 @@ describe("sapStore views and badges", () => {
 
     store.getState().clearDiff("A");
     expect(store.getState().byWorkspaceId["A"]?.activeDiff).toBeNull();
+  });
 
-    const inspector: InspectorViewDocument = {
-      viewKind: "class",
-      objectType: "CLAS",
-      objectName: "ZCL_TEST",
-    };
-    store.getState().openInspector("A", inspector);
-    expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("inspector");
+  it("tracks drill-down navigation stack for diff, history, and operations and restores on goBack", () => {
+    const store = createSapStore();
+    store.getState().setActiveWorkspace("A");
+    expect(selectCanGoBack(store.getState(), "A")).toBe(false);
+    expect(selectBackLabel(store.getState(), "A")).toBeNull();
 
-    const table: TableViewDocument = { tableName: "T000", kind: "table" };
-    store.getState().openTable("A", table);
-    expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("table");
+    store.getState().navigateWorktreeTab("A", "local", "ZCL_DEMO");
+    store.getState().openDiff("A", {
+      version: 1,
+      files: [],
+      warnings: [],
+      rawText: "diff-1",
+    });
+    expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("diff");
+    expect(selectCanGoBack(store.getState(), "A")).toBe(true);
+    expect(selectBackLabel(store.getState(), "A")).toBe("Локальные правки");
+
+    // Opening another diff while already on diff does not duplicate stack entry
+    store.getState().openDiff("A", {
+      version: 1,
+      files: [],
+      warnings: [],
+      rawText: "diff-2",
+    });
+    expect(store.getState().byWorkspaceId["A"]?.navStack).toHaveLength(1);
+
+    // Drill down from diff -> history -> pop via setHistoryTarget(null)
+    store.getState().setHistoryTarget("A", { type: "CLAS", name: "ZCL_DEMO" });
+    expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("history");
+    expect(selectBackLabel(store.getState(), "A")).toBe("Diff SAP");
+    expect(store.getState().byWorkspaceId["A"]?.historyTarget).toEqual({
+      type: "CLAS",
+      name: "ZCL_DEMO",
+    });
+
+    store.getState().setHistoryTarget("A", null);
+    expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("diff");
+    expect(store.getState().byWorkspaceId["A"]?.historyTarget).toBeNull();
+    expect(selectBackLabel(store.getState(), "A")).toBe("Локальные правки");
+
+    // Go back from diff -> worktree/local with filter preserved
+    store.getState().goBack("A");
+    expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("worktree");
+    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("local");
+    expect(store.getState().byWorkspaceId["A"]?.worktreeObjectFilter).toBe("ZCL_DEMO");
+    expect(selectCanGoBack(store.getState(), "A")).toBe(false);
+
+    // Drill down from repository -> operations -> goBack
+    store.getState().navigateRepository("A", { query: "ZCL" });
+    store.getState().navigateOperations("A", "bridge");
+    expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("operations");
+    expect(selectBackLabel(store.getState(), "A")).toBe("Репозиторий");
+
+    // Top-level navigation clears navStack
+    store.getState().setSurface("A", "worktree");
+    expect(selectCanGoBack(store.getState(), "A")).toBe(false);
+
+    // goBack with empty stack safely returns to worktree
+    store.getState().goBack("A");
+    expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("worktree");
   });
 
   it("navigates worktree, operations and repository subtabs", () => {

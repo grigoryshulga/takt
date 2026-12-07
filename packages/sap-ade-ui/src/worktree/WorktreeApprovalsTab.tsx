@@ -276,7 +276,13 @@ export function WorktreeApprovalsTab({
     setUncertain("");
     try {
       const message = await task(controller.signal, isCurrent);
-      if (isCurrent() && message) setNotice(message);
+      if (isCurrent() && message) {
+        if (nav.notify) {
+          nav.notify({ title: "Подтверждения SAP", body: message, tone: "success" });
+        } else {
+          setNotice(message);
+        }
+      }
     } catch (cause) {
       if (!isCurrent()) return;
       if (isUncertainFailure(cause)) {
@@ -286,7 +292,12 @@ export function WorktreeApprovalsTab({
         await nav.refreshShellMetrics();
         await load();
       } else {
-        setError(errorText(cause));
+        const message = errorText(cause);
+        if (nav.notify) {
+          nav.notify({ title: "Действие не выполнено", body: message, tone: "error" });
+        } else {
+          setError(message);
+        }
         await load();
       }
     } finally {
@@ -742,7 +753,7 @@ export function WorktreeApprovalsTab({
       : undefined;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto scrollbar-gutter-both p-2.5">
+    <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto scrollbar-gutter-both p-4">
       {error ? (
         <SapAlert
           action={
@@ -849,7 +860,7 @@ export function WorktreeApprovalsTab({
                 className="mr-auto"
                 disabled={Boolean(busyId)}
                 onClick={() => void dismissAgent("transport", transportProposal.id)}
-                size="xs"
+                size="sm"
                 variant="ghost"
               >
                 Отклонить
@@ -863,7 +874,7 @@ export function WorktreeApprovalsTab({
                     transportProposal.packageName,
                   )
                 }
-                size="xs"
+                size="sm"
                 variant={prd ? "destructive" : "default"}
               >
                 Создать и привязать
@@ -1003,7 +1014,7 @@ export function WorktreeApprovalsTab({
                     <SapButton
                       disabled={busyId === plan.id}
                       onClick={() => setConfirmTarget({ id: plan.id, kind: "plan" })}
-                      size="xs"
+                      size="sm"
                       variant="destructive-outline"
                     >
                       Отклонить план
@@ -1018,27 +1029,29 @@ export function WorktreeApprovalsTab({
                         if (directReject) void dismissPlan(plan);
                         else setConfirmTarget({ id: plan.id, kind: "plan" });
                       }}
-                      size="xs"
+                      size="sm"
                       variant="ghost"
                     >
                       Отклонить
                     </SapButton>
-                    <SapButton
-                      disabled={busyId === plan.id}
-                      onClick={() => void openPlanDiff(plan)}
-                      size="xs"
-                      variant="outline"
-                    >
-                      Diff
-                    </SapButton>
-                    <SapButton
-                      disabled={busyId === plan.id || !gate.canConfirm}
-                      onClick={() => void confirmPlan(plan)}
-                      size="xs"
-                      variant={isDangerPrimary ? "destructive" : "default"}
-                    >
-                      Подтвердить
-                    </SapButton>
+                    <div className="flex items-center gap-2">
+                      <SapButton
+                        disabled={busyId === plan.id}
+                        onClick={() => void openPlanDiff(plan)}
+                        size="sm"
+                        variant="outline"
+                      >
+                        Diff
+                      </SapButton>
+                      <SapButton
+                        disabled={busyId === plan.id || !gate.canConfirm}
+                        onClick={() => void confirmPlan(plan)}
+                        size="sm"
+                        variant={isDangerPrimary ? "destructive" : "default"}
+                      >
+                        Подтвердить
+                      </SapButton>
+                    </div>
                   </>
                 ) : plan.state === "unknown" || uncertainPlans.has(plan.id) ? null : (
                   <SapBadgeState label={planOutcomes[plan.state].label} />
@@ -1113,7 +1126,7 @@ export function WorktreeApprovalsTab({
                   <SapButton
                     disabled={busyId === plan.id || argsMissing}
                     onClick={() => void inspectPlan(plan)}
-                    size="xs"
+                    size="sm"
                     variant="outline"
                   >
                     Сверить с SAP и CTS
@@ -1135,7 +1148,7 @@ export function WorktreeApprovalsTab({
                         <SapButton
                           disabled={busyId === plan.id || checkedId !== plan.id}
                           onClick={() => void resolvePlan(plan)}
-                          size="xs"
+                          size="sm"
                         >
                           Завершить сверку
                         </SapButton>

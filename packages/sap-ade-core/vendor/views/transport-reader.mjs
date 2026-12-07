@@ -341,8 +341,19 @@ export function createTransportReader({ storage, loadBoundContext, requireFocus 
     return header.strkorr || number
   }
 
+  async function unboundPage(context, number, offset = 0, signal) {
+    pageStart(offset, 0)
+    const reply = await readTransport(context, number, signal)
+    await requireFocus(context.workspace.id)
+    signal?.throwIfAborted()
+    return {
+      ...transportPage(number, reply.header, transportObjects(reply), offset),
+      bound: Array.isArray(context.saved?.transports) && context.saved.transports.includes(number)
+    }
+  }
+
   return {
-    flatPage: readWhileBound(flatPage), transportPackages,
+    flatPage: readWhileBound(flatPage), unboundPage, transportPackages,
     refreshPackageTransport: readWhileBound(refreshPackageTransport), workspacePackages, invalidate, removeWorkspace, forExport, classParent
   }
 }

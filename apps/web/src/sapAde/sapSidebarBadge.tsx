@@ -50,6 +50,7 @@ export function SapSidebarThreadBadge(props: {
   const { summary } = props;
   const primary = primaryTransport(summary.transports);
   const route = formatSapRoute(summary);
+  const badgeLabel = summary.profileLabel?.trim() || route;
   const isReleased =
     primary !== null &&
     (primary.status === "R" || summary.lastReceiptSummary?.transport === primary.trkorr);
@@ -99,7 +100,7 @@ export function SapSidebarThreadBadge(props: {
       />
       {props.multiline ? (
         <>
-          <span className="shrink-0 font-mono text-muted-foreground">{route}</span>
+          <span className="min-w-0 truncate font-medium text-muted-foreground">{badgeLabel}</span>
           {primary ? (
             <>
               <span aria-hidden className="text-muted-foreground/60">
@@ -133,7 +134,7 @@ export function SapSidebarThreadBadge(props: {
                 : "truncate font-mono text-2xs text-foreground"
           }
         >
-          {primary ? `${primary.trkorr}${isReleased ? "✓" : ""}` : route}
+          {primary ? `${primary.trkorr}${isReleased ? "✓" : ""}` : badgeLabel}
         </span>
       )}
       {summary.pendingApprovals > 0 ? (
