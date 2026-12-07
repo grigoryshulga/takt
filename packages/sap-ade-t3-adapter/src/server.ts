@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
+import * as NodeAsyncHooks from "node:async_hooks";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -108,6 +109,21 @@ interface SapAdePushEvent {
   readonly payload: Record<string, unknown>;
   readonly timestamp: number;
 }
+
+interface DeferredEditorEvent {
+  readonly topic: SapAdePushTopic;
+  readonly payload: Record<string, unknown>;
+}
+
+/**
+ * Buffers `sap.view.opened` until the enclosing RPC settles: core calls
+ * `openEditor` before its final focus check and `reviews.set(token, ...)`, so
+ * pushing mid-RPC lets the panel switch to Diff SAP, unmount the caller, and
+ * abort the HTTP call before the provenance token is registered.
+ */
+const deferredEditorEventsStore = new NodeAsyncHooks.AsyncLocalStorage<
+  Array<DeferredEditorEvent>
+>();
 
 export interface SapAdeRuntime {
   readonly core: SapAdeCoreInstance;
@@ -271,10 +287,18 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (factory: SapAdeCo
   const publish = (topic: SapAdePushTopic, payload: Record<string, unknown>) => {
     publishTo(pubsub, topic, payload);
   };
+  const publishEditorEvent = (topic: SapAdePushTopic, payload: Record<string, unknown>) => {
+    const deferred = deferredEditorEventsStore.getStore();
+    if (deferred !== undefined && topic === "sap.view.opened") {
+      deferred.push({ topic, payload });
+      return;
+    }
+    publish(topic, payload);
+  };
   const ui = createSapAdeUiBridge({ publish });
   const workspace = makeWorkspacePort(host, host.stateDir);
   const editor = createSapAdeEditorHostPort({
-    publish,
+    publish: publishEditorEvent,
     resolveWorkspacePath: async (workspaceId) => {
       const { workspaces } = await workspace.listWorkspaces();
       return workspaces.find((entry) => entry.id === workspaceId)?.path;
@@ -1071,20 +1095,32 @@ const rpcRoute = (runtime: SapAdeRuntime) =>
         },
       };
 
+      const deferredEditorEvents: Array<DeferredEditorEvent> = [];
       const result = yield* Effect.promise((signal) =>
-        runWithSapAdeRpcCaller(storeValue, () =>
-          invokeSapAdeRpc(
-            runtime,
-            method,
-            parsed.params ?? {},
-            caller,
-            parsed.caller?.threadId,
-            signal,
+        deferredEditorEventsStore.run(deferredEditorEvents, () =>
+          runWithSapAdeRpcCaller(storeValue, () =>
+            invokeSapAdeRpc(
+              runtime,
+              method,
+              parsed.params ?? {},
+              caller,
+              parsed.caller?.threadId,
+              signal,
+            ),
           ),
         ),
       );
 
-      return jsonResponse(rpcEnvelope(method, result));
+      const envelope = rpcEnvelope(method, result);
+      const statefulError =
+        isStatefulReviewRpc(method) && isPlainRecord(result.data) && result.data.state === "error";
+      if (envelope.ok && !statefulError) {
+        for (const event of deferredEditorEvents) {
+          publishTo(runtime.pubsub, event.topic, event.payload);
+        }
+      }
+
+      return jsonResponse(envelope);
     }),
   );
 

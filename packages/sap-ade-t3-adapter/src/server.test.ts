@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalErrorInEffectFailure:off -- Tests use real files, sockets, and timers to verify the seam.
+// @effect-diagnostics nodeBuiltinImport:off globalErrorInEffectFailure:off globalFetchInEffect:off abortControllerInEffect:off -- Tests use real files, sockets, fetch, and AbortController to verify the HTTP/WS seam.
 import type { SapAdeCoreInstance, SapAdeCoreOptions } from "@sap-ade/core";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import {
@@ -793,4 +793,193 @@ describe("SAP ADE v0.5.0 RPC envelopes", () => {
       data: { ok: true },
     });
   });
+
+  it.effect(
+    "defers sap.view.opened until sap.operations.diff registers provenance so unmount-abort cannot cause a false stale error",
+    () =>
+      Effect.gen(function* () {
+        const projectRoot = makeRoot();
+        const snapshotPath = NodePath.join(projectRoot, "zcl_issue2.sap-review.diff");
+        const reviewDigest = "b".repeat(64);
+        const token = "tok-issue-2";
+        const header = JSON.stringify({
+          version: 1,
+          workspaceId: "wt:issue2",
+          token,
+          reviewDigest,
+          target: { type: "CLAS", name: "ZCL_ISSUE2" },
+          files: [],
+          warnings: [],
+        });
+        NodeFS.writeFileSync(snapshotPath, `${header}\n\n@@ -1 +1 @@\n-old\n+new`);
+
+        const registeredReviews = new Map<string, { readonly reviewDigest: string }>();
+        let failAfterOpen = false;
+        let postEvent:
+          | ((topic: "sap.operations.changed", payload: Record<string, unknown>) => void)
+          | undefined;
+        let afterOpenEditor = Promise.withResolvers<void>();
+        let postOpenGate = Promise.withResolvers<void>();
+        const host = makeHost({ authenticated: true, canOperate: true, projectRoot });
+        const core = makeFakeCore({
+          onPorts: (options) => {
+            postEvent = (topic, payload) => options.ports.ui.postEvent(topic, payload);
+            options.ports.ui.handleRpc("sap.operations.diff", async (_input, context) => {
+              await options.ports.editor.openSapView({
+                workspaceId: "wt:issue2",
+                viewKind: "diff",
+                token,
+                snapshotPath,
+              });
+              afterOpenEditor.resolve();
+              // Mirrors review-provenance.mjs: async requireBoundFocus runs after openEditor and before reviews.set.
+              await Promise.race([
+                postOpenGate.promise,
+                new Promise<void>((resolve) => {
+                  context?.signal?.addEventListener("abort", () => resolve(), { once: true });
+                }),
+              ]);
+              context?.signal?.throwIfAborted();
+              if (failAfterOpen) {
+                return { error: "Привязка SAP изменилась. Откройте новый предпросмотр." };
+              }
+              registeredReviews.set(token, { reviewDigest });
+              return { data: { path: snapshotPath, token, reviewDigest, canApprove: true } };
+            });
+            options.ports.ui.handleRpc("sap.diff.rendered", async (input) => {
+              const params = (input ?? {}) as { token?: string; reviewDigest?: string };
+              const review = params.token ? registeredReviews.get(params.token) : undefined;
+              if (!review || review.reviewDigest !== params.reviewDigest) {
+                return {
+                  data: {
+                    state: "stale",
+                    message: "Снимок сравнения устарел. Откройте новый предпросмотр в Diff SAP.",
+                  },
+                };
+              }
+              return { data: { state: "confirmed" } };
+            });
+          },
+        });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* Layer.build(
+              HttpRouter.serve(
+                makeSapAdeHttpLayer(core, { wsPingIntervalMs: 60_000 }).pipe(
+                  Layer.provide(flagsLayer(true)),
+                  Layer.provide(Layer.succeed(SapAdeHostServices, host)),
+                ),
+                { disableLogger: true, disableListenLog: true },
+              ),
+            );
+            const server = yield* HttpServer.HttpServer;
+            const address = server.address as NetAddress.InetAddress;
+            const socketHost = address._tag === "InetAddressV6" ? "[::1]" : "127.0.0.1";
+            const baseUrl = `http://${socketHost}:${address.port}`;
+
+            const frames: Array<Record<string, unknown>> = [];
+            const waiters: Array<(frame: Record<string, unknown>) => void> = [];
+            const socket = new WebSocket(`ws://${socketHost}:${address.port}/api/sap-ade/ws`);
+            socket.addEventListener("message", (event) => {
+              const frame = JSON.parse(String(event.data)) as Record<string, unknown>;
+              const waiter = waiters.shift();
+              if (waiter === undefined) frames.push(frame);
+              else waiter(frame);
+            });
+            const next = () => {
+              const frame = frames.shift();
+              if (frame !== undefined) return Promise.resolve(frame);
+              return new Promise<Record<string, unknown>>((resolve) => waiters.push(resolve));
+            };
+            const opened = Promise.withResolvers<void>();
+            socket.addEventListener("open", () => opened.resolve());
+            socket.addEventListener("error", () => opened.reject(new Error("WebSocket failed.")));
+
+            yield* Effect.promise(() => opened.promise).pipe(Effect.timeout("5 seconds"));
+            expect((yield* Effect.promise(next).pipe(Effect.timeout("5 seconds"))).type).toBe(
+              "ready",
+            );
+
+            // Simulate WorktreeApprovalsTab: openSapView has run, but post-open requireBoundFocus has not yet registered provenance.
+            const approvalsController = new AbortController();
+            const diffPromise = fetch(`${baseUrl}/api/sap-ade/rpc/sap.operations.diff`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                params: { workspaceId: "wt:issue2", id: "plan-1" },
+                caller: { surface: "panel", contributionId: "sap", workspaceId: "wt:issue2" },
+              }),
+              signal: approvalsController.signal,
+            }).catch(() => null);
+
+            yield* Effect.promise(() => afterOpenEditor.promise).pipe(Effect.timeout("5 seconds"));
+            // Verify sap.view.opened is NOT flushed mid-RPC before provenance registration.
+            postEvent?.("sap.operations.changed", { workspaceId: "wt:issue2" });
+            expect(yield* Effect.promise(next).pipe(Effect.timeout("5 seconds"))).toMatchObject({
+              type: "event",
+              topic: "sap.operations.changed",
+            });
+
+            postOpenGate.resolve();
+            const viewEvent = yield* Effect.promise(next).pipe(Effect.timeout("5 seconds"));
+            expect(viewEvent).toMatchObject({
+              type: "event",
+              topic: "sap.view.opened",
+              payload: { workspaceId: "wt:issue2", viewKind: "diff", token },
+            });
+            approvalsController.abort();
+
+            const renderedRes = yield* Effect.promise(() =>
+              fetch(`${baseUrl}/api/sap-ade/rpc/sap.diff.rendered`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                  params: { workspaceId: "wt:issue2", token, reviewDigest },
+                  caller: {
+                    surface: "editor",
+                    contributionId: "sap-diff",
+                    workspaceId: "wt:issue2",
+                  },
+                }),
+              }),
+            );
+            const renderedBody = (yield* Effect.promise(() => renderedRes.json())) as {
+              ok?: boolean;
+              reviewState?: string;
+              data?: { state?: string };
+            };
+            expect(renderedBody).toEqual({ ok: true, data: { state: "confirmed" } });
+            yield* Effect.promise(() => diffPromise);
+
+            // Also verify failed post-open checks discard the buffered sap.view.opened event.
+            failAfterOpen = true;
+            afterOpenEditor = Promise.withResolvers<void>();
+            postOpenGate = Promise.withResolvers<void>();
+            postOpenGate.resolve();
+            const failedRes = yield* Effect.promise(() =>
+              fetch(`${baseUrl}/api/sap-ade/rpc/sap.operations.diff`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                  params: { workspaceId: "wt:issue2", id: "plan-1" },
+                  caller: { surface: "panel", contributionId: "sap", workspaceId: "wt:issue2" },
+                }),
+              }),
+            );
+            expect(
+              (yield* Effect.promise(() => failedRes.json())) as { ok?: boolean },
+            ).toMatchObject({ ok: false });
+            postEvent?.("sap.operations.changed", { workspaceId: "wt:issue2" });
+            const nextAfterFailure = yield* Effect.promise(next).pipe(Effect.timeout("5 seconds"));
+            expect(nextAfterFailure).toMatchObject({
+              type: "event",
+              topic: "sap.operations.changed",
+            });
+
+            socket.close();
+          }),
+        );
+      }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
 });
