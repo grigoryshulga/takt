@@ -1,4 +1,3 @@
-import { UploadIcon } from "lucide-react";
 import { useState } from "react";
 import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
@@ -323,9 +322,8 @@ export function WorktreePublishWizard({
   return (
     <SapCard className="border-border/60 bg-card/60 dark:bg-card" padding="sm">
       <div className="flex min-w-0 items-center gap-1.5">
-        <UploadIcon aria-hidden className="size-3.5 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate font-semibold text-xs">{kindLabels[kind]}</span>
-        <SapTargetBadge emphasizePrd profile={profile} />
+        {isPrdProfile(profile) ? <SapTargetBadge emphasizePrd profile={profile} /> : null}
         <SapButton onClick={onClose} size="xs" variant="ghost">
           Закрыть
         </SapButton>

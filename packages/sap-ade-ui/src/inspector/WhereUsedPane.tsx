@@ -1,4 +1,3 @@
-import { ExternalLinkIcon, SearchCodeIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import {
@@ -318,12 +317,7 @@ function WhereUsedBody({
       ) : null}
 
       {!pending && !error && entries.length === 0 ? (
-        <SapEmptyState
-          compact
-          description="Для этого объекта нет ссылок в выбранных пределах поиска."
-          icon={SearchCodeIcon}
-          title="Ссылок нет"
-        />
+        <SapEmptyState compact title="Ссылок нет" />
       ) : null}
 
       {entries.length > 0 ? (
@@ -354,7 +348,6 @@ function WhereUsedBody({
                       }}
                       type="button"
                     >
-                      <span className="size-1.5 shrink-0 rounded-full bg-info" />
                       <span className="min-w-0 flex-1 truncate font-mono text-xs">
                         {entry.objectName}
                       </span>
@@ -402,7 +395,6 @@ function WhereUsedBody({
                       size="xs"
                       variant="outline"
                     >
-                      <ExternalLinkIcon aria-hidden />
                       Открыть в редакторе
                     </SapButton>
                   </div>

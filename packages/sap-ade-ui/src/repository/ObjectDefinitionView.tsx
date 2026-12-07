@@ -1,4 +1,4 @@
-import { ArrowLeftIcon, InfoIcon, XIcon } from "lucide-react";
+import { ArrowLeftIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import { objectTypeCode, objectTypeName } from "../core/models";
@@ -178,14 +178,6 @@ function DefinitionBody({
         </SapBadge>
         <span className="min-w-0 truncate font-mono font-semibold text-xs">{objectName}</span>
         <span className="min-w-0 flex-1 truncate text-muted-foreground text-2xs">{typeName}</span>
-        <SapButton
-          aria-label="Закрыть определение"
-          onClick={onClose}
-          size="icon-sm"
-          variant="ghost"
-        >
-          <XIcon aria-hidden />
-        </SapButton>
       </div>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden p-2.5">
@@ -288,26 +280,11 @@ function DefinitionBody({
 
         <div className="min-h-0 min-w-0 flex-1 overflow-auto scrollbar-gutter-both">
           {allRows.length === 0 ? (
-            attributes.length > 0 ? null : (
-              <SapEmptyState
-                compact
-                description={
-                  details
-                    ? isMessageClass
-                      ? "На выбранном языке сообщений нет."
-                      : "В определении нет полей или значений."
-                    : "Определение объекта ещё не загружено."
-                }
-                icon={InfoIcon}
-                title={isMessageClass ? "Сообщений нет" : "Данных нет"}
-              />
+            attributes.length > 0 || pending ? null : (
+              <SapEmptyState compact title={isMessageClass ? "Сообщений нет" : "Данных нет"} />
             )
           ) : visibleRows.length === 0 ? (
-            <SapEmptyState
-              compact
-              description="Фильтр не нашёл записей в определении объекта."
-              title="Совпадений нет"
-            />
+            <SapEmptyState compact title="Нет совпадений" />
           ) : isMessageClass ? (
             <div className="flex min-w-0 flex-col gap-1">
               {visibleRows.map((row) => (

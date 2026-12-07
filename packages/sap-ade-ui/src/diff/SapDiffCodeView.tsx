@@ -189,9 +189,7 @@ export function SapDiffCodeView({
               {reviewDetails}
             </pre>
           ) : (
-            <p className="text-muted-foreground text-xs">
-              В этом сравнении нет текстовых файлов. Проверьте сводку и подтвердите операцию.
-            </p>
+            <p className="text-muted-foreground text-xs">Нет текстовых файлов.</p>
           )}
         </div>
       ) : (

@@ -1,4 +1,3 @@
-import { AlertTriangleIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { loadDiffSnapshotPayload, SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
@@ -340,14 +339,7 @@ function FmDiagnosticsBody({
   }
 
   if (!diagnostics) {
-    return (
-      <SapEmptyState
-        compact
-        description="Сервер SAP не вернул диагностику функционального модуля."
-        icon={AlertTriangleIcon}
-        title="Нет данных диагностики"
-      />
-    );
+    return <SapEmptyState compact title="Нет данных" />;
   }
 
   return (
@@ -379,7 +371,6 @@ function FmDiagnosticsBody({
             size="xs"
             variant="destructive-outline"
           >
-            <RotateCcwIcon aria-hidden />
             Сбросить черновик…
           </SapButton>
         )}
@@ -390,7 +381,6 @@ function FmDiagnosticsBody({
             size="xs"
             variant="destructive-outline"
           >
-            <Trash2Icon aria-hidden />
             Удалить буфер SE37…
           </SapButton>
         )}

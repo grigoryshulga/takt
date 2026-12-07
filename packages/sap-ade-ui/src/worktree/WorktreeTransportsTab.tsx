@@ -2,7 +2,6 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   DownloadIcon,
-  PackageIcon,
   PlusIcon,
   RefreshCwIcon,
   UnlinkIcon,
@@ -358,7 +357,7 @@ export function WorktreeTransportsTab({
 
         <div className="flex shrink-0 items-center justify-between gap-2">
           <span className="text-2xs text-muted-foreground tabular-nums">
-            {numbers.length ? `Запросов: ${numbers.length}` : "Запросы SAP"}
+            {numbers.length ? `${numbers.length}` : ""}
           </span>
           <div className="flex items-center gap-1">
             <SapIconButton
@@ -375,7 +374,7 @@ export function WorktreeTransportsTab({
               variant="outline"
             >
               <PlusIcon aria-hidden />
-              Добавить запрос
+              Добавить
             </SapButton>
           </div>
         </div>
@@ -386,19 +385,17 @@ export function WorktreeTransportsTab({
           ) : numbers.length === 0 ? (
             <SapEmptyState
               action={
-                <SapButton disabled={action.busy} onClick={() => setAddMode("list")} size="sm">
+                <SapButton
+                  disabled={action.busy}
+                  onClick={() => setAddMode("list")}
+                  size="xs"
+                  variant="outline"
+                >
                   Добавить запрос
                 </SapButton>
               }
-              description={
-                workspace.transports.length
-                  ? "Измените фильтр по номеру или описанию."
-                  : "Привяжите существующий запрос SAP или создайте новый для этого worktree."
-              }
-              icon={PackageIcon}
-              title={
-                workspace.transports.length ? "Запросы не найдены" : "Нет привязанных запросов"
-              }
+              compact
+              title={workspace.transports.length ? "Ничего не найдено" : "Запросов нет"}
             />
           ) : (
             <div className="flex flex-col gap-1.5">
@@ -432,10 +429,6 @@ export function WorktreeTransportsTab({
                             className="size-3.5 shrink-0 text-muted-foreground"
                           />
                         )}
-                        <PackageIcon
-                          aria-hidden
-                          className="size-3.5 shrink-0 text-muted-foreground"
-                        />
                         <span
                           className={`shrink-0 font-mono font-medium text-xs ${released ? "text-muted-foreground" : "text-foreground"}`}
                         >
@@ -465,12 +458,6 @@ export function WorktreeTransportsTab({
                       <div className="flex flex-col gap-2 border-border/50 border-t px-2.5 py-2">
                         {details ? (
                           <>
-                            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-2xs">
-                              <dt className="text-muted-foreground">Статус</dt>
-                              <dd>{transportStatusLabel(details.status)}</dd>
-                              <dt className="text-muted-foreground">Объекты</dt>
-                              <dd className="tabular-nums">{details.total ?? objects.length}</dd>
-                            </dl>
                             {objects.length ? (
                               <div className="flex flex-col gap-0.5">
                                 {page.map((object) => {

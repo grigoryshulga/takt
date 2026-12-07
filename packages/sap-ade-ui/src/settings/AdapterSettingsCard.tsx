@@ -1,4 +1,3 @@
-import { SaveIcon } from "lucide-react";
 import { useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { SapAdeHealthResponse, SapSettingsSnapshot } from "../core/sapRpcTypes";
@@ -145,12 +144,11 @@ export function AdapterSettingsCard({
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <SapSettingsSection
-        description="MCP для агентов, Go-адаптер и мост ZMCP_BRIDGE"
-        title="Адаптер и мост SAP"
+        title="Адаптер"
         titleAction={
-          <SapBadge variant={sidecar?.available ? "success" : "warning"}>
-            {sidecar?.available ? "готов" : "нет бинарника"}
-          </SapBadge>
+          sidecar && !sidecar.available ? (
+            <SapBadge variant="warning">нет бинарника</SapBadge>
+          ) : undefined
         }
       >
         <SapSettingsRow
@@ -161,7 +159,6 @@ export function AdapterSettingsCard({
               onCheckedChange={setAgentMcp}
             />
           }
-          description="Разрешает агентам вызывать SAP через MCP-инструменты в этом окружении."
           title="MCP для агентов"
         />
 
@@ -180,14 +177,11 @@ export function AdapterSettingsCard({
             </div>
           }
           description={
-            <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span>Пустое значение использует путь по умолчанию.</span>
-              {sidecar?.executable ? (
-                <span className="font-mono text-2xs">{sidecar.executable}</span>
-              ) : null}
-            </span>
+            sidecar?.executable ? (
+              <span className="font-mono text-2xs">{sidecar.executable}</span>
+            ) : undefined
           }
-          title="Путь к исполняемому файлу"
+          title="Исполняемый файл"
         />
 
         <SapSettingsRow
@@ -211,8 +205,7 @@ export function AdapterSettingsCard({
                   size="sm"
                   variant="default"
                 >
-                  <SaveIcon aria-hidden />
-                  Сохранить адаптер
+                  Сохранить
                 </SapButton>
               </div>
               {timeoutProblem ? (
@@ -220,7 +213,7 @@ export function AdapterSettingsCard({
               ) : null}
             </div>
           }
-          description={`От 1 до ${maxTimeoutSeconds} секунд.`}
+          description={`1–${maxTimeoutSeconds} с`}
           title="Таймаут запросов SAP"
         />
 
@@ -233,18 +226,12 @@ export function AdapterSettingsCard({
                 size="sm"
                 variant="destructive-outline"
               >
-                Отвязать профиль от worktree…
+                Отвязать от worktree…
               </SapButton>
             }
-            description="Отвязывает маршрут SAP, планы и подтверждения от активного worktree."
-            title="Привязка активного worktree"
+            title="Привязка worktree"
           />
-        ) : (
-          <SapSettingsRow
-            description="Откройте worktree, чтобы проверить мост ZMCP_BRIDGE или отвязать профиль."
-            title="Мост ZMCP_BRIDGE"
-          />
-        )}
+        ) : null}
 
         {error ? (
           <div className="px-3 py-3 sm:px-4">

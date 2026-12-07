@@ -1,4 +1,4 @@
-import { RefreshCwIcon, SettingsIcon } from "lucide-react";
+import { RefreshCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SapSettingsPageProps } from "../core/laneContracts";
 import { SapRpcError } from "../core/sapApiClient";
@@ -528,7 +528,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
       className="topbar-scroll-fade scrollbar-gutter-both flex-1 overflow-y-auto bg-background text-foreground"
       data-settings-page-scroll
     >
-      <div className="mx-auto flex w-full max-w-4xl flex-col gap-8 px-5 pt-6 pb-12 sm:px-6">
+      <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-5 pt-6 pb-12 sm:px-6">
         <SecretProtectionBanner
           fileFallbackAccepted={fileFallbackAccepted}
           hasStoredProfiles={(snapshot?.profiles ?? []).some(
@@ -553,11 +553,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
             <SapSkeleton className="h-44" label="Загружаем профили SAP" shape="card" />
           </div>
         ) : !snapshot ? (
-          <SapEmptyState
-            description="Проверьте доступ к серверу T3Code и повторите загрузку."
-            icon={SettingsIcon}
-            title="Настройки SAP недоступны"
-          />
+          <SapEmptyState title="Настройки недоступны" />
         ) : editor ? (
           <ProfileEditorForm
             branchSearch={branchSearch}

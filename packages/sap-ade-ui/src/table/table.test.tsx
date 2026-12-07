@@ -207,7 +207,7 @@ describe("table lane", () => {
     );
 
     expect(html).toContain("Таблица SAP");
-    expect(html).toContain("структуру таблицы");
+    expect(html).toContain("sap-empty-state");
   });
 
   it("normalizes core table view documents and merges flat sap.view.queryTable results", () => {

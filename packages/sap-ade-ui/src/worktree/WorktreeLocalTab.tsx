@@ -1,13 +1,4 @@
-import {
-  ChevronDownIcon,
-  ChevronRightIcon,
-  FileDiffIcon,
-  GitBranchIcon,
-  RefreshCwIcon,
-  Undo2Icon,
-  UploadIcon,
-  WandSparklesIcon,
-} from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, RefreshCwIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
@@ -313,7 +304,6 @@ export function WorktreeLocalTab({
                 size="xs"
                 variant="outline"
               >
-                <FileDiffIcon aria-hidden />
                 Diff
               </SapButton>
               <SapButton
@@ -322,7 +312,6 @@ export function WorktreeLocalTab({
                 size="xs"
                 variant="outline"
               >
-                <WandSparklesIcon aria-hidden />
                 Формат
               </SapButton>
               <SapButton
@@ -331,7 +320,6 @@ export function WorktreeLocalTab({
                 size="xs"
                 variant="outline"
               >
-                <GitBranchIcon aria-hidden />
                 Слить с SAP
               </SapButton>
               {uploadable && change.canPrepare && transports.length ? (
@@ -340,7 +328,6 @@ export function WorktreeLocalTab({
                   onClick={() => setPublishFiles([change])}
                   size="xs"
                 >
-                  <UploadIcon aria-hidden />
                   Загрузить…
                 </SapButton>
               ) : null}
@@ -386,20 +373,18 @@ export function WorktreeLocalTab({
         {merge ? (
           <SapCard padding="sm">
             <div className="flex min-w-0 items-center gap-1.5">
-              <GitBranchIcon aria-hidden className="size-3.5 text-muted-foreground" />
-              <span className="min-w-0 flex-1 truncate text-xs">
+              <span className="min-w-0 flex-1 truncate font-mono text-xs">
                 {localFileName(merge.path)} · {mergeSummary(merge.result).text}
               </span>
               <SapButton onClick={() => setMerge(null)} size="xs" variant="ghost">
                 Скрыть
               </SapButton>
             </div>
-            <p className="mt-1 text-2xs text-muted-foreground">
-              Конфликтов: {merge.result.conflicts} ·{" "}
-              {merge.result.status === "unchanged"
-                ? "объединение не требуется"
-                : "3-стороннее объединение"}
-            </p>
+            {merge.result.conflicts > 0 ? (
+              <p className="mt-1 text-2xs text-warning-foreground tabular-nums">
+                Конфликтов: {merge.result.conflicts}
+              </p>
+            ) : null}
           </SapCard>
         ) : null}
 
@@ -433,10 +418,7 @@ export function WorktreeLocalTab({
           />
         ) : null}
 
-        <div className="flex shrink-0 items-center justify-between gap-2">
-          <span className="text-2xs text-muted-foreground tabular-nums">
-            Новые: {list?.total ?? newFiles.length} · В SAP: {uploadedTotal} · Прочие: {otherTotal}
-          </span>
+        <div className="flex shrink-0 items-center justify-end gap-2">
           <SapIconButton
             disabled={action.busy}
             icon={RefreshCwIcon}
@@ -449,152 +431,153 @@ export function WorktreeLocalTab({
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-0.5">
           {list === null ? (
             <SapSkeleton className="h-12" label="Читаем файлы worktree" />
+          ) : !list.total && uploadedTotal === 0 && otherTotal === 0 ? (
+            <SapEmptyState compact title="Изменений нет" />
           ) : (
             <div className="flex flex-col gap-2">
-              <div className="rounded-xl border border-border/60 bg-card/40 px-2.5 py-2 dark:bg-card">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <SapCheckbox
-                    checked={allSelected}
-                    className="shrink-0"
-                    label={<span className="sr-only">Выбрать все новые файлы</span>}
-                    onCheckedChange={(checked) => {
-                      if (checked) void selectAll();
-                      else setSelected(new Set());
+              {list.total > 0 ? (
+                <div className="rounded-xl border border-border/60 bg-card/40 px-2.5 py-2 dark:bg-card">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <SapCheckbox
+                      checked={allSelected}
+                      className="shrink-0"
+                      label={<span className="sr-only">Выбрать все новые файлы</span>}
+                      onCheckedChange={(checked) => {
+                        if (checked) void selectAll();
+                        else setSelected(new Set());
+                      }}
+                    />
+                    <span className="min-w-0 flex-1 font-medium text-xs">Новые</span>
+                    <span className="text-2xs text-muted-foreground tabular-nums">
+                      {list.total}
+                    </span>
+                  </div>
+                  <div className="mt-1">
+                    {newFiles.length ? (
+                      newFiles.map((change) => changeRow(change, true))
+                    ) : (
+                      <p className="px-1 py-1.5 text-2xs text-muted-foreground">
+                        Ничего не найдено
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ) : null}
+
+              {uploadedTotal > 0 ? (
+                <div className="rounded-xl border border-border/60 bg-card/40 px-2.5 py-1.5 dark:bg-card">
+                  <button
+                    aria-expanded={uploadedOpen}
+                    className="flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1 py-1 text-left transition-colors hover:bg-accent/60"
+                    onClick={() => {
+                      const next = !uploadedOpen;
+                      setUploadedOpen(next);
+                      if (next)
+                        void loadList({
+                          offset: list.offset,
+                          showUploaded: true,
+                          nextUploadedOffset: 0,
+                        });
                     }}
-                  />
-                  <span className="min-w-0 flex-1 font-semibold text-xs">Новые</span>
-                  <span className="text-2xs text-muted-foreground tabular-nums">
-                    {list.total} файлов
-                  </span>
-                </div>
-                <div className="mt-1">
-                  {newFiles.length ? (
-                    newFiles.map((change) => changeRow(change, true))
-                  ) : (
-                    <p className="px-1 py-2 text-2xs text-muted-foreground">
-                      {query ? "Файлы не найдены." : "Нет новых локальных файлов."}
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-border/60 bg-card/40 px-2.5 py-1.5 dark:bg-card">
-                <button
-                  aria-expanded={uploadedOpen}
-                  className="flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1 py-1 text-left transition-colors hover:bg-accent/60"
-                  onClick={() => {
-                    const next = !uploadedOpen;
-                    setUploadedOpen(next);
-                    if (next)
-                      void loadList({
-                        offset: list.offset,
-                        showUploaded: true,
-                        nextUploadedOffset: 0,
-                      });
-                  }}
-                  type="button"
-                >
+                    type="button"
+                  >
+                    {uploadedOpen ? (
+                      <ChevronDownIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                    ) : (
+                      <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                    )}
+                    <span className="min-w-0 flex-1 font-medium text-xs">Загруженные в SAP</span>
+                    <span className="text-2xs text-muted-foreground tabular-nums">
+                      {uploadedTotal}
+                    </span>
+                  </button>
                   {uploadedOpen ? (
-                    <ChevronDownIcon aria-hidden className="size-3.5 text-muted-foreground" />
-                  ) : (
-                    <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
-                  )}
-                  <span className="min-w-0 flex-1 font-semibold text-xs">Загруженные в SAP</span>
-                  <span className="text-2xs text-muted-foreground tabular-nums">
-                    {uploadedTotal}
-                  </span>
-                </button>
-                {uploadedOpen ? (
-                  uploadedFiles.length ? (
-                    <>
-                      {uploadedFiles.map((change) => changeRow(change, false))}
-                      <SapPagination
-                        onPageChange={(page) => {
-                          const nextOffset = page * (list.committed?.pageSize || pageSize);
-                          setUploadedOffset(nextOffset);
-                          void loadList({
-                            offset: list.offset,
-                            showUploaded: true,
-                            nextUploadedOffset: nextOffset,
-                          });
-                        }}
-                        page={Math.floor(
-                          (list.committed?.offset ?? 0) / (list.committed?.pageSize || pageSize),
-                        )}
-                        pageCount={Math.max(
-                          1,
-                          Math.ceil(uploadedTotal / (list.committed?.pageSize || pageSize)),
-                        )}
-                        total={uploadedTotal}
-                      />
-                    </>
-                  ) : (
-                    <p className="px-1 py-2 text-2xs text-muted-foreground">
-                      Загруженных файлов нет.
-                    </p>
-                  )
-                ) : null}
-              </div>
+                    uploadedFiles.length ? (
+                      <>
+                        {uploadedFiles.map((change) => changeRow(change, false))}
+                        <SapPagination
+                          onPageChange={(page) => {
+                            const nextOffset = page * (list.committed?.pageSize || pageSize);
+                            setUploadedOffset(nextOffset);
+                            void loadList({
+                              offset: list.offset,
+                              showUploaded: true,
+                              nextUploadedOffset: nextOffset,
+                            });
+                          }}
+                          page={Math.floor(
+                            (list.committed?.offset ?? 0) / (list.committed?.pageSize || pageSize),
+                          )}
+                          pageCount={Math.max(
+                            1,
+                            Math.ceil(uploadedTotal / (list.committed?.pageSize || pageSize)),
+                          )}
+                          total={uploadedTotal}
+                        />
+                      </>
+                    ) : (
+                      <p className="px-1 py-1.5 text-2xs text-muted-foreground">
+                        Ничего не найдено
+                      </p>
+                    )
+                  ) : null}
+                </div>
+              ) : null}
 
-              <div className="rounded-xl border border-border/60 bg-card/40 px-2.5 py-1.5 dark:bg-card">
-                <button
-                  aria-expanded={otherOpen}
-                  className="flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1 py-1 text-left transition-colors hover:bg-accent/60"
-                  onClick={() => {
-                    const next = !otherOpen;
-                    setOtherOpen(next);
-                    if (next)
-                      void loadList({ offset: list.offset, showOther: true, nextOtherOffset: 0 });
-                  }}
-                  type="button"
-                >
+              {otherTotal > 0 ? (
+                <div className="rounded-xl border border-border/60 bg-card/40 px-2.5 py-1.5 dark:bg-card">
+                  <button
+                    aria-expanded={otherOpen}
+                    className="flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1 py-1 text-left transition-colors hover:bg-accent/60"
+                    onClick={() => {
+                      const next = !otherOpen;
+                      setOtherOpen(next);
+                      if (next)
+                        void loadList({ offset: list.offset, showOther: true, nextOtherOffset: 0 });
+                    }}
+                    type="button"
+                  >
+                    {otherOpen ? (
+                      <ChevronDownIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                    ) : (
+                      <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                    )}
+                    <span className="min-w-0 flex-1 font-medium text-xs">Остальные файлы</span>
+                    <span className="text-2xs text-muted-foreground tabular-nums">
+                      {otherTotal}
+                    </span>
+                  </button>
                   {otherOpen ? (
-                    <ChevronDownIcon aria-hidden className="size-3.5 text-muted-foreground" />
-                  ) : (
-                    <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
-                  )}
-                  <span className="min-w-0 flex-1 font-semibold text-xs">Остальные файлы</span>
-                  <span className="text-2xs text-muted-foreground tabular-nums">{otherTotal}</span>
-                </button>
-                {otherOpen ? (
-                  otherFiles.length ? (
-                    <>
-                      {otherFiles.map((change) => changeRow(change, false))}
-                      <SapPagination
-                        onPageChange={(page) => {
-                          const nextOffset = page * (list.other?.pageSize || pageSize);
-                          setOtherOffset(nextOffset);
-                          void loadList({
-                            offset: list.offset,
-                            showOther: true,
-                            nextOtherOffset: nextOffset,
-                          });
-                        }}
-                        page={Math.floor(
-                          (list.other?.offset ?? 0) / (list.other?.pageSize || pageSize),
-                        )}
-                        pageCount={Math.max(
-                          1,
-                          Math.ceil(otherTotal / (list.other?.pageSize || pageSize)),
-                        )}
-                        total={otherTotal}
-                      />
-                    </>
-                  ) : (
-                    <p className="px-1 py-2 text-2xs text-muted-foreground">
-                      Остальных файлов нет.
-                    </p>
-                  )
-                ) : null}
-              </div>
-
-              {!list.total && uploadedTotal === 0 && otherTotal === 0 ? (
-                <SapEmptyState
-                  compact
-                  description="Измените исходники SAP в worktree, чтобы увидеть их здесь."
-                  icon={UploadIcon}
-                  title="Нет локальных изменений"
-                />
+                    otherFiles.length ? (
+                      <>
+                        {otherFiles.map((change) => changeRow(change, false))}
+                        <SapPagination
+                          onPageChange={(page) => {
+                            const nextOffset = page * (list.other?.pageSize || pageSize);
+                            setOtherOffset(nextOffset);
+                            void loadList({
+                              offset: list.offset,
+                              showOther: true,
+                              nextOtherOffset: nextOffset,
+                            });
+                          }}
+                          page={Math.floor(
+                            (list.other?.offset ?? 0) / (list.other?.pageSize || pageSize),
+                          )}
+                          pageCount={Math.max(
+                            1,
+                            Math.ceil(otherTotal / (list.other?.pageSize || pageSize)),
+                          )}
+                          total={otherTotal}
+                        />
+                      </>
+                    ) : (
+                      <p className="px-1 py-1.5 text-2xs text-muted-foreground">
+                        Ничего не найдено
+                      </p>
+                    )
+                  ) : null}
+                </div>
               ) : null}
 
               <SapPagination
@@ -618,7 +601,6 @@ export function WorktreeLocalTab({
           size="xs"
           variant="destructive-outline"
         >
-          <Undo2Icon aria-hidden />
           Откатить…
         </SapButton>
         <SapButton
@@ -626,7 +608,6 @@ export function WorktreeLocalTab({
           onClick={() => setPublishFiles(selectedChanges)}
           size="xs"
         >
-          <UploadIcon aria-hidden />
           {selectedChanges.length ? `К загрузке (${selectedChanges.length})` : "К загрузке"}
         </SapButton>
       </div>

@@ -390,7 +390,7 @@ export function WorktreeObjectsTab({
 
         <div className="flex shrink-0 items-center justify-between gap-2">
           <span className="text-2xs text-muted-foreground tabular-nums">
-            {packages ? `${objects.length} объектов · ${visibleCount} в фильтре` : "Пакеты SAP"}
+            {packages ? (query ? `${visibleCount} / ${objects.length}` : `${objects.length}`) : ""}
           </span>
           <SapIconButton
             disabled={action.busy}
@@ -410,13 +410,12 @@ export function WorktreeObjectsTab({
           ) : packages.length === 0 ? (
             <SapEmptyState
               action={
-                <SapButton onClick={() => void data.refreshPackages()} size="sm" variant="outline">
+                <SapButton onClick={() => void data.refreshPackages()} size="xs" variant="outline">
                   Обновить
                 </SapButton>
               }
-              description="Привяжите запрос или выгрузите объект, чтобы увидеть дерево пакетов."
-              icon={FolderIcon}
-              title="В worktree пока нет объектов SAP"
+              compact
+              title="Объектов нет"
             />
           ) : (
             <div className="flex flex-col gap-0.5">{packages.map(renderRoot)}</div>

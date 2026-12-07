@@ -1,4 +1,4 @@
-import { ChevronRightIcon, FolderTreeIcon, RefreshCwIcon } from "lucide-react";
+import { ChevronRightIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import { SapAlert } from "../core/ui/SapAlert";
@@ -223,13 +223,17 @@ export function RepositoryPackagesTab({
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
       <div className="flex shrink-0 min-w-0 items-center gap-1.5">
         {base ? (
-          <SapButton onClick={() => onBaseChange(null)} size="xs" variant="ghost">
-            Все пакеты
-          </SapButton>
-        ) : null}
-        <span className="min-w-0 flex-1 truncate font-medium font-mono text-xs text-muted-foreground">
-          {base ? base.name : "Пакеты SAP"}
-        </span>
+          <>
+            <SapButton onClick={() => onBaseChange(null)} size="xs" variant="ghost">
+              Все пакеты
+            </SapButton>
+            <span className="min-w-0 flex-1 truncate font-medium font-mono text-xs text-muted-foreground">
+              {base.name}
+            </span>
+          </>
+        ) : (
+          <span className="flex-1" />
+        )}
         <SapIconButton
           icon={RefreshCwIcon}
           label="Обновить каталог пакетов"
@@ -277,12 +281,7 @@ export function RepositoryPackagesTab({
         ) : null}
 
         {!pending && rootListing.nodes !== null && rootListing.nodes.length === 0 ? (
-          <SapEmptyState
-            compact
-            description="В этой системе нет доступных объектов в выбранном пакете."
-            icon={FolderTreeIcon}
-            title="Каталог пуст"
-          />
+          <SapEmptyState compact title="Объектов нет" />
         ) : null}
 
         {limitReached ? (

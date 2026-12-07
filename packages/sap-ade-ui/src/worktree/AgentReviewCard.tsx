@@ -122,7 +122,7 @@ export function AgentReviewCard({
         </>
       }
       danger={prd && review.state === "pending"}
-      description={review.description ?? "Агент подготовил изменение метода SAP."}
+      description={review.description || undefined}
       meta={targetLabel ? [{ label: "Объект", mono: true, value: targetLabel }] : undefined}
       profile={mismatched ?? profile}
       showTarget={showTarget}

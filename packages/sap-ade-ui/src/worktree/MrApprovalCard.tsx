@@ -114,7 +114,6 @@ export function MrApprovalCard({
     transportChip?.number && transportChip.number !== "$TMP" && transportChip.onOpen,
   );
   const subtitleText = description || (planName ? operationName(planName) : "");
-  const showPlanNameHint = Boolean(description && planName);
 
   return (
     <SapCard
@@ -157,11 +156,6 @@ export function MrApprovalCard({
       {subtitleText ? (
         <p className="mt-0.5 break-words text-muted-foreground text-xs leading-4.5">
           {subtitleText}
-        </p>
-      ) : null}
-      {showPlanNameHint && planName ? (
-        <p className="mt-0.5 truncate text-2xs text-muted-foreground/80">
-          {operationName(planName)}
         </p>
       ) : null}
 

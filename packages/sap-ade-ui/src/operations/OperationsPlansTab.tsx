@@ -1,4 +1,4 @@
-import { CheckCircle2Icon, GitCompareArrowsIcon, RefreshCwIcon } from "lucide-react";
+import { RefreshCwIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import { loadDiffSnapshotPayload, SapRpcError, type SapApiClient } from "../core/sapApiClient";
@@ -383,7 +383,7 @@ export function OperationsPlansTab({
   };
 
   if (loading) {
-    return <SapEmptyState compact description="Загружаем планы изменений." title="Планы SAP" />;
+    return <SapEmptyState compact title="Загрузка планов…" />;
   }
 
   const impact = selected ? destructiveImpact(selected) : undefined;
@@ -395,14 +395,9 @@ export function OperationsPlansTab({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-border/60 border-b bg-background px-2.5 py-1.5">
-        <span className="min-w-0 truncate font-medium text-foreground text-xs">
-          Планы изменений
-          {plans?.length ? (
-            <span className="ml-1.5 font-mono text-2xs text-muted-foreground tabular-nums">
-              {plans.length}
-            </span>
-          ) : null}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-border/60 border-b bg-background px-2.5 py-1">
+        <span className="font-mono text-2xs text-muted-foreground tabular-nums">
+          {plans?.length ? `${plans.length}` : ""}
         </span>
         <SapButton disabled={refreshing} onClick={onRefresh} size="xs" variant="ghost">
           <RefreshCwIcon aria-hidden className={refreshing ? "animate-spin" : undefined} />
@@ -473,11 +468,7 @@ export function OperationsPlansTab({
           ) : null}
           {message ? <SapAlert tone={uncertain ? "warning" : "success"}>{message}</SapAlert> : null}
           {!selected ? (
-            <SapEmptyState
-              compact
-              description="Выберите план в списке, чтобы проверить изменения и подтвердить запись."
-              title="План не выбран"
-            />
+            <SapEmptyState compact title="План не выбран" />
           ) : (
             <SapCard className="border-border/60 bg-card/40" padding="sm">
               <div className="flex min-w-0 flex-col gap-2.5">
@@ -551,7 +542,6 @@ export function OperationsPlansTab({
                 ) : null}
                 {selected.state === "pending" ? (
                   <SapButton disabled={busy} onClick={openDiff} size="sm" variant="outline">
-                    <GitCompareArrowsIcon aria-hidden />
                     Diff SAP
                   </SapButton>
                 ) : null}
@@ -576,7 +566,6 @@ export function OperationsPlansTab({
                       size="sm"
                       variant={destructiveConfirm ? "destructive" : "default"}
                     >
-                      <CheckCircle2Icon aria-hidden />
                       Подтвердить
                     </SapButton>
                     {confirmDismiss ? (
@@ -656,7 +645,6 @@ export function OperationsPlansTab({
                         ) : null}
                         <SapCheckbox
                           checked={reconciled}
-                          description="Подтверждает, что результат операции проверен в SAP и CTS."
                           disabled={busy || !boundReview.token}
                           label="Результат сверен в SAP и CTS"
                           onCheckedChange={setReconciled}

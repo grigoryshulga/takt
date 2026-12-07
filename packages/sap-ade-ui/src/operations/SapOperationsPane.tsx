@@ -1,4 +1,3 @@
-import { WorkflowIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapOperationsPaneProps } from "../core/laneContracts";
 import type { Plan, Tool } from "../core/models";
@@ -143,18 +142,17 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-background" hidden={!props.visible}>
         <SapEmptyState
-          description="Привяжите worktree к профилю SAP, чтобы готовить запросы и планы изменений."
-          icon={WorkflowIcon}
-          title="Нет SAP-worktree"
           action={
             <SapButton
               onClick={() => props.nav.openWorktreeTab("objects")}
-              size="sm"
+              size="xs"
               variant="outline"
             >
               Открыть Worktree
             </SapButton>
           }
+          compact
+          title="Worktree не привязан"
         />
       </div>
     );

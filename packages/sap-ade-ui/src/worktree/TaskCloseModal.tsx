@@ -1,4 +1,4 @@
-import { CopyIcon, DownloadIcon, FileTextIcon, RefreshCwIcon } from "lucide-react";
+import { CopyIcon, DownloadIcon, RefreshCwIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { TargetProfile } from "../core/models";
@@ -226,11 +226,6 @@ export function TaskCloseModal({
         if (!next) onClose();
       }}
       open={open}
-      subtitle={
-        mode === "history"
-          ? "Сохранённые итоги SAP-задач"
-          : "Проверенные результаты записи в SAP и CTS"
-      }
       title={mode === "history" ? "Итоги SAP-задач" : "Закрыть SAP-задачу"}
     >
       <div className="flex flex-col gap-2">
@@ -323,12 +318,11 @@ export function TaskCloseModal({
                 ) : null}
                 <SapCheckbox
                   checked={allowDrafts}
-                  description="Записи с черновиком SAP попадут в итог задачи"
                   disabled={busy}
                   label="Проверенные черновики: согласованный итог задачи"
                   onCheckedChange={setAllowDrafts}
                 />
-                <SapField label="Ключ Jira (необязательно)">
+                <SapField label="Ключ Jira">
                   <SapInput
                     disabled={busy}
                     maxLength={40}
@@ -376,7 +370,7 @@ export function TaskCloseModal({
             ) : busy ? (
               <SapSkeleton className="h-10" label="Загружаем итоги SAP-задач" />
             ) : (
-              <SapEmptyState compact icon={FileTextIcon} title="Сохранённых итогов пока нет" />
+              <SapEmptyState compact title="Итогов пока нет" />
             )}
             <SapPagination
               onPageChange={(page) => void loadHistory(page * pageSize)}

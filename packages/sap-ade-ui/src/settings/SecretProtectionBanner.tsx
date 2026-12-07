@@ -1,4 +1,4 @@
-import { KeyRoundIcon, ShieldAlertIcon, ShieldCheckIcon } from "lucide-react";
+import { ShieldAlertIcon, ShieldCheckIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { SapSecretBackend, SapSecretProtection } from "../core/sapRpcTypes";
 import { SapBadge } from "../core/ui/SapBadge";
@@ -57,30 +57,21 @@ export function SecretProtectionBanner({
 }: SecretProtectionBannerProps) {
   const policy = credentialStoragePolicy(protection, keyringAvailable);
   const backend = protection?.backend;
-  const label = backend
-    ? backendLabels[backend]
-    : keyringAvailable
-      ? "Хранилище T3Code"
-      : "Нет данных";
+  const label = backend ? backendLabels[backend] : keyringAvailable ? "Хранилище T3Code" : "";
 
   if (policy === "allowed") {
     return (
-      <SapSettingsSection headerAction={headerAction} title="Защита реквизитов">
-        <SapSettingsRow
-          control={
-            <SapBadge variant="success">
-              <ShieldCheckIcon aria-hidden />
-              {label}
-            </SapBadge>
-          }
-          description={
-            backend === "1password"
-              ? "Пароли читаются из 1Password по ссылкам op://."
-              : "Пароли хранятся в защищённом хранилище секретов T3Code."
-          }
-          title="Реквизиты защищены"
-        />
-      </SapSettingsSection>
+      <div
+        className="flex flex-wrap items-center justify-between gap-2 px-3 text-muted-foreground text-xs sm:px-4"
+        data-slot="sap-secret-status"
+      >
+        <div className="flex min-w-0 items-center gap-1.5">
+          <ShieldCheckIcon aria-hidden className="size-3.5 shrink-0 text-success-foreground" />
+          <span>Реквизиты защищены</span>
+          {label ? <span className="font-mono text-2xs">{label}</span> : null}
+        </div>
+        {headerAction ? <div className="flex shrink-0 items-center">{headerAction}</div> : null}
+      </div>
     );
   }
 
@@ -90,17 +81,16 @@ export function SecretProtectionBanner({
         <SapSettingsRow
           className="bg-warning-surface/50"
           control={
-            <SapBadge variant="warning">
-              <ShieldAlertIcon aria-hidden />
-              {label}
-            </SapBadge>
+            label ? (
+              <SapBadge variant="warning">
+                <ShieldAlertIcon aria-hidden />
+                {label}
+              </SapBadge>
+            ) : undefined
           }
           description={
-            <div className="space-y-1">
-              <p className="text-warning-foreground">
-                Сервер использует файл с правами 0600. Это допустимо для DEV и QAS, но не для
-                PRD-паролей. Рекомендуется 1Password или файлы реквизитов.
-              </p>
+            <div className="space-y-1 text-warning-foreground">
+              <p>Файл 0600 допустим только для DEV/QAS, но не для PRD.</p>
               {hasStoredProfiles ? (
                 <p className="text-warning-foreground/85">
                   Сохранённые профили из хранилища временно недоступны.
@@ -110,10 +100,9 @@ export function SecretProtectionBanner({
           }
           title={<span className="text-warning-foreground">Хранилище ОС недоступно</span>}
         />
-        <div className="px-3 py-3 sm:px-4">
+        <div className="px-3 py-2.5 sm:px-4">
           <SapCheckbox
             checked={fileFallbackAccepted}
-            description="Разрешает сохранять логин и пароль в файл 0600 для не-PRD профилей."
             label="Разрешить хранение реквизитов в файле"
             onCheckedChange={onFileFallbackChange}
           />
@@ -126,23 +115,11 @@ export function SecretProtectionBanner({
     <SapSettingsSection headerAction={headerAction} title="Защита реквизитов">
       <SapSettingsRow
         className="rounded-xl bg-error-surface/50"
-        control={
-          <SapBadge variant="error">
-            <ShieldAlertIcon aria-hidden />
-            {label}
-          </SapBadge>
-        }
         description={
-          <div className="space-y-1 text-error-foreground/90">
-            <p>
-              Настройте хранилище секретов T3Code, включите 1Password или используйте файлы
-              реквизитов с ограниченным доступом.
-            </p>
-            <p className="flex items-center gap-1 text-2xs">
-              <KeyRoundIcon aria-hidden className="size-3 shrink-0" />
-              Сохранение паролей в хранилище заблокировано.
-            </p>
-          </div>
+          <p className="text-error-foreground/90">
+            Сохранение паролей в хранилище заблокировано. Используйте файлы реквизитов или
+            1Password.
+          </p>
         }
         title={<span className="text-error-foreground">Защита реквизитов недоступна</span>}
       />

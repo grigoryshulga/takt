@@ -1,4 +1,4 @@
-import { PlusIcon, RefreshCwIcon } from "lucide-react";
+import { RefreshCwIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { TransportAddMode, TransportDraft, TransportStatus, Workspace } from "../core/models";
@@ -177,7 +177,7 @@ export function TransportAddView({
 
       {mode === "create" ? (
         <div className="flex flex-col gap-2">
-          <SapField hint="До 60 символов" label="Описание запроса">
+          <SapField label="Описание запроса">
             <SapInput
               disabled={action.busy || unresolved}
               maxLength={60}
@@ -185,7 +185,7 @@ export function TransportAddView({
               value={draft.text}
             />
           </SapField>
-          <SapField hint="До 30 символов · необязательно" label="Пакет SAP">
+          <SapField label="Пакет SAP">
             <SapInput
               disabled={action.busy || unresolved}
               maxLength={30}
@@ -281,7 +281,6 @@ export function TransportAddView({
           }
           size="sm"
         >
-          <PlusIcon aria-hidden />
           {mode === "create" ? "Создать" : "Привязать"}
         </SapButton>
       </div>

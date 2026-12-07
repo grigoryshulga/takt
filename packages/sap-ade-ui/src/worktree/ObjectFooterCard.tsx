@@ -1,16 +1,3 @@
-import {
-  CalendarClockIcon,
-  Code2Icon,
-  DatabaseIcon,
-  DownloadIcon,
-  FileCodeIcon,
-  HistoryIcon,
-  InfoIcon,
-  PencilLineIcon,
-  SearchIcon,
-  ShieldCheckIcon,
-  SquarePenIcon,
-} from "lucide-react";
 import type { Baseline } from "../core/models";
 import { objectTypeCode, relativeTimeRu } from "../core/models";
 import type { SapObjectChangeEntry } from "../core/sapRpcTypes";
@@ -141,111 +128,71 @@ export function ObjectFooterCard({
         </div>
       </div>
 
-      <div className="mt-2">
-        <SapCollapsible defaultOpen title="Действия">
-          <div className="grid grid-cols-2 gap-1">
-            {canCheckout ? (
-              <SapButton
-                disabled={busy}
-                onClick={() => onCheckout(selectedTransport)}
-                size="xs"
-                variant="outline"
-              >
-                <DownloadIcon aria-hidden />
-                Выгрузить
-              </SapButton>
-            ) : null}
-            {comparable ? (
-              <SapButton
-                disabled={busy || deleted}
-                onClick={onOpenSource}
-                size="xs"
-                variant="ghost"
-              >
-                <FileCodeIcon aria-hidden />
-                Исходник
-              </SapButton>
-            ) : null}
-            {comparable ? (
-              <SapButton disabled={busy} onClick={onHistory} size="xs" variant="ghost">
-                <HistoryIcon aria-hidden />
-                История версий
-              </SapButton>
-            ) : null}
-            <SapButton disabled={busy} onClick={onDefinition} size="xs" variant="ghost">
-              <InfoIcon aria-hidden />
-              Определение
-            </SapButton>
-            {isTableObject(code) ? (
-              <SapButton
-                disabled={busy}
-                onClick={() => onTable(code === "STRU" ? "struct" : "data")}
-                size="xs"
-                variant="ghost"
-              >
-                <DatabaseIcon aria-hidden />
-                {code === "STRU" ? "Структура" : "Данные"}
-              </SapButton>
-            ) : null}
-            {isClassObject(code) ? (
-              <SapButton
-                disabled={busy}
-                onClick={() => onInspector("class")}
-                size="xs"
-                variant="ghost"
-              >
-                <Code2Icon aria-hidden />
-                Обзор класса
-              </SapButton>
-            ) : null}
-            <SapButton
-              disabled={busy}
-              onClick={() => onInspector("where")}
-              size="xs"
-              variant="ghost"
-            >
-              <SearchIcon aria-hidden />
-              Где используется
-            </SapButton>
-            {isUnitObject(code) ? (
-              <SapButton
-                disabled={busy}
-                onClick={() => onInspector("unit")}
-                size="xs"
-                variant="ghost"
-              >
-                <ShieldCheckIcon aria-hidden />
-                ABAP Unit
-              </SapButton>
-            ) : null}
-            {isCustomerFunction(code, object.name) ? (
-              <SapButton
-                disabled={busy}
-                onClick={() => onInspector("fm")}
-                size="xs"
-                variant="ghost"
-              >
-                <SquarePenIcon aria-hidden />
-                Черновик SE37
-              </SapButton>
-            ) : null}
-            {change || baseline ? (
-              <SapButton disabled={busy} onClick={onLocalChanges} size="xs" variant="ghost">
-                <PencilLineIcon aria-hidden />
-                Правки
-              </SapButton>
-            ) : null}
-          </div>
-        </SapCollapsible>
+      <div className="mt-2 grid grid-cols-2 gap-1">
+        {canCheckout ? (
+          <SapButton
+            disabled={busy}
+            onClick={() => onCheckout(selectedTransport)}
+            size="xs"
+            variant="outline"
+          >
+            Выгрузить
+          </SapButton>
+        ) : null}
+        {comparable ? (
+          <SapButton disabled={busy || deleted} onClick={onOpenSource} size="xs" variant="ghost">
+            Исходник
+          </SapButton>
+        ) : null}
+        {comparable ? (
+          <SapButton disabled={busy} onClick={onHistory} size="xs" variant="ghost">
+            История версий
+          </SapButton>
+        ) : null}
+        <SapButton disabled={busy} onClick={onDefinition} size="xs" variant="ghost">
+          Определение
+        </SapButton>
+        {isTableObject(code) ? (
+          <SapButton
+            disabled={busy}
+            onClick={() => onTable(code === "STRU" ? "struct" : "data")}
+            size="xs"
+            variant="ghost"
+          >
+            {code === "STRU" ? "Структура" : "Данные"}
+          </SapButton>
+        ) : null}
+        {isClassObject(code) ? (
+          <SapButton disabled={busy} onClick={() => onInspector("class")} size="xs" variant="ghost">
+            Обзор класса
+          </SapButton>
+        ) : null}
+        <SapButton disabled={busy} onClick={() => onInspector("where")} size="xs" variant="ghost">
+          Где используется
+        </SapButton>
+        {isUnitObject(code) ? (
+          <SapButton disabled={busy} onClick={() => onInspector("unit")} size="xs" variant="ghost">
+            ABAP Unit
+          </SapButton>
+        ) : null}
+        {isCustomerFunction(code, object.name) ? (
+          <SapButton disabled={busy} onClick={() => onInspector("fm")} size="xs" variant="ghost">
+            Черновик SE37
+          </SapButton>
+        ) : null}
+        {change || baseline ? (
+          <SapButton disabled={busy} onClick={onLocalChanges} size="xs" variant="ghost">
+            Правки
+          </SapButton>
+        ) : null}
       </div>
 
       {metadata.length ? (
         <div className="mt-1.5">
-          <SapCollapsible title="Сведения об объекте">
+          <SapCollapsible title="Сведения">
             <SapKeyValue dense items={metadata} />
             {typeof recordedAt === "number" ? (
               <p className="mt-1 text-2xs text-muted-foreground tabular-nums">
-                <CalendarClockIcon aria-hidden className="mr-1 inline size-3" />
                 Дата базы · {relativeTimeRu(recordedAt)}
               </p>
             ) : null}

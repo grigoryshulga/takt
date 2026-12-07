@@ -1,4 +1,3 @@
-import { CodeIcon, ExternalLinkIcon, SearchIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import { groupSourceMatches, objectTypeCode } from "../core/models";
@@ -212,7 +211,6 @@ export function RepositoryCodeSearchTab({
           type="submit"
           variant="default"
         >
-          <SearchIcon aria-hidden />
           Найти
         </SapButton>
       </form>
@@ -307,12 +305,7 @@ export function RepositoryCodeSearchTab({
 
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-1">
         {!result.pending && result.query && result.matches.length === 0 && !result.error ? (
-          <SapEmptyState
-            compact
-            description="Совпадений нет. Измените строку, RegEx или набор пакетов."
-            icon={CodeIcon}
-            title="Ничего не найдено"
-          />
+          <SapEmptyState compact title="Нет совпадений" />
         ) : null}
 
         <div className="flex min-w-0 flex-col gap-1.5">
@@ -350,7 +343,7 @@ export function RepositoryCodeSearchTab({
                       : "1 совпадение"}
                   </span>
                 </button>
-                <div className="mt-1.5 flex min-w-0 flex-col gap-0.5 rounded-lg border border-border/50 bg-code p-1.5">
+                <div className="mt-1.5 flex min-w-0 flex-col gap-0.5 rounded-md bg-code p-1.5">
                   {group.matches.slice(0, 10).map((match) => {
                     const line =
                       match.lineNumber ??
@@ -416,7 +409,6 @@ export function RepositoryCodeSearchTab({
             {checkingOut === selected.key ? "Добавляем…" : "В worktree"}
           </SapButton>
           <SapButton onClick={() => onOpenSourceInEditor(selected)} size="sm" variant="outline">
-            <ExternalLinkIcon aria-hidden />
             Открыть в редакторе
           </SapButton>
         </div>

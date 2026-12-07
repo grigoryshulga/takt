@@ -1,14 +1,3 @@
-import {
-  CalendarClockIcon,
-  DatabaseIcon,
-  ExternalLinkIcon,
-  GitCompareArrowsIcon,
-  LayersIcon,
-  LayoutDashboardIcon,
-  PlayIcon,
-  PlusIcon,
-  SearchCodeIcon,
-} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
@@ -54,7 +43,6 @@ export function ObjectActionsFooter({
   workspaceId,
   client,
   entry,
-  profile,
   nav,
   onInspect,
 }: ObjectActionsFooterProps) {
@@ -219,13 +207,6 @@ export function ObjectActionsFooter({
           <span className="min-w-0 flex-1 truncate text-muted-foreground text-2xs">
             {entry.description}
           </span>
-        ) : (
-          <span className="min-w-0 flex-1" />
-        )}
-        {profile ? (
-          <span className="shrink-0 font-mono text-muted-foreground text-2xs">
-            {`${profile.system}/${profile.client}`}
-          </span>
         ) : null}
       </div>
 
@@ -237,7 +218,6 @@ export function ObjectActionsFooter({
             size="xs"
             variant="ghost"
           >
-            <LayoutDashboardIcon aria-hidden />
             Обзор класса
           </SapButton>
         ) : null}
@@ -248,7 +228,6 @@ export function ObjectActionsFooter({
             size="xs"
             variant="ghost"
           >
-            <PlayIcon aria-hidden />
             ABAP Unit
           </SapButton>
         ) : null}
@@ -259,7 +238,6 @@ export function ObjectActionsFooter({
             size="xs"
             variant="ghost"
           >
-            <DatabaseIcon aria-hidden />
             {structure ? "Структура" : "Данные"}
           </SapButton>
         ) : null}
@@ -270,7 +248,6 @@ export function ObjectActionsFooter({
             size="xs"
             variant="ghost"
           >
-            <LayersIcon aria-hidden />
             Черновик SE37
           </SapButton>
         ) : null}
@@ -281,13 +258,11 @@ export function ObjectActionsFooter({
             size="xs"
             variant="ghost"
           >
-            <SearchCodeIcon aria-hidden />
             Где используется
           </SapButton>
         )}
         {source ? (
           <SapButton disabled={Boolean(pending)} onClick={openDiff} size="xs" variant="ghost">
-            <GitCompareArrowsIcon aria-hidden />
             Diff SAP
           </SapButton>
         ) : null}
@@ -298,7 +273,6 @@ export function ObjectActionsFooter({
             size="xs"
             variant="ghost"
           >
-            <CalendarClockIcon aria-hidden />
             История
           </SapButton>
         ) : null}
@@ -309,7 +283,6 @@ export function ObjectActionsFooter({
             size="xs"
             variant={checkout?.status === "ready" ? "ghost" : "outline"}
           >
-            <PlusIcon aria-hidden />
             {pending === "checkout" ? "Добавляем…" : "В worktree"}
           </SapButton>
         ) : null}
@@ -320,7 +293,6 @@ export function ObjectActionsFooter({
             size="xs"
             variant="outline"
           >
-            <ExternalLinkIcon aria-hidden />
             Открыть код
           </SapButton>
         ) : null}

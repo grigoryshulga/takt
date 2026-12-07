@@ -1,4 +1,3 @@
-import { InfoIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import {
@@ -170,14 +169,7 @@ function ClassOverviewBody({
   }
 
   if (!overview) {
-    return (
-      <SapEmptyState
-        compact
-        description="Сервер SAP не вернул структуру класса."
-        icon={InfoIcon}
-        title="Структура недоступна"
-      />
-    );
+    return <SapEmptyState compact title="Структура недоступна" />;
   }
 
   return (

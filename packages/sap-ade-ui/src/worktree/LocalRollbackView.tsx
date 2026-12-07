@@ -1,4 +1,3 @@
-import { Undo2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import { SapAlert } from "../core/ui/SapAlert";
@@ -25,7 +24,7 @@ export function RollbackReview({ preview, offset, onOffset }: RollbackReviewProp
   const pageCount = Math.max(1, Math.ceil(files.length / pageSize));
   return (
     <div className="flex flex-col gap-1">
-      <div className="divide-y divide-border/50 rounded-md border border-border/50 bg-muted/20">
+      <div className="divide-y divide-border/50">
         {page.map((file) => (
           <div className="flex min-w-0 flex-col px-2 py-1" key={file.path}>
             <span className="truncate font-mono text-xs">{file.path}</span>
@@ -122,7 +121,6 @@ export function LocalRollbackView({
   return (
     <SapCard className="border-border/60 bg-card/60 dark:bg-card" padding="sm">
       <div className="flex min-w-0 items-center gap-1.5">
-        <Undo2Icon aria-hidden className="size-3.5 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate font-semibold text-xs">
           Откат локальных изменений
         </span>

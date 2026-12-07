@@ -1,4 +1,4 @@
-import { PackageIcon, RefreshCwIcon, WrenchIcon } from "lucide-react";
+import { RefreshCwIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient";
 import {
@@ -59,7 +59,6 @@ export function BridgeStatusView({
               className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/50"
               key={row.key}
             >
-              <PackageIcon aria-hidden className="size-3 shrink-0 text-warning-foreground" />
               <span className="min-w-0 flex-1 truncate text-xs">{row.label}</span>
               <SapBadge size="sm" variant="warning">
                 {row.status}
@@ -78,11 +77,8 @@ export function BridgeStatusView({
               className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/50"
               key={row.key}
             >
-              <WrenchIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate text-xs">{row.label}</span>
-              <SapBadge size="sm" variant="outline">
-                {row.status}
-              </SapBadge>
+              <span className="shrink-0 text-2xs text-muted-foreground">{row.status}</span>
             </div>
           ))}
         </div>
@@ -97,18 +93,14 @@ export function BridgeStatusView({
                   className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/50"
                   key={capability.key}
                 >
-                  <PackageIcon
-                    aria-hidden
-                    className={
-                      available
-                        ? "size-3 shrink-0 text-success-foreground"
-                        : "size-3 shrink-0 text-warning-foreground"
-                    }
-                  />
                   <span className="min-w-0 flex-1 truncate text-xs">{capability.label}</span>
-                  <SapBadge size="sm" variant={available ? "success" : "warning"}>
-                    {available ? "Доступно" : "Нет"}
-                  </SapBadge>
+                  {available ? (
+                    <span className="shrink-0 text-2xs text-muted-foreground">Доступно</span>
+                  ) : (
+                    <SapBadge size="sm" variant="warning">
+                      Нет
+                    </SapBadge>
+                  )}
                 </div>
               );
             })}
@@ -120,11 +112,14 @@ export function BridgeStatusView({
                   className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/50"
                   key={module.name}
                 >
-                  <WrenchIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1 truncate text-xs">{module.label}</span>
-                  <SapBadge size="sm" variant={installed ? "outline" : "warning"}>
-                    {installed ? "Вручную" : "Нет"}
-                  </SapBadge>
+                  {installed ? (
+                    <span className="shrink-0 text-2xs text-muted-foreground">Вручную</span>
+                  ) : (
+                    <SapBadge size="sm" variant="warning">
+                      Нет
+                    </SapBadge>
+                  )}
                 </div>
               );
             })}
@@ -286,8 +281,7 @@ export function BridgeStatusCard({
             Обновить
           </SapButton>
         }
-        subtitle="ZMCP_BRIDGE · 19 автоматических возможностей и 2 ручных модуля"
-        title="Мост SAP"
+        title="Мост ZMCP_BRIDGE"
       />
       <div className="mt-2.5 space-y-2 border-border/50 border-t pt-2.5">
         {error ? (
@@ -359,9 +353,7 @@ export function BridgeStatusCard({
                   </div>
                 )}
               </div>
-            ) : (
-              <SapAlert tone="success">Все возможности моста доступны.</SapAlert>
-            )}
+            ) : null}
           </BridgeStatusView>
         )}
       </div>

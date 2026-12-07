@@ -1,4 +1,3 @@
-import { SearchIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   chipQuery,
@@ -268,7 +267,6 @@ export function RepositorySearchTab({
           value={mask}
         />
         <SapButton disabled={!trimmed} size="sm" type="submit" variant="default">
-          <SearchIcon aria-hidden />
           Найти
         </SapButton>
       </form>
@@ -328,12 +326,7 @@ export function RepositorySearchTab({
       {search.pending ? <SapSkeleton className="h-3 w-44" label="Ищем объекты SAP" /> : null}
 
       {!search.pending && search.entries.length === 0 && search.query && !search.error ? (
-        <SapEmptyState
-          compact
-          description={`По маске «${search.query}» ничего не найдено. Уточните маску или тип объекта.`}
-          icon={SearchIcon}
-          title="Нет результатов"
-        />
+        <SapEmptyState compact title="Нет совпадений" />
       ) : null}
 
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-0.5">

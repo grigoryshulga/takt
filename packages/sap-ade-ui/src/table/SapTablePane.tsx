@@ -1,11 +1,4 @@
-import {
-  BracesIcon,
-  DatabaseIcon,
-  DownloadIcon,
-  KeyRoundIcon,
-  RefreshCwIcon,
-  TableIcon,
-} from "lucide-react";
+import { RefreshCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SapTablePaneProps } from "../core/laneContracts";
 import {
@@ -83,13 +76,7 @@ function sortToggle(current: TableSort | null, column: string): TableSort {
 export function SapTablePane(props: SapTablePaneProps) {
   const { document } = props;
   if (!document) {
-    return (
-      <SapEmptyState
-        description="Откройте данные SE16 или структуру таблицы из репозитория SAP."
-        icon={TableIcon}
-        title="Таблица SAP"
-      />
-    );
+    return <SapEmptyState compact title="Таблица SAP" />;
   }
   return (
     <TableSession
@@ -264,13 +251,14 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-border/60 border-b bg-background px-2.5 py-1.5">
-        <DatabaseIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 truncate font-mono font-semibold text-xs">
           {snapshot.title || snapshot.tableName}
         </span>
-        <SapBadge size="sm" variant="outline">
-          {describeKind(snapshot.kind ?? snapshot.mode)}
-        </SapBadge>
+        {snapshot.kind && snapshot.kind !== "table" && snapshot.kind !== "structure" ? (
+          <SapBadge size="sm" variant="outline">
+            {describeKind(snapshot.kind ?? snapshot.mode)}
+          </SapBadge>
+        ) : null}
         {snapshot.description ? (
           <span className="hidden min-w-0 max-w-44 truncate text-muted-foreground text-2xs sm:inline">
             {snapshot.description}
@@ -322,7 +310,6 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
           {effectiveMode === "struct" ? null : (
             <>
               <SapButton onClick={keysOnly} size="xs" variant="ghost">
-                <KeyRoundIcon aria-hidden />
                 Только ключи
               </SapButton>
               <ColumnsPopover
@@ -335,11 +322,9 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
             </>
           )}
           <SapButton onClick={exportCsv} size="xs" variant="ghost">
-            <DownloadIcon aria-hidden />
             CSV
           </SapButton>
           <SapButton onClick={exportJson} size="xs" variant="ghost">
-            <BracesIcon aria-hidden />
             JSON
           </SapButton>
           {effectiveMode === "struct" ? null : (

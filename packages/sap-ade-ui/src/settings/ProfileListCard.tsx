@@ -1,4 +1,4 @@
-import { CopyIcon, DatabaseIcon, PlusIcon, StarIcon, Trash2Icon, UploadIcon } from "lucide-react";
+import { CopyIcon, PlusIcon, StarIcon, Trash2Icon, UploadIcon } from "lucide-react";
 import {
   routeLabel,
   verificationLabels,
@@ -45,7 +45,6 @@ export function ProfileListCard({
 }: ProfileListCardProps) {
   return (
     <SapSettingsSection
-      description="Профили маршрутов, реквизиты и проекты Git"
       headerAction={
         <div className="flex items-center gap-1.5">
           {legacyCount > 0 ? (
@@ -56,25 +55,23 @@ export function ProfileListCard({
           ) : null}
           <SapButton disabled={disabled} onClick={onCreate} size="xs" variant="outline">
             <PlusIcon aria-hidden />
-            Добавить профиль
+            Добавить
           </SapButton>
         </div>
       }
       title="Профили SAP"
     >
       {profiles.length === 0 ? (
-        <div className="px-3 py-4 sm:px-4">
+        <div className="px-3 py-3 sm:px-4">
           <SapEmptyState
             action={
-              <SapButton disabled={disabled} onClick={onCreate} size="sm" variant="outline">
+              <SapButton disabled={disabled} onClick={onCreate} size="xs" variant="outline">
                 <PlusIcon aria-hidden />
-                Новый профиль SAP
+                Добавить профиль
               </SapButton>
             }
             compact
-            description="Добавьте маршрут SAP, чтобы привязывать worktree и готовить изменения."
-            icon={DatabaseIcon}
-            title="Нет профилей SAP"
+            title="Нет профилей"
           />
         </div>
       ) : (
@@ -105,20 +102,18 @@ export function ProfileListCard({
                       по умолчанию
                     </SapBadge>
                   ) : null}
-                  <SapBadge size="sm" variant={verificationVariant[profile.verification]}>
-                    {verificationLabels[profile.verification]}
-                  </SapBadge>
+                  {profile.verification !== "verified" ? (
+                    <SapBadge size="sm" variant={verificationVariant[profile.verification]}>
+                      {verificationLabels[profile.verification]}
+                    </SapBadge>
+                  ) : null}
                 </span>
-                <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground text-xs">
+                <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5 text-muted-foreground text-xs">
                   <span className="font-mono text-2xs tabular-nums">{routeLabel(profile)}</span>
-                  <span aria-hidden className="text-border">
-                    ·
-                  </span>
                   <span className="min-w-0 truncate font-mono text-2xs">{profile.baseUrl}</span>
-                  <span aria-hidden className="text-border">
-                    ·
+                  <span className="text-2xs">
+                    {profile.credentialMode === "files" ? "файлы" : "хранилище"}
                   </span>
-                  <span>{profile.credentialMode === "files" ? "файлы" : "хранилище"}</span>
                 </span>
               </button>
               <div className="flex shrink-0 items-center gap-1">

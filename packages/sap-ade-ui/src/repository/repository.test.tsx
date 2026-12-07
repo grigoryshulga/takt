@@ -63,7 +63,7 @@ describe("repository lane", () => {
     expect(html).toContain("Пакеты");
     expect(html).toContain("Поиск объектов");
     expect(html).toContain("Поиск по коду");
-    expect(html).toContain("Выберите объект");
+    expect(html).not.toContain("ссылку для чата");
   });
 
   it("renders an object definition view without touching the RPC client", () => {

@@ -1,4 +1,3 @@
-import { WandSparklesIcon } from "lucide-react";
 import { useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import { SapAlert } from "../core/ui/SapAlert";
@@ -53,7 +52,6 @@ export function LocalFormatBar({
   return (
     <SapCard className="border-border/60 bg-card/60 dark:bg-card" padding="sm">
       <div className="flex min-w-0 items-center gap-1.5">
-        <WandSparklesIcon aria-hidden className="size-3.5 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate font-mono text-xs">Формат ABAP · {path}</span>
         <SapButton onClick={onClose} size="xs" variant="ghost">
           Закрыть

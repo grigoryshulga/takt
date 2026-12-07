@@ -1,4 +1,3 @@
-import { Columns3Icon } from "lucide-react";
 import type { TableField } from "../core/models";
 import { SapButton } from "../core/ui/SapButton";
 
@@ -26,7 +25,6 @@ export function ColumnsPopover({
         size="xs"
         variant="outline"
       >
-        <Columns3Icon aria-hidden />
         {`Столбцы (${columns.length})`}
       </SapButton>
       {open ? (
@@ -61,9 +59,6 @@ export function ColumnsPopover({
           {fields.length === 0 ? (
             <p className="px-1.5 py-1 text-muted-foreground text-2xs">Полей нет.</p>
           ) : null}
-          <p className="mt-1 border-border/50 border-t px-1.5 pt-1 text-muted-foreground text-2xs">
-            Минимум один столбец
-          </p>
         </div>
       ) : null}
     </div>

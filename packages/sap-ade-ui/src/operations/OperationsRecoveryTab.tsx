@@ -1,4 +1,4 @@
-import { HistoryIcon, RefreshCwIcon } from "lucide-react";
+import { RefreshCwIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { RecoveryPlan, RecoveryReview } from "../core/models";
@@ -255,10 +255,7 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-border/60 border-b bg-background px-2.5 py-1.5">
-        <span className="min-w-0 truncate font-medium text-foreground text-xs">
-          Восстановление и сверка
-        </span>
+      <div className="flex shrink-0 items-center justify-end gap-2 border-border/60 border-b bg-background px-2.5 py-1">
         <SapButton disabled={busy} onClick={load} size="xs" variant="ghost">
           <RefreshCwIcon aria-hidden className={busy ? "animate-spin" : undefined} />
           Обновить
@@ -267,14 +264,9 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
       <div className="flex min-h-0 min-w-0 flex-1">
         <div className="w-56 shrink-0 overflow-y-auto border-border/60 border-r bg-background p-1">
           {plans === null ? (
-            <p className="px-2 py-3 text-muted-foreground text-xs">Загружаем журнал.</p>
+            <p className="px-2 py-3 text-muted-foreground text-xs">Загрузка…</p>
           ) : plans.length === 0 ? (
-            <SapEmptyState
-              compact
-              description="Запись в SAP свободна."
-              icon={HistoryIcon}
-              title="Журнал пуст"
-            />
+            <SapEmptyState compact title="Журнал пуст" />
           ) : (
             <div className="flex flex-col gap-1.5">
               {proven.length > 0 ? (
@@ -325,11 +317,7 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
           ) : null}
           {message ? <SapAlert tone="success">{message}</SapAlert> : null}
           {!selected ? (
-            <SapEmptyState
-              compact
-              description="Выберите запись журнала, чтобы сверить результат в SAP и CTS."
-              title="Запись не выбрана"
-            />
+            <SapEmptyState compact title="Запись не выбрана" />
           ) : (
             <SapCard className="border-border/60 bg-card/40" padding="sm">
               <div className="flex min-w-0 flex-col gap-2.5">
@@ -418,7 +406,6 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
                         ) : null}
                         <SapCheckbox
                           checked={reconciled}
-                          description="Подтверждает, что результат операции проверен в SAP и CTS."
                           disabled={busy || !boundReview.token}
                           label="Результат сверен в SAP и CTS"
                           onCheckedChange={setReconciled}

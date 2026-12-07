@@ -1,4 +1,4 @@
-import { ArrowLeftIcon, PlayIcon, RefreshCwIcon, SearchCodeIcon } from "lucide-react";
+import { ArrowLeftIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SapInspectorPaneProps } from "../core/laneContracts";
 import {
@@ -34,13 +34,7 @@ function documentKey(document: InspectorViewDocument): string {
 export function SapInspectorPane(props: SapInspectorPaneProps) {
   const { document } = props;
   if (!document) {
-    return (
-      <SapEmptyState
-        description="Откройте обзор класса, где используется, ABAP Unit или черновик SE37 из репозитория SAP."
-        icon={SearchCodeIcon}
-        title="Инспектор SAP"
-      />
-    );
+    return <SapEmptyState compact title="Инспектор SAP" />;
   }
   const normalized = normalizeInspectorDocument(document);
   return (
@@ -217,13 +211,14 @@ function InspectorSession({
         ) : null}
         <SapObjectIcon type={objectType} />
         <span className="min-w-0 truncate font-mono font-semibold text-xs">{objectName}</span>
-        <SapBadge size="sm" variant="outline">
-          {viewKindLabels[current.viewKind] ?? current.viewKind}
-        </SapBadge>
+        {!classView ? (
+          <SapBadge size="sm" variant="outline">
+            {viewKindLabels[current.viewKind] ?? current.viewKind}
+          </SapBadge>
+        ) : null}
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {objectType === "CLAS" && current.viewKind !== "unit" ? (
             <SapButton disabled={busy} onClick={openUnit} size="xs" variant="ghost">
-              <PlayIcon aria-hidden />
               ABAP Unit
             </SapButton>
           ) : null}

@@ -1,4 +1,4 @@
-import { DatabaseIcon, LoaderCircleIcon, RefreshCwIcon, SettingsIcon } from "lucide-react";
+import { LoaderCircleIcon, RefreshCwIcon, SettingsIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { loadDiffSnapshotPayload, type SapConnectionConfig } from "../core/sapApiClient";
 import type { SapLaneNavigation, SapUiNotification } from "../core/laneContracts";
@@ -238,11 +238,7 @@ export function SapRightPanel({
   if (!workspaceId) {
     return (
       <div className="flex h-full min-h-0 flex-col bg-background text-foreground" hidden={!visible}>
-        <SapEmptyState
-          description="Откройте рабочий каталог или тред, чтобы привязать его к профилю SAP."
-          icon={DatabaseIcon}
-          title="SAP не выбран"
-        />
+        <SapEmptyState compact title="Каталог не выбран" />
       </div>
     );
   }
@@ -330,11 +326,7 @@ export function SapRightPanel({
           value={surface}
         />
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          {workspace ? (
-            <SapTargetBadge emphasizePrd profile={workspace.profile} />
-          ) : (
-            <span className="px-1 text-2xs text-muted-foreground">Не привязано</span>
-          )}
+          {workspace ? <SapTargetBadge emphasizePrd profile={workspace.profile} /> : null}
           {slice?.loadingContext ? (
             <LoaderCircleIcon
               aria-label="Загрузка SAP"

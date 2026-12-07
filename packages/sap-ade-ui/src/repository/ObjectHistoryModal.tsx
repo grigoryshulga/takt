@@ -1,4 +1,3 @@
-import { CalendarClockIcon, DownloadIcon, GitCompareArrowsIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient";
 import type { ObjectHistoryModalProps } from "../core/laneContracts";
@@ -217,14 +216,7 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
   }
 
   if (versions.length === 0) {
-    return (
-      <SapEmptyState
-        compact
-        description="У объекта пока нет сохранённых версий SAP."
-        icon={CalendarClockIcon}
-        title="Версий нет"
-      />
-    );
+    return <SapEmptyState compact title="Версий нет" />;
   }
 
   return (
@@ -248,7 +240,6 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
               }}
               type="button"
             >
-              <CalendarClockIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="shrink-0 font-mono text-xs">
                 {version.trkorr || formatAt(version.at)}
               </span>
@@ -304,7 +295,6 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
               size="sm"
               variant="ghost"
             >
-              <DownloadIcon aria-hidden />
               {action === "export" ? "Выгружаем…" : "Выгрузить"}
             </SapButton>
             <SapButton
@@ -313,7 +303,6 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
               size="sm"
               variant="default"
             >
-              <GitCompareArrowsIcon aria-hidden />
               {action === "compare" ? "Сравниваем…" : "Сравнить"}
             </SapButton>
           </div>

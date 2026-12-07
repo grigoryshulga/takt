@@ -1,4 +1,4 @@
-import { CheckCircle2Icon, PackageIcon, ShieldAlertIcon } from "lucide-react";
+import { PackageIcon, ShieldAlertIcon } from "lucide-react";
 import { useState } from "react";
 import type { DiffApproval } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
@@ -10,12 +10,6 @@ import type {
   DiffProvenanceOutcome,
   DiffProvenanceStatus,
 } from "./useDiffProvenance";
-
-const kindLabels: Readonly<Record<DiffApproval["kind"], string>> = {
-  method: "Метод класса",
-  operation: "Операция SAP",
-  source: "Исходный код",
-};
 
 const toneLabels: Readonly<Record<NonNullable<DiffApproval["environmentTone"]>, string>> = {
   dev: "DEV",
@@ -126,17 +120,9 @@ export function SapDiffApprovalBar({
 
       <div className="flex min-w-0 flex-col gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <SapBadge
-            size="sm"
-            variant={
-              prd ? "error" : tone === "qas" ? "warning" : tone === "dev" ? "success" : "outline"
-            }
-          >
-            {toneLabels[tone]}
-          </SapBadge>
-          {approval ? (
-            <SapBadge size="sm" variant="outline">
-              {kindLabels[approval.kind]}
+          {tone !== "neutral" ? (
+            <SapBadge size="sm" variant={prd ? "error" : tone === "qas" ? "warning" : "success"}>
+              {toneLabels[tone]}
             </SapBadge>
           ) : null}
           <span className="min-w-0 truncate font-medium text-foreground text-xs">
@@ -245,16 +231,11 @@ export function SapDiffApprovalBar({
             size="sm"
             variant={destructive ? "destructive" : "default"}
           >
-            <CheckCircle2Icon aria-hidden />
             Подтвердить в SAP
           </SapButton>
         </div>
 
-        {!approval ? (
-          <p className="text-2xs text-muted-foreground">
-            Для этого снимка нет подтверждаемого действия. Изменения можно только просмотреть.
-          </p>
-        ) : null}
+        {!approval ? <p className="text-2xs text-muted-foreground">Только просмотр</p> : null}
       </div>
     </div>
   );

@@ -93,7 +93,7 @@ describe("inspector lane", () => {
     );
 
     expect(html).toContain("Инспектор SAP");
-    expect(html).toContain("Откройте обзор класса");
+    expect(html).toContain("sap-empty-state");
   });
 
   it("derives the ABAP Unit verdict from failures and missing tests", () => {

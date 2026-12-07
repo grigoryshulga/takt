@@ -1,4 +1,4 @@
-import { CheckCircle2Icon, RefreshCwIcon, XIcon } from "lucide-react";
+import { RefreshCwIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
@@ -923,12 +923,7 @@ export function WorktreeApprovalsTab({
         !attempt &&
         receipts.length === 0 &&
         !error ? (
-        <SapEmptyState
-          compact
-          description="Новые планы операций и предложения агентов появятся здесь."
-          icon={CheckCircle2Icon}
-          title="Нет ожидающих подтверждений"
-        />
+        <SapEmptyState compact title="Нет подтверждений" />
       ) : (
         visible.map((plan) => {
           const orphaned = orphans.has(plan.id);
