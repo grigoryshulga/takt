@@ -58,7 +58,7 @@ flowchart LR
 Desktop-приложение (`apps/desktop/src/updates/releaseNotes.ts`) разбирает этот Markdown в нативный виджет обновления:
 
 ```markdown
-**v0.5.0** · 4 changes (T3 Code 0.1.14)
+**v0.5.0** · 4 изменения (T3 Code 0.1.14)
 
 - **Автообновления из GitLab.** Desktop-клиент на Linux и Windows теперь проверяет и скачивает новые версии с корпоративного GitLab.
 - **SAP ADE включён по умолчанию.** При запуске установленного приложения больше не нужно вручную задавать `T3CODE_FEATURE_FLAGS=sap_ade`.
@@ -68,18 +68,19 @@ Desktop-приложение (`apps/desktop/src/updates/releaseNotes.ts`) раз
 <details>
 <summary>Full changelog</summary>
 
-- `abc1234` feat(sap-ade): configure GitLab GPR auto-updater
-- `def5678` fix(sap-ade-ui): restore vertical scrolling in diff viewer
+- `abc1234` feat(sap-ade): настроить автообновление из GitLab GPR
+- `def5678` fix(sap-ade-ui): восстановить вертикальную прокрутку в diff viewer
 
 </details>
 ```
 
 Правила оформления `docs/sap-ade/releases/<X.Y.Z>.md`:
 
-- **Первая строка** (`**vX.Y.Z** · ...`) — попадает в заголовок/статистику поповера обновлений.
+- **Язык:** все описания изменений пишутся **на русском языке**.
+- **Первая строка** (`**vX.Y.Z** · ...`) — попадает в заголовок/статистику поповера обновлений (префикс `**vX.Y.Z** · ` обязателен для парсера).
 - **Буллеты (`- **Короткое название.** Одно понятное предложение.`)** — максимум 7 пунктов, языком пользователя (что заработало/появилось, без внутренних деталей реализации).
-- **`### Plus N more bug fixes.`** (опционально) — компактный счётчик остальных мелких фиксов внизу поповера.
-- **`<details><summary>Full changelog</summary>...</details>`** — скрывается в поповере обновлений, но полностью виден в GitLab Releases и GitHub Releases.
+- **`### Plus N more bug fixes.`** (опционально) — служебный префикс парсера `releaseNotes.ts` для компактного счётчика остальных мелких фиксов внизу поповера.
+- **`<details><summary>Full changelog</summary>...</details>`** — точный маркер парсера `releaseNotes.ts`: скрывается в поповере обновлений, но полностью виден в GitLab Releases и GitHub Releases.
 
 ## 4. Проектные экшены в T3 Code (`t3.json`)
 

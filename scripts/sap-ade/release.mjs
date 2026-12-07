@@ -134,6 +134,15 @@ export function parseConventionalCommits(lines) {
   return parsed;
 }
 
+function pluralizeRuChanges(count) {
+  const mod100 = count % 100;
+  const mod10 = count % 10;
+  if (mod100 >= 11 && mod100 <= 14) return "изменений";
+  if (mod10 === 1) return "изменение";
+  if (mod10 >= 2 && mod10 <= 4) return "изменения";
+  return "изменений";
+}
+
 // Emits the exact Markdown structure that apps/desktop/src/updates/releaseNotes.ts parses into
 // update popover stats, highlight bullets, footer count, and folded full changelog.
 export function renderDesktopReleaseNotes({ version, upstreamVersion, commits }) {
@@ -146,7 +155,7 @@ export function renderDesktopReleaseNotes({ version, upstreamVersion, commits })
   const remainingFixes = fixes.filter((c) => !covered.has(c));
 
   const lines = [
-    `**v${version}** · ${visibleCount} ${visibleCount === 1 ? "change" : "changes"} (T3 Code ${upstreamVersion})`,
+    `**v${version}** · ${visibleCount} ${pluralizeRuChanges(visibleCount)} (T3 Code ${upstreamVersion})`,
     "",
   ];
 
@@ -156,7 +165,7 @@ export function renderDesktopReleaseNotes({ version, upstreamVersion, commits })
       lines.push(`- **${label}.** ${capitalizeSentence(commit.description)}`);
     }
   } else {
-    lines.push(`- **Maintenance.** Internal maintenance and build updates for v${version}.`);
+    lines.push(`- **Обслуживание.** Технический релиз и обновления сборки для v${version}.`);
   }
 
   if (remainingFixes.length > 0) {

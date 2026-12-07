@@ -10,11 +10,12 @@
 
 ## 1. Главные принципы
 
-1. **Трекер задач — GitLab Issues.** Все задачи, баги, фичи и планы ведутся в [GitLab Issues проекта](https://gl.sdvor.com/sap-agent-tools/t3code-sap-ade/-/issues) (не в GitHub Issues и не в сторонних документах).
-2. **Только через Merge Request.** Ветка `sap-ade/main` защищена — прямые push в неё запрещены. Любые изменения (фичи, фиксы, документация, релизные коммиты, синхронизация ядра/upstream) попадают в `sap-ade/main` исключительно через MR в корпоративном GitLab.
-3. **Один MR — одна задача.** Не смешивайте функциональные изменения с релизным коммитом, обновлением upstream или вендорингом `@sap-ade/core`.
-4. **Релиз — отдельный коммит и отдельный MR.** Подготовка релиза (`CHANGELOG.md` + `docs/sap-ade/releases/<X.Y.Z>.md`) оформляется отдельным MR `release/sap-ade-v<X.Y.Z>-t3.<upstream>` с коммитом `chore(release): ...`, после слияния которого ставится тег на `sap-ade/main`.
-5. **Минимальный дифф в upstream-файлах.** Логика SAP ADE живёт в `packages/sap-ade-*`, `scripts/sap-ade/`, `docs/sap-ade/`, а точки интеграции в upstream-коде (швы) держатся минимальными, чтобы синхронизация с `pingdotgg/t3code` проходила без конфликтов.
+1. **Рабочий язык — русский.** Задачи в GitLab Issues, заголовки и описания MR, релизные ноты (`docs/sap-ade/releases/<X.Y.Z>.md`), `CHANGELOG.md` и документация форка (`docs/sap-ade/`) ведутся **на русском языке**. Префиксы Conventional Commits (`feat(sap-ade):`, `fix(sap-ade-ui):`), идентификаторы кода, команды и технические маркеры парсеров (`<summary>Full changelog</summary>`) остаются на английском.
+2. **Трекер задач — GitLab Issues.** Все задачи, баги, фичи и планы ведутся в [GitLab Issues проекта](https://gl.sdvor.com/sap-agent-tools/t3code-sap-ade/-/issues) (не в GitHub Issues и не в сторонних документах).
+3. **Только через Merge Request.** Ветка `sap-ade/main` защищена — прямые push в неё запрещены. Любые изменения (фичи, фиксы, документация, релизные коммиты, синхронизация ядра/upstream) попадают в `sap-ade/main` исключительно через MR в корпоративном GitLab.
+4. **Один MR — одна задача.** Не смешивайте функциональные изменения с релизным коммитом, обновлением upstream или вендорингом `@sap-ade/core`.
+5. **Релиз — отдельный коммит и отдельный MR.** Подготовка релиза (`CHANGELOG.md` + `docs/sap-ade/releases/<X.Y.Z>.md`) оформляется отдельным MR `release/sap-ade-v<X.Y.Z>-t3.<upstream>` с коммитом `chore(release): ...`, после слияния которого ставится тег на `sap-ade/main`.
+6. **Минимальный дифф в upstream-файлах.** Логика SAP ADE живёт в `packages/sap-ade-*`, `scripts/sap-ade/`, `docs/sap-ade/`, а точки интеграции в upstream-коде (швы) держатся минимальными, чтобы синхронизация с `pingdotgg/t3code` проходила без конфликтов.
 
 ## 2. Ведение задач (GitLab Issues)
 
@@ -50,8 +51,8 @@
 Примеры:
 
 ```text
-feat(sap-ade): configure GitLab Generic Package Registry auto-updater
-fix(sap-ade-ui): restore vertical scrolling in diff viewer
+feat(sap-ade): настроить автообновление из GitLab GPR и релизный цикл
+fix(sap-ade-ui): восстановить вертикальную прокрутку в просмотрщике диффов
 chore(release): sap-ade-v0.5.0-t3.0.1.14
 ```
 

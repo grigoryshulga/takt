@@ -43,7 +43,7 @@ NodeTest.test("renderDesktopReleaseNotes generates T3 Code update-popover markdo
     commits,
   });
 
-  NodeAssert.match(notes, /^\*\*v0\.5\.0\*\* · 8 changes \(T3 Code 0\.1\.14\)/);
+  NodeAssert.match(notes, /^\*\*v0\.5\.0\*\* · 8 изменений \(T3 Code 0\.1\.14\)/);
   NodeAssert.match(notes, /- \*\*sap-ade\.\*\* Enable GitLab GPR auto-updater\./);
   NodeAssert.match(notes, /### Plus 1 more bug fix\./);
   NodeAssert.match(notes, /<details>\n<summary>Full changelog<\/summary>/);
