@@ -6,7 +6,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/pingdotgg/t3code",
+    "url": "https://gl.sdvor.com/sap-agent-tools/t3code-sap-ade",
     "directory": "packages/sap-ade-t3-adapter"
   },
   "type": "module",

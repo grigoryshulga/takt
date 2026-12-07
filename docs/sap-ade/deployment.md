@@ -15,41 +15,42 @@ flowchart LR
     T3["github.com/pingdotgg/t3code<br/>upstream (fetch-only)"]
   end
 
-  subgraph Corporate["Корпоративный GitLab gl.sdvor.com"]
-    Fork["sap-agent-tools/t3code-sap-ade<br/>origin / sap-ade/main"]
-    Plugin["sap-agent-tools/sap-ade-orca-plugin<br/>источник @sap-ade/core<br/>+ sap-core (Go) + bin/"]
+  subgraph Corporate["Корпоративный GitLab gl.sdvor.com/sap-agent-tools"]
+    Core["sap-ade-core<br/>@sap-ade/core + embedded Go sidecar + bin/"]
+    Fork["t3code-sap-ade<br/>origin / sap-ade/main"]
+    Plugin["sap-ade-orca-plugin<br/>Orca host adapter"]
+    Toolkit["sap-agent-toolkit<br/>13 skills + ABAP 7.02 formatter + abaplint"]
   end
 
-  subgraph Optional["Опционально"]
+  subgraph MirrorGroup["GitHub (multi-OS CI)"]
     Mirror["github.com/grigoryshulga/t3code-sap-ade<br/>PRIVATE mirror"]
   end
 
   subgraph Machine["Рабочая машина"]
-    Orca["../orca-sap-ade<br/>v0.5.0"]
     Install["~/.local/share/t3code-sap-ade/app<br/>~/.local/bin/t3code-sap-ade"]
   end
 
   T3 -->|"sync-upstream.mjs --tag v0.1.X"| Fork
-  Plugin -->|"sync-core.mjs --source ../orca-sap-ade"| Fork
-  Orca -->|"sync-core.mjs"| Fork
-  Fork -->|"опционально: push"| Mirror
+  Core -->|"sync-core.mjs --source ../sap-ade-core"| Fork
+  Core -->|"sync"| Plugin
+  Fork -->|"push"| Mirror
   Fork -->|"install-local-linux.mjs"| Install
 ```
 
 ## 1. Карта размещения репозиториев и артефактов
 
-| Роль                             | URL                                                                   | Remote                    | Ветка / теги                                                          |
-| -------------------------------- | --------------------------------------------------------------------- | ------------------------- | --------------------------------------------------------------------- |
-| Основной форк                    | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/t3code-sap-ade.git`      | `origin`                  | `sap-ade/main`, теги `sap-ade-v*`                                     |
-| Upstream                         | `https://github.com/pingdotgg/t3code.git`                             | `upstream` (только fetch) | релизные теги `v0.1.X`                                                |
-| Источник ядра и Orca-плагина     | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/sap-ade-orca-plugin.git` | отдельный checkout        | `packages/sap-ade-core/`, `sap-core/` (Go `sap-headless-mcp`), `bin/` |
-| Приватное зеркало GitHub (опция) | `git@github.com:grigoryshulga/t3code-sap-ade.git` (PRIVATE)           | `github`                  | `sap-ade/main`, `v0.1.14`                                             |
+| Роль                         | URL                                                                   | Remote                    | Ветка / теги                                                           |
+| ---------------------------- | --------------------------------------------------------------------- | ------------------------- | ---------------------------------------------------------------------- |
+| Основной форк T3 Code        | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/t3code-sap-ade.git`      | `origin`                  | `sap-ade/main`, теги `sap-ade-v*` + базовый upstream-тег `v0.1.14`     |
+| Upstream T3 Code             | `https://github.com/pingdotgg/t3code.git`                             | `upstream` (только fetch) | релизные теги `v0.1.X` (`push` отключён: `DISABLED`)                   |
+| Ядро + встроенный Go-sidecar | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/sap-ade-core.git`        | отдельный checkout        | `main`, теги `v*` (`src/`, `sidecar/`, `bin/`)                         |
+| Orca-плагин                  | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/sap-ade-orca-plugin.git` | отдельный checkout        | `master`, адаптер для Orca                                             |
+| Скиллы, форматтер и линтер   | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/sap-agent-toolkit.git`   | отдельный checkout        | `main`, теги `v*` (13 skills, `abap_formatter`, `abaplint` v702)       |
+| Приватное зеркало GitHub     | `git@github.com:grigoryshulga/t3code-sap-ade.git` (PRIVATE)           | `github`                  | `sap-ade/main`, `v0.1.14` (только ради Linux/macOS/Windows CI-сборок)  |
 
-Ключевые факты этой машины:
+Ключевые факты:
 
-- `origin` пока не настроен; единственный remote — `upstream`, указывающий на
-  `https://github.com/pingdotgg/t3code.git`. Push в `upstream` нужно отключить:
-  `git remote set-url --push upstream DISABLED`.
+- `origin` указывает на `gl.sdvor.com/sap-agent-tools/t3code-sap-ade`, `github` — на приватное зеркало `github.com/grigoryshulga/t3code-sap-ade`, а push в `upstream` отключён (`git remote set-url --push upstream DISABLED`).
 - Базовый upstream-тег для seam-budget — `v0.1.14` (он же `SAP_ADE_BASE_TAG`).
   CI обязан иметь этот тег в истории, иначе `check-seam-budget.mjs` падает.
 - Схема релизных тегов: `sap-ade-v<sap>-t3-<upstream>`, например
@@ -57,26 +58,27 @@ flowchart LR
   **используйте безопасный вариант** `sap-ade-v0.5.0-t3.0.1.14`: `+` в URL
   трактуется как пробел, а точки в версии пакета допустимы.
 
-### Почему ядро живёт в `sap-ade-orca-plugin`
+### Архитектура ядра (`sap-ade-core`) и потребление хостами
 
-`@sap-ade/core` — host-agnostic домен (worktree, журнал подтверждений записи,
-MCP-инструменты). Он разрабатывается вместе с Go-бинарями `sap-headless-mcp` и
-Orca-плагином, у них общий релизный цикл. Держать исходник в
-`sap-ade-orca-plugin` и зеркалить в форк через
-`node scripts/sap-ade/sync-core.mjs --source ../orca-sap-ade` (манифест
-`.sync-manifest.json`) оптимально сейчас: один источник правды, воспроизводимый
-вендоринг и `--check` для CI.
+`@sap-ade/core` — host-agnostic домен (worktree, журнал подтверждений записи
+ADR-0003, MCP-инструменты, `ui-models`) вместе со встроенным Go-sidecar
+(`sidecar/` + предсобранные бинари `bin/`). Go-sidecar **не является**
+самостоятельным продуктом и живёт исключительно внутри `sap-ade-core`.
 
-Выделять отдельный репозиторий `sap-ade-core` стоит, когда ядро начнёт
-релизиться независимо от Orca-плагина (свои версии, внешние потребители,
-отдельные права доступа). До этого дробление только добавит синхронизацию.
+Хосты (`t3code-sap-ade` и `sap-ade-orca-plugin`) потребляют `sap-ade-core`
+через воспроизводимый вендоринг:
+
+```sh
+node scripts/sap-ade/sync-core.mjs --source ../sap-ade-core
+node scripts/sap-ade/sync-core.mjs --source ../sap-ade-core --check
+```
+
+Вендоринг выбран намеренно: работает полностью офлайн и в GitHub Actions
+(без доступа по VPN к `gl.sdvor.com` и без проблем git submodules в worktrees).
 
 Приватное GitHub-зеркало нужно **только** ради много-ОС GitHub Actions
-(macOS/Windows/Linux). `sap-ade-orca-plugin` никогда не публикуйте публично.
-
-Соседние SAP-репозитории (контекст, не часть форка):
-`gl.sdvor.com/gshulga/abap-skills`, `gl.sdvor.com/gshulga/sap-write`,
-`github.com/grigoryshulga/zed-abap-extension`.
+(macOS/Windows/Linux). `sap-ade-core`, `sap-ade-orca-plugin` и
+`sap-agent-toolkit` никогда не публикуются публично.
 
 ## 2. Лицензирование и `TRADEMARK.md`
 
@@ -91,45 +93,26 @@ Orca-плагином, у них общий релизный цикл. Держ�
   - собственные иконка (`T3 + SAP`) и имена лаунчеров — не официальный брендинг
     T3 Code;
   - при любой публикации — полный ребрендинг и заметная пометка «unofficial».
-- Follow-up: после создания `origin` обновите `repository.url` в
-  `packages/sap-ade-{core,t3-adapter,ui}/package.json` с
-  `https://github.com/pingdotgg/t3code` на URL форка.
+- `repository.url` в `packages/sap-ade-{core,t3-adapter,ui}/package.json` указывает на `https://gl.sdvor.com/sap-agent-tools/t3code-sap-ade`.
 
-## 3. Конвергенция `orca-sap-ade` и синхронизация ядра
+## 3. Сборка Go-sidecar в `sap-ade-core` и синхронизация ядра
 
-Цель: собрать `v0.5.0` из `feat/phase0-core-b` /
-`feat/phase0-sap-ade-core` и `feat/sap-workbench-v0.5.0`, затем перенести ядро в
-`t3code-sap-ade`.
+Пересборка встроенного Go-sidecar под 5 обязательных целей
+(плюс `linux-arm64` опционально) выполняется в `../sap-ade-core`:
 
 ```sh
-cd ../orca-sap-ade
-git checkout master
-# feat/phase0-sap-ade-core и feat/phase0-core-b указывают на один коммит (a5d208a)
-git merge --no-ff feat/phase0-sap-ade-core
-git merge --no-ff feat/sap-workbench-v0.5.0
-# прогнать локальные проверки, затем:
-git tag v0.5.0
-```
-
-Пересборка Go-бинарей `sap-headless-mcp` под 5 обязательных целей
-(плюс `linux-arm64` опционально):
-
-```sh
-npm run build:adapter -- --target linux-x64
-npm run build:adapter -- --target darwin-arm64
-npm run build:adapter -- --target darwin-x64
-npm run build:adapter -- --target win32-x64
-npm run build:adapter -- --target win32-arm64
-# опционально для ARM64 Linux:
-# npm run build:adapter -- --target linux-arm64
+cd ../sap-ade-core
+npm run build:sidecar:all
+# или точечно:
+# npm run build:sidecar -- --target linux-x64
 ```
 
 Перенос в форк:
 
 ```sh
 cd /path/to/t3code-sap-ade
-node scripts/sap-ade/sync-core.mjs --source ../orca-sap-ade
-node scripts/sap-ade/sync-core.mjs --source ../orca-sap-ade --check
+node scripts/sap-ade/sync-core.mjs --source ../sap-ade-core
+node scripts/sap-ade/sync-core.mjs --source ../sap-ade-core --check
 ```
 
 `--check` завершается ненулевым кодом при расхождении, не записывая файлы.

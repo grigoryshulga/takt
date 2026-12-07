@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Copies the host-agnostic core from the orca-sap-ade checkout into this repository.
+// Copies the host-agnostic core from sap-ade-core (or legacy orca-sap-ade) into this repository.
 // The vendored files are verbatim: oxfmt, oxlint, and knip ignore vendor/**.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -21,6 +21,9 @@ const checkOnly = NodeProcess.argv.includes("--check");
 const sourceCandidates = [
   argumentValue("--source"),
   NodeProcess.env.SAP_ADE_CORE_SOURCE,
+  NodePath.join(repoRoot, "..", "sap-ade-core"),
+  NodePath.join(repoRoot, "..", "..", "sap-ade-core"),
+  NodePath.join(repoRoot, "..", "..", "..", "sap-ade-core"),
   NodePath.join(repoRoot, "..", "orca-sap-ade"),
   NodePath.join(repoRoot, "..", "..", "orca-sap-ade"),
   NodePath.join(repoRoot, "..", "..", "..", "orca-sap-ade"),
@@ -28,12 +31,17 @@ const sourceCandidates = [
 
 const resolveSourcePackage = () => {
   for (const candidate of sourceCandidates) {
-    const sourcePackage = NodePath.resolve(candidate);
-    const entry = NodePath.join(sourcePackage, "packages", "sap-ade-core", "src", "index.mjs");
-    if (NodeFS.existsSync(entry)) return NodePath.join(sourcePackage, "packages", "sap-ade-core");
+    const resolved = NodePath.resolve(candidate);
+    if (NodeFS.existsSync(NodePath.join(resolved, "src", "index.mjs"))) {
+      return resolved;
+    }
+    const nested = NodePath.join(resolved, "packages", "sap-ade-core");
+    if (NodeFS.existsSync(NodePath.join(nested, "src", "index.mjs"))) {
+      return nested;
+    }
   }
   NodeProcess.stderr.write(
-    "Could not find orca-sap-ade/packages/sap-ade-core/src/index.mjs. Pass --source <orca-sap-ade> or set SAP_ADE_CORE_SOURCE.\n",
+    "Could not find sap-ade-core/src/index.mjs. Pass --source <sap-ade-core> or set SAP_ADE_CORE_SOURCE.\n",
   );
   NodeProcess.exit(1);
 };
