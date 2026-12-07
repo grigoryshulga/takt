@@ -8,7 +8,13 @@ import { SapCollapsible } from "../core/ui/SapCollapsible";
 import { SapKeyValue, type SapKeyValueItem } from "../core/ui/SapKeyValue";
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapSelect } from "../core/ui/SapSelect";
-import { isClassObject, isCustomerFunction, isTableObject, isUnitObject } from "./worktreeHelpers";
+import {
+  isClassObject,
+  isCustomerFunction,
+  isDefinitionObject,
+  isTableObject,
+  isUnitObject,
+} from "./worktreeHelpers";
 
 const checkoutTypes = new Set(["CLAS", "INTF", "PROG", "INCL", "FUNC"]);
 
@@ -97,11 +103,15 @@ export function ObjectFooterCard({
     <SapButton disabled={busy} onClick={onCompare} size="sm">
       Сравнить с SAP
     </SapButton>
-  ) : (
+  ) : isDefinitionObject(code) ? (
     <SapButton disabled={busy} onClick={onDefinition} size="sm" variant="outline">
       Открыть
     </SapButton>
-  );
+  ) : isClassObject(code) ? (
+    <SapButton disabled={busy} onClick={() => onInspector("class")} size="sm" variant="outline">
+      Обзор класса
+    </SapButton>
+  ) : null;
 
   return (
     <div className="shrink-0 border-border/60 border-t bg-card/80 p-2.5 surface-glass">
@@ -149,9 +159,11 @@ export function ObjectFooterCard({
             История версий
           </SapButton>
         ) : null}
-        <SapButton disabled={busy} onClick={onDefinition} size="xs" variant="ghost">
-          Определение
-        </SapButton>
+        {isDefinitionObject(code) ? (
+          <SapButton disabled={busy} onClick={onDefinition} size="xs" variant="ghost">
+            Определение
+          </SapButton>
+        ) : null}
         {isTableObject(code) ? (
           <SapButton
             disabled={busy}

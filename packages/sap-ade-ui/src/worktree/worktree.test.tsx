@@ -696,7 +696,40 @@ describe("round-2 regressions", () => {
         />,
       );
       expect(html).toContain("Черновик SE37");
+      expect(html).not.toContain("Определение");
     }
+  });
+
+  it("shows Определение only for DDIC/MSAG objects and Обзор класса for CLAS", () => {
+    const commonProps = {
+      busy: false,
+      onCheckout: () => {},
+      onCompare: () => {},
+      onDefinition: () => {},
+      onHistory: () => {},
+      onInspector: () => {},
+      onLocalChanges: () => {},
+      onOpenLocalDiff: () => {},
+      onOpenSource: () => {},
+      onSelectTransport: () => {},
+      onTable: () => {},
+      selectedTransport: "",
+      transports: [],
+    };
+    const classHtml = renderToStaticMarkup(
+      <ObjectFooterCard
+        {...commonProps}
+        object={{ comparable: true, name: "ZCL_ORDER", type: "CLAS" }}
+      />,
+    );
+    expect(classHtml).toContain("Обзор класса");
+    expect(classHtml).not.toContain("Определение");
+
+    const dtelHtml = renderToStaticMarkup(
+      <ObjectFooterCard {...commonProps} object={{ name: "ZORDER_ID", type: "DTEL" }} />,
+    );
+    expect(dtelHtml).toContain("Определение");
+    expect(dtelHtml).not.toContain("Обзор класса");
   });
 
   it("renders live sap.operations.progress percentage and running step state in BatchApprovalCard", () => {

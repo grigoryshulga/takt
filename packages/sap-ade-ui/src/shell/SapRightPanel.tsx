@@ -5,6 +5,7 @@ import type { SapLaneNavigation, SapUiNotification } from "../core/laneContracts
 import {
   normalizeInspectorDocument,
   normalizeTableDocument,
+  objectTypeCode,
   type DiffSnapshotPayload,
   type InspectorViewDocument,
   type TableViewDocument,
@@ -258,6 +259,15 @@ export function SapRightPanel({
       useSapStore.getState().setHistoryTarget(workspaceId, target);
     },
     openObjectDefinition(target) {
+      const code = objectTypeCode(target.type);
+      if (code === "CLAS" || code === "INTF") {
+        useSapStore.getState().openInspector(workspaceId, {
+          viewKind: "class",
+          objectType: code,
+          objectName: target.name,
+        });
+        return;
+      }
       useSapStore.getState().navigateRepository(workspaceId, { inspectObject: target });
     },
     openWorktreeTab(tab, filterObject) {

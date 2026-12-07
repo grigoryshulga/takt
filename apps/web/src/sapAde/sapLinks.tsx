@@ -512,7 +512,10 @@ export async function dispatchSapLink(
           parsed.objectType === "CLASS" ||
           parsed.objectType === "INTF" ||
           parsed.objectType === "INTERFACE";
-        if (parsed.view === "overview" || (parsed.view === undefined && isClassLike)) {
+        if (
+          parsed.view === "overview" ||
+          (isClassLike && (parsed.view === undefined || parsed.view === "definition"))
+        ) {
           try {
             const opened = await client.request(
               "sap.view.openInspector",
@@ -552,6 +555,14 @@ export async function dispatchSapLink(
             });
             return;
           } catch {
+            if (isClassLike) {
+              store.openInspector(workspaceId, {
+                viewKind: "class",
+                objectType: parsed.objectType,
+                objectName: parsed.objectName,
+              });
+              return;
+            }
             store.navigateRepository(workspaceId, {
               inspectObject: { type: parsed.objectType, name: parsed.objectName },
             });

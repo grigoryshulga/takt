@@ -411,10 +411,24 @@ export function isPrdProfile(profile: TargetProfile): boolean {
 const tableTypes = new Set(["TABL", "VIEW", "STRU", "STRUCTURE"]);
 const classTypes = new Set(["CLAS", "INTF", "CLASS", "INTERFACE"]);
 const unitTypes = new Set(["CLAS", "PROG", "FUGR", "CLASS", "REPORT"]);
+const definitionTypes = new Set([
+  "TABL",
+  "STRU",
+  "STRUCTURE",
+  "DOMA",
+  "DTEL",
+  "TTYP",
+  "VIEW",
+  "ENQU",
+  "SHLP",
+  "MSAG",
+]);
 
 export const isTableObject = (type: string): boolean => tableTypes.has(type.toUpperCase());
 export const isClassObject = (type: string): boolean => classTypes.has(type.toUpperCase());
 export const isUnitObject = (type: string): boolean => unitTypes.has(type.toUpperCase());
+export const isDefinitionObject = (type: string): boolean =>
+  definitionTypes.has(type.toUpperCase());
 export const isCustomerFunction = (type: string, name: string): boolean => {
   const code = type.toUpperCase();
   return (code === "FUNC" || code === "FUNCTION") && /^[ZY][A-Z0-9_]{0,29}$/i.test(name);
