@@ -4,6 +4,11 @@
 как синхронизировать ядро, как впервые разместить проект на корпоративном
 GitLab, как собрать и установить приложение на Linux/Arch и как обновляться.
 
+См. также:
+
+- [Порядок работы с репозиторием (MR, шаблон `pr`, Conventional Commits)](./workflow.md)
+- [Регламент релизов, релизных нот и автообновлений (Linux + Windows)](./release-process.md)
+
 > SAP ADE — **неофициальный внутренний форк** на исходном коде T3 Code. Он не
 > связан с T3 Tools, Inc. и не поддерживается ими. См. [`TRADEMARK.md`](../../TRADEMARK.md).
 
@@ -39,14 +44,14 @@ flowchart LR
 
 ## 1. Карта размещения репозиториев и артефактов
 
-| Роль                         | URL                                                                   | Remote                    | Ветка / теги                                                           |
-| ---------------------------- | --------------------------------------------------------------------- | ------------------------- | ---------------------------------------------------------------------- |
-| Основной форк T3 Code        | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/t3code-sap-ade.git`      | `origin`                  | `sap-ade/main`, теги `sap-ade-v*` + базовый upstream-тег `v0.1.14`     |
-| Upstream T3 Code             | `https://github.com/pingdotgg/t3code.git`                             | `upstream` (только fetch) | релизные теги `v0.1.X` (`push` отключён: `DISABLED`)                   |
-| Ядро + встроенный Go-sidecar | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/sap-ade-core.git`        | отдельный checkout        | `main`, теги `v*` (`src/`, `sidecar/`, `bin/`)                         |
-| Orca-плагин                  | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/sap-ade-orca-plugin.git` | отдельный checkout        | `master`, адаптер для Orca                                             |
-| Скиллы, форматтер и линтер   | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/sap-workflow-toolkit.git` | отдельный checkout        | `main`, теги `v*` (13 skills, `abap_formatter`, `abaplint` v702)       |
-| Приватное зеркало GitHub     | `git@github.com:grigoryshulga/t3code-sap-ade.git` (PRIVATE)           | `github`                  | `sap-ade/main`, `v0.1.14` (только ради Linux/macOS/Windows CI-сборок)  |
+| Роль                         | URL                                                                    | Remote                    | Ветка / теги                                                          |
+| ---------------------------- | ---------------------------------------------------------------------- | ------------------------- | --------------------------------------------------------------------- |
+| Основной форк T3 Code        | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/t3code-sap-ade.git`       | `origin`                  | `sap-ade/main`, теги `sap-ade-v*` + базовый upstream-тег `v0.1.14`    |
+| Upstream T3 Code             | `https://github.com/pingdotgg/t3code.git`                              | `upstream` (только fetch) | релизные теги `v0.1.X` (`push` отключён: `DISABLED`)                  |
+| Ядро + встроенный Go-sidecar | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/sap-ade-core.git`         | отдельный checkout        | `main`, теги `v*` (`src/`, `sidecar/`, `bin/`)                        |
+| Orca-плагин                  | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/sap-ade-orca-plugin.git`  | отдельный checkout        | `master`, адаптер для Orca                                            |
+| Скиллы, форматтер и линтер   | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/sap-workflow-toolkit.git` | отдельный checkout        | `main`, теги `v*` (13 skills, `abap_formatter`, `abaplint` v702)      |
+| Приватное зеркало GitHub     | `git@github.com:grigoryshulga/t3code-sap-ade.git` (PRIVATE)            | `github`                  | `sap-ade/main`, `v0.1.14` (только ради Linux/macOS/Windows CI-сборок) |
 
 Ключевые факты:
 
@@ -89,7 +94,7 @@ node scripts/sap-ade/sync-core.mjs --source ../sap-ade-core --check
 - `TRADEMARK.md` покрывает только исходники, не бренд. Для внутренней
   дистрибуции обязательно:
   - явное указание, что сборка неофициальная;
-  - `T3CODE_DISABLE_AUTO_UPDATE="true"` в лаунчерах;
+  - автообновления направлены **только** на внутренний фид GitLab (`T3CODE_DESKTOP_UPDATE_URL`, не на upstream GitHub `pingdotgg/t3code`), а в локальных `linux-unpacked` лаунчерах остаётся `T3CODE_DISABLE_AUTO_UPDATE="true"`;
   - собственные иконка (`T3 + SAP`) и имена лаунчеров — не официальный брендинг
     T3 Code;
   - при любой публикации — полный ребрендинг и заметная пометка «unofficial».
@@ -140,15 +145,21 @@ git push -u origin sap-ade/main
 git push origin v0.1.14   # обязателен для seam-budget gate
 ```
 
-### Шаг 2. Защита и runner
+### Шаг 2. Защита, доступ к Package Registry и runner
 
+- Видимость проекта: `visibility: internal`, а для Package Registry включён
+  `package_registry_access_level: public` (_Allow anyone to pull from Package
+  Registry_) — код остаётся закрытым внутри организации, а `electron-updater`
+  может скачивать обновления внутри корп. VPN без статического токена.
 - Protected branch: `sap-ade/main` (никаких прямых push, только MR).
 - Protected tags: `sap-ade-v*`.
-- GitLab Runner: тег `$LINUX_RUNNER_TAG` (`ubuntu-24.04`), Docker или shell
-  executor. Переменные `NODE_IMAGE`, `SAP_ADE_BASE_TAG` можно переопределить в
-  Settings → CI/CD → Variables.
-- Никаких статических токенов: публикация в Generic Package Registry идёт через
-  `${CI_JOB_TOKEN}`.
+- GitLab Runner: тег `$LINUX_RUNNER_TAG` (`common` — `fleeting-common` Docker
+  executor на `gl.sdvor.com`). Переменные `NODE_IMAGE`, `SAP_ADE_BASE_TAG`,
+  `T3CODE_DESKTOP_UPDATE_URL` можно переопределить в Settings → CI/CD → Variables.
+- Никаких статических токенов для GitLab: публикация в Generic Package Registry
+  идёт через `${CI_JOB_TOKEN}`. Для автоматического синка Windows-сборок из
+  приватного GitHub-зеркала джобой `sap-ade:sync-github-release` можно задать
+  masked-переменную `GH_TOKEN` (или запускать синк локально из VPN).
 
 ### Шаг 3 (опция). Приватное зеркало GitHub
 
@@ -161,14 +172,35 @@ git push github sap-ade/main
 git push github v0.1.14
 ```
 
-### Шаг 4. Первый внутренний релиз
+### Шаг 4. Выпуск релиза и автообновления (Linux + Windows)
+
+Автообновления Desktop-клиента настроены на rolling-фид `latest` в GitLab Generic Package Registry:
+
+```text
+https://gl.sdvor.com/api/v4/projects/3991/packages/generic/t3code-sap-ade/latest
+```
+
+При сборке по тегу `sap-ade-v0.5.0-t3.0.1.14` из тега автоматически извлекается чистый SemVer (`0.5.0`, без prerelease-суффикса), который передаётся в `--build-version`, а в `resources/app-update.yml` вшивается `provider: generic` с указанным URL. Флаг `sap_ade` включён в форке по умолчанию (при необходимости отключается через `T3CODE_FEATURE_FLAGS=sap_ade=0`).
+
+Порядок релиза:
 
 ```sh
 git tag sap-ade-v0.5.0-t3.0.1.14
-git push origin sap-ade-v0.5.0-t3.0.1.14
+git push origin sap-ade-v0.5.0-t3.0.1.14   # собирает Linux (AppImage + .deb) и публикует в GitLab GPR + latest
+git push github sap-ade-v0.5.0-t3.0.1.14   # собирает Windows (NSIS .exe + latest.yml) + Linux + macOS
 ```
 
-Проверьте артефакты и `SHA256SUMS.txt` (или `SHA256SUMS-linux-x64.txt`).
+После завершения GitHub Release перенесите Windows-артефакты (и остальные платформы) в GitLab GPR и фид `latest`:
+
+- **Локально из VPN** (использует `gh` и `glab` из keyring):
+  ```sh
+  node scripts/sap-ade/publish-gitlab-updates.mjs --from-github-release sap-ade-v0.5.0-t3.0.1.14
+  ```
+- **Либо в GitLab CI:** запустить ручную джобу `sap-ade:sync-github-release` на пайплайне тега (требует переменную `GH_TOKEN` в GitLab CI/CD Variables).
+
+Скрипт `publish-gitlab-updates.mjs` сначала загружает бинари и `.blockmap`, затем обновляет `latest-linux.yml` / `latest.yml`, после чего удаляет устаревшие файлы только для обновлённой платформы (публикация Linux не затирает Windows `latest.yml`, и наоборот).
+
+> На Linux автообновление работает для **AppImage** (`T3-Code-x64.AppImage`) и **`.deb`**, на Windows — для **NSIS `.exe`**. Локальная распакованная установка (`install-local-linux.mjs`) по-прежнему держит `T3CODE_DISABLE_AUTO_UPDATE=true`, т.к. `linux-unpacked` не поддерживает самообновление.
 
 ## 5. Локальная сборка и установка на Linux / Arch Linux
 

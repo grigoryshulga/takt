@@ -391,6 +391,59 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
+  it.effect("prefers T3CODE_DESKTOP_UPDATE_URL generic feed over GITHUB_REPOSITORY", () =>
+    Effect.gen(function* () {
+      const stable = yield* createBuildConfig(
+        "linux",
+        "AppImage",
+        "0.5.0",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      const nightly = yield* createBuildConfig(
+        "win",
+        "nsis",
+        "0.5.1-nightly.20261207.1",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+
+      assert.deepStrictEqual(stable.publish, [
+        {
+          provider: "generic",
+          url: "https://gl.sdvor.com/api/v4/projects/3991/packages/generic/t3code-sap-ade/latest",
+        },
+      ]);
+      assert.equal(
+        (stable.appImage as { artifactName: string }).artifactName,
+        "T3-Code-${arch}.${ext}",
+      );
+      assert.deepStrictEqual(nightly.publish, [
+        {
+          provider: "generic",
+          url: "https://gl.sdvor.com/api/v4/projects/3991/packages/generic/t3code-sap-ade/latest",
+          channel: "nightly",
+        },
+      ]);
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: {
+              GITHUB_REPOSITORY: "grigoryshulga/t3code-sap-ade",
+              T3CODE_DESKTOP_UPDATE_URL:
+                "https://gl.sdvor.com/api/v4/projects/3991/packages/generic/t3code-sap-ade/latest/",
+            },
+          }),
+        ),
+      ),
+    ),
+  );
+
   it.effect("names updatable AppImages without a version and apart per channel", () =>
     Effect.gen(function* () {
       const appImageName = (version: string) =>

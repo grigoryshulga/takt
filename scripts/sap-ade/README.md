@@ -135,6 +135,27 @@ git reset --hard refs/sap-ade-backups/pre-sync-<timestamp>
 List backups with `git for-each-ref refs/sap-ade-backups/`. Delete one with
 `git update-ref -d <ref>`.
 
+## Release workflow and GitLab GPR publishing
+
+```sh
+node scripts/sap-ade/release.mjs status
+node scripts/sap-ade/release.mjs prepare --version 0.5.0
+node scripts/sap-ade/release.mjs tag --version 0.5.0
+node scripts/sap-ade/release.mjs sync --tag sap-ade-v0.5.0-t3.0.1.14 --wait
+```
+
+- `release.mjs` drives the full release lifecycle (exposed as T3 Code actions in
+  `t3.json`): inspects live GitLab GPR manifests, drafts
+  `docs/sap-ade/releases/<X.Y.Z>.md` + `CHANGELOG.md` on a release branch,
+  creates and pushes annotated tags to `origin` + `github`, and syncs multi-OS
+  GitHub Releases into GitLab.
+- `publish-gitlab-updates.mjs` extracts clean SemVer build versions
+  (`--print-build-version`), injects `releaseName` / `releaseNotes` into
+  `latest*.yml`, uploads binaries before manifests to both `<archiveVersion>`
+  and the rolling `latest` channel, prunes stale files per updated platform, and
+  upserts the GitLab Release with direct asset links. See
+  [`docs/sap-ade/release-process.md`](../../docs/sap-ade/release-process.md).
+
 ## Tests
 
 ```sh
