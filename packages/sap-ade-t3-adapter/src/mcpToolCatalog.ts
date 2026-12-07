@@ -317,3 +317,89 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
     false,
   ),
 ];
+
+// Server-side agent-mcp.mjs validates these constraints on tools/call; advertising them in
+// tools/list inflates schema bytes and causes ACP clients with global tool budgets (such as
+// Antigravity ACP) to evict the larger proposal tools.
+const COMPACT_STRIPPED_SCHEMA_KEYS = new Set([
+  "pattern",
+  "minLength",
+  "maxLength",
+  "minimum",
+  "maximum",
+  "minItems",
+  "maxItems",
+  "allowControls",
+  "additionalProperties",
+]);
+
+const COMPACT_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
+  sap_check: "Syntax-check a checked-out local source in SAP buffer.",
+  sap_format: "Format local ABAP 7.02 files (check mode by default; write:true to update).",
+  sap_operation_propose:
+    "Propose a catalog SAP change for approval. Pass arguments or argsFile, plus title and description.",
+  sap_operation_read: "Run a read/preview catalog operation via arguments or argsFile.",
+  sap_propose_local_changes:
+    "Propose checked-out local source paths for approval as a dependency-ordered batch.",
+  sap_propose_publish_batch:
+    "Propose a batch of catalog steps and/or localSource files for approval.",
+  sap_request_approval: "Propose a local single-method change for developer approval.",
+};
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const compactJsonSchema = (value: unknown, insideProperty = false): unknown => {
+  if (!isPlainObject(value)) return value;
+  const result: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (COMPACT_STRIPPED_SCHEMA_KEYS.has(key)) continue;
+    if (insideProperty && key === "description") continue;
+    if (key === "required" && Array.isArray(entry) && entry.length === 0) continue;
+    if (key === "properties" && isPlainObject(entry)) {
+      const properties: Record<string, unknown> = {};
+      for (const [propName, propSchema] of Object.entries(entry)) {
+        properties[propName] = compactJsonSchema(propSchema, true);
+      }
+      result[key] = properties;
+    } else if (key === "items") {
+      result[key] = compactJsonSchema(entry, false);
+    } else if ((key === "anyOf" || key === "oneOf" || key === "allOf") && Array.isArray(entry)) {
+      result[key] = entry.map((branch) => compactJsonSchema(branch, false));
+    } else {
+      result[key] = entry;
+    }
+  }
+  return result;
+};
+
+export const compactMcpTool = (toolEntry: unknown): unknown => {
+  if (!isPlainObject(toolEntry)) return toolEntry;
+  const name = typeof toolEntry.name === "string" ? toolEntry.name : undefined;
+  const description =
+    name !== undefined && Object.hasOwn(COMPACT_TOOL_DESCRIPTIONS, name)
+      ? COMPACT_TOOL_DESCRIPTIONS[name]
+      : toolEntry.description;
+  const inputSchema =
+    toolEntry.inputSchema === undefined ? undefined : compactJsonSchema(toolEntry.inputSchema);
+  return {
+    ...toolEntry,
+    ...(description === undefined ? {} : { description }),
+    ...(inputSchema === undefined ? {} : { inputSchema }),
+  };
+};
+
+export const compactMcpTools = (tools: ReadonlyArray<unknown>): ReadonlyArray<unknown> =>
+  tools.map(compactMcpTool);
+
+export const compactToolsListResponse = (response: unknown): unknown => {
+  if (!isPlainObject(response) || !isPlainObject(response.result)) return response;
+  if (!Array.isArray(response.result.tools)) return response;
+  return {
+    ...response,
+    result: {
+      ...response.result,
+      tools: compactMcpTools(response.result.tools),
+    },
+  };
+};

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { SAP_ADE_AGENT_TOOLS } from "./mcpToolCatalog.ts";
+import { SAP_ADE_AGENT_TOOLS, compactMcpTools } from "./mcpToolCatalog.ts";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -60,5 +60,26 @@ describe("SAP ADE fallback MCP tool catalog", () => {
       name: expect.any(Object),
       localSource: expect.any(Object),
     });
+  });
+
+  it("compacts advertised MCP schemas below 600 bytes per tool while keeping required fields intact", () => {
+    const compacted = compactMcpTools(SAP_ADE_AGENT_TOOLS) as ReadonlyArray<{
+      readonly name: string;
+      readonly description: string;
+      readonly inputSchema: Record<string, unknown>;
+    }>;
+    expect(compacted).toHaveLength(25);
+    for (const tool of compacted) {
+      assertRequiredMatchesProperties(tool.inputSchema, tool.name);
+      const serializedBytes = Buffer.byteLength(
+        JSON.stringify({
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.inputSchema,
+        }),
+        "utf8",
+      );
+      expect(serializedBytes, `${tool.name} (${serializedBytes}B)`).toBeLessThanOrEqual(600);
+    }
   });
 });

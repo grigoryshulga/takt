@@ -31,7 +31,11 @@ import {
   setSapAdeMcpEnabled,
   type SapAdeMcpBridgeDescriptor,
 } from "./mcpSeam.ts";
-import { SAP_ADE_AGENT_TOOLS } from "./mcpToolCatalog.ts";
+import {
+  SAP_ADE_AGENT_TOOLS,
+  compactMcpTools,
+  compactToolsListResponse,
+} from "./mcpToolCatalog.ts";
 import {
   collectSapBindingsSummary,
   transportMetaKey,
@@ -1270,7 +1274,8 @@ const dispatchMcp = async (
     };
   };
   if (coreWithJsonRpc.agentMcp?.handleJsonRpc !== undefined) {
-    return coreWithJsonRpc.agentMcp.handleJsonRpc(scope, message, signal);
+    const response = await coreWithJsonRpc.agentMcp.handleJsonRpc(scope, message, signal);
+    return message.method === "tools/list" ? compactToolsListResponse(response) : response;
   }
 
   switch (message.method) {
@@ -1287,7 +1292,7 @@ const dispatchMcp = async (
       return jsonRpcResult(message.id, {});
     case "tools/list": {
       const tools = await resolveMcpToolCatalog(runtime, scope);
-      return jsonRpcResult(message.id, { tools });
+      return jsonRpcResult(message.id, { tools: compactMcpTools(tools) });
     }
     case "tools/call": {
       const params = (message.params ?? {}) as {

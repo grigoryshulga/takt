@@ -260,11 +260,28 @@ describe("Real vendored @sap-ade/core integration", () => {
     );
     expect(mcpRes.status).toBe(200);
     const mcpBody = (await mcpRes.json()) as {
-      readonly result: { readonly tools: ReadonlyArray<{ readonly name: string }> };
+      readonly result: {
+        readonly tools: ReadonlyArray<{
+          readonly name: string;
+          readonly description: string;
+          readonly inputSchema: Record<string, unknown>;
+        }>;
+      };
     };
     expect(mcpBody.result.tools.length).toBe(25);
     expect(mcpBody.result.tools.map((tool) => tool.name)).toContain("sap_task_context");
     expect(mcpBody.result.tools.map((tool) => tool.name)).toContain("sap_propose_publish_batch");
+    for (const tool of mcpBody.result.tools) {
+      const wireBytes = Buffer.byteLength(
+        JSON.stringify({
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.inputSchema,
+        }),
+        "utf8",
+      );
+      expect(wireBytes, `${tool.name} (${wireBytes}B)`).toBeLessThanOrEqual(600);
+    }
 
     // 5. ADR-0004 fail-closed: sap.diff.approve without prior rendered review token is rejected
     const approveRes = await built.handler(

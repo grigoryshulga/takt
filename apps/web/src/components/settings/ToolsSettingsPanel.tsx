@@ -6,6 +6,9 @@ import {
   type EnvironmentId,
   type McpGatewayServer,
   type McpServerConfig,
+  type McpServerProjectOverride,
+  type ProjectId,
+  type ProjectSettingsOverrides,
 } from "@t3tools/contracts";
 import { AuthSettingsWriteScope, isManagedSettingPath } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -33,6 +36,7 @@ import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { ManagedControl, ManagedNotice } from "../ManagedPolicy";
 import { McpServerIcon } from "../McpServerIcon";
@@ -81,13 +85,24 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
     },
   });
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
-  // Servers are environment-wide, like the other settings a project scope can't change.
+  const scopedProjectId: ProjectId | null =
+    scope.kind === "checkout"
+      ? scope.checkout.environmentId === environmentId
+        ? scope.checkout.id
+        : null
+      : scope.kind === "project"
+        ? (scope.members.find((member) => member.environmentId === environmentId)?.id ?? null)
+        : null;
+  const projectOverrides =
+    scopedProjectId === null ? undefined : settings?.projectSettingsOverrides[scopedProjectId];
+  // Adding, editing, and removing servers stay environment-wide; project scope toggles enablement.
   const canEdit =
     canManage &&
     canWriteSettings &&
     settings !== null &&
     scope.kind !== "project" &&
     scope.kind !== "checkout";
+  const canToggle = canEdit || (canManage && canWriteSettings && scopedProjectId !== null);
   const policy = useManagedPolicy(environmentId);
   // A locked server keeps its sign-in too: removing it would sign out, then fail to save.
   const managed = policy && gt`Managed by ${{ organization: policy.organization }}.`;
@@ -114,8 +129,11 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         <McpServerRows
           environmentId={environmentId}
           configs={configs}
+          scopedProjectId={scopedProjectId}
+          projectOverrides={projectOverrides}
           canManage={canManage}
           canEdit={canEdit}
+          canToggle={canToggle}
           lockedReason={lockedReason}
           onEdit={servers.edit}
           signInNext={signInNext}
@@ -143,8 +161,11 @@ const configOf = (configs: Readonly<Record<string, McpServerConfig>>, name: stri
 function McpServerRows({
   environmentId,
   configs,
+  scopedProjectId,
+  projectOverrides,
   canManage,
   canEdit,
+  canToggle,
   lockedReason,
   onEdit,
   signInNext,
@@ -152,8 +173,11 @@ function McpServerRows({
 }: {
   readonly environmentId: EnvironmentId;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
+  readonly scopedProjectId: ProjectId | null;
+  readonly projectOverrides: ProjectSettingsOverrides | undefined;
   readonly canManage: boolean;
   readonly canEdit: boolean;
+  readonly canToggle: boolean;
   /** Why an administrator's policy keeps this server as it is, if it does. */
   readonly lockedReason: (name: string) => string | undefined;
   readonly onEdit: (name: string, config: McpServerConfig) => void;
@@ -198,8 +222,11 @@ function McpServerRows({
       environmentId={environmentId}
       server={server}
       config={configOf(configs, server.name)}
+      scopedProjectId={scopedProjectId}
+      projectOverrides={projectOverrides}
       canManage={canManage}
       canEdit={canEdit}
+      canToggle={canToggle}
       lockedReason={lockedReason(server.name)}
       onEdit={onEdit}
       signInNext={signInNext === server.name}
@@ -209,12 +236,42 @@ function McpServerRows({
   ));
 }
 
+function nextProjectMcpOverrides(
+  current: ProjectSettingsOverrides | undefined,
+  serverName: string,
+  inheritedEnabled: boolean,
+  nextEnabled: boolean,
+): ProjectSettingsOverrides | null {
+  const existingMap = current?.mcpServers ?? {};
+  const existingEntry = Object.hasOwn(existingMap, serverName)
+    ? existingMap[serverName]
+    : undefined;
+  const nextMap: Record<string, McpServerProjectOverride> = {};
+  for (const [key, value] of Object.entries(existingMap)) {
+    if (key !== serverName) nextMap[key] = value;
+  }
+  if (existingEntry !== undefined && "transport" in existingEntry) {
+    nextMap[serverName] = { ...existingEntry, enabled: nextEnabled };
+  } else if (nextEnabled !== inheritedEnabled) {
+    nextMap[serverName] = { enabled: nextEnabled };
+  }
+  const rest: ProjectSettingsOverrides = { ...current };
+  if (Object.keys(nextMap).length > 0) {
+    return { ...rest, mcpServers: nextMap };
+  }
+  const { mcpServers: _removed, ...withoutMcp } = rest;
+  return Object.keys(withoutMcp).length === 0 ? null : withoutMcp;
+}
+
 function McpGatewayServerRow({
   environmentId,
   server,
   config,
+  scopedProjectId,
+  projectOverrides,
   canManage,
   canEdit,
+  canToggle,
   lockedReason,
   onEdit,
   signInNext,
@@ -224,9 +281,13 @@ function McpGatewayServerRow({
   readonly environmentId: EnvironmentId;
   readonly server: McpGatewayServer;
   readonly config: McpServerConfig | undefined;
+  readonly scopedProjectId: ProjectId | null;
+  readonly projectOverrides: ProjectSettingsOverrides | undefined;
   readonly canManage: boolean;
   /** Changing the server also needs settings:write, and the environment selected. */
   readonly canEdit: boolean;
+  /** Switching a server on or off works in environment scope and in project scope. */
+  readonly canToggle: boolean;
   /** Its settings are locked: no Edit or Remove, since Remove signs out before saving. */
   readonly lockedReason: string | undefined;
   readonly onEdit: (name: string, config: McpServerConfig) => void;
@@ -245,6 +306,50 @@ function McpGatewayServerRow({
   const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const [signingOut, setSigningOut] = useState(false);
   const [removing, setRemoving] = useState<"confirm" | "busy" | null>(null);
+  const [toggling, setToggling] = useState(false);
+  const projectServerOverride =
+    scopedProjectId !== null &&
+    projectOverrides?.mcpServers !== undefined &&
+    Object.hasOwn(projectOverrides.mcpServers, server.name)
+      ? projectOverrides.mcpServers[server.name]
+      : undefined;
+  const effectiveEnabled =
+    config === undefined ? true : (projectServerOverride?.enabled ?? config.enabled);
+  const toggleEnabled = async (nextEnabled: boolean) => {
+    if (config === undefined) return;
+    setToggling(true);
+    const result =
+      scopedProjectId !== null
+        ? await save({
+            environmentId,
+            input: {
+              patch: {
+                projectSettingsOverrides: {
+                  [scopedProjectId]: nextProjectMcpOverrides(
+                    projectOverrides,
+                    server.name,
+                    config.enabled,
+                    nextEnabled,
+                  ),
+                },
+              },
+            },
+          })
+        : await save({
+            environmentId,
+            input: {
+              patch: { mcpServers: { [server.name]: { ...config, enabled: nextEnabled } } },
+            },
+          });
+    setToggling(false);
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't update ${{ server: server.name }}`,
+        description: formatEnvironmentQueryError(result.cause, m),
+      });
+    }
+  };
   const input = { server: server.name };
   const { begin, dialog } = useMcpSignInDialog({
     server: server.name,
@@ -342,30 +447,40 @@ function McpGatewayServerRow({
     <div className="flex items-center gap-1.5">
       {signInControl}
       {config === undefined ? null : (
-        <Menu>
+        <>
           <ManagedControl reason={lockedReason}>
-            <MenuTrigger
-              render={
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  disabled={!canEdit}
-                  aria-label={gt`More for ${{ server: server.name }}`}
-                />
-              }
-            >
-              <EllipsisIcon aria-hidden />
-            </MenuTrigger>
+            <Switch
+              checked={effectiveEnabled}
+              disabled={!canToggle || toggling || removing === "busy"}
+              aria-label={gt`Enable ${{ server: server.name }}`}
+              onCheckedChange={(checked) => void toggleEnabled(checked)}
+            />
           </ManagedControl>
-          <MenuPopup align="end">
-            <MenuItem onClick={() => onEdit(server.name, config)}>
-              <T>Edit</T>
-            </MenuItem>
-            <MenuItem variant="destructive" onClick={() => setRemoving("confirm")}>
-              <T>Remove</T>
-            </MenuItem>
-          </MenuPopup>
-        </Menu>
+          <Menu>
+            <ManagedControl reason={lockedReason}>
+              <MenuTrigger
+                render={
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    disabled={!canEdit}
+                    aria-label={gt`More for ${{ server: server.name }}`}
+                  />
+                }
+              >
+                <EllipsisIcon aria-hidden />
+              </MenuTrigger>
+            </ManagedControl>
+            <MenuPopup align="end">
+              <MenuItem onClick={() => onEdit(server.name, config)}>
+                <T>Edit</T>
+              </MenuItem>
+              <MenuItem variant="destructive" onClick={() => setRemoving("confirm")}>
+                <T>Remove</T>
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+        </>
       )}
     </div>
   );
@@ -383,10 +498,30 @@ function McpGatewayServerRow({
         description={server.summary}
         status={
           lockedReason === undefined ? (
-            <McpGatewayServerStatus server={server} config={config} />
+            <McpGatewayServerStatus
+              server={server}
+              config={config}
+              projectEnabledOverride={
+                projectServerOverride !== undefined &&
+                config !== undefined &&
+                projectServerOverride.enabled !== config.enabled
+                  ? projectServerOverride.enabled
+                  : undefined
+              }
+            />
           ) : (
             <div className="grid gap-1">
-              <McpGatewayServerStatus server={server} config={config} />
+              <McpGatewayServerStatus
+                server={server}
+                config={config}
+                projectEnabledOverride={
+                  projectServerOverride !== undefined &&
+                  config !== undefined &&
+                  projectServerOverride.enabled !== config.enabled
+                    ? projectServerOverride.enabled
+                    : undefined
+                }
+              />
               <ManagedNotice>{lockedReason}</ManagedNotice>
             </div>
           )
@@ -436,10 +571,18 @@ function McpGatewayServerRow({
 function McpGatewayServerStatus({
   server,
   config,
+  projectEnabledOverride,
 }: {
   readonly server: McpGatewayServer;
   readonly config: McpServerConfig | undefined;
+  readonly projectEnabledOverride?: boolean | undefined;
 }) {
+  if (projectEnabledOverride === false) {
+    return <T>Turned off for this project.</T>;
+  }
+  if (projectEnabledOverride === true) {
+    return <T>Turned on for this project.</T>;
+  }
   // Without an OAuth sign-in, the Labs switch changes nothing for the server.
   const unavailable =
     server.unavailable === "labs-off" &&

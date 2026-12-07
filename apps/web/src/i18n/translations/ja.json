@@ -21726,5 +21726,9 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["ナビゲーション項目: ", ["total"], " 個中 ", ["enabled"], " 個がオン"]
+  "4ffc7bec32e0b867": ["ナビゲーション項目: ", ["total"], " 個中 ", ["enabled"], " 個がオン"],
+  "385fb78f1d6a7391": ["Couldn't update ", ["server"]],
+  "3e93242e22a2d838": ["Enable ", ["server"]],
+  "32f1ed0a4624781b": "Turned off for this project.",
+  "32039639dcca7284": "Turned on for this project."
 }
