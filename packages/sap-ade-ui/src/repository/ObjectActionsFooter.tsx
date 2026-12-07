@@ -13,6 +13,7 @@ import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import {
+  canOpenEntry,
   isClassObject,
   isCustomerFunction,
   isDirectory,
@@ -296,14 +297,16 @@ export function ObjectActionsFooter({
             Открыть код
           </SapButton>
         ) : null}
-        <SapButton
-          disabled={Boolean(pending)}
-          onClick={() => void run("inspect", async () => onInspect(entry))}
-          size="xs"
-          variant="default"
-        >
-          Открыть
-        </SapButton>
+        {canOpenEntry(entry) ? (
+          <SapButton
+            disabled={Boolean(pending)}
+            onClick={() => void run("inspect", async () => onInspect(entry))}
+            size="xs"
+            variant="default"
+          >
+            Открыть
+          </SapButton>
+        ) : null}
       </div>
 
       {error ? (

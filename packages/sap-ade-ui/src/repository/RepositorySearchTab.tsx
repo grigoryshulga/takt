@@ -15,8 +15,8 @@ import { SapPagination } from "../core/ui/SapPagination";
 import { SapSelect } from "../core/ui/SapSelect";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import {
+  canOpenEntry,
   entryFromObject,
-  isDirectory,
   pageOffset,
   repositoryPageSize,
   repositoryTypeOptions,
@@ -50,7 +50,6 @@ export interface RepositorySearchTabProps {
   readonly selectedKey: string;
   readonly onSelect: (entry: RepoEntry) => void;
   readonly onOpen: (entry: RepoEntry) => void;
-  readonly onOpenDirectory: (entry: RepoEntry) => void;
 }
 
 function errorText(cause: unknown): string {
@@ -104,7 +103,6 @@ export function RepositorySearchTab({
   selectedKey,
   onSelect,
   onOpen,
-  onOpenDirectory,
 }: RepositorySearchTabProps) {
   const [mask, setMask] = useState(initialQuery);
   const [type, setType] = useState("all");
@@ -363,15 +361,11 @@ export function RepositorySearchTab({
                     </span>
                   ) : null}
                 </button>
-                {isDirectory(entry) ? (
-                  <SapButton onClick={() => onOpenDirectory(entry)} size="xs" variant="ghost">
-                    Открыть
-                  </SapButton>
-                ) : (
+                {canOpenEntry(entry) ? (
                   <SapButton onClick={() => onOpen(entry)} size="xs" variant="ghost">
                     Открыть
                   </SapButton>
-                )}
+                ) : null}
               </div>
             );
           })}

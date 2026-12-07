@@ -2,20 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import type { SapRepositoryPaneProps } from "../core/laneContracts";
 import { objectTypeCode, type SourceGroup } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
-import { SapBadge } from "../core/ui/SapBadge";
 import { SapTabs } from "../core/ui/SapTabs";
 import { ObjectActionsFooter } from "./ObjectActionsFooter";
 import { ObjectDefinitionView } from "./ObjectDefinitionView";
 import { RepositoryCodeSearchTab } from "./RepositoryCodeSearchTab";
-import { RepositoryPackagesTab } from "./RepositoryPackagesTab";
 import { RepositoryReferenceBox } from "./RepositoryReferenceBox";
 import { RepositorySearchTab } from "./RepositorySearchTab";
-import { canViewDefinition, isDirectory, isSourceObject, type RepoEntry } from "./repositoryModel";
+import { canViewDefinition, isSourceObject, type RepoEntry } from "./repositoryModel";
 
-type RepositoryMode = "packages" | "search" | "code";
+type RepositoryMode = "search" | "code";
 
 const modeTabs = [
-  { id: "packages", label: "Пакеты" },
   { id: "search", label: "Поиск объектов" },
   { id: "code", label: "Поиск по коду" },
 ];
@@ -41,8 +38,7 @@ function RepositorySession({
   initialQuery,
   inspectObject,
 }: SapRepositoryPaneProps) {
-  const [mode, setMode] = useState<RepositoryMode>(initialQuery ? "search" : "packages");
-  const [base, setBase] = useState<RepoEntry | null>(null);
+  const [mode, setMode] = useState<RepositoryMode>("search");
   const [selected, setSelected] = useState<RepoEntry | null>(null);
   const [inspectTarget, setInspectTarget] = useState<{
     readonly type: string;
@@ -101,18 +97,15 @@ function RepositorySession({
       setInspectTarget({ type: entry.type, name: entry.name });
       return;
     }
-    if (isDirectory(entry)) {
-      setBase(entry);
-      setMode("packages");
-      return;
-    }
     if (isSourceObject(entry)) void openSource(entry.type, entry.name);
   };
 
-  const suggestions = [
-    ...(selected?.packageName ? [selected.packageName] : []),
-    ...(base ? [base.name] : []),
-  ];
+  const suggestions = Array.from(
+    new Set([
+      ...(selected?.packageName ? [selected.packageName] : []),
+      ...(selected?.type === "DEVC" && selected.name ? [selected.name] : []),
+    ]),
+  );
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
@@ -135,11 +128,6 @@ function RepositorySession({
               size="sm"
               value={mode}
             />
-            {base ? (
-              <SapBadge className="max-w-36 truncate font-mono" size="sm" variant="outline">
-                {base.name}
-              </SapBadge>
-            ) : null}
           </div>
 
           {error ? (
@@ -151,26 +139,11 @@ function RepositorySession({
           ) : null}
 
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-2.5">
-            {mode === "packages" ? (
-              <RepositoryPackagesTab
-                base={base}
-                client={client}
-                key={base ? targetKey(base) : "root"}
-                onBaseChange={setBase}
-                onOpen={openEntry}
-                onSelect={setSelected}
-                selectedKey={selected ? `${selected.type}:${selected.name}` : ""}
-                workspaceId={workspaceId}
-              />
-            ) : mode === "search" ? (
+            {mode === "search" ? (
               <RepositorySearchTab
                 client={client}
                 initialQuery={initialQuery ?? ""}
                 onOpen={openEntry}
-                onOpenDirectory={(entry) => {
-                  setBase(entry);
-                  setMode("packages");
-                }}
                 onSelect={setSelected}
                 selectedKey={selected ? `${selected.type}:${selected.name}` : ""}
                 workspaceId={workspaceId}

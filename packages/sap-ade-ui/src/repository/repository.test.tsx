@@ -8,7 +8,7 @@ import { ObjectDefinitionView, definitionPageWindow } from "./ObjectDefinitionVi
 import { SapRepositoryPane } from "./SapRepositoryPane";
 import { repositoryReference } from "./RepositoryReferenceBox";
 import { createSapStore } from "../core/sapStore";
-import { entryFromNode, isDirectory, listingKey, pageOffset } from "./repositoryModel";
+import { canOpenEntry, entryFromObject, isDirectory, pageOffset } from "./repositoryModel";
 
 function stubClient(): SapApiClient {
   const request = () => Promise.reject(new Error("RPC is unavailable in the render test"));
@@ -60,7 +60,7 @@ describe("repository lane", () => {
     );
 
     expect(html).toContain("Репозиторий SAP");
-    expect(html).toContain("Пакеты");
+    expect(html).not.toContain('role="tab" type="button">Пакеты</button>');
     expect(html).toContain("Поиск объектов");
     expect(html).toContain("Поиск по коду");
     expect(html).not.toContain("ссылку для чата");
@@ -171,12 +171,16 @@ describe("repository lane", () => {
     expect(await run).toEqual({ aborted: true, current: false });
   });
 
-  it("normalizes repository nodes and recognises directories", () => {
-    const node = entryFromNode({ type: "DEVC", name: "/ACME/ROOT", description: "Root" });
-    expect(node.type).toBe("DEVC");
-    expect(isDirectory(node)).toBe(true);
-    expect(isDirectory(entryFromNode({ type: "CLAS", name: "ZCL_ORDER" }))).toBe(false);
-    expect(listingKey(null)).toBe("root");
+  it("normalizes repository objects and recognises directories and openable entries", () => {
+    const pkg = entryFromObject({ type: "DEVC", name: "/ACME/ROOT", description: "Root" });
+    const cls = entryFromObject({ type: "CLAS", name: "ZCL_ORDER" });
+    const dtel = entryFromObject({ type: "DTEL", name: "ZORDER_ID" });
+    expect(pkg.type).toBe("DEVC");
+    expect(isDirectory(pkg)).toBe(true);
+    expect(canOpenEntry(pkg)).toBe(false);
+    expect(isDirectory(cls)).toBe(false);
+    expect(canOpenEntry(cls)).toBe(true);
+    expect(canOpenEntry(dtel)).toBe(true);
   });
 
   it("matches core repository RPC request and response contracts", async () => {

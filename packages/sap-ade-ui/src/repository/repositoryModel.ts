@@ -1,5 +1,5 @@
 import { objectTypeCode } from "../core/models";
-import type { SapRepositoryNode, SapRepositoryObject } from "../core/sapRpcTypes";
+import type { SapRepositoryObject } from "../core/sapRpcTypes";
 
 export interface RepoEntry {
   readonly type: string;
@@ -9,17 +9,6 @@ export interface RepoEntry {
 }
 
 export const repositoryPageSize = 30;
-export const repositoryCacheLimit = 48;
-export const repositoryFetchLimit = 500;
-
-export function entryFromNode(node: SapRepositoryNode): RepoEntry {
-  return {
-    type: objectTypeCode(String(node.type ?? "")),
-    name: String(node.name ?? ""),
-    description: String(node.description ?? ""),
-    packageName: String(node.packageName ?? ""),
-  };
-}
 
 export function entryFromObject(object: SapRepositoryObject): RepoEntry {
   return {
@@ -28,10 +17,6 @@ export function entryFromObject(object: SapRepositoryObject): RepoEntry {
     description: String(object.description ?? ""),
     packageName: String(object.packageName ?? ""),
   };
-}
-
-export function listingKey(entry: RepoEntry | null): string {
-  return entry ? JSON.stringify([entry.type, entry.name]) : "root";
 }
 
 /** Converts a 0-based `SapPagination` page index into a row offset. */
@@ -92,6 +77,10 @@ export function isUnitObject(entry: RepoEntry): boolean {
 
 export function canViewDefinition(entry: RepoEntry): boolean {
   return viewableTypes.has(entry.type);
+}
+
+export function canOpenEntry(entry: RepoEntry): boolean {
+  return canViewDefinition(entry) || isSourceObject(entry);
 }
 
 export function isCustomerFunction(entry: RepoEntry): boolean {

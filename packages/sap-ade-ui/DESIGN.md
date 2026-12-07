@@ -193,8 +193,8 @@ All existing TypeScript props and `data-slot="sap-*"` attributes **must remain 1
 ### Surface 5: Repository, Inspector & SE16 Table (`src/repository/*`, `src/inspector/*`, `src/table/*`)
 
 - **`SapRepositoryPane.tsx` & children:**
-  - Replace the duplicate header row with a single compact toolbar (`border-b border-border/60 bg-background px-2.5 py-1.5`) holding segmented `SapTabs` (`ariaLabel="Репозиторий SAP"`, items: `Пакеты`, `Поиск объектов`, `Поиск по коду`) and active package breadcrumb pill when `base` is set.
-  - Style package/search/code result lists with dense `h-7 px-2 rounded-md` rows, `font-mono` object names, and quiet type codes.
+  - Replace the duplicate header row with a single compact toolbar (`border-b border-border/60 bg-background px-2.5 py-1.5`) holding segmented `SapTabs` (`ariaLabel="Репозиторий SAP"`, items: `Поиск объектов`, `Поиск по коду`).
+  - Style search/code result lists with dense `h-7 px-2 rounded-md` rows, `font-mono` object names, and quiet type codes.
   - Dock `ObjectActionsFooter` + `RepositoryReferenceBox` cleanly at the bottom (`border-t border-border/60 bg-card/60 p-2.5`).
 - **`SapInspectorPane.tsx` & children (`ClassOverviewPane`, `WhereUsedPane`, `AbapUnitPane`, `FmDiagnosticsPane`):**
   - Clean single subheader (`border-b border-border/60 px-2.5 py-1.5`) with back button, `<SapObjectIcon />`, monospace object title, view badge, segmented `[Структура | Где используется]` tabs (when class view), and compact `ABAP Unit` / `Открыть код` / `Refresh` actions.
