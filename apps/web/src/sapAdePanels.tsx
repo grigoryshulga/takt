@@ -68,8 +68,8 @@ export function SapRightPanelHost(props: {
     let active = true;
     void readSapWorkspaceId(connection, workspaceRoot, threadId).then((nextWorkspaceId) => {
       if (!active) return;
-      setResolved({ key: requestKey, workspaceId: nextWorkspaceId });
       recordSapActiveWorkspace(environmentId, nextWorkspaceId, threadId);
+      setResolved({ key: requestKey, workspaceId: nextWorkspaceId });
     });
     return () => {
       active = false;
