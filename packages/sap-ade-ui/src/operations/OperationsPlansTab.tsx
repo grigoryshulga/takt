@@ -10,6 +10,7 @@ import {
   planOutcomes,
   planTransport,
   readDiffDocument,
+  targetTone,
   type DiffSnapshotPayload,
   type Plan,
   type Profile,
@@ -25,7 +26,6 @@ import { SapCollapsible } from "../core/ui/SapCollapsible";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapInput } from "../core/ui/SapInput";
 import { SapKeyValue } from "../core/ui/SapKeyValue";
-import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { cn } from "../core/ui/cn";
 import {
   clearRenderedProof,
@@ -66,10 +66,16 @@ export function payloadFromPreview(preview: SapOperationsPreviewResult): DiffSna
   };
 }
 
-function PlanPreview({ preview }: { readonly preview: unknown }) {
+function PlanPreview({
+  preview,
+  title = "Предпросмотр",
+}: {
+  readonly preview: unknown;
+  readonly title?: string | undefined;
+}) {
   return (
-    <SapCollapsible title="Предпросмотр">
-      <pre className="max-h-72 overflow-auto rounded-lg border border-border bg-muted/40 p-2 font-mono text-2xs leading-5">
+    <SapCollapsible title={title}>
+      <pre className="max-h-72 overflow-auto rounded-lg border border-border/60 bg-code p-2.5 font-mono text-2xs leading-5 tabular-nums">
         {JSON.stringify(preview, null, 2)}
       </pre>
     </SapCollapsible>
@@ -395,17 +401,21 @@ export function OperationsPlansTab({
   const impact = selected ? destructiveImpact(selected) : undefined;
   const remainingSteps = selected?.steps?.filter((step) => step.state !== "confirmed").length ?? 0;
   const checkedSteps = selected?.steps?.filter((step) => step.state === "confirmed").length ?? 0;
+  const isPrd = targetTone(`${profile.system} ${profile.label}`) === "danger";
+  const destructiveConfirm =
+    isPrd || Boolean(selected?.destructiveWarning) || Boolean(impact?.destructive);
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      <div className="flex shrink-0 items-center gap-1 border-border/64 border-b px-2 py-1.5">
-        <span className="min-w-0 flex-1 font-medium text-xs">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-border/60 border-b bg-background px-2.5 py-1.5">
+        <span className="min-w-0 truncate font-medium text-foreground text-xs">
           Планы изменений
           {plans?.length ? (
-            <span className="ml-1 text-muted-foreground">{plans.length}</span>
+            <span className="ml-1.5 font-mono text-2xs text-muted-foreground tabular-nums">
+              {plans.length}
+            </span>
           ) : null}
         </span>
-        <SapTargetBadge profile={profile} />
         <SapButton disabled={refreshing} onClick={onRefresh} size="xs" variant="ghost">
           <RefreshCwIcon aria-hidden className={refreshing ? "animate-spin" : undefined} />
           Обновить
@@ -413,19 +423,20 @@ export function OperationsPlansTab({
       </div>
 
       <div className="flex min-h-0 min-w-0 flex-1">
-        <ul className="w-56 shrink-0 overflow-y-auto border-border/64 border-r">
+        <ul className="w-56 shrink-0 space-y-0.5 overflow-y-auto border-border/60 border-r bg-background p-1">
           {plans?.length === 0 ? (
-            <li className="p-3 text-muted-foreground text-xs">Планов пока нет.</li>
+            <li className="px-2 py-3 text-muted-foreground text-xs">Планов пока нет.</li>
           ) : (
             plans?.map((plan) => {
               const current = plan.id === selected?.id;
+              const transport = planTransport(plan);
               return (
                 <li key={plan.id}>
                   <button
                     aria-current={current ? "true" : undefined}
                     className={cn(
-                      "flex w-full min-w-0 cursor-pointer flex-col gap-1 border-border/32 border-b px-2 py-1.5 text-left outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64",
-                      current && "bg-accent",
+                      "flex w-full min-w-0 cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64",
+                      current ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
                     )}
                     disabled={busy}
                     onClick={() => selectPlan(plan)}
@@ -450,8 +461,14 @@ export function OperationsPlansTab({
                         {planOutcomes[plan.state].label}
                       </SapBadge>
                     </span>
-                    <span className="min-w-0 truncate text-muted-foreground text-2xs">
+                    <span className="min-w-0 truncate text-2xs text-muted-foreground">
                       {planDescription(plan)}
+                    </span>
+                    <span className="flex min-w-0 items-center justify-between gap-1 font-mono text-2xs text-muted-foreground tabular-nums">
+                      <span className="min-w-0 truncate">{plan.name}</span>
+                      {transport && transport !== "-" ? (
+                        <span className="shrink-0">{transport}</span>
+                      ) : null}
                     </span>
                   </button>
                 </li>
@@ -460,7 +477,7 @@ export function OperationsPlansTab({
           )}
         </ul>
 
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-2">
+        <div className="min-h-0 min-w-0 flex-1 space-y-2 overflow-y-auto p-2.5">
           {error ? (
             <SapAlert title="Операция не выполнена" tone="danger">
               {error}
@@ -474,13 +491,14 @@ export function OperationsPlansTab({
               title="План не выбран"
             />
           ) : (
-            <SapCard padding="sm">
-              <div className="flex min-w-0 flex-col gap-2">
-                <div className="flex min-w-0 items-center gap-1">
-                  <span className="min-w-0 flex-1 truncate font-semibold text-sm">
+            <SapCard className="border-border/60 bg-card/40" padding="sm">
+              <div className="flex min-w-0 flex-col gap-2.5">
+                <div className="flex min-w-0 items-center gap-1.5 border-border/50 border-b pb-2">
+                  <span className="min-w-0 flex-1 truncate font-semibold text-foreground text-sm">
                     {operationName(selected.name)}
                   </span>
                   <SapBadge
+                    size="sm"
                     variant={
                       selected.state === "unknown"
                         ? "error"
@@ -532,7 +550,7 @@ export function OperationsPlansTab({
                   </SapAlert>
                 ) : null}
                 {selected.error !== undefined ? (
-                  <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-muted/40 p-2 font-mono text-2xs leading-5">
+                  <pre className="max-h-40 overflow-auto rounded-lg border border-border/60 bg-code p-2.5 font-mono text-2xs leading-5 tabular-nums">
                     {typeof selected.error === "string"
                       ? selected.error
                       : JSON.stringify(selected.error, null, 2)}
@@ -550,23 +568,25 @@ export function OperationsPlansTab({
                   </SapButton>
                 ) : null}
                 {selected.state === "pending" && !reviewed ? (
-                  <p className="text-muted-foreground text-2xs">
+                  <p className="text-2xs text-muted-foreground">
                     {uncertain
                       ? "Итог операции неизвестен. Проверьте состояние в SAP и CTS."
                       : "Откройте Diff SAP и дождитесь проверки отображаемого снимка."}
                   </p>
                 ) : null}
                 <PlanPreview preview={effectivePreview ?? selected.preview} />
-                {selected.result !== undefined ? <PlanPreview preview={selected.result} /> : null}
+                {selected.result !== undefined ? (
+                  <PlanPreview preview={selected.result} title="Результат" />
+                ) : null}
 
                 {selected.state === "pending" ? (
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5 border-border/50 border-t pt-2">
                     <SapButton
                       disabled={busy || !reviewed || uncertain}
                       loading={busy}
                       onClick={confirm}
                       size="sm"
-                      variant="default"
+                      variant={destructiveConfirm ? "destructive" : "default"}
                     >
                       <CheckCircle2Icon aria-hidden />
                       Подтвердить
@@ -609,11 +629,12 @@ export function OperationsPlansTab({
                 ) : null}
 
                 {selected.state === "unknown" ? (
-                  <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-warning/32 p-2">
+                  <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-warning/32 bg-warning-surface/30 p-2.5">
                     <p className="font-medium text-xs">Сверка с SAP и CTS</p>
                     {selected.recoveryArgsFileRequired ? (
                       <SapInput
                         aria-label="Путь к копии аргументов JSON"
+                        className="h-7 rounded-md font-mono text-xs sm:h-7"
                         disabled={busy}
                         onChange={(event) => {
                           setRecoveryArgsFile(event.currentTarget.value);
@@ -637,7 +658,7 @@ export function OperationsPlansTab({
                     </SapButton>
                     {boundReview ? (
                       <>
-                        <pre className="max-h-48 overflow-auto rounded-lg border border-border bg-muted/40 p-2 font-mono text-2xs leading-5">
+                        <pre className="max-h-48 overflow-auto rounded-lg border border-border/60 bg-code p-2.5 font-mono text-2xs leading-5 tabular-nums">
                           {JSON.stringify(boundReview.comparison ?? boundReview.reads, null, 2)}
                         </pre>
                         {!boundReview.token ? (

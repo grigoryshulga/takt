@@ -106,7 +106,7 @@ function TreeRow({
       <div className="flex flex-col">
         <button
           aria-expanded={open}
-          className="flex min-w-0 cursor-pointer items-center gap-1 rounded-md px-1 py-1 text-left hover:bg-accent/60"
+          className="flex min-h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-accent/60"
           onClick={() => onToggle(path)}
           type="button"
         >
@@ -116,21 +116,21 @@ function TreeRow({
             <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           )}
           <FolderIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate font-medium text-xs">{node.name}</span>
+          <span className="min-w-0 flex-1 truncate font-medium font-mono text-xs">{node.name}</span>
           {node.description ? (
             <span className="hidden max-w-40 truncate text-2xs text-muted-foreground sm:block">
               {node.description}
             </span>
           ) : null}
           {transport ? (
-            <SapBadge size="sm" variant="outline">
+            <SapBadge className="font-mono" size="sm" variant="outline">
               {transport}
             </SapBadge>
           ) : null}
           <span className="text-2xs text-muted-foreground tabular-nums">{children.length}</span>
         </button>
         {open ? (
-          <div className="ml-3 flex flex-col border-border/64 border-l pl-1">
+          <div className="ml-3 flex flex-col border-border/50 border-l pl-1.5">
             {children.map((child) =>
               renderChild(
                 child,
@@ -148,7 +148,7 @@ function TreeRow({
   const code = objectTypeCode(node.type);
   if (code === "DEVC" || code === "") {
     return (
-      <div className="px-1 py-1 text-muted-foreground text-xs">
+      <div className="min-h-7 px-2 py-1 font-mono text-muted-foreground text-xs">
         {node.name}
         {node.description ? ` · ${node.description}` : ""}
       </div>
@@ -161,8 +161,8 @@ function TreeRow({
   return (
     <button
       aria-current={selected ? "true" : undefined}
-      className={`flex min-w-0 cursor-pointer items-center gap-1 rounded-md px-1 py-1 text-left hover:bg-accent/60 ${
-        selected ? "bg-accent" : ""
+      className={`flex min-h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs transition-colors ${
+        selected ? "bg-accent text-accent-foreground" : "hover:bg-accent/60"
       }`}
       disabled={busy}
       onClick={() =>
@@ -171,23 +171,23 @@ function TreeRow({
       type="button"
     >
       <SapObjectIcon type={node.type} />
-      <span className="min-w-0 flex-1 truncate text-xs">{node.name}</span>
+      <span className="min-w-0 flex-1 truncate font-mono text-xs">{node.name}</span>
       {node.description ? (
         <span className="hidden max-w-40 truncate text-2xs text-muted-foreground sm:block">
           {node.description}
         </span>
       ) : null}
-      <span className="text-2xs text-muted-foreground">{code}</span>
+      <span className="font-mono text-2xs text-muted-foreground">{code}</span>
       {glyph ? (
         <span
           aria-label={glyph.label}
-          className={
+          className={`shrink-0 font-mono text-2xs font-medium ${
             glyph.tone === "danger"
               ? "text-error-foreground"
               : glyph.tone === "warning"
                 ? "text-warning-foreground"
                 : "text-success-foreground"
-          }
+          }`}
         >
           {glyph.glyph}
         </span>
@@ -486,68 +486,70 @@ export function WorktreeObjectsTab({
   );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
-      {action.error ? (
-        <SapAlert title="Операция не выполнена" tone="danger">
-          {action.error}
-        </SapAlert>
-      ) : null}
-      {action.uncertain ? (
-        <SapAlert title="Требуется сверка" tone="danger">
-          {action.uncertain}
-        </SapAlert>
-      ) : null}
-      {action.notice ? <SapAlert tone="success">{action.notice}</SapAlert> : null}
-      {data.packagesError ? (
-        <SapAlert title="Не удалось обновить объекты SAP" tone="warning">
-          {data.packagesError}
-        </SapAlert>
-      ) : null}
-      {data.packagesIncomplete ? (
-        <SapAlert tone="warning">Не удалось проверить пакеты части объектов.</SapAlert>
-      ) : null}
-      {data.hierarchyIncomplete ? (
-        <SapAlert tone="warning">SAP не вернул полную иерархию пакетов.</SapAlert>
-      ) : null}
-      {data.packageFailures.length ? (
-        <SapAlert title="Не удалось обновить часть запросов" tone="warning">
-          {data.packageFailures.join(" ")}
-        </SapAlert>
-      ) : null}
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2.5">
+        {action.error ? (
+          <SapAlert title="Операция не выполнена" tone="danger">
+            {action.error}
+          </SapAlert>
+        ) : null}
+        {action.uncertain ? (
+          <SapAlert title="Требуется сверка" tone="danger">
+            {action.uncertain}
+          </SapAlert>
+        ) : null}
+        {action.notice ? <SapAlert tone="success">{action.notice}</SapAlert> : null}
+        {data.packagesError ? (
+          <SapAlert title="Не удалось обновить объекты SAP" tone="warning">
+            {data.packagesError}
+          </SapAlert>
+        ) : null}
+        {data.packagesIncomplete ? (
+          <SapAlert tone="warning">Не удалось проверить пакеты части объектов.</SapAlert>
+        ) : null}
+        {data.hierarchyIncomplete ? (
+          <SapAlert tone="warning">SAP не вернул полную иерархию пакетов.</SapAlert>
+        ) : null}
+        {data.packageFailures.length ? (
+          <SapAlert title="Не удалось обновить часть запросов" tone="warning">
+            {data.packageFailures.join(" ")}
+          </SapAlert>
+        ) : null}
 
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-muted-foreground text-xs">
-          {packages ? `${objects.length} объектов · ${visibleCount} в фильтре` : "Пакеты SAP"}
-        </span>
-        <SapIconButton
-          disabled={action.busy}
-          icon={RefreshCwIcon}
-          label="Обновить объекты SAP"
-          onClick={() => {
-            void data.refreshPackages();
-            void data.refreshObjectChanges();
-          }}
-          size="icon-sm"
-        />
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-1">
-        {packages === null ? (
-          <SapSkeleton className="h-10" label="Загружаем пакеты SAP" />
-        ) : packages.length === 0 ? (
-          <SapEmptyState
-            action={
-              <SapButton onClick={() => void data.refreshPackages()} size="sm" variant="outline">
-                Обновить
-              </SapButton>
-            }
-            description="Привяжите запрос или выгрузите объект, чтобы увидеть дерево пакетов."
-            icon={FolderIcon}
-            title="В worktree пока нет объектов SAP"
+        <div className="flex shrink-0 items-center justify-between gap-2">
+          <span className="text-2xs text-muted-foreground tabular-nums">
+            {packages ? `${objects.length} объектов · ${visibleCount} в фильтре` : "Пакеты SAP"}
+          </span>
+          <SapIconButton
+            disabled={action.busy}
+            icon={RefreshCwIcon}
+            label="Обновить объекты SAP"
+            onClick={() => {
+              void data.refreshPackages();
+              void data.refreshObjectChanges();
+            }}
+            size="icon-sm"
           />
-        ) : (
-          <div className="flex flex-col">{packages.map(renderRoot)}</div>
-        )}
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-0.5">
+          {packages === null ? (
+            <SapSkeleton className="h-10" label="Загружаем пакеты SAP" />
+          ) : packages.length === 0 ? (
+            <SapEmptyState
+              action={
+                <SapButton onClick={() => void data.refreshPackages()} size="sm" variant="outline">
+                  Обновить
+                </SapButton>
+              }
+              description="Привяжите запрос или выгрузите объект, чтобы увидеть дерево пакетов."
+              icon={FolderIcon}
+              title="В worktree пока нет объектов SAP"
+            />
+          ) : (
+            <div className="flex flex-col gap-0.5">{packages.map(renderRoot)}</div>
+          )}
+        </div>
       </div>
 
       {selected ? (

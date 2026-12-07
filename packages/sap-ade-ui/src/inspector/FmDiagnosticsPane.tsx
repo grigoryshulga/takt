@@ -356,9 +356,12 @@ function FmDiagnosticsBody({
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
       <div className="grid min-w-0 grid-cols-3 gap-2">
         {stats.map((stat) => (
-          <div className="min-w-0 rounded-lg border border-border bg-card p-2" key={stat.label}>
+          <div
+            className="min-w-0 rounded-xl border border-border/60 bg-card/40 p-2.5 dark:bg-card"
+            key={stat.label}
+          >
             <div className="truncate text-muted-foreground text-2xs">{stat.label}</div>
-            <div className={`mt-0.5 truncate font-medium text-xs ${statToneClass[stat.tone]}`}>
+            <div className={`mt-1 truncate font-medium text-xs ${statToneClass[stat.tone]}`}>
               {stat.value}
             </div>
           </div>
@@ -480,9 +483,9 @@ function numberedLines(source: string): readonly {
 function SourceBlock({ title, source }: SourceBlockProps) {
   const lines = numberedLines(source);
   return (
-    <section className="mb-2 min-w-0">
+    <section className="mb-2.5 min-w-0">
       <h3 className="mb-1 font-medium text-xs">{title}</h3>
-      <pre className="min-w-0 overflow-x-auto rounded-md bg-code p-2 font-mono text-2xs">
+      <pre className="min-w-0 overflow-x-auto rounded-lg border border-border/60 bg-code p-2.5 font-mono text-2xs tabular-nums">
         {lines.map((line) => (
           <div key={line.key}>
             <span className="mr-2 inline-block w-8 text-right text-muted-foreground tabular-nums">

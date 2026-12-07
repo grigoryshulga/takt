@@ -4,7 +4,7 @@ import type { SapApiClient } from "../core/sapApiClient";
 import type { TransportAddMode, TransportDraft, TransportStatus, Workspace } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
-import { SapField, SapInput } from "../core/ui/SapInput";
+import { SapField, SapInput, SapSearchInput } from "../core/ui/SapInput";
 import { SapSelect } from "../core/ui/SapSelect";
 import { SapTabs } from "../core/ui/SapTabs";
 import type { SapTransportOptionsResult } from "../core/sapRpcTypes";
@@ -146,9 +146,9 @@ export function TransportAddView({
   const unresolved = Boolean(workspace.transportCreation);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
+    <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto scrollbar-gutter-both p-2.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="font-semibold text-sm">Добавить запрос</span>
+        <span className="font-semibold text-xs">Добавить запрос</span>
         <SapButton onClick={onCancel} size="xs" variant="ghost">
           Отмена
         </SapButton>
@@ -200,6 +200,7 @@ export function TransportAddView({
       ) : mode === "manual" ? (
         <SapField label="Номер запроса">
           <SapInput
+            className="h-7 rounded-md font-mono text-xs sm:h-7"
             disabled={action.busy}
             onChange={(event) => setNumber(event.currentTarget.value)}
             placeholder="DEVK900123"
@@ -228,15 +229,15 @@ export function TransportAddView({
               size="icon-sm"
             />
           </div>
-          <SapInput
+          <SapSearchInput
             aria-label="Поиск запроса"
+            className="h-7 rounded-md text-xs sm:h-7"
             disabled={action.busy}
             onChange={(event) => {
               setQuery(event.currentTarget.value);
               setChoice("");
             }}
             placeholder="Номер или описание"
-            type="search"
             value={query}
           />
           <SapSelect

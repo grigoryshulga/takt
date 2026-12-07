@@ -551,4 +551,64 @@ describe("sapApiClient WebSocket", () => {
     expect(FakeSocket.instances[0]?.url).toBe("wss://t3.example/ws/sap-ade?wsTicket=ticket-2");
     unsubscribe();
   });
+
+  it("parses sap.operations.progress frames and drops incomplete ones", async () => {
+    FakeSocket.instances = [];
+    const events: SapServerEvent[] = [];
+    const client = createSapApiClient(connection, {
+      createWebSocket: (url) => new FakeSocket(url),
+    });
+    const unsubscribe = client.subscribeEvents((event) => events.push(event));
+    await flushMicrotasks();
+    const socket = FakeSocket.instances[0]!;
+
+    socket.emit({
+      type: "event",
+      topic: "sap.operations.progress",
+      payload: {
+        workspaceId: "w1",
+        planId: "plan-7",
+        kind: "batch",
+        phase: "step_running",
+        state: "submitting",
+        stepIndex: 1,
+        totalSteps: 3,
+        objectType: "CLAS",
+        objectName: "ZCL_ORDER",
+        stepStates: ["confirmed", "running", "pending"],
+        pct: 45,
+        task: "DEVK900101",
+      },
+      timestamp: 10,
+    });
+    socket.emit({
+      type: "event",
+      topic: "sap.operations.progress",
+      payload: {
+        workspaceId: "w1",
+        planId: "plan-7",
+        kind: "invalid",
+      },
+      timestamp: 11,
+    });
+
+    expect(events).toEqual([
+      {
+        topic: "sap.operations.progress",
+        workspaceId: "w1",
+        planId: "plan-7",
+        kind: "batch",
+        phase: "step_running",
+        state: "submitting",
+        stepIndex: 1,
+        totalSteps: 3,
+        objectType: "CLAS",
+        objectName: "ZCL_ORDER",
+        stepStates: ["confirmed", "running", "pending"],
+        pct: 45,
+        task: "DEVK900101",
+      },
+    ]);
+    unsubscribe();
+  });
 });

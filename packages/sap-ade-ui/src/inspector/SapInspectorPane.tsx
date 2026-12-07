@@ -194,95 +194,105 @@ function InspectorSession({
   const classView = current.viewKind === "class";
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 p-2">
-      <div className="flex min-w-0 items-center gap-1.5">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
+      <div className="flex shrink-0 min-w-0 items-center gap-1.5 border-border/60 border-b bg-background px-2.5 py-1.5">
         {stack.length > 0 ? (
           <SapIconButton icon={ArrowLeftIcon} label="Назад" onClick={goBack} size="icon-sm" />
         ) : null}
         <SapObjectIcon type={objectType} />
-        <SapBadge variant="outline">
+        <span className="min-w-0 truncate font-mono font-semibold text-xs">{objectName}</span>
+        <SapBadge size="sm" variant="outline">
           {viewKindLabels[current.viewKind] ?? current.viewKind}
         </SapBadge>
-        <span className="min-w-0 truncate font-mono font-semibold text-xs">{objectName}</span>
-        <span className="min-w-0 flex-1" />
-        {objectType === "CLAS" && current.viewKind !== "unit" ? (
-          <SapButton disabled={busy} onClick={openUnit} size="xs" variant="ghost">
-            <PlayIcon aria-hidden />
-            ABAP Unit
-          </SapButton>
-        ) : null}
-        {current.viewKind !== "fm" ? (
-          <SapButton disabled={busy} onClick={() => void openSource()} size="xs" variant="outline">
-            Открыть код
-          </SapButton>
-        ) : null}
-        <SapIconButton
-          icon={RefreshCwIcon}
-          label="Обновить представление"
-          onClick={() => {
-            setError("");
-            setReloadToken((token) => token + 1);
-          }}
-          size="icon-sm"
-        />
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {objectType === "CLAS" && current.viewKind !== "unit" ? (
+            <SapButton disabled={busy} onClick={openUnit} size="xs" variant="ghost">
+              <PlayIcon aria-hidden />
+              ABAP Unit
+            </SapButton>
+          ) : null}
+          {current.viewKind !== "fm" ? (
+            <SapButton
+              disabled={busy}
+              onClick={() => void openSource()}
+              size="xs"
+              variant="outline"
+            >
+              Открыть код
+            </SapButton>
+          ) : null}
+          <SapIconButton
+            icon={RefreshCwIcon}
+            label="Обновить представление"
+            onClick={() => {
+              setError("");
+              setReloadToken((token) => token + 1);
+            }}
+            size="icon-sm"
+          />
+        </div>
       </div>
 
-      {error ? (
-        <SapAlert title="Действие не выполнено" tone="danger">
-          {error}
-        </SapAlert>
-      ) : null}
-
       {classView ? (
-        <SapTabs
-          ariaLabel="Вид инспектора SAP"
-          items={[
-            { id: "overview", label: "Структура" },
-            { id: "where", label: "Где используется" },
-          ]}
-          onValueChange={(id) => setTab(id === "where" ? "where" : "overview")}
-          size="sm"
-          value={tab}
-        />
+        <div className="flex shrink-0 items-center border-border/60 border-b bg-background px-2.5 py-1">
+          <SapTabs
+            ariaLabel="Вид инспектора SAP"
+            items={[
+              { id: "overview", label: "Структура" },
+              { id: "where", label: "Где используется" },
+            ]}
+            onValueChange={(id) => setTab(id === "where" ? "where" : "overview")}
+            size="sm"
+            value={tab}
+          />
+        </div>
       ) : null}
 
-      {classView && tab === "overview" ? (
-        <ClassOverviewPane
-          client={client}
-          document={current}
-          key={`${workspaceId}:${objectType}:${objectName}`}
-          onNavigateObject={(type, name) => void navigateObject(type, name)}
-          onOpenSource={(part) => void openSource(part)}
-          onOpenUnit={openUnit}
-          reloadToken={reloadToken}
-          workspaceId={workspaceId}
-        />
-      ) : classView || current.viewKind === "whereUsed" ? (
-        <WhereUsedPane
-          client={client}
-          document={current}
-          key={`${workspaceId}:${objectType}:${objectName}`}
-          reloadToken={reloadToken}
-          workspaceId={workspaceId}
-        />
-      ) : current.viewKind === "unit" ? (
-        <AbapUnitPane
-          client={client}
-          document={current}
-          key={`${workspaceId}:${objectType}:${objectName}`}
-          reloadToken={reloadToken}
-          workspaceId={workspaceId}
-        />
-      ) : (
-        <FmDiagnosticsPane
-          client={client}
-          document={current}
-          key={`${workspaceId}:${current.functionName ?? objectName}`}
-          nav={nav}
-          reloadToken={reloadToken}
-          workspaceId={workspaceId}
-        />
-      )}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden p-2.5">
+        {error ? (
+          <SapAlert title="Действие не выполнено" tone="danger">
+            {error}
+          </SapAlert>
+        ) : null}
+
+        {classView && tab === "overview" ? (
+          <ClassOverviewPane
+            client={client}
+            document={current}
+            key={`${workspaceId}:${objectType}:${objectName}`}
+            onNavigateObject={(type, name) => void navigateObject(type, name)}
+            onOpenSource={(part) => void openSource(part)}
+            onOpenUnit={openUnit}
+            reloadToken={reloadToken}
+            workspaceId={workspaceId}
+          />
+        ) : classView || current.viewKind === "whereUsed" ? (
+          <WhereUsedPane
+            client={client}
+            document={current}
+            key={`${workspaceId}:${objectType}:${objectName}`}
+            reloadToken={reloadToken}
+            workspaceId={workspaceId}
+          />
+        ) : current.viewKind === "unit" ? (
+          <AbapUnitPane
+            client={client}
+            document={current}
+            key={`${workspaceId}:${objectType}:${objectName}`}
+            reloadToken={reloadToken}
+            workspaceId={workspaceId}
+          />
+        ) : (
+          <FmDiagnosticsPane
+            client={client}
+            document={current}
+            key={`${workspaceId}:${current.functionName ?? objectName}`}
+            nav={nav}
+            reloadToken={reloadToken}
+            workspaceId={workspaceId}
+          />
+        )}
+      </div>
     </div>
   );
 }

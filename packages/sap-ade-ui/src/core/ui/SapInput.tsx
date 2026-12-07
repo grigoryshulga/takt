@@ -3,7 +3,12 @@ import { SearchIcon } from "lucide-react";
 import { cn } from "./cn";
 
 const controlClasses =
-  "w-full min-w-0 rounded-lg border border-input bg-background px-2.5 text-foreground text-sm shadow-xs/5 outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/24 disabled:pointer-events-none disabled:opacity-64 dark:bg-input/32";
+  "w-full min-w-0 border border-input bg-background not-dark:bg-clip-padding text-foreground shadow-xs/5 outline-none transition-[box-shadow,border-color] placeholder:text-placeholder focus-visible:border-ring focus-visible:shadow-none focus-visible:ring-[3px] focus-visible:ring-ring/24 aria-invalid:border-destructive/36 focus-visible:aria-invalid:border-destructive/64 focus-visible:aria-invalid:ring-destructive/16 disabled:pointer-events-none disabled:opacity-64 dark:bg-input/32 dark:aria-invalid:ring-destructive/24";
+
+const inputSizeClasses = {
+  compact: "h-7 rounded-md px-2.5 text-xs",
+  default: "h-8 rounded-lg px-2.5 text-sm sm:h-7.5",
+} as const;
 
 export interface SapInputProps extends Omit<
   InputHTMLAttributes<HTMLInputElement>,
@@ -11,14 +16,29 @@ export interface SapInputProps extends Omit<
 > {
   readonly className?: string | undefined;
   readonly invalid?: boolean | undefined;
+  readonly size?: keyof typeof inputSizeClasses | undefined;
 }
 
-export function SapInput({ className, invalid = false, ...props }: SapInputProps) {
+export function SapInput({
+  className,
+  invalid = false,
+  size = "default",
+  type,
+  ...props
+}: SapInputProps) {
   return (
     <input
       aria-invalid={invalid || undefined}
-      className={cn(controlClasses, "h-8 sm:h-7.5", className)}
+      className={cn(
+        controlClasses,
+        inputSizeClasses[size],
+        type === "search" &&
+          "[&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none",
+        className,
+      )}
+      data-size={size}
       data-slot="sap-input"
+      type={type}
       {...props}
     />
   );
@@ -30,7 +50,7 @@ export interface SapSearchInputProps extends SapInputProps {
 
 export function SapSearchInput({ className, value, ...props }: SapSearchInputProps) {
   return (
-    <span className="relative inline-flex w-full items-center">
+    <span className="relative inline-flex w-full min-w-0 items-center">
       <SearchIcon
         aria-hidden
         className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground"
@@ -61,7 +81,7 @@ export function SapTextarea({
       aria-invalid={invalid || undefined}
       className={cn(
         controlClasses,
-        "min-h-16 py-1.5 leading-5",
+        "min-h-16 rounded-lg px-2.5 py-1.5 text-sm leading-5",
         mono && "font-mono text-xs",
         className,
       )}
@@ -84,7 +104,7 @@ export interface SapFieldProps {
 export function SapField({ label, htmlFor, hint, error, className, children }: SapFieldProps) {
   return (
     <div className={cn("flex min-w-0 flex-col gap-1", className)} data-slot="sap-field">
-      <label className="font-medium text-xs" htmlFor={htmlFor}>
+      <label className="font-medium text-foreground text-xs" htmlFor={htmlFor}>
         {label}
       </label>
       {children}

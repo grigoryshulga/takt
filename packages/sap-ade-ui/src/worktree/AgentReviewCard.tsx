@@ -2,9 +2,9 @@ import type { AgentReview, TargetProfile } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapSelect } from "../core/ui/SapSelect";
-import type { SapTransportDetails } from "../core/sapRpcTypes";
+import type { SapOperationProgressEvent, SapTransportDetails } from "../core/sapRpcTypes";
 import { MrApprovalCard } from "./MrApprovalCard";
-import { agentPrepareGate } from "./worktreeHelpers";
+import { agentPrepareGate, isPrdProfile } from "./worktreeHelpers";
 
 export interface AgentReviewCardProps {
   readonly review: AgentReview;
@@ -12,6 +12,8 @@ export interface AgentReviewCardProps {
   readonly transports: readonly SapTransportDetails[];
   readonly chosenTransport: string;
   readonly pending: boolean;
+  readonly submitting?: boolean | undefined;
+  readonly progress?: SapOperationProgressEvent | undefined;
   readonly rejecting: boolean;
   readonly prepared: boolean;
   readonly canSubmit: boolean;
@@ -23,6 +25,7 @@ export interface AgentReviewCardProps {
   onReconcile(): void;
   onDismiss(): void;
   onCancelReject(): void;
+  onOpenTransport?(number: string): void;
 }
 
 export function AgentReviewCard({
@@ -31,6 +34,8 @@ export function AgentReviewCard({
   transports,
   chosenTransport,
   pending,
+  submitting = false,
+  progress,
   rejecting,
   prepared,
   canSubmit,
@@ -42,47 +47,69 @@ export function AgentReviewCard({
   onReconcile,
   onDismiss,
   onCancelReject,
+  onOpenTransport,
 }: AgentReviewCardProps) {
   const gate = agentPrepareGate(chosenTransport, transports);
+  const prd = isPrdProfile(profile);
+  const mismatched =
+    review.profile &&
+    (review.profile.system !== profile.system || review.profile.client !== profile.client)
+      ? review.profile
+      : null;
+  const showTarget = prd || Boolean(mismatched);
+  const activeTransport = review.transport ?? (prepared ? chosenTransport : "");
+  const targetLabel = review.target ? `${review.target.type} ${review.target.name}` : "";
+
   return (
     <MrApprovalCard
       actions={
         <>
           {rejecting ? (
             <>
+              <SapButton className="mr-auto" onClick={onCancelReject} size="xs" variant="ghost">
+                Отмена
+              </SapButton>
               <SapButton disabled={pending} onClick={onDismiss} size="xs" variant="destructive">
                 Отклонить предложение
-              </SapButton>
-              <SapButton onClick={onCancelReject} size="xs" variant="ghost">
-                Отмена
               </SapButton>
             </>
           ) : (
             <>
               <SapButton
+                className="mr-auto"
                 disabled={pending}
                 onClick={onDismiss}
                 size="xs"
-                variant="destructive-outline"
+                variant="ghost"
               >
                 Отклонить
               </SapButton>
               {review.state === "pending" ? (
                 prepared ? (
                   <>
-                    <SapButton disabled={pending} onClick={onOpenDiff} size="xs" variant="outline">
-                      Открыть Diff SAP
-                    </SapButton>
-                    <SapButton disabled={pending || !canSubmit} onClick={onSubmit} size="xs">
-                      Подтвердить в SAP
-                    </SapButton>
                     <SapButton disabled={pending} onClick={onReconcile} size="xs" variant="ghost">
                       Сверить
                     </SapButton>
+                    <SapButton disabled={pending} onClick={onOpenDiff} size="xs" variant="outline">
+                      Diff
+                    </SapButton>
+                    <SapButton
+                      disabled={pending || !canSubmit}
+                      onClick={onSubmit}
+                      size="xs"
+                      variant={prd ? "destructive" : "default"}
+                    >
+                      Подтвердить
+                    </SapButton>
                   </>
                 ) : (
-                  <SapButton disabled={pending || !gate.canPrepare} onClick={onPrepare} size="xs">
-                    Проверить и открыть Diff SAP
+                  <SapButton
+                    disabled={pending || !gate.canPrepare}
+                    onClick={onPrepare}
+                    size="xs"
+                    variant="outline"
+                  >
+                    Открыть Diff SAP
                   </SapButton>
                 )
               ) : (
@@ -94,20 +121,34 @@ export function AgentReviewCard({
           )}
         </>
       }
+      danger={prd && review.state === "pending"}
       description={review.description ?? "Агент подготовил изменение метода SAP."}
-      meta={[
-        {
-          label: "Объект",
-          value: review.target
-            ? `${review.target.type} ${review.target.name}`
-            : "Класс из предложения",
-        },
-        ...(review.transport ? [{ label: "Запрос CTS", value: review.transport, mono: true }] : []),
-      ]}
-      profile={profile}
-      showTarget
+      meta={targetLabel ? [{ label: "Объект", mono: true, value: targetLabel }] : undefined}
+      profile={mismatched ?? profile}
+      showTarget={showTarget}
       state={review.state}
+      submitting={
+        submitting || progress?.state === "submitting"
+          ? {
+              label: "Отправляем изменение метода в SAP…",
+              ...(progress?.objectName
+                ? { detail: [progress.objectType, progress.objectName].filter(Boolean).join(" ") }
+                : {}),
+              ...(progress ? { pct: progress.pct } : {}),
+            }
+          : undefined
+      }
       title={review.title?.trim() || "Предложение агента"}
+      transportChip={
+        activeTransport
+          ? {
+              number: activeTransport,
+              ...(onOpenTransport && activeTransport !== "$TMP"
+                ? { onOpen: () => onOpenTransport(activeTransport) }
+                : {}),
+            }
+          : undefined
+      }
     >
       {!prepared && review.state === "pending" ? (
         transports.length ? (

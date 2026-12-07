@@ -1,9 +1,8 @@
-import { CheckCircle2Icon, FileTextIcon, SettingsIcon } from "lucide-react";
+import { CheckCircle2Icon, FileTextIcon } from "lucide-react";
 import type { MainTab, TargetProfile } from "../core/models";
 import { SapIconButton } from "../core/ui/SapButton";
-import { SapInput } from "../core/ui/SapInput";
+import { SapSearchInput } from "../core/ui/SapInput";
 import { SapTabs } from "../core/ui/SapTabs";
-import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 
 export interface WorktreeHeaderCounts {
   readonly objects: number;
@@ -13,7 +12,7 @@ export interface WorktreeHeaderCounts {
 }
 
 export interface WorktreeHeaderProps {
-  readonly profile: TargetProfile;
+  readonly profile?: TargetProfile | undefined;
   readonly activeTab: MainTab;
   readonly counts: WorktreeHeaderCounts;
   readonly filter: string;
@@ -22,7 +21,7 @@ export interface WorktreeHeaderProps {
   onFilterChange(value: string): void;
   onCloseTask(): void;
   onOpenHistory(): void;
-  onOpenSettings(): void;
+  onOpenSettings?(): void;
 }
 
 const filterPlaceholders: Readonly<Record<MainTab, string>> = {
@@ -33,7 +32,6 @@ const filterPlaceholders: Readonly<Record<MainTab, string>> = {
 };
 
 export function WorktreeHeader({
-  profile,
   activeTab,
   counts,
   filter,
@@ -42,56 +40,65 @@ export function WorktreeHeader({
   onFilterChange,
   onCloseTask,
   onOpenHistory,
-  onOpenSettings,
 }: WorktreeHeaderProps) {
+  const selectedTab: MainTab = activeTab === "local" ? "objects" : activeTab;
+
   return (
-    <div className="flex shrink-0 flex-col gap-1.5 border-border/64 border-b px-2 py-1.5">
-      <div className="flex min-w-0 items-center gap-1.5">
-        <span className="truncate font-semibold text-xs">SAP Worktree</span>
-        <SapTargetBadge emphasizePrd profile={profile} />
-        <span className="min-w-0 flex-1" />
-        <SapIconButton
-          disabled={disabled}
-          icon={CheckCircle2Icon}
-          label="Закрыть SAP-задачу"
-          onClick={onCloseTask}
-          size="icon-sm"
+    <div className="flex shrink-0 flex-col gap-1.5 border-border/60 border-b bg-background">
+      <div className="flex min-w-0 items-center justify-between gap-1.5 px-2.5 pt-1.5">
+        <SapTabs
+          ariaLabel="Разделы SAP Worktree"
+          className="min-w-0 flex-1"
+          items={[
+            {
+              id: "objects",
+              label: "Объекты",
+              ...(counts.local > 0 ? { badge: counts.local } : {}),
+            },
+            {
+              id: "transports",
+              label: "Запросы",
+              ...(counts.transports > 0 ? { badge: counts.transports } : {}),
+            },
+            {
+              id: "approvals",
+              label: "Подтверждения",
+              ...(counts.approvals > 0
+                ? { badge: counts.approvals, badgeTone: "warning" as const }
+                : {}),
+            },
+          ]}
+          onValueChange={(id) => onTabChange(id as MainTab)}
+          size="sm"
+          value={selectedTab}
         />
-        <SapIconButton
+        <div className="flex shrink-0 items-center gap-0.5">
+          <SapIconButton
+            disabled={disabled}
+            icon={CheckCircle2Icon}
+            label="Закрыть SAP-задачу"
+            onClick={onCloseTask}
+            size="icon-sm"
+          />
+          <SapIconButton
+            disabled={disabled}
+            icon={FileTextIcon}
+            label="Итоги SAP-задач"
+            onClick={onOpenHistory}
+            size="icon-sm"
+          />
+        </div>
+      </div>
+      <div className="px-2.5 pb-1.5">
+        <SapSearchInput
+          aria-label="Фильтр"
+          className="h-7 rounded-md text-xs sm:h-7"
           disabled={disabled}
-          icon={FileTextIcon}
-          label="Итоги SAP-задач"
-          onClick={onOpenHistory}
-          size="icon-sm"
-        />
-        <SapIconButton
-          disabled={disabled}
-          icon={SettingsIcon}
-          label="Настройки SAP"
-          onClick={onOpenSettings}
-          size="icon-sm"
+          onChange={(event) => onFilterChange(event.currentTarget.value)}
+          placeholder={filterPlaceholders[activeTab]}
+          value={filter}
         />
       </div>
-      <SapTabs
-        ariaLabel="Разделы SAP Worktree"
-        items={[
-          { id: "objects", label: "Объекты", badge: counts.objects },
-          { id: "transports", label: "Запросы", badge: counts.transports },
-          { id: "local", label: "Правки", badge: counts.local },
-          { id: "approvals", label: "Подтверждения", badge: counts.approvals },
-        ]}
-        onValueChange={(id) => onTabChange(id as MainTab)}
-        size="sm"
-        value={activeTab}
-      />
-      <SapInput
-        aria-label="Фильтр"
-        disabled={disabled}
-        onChange={(event) => onFilterChange(event.currentTarget.value)}
-        placeholder={filterPlaceholders[activeTab]}
-        type="search"
-        value={filter}
-      />
     </div>
   );
 }

@@ -33,6 +33,7 @@ export function RepositoryReferenceBox({ entry, profile, onInsert }: RepositoryR
       <div className="flex min-w-0 flex-col gap-1.5 pt-1">
         <SapInput
           aria-label="Ссылка на объект SAP"
+          className="h-7 rounded-md font-mono text-xs sm:h-7"
           onChange={() => {}}
           readOnly
           value={reference}

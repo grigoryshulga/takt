@@ -1,4 +1,4 @@
-import { CopyIcon, RefreshCwIcon, SaveIcon, Trash2Icon } from "lucide-react";
+import { ArrowLeftIcon, CopyIcon, RefreshCwIcon, SaveIcon, Trash2Icon } from "lucide-react";
 import type { InputHTMLAttributes } from "react";
 import type { SapSettingsSnapshot } from "../core/sapRpcTypes";
 import {
@@ -25,14 +25,14 @@ import {
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
-import { SapCard, SapCardHeader } from "../core/ui/SapCard";
 import { SapCollapsible } from "../core/ui/SapCollapsible";
 import { SapField, SapInput, SapSearchInput } from "../core/ui/SapInput";
 import { SapSelect } from "../core/ui/SapSelect";
 import type { CredentialStoragePolicy } from "./SecretProtectionBanner";
+import { SapSettingsRow, SapSettingsSection } from "./SettingsLayout";
 
 const credentialModes = [
-  { label: "Хранилище ОС", value: "stored" },
+  { label: "Хранилище T3Code", value: "stored" },
   { label: "Файлы реквизитов", value: "files" },
 ] as const;
 
@@ -145,13 +145,14 @@ function GitFields({
   const largeBranches = branchNames.length > selectLimit;
   const updateGit = (git: GitChoice | null) => onDraftChange({ ...draft, git });
   return (
-    <div className="flex min-w-0 flex-col gap-2">
+    <div className="flex min-w-0 flex-col gap-3 pt-1">
       {largeProjects ? (
         <SapSearchInput
           aria-label="Поиск Git-проекта"
           disabled={disabled}
           onChange={(event) => onProjectSearchChange(event.currentTarget.value)}
           placeholder="Поиск Git-проекта"
+          size="compact"
           value={projectSearch}
         />
       ) : null}
@@ -165,7 +166,7 @@ function GitFields({
             if (value) onLoadBranches(value);
           }}
           options={[
-            { label: "По умолчанию Orca", value: "" },
+            { label: "По умолчанию", value: "" },
             ...visibleOptions(projectOptions, largeProjects ? projectSearch : "", projectId, 1),
           ]}
           value={projectId}
@@ -179,6 +180,7 @@ function GitFields({
               disabled={disabled}
               onChange={(event) => onBranchSearchChange(event.currentTarget.value)}
               placeholder="Поиск базовой ветки"
+              size="compact"
               value={branchSearch}
             />
           ) : null}
@@ -195,7 +197,7 @@ function GitFields({
               disabled={disabled || branchCatalog === undefined}
               onValueChange={(value) => updateGit({ baseBranch: value, projectId })}
               options={[
-                { label: "По умолчанию Orca", value: "" },
+                { label: "По умолчанию", value: "" },
                 ...visibleOptions(branchOptions, largeBranches ? branchSearch : "", baseBranch, 1),
               ]}
               value={baseBranch}
@@ -273,113 +275,118 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
   const cannotSave = disabled || testBusy || saveNeedsStorage || unchangedVerified || gitLoading;
   const title = original ? `Профиль ${original.label}` : "Новый профиль SAP";
   const changedNamespace = grantsNamespaceAccess(editor);
-  return (
-    <SapCard padding="sm">
-      <SapCardHeader
-        actions={
-          <SapButton onClick={props.onBack} size="xs" variant="ghost">
-            Назад
-          </SapButton>
-        }
-        subtitle={
-          original ? `${routeLabel(original)} · ${original.baseUrl}` : "Маршрут и реквизиты"
-        }
-        title={
-          <span className="flex min-w-0 items-center gap-1">
-            <span className="min-w-0 truncate">{title}</span>
-            {original ? (
-              <SapBadge variant={original.verification === "verified" ? "success" : "warning"}>
-                {verificationLabels[original.verification]}
-              </SapBadge>
-            ) : (
-              <SapBadge variant="outline">Новый</SapBadge>
-            )}
-          </span>
-        }
-      />
 
-      <div className="mt-2 flex min-w-0 flex-col gap-3">
-        {!original ? (
-          <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-border/64 p-2">
-            <span className="font-medium text-xs">Система SAP</span>
-            <DraftInput
-              disabled={disabled}
-              error={fieldErrors.baseUrl}
-              label="URL шлюза SAP"
-              onChange={(value) =>
-                props.onDraftChange({ ...draft, baseUrl: value, client: "", system: "" })
-              }
-              placeholder="https://sap-mcp.example.com"
-              value={draft.baseUrl}
-            />
-            {!editor.manual ? (
-              <div className="flex min-w-0 flex-col gap-2">
-                {largeCatalog ? (
-                  <SapSearchInput
-                    aria-label="Поиск системы или клиента"
-                    disabled={disabled || catalogLoading}
-                    onChange={(event) => props.onSystemSearchChange(event.currentTarget.value)}
-                    placeholder="Поиск системы или клиента"
-                    value={systemSearch}
-                  />
-                ) : null}
-                <SapField
-                  error={fieldErrors.system}
-                  hint={catalogTruncated ? "Каталог систем неполный." : undefined}
-                  label="Система и клиент"
+  return (
+    <SapSettingsSection
+      description={
+        original ? (
+          <span className="font-mono tabular-nums">
+            {routeLabel(original)} · {original.baseUrl}
+          </span>
+        ) : (
+          "Маршрут и реквизиты подключения SAP"
+        )
+      }
+      headerAction={
+        <SapButton onClick={props.onBack} size="xs" variant="ghost">
+          <ArrowLeftIcon aria-hidden />
+          Назад
+        </SapButton>
+      }
+      title={title}
+      titleAction={
+        original ? (
+          <SapBadge variant={original.verification === "verified" ? "success" : "warning"}>
+            {verificationLabels[original.verification]}
+          </SapBadge>
+        ) : (
+          <SapBadge variant="outline">Новый</SapBadge>
+        )
+      }
+    >
+      {!original ? (
+        <div className="space-y-3 px-3 py-3.5 sm:px-4">
+          <div className="font-medium text-foreground text-sm">Система SAP</div>
+          <DraftInput
+            disabled={disabled}
+            error={fieldErrors.baseUrl}
+            label="URL шлюза SAP"
+            onChange={(value) =>
+              props.onDraftChange({ ...draft, baseUrl: value, client: "", system: "" })
+            }
+            placeholder="https://sap-mcp.example.com"
+            value={draft.baseUrl}
+          />
+          {!editor.manual ? (
+            <div className="flex min-w-0 flex-col gap-2.5">
+              {largeCatalog ? (
+                <SapSearchInput
+                  aria-label="Поиск системы или клиента"
+                  disabled={disabled || catalogLoading}
+                  onChange={(event) => props.onSystemSearchChange(event.currentTarget.value)}
+                  placeholder="Поиск системы или клиента"
+                  size="compact"
+                  value={systemSearch}
+                />
+              ) : null}
+              <SapField
+                error={fieldErrors.system}
+                hint={catalogTruncated ? "Каталог систем неполный." : undefined}
+                label="Система и клиент"
+              >
+                <SapSelect
+                  ariaLabel="Система и клиент"
+                  disabled={disabled || catalogLoading || visibleSystems.length === 0}
+                  onValueChange={(value) => {
+                    const system = systems.find((item) => systemKey(item) === value);
+                    if (!system) return;
+                    props.onDraftChange(applySelectedSystem(system, draft, editor.systems));
+                  }}
+                  options={
+                    visibleSystems.length > 0
+                      ? visibleSystems
+                      : [
+                          {
+                            label:
+                              systems.length === 0
+                                ? "Загрузите список систем"
+                                : "Системы не найдены",
+                            value: "",
+                          },
+                        ]
+                  }
+                  value={selectedExists ? selectedSystem : ""}
+                />
+              </SapField>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <SapButton
+                  disabled={disabled || catalogLoading}
+                  loading={catalogLoading}
+                  onClick={props.onLoadCatalog}
+                  size="xs"
+                  variant="outline"
                 >
-                  <SapSelect
-                    ariaLabel="Система и клиент"
-                    disabled={disabled || catalogLoading || visibleSystems.length === 0}
-                    onValueChange={(value) => {
-                      const system = systems.find((item) => systemKey(item) === value);
-                      if (!system) return;
-                      props.onDraftChange(applySelectedSystem(system, draft, editor.systems));
-                    }}
-                    options={
-                      visibleSystems.length > 0
-                        ? visibleSystems
-                        : [
-                            {
-                              label:
-                                systems.length === 0
-                                  ? "Загрузите список систем"
-                                  : "Системы не найдены",
-                              value: "",
-                            },
-                          ]
-                    }
-                    value={selectedExists ? selectedSystem : ""}
-                  />
-                </SapField>
-                <div className="flex items-center justify-between gap-2">
-                  <SapButton
-                    disabled={disabled || catalogLoading}
-                    loading={catalogLoading}
-                    onClick={props.onLoadCatalog}
-                    size="xs"
-                    variant="outline"
-                  >
-                    <RefreshCwIcon aria-hidden />
-                    {systems.length > 0 ? "Обновить каталог" : "Загрузить каталог"}
-                  </SapButton>
-                  <SapButton
-                    disabled={disabled}
-                    onClick={() => props.onManualChange(true)}
-                    size="xs"
-                    variant="ghost"
-                  >
-                    Ввести вручную
-                  </SapButton>
-                </div>
-                {systems.length > 0 ? (
-                  <p className="text-muted-foreground text-2xs">
-                    В каталоге {systems.length} систем. В списке до {selectLimit} совпадений.
-                  </p>
-                ) : null}
+                  <RefreshCwIcon aria-hidden />
+                  {systems.length > 0 ? "Обновить каталог" : "Загрузить каталог"}
+                </SapButton>
+                <SapButton
+                  disabled={disabled}
+                  onClick={() => props.onManualChange(true)}
+                  size="xs"
+                  variant="ghost"
+                >
+                  Ввести вручную
+                </SapButton>
               </div>
-            ) : (
-              <div className="flex min-w-0 flex-col gap-2">
+              {systems.length > 0 ? (
+                <p className="text-muted-foreground text-2xs tabular-nums">
+                  В каталоге {systems.length} систем. В списке до {selectLimit} совпадений.
+                </p>
+              ) : null}
+            </div>
+          ) : (
+            <div className="flex min-w-0 flex-col gap-2.5">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,1fr)_8rem]">
                 <DraftInput
                   disabled={disabled}
                   error={fieldErrors.system}
@@ -397,6 +404,8 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
                   placeholder="100"
                   value={draft.client}
                 />
+              </div>
+              <div className="flex justify-end">
                 <SapButton
                   disabled={disabled}
                   onClick={() => props.onManualChange(false)}
@@ -406,50 +415,77 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
                   Выбрать из каталога
                 </SapButton>
               </div>
-            )}
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      <SapSettingsRow
+        control={
+          <div className="w-full @min-[32rem]/sap-settings-row:w-72">
+            <SapInput
+              aria-label="Название профиля"
+              disabled={disabled}
+              invalid={Boolean(fieldErrors.label)}
+              onChange={(event) =>
+                props.onDraftChange({ ...draft, label: event.currentTarget.value })
+              }
+              value={draft.label}
+            />
+            {fieldErrors.label ? (
+              <p className="mt-1 text-destructive-foreground text-xs">{fieldErrors.label}</p>
+            ) : null}
           </div>
-        ) : null}
+        }
+        description="Отображается в списке профилей и панели SAP."
+        title="Название профиля"
+      />
 
-        <DraftInput
-          disabled={disabled}
-          error={fieldErrors.label}
-          label="Название профиля"
-          onChange={(value) => props.onDraftChange({ ...draft, label: value })}
-          value={draft.label}
-        />
+      <SapSettingsRow
+        control={
+          <div className="w-full @min-[32rem]/sap-settings-row:w-72">
+            <SapInput
+              aria-label="Пространства имён заказчика"
+              disabled={disabled}
+              invalid={Boolean(fieldErrors.namespaces)}
+              onChange={(event) => props.onNamespacesChange(event.currentTarget.value)}
+              placeholder="/ACME/, /CORP/"
+              value={editor.namespaces ?? original?.allowedNamespaces?.join(", ") ?? ""}
+            />
+            {fieldErrors.namespaces ? (
+              <p className="mt-1 text-destructive-foreground text-xs">{fieldErrors.namespaces}</p>
+            ) : null}
+          </div>
+        }
+        description="Пространства имён заказчика, которые разрешено менять, например /ACME/, /CORP/."
+        title="Пространства имён заказчика"
+      />
 
-        <SapField
-          error={fieldErrors.namespaces}
-          hint="Пространства имён заказчика, которые разрешено менять, например /ACME/, /CORP/."
-          label="Пространства имён заказчика"
-        >
-          <SapInput
-            aria-label="Пространства имён заказчика"
-            disabled={disabled}
-            invalid={Boolean(fieldErrors.namespaces)}
-            onChange={(event) => props.onNamespacesChange(event.currentTarget.value)}
-            placeholder="/ACME/, /CORP/"
-            value={editor.namespaces ?? original?.allowedNamespaces?.join(", ") ?? ""}
-          />
-        </SapField>
+      <SapSettingsRow
+        control={
+          <div className="w-full @min-[32rem]/sap-settings-row:w-72">
+            <SapSelect
+              ariaLabel="Источник реквизитов"
+              disabled={disabled}
+              onValueChange={(value) =>
+                props.onCredentialModeChange(value === "files" ? "files" : "stored")
+              }
+              options={credentialModes.map((mode) => ({
+                ...mode,
+                disabled: mode.value === "stored" && !effectiveStoredAllowed,
+              }))}
+              value={editor.credentialMode}
+            />
+          </div>
+        }
+        description="Способ хранения логина и пароля для этого профиля."
+        title="Источник реквизитов"
+      />
 
-        <SapField label="Источник реквизитов">
-          <SapSelect
-            ariaLabel="Источник реквизитов"
-            disabled={disabled}
-            onValueChange={(value) =>
-              props.onCredentialModeChange(value === "files" ? "files" : "stored")
-            }
-            options={credentialModes.map((mode) => ({
-              ...mode,
-              disabled: mode.value === "stored" && !effectiveStoredAllowed,
-            }))}
-            value={editor.credentialMode}
-          />
-        </SapField>
-
+      <div className="space-y-3 px-3 py-3.5 sm:px-4">
+        <div className="font-medium text-foreground text-sm">Реквизиты входа</div>
         {editor.credentialMode === "files" ? (
-          <div className="flex min-w-0 flex-col gap-2">
+          <div className="flex min-w-0 flex-col gap-2.5">
             <DraftInput
               disabled={disabled}
               error={fieldErrors.userFile}
@@ -471,26 +507,28 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
             </p>
           </div>
         ) : (
-          <div className="flex min-w-0 flex-col gap-2">
-            <DraftInput
-              autoComplete="username"
-              disabled={disabled}
-              error={fieldErrors.user}
-              label="Логин"
-              maxLength={256}
-              onChange={(value) => props.onLoginChange({ ...login, user: value })}
-              value={login.user}
-            />
-            <DraftInput
-              autoComplete="new-password"
-              disabled={disabled}
-              error={fieldErrors.password}
-              label="Пароль"
-              maxLength={4096}
-              onChange={(value) => props.onLoginChange({ ...login, password: value })}
-              type="password"
-              value={login.password}
-            />
+          <div className="flex min-w-0 flex-col gap-2.5">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <DraftInput
+                autoComplete="username"
+                disabled={disabled}
+                error={fieldErrors.user}
+                label="Логин"
+                maxLength={256}
+                onChange={(value) => props.onLoginChange({ ...login, user: value })}
+                value={login.user}
+              />
+              <DraftInput
+                autoComplete="new-password"
+                disabled={disabled}
+                error={fieldErrors.password}
+                label="Пароль"
+                maxLength={4096}
+                onChange={(value) => props.onLoginChange({ ...login, password: value })}
+                type="password"
+                value={login.password}
+              />
+            </div>
             {original?.credentialMode === "stored" ? (
               <p className="text-muted-foreground text-2xs">
                 Пароль уже сохранён. Заполните оба поля только для замены.
@@ -501,7 +539,7 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
 
         {prdFileFallbackBlocked ? (
           <SapAlert title="PRD и файл 0600 несовместимы" tone="danger">
-            Для PRD-профилей сохранение пароля в файл 0600 запрещено. Используйте OS Keyring,
+            Для PRD-профилей сохранение пароля в файл 0600 запрещено. Используйте хранилище T3Code,
             1Password или файлы реквизитов.
           </SapAlert>
         ) : saveNeedsStorage ? (
@@ -509,6 +547,7 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
             Выберите файлы реквизитов или включите разрешение на файл 0600 для не-PRD профилей.
           </SapAlert>
         ) : null}
+
         {!canKeepVerification ? (
           <p className="text-muted-foreground text-2xs">
             {changedCredentials || changedNamespace
@@ -516,7 +555,9 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
               : "Требуется повторная проверка чтения."}
           </p>
         ) : null}
+      </div>
 
+      <div className="px-3 py-3 sm:px-4">
         <SapCollapsible title="Git-проект профиля">
           <GitFields
             branchSearch={branchSearch}
@@ -531,68 +572,78 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
             snapshot={snapshot}
           />
         </SapCollapsible>
-
-        <div className="flex flex-wrap items-center justify-end gap-1.5">
-          <SapButton
-            disabled={disabled || saveNeedsStorage || testBusy}
-            loading={testBusy}
-            onClick={props.onTest}
-            size="sm"
-            variant="outline"
-          >
-            Проверить
-          </SapButton>
-          {testBusy ? (
-            <SapButton onClick={props.onCancelTest} size="sm" variant="ghost">
-              Отменить проверку
-            </SapButton>
-          ) : null}
-          <SapButton
-            disabled={cannotSave}
-            loading={disabled}
-            onClick={() => props.onSave(shouldVerify)}
-            size="sm"
-            variant="default"
-          >
-            <SaveIcon aria-hidden />
-            {shouldVerify ? "Проверить и сохранить" : "Сохранить"}
-          </SapButton>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {original ? (
-            <>
-              <SapButton
-                disabled={disabled || isDraftDirty(editor, login)}
-                onClick={props.onDuplicate}
-                size="xs"
-                variant="outline"
-              >
-                <CopyIcon aria-hidden />
-                Дублировать профиль
-              </SapButton>
-              <SapButton
-                disabled={disabled}
-                onClick={props.onDelete}
-                size="xs"
-                variant="destructive-outline"
-              >
-                <Trash2Icon aria-hidden />
-                Удалить профиль…
-              </SapButton>
-            </>
-          ) : null}
-        </div>
-        {editor.tested ? (
-          <p className="text-success-foreground text-xs">Чтение подтверждено.</p>
-        ) : original ? (
-          <p className="text-muted-foreground text-2xs">
-            {canKeepVerification ? "Чтение подтверждено ранее." : "Требуется проверка."}
-          </p>
-        ) : null}
-        <p className="text-muted-foreground text-2xs">
-          Таймаут запросов настраивается в разделе адаптера, максимум {maxTimeoutSeconds} с.
-        </p>
       </div>
-    </SapCard>
+
+      <div className="space-y-2.5 px-3 py-3 sm:px-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {original ? (
+              <>
+                <SapButton
+                  disabled={disabled || isDraftDirty(editor, login)}
+                  onClick={props.onDuplicate}
+                  size="xs"
+                  variant="outline"
+                >
+                  <CopyIcon aria-hidden />
+                  Дублировать профиль
+                </SapButton>
+                <SapButton
+                  disabled={disabled}
+                  onClick={props.onDelete}
+                  size="xs"
+                  variant="destructive-outline"
+                >
+                  <Trash2Icon aria-hidden />
+                  Удалить профиль…
+                </SapButton>
+              </>
+            ) : null}
+          </div>
+
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            <SapButton
+              disabled={disabled || saveNeedsStorage || testBusy}
+              loading={testBusy}
+              onClick={props.onTest}
+              size="sm"
+              variant="outline"
+            >
+              Проверить
+            </SapButton>
+            {testBusy ? (
+              <SapButton onClick={props.onCancelTest} size="sm" variant="ghost">
+                Отменить проверку
+              </SapButton>
+            ) : null}
+            <SapButton
+              disabled={cannotSave}
+              loading={disabled}
+              onClick={() => props.onSave(shouldVerify)}
+              size="sm"
+              variant="default"
+            >
+              <SaveIcon aria-hidden />
+              {shouldVerify ? "Проверить и сохранить" : "Сохранить"}
+            </SapButton>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {editor.tested ? (
+            <p className="text-success-foreground text-xs">Чтение подтверждено.</p>
+          ) : original ? (
+            <p className="text-muted-foreground text-2xs">
+              {canKeepVerification ? "Чтение подтверждено ранее." : "Требуется проверка."}
+            </p>
+          ) : (
+            <span />
+          )}
+          <p className="text-muted-foreground text-2xs">
+            Таймаут запросов настраивается в разделе адаптера, максимум {maxTimeoutSeconds} с.
+          </p>
+        </div>
+      </div>
+    </SapSettingsSection>
   );
 }

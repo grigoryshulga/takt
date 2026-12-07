@@ -1,7 +1,7 @@
 import { ChevronsDownUpIcon, ChevronsUpDownIcon, FileIcon, FilterXIcon } from "lucide-react";
 import type { DiffFileEntry } from "../core/models";
 import { SapBadge } from "../core/ui/SapBadge";
-import { SapButton, SapIconButton } from "../core/ui/SapButton";
+import { SapIconButton } from "../core/ui/SapButton";
 import { SapInput } from "../core/ui/SapInput";
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { cn } from "../core/ui/cn";
@@ -49,14 +49,14 @@ export function SapDiffFileSidebar({
   return (
     <aside
       className={cn(
-        "flex min-h-0 w-60 shrink-0 flex-col gap-1 border-border/64 border-r bg-card/40",
+        "flex min-h-0 w-56 shrink-0 flex-col border-border/60 border-r bg-background",
         className,
       )}
     >
-      <div className="flex items-center gap-1 px-2 pt-2">
-        <span className="min-w-0 flex-1 truncate font-medium text-xs">
+      <div className="flex shrink-0 items-center gap-1 border-border/60 border-b px-2.5 py-1.5">
+        <span className="min-w-0 flex-1 truncate font-medium text-xs text-foreground">
           Файлы{" "}
-          <span className="text-muted-foreground tabular-nums">
+          <span className="font-mono text-2xs text-muted-foreground tabular-nums">
             {files.length}/{total}
           </span>
         </span>
@@ -75,16 +75,17 @@ export function SapDiffFileSidebar({
           size="icon-sm"
         />
       </div>
-      <div className="px-2">
+      <div className="shrink-0 border-border/50 border-b px-2 py-1.5">
         <SapInput
           aria-label="Фильтр файлов"
+          className="h-7 rounded-md px-2 text-xs sm:h-7"
           onChange={(event) => onFilterChange(event.currentTarget.value)}
           placeholder="Фильтр файлов"
           type="search"
           value={filter}
         />
       </div>
-      <ul className="min-h-0 flex-1 overflow-y-auto px-1 pb-2">
+      <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1">
         {files.length === 0 ? (
           <li className="px-2 py-3 text-muted-foreground text-xs">Файлы не найдены.</li>
         ) : (
@@ -96,13 +97,13 @@ export function SapDiffFileSidebar({
               <li className="min-w-0" key={file.path}>
                 <div
                   className={cn(
-                    "flex min-w-0 items-center gap-1 rounded-md px-1",
-                    selected ? "bg-accent" : "hover:bg-accent/60",
+                    "flex min-w-0 items-center gap-1 rounded-md px-2 py-1 transition-colors",
+                    selected ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
                   )}
                 >
                   <button
                     aria-current={selected ? "true" : undefined}
-                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     onClick={() => onSelect(file.path)}
                     type="button"
                   >
@@ -114,22 +115,27 @@ export function SapDiffFileSidebar({
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="flex min-w-0 items-center gap-1">
                         {file.stepIndex ? (
-                          <span className="shrink-0 text-muted-foreground text-2xs tabular-nums">
+                          <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
                             #{file.stepIndex}
                           </span>
                         ) : null}
-                        <span className="min-w-0 truncate font-medium text-xs">{title}</span>
-                      </span>
-                      <span className="flex min-w-0 items-center gap-1 text-muted-foreground text-2xs">
-                        <span className="min-w-0 truncate">{file.path}</span>
-                        <span className="shrink-0 text-2xs">
-                          {statusLabels[file.status] ?? file.status}
+                        <span
+                          className={cn(
+                            "min-w-0 truncate font-medium text-xs",
+                            file.object && "font-mono",
+                          )}
+                        >
+                          {title}
                         </span>
                       </span>
+                      <span className="flex min-w-0 items-center gap-1 text-2xs text-muted-foreground">
+                        <span className="min-w-0 truncate font-mono">{file.path}</span>
+                        <span className="shrink-0">{statusLabels[file.status] ?? file.status}</span>
+                      </span>
                     </span>
-                    <span className="flex shrink-0 items-center gap-1 tabular-nums">
-                      <span className="text-success-foreground text-2xs">+{file.added}</span>
-                      <span className="text-error-foreground text-2xs">-{file.deleted}</span>
+                    <span className="flex shrink-0 items-center gap-1 font-mono text-2xs tabular-nums">
+                      <span className="text-success-foreground">+{file.added}</span>
+                      <span className="text-error-foreground">-{file.deleted}</span>
                     </span>
                   </button>
                   <button
@@ -143,7 +149,7 @@ export function SapDiffFileSidebar({
                   </button>
                 </div>
                 {file.after ? (
-                  <div className="pl-7">
+                  <div className="pt-0.5 pl-7">
                     <SapBadge size="sm" variant="warning">
                       {file.after}
                     </SapBadge>
@@ -154,18 +160,6 @@ export function SapDiffFileSidebar({
           })
         )}
       </ul>
-      {files.length > 0 ? (
-        <div className="shrink-0 border-border/64 border-t p-1.5">
-          <SapButton
-            className="w-full"
-            onClick={() => onCollapseAll(!allCollapsed)}
-            size="xs"
-            variant="ghost"
-          >
-            {allCollapsed ? "Развернуть все" : "Свернуть все"}
-          </SapButton>
-        </div>
-      ) : null}
     </aside>
   );
 }

@@ -247,144 +247,178 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
   }
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 p-2">
-      <div className="flex min-w-0 items-center gap-1.5">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-border/60 border-b bg-background px-2.5 py-1.5">
         <DatabaseIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 truncate font-mono font-semibold text-xs">
           {snapshot.title || snapshot.tableName}
         </span>
-        <SapBadge variant="outline">{describeKind(snapshot.kind ?? snapshot.mode)}</SapBadge>
-        <span className="min-w-0 flex-1 truncate text-muted-foreground text-2xs">
-          {snapshot.description ?? ""}
-        </span>
-        {effectiveMode === "struct" ? null : (
-          <SapIconButton
-            icon={RefreshCwIcon}
-            label="Обновить выборку"
-            onClick={() => void runQuery()}
-            size="icon-sm"
-          />
-        )}
-      </div>
+        <SapBadge size="sm" variant="outline">
+          {describeKind(snapshot.kind ?? snapshot.mode)}
+        </SapBadge>
+        {snapshot.description ? (
+          <span className="hidden min-w-0 max-w-44 truncate text-muted-foreground text-2xs sm:inline">
+            {snapshot.description}
+          </span>
+        ) : null}
 
-      <div className="flex min-w-0 items-center gap-1">
-        {structureOnly ? null : (
-          <SapButton
+        <div
+          aria-label="Режим таблицы SAP"
+          className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-input/40 p-0.5"
+          role="tablist"
+        >
+          {structureOnly ? null : (
+            <button
+              aria-selected={effectiveMode === "data"}
+              className={`inline-flex h-6 cursor-pointer items-center rounded-md px-2 font-medium text-2xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+                effectiveMode === "data"
+                  ? "bg-background text-foreground shadow-xs/10 dark:bg-input/72"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+              onClick={() => {
+                setMode("data");
+                setSelected(null);
+              }}
+              role="tab"
+              type="button"
+            >
+              Данные
+            </button>
+          )}
+          <button
+            aria-selected={effectiveMode === "struct"}
+            className={`inline-flex h-6 cursor-pointer items-center rounded-md px-2 font-medium text-2xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+              effectiveMode === "struct"
+                ? "bg-background text-foreground shadow-xs/10 dark:bg-input/72"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
             onClick={() => {
-              setMode("data");
+              setMode("struct");
               setSelected(null);
             }}
-            size="xs"
-            variant={effectiveMode === "data" ? "secondary" : "ghost"}
+            role="tab"
+            type="button"
           >
-            Данные
+            Структура
+          </button>
+        </div>
+
+        <div className="ml-auto flex shrink-0 flex-wrap items-center gap-1">
+          {effectiveMode === "struct" ? null : (
+            <>
+              <SapButton onClick={keysOnly} size="xs" variant="ghost">
+                <KeyRoundIcon aria-hidden />
+                Только ключи
+              </SapButton>
+              <ColumnsPopover
+                columns={columns}
+                fields={fields}
+                onOpenChange={setColumnsOpen}
+                onToggle={toggleColumn}
+                open={columnsOpen}
+              />
+            </>
+          )}
+          <SapButton onClick={exportCsv} size="xs" variant="ghost">
+            <DownloadIcon aria-hidden />
+            CSV
           </SapButton>
-        )}
-        <SapButton
-          onClick={() => {
-            setMode("struct");
-            setSelected(null);
-          }}
-          size="xs"
-          variant={effectiveMode === "struct" ? "secondary" : "ghost"}
-        >
-          Структура
-        </SapButton>
-        <span className="min-w-0 flex-1" />
-        {effectiveMode === "struct" ? null : (
-          <SapButton onClick={keysOnly} size="xs" variant="ghost">
-            <KeyRoundIcon aria-hidden />
-            Только ключи
+          <SapButton onClick={exportJson} size="xs" variant="ghost">
+            <BracesIcon aria-hidden />
+            JSON
           </SapButton>
-        )}
-        <SapButton onClick={exportCsv} size="xs" variant="ghost">
-          <DownloadIcon aria-hidden />
-          CSV
-        </SapButton>
-        <SapButton onClick={exportJson} size="xs" variant="ghost">
-          <BracesIcon aria-hidden />
-          JSON
-        </SapButton>
+          {effectiveMode === "struct" ? null : (
+            <SapIconButton
+              icon={RefreshCwIcon}
+              label="Обновить выборку"
+              onClick={() => void runQuery()}
+              size="icon-sm"
+            />
+          )}
+        </div>
       </div>
 
-      {effectiveMode === "data" ? (
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <SapInput
-            aria-label="WHERE условие"
-            className="min-w-0 flex-1 font-mono"
-            onChange={(event) => setWhere(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter") return;
-              event.preventDefault();
-              void runQuery();
-            }}
-            placeholder="WHERE, например MANDT = '100'"
-            value={where}
+      <div className="flex shrink-0 flex-col gap-1.5 border-border/60 border-b bg-muted/20 px-2.5 py-1.5">
+        {effectiveMode === "data" ? (
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <SapInput
+              aria-label="WHERE условие"
+              className="h-7 min-w-0 flex-1 rounded-md font-mono text-xs sm:h-7"
+              onChange={(event) => setWhere(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                void runQuery();
+              }}
+              placeholder="WHERE, например MANDT = '100'"
+              value={where}
+            />
+            <SapSelect
+              ariaLabel="Лимит строк"
+              className="w-28"
+              onValueChange={(value) => {
+                const next = Number(value);
+                setLimit(next);
+                void runQuery({ maxRows: next });
+              }}
+              options={limitOptions()}
+              value={String(limit)}
+            />
+            <SapButton
+              disabled={pending}
+              onClick={() => void runQuery()}
+              size="sm"
+              variant="default"
+            >
+              Выполнить
+            </SapButton>
+          </div>
+        ) : null}
+
+        <div className="flex min-w-0 items-center gap-1.5">
+          <SapSearchInput
+            aria-label={effectiveMode === "struct" ? "Фильтр полей" : "Фильтр строк"}
+            className="h-7 rounded-md text-xs sm:h-7"
+            onChange={(event) => setFilter(event.currentTarget.value)}
+            placeholder={effectiveMode === "struct" ? "Фильтр полей" : "Фильтр строк"}
+            value={filter}
           />
-          <SapSelect
-            ariaLabel="Лимит строк"
-            className="w-28"
-            onValueChange={(value) => {
-              const next = Number(value);
-              setLimit(next);
-              void runQuery({ maxRows: next });
-            }}
-            options={limitOptions()}
-            value={String(limit)}
-          />
-          <SapButton disabled={pending} onClick={() => void runQuery()} size="sm" variant="default">
-            Выполнить
-          </SapButton>
+        </div>
+      </div>
+
+      {tooLargeHint(snapshot) || notice || error || pending ? (
+        <div className="flex shrink-0 flex-col gap-1.5 px-2.5 pt-2">
+          {tooLargeHint(snapshot) ? (
+            <SapAlert title="Выборка ограничена" tone="warning">
+              Ответ SAP слишком велик. Ограничьте список столбцов или лимит строк.
+            </SapAlert>
+          ) : null}
+
+          {notice ? (
+            <SapAlert title="Внимание" tone="warning">
+              {notice}
+            </SapAlert>
+          ) : null}
+
+          {error ? (
+            <SapAlert
+              action={
+                <SapButton onClick={() => void runQuery()} size="xs" variant="outline">
+                  Повторить
+                </SapButton>
+              }
+              title="Не удалось загрузить таблицу"
+              tone="danger"
+            >
+              {error}
+            </SapAlert>
+          ) : null}
+
+          {pending ? <SapSkeleton className="h-3 w-44" label="Загружаем выборку SAP" /> : null}
         </div>
       ) : null}
 
-      <div className="flex min-w-0 items-center gap-1.5">
-        <SapSearchInput
-          aria-label={effectiveMode === "struct" ? "Фильтр полей" : "Фильтр строк"}
-          onChange={(event) => setFilter(event.currentTarget.value)}
-          placeholder={effectiveMode === "struct" ? "Фильтр полей" : "Фильтр строк"}
-          value={filter}
-        />
-        {effectiveMode === "data" ? (
-          <ColumnsPopover
-            columns={columns}
-            fields={fields}
-            onOpenChange={setColumnsOpen}
-            onToggle={toggleColumn}
-            open={columnsOpen}
-          />
-        ) : null}
-      </div>
-
-      {tooLargeHint(snapshot) ? (
-        <SapAlert title="Выборка ограничена" tone="warning">
-          Ответ SAP слишком велик. Ограничьте список столбцов или лимит строк.
-        </SapAlert>
-      ) : null}
-
-      {notice ? (
-        <SapAlert title="Внимание" tone="warning">
-          {notice}
-        </SapAlert>
-      ) : null}
-
-      {error ? (
-        <SapAlert
-          action={
-            <SapButton onClick={() => void runQuery()} size="xs" variant="outline">
-              Повторить
-            </SapButton>
-          }
-          title="Не удалось загрузить таблицу"
-          tone="danger"
-        >
-          {error}
-        </SapAlert>
-      ) : null}
-
-      {pending ? <SapSkeleton className="h-3 w-44" label="Загружаем выборку SAP" /> : null}
-
-      <div className="flex min-h-0 min-w-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {effectiveMode === "struct" ? (
           <TableStructureGrid filter={filter} snapshot={snapshot} />
         ) : (

@@ -38,7 +38,7 @@ export function SapPagination({
         aria-label="Предыдущая страница"
         disabled={safePage <= 0}
         onClick={() => onPageChange(safePage - 1)}
-        size="xs"
+        size="icon-sm"
         variant="ghost"
       >
         <ChevronLeftIcon aria-hidden />
@@ -50,7 +50,7 @@ export function SapPagination({
         aria-label="Следующая страница"
         disabled={safePage >= safePageCount - 1}
         onClick={() => onPageChange(safePage + 1)}
-        size="xs"
+        size="icon-sm"
         variant="ghost"
       >
         <ChevronRightIcon aria-hidden />

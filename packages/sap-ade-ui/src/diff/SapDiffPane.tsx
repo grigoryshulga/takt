@@ -1,12 +1,18 @@
 import { GitCompareArrowsIcon } from "lucide-react";
-import { useCallback, useMemo, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+} from "react";
 import type { SapDiffPaneProps } from "../core/laneContracts";
 import type { DiffFileEntry } from "../core/models";
+import type { SapOperationProgressEvent } from "../core/sapRpcTypes";
 import { SapAlert } from "../core/ui/SapAlert";
-import { SapBadge } from "../core/ui/SapBadge";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { downloadTextFile } from "../core/ui/fileActions";
-import { cn } from "../core/ui/cn";
 import { SapDiffApprovalBar } from "./SapDiffApprovalBar";
 import { SapDiffCodeView } from "./SapDiffCodeView";
 import { SapDiffFileSidebar } from "./SapDiffFileSidebar";
@@ -58,7 +64,7 @@ export function SapDiffPane(props: SapDiffPaneProps) {
 
   if (!props.payload) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col" hidden={!props.visible}>
+      <div className="flex min-h-0 flex-1 flex-col bg-background" hidden={!props.visible}>
         <SapEmptyState
           description="Откройте сравнение из дерева объектов, операций или подтверждений."
           icon={GitCompareArrowsIcon}
@@ -70,7 +76,10 @@ export function SapDiffPane(props: SapDiffPaneProps) {
 
   if (!parsedState || parsedState.error || !parsedState.parsed) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col gap-2 p-2" hidden={!props.visible}>
+      <div
+        className="flex min-h-0 flex-1 flex-col gap-2 bg-background p-2.5"
+        hidden={!props.visible}
+      >
         <SapAlert title="Снимок сравнения недоступен" tone="danger">
           {parsedState?.error ?? "Не удалось прочитать снимок сравнения."}
         </SapAlert>
@@ -84,7 +93,7 @@ export function SapDiffPane(props: SapDiffPaneProps) {
     `${props.payload.viewId ?? "none"}:${identity?.token ?? "none"}:${identity?.reviewDigest ?? ""}:${props.payload.rawText}`;
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col" hidden={!props.visible}>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" hidden={!props.visible}>
       <DiffWorkspace
         client={props.client}
         key={key}
@@ -116,14 +125,33 @@ function DiffWorkspace({
   const [wrap, setWrap] = useState(false);
   const [lineNumbers, setLineNumbers] = useState(true);
   const [expandContext, setExpandContext] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [fileFilter, setFileFilter] = useState("");
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [collapsedPaths, setCollapsedPaths] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [activeHunk, setActiveHunk] = useState(0);
+  const [liveProgress, setLiveProgress] = useState<SapOperationProgressEvent | null>(null);
   const narrow = useSyncExternalStore(subscribeNarrow, getNarrowSnapshot, () => false);
   const effectiveLayout = narrow ? "unified" : layout;
   const provenance = useDiffProvenance({ client, nav, onDecisionSettled, parsed, workspaceId });
+  const approvalId = parsed.approval?.id;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- streams live SAP operation progress for the active diff approval snapshot
+  useEffect(() => {
+    if (!approvalId) return;
+    return client.subscribeEvents((event) => {
+      if (
+        event.topic !== "sap.operations.progress" ||
+        event.workspaceId !== workspaceId ||
+        event.planId !== approvalId
+      ) {
+        return;
+      }
+      setLiveProgress(event.phase === "settled" && event.state !== "submitting" ? null : event);
+    });
+  }, [approvalId, client, workspaceId]);
 
   const matchingFiles = useMemo(
     () => parsed.files.filter((file) => fileMatchesQuery(file.entry, fileFilter)),
@@ -153,6 +181,17 @@ function DiffWorkspace({
     if (!term) return 0;
     return parsed.rawText.toLocaleLowerCase().split(term.toLocaleLowerCase()).length - 1;
   }, [parsed.rawText, query]);
+  const totals = useMemo(
+    () =>
+      parsed.files.reduce(
+        (acc, file) => ({
+          added: acc.added + file.entry.added,
+          deleted: acc.deleted + file.entry.deleted,
+        }),
+        { added: 0, deleted: 0 },
+      ),
+    [parsed.files],
+  );
   const selected =
     selectedPath && matchingFiles.some((file) => file.entry.path === selectedPath)
       ? selectedPath
@@ -178,12 +217,13 @@ function DiffWorkspace({
   );
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (isTypingTarget(event.target)) return;
     if ((event.metaKey || event.ctrlKey) && event.key.toLocaleLowerCase() === "f") {
       event.preventDefault();
-      document.getElementById("sap-diff-find")?.focus();
+      setFindOpen(true);
+      requestAnimationFrame(() => document.getElementById("sap-diff-find")?.focus());
       return;
     }
+    if (isTypingTarget(event.target)) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const key = event.key.toLocaleLowerCase();
     if (key === "j" && activeBlock < blocks.length - 1) {
@@ -200,6 +240,21 @@ function DiffWorkspace({
     [parsed.document.target?.type, parsed.document.target?.name].filter(Boolean).join(" ") ||
     "Diff SAP";
   const tone = parsed.approval?.environmentTone ?? "neutral";
+  const hasMultipleFiles = parsed.files.length > 1;
+  const progressObject = [liveProgress?.objectType, liveProgress?.objectName]
+    .filter(Boolean)
+    .join(" ");
+  const progressLabel =
+    liveProgress?.state === "submitting"
+      ? [
+          liveProgress.totalSteps > 1
+            ? `Шаг ${Math.min(liveProgress.totalSteps, liveProgress.stepIndex + 1)} из ${liveProgress.totalSteps}`
+            : "Выполняется загрузка в SAP…",
+          progressObject,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : undefined;
 
   return (
     <div
@@ -207,64 +262,16 @@ function DiffWorkspace({
       onKeyDown={handleKeyDown}
       tabIndex={0}
     >
-      <div className="flex shrink-0 items-center gap-1.5 border-border/64 border-b px-2 py-1.5">
-        <GitCompareArrowsIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate font-semibold text-xs">{title}</span>
-        <SapBadge
-          variant={
-            tone === "prd"
-              ? "error"
-              : tone === "qas"
-                ? "warning"
-                : tone === "dev"
-                  ? "success"
-                  : "outline"
-          }
-        >
-          {tone === "neutral" ? "SAP" : tone.toUpperCase()}
-        </SapBadge>
-        {parsed.files.length > 1 ? (
-          <SapBadge variant="outline">{parsed.files.length} файлов</SapBadge>
-        ) : null}
-      </div>
-
-      {parsed.approval ? (
-        <SapDiffApprovalBar
-          approval={parsed.approval}
-          busy={provenance.busy}
-          gate={provenance.gate}
-          message={provenance.message}
-          onApprove={provenance.approve}
-          onReject={provenance.reject}
-          outcome={provenance.outcome}
-          stale={provenance.stale}
-          uncertain={provenance.uncertain}
-        />
-      ) : (
-        <div className="shrink-0 px-2 pt-2">
-          <SapAlert tone="info">Сравнение доступно только для просмотра.</SapAlert>
-        </div>
-      )}
-
-      {parsed.document.warnings.length > 0 ? (
-        <div className="shrink-0 px-2 pt-2">
-          <SapAlert title="Предупреждения сравнения" tone="warning">
-            <ul className="list-disc pl-4">
-              {parsed.document.warnings.map((warning) => (
-                <li key={warning}>{warning}</li>
-              ))}
-            </ul>
-          </SapAlert>
-        </div>
-      ) : null}
-
       <SapDiffToolbar
         activeHunk={activeBlock}
         busy={provenance.busy || provenance.sourceBusy !== null}
         canOpenSource={Boolean(parsed.identity && parsed.document.path)}
         canRefresh={Boolean(parsed.identity)}
+        canToggleSidebar={hasMultipleFiles}
+        environmentTone={tone}
         expandContext={expandContext}
         fileCount={matchingFiles.length}
+        findOpen={findOpen}
         hunkCount={blocks.length}
         layout={effectiveLayout}
         lineNumbers={lineNumbers}
@@ -278,6 +285,7 @@ function DiffWorkspace({
             text: parsed.document.patch,
           });
         }}
+        onFindOpenChange={setFindOpen}
         onLayoutChange={setLayout}
         onLineNumbersChange={setLineNumbers}
         onNextHunk={() => goToBlock(Math.min(activeBlock + 1, blocks.length - 1))}
@@ -285,13 +293,44 @@ function DiffWorkspace({
         onPreviousHunk={() => goToBlock(Math.max(activeBlock - 1, 0))}
         onQueryChange={setQuery}
         onRefresh={provenance.refresh}
+        onSidebarOpenChange={setSidebarOpen}
         onWrapChange={setWrap}
         query={query}
+        sidebarOpen={sidebarOpen}
+        title={title}
+        totalAdded={totals.added}
+        totalDeleted={totals.deleted}
         wrap={wrap}
       />
 
+      {!parsed.approval ? (
+        <div
+          className="shrink-0 border-border/60 border-b bg-muted/30 px-3 py-1 text-2xs text-muted-foreground"
+          role="status"
+        >
+          Сравнение доступно только для просмотра.
+        </div>
+      ) : null}
+
+      {parsed.document.warnings.length > 0 ? (
+        <div
+          className="shrink-0 border-warning/25 border-b bg-warning-surface px-3 py-1.5 text-2xs text-warning-foreground"
+          role="alert"
+        >
+          {parsed.document.warnings.length === 1 ? (
+            <span>{parsed.document.warnings[0]}</span>
+          ) : (
+            <ul className="list-disc space-y-0.5 pl-4">
+              {parsed.document.warnings.map((warning) => (
+                <li key={warning}>{warning}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : null}
+
       <div className="flex min-h-0 min-w-0 flex-1">
-        {parsed.files.length > 1 ? (
+        {hasMultipleFiles && sidebarOpen ? (
           <SapDiffFileSidebar
             collapsedPaths={collapsedPaths}
             files={matchingFiles.map((file) => file.entry)}
@@ -329,7 +368,6 @@ function DiffWorkspace({
           />
         ) : null}
         <SapDiffCodeView
-          className={cn(parsed.files.length > 1 ? "pl-2" : undefined)}
           expandContext={expandContext}
           files={parsed.files.map((file) => ({ fileDiff: file.metadata, path: file.entry.path }))}
           hiddenPaths={hiddenPaths}
@@ -341,6 +379,23 @@ function DiffWorkspace({
           wrap={wrap}
         />
       </div>
+
+      {parsed.approval ? (
+        <SapDiffApprovalBar
+          approval={parsed.approval}
+          busy={provenance.busy}
+          gate={provenance.gate}
+          message={provenance.message}
+          onApprove={provenance.approve}
+          onReject={provenance.reject}
+          outcome={provenance.outcome}
+          progressLabel={progressLabel}
+          progressPct={liveProgress?.state === "submitting" ? liveProgress.pct : undefined}
+          stale={provenance.stale}
+          status={provenance.status}
+          uncertain={provenance.uncertain}
+        />
+      ) : null}
     </div>
   );
 }

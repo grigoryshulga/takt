@@ -7,7 +7,7 @@ import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
-import { SapInput } from "../core/ui/SapInput";
+import { SapInput, SapSearchInput } from "../core/ui/SapInput";
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapPagination } from "../core/ui/SapPagination";
 import { SapSelect } from "../core/ui/SapSelect";
@@ -199,14 +199,16 @@ function DefinitionBody({
   };
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
-      <div className="flex min-w-0 items-center gap-1.5">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="flex shrink-0 min-w-0 items-center gap-1.5 border-border/60 border-b bg-background px-2.5 py-1.5">
         <SapButton onClick={onClose} size="xs" variant="ghost">
           <ArrowLeftIcon aria-hidden />
           Назад
         </SapButton>
         <SapObjectIcon type={details?.type ?? objectType} />
-        <SapBadge variant="outline">{details?.type ?? objectType}</SapBadge>
+        <SapBadge className="font-mono" size="sm" variant="outline">
+          {details?.type ?? objectType}
+        </SapBadge>
         <span className="min-w-0 truncate font-mono font-semibold text-xs">{objectName}</span>
         <span className="min-w-0 flex-1 truncate text-muted-foreground text-2xs">{typeName}</span>
         <SapButton
@@ -219,278 +221,289 @@ function DefinitionBody({
         </SapButton>
       </div>
 
-      {details?.description ? (
-        <p className="text-muted-foreground text-xs">{details.description}</p>
-      ) : null}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden p-2.5">
+        {details?.description ? (
+          <p className="text-muted-foreground text-xs">{details.description}</p>
+        ) : null}
 
-      {isMessageClass ? (
-        <div className="flex min-w-0 flex-wrap items-end gap-2">
-          <SapSelect
-            ariaLabel="Язык сообщений"
-            className="w-44"
-            onValueChange={(value) => {
-              if (value === "custom") {
-                setLanguageMode("custom");
-                return;
-              }
-              setLanguageMode(value);
-              setOffset(0);
-              onLanguageChange(value);
-            }}
-            options={languageOptions}
-            value={languageMode}
-          />
-          {languageMode === "custom" ? (
-            <>
-              <SapInput
-                aria-label="Код языка SAP"
-                className="w-20"
-                maxLength={1}
-                onChange={(event) => setLanguageDraft(event.currentTarget.value.toUpperCase())}
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter") return;
-                  event.preventDefault();
-                  submitLanguage();
-                }}
-                placeholder="E"
-                value={languageDraft}
-              />
-              <SapButton
-                disabled={!draftValid}
-                onClick={submitLanguage}
-                size="sm"
-                variant="outline"
-              >
-                Загрузить сообщения
-              </SapButton>
-            </>
-          ) : null}
-        </div>
-      ) : null}
-
-      {pending ? <SapSkeleton className="h-3 w-44" label="Читаем определение из SAP" /> : null}
-
-      {error ? (
-        <SapAlert
-          action={
-            <SapButton onClick={onReload} size="xs" variant="outline">
-              Повторить
-            </SapButton>
-          }
-          title="Не удалось прочитать объект"
-          tone="danger"
-        >
-          {error}
-        </SapAlert>
-      ) : null}
-
-      {details && (isMessageClass ? messages.length > 0 : fields.length > 0 || rows.length > 0) ? (
-        <SapInput
-          aria-label={
-            isMessageClass
-              ? "Поиск по сообщениям"
-              : hasRows
-                ? "Поиск по значениям"
-                : "Поиск по полям"
-          }
-          onChange={(event) => {
-            setFilter(event.currentTarget.value);
-            setOffset(0);
-          }}
-          placeholder={
-            isMessageClass
-              ? "Поиск по сообщениям"
-              : hasRows
-                ? "Поиск по значениям"
-                : "Поиск по полям"
-          }
-          type="search"
-          value={filter}
-        />
-      ) : null}
-
-      {hasFields || hasRows ? (
-        <div className="flex min-w-0 items-center justify-end gap-1">
-          <SapButton
-            onClick={() => setLayout(layout === "table" ? "kv" : "table")}
-            size="xs"
-            variant="ghost"
-          >
-            {layout === "table" ? "Ключ-значение" : "Таблица"}
-          </SapButton>
-        </div>
-      ) : null}
-
-      <div className="min-h-0 min-w-0 flex-1 overflow-auto scrollbar-gutter-both">
         {isMessageClass ? (
-          visibleMessages.length > 0 ? (
-            <div className="flex min-w-0 flex-col gap-1">
-              {visibleMessages.map((message) => (
-                <div className="flex min-w-0 items-baseline gap-2" key={message.number}>
-                  <span className="shrink-0 font-mono font-semibold text-xs">{message.number}</span>
-                  <span className="min-w-0 text-xs">{message.text}</span>
-                </div>
-              ))}
-            </div>
+          <div className="flex min-w-0 flex-wrap items-end gap-2">
+            <SapSelect
+              ariaLabel="Язык сообщений"
+              className="w-44"
+              onValueChange={(value) => {
+                if (value === "custom") {
+                  setLanguageMode("custom");
+                  return;
+                }
+                setLanguageMode(value);
+                setOffset(0);
+                onLanguageChange(value);
+              }}
+              options={languageOptions}
+              value={languageMode}
+            />
+            {languageMode === "custom" ? (
+              <>
+                <SapInput
+                  aria-label="Код языка SAP"
+                  className="w-20"
+                  maxLength={1}
+                  onChange={(event) => setLanguageDraft(event.currentTarget.value.toUpperCase())}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter") return;
+                    event.preventDefault();
+                    submitLanguage();
+                  }}
+                  placeholder="E"
+                  value={languageDraft}
+                />
+                <SapButton
+                  disabled={!draftValid}
+                  onClick={submitLanguage}
+                  size="sm"
+                  variant="outline"
+                >
+                  Загрузить сообщения
+                </SapButton>
+              </>
+            ) : null}
+          </div>
+        ) : null}
+
+        {pending ? <SapSkeleton className="h-3 w-44" label="Читаем определение из SAP" /> : null}
+
+        {error ? (
+          <SapAlert
+            action={
+              <SapButton onClick={onReload} size="xs" variant="outline">
+                Повторить
+              </SapButton>
+            }
+            title="Не удалось прочитать объект"
+            tone="danger"
+          >
+            {error}
+          </SapAlert>
+        ) : null}
+
+        {details &&
+        (isMessageClass ? messages.length > 0 : fields.length > 0 || rows.length > 0) ? (
+          <SapSearchInput
+            aria-label={
+              isMessageClass
+                ? "Поиск по сообщениям"
+                : hasRows
+                  ? "Поиск по значениям"
+                  : "Поиск по полям"
+            }
+            className="h-7 rounded-md text-xs sm:h-7"
+            onChange={(event) => {
+              setFilter(event.currentTarget.value);
+              setOffset(0);
+            }}
+            placeholder={
+              isMessageClass
+                ? "Поиск по сообщениям"
+                : hasRows
+                  ? "Поиск по значениям"
+                  : "Поиск по полям"
+            }
+            value={filter}
+          />
+        ) : null}
+
+        {hasFields || hasRows ? (
+          <div className="flex min-w-0 items-center justify-end gap-1">
+            <SapButton
+              onClick={() => setLayout(layout === "table" ? "kv" : "table")}
+              size="xs"
+              variant="ghost"
+            >
+              {layout === "table" ? "Ключ-значение" : "Таблица"}
+            </SapButton>
+          </div>
+        ) : null}
+
+        <div className="min-h-0 min-w-0 flex-1 overflow-auto scrollbar-gutter-both">
+          {isMessageClass ? (
+            visibleMessages.length > 0 ? (
+              <div className="flex min-w-0 flex-col gap-1">
+                {visibleMessages.map((message) => (
+                  <div className="flex min-w-0 items-baseline gap-2" key={message.number}>
+                    <span className="shrink-0 font-mono font-semibold text-xs">
+                      {message.number}
+                    </span>
+                    <span className="min-w-0 text-xs">{message.text}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <SapEmptyState
+                compact
+                description={
+                  details
+                    ? "На выбранном языке сообщений нет."
+                    : "Определение класса сообщений ещё не загружено."
+                }
+                icon={InfoIcon}
+                title="Сообщений нет"
+              />
+            )
+          ) : hasFields ? (
+            visibleFields.length === 0 ? (
+              <SapEmptyState
+                compact
+                description="Фильтр не нашёл полей в определении объекта."
+                title="Полей нет"
+              />
+            ) : layout === "table" ? (
+              <table className="w-full caption-bottom border-collapse text-xs">
+                <thead className="sticky top-0 border-border/60 border-b bg-background/95 text-left text-muted-foreground text-2xs backdrop-blur-xs">
+                  <tr>
+                    <th className="h-8 px-2 font-medium">Поле</th>
+                    <th className="h-8 px-2 font-medium">Тип</th>
+                    <th className="h-8 px-2 font-medium">Домен</th>
+                    <th className="h-8 px-2 font-medium">Описание</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleFields.map((field) => (
+                    <tr
+                      className="border-border/50 border-b transition-colors last:border-b-0 hover:bg-muted/50"
+                      key={field.fieldname}
+                    >
+                      <td className="px-2 py-1.5 font-mono">
+                        {field.keyflag === "X" ? (
+                          <span aria-label="Ключевое поле" className="mr-1 text-warning-foreground">
+                            ★
+                          </span>
+                        ) : null}
+                        {field.fieldname}
+                      </td>
+                      <td className="px-2 py-1.5 font-mono text-muted-foreground">
+                        {typedField(field)}
+                      </td>
+                      <td className="px-2 py-1.5 font-mono text-muted-foreground">
+                        {field.domname || "-"}
+                      </td>
+                      <td className="px-2 py-1.5">{field.description || "-"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <div className="flex min-w-0 flex-col gap-1.5">
+                {visibleFields.map((field) => (
+                  <div
+                    className="min-w-0 rounded-xl border border-border/60 bg-card/40 p-2"
+                    key={field.fieldname}
+                  >
+                    <div className="flex min-w-0 items-baseline gap-2">
+                      <span className="font-mono font-semibold text-xs">{field.fieldname}</span>
+                      <span className="font-mono text-muted-foreground text-2xs">
+                        {typedField(field)}
+                      </span>
+                      {field.keyflag === "X" ? (
+                        <span className="text-warning-foreground text-2xs">★ ключ</span>
+                      ) : null}
+                    </div>
+                    {field.description ? (
+                      <p className="mt-0.5 text-muted-foreground text-2xs">{field.description}</p>
+                    ) : null}
+                    {field.domname ? (
+                      <p className="mt-0.5 font-mono text-muted-foreground text-2xs">
+                        {`Домен ${field.domname}`}
+                      </p>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            )
+          ) : hasRows ? (
+            visibleRows.length === 0 ? (
+              <SapEmptyState
+                compact
+                description="Фильтр не нашёл значений в определении объекта."
+                title="Значений нет"
+              />
+            ) : layout === "table" ? (
+              <table className="w-full caption-bottom border-collapse text-xs">
+                <thead className="sticky top-0 border-border/60 border-b bg-background/95 text-left text-muted-foreground text-2xs backdrop-blur-xs">
+                  <tr>
+                    {columns.map((column) => (
+                      <th className="h-8 px-2 font-medium" key={column}>
+                        {column}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleRows.map((row) => (
+                    <tr
+                      className="border-border/50 border-b transition-colors last:border-b-0 hover:bg-muted/50"
+                      key={nextRowKey(row)}
+                    >
+                      {columns.map((column) => (
+                        <td className="px-2 py-1.5 font-mono tabular-nums" key={column}>
+                          {String(row[column] ?? "") || "-"}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <div className="flex min-w-0 flex-col gap-1.5">
+                {visibleRows.map((row) => (
+                  <div
+                    className="min-w-0 rounded-xl border border-border/60 bg-card/40 p-2"
+                    key={nextRowKey(row)}
+                  >
+                    <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5">
+                      {columns.map((column) => (
+                        <div className="contents" key={column}>
+                          <dt className="min-w-0 pr-2 font-mono text-muted-foreground text-2xs">
+                            {column}
+                          </dt>
+                          <dd className="min-w-0 break-words font-mono text-2xs">
+                            {String(row[column] ?? "") || "-"}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : hasRaw ? (
+            <pre className="min-w-0 overflow-x-auto rounded-lg border border-border/60 bg-code p-2.5 font-mono text-2xs">
+              {JSON.stringify(details?.raw, null, 2)}
+            </pre>
           ) : (
             <SapEmptyState
               compact
               description={
                 details
-                  ? "На выбранном языке сообщений нет."
-                  : "Определение класса сообщений ещё не загружено."
+                  ? "В определении нет полей, значений или необработанных данных."
+                  : "Определение объекта ещё не загружено."
               }
               icon={InfoIcon}
-              title="Сообщений нет"
+              title="Данных нет"
             />
-          )
-        ) : hasFields ? (
-          visibleFields.length === 0 ? (
-            <SapEmptyState
-              compact
-              description="Фильтр не нашёл полей в определении объекта."
-              title="Полей нет"
-            />
-          ) : layout === "table" ? (
-            <table className="w-full border-collapse text-xs">
-              <thead className="sticky top-0 bg-card text-left text-muted-foreground text-2xs">
-                <tr>
-                  <th className="px-1.5 py-1 font-medium">Поле</th>
-                  <th className="px-1.5 py-1 font-medium">Тип</th>
-                  <th className="px-1.5 py-1 font-medium">Домен</th>
-                  <th className="px-1.5 py-1 font-medium">Описание</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleFields.map((field) => (
-                  <tr className="border-border/64 border-t" key={field.fieldname}>
-                    <td className="px-1.5 py-1 font-mono">
-                      {field.keyflag === "X" ? (
-                        <span aria-label="Ключевое поле" className="mr-1 text-warning-foreground">
-                          ★
-                        </span>
-                      ) : null}
-                      {field.fieldname}
-                    </td>
-                    <td className="px-1.5 py-1 font-mono text-muted-foreground">
-                      {typedField(field)}
-                    </td>
-                    <td className="px-1.5 py-1 font-mono text-muted-foreground">
-                      {field.domname || "-"}
-                    </td>
-                    <td className="px-1.5 py-1">{field.description || "-"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : (
-            <div className="flex min-w-0 flex-col gap-2">
-              {visibleFields.map((field) => (
-                <div
-                  className="min-w-0 rounded-md border border-border/64 p-1.5"
-                  key={field.fieldname}
-                >
-                  <div className="flex min-w-0 items-baseline gap-2">
-                    <span className="font-mono font-semibold text-xs">{field.fieldname}</span>
-                    <span className="font-mono text-muted-foreground text-2xs">
-                      {typedField(field)}
-                    </span>
-                    {field.keyflag === "X" ? (
-                      <span className="text-warning-foreground text-2xs">★ ключ</span>
-                    ) : null}
-                  </div>
-                  {field.description ? (
-                    <p className="mt-0.5 text-muted-foreground text-2xs">{field.description}</p>
-                  ) : null}
-                  {field.domname ? (
-                    <p className="mt-0.5 font-mono text-muted-foreground text-2xs">
-                      {`Домен ${field.domname}`}
-                    </p>
-                  ) : null}
-                </div>
-              ))}
-            </div>
-          )
-        ) : hasRows ? (
-          visibleRows.length === 0 ? (
-            <SapEmptyState
-              compact
-              description="Фильтр не нашёл значений в определении объекта."
-              title="Значений нет"
-            />
-          ) : layout === "table" ? (
-            <table className="w-full border-collapse text-xs">
-              <thead className="sticky top-0 bg-card text-left text-muted-foreground text-2xs">
-                <tr>
-                  {columns.map((column) => (
-                    <th className="px-1.5 py-1 font-medium" key={column}>
-                      {column}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {visibleRows.map((row) => (
-                  <tr className="border-border/64 border-t" key={nextRowKey(row)}>
-                    {columns.map((column) => (
-                      <td className="px-1.5 py-1 font-mono" key={column}>
-                        {String(row[column] ?? "") || "-"}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : (
-            <div className="flex min-w-0 flex-col gap-2">
-              {visibleRows.map((row) => (
-                <div
-                  className="min-w-0 rounded-md border border-border/64 p-1.5"
-                  key={nextRowKey(row)}
-                >
-                  <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5">
-                    {columns.map((column) => (
-                      <div className="contents" key={column}>
-                        <dt className="min-w-0 pr-2 font-mono text-muted-foreground text-2xs">
-                          {column}
-                        </dt>
-                        <dd className="min-w-0 break-words font-mono text-2xs">
-                          {String(row[column] ?? "") || "-"}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                </div>
-              ))}
-            </div>
-          )
-        ) : hasRaw ? (
-          <pre className="min-w-0 overflow-x-auto rounded-md bg-code p-2 font-mono text-2xs">
-            {JSON.stringify(details?.raw, null, 2)}
-          </pre>
-        ) : (
-          <SapEmptyState
-            compact
-            description={
-              details
-                ? "В определении нет полей, значений или необработанных данных."
-                : "Определение объекта ещё не загружено."
-            }
-            icon={InfoIcon}
-            title="Данных нет"
-          />
-        )}
-      </div>
+          )}
+        </div>
 
-      {total > definitionPageSize ? (
-        <SapPagination
-          onPageChange={(next) => setOffset(pageOffset(next, definitionPageSize))}
-          page={page}
-          pageCount={pageCount}
-          pageSize={definitionPageSize}
-          total={total}
-        />
-      ) : null}
+        {total > definitionPageSize ? (
+          <SapPagination
+            onPageChange={(next) => setOffset(pageOffset(next, definitionPageSize))}
+            page={page}
+            pageCount={pageCount}
+            pageSize={definitionPageSize}
+            total={total}
+          />
+        ) : null}
+      </div>
     </div>
   );
 }

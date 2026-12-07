@@ -1,5 +1,6 @@
 import { Tooltip } from "@base-ui/react/tooltip";
 import type { ReactElement } from "react";
+import { cn } from "./cn";
 
 export interface SapTooltipProps {
   readonly label: string;
@@ -23,15 +24,18 @@ export function SapTooltip({
     <Tooltip.Root>
       <Tooltip.Trigger delay={delay} render={children} />
       <Tooltip.Portal>
-        <Tooltip.Positioner side={side} align={align} sideOffset={6} className="z-[70]">
+        <Tooltip.Positioner
+          align={align}
+          className="pointer-events-none z-[140]"
+          side={side}
+          sideOffset={4}
+        >
           <Tooltip.Popup
-            className={[
-              "max-w-72 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md",
-              "data-ending-style:opacity-0 data-starting-style:opacity-0 transition-opacity duration-100",
-              className ?? "",
-            ]
-              .filter(Boolean)
-              .join(" ")}
+            className={cn(
+              "dropdown-glass z-[140] max-w-72 rounded-md px-2 py-1 text-popover-foreground text-xs leading-snug shadow-md/5 transition-[scale,opacity] duration-100 data-ending-style:scale-98 data-starting-style:scale-98 data-ending-style:opacity-0 data-starting-style:opacity-0",
+              className,
+            )}
+            data-slot="sap-tooltip"
           >
             {label}
           </Tooltip.Popup>
