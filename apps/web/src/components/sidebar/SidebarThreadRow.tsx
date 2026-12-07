@@ -145,6 +145,7 @@ import {
   SidebarThreadHostPressureIcon,
   SidebarThreadHostPressureLine,
 } from "./SidebarThreadHostPressure";
+import { SapSidebarHoverRows, useSapBadge, withSapBadge } from "../../sapAde";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import {
   resolveSidebarRowLines,
@@ -397,6 +398,7 @@ function SidebarThreadTooltip({
           </div>
         ) : null}
         <SidebarThreadHostPressureLine environmentId={thread.environmentId} threadId={thread.id} />
+        <SapSidebarHoverRows environmentId={thread.environmentId} worktreePath={worktreePath} />
         {branchMismatch ? (
           <div className="flex min-w-0 items-start gap-2 text-warning">
             <CircleAlertIcon aria-hidden className="mt-0.5 size-3 shrink-0 stroke-current" />
@@ -1351,6 +1353,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       />
     </ThreadLinkBadge>
   ) : null;
+  const sapBadge = useSapBadge(threadRef, checkoutThread.worktreePath, variant, onThreadActivate);
   const terminalStatusIcon = (
     <ThreadTerminalStatusButton
       threadRef={threadRef}
@@ -1610,6 +1613,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "pullRequest":
         return prBadge;
       case "issues":
+        if (sapBadge) return withSapBadge(sapBadge, issueBadge);
         return issueBadge;
       case "agents":
         return (
@@ -1808,6 +1812,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {pinIndicator}
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
+            {multiline ? null : sapBadge}
             {multiline || !shows("issues") ? null : issueBadge}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">

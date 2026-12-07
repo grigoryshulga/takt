@@ -1,9 +1,22 @@
-import { useNavigate } from "@tanstack/react-router";
+/* oxlint-disable t3code/no-untranslated-copy -- SAP ADE uses fixed Russian domain copy outside T3Code's i18n catalog */
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
-import { SapBadgeIndicator, SapRightPanel, SapSettingsPage } from "@sap-ade/ui";
+import {
+  SapBadgeIndicator,
+  SapRightPanel,
+  SapSettingsPage,
+  SapTransportThreadDialog,
+  useSapStore,
+  type SapAdeThreadIssueSummary,
+  type SapTransportThreadCreatedResult,
+} from "@sap-ade/ui";
 import { useEffect, useState } from "react";
 
 import { useSettingsScope } from "./components/settings/SettingsScopeContext";
+import { SidebarInset } from "./components/ui/sidebar";
+import { useNewThreadHandler } from "./hooks/useHandleNewThread";
+import { useRightPanelStore } from "./rightPanelStore";
 import {
   notifySap,
   readSapWorkspaceId,
@@ -12,6 +25,8 @@ import {
   useSapAdeAvailability,
   useSapAdeConnection,
 } from "./sapAde";
+import { refreshSapBindingsSummary } from "./sapAde/sapBindingsStore";
+import { readProjects } from "./state/entities";
 import { usePrimaryEnvironmentId } from "./state/environments";
 
 export function SapBadgeSlot(props: { readonly workspaceId: string }) {
@@ -92,5 +107,97 @@ export function SapSettingsRoutePage() {
       connection={connection}
       onNotify={notifySap}
     />
+  );
+}
+
+export interface SapNewThreadRouteSearch {
+  readonly projectId?: ProjectId | undefined;
+  readonly trkorr?: string | undefined;
+  readonly jiraKey?: string | undefined;
+  readonly jiraTitle?: string | undefined;
+}
+
+export function SapNewThreadRoutePage(props: { readonly search?: SapNewThreadRouteSearch }) {
+  const environmentId = usePrimaryEnvironmentId();
+  const availability = useSapAdeAvailability(environmentId);
+  const connection = useSapAdeConnection(environmentId);
+  const handleNewThread = useNewThreadHandler();
+  const navigate = useNavigate();
+  const router = useRouter();
+  const search = props.search;
+
+  const linkedIssue: SapAdeThreadIssueSummary | null = search?.jiraKey
+    ? {
+        tracker: "jira",
+        displayKey: search.jiraKey,
+        title: search.jiraTitle || search.jiraKey,
+      }
+    : null;
+
+  const handleCancel = () => {
+    if (typeof window !== "undefined" && window.history.length > 1) {
+      router.history.back();
+      return;
+    }
+    void navigate({ to: "/" });
+  };
+
+  const handleCreated = async (result: SapTransportThreadCreatedResult) => {
+    if (environmentId === null || connection === null) return;
+    void refreshSapBindingsSummary(environmentId, connection);
+    const projects = readProjects();
+    const envProjects = projects.filter((project) => project.environmentId === environmentId);
+    const requestedId = result.projectId ?? search?.projectId;
+    const matchedProject =
+      (requestedId ? envProjects.find((project) => project.id === requestedId) : undefined) ??
+      envProjects[0] ??
+      projects[0];
+    if (!matchedProject) {
+      notifySap({
+        title: "SAP ADE",
+        body: "Не найден проект для создания треда.",
+        tone: "warning",
+      });
+      return;
+    }
+    const projectRef = scopeProjectRef(matchedProject.environmentId, matchedProject.id);
+    const created = await handleNewThread(projectRef, {
+      worktreePath: result.worktreePath,
+      branch: result.branch,
+      envMode: "worktree",
+    });
+    if (!created) return;
+    useRightPanelStore.getState().open(scopeThreadRef(environmentId, created.threadId), "sap");
+    const store = useSapStore.getState();
+    store.setActiveWorkspace(result.workspaceId);
+    store.navigateWorktreeTab(result.workspaceId, "transports", result.trkorr);
+  };
+
+  if (connection === null || availability !== "enabled") {
+    return (
+      <SidebarInset className="h-dvh min-h-0 overflow-y-auto scrollbar-gutter-both">
+        <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-5 py-8 text-sm text-muted-foreground">
+          {availability === "checking"
+            ? "Проверка подключения SAP ADE..."
+            : "SAP ADE недоступен для текущего окружения."}
+        </div>
+      </SidebarInset>
+    );
+  }
+
+  return (
+    <SidebarInset className="h-dvh min-h-0 overflow-y-auto scrollbar-gutter-both">
+      <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-5 py-8">
+        <SapTransportThreadDialog
+          connection={connection}
+          defaultProjectId={search?.projectId ?? null}
+          linkedIssue={linkedIssue}
+          initialTrkorr={search?.trkorr}
+          onCreated={handleCreated}
+          onCancel={handleCancel}
+          onNavigateSettings={() => void navigate({ to: "/settings/sap" })}
+        />
+      </div>
+    </SidebarInset>
   );
 }

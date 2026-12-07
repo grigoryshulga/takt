@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigate } from "@tanstack/react-router";
+import { type AnyRouter, useNavigate } from "@tanstack/react-router";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import {
@@ -11,9 +11,9 @@ import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contrac
 import type { SapConnectionConfig, SapUiNotification } from "@sap-ade/ui";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { DatabaseIcon } from "lucide-react";
-import { lazy, Suspense, type ComponentType } from "react";
+import { lazy, Suspense, useEffect, type ComponentType, type ReactNode } from "react";
 
 import { connectionAtomRuntime } from "./connection/runtime";
 import { useSettingsScope } from "./components/settings/SettingsScopeContext";
@@ -21,6 +21,14 @@ import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./components/ui
 import { toastManager } from "./components/ui/toast";
 import { useRightPanelStore } from "./rightPanelStore";
 import { appAtomRegistry } from "./rpc/atomRegistry";
+import { subscribeSapEnvironmentEvents, useSapBindingSummary } from "./sapAde/sapBindingsStore";
+import {
+  isSapMarkdownHref as checkSapMarkdownHref,
+  parseSapUri,
+  SapMarkdownLinkChip,
+} from "./sapAde/sapLinks";
+import { startSapNotificationsWithAdapter } from "./sapAde/sapNotifications";
+import { SapSidebarHoverRowsContent, SapSidebarThreadBadge } from "./sapAde/sapSidebarBadge";
 import { usePrimaryEnvironmentId } from "./state/environments";
 import { environmentSession, readPreparedConnection } from "./state/session";
 
@@ -132,6 +140,10 @@ export function recordSapActiveWorkspace(
 
 function readSapActiveWorkspaceId(environmentId: EnvironmentId): string | null {
   return appAtomRegistry.get(sapActiveWorkspaceAtom(environmentId));
+}
+
+function readSapAdeConnection(environmentId: EnvironmentId): SapConnectionConfig | null {
+  return appAtomRegistry.get(sapAdeConnectionAtom(environmentId));
 }
 
 const sapAdeConnectionAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -320,7 +332,39 @@ function useSapSurfaceAction(
   selectionScope: string | null | undefined,
 ): SapSurfaceAction | null {
   const availability = useSapAdeAvailability(environmentId);
+  const connection = useSapAdeConnection(environmentId);
   const ref = selectionScope == null ? null : parseScopedThreadKey(selectionScope);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to shared SAP WS events so sap.panel.open opens the SAP right panel for the active thread
+  useEffect(() => {
+    if (
+      availability !== "enabled" ||
+      environmentId === null ||
+      connection === null ||
+      ref === null
+    ) {
+      return;
+    }
+    return subscribeSapEnvironmentEvents(environmentId, connection, (event) => {
+      if (event.topic !== "sap.panel.open") return;
+      const targetThreadId =
+        typeof event.payload.threadId === "string" ? event.payload.threadId : undefined;
+      const targetWorkspaceId =
+        typeof event.payload.workspaceId === "string" ? event.payload.workspaceId : undefined;
+      const activeWorkspaceId = readSapActiveWorkspaceId(environmentId);
+      if (targetThreadId && targetThreadId !== ref.threadId) return;
+      if (
+        !targetThreadId &&
+        targetWorkspaceId &&
+        activeWorkspaceId &&
+        targetWorkspaceId !== activeWorkspaceId
+      ) {
+        return;
+      }
+      useRightPanelStore.getState().open(ref, "sap");
+    });
+  }, [availability, environmentId, connection, ref]);
+
   if (availability !== "enabled" || ref === null) return null;
   return {
     label: "SAP",
@@ -338,6 +382,102 @@ export function useSapSurfaceActions(
 ): ReadonlyArray<SapSurfaceAction> {
   const action = useSapSurfaceAction(environmentId, selectionScope);
   return action === null ? [] : [action];
+}
+
+export const isSapMarkdownHref = checkSapMarkdownHref;
+
+export function renderSapLink(
+  href: string | undefined,
+  environmentId: EnvironmentId | null | undefined,
+  threadRef: ScopedThreadRef | undefined,
+  cwd: string | undefined,
+  children: ReactNode,
+): ReactNode {
+  const parsed = href ? parseSapUri(href) : null;
+  if (!href || !parsed) return children;
+  return (
+    <SapMarkdownLinkChip
+      href={href}
+      parsed={parsed}
+      context={{
+        environmentId,
+        threadRef,
+        cwd,
+        readConnection: readSapAdeConnection,
+        readActiveWorkspaceId: readSapActiveWorkspaceId,
+        readWorkspaceId: readSapWorkspaceId,
+        notify: notifySap,
+      }}
+    >
+      {children}
+    </SapMarkdownLinkChip>
+  );
+}
+
+export function useSapBadge(
+  threadRef: ScopedThreadRef,
+  worktreePath: string | null | undefined,
+  variant: "card" | "slim" | "folder" | "folder-multiline",
+  onThreadActivate: (threadRef: ScopedThreadRef) => void,
+): ReactNode {
+  const availability = useSapAdeAvailability(threadRef.environmentId);
+  const connection = useSapAdeConnection(threadRef.environmentId);
+  const summary = useSapBindingSummary(
+    threadRef.environmentId,
+    worktreePath,
+    availability === "enabled",
+    connection,
+  );
+  if (summary === null) return null;
+  const multiline = variant === "card" || variant === "folder-multiline";
+  return (
+    <SapSidebarThreadBadge
+      summary={summary}
+      threadRef={threadRef}
+      multiline={multiline}
+      onThreadActivate={onThreadActivate}
+    />
+  );
+}
+
+export function withSapBadge(sapBadge: ReactNode, issueBadge: ReactNode): ReactNode {
+  return (
+    <>
+      {sapBadge}
+      {issueBadge}
+    </>
+  );
+}
+
+export function SapSidebarHoverRows(props: {
+  readonly environmentId: EnvironmentId;
+  readonly worktreePath: string | null | undefined;
+}): ReactNode {
+  const availability = useSapAdeAvailability(props.environmentId);
+  const connection = useSapAdeConnection(props.environmentId);
+  const summary = useSapBindingSummary(
+    props.environmentId,
+    props.worktreePath,
+    availability === "enabled",
+    connection,
+  );
+  if (summary === null) return null;
+  return <SapSidebarHoverRowsContent summary={summary} />;
+}
+
+export function startSapNotifications(
+  registry: AtomRegistry.AtomRegistry,
+  router: AnyRouter,
+): () => void {
+  return startSapNotificationsWithAdapter(registry, router, {
+    readConnection: readSapAdeConnection,
+    isEnabled: (reg, envId) => {
+      const result = reg.get(sapAdeHealthAtom(envId));
+      return result._tag === "Success" && result.value;
+    },
+    subscribeEnabled: (reg, envId, onChange) =>
+      reg.subscribe(sapAdeHealthAtom(envId), () => onChange()),
+  });
 }
 
 export function SapSettingsNavSlot(props: {
