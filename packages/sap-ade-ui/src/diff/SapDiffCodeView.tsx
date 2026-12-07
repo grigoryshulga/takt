@@ -102,7 +102,7 @@ function DiffRow({ baseOptions, file, hidden, index, onRenderedPath }: DiffRowPr
   );
   return (
     <section
-      className="min-w-0 overflow-hidden rounded-lg border border-border/60 bg-code"
+      className="min-w-0 shrink-0 overflow-hidden rounded-lg border border-border/60 bg-code"
       hidden={hidden}
       id={`sap-diff-file-${index}`}
     >
@@ -183,7 +183,7 @@ export function SapDiffCodeView({
       className={cn("flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-2", className)}
     >
       {requiredPaths.length === 0 ? (
-        <div className="min-w-0 rounded-lg border border-border/60 bg-code p-3">
+        <div className="min-w-0 shrink-0 rounded-lg border border-border/60 bg-code p-3">
           {reviewDetails ? (
             <pre className="overflow-auto whitespace-pre-wrap font-mono text-2xs leading-5">
               {reviewDetails}
