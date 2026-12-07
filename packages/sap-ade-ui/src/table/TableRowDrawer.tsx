@@ -1,4 +1,4 @@
-import { BracesIcon, XIcon } from "lucide-react";
+import { XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { abapRowValue, cellText, returnedFields, type TableSnapshot } from "../core/models";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
@@ -48,7 +48,6 @@ export function TableRowDrawer({ snapshot, row, onClose }: TableRowDrawerProps) 
         </span>
         <div className="flex shrink-0 items-center gap-1">
           <SapButton onClick={() => void copyAbap()} size="xs" variant="ghost">
-            <BracesIcon aria-hidden />
             {copiedKind === "abap" ? "ABAP скопирован" : "ABAP VALUE"}
           </SapButton>
           <SapButton onClick={() => void copyTsv()} size="xs" variant="outline">

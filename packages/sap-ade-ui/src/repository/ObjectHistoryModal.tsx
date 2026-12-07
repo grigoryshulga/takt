@@ -1,6 +1,5 @@
-import { CalendarClockIcon, DownloadIcon, GitCompareArrowsIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { SapApiClient } from "../core/sapApiClient";
+import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient";
 import type { ObjectHistoryModalProps } from "../core/laneContracts";
 import { objectTypeCode } from "../core/models";
 import type { SapHistoryVersion } from "../core/sapRpcTypes";
@@ -13,7 +12,6 @@ import { SapModal } from "../core/ui/SapModal";
 import { SapPagination } from "../core/ui/SapPagination";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
-import { diffPayloadFromSnapshot } from "./ObjectActionsFooter";
 import { pageOffset } from "./repositoryModel";
 const historyPageSize = 20;
 
@@ -100,7 +98,7 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
     void client
       .request(
         "sap.history.list",
-        { workspaceId, type: objectType, name: objectName },
+        { workspaceId, object: { type: objectType, name: objectName } },
         {
           signal: controller.signal,
           timeoutMs: 45_000,
@@ -109,7 +107,7 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
       )
       .then((data) => {
         if (controller.signal.aborted) return;
-        const list = data.versions ?? [];
+        const list = Array.isArray(data.moments) ? data.moments : [];
         setVersions(list);
         const first = list[0];
         setSelectedKey((previous) =>
@@ -152,7 +150,7 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
       if (kind === "export") {
         const result = await client.request(
           "sap.history.export",
-          { workspaceId, type: objectType, name: objectName, at: version.at },
+          { workspaceId, object: { type: objectType, name: objectName }, at: version.at },
           {
             signal: controller.signal,
             timeoutMs: 120_000,
@@ -162,9 +160,9 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
         if (controller.signal.aborted) return;
         setExported(result.path ? `Версия сохранена в ${result.path}` : "Версия выгружена.");
       } else {
-        const snapshot = await client.request(
+        const opened = await client.request(
           "sap.history.compare",
-          { workspaceId, type: objectType, name: objectName, at: version.at },
+          { workspaceId, object: { type: objectType, name: objectName }, at: version.at },
           {
             signal: controller.signal,
             timeoutMs: 120_000,
@@ -172,7 +170,14 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
           },
         );
         if (controller.signal.aborted) return;
-        nav.openDiff(diffPayloadFromSnapshot(snapshot, { type: objectType, name: objectName }));
+        const payload = await loadDiffSnapshotPayload(
+          client,
+          workspaceId,
+          { path: opened.path },
+          { signal: controller.signal },
+        ).catch(() => null);
+        if (controller.signal.aborted) return;
+        if (payload) nav.openDiff(payload);
         onClose();
       }
     } catch (cause) {
@@ -211,14 +216,7 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
   }
 
   if (versions.length === 0) {
-    return (
-      <SapEmptyState
-        compact
-        description="У объекта пока нет сохранённых версий SAP."
-        icon={CalendarClockIcon}
-        title="Версий нет"
-      />
-    );
+    return <SapEmptyState compact title="Версий нет" />;
   }
 
   return (
@@ -242,7 +240,6 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
               }}
               type="button"
             >
-              <CalendarClockIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="shrink-0 font-mono text-xs">
                 {version.trkorr || formatAt(version.at)}
               </span>
@@ -298,7 +295,6 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
               size="sm"
               variant="ghost"
             >
-              <DownloadIcon aria-hidden />
               {action === "export" ? "Выгружаем…" : "Выгрузить"}
             </SapButton>
             <SapButton
@@ -307,7 +303,6 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
               size="sm"
               variant="default"
             >
-              <GitCompareArrowsIcon aria-hidden />
               {action === "compare" ? "Сравниваем…" : "Сравнить"}
             </SapButton>
           </div>

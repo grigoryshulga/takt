@@ -1,4 +1,3 @@
-import { DownloadIcon, PlayIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import {
@@ -74,6 +73,7 @@ function testText(test: AbapUnitTest): string {
 async function runUnit(
   client: SapApiClient,
   workspaceId: string,
+  viewId: string | undefined,
   objectType: string,
   objectName: string,
   mode: string,
@@ -89,13 +89,13 @@ async function runUnit(
     },
   };
   const runMode = mode === "S" || mode === "D" || mode === "C" ? mode : "A";
-  const result = await client.request(
-    "sap.view.unitRun",
-    { workspaceId, type: unitType(objectType), name: objectName, runMode },
-    requestOptions,
-  );
-  const document = result.document;
-  if (document && document.viewKind === "unit" && document.unit) return document.unit;
+  if (viewId) {
+    return client.request(
+      "sap.view.unitRun",
+      { viewId, type: unitType(objectType), name: objectName, runMode },
+      requestOptions,
+    );
+  }
   return client.request(
     "sap.unit.run",
     { workspaceId, type: unitType(objectType), name: objectName, runMode },
@@ -157,7 +157,15 @@ function AbapUnitBody({
   useEffect(() => {
     if (skipInitialFetch) return;
     const controller = new AbortController();
-    void runUnit(client, workspaceId, objectType, objectName, mode, controller.signal)
+    void runUnit(
+      client,
+      workspaceId,
+      document.viewId,
+      objectType,
+      objectName,
+      mode,
+      controller.signal,
+    )
       .then((data) => {
         if (controller.signal.aborted) return;
         setUnit(data);
@@ -170,7 +178,7 @@ function AbapUnitBody({
         setPending(false);
       });
     return () => controller.abort();
-  }, [client, workspaceId, objectType, objectName, mode, skipInitialFetch]);
+  }, [client, workspaceId, document.viewId, objectType, objectName, mode, skipInitialFetch]);
 
   const verdict: UnitVerdict = unitVerdict(
     unit
@@ -222,11 +230,9 @@ function AbapUnitBody({
           {copied ? "Скопировано" : "Для агента"}
         </SapButton>
         <SapButton onClick={exportText} size="xs" variant="ghost">
-          <DownloadIcon aria-hidden />
           Экспорт .txt
         </SapButton>
         <SapButton onClick={onRetry} size="xs" variant="default">
-          <PlayIcon aria-hidden />
           Повторить
         </SapButton>
       </div>
@@ -248,12 +254,7 @@ function AbapUnitBody({
       ) : null}
 
       {!pending && !error && tests.length === 0 ? (
-        <SapEmptyState
-          compact
-          description="В выбранном объекте нет тестов ABAP Unit или тесты не найдены."
-          icon={PlayIcon}
-          title={verdict.text}
-        />
+        <SapEmptyState compact title={verdict.text} />
       ) : null}
 
       {tests.length > 0 ? (
@@ -317,9 +318,11 @@ function AbapUnitBody({
                   <span className="min-w-0 truncate font-mono font-semibold text-xs">
                     {selected.name}
                   </span>
-                  <SapBadge variant={testStatus(selected) === "FAILED" ? "error" : "outline"}>
-                    {testStatus(selected) || "Результат"}
-                  </SapBadge>
+                  {testStatus(selected) === "FAILED" ? (
+                    <SapBadge size="sm" variant="error">
+                      FAILED
+                    </SapBadge>
+                  ) : null}
                 </div>
                 {selected.message ? <p className="text-xs">{selected.message}</p> : null}
                 {(selected.assertions ?? []).map((assertion) => {

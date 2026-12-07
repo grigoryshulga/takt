@@ -231,7 +231,7 @@ export function BatchApprovalCard({
 
       {steps.length > 0 ? (
         <SapCollapsible defaultOpen={steps.length <= 4} title={`Состав (${steps.length})`}>
-          <ul className="flex flex-col gap-0.5 rounded-md border border-border/50 bg-muted/20 p-1">
+          <ul className="divide-y divide-border/40">
             {steps.slice(0, 25).map((step) => {
               const liveState = progress?.stepStates?.[step.index];
               const effectiveStep =

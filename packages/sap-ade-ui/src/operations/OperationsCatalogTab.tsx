@@ -1,4 +1,3 @@
-import { PlayIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import {
@@ -12,7 +11,6 @@ import {
   type Tool,
 } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
-import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCollapsible } from "../core/ui/SapCollapsible";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
@@ -140,7 +138,7 @@ export function OperationsCatalogTab({
     setResult(null);
     void (async () => {
       try {
-        const input = { workspaceId, tool: tool.name, ...buildArgumentInput(tool, draft) };
+        const input = { workspaceId, name: tool.name, ...buildArgumentInput(tool, draft) };
         if (isReadTool(tool)) {
           const data = await client.request("sap.operations.read", input, {
             signal: controller.signal,
@@ -168,7 +166,7 @@ export function OperationsCatalogTab({
   };
 
   if (tools === null) {
-    return <SapEmptyState compact description="Загружаем каталог операций." title="Каталог SAP" />;
+    return <SapEmptyState compact title="Загрузка каталога…" />;
   }
 
   return (
@@ -200,7 +198,10 @@ export function OperationsCatalogTab({
         value={query}
       />
 
-      <SapField hint={`${available.length} из ${catalog.length} операций`} label="Операция SAP">
+      <SapField
+        hint={query.trim() ? `${available.length} / ${catalog.length}` : undefined}
+        label="Операция SAP"
+      >
         <SapSelect
           ariaLabel="Операция SAP"
           className="[&_select]:h-7 [&_select]:rounded-md [&_select]:text-xs"
@@ -221,13 +222,8 @@ export function OperationsCatalogTab({
 
       {selected ? (
         <div className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-border/60 bg-card/40 p-3">
-          <div className="flex min-w-0 items-center gap-1.5 border-border/50 border-b pb-2">
-            <SapBadge size="sm" variant={isReadTool(selected) ? "outline" : "warning"}>
-              {isReadTool(selected) ? "Чтение и проверка" : "Изменение с подтверждением"}
-            </SapBadge>
-            <span className="min-w-0 truncate font-mono text-2xs text-muted-foreground">
-              {selected.name}
-            </span>
+          <div className="min-w-0 truncate border-border/50 border-b pb-2 font-mono text-2xs text-muted-foreground">
+            {selected.name}
           </div>
           <SchemaArgumentForm
             disabled={busy}
@@ -238,7 +234,7 @@ export function OperationsCatalogTab({
             }}
             tool={selected}
           />
-          <SapCollapsible title="Документация операции">
+          <SapCollapsible title="Документация">
             <div className="flex min-w-0 flex-col gap-2">
               <p className="text-muted-foreground text-xs">{selected.description}</p>
               <CodeBlock code={JSON.stringify(selected.inputSchema, null, 2)} />
@@ -252,17 +248,12 @@ export function OperationsCatalogTab({
               size="sm"
               variant={isReadTool(selected) ? "outline" : "default"}
             >
-              <PlayIcon aria-hidden />
               {isReadTool(selected) ? "Выполнить" : "Подготовить план"}
             </SapButton>
           </div>
         </div>
       ) : (
-        <SapEmptyState
-          compact
-          description="Выберите операцию из каталога или измените фильтр."
-          title="Операция не выбрана"
-        />
+        <SapEmptyState compact title="Выберите операцию" />
       )}
 
       {error ? (

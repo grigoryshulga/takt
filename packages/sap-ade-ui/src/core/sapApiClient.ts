@@ -747,3 +747,49 @@ export function createSapApiClient(
 }
 
 export type SapRpcErrorCode = SapAdeRpcErrorCode;
+
+export async function loadDiffSnapshotPayload(
+  client: SapApiClient,
+  workspaceId: string,
+  ref: {
+    readonly path?: string | undefined;
+    readonly token?: string | undefined;
+    readonly reviewDigest?: string | undefined;
+    readonly viewId?: string | undefined;
+  },
+  options?: SapRequestOptions,
+): Promise<DiffSnapshotPayload | null> {
+  const token = ref.token ?? ref.path;
+  if (!token && !ref.viewId) return null;
+  const snapshot = await client.request(
+    "sap.diff.readSnapshot",
+    {
+      workspaceId,
+      ...(token ? { token } : {}),
+      ...(ref.viewId ? { viewId: ref.viewId } : {}),
+    },
+    {
+      ...options,
+      caller: options?.caller ?? {
+        surface: "editor",
+        contributionId: "sap-diff",
+        workspaceId,
+      },
+    },
+  );
+  const doc = isRecord(snapshot.document)
+    ? (snapshot.document as unknown as Partial<DiffSnapshotPayload>)
+    : undefined;
+  return {
+    version: 1,
+    files: Array.isArray(doc?.files) ? doc.files : [],
+    warnings: Array.isArray(doc?.warnings) ? doc.warnings : [],
+    ...doc,
+    rawText: snapshot.rawText,
+    ...(snapshot.contentBytes !== undefined ? { contentBytes: snapshot.contentBytes } : {}),
+    ...(snapshot.contentDigest ? { contentDigest: snapshot.contentDigest } : {}),
+    ...(ref.token ? { token: ref.token } : {}),
+    ...(ref.reviewDigest ? { reviewDigest: ref.reviewDigest } : {}),
+    ...(ref.path && !doc?.path ? { path: ref.path } : {}),
+  };
+}

@@ -1,4 +1,3 @@
-import { WandSparklesIcon } from "lucide-react";
 import { useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import { SapAlert } from "../core/ui/SapAlert";
@@ -35,11 +34,12 @@ export function LocalFormatBar({
         "sap.local.format",
         {
           workspaceId,
-          path,
+          paths: [path],
           write,
           indentSize: Number(indentSize),
           keywordCase:
             keywordCase === "upper" ? "upper" : keywordCase === "lower" ? "lower" : "preserve",
+          includeDiff: !write,
         },
         { signal },
       );
@@ -52,7 +52,6 @@ export function LocalFormatBar({
   return (
     <SapCard className="border-border/60 bg-card/60 dark:bg-card" padding="sm">
       <div className="flex min-w-0 items-center gap-1.5">
-        <WandSparklesIcon aria-hidden className="size-3.5 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate font-mono text-xs">Формат ABAP · {path}</span>
         <SapButton onClick={onClose} size="xs" variant="ghost">
           Закрыть
@@ -110,9 +109,9 @@ export function LocalFormatBar({
           {action.notice}
         </SapAlert>
       ) : null}
-      {result?.changed && result.diff ? (
+      {result && result.changedCount > 0 && result.files[0]?.diff ? (
         <pre className="mt-2 max-h-56 overflow-auto scrollbar-gutter-both rounded-lg border border-border/60 bg-code p-2 font-mono text-2xs">
-          {result.diff.slice(0, 8000)}
+          {result.files[0].diff.slice(0, 8000)}
         </pre>
       ) : null}
     </SapCard>

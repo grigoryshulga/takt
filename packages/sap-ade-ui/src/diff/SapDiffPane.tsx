@@ -1,4 +1,3 @@
-import { GitCompareArrowsIcon } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -65,11 +64,7 @@ export function SapDiffPane(props: SapDiffPaneProps) {
   if (!props.payload) {
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-background" hidden={!props.visible}>
-        <SapEmptyState
-          description="Откройте сравнение из дерева объектов, операций или подтверждений."
-          icon={GitCompareArrowsIcon}
-          title="Diff SAP"
-        />
+        <SapEmptyState compact title="Нет активного сравнения" />
       </div>
     );
   }
@@ -308,7 +303,7 @@ function DiffWorkspace({
           className="shrink-0 border-border/60 border-b bg-muted/30 px-3 py-1 text-2xs text-muted-foreground"
           role="status"
         >
-          Сравнение доступно только для просмотра.
+          Только просмотр
         </div>
       ) : null}
 

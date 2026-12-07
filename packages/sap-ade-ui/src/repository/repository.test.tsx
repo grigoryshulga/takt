@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 import { groupSourceMatches, parseRepositoryQuery } from "../core/models";
-import type { SapApiClient } from "../core/sapApiClient";
+import { createSapApiClient, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { Workspace } from "../core/models";
 import { ObjectDefinitionView, definitionPageWindow } from "./ObjectDefinitionView";
@@ -63,7 +63,7 @@ describe("repository lane", () => {
     expect(html).toContain("Пакеты");
     expect(html).toContain("Поиск объектов");
     expect(html).toContain("Поиск по коду");
-    expect(html).toContain("Выберите объект");
+    expect(html).not.toContain("ссылку для чата");
   });
 
   it("renders an object definition view without touching the RPC client", () => {
@@ -177,5 +177,76 @@ describe("repository lane", () => {
     expect(isDirectory(node)).toBe(true);
     expect(isDirectory(entryFromNode({ type: "CLAS", name: "ZCL_ORDER" }))).toBe(false);
     expect(listingKey(null)).toBe("root");
+  });
+
+  it("matches core repository RPC request and response contracts", async () => {
+    const calls: { method: string; params: unknown }[] = [];
+    const client = createSapApiClient(
+      { environmentId: "test", httpBaseUrl: "https://t3.example" },
+      {
+        fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const method = String(input).split("/").at(-1) ?? "";
+          const body = JSON.parse(String(init?.body ?? "{}")) as { params?: unknown };
+          calls.push({ method, params: body.params });
+          const data =
+            method === "sap.repository.children"
+              ? { entries: [{ type: "CLAS", name: "ZCL_ORDER", description: "Order" }] }
+              : method === "sap.repository.search"
+                ? { entries: [{ type: "CLAS", name: "ZCL_ORDER" }], limitReached: true }
+                : method === "sap.sourceSearch"
+                  ? { matches: [], skippedObjects: 2 }
+                  : method === "sap.objectDetails"
+                    ? { attributes: [{ label: "Package", value: "ZPKG" }], sections: [] }
+                    : method === "sap.history.list"
+                      ? { moments: [{ id: "m1", source: "sap", label: "v1" }] }
+                      : { opened: true, path: "src/zcl_order.clas.abap" };
+          return new Response(JSON.stringify({ ok: true, data }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }) as typeof fetch,
+      },
+    );
+
+    const children = await client.request("sap.repository.children", {
+      workspaceId: "ws-1",
+      parent: { type: "DEVC", name: "ZPKG" },
+    });
+    expect(children.entries).toHaveLength(1);
+
+    const search = await client.request("sap.repository.search", {
+      workspaceId: "ws-1",
+      query: "ZCL_*",
+    });
+    expect(search.entries).toHaveLength(1);
+    expect(search.limitReached).toBe(true);
+
+    const sourceSearch = await client.request("sap.sourceSearch", {
+      workspaceId: "ws-1",
+      query: "SELECT",
+      packages: ["ZPKG"],
+    });
+    expect(sourceSearch.skippedObjects).toBe(2);
+
+    const details = await client.request("sap.objectDetails", {
+      workspaceId: "ws-1",
+      object: { type: "DTEL", name: "ZORDER_ID" },
+    });
+    expect(details.attributes).toEqual([{ label: "Package", value: "ZPKG" }]);
+
+    const history = await client.request("sap.history.list", {
+      workspaceId: "ws-1",
+      object: { type: "CLAS", name: "ZCL_ORDER" },
+    });
+    expect(history.moments).toHaveLength(1);
+
+    await client.request("sap.repository.openSource", {
+      workspaceId: "ws-1",
+      object: { type: "CLAS", name: "ZCL_ORDER" },
+    });
+    expect(calls.at(-1)).toEqual({
+      method: "sap.repository.openSource",
+      params: { workspaceId: "ws-1", object: { type: "CLAS", name: "ZCL_ORDER" } },
+    });
   });
 });

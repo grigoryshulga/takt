@@ -71,7 +71,7 @@ function RepositorySession({
     try {
       await client.request(
         "sap.repository.openSource",
-        { workspaceId, type: objectTypeCode(objectType), name: objectName },
+        { workspaceId, object: { type: objectTypeCode(objectType), name: objectName } },
         {
           signal: controller.signal,
           timeoutMs: 75_000,
@@ -203,11 +203,7 @@ function RepositorySession({
                 {...(workspace?.profile ? { profile: workspace.profile } : {})}
               />
             </div>
-          ) : (
-            <p className="shrink-0 border-border/50 border-t bg-muted/20 px-2.5 py-1.5 text-2xs text-muted-foreground">
-              Выберите объект, чтобы открыть исходник, историю и ссылку для чата.
-            </p>
-          )}
+          ) : null}
         </>
       )}
     </div>

@@ -1,4 +1,4 @@
-import { ArrowLeftIcon, CopyIcon, RefreshCwIcon, SaveIcon, Trash2Icon } from "lucide-react";
+import { ArrowLeftIcon, RefreshCwIcon } from "lucide-react";
 import type { InputHTMLAttributes } from "react";
 import type { SapSettingsSnapshot } from "../core/sapRpcTypes";
 import {
@@ -6,7 +6,6 @@ import {
   credentialsChanged,
   grantsNamespaceAccess,
   isDraftDirty,
-  maxTimeoutSeconds,
   routeLabel,
   selectLimit,
   systemKey,
@@ -214,9 +213,7 @@ function GitFields({
         <p className="text-warning-foreground text-2xs">Список Git-проектов неполный.</p>
       ) : null}
       {snapshot.projects.length === 0 ? (
-        <p className="text-muted-foreground text-2xs">
-          Добавьте локальный Git-репозиторий в Projects, чтобы выбрать базовую ветку.
-        </p>
+        <p className="text-muted-foreground text-2xs">Нет Git-проектов.</p>
       ) : null}
     </div>
   );
@@ -274,7 +271,6 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
   const gitLoading = Boolean(draft.git && branches[draft.git.projectId] === undefined);
   const cannotSave = disabled || testBusy || saveNeedsStorage || unchangedVerified || gitLoading;
   const title = original ? `Профиль ${original.label}` : "Новый профиль SAP";
-  const changedNamespace = grantsNamespaceAccess(editor);
 
   return (
     <SapSettingsSection
@@ -283,9 +279,7 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
           <span className="font-mono tabular-nums">
             {routeLabel(original)} · {original.baseUrl}
           </span>
-        ) : (
-          "Маршрут и реквизиты подключения SAP"
-        )
+        ) : undefined
       }
       headerAction={
         <SapButton onClick={props.onBack} size="xs" variant="ghost">
@@ -295,13 +289,9 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
       }
       title={title}
       titleAction={
-        original ? (
-          <SapBadge variant={original.verification === "verified" ? "success" : "warning"}>
-            {verificationLabels[original.verification]}
-          </SapBadge>
-        ) : (
-          <SapBadge variant="outline">Новый</SapBadge>
-        )
+        original && original.verification !== "verified" ? (
+          <SapBadge variant="warning">{verificationLabels[original.verification]}</SapBadge>
+        ) : undefined
       }
     >
       {!original ? (
@@ -378,9 +368,9 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
                   Ввести вручную
                 </SapButton>
               </div>
-              {systems.length > 0 ? (
+              {systems.length > selectLimit ? (
                 <p className="text-muted-foreground text-2xs tabular-nums">
-                  В каталоге {systems.length} систем. В списке до {selectLimit} совпадений.
+                  Показано до {selectLimit} из {systems.length}
                 </p>
               ) : null}
             </div>
@@ -437,7 +427,6 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
             ) : null}
           </div>
         }
-        description="Отображается в списке профилей и панели SAP."
         title="Название профиля"
       />
 
@@ -457,7 +446,6 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
             ) : null}
           </div>
         }
-        description="Пространства имён заказчика, которые разрешено менять, например /ACME/, /CORP/."
         title="Пространства имён заказчика"
       />
 
@@ -478,7 +466,6 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
             />
           </div>
         }
-        description="Способ хранения логина и пароля для этого профиля."
         title="Источник реквизитов"
       />
 
@@ -502,9 +489,7 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
               placeholder="/home/user/.sap/password"
               value={editor.files.passwordFile}
             />
-            <p className="text-muted-foreground text-2xs">
-              Укажите абсолютные пути. В каждом файле одна строка, права 0600, вне Git.
-            </p>
+            <p className="text-muted-foreground text-2xs">Абсолютные пути, права 0600, вне Git.</p>
           </div>
         ) : (
           <div className="flex min-w-0 flex-col gap-2.5">
@@ -531,7 +516,7 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
             </div>
             {original?.credentialMode === "stored" ? (
               <p className="text-muted-foreground text-2xs">
-                Пароль уже сохранён. Заполните оба поля только для замены.
+                Оставьте пустым, чтобы сохранить текущий пароль.
               </p>
             ) : null}
           </div>
@@ -546,14 +531,6 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
           <SapAlert title="Хранилище паролей недоступно" tone="warning">
             Выберите файлы реквизитов или включите разрешение на файл 0600 для не-PRD профилей.
           </SapAlert>
-        ) : null}
-
-        {!canKeepVerification ? (
-          <p className="text-muted-foreground text-2xs">
-            {changedCredentials || changedNamespace
-              ? "Маршрут, реквизиты или пространства имён изменились. Сохранение выполнит проверку чтения."
-              : "Требуется повторная проверка чтения."}
-          </p>
         ) : null}
       </div>
 
@@ -574,7 +551,7 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
         </SapCollapsible>
       </div>
 
-      <div className="space-y-2.5 px-3 py-3 sm:px-4">
+      <div className="space-y-2 px-3 py-3 sm:px-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
             {original ? (
@@ -585,8 +562,7 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
                   size="xs"
                   variant="outline"
                 >
-                  <CopyIcon aria-hidden />
-                  Дублировать профиль
+                  Дублировать
                 </SapButton>
                 <SapButton
                   disabled={disabled}
@@ -594,8 +570,7 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
                   size="xs"
                   variant="destructive-outline"
                 >
-                  <Trash2Icon aria-hidden />
-                  Удалить профиль…
+                  Удалить…
                 </SapButton>
               </>
             ) : null}
@@ -623,26 +598,14 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
               size="sm"
               variant="default"
             >
-              <SaveIcon aria-hidden />
               {shouldVerify ? "Проверить и сохранить" : "Сохранить"}
             </SapButton>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          {editor.tested ? (
-            <p className="text-success-foreground text-xs">Чтение подтверждено.</p>
-          ) : original ? (
-            <p className="text-muted-foreground text-2xs">
-              {canKeepVerification ? "Чтение подтверждено ранее." : "Требуется проверка."}
-            </p>
-          ) : (
-            <span />
-          )}
-          <p className="text-muted-foreground text-2xs">
-            Таймаут запросов настраивается в разделе адаптера, максимум {maxTimeoutSeconds} с.
-          </p>
-        </div>
+        {editor.tested ? (
+          <p className="text-success-foreground text-xs">Чтение подтверждено.</p>
+        ) : null}
       </div>
     </SapSettingsSection>
   );

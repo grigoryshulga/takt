@@ -1,11 +1,4 @@
-import {
-  BracesIcon,
-  DatabaseIcon,
-  DownloadIcon,
-  KeyRoundIcon,
-  RefreshCwIcon,
-  TableIcon,
-} from "lucide-react";
+import { RefreshCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SapTablePaneProps } from "../core/laneContracts";
 import {
@@ -26,6 +19,7 @@ import {
   typedField,
   type TableViewDocument,
 } from "../core/models";
+import type { SapTableQueryResult } from "../core/sapRpcTypes";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
@@ -55,14 +49,16 @@ export function documentKey(document: TableViewDocument): string {
 
 export function mergeQueryResult(
   snapshot: TableViewDocument,
-  result: TableViewDocument,
+  result: SapTableQueryResult | TableViewDocument,
   requestedColumns: readonly string[],
 ): { readonly snapshot: TableViewDocument; readonly columns: readonly string[] } {
   const tooLarge = result.tooLarge === true;
+  const resultTableName =
+    "tableName" in result && typeof result.tableName === "string" ? result.tableName : "";
   const next: TableViewDocument = {
     ...snapshot,
     ...result,
-    tableName: result.tableName || snapshot.tableName,
+    tableName: resultTableName || snapshot.tableName,
     ...(tooLarge ? { data: undefined } : {}),
   };
   return { snapshot: next, columns: requestedColumns };
@@ -88,13 +84,7 @@ function sortToggle(current: TableSort | null, column: string): TableSort {
 export function SapTablePane(props: SapTablePaneProps) {
   const { document } = props;
   if (!document) {
-    return (
-      <SapEmptyState
-        description="Откройте данные SE16 или структуру таблицы из репозитория SAP."
-        icon={TableIcon}
-        title="Таблица SAP"
-      />
-    );
+    return <SapEmptyState compact title="Таблица SAP" />;
   }
   return (
     <TableSession
@@ -155,21 +145,33 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
     setError(null);
     setNotice("");
     try {
-      const result = await client.request(
-        "sap.view.queryTable",
-        {
-          workspaceId,
-          table: snapshot.tableName,
-          where: where.trim(),
-          ...(requestedFields.length > 0 ? { fields: requestedFields } : {}),
-          maxRows: requestedLimit,
-        },
-        {
-          signal: current.signal,
-          timeoutMs: 120_000,
-          caller: { surface: "editor", contributionId: "sap-table", workspaceId },
-        },
-      );
+      const requestOptions = {
+        signal: current.signal,
+        timeoutMs: 120_000,
+        caller: { surface: "editor" as const, contributionId: "sap-table" as const, workspaceId },
+      };
+      const result = snapshot.viewId
+        ? await client.request(
+            "sap.view.queryTable",
+            {
+              viewId: snapshot.viewId,
+              where: where.trim(),
+              ...(requestedFields.length > 0 ? { fields: requestedFields } : {}),
+              maxRows: requestedLimit,
+            },
+            requestOptions,
+          )
+        : await client.request(
+            "sap.table.data",
+            {
+              workspaceId,
+              name: snapshot.tableName,
+              where: where.trim(),
+              ...(requestedFields.length > 0 ? { fields: requestedFields } : {}),
+              maxRows: requestedLimit,
+            },
+            requestOptions,
+          );
       if (current.signal.aborted) return;
       const merged = mergeQueryResult(snapshot, result, requestedColumns);
       setSnapshot(merged.snapshot);
@@ -257,13 +259,14 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-border/60 border-b bg-background px-2.5 py-1.5">
-        <DatabaseIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 truncate font-mono font-semibold text-xs">
           {snapshot.title || snapshot.tableName}
         </span>
-        <SapBadge size="sm" variant="outline">
-          {describeKind(snapshot.kind ?? snapshot.mode)}
-        </SapBadge>
+        {snapshot.kind && snapshot.kind !== "table" && snapshot.kind !== "structure" ? (
+          <SapBadge size="sm" variant="outline">
+            {describeKind(snapshot.kind ?? snapshot.mode)}
+          </SapBadge>
+        ) : null}
         {snapshot.description ? (
           <span className="hidden min-w-0 max-w-44 truncate text-muted-foreground text-2xs sm:inline">
             {snapshot.description}
@@ -315,7 +318,6 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
           {effectiveMode === "struct" ? null : (
             <>
               <SapButton onClick={keysOnly} size="xs" variant="ghost">
-                <KeyRoundIcon aria-hidden />
                 Только ключи
               </SapButton>
               <ColumnsPopover
@@ -328,11 +330,9 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
             </>
           )}
           <SapButton onClick={exportCsv} size="xs" variant="ghost">
-            <DownloadIcon aria-hidden />
             CSV
           </SapButton>
           <SapButton onClick={exportJson} size="xs" variant="ghost">
-            <BracesIcon aria-hidden />
             JSON
           </SapButton>
           {effectiveMode === "struct" ? null : (

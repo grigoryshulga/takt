@@ -1,4 +1,3 @@
-import { WorkflowIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapOperationsPaneProps } from "../core/laneContracts";
 import type { Plan, Tool } from "../core/models";
@@ -47,7 +46,7 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
           { signal: controller.signal },
         );
         if (controller.signal.aborted) return;
-        setPlans(list.plans);
+        setPlans(Array.isArray(list) ? list : []);
         setLoadError("");
       } catch (error) {
         if (!controller.signal.aborted) {
@@ -74,7 +73,7 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
           { signal: controller.signal },
         );
         if (controller.signal.aborted) return;
-        setCatalog(result.tools);
+        setCatalog(Array.isArray(result) ? result : []);
         setLoadError("");
       } catch (error) {
         if (!controller.signal.aborted) {
@@ -106,8 +105,8 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
           ),
         ]);
         if (controller.signal.aborted) return;
-        setCatalog(catalogResult.tools);
-        setPlans(plansResult.plans);
+        setCatalog(Array.isArray(catalogResult) ? catalogResult : []);
+        setPlans(Array.isArray(plansResult) ? plansResult : []);
         setLoadError("");
       } catch (error) {
         if (!controller.signal.aborted) {
@@ -143,18 +142,17 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-background" hidden={!props.visible}>
         <SapEmptyState
-          description="Привяжите worktree к профилю SAP, чтобы готовить запросы и планы изменений."
-          icon={WorkflowIcon}
-          title="Нет SAP-worktree"
           action={
             <SapButton
               onClick={() => props.nav.openWorktreeTab("objects")}
-              size="sm"
+              size="xs"
               variant="outline"
             >
               Открыть Worktree
             </SapButton>
           }
+          compact
+          title="Worktree не привязан"
         />
       </div>
     );

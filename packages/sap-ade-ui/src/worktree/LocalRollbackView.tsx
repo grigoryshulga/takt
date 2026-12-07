@@ -1,5 +1,4 @@
-import { Undo2Icon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
@@ -20,16 +19,17 @@ export interface RollbackReviewProps {
 }
 
 export function RollbackReview({ preview, offset, onOffset }: RollbackReviewProps) {
-  const page = preview.files.slice(offset, offset + pageSize);
-  const pageCount = Math.max(1, Math.ceil(preview.files.length / pageSize));
+  const files = Array.isArray(preview.files) ? preview.files : [];
+  const page = files.slice(offset, offset + pageSize);
+  const pageCount = Math.max(1, Math.ceil(files.length / pageSize));
   return (
     <div className="flex flex-col gap-1">
-      <div className="divide-y divide-border/50 rounded-md border border-border/50 bg-muted/20">
+      <div className="divide-y divide-border/50">
         {page.map((file) => (
           <div className="flex min-w-0 flex-col px-2 py-1" key={file.path}>
             <span className="truncate font-mono text-xs">{file.path}</span>
             <span className="font-mono text-2xs text-muted-foreground">
-              {file.sha.slice(0, 7)} · Восстановить из HEAD
+              {file.action === "remove" ? "Удалить с диска" : "Восстановить из HEAD"}
             </span>
           </div>
         ))}
@@ -38,7 +38,7 @@ export function RollbackReview({ preview, offset, onOffset }: RollbackReviewProp
         onPageChange={(nextPage) => onOffset(nextPage * pageSize)}
         page={Math.floor(offset / pageSize)}
         pageCount={pageCount}
-        total={preview.files.length}
+        total={files.length}
       />
     </div>
   );
@@ -46,7 +46,6 @@ export function RollbackReview({ preview, offset, onOffset }: RollbackReviewProp
 
 export interface LocalRollbackViewProps {
   readonly workspaceId: string;
-  readonly selection: "all" | readonly string[];
   readonly client: SapApiClient;
   onClose(): void;
   onApplied(): void;
@@ -54,7 +53,6 @@ export interface LocalRollbackViewProps {
 
 export function LocalRollbackView({
   workspaceId,
-  selection,
   client,
   onClose,
   onApplied,
@@ -64,32 +62,23 @@ export function LocalRollbackView({
   const [offset, setOffset] = useState(0);
   const [confirming, setConfirming] = useState(false);
   const [restored, setRestored] = useState<number | null>(null);
-  const selectionRef = useRef(selection);
   const setActionError = action.setError;
   const gate = rollbackGate(preview);
 
   const prepare = () =>
     action.run(async ({ isCurrent, signal }) => {
-      const next = await client.request(
-        "sap.local.rollback.preview",
-        { workspaceId, selection },
-        { signal },
-      );
+      const next = await client.request("sap.local.rollback.preview", { workspaceId }, { signal });
       if (!isCurrent()) return;
       setPreview(next);
       setOffset(0);
     });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the rollback preview and file fingerprints for this worktree
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the rollback preview and file actions for this worktree
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
     void client
-      .request(
-        "sap.local.rollback.preview",
-        { workspaceId, selection: selectionRef.current },
-        { signal: controller.signal },
-      )
+      .request("sap.local.rollback.preview", { workspaceId }, { signal: controller.signal })
       .then((next) => {
         if (!active) return;
         setPreview(next);
@@ -112,28 +101,26 @@ export function LocalRollbackView({
   }, [client, setActionError, workspaceId]);
 
   const apply = () => {
-    if (!preview || !gate.canApply) return;
+    if (!preview?.id || !gate.canApply) return;
+    const previewId = preview.id;
     setConfirming(false);
     void action.run(async ({ isCurrent, signal }) => {
       const result = await client.request(
         "sap.local.rollback.apply",
-        { workspaceId, token: preview.token },
+        { workspaceId, previewId },
         { signal },
       );
       if (!isCurrent()) return;
-      setRestored(result.restored);
+      setRestored(result.total);
       setPreview(null);
       onApplied();
-      return result.failed?.length
-        ? `Восстановлено файлов: ${result.restored}. Не удалось: ${result.failed.join(", ")}`
-        : `Откат завершён · файлов: ${result.restored}`;
+      return `Откат завершён · файлов: ${result.total}`;
     });
   };
 
   return (
     <SapCard className="border-border/60 bg-card/60 dark:bg-card" padding="sm">
       <div className="flex min-w-0 items-center gap-1.5">
-        <Undo2Icon aria-hidden className="size-3.5 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate font-semibold text-xs">
           Откат локальных изменений
         </span>

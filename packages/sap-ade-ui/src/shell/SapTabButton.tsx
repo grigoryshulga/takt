@@ -74,7 +74,7 @@ export function SapTabButton({
   }, [client, workspaceId, workspaceRoot, projectId, threadId]);
 
   return (
-    <SapTooltip label="SAP ADE: рабочий каталог SAP">
+    <SapTooltip label="SAP">
       <button
         aria-label="SAP"
         aria-pressed={active}

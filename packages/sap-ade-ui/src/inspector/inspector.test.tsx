@@ -3,6 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import {
   assertionPair,
+  normalizeInspectorDocument,
+  normalizeUnitObjectType,
   snippetLines,
   unitVerdict,
   whereUsedEntries,
@@ -91,7 +93,7 @@ describe("inspector lane", () => {
     );
 
     expect(html).toContain("Инспектор SAP");
-    expect(html).toContain("Откройте обзор класса");
+    expect(html).toContain("sap-empty-state");
   });
 
   it("derives the ABAP Unit verdict from failures and missing tests", () => {
@@ -317,5 +319,26 @@ describe("inspector lane", () => {
     expect(entries).toHaveLength(2);
     expect(entries[0]?.line).toBe(7);
     expect(entries[1]?.objectName).toBe("ZORDER_PROG");
+  });
+
+  it("normalizes core inspector documents (kind/fm) and ABAP Unit object types", () => {
+    expect(normalizeUnitObjectType("CLAS")).toBe("CLASS");
+    expect(normalizeUnitObjectType("PROG")).toBe("REPORT");
+    expect(normalizeUnitObjectType("FUGR")).toBe("FUGR");
+
+    const normalized = normalizeInspectorDocument({
+      kind: "fm",
+      viewId: "fm-view-1",
+      objectType: "FUNC",
+      objectName: "Z_ORDER_SAVE",
+      fm: {
+        active: { inactive: true },
+        lock: { locked: false },
+        buffer: { exists: true, etag: null },
+      },
+    });
+    expect(normalized.viewKind).toBe("fm");
+    expect(normalized.diagnostics?.active?.inactive).toBe(true);
+    expect(normalized.diagnostics?.buffer?.exists).toBe(true);
   });
 });

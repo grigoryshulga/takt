@@ -17,18 +17,31 @@ import {
 import { SapRpcError } from "../core/sapApiClient";
 import type {
   SapAttachRequest,
-  SapDiffSnapshot,
-  SapLocalChange,
+  SapLocalFileChange,
   SapLocalFormatResult,
   SapLocalMergeResult,
-  SapObjectChange,
-  SapPublishPreview,
+  SapObjectChangeEntry,
+  SapPackageNode,
+  SapReviewDiffOpened,
   SapRollbackPreviewResult,
   SapTransportDetails,
+  SapTransportObject,
   SapWhereUsedResult,
+  SapWorkspacePackagesResult,
 } from "../core/sapRpcTypes";
 
 export const objectKeyOf = (type: string, name: string): string => `${type}:${name}`;
+
+export function parseObjectKey(
+  value: string | null | undefined,
+): { readonly type: string; readonly name: string } | null {
+  if (!value) return null;
+  const separator = value.indexOf(":");
+  if (separator <= 0) return null;
+  const type = value.slice(0, separator).trim();
+  const name = value.slice(separator + 1).trim();
+  return type && name ? { type, name } : null;
+}
 
 export function errorText(error: unknown, fallback = "Операция не выполнена."): string {
   return error instanceof Error && error.message ? error.message : fallback;
@@ -143,31 +156,45 @@ export function payloadFromRawText(
   }
 }
 
-export function asDiffPayload(snapshot: SapDiffSnapshot): DiffSnapshotPayload | null {
-  return payloadFromRawText(snapshot.rawText, snapshot.state);
-}
-
 export interface ChangeGlyph {
   readonly glyph: string;
   readonly tone: "danger" | "muted" | "success" | "warning";
   readonly label: string;
 }
 
-export function objectChangeGlyph(change: SapObjectChange | undefined): ChangeGlyph | null {
+export function objectChangeGlyph(change: SapObjectChangeEntry | undefined): ChangeGlyph | null {
   if (!change) return null;
-  if (change.status === "added") return { glyph: "+", tone: "success", label: "объект добавлен" };
-  if (change.status === "deleted") return { glyph: "-", tone: "danger", label: "объект удалён" };
-  if (change.status === "unchanged")
+  if (change.state === "committed") {
     return { glyph: "✓", tone: "success", label: "зафиксировано в Git" };
+  }
+  if (change.kind === "added") return { glyph: "+", tone: "success", label: "объект добавлен" };
+  if (change.kind === "deleted") return { glyph: "-", tone: "danger", label: "объект удалён" };
   return { glyph: "M", tone: "warning", label: "незафиксированные изменения" };
 }
 
-export function mapObjectChanges(
-  changes: readonly SapObjectChange[] | undefined,
-): Readonly<Record<string, SapObjectChange>> {
-  return Object.fromEntries(
-    (changes ?? []).map((change) => [objectKeyOf(change.type, change.name), change]),
-  );
+export function buildPackageTreeFromWorkspacePackages(
+  result: SapWorkspacePackagesResult,
+  objectsByGroup: ReadonlyMap<string, readonly SapTransportObject[]>,
+): SapPackageNode[] {
+  const groups = Array.isArray(result.groups) ? result.groups : [];
+  return groups.map((group) => {
+    const groupKey = group.name ?? "";
+    const label = group.name ?? "Без пакета";
+    const items = objectsByGroup.get(groupKey) ?? [];
+    const children: SapPackageNode[] = items.map((item) => ({
+      name: item.name,
+      type: item.type,
+      transport: item.transports?.[0] ?? null,
+    }));
+    const transport = items[0]?.transports?.[0] ?? null;
+    return {
+      name: label,
+      type: "DEVC",
+      transport,
+      children,
+      incomplete: items.length < group.total,
+    };
+  });
 }
 
 export interface PackageObject {
@@ -223,24 +250,14 @@ export const uncertainOutcomeMessage = "Итог операции неизвес
 export const incompleteComparisonMessage =
   "Сравнение неполное. Проверьте изменения перед подтверждением.";
 
-export function proofOf(preview: SapPublishPreview | null | undefined): ApprovalProof | null {
-  if (!preview?.token || !preview.reviewDigest) return null;
+export function proofFromReviewDiff(
+  review: SapReviewDiffOpened | null | undefined,
+): ApprovalProof | null {
+  if (!review?.token || !review.reviewDigest) return null;
   return {
-    token: preview.token,
-    reviewDigest: preview.reviewDigest,
-    canApprove: preview.approval?.canApprove !== false,
-  };
-}
-
-export function proofFromSnapshot(snapshot: SapDiffSnapshot): ApprovalProof | null {
-  if (!snapshot.token || !snapshot.reviewDigest) return null;
-  return {
-    token: snapshot.token,
-    reviewDigest: snapshot.reviewDigest,
-    canApprove:
-      snapshot.approval?.canApprove !== false &&
-      snapshot.stale !== true &&
-      snapshot.state !== "stale",
+    token: review.token,
+    reviewDigest: review.reviewDigest,
+    canApprove: review.canApprove === true,
   };
 }
 
@@ -362,9 +379,10 @@ export function rollbackGate(preview: SapRollbackPreviewResult | null): {
   readonly count: number;
 } {
   if (!preview) return { canApply: false, reason: "Подготовьте предпросмотр отката.", count: 0 };
-  const count = preview.files.length;
-  if (!preview.token) return { canApply: false, reason: "Нет токена предпросмотра.", count };
-  if (preview.total <= 0 || count === 0) {
+  const files = Array.isArray(preview.files) ? preview.files : [];
+  const count = files.length;
+  if (!preview.id) return { canApply: false, reason: "Нет изменений для отката.", count };
+  if (count === 0) {
     return { canApply: false, reason: "Нет изменений для отката.", count };
   }
   return { canApply: true, reason: "", count };
@@ -403,37 +421,45 @@ export const isCustomerFunction = (type: string, name: string): boolean => {
 };
 
 export function formatResultLabel(result: SapLocalFormatResult): string {
-  return result.changed ? "Формат изменил файл." : "Формат не изменил файл.";
+  const changed =
+    result.changedCount > 0 ||
+    (Array.isArray(result.files) && result.files.some((file) => file.changed));
+  return changed ? "Формат изменил файл." : "Формат не изменил файл.";
 }
 
 export function mergeSummary(result: SapLocalMergeResult): {
   readonly tone: "muted" | "success" | "warning";
   readonly text: string;
 } {
-  if (result.unchanged) {
-    return { tone: "muted", text: "Объединение не требуется · файл совпадает с SAP" };
-  }
-  if (result.conflicts > 0) {
+  if (result.status === "unchanged") {
     return {
-      tone: "warning",
-      text: `Конфликтов: ${result.conflicts} · проверьте объединённый текст`,
+      tone: "muted",
+      text: result.message || "Объединение не требуется · файл совпадает с SAP",
     };
   }
-  return { tone: "success", text: "Объединено без конфликтов" };
+  if (result.status === "conflicts" || result.conflicts > 0) {
+    return {
+      tone: "warning",
+      text: result.message || `Конфликтов: ${result.conflicts} · проверьте объединённый текст`,
+    };
+  }
+  return { tone: "success", text: result.message || "Объединено без конфликтов" };
 }
 
 export function isMethodPath(path: string): boolean {
   return /\.clas\.abap$/i.test(path);
 }
 
-export function publishKindFor(files: readonly SapLocalChange[]): "method" | "source" | "batch" {
+export function publishKindFor(
+  files: readonly SapLocalFileChange[],
+): "method" | "source" | "batch" {
   if (files.length > 1) return "batch";
   const first = files[0];
   return first && isMethodPath(first.path) ? "method" : "source";
 }
 
 export function resolvePublishTransport(
-  file: SapLocalChange,
+  file: SapLocalFileChange,
   choices: Readonly<Record<string, string>>,
   transports: readonly SapTransportDetails[],
 ): string {
@@ -446,19 +472,19 @@ export function resolvePublishTransport(
 }
 
 export function mergeChangeCatalogue(
-  current: Readonly<Record<string, SapLocalChange>>,
-  changes: readonly SapLocalChange[],
-): Record<string, SapLocalChange> {
+  current: Readonly<Record<string, SapLocalFileChange>>,
+  changes: readonly SapLocalFileChange[],
+): Record<string, SapLocalFileChange> {
   const next = { ...current };
   for (const change of changes) next[change.path] = change;
   return next;
 }
 
 export function selectedChangesOf(
-  catalogue: Readonly<Record<string, SapLocalChange>>,
+  catalogue: Readonly<Record<string, SapLocalFileChange>>,
   selected: Iterable<string>,
-): SapLocalChange[] {
-  const resolved: SapLocalChange[] = [];
+): SapLocalFileChange[] {
+  const resolved: SapLocalFileChange[] = [];
   for (const path of selected) {
     const change = catalogue[path];
     if (change) resolved.push(change);

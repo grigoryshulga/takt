@@ -1,6 +1,6 @@
-import { PackageIcon, RefreshCwIcon, WrenchIcon } from "lucide-react";
+import { RefreshCwIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import type { SapApiClient } from "../core/sapApiClient";
+import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient";
 import {
   bridgeCapabilities,
   bridgeStatusView,
@@ -19,8 +19,8 @@ import { SapInput } from "../core/ui/SapInput";
 import { SapKeyValue } from "../core/ui/SapKeyValue";
 import { SapSelect } from "../core/ui/SapSelect";
 import { cn } from "../core/ui/cn";
+import { rememberPlanDiffToken } from "../diff/renderedProofRegistry";
 import { operationErrorMessage as errorMessage } from "./errorText";
-import { payloadFromPreview } from "./OperationsPlansTab";
 
 export interface BridgeStatusViewProps {
   readonly view: BridgeView;
@@ -59,7 +59,6 @@ export function BridgeStatusView({
               className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/50"
               key={row.key}
             >
-              <PackageIcon aria-hidden className="size-3 shrink-0 text-warning-foreground" />
               <span className="min-w-0 flex-1 truncate text-xs">{row.label}</span>
               <SapBadge size="sm" variant="warning">
                 {row.status}
@@ -78,11 +77,8 @@ export function BridgeStatusView({
               className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/50"
               key={row.key}
             >
-              <WrenchIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate text-xs">{row.label}</span>
-              <SapBadge size="sm" variant="outline">
-                {row.status}
-              </SapBadge>
+              <span className="shrink-0 text-2xs text-muted-foreground">{row.status}</span>
             </div>
           ))}
         </div>
@@ -91,39 +87,39 @@ export function BridgeStatusView({
         <SapCollapsible title={`Возможности (${bridgeCapabilities.length})`}>
           <div className="flex flex-col gap-0.5">
             {bridgeCapabilities.map((capability) => {
-              const available = status.capabilities[capability.key] === true;
+              const available = status.capabilities?.[capability.key] === true;
               return (
                 <div
                   className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/50"
                   key={capability.key}
                 >
-                  <PackageIcon
-                    aria-hidden
-                    className={
-                      available
-                        ? "size-3 shrink-0 text-success-foreground"
-                        : "size-3 shrink-0 text-warning-foreground"
-                    }
-                  />
                   <span className="min-w-0 flex-1 truncate text-xs">{capability.label}</span>
-                  <SapBadge size="sm" variant={available ? "success" : "warning"}>
-                    {available ? "Доступно" : "Нет"}
-                  </SapBadge>
+                  {available ? (
+                    <span className="shrink-0 text-2xs text-muted-foreground">Доступно</span>
+                  ) : (
+                    <SapBadge size="sm" variant="warning">
+                      Нет
+                    </SapBadge>
+                  )}
                 </div>
               );
             })}
             {manualBridgeModules.map((module) => {
-              const installed = status.installed.includes(module.name);
+              const installed =
+                Array.isArray(status.installed) && status.installed.includes(module.name);
               return (
                 <div
                   className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent/50"
                   key={module.name}
                 >
-                  <WrenchIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1 truncate text-xs">{module.label}</span>
-                  <SapBadge size="sm" variant={installed ? "outline" : "warning"}>
-                    {installed ? "Вручную" : "Нет"}
-                  </SapBadge>
+                  {installed ? (
+                    <span className="shrink-0 text-2xs text-muted-foreground">Вручную</span>
+                  ) : (
+                    <SapBadge size="sm" variant="warning">
+                      Нет
+                    </SapBadge>
+                  )}
                 </div>
               );
             })}
@@ -243,18 +239,24 @@ export function BridgeStatusCard({
           "sap.bridge.prepareInstall",
           {
             workspaceId,
-            ...(transport.trim() ? { transport: transport.trim().toUpperCase() } : {}),
+            transport: transport.trim().toUpperCase(),
           },
           { signal: controller.signal, timeoutMs: 120_000 },
         );
-        const diff = await client.request(
-          "sap.operations.diff",
-          { id: prepared.plan.id, workspaceId },
-          { signal: controller.signal, timeoutMs: 120_000 },
-        );
         if (!mountedRef.current || controller.signal.aborted) return;
-        if (onOpenDiff) {
-          onOpenDiff(payloadFromPreview(diff));
+        if (prepared.review?.token) {
+          rememberPlanDiffToken(workspaceId, prepared.plan.id, prepared.review.token);
+        }
+        if (onOpenDiff && prepared.review) {
+          const payload = await loadDiffSnapshotPayload(client, workspaceId, prepared.review, {
+            signal: controller.signal,
+          }).catch(() => null);
+          if (!mountedRef.current || controller.signal.aborted) return;
+          if (payload) {
+            onOpenDiff(payload);
+          } else {
+            setMessage("Установка подготовлена. Откройте Diff SAP в панели SAP.");
+          }
         } else {
           setMessage("Установка подготовлена. Откройте Diff SAP в панели SAP.");
         }
@@ -279,8 +281,7 @@ export function BridgeStatusCard({
             Обновить
           </SapButton>
         }
-        subtitle="ZMCP_BRIDGE · 19 автоматических возможностей и 2 ручных модуля"
-        title="Мост SAP"
+        title="Мост ZMCP_BRIDGE"
       />
       <div className="mt-2.5 space-y-2 border-border/50 border-t pt-2.5">
         {error ? (
@@ -352,9 +353,7 @@ export function BridgeStatusCard({
                   </div>
                 )}
               </div>
-            ) : (
-              <SapAlert tone="success">Все возможности моста доступны.</SapAlert>
-            )}
+            ) : null}
           </BridgeStatusView>
         )}
       </div>

@@ -1,4 +1,3 @@
-import { ExternalLinkIcon, SearchCodeIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import {
@@ -46,7 +45,7 @@ function errorText(cause: unknown): string {
 async function loadWhereUsed(
   client: SapApiClient,
   workspaceId: string,
-  objectType: string,
+  viewId: string | undefined,
   objectName: string,
   contextLines: number,
   maxResults: number,
@@ -61,33 +60,36 @@ async function loadWhereUsed(
       workspaceId,
     },
   };
-  const result = await client.request(
-    "sap.view.whereUsed",
-    { workspaceId, type: objectType, name: objectName, contextLines, maxResults },
-    requestOptions,
-  );
-  const document = result.document;
-  if (document && document.viewKind === "whereUsed" && document.whereUsed) {
-    return document.whereUsed;
-  }
-  const data = await client.request(
-    "sap.whereUsed",
-    { workspaceId, type: objectType, name: objectName, contextLines, maxResults },
-    requestOptions,
-  );
+  const data = viewId
+    ? await client.request(
+        "sap.view.whereUsed",
+        { viewId, name: objectName, contextLines, maxResults },
+        requestOptions,
+      )
+    : await client.request(
+        "sap.whereUsed",
+        { workspaceId, name: objectName, contextLines, maxResults },
+        requestOptions,
+      );
   return {
-    hits: (data.hits ?? []).map((hit) => ({
+    hits: (Array.isArray(data.hits) ? data.hits : []).map((hit) => ({
       objectType: hit.objectType ?? null,
       objectName: hit.objectName ?? null,
       include: hit.include ?? null,
       evidenceStatus: hit.evidenceStatus ?? null,
       sourceReadError: hit.sourceReadError ?? null,
       sourceLineCount: hit.sourceLineCount ?? null,
-      snippets: (hit.snippets ?? []).map((snippet) => ({
-        snippet: snippet.snippet ?? null,
-        snippetStartLine: snippet.snippetStartLine ?? null,
-        lineNumber: snippet.lineNumber ?? null,
-      })),
+      snippets: (Array.isArray(hit.snippets) ? hit.snippets : []).map(
+        (snippet: {
+          readonly snippet?: string | undefined;
+          readonly snippetStartLine?: number | undefined;
+          readonly lineNumber?: number | undefined;
+        }) => ({
+          snippet: snippet.snippet ?? null,
+          snippetStartLine: snippet.snippetStartLine ?? null,
+          lineNumber: snippet.lineNumber ?? null,
+        }),
+      ),
     })),
   };
 }
@@ -147,7 +149,6 @@ function WhereUsedBody({
   onRetry,
   skipInitialFetch,
 }: WhereUsedBodyProps) {
-  const objectType = objectTypeCode(document.objectType ?? "CLAS");
   const objectName = document.objectName ?? "";
   const [result, setResult] = useState<WhereUsedResult | null>(document.whereUsed ?? null);
   const [pending, setPending] = useState(!skipInitialFetch);
@@ -175,7 +176,7 @@ function WhereUsedBody({
     void loadWhereUsed(
       client,
       workspaceId,
-      objectType,
+      document.viewId,
       objectName,
       contextLines,
       maxResults,
@@ -193,7 +194,15 @@ function WhereUsedBody({
         setPending(false);
       });
     return () => controller.abort();
-  }, [client, workspaceId, objectType, objectName, contextLines, maxResults, skipInitialFetch]);
+  }, [
+    client,
+    workspaceId,
+    document.viewId,
+    objectName,
+    contextLines,
+    maxResults,
+    skipInitialFetch,
+  ]);
 
   const entries = whereUsedEntries(result);
   const needle = filter.trim().toLocaleLowerCase();
@@ -227,20 +236,28 @@ function WhereUsedBody({
     setBusy(true);
     setActionError("");
     try {
-      await client.request(
-        "sap.view.openSource",
-        {
-          workspaceId,
-          type: objectTypeCode(entry.objectType),
-          name: entry.objectName,
-          ...(entry.line !== null ? { line: entry.line } : {}),
-        },
-        {
-          signal: controller.signal,
-          timeoutMs: 75_000,
-          caller: { surface: "editor", contributionId: "sap-inspect", workspaceId },
-        },
-      );
+      const object = { type: objectTypeCode(entry.objectType), name: entry.objectName };
+      if (document.viewId) {
+        await client.request(
+          "sap.view.openSource",
+          { viewId: document.viewId, object },
+          {
+            signal: controller.signal,
+            timeoutMs: 75_000,
+            caller: { surface: "editor", contributionId: "sap-inspect", workspaceId },
+          },
+        );
+      } else {
+        await client.request(
+          "sap.repository.openSource",
+          { workspaceId, object },
+          {
+            signal: controller.signal,
+            timeoutMs: 75_000,
+            caller: { surface: "panel", contributionId: "repository", workspaceId },
+          },
+        );
+      }
     } catch (cause) {
       if (controller.signal.aborted) return;
       setActionError(
@@ -300,12 +317,7 @@ function WhereUsedBody({
       ) : null}
 
       {!pending && !error && entries.length === 0 ? (
-        <SapEmptyState
-          compact
-          description="Для этого объекта нет ссылок в выбранных пределах поиска."
-          icon={SearchCodeIcon}
-          title="Ссылок нет"
-        />
+        <SapEmptyState compact title="Ссылок нет" />
       ) : null}
 
       {entries.length > 0 ? (
@@ -336,7 +348,6 @@ function WhereUsedBody({
                       }}
                       type="button"
                     >
-                      <span className="size-1.5 shrink-0 rounded-full bg-info" />
                       <span className="min-w-0 flex-1 truncate font-mono text-xs">
                         {entry.objectName}
                       </span>
@@ -384,7 +395,6 @@ function WhereUsedBody({
                       size="xs"
                       variant="outline"
                     >
-                      <ExternalLinkIcon aria-hidden />
                       Открыть в редакторе
                     </SapButton>
                   </div>

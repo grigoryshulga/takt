@@ -1,8 +1,14 @@
-import { DatabaseIcon, LoaderCircleIcon, RefreshCwIcon, SettingsIcon } from "lucide-react";
+import { LoaderCircleIcon, RefreshCwIcon, SettingsIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
-import type { SapConnectionConfig } from "../core/sapApiClient";
+import { loadDiffSnapshotPayload, type SapConnectionConfig } from "../core/sapApiClient";
 import type { SapLaneNavigation, SapUiNotification } from "../core/laneContracts";
-import type { DiffSnapshotPayload, InspectorViewDocument, TableViewDocument } from "../core/models";
+import {
+  normalizeInspectorDocument,
+  normalizeTableDocument,
+  type DiffSnapshotPayload,
+  type InspectorViewDocument,
+  type TableViewDocument,
+} from "../core/models";
 import {
   useSapStore,
   selectPendingApprovalCount,
@@ -123,22 +129,11 @@ export function SapRightPanel({
     const loadSnapshot = (token: string) => {
       void useSapStore.getState().runGuarded(workspaceId, "diff", async ({ isCurrent, signal }) => {
         try {
-          const snapshot = await client.request(
-            "sap.diff.readSnapshot",
-            { workspaceId, token },
-            {
-              signal,
-              caller: { surface: "editor", contributionId: "sap-diff", workspaceId },
-            },
-          );
-          if (!isCurrent()) return;
+          const payload = await loadDiffSnapshotPayload(client, workspaceId, { token }, { signal });
+          if (!isCurrent() || !payload) return;
           useSapStore.getState().openDiff(workspaceId, {
-            version: 1,
-            files: [],
-            warnings: [],
-            rawText: snapshot.rawText,
-            state: "confirmed",
-            token,
+            ...payload,
+            state: payload.state ?? "confirmed",
           });
         } catch {
           // Keep the cleared diff surface without a stale document.
@@ -171,9 +166,21 @@ export function SapRightPanel({
             break;
           }
           if (event.viewKind === "inspector") {
-            store.openInspector(workspaceId, document as InspectorViewDocument);
+            store.openInspector(
+              workspaceId,
+              normalizeInspectorDocument(
+                document as Partial<InspectorViewDocument>,
+                event.viewId || undefined,
+              ),
+            );
           } else {
-            store.openTable(workspaceId, document as TableViewDocument);
+            store.openTable(
+              workspaceId,
+              normalizeTableDocument(
+                document as Partial<TableViewDocument>,
+                event.viewId || undefined,
+              ),
+            );
           }
           break;
         }
@@ -231,11 +238,7 @@ export function SapRightPanel({
   if (!workspaceId) {
     return (
       <div className="flex h-full min-h-0 flex-col bg-background text-foreground" hidden={!visible}>
-        <SapEmptyState
-          description="Откройте рабочий каталог или тред, чтобы привязать его к профилю SAP."
-          icon={DatabaseIcon}
-          title="SAP не выбран"
-        />
+        <SapEmptyState compact title="Каталог не выбран" />
       </div>
     );
   }
@@ -323,11 +326,7 @@ export function SapRightPanel({
           value={surface}
         />
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          {workspace ? (
-            <SapTargetBadge emphasizePrd profile={workspace.profile} />
-          ) : (
-            <span className="px-1 text-2xs text-muted-foreground">Не привязано</span>
-          )}
+          {workspace ? <SapTargetBadge emphasizePrd profile={workspace.profile} /> : null}
           {slice?.loadingContext ? (
             <LoaderCircleIcon
               aria-label="Загрузка SAP"

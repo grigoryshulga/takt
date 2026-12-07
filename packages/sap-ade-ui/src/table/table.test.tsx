@@ -7,6 +7,7 @@ import {
   csvText,
   filterTableRows,
   initialMode,
+  normalizeTableDocument,
   structureFields,
   type TableViewDocument,
 } from "../core/models";
@@ -206,6 +207,31 @@ describe("table lane", () => {
     );
 
     expect(html).toContain("Таблица SAP");
-    expect(html).toContain("структуру таблицы");
+    expect(html).toContain("sap-empty-state");
+  });
+
+  it("normalizes core table view documents and merges flat sap.view.queryTable results", () => {
+    const normalized = normalizeTableDocument({
+      viewId: "tbl-9",
+      table: "MARA",
+      kind: "table",
+      where: "MATNR = '001'",
+    });
+    expect(normalized.tableName).toBe("MARA");
+    expect(normalized.where).toBe("MATNR = '001'");
+
+    const merged = mergeQueryResult(
+      tableDocument,
+      {
+        data: {
+          fields: ["ORDER_ID", "AMOUNT"],
+          rows: [{ ORDER_ID: "0003", AMOUNT: "42.00" }],
+        },
+        tooLarge: false,
+      },
+      ["ORDER_ID", "AMOUNT"],
+    );
+    expect(merged.snapshot.data?.rows).toEqual([{ ORDER_ID: "0003", AMOUNT: "42.00" }]);
+    expect(merged.snapshot.tooLarge).toBe(false);
   });
 });

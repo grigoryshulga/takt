@@ -1,7 +1,11 @@
-import { ArrowLeftIcon, PlayIcon, RefreshCwIcon, SearchCodeIcon } from "lucide-react";
+import { ArrowLeftIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SapInspectorPaneProps } from "../core/laneContracts";
-import { objectTypeCode, type InspectorViewDocument } from "../core/models";
+import {
+  normalizeInspectorDocument,
+  objectTypeCode,
+  type InspectorViewDocument,
+} from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
@@ -30,19 +34,14 @@ function documentKey(document: InspectorViewDocument): string {
 export function SapInspectorPane(props: SapInspectorPaneProps) {
   const { document } = props;
   if (!document) {
-    return (
-      <SapEmptyState
-        description="Откройте обзор класса, где используется, ABAP Unit или черновик SE37 из репозитория SAP."
-        icon={SearchCodeIcon}
-        title="Инспектор SAP"
-      />
-    );
+    return <SapEmptyState compact title="Инспектор SAP" />;
   }
+  const normalized = normalizeInspectorDocument(document);
   return (
     <InspectorSession
-      key={`${props.workspaceId}|${documentKey(document)}`}
+      key={`${props.workspaceId}|${documentKey(normalized)}`}
       {...props}
-      document={document}
+      document={normalized}
     />
   );
 }
@@ -98,26 +97,38 @@ function InspectorSession({
     setError("");
   };
 
-  const openSource = async (part?: string) => {
+  const openSource = async (method?: string) => {
     if (busy) return;
     const controller = trackRequest();
     setBusy(true);
     setError("");
     try {
-      await client.request(
-        "sap.view.openSource",
-        {
-          workspaceId,
-          type: objectTypeCode(objectType),
-          name: objectName,
-          ...(part ? { part } : {}),
-        },
-        {
-          signal: controller.signal,
-          timeoutMs: 75_000,
-          caller: { surface: "editor", contributionId: "sap-inspect", workspaceId },
-        },
-      );
+      const object = { type: objectTypeCode(objectType), name: objectName };
+      if (current.viewId) {
+        await client.request(
+          "sap.view.openSource",
+          {
+            viewId: current.viewId,
+            object,
+            ...(method ? { method } : {}),
+          },
+          {
+            signal: controller.signal,
+            timeoutMs: 75_000,
+            caller: { surface: "editor", contributionId: "sap-inspect", workspaceId },
+          },
+        );
+      } else {
+        await client.request(
+          "sap.repository.openSource",
+          { workspaceId, object },
+          {
+            signal: controller.signal,
+            timeoutMs: 75_000,
+            caller: { surface: "panel", contributionId: "repository", workspaceId },
+          },
+        );
+      }
     } catch (cause) {
       if (controller.signal.aborted) return;
       setError(
@@ -139,38 +150,31 @@ function InspectorSession({
     setBusy(true);
     setError("");
     try {
-      const result = await client.request(
-        "sap.view.classOverview",
-        { workspaceId, type, name },
-        {
-          signal: controller.signal,
-          timeoutMs: 60_000,
-          caller: { surface: "editor", contributionId: "sap-inspect", workspaceId },
-        },
-      );
-      if (controller.signal.aborted) return;
-      const document = result.document;
-      let overview = document && document.viewKind === "class" ? document.overview : undefined;
-      if (!overview) {
-        try {
-          overview = await client.request(
+      const overview = current.viewId
+        ? await client.request(
+            "sap.view.classOverview",
+            { viewId: current.viewId, name },
+            {
+              signal: controller.signal,
+              timeoutMs: 60_000,
+              caller: { surface: "editor", contributionId: "sap-inspect", workspaceId },
+            },
+          )
+        : await client.request(
             "sap.classOverview",
-            { workspaceId, type, name },
+            { workspaceId, name },
             {
               signal: controller.signal,
               timeoutMs: 60_000,
               caller: { surface: "editor", contributionId: "sap-inspect", workspaceId },
             },
           );
-        } catch {
-          overview = undefined;
-        }
-      }
       if (controller.signal.aborted) return;
       const resolvedType = overview?.objectType ? objectTypeCode(overview.objectType) : type;
       setStack((previous) => [...previous, current].slice(-8));
       setCurrent({
         viewKind: "class",
+        ...(current.viewId ? { viewId: current.viewId } : {}),
         objectType: resolvedType,
         objectName: name,
         ...(overview ? { overview } : {}),
@@ -189,7 +193,13 @@ function InspectorSession({
     }
   };
 
-  const openUnit = () => navigate({ viewKind: "unit", objectType, objectName });
+  const openUnit = () =>
+    navigate({
+      viewKind: "unit",
+      ...(current.viewId ? { viewId: current.viewId } : {}),
+      objectType,
+      objectName,
+    });
 
   const classView = current.viewKind === "class";
 
@@ -201,13 +211,14 @@ function InspectorSession({
         ) : null}
         <SapObjectIcon type={objectType} />
         <span className="min-w-0 truncate font-mono font-semibold text-xs">{objectName}</span>
-        <SapBadge size="sm" variant="outline">
-          {viewKindLabels[current.viewKind] ?? current.viewKind}
-        </SapBadge>
+        {!classView ? (
+          <SapBadge size="sm" variant="outline">
+            {viewKindLabels[current.viewKind] ?? current.viewKind}
+          </SapBadge>
+        ) : null}
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {objectType === "CLAS" && current.viewKind !== "unit" ? (
             <SapButton disabled={busy} onClick={openUnit} size="xs" variant="ghost">
-              <PlayIcon aria-hidden />
               ABAP Unit
             </SapButton>
           ) : null}

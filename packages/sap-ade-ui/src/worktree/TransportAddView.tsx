@@ -1,4 +1,4 @@
-import { PlusIcon, RefreshCwIcon } from "lucide-react";
+import { RefreshCwIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { TransportAddMode, TransportDraft, TransportStatus, Workspace } from "../core/models";
@@ -27,7 +27,7 @@ export interface TransportAddViewProps {
   readonly client: SapApiClient;
   readonly initialMode?: TransportAddMode | undefined;
   readonly linkedIssue?: SapAdeThreadIssueSummary | null | undefined;
-  onBound(workspace: Workspace, number: string): void;
+  onBound(number: string): void;
   onCreated(workspace: Workspace, number?: string | undefined): void;
   onCancel(): void;
   onRefresh(): void;
@@ -135,8 +135,8 @@ export function TransportAddView({
         { signal },
       );
       if (!isCurrent()) return;
-      onBound(result.workspace, trimmed);
-      return `Запрос ${trimmed} привязан.`;
+      onBound(result.number || trimmed);
+      return `Запрос ${result.number || trimmed} привязан.`;
     });
 
   const create = () =>
@@ -206,7 +206,7 @@ export function TransportAddView({
 
       {mode === "create" ? (
         <div className="flex flex-col gap-2">
-          <SapField hint="До 60 символов" label="Описание запроса">
+          <SapField label="Описание запроса">
             <SapInput
               disabled={action.busy || unresolved}
               maxLength={60}
@@ -217,7 +217,7 @@ export function TransportAddView({
               value={draft.text}
             />
           </SapField>
-          <SapField hint="До 30 символов · необязательно" label="Пакет SAP">
+          <SapField label="Пакет SAP">
             <SapInput
               disabled={action.busy || unresolved}
               maxLength={30}
@@ -313,7 +313,6 @@ export function TransportAddView({
           }
           size="sm"
         >
-          <PlusIcon aria-hidden />
           {mode === "create" ? "Создать" : "Привязать"}
         </SapButton>
       </div>

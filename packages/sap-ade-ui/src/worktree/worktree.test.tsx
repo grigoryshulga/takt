@@ -2,26 +2,48 @@ import type { ReactElement, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
-import type { AvailableProfile, BatchStep, Collision, Plan, TargetProfile } from "../core/models";
-import type { SapRollbackPreviewResult } from "../core/sapRpcTypes";
+import {
+  writeDiffDocument,
+  type AvailableProfile,
+  type BatchStep,
+  type Collision,
+  type DiffDocumentMetadata,
+  type DiffSnapshotPayload,
+  type InspectorViewDocument,
+  type Plan,
+  type TableViewDocument,
+  type TargetProfile,
+  type Workspace,
+} from "../core/models";
+import type { SapLocalFileChange, SapRollbackPreviewResult } from "../core/sapRpcTypes";
 import { AgentReviewCard } from "./AgentReviewCard";
 import { SapWorktreePane } from "./index";
-import { AttachmentPicker } from "./WorktreeAttachmentCard";
+import {
+  AttachmentPicker,
+  attachWorktreeProfile,
+  loadAttachmentProfiles,
+  resolveSelectedProfileId,
+} from "./WorktreeAttachmentCard";
 import { BatchApprovalCard } from "./BatchApprovalCard";
 import { CollisionRadarBanner } from "./CollisionRadarBanner";
 import { RollbackReview } from "./LocalRollbackView";
 import { MrApprovalCard } from "./MrApprovalCard";
 import { ObjectFooterCard } from "./ObjectFooterCard";
+import { createObjectLaunchers } from "./objectLaunchers";
 import { PublishSafetyAlerts } from "./WorktreePublishWizard";
 import {
   argsFileMissing,
   attachmentProfileOptions,
   attachParams,
   batchRecovery,
+  buildPackageTreeFromWorkspacePackages,
   collisionEntries,
+  formatResultLabel,
   isUncertainFailure,
   isUncertainState,
   mergeChangeCatalogue,
+  mergeSummary,
+  objectChangeGlyph,
   operationConfirmGate,
   publishGate,
   rollbackGate,
@@ -137,6 +159,46 @@ describe("SAP worktree attachment flow", () => {
     expect(attachButton?.[0]).toContain('disabled=""');
     expect(html).toContain("worktree-one");
     expect(html).toContain("feat/x");
+  });
+
+  it("reads raw AvailableProfile[] from sap.attachmentOptions and flat Workspace from sap.attach", async () => {
+    const calls: { method: string; params: unknown }[] = [];
+    const expectedWorkspace: Workspace = {
+      workspaceId: "ws-1",
+      profile: { id: "one", label: "ERP/100", system: "ERP", client: "100" },
+      transports: [],
+    };
+    const client: SapApiClient = {
+      environmentId: "test",
+      getHealth: () => Promise.reject(new Error("unused")),
+      subscribeEvents: () => () => {},
+      request: (async (method: string, params: unknown) => {
+        calls.push({ method, params });
+        if (method === "sap.attachmentOptions") return profiles;
+        if (method === "sap.attach") return expectedWorkspace;
+        throw new Error(`Unexpected RPC: ${method}`);
+      }) as SapApiClient["request"],
+    };
+
+    const loaded = await loadAttachmentProfiles(client, "ws-1");
+    expect(loaded).toEqual(profiles);
+    expect(resolveSelectedProfileId(loaded, "")).toBe("");
+    expect(resolveSelectedProfileId(loaded, "two")).toBe("two");
+    expect(resolveSelectedProfileId([profiles[0]!], "")).toBe("one");
+
+    const attached = await attachWorktreeProfile(client, "ws-1", profiles[0]!);
+    expect(attached).toEqual(expectedWorkspace);
+    expect(calls).toEqual([
+      { method: "sap.attachmentOptions", params: { workspaceId: "ws-1" } },
+      {
+        method: "sap.attach",
+        params: {
+          workspaceId: "ws-1",
+          profileId: "one",
+          expectedRoute: { baseUrl: "https://gw-one.example", client: "100", system: "ERP" },
+        },
+      },
+    ]);
   });
 });
 
@@ -263,21 +325,20 @@ describe("batch partial_stopped recovery", () => {
 describe("local rollback confirmation", () => {
   const preview: SapRollbackPreviewResult = {
     files: [
-      { path: "src/zcl_a.clas.abap", sha: "0123456789abcdef" },
-      { path: "src/zcl_b.clas.abap", sha: "fedcba9876543210" },
+      { path: "src/zcl_a.clas.abap", action: "restore" },
+      { path: "src/zcl_b.clas.abap", action: "remove" },
     ],
-    token: "rollback-token",
-    total: 2,
+    id: "rollback-preview-1",
   };
 
-  it("requires a token and at least one fingerprinted file", () => {
+  it("requires a preview id and at least one file", () => {
     expect(rollbackGate(null).canApply).toBe(false);
-    expect(rollbackGate({ files: [], token: "t", total: 0 }).canApply).toBe(false);
-    expect(rollbackGate({ files: preview.files, token: "", total: 2 }).canApply).toBe(false);
+    expect(rollbackGate({ files: [], id: "p1" }).canApply).toBe(false);
+    expect(rollbackGate({ files: preview.files, id: "" }).canApply).toBe(false);
     expect(rollbackGate(preview)).toEqual({ canApply: true, count: 2, reason: "" });
   });
 
-  it("lists fingerprint-verified paths before the destructive apply", () => {
+  it("lists preview paths before the destructive apply", () => {
     const html = renderToStaticMarkup(
       <RollbackReview offset={0} onOffset={() => {}} preview={preview} />,
     );
@@ -386,8 +447,24 @@ describe("agent review transport selector", () => {
           transport: null,
         }}
         transports={[
-          { number: "DEVK900123", status: "D", text: "SAP ADE task" },
-          { number: "DEVK900124", status: "D", text: "Second" },
+          {
+            number: "DEVK900123",
+            status: "D",
+            text: "SAP ADE task",
+            objects: [],
+            offset: 0,
+            total: 0,
+            pageSize: 50,
+          },
+          {
+            number: "DEVK900124",
+            status: "D",
+            text: "Second",
+            objects: [],
+            offset: 0,
+            total: 0,
+            pageSize: 50,
+          },
         ]}
       />,
     );
@@ -437,14 +514,10 @@ describe("rollback pagination", () => {
   it("slices by page offset instead of a page index", () => {
     const files = Array.from({ length: 120 }, (_, index) => ({
       path: `src/file_${index}.clas.abap`,
-      sha: `${index}`.padStart(16, "0"),
+      action: "restore" as const,
     }));
     const html = renderToStaticMarkup(
-      <RollbackReview
-        offset={50}
-        onOffset={() => {}}
-        preview={{ files, token: "t", total: 120 }}
-      />,
+      <RollbackReview offset={50} onOffset={() => {}} preview={{ files, id: "p1" }} />,
     );
     expect(html).toContain("src/file_50.clas.abap");
     expect(html).not.toContain("src/file_49.clas.abap");
@@ -490,7 +563,7 @@ describe("publish safety alerts", () => {
     const html = renderToStaticMarkup(
       <PublishSafetyAlerts
         plan={batchPlan({ destructiveWarning: "Столбцы ZFIELD будут удалены." })}
-        preview={{ reviewDigest: "c".repeat(64), token: "t", warnings: ["SAP предупреждает"] }}
+        preview={{ warnings: ["SAP предупреждает"] }}
         profile={{ client: "300", label: "PRD", system: "erp-prd-300" }}
       />,
     );
@@ -548,17 +621,33 @@ describe("two-step destructive confirmation", () => {
 
 describe("local change catalogue", () => {
   it("resolves selected files from pages that are no longer loaded", () => {
-    const first = {
-      group: "new" as const,
-      objectName: "ZCL_A",
-      objectType: "CLAS",
+    const first: SapLocalFileChange = {
+      added: 1,
+      baseSha: null,
+      baseTransport: null,
+      canPrepare: true,
+      deleted: 0,
+      label: "src/a.clas.abap",
+      object: "CLAS:ZCL_A",
       path: "src/a.clas.abap",
+      side: "working",
+      staged: false,
+      status: "added",
+      unstaged: true,
     };
-    const second = {
-      group: "new" as const,
-      objectName: "ZCL_B",
-      objectType: "CLAS",
+    const second: SapLocalFileChange = {
+      added: 2,
+      baseSha: null,
+      baseTransport: null,
+      canPrepare: true,
+      deleted: 1,
+      label: "src/b.clas.abap",
+      object: "CLAS:ZCL_B",
       path: "src/b.clas.abap",
+      side: "working",
+      staged: false,
+      status: "modified",
+      unstaged: true,
     };
     const catalogue = mergeChangeCatalogue({}, [first]);
     const merged = mergeChangeCatalogue(catalogue, [second]);
@@ -649,5 +738,170 @@ describe("round-2 regressions", () => {
     expect(html).toContain("Шаг 2 из 3 · CLAS ZCL_A1");
     expect(html).toContain("52%");
     expect(html).toContain("Выполняется");
+  });
+
+  it("maps core workspacePackages, objectChanges, merge, format, and object launcher contracts", async () => {
+    const objectsByGroup = new Map([
+      ["ZPKG", [{ type: "CLAS", name: "ZCL_ORDER", transports: ["DEVK900123"] }]],
+    ]);
+    const tree = buildPackageTreeFromWorkspacePackages(
+      {
+        total: 1,
+        incomplete: false,
+        hierarchyIncomplete: false,
+        pageSize: 50,
+        groupOffset: 0,
+        groupTotal: 1,
+        groups: [{ name: "ZPKG", total: 1 }],
+        contents: null,
+        version: 1,
+        generation: 1,
+        stale: [],
+        failures: [],
+        summaries: [],
+      },
+      objectsByGroup,
+    );
+    expect(tree).toHaveLength(1);
+    expect(tree[0]?.children?.[0]).toMatchObject({
+      type: "CLAS",
+      name: "ZCL_ORDER",
+      transport: "DEVK900123",
+    });
+    expect(objectChangeGlyph({ state: "uncommitted", kind: "added" })?.glyph).toBe("+");
+    expect(objectChangeGlyph({ state: "uncommitted", kind: "deleted" })?.glyph).toBe("-");
+    expect(objectChangeGlyph({ state: "committed", kind: "modified" })?.glyph).toBe("✓");
+    expect(
+      mergeSummary({ path: "src/a.clas.abap", status: "merged", conflicts: 0, message: "" }).tone,
+    ).toBe("success");
+    expect(
+      mergeSummary({ path: "src/a.clas.abap", status: "conflicts", conflicts: 2, message: "" })
+        .text,
+    ).toContain("2");
+    expect(
+      formatResultLabel({
+        write: true,
+        indentSize: 2,
+        keywordCase: "preserve",
+        changedCount: 0,
+        writtenCount: 0,
+        files: [],
+        diffTruncated: false,
+      }),
+    ).toBe("Формат не изменил файл.");
+    expect(
+      formatResultLabel({
+        write: true,
+        indentSize: 2,
+        keywordCase: "preserve",
+        changedCount: 2,
+        writtenCount: 2,
+        files: [],
+        diffTruncated: false,
+      }),
+    ).toBe("Формат изменил файл.");
+
+    const openedDiffs: DiffSnapshotPayload[] = [];
+    const openedInspectors: InspectorViewDocument[] = [];
+    const openedTables: TableViewDocument[] = [];
+    const openedFiles: string[] = [];
+    const metadata: DiffDocumentMetadata = {
+      version: 1,
+      files: [],
+      warnings: [],
+      reviewDigest: "d".repeat(64),
+      token: "diff-tok-1",
+      workspaceId: "ws-1",
+    };
+    const rawText = writeDiffDocument(metadata, "");
+    const rpcCalls: { method: string; params: unknown }[] = [];
+    const client: SapApiClient = {
+      environmentId: "test",
+      getHealth: () => Promise.reject(new Error("unused")),
+      subscribeEvents: () => () => {},
+      request: (async (method: string, params: unknown) => {
+        rpcCalls.push({ method, params });
+        if (method === "sap.openDiff") return { path: "/tmp/zcl.sapdiff" };
+        if (method === "sap.local.objectDiff") return { path: "/tmp/local.sapdiff" };
+        if (method === "sap.diff.readSnapshot") {
+          return {
+            rawText,
+            contentBytes: rawText.length,
+            contentDigest: "e".repeat(64),
+            document: { ...metadata, rawText },
+          };
+        }
+        if (method === "sap.openLocal") return { path: "src/zcl_order.clas.abap", opened: true };
+        if (method === "sap.view.openTable") {
+          return {
+            viewId: "tbl-1",
+            path: "/tmp/tbl-1.json",
+            document: { table: "MARA", kind: "table", where: "MATNR = '1'" },
+          };
+        }
+        if (method === "sap.view.openInspector") {
+          return {
+            viewId: "ins-1",
+            path: "/tmp/ins-1.json",
+            document: {
+              kind: "fm",
+              objectType: "FUNC",
+              objectName: "Z_ORDER",
+              fm: { active: { inactive: true }, lock: { locked: false } },
+            },
+          };
+        }
+        throw new Error(`Unexpected RPC: ${method}`);
+      }) as SapApiClient["request"],
+    };
+    const launchers = createObjectLaunchers({
+      client,
+      nav: {
+        openDiff: (doc) => openedDiffs.push(doc),
+        openInspector: (doc) => openedInspectors.push(doc),
+        openTable: (doc) => openedTables.push(doc),
+        openHistory: () => {},
+        openObjectDefinition: () => {},
+        openWorktreeTab: () => {},
+        openOperations: () => {},
+        openRepository: () => {},
+        openLocalFile: (path) => openedFiles.push(path),
+        openSettings: () => {},
+        insertChatReference: () => {},
+        requestMaximize: () => {},
+        setTaskCloseMode: () => {},
+        refreshShellMetrics: () => Promise.resolve(),
+      },
+      workspaceId: "ws-1",
+    });
+
+    const signal = new AbortController().signal;
+    const isCurrent = () => true;
+    await launchers.compare({ type: "CLAS", name: "ZCL_ORDER" }, undefined, signal, isCurrent);
+    await launchers.localDiff({ type: "CLAS", name: "ZCL_ORDER" }, signal, isCurrent);
+    await launchers.source({ type: "CLAS", name: "ZCL_ORDER" }, signal, isCurrent);
+    await launchers.table({ type: "TABL", name: "MARA" }, "data", signal, isCurrent);
+    await launchers.inspector({ type: "FUNC", name: "Z_ORDER" }, "fm", signal, isCurrent);
+    await launchers.inspector({ type: "CLAS", name: "ZCL_ORDER" }, "unit", signal, isCurrent);
+
+    expect(openedDiffs).toHaveLength(2);
+    expect(openedDiffs[0]?.rawText).toBe(rawText);
+    expect(openedFiles).toEqual(["src/zcl_order.clas.abap"]);
+    expect(openedTables[0]).toMatchObject({ tableName: "MARA", where: "MATNR = '1'" });
+    expect(openedInspectors[0]).toMatchObject({
+      viewKind: "fm",
+      diagnostics: { active: { inactive: true }, lock: { locked: false } },
+    });
+    expect(rpcCalls.find((c) => c.method === "sap.view.openTable")?.params).toEqual({
+      workspaceId: "ws-1",
+      name: "MARA",
+      mode: "data",
+    });
+    expect(
+      rpcCalls.filter((c) => c.method === "sap.view.openInspector").map((c) => c.params),
+    ).toEqual([
+      { workspaceId: "ws-1", kind: "fm", name: "Z_ORDER", objectType: "FUNC" },
+      { workspaceId: "ws-1", kind: "unit", name: "ZCL_ORDER", objectType: "CLASS" },
+    ]);
   });
 });

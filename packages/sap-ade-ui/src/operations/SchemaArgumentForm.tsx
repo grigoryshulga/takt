@@ -65,7 +65,7 @@ function ArgumentField({
   }
   if (kind === "json" || name === "source") {
     return (
-      <SapField hint={schema.description ?? `${name} · JSON`} label={label}>
+      <SapField hint={schema.description} label={label}>
         <SapTextarea
           aria-label={label}
           className="rounded-md bg-code font-mono text-xs"
@@ -117,7 +117,7 @@ export function SchemaArgumentForm({ tool, draft, disabled, onChange }: SchemaAr
         />
       </SapField>
       {fromFile ? (
-        <SapField hint="Путь относительно корня worktree." label="Путь к JSON-файлу">
+        <SapField label="Путь к JSON-файлу">
           <SapInput
             aria-label="Путь к JSON-файлу"
             className={`${compactInputClass} font-mono`}

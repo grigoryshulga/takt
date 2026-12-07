@@ -1,4 +1,3 @@
-import { SearchIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   chipQuery,
@@ -80,7 +79,6 @@ async function searchObjects(
       query,
       ...(type !== "all" ? { type } : {}),
       ...(typeGroup ? { typeGroup } : {}),
-      limit: repositoryPageSize * 10,
     },
     {
       signal,
@@ -88,9 +86,14 @@ async function searchObjects(
       caller: { surface: "panel", contributionId: "repository", workspaceId },
     },
   );
+  const raw = Array.isArray(data.entries)
+    ? data.entries
+    : Array.isArray(data.items)
+      ? data.items
+      : [];
   return {
-    entries: (data.objects ?? []).map(entryFromObject).filter((entry) => entry.name),
-    limitReached: data.truncated === true,
+    entries: raw.map(entryFromObject).filter((entry) => entry.name),
+    limitReached: data.limitReached === true,
   };
 }
 
@@ -264,7 +267,6 @@ export function RepositorySearchTab({
           value={mask}
         />
         <SapButton disabled={!trimmed} size="sm" type="submit" variant="default">
-          <SearchIcon aria-hidden />
           Найти
         </SapButton>
       </form>
@@ -324,12 +326,7 @@ export function RepositorySearchTab({
       {search.pending ? <SapSkeleton className="h-3 w-44" label="Ищем объекты SAP" /> : null}
 
       {!search.pending && search.entries.length === 0 && search.query && !search.error ? (
-        <SapEmptyState
-          compact
-          description={`По маске «${search.query}» ничего не найдено. Уточните маску или тип объекта.`}
-          icon={SearchIcon}
-          title="Нет результатов"
-        />
+        <SapEmptyState compact title="Нет совпадений" />
       ) : null}
 
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-0.5">

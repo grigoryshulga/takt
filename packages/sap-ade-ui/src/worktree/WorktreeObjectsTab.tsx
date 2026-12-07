@@ -12,14 +12,13 @@ import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import type { SapPackageNode } from "../core/sapRpcTypes";
 import { ObjectFooterCard, type FooterObject } from "./ObjectFooterCard";
+import { createObjectLaunchers } from "./objectLaunchers";
 import { useWorktreeAction } from "./useWorktreeAction";
 import type { WorktreeData } from "./useWorktreeChanges";
 import {
-  asDiffPayload,
   objectChangeGlyph,
   objectKeyOf,
   packageObjects,
-  toWhereUsedResult,
   type PackageObject,
 } from "./worktreeHelpers";
 
@@ -205,6 +204,7 @@ export function WorktreeObjectsTab({
   filter,
 }: WorktreeObjectsTabProps) {
   const action = useWorktreeAction(workspaceId);
+  const launchers = createObjectLaunchers({ client, nav, workspaceId });
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [selectedKey, setSelectedKey] = useState("");
   const [selected, setSelected] = useState<FooterObject | null>(null);
@@ -237,14 +237,18 @@ export function WorktreeObjectsTab({
         "sap.checkoutClass",
         {
           workspaceId,
-          type: selected.type,
-          name: selected.name,
-          ...(transport ? { transport } : {}),
+          number: transport,
+          object: {
+            type: selected.type,
+            name: selected.name,
+            ...(selected.comparable !== undefined ? { comparable: selected.comparable } : {}),
+          },
+          openDiff: true,
         },
         { signal },
       );
       if (!isCurrent()) return;
-      setCheckoutWarnings(result.warnings);
+      setCheckoutWarnings(Array.isArray(result.warnings) ? result.warnings : []);
       if (result.status === "blocked") {
         return result.diffOpenError
           ? `${result.message} Не удалось открыть diff. ${result.diffOpenError}`
@@ -264,163 +268,31 @@ export function WorktreeObjectsTab({
   const compare = () =>
     action.run(async ({ isCurrent, signal }) => {
       if (!selected) return "Объект не выбран.";
-      const snapshot = await client.request(
-        "sap.openDiff",
-        {
-          workspaceId,
-          type: selected.type,
-          name: selected.name,
-          ...(checkoutTransport ? { transport: checkoutTransport } : {}),
-        },
-        { signal },
-      );
-      if (!isCurrent()) return;
-      const payload = asDiffPayload(snapshot);
-      if (!payload) return "Снимок сравнения недоступен.";
-      nav.openDiff(payload);
-      return "Diff SAP открыт.";
+      return launchers.compare(selected, checkoutTransport || undefined, signal, isCurrent);
     });
 
   const openLocalDiff = () =>
     action.run(async ({ isCurrent, signal }) => {
       if (!selected) return "Объект не выбран.";
-      const snapshot = await client.request(
-        "sap.local.objectDiff",
-        { workspaceId, type: selected.type, name: selected.name },
-        { signal },
-      );
-      if (!isCurrent()) return;
-      const payload = asDiffPayload(snapshot);
-      if (!payload) return "Снимок сравнения недоступен.";
-      nav.openDiff(payload);
-      return "Diff SAP открыт.";
+      return launchers.localDiff(selected, signal, isCurrent);
     });
 
   const openSource = () =>
     action.run(async ({ isCurrent, signal }) => {
       if (!selected) return "Объект не выбран.";
-      const result = await client.request(
-        "sap.openLocal",
-        { workspaceId, type: selected.type, name: selected.name },
-        { signal },
-      );
-      if (!isCurrent()) return;
-      if (!result.opened || !result.path) return "Локальный исходник не найден.";
-      nav.openLocalFile(result.path);
-      return "Исходник открыт.";
+      return launchers.source(selected, signal, isCurrent);
     });
 
   const openTable = (mode: "data" | "struct") =>
     action.run(async ({ isCurrent, signal }) => {
       if (!selected) return "Объект не выбран.";
-      if (mode === "struct") {
-        const opened = await client.request(
-          "sap.view.openTable",
-          { workspaceId, table: selected.name, mode: "struct" },
-          { signal },
-        );
-        if (!isCurrent()) return;
-        if (opened.document && "tableName" in opened.document) {
-          nav.openTable(opened.document);
-          return "Структура SAP открыта.";
-        }
-        const details = await client.request(
-          "sap.objectDetails",
-          { workspaceId, type: "STRU", name: selected.name },
-          { signal },
-        );
-        if (!isCurrent()) return;
-        nav.openTable({
-          tableName: selected.name,
-          kind: "structure",
-          definition: { fields: details.fields ?? [] },
-        });
-        return "Структура SAP открыта.";
-      }
-      const document = await client.request(
-        "sap.table.data",
-        { workspaceId, table: selected.name, maxRows: 500 },
-        { signal },
-      );
-      if (!isCurrent()) return;
-      nav.openTable(document);
-      return "Данные SAP открыты.";
+      return launchers.table(selected, mode, signal, isCurrent);
     });
 
   const openInspector = (kind: "class" | "where" | "unit" | "fm") =>
     action.run(async ({ isCurrent, signal }) => {
       if (!selected) return "Объект не выбран.";
-      const viewKind = kind === "where" ? "whereUsed" : kind;
-      const opened = await client.request(
-        "sap.view.openInspector",
-        {
-          workspaceId,
-          document: { viewKind, objectType: selected.type, objectName: selected.name },
-        },
-        { signal },
-      );
-      if (!isCurrent()) return;
-      const document = opened.document;
-      if (document && "objectName" in document) {
-        nav.openInspector(document);
-        return "Представление SAP открыто.";
-      }
-      if (kind === "class") {
-        const overview = await client.request(
-          "sap.classOverview",
-          { workspaceId, type: selected.type, name: selected.name },
-          { signal },
-        );
-        if (!isCurrent()) return;
-        nav.openInspector({
-          viewKind: "class",
-          objectType: selected.type,
-          objectName: selected.name,
-          overview,
-        });
-        return "Обзор класса открыт.";
-      }
-      if (kind === "where") {
-        const result = await client.request(
-          "sap.whereUsed",
-          { workspaceId, type: selected.type, name: selected.name },
-          { signal },
-        );
-        if (!isCurrent()) return;
-        nav.openInspector({
-          viewKind: "whereUsed",
-          objectType: selected.type,
-          objectName: selected.name,
-          whereUsed: toWhereUsedResult(result),
-        });
-        return "Где используется открыто.";
-      }
-      if (kind === "unit") {
-        const unit = await client.request(
-          "sap.unit.run",
-          { workspaceId, type: selected.type, name: selected.name },
-          { signal },
-        );
-        if (!isCurrent()) return;
-        nav.openInspector({
-          viewKind: "unit",
-          objectType: selected.type,
-          objectName: selected.name,
-          unit,
-        });
-        return "ABAP Unit открыт.";
-      }
-      const diagnostics = await client.request(
-        "sap.view.fmDiagnostics",
-        { workspaceId, functionName: selected.name },
-        { signal },
-      );
-      if (!isCurrent()) return;
-      if (diagnostics.document && "objectName" in diagnostics.document) {
-        nav.openInspector(diagnostics.document);
-        return "Диагностика SE37 открыта.";
-      }
-      return "Диагностика SE37 недоступна.";
+      return launchers.inspector(selected, kind, signal, isCurrent);
     });
 
   const packages = data.packages;
@@ -518,7 +390,7 @@ export function WorktreeObjectsTab({
 
         <div className="flex shrink-0 items-center justify-between gap-2">
           <span className="text-2xs text-muted-foreground tabular-nums">
-            {packages ? `${objects.length} объектов · ${visibleCount} в фильтре` : "Пакеты SAP"}
+            {packages ? (query ? `${visibleCount} / ${objects.length}` : `${objects.length}`) : ""}
           </span>
           <SapIconButton
             disabled={action.busy}
@@ -538,13 +410,12 @@ export function WorktreeObjectsTab({
           ) : packages.length === 0 ? (
             <SapEmptyState
               action={
-                <SapButton onClick={() => void data.refreshPackages()} size="sm" variant="outline">
+                <SapButton onClick={() => void data.refreshPackages()} size="xs" variant="outline">
                   Обновить
                 </SapButton>
               }
-              description="Привяжите запрос или выгрузите объект, чтобы увидеть дерево пакетов."
-              icon={FolderIcon}
-              title="В worktree пока нет объектов SAP"
+              compact
+              title="Объектов нет"
             />
           ) : (
             <div className="flex flex-col gap-0.5">{packages.map(renderRoot)}</div>

@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 import type { SapSecretProtection, SapSettingsSnapshot } from "../core/sapRpcTypes";
+import { createSapApiClient } from "../core/sapApiClient";
 import type { SettingsEditor } from "../core/models";
 import { validAdapterTimeout } from "./AdapterSettingsCard";
 import {
@@ -161,5 +162,115 @@ describe("profile editor secret fields", () => {
     expect(html).toMatch(/autocomplete="username"/iu);
     expect(html).toContain("Для PRD-профилей сохранение пароля в файл 0600 запрещено");
     expect(html).toContain("Отменить проверку");
+  });
+});
+
+describe("settings RPC contracts", () => {
+  it("matches real core flat snapshot, test, agentMcp, catalog, and detach contracts", async () => {
+    const requests: { url: string; params: unknown }[] = [];
+    const client = createSapApiClient(
+      { environmentId: "test", httpBaseUrl: "https://t3.example" },
+      {
+        fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const body = JSON.parse(String(init?.body ?? "{}")) as { params?: unknown };
+          requests.push({ url, params: body.params });
+          const method = url.split("/").at(-1);
+          const data =
+            method === "sap.settingsTest"
+              ? { connected: true, user: "DEV" }
+              : method === "sap.settingsSetAgentMcp"
+                ? { enabled: true }
+                : method === "sap.settingsCatalog"
+                  ? { baseUrl: "https://sap.example.com", systems: [], truncated: false }
+                  : method === "sap.settingsDetach"
+                    ? { detached: true }
+                    : snapshot;
+          return new Response(JSON.stringify({ ok: true, data }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }) as typeof fetch,
+      },
+    );
+
+    const catalog = await client.request("sap.settingsCatalog", {
+      baseUrl: "https://sap.example.com",
+    });
+    expect(catalog.systems).toEqual([]);
+
+    const testResult = await client.request("sap.settingsTest", {
+      profile: {
+        baseUrl: "https://sap.example.com",
+        client: "100",
+        label: "DEV",
+        system: "DEV",
+      },
+    });
+    expect(testResult.connected).toBe(true);
+
+    const saved = await client.request("sap.settingsSaveProfile", {
+      revision: 1,
+      profile: {
+        baseUrl: "https://sap.example.com",
+        client: "100",
+        label: "DEV",
+        system: "DEV",
+      },
+    });
+    expect(saved.revision).toBe(1);
+    expect(saved.profiles).toEqual([]);
+
+    const deleted = await client.request("sap.settingsDeleteProfile", {
+      revision: 1,
+      id: "p1",
+      confirmed: true,
+    });
+    expect(deleted.revision).toBe(1);
+
+    const imported = await client.request("sap.settingsImport", { revision: 1 });
+    expect(imported.revision).toBe(1);
+
+    const gitChoice = { projectId: "proj-1", baseBranch: "main" };
+    const defaulted = await client.request("sap.settingsSetDefault", {
+      revision: 1,
+      git: gitChoice,
+    });
+    expect(defaulted.revision).toBe(1);
+
+    const mcp = await client.request("sap.settingsSetAgentMcp", { enabled: true });
+    expect(mcp.enabled).toBe(true);
+
+    const detached = await client.request("sap.settingsDetach", {
+      workspaceId: "ws-1",
+      profileId: "p1",
+      confirmed: true,
+    });
+    expect(detached.detached).toBe(true);
+    expect(requests.map((r) => r.params)).toEqual([
+      { baseUrl: "https://sap.example.com" },
+      {
+        profile: {
+          baseUrl: "https://sap.example.com",
+          client: "100",
+          label: "DEV",
+          system: "DEV",
+        },
+      },
+      {
+        revision: 1,
+        profile: {
+          baseUrl: "https://sap.example.com",
+          client: "100",
+          label: "DEV",
+          system: "DEV",
+        },
+      },
+      { revision: 1, id: "p1", confirmed: true },
+      { revision: 1 },
+      { revision: 1, git: gitChoice },
+      { enabled: true },
+      { workspaceId: "ws-1", profileId: "p1", confirmed: true },
+    ]);
   });
 });

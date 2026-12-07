@@ -1,8 +1,8 @@
-import { SaveIcon } from "lucide-react";
 import { useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { SapAdeHealthResponse, SapSettingsSnapshot } from "../core/sapRpcTypes";
 import { maxTimeoutSeconds } from "../core/models";
+import { useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
@@ -63,9 +63,9 @@ export function AdapterSettingsCard({
     setError("");
     void (async () => {
       try {
-        const next = await client.request("sap.settingsSetAgentMcp", { enabled });
-        onSnapshot(next);
-        onFeedback?.(enabled ? "MCP для агентов включён." : "MCP для агентов выключен.");
+        const result = await client.request("sap.settingsSetAgentMcp", { enabled });
+        onSnapshot({ ...snapshot, agentMcp: result.enabled });
+        onFeedback?.(result.enabled ? "MCP для агентов включён." : "MCP для агентов выключен.");
       } catch (failure) {
         setError(
           failure instanceof Error ? failure.message : "Не удалось изменить MCP для агентов.",
@@ -82,11 +82,9 @@ export function AdapterSettingsCard({
     setError("");
     void (async () => {
       try {
-        const trimmedExecutable = executable.trim();
         const next = await client.request("sap.settingsSetAdapter", {
           revision: snapshot.revision,
           timeoutSeconds: Number(timeoutInput),
-          ...(trimmedExecutable !== savedExecutable ? { executable: trimmedExecutable } : {}),
         });
         onSnapshot(next);
         setTimeoutInput(String(next.timeoutSeconds));
@@ -107,7 +105,31 @@ export function AdapterSettingsCard({
     setError("");
     void (async () => {
       try {
-        await client.request("sap.settingsDetach", { workspaceId: activeWorkspaceId });
+        let profileId =
+          useSapStore.getState().byWorkspaceId[activeWorkspaceId]?.workspace?.profile.id;
+        if (!profileId) {
+          const context = await client.request("sap.context", { workspaceId: activeWorkspaceId });
+          if (context && typeof context === "object") {
+            if ("profile" in context && context.profile && typeof context.profile.id === "string") {
+              profileId = context.profile.id;
+            } else if (
+              "workspace" in context &&
+              context.workspace &&
+              typeof context.workspace.profile?.id === "string"
+            ) {
+              profileId = context.workspace.profile.id;
+            }
+          }
+        }
+        if (!profileId) {
+          setError("Активный worktree не привязан к профилю SAP.");
+          return;
+        }
+        await client.request("sap.settingsDetach", {
+          confirmed: true,
+          profileId,
+          workspaceId: activeWorkspaceId,
+        });
         setDetachOpen(false);
         onDetached?.();
         onFeedback?.("Профиль отвязан от worktree.");
@@ -122,12 +144,11 @@ export function AdapterSettingsCard({
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <SapSettingsSection
-        description="MCP для агентов, Go-адаптер и мост ZMCP_BRIDGE"
-        title="Адаптер и мост SAP"
+        title="Адаптер"
         titleAction={
-          <SapBadge variant={sidecar?.available ? "success" : "warning"}>
-            {sidecar?.available ? "готов" : "нет бинарника"}
-          </SapBadge>
+          sidecar && !sidecar.available ? (
+            <SapBadge variant="warning">нет бинарника</SapBadge>
+          ) : undefined
         }
       >
         <SapSettingsRow
@@ -138,7 +159,6 @@ export function AdapterSettingsCard({
               onCheckedChange={setAgentMcp}
             />
           }
-          description="Разрешает агентам вызывать SAP через MCP-инструменты в этом окружении."
           title="MCP для агентов"
         />
 
@@ -157,14 +177,11 @@ export function AdapterSettingsCard({
             </div>
           }
           description={
-            <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span>Пустое значение использует путь по умолчанию.</span>
-              {sidecar?.executable ? (
-                <span className="font-mono text-2xs">{sidecar.executable}</span>
-              ) : null}
-            </span>
+            sidecar?.executable ? (
+              <span className="font-mono text-2xs">{sidecar.executable}</span>
+            ) : undefined
           }
-          title="Путь к исполняемому файлу"
+          title="Исполняемый файл"
         />
 
         <SapSettingsRow
@@ -188,8 +205,7 @@ export function AdapterSettingsCard({
                   size="sm"
                   variant="default"
                 >
-                  <SaveIcon aria-hidden />
-                  Сохранить адаптер
+                  Сохранить
                 </SapButton>
               </div>
               {timeoutProblem ? (
@@ -197,7 +213,7 @@ export function AdapterSettingsCard({
               ) : null}
             </div>
           }
-          description={`От 1 до ${maxTimeoutSeconds} секунд.`}
+          description={`1–${maxTimeoutSeconds} с`}
           title="Таймаут запросов SAP"
         />
 
@@ -210,18 +226,12 @@ export function AdapterSettingsCard({
                 size="sm"
                 variant="destructive-outline"
               >
-                Отвязать профиль от worktree…
+                Отвязать от worktree…
               </SapButton>
             }
-            description="Отвязывает маршрут SAP, планы и подтверждения от активного worktree."
-            title="Привязка активного worktree"
+            title="Привязка worktree"
           />
-        ) : (
-          <SapSettingsRow
-            description="Откройте worktree, чтобы проверить мост ZMCP_BRIDGE или отвязать профиль."
-            title="Мост ZMCP_BRIDGE"
-          />
-        )}
+        ) : null}
 
         {error ? (
           <div className="px-3 py-3 sm:px-4">

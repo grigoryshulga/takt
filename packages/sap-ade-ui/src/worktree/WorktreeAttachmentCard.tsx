@@ -1,4 +1,4 @@
-import { DatabaseIcon, RefreshCwIcon, SettingsIcon } from "lucide-react";
+import { RefreshCwIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
@@ -7,7 +7,6 @@ import { visibleOptions } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
-import { SapCard } from "../core/ui/SapCard";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapField, SapInput } from "../core/ui/SapInput";
 import { SapSelect } from "../core/ui/SapSelect";
@@ -46,7 +45,6 @@ export function AttachmentPicker({
   onAttach,
   onVerify,
   onCreateProfile,
-  onOpenSettings,
 }: AttachmentPickerProps) {
   const options = attachmentProfileOptions(profiles ?? []);
   const selected = options.find((option) => option.value === selectedProfileId);
@@ -59,29 +57,14 @@ export function AttachmentPicker({
   );
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto scrollbar-gutter-both p-2.5">
-      <SapCard className="border-border/60 bg-card/40 dark:bg-card" padding="sm">
-        <div className="flex min-w-0 items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span className="truncate font-semibold text-xs">{name}</span>
-              {branch ? (
-                <SapBadge className="font-mono" size="sm" variant="outline">
-                  {branch}
-                </SapBadge>
-              ) : null}
-            </div>
-            <p className="mt-1 text-muted-foreground text-xs">
-              Привяжите рабочий каталог к профилю SAP. Маршрут фиксируется за worktree.
-            </p>
-          </div>
-          <SapIconButton
-            icon={SettingsIcon}
-            label="Настройки SAP"
-            onClick={onOpenSettings}
-            size="icon-sm"
-          />
-        </div>
-      </SapCard>
+      <div className="flex min-w-0 items-center gap-1.5 border-border/50 border-b pb-2">
+        <span className="truncate font-medium text-xs">{name}</span>
+        {branch ? (
+          <SapBadge className="font-mono" size="sm" variant="outline">
+            {branch}
+          </SapBadge>
+        ) : null}
+      </div>
 
       {error ? (
         <SapAlert title="Не удалось привязать worktree" tone="danger">
@@ -94,13 +77,12 @@ export function AttachmentPicker({
       ) : profiles.length === 0 ? (
         <SapEmptyState
           action={
-            <SapButton disabled={disabled} onClick={onCreateProfile} size="sm">
-              Новый профиль SAP
+            <SapButton disabled={disabled} onClick={onCreateProfile} size="xs" variant="outline">
+              Добавить профиль
             </SapButton>
           }
-          description="Создайте профиль SAP, чтобы привязать к нему этот worktree."
-          icon={DatabaseIcon}
-          title="Нет профилей SAP"
+          compact
+          title="Нет профилей"
         />
       ) : (
         <div className="flex flex-col gap-2">
@@ -171,6 +153,43 @@ export interface WorktreeAttachmentCardProps {
   onAttached(workspace: Workspace): void;
 }
 
+export async function loadAttachmentProfiles(
+  client: SapApiClient,
+  workspaceId: string,
+  signal?: AbortSignal,
+): Promise<readonly AvailableProfile[]> {
+  const result = await client.request(
+    "sap.attachmentOptions",
+    { workspaceId },
+    signal ? { signal } : undefined,
+  );
+  return Array.isArray(result) ? result : [];
+}
+
+export function resolveSelectedProfileId(
+  profiles: readonly AvailableProfile[],
+  current: string,
+): string {
+  return profiles.some((profile) => profile.id === current)
+    ? current
+    : profiles.length === 1
+      ? (profiles[0]?.id ?? "")
+      : "";
+}
+
+export async function attachWorktreeProfile(
+  client: SapApiClient,
+  workspaceId: string,
+  profile: AvailableProfile,
+  signal?: AbortSignal,
+): Promise<Workspace> {
+  return client.request(
+    "sap.attach",
+    attachParams(workspaceId, profile),
+    signal ? { signal } : undefined,
+  );
+}
+
 export function WorktreeAttachmentCard({
   workspaceId,
   attachable,
@@ -191,20 +210,10 @@ export function WorktreeAttachmentCard({
     controllerRef.current = controller;
     setProfiles(null);
     try {
-      const result = await client.request(
-        "sap.attachmentOptions",
-        { workspaceId: attachable.workspaceId },
-        { signal: controller.signal },
-      );
+      const list = await loadAttachmentProfiles(client, attachable.workspaceId, controller.signal);
       if (controller.signal.aborted) return;
-      setProfiles(result.profiles);
-      setSelectedProfileId((current) =>
-        result.profiles.some((profile) => profile.id === current)
-          ? current
-          : result.profiles.length === 1
-            ? (result.profiles[0]?.id ?? "")
-            : "",
-      );
+      setProfiles(list);
+      setSelectedProfileId((current) => resolveSelectedProfileId(list, current));
     } catch (error) {
       if (controller.signal.aborted) return;
       setProfiles([]);
@@ -223,11 +232,9 @@ export function WorktreeAttachmentCard({
   const attach = () =>
     action.run(async ({ isCurrent, signal }) => {
       if (!selected) return "Выберите профиль SAP.";
-      const result = await client.request("sap.attach", attachParams(workspaceId, selected), {
-        signal,
-      });
+      const result = await attachWorktreeProfile(client, workspaceId, selected, signal);
       if (!isCurrent()) return;
-      onAttached(result.workspace);
+      onAttached(result);
       return "Профиль SAP привязан к worktree.";
     });
 

@@ -2,7 +2,6 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   DownloadIcon,
-  PackageIcon,
   PlusIcon,
   RefreshCwIcon,
   UnlinkIcon,
@@ -97,9 +96,13 @@ export function WorktreeTransportsTab({
 
   const refreshOne = (number: string) =>
     action.run(async ({ isCurrent, signal }) => {
-      const result = await client.request("sap.transport", { workspaceId, number }, { signal });
+      const result = await client.request(
+        "sap.transport",
+        { workspaceId, number, refresh: true },
+        { signal },
+      );
       if (!isCurrent()) return;
-      setOverrides((current) => ({ ...current, [number]: result.transport }));
+      setOverrides((current) => ({ ...current, [number]: result }));
       return `Состав ${number} обновлён.`;
     });
 
@@ -133,34 +136,32 @@ export function WorktreeTransportsTab({
           { signal },
         );
         if (!isCurrent()) return;
-        if (step.report) {
-          report = step.report;
-        } else {
-          if (step.step.status === "saved") totals.saved += 1;
-          else if (step.step.status === "present") totals.present += 1;
-          else if (step.step.status === "blocked") totals.blocked += 1;
-          else if (step.step.status === "failed") totals.failed += 1;
-          totals.warnings += step.step.warnings.length;
-          const note = [step.step.message, ...step.step.warnings].filter(Boolean).join(" ");
-          if (note && notes.length < 8) notes.push(`${step.step.name} · ${note}`);
-          report = {
-            number,
-            total: step.total || plan.total,
-            processed: step.done,
-            saved: totals.saved,
-            present: totals.present,
-            blocked: totals.blocked,
-            failed: totals.failed,
-            unsupported: plan.unsupported,
-            warnings: totals.warnings,
-            notes,
-          };
-        }
+        const warnings = Array.isArray(step.warnings) ? step.warnings : [];
+        if (step.status === "saved") totals.saved += 1;
+        else if (step.status === "present") totals.present += 1;
+        else if (step.status === "blocked") totals.blocked += 1;
+        else if (step.status === "failed") totals.failed += 1;
+        totals.warnings += warnings.length;
+        const note = [step.message, ...warnings].filter(Boolean).join(" ");
+        if (note && notes.length < 8) notes.push(`${step.name} · ${note}`);
+        const done = index + 1;
+        report = {
+          number,
+          total: plan.total,
+          processed: done,
+          saved: totals.saved,
+          present: totals.present,
+          blocked: totals.blocked,
+          failed: totals.failed,
+          unsupported: plan.unsupported,
+          warnings: totals.warnings,
+          notes,
+        };
         setExportState({
           number,
-          total: step.total || plan.total,
-          done: step.done,
-          ...(report ? { report } : {}),
+          total: plan.total,
+          done,
+          report,
         });
       }
       if (!isCurrent()) return;
@@ -217,7 +218,16 @@ export function WorktreeTransportsTab({
     void action.run(async ({ isCurrent, signal }) => {
       const result = await client.request(
         "sap.checkoutClass",
-        { workspaceId, type: object.type, name: object.name, transport: number },
+        {
+          workspaceId,
+          number,
+          object: {
+            type: object.type,
+            name: object.name,
+            ...(object.comparable !== undefined ? { comparable: object.comparable } : {}),
+          },
+          openDiff: true,
+        },
         { signal },
       );
       if (!isCurrent()) return;
@@ -241,10 +251,10 @@ export function WorktreeTransportsTab({
       <TransportAddView
         client={client}
         initialMode={addMode}
-        onBound={(_workspace, number) => {
+        onBound={(boundNumber) => {
           setAddMode(null);
-          setExpanded(number);
-          action.setNotice(`Запрос ${number} привязан.`);
+          setExpanded(boundNumber);
+          action.setNotice(`Запрос ${boundNumber} привязан.`);
           void nav.refreshShellMetrics().then(() => {
             void data.refreshTransports();
           });
@@ -347,7 +357,7 @@ export function WorktreeTransportsTab({
 
         <div className="flex shrink-0 items-center justify-between gap-2">
           <span className="text-2xs text-muted-foreground tabular-nums">
-            {numbers.length ? `Запросов: ${numbers.length}` : "Запросы SAP"}
+            {numbers.length ? `${numbers.length}` : ""}
           </span>
           <div className="flex items-center gap-1">
             <SapIconButton
@@ -364,7 +374,7 @@ export function WorktreeTransportsTab({
               variant="outline"
             >
               <PlusIcon aria-hidden />
-              Добавить запрос
+              Добавить
             </SapButton>
           </div>
         </div>
@@ -375,19 +385,17 @@ export function WorktreeTransportsTab({
           ) : numbers.length === 0 ? (
             <SapEmptyState
               action={
-                <SapButton disabled={action.busy} onClick={() => setAddMode("list")} size="sm">
+                <SapButton
+                  disabled={action.busy}
+                  onClick={() => setAddMode("list")}
+                  size="xs"
+                  variant="outline"
+                >
                   Добавить запрос
                 </SapButton>
               }
-              description={
-                workspace.transports.length
-                  ? "Измените фильтр по номеру или описанию."
-                  : "Привяжите существующий запрос SAP или создайте новый для этого worktree."
-              }
-              icon={PackageIcon}
-              title={
-                workspace.transports.length ? "Запросы не найдены" : "Нет привязанных запросов"
-              }
+              compact
+              title={workspace.transports.length ? "Ничего не найдено" : "Запросов нет"}
             />
           ) : (
             <div className="flex flex-col gap-1.5">
@@ -421,10 +429,6 @@ export function WorktreeTransportsTab({
                             className="size-3.5 shrink-0 text-muted-foreground"
                           />
                         )}
-                        <PackageIcon
-                          aria-hidden
-                          className="size-3.5 shrink-0 text-muted-foreground"
-                        />
                         <span
                           className={`shrink-0 font-mono font-medium text-xs ${released ? "text-muted-foreground" : "text-foreground"}`}
                         >
@@ -454,26 +458,6 @@ export function WorktreeTransportsTab({
                       <div className="flex flex-col gap-2 border-border/50 border-t px-2.5 py-2">
                         {details ? (
                           <>
-                            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-2xs">
-                              <dt className="text-muted-foreground">Статус</dt>
-                              <dd>{transportStatusLabel(details.status)}</dd>
-                              <dt className="text-muted-foreground">Задачи</dt>
-                              <dd className="tabular-nums">{details.tasks?.length ?? 0}</dd>
-                              <dt className="text-muted-foreground">Объекты</dt>
-                              <dd className="tabular-nums">{objects.length}</dd>
-                            </dl>
-                            {details.tasks?.length ? (
-                              <ul className="flex flex-col gap-0.5 rounded-md border border-border/50 bg-muted/20 p-1.5">
-                                {details.tasks.map((task) => (
-                                  <li className="truncate text-2xs" key={task.task}>
-                                    <span className="font-mono text-foreground">{task.task}</span>
-                                    {task.text ? (
-                                      <span className="text-muted-foreground"> · {task.text}</span>
-                                    ) : null}
-                                  </li>
-                                ))}
-                              </ul>
-                            ) : null}
                             {objects.length ? (
                               <div className="flex flex-col gap-0.5">
                                 {page.map((object) => {

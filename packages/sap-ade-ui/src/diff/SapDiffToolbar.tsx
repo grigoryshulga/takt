@@ -1,14 +1,11 @@
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
-  Columns2Icon,
   DownloadIcon,
   ExternalLinkIcon,
   FolderTreeIcon,
-  GitCompareArrowsIcon,
   HashIcon,
   RefreshCwIcon,
-  Rows3Icon,
   SearchIcon,
   UnfoldVerticalIcon,
   WrapTextIcon,
@@ -94,7 +91,6 @@ export function SapDiffToolbar({
   canRefresh,
   onRefresh,
   busy,
-  fileCount,
   canToggleSidebar,
   sidebarOpen,
   onSidebarOpenChange,
@@ -110,15 +106,16 @@ export function SapDiffToolbar({
     >
       <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <GitCompareArrowsIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           <SapTooltip label={title}>
             <span className="min-w-0 truncate font-medium font-mono text-foreground text-xs">
               {title}
             </span>
           </SapTooltip>
-          <SapBadge size="sm" variant={envBadgeVariant[environmentTone]}>
-            {environmentTone === "neutral" ? "SAP" : environmentTone.toUpperCase()}
-          </SapBadge>
+          {environmentTone !== "neutral" ? (
+            <SapBadge size="sm" variant={envBadgeVariant[environmentTone]}>
+              {environmentTone.toUpperCase()}
+            </SapBadge>
+          ) : null}
           {totalAdded > 0 || totalDeleted > 0 ? (
             <span className="inline-flex shrink-0 items-center gap-1 font-mono text-2xs tabular-nums">
               <span className="text-success-foreground">+{totalAdded}</span>
@@ -161,7 +158,7 @@ export function SapDiffToolbar({
             <button
               aria-pressed={layout === "unified"}
               className={cn(
-                "inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 font-medium text-2xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&_svg]:size-3.5 [&_svg]:shrink-0",
+                "inline-flex h-6 cursor-pointer items-center rounded-md px-2 font-medium text-2xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                 layout === "unified"
                   ? "bg-background text-foreground shadow-xs/10 dark:bg-input/72"
                   : "text-muted-foreground hover:bg-background/55 hover:text-foreground dark:hover:bg-input/32",
@@ -169,13 +166,12 @@ export function SapDiffToolbar({
               onClick={() => onLayoutChange("unified")}
               type="button"
             >
-              <Rows3Icon aria-hidden />
               Строкой
             </button>
             <button
               aria-pressed={layout === "split"}
               className={cn(
-                "inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 font-medium text-2xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&_svg]:size-3.5 [&_svg]:shrink-0",
+                "inline-flex h-6 cursor-pointer items-center rounded-md px-2 font-medium text-2xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                 layout === "split"
                   ? "bg-background text-foreground shadow-xs/10 dark:bg-input/72"
                   : "text-muted-foreground hover:bg-background/55 hover:text-foreground dark:hover:bg-input/32",
@@ -183,7 +179,6 @@ export function SapDiffToolbar({
               onClick={() => onLayoutChange("split")}
               type="button"
             >
-              <Columns2Icon aria-hidden />
               Сплит
             </button>
           </div>
@@ -289,13 +284,10 @@ export function SapDiffToolbar({
             />
           </span>
           {query ? (
-            <SapBadge className="tabular-nums" size="sm" variant="outline">
-              {matchCount > 0 ? `${matchCount} совпадений` : "Нет совпадений"}
-            </SapBadge>
+            <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
+              {matchCount > 0 ? `${matchCount}` : "0"}
+            </span>
           ) : null}
-          <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
-            {fileCount > 1 ? `${fileCount} файлов` : "1 файл"}
-          </span>
           <SapIconButton
             icon={XIcon}
             label="Закрыть поиск"

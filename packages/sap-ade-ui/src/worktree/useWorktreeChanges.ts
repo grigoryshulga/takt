@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { Collision, Workspace } from "../core/models";
-import type { SapObjectChange, SapPackageNode, SapTransportDetails } from "../core/sapRpcTypes";
+import type {
+  SapObjectChangeEntry,
+  SapPackageNode,
+  SapTransportDetails,
+  SapTransportObject,
+} from "../core/sapRpcTypes";
 import { useSapStore, type GuardedRunContext, type RequestChannel } from "../core/sapStore";
-import { collectPackageNames, errorText, mapObjectChanges } from "./worktreeHelpers";
+import { buildPackageTreeFromWorkspacePackages, errorText } from "./worktreeHelpers";
 
 export interface WorktreeData {
   readonly packages: readonly SapPackageNode[] | null;
@@ -14,7 +19,7 @@ export interface WorktreeData {
   readonly packageFailures: readonly string[];
   readonly transports: readonly SapTransportDetails[] | null;
   readonly transportsError: string;
-  readonly objectChanges: Readonly<Record<string, SapObjectChange>>;
+  readonly objectChanges: Readonly<Record<string, SapObjectChangeEntry>>;
   readonly collisions: readonly Collision[];
   refreshPackages(): Promise<void>;
   refreshTransports(): Promise<void>;
@@ -45,7 +50,9 @@ export function useWorktreeData({
   const [packageFailures, setPackageFailures] = useState<readonly string[]>([]);
   const [transports, setTransports] = useState<readonly SapTransportDetails[] | null>(null);
   const [transportsError, setTransportsError] = useState("");
-  const [objectChanges, setObjectChanges] = useState<Readonly<Record<string, SapObjectChange>>>({});
+  const [objectChanges, setObjectChanges] = useState<
+    Readonly<Record<string, SapObjectChangeEntry>>
+  >({});
   const [collisions, setCollisions] = useState<readonly Collision[]>([]);
 
   const mounted = useRef(true);
@@ -79,14 +86,33 @@ export function useWorktreeData({
     }
     try {
       await guarded("transports", async ({ signal, isCurrent }) => {
-        const result = await client.request(
-          "sap.transportPackages",
-          { workspaceId, numbers },
-          { signal },
+        const loaded: (SapTransportDetails | undefined)[] = Array.from({ length: numbers.length });
+        const failures: string[] = [];
+        const parallel = Math.min(2, numbers.length);
+        await Promise.all(
+          Array.from({ length: parallel }, async (_, start) => {
+            for (let index = start; index < numbers.length; index += parallel) {
+              const number = numbers[index];
+              if (!number || !isCurrent()) return;
+              try {
+                const detail = await client.request(
+                  "sap.transport",
+                  { workspaceId, number, cacheFirst: true },
+                  { signal },
+                );
+                if (!isCurrent() || !mounted.current) return;
+                loaded[index] = detail;
+              } catch (error) {
+                if (isCurrent() && !signal.aborted) {
+                  failures.push(`${number} · ${errorText(error, "Запрос недоступен.")}`);
+                }
+              }
+            }
+          }),
         );
         if (!isCurrent() || !mounted.current) return;
-        setTransports(result.transports);
-        setTransportsError("");
+        setTransports(loaded.filter((item): item is SapTransportDetails => item !== undefined));
+        setTransportsError(failures.join(" "));
       });
     } catch (error) {
       if (mounted.current) {
@@ -101,36 +127,98 @@ export function useWorktreeData({
       await guarded("packages", async ({ signal, isCurrent }) => {
         const result = await client.request("sap.workspacePackages", { workspaceId }, { signal });
         if (!isCurrent() || !mounted.current) return;
-        setPackages(result.packages);
-        setPackagesIncomplete(result.incomplete === true);
-        setHierarchyIncomplete(result.hierarchyIncomplete === true);
-        setPackagesError("");
-        const names = collectPackageNames(result.packages);
-        const resolved: Record<string, string | null> = {};
-        const failures: string[] = [];
-        const parallel = Math.min(2, names.length);
+        const groups = Array.isArray(result.groups) ? result.groups : [];
+        const objectsByGroup = new Map<string, readonly SapTransportObject[]>();
+        if (result.contents) {
+          objectsByGroup.set(
+            result.contents.name ?? "",
+            Array.isArray(result.contents.objects) ? result.contents.objects : [],
+          );
+        }
+        const missingGroups = groups.filter((group) => !objectsByGroup.has(group.name ?? ""));
+        const groupParallel = Math.min(2, missingGroups.length);
         await Promise.all(
-          Array.from({ length: parallel }, async (_, start) => {
-            for (let index = start; index < names.length; index += parallel) {
-              const name = names[index];
-              if (name === undefined || !isCurrent()) return;
+          Array.from({ length: groupParallel }, async (_, start) => {
+            for (let index = start; index < missingGroups.length; index += groupParallel) {
+              const group = missingGroups[index];
+              if (!group || !isCurrent()) return;
               try {
-                const transport = await client.request(
-                  "sap.refreshPackageTransport",
-                  { workspaceId, packageName: name },
+                const page = await client.request(
+                  "sap.workspacePackages",
+                  { workspaceId, packageName: group.name },
                   { signal },
                 );
                 if (!isCurrent() || !mounted.current) return;
-                resolved[transport.packageName] = transport.transport;
+                objectsByGroup.set(
+                  group.name ?? "",
+                  Array.isArray(page.contents?.objects) ? page.contents.objects : [],
+                );
+              } catch {
+                // Keep empty group placeholder when a child page fails.
+              }
+            }
+          }),
+        );
+        if (!isCurrent() || !mounted.current) return;
+        const tree = buildPackageTreeFromWorkspacePackages(result, objectsByGroup);
+        setPackages(tree);
+        setPackagesIncomplete(result.incomplete === true);
+        setHierarchyIncomplete(result.hierarchyIncomplete === true);
+        setPackagesError("");
+
+        const resolved: Record<string, string | null> = {};
+        for (const node of tree) {
+          if (node.transport) resolved[node.name] = node.transport;
+        }
+        const failures: string[] = (Array.isArray(result.failures) ? result.failures : []).map(
+          (failure) => `${failure.number} · ${failure.message}`,
+        );
+        const staleNumbers = Array.isArray(result.stale) ? result.stale : [];
+        const parallel = Math.min(2, staleNumbers.length);
+        let refreshedAny = false;
+        await Promise.all(
+          Array.from({ length: parallel }, async (_, start) => {
+            for (let index = start; index < staleNumbers.length; index += parallel) {
+              const number = staleNumbers[index];
+              if (!number || !isCurrent()) return;
+              try {
+                const refreshed = await client.request(
+                  "sap.refreshPackageTransport",
+                  { workspaceId, number },
+                  { signal },
+                );
+                if (!isCurrent() || !mounted.current) return;
+                if (refreshed) refreshedAny = true;
               } catch (error) {
                 if (isCurrent() && !signal.aborted) {
-                  failures.push(`${name} · ${errorText(error, "Запрос пакета недоступен.")}`);
+                  failures.push(`${number} · ${errorText(error, "Запрос недоступен.")}`);
                 }
               }
             }
           }),
         );
         if (!isCurrent() || !mounted.current) return;
+        if (refreshedAny) {
+          const updated = await client.request(
+            "sap.workspacePackages",
+            { workspaceId },
+            { signal },
+          );
+          if (!isCurrent() || !mounted.current) return;
+          if (updated.contents) {
+            objectsByGroup.set(
+              updated.contents.name ?? "",
+              Array.isArray(updated.contents.objects) ? updated.contents.objects : [],
+            );
+          }
+          const updatedTree = buildPackageTreeFromWorkspacePackages(updated, objectsByGroup);
+          setPackages(updatedTree);
+          setPackagesIncomplete(updated.incomplete === true);
+          setHierarchyIncomplete(updated.hierarchyIncomplete === true);
+          for (const node of updatedTree) {
+            if (node.transport) resolved[node.name] = node.transport;
+          }
+        }
         setPackageTransport(resolved);
         setPackageFailures(failures);
       });
@@ -147,7 +235,7 @@ export function useWorktreeData({
       await guarded("local", async ({ signal, isCurrent }) => {
         const result = await client.request("sap.local.objectChanges", { workspaceId }, { signal });
         if (!isCurrent() || !mounted.current) return;
-        setObjectChanges(mapObjectChanges(result.changes));
+        setObjectChanges(result.objects ?? {});
       });
     } catch {
       // Keep the previous Git snapshot while the worktree is unavailable.
@@ -160,7 +248,7 @@ export function useWorktreeData({
       await guarded("collisions", async ({ signal, isCurrent }) => {
         const report = await client.request("sap.collisions", { workspaceId }, { signal });
         if (!isCurrent() || !mounted.current) return;
-        setCollisions(report.collisions);
+        setCollisions(Array.isArray(report.collisions) ? report.collisions : []);
       });
     } catch {
       if (mounted.current) setCollisions([]);
