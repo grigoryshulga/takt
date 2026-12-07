@@ -753,8 +753,8 @@ export function WorktreeTransportsTab({
     return (
       <div
         aria-current={active ? "true" : undefined}
-        className={`group flex min-h-8.5 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
-          active ? "bg-accent text-accent-foreground" : "hover:bg-accent/60"
+        className={`group flex min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${
+          active ? "bg-accent text-accent-foreground" : "hover:bg-accent/55"
         }`}
         data-slot="transport-object-row"
         key={rowKey}
@@ -785,11 +785,12 @@ export function WorktreeTransportsTab({
         role="button"
         tabIndex={0}
       >
-        <SapObjectIcon type={item.type} />
-        <span className="min-w-0 flex-1 truncate font-mono text-xs">{item.name}</span>
-        <span className="font-mono text-2xs text-muted-foreground">{code}</span>
+        <SapObjectIcon className="size-4" type={item.type} />
+        <span className="min-w-0 flex-1 truncate font-medium font-mono text-foreground text-xs leading-snug">
+          {item.name}
+        </span>
         {item.task ? (
-          <span className="hidden font-mono text-2xs text-muted-foreground sm:inline">
+          <span className="hidden shrink-0 font-mono text-2xs text-muted-foreground sm:inline">
             {item.task}
           </span>
         ) : null}

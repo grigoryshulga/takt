@@ -1061,6 +1061,12 @@ export interface SapHistoryCompareRequest {
   readonly openInEditor?: boolean | undefined;
 }
 
+export interface SapHistoryCompareResult extends SapDiffOpenedPathResult {
+  readonly rawText?: string | undefined;
+  readonly contentBytes?: number | undefined;
+  readonly contentDigest?: string | undefined;
+}
+
 export interface SapUnitRunRequest {
   readonly workspaceId: string;
   readonly type: string;
@@ -1665,7 +1671,7 @@ export interface SapRpcMethodMap {
   };
   readonly "sap.history.compare": {
     readonly input: SapHistoryCompareRequest;
-    readonly output: SapDiffOpenedPathResult;
+    readonly output: SapHistoryCompareResult;
   };
 
   readonly "sap.unit.run": {

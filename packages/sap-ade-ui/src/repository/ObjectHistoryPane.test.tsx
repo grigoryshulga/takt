@@ -249,6 +249,36 @@ describe("ObjectHistoryPane", () => {
     ]);
   });
 
+  it("consumes inline rawText from sap.history.compare without calling sap.diff.readSnapshot", async () => {
+    const calls: string[] = [];
+    const rawText = makeRawDiff();
+    const client = createMockClient(async (method) => {
+      calls.push(method);
+      if (method === "sap.history.compare") {
+        return {
+          path: ".sap-ade/diffs/history-inline.sap-review.diff",
+          rawText,
+          contentBytes: rawText.length,
+          contentDigest: "inline-digest",
+        };
+      }
+      throw new Error(`Unexpected RPC: ${method}`);
+    });
+
+    const payload = await compareHistoryVersions(client, {
+      workspaceId: "ws-1",
+      objectType: "CLAS",
+      objectName: "ZCL_PRICING",
+      pair: { baseId: "20260401090000", targetId: "20260410101500" },
+    });
+
+    expect(calls).toEqual(["sap.history.compare"]);
+    expect(payload?.rawText).toBe(rawText);
+    expect(payload?.path).toBe(".sap-ade/diffs/history-inline.sap-review.diff");
+    expect(payload?.contentDigest).toBe("inline-digest");
+    expect(payload?.files).toHaveLength(1);
+  });
+
   it("supports commit-diff mode, active mode, and pagination deduplication", () => {
     expect(selectRowComparisonPair(sampleVersions, 0, "commit")).toEqual({
       baseId: "20260410101500",

@@ -423,8 +423,8 @@ function TreeRow({
   return (
     <div
       aria-current={selected ? "true" : undefined}
-      className={`group flex min-h-8.5 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
-        selected ? "bg-accent text-accent-foreground" : "hover:bg-accent/60"
+      className={`group flex min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${
+        selected ? "bg-accent text-accent-foreground" : "hover:bg-accent/55"
       }`}
       data-slot="worktree-object-row"
       onClick={() => onSelect(object, key)}
@@ -448,28 +448,36 @@ function TreeRow({
       role="button"
       tabIndex={0}
     >
-      <SapObjectIcon type={node.type} />
-      <span className="min-w-0 flex-1 truncate font-mono text-xs">{node.name}</span>
-      {node.description ? (
-        <span className="hidden max-w-40 truncate text-2xs text-muted-foreground sm:block">
-          {node.description}
+      <SapObjectIcon
+        className={node.description ? "mt-0.5 size-4 self-start" : "size-4"}
+        type={node.type}
+      />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="min-w-0 truncate font-medium font-mono text-foreground text-xs leading-snug">
+            {node.name}
+          </span>
+          {glyph ? (
+            <span
+              aria-label={glyph.label}
+              className={`shrink-0 font-mono font-medium text-2xs ${
+                glyph.tone === "danger"
+                  ? "text-error-foreground"
+                  : glyph.tone === "warning"
+                    ? "text-warning-foreground"
+                    : "text-success-foreground"
+              }`}
+            >
+              {glyph.glyph}
+            </span>
+          ) : null}
         </span>
-      ) : null}
-      <span className="font-mono text-2xs text-muted-foreground">{code}</span>
-      {glyph ? (
-        <span
-          aria-label={glyph.label}
-          className={`shrink-0 font-mono font-medium text-2xs ${
-            glyph.tone === "danger"
-              ? "text-error-foreground"
-              : glyph.tone === "warning"
-                ? "text-warning-foreground"
-                : "text-success-foreground"
-          }`}
-        >
-          {glyph.glyph}
-        </span>
-      ) : null}
+        {node.description ? (
+          <span className="min-w-0 truncate text-muted-foreground text-xs leading-snug">
+            {node.description}
+          </span>
+        ) : null}
+      </span>
       <div
         className={`flex shrink-0 items-center gap-0.5 transition-opacity ${
           selected || menuOpen

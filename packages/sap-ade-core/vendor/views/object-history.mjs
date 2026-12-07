@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { lstat, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { classParts, compareSnapshots, sourceTarget, sourceText } from '../git/diff.mjs'
@@ -187,14 +188,24 @@ export function createObjectHistory({ loadContext, requireFocus, openEditor, con
     const path = `${config.historyDirectory}/${filename}`
     await storage.requireIgnored(path)
     const { system, client } = context.profile
-    await writeSnapshotFile(storage.directory, filename, writeDiffDocument({
+    const rawText = writeDiffDocument({
       title: target.name, detail: `${system}/${client}`,
       before: `Версия SAP ${at}`, after: comparingToVersion ? `Версия SAP ${toAt}` : 'Активный SAP',
       comparedAt: new Date().toISOString(),
       files: fileChanges, warnings: []
-    }, patch, sources), signal)
-    if (openInEditor !== false) await openSnapshot(workspaceId, path, signal)
-    return { path }
+    }, patch, sources)
+    await writeSnapshotFile(storage.directory, filename, rawText, signal)
+    if (openInEditor !== false) {
+      await openSnapshot(workspaceId, path, signal)
+      return { path }
+    }
+    const bytes = Buffer.from(rawText, 'utf8')
+    return {
+      path,
+      rawText,
+      contentBytes: bytes.byteLength,
+      contentDigest: createHash('sha256').update(bytes).digest('hex')
+    }
   }
 
   return { list, exportVersion, compare }

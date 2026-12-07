@@ -323,8 +323,8 @@ function SearchResultRow({
   return (
     <div
       className={[
-        "group flex min-h-8.5 min-w-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 transition-colors",
-        selected || menuOpen ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
+        "group flex min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-2 transition-colors",
+        selected || menuOpen ? "bg-accent text-accent-foreground" : "hover:bg-accent/55",
       ].join(" ")}
       onContextMenu={(event) => {
         event.preventDefault();
@@ -334,23 +334,21 @@ function SearchResultRow({
       onDoubleClick={() => onDoubleClick(entry)}
     >
       <button
-        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         onClick={() => onSelect(entry)}
         type="button"
       >
-        <SapObjectIcon type={entry.type} />
-        <span className="min-w-0 truncate font-mono text-xs">{entry.name}</span>
-        <span className="shrink-0 font-mono text-muted-foreground text-2xs">{entry.type}</span>
-        {entry.packageName ? (
-          <span className="shrink-0 font-mono text-muted-foreground text-2xs">
-            {entry.packageName}
+        <SapObjectIcon className="mt-0.5 size-4" type={entry.type} />
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="min-w-0 truncate font-medium font-mono text-foreground text-xs leading-snug">
+            {entry.name}
           </span>
-        ) : null}
-        {entry.description ? (
-          <span className="min-w-0 truncate text-muted-foreground text-2xs">
-            {entry.description}
-          </span>
-        ) : null}
+          {entry.description ? (
+            <span className="min-w-0 truncate text-muted-foreground text-xs leading-snug">
+              {entry.description}
+            </span>
+          ) : null}
+        </span>
       </button>
 
       <div className="flex shrink-0 items-center gap-0.5">
@@ -987,35 +985,36 @@ export function RepositorySearchTab({
       ) : null}
 
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-0.5">
-        <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex min-w-0 flex-col divide-y divide-border/35">
           {page.map((entry) => {
             const key = `${entry.type}:${entry.name}`;
             return (
-              <SearchResultRow
-                copiedReference={copiedReference}
-                entry={entry}
-                key={key}
-                menuOpen={openMenuKey === key}
-                onCheckout={checkoutObject}
-                onCopyReference={(reference) => {
-                  void copyToClipboard(reference).then((ok) =>
-                    setCopiedReference(ok ? reference : ""),
-                  );
-                }}
-                onDoubleClick={handleRowDoubleClick}
-                onInsertReference={(reference) => nav.insertChatReference(reference)}
-                onMenuOpenChange={(next) => setOpenMenuKey(next ? key : null)}
-                onOpenDefinition={onOpen}
-                onOpenDiff={openDiff}
-                onOpenHistory={(target) => nav.openHistory(target)}
-                onOpenInspector={openInspector}
-                onOpenSource={openSource}
-                onOpenTable={openTable}
-                onSelect={onSelect}
-                pendingAction={pendingAction}
-                {...(profile ? { profile } : {})}
-                selected={selectedKey === key}
-              />
+              <div className="py-0.5 first:pt-0 last:pb-0" key={key}>
+                <SearchResultRow
+                  copiedReference={copiedReference}
+                  entry={entry}
+                  menuOpen={openMenuKey === key}
+                  onCheckout={checkoutObject}
+                  onCopyReference={(reference) => {
+                    void copyToClipboard(reference).then((ok) =>
+                      setCopiedReference(ok ? reference : ""),
+                    );
+                  }}
+                  onDoubleClick={handleRowDoubleClick}
+                  onInsertReference={(reference) => nav.insertChatReference(reference)}
+                  onMenuOpenChange={(next) => setOpenMenuKey(next ? key : null)}
+                  onOpenDefinition={onOpen}
+                  onOpenDiff={openDiff}
+                  onOpenHistory={(target) => nav.openHistory(target)}
+                  onOpenInspector={openInspector}
+                  onOpenSource={openSource}
+                  onOpenTable={openTable}
+                  onSelect={onSelect}
+                  pendingAction={pendingAction}
+                  {...(profile ? { profile } : {})}
+                  selected={selectedKey === key}
+                />
+              </div>
             );
           })}
         </div>

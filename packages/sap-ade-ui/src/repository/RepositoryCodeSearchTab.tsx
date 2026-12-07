@@ -442,19 +442,16 @@ export function RepositoryCodeSearchTab({
                   onDoubleClick={() => onOpenSourceInEditor(group)}
                 >
                   <button
-                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     onClick={() => {
                       setSelectedKey(group.key);
                       setActionError("");
                     }}
                     type="button"
                   >
-                    <SapObjectIcon type={group.objectType} />
-                    <span className="min-w-0 truncate font-medium font-mono text-xs">
+                    <SapObjectIcon className="size-4" type={group.objectType} />
+                    <span className="min-w-0 truncate font-medium font-mono text-foreground text-xs">
                       {group.objectName}
-                    </span>
-                    <span className="shrink-0 font-mono text-muted-foreground text-2xs">
-                      {group.objectType}
                     </span>
                     <span className="shrink-0 text-muted-foreground text-2xs tabular-nums">
                       {group.matches.length > 1 ? `· ${group.matches.length} совп.` : "· 1 совп."}

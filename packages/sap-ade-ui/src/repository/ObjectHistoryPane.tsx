@@ -13,7 +13,12 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ObjectHistoryPaneProps } from "../core/laneContracts";
-import { objectTypeCode, type DiffSnapshotPayload, type TargetProfile } from "../core/models";
+import {
+  objectTypeCode,
+  readDiffDocument,
+  type DiffSnapshotPayload,
+  type TargetProfile,
+} from "../core/models";
 import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient";
 import type { SapHistoryVersion } from "../core/sapRpcTypes";
 import { SapAlert } from "../core/ui/SapAlert";
@@ -208,6 +213,16 @@ export async function compareHistoryVersions(
     },
   );
   if (input.signal?.aborted) return null;
+  if (typeof opened.rawText === "string" && opened.rawText.length > 0) {
+    const doc = readDiffDocument(opened.rawText);
+    return {
+      ...doc,
+      rawText: opened.rawText,
+      path: opened.path,
+      ...(opened.contentBytes !== undefined ? { contentBytes: opened.contentBytes } : {}),
+      ...(opened.contentDigest ? { contentDigest: opened.contentDigest } : {}),
+    };
+  }
   return loadDiffSnapshotPayload(
     client,
     input.workspaceId,
