@@ -1,0 +1,333 @@
+/* oxlint-disable t3code/no-untranslated-copy -- SAP ADE uses fixed Russian domain copy outside T3Code's i18n catalog */
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { useSapStore, type SapConnectionConfig } from "@sap-ade/ui";
+import type { AnyRouter } from "@tanstack/react-router";
+import type { AtomRegistry } from "effect/reactivity";
+
+import { toastManager } from "../components/ui/toast";
+import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
+import { useRightPanelStore } from "../rightPanelStore";
+import { environmentSummaries } from "../state/presentation";
+import { environmentThreadShells } from "../state/threads";
+import {
+  hasDesktopNotifications,
+  hasNotificationSound,
+  playNotificationSound,
+  setNotificationBadge,
+} from "../threadNotifications";
+import {
+  findSapBindingByWorkspaceId,
+  formatSapRoute,
+  normalizeWorktreePath,
+  readSapBindingsSummary,
+  subscribeSapBindingsSummary,
+  subscribeSapEnvironmentEvents,
+  type SapRawWsEvent,
+} from "./sapBindingsStore";
+
+export interface SapNotificationAdapter {
+  readonly readConnection: (environmentId: EnvironmentId) => SapConnectionConfig | null;
+  readonly isEnabled: (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+  ) => boolean;
+  readonly subscribeEnabled: (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    onChange: () => void,
+  ) => () => void;
+}
+
+export interface SapNotificationPayload {
+  readonly environmentId: EnvironmentId;
+  readonly workspaceId?: string | undefined;
+  readonly worktreePath?: string | undefined;
+  readonly title: string;
+  readonly body: string;
+  readonly tone: "info" | "success" | "warning" | "error";
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function asNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function resolveThreadIdForWorkspace(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  workspaceId: string | undefined,
+  worktreePath: string | undefined,
+): ThreadId | null {
+  const binding = workspaceId ? findSapBindingByWorkspaceId(environmentId, workspaceId) : null;
+  const targetPath = worktreePath ?? binding?.worktreePath;
+  if (!targetPath) return null;
+  const normalizedTarget = normalizeWorktreePath(targetPath);
+  const threads = registry.get(environmentThreadShells.environmentThreadsAtom(environmentId));
+  for (const thread of threads) {
+    if (thread.worktreePath && normalizeWorktreePath(thread.worktreePath) === normalizedTarget) {
+      return thread.id;
+    }
+  }
+  return null;
+}
+
+function isSapPanelOpenOnActiveRoute(
+  router: AnyRouter,
+  environmentId: EnvironmentId,
+  threadId: ThreadId | null,
+): boolean {
+  if (threadId === null) return false;
+  const params = (router.state.matches.at(-1)?.params ?? {}) as {
+    readonly environmentId?: EnvironmentId;
+    readonly threadId?: ThreadId;
+  };
+  if (params.environmentId !== environmentId || params.threadId !== threadId) return false;
+  const key = scopedThreadKey(scopeThreadRef(environmentId, threadId));
+  const panel = useRightPanelStore.getState().byThreadKey[key];
+  return panel?.isOpen === true && panel.activeSurfaceId === "sap";
+}
+
+function openApprovalsForTarget(
+  router: AnyRouter,
+  environmentId: EnvironmentId,
+  threadId: ThreadId | null,
+  workspaceId: string | undefined,
+): void {
+  if (threadId !== null) {
+    const threadRef = scopeThreadRef(environmentId, threadId);
+    void router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId, threadId },
+    });
+    useRightPanelStore.getState().open(threadRef, "sap");
+  }
+  if (workspaceId) {
+    const store = useSapStore.getState();
+    store.setActiveWorkspace(workspaceId);
+    store.navigateWorktreeTab(workspaceId, "approvals", "");
+  }
+}
+
+export function createSapNotificationPresenter(
+  registry: AtomRegistry.AtomRegistry,
+  router: AnyRouter,
+) {
+  const pendingNotifications = new Map<string, Notification>();
+
+  const clearPending = () => {
+    for (const notification of pendingNotifications.values()) notification.close();
+    pendingNotifications.clear();
+    setNotificationBadge(0);
+  };
+
+  const present = (input: SapNotificationPayload): void => {
+    const settings = getClientSettings();
+    const { notificationMode: mode, inAppNotificationsEnabled } = settings;
+    const threadId = resolveThreadIdForWorkspace(
+      registry,
+      input.environmentId,
+      input.workspaceId,
+      input.worktreePath,
+    );
+    const focused = document.visibilityState === "visible" && document.hasFocus();
+
+    if (focused) {
+      if (isSapPanelOpenOnActiveRoute(router, input.environmentId, threadId)) return;
+      if (!inAppNotificationsEnabled) return;
+      const toastId = toastManager.add({
+        title: input.title,
+        description: input.body,
+        type: input.tone,
+        ...(threadId !== null || input.workspaceId
+          ? {
+              actionProps: {
+                children: "Открыть подтверждения",
+                onClick: () => {
+                  toastManager.close(toastId);
+                  openApprovalsForTarget(router, input.environmentId, threadId, input.workspaceId);
+                },
+              },
+            }
+          : {}),
+      });
+      return;
+    }
+
+    if (hasNotificationSound(mode)) {
+      void playNotificationSound("input", () =>
+        hasNotificationSound(getClientSettings().notificationMode),
+      );
+    }
+
+    if (
+      !hasDesktopNotifications(mode) ||
+      typeof Notification === "undefined" ||
+      Notification.permission !== "granted"
+    ) {
+      return;
+    }
+
+    const tag = `sap-ade:${input.environmentId}:${input.workspaceId ?? "global"}`;
+    try {
+      pendingNotifications.get(tag)?.close();
+      const notification = new Notification(input.title, {
+        body: input.body,
+        tag,
+        silent: true,
+      });
+      pendingNotifications.set(tag, notification);
+      setNotificationBadge(pendingNotifications.size);
+      notification.onclick = () => {
+        notification.close();
+        pendingNotifications.delete(tag);
+        setNotificationBadge(pendingNotifications.size);
+        window.focus();
+        void window.desktopBridge?.revealWindow().catch(() => undefined);
+        openApprovalsForTarget(router, input.environmentId, threadId, input.workspaceId);
+      };
+    } catch {
+      // Browser rejected desktop Notification construction.
+    }
+  };
+
+  return { present, clearPending };
+}
+
+export function startSapNotificationsWithAdapter(
+  registry: AtomRegistry.AtomRegistry,
+  router: AnyRouter,
+  adapter: SapNotificationAdapter,
+): () => void {
+  const presenter = createSapNotificationPresenter(registry, router);
+  const envWatchers = new Map<EnvironmentId, () => void>();
+  const healthWatchers = new Map<EnvironmentId, () => void>();
+  const knownPendingByWorkspace = new Map<string, number>();
+
+  const seedApprovalCounts = (environmentId: EnvironmentId) => {
+    const summary = readSapBindingsSummary(environmentId);
+    for (const item of Object.values(summary)) {
+      if (!item || typeof item.workspaceId !== "string") continue;
+      const key = `${environmentId}\n${item.workspaceId}`;
+      const previous = knownPendingByWorkspace.get(key);
+      knownPendingByWorkspace.set(key, item.pendingApprovals);
+      if (previous !== undefined && item.pendingApprovals > previous) {
+        presenter.present({
+          environmentId,
+          workspaceId: item.workspaceId,
+          worktreePath: item.worktreePath,
+          title: "SAP ADE · Требуется подтверждение",
+          body: `${item.profileLabel} (${formatSapRoute(item)}): ожидает подтверждений: ${item.pendingApprovals}`,
+          tone: "warning",
+        });
+      }
+    }
+  };
+
+  const handleWsEvent = (environmentId: EnvironmentId, event: SapRawWsEvent) => {
+    if (event.topic === "sap.notification") {
+      const body = asString(event.payload.message) ?? asString(event.payload.body);
+      if (!body) return;
+      const title = asString(event.payload.title) ?? "SAP ADE";
+      const workspaceId = asString(event.payload.workspaceId);
+      const worktreePath = asString(event.payload.worktreePath);
+      const rawTone = event.payload.tone;
+      const tone =
+        rawTone === "info" || rawTone === "success" || rawTone === "warning" || rawTone === "error"
+          ? rawTone
+          : "info";
+      presenter.present({ environmentId, workspaceId, worktreePath, title, body, tone });
+      return;
+    }
+
+    if (event.topic === "sap.agent.changed" || event.topic === "sap.status.changed") {
+      const workspaceId = asString(event.payload.workspaceId);
+      const nextCount = asNumber(event.payload.pendingApprovals);
+      if (!workspaceId || nextCount === undefined) return;
+      const key = `${environmentId}\n${workspaceId}`;
+      const previous = knownPendingByWorkspace.get(key) ?? 0;
+      knownPendingByWorkspace.set(key, nextCount);
+      if (nextCount > previous) {
+        const binding = findSapBindingByWorkspaceId(environmentId, workspaceId);
+        const label = binding ? `${binding.profileLabel} (${formatSapRoute(binding)})` : "SAP";
+        presenter.present({
+          environmentId,
+          workspaceId,
+          worktreePath: binding?.worktreePath,
+          title: "SAP ADE · Требуется подтверждение",
+          body: `${label}: ожидает подтверждений: ${nextCount}`,
+          tone: "warning",
+        });
+      }
+    }
+  };
+
+  const syncEnvironmentWatcher = (environmentId: EnvironmentId) => {
+    const enabled = adapter.isEnabled(registry, environmentId);
+    const connection = enabled ? adapter.readConnection(environmentId) : null;
+    if (!enabled || !connection) {
+      envWatchers.get(environmentId)?.();
+      envWatchers.delete(environmentId);
+      return;
+    }
+    if (envWatchers.has(environmentId)) return;
+    const unsubEvents = subscribeSapEnvironmentEvents(environmentId, connection, (event) =>
+      handleWsEvent(environmentId, event),
+    );
+    const unsubSummary = subscribeSapBindingsSummary(environmentId, connection, () =>
+      seedApprovalCounts(environmentId),
+    );
+    envWatchers.set(environmentId, () => {
+      unsubEvents();
+      unsubSummary();
+    });
+  };
+
+  const syncAllEnvironments = () => {
+    const { notificationMode, inAppNotificationsEnabled } = getClientSettings();
+    const active = notificationMode !== "off" || inAppNotificationsEnabled;
+    const envIds = active ? registry.get(environmentSummaries.environmentIdsAtom) : [];
+    const activeSet = new Set(envIds);
+
+    for (const [envId, stop] of healthWatchers) {
+      if (activeSet.has(envId)) continue;
+      stop();
+      healthWatchers.delete(envId);
+      envWatchers.get(envId)?.();
+      envWatchers.delete(envId);
+    }
+
+    for (const envId of envIds) {
+      if (!healthWatchers.has(envId)) {
+        healthWatchers.set(
+          envId,
+          adapter.subscribeEnabled(registry, envId, () => syncEnvironmentWatcher(envId)),
+        );
+      }
+      syncEnvironmentWatcher(envId);
+    }
+  };
+
+  const onWindowFocus = () => presenter.clearPending();
+  window.addEventListener("focus", onWindowFocus);
+  const unsubSettings = subscribeClientSettings(syncAllEnvironments);
+  const unsubEnvs = registry.subscribe(
+    environmentSummaries.environmentIdsAtom,
+    syncAllEnvironments,
+  );
+  syncAllEnvironments();
+
+  return () => {
+    window.removeEventListener("focus", onWindowFocus);
+    unsubSettings();
+    unsubEnvs();
+    for (const stop of healthWatchers.values()) stop();
+    healthWatchers.clear();
+    for (const stop of envWatchers.values()) stop();
+    envWatchers.clear();
+    presenter.clearPending();
+  };
+}
