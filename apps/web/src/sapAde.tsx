@@ -129,17 +129,27 @@ const sapActiveWorkspaceAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make<string | null>(null).pipe(Atom.withLabel(`sap-ade-active-workspace:${environmentId}`)),
 );
 
+const sapActiveThreadAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make<string | null>(null).pipe(Atom.withLabel(`sap-ade-active-thread:${environmentId}`)),
+);
+
 const EMPTY_ACTIVE_WORKSPACE_ATOM = Atom.make<string | null>(null);
 
 export function recordSapActiveWorkspace(
   environmentId: EnvironmentId,
   workspaceId: string | null,
+  threadId: string | null = null,
 ): void {
   appAtomRegistry.set(sapActiveWorkspaceAtom(environmentId), workspaceId);
+  appAtomRegistry.set(sapActiveThreadAtom(environmentId), workspaceId === null ? null : threadId);
 }
 
 function readSapActiveWorkspaceId(environmentId: EnvironmentId): string | null {
   return appAtomRegistry.get(sapActiveWorkspaceAtom(environmentId));
+}
+
+function readSapActiveThreadId(environmentId: EnvironmentId): string | null {
+  return appAtomRegistry.get(sapActiveThreadAtom(environmentId));
 }
 
 function readSapAdeConnection(environmentId: EnvironmentId): SapConnectionConfig | null {
@@ -160,6 +170,7 @@ const sapAdeConnectionAtom = Atom.family((environmentId: EnvironmentId) =>
       getAuthHeaders: (request) => requestAuthHeaders(environmentId, request.method, request.url),
       getWsUrl: () => requestSapAdeWsUrl(environmentId, httpBaseUrl),
       getFocusedWorkspaceId: () => readSapActiveWorkspaceId(environmentId),
+      getFocusedThreadId: () => readSapActiveThreadId(environmentId),
     };
   }).pipe(Atom.withLabel(`sap-ade-connection:${environmentId}`)),
 );
