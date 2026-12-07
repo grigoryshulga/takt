@@ -27,6 +27,9 @@ import { environmentSession, readPreparedConnection } from "./state/session";
 const SapBadgeSlot = lazy(() =>
   import("./sapAdePanels").then((module) => ({ default: module.SapBadgeSlot })),
 );
+const SapRightPanel = lazy(() =>
+  import("./sapAdePanels").then((module) => ({ default: module.SapRightPanelHost })),
+);
 
 type SapAdeAvailability = "checking" | "enabled" | "disabled";
 
@@ -284,6 +287,17 @@ export function sapSurfaceProps(
   };
 }
 
+export function renderSapRightPanelSurface(
+  input: Parameters<typeof sapSurfaceProps>[0],
+  surfaceId: string,
+) {
+  return (
+    <Suspense fallback={null}>
+      <SapRightPanel {...sapSurfaceProps(input, surfaceId)} />
+    </Suspense>
+  );
+}
+
 export function SapTabSurfaceIcon(props: {
   readonly environmentId?: EnvironmentId | null;
   readonly className?: string;
@@ -301,7 +315,7 @@ export function SapTabSurfaceIcon(props: {
   );
 }
 
-export function useSapSurfaceAction(
+function useSapSurfaceAction(
   environmentId: EnvironmentId | null,
   selectionScope: string | null | undefined,
 ): SapSurfaceAction | null {
@@ -316,6 +330,14 @@ export function useSapSurfaceAction(
     disabledReason: "",
     onClick: () => useRightPanelStore.getState().open(ref, "sap"),
   };
+}
+
+export function useSapSurfaceActions(
+  environmentId: EnvironmentId | null,
+  selectionScope: string | null | undefined,
+): ReadonlyArray<SapSurfaceAction> {
+  const action = useSapSurfaceAction(environmentId, selectionScope);
+  return action === null ? [] : [action];
 }
 
 export function SapSettingsNavSlot(props: {

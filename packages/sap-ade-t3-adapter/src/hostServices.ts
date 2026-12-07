@@ -3,6 +3,7 @@ import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type { HttpServerRequest } from "effect/http";
 import type * as Scope from "effect/Scope";
+import type { SapAdeThreadIssueSummary } from "./protocol.ts";
 
 export interface SapAdeAuthenticatedClient {
   readonly sessionId: string;
@@ -17,6 +18,7 @@ export interface SapAdeThreadRecord {
   readonly worktreePath: string | null;
   readonly archivedAt: string | null;
   readonly deletedAt: string | null;
+  readonly issues?: ReadonlyArray<SapAdeThreadIssueSummary> | undefined;
 }
 
 export interface SapAdeProjectRecord {

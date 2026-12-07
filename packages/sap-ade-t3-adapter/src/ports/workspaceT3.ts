@@ -11,6 +11,7 @@ import type {
   WorkspacePort,
   WorkspaceRef,
 } from "@sap-ade/core/ports";
+import type { SapAdeThreadIssueSummary } from "../protocol.ts";
 
 export interface SapAdeProjectRecordView {
   readonly id: string;
@@ -27,6 +28,7 @@ export interface SapAdeThreadRecordView {
   readonly worktreePath: string | null;
   readonly archivedAt?: string | null;
   readonly deletedAt?: string | null;
+  readonly issues?: ReadonlyArray<SapAdeThreadIssueSummary> | undefined;
 }
 
 /** Structural views of `ProjectStoreV2`, `ProjectionStoreV2`, and `GitManager`; no apps/server import. */
@@ -69,6 +71,11 @@ export interface SapAdeRpcCallerStoreValue {
 }
 
 export interface SapAdeWorkspacePort extends WorkspacePort {
+  readonly createWorktree: (input: CreateWorktreeInput) => Promise<{
+    readonly workspaceId: string;
+    readonly worktreePath: string;
+    readonly branch: string;
+  }>;
   readonly emitWorkspaceChanged: (event?: { readonly workspaceId?: string }) => void;
   readonly emitWorkspaceRemoved: (event: {
     readonly workspaceId?: string;
@@ -128,6 +135,7 @@ export function createSapAdeWorkspacePort(
       readonly workspaceListId?: string;
     }) => unknown | Promise<unknown>
   >();
+  const pendingWorktrees = new Map<string, WorkspaceRef>();
   const isWsl = options.isWslUncPath ?? defaultIsWslUncPath;
 
   const activeProjects = async (): Promise<ReadonlyArray<SapAdeProjectRecordView>> =>
@@ -174,6 +182,7 @@ export function createSapAdeWorkspacePort(
     for (const thread of threads) {
       if (thread.worktreePath === null) continue;
       const path = canonicalWorkspacePath(thread.worktreePath);
+      pendingWorktrees.delete(path);
       if (isWsl(path)) continue;
       byPath.set(path, {
         id: workspaceIdForPath(path),
@@ -185,6 +194,15 @@ export function createSapAdeWorkspacePort(
         displayName: thread.title,
         branch: thread.branch,
       });
+    }
+    for (const [path, pending] of pendingWorktrees) {
+      if (!NodeFS.existsSync(path)) {
+        pendingWorktrees.delete(path);
+        continue;
+      }
+      if (!byPath.has(path)) {
+        byPath.set(path, pending);
+      }
     }
     return { workspaces: [...byPath.values()], truncated: false };
   };
@@ -254,7 +272,11 @@ export function createSapAdeWorkspacePort(
       }
     },
 
-    async createWorktree(input: CreateWorktreeInput): Promise<{ readonly workspaceId: string }> {
+    async createWorktree(input: CreateWorktreeInput): Promise<{
+      readonly workspaceId: string;
+      readonly worktreePath: string;
+      readonly branch: string;
+    }> {
       const project = (await activeProjects()).find(
         (candidate) => candidate.id === input.projectId,
       );
@@ -270,7 +292,21 @@ export function createSapAdeWorkspacePort(
         newBranch: `sap/${slug}`,
         path: targetPath,
       });
-      return { workspaceId: workspaceIdForPath(canonicalWorkspacePath(created.worktreePath)) };
+      const canonicalPath = canonicalWorkspacePath(created.worktreePath);
+      const workspaceId = workspaceIdForPath(canonicalPath);
+      if (!isWsl(canonicalPath)) {
+        pendingWorktrees.set(canonicalPath, {
+          id: workspaceId,
+          kind: "worktree",
+          path: canonicalPath,
+          hostId: "local",
+          projectId: project.id,
+          name: input.name,
+          displayName: input.name,
+          branch: created.branch,
+        });
+      }
+      return { workspaceId, worktreePath: canonicalPath, branch: created.branch };
     },
 
     async openWorkspace(workspaceId: string): Promise<boolean> {
@@ -310,6 +346,13 @@ export function createSapAdeWorkspacePort(
       readonly workspaceId?: string;
       readonly workspaceListId?: string;
     }): void {
+      const canonicalEventPath =
+        event.workspaceId !== undefined ? canonicalWorkspacePath(event.workspaceId) : undefined;
+      for (const [path, entry] of pendingWorktrees) {
+        if (entry.id === event.workspaceId || canonicalEventPath === entry.path) {
+          pendingWorktrees.delete(path);
+        }
+      }
       for (const listener of removedListeners) void listener(event);
     },
   };

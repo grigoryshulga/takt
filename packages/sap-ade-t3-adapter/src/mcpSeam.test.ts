@@ -1,10 +1,16 @@
-import type { McpServers, ProjectId } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type McpServers,
+  type ProjectId,
+  type ServerSettings,
+} from "@t3tools/contracts";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
 import {
   SAP_ADE_MCP_SERVER_NAME,
   getActiveSapAdeMcpBridge,
   registerActiveSapAdeMcpBridge,
+  resolveProjectSettings,
   setSapAdeMcpEnabled,
   withSapAdeMcpServers,
 } from "./mcpSeam.ts";
@@ -90,5 +96,41 @@ describe("SAP ADE MCP seam", () => {
     expect(getActiveSapAdeMcpBridge()).toEqual(bridge);
     registerActiveSapAdeMcpBridge(undefined);
     expect(getActiveSapAdeMcpBridge()).toBeUndefined();
+  });
+
+  it("resolveProjectSettings preserves base project overrides and injects sap-ade when enabled", () => {
+    registerActiveSapAdeMcpBridge(bridge);
+    const projectId = "project-1" as ProjectId;
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      mcpServers: {
+        existing: {
+          enabled: true,
+          transport: { type: "stdio", command: "existing-cmd", args: [], env: [] },
+        },
+      },
+      projectSettingsOverrides: {
+        [projectId]: {
+          mcpServers: {
+            projectOnly: {
+              enabled: true,
+              transport: { type: "stdio", command: "project-cmd", args: [], env: [] },
+            },
+          },
+        },
+      },
+    };
+
+    const resolved = resolveProjectSettings(settings, projectId);
+    expect(resolved.sources.mcpServers).toBe("project");
+    expect(resolved.settings.mcpServers.existing).toBeDefined();
+    expect(resolved.settings.mcpServers.projectOnly).toBeDefined();
+    expect(resolved.settings.mcpServers[SAP_ADE_MCP_SERVER_NAME]).toBeDefined();
+
+    setSapAdeMcpEnabled(false);
+    const disabled = resolveProjectSettings(settings, projectId);
+    expect(disabled.settings.mcpServers.existing).toBeDefined();
+    expect(disabled.settings.mcpServers.projectOnly).toBeDefined();
+    expect(disabled.settings.mcpServers[SAP_ADE_MCP_SERVER_NAME]).toBeUndefined();
   });
 });

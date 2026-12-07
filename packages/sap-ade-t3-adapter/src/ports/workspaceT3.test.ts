@@ -250,6 +250,107 @@ describe("SAP ADE workspace port", () => {
       path: createdPath,
     });
     expect(result.workspaceId).toBe(workspaceIdForPath(canonicalWorkspacePath(createdPath)));
+    expect(result.worktreePath).toBe(canonicalWorkspacePath(createdPath));
+    expect(result.branch).toBe("sap/checkout-fix");
+  });
+
+  it("exposes a newly created worktree in listWorkspaces and openWorkspace before ProjectionStore observes it", async () => {
+    const projectRoot = makeDir("sap-ade-project-");
+    const worktreesDir = makeDir("sap-ade-worktrees-");
+    const createdPath = NodePath.join(worktreesDir, "orders", "tr-devk900123");
+    NodeFS.mkdirSync(createdPath, { recursive: true });
+    let activeThreads: ReadonlyArray<SapAdeThreadRecordView> = [];
+    const port = createSapAdeWorkspacePort({
+      projectStore: {
+        list: async () => [
+          { id: "project-1", title: "Orders", workspaceRoot: projectRoot, deletedAt: null },
+        ],
+      },
+      projectionStore: { listActiveThreads: async () => activeThreads },
+      git: {
+        createWorktree: async (input) => ({
+          worktreePath: createdPath,
+          branch: input.newBranch ?? "sap/tr-devk900123",
+        }),
+      },
+      worktreesDir,
+    });
+
+    const created = await port.createWorktree({
+      projectId: "project-1",
+      name: "TR DEVK900123",
+      baseBranch: "main",
+    });
+    const canonicalCreated = canonicalWorkspacePath(createdPath);
+    const expectedId = workspaceIdForPath(canonicalCreated);
+    expect(created).toEqual({
+      workspaceId: expectedId,
+      worktreePath: canonicalCreated,
+      branch: "sap/tr-devk900123",
+    });
+
+    const immediate = await port.listWorkspaces();
+    const pendingEntry = immediate.workspaces.find((workspace) => workspace.id === expectedId);
+    expect(pendingEntry).toEqual({
+      id: expectedId,
+      kind: "worktree",
+      path: canonicalCreated,
+      hostId: "local",
+      projectId: "project-1",
+      name: "TR DEVK900123",
+      displayName: "TR DEVK900123",
+      branch: "sap/tr-devk900123",
+    });
+    expect(await port.openWorkspace(expectedId)).toBe(true);
+
+    activeThreads = [
+      thread({
+        id: "thread-new",
+        projectId: "project-1",
+        title: "Observed thread title",
+        branch: "sap/tr-devk900123",
+        worktreePath: createdPath,
+      }),
+    ];
+    const observed = await port.listWorkspaces();
+    const observedEntry = observed.workspaces.find((workspace) => workspace.id === expectedId);
+    expect(observedEntry?.name).toBe("Observed thread title");
+    expect(observedEntry?.branch).toBe("sap/tr-devk900123");
+
+    activeThreads = [];
+    const afterDelete = await port.listWorkspaces();
+    expect(afterDelete.workspaces.find((workspace) => workspace.id === expectedId)).toBeUndefined();
+  });
+
+  it("removes an unobserved pending worktree on emitWorkspaceRemoved", async () => {
+    const projectRoot = makeDir("sap-ade-project-");
+    const worktreesDir = makeDir("sap-ade-worktrees-");
+    const createdPath = NodePath.join(worktreesDir, "orders", "temp-wt");
+    NodeFS.mkdirSync(createdPath, { recursive: true });
+    const port = createSapAdeWorkspacePort({
+      projectStore: {
+        list: async () => [
+          { id: "project-1", title: "Orders", workspaceRoot: projectRoot, deletedAt: null },
+        ],
+      },
+      projectionStore: { listActiveThreads: async () => [] },
+      git: {
+        createWorktree: async (input) => ({
+          worktreePath: createdPath,
+          branch: input.newBranch ?? "sap/temp-wt",
+        }),
+      },
+      worktreesDir,
+    });
+
+    const { workspaceId } = await port.createWorktree({
+      projectId: "project-1",
+      name: "Temp WT",
+    });
+    expect((await port.listWorkspaces()).workspaces.some((w) => w.id === workspaceId)).toBe(true);
+
+    port.emitWorkspaceRemoved({ workspaceId });
+    expect((await port.listWorkspaces()).workspaces.some((w) => w.id === workspaceId)).toBe(false);
   });
 
   it("decodes an Orca host identity and falls back to the context host", () => {

@@ -1,4 +1,5 @@
-import type { McpServerConfig, McpServers, ProjectId } from "@t3tools/contracts";
+import type { McpServerConfig, McpServers, ProjectId, ServerSettings } from "@t3tools/contracts";
+import { resolveProjectSettings as resolveBaseProjectSettings } from "@t3tools/shared/projectSettings";
 
 /** The injected server name must stay dot-free: Codex splits config override keys on every dot. */
 export const SAP_ADE_MCP_SERVER_NAME = "sap-ade";
@@ -85,3 +86,14 @@ export function withSapAdeMcpServers(
     [SAP_ADE_MCP_SERVER_NAME]: sapAdeMcpServerConfig(activeBridge, projectId),
   };
 }
+
+export const resolveProjectSettings = (settings: ServerSettings, projectId: ProjectId | null) => {
+  const resolved = resolveBaseProjectSettings(settings, projectId);
+  return {
+    ...resolved,
+    settings: {
+      ...resolved.settings,
+      mcpServers: withSapAdeMcpServers(resolved.settings.mcpServers, projectId),
+    },
+  };
+};

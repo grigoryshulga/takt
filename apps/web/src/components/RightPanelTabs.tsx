@@ -1,7 +1,7 @@
 import { msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { m, type MessageResolver } from "../i18n/messages";
-import { SapTabSurfaceIcon, useSapSurfaceAction } from "~/sapAde";
+import { SapTabSurfaceIcon, useSapSurfaceActions } from "~/sapAde";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   threadRuntimeIsActive,
@@ -352,8 +352,7 @@ function SurfaceMenuItem(props: {
 
 function RightPanelEmptyState(props: {
   open: boolean;
-  environmentId: EnvironmentId | null;
-  selectionScope?: string | null | undefined;
+  sapScope: Parameters<typeof useSapSurfaceActions>;
   onAddBrowser: () => void;
   onAddBrowserInProfile: (profileId: string) => void;
   browserProfiles: ReadonlyArray<{ readonly id: string; readonly name: string }>;
@@ -378,7 +377,6 @@ function RightPanelEmptyState(props: {
   const gt = useGT();
   const messages = useMessages();
   const [highlight, setHighlight] = useState(-1);
-  const sapAction = useSapSurfaceAction(props.environmentId, props.selectionScope);
 
   const actions = [
     {
@@ -452,7 +450,7 @@ function RightPanelEmptyState(props: {
           },
         ]
       : []),
-    ...(sapAction ? [sapAction] : []),
+    ...useSapSurfaceActions(...props.sapScope),
   ] as const;
 
   type SurfaceAction = (typeof actions)[number];
@@ -1214,7 +1212,6 @@ function RightPanelTab(
 export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const gt = useGT();
   const messages = useMessages();
-  const sapAction = useSapSurfaceAction(props.environmentId, props.selectionScope);
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
   const ownsDesktopTitleBar = isElectron && props.mode === "inline";
   const browserProfiles = useBrowserDefaults().profiles;
@@ -1359,7 +1356,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           },
         ]
       : []),
-    ...(sapAction ? [sapAction] : []),
+    ...useSapSurfaceActions(props.environmentId, props.selectionScope),
   ] as const;
   const canAddSurface = addSurfaceActions.some((action) => action.available);
 
@@ -1853,8 +1850,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         {props.activeSurfaceId === null ? (
           <RightPanelEmptyState
             open={props.open ?? true}
-            environmentId={props.environmentId}
-            selectionScope={props.selectionScope}
+            sapScope={[props.environmentId, props.selectionScope]}
             onAddBrowser={props.onAddBrowser}
             onAddBrowserInProfile={props.onAddBrowserInProfile}
             browserProfiles={browserProfiles}

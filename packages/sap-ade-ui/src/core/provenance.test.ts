@@ -1,3 +1,6 @@
+/// <reference types="node" />
+// @effect-diagnostics nodeBuiltinImport:off -- Fallback parity test compares against node:crypto.
+import * as NodeCrypto from "node:crypto";
 import { describe, expect, it } from "vite-plus/test";
 import { readDiffDocument, type DiffDocumentMetadata } from "./models";
 import { computeRenderedDiffDigest, isSha256Hex, serializeDiffReviewDocument } from "./provenance";
@@ -113,5 +116,35 @@ describe("ADR-0004 rendered diff provenance", () => {
     expect(isSha256Hex("A".repeat(64))).toBe(false);
     expect(isSha256Hex("a".repeat(63))).toBe(false);
     expect(isSha256Hex("a".repeat(64))).toBe(true);
+  });
+
+  it("falls back to pure-TS SHA-256 over plain-HTTP LAN when crypto.subtle is unavailable", async () => {
+    const rendered = [
+      "*** ZCL_TEST\\CLAS.ZCL_TEST.METHOD",
+      "-  DATA(lv_value) = 'старое'.",
+      "+  DATA(lv_value) = 'новое'.",
+      "*** Конец",
+    ].join("\n");
+    const expected = NodeCrypto.createHash("sha256").update(rendered).digest("hex");
+    const webCryptoDigest = await computeRenderedDiffDigest(rendered);
+    expect(webCryptoDigest).toBe(expected);
+
+    const originalCrypto = globalThis.crypto;
+    Object.defineProperty(globalThis, "crypto", {
+      value: { ...originalCrypto, subtle: undefined },
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const fallbackDigest = await computeRenderedDiffDigest(rendered);
+      expect(fallbackDigest).toBe(expected);
+      expect(isSha256Hex(fallbackDigest)).toBe(true);
+    } finally {
+      Object.defineProperty(globalThis, "crypto", {
+        value: originalCrypto,
+        configurable: true,
+        writable: true,
+      });
+    }
   });
 });

@@ -1,4 +1,5 @@
 import { writeDiffDocument, type DiffDocumentMetadata, type DiffSource } from "./models";
+import { sha256HexFromBytes } from "./sha256Fallback";
 
 const SHA_256_HEX = /^[a-f0-9]{64}$/;
 
@@ -13,8 +14,12 @@ export function hexFromBytes(bytes: ArrayBuffer): string {
  */
 export async function computeRenderedDiffDigest(text: string): Promise<string> {
   const bytes = new TextEncoder().encode(text);
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
-  return hexFromBytes(digest);
+  const subtle = globalThis.crypto?.subtle;
+  if (subtle && typeof subtle.digest === "function") {
+    const digest = await subtle.digest("SHA-256", bytes);
+    return hexFromBytes(digest);
+  }
+  return sha256HexFromBytes(bytes);
 }
 
 export function isSha256Hex(value: string): boolean {

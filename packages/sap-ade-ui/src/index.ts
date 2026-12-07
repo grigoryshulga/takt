@@ -12,3 +12,4 @@ export type { SapSettingsPageProps, SapUiNotification } from "./core/laneContrac
 export type { SapApiClient, SapConnectionConfig } from "./core/sapApiClient";
 export { SapRpcError } from "./core/sapApiClient";
 export type { SapServerEvent } from "./core/sapRpcTypes";
+export type * from "./core/wave1Contracts";
