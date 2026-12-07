@@ -167,7 +167,7 @@ function transportObjects(reply, withPackages = false) {
 
 async function readPackageTransport(context, number, signal) {
   const reply = await readTransport(context, number, signal, true)
-  if (typeof reply.packageLookupIncomplete !== 'boolean') throw new Error('Для просмотра пакетов обновите адаптер sap-headless-mcp.')
+  if (typeof reply.packageLookupIncomplete !== 'boolean') throw new Error('Для просмотра пакетов обновите встроенный адаптер SAP ADE (sap-ade-sidecar).')
   return {
     objects: transportObjects(reply, true), parents: reply.packageParents ?? {},
     incomplete: reply.packageLookupIncomplete, hierarchyIncomplete: reply.packageHierarchyIncomplete !== false,

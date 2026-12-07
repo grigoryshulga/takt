@@ -55,15 +55,15 @@ describe("SAP ADE settings port", () => {
   it("writes atomically with 0o600 and reloads the committed values", async () => {
     const port = makePort();
     await port.set("agentMcp", false);
-    await port.set("executable", "/opt/sap/sap-headless-mcp");
+    await port.set("executable", "/opt/sap/sap-ade-sidecar");
     expect(port.values.agentMcp).toBe(false);
-    expect(port.values.executable).toBe("/opt/sap/sap-headless-mcp");
+    expect(port.values.executable).toBe("/opt/sap/sap-ade-sidecar");
     if (NodePath.sep !== "\\") {
       expect(NodeFS.statSync(port.settingsPath).mode & 0o777).toBe(0o600);
     }
     const reloaded = createSapAdeSettingsPort({ settingsPath: port.settingsPath });
     expect(reloaded.values.agentMcp).toBe(false);
-    expect(reloaded.values.executable).toBe("/opt/sap/sap-headless-mcp");
+    expect(reloaded.values.executable).toBe("/opt/sap/sap-ade-sidecar");
   });
 
   it("notifies listeners after commit and supports unsubscribe", async () => {

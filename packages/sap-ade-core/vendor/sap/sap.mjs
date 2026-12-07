@@ -37,7 +37,7 @@ const freeTextReadTools = new Set([
   'sap_source_search', 'sap_outline', 'sap_class_overview', 'sap_read_editor_buffer',
   'sap_read_function_group', 'sap_check_new_fm_request', 'sap_preview_structure_patch'
 ])
-const adapterName = process.platform === 'win32' ? 'sap-headless-mcp.exe' : 'sap-headless-mcp'
+const adapterName = process.platform === 'win32' ? 'sap-ade-sidecar.exe' : 'sap-ade-sidecar'
 
 // A host that ships the adapter somewhere else binds its configuration once at
 // startup (or calls this directly) so every session resolves the same binary.
@@ -80,7 +80,7 @@ export async function profileCredentials(profile) {
 }
 
 async function adapterCommand(legacyExecutable, config = hostConfig()) {
-  if (legacyExecutable && legacyExecutable !== 'sap-headless-mcp') return legacyExecutable
+  if (legacyExecutable && legacyExecutable !== 'sap-ade-sidecar') return legacyExecutable
   const candidates = resolveBundledAdapterPaths(`${process.platform}-${process.arch}`, adapterName, config)
   for (const candidate of candidates) {
     try {
@@ -90,7 +90,7 @@ async function adapterCommand(legacyExecutable, config = hostConfig()) {
       if (error.code !== 'ENOENT') throw new Error('Не удалось открыть комплектный адаптер SAP. Проверьте установку плагина.')
     }
   }
-  return 'sap-headless-mcp'
+  return 'sap-ade-sidecar'
 }
 
 export function gatewayUrl(value, legacy = false) {

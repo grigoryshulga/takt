@@ -226,7 +226,7 @@ All existing TypeScript props and `data-slot="sap-*"` attributes **must remain 1
   - **Section 3 — `Адаптер и мост SAP` (`AdapterSettingsCard.tsx`):**
     - Grouped rows inside `SapSettingsGroup`:
       1. `MCP для агентов` (`SapSwitch` on the right).
-      2. `Исполняемый файл sap-headless-mcp` (status badge + path input).
+      2. `Исполняемый файл sap-ade-sidecar` (status badge + path input).
       3. `Таймаут запросов SAP` (`1–300` s compact numeric input + `Сохранить адаптер` button).
       4. Active worktree binding row (`Отвязать профиль от worktree…` when `activeWorkspaceId` is present) + `BridgeStatusCard` section.
 

@@ -29,16 +29,16 @@ afterEach(() => {
 
 describe("SAP ADE sidecar resolution", () => {
   it("names the binary per platform", () => {
-    expect(sapAdeSidecarBinaryName("win32")).toBe("sap-headless-mcp.exe");
-    expect(sapAdeSidecarBinaryName("linux")).toBe("sap-headless-mcp");
+    expect(sapAdeSidecarBinaryName("win32")).toBe("sap-ade-sidecar.exe");
+    expect(sapAdeSidecarBinaryName("linux")).toBe("sap-ade-sidecar");
   });
 
   it("prefers an explicit absolute executable", () => {
     const root = makeTempDir();
-    const configured = NodePath.join(root, "custom-sap-headless-mcp");
+    const configured = NodePath.join(root, "custom-sap-ade-sidecar");
     const workspaceBinDir = NodePath.join(root, "bin");
     writeExecutable(configured);
-    writeExecutable(NodePath.join(workspaceBinDir, "linux-x64", "sap-headless-mcp"));
+    writeExecutable(NodePath.join(workspaceBinDir, "linux-x64", "sap-ade-sidecar"));
     const resolution = resolveSapAdeSidecar({
       platform: "linux",
       arch: "x64",
@@ -57,11 +57,11 @@ describe("SAP ADE sidecar resolution", () => {
       "sap-ade",
       "bin",
       "linux-x64",
-      "sap-headless-mcp",
+      "sap-ade-sidecar",
     );
     const workspaceBinDir = NodePath.join(root, "bin");
     writeExecutable(packaged);
-    writeExecutable(NodePath.join(workspaceBinDir, "linux-x64", "sap-headless-mcp"));
+    writeExecutable(NodePath.join(workspaceBinDir, "linux-x64", "sap-ade-sidecar"));
     const resolution = resolveSapAdeSidecar({
       platform: "linux",
       arch: "x64",
@@ -75,7 +75,7 @@ describe("SAP ADE sidecar resolution", () => {
   it("resolves the workspace bin tree third", () => {
     const root = makeTempDir();
     const workspaceBinDir = NodePath.join(root, "bin");
-    const workspace = NodePath.join(workspaceBinDir, "darwin-arm64", "sap-headless-mcp");
+    const workspace = NodePath.join(workspaceBinDir, "darwin-arm64", "sap-ade-sidecar");
     writeExecutable(workspace);
     const resolution = resolveSapAdeSidecar({
       platform: "darwin",
@@ -89,7 +89,7 @@ describe("SAP ADE sidecar resolution", () => {
   it("finds a .exe on Windows PATH without doubling PATHEXT", () => {
     const root = makeTempDir();
     const pathDir = NodePath.join(root, "win-bin");
-    const executable = NodePath.join(pathDir, "sap-headless-mcp.exe");
+    const executable = NodePath.join(pathDir, "sap-ade-sidecar.exe");
     writeExecutable(executable);
     const resolution = resolveSapAdeSidecar({
       platform: "win32",
@@ -103,7 +103,7 @@ describe("SAP ADE sidecar resolution", () => {
   it("falls back to PATH and finally reports missing", () => {
     const root = makeTempDir();
     const pathDir = NodePath.join(root, "path-bin");
-    const onPath = NodePath.join(pathDir, "sap-headless-mcp");
+    const onPath = NodePath.join(pathDir, "sap-ade-sidecar");
     writeExecutable(onPath);
     const found = resolveSapAdeSidecar({
       platform: "linux",
@@ -121,7 +121,7 @@ describe("SAP ADE sidecar resolution", () => {
     });
     expect(missing).toEqual({
       available: false,
-      executable: "sap-headless-mcp",
+      executable: "sap-ade-sidecar",
       source: "missing",
     });
   });

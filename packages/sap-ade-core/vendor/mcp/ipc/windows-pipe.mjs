@@ -95,7 +95,7 @@ export function startWindowsPipe(serve, {
   config = DEFAULT_CORE_CONFIG
 } = {}) {
   if (!['x64', 'arm64'].includes(process.arch)) throw new Error('Windows SAP ADE MCP requires x64 or ARM64.')
-  const candidates = resolveBundledAdapterPaths(`win32-${process.arch}`, 'sap-headless-mcp.exe', config)
+  const candidates = resolveBundledAdapterPaths(`win32-${process.arch}`, 'sap-ade-sidecar.exe', config)
   const executable = candidates.find((candidate) => existsSync(candidate))
   if (!executable) throw new Error('The Windows SAP ADE MCP helper is not installed.')
   const child = spawn(executable, [pipeFlag], {

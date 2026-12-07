@@ -19,7 +19,7 @@ flowchart LR
     Core["sap-ade-core<br/>@sap-ade/core + embedded Go sidecar + bin/"]
     Fork["t3code-sap-ade<br/>origin / sap-ade/main"]
     Plugin["sap-ade-orca-plugin<br/>Orca host adapter"]
-    Toolkit["sap-agent-toolkit<br/>13 skills + ABAP 7.02 formatter + abaplint"]
+    Toolkit["sap-workflow-toolkit<br/>13 skills + ABAP 7.02 formatter + abaplint"]
   end
 
   subgraph MirrorGroup["GitHub (multi-OS CI)"]
@@ -45,7 +45,7 @@ flowchart LR
 | Upstream T3 Code             | `https://github.com/pingdotgg/t3code.git`                             | `upstream` (только fetch) | релизные теги `v0.1.X` (`push` отключён: `DISABLED`)                   |
 | Ядро + встроенный Go-sidecar | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/sap-ade-core.git`        | отдельный checkout        | `main`, теги `v*` (`src/`, `sidecar/`, `bin/`)                         |
 | Orca-плагин                  | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/sap-ade-orca-plugin.git` | отдельный checkout        | `master`, адаптер для Orca                                             |
-| Скиллы, форматтер и линтер   | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/sap-agent-toolkit.git`   | отдельный checkout        | `main`, теги `v*` (13 skills, `abap_formatter`, `abaplint` v702)       |
+| Скиллы, форматтер и линтер   | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/sap-workflow-toolkit.git` | отдельный checkout        | `main`, теги `v*` (13 skills, `abap_formatter`, `abaplint` v702)       |
 | Приватное зеркало GitHub     | `git@github.com:grigoryshulga/t3code-sap-ade.git` (PRIVATE)           | `github`                  | `sap-ade/main`, `v0.1.14` (только ради Linux/macOS/Windows CI-сборок)  |
 
 Ключевые факты:
@@ -78,7 +78,7 @@ node scripts/sap-ade/sync-core.mjs --source ../sap-ade-core --check
 
 Приватное GitHub-зеркало нужно **только** ради много-ОС GitHub Actions
 (macOS/Windows/Linux). `sap-ade-core`, `sap-ade-orca-plugin` и
-`sap-agent-toolkit` никогда не публикуются публично.
+`sap-workflow-toolkit` никогда не публикуются публично.
 
 ## 2. Лицензирование и `TRADEMARK.md`
 

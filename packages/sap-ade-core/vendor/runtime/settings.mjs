@@ -153,7 +153,7 @@ export function createSettings({ ports, config = DEFAULT_CORE_CONFIG, handle, bi
     const profiles = new Map((registry.profiles ?? legacy).map((entry) => [entry.id, entry]))
     return {
       registry, profiles, legacy, legacyError, agentMcp: settings.agentMcp === true,
-      executable: String(settings.executable ?? '').trim() || 'sap-headless-mcp'
+      executable: String(settings.executable ?? '').trim() || 'sap-ade-sidecar'
     }
   }
 

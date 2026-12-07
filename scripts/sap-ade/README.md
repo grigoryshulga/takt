@@ -16,7 +16,7 @@ node scripts/sap-ade/sync-core.mjs --source ../orca-sap-ade
 ```
 
 `sync-core.mjs` mirrors `orca-sap-ade/packages/sap-ade-core` into
-`packages/sap-ade-core/vendor` and the `sap-headless-mcp` binaries into
+`packages/sap-ade-core/vendor` and the `sap-ade-sidecar` binaries into
 `packages/sap-ade-core/bin`. `--check` exits non-zero on drift without writing.
 `SAP_ADE_CORE_SOURCE` can point at the source checkout instead of `--source`.
 
@@ -44,7 +44,7 @@ node scripts/sap-ade/verify-desktop-packaging.mjs --json
 
 Checks that `scripts/build-desktop-artifact.ts` stages
 `packages/sap-ade-core/bin` at `sap-ade/bin` in `extraResources`, that all five
-`sap-headless-mcp` binaries exist with non-zero size and the executable bit on
+`sap-ade-sidecar` binaries exist with non-zero size and the executable bit on
 Unix, that `.gitkeep` is present, that `sidecarPath.ts` resolves the same
 `<resourcesPath>/sap-ade/bin/<platform>-<arch>` layout, and that every
 `@sap-ade/*` package ships `LICENSE`, `"license": "MIT"`, and a `repository`

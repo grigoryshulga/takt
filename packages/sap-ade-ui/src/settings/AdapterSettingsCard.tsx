@@ -170,7 +170,7 @@ export function AdapterSettingsCard({
                 className="font-mono"
                 disabled={busy !== null}
                 onChange={(event) => setExecutable(event.currentTarget.value)}
-                placeholder={sidecar?.executable ?? "/usr/local/bin/sap-headless-mcp"}
+                placeholder={sidecar?.executable ?? "/usr/local/bin/sap-ade-sidecar"}
                 size="compact"
                 value={executable}
               />

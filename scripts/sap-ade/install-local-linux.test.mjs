@@ -58,7 +58,7 @@ const makeSyntheticApp = (root, arch, { t3code = STUB_T3CODE } = {}) => {
   write(root, "resources/resource-monitor/t3-resource-monitor", "#!/bin/sh\nexit 0\n", 0o755);
   const sidecar = write(
     root,
-    `resources/sap-ade/bin/linux-${arch}/sap-headless-mcp`,
+    `resources/sap-ade/bin/linux-${arch}/sap-ade-sidecar`,
     elfHeader(arch),
     0o755,
   );
@@ -278,7 +278,7 @@ NodeTest.test("verifyPackagedSapAdePayload rejects broken payloads", () => {
   NodeFS.rmSync(NodePath.join(missingSidecar, "resources/sap-ade"), { recursive: true });
   NodeAssert.throws(
     () => MODULE.verifyPackagedSapAdePayload(missingSidecar, "x64"),
-    /Missing sap-headless-mcp sidecar/,
+    /Missing sap-ade-sidecar sidecar/,
   );
 
   const nonExecutable = temporaryDirectory();
@@ -427,7 +427,7 @@ NodeTest.test("CLI installs a prebuilt payload and the launcher wires the isolat
     NodePath.join(paths.appDir, "t3code"),
     NodePath.join(paths.appDir, "resources/app.asar"),
     NodePath.join(paths.appDir, "resources/resource-monitor/t3-resource-monitor"),
-    NodePath.join(paths.appDir, "resources/sap-ade/bin/linux-x64/sap-headless-mcp"),
+    NodePath.join(paths.appDir, "resources/sap-ade/bin/linux-x64/sap-ade-sidecar"),
     paths.desktopLauncherPath,
     paths.cliLauncherPath,
     paths.desktopEntryPath,

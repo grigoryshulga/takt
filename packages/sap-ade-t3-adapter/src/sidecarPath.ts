@@ -22,7 +22,7 @@ export interface SapAdeSidecarSearch {
 }
 
 export const sapAdeSidecarBinaryName = (platform: NodeJS.Platform): string =>
-  platform === "win32" ? "sap-headless-mcp.exe" : "sap-headless-mcp";
+  platform === "win32" ? "sap-ade-sidecar.exe" : "sap-ade-sidecar";
 
 export const defaultSapAdeWorkspaceBinDir = (): string =>
   NodeURL.fileURLToPath(new URL("../../sap-ade-core/bin/", import.meta.url));
@@ -71,7 +71,7 @@ const findOnPath = (
 };
 
 /**
- * Finds `sap-headless-mcp` in the same order the blueprint pins: explicit setting, Electron
+ * Finds `sap-ade-sidecar` in the same order the blueprint pins: explicit setting, Electron
  * `extraResources`, the workspace `packages/sap-ade-core/bin` tree, then PATH.
  */
 export function resolveSapAdeSidecar(input: SapAdeSidecarSearch): SapAdeSidecarResolution {

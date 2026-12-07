@@ -366,18 +366,18 @@ const verifyPackagedSapAdePayload = (appDir, arch) => {
     "sap-ade",
     "bin",
     `linux-${arch}`,
-    "sap-headless-mcp",
+    "sap-ade-sidecar",
   );
-  const sidecarStats = requireExecutable(sidecarPath, "sap-headless-mcp sidecar");
+  const sidecarStats = requireExecutable(sidecarPath, "sap-ade-sidecar sidecar");
   const header = readElfHeader(sidecarPath);
   if (header[0] !== 0x7f || header[1] !== 0x45 || header[2] !== 0x4c || header[3] !== 0x46) {
-    throw new InstallError(`sap-headless-mcp does not start with ELF magic: ${sidecarPath}`);
+    throw new InstallError(`sap-ade-sidecar does not start with ELF magic: ${sidecarPath}`);
   }
   const machine = elfMachine(header);
   const expected = ELF_MACHINES[arch];
   if (machine !== expected) {
     throw new InstallError(
-      `sap-headless-mcp e_machine 0x${(machine ?? 0).toString(16)} does not match ${arch} (expected 0x${expected.toString(16)}).`,
+      `sap-ade-sidecar e_machine 0x${(machine ?? 0).toString(16)} does not match ${arch} (expected 0x${expected.toString(16)}).`,
     );
   }
   return {

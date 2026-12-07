@@ -23,11 +23,11 @@ const SIDECAR_PATH = NodePath.join(
 );
 
 const TARGET_BINARIES = [
-  { platform: "darwin", arch: "arm64", file: "sap-headless-mcp" },
-  { platform: "darwin", arch: "x64", file: "sap-headless-mcp" },
-  { platform: "linux", arch: "x64", file: "sap-headless-mcp" },
-  { platform: "win32", arch: "arm64", file: "sap-headless-mcp.exe" },
-  { platform: "win32", arch: "x64", file: "sap-headless-mcp.exe" },
+  { platform: "darwin", arch: "arm64", file: "sap-ade-sidecar" },
+  { platform: "darwin", arch: "x64", file: "sap-ade-sidecar" },
+  { platform: "linux", arch: "x64", file: "sap-ade-sidecar" },
+  { platform: "win32", arch: "arm64", file: "sap-ade-sidecar.exe" },
+  { platform: "win32", arch: "x64", file: "sap-ade-sidecar.exe" },
 ];
 
 const LICENSE_PACKAGES = ["sap-ade-core", "sap-ade-t3-adapter", "sap-ade-ui"];
@@ -190,7 +190,7 @@ check("sidecar-path-parity", () => {
   const required = [
     "const targetDir = `${input.platform}-${input.arch}`;",
     'NodePath.join(input.resourcesPath, "sap-ade", "bin", targetDir, binaryName)',
-    'platform === "win32" ? "sap-headless-mcp.exe" : "sap-headless-mcp"',
+    'platform === "win32" ? "sap-ade-sidecar.exe" : "sap-ade-sidecar"',
   ];
   const missing = required.filter((fragment) => !source.includes(fragment));
   if (missing.length > 0) {
@@ -198,7 +198,7 @@ check("sidecar-path-parity", () => {
       `packages/sap-ade-t3-adapter/src/sidecarPath.ts no longer matches sap-ade/bin/<platform>-<arch>: ${missing.join(" | ")}`,
     );
   }
-  return "resourcesPath -> sap-ade/bin/<platform>-<arch>/sap-headless-mcp[.exe]";
+  return "resourcesPath -> sap-ade/bin/<platform>-<arch>/sap-ade-sidecar[.exe]";
 });
 
 for (const packageName of LICENSE_PACKAGES) {

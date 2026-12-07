@@ -364,7 +364,7 @@ describe("sapApiClient HTTP", () => {
         version: "0.5.0",
         canOperate: true,
         secretProtection: { protected: true, backend: "keychain" },
-        goSidecar: { available: true, executable: "/opt/sap-headless-mcp" },
+        goSidecar: { available: true, executable: "/opt/sap-ade-sidecar" },
       }),
     );
     const client = createSapApiClient(connection, { fetch: recorder.fetch });
