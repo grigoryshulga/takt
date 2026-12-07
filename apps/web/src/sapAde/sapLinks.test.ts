@@ -1,8 +1,10 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useSapStore, type SapApiClient, type SapConnectionConfig } from "@sap-ade/ui";
+import type { Nodes } from "hast";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { wordsHast } from "../markdown/wordsHast";
 import { useRightPanelStore } from "../rightPanelStore";
 import { resetSapBindingsStoreForTests } from "./sapBindingsStore";
 import { dispatchSapLink, isSapMarkdownHref, parseSapUri } from "./sapLinks";
@@ -612,5 +614,78 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
       type: "CLAS",
       name: "ZCL_ORDER",
     });
+  });
+
+  it("preserves sap:// hrefs through wordsHast and sanitizeChatHast", () => {
+    const expectedHrefs = [
+      "sap://object/CLAS/ZCL_MOB_PICK_UTILS?view=source",
+      "sap://object/CLAS/ZCL_MOB_PICK_UTILS?view=overview",
+      "sap://object/CLAS/ZCL_MOB_PICK_UTILS?view=definition",
+      "sap://object/CLAS/ZCL_MOB_PICK_UTILS?view=history",
+      "sap://object/CLAS/%2FSCWM%2FCL_ACC",
+      "sap://object/CLAS//SCWM/CL_ACC",
+      "sap://table/T000?mode=struct",
+      "sap://table/T000?fields=MANDT,MTEXT&maxRows=5&mode=data",
+      "sap://table/T000?where=MANDT%20%3D%20'100'&fields=MANDT,MTEXT,LOGSYS&maxRows=10&mode=data",
+      "sap://fm/Z_MCP_CHECK_CLAS",
+      "sap://where-used/CLAS/ZCL_MOB_PICK_UTILS",
+    ];
+    const markdown = expectedHrefs.map((href, index) => `- [Link ${index}](${href})`).join("\n");
+    const tree = wordsHast(markdown, {
+      math: false,
+      breaks: false,
+      escapeHtml: false,
+      insights: false,
+      extensions: {},
+    });
+    const actualHrefs: string[] = [];
+    const visit = (node: Nodes) => {
+      if (node.type === "element" && node.tagName === "a") {
+        actualHrefs.push(String(node.properties.href ?? ""));
+      }
+      if ("children" in node) {
+        for (const child of node.children) visit(child);
+      }
+    };
+    visit(tree);
+    expect(actualHrefs).toEqual(expectedHrefs);
+    for (const href of actualHrefs) {
+      expect(isSapMarkdownHref(href)).toBe(true);
+    }
+  });
+
+  it("falls back from sap.openLocal to sap.repository.openSource for ?view=source and opens the file", async () => {
+    const calls: string[] = [];
+    const mockClient: SapApiClient = {
+      environmentId: envId,
+      getHealth: vi.fn(),
+      subscribeEvents: vi.fn(() => () => {}),
+      request: vi.fn(async (method: string) => {
+        calls.push(method);
+        if (method === "sap.openLocal") {
+          throw new Error("Локальные файлы объекта не найдены.");
+        }
+        if (method === "sap.repository.openSource") {
+          return { path: ".sap-ade/diffs/zcl_mob_pick_utils.abap" };
+        }
+        return {};
+      }) as unknown as SapApiClient["request"],
+    };
+
+    const ctx = {
+      environmentId: envId,
+      threadRef,
+      cwd: "/repo/wt-sap",
+      readConnection: () => connection,
+      readActiveWorkspaceId: () => "ws-src",
+      readWorkspaceId: vi.fn(async () => "ws-src"),
+      notify: vi.fn(),
+      createClient: () => mockClient,
+    };
+
+    await dispatchSapLink(parseSapUri("sap://object/CLAS/ZCL_MOB_PICK_UTILS?view=source")!, ctx);
+    expect(calls).toEqual(["sap.openLocal", "sap.repository.openSource"]);
+    const panel = useRightPanelStore.getState().byThreadKey[`${envId}:${threadId}`];
+    expect(panel?.surfaces.some((s) => s.kind === "file")).toBe(true);
   });
 });

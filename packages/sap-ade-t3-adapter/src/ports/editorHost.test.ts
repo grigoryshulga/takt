@@ -85,6 +85,42 @@ describe("SAP ADE editor host port", () => {
     ).toEqual({ opened: false });
   });
 
+  it("resolves worktree-relative snapshot paths and blocks path traversal", async () => {
+    const readPaths: string[] = [];
+    const bytes = new TextEncoder().encode('{"kind":"table","tableName":"T000"}\n');
+    const port = createSapAdeEditorHostPort({
+      publish: () => undefined,
+      resolveWorkspacePath: async (workspaceId) =>
+        workspaceId === "wt-rel" ? "/tmp/worktree-sap" : undefined,
+      readFile: (path) => {
+        readPaths.push(path);
+        return bytes;
+      },
+    });
+
+    expect(
+      await port.openSapView({
+        workspaceId: "wt-rel",
+        viewKind: "table",
+        viewId: "view-t000",
+        snapshotPath: ".sap-ade/views/sap-table-T000.json",
+        document: { kind: "table", tableName: "T000" },
+      }),
+    ).toEqual({ opened: true });
+    expect(readPaths).toEqual(["/tmp/worktree-sap/.sap-ade/views/sap-table-T000.json"]);
+    expect(port.findView("wt-rel", ".sap-ade/views/sap-table-T000.json")?.viewId).toBe("view-t000");
+
+    expect(
+      await port.openSapView({
+        workspaceId: "wt-rel",
+        viewKind: "table",
+        viewId: "view-escape",
+        snapshotPath: "../../etc/passwd",
+      }),
+    ).toEqual({ opened: false });
+    expect(readPaths).toHaveLength(1);
+  });
+
   it("publishes local file opens", async () => {
     const events: Array<[SapAdePushTopic, Record<string, unknown>]> = [];
     const port = createSapAdeEditorHostPort({

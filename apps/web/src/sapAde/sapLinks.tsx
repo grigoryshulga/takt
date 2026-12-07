@@ -568,7 +568,30 @@ export async function dispatchSapLink(
               },
               { caller: makeCaller("sap", "panel") },
             );
-            if (opened.path) return;
+            if (opened.path) {
+              if (context.threadRef) {
+                useRightPanelStore.getState().openFile(context.threadRef, opened.path);
+              }
+              return;
+            }
+          } catch {
+            // Fall back to read-only repository source snapshot when not checked out locally.
+          }
+          try {
+            const opened = await client.request(
+              "sap.repository.openSource",
+              {
+                workspaceId,
+                object: { type: parsed.objectType, name: parsed.objectName },
+              },
+              { caller: makeCaller("repository", "panel") },
+            );
+            if (opened.path) {
+              if (context.threadRef) {
+                useRightPanelStore.getState().openFile(context.threadRef, opened.path);
+              }
+              return;
+            }
           } catch {
             // Fall back to repository inspector.
           }

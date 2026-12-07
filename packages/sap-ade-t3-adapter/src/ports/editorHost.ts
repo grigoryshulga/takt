@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Host ports are plain Node boundaries; Effect services wrap them at the HTTP seam.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 
 import type { EditorHostPort, OpenSapViewInput } from "@sap-ade/core/ports";
 
@@ -23,6 +24,9 @@ export interface SapAdeOpenViewRecord {
 export interface SapAdeEditorHostOptions {
   readonly publish: (topic: SapAdePushTopic, payload: Record<string, unknown>) => void;
   readonly readFile?: ((snapshotPath: string) => Uint8Array) | undefined;
+  readonly resolveWorkspacePath?:
+    | ((workspaceId: string) => Promise<string | undefined> | string | undefined)
+    | undefined;
 }
 
 export interface SapAdeEditorHost extends EditorHostPort {
@@ -77,7 +81,17 @@ export function createSapAdeEditorHostPort(options: SapAdeEditorHostOptions): Sa
     },
     async openSapView(input: OpenSapViewInput) {
       try {
-        const bytes = readFile(input.snapshotPath);
+        let resolvedSnapshotPath = input.snapshotPath;
+        if (!NodePath.isAbsolute(resolvedSnapshotPath) && options.resolveWorkspacePath) {
+          const workspaceRoot = await options.resolveWorkspacePath(input.workspaceId);
+          if (!workspaceRoot) return { opened: false };
+          const root = NodePath.resolve(workspaceRoot);
+          const candidate = NodePath.resolve(root, resolvedSnapshotPath);
+          const rel = NodePath.relative(root, candidate);
+          if (rel.startsWith("..") || NodePath.isAbsolute(rel)) return { opened: false };
+          resolvedSnapshotPath = candidate;
+        }
+        const bytes = readFile(resolvedSnapshotPath);
         const contentDigest = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
         const rawText = new TextDecoder().decode(bytes);
         const diffDocument = input.viewKind === "diff" ? parseDiffSnapshot(rawText) : null;

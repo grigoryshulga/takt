@@ -262,8 +262,14 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (factory: SapAdeCo
     publishTo(pubsub, topic, payload);
   };
   const ui = createSapAdeUiBridge({ publish });
-  const editor = createSapAdeEditorHostPort({ publish });
   const workspace = makeWorkspacePort(host, host.stateDir);
+  const editor = createSapAdeEditorHostPort({
+    publish,
+    resolveWorkspacePath: async (workspaceId) => {
+      const { workspaces } = await workspace.listWorkspaces();
+      return workspaces.find((entry) => entry.id === workspaceId)?.path;
+    },
+  });
 
   yield* host
     .subscribeWorkspaceEvents((event) => {

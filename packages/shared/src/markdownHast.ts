@@ -240,6 +240,7 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
       ...(defaultSchema.protocols?.href ?? []),
       "file",
       "sandbox",
+      "sap",
       "t3-citation",
       "t3-context",
       THREAD_LINK_PROTOCOL,
