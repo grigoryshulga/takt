@@ -66,3 +66,14 @@ export interface SapTransportThreadCreatedResult {
   readonly projectId?: string | undefined;
   readonly linkedJiraKey?: string | null | undefined;
 }
+
+export interface SapTransportThreadDialogProps {
+  readonly connection: import("./sapApiClient").SapConnectionConfig;
+  readonly client?: import("./sapApiClient").SapApiClient | undefined;
+  readonly defaultProjectId?: string | null | undefined;
+  readonly linkedIssue?: SapAdeThreadIssueSummary | null | undefined;
+  readonly initialTrkorr?: string | undefined;
+  readonly onCreated: (result: SapTransportThreadCreatedResult) => void | Promise<void>;
+  readonly onCancel: () => void;
+  readonly onNavigateSettings?: (() => void) | undefined;
+}

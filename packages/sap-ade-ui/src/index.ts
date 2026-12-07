@@ -10,6 +10,18 @@ export { SapSettingsPage } from "./settings/index";
 export type { SapSettingsPageProps, SapUiNotification } from "./core/laneContracts";
 
 export type { SapApiClient, SapConnectionConfig } from "./core/sapApiClient";
-export { SapRpcError } from "./core/sapApiClient";
+export { createSapApiClient, SapRpcError } from "./core/sapApiClient";
+export type {
+  DiffSnapshotPayload,
+  InspectorViewDocument,
+  MainTab,
+  TableViewDocument,
+} from "./core/models";
+export { useSapStore, type OperationsTab, type SapSurfaceMode } from "./core/sapStore";
 export type { SapServerEvent } from "./core/sapRpcTypes";
+export { useSapClient } from "./shell/useSapClient";
+export {
+  SapTransportThreadDialog,
+  type SapTransportThreadDialogProps,
+} from "./worktree/SapTransportThreadDialog";
 export type * from "./core/wave1Contracts";
