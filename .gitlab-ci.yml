@@ -43,9 +43,10 @@ variables:
 
 # Two-tier lazy dependency cache:
 #   1. Warm runner local disk (.ci-cache/<scope>) -> 0s restore, 0s upload.
-#   2. Cold runner fallback -> streams one .tar.gz bundle from internal GitLab
-#      Generic Package Registry (ci-pnpm-cache) using CI_JOB_TOKEN, avoiding
-#      GitLab Runner's 3-minute per-file zip extract/re-zip of 67k store files.
+#   2. Cold runner fallback -> streams chunked (<= 50 MiB) .tar.gz parts from
+#      internal GitLab Generic Package Registry (ci-pnpm-cache) via CI_JOB_TOKEN,
+#      avoiding both GitLab Runner's 3-minute zip extract of 67k loose files and
+#      nginx's HTTP 413 single-file upload limit.
 .pnpm-setup:
   image: $NODE_IMAGE
   tags:
@@ -58,21 +59,28 @@ variables:
       LOCK_HASH="$(sha256sum pnpm-lock.yaml pnpm-workspace.yaml | sha256sum | cut -c1-16)"
       export CACHE_STAMP="${CI_PROJECT_DIR}/.ci-cache/${CI_CACHE_SCOPE}/.lock-hash"
       export CACHE_STAMP_EXPECTED="${LOCK_HASH}-${PNPM_VERSION}"
-      export CACHE_BUNDLE_URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ci-pnpm-cache/v1-${CACHE_STAMP_EXPECTED}/${CI_CACHE_BUNDLE_NAME}.tar.gz"
-      export CACHE_LOCAL_HIT="false"
+      export CACHE_BASE_URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ci-pnpm-cache/v1-${CI_CACHE_BUNDLE_NAME}-${CACHE_STAMP_EXPECTED}"
+      export CACHE_MANIFEST_URL="${CACHE_BASE_URL}/manifest.txt"
       if [ "$(cat "$CACHE_STAMP" 2>/dev/null || true)" = "$CACHE_STAMP_EXPECTED" ] \
          && [ -d "$pnpm_config_store_dir" ] \
          && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ]; then
         echo "Cache hit (local runner disk): ${CI_CACHE_SCOPE} (${CACHE_STAMP_EXPECTED})"
-        export CACHE_LOCAL_HIT="true"
-      elif curl -fsSL --connect-timeout 5 --max-time 180 \
-           --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-           "$CACHE_BUNDLE_URL" | tar -xz -C "${CI_PROJECT_DIR}/.ci-cache" 2>/dev/null; then
-        echo "Cache hit (GitLab GPR tarball): ${CI_CACHE_SCOPE} (${CACHE_STAMP_EXPECTED})"
-        printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
-        export CACHE_LOCAL_HIT="true"
       else
-        echo "Cache miss: ${CI_CACHE_SCOPE} (${CACHE_STAMP_EXPECTED}) — will install and populate GPR bundle"
+        parts="$(curl -fsSL --connect-timeout 5 --max-time 15 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$CACHE_MANIFEST_URL" 2>/dev/null || true)"
+        if [ -n "$parts" ]; then
+          if (
+            for p in $parts; do
+              curl -fsSL --connect-timeout 5 --max-time 60 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "${CACHE_BASE_URL}/${p}" || exit 1
+            done
+          ) | tar -xz -C "${CI_PROJECT_DIR}/.ci-cache"; then
+            echo "Cache hit (GitLab GPR bundle): ${CI_CACHE_SCOPE} (${CACHE_STAMP_EXPECTED})"
+            printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
+          else
+            echo "Cache restore failed — falling back to pnpm install"
+          fi
+        else
+          echo "Cache miss: ${CI_CACHE_SCOPE} (${CACHE_STAMP_EXPECTED}) — will install and populate GPR bundle"
+        fi
       fi
     - |
       if [ "$(cat "${PNPM_HOME}/.version" 2>/dev/null || true)" != "${PNPM_VERSION}" ] || ! pnpm --version >/dev/null 2>&1; then
@@ -134,7 +142,6 @@ sap-ade:test:
   variables:
     CI_CACHE_SCOPE: "test"
     CI_CACHE_BUNDLE_NAME: "sap-ade-test"
-    npm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/test/pnpm-store"
     pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/test/pnpm-store"
     pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/test/pnpm-meta"
   script:
@@ -163,19 +170,38 @@ sap-ade:test:
         --workspace packages/sap-ade-t3-adapter \
         --workspace packages/sap-ade-ui
     - |
-      if [ "$CACHE_LOCAL_HIT" != "true" ]; then
-        if ! curl -fsI --connect-timeout 5 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$CACHE_BUNDLE_URL" >/dev/null 2>&1; then
-          bundle_tmp="${TMPDIR}/${CI_CACHE_BUNDLE_NAME}-${CI_JOB_ID}.tar.gz"
-          GZIP=-1 tar -czf "$bundle_tmp" -C "${CI_PROJECT_DIR}/.ci-cache" \
-            pnpm-home "${CI_CACHE_SCOPE}/pnpm-store" "${CI_CACHE_SCOPE}/pnpm-meta"
-          curl -fsS --connect-timeout 5 --max-time 180 \
+      if ! curl -fsI --connect-timeout 5 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$CACHE_MANIFEST_URL" >/dev/null 2>&1; then
+        part_dir="${TMPDIR}/ci-cache-parts-${CI_JOB_ID}"
+        rm -rf "$part_dir" && mkdir -p "$part_dir"
+        tar -cf - -C "${CI_PROJECT_DIR}/.ci-cache" \
+          pnpm-home "${CI_CACHE_SCOPE}/pnpm-store" "${CI_CACHE_SCOPE}/pnpm-meta" \
+          | gzip -1 \
+          | split -b 50m - "${part_dir}/part-"
+        upload_ok=1
+        : > "${part_dir}/manifest.txt"
+        for f in "${part_dir}"/part-*; do
+          name="$(basename "$f")"
+          if curl -fsS --connect-timeout 5 --max-time 120 \
+               --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+               --upload-file "$f" \
+               "${CACHE_BASE_URL}/${name}"; then
+            echo "$name" >> "${part_dir}/manifest.txt"
+          else
+            upload_ok=0
+            break
+          fi
+        done
+        if [ "$upload_ok" -eq 1 ]; then
+          curl -fsS --connect-timeout 5 --max-time 30 \
             --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-            --upload-file "$bundle_tmp" \
-            "$CACHE_BUNDLE_URL" \
-            && echo "Uploaded cache bundle to GitLab GPR (${CACHE_STAMP_EXPECTED})" \
-            || echo "Cache bundle upload skipped"
-          rm -f "$bundle_tmp"
+            --upload-file "${part_dir}/manifest.txt" \
+            "$CACHE_MANIFEST_URL" \
+            && echo "Uploaded chunked cache bundle to GitLab GPR (${CACHE_STAMP_EXPECTED})" \
+            || echo "Cache manifest upload skipped"
+        else
+          echo "Cache bundle upload skipped"
         fi
+        rm -rf "$part_dir"
       fi
 
 # Linux AppImage packaging on tags, or manually from sap-ade/main.
@@ -188,7 +214,6 @@ sap-ade:package-linux:
   variables:
     CI_CACHE_SCOPE: "package-linux"
     CI_CACHE_BUNDLE_NAME: "sap-ade-package-linux"
-    npm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/package-linux/pnpm-store"
     pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/package-linux/pnpm-store"
     pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/package-linux/pnpm-meta"
     ELECTRON_CACHE: "${CI_PROJECT_DIR}/.ci-cache/package-linux/electron"
@@ -238,21 +263,40 @@ sap-ade:package-linux:
       )
       mv SHA256SUMS-linux-x64.txt release-artifacts/SHA256SUMS-linux-x64.txt
     - |
-      if [ "$CACHE_LOCAL_HIT" != "true" ]; then
-        if ! curl -fsI --connect-timeout 5 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$CACHE_BUNDLE_URL" >/dev/null 2>&1; then
-          bundle_tmp="${TMPDIR}/${CI_CACHE_BUNDLE_NAME}-${CI_JOB_ID}.tar.gz"
-          GZIP=-1 tar -czf "$bundle_tmp" -C "${CI_PROJECT_DIR}/.ci-cache" \
-            pnpm-home "${CI_CACHE_SCOPE}/pnpm-store" "${CI_CACHE_SCOPE}/pnpm-meta" \
-            "${CI_CACHE_SCOPE}/electron" "${CI_CACHE_SCOPE}/electron-builder" \
-            "${CI_CACHE_SCOPE}/cargo" "${CI_CACHE_SCOPE}/rustup"
-          curl -fsS --connect-timeout 5 --max-time 300 \
+      if ! curl -fsI --connect-timeout 5 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$CACHE_MANIFEST_URL" >/dev/null 2>&1; then
+        part_dir="${TMPDIR}/ci-cache-parts-${CI_JOB_ID}"
+        rm -rf "$part_dir" && mkdir -p "$part_dir"
+        tar -cf - -C "${CI_PROJECT_DIR}/.ci-cache" \
+          pnpm-home "${CI_CACHE_SCOPE}/pnpm-store" "${CI_CACHE_SCOPE}/pnpm-meta" \
+          "${CI_CACHE_SCOPE}/electron" "${CI_CACHE_SCOPE}/electron-builder" \
+          "${CI_CACHE_SCOPE}/cargo" "${CI_CACHE_SCOPE}/rustup" \
+          | gzip -1 \
+          | split -b 50m - "${part_dir}/part-"
+        upload_ok=1
+        : > "${part_dir}/manifest.txt"
+        for f in "${part_dir}"/part-*; do
+          name="$(basename "$f")"
+          if curl -fsS --connect-timeout 5 --max-time 120 \
+               --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+               --upload-file "$f" \
+               "${CACHE_BASE_URL}/${name}"; then
+            echo "$name" >> "${part_dir}/manifest.txt"
+          else
+            upload_ok=0
+            break
+          fi
+        done
+        if [ "$upload_ok" -eq 1 ]; then
+          curl -fsS --connect-timeout 5 --max-time 30 \
             --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-            --upload-file "$bundle_tmp" \
-            "$CACHE_BUNDLE_URL" \
-            && echo "Uploaded package-linux cache bundle to GitLab GPR (${CACHE_STAMP_EXPECTED})" \
-            || echo "Cache bundle upload skipped"
-          rm -f "$bundle_tmp"
+            --upload-file "${part_dir}/manifest.txt" \
+            "$CACHE_MANIFEST_URL" \
+            && echo "Uploaded chunked package-linux cache bundle to GitLab GPR (${CACHE_STAMP_EXPECTED})" \
+            || echo "Cache manifest upload skipped"
+        else
+          echo "Cache bundle upload skipped"
         fi
+        rm -rf "$part_dir"
       fi
   artifacts:
     name: "t3code-sap-ade-linux-x64-$CI_COMMIT_REF_SLUG"
