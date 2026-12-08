@@ -419,3 +419,34 @@ export const filterSapAdeAgentTools = <T extends { readonly name: string }>(
   const allowed = SAP_ADE_MCP_ROLE_PROFILE_TOOLS[profile];
   return tools.filter((entry) => allowed.has(entry.name));
 };
+
+export const filterSapAdeAgentToolsForCatalog = <T extends SapAdeAgentToolDefinition>(
+  tools: ReadonlyArray<T>,
+  profile: SapAdeMcpRoleProfile = DEFAULT_SAP_ADE_MCP_ROLE_PROFILE,
+): ReadonlyArray<T> => {
+  if (profile === "full") return tools;
+  if (profile === "read-only") return tools.filter(isReadOnlyTool);
+  const allowed = SAP_ADE_MCP_ROLE_PROFILE_TOOLS[profile];
+  return tools.filter((entry) => allowed.has(entry.name));
+};
+
+export const isSapAdeToolAllowedInCatalog = (
+  toolName: string,
+  tools: ReadonlyArray<SapAdeAgentToolDefinition>,
+  profile: SapAdeMcpRoleProfile = DEFAULT_SAP_ADE_MCP_ROLE_PROFILE,
+): boolean => {
+  if (profile === "full") {
+    return tools.length === 0 ? true : tools.some((entry) => entry.name === toolName);
+  }
+  if (profile === "read-only") {
+    if (tools.length === 0) {
+      return isSapAdeToolAllowedInProfile(toolName, "read-only");
+    }
+    const entry = tools.find((candidate) => candidate.name === toolName);
+    return entry !== undefined && isReadOnlyTool(entry);
+  }
+  if (!SAP_ADE_MCP_ROLE_PROFILE_TOOLS[profile].has(toolName)) {
+    return false;
+  }
+  return tools.length === 0 ? true : tools.some((entry) => entry.name === toolName);
+};

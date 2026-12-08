@@ -1,3 +1,4 @@
+import type { SapAdeAgentToolDefinition } from "@sap-ade/core";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
@@ -6,6 +7,8 @@ import {
   SAP_ADE_MCP_ROLE_PROFILES,
   SAP_ADE_MCP_ROLE_PROFILE_TOOLS,
   filterSapAdeAgentTools,
+  filterSapAdeAgentToolsForCatalog,
+  isSapAdeToolAllowedInCatalog,
   isSapAdeToolAllowedInProfile,
   parseSapAdeMcpRoleProfile,
   resolveSapAdeMcpRoleProfile,
@@ -129,5 +132,90 @@ describe("SAP ADE fallback MCP tool catalog", () => {
     expect(() => resolveSapAdeMcpRoleProfile("admin")).toThrow(
       /Unsupported SAP ADE MCP role profile/,
     );
+  });
+
+  it("filters and checks dynamic Go-provided tool catalogs by role profile", () => {
+    const dynamicTools: ReadonlyArray<SapAdeAgentToolDefinition> = [
+      {
+        name: "sap_task_context",
+        description: "Read task context",
+        inputSchema: { type: "object", properties: {}, additionalProperties: false },
+        annotations: { readOnlyHint: true, destructiveHint: false },
+      },
+      {
+        name: "sap_checkout",
+        description: "Checkout object",
+        inputSchema: { type: "object", properties: {}, additionalProperties: false },
+        annotations: { readOnlyHint: false, destructiveHint: false },
+      },
+      {
+        name: "sap_bind_transport",
+        description: "Bind transport",
+        inputSchema: { type: "object", properties: {}, additionalProperties: false },
+        annotations: { readOnlyHint: false, destructiveHint: false },
+      },
+      {
+        name: "sap_go_dynamic_read",
+        description: "New Go read-only tool",
+        inputSchema: { type: "object", properties: {}, additionalProperties: false },
+        annotations: { readOnlyHint: true, destructiveHint: false },
+      },
+      {
+        name: "sap_go_dynamic_write",
+        description: "New Go mutating tool",
+        inputSchema: { type: "object", properties: {}, additionalProperties: false },
+        annotations: { readOnlyHint: false, destructiveHint: false },
+      },
+      {
+        name: "sap_go_unannotated",
+        description: "New Go tool without annotations",
+        inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      },
+    ];
+
+    expect(filterSapAdeAgentToolsForCatalog(dynamicTools)).toEqual(dynamicTools);
+    expect(filterSapAdeAgentToolsForCatalog(dynamicTools, "full")).toEqual(dynamicTools);
+
+    expect(
+      filterSapAdeAgentToolsForCatalog(dynamicTools, "read-only").map((entry) => entry.name),
+    ).toEqual(["sap_task_context", "sap_go_dynamic_read"]);
+
+    expect(
+      filterSapAdeAgentToolsForCatalog(dynamicTools, "abap-author").map((entry) => entry.name),
+    ).toEqual(["sap_task_context", "sap_checkout"]);
+
+    expect(
+      filterSapAdeAgentToolsForCatalog(dynamicTools, "cts-ops").map((entry) => entry.name),
+    ).toEqual(["sap_task_context", "sap_bind_transport"]);
+
+    // full profile checks membership when catalog is non-empty
+    expect(isSapAdeToolAllowedInCatalog("sap_go_dynamic_read", dynamicTools, "full")).toBe(true);
+    expect(isSapAdeToolAllowedInCatalog("sap_go_dynamic_write", dynamicTools, "full")).toBe(true);
+    expect(isSapAdeToolAllowedInCatalog("sap_nonexistent", dynamicTools, "full")).toBe(false);
+    expect(isSapAdeToolAllowedInCatalog("sap_nonexistent", [], "full")).toBe(true);
+
+    // read-only profile dynamically checks readOnlyHint on the catalog
+    expect(isSapAdeToolAllowedInCatalog("sap_go_dynamic_read", dynamicTools, "read-only")).toBe(
+      true,
+    );
+    expect(isSapAdeToolAllowedInCatalog("sap_go_dynamic_write", dynamicTools, "read-only")).toBe(
+      false,
+    );
+    expect(isSapAdeToolAllowedInCatalog("sap_go_unannotated", dynamicTools, "read-only")).toBe(
+      false,
+    );
+    expect(isSapAdeToolAllowedInCatalog("sap_read_source", dynamicTools, "read-only")).toBe(false);
+    expect(isSapAdeToolAllowedInCatalog("sap_read_source", [], "read-only")).toBe(true);
+    expect(isSapAdeToolAllowedInCatalog("sap_checkout", [], "read-only")).toBe(false);
+
+    // role-scoped profiles require both profile membership and catalog presence when non-empty
+    expect(isSapAdeToolAllowedInCatalog("sap_checkout", dynamicTools, "abap-author")).toBe(true);
+    expect(isSapAdeToolAllowedInCatalog("sap_format", dynamicTools, "abap-author")).toBe(false);
+    expect(isSapAdeToolAllowedInCatalog("sap_format", [], "abap-author")).toBe(true);
+    expect(isSapAdeToolAllowedInCatalog("sap_go_dynamic_read", dynamicTools, "abap-author")).toBe(
+      false,
+    );
+    expect(isSapAdeToolAllowedInCatalog("sap_bind_transport", dynamicTools, "cts-ops")).toBe(true);
+    expect(isSapAdeToolAllowedInCatalog("sap_checkout", dynamicTools, "cts-ops")).toBe(false);
   });
 });
