@@ -5,10 +5,12 @@ import { SapRpcError } from "../core/sapApiClient";
 import {
   classifyDecisionError,
   classifyDecisionState,
+  classifyRenderedError,
   createDiffLifecycleController,
   evaluateDiffGate,
   parseDiffPayload,
   partialStoppedDiffMessage,
+  requestDiffRefresh,
   uncertainDiffMessage,
 } from "./useDiffProvenance";
 
@@ -295,5 +297,100 @@ describe("diff lifecycle under StrictMode replay", () => {
     const second = lifecycle.ensure();
     expect(second).not.toBe(first);
     expect(second.signal.aborted).toBe(false);
+  });
+
+  it("classifies stale sap.diff.rendered errors as stale instead of red error", () => {
+    const stale = classifyRenderedError(
+      new SapRpcError({
+        deterministicRejection: true,
+        httpStatus: 409,
+        message: "Снимок сравнения устарел. Откройте новый предпросмотр в Diff SAP.",
+        reviewState: "stale",
+      }),
+    );
+    expect(stale).toEqual({
+      message: "Снимок сравнения устарел. Откройте новый предпросмотр в Diff SAP.",
+      status: "stale",
+    });
+
+    const focusError = classifyRenderedError(
+      new SapRpcError({
+        deterministicRejection: true,
+        httpStatus: 400,
+        message: "Откройте нужное SAP-worktree и повторите действие.",
+      }),
+    );
+    expect(focusError).toEqual({
+      message: "Откройте нужное SAP-worktree и повторите действие.",
+      status: "error",
+    });
+  });
+
+  it("reopens an operation diff via sap.operations.diff when sap.diff.refresh fails as stale", async () => {
+    const calls: Array<{ method: string; params: unknown }> = [];
+    const client = {
+      request: async (method: string, params: unknown) => {
+        calls.push({ method, params });
+        if (method === "sap.diff.refresh") {
+          throw new SapRpcError({
+            deterministicRejection: true,
+            httpStatus: 409,
+            message: "Снимок сравнения устарел. Откройте новый предпросмотр в Diff SAP.",
+            reviewState: "stale",
+          });
+        }
+        return { canApprove: true, path: "fresh.sap-review.diff", reviewDigest, token: "token-2" };
+      },
+    } as Parameters<typeof requestDiffRefresh>[0]["client"];
+
+    const outcome = await requestDiffRefresh({
+      client,
+      identity: { reviewDigest, token: "token-1", workspaceId: "ws-1" },
+      operationId: "plan-42",
+      workspaceId: "ws-1",
+    });
+    expect(outcome).toEqual({
+      message: "Открыто обновлённое сравнение.",
+      reopened: true,
+      status: "stale",
+    });
+    expect(calls).toEqual([
+      {
+        method: "sap.diff.refresh",
+        params: { reviewDigest, token: "token-1", workspaceId: "ws-1" },
+      },
+      {
+        method: "sap.operations.diff",
+        params: { id: "plan-42", refresh: true, workspaceId: "ws-1" },
+      },
+    ]);
+  });
+
+  it("keeps stale status with server reason when reopening the operation diff also reports stale", async () => {
+    const client = {
+      request: async (method: string) => {
+        if (method === "sap.diff.refresh") {
+          return { state: "stale" };
+        }
+        throw new SapRpcError({
+          deterministicRejection: true,
+          httpStatus: 409,
+          message: "SAP preflight facts changed. Prepare and review a new operation.",
+          reviewState: "stale",
+        });
+      },
+    } as Parameters<typeof requestDiffRefresh>[0]["client"];
+
+    const outcome = await requestDiffRefresh({
+      client,
+      identity: { reviewDigest, token: "token-1", workspaceId: "ws-1" },
+      operationId: "plan-42",
+      workspaceId: "ws-1",
+    });
+    expect(outcome).toEqual({
+      message: "SAP preflight facts changed. Prepare and review a new operation.",
+      reopened: false,
+      status: "stale",
+    });
   });
 });

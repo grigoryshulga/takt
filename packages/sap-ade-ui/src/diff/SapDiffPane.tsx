@@ -270,6 +270,9 @@ function DiffWorkspace({
     "Diff SAP";
   const tone = parsed.approval?.environmentTone ?? "neutral";
   const hasMultipleFiles = parsed.files.length > 1;
+  const canRefresh = Boolean(
+    parsed.identity || (parsed.approval?.kind === "operation" && parsed.approval.id),
+  );
   const progressObject = [liveProgress?.objectType, liveProgress?.objectName]
     .filter(Boolean)
     .join(" ");
@@ -296,7 +299,7 @@ function DiffWorkspace({
         backLabel={backLabel}
         busy={provenance.busy || provenance.sourceBusy !== null}
         canOpenSource={Boolean(parsed.identity && parsed.document.path)}
-        canRefresh={Boolean(parsed.identity)}
+        canRefresh={canRefresh}
         canToggleSidebar={hasMultipleFiles}
         environmentTone={tone}
         expandContext={expandContext}
@@ -418,10 +421,12 @@ function DiffWorkspace({
           gate={provenance.gate}
           message={provenance.message}
           onApprove={provenance.approve}
+          onRefresh={canRefresh ? provenance.refresh : undefined}
           onReject={provenance.reject}
           outcome={provenance.outcome}
           progressLabel={progressLabel}
           progressPct={liveProgress?.state === "submitting" ? liveProgress.pct : undefined}
+          refreshBusy={provenance.sourceBusy === "refresh"}
           stale={provenance.stale}
           status={provenance.status}
           uncertain={provenance.uncertain}

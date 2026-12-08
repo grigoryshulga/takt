@@ -92,15 +92,18 @@ export function parseArgs(args, hasCredentialText) {
   return args
 }
 
-const localSourceKeys = new Set(['path', 'transport', 'type', 'name', 'baselineSha', 'fileDigest',
+const localSourceKeys = new Set(['path', 'transport', 'type', 'name', 'part', 'baselineSha', 'fileDigest',
   'sourceHash', 'expectedEtag', 'description'])
 
 export function validLocalSource(value) {
+  const hasPart = value?.part !== undefined
   return record(value) && Object.keys(value).every((key) => localSourceKeys.has(key)) && validRelativePath(value.path) &&
     ['REPORT', 'INCLUDE', 'INTERFACE', 'CLASS', 'FUNCTION'].includes(value.type) &&
     typeof value.name === 'string' && value.name.length > 0 && value.name.length <= 40 &&
+    (!hasPart || value.type === 'CLASS' && typeof value.part === 'string' && Object.hasOwn(classPartKeys, value.part)) &&
     typeof value.transport === 'string' && /^[A-Z0-9]{1,20}$/.test(value.transport) &&
-    etag.test(value.expectedEtag ?? '') && gitOid.test(value.baselineSha ?? '') &&
+    (hasPart ? (value.expectedEtag === undefined || etag.test(value.expectedEtag)) : etag.test(value.expectedEtag ?? '')) &&
+    gitOid.test(value.baselineSha ?? '') &&
     hash64.test(value.fileDigest ?? '') && hash64.test(value.sourceHash ?? '') &&
     (value.description === undefined || typeof value.description === 'string' && value.description.length <= 60)
 }

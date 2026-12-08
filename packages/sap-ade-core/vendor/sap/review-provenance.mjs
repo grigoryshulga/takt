@@ -50,14 +50,18 @@ export function createReviewProvenance({ openEditor, requireBoundFocus }) {
       const hash = createHash('sha256')
       for await (const bytes of file.createReadStream({ end: review.contentBytes, signal, autoClose: false })) hash.update(bytes)
       if (hash.digest('hex') !== review.contentDigest || (await file.stat()).size !== review.contentBytes) throw staleReview()
-      await requireBoundFocus(review.context, signal)
-      find(review)
-    } catch {
+    } catch (error) {
       signal?.throwIfAborted()
-      throw staleReview()
+      if (error?.reviewState === 'stale') throw error
+      if (error && typeof error.code === 'string' && ['ENOENT', 'ENOTDIR', 'ELOOP', 'EINVAL'].includes(error.code)) {
+        throw staleReview()
+      }
+      throw error
     } finally {
       await file?.close()
     }
+    await requireBoundFocus(review.context, signal)
+    find(review)
   }
 
   function requireRenderedDigest(review, digest) {

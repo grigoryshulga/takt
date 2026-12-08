@@ -140,8 +140,9 @@ export function createAgentTools({
       assertEnvPolicyAllowed(dryRunEval, { allowConfirm: false })
       const files = inspections.map(({ path, inspection }) => ({
         path: label(path),
-        type: inspection.args?.type ?? null,
+        type: inspection.args?.type ?? (inspection.record?.part ? 'CLASS' : null),
         name: inspection.args?.name ?? null,
+        ...(inspection.args?.part ? { part: inspection.args.part } : {}),
         transport,
         expectedEtag: inspection.args?.expectedEtag ?? null,
         baselineSha: inspection.record?.baselineSha ?? null,
@@ -159,8 +160,12 @@ export function createAgentTools({
         checkedAt: new Date().toISOString()
       }
     }
-    const writeEval = await evaluatePolicy(bound, { operation: 'sap_write_source' }, signal)
-    assertEnvPolicyAllowed(writeEval, { allowConfirm: true })
+    for (const { inspection } of inspections) {
+      const opName = inspection?.operation === 'sap_write_class_part' || Boolean(inspection?.record?.part)
+        ? 'sap_write_class_part' : 'sap_write_source'
+      const writeEval = await evaluatePolicy(bound, { operation: opName }, signal)
+      assertEnvPolicyAllowed(writeEval, { allowConfirm: true })
+    }
     const proposals = []
     const failures = []
     if (inspections.length > 1 && typeof operations.prepareBatch === 'function') {
@@ -173,8 +178,16 @@ export function createAgentTools({
       let plan
       try {
         plan = await operations.prepareBatch(bound, {
-          steps: inspections.map(({ path }) => ({ name: 'sap_write_source',
-            localSource: { path, transport, ...(objectText(input.description) ? { description: objectText(input.description) } : {}) } })),
+          steps: inspections.map(({ path, inspection }) => {
+            const isClassPart = inspection?.operation === 'sap_write_class_part' || Boolean(inspection?.record?.part)
+            return {
+              name: isClassPart ? 'sap_write_class_part' : 'sap_write_source',
+              localSource: {
+                path, transport,
+                ...(!isClassPart && objectText(input.description) ? { description: objectText(input.description) } : {})
+              }
+            }
+          }),
           ...proposal
         }, signal, undefined, {
           // Agent proposals stay bound to their registered worktree. The panel
@@ -233,7 +246,10 @@ export function createAgentTools({
         } catch {
           // The persisted plan is discoverable in the approvals queue.
         }
-        proposals.push({ id: plan.id, path: label(path), type: args.type, name: args.name, state: plan.state })
+        proposals.push({
+          id: plan.id, path: label(path), type: args.type ?? 'CLASS', name: args.name,
+          ...(args.part ? { part: args.part } : {}), state: plan.state
+        })
       } catch (error) {
         failures.push({ path: label(path), message: signal?.aborted ? 'cancelled'
           : error instanceof Error ? error.message : 'preparation failed.' })

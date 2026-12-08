@@ -56,7 +56,9 @@ export function checkCtsAdmission({ status, request, transport, target, mode, me
   if (mode === 'source') {
     const own = entries.filter((entry) => entry.modifiable && entry.trkorr === transport && entry.task != null &&
       coversCtsPart(entry.part, target))
-    const task = own.length === 1 && own[0].owner === request.user && request.tasks.includes(own[0].task) ? own[0].task : null
+    const ownTasks = new Set(own.map((entry) => entry.task))
+    const task = own.length > 0 && own.every((entry) => entry.owner === request.user && request.tasks.includes(entry.task)) &&
+      ownTasks.size === 1 ? [...ownTasks][0] : null
     if (admit && (status?.locks?.locked || entries.some((entry) => entry.modifiable && entry.trkorr !== transport) ||
         (own.length && !task) ||
         entries.some((entry) => entry.modifiable && entry.trkorr === transport && entry.task && !request.tasks.includes(entry.task)))) {
