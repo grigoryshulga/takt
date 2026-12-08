@@ -21,7 +21,6 @@ import {
 import { selectWorkspaceSlice, useSapStore, type SapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
-import { SapCheckbox } from "../core/ui/SapCheckbox";
 import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapInput } from "../core/ui/SapInput";
@@ -35,6 +34,7 @@ import type {
 import { AgentReviewCard } from "./AgentReviewCard";
 import { BatchApprovalCard } from "./BatchApprovalCard";
 import { MrApprovalCard } from "./MrApprovalCard";
+import { ReconciliationCardSummary, ReconciliationModal } from "./ReconciliationModal";
 import type { WorktreeData } from "./useWorktreeChanges";
 import {
   argsFileMissing,
@@ -150,6 +150,7 @@ export function WorktreeApprovalsTab({
   const [routeProven, setRouteProven] = useState<Readonly<Record<string, boolean>>>({});
   const [proofs, setProofs] = useState<Record<string, ApprovalProof>>({});
   const [inspections, setInspections] = useState<Record<string, RecoveryReview>>({});
+  const [reconciliationPlanId, setReconciliationPlanId] = useState<string | null>(null);
   const [argsFiles, setArgsFiles] = useState<Record<string, string>>({});
   const [checkedId, setCheckedId] = useState("");
   const [busyId, setBusyId] = useState("");
@@ -468,6 +469,7 @@ export function WorktreeApprovalsTab({
       if (!isCurrent()) return;
       setInspections((current) => ({ ...current, [plan.id]: result }));
       setCheckedId("");
+      setReconciliationPlanId(plan.id);
       return "Данные сверки прочитаны.";
     });
 
@@ -496,6 +498,7 @@ export function WorktreeApprovalsTab({
         delete next[plan.id];
         return next;
       });
+      setReconciliationPlanId((current) => (current === plan.id ? null : current));
       setClosed((current) => new Set([...current, plan.id]));
       await load();
       return "Сверка завершена.";
@@ -773,6 +776,12 @@ export function WorktreeApprovalsTab({
     confirmTarget?.kind === "plan"
       ? (plans ?? []).find((plan) => plan.id === confirmTarget.id)
       : undefined;
+  const reconciliationPlan = reconciliationPlanId
+    ? ((plans ?? []).find((plan) => plan.id === reconciliationPlanId) ?? null)
+    : null;
+  const reconciliationInspection = reconciliationPlan
+    ? (inspections[reconciliationPlan.id] ?? null)
+    : null;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto scrollbar-gutter-both p-2.5">
@@ -982,6 +991,7 @@ export function WorktreeApprovalsTab({
                 onConfirm={() => void confirmPlan(plan)}
                 onDiff={() => void openPlanDiff(plan)}
                 onInspect={() => void inspectPlan(plan)}
+                onOpenReconciliation={() => setReconciliationPlanId(plan.id)}
                 onOpenTransport={openTransport}
                 onPrepareRemaining={() => void prepareRemaining(plan)}
                 onResolve={() => void resolvePlan(plan)}
@@ -1143,42 +1153,24 @@ export function WorktreeApprovalsTab({
                       value={argsFile}
                     />
                   ) : null}
-                  <SapButton
-                    disabled={busyId === plan.id || argsMissing}
-                    onClick={() => void inspectPlan(plan)}
-                    size="xs"
-                    variant="outline"
-                  >
-                    Сверить с SAP и CTS
-                  </SapButton>
-                  {inspection?.token ? (
-                    <>
-                      <pre className="max-h-40 overflow-auto scrollbar-gutter-both rounded-lg border border-border/60 bg-code p-2 font-mono text-2xs">
-                        {(inspection.comparison
-                          ? JSON.stringify(inspection.comparison, null, 2)
-                          : JSON.stringify(inspection.reads, null, 2)
-                        ).slice(0, 6000)}
-                      </pre>
-                      <SapCheckbox
-                        checked={checkedId === plan.id}
-                        label="Результат сверен в SAP и CTS"
-                        onCheckedChange={(checked) => setCheckedId(checked ? plan.id : "")}
-                      />
-                      <div className="flex justify-end">
-                        <SapButton
-                          disabled={busyId === plan.id || checkedId !== plan.id}
-                          onClick={() => void resolvePlan(plan)}
-                          size="xs"
-                        >
-                          Завершить сверку
-                        </SapButton>
-                      </div>
-                    </>
-                  ) : inspection ? (
-                    <SapAlert tone="warning">
-                      Сверка не завершена. Проверьте результаты чтения.
-                    </SapAlert>
-                  ) : null}
+                  {inspection ? (
+                    <ReconciliationCardSummary
+                      busy={busyId === plan.id || argsMissing}
+                      inspection={inspection}
+                      onOpenModal={() => setReconciliationPlanId(plan.id)}
+                      onRetry={() => void inspectPlan(plan)}
+                      plan={plan}
+                    />
+                  ) : (
+                    <SapButton
+                      disabled={busyId === plan.id || argsMissing}
+                      onClick={() => void inspectPlan(plan)}
+                      size="xs"
+                      variant="outline"
+                    >
+                      Сверить с SAP и CTS
+                    </SapButton>
+                  )}
                 </>
               ) : null}
               {plan.state === "pending" && !uncertainPlans.has(plan.id) && !gate.canConfirm ? (
@@ -1188,6 +1180,29 @@ export function WorktreeApprovalsTab({
           );
         })
       )}
+
+      <ReconciliationModal
+        busy={Boolean(reconciliationPlan && busyId === reconciliationPlan.id)}
+        checked={Boolean(reconciliationPlan && checkedId === reconciliationPlan.id)}
+        inspection={reconciliationInspection}
+        onCheckedChange={(checked) =>
+          setCheckedId(checked && reconciliationPlan ? reconciliationPlan.id : "")
+        }
+        onOpenChange={(next) => {
+          if (!next) setReconciliationPlanId(null);
+        }}
+        onResolve={() => {
+          if (reconciliationPlan) void resolvePlan(reconciliationPlan);
+        }}
+        onRetry={() => {
+          if (reconciliationPlan) void inspectPlan(reconciliationPlan);
+        }}
+        open={Boolean(reconciliationPlan && reconciliationInspection)}
+        plan={reconciliationPlan}
+        profile={
+          (reconciliationPlan ? mismatchedTarget(reconciliationPlan, profile) : null) ?? profile
+        }
+      />
 
       <SapConfirmDialog
         busy={Boolean(busyId)}
