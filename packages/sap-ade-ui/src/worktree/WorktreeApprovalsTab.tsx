@@ -4,6 +4,7 @@ import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type {
   AgentReview,
+  DiffSnapshotPayload,
   Plan,
   RecoveryPlan,
   RecoveryReview,
@@ -17,7 +18,7 @@ import {
   relativeTimeRu,
   splitOperationPayload,
 } from "../core/models";
-import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
+import { selectWorkspaceSlice, useSapStore, type SapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapCheckbox } from "../core/ui/SapCheckbox";
@@ -28,6 +29,7 @@ import { SapSkeleton } from "../core/ui/SapSkeleton";
 import type {
   SapMethodPublishPreview,
   SapOperationProgressEvent,
+  SapReviewDiffOpened,
   SapRpcMethodMap,
 } from "../core/sapRpcTypes";
 import { AgentReviewCard } from "./AgentReviewCard";
@@ -95,6 +97,38 @@ function mismatchedTarget(plan: Plan, profile: TargetProfile): TargetProfile | n
 
 function primaryTransportNumber(label: string): string {
   return label.trim().split(/\s+/)[0] ?? "";
+}
+
+export async function openWorkspaceApprovalDiff<T extends SapReviewDiffOpened>(
+  client: SapApiClient,
+  workspaceId: string,
+  requestDiff: (options: {
+    readonly signal: AbortSignal;
+    readonly caller: {
+      readonly surface: "panel";
+      readonly contributionId: "sap";
+      readonly workspaceId: string;
+    };
+  }) => Promise<T>,
+  store: SapStore = useSapStore,
+): Promise<{ readonly review: T; readonly payload: DiffSnapshotPayload | null } | null> {
+  // Bind diff-opening RPCs to the workspace generation instead of tab unmount:
+  // `sap.view.opened` switches the right panel to Diff SAP and unmounts this tab.
+  const opened = await store
+    .getState()
+    .runGuarded(workspaceId, "approvals", async ({ signal, isCurrent }) => {
+      const review = await requestDiff({
+        signal,
+        caller: { surface: "panel", contributionId: "sap", workspaceId },
+      });
+      if (!isCurrent()) return null;
+      const payload = await loadDiffSnapshotPayload(client, workspaceId, review, { signal }).catch(
+        () => null,
+      );
+      if (!isCurrent()) return null;
+      return { review, payload };
+    });
+  return opened ?? null;
 }
 
 type ConfirmTarget =
@@ -299,23 +333,21 @@ export function WorktreeApprovalsTab({
   };
 
   const openPlanDiff = (plan: Plan) =>
-    act(plan.id, async (signal, isCurrent) => {
+    act(plan.id, async (_signal, isCurrent) => {
       if (orphans.has(plan.id)) return "План принадлежит удалённому worktree.";
-      const result = await client.request(
-        "sap.operations.diff",
-        { workspaceId, id: plan.id },
-        { signal },
+      const opened = await openWorkspaceApprovalDiff(client, workspaceId, (options) =>
+        client.request("sap.operations.diff", { workspaceId, id: plan.id }, options),
       );
-      if (!isCurrent()) return;
-      const payload = await loadDiffSnapshotPayload(client, workspaceId, result, { signal }).catch(
-        () => null,
-      );
-      if (!isCurrent()) return;
-      const nextProof = (payload ? proofFromPayload(payload) : null) ?? proofFromReviewDiff(result);
-      if (nextProof) {
-        setProofs((current) => ({ ...current, [plan.id]: nextProof }));
+      if (!opened) return;
+      if (isCurrent()) {
+        const nextProof =
+          (opened.payload ? proofFromPayload(opened.payload) : null) ??
+          proofFromReviewDiff(opened.review);
+        if (nextProof) {
+          setProofs((current) => ({ ...current, [plan.id]: nextProof }));
+        }
       }
-      if (payload) nav.openDiff(payload);
+      if (opened.payload) nav.openDiff(opened.payload);
       return "Diff SAP открыт.";
     });
 
@@ -558,55 +590,56 @@ export function WorktreeApprovalsTab({
         return next;
       });
       const preview = await client.request("sap.agent.prepareReview", params, { signal });
-      const diff = await client.request(
-        "sap.agent.reviewDiff",
-        { workspaceId, id, previewId: preview.id },
-        { signal },
-      );
       if (!isCurrent()) return;
-      const payload = await loadDiffSnapshotPayload(client, workspaceId, diff, { signal }).catch(
-        () => null,
+      const opened = await openWorkspaceApprovalDiff(client, workspaceId, (options) =>
+        client.request("sap.agent.reviewDiff", { workspaceId, id, previewId: preview.id }, options),
       );
-      if (!isCurrent()) return;
-      const nextProof = (payload ? proofFromPayload(payload) : null) ?? proofFromReviewDiff(diff);
+      if (!opened) return;
+      const nextProof =
+        (opened.payload ? proofFromPayload(opened.payload) : null) ??
+        proofFromReviewDiff(opened.review);
       if (!nextProof) return "Снимок сравнения недоступен.";
-      setAgentPrepared((current) => ({
-        ...current,
-        [id]: {
-          preview,
-          diffOpened: true,
-          proof: nextProof,
-        },
-      }));
-      if (payload) nav.openDiff(payload);
+      if (isCurrent()) {
+        setAgentPrepared((current) => ({
+          ...current,
+          [id]: {
+            preview,
+            diffOpened: true,
+            proof: nextProof,
+          },
+        }));
+      }
+      if (opened.payload) nav.openDiff(opened.payload);
       return "Diff SAP открыт.";
     });
 
   const openAgentDiff = (id: string) =>
-    act(id, async (signal, isCurrent) => {
+    act(id, async (_signal, isCurrent) => {
       const prepared = agentPrepared[id];
       if (!prepared) return "Сначала подготовьте проверку.";
-      const diff = await client.request(
-        "sap.agent.reviewDiff",
-        { workspaceId, id, previewId: prepared.preview.id },
-        { signal },
+      const opened = await openWorkspaceApprovalDiff(client, workspaceId, (options) =>
+        client.request(
+          "sap.agent.reviewDiff",
+          { workspaceId, id, previewId: prepared.preview.id },
+          options,
+        ),
       );
-      if (!isCurrent()) return;
-      const payload = await loadDiffSnapshotPayload(client, workspaceId, diff, { signal }).catch(
-        () => null,
-      );
-      if (!isCurrent()) return;
-      const nextProof =
-        (payload ? proofFromPayload(payload) : null) ?? proofFromReviewDiff(diff) ?? prepared.proof;
-      setAgentPrepared((current) => ({
-        ...current,
-        [id]: {
-          ...prepared,
-          diffOpened: true,
-          proof: nextProof,
-        },
-      }));
-      if (payload) nav.openDiff(payload);
+      if (!opened) return;
+      if (isCurrent()) {
+        const nextProof =
+          (opened.payload ? proofFromPayload(opened.payload) : null) ??
+          proofFromReviewDiff(opened.review) ??
+          prepared.proof;
+        setAgentPrepared((current) => ({
+          ...current,
+          [id]: {
+            ...prepared,
+            diffOpened: true,
+            proof: nextProof,
+          },
+        }));
+      }
+      if (opened.payload) nav.openDiff(opened.payload);
       return "Diff SAP открыт.";
     });
 
