@@ -1,7 +1,7 @@
 import { resolveCoreConfig } from './config.mjs'
 import { saveDiffSnapshot } from './git/diff.mjs'
 import { createLocalCache } from './git/local-cache.mjs'
-import { createAgentMcpLifecycle, listAgentTools, resultContent } from './mcp/agent-mcp.mjs'
+import { createAgentMcpLifecycle, listAgentTools, resultContent, withContextSpilling } from './mcp/agent-mcp.mjs'
 import { createAgentTools } from './mcp/agent-tools.mjs'
 import { createMethodPublisher } from './publish/method-publish.mjs'
 import { createSourcePublisher } from './publish/source-publish.mjs'
@@ -288,11 +288,27 @@ export function createSapAdeCore({ ports, config, mcpLauncher } = {}) {
     }
   }
 
+  const callAgentWithSpilling = withContextSpilling(callAgent, {
+    contextDirectory: cfg.contextDirectory,
+    thresholdBytes: async () => {
+      const configured = await ports.settings.get('mcpSpillThresholdBytes')
+      return configured !== undefined ? configured : cfg.contextSpillThresholdBytes
+    },
+    maxFiles: cfg.contextSpillMaxFiles,
+    maxAgeMs: cfg.contextSpillMaxAgeMs
+  })
+
   const actions = {
     open: (root) => ctx.openAgentScope(root),
-    call: callAgent,
+    call: callAgentWithSpilling,
     timeoutMs: async () => settings.timeoutMs(await settings.load()),
-    listTools: () => listAgentTools(),
+    listTools: (options) => {
+      const requested = typeof options === 'string'
+        ? options
+        : options?.roleProfile ?? (typeof options?.profile === 'string' ? options.profile : undefined)
+      return listAgentTools(requested ?? cfg.mcpRoleProfile)
+    },
+    roleProfile: async () => (await ports.settings.get('mcpRoleProfile')) ?? cfg.mcpRoleProfile,
     formatResult: resultContent
   }
   const lifecycle = ports.settings.supportsWatch === true

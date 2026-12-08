@@ -232,12 +232,19 @@ export interface SapAdePorts {
   readonly editor: EditorHostPort;
 }
 
+export type SapAdeMcpRoleProfile = "full" | "read-only" | "abap-author" | "cts-ops";
+
 export interface CorePathsConfig {
   readonly hostName: string;
   readonly mcpServerName: string;
   readonly diffDirectory: string;
   readonly historyDirectory: string;
   readonly viewDirectory: string;
+  readonly contextDirectory: string;
+  readonly contextSpillThresholdBytes: number;
+  readonly contextSpillMaxFiles: number;
+  readonly contextSpillMaxAgeMs: number;
+  readonly mcpRoleProfile: SapAdeMcpRoleProfile;
   readonly publicationGitSubdir: string;
   readonly legacyPublicationGitSubdirs: readonly string[];
   readonly credentialSnapshotDirName: string;
@@ -278,7 +285,9 @@ export interface SapAdeCoreInstance {
     ): Promise<unknown>;
     timeoutMs(scope?: unknown): Promise<number>;
     /** Optional catalog of the agent tools the core serves, for HTTP MCP `tools/list`. */
-    listTools?(scope?: unknown): Promise<ReadonlyArray<unknown>>;
+    listTools?(scopeOrOptions?: unknown): Promise<ReadonlyArray<unknown>> | ReadonlyArray<unknown>;
+    /** Optional configured default MCP role profile. */
+    roleProfile?(scope?: unknown): Promise<string | undefined> | string | undefined;
     /** The shared MCP result envelope used by the socket server. */
     formatResult?(value: unknown, isError?: boolean): unknown;
   };

@@ -22,7 +22,11 @@ import { makeTestTempDir } from "./testing/tempDir.ts";
 import { SapAdeHostServices } from "./hostServices.ts";
 import type { SapAdeHostServicesShape, SapAdeThreadRecord } from "./hostServices.ts";
 import { getActiveSapAdeMcpBridge } from "./mcpSeam.ts";
-import { makeSapAdeHttpLayer, SAP_ADE_MCP_INSTRUCTIONS } from "./server.ts";
+import {
+  makeSapAdeHttpLayer,
+  SAP_ADE_MCP_INSTRUCTIONS,
+  type SapAdeHttpLayerOptions,
+} from "./server.ts";
 import type { SapAdeCoreFactory } from "./server.ts";
 
 const tempDirs: string[] = [];
@@ -136,9 +140,10 @@ const makeHandler = (input: {
   readonly enabled: boolean;
   readonly host: SapAdeHostServicesShape;
   readonly core?: SapAdeCoreFactory;
+  readonly options?: SapAdeHttpLayerOptions;
 }) => {
   const built = HttpRouter.toWebHandler(
-    makeSapAdeHttpLayer(input.core ?? makeFakeCore()).pipe(
+    makeSapAdeHttpLayer(input.core ?? makeFakeCore(), input.options).pipe(
       Layer.provide(flagsLayer(input.enabled)),
       Layer.provide(Layer.succeed(SapAdeHostServices, input.host)),
     ),
@@ -155,13 +160,20 @@ const rpcRequest = (method: string, body: unknown): Request =>
     body: JSON.stringify(body),
   });
 
-const mcpRequest = (token: string, worktreeRoot: string, body: unknown): Request =>
-  new Request("http://localhost/mcp/sap-ade", {
+const mcpRequest = (
+  token: string,
+  worktreeRoot: string,
+  body: unknown,
+  extraHeaders: Record<string, string> = {},
+  query = "",
+): Request =>
+  new Request(`http://localhost/mcp/sap-ade${query}`, {
     method: "POST",
     headers: {
       authorization: `Bearer ${token}`,
       "content-type": "application/json",
       "x-sap-ade-worktree-root": worktreeRoot,
+      ...extraHeaders,
     },
     body: JSON.stringify(body),
   });
@@ -490,6 +502,158 @@ describe("SAP ADE HTTP layer", () => {
     };
     expect(body.result?.isError).toBe(true);
     expect(body.result?.content?.[0]?.text).toContain("timed out");
+  });
+
+  it("spills heavy MCP tool responses to .sap-ade/context and returns a compact preview", async () => {
+    const projectRoot = makeRoot();
+    const host = makeHost({ authenticated: true, canOperate: true, projectRoot });
+    const rows = Array.from({ length: 160 }, (_, i) => ({
+      MATNR: `MAT-${String(i).padStart(5, "0")}`,
+      MAKTX: `Material payload ${i} ${"x".repeat(40)}`,
+    }));
+    const core = makeFakeCore({
+      call: async () => ({ table: "MARA", rows, truncated: false }),
+    });
+    const built = makeHandler({
+      enabled: true,
+      host,
+      core,
+      options: { mcpSpillThresholdBytes: 2048 },
+    });
+    await built.ready();
+    const bridge = getActiveSapAdeMcpBridge();
+    const response = await built.handler(
+      mcpRequest(bridge?.token ?? "", projectRoot, {
+        jsonrpc: "2.0",
+        id: 21,
+        method: "tools/call",
+        params: { name: "sap_table_data", arguments: { table: "MARA", maxRows: 160 } },
+      }),
+    );
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      result?: {
+        content?: ReadonlyArray<{ type: string; text: string }>;
+        structuredContent?: Record<string, unknown>;
+      };
+    };
+    const preview = JSON.parse(body.result?.content?.[0]?.text ?? "{}") as {
+      spilled?: boolean;
+      filePath?: string;
+      sapUri?: string;
+      sizeBytes?: number;
+      metadata?: { table?: string; rowCount?: number };
+      preview?: string;
+    };
+    expect(preview.spilled).toBe(true);
+    expect(preview.filePath).toMatch(/^\.sap-ade\/context\/sap_table_data-\d+-[a-f0-9]{8}\.json$/);
+    expect(preview.sapUri).toBe("sap://table/MARA?mode=data&maxRows=160");
+    expect(preview.sizeBytes).toBeGreaterThan(2048);
+    expect(preview.metadata).toMatchObject({ table: "MARA", rowCount: 160 });
+    expect(preview.preview).toContain("... [truncated]");
+
+    const saved = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(projectRoot, preview.filePath ?? ""), "utf8"),
+    ) as { table: string; rows: unknown[] };
+    expect(saved.table).toBe("MARA");
+    expect(saved.rows).toHaveLength(160);
+  });
+
+  it("filters MCP tools/list and enforces tools/call for session and adapter role profiles", async () => {
+    const projectRoot = makeRoot();
+    const host = makeHost({ authenticated: true, canOperate: true, projectRoot });
+    let called = 0;
+    const core = makeFakeCore({
+      call: async () => {
+        called += 1;
+        return { ok: true };
+      },
+    });
+    const built = makeHandler({
+      enabled: true,
+      host,
+      core,
+      options: { mcpRoleProfile: "abap-author" },
+    });
+    await built.ready();
+    const bridge = getActiveSapAdeMcpBridge();
+    expect(bridge?.roleProfile).toBe("abap-author");
+
+    // Adapter-level profile filters tools/list.
+    const authorListRes = await built.handler(
+      mcpRequest(bridge?.token ?? "", projectRoot, {
+        jsonrpc: "2.0",
+        id: 30,
+        method: "tools/list",
+      }),
+    );
+    const authorList = (await authorListRes.json()) as {
+      result?: { tools?: ReadonlyArray<{ name: string }> };
+    };
+    const authorNames = authorList.result?.tools?.map((entry) => entry.name) ?? [];
+    expect(authorNames).toContain("sap_checkout");
+    expect(authorNames).not.toContain("sap_bind_transport");
+
+    // Session-level header overrides adapter default to read-only.
+    const readOnlyListRes = await built.handler(
+      mcpRequest(
+        bridge?.token ?? "",
+        projectRoot,
+        { jsonrpc: "2.0", id: 31, method: "tools/list" },
+        { "x-sap-ade-mcp-profile": "read-only" },
+      ),
+    );
+    const readOnlyList = (await readOnlyListRes.json()) as {
+      result?: { tools?: ReadonlyArray<{ name: string }> };
+    };
+    expect(readOnlyList.result?.tools).toHaveLength(17);
+
+    // Calling a mutating tool under read-only fails closed without hitting core.
+    const deniedRes = await built.handler(
+      mcpRequest(
+        bridge?.token ?? "",
+        projectRoot,
+        {
+          jsonrpc: "2.0",
+          id: 32,
+          method: "tools/call",
+          params: { name: "sap_checkout", arguments: { type: "CLASS", name: "ZCL_DEMO" } },
+        },
+        { "x-sap-ade-mcp-profile": "read-only" },
+      ),
+    );
+    const denied = (await deniedRes.json()) as { error?: { code?: number; message?: string } };
+    expect(denied.error?.code).toBe(-32602);
+    expect(denied.error?.message).toContain("read-only");
+    expect(called).toBe(0);
+
+    // Query parameter profile also works (cts-ops).
+    const ctsListRes = await built.handler(
+      mcpRequest(
+        bridge?.token ?? "",
+        projectRoot,
+        { jsonrpc: "2.0", id: 33, method: "tools/list" },
+        {},
+        "?profile=cts-ops",
+      ),
+    );
+    const ctsList = (await ctsListRes.json()) as {
+      result?: { tools?: ReadonlyArray<{ name: string }> };
+    };
+    const ctsNames = ctsList.result?.tools?.map((entry) => entry.name) ?? [];
+    expect(ctsNames).toContain("sap_bind_transport");
+    expect(ctsNames).not.toContain("sap_checkout");
+
+    // Unknown session profile fails closed with HTTP 400.
+    const badProfileRes = await built.handler(
+      mcpRequest(
+        bridge?.token ?? "",
+        projectRoot,
+        { jsonrpc: "2.0", id: 34, method: "tools/list" },
+        { "x-sap-ade-mcp-profile": "invalid-role" },
+      ),
+    );
+    expect(badProfileRes.status).toBe(400);
   });
 
   it("serves a diff snapshot read back from the opened view registry", async () => {
