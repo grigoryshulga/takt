@@ -52,13 +52,7 @@ describe("SAP ADE sidecar resolution", () => {
   it("resolves the Electron extraResources copy second", () => {
     const root = makeTempDir();
     const resourcesPath = NodePath.join(root, "resources");
-    const packaged = NodePath.join(
-      resourcesPath,
-      "sap-ade",
-      "bin",
-      "linux-x64",
-      "sap-ade-sidecar",
-    );
+    const packaged = NodePath.join(resourcesPath, "sap-ade", "bin", "linux-x64", "sap-ade-sidecar");
     const workspaceBinDir = NodePath.join(root, "bin");
     writeExecutable(packaged);
     writeExecutable(NodePath.join(workspaceBinDir, "linux-x64", "sap-ade-sidecar"));
