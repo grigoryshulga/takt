@@ -118,7 +118,7 @@ glab mr create --target-branch sap-ade/main --remove-source-branch --fill
 
 Правила слияния:
 
-- Дождаться зелёного пайплайна (`sap-ade:gates`, `sap-ade:test`).
+- Дождаться зелёного пайплайна (`sap-ade:gates`, `sap-ade:test`, `sap-ade:seam`).
 - Включить удаление исходной ветки (`--remove-source-branch`).
 - Избегать force-push в общие ветки; в `sap-ade/main` force-push заблокирован на сервере.
 - (Рекомендуется) в настройках `gl.sdvor.com` → **Settings → Repository → Protected branches** для `sap-ade/main` выставить _Allowed to push and merge: No one_ и _Allowed to merge: Maintainers_, чтобы правило «только через MR» контролировалось технически даже для мейнтейнеров.

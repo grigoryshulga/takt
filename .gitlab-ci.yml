@@ -7,6 +7,9 @@ workflow:
     - if: $CI_COMMIT_BRANCH == "sap-ade/main"
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
 
+default:
+  interruptible: true
+
 stages:
   - gates
   - test
@@ -24,6 +27,37 @@ variables:
   T3CODE_DESKTOP_UPDATE_URL: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/t3code-sap-ade/latest"
   TMPDIR: "/var/tmp/sap-testtmp"
   PNPM_VERSION: "12.14.0"
+  # Shallow checkout everywhere; sap-ade:gates fetches only the base tag and
+  # commit history needed to compute the merge-base via blobless partial fetch.
+  GIT_DEPTH: "1"
+  GIT_SUBMODULE_STRATEGY: "none"
+  GIT_FETCH_EXTRA_FLAGS: "--prune --quiet --no-tags"
+  # Keep .ci-cache on warm fleeting runners so pnpm store and verification metadata
+  # stay hot on local disk in addition to GitLab Runner cache.
+  GIT_CLEAN_FLAGS: "-ffdx -e .ci-cache/"
+  PNPM_HOME: "${CI_PROJECT_DIR}/.ci-cache/pnpm-home"
+  PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS: "false"
+  # Multi-threaded fast zip for cache and artifact archiving.
+  FF_USE_FASTZIP: "true"
+  CACHE_COMPRESSION_LEVEL: "fastest"
+  ARTIFACT_COMPRESSION_LEVEL: "fast"
+
+# Shared pnpm bootstrap cached inside $CI_PROJECT_DIR/.ci-cache/pnpm-home.
+.pnpm-setup:
+  image: $NODE_IMAGE
+  tags:
+    - $LINUX_RUNNER_TAG
+  before_script:
+    - mkdir -p "$TMPDIR" "$PNPM_HOME" "$pnpm_config_store_dir" "$pnpm_config_cache_dir"
+    - export PATH="${PNPM_HOME}/bin:${PNPM_HOME}/node_modules/.bin:${PATH}"
+    - |
+      if [ "$(cat "${PNPM_HOME}/.version" 2>/dev/null || true)" != "${PNPM_VERSION}" ] || ! pnpm --version >/dev/null 2>&1; then
+        rm -rf "${PNPM_HOME}"
+        mkdir -p "${PNPM_HOME}"
+        npm install --prefix "${PNPM_HOME}" --no-audit --no-fund "pnpm@${PNPM_VERSION}"
+        printf '%s' "${PNPM_VERSION}" > "${PNPM_HOME}/.version"
+      fi
+    - pnpm --version
 
 # Pure Node gates. No workspace install is required: the scripts only read the
 # checkout (and the base tag for the seam budget).
@@ -32,64 +66,178 @@ sap-ade:gates:
   image: $NODE_IMAGE
   tags:
     - $LINUX_RUNNER_TAG
-  # The seam budget diffs against the upstream base tag, so the full history and
-  # tags must be present.
-  variables:
-    GIT_DEPTH: "0"
+  needs: []
   before_script:
     - mkdir -p "$TMPDIR"
-    - git fetch --tags --force origin
+    - |
+      if ! git merge-base "${SAP_ADE_BASE_TAG}" HEAD >/dev/null 2>&1; then
+        git fetch --no-tags --filter=blob:none --depth=1 origin "+refs/tags/${SAP_ADE_BASE_TAG}:refs/tags/${SAP_ADE_BASE_TAG}"
+        if [ -n "${CI_MERGE_REQUEST_REF_PATH:-}" ]; then
+          target_ref="${CI_MERGE_REQUEST_REF_PATH}"
+        elif [ -n "${CI_COMMIT_TAG:-}" ]; then
+          target_ref="refs/tags/${CI_COMMIT_TAG}"
+        elif [ -n "${CI_COMMIT_BRANCH:-}" ]; then
+          target_ref="refs/heads/${CI_COMMIT_BRANCH}"
+        else
+          target_ref="${CI_COMMIT_SHA}"
+        fi
+        depth=64
+        while ! git merge-base "${SAP_ADE_BASE_TAG}" HEAD >/dev/null 2>&1; do
+          if [ "$depth" -gt 4096 ]; then
+            git fetch --no-tags --filter=blob:none --unshallow origin "$target_ref" \
+              || git fetch --no-tags --filter=blob:none --unshallow origin "$CI_COMMIT_SHA"
+            break
+          fi
+          git fetch --no-tags --filter=blob:none --deepen="$depth" origin "$target_ref" \
+            || git fetch --no-tags --filter=blob:none --deepen="$depth" origin "$CI_COMMIT_SHA"
+          depth=$((depth * 2))
+        done
+      fi
   script:
     - node scripts/sap-ade/check-seam-budget.mjs --base "$SAP_ADE_BASE_TAG" --json
     - node scripts/sap-ade/verify-desktop-packaging.mjs --json
     - node --test scripts/sap-ade/*.test.mjs
 
-# Workspace typecheck, package tests, seam tests, lint, format, and knip.
+# SAP ADE package typecheck, lint, format, unit tests, and FeatureFlags test.
+# Filtered install covers only the 7 required workspaces (skips apps/mobile,
+# apps/desktop, apps/marketing, apps/server, and all native postinstall scripts).
 sap-ade:test:
+  extends: .pnpm-setup
   stage: test
-  image: $NODE_IMAGE
-  tags:
-    - $LINUX_RUNNER_TAG
-  before_script:
-    - mkdir -p "$TMPDIR"
-    - npm install -g --no-audit --no-fund "pnpm@${PNPM_VERSION}"
-    - pnpm install --frozen-lockfile
+  needs: []
+  variables:
+    npm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/packages/pnpm-store"
+    pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/packages/pnpm-store"
+    pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/packages/pnpm-meta"
+  cache:
+    - key:
+        files:
+          - pnpm-lock.yaml
+          - pnpm-workspace.yaml
+        prefix: sap-ade-packages-v1
+      fallback_keys:
+        - sap-ade-packages-v1
+      paths:
+        - .ci-cache/pnpm-home/
+        - .ci-cache/packages/pnpm-store/
+        - .ci-cache/packages/pnpm-meta/
+      policy: pull-push
   script:
-    - pnpm --filter @sap-ade/core typecheck
-    - pnpm --filter @sap-ade/t3-adapter typecheck
-    - pnpm --filter @sap-ade/ui typecheck
-    - pnpm --filter @sap-ade/core test
-    - pnpm --filter @sap-ade/t3-adapter test
-    - pnpm --filter @sap-ade/ui test
-    - pnpm exec vp test run apps/server/src/sapAde.seam.test.ts packages/shared/src/FeatureFlags.test.ts
+    - |
+      pnpm install --frozen-lockfile --ignore-scripts --prefer-offline \
+        --filter @t3tools/monorepo \
+        --filter @sap-ade/core... \
+        --filter @sap-ade/t3-adapter... \
+        --filter @sap-ade/ui... \
+        --filter @t3tools/oxlint-plugin-t3code...
+    - pnpm exec vp run --parallel --filter @sap-ade/core --filter @sap-ade/t3-adapter --filter @sap-ade/ui typecheck
     - pnpm exec vp lint --report-unused-disable-directives scripts/sap-ade packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
     - pnpm exec vp fmt --check scripts/sap-ade docs/sap-ade packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
-    - pnpm run knip:check
+    - pnpm exec vp run --parallel --concurrency-limit 2 --filter @sap-ade/core --filter @sap-ade/t3-adapter --filter @sap-ade/ui test
+    - pnpm exec vp test run packages/shared/src/FeatureFlags.test.ts
+
+# Server seam test + SAP ADE unused-code check, running in parallel with
+# sap-ade:gates and sap-ade:test. Excludes mobile, desktop, marketing, and infra.
+sap-ade:seam:
+  extends: .pnpm-setup
+  stage: test
+  needs: []
+  variables:
+    npm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/seam/pnpm-store"
+    pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/seam/pnpm-store"
+    pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/seam/pnpm-meta"
+  cache:
+    - key:
+        files:
+          - pnpm-lock.yaml
+          - pnpm-workspace.yaml
+        prefix: sap-ade-seam-v1
+      fallback_keys:
+        - sap-ade-seam-v1
+      paths:
+        - .ci-cache/pnpm-home/
+        - .ci-cache/seam/pnpm-store/
+        - .ci-cache/seam/pnpm-meta/
+        - .ci-cache/seam/knip/
+      policy: pull-push
+  script:
+    - |
+      pnpm install --frozen-lockfile --ignore-scripts --prefer-offline \
+        --filter @t3tools/monorepo \
+        --filter t3... \
+        --filter @t3tools/shared... \
+        --filter @sap-ade/core... \
+        --filter @sap-ade/t3-adapter... \
+        --filter @sap-ade/ui...
+    - pnpm exec vp test run apps/server/src/sapAde.seam.test.ts
+    - |
+      pnpm exec knip \
+        --include files,dependencies \
+        --no-config-hints \
+        --cache \
+        --cache-location .ci-cache/seam/knip \
+        --workspace packages/sap-ade-core \
+        --workspace packages/sap-ade-t3-adapter \
+        --workspace packages/sap-ade-ui
 
 # Linux AppImage packaging on tags, or manually from sap-ade/main.
 sap-ade:package-linux:
+  extends: .pnpm-setup
   stage: package
-  image: $NODE_IMAGE
-  tags:
-    - $LINUX_RUNNER_TAG
   needs:
     - sap-ade:gates
     - sap-ade:test
+    - sap-ade:seam
+  variables:
+    npm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/package-linux/pnpm-store"
+    pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/package-linux/pnpm-store"
+    pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/package-linux/pnpm-meta"
+    ELECTRON_CACHE: "${CI_PROJECT_DIR}/.ci-cache/package-linux/electron"
+    ELECTRON_BUILDER_CACHE: "${CI_PROJECT_DIR}/.ci-cache/package-linux/electron-builder"
+    CARGO_HOME: "${CI_PROJECT_DIR}/.ci-cache/package-linux/cargo"
+    RUSTUP_HOME: "${CI_PROJECT_DIR}/.ci-cache/package-linux/rustup"
+  cache:
+    - key:
+        files:
+          - pnpm-lock.yaml
+          - pnpm-workspace.yaml
+        prefix: sap-ade-package-linux-v1
+      fallback_keys:
+        - sap-ade-package-linux-v1
+      paths:
+        - .ci-cache/pnpm-home/
+        - .ci-cache/package-linux/pnpm-store/
+        - .ci-cache/package-linux/pnpm-meta/
+        - .ci-cache/package-linux/electron/
+        - .ci-cache/package-linux/electron-builder/
+        - .ci-cache/package-linux/cargo/
+        - .ci-cache/package-linux/rustup/
+      policy: pull-push
   rules:
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
     - if: $CI_COMMIT_BRANCH == "sap-ade/main"
       when: manual
       allow_failure: true
-  before_script:
-    - mkdir -p "$TMPDIR"
-    - npm install -g --no-audit --no-fund "pnpm@${PNPM_VERSION}"
-    - apt-get update
-    - apt-get install -y --no-install-recommends libsecret-1-dev pkg-config imagemagick build-essential curl
-    - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
-    - . "$HOME/.cargo/env"
-    - rustup target add x86_64-unknown-linux-gnu
-    - pnpm install --frozen-lockfile
   script:
+    - mkdir -p "$ELECTRON_CACHE" "$ELECTRON_BUILDER_CACHE" "$CARGO_HOME" "$RUSTUP_HOME"
+    - apt-get update -o Acquire::Languages=none
+    - apt-get install -y --no-install-recommends libsecret-1-dev pkg-config imagemagick build-essential curl
+    - export PATH="${CARGO_HOME}/bin:${PATH}"
+    - |
+      if ! command -v cargo >/dev/null 2>&1; then
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable
+        rustup target add x86_64-unknown-linux-gnu
+      fi
+    - |
+      pnpm install --frozen-lockfile --prefer-offline \
+        --filter @t3tools/monorepo \
+        --filter @t3tools/desktop... \
+        --filter t3... \
+        --filter @t3tools/web... \
+        --filter @t3tools/scripts... \
+        --filter @sap-ade/core... \
+        --filter @sap-ade/t3-adapter... \
+        --filter @sap-ade/ui...
     - |
       build_version=""
       if [ -n "${CI_COMMIT_TAG:-}" ]; then

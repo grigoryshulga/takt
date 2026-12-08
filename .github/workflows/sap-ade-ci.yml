@@ -25,24 +25,42 @@ jobs:
   gates:
     name: SAP ADE gates
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          # check-seam-budget.mjs diffs against the upstream base tag, so the
-          # full history and tags must be present.
-          fetch-depth: 0
+          fetch-depth: 1
+          filter: blob:none
           sparse-checkout: |
             /*
             !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
+
+      - name: Fetch seam budget base tag
+        run: |
+          base_tag="v0.1.14"
+          if ! git merge-base "$base_tag" HEAD >/dev/null 2>&1; then
+            git fetch --no-tags --filter=blob:none --depth=1 origin "+refs/tags/${base_tag}:refs/tags/${base_tag}"
+            depth=64
+            while ! git merge-base "$base_tag" HEAD >/dev/null 2>&1; do
+              if [ "$depth" -gt 4096 ]; then
+                git fetch --no-tags --filter=blob:none --unshallow origin "$GITHUB_SHA"
+                break
+              fi
+              git fetch --no-tags --filter=blob:none --deepen="$depth" origin "$GITHUB_SHA"
+              depth=$((depth * 2))
+            done
+          fi
 
       - name: Prepare temp directory
         run: mkdir -p /var/tmp/sap-testtmp
 
       - name: Setup CI dependencies
         uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: "--ignore-scripts --filter @t3tools/monorepo --filter t3... --filter @t3tools/shared... --filter @sap-ade/core... --filter @sap-ade/t3-adapter... --filter @sap-ade/ui... --filter @t3tools/oxlint-plugin-t3code..."
 
       - name: Seam budget
         run: node scripts/sap-ade/check-seam-budget.mjs --json
@@ -54,16 +72,20 @@ jobs:
         run: mkdir -p /var/tmp/sap-testtmp && TMPDIR=/var/tmp/sap-testtmp node --test scripts/sap-ade/*.test.mjs
 
       - name: Typecheck SAP ADE packages
-        run: |
-          pnpm --filter @sap-ade/core typecheck
-          pnpm --filter @sap-ade/t3-adapter typecheck
-          pnpm --filter @sap-ade/ui typecheck
+        run: >-
+          pnpm exec vp run --parallel
+          --filter @sap-ade/core
+          --filter @sap-ade/t3-adapter
+          --filter @sap-ade/ui
+          typecheck
 
       - name: Test SAP ADE packages
-        run: |
-          pnpm --filter @sap-ade/core test
-          pnpm --filter @sap-ade/t3-adapter test
-          pnpm --filter @sap-ade/ui test
+        run: >-
+          pnpm exec vp run --parallel --concurrency-limit 4
+          --filter @sap-ade/core
+          --filter @sap-ade/t3-adapter
+          --filter @sap-ade/ui
+          test
 
       - name: Seam tests
         run: pnpm exec vp test run apps/server/src/sapAde.seam.test.ts packages/shared/src/FeatureFlags.test.ts
@@ -85,5 +107,11 @@ jobs:
           packages/sap-ade-t3-adapter
           packages/sap-ade-ui
 
-      - name: Check unused code
-        run: pnpm run knip:check
+      - name: Check unused code (SAP ADE workspaces)
+        run: >-
+          pnpm exec knip
+          --include files,dependencies
+          --no-config-hints
+          --workspace packages/sap-ade-core
+          --workspace packages/sap-ade-t3-adapter
+          --workspace packages/sap-ade-ui
