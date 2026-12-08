@@ -68,6 +68,7 @@ export interface GoHostInitializeResult {
   readonly coreVersion: string;
   readonly rpcManifest: readonly GoHostRpcManifestEntry[];
   readonly mcpTools: readonly SapAdeAgentToolDefinition[];
+  readonly commands?: readonly string[] | undefined;
 }
 
 export interface GoHostUiNotifyParams {
@@ -76,8 +77,13 @@ export interface GoHostUiNotifyParams {
   readonly tone?: "info" | "warning" | "error" | "success" | undefined;
 }
 
+export interface GoHostStatusBarItemUpdate extends StatusBarItemUpdate {
+  readonly command?: string | undefined;
+  readonly workspaceId?: string | undefined;
+}
+
 export interface GoHostUiStatusBarParams {
-  readonly items: readonly StatusBarItemUpdate[];
+  readonly items: readonly GoHostStatusBarItemUpdate[];
 }
 
 export interface GoHostUiOpenPanelParams {
@@ -164,6 +170,7 @@ export interface SapAdeGoHostClient {
   readonly coreVersion: string;
   readonly rpcManifest: readonly GoHostRpcManifestEntry[];
   readonly mcpTools: readonly SapAdeAgentToolDefinition[];
+  readonly commands?: readonly string[] | undefined;
   readonly exited: boolean;
   rpcCall(
     method: string,
@@ -179,6 +186,7 @@ export interface SapAdeGoHostClient {
   auditQuery(query?: AuditQuery, signal?: AbortSignal): Promise<AuditQueryResult>;
   settingsGetAll(signal?: AbortSignal): Promise<Record<string, unknown>>;
   settingsSet(key: string, value: unknown, signal?: AbortSignal): Promise<void>;
+  executeCommand(name: string, args?: unknown, signal?: AbortSignal): Promise<unknown>;
   notifyWorkspaceChanged(event?: { readonly workspaceId?: string | undefined }): void;
   notifyWorkspaceRemoved(event: {
     readonly workspaceId?: string | undefined;
@@ -252,11 +260,19 @@ const parseInitializeResult = (value: unknown): GoHostInitializeResult => {
       ...(tool.annotations !== undefined ? { annotations: tool.annotations } : {}),
     });
   }
+  let commands: readonly string[] | undefined;
+  if (value.commands !== undefined) {
+    if (!Array.isArray(value.commands) || !value.commands.every((cmd) => typeof cmd === "string")) {
+      throw new Error("Invalid initialize response from Go host: malformed commands list");
+    }
+    commands = value.commands;
+  }
   return {
     protocolVersion: value.protocolVersion,
     coreVersion: value.coreVersion,
     rpcManifest,
     mcpTools,
+    ...(commands === undefined ? {} : { commands }),
   };
 };
 
@@ -758,9 +774,28 @@ export async function createSapAdeGoHostClient(
 
       case "ui.statusBar": {
         if (isRecord(params) && Array.isArray(params.items)) {
-          const statusBarParams: GoHostUiStatusBarParams = {
-            items: params.items as readonly StatusBarItemUpdate[],
-          };
+          const items: GoHostStatusBarItemUpdate[] = [];
+          for (const rawItem of params.items) {
+            if (
+              !isRecord(rawItem) ||
+              typeof rawItem.id !== "string" ||
+              typeof rawItem.visible !== "boolean"
+            ) {
+              continue;
+            }
+            items.push({
+              id: rawItem.id,
+              visible: rawItem.visible,
+              ...(typeof rawItem.text === "string" ? { text: rawItem.text } : {}),
+              ...(typeof rawItem.tooltip === "string" ? { tooltip: rawItem.tooltip } : {}),
+              ...(typeof rawItem.tone === "string" ? { tone: rawItem.tone } : {}),
+              ...(typeof rawItem.command === "string" ? { command: rawItem.command } : {}),
+              ...(typeof rawItem.workspaceId === "string"
+                ? { workspaceId: rawItem.workspaceId }
+                : {}),
+            });
+          }
+          const statusBarParams: GoHostUiStatusBarParams = { items };
           safeInvoke(() => options.onUiStatusBar?.(statusBarParams));
         }
         return;
@@ -1050,6 +1085,7 @@ export async function createSapAdeGoHostClient(
     coreVersion: initResult.coreVersion,
     rpcManifest: initResult.rpcManifest,
     mcpTools: initResult.mcpTools,
+    ...(initResult.commands === undefined ? {} : { commands: initResult.commands }),
     get exited(): boolean {
       return exited;
     },
@@ -1094,6 +1130,10 @@ export async function createSapAdeGoHostClient(
 
     async settingsSet(key: string, value: unknown, signal?: AbortSignal): Promise<void> {
       await sendRequest("settings.set", { key, value }, signal);
+    },
+
+    executeCommand(name: string, args?: unknown, signal?: AbortSignal): Promise<unknown> {
+      return sendRequest("command.execute", args === undefined ? { name } : { name, args }, signal);
     },
 
     notifyWorkspaceChanged(event?: { readonly workspaceId?: string | undefined }): void {

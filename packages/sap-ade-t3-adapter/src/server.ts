@@ -550,6 +550,7 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
   let rpcPolicy: SapAdeRpcPolicyResolver;
   let mcpTools: readonly SapAdeAgentToolDefinition[] | undefined;
   let goMcpRoleProfile: SapAdeMcpRoleProfile | undefined;
+  let refreshGoMcpBridge: (() => void) | undefined;
 
   if (engine === "go") {
     sidecar =
@@ -610,6 +611,16 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
           secrets,
           workspace,
           onUiEvent: (topic, payload) => {
+            if (topic === "sap.settings.changed") {
+              if (typeof payload.agentMcp === "boolean") {
+                setSapAdeMcpEnabled(payload.agentMcp);
+              }
+              const nextProfile = parseSapAdeMcpRoleProfile(payload.mcpRoleProfile);
+              if (nextProfile !== null && nextProfile !== goMcpRoleProfile) {
+                goMcpRoleProfile = nextProfile;
+                refreshGoMcpBridge?.();
+              }
+            }
             publish(topic as SapAdePushTopic, payload);
           },
           onUiNotify: (params) => {
@@ -636,6 +647,7 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
                 ...(pendingApprovals === undefined ? {} : { pendingApprovals }),
                 ...(activeAgentRequests === undefined ? {} : { activeAgentRequests }),
                 id: item.id,
+                visible: item.visible,
                 item,
               });
             }
@@ -931,6 +943,11 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
   yield* Effect.acquireRelease(
     Effect.sync(() => {
       registerActiveSapAdeMcpBridge(bridge);
+      if (engine === "go") {
+        refreshGoMcpBridge = () => {
+          registerActiveSapAdeMcpBridge(buildBridge());
+        };
+      }
       if (settingsForBridge === undefined) return undefined;
       return settingsForBridge.onDidChange(({ key }) => {
         if (key === "mcpRoleProfile") registerActiveSapAdeMcpBridge(buildBridge());
@@ -938,6 +955,7 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
     }),
     (unsubscribeProfile) =>
       Effect.sync(() => {
+        refreshGoMcpBridge = undefined;
         unsubscribeProfile?.();
         registerActiveSapAdeMcpBridge(undefined);
       }),
@@ -963,7 +981,9 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
     sidecar,
     env,
     ...(configuredMcpRoleProfile === undefined ? {} : { mcpRoleProfile: configuredMcpRoleProfile }),
-    ...(goMcpRoleProfile === undefined ? {} : { goMcpRoleProfile }),
+    get goMcpRoleProfile(): SapAdeMcpRoleProfile | undefined {
+      return goMcpRoleProfile;
+    },
     ...(options.mcpSpillThresholdBytes === undefined
       ? {}
       : { mcpSpillThresholdBytes: options.mcpSpillThresholdBytes }),

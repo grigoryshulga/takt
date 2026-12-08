@@ -20,8 +20,8 @@ describe("SAP ADE RPC policy", () => {
   });
 
   it("splits the allowlist from the mutations with no overlap", () => {
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(41);
-    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(73);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(42);
+    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(72);
     expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(114);
     for (const method of SAP_ADE_READ_ONLY_RPC_METHODS) {
       expect(SAP_ADE_OPERATE_RPC_METHODS.has(method)).toBe(false);
@@ -60,10 +60,10 @@ describe("SAP ADE RPC policy", () => {
       "sap.create",
       "sap.local.diff",
       "sap.local.objectDiff",
-      "sap.objectDetails",
     ]) {
       expect(classifySapAdeRpc(method)).toBe("operate");
     }
+    expect(classifySapAdeRpc("sap.objectDetails")).toBe("read-only");
   });
 
   it("treats the adapter-owned readSnapshot and bindings.summary as reads and postToJira as operate", () => {

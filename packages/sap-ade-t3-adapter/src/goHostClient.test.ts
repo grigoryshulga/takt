@@ -49,6 +49,7 @@ const handleRequest = async (req) => {
 
   if (method === "initialize") {
     initParams = params;
+    const includeCommands = params?.capabilities?.registerCommands === true;
     send({
       jsonrpc: "2.0",
       id,
@@ -66,7 +67,21 @@ const handleRequest = async (req) => {
             inputSchema: { type: "object", properties: {} },
           },
         ],
+        ...(includeCommands ? { commands: ["sap.openWorktree", "sap.toggleAgentMcp"] } : {}),
       },
+    });
+    return;
+  }
+
+  if (method === "command.execute") {
+    if (params?.name === "sap.toggleAgentMcp") {
+      send({ jsonrpc: "2.0", id, result: { ok: true, enabled: false } });
+      return;
+    }
+    send({
+      jsonrpc: "2.0",
+      id,
+      error: { code: -32601, message: "Unknown command: " + String(params?.name ?? "") },
     });
     return;
   }
@@ -865,5 +880,39 @@ describe("SapAdeGoHostClient (RFC-0001 bidirectional NDJSON JSON-RPC 2.0)", () =
     expect(
       hostLogs.some((entry) => entry.level === "error" && entry.message.includes("2048")),
     ).toBe(true);
+  });
+
+  it("supports optional initialize commands and command.execute per RFC-0001 v1.0", async () => {
+    const { scriptPath, stateDir } = createFixture();
+    const { secrets, workspace } = createMockPorts();
+
+    const defaultClient = await createSapAdeGoHostClient({
+      executable: process.execPath,
+      args: [scriptPath, "host", "--state-dir", stateDir],
+      stateDir,
+      secrets,
+      workspace,
+    });
+    activeClients.push(defaultClient);
+    expect(defaultClient.commands).toBeUndefined();
+
+    const cmdClient = await createSapAdeGoHostClient({
+      executable: process.execPath,
+      args: [scriptPath, "host", "--state-dir", stateDir],
+      stateDir,
+      capabilities: { registerCommands: true },
+      secrets,
+      workspace,
+    });
+    activeClients.push(cmdClient);
+    expect(cmdClient.commands).toEqual(["sap.openWorktree", "sap.toggleAgentMcp"]);
+
+    await expect(cmdClient.executeCommand("sap.toggleAgentMcp")).resolves.toEqual({
+      ok: true,
+      enabled: false,
+    });
+    await expect(cmdClient.executeCommand("sap.unknownCommand")).rejects.toSatisfy(
+      (err: unknown) => err instanceof GoHostJsonRpcError && err.code === -32601,
+    );
   });
 });

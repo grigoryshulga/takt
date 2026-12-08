@@ -145,6 +145,7 @@ export const SAP_ADE_READ_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
   "sap.repository.children",
   "sap.repository.search",
   "sap.repository.source",
+  "sap.objectDetails",
   "sap.whereUsed",
   "sap.sourceSearch",
   "sap.classOverview",

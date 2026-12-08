@@ -25,7 +25,7 @@ import {
   type SapAdeThreadRecord,
   type SapAdeWorkspaceDomainEvent,
 } from "./hostServices.ts";
-import { getActiveSapAdeMcpBridge } from "./mcpSeam.ts";
+import { getActiveSapAdeMcpBridge, isSapAdeMcpEnabled } from "./mcpSeam.ts";
 import { canonicalWorkspacePath, workspaceIdForPath } from "./ports/workspaceT3.ts";
 import {
   makeSapAdeHttpLayer,
@@ -135,8 +135,22 @@ const handleRpcCall = (params) => {
       method: "ui.statusBar",
       params: {
         items: [
-          { id: "sap-approvals", text: "3", workspaceId: wsId },
-          { id: "agent-mcp", text: "1", workspaceId: wsId },
+          {
+            id: "sap-target",
+            visible: true,
+            text: "DEV (100)",
+            tooltip: "Bound to DEV",
+            tone: "success",
+            workspaceId: wsId,
+          },
+          { id: "sap-approvals", visible: true, text: "3", workspaceId: wsId },
+          {
+            id: "agent-mcp",
+            visible: false,
+            text: "1",
+            command: "sap.openSettings",
+            workspaceId: wsId,
+          },
         ],
       },
     });
@@ -160,6 +174,23 @@ const handleRpcCall = (params) => {
         viewId: "view-1",
         token: "tok-1",
         document: { title: "Diff Preview" },
+      },
+    });
+    return { ok: true, data: { emitted: true } };
+  }
+  if (method === "sap.test.emitSettingsChanged") {
+    send({
+      jsonrpc: "2.0",
+      method: "ui.event",
+      params: {
+        topic: "sap.settings.changed",
+        payload: {
+          key: rpcParams.key ?? "mcpRoleProfile",
+          ...(typeof rpcParams.agentMcp === "boolean" ? { agentMcp: rpcParams.agentMcp } : {}),
+          ...(typeof rpcParams.mcpRoleProfile === "string"
+            ? { mcpRoleProfile: rpcParams.mcpRoleProfile }
+            : {}),
+        },
       },
     });
     return { ok: true, data: { emitted: true } };
@@ -241,6 +272,7 @@ rl.on("line", (line) => {
           { method: "sap.taskClose.get", access: "read-only", stateful: false },
           { method: "sap.taskClose.prepare", access: "operate", stateful: false },
           { method: "sap.test.emitEvents", access: "operate", stateful: false },
+          { method: "sap.test.emitSettingsChanged", access: "operate", stateful: false },
           { method: "sap.test.getState", access: "read-only", stateful: false },
         ],
         mcpTools: dynamicTools,
@@ -841,6 +873,52 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     expect(jsRes.status).toBe(200);
     expect(await jsRes.json()).toEqual({ ok: true, data: { engine: "js" } });
   });
+
+  it("updates cached agentMcp and mcpRoleProfile dynamically on sap.settings.changed", async () => {
+    const projectRoot = makeRoot();
+    const goHost = writeMockDaemon(projectRoot);
+    const host = makeHost({ projectRoot });
+    const built = makeGoHandler({ host, options: { engine: "go", goHost } });
+    await built.ready();
+
+    expect(isSapAdeMcpEnabled()).toBe(true);
+    expect(getActiveSapAdeMcpBridge()?.roleProfile).toBeUndefined();
+
+    const changeRes = await built.handler(
+      rpcRequest("sap.test.emitSettingsChanged", {
+        params: { key: "mcpRoleProfile", agentMcp: false, mcpRoleProfile: "read-only" },
+      }),
+    );
+    expect(changeRes.status).toBe(200);
+
+    expect(isSapAdeMcpEnabled()).toBe(false);
+    expect(getActiveSapAdeMcpBridge()?.roleProfile).toBe("read-only");
+
+    const bridge = getActiveSapAdeMcpBridge();
+    const deniedWrite = await built.handler(
+      mcpRequest(bridge?.token ?? "", projectRoot, {
+        jsonrpc: "2.0",
+        id: 50,
+        method: "tools/call",
+        params: { name: "sap_dynamic_write", arguments: {} },
+      }),
+    );
+    expect(deniedWrite.status).toBe(200);
+    expect(await deniedWrite.json()).toMatchObject({
+      jsonrpc: "2.0",
+      id: 50,
+      error: { code: -32602 },
+    });
+
+    const restoreRes = await built.handler(
+      rpcRequest("sap.test.emitSettingsChanged", {
+        params: { key: "agentMcp", agentMcp: true, mcpRoleProfile: "full" },
+      }),
+    );
+    expect(restoreRes.status).toBe(200);
+    expect(isSapAdeMcpEnabled()).toBe(true);
+    expect(getActiveSapAdeMcpBridge()?.roleProfile).toBeUndefined();
+  });
 });
 
 it.live("forwards all Go host push notifications over /ws/sap-ade", () =>
@@ -901,7 +979,7 @@ it.live("forwards all Go host push notifications over /ws/sap-ade", () =>
         expect(emitRes.status).toBe(200);
 
         const received = new Map<string, Array<Record<string, unknown>>>();
-        for (let i = 0; i < 7; i += 1) {
+        for (let i = 0; i < 8; i += 1) {
           const frame = yield* Effect.promise(next).pipe(Effect.timeout("5 seconds"));
           expect(frame.type).toBe("event");
           const topic = String(frame.topic);
@@ -922,12 +1000,25 @@ it.live("forwards all Go host push notifications over /ws/sap-ade", () =>
           tone: "success",
         });
         const statusPayloads = received.get("sap.status.changed") ?? [];
-        expect(statusPayloads).toHaveLength(2);
+        expect(statusPayloads).toHaveLength(3);
         expect(statusPayloads[0]).toMatchObject({
+          workspaceId: "wt-ws",
+          id: "sap-target",
+          visible: true,
+          item: { id: "sap-target", visible: true, text: "DEV (100)", tone: "success" },
+        });
+        expect(statusPayloads[1]).toMatchObject({
           workspaceId: "wt-ws",
           pendingApprovals: 3,
           activeAgentRequests: 1,
           id: "sap-approvals",
+          visible: true,
+        });
+        expect(statusPayloads[2]).toMatchObject({
+          workspaceId: "wt-ws",
+          id: "agent-mcp",
+          visible: false,
+          item: { id: "agent-mcp", visible: false, command: "sap.openSettings" },
         });
         expect(received.get("sap.panel.open")?.[0]).toMatchObject({
           panel: "operations",
