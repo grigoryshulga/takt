@@ -1,6 +1,7 @@
 export * from "./protocol.ts";
 export * from "./hostServices.ts";
 export * from "./rpcPolicy.ts";
+export * from "./goHostClient.ts";
 export * from "./bindingsSummary.ts";
 export * from "./profileTransports.ts";
 export * from "./skillMaterializer.ts";
