@@ -247,7 +247,12 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
   function validSummary(plan) {
     const { name, summary } = plan
     if (name === 'sap_create_transport') return typeof summary.text === 'string' && Boolean(summary.text)
-    if (name === 'sap_create_package') return objectName.test(summary.packageName ?? '') && /^[A-Z0-9]{1,20}$/.test(summary.transport ?? '')
+    if (name === 'sap_create_package') {
+      return objectName.test(summary.packageName ?? '') && /^[A-Z0-9]{1,20}$/.test(summary.transport ?? '') &&
+        (summary.superPackage === undefined ||
+          typeof summary.superPackage === 'string' && summary.superPackage.length <= 30 &&
+          /^(?:\/[A-Z0-9_]+\/)?[A-Z0-9_$]+$/.test(summary.superPackage) && summary.superPackage !== summary.packageName)
+    }
     const basic = objectName.test(summary.target?.name ?? '') && /^[A-Z][A-Z0-9]{2,11}$/.test(summary.target.type ?? '') &&
       (!summary.target.method || methodName.test(summary.target.method)) &&
       (!summary.target.section || ['public', 'protected', 'private'].includes(summary.target.section)) &&
