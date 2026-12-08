@@ -145,6 +145,7 @@ export const SAP_ADE_READ_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
   "sap.repository.children",
   "sap.repository.search",
   "sap.repository.source",
+  "sap.objectDetails",
   "sap.whereUsed",
   "sap.sourceSearch",
   "sap.classOverview",
@@ -196,3 +197,78 @@ export const isSapAdeRpcMethod = (method: string): method is SapAdeRpcMethod =>
 const SAP_ADE_METHOD_LOOKUP: Readonly<Record<string, true>> = Object.fromEntries(
   SAP_ADE_RPC_METHODS.map((method) => [method, true]),
 );
+
+export interface SapAdeRpcManifestEntry {
+  readonly method: string;
+  readonly access: SapAdeRpcAccess;
+  readonly stateful?: boolean | undefined;
+}
+
+export interface SapAdeRpcPolicyResolver {
+  classify(method: string): SapAdeRpcAccess | "unknown";
+  isStateful(method: string): boolean;
+  readonly methods: ReadonlySet<string>;
+}
+
+export const SAP_ADE_HOST_OWNED_RPC_MANIFEST: readonly SapAdeRpcManifestEntry[] = [
+  { method: "sap.taskClose.postToJira", access: "operate", stateful: false },
+];
+
+export function isStaticStatefulReviewRpc(method: string): boolean {
+  return (
+    method.startsWith("sap.diff.") ||
+    method.startsWith("sap.agent.") ||
+    method.startsWith("sap.publish.") ||
+    method.startsWith("sap.source.")
+  );
+}
+
+export function createStaticSapAdeRpcPolicy(): SapAdeRpcPolicyResolver {
+  const methods: ReadonlySet<string> = new Set(SAP_ADE_RPC_METHODS);
+  return {
+    classify: classifySapAdeRpc,
+    isStateful: isStaticStatefulReviewRpc,
+    methods,
+  };
+}
+
+const isValidRpcAccess = (value: unknown): value is SapAdeRpcAccess =>
+  value === "read-only" || value === "operate";
+
+export function createDynamicSapAdeRpcPolicy(
+  manifest: readonly SapAdeRpcManifestEntry[],
+  hostEntries: readonly SapAdeRpcManifestEntry[] = SAP_ADE_HOST_OWNED_RPC_MANIFEST,
+): SapAdeRpcPolicyResolver {
+  const entries = new Map<
+    string,
+    { readonly access: SapAdeRpcAccess; readonly stateful: boolean }
+  >();
+
+  const addEntry = (entry: SapAdeRpcManifestEntry | null | undefined) => {
+    if (!entry || typeof entry !== "object") return;
+    if (typeof entry.method !== "string" || entry.method.trim().length === 0) return;
+    if (!isValidRpcAccess(entry.access)) return;
+    entries.set(entry.method, {
+      access: entry.access,
+      stateful: entry.stateful === true,
+    });
+  };
+
+  for (const entry of manifest) {
+    addEntry(entry);
+  }
+  for (const entry of hostEntries) {
+    addEntry(entry);
+  }
+
+  const methods: ReadonlySet<string> = new Set(entries.keys());
+  return {
+    classify(method: string): SapAdeRpcAccess | "unknown" {
+      return entries.get(method)?.access ?? "unknown";
+    },
+    isStateful(method: string): boolean {
+      return entries.get(method)?.stateful === true;
+    },
+    methods,
+  };
+}

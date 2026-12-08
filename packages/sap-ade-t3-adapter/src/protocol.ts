@@ -59,6 +59,7 @@ export type SapAdePushTopic =
   | "sap.agent.changed"
   | "sap.audit.changed"
   | "sap.policy.changed"
+  | "sap.settings.changed"
   | "sap.navigation"
   | "sap.view.opened"
   | "sap.openLocalFile"
