@@ -286,6 +286,23 @@ function parseServerEvent(frame: SapAdeWsServerFrame): SapServerEvent | null {
       const workspaceId = asString(payload.workspaceId);
       return workspaceId ? { topic: frame.topic, workspaceId } : null;
     }
+    case "sap.audit.changed": {
+      const workspaceId = asString(payload.workspaceId);
+      const id = asString(payload.id);
+      const kind = asString(payload.kind);
+      const outcome = asString(payload.outcome);
+      return {
+        topic: frame.topic,
+        ...(workspaceId ? { workspaceId } : {}),
+        ...(id ? { id } : {}),
+        ...(kind ? { kind } : {}),
+        ...(outcome ? { outcome } : {}),
+      };
+    }
+    case "sap.policy.changed": {
+      const workspaceId = asString(payload.workspaceId);
+      return { topic: frame.topic, ...(workspaceId ? { workspaceId } : {}) };
+    }
     case "sap.navigation": {
       const panel = payload.panel;
       if (panel !== "sap" && panel !== "repository" && panel !== "operations") return null;

@@ -24,7 +24,9 @@ const messages = new Map(Object.entries({
   SYNTAX_CHECK_FAILED: 'Исходник не прошёл проверку синтаксиса SAP.',
   TRANSPORT_CONFLICT: 'Объект уже связан с другим запросом CTS.',
   TRANSPORT_NOT_MODIFIABLE: 'Запрос CTS закрыт для изменений.',
-  WRITES_DISABLED: 'В адаптере SAP отключена запись.'
+  WRITES_DISABLED: 'В адаптере SAP отключена запись.',
+  ENV_POLICY_DENIED: 'Операция запрещена политикой среды SAP.',
+  ENV_POLICY_CONFIRM_REQUIRED: 'Операция требует явного подтверждения разработчика по политике среды SAP.'
 }))
 
 const knownCodes = new Set([

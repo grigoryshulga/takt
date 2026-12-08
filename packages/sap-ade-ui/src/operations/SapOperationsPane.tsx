@@ -8,6 +8,7 @@ import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapTabs } from "../core/ui/SapTabs";
 import { BridgeStatusCard } from "./BridgeStatusCard";
 import { OperationsCatalogTab } from "./OperationsCatalogTab";
+import { OperationsHistoryTab } from "./OperationsHistoryTab";
 import { OperationsPlansTab } from "./OperationsPlansTab";
 import { OperationsRecoveryTab } from "./OperationsRecoveryTab";
 import {
@@ -23,6 +24,7 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
   const [seenInitialTab, setSeenInitialTab] = useState<OperationsTab | undefined>(props.initialTab);
   const [catalog, setCatalog] = useState<readonly Tool[] | null>(null);
   const [plans, setPlans] = useState<readonly Plan[] | null>(null);
+  const [pendingRelaxations, setPendingRelaxations] = useState(0);
   const [loadError, setLoadError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const refreshAbort = useRef<AbortController | null>(null);
@@ -92,7 +94,7 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
     prunePlanDiffTokens(props.workspaceId);
     void (async () => {
       try {
-        const [catalogResult, plansResult] = await Promise.all([
+        const [catalogResult, plansResult, policyResult] = await Promise.all([
           props.client.request(
             "sap.operations.catalog",
             { workspaceId: props.workspaceId },
@@ -103,10 +105,18 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
             { workspaceId: props.workspaceId },
             { signal: controller.signal },
           ),
+          props.client
+            .request(
+              "sap.policy.status",
+              { workspaceId: props.workspaceId },
+              { signal: controller.signal },
+            )
+            .catch(() => null),
         ]);
         if (controller.signal.aborted) return;
         setCatalog(Array.isArray(catalogResult) ? catalogResult : []);
         setPlans(Array.isArray(plansResult) ? plansResult : []);
+        setPendingRelaxations(policyResult?.pendingRelaxations.length ?? 0);
         setLoadError("");
       } catch (error) {
         if (!controller.signal.aborted) {
@@ -117,9 +127,17 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
     return () => controller.abort();
   }, [props.client, props.workspaceId]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the SAP operations WebSocket topic and reloads plans when the server reports a change
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows SAP operations and policy WebSocket topics and refreshes state on server changes
   useEffect(() => {
     return props.client.subscribeEvents((event) => {
+      if (event.topic === "sap.policy.changed") {
+        if (event.workspaceId && event.workspaceId !== props.workspaceId) return;
+        void props.client
+          .request("sap.policy.status", { workspaceId: props.workspaceId })
+          .then((status) => setPendingRelaxations(status.pendingRelaxations.length))
+          .catch(() => undefined);
+        return;
+      }
       if (event.topic !== "sap.operations.changed" && event.topic !== "sap.binding.changed") {
         return;
       }
@@ -175,6 +193,13 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
               label: "Планы",
               ...(pendingPlans > 0 ? { badge: pendingPlans, badgeTone: "warning" as const } : {}),
             },
+            {
+              id: "history",
+              label: "История",
+              ...(pendingRelaxations > 0
+                ? { badge: pendingRelaxations, badgeTone: "danger" as const }
+                : {}),
+            },
             { id: "recovery", label: "Восстановление" },
             { id: "bridge", label: "SAP Bridge" },
           ]}
@@ -225,6 +250,12 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
             plans={plans}
             profile={props.workspace.profile}
             refreshing={refreshing}
+            workspaceId={props.workspaceId}
+          />
+        ) : tab === "history" ? (
+          <OperationsHistoryTab
+            client={props.client}
+            onPolicyUpdated={(status) => setPendingRelaxations(status.pendingRelaxations.length)}
             workspaceId={props.workspaceId}
           />
         ) : tab === "recovery" ? (

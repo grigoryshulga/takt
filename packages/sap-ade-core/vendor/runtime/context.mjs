@@ -100,12 +100,18 @@ export function createWorktreeContext({ ports, config = DEFAULT_CORE_CONFIG, set
     return found[0]
   }
 
-  async function openAgentScope(root) {
+  async function openAgentScope(root, meta = {}) {
     if (!isAbsolute(root)) throw new Error('The MCP client must supply an absolute worktree root.')
     const path = await agentRealpath(root)
     const workspace = await agentWorkspace(path)
     const saved = await ports.storage.get(storageKey(workspace.id))
-    return { path, workspaceId: workspace.id, profile: saved?.detached ? null : saved?.profile ?? null }
+    const threadId = typeof meta?.threadId === 'string' && meta.threadId.trim() ? meta.threadId.trim() : null
+    return {
+      path,
+      workspaceId: workspace.id,
+      profile: saved?.detached ? null : saved?.profile ?? null,
+      ...(threadId ? { threadId } : {})
+    }
   }
 
   async function readAgentScope(scope) {

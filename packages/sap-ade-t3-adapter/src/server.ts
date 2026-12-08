@@ -11,7 +11,7 @@ import {
   resolveSapAdeSpillThresholdBytes,
   spillSapAdeMcpPayload,
 } from "@sap-ade/core";
-import type { RpcCaller, SecretStorePort } from "@sap-ade/core/ports";
+import type { AuditSink, RpcCaller, SecretStorePort } from "@sap-ade/core/ports";
 import { AuthOrchestrationOperateScope, type ProjectId, type ThreadId } from "@t3tools/contracts";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -118,6 +118,8 @@ export type SapAdeCoreFactory = (options: SapAdeCoreOptions) => SapAdeCoreInstan
 export interface SapAdeHttpLayerOptions {
   /** Tests use a short interval; production keeps the 25 second keepalive. */
   readonly wsPingIntervalMs?: number;
+  /** Optional external AuditSink hooks (e.g. corporate telemetry) forwarded into @sap-ade/core. */
+  readonly auditSinks?: readonly AuditSink[];
   /** Optional default MCP tool role profile (`full`, `read-only`, `abap-author`, `cts-ops`). */
   readonly mcpRoleProfile?: SapAdeMcpRoleProfile | undefined;
   /** Optional MCP context-spilling threshold in bytes (`0` or `false` disables spilling). */
@@ -290,7 +292,6 @@ const resolveRuntimeSpillThreshold = (
   }
   return resolveSapAdeSpillThresholdBytes(settingsValue, {});
 };
-
 const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
   factory: SapAdeCoreFactory,
   options: SapAdeHttpLayerOptions = {},
@@ -437,6 +438,7 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
       const created = factory({
         ports: { storage, secrets, settings, workspace, ui: ui.port, events, editor },
         config: coreConfig,
+        ...(options.auditSinks === undefined ? {} : { auditSinks: options.auditSinks }),
       });
       yield* Effect.promise(() => Promise.resolve(created.ready));
       return created;
@@ -1154,6 +1156,7 @@ const rpcRoute = (runtime: SapAdeRuntime) =>
         ...(parsed.caller?.workspaceId === undefined
           ? {}
           : { workspaceId: parsed.caller.workspaceId }),
+        ...(parsed.caller?.threadId === undefined ? {} : { threadId: parsed.caller.threadId }),
       };
 
       const storeValue: SapAdeRpcCallerStoreValue = {
@@ -1384,7 +1387,10 @@ const dispatchMcp = async (
   if (isNotification) return null;
 
   const activeProfile = resolveRequestMcpRoleProfile(runtime, identity);
-  const scope = await runtime.core.agentMcp.open(identity.worktreeRoot);
+  const scope = await runtime.core.agentMcp.open(
+    identity.worktreeRoot,
+    identity.threadId === undefined ? undefined : { threadId: identity.threadId },
+  );
   const timeoutMs = await runtime.core.agentMcp.timeoutMs(scope);
   const signal =
     Number.isFinite(timeoutMs) && timeoutMs > 0

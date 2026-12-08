@@ -7,10 +7,12 @@ import {
   paginateCode,
   splitOperationPayload,
   type Draft,
+  type DryRunPreviewResult,
   type JsonValue,
   type Tool,
 } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
+import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCollapsible } from "../core/ui/SapCollapsible";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
@@ -89,6 +91,51 @@ function OperationResult({ name, data }: { readonly name: string; readonly data:
   );
 }
 
+function DryRunResultBanner({ preview }: { readonly preview: DryRunPreviewResult }) {
+  const decisionVariant =
+    preview.policyDecision === "allow"
+      ? "success"
+      : preview.policyDecision === "confirm"
+        ? "warning"
+        : "error";
+  const envVariant =
+    preview.env === "PRD" ? "error" : preview.env === "QAS" ? "warning" : "success";
+  return (
+    <SapAlert
+      title={`Dry-run превью · ${operationName(preview.name)}`}
+      tone={preview.canPropose ? "info" : "warning"}
+    >
+      <div className="mt-1 flex flex-col gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <SapBadge size="sm" variant={envVariant}>
+            {preview.env}
+          </SapBadge>
+          <SapBadge size="sm" variant={decisionVariant}>
+            Политика: {preview.policyDecision}
+          </SapBadge>
+          {preview.transport ? (
+            <SapBadge size="sm" variant="outline">
+              CTS: {preview.transport}
+            </SapBadge>
+          ) : null}
+        </div>
+        {!preview.canPropose ? (
+          <p className="text-2xs">
+            Политика среды {preview.env} запрещает отправку этой записи без ослабления в UI.
+          </p>
+        ) : (
+          <p className="text-2xs">
+            План не создан и запись в SAP не выполнялась. Можно переходить к подготовке плана.
+          </p>
+        )}
+        {preview.destructiveWarning ? (
+          <p className="font-medium text-2xs text-error-foreground">{preview.destructiveWarning}</p>
+        ) : null}
+      </div>
+    </SapAlert>
+  );
+}
+
 const emptyDraft: Draft = { fromFile: false, name: "", path: "", values: {} };
 
 export interface OperationsCatalogTabProps {
@@ -110,6 +157,7 @@ export function OperationsCatalogTab({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<{ name: string; data: JsonValue } | null>(null);
+  const [dryRunResult, setDryRunResult] = useState<DryRunPreviewResult | null>(null);
   const mountedRef = useRef(true);
   const actionAbort = useRef<AbortController | null>(null);
   const catalog = tools ?? [];
@@ -128,7 +176,7 @@ export function OperationsCatalogTab({
     };
   }, []);
 
-  const execute = (tool: Tool) => {
+  const execute = (tool: Tool, mode: "default" | "dryRun" = "default") => {
     if (busy) return;
     actionAbort.current?.abort();
     const controller = new AbortController();
@@ -136,6 +184,7 @@ export function OperationsCatalogTab({
     setBusy(true);
     setError("");
     setResult(null);
+    setDryRunResult(null);
     void (async () => {
       try {
         const input = { workspaceId, name: tool.name, ...buildArgumentInput(tool, draft) };
@@ -146,6 +195,14 @@ export function OperationsCatalogTab({
           });
           if (!mountedRef.current || controller.signal.aborted) return;
           setResult({ data, name: operationName(tool.name) });
+        } else if (mode === "dryRun") {
+          const preview = await client.request("sap.operations.dryRun", input, {
+            signal: controller.signal,
+            timeoutMs: 120_000,
+          });
+          if (!mountedRef.current || controller.signal.aborted) return;
+          setDryRunResult(preview);
+          setResult({ data: preview.preview, name: `${operationName(tool.name)} (Dry-run)` });
         } else {
           await client.request("sap.operations.prepare", input, {
             signal: controller.signal,
@@ -183,6 +240,7 @@ export function OperationsCatalogTab({
             setGroup(id as ToolGroup);
             setDraft(emptyDraft);
             setResult(null);
+            setDryRunResult(null);
             setError("");
           }}
           size="sm"
@@ -209,6 +267,7 @@ export function OperationsCatalogTab({
           onValueChange={(name) => {
             setDraft({ ...emptyDraft, name });
             setResult(null);
+            setDryRunResult(null);
             setError("");
           }}
           options={available.map((tool) => ({
@@ -240,11 +299,22 @@ export function OperationsCatalogTab({
               <CodeBlock code={JSON.stringify(selected.inputSchema, null, 2)} />
             </div>
           </SapCollapsible>
-          <div className="flex justify-end border-border/50 border-t pt-2">
+          <div className="flex flex-wrap justify-end gap-1.5 border-border/50 border-t pt-2">
+            {!isReadTool(selected) ? (
+              <SapButton
+                disabled={busy}
+                loading={busy}
+                onClick={() => execute(selected, "dryRun")}
+                size="sm"
+                variant="outline"
+              >
+                Dry-run превью
+              </SapButton>
+            ) : null}
             <SapButton
               disabled={busy}
               loading={busy}
-              onClick={() => execute(selected)}
+              onClick={() => execute(selected, "default")}
               size="sm"
               variant={isReadTool(selected) ? "outline" : "default"}
             >
@@ -262,6 +332,7 @@ export function OperationsCatalogTab({
         </SapAlert>
       ) : null}
 
+      {dryRunResult ? <DryRunResultBanner preview={dryRunResult} /> : null}
       {result ? <OperationResult data={result.data} name={result.name} /> : null}
     </div>
   );

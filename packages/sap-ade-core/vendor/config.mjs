@@ -25,7 +25,9 @@ export const DEFAULT_CORE_CONFIG = Object.freeze({
   mcpDirectory: undefined,
   mcpWindowsPipePrefix: 'sap-ade-mcp-v1-',
   mcpWindowsPipeFlag: '--sap-ade-pipe',
-  adapterBinDir: undefined
+  adapterBinDir: undefined,
+  auditLogFile: 'audit.jsonl',
+  policyFileName: '.sap-ade-policy.json'
 })
 
 export const ORCA_COMPAT_CONFIG = Object.freeze({

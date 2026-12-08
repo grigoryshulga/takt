@@ -45,7 +45,7 @@ export type RequestChannel =
   | "diff"
   | "table";
 
-export type OperationsTab = "catalog" | "plans" | "recovery" | "bridge";
+export type OperationsTab = "catalog" | "plans" | "history" | "recovery" | "bridge";
 
 export interface SapRepositorySearchEntryCache {
   readonly type: string;

@@ -4,6 +4,7 @@ import { checkoutSources } from '../git/checkout.mjs'
 import { sourceTarget } from '../git/diff.mjs'
 import { runGit } from '../git/git-command.mjs'
 import { createSapTransport, describeProfile, readSap, TransportCreationUncertain } from '../sap/sap.mjs'
+import { assertEnvPolicyAllowed } from '../sap/sap-operation-rules.mjs'
 import { sameRoute, storageKey } from '../sap/sap-route.mjs'
 import { DEFAULT_CORE_CONFIG } from '../config.mjs'
 import { findFocusedWorkspace } from './context.mjs'
@@ -221,7 +222,7 @@ export function createTransportCheckout({ storage, config = DEFAULT_CORE_CONFIG,
 export function registerWorktreeAndTransportHandlers({
   ports, config = DEFAULT_CORE_CONFIG, handle, context: ctx, settings, operations, transports, checkout,
   reviews, views, preparedAgentReviews, bindingChanged, openDiffSnapshot, guards, publisher, sourcePublisher,
-  localCache, maybeWarmReadPool
+  localCache, maybeWarmReadPool, audit, envPolicy
 }) {
   const { sapPanel } = guards
   const storage = ports.storage
@@ -376,9 +377,23 @@ export function registerWorktreeAndTransportHandlers({
     return transports.workspacePackages(workspaceId, saved, page)
   })
   handle('sap.transportOptions', checkout.transportOptions)
-  handle('sap.bindTransport', async (input, signal) => {
+  handle('sap.bindTransport', async (input, signal, caller) => {
+    const started = Date.now()
     try {
-      return await checkout.bindTransport(input, signal)
+      const result = await checkout.bindTransport(input, signal)
+      await audit?.record({
+        actor: 'user',
+        kind: 'cts',
+        threadId: caller?.threadId ?? null,
+        worktreeId: input.workspaceId,
+        tool: 'sap.bindTransport',
+        operation: 'sap_bind_transport',
+        ctsReceipt: result?.number ? { transport: result.number, status: result.status ?? 'D' } : null,
+        decision: 'allow',
+        outcome: 'ok',
+        durationMs: Date.now() - started
+      })
+      return result
     } finally {
       localCache?.invalidate(input.workspaceId)
     }
@@ -391,9 +406,30 @@ export function registerWorktreeAndTransportHandlers({
       localCache?.invalidate(input.workspaceId)
     }
   }, true)
-  handle('sap.createTransport', (input, signal, caller) => {
+  handle('sap.createTransport', async (input, signal, caller) => {
     sapPanel(caller)
-    return checkout.createTransport(input, signal)
+    const started = Date.now()
+    const context = await ctx.active(input.workspaceId, false)
+    if (envPolicy) {
+      assertEnvPolicyAllowed(await envPolicy.evaluate(context, { operation: 'sap_create_transport' }, signal), { allowConfirm: true })
+    }
+    const result = await checkout.createTransport(input, signal)
+    const threadId = (input.requestId ? await audit?.resolveProposalThread(input.requestId) : null) ?? caller?.threadId ?? null
+    await audit?.record({
+      actor: 'user',
+      kind: 'cts',
+      threadId,
+      worktreeId: input.workspaceId,
+      profile: context.saved?.profile,
+      tool: 'sap.createTransport',
+      operation: 'sap_create_transport',
+      proposalId: input.requestId ?? null,
+      ctsReceipt: result?.number ? { transport: result.number, status: 'D' } : null,
+      decision: 'confirm',
+      outcome: 'confirmed',
+      durationMs: Date.now() - started
+    })
+    return result
   }, true)
   handle('sap.resetTransportCreation', checkout.resetTransportCreation, true)
   handle('sap.unbindTransport', async (input, signal) => {

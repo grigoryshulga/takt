@@ -1,9 +1,30 @@
 import { DEFAULT_CORE_CONFIG } from '../config.mjs'
 import { sourceTarget, writeOperationDiffDocument } from '../git/diff.mjs'
+import { operationPolicyCategory, resolveSapEnvironment } from '../sap/sap-operation-rules.mjs'
 import { withSapOperations } from '../sap/sap.mjs'
 
+function extractCtsReceipt(plan) {
+  const stepWithTask = Array.isArray(plan?.steps)
+    ? plan.steps.find((step) => step?.result?.task ?? step?.result?.write?.task ?? step?.transport)
+    : null
+  const transport = plan?.result?.header?.trkorr ?? plan?.result?.transport ?? plan?.result?.write?.transport ??
+    plan?.result?.write?.request ?? plan?.summary?.transport ?? stepWithTask?.transport ?? null
+  const task = plan?.result?.task ?? plan?.result?.write?.task ??
+    stepWithTask?.result?.task ?? stepWithTask?.result?.write?.task ?? null
+  const sourceState = plan?.result?.state ?? null
+  if (!transport && !task && !sourceState) return null
+  return {
+    ...(transport ? { transport } : {}),
+    ...(task ? { task } : {}),
+    ...(plan?.id ? { operationId: plan.id } : {}),
+    ...(sourceState ? { sourceState } : {}),
+    ...(plan?.state ? { status: plan.state } : {})
+  }
+}
+
 export function createOperationsBridge({
-  ports, config = DEFAULT_CORE_CONFIG, handle, guards, ctx, operations, reviews, operationChanged, panelReview, localCache
+  ports, config = DEFAULT_CORE_CONFIG, handle, guards, ctx, operations, reviews, operationChanged, panelReview, localCache,
+  audit
 }) {
   const { operationsPanel, requireConfirmation } = guards
 
@@ -22,21 +43,79 @@ export function createOperationsBridge({
       }, signal, config), signal)
   }
 
-  async function confirmOperation({ workspaceId, id }, signal, review) {
+  async function confirmOperation({ workspaceId, id }, signal, review, caller) {
+    const started = Date.now()
+    let context = null
     try {
-      const context = await ctx.active(workspaceId)
-      return await operations.confirm(context, id, signal, review?.reviewDigest,
+      context = await ctx.active(workspaceId)
+      const result = await operations.confirm(context, id, signal, review?.reviewDigest,
         review ? (stop) => reviews.verify(review, stop) : undefined)
+      const threadId = await audit?.resolveProposalThread(id) ?? caller?.threadId ?? null
+      const category = operationPolicyCategory(result?.name)
+      await audit?.record({
+        actor: 'user',
+        kind: category === 'cts' ? 'cts' : 'confirm',
+        threadId,
+        worktreeId: workspaceId,
+        profile: context.profile ?? context.saved?.profile,
+        env: resolveSapEnvironment(context.profile ?? context.saved?.profile),
+        tool: 'sap.operations.confirm',
+        operation: result?.name ?? null,
+        target: result?.summary?.target ?? (result?.summary?.packageName ? { type: 'DEVC', name: result.summary.packageName } : null),
+        proposalId: id,
+        ctsReceipt: extractCtsReceipt(result),
+        decision: 'confirm',
+        outcome: result?.state === 'confirmed' ? 'confirmed'
+          : result?.state === 'partial_stopped' ? 'partial_stopped'
+            : result?.state === 'unknown' ? 'unknown' : 'ok',
+        durationMs: Date.now() - started,
+        ...(result?.error?.code ? { errorCode: result.error.code } : {}),
+        ...(result?.error?.message ? { errorMessage: result.error.message } : {})
+      }, { credentials: context.profile?.credentials })
+      return result
+    } catch (error) {
+      const threadId = await audit?.resolveProposalThread(id) ?? caller?.threadId ?? null
+      await audit?.record({
+        actor: 'user',
+        kind: 'confirm',
+        threadId,
+        worktreeId: workspaceId,
+        profile: context?.profile ?? context?.saved?.profile,
+        tool: 'sap.operations.confirm',
+        proposalId: id,
+        decision: error?.policyDecision ?? 'confirm',
+        outcome: error?.sapCode === 'ENV_POLICY_DENIED' || error?.sapCode === 'ENV_POLICY_CONFIRM_REQUIRED' ? 'denied' : 'error',
+        durationMs: Date.now() - started,
+        errorCode: error?.sapCode ?? error?.code ?? null,
+        errorMessage: error instanceof Error ? error.message : 'SAP operation confirmation failed.'
+      }, { credentials: context?.profile?.credentials })
+      throw error
     } finally {
       localCache?.invalidate(workspaceId)
       operationChanged(workspaceId)
     }
   }
 
-  async function dismissOperation({ workspaceId, id }, signal) {
+  async function dismissOperation({ workspaceId, id }, signal, caller) {
+    const started = Date.now()
     const context = await ctx.active(workspaceId, false)
     const plan = await operations.dismiss(context, id, () => ctx.requireBoundFocus(context, signal), false)
     operationChanged(workspaceId)
+    const threadId = await audit?.resolveProposalThread(id) ?? caller?.threadId ?? null
+    await audit?.record({
+      actor: 'user',
+      kind: 'dismiss',
+      threadId,
+      worktreeId: workspaceId,
+      profile: context.saved?.profile,
+      tool: 'sap.operations.dismiss',
+      operation: plan?.name ?? null,
+      target: plan?.summary?.target ?? null,
+      proposalId: id,
+      decision: 'confirm',
+      outcome: 'dismissed',
+      durationMs: Date.now() - started
+    })
     return plan
   }
 
@@ -58,19 +137,164 @@ export function createOperationsBridge({
   }
 
   handle('sap.operations.catalog', async ({ workspaceId }, signal) => operations.catalog(await ctx.active(workspaceId), signal))
-  handle('sap.operations.read', async ({ workspaceId, ...input }, signal) => operations.read(await ctx.active(workspaceId), input, signal))
+  handle('sap.operations.read', async ({ workspaceId, ...input }, signal, caller) => {
+    const started = Date.now()
+    const context = await ctx.active(workspaceId)
+    try {
+      const result = await operations.read(context, input, signal)
+      await audit?.record({
+        actor: 'user',
+        kind: 'read',
+        threadId: caller?.threadId ?? null,
+        worktreeId: workspaceId,
+        profile: context.profile ?? context.saved?.profile,
+        tool: 'sap.operations.read',
+        operation: input.name ?? null,
+        decision: 'allow',
+        outcome: 'ok',
+        durationMs: Date.now() - started
+      }, { credentials: context.profile?.credentials })
+      return result
+    } catch (error) {
+      await audit?.record({
+        actor: 'user',
+        kind: 'read',
+        threadId: caller?.threadId ?? null,
+        worktreeId: workspaceId,
+        profile: context.profile ?? context.saved?.profile,
+        tool: 'sap.operations.read',
+        operation: input.name ?? null,
+        decision: error?.policyDecision ?? 'allow',
+        outcome: error?.sapCode === 'ENV_POLICY_DENIED' || error?.sapCode === 'ENV_POLICY_CONFIRM_REQUIRED' ? 'denied' : 'error',
+        durationMs: Date.now() - started,
+        errorCode: error?.sapCode ?? error?.code ?? null,
+        errorMessage: error instanceof Error ? error.message : 'SAP read failed.'
+      }, { credentials: context.profile?.credentials })
+      throw error
+    }
+  })
+  handle('sap.operations.dryRun', async ({ workspaceId, ...input }, signal, caller) => {
+    const started = Date.now()
+    const context = await ctx.active(workspaceId)
+    try {
+      const result = await operations.dryRun(context, input, signal)
+      await audit?.record({
+        actor: 'user',
+        kind: 'dry_run',
+        dryRun: true,
+        threadId: caller?.threadId ?? null,
+        worktreeId: workspaceId,
+        profile: context.profile ?? context.saved?.profile,
+        env: result.env,
+        tool: 'sap.operations.dryRun',
+        operation: result.name,
+        target: result.target ?? (result.summary?.packageName ? { type: 'DEVC', name: result.summary.packageName } : null),
+        decision: result.policyDecision,
+        outcome: 'dry_run',
+        durationMs: Date.now() - started
+      }, { credentials: context.profile?.credentials })
+      return result
+    } catch (error) {
+      await audit?.record({
+        actor: 'user',
+        kind: 'dry_run',
+        dryRun: true,
+        threadId: caller?.threadId ?? null,
+        worktreeId: workspaceId,
+        profile: context.profile ?? context.saved?.profile,
+        tool: 'sap.operations.dryRun',
+        operation: input.name ?? null,
+        decision: error?.policyDecision ?? 'deny',
+        outcome: error?.sapCode === 'ENV_POLICY_DENIED' || error?.sapCode === 'ENV_POLICY_CONFIRM_REQUIRED' ? 'denied' : 'error',
+        durationMs: Date.now() - started,
+        errorCode: error?.sapCode ?? error?.code ?? null,
+        errorMessage: error instanceof Error ? error.message : 'SAP dry-run failed.'
+      }, { credentials: context.profile?.credentials })
+      throw error
+    }
+  })
   handle('sap.operations.list', async ({ workspaceId }) => operations.list(await ctx.active(workspaceId, false)))
   handle('sap.operations.preview', async ({ workspaceId, id }, signal) => operations.preview(await ctx.active(workspaceId), id, signal))
   handle('sap.operations.diff', openOperationDiff, true)
-  handle('sap.operations.prepare', async ({ workspaceId, ...input }, signal) => {
-    const plan = await operations.prepare(await ctx.active(workspaceId), input, signal)
-    operationChanged(workspaceId)
-    return plan
+  handle('sap.operations.prepare', async ({ workspaceId, ...input }, signal, caller) => {
+    const started = Date.now()
+    const context = await ctx.active(workspaceId)
+    try {
+      const plan = await operations.prepare(context, input, signal)
+      operationChanged(workspaceId)
+      if (caller?.threadId && plan?.id) await audit?.linkProposalThread(plan.id, caller.threadId)
+      await audit?.record({
+        actor: 'user',
+        kind: 'propose',
+        threadId: caller?.threadId ?? null,
+        worktreeId: workspaceId,
+        profile: context.profile ?? context.saved?.profile,
+        tool: 'sap.operations.prepare',
+        operation: plan?.name ?? input.name ?? null,
+        target: plan?.summary?.target ?? null,
+        proposalId: plan?.id ?? null,
+        decision: 'confirm',
+        outcome: 'pending',
+        durationMs: Date.now() - started
+      }, { credentials: context.profile?.credentials })
+      return plan
+    } catch (error) {
+      await audit?.record({
+        actor: 'user',
+        kind: 'propose',
+        threadId: caller?.threadId ?? null,
+        worktreeId: workspaceId,
+        profile: context.profile ?? context.saved?.profile,
+        tool: 'sap.operations.prepare',
+        operation: input.name ?? null,
+        decision: error?.policyDecision ?? 'confirm',
+        outcome: error?.sapCode === 'ENV_POLICY_DENIED' || error?.sapCode === 'ENV_POLICY_CONFIRM_REQUIRED' ? 'denied' : 'error',
+        durationMs: Date.now() - started,
+        errorCode: error?.sapCode ?? error?.code ?? null,
+        errorMessage: error instanceof Error ? error.message : 'SAP operation prepare failed.'
+      }, { credentials: context.profile?.credentials })
+      throw error
+    }
   }, true)
-  handle('sap.operations.prepareBatch', async ({ workspaceId, steps, title, description }, signal) => {
-    const plan = await operations.prepareBatch(await ctx.active(workspaceId), { steps, title, description }, signal)
-    operationChanged(workspaceId)
-    return plan
+  handle('sap.operations.prepareBatch', async ({ workspaceId, steps, title, description }, signal, caller) => {
+    const started = Date.now()
+    const context = await ctx.active(workspaceId)
+    try {
+      const plan = await operations.prepareBatch(context, { steps, title, description }, signal)
+      operationChanged(workspaceId)
+      if (caller?.threadId && plan?.id) await audit?.linkProposalThread(plan.id, caller.threadId)
+      await audit?.record({
+        actor: 'user',
+        kind: 'propose',
+        threadId: caller?.threadId ?? null,
+        worktreeId: workspaceId,
+        profile: context.profile ?? context.saved?.profile,
+        tool: 'sap.operations.prepareBatch',
+        operation: 'sap_publish_batch',
+        proposalId: plan?.id ?? null,
+        decision: 'confirm',
+        outcome: 'pending',
+        durationMs: Date.now() - started,
+        metadata: { stepCount: Array.isArray(steps) ? steps.length : 0 }
+      }, { credentials: context.profile?.credentials })
+      return plan
+    } catch (error) {
+      await audit?.record({
+        actor: 'user',
+        kind: 'propose',
+        threadId: caller?.threadId ?? null,
+        worktreeId: workspaceId,
+        profile: context.profile ?? context.saved?.profile,
+        tool: 'sap.operations.prepareBatch',
+        operation: 'sap_publish_batch',
+        decision: error?.policyDecision ?? 'confirm',
+        outcome: error?.sapCode === 'ENV_POLICY_DENIED' || error?.sapCode === 'ENV_POLICY_CONFIRM_REQUIRED' ? 'denied' : 'error',
+        durationMs: Date.now() - started,
+        errorCode: error?.sapCode ?? error?.code ?? null,
+        errorMessage: error instanceof Error ? error.message : 'SAP batch prepare failed.'
+      }, { credentials: context.profile?.credentials })
+      throw error
+    }
   }, true)
   handle('sap.operations.prepareRemaining', async ({ workspaceId, id }, signal) => {
     const plan = await operations.prepareRemaining(await ctx.active(workspaceId), id, signal)
@@ -84,16 +308,16 @@ export function createOperationsBridge({
     // passes no review token and is checked by the operations module itself
     // (focus, profile, credentials, ETag, SM12, CTS, route and readback).
     if (input.token === undefined && input.reviewDigest === undefined) {
-      return confirmOperation(input, signal, null)
+      return confirmOperation(input, signal, null, caller)
     }
     const review = await panelReview(input, 'operation', signal)
-    const result = await confirmOperation(input, signal, review)
+    const result = await confirmOperation(input, signal, review, caller)
     reviews.forget(review.token)
     return result
   }, true)
   handle('sap.operations.dismiss', (input, signal, caller) => {
     operationsPanel(caller)
-    return dismissOperation(input, signal)
+    return dismissOperation(input, signal, caller)
   }, true)
   handle('sap.operations.recovery.list', async ({ workspaceId }) => operations.listRecovery(await ctx.active(workspaceId, false)))
   handle('sap.operations.recovery.inspect', async ({ workspaceId, id, argsFile, ownPlan }, signal) => {
