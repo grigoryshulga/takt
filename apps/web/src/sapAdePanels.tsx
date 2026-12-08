@@ -13,7 +13,6 @@ import {
 } from "@sap-ade/ui";
 import { useEffect, useState } from "react";
 
-import { useSettingsScope } from "./components/settings/SettingsScopeContext";
 import { SidebarInset } from "./components/ui/sidebar";
 import { useNewThreadHandler } from "./hooks/useHandleNewThread";
 import { useRightPanelStore } from "./rightPanelStore";
@@ -21,13 +20,13 @@ import {
   notifySap,
   readSapWorkspaceId,
   recordSapActiveWorkspace,
+  useResolvedSapDefaultEnvironment,
+  useResolvedSapSettingsEnvironment,
   useSapActiveWorkspaceId,
-  useSapAdeAvailability,
   useSapAdeConnection,
 } from "./sapAde";
 import { refreshSapBindingsSummary } from "./sapAde/sapBindingsStore";
 import { readProjects } from "./state/entities";
-import { usePrimaryEnvironmentId } from "./state/environments";
 
 export function SapBadgeSlot(props: { readonly workspaceId: string }) {
   return (
@@ -94,15 +93,21 @@ export function SapRightPanelHost(props: {
 }
 
 export function SapSettingsRoutePage() {
-  const settingsEnvironmentId = useSettingsScope().environment?.environmentId ?? null;
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const environmentId = settingsEnvironmentId ?? primaryEnvironmentId;
-  const availability = useSapAdeAvailability(environmentId);
+  const { environmentId, availability } = useResolvedSapSettingsEnvironment();
   const connection = useSapAdeConnection(environmentId);
   const activeWorkspaceId = useSapActiveWorkspaceId(environmentId);
-  if (connection === null || availability !== "enabled") return null;
+  if (connection === null || availability !== "enabled") {
+    return (
+      <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
+        {availability === "checking"
+          ? "Проверка подключения SAP ADE..."
+          : "SAP ADE недоступен для подключённых окружений."}
+      </div>
+    );
+  }
   return (
     <SapSettingsPage
+      key={environmentId ?? undefined}
       activeWorkspaceId={activeWorkspaceId}
       connection={connection}
       onNotify={notifySap}
@@ -118,8 +123,7 @@ export interface SapNewThreadRouteSearch {
 }
 
 export function SapNewThreadRoutePage(props: { readonly search?: SapNewThreadRouteSearch }) {
-  const environmentId = usePrimaryEnvironmentId();
-  const availability = useSapAdeAvailability(environmentId);
+  const { environmentId, availability } = useResolvedSapDefaultEnvironment();
   const connection = useSapAdeConnection(environmentId);
   const handleNewThread = useNewThreadHandler();
   const navigate = useNavigate();

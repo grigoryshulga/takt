@@ -438,6 +438,67 @@ describe("sapApiClient HTTP", () => {
     const missing = await loadDiffSnapshotPayload(client, "w1", {});
     expect(missing).toBeNull();
   });
+
+  it("retries a 401 once after refreshing a rejected DPoP access token", async () => {
+    const authRequests: Array<{
+      readonly method: string;
+      readonly url: string;
+      readonly rejectedAccessToken?: string | undefined;
+    }> = [];
+    let attempt = 0;
+    const recorder = recordingFetch(() => {
+      attempt += 1;
+      if (attempt === 1) {
+        return jsonResponse(
+          { ok: false, code: "auth_invalid", error: "Authentication required." },
+          401,
+        );
+      }
+      return jsonResponse({ ok: true, data: { settings: true } });
+    });
+    const client = createSapApiClient(
+      {
+        ...connection,
+        getAuthHeaders: async (req) => {
+          authRequests.push(req);
+          const token = req.rejectedAccessToken ? "fresh-token" : "stale-token";
+          return { Authorization: `DPoP ${token}`, DPoP: `proof-${token}` };
+        },
+      },
+      { fetch: recorder.fetch },
+    );
+
+    const data = await client.request("sap.settings", {});
+    expect(data).toEqual({ settings: true });
+    expect(recorder.calls).toHaveLength(2);
+    expect(authRequests).toEqual([
+      { method: "POST", url: "https://t3.example/api/sap-ade/rpc/sap.settings" },
+      {
+        method: "POST",
+        url: "https://t3.example/api/sap-ade/rpc/sap.settings",
+        rejectedAccessToken: "stale-token",
+      },
+    ]);
+    expect(new Headers(recorder.calls[1]?.init?.headers).get("authorization")).toBe(
+      "DPoP fresh-token",
+    );
+  });
+
+  it("does not loop on 401 when the auth provider returns the same DPoP token", async () => {
+    const recorder = recordingFetch(() =>
+      jsonResponse({ ok: false, code: "auth_invalid", error: "Authentication required." }, 401),
+    );
+    const client = createSapApiClient(
+      {
+        ...connection,
+        getAuthHeaders: async () => ({ Authorization: "DPoP same-token", DPoP: "proof" }),
+      },
+      { fetch: recorder.fetch },
+    );
+
+    await expect(client.getHealth()).rejects.toMatchObject({ httpStatus: 401 });
+    expect(recorder.calls).toHaveLength(1);
+  });
 });
 
 describe("sapApiClient WebSocket", () => {

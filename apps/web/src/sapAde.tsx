@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { type AnyRouter, useNavigate } from "@tanstack/react-router";
+import { RemoteEnvironmentAuthorization } from "@t3tools/client-runtime/authorization";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import {
@@ -28,7 +29,9 @@ import {
 } from "./sapAde/sapLinks";
 import { startSapNotificationsWithAdapter } from "./sapAde/sapNotifications";
 import { SapSidebarHoverRowsContent, SapSidebarThreadBadge } from "./sapAde/sapSidebarBadge";
-import { usePrimaryEnvironmentId } from "./state/environments";
+import { environmentAtomList, environmentIdsKey } from "./state/environmentAtomList";
+import { useEnvironments, usePrimaryEnvironmentId } from "./state/environments";
+import { localEnvironmentIdAtom } from "./state/primaryEnvironment";
 import { environmentSession, readPreparedConnection } from "./state/session";
 
 const SapBadgeSlot = lazy(() =>
@@ -44,7 +47,107 @@ type SapAuthRequest = {
   readonly environmentId: EnvironmentId;
   readonly method: "GET" | "POST";
   readonly url: string;
+  readonly rejectedAccessToken?: string | undefined;
 };
+
+export interface SapEnvironmentSelectionInput {
+  readonly explicitEnvironmentId: EnvironmentId | null;
+  readonly preferredEnvironmentIds: ReadonlyArray<EnvironmentId>;
+  readonly availabilityByEnvironmentId: ReadonlyMap<EnvironmentId, SapAdeAvailability>;
+}
+
+export interface SapEnvironmentSelection {
+  readonly environmentId: EnvironmentId | null;
+  readonly availability: SapAdeAvailability;
+  readonly enabledEnvironmentIds: ReadonlyArray<EnvironmentId>;
+}
+
+function extractDpopAccessToken(headers: Readonly<Record<string, string>>): string | undefined {
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() !== "authorization") continue;
+    const match = /^DPoP\s+(\S+)$/i.exec(value.trim());
+    if (match?.[1]) return match[1];
+  }
+  return undefined;
+}
+
+function isSapAdeHealthPayload(payload: unknown): boolean {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return false;
+  const candidate = payload as Readonly<Record<string, unknown>>;
+  return candidate.ok === true && candidate.enabled === true;
+}
+
+export async function isSapAdeHealthResponse(response: Response | null): Promise<boolean> {
+  if (response === null || !response.ok) return false;
+  const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+  if (contentType.includes("text/html")) return false;
+  const payload = await response.json().catch(() => null);
+  return isSapAdeHealthPayload(payload);
+}
+
+export function selectSapEnvironment(input: SapEnvironmentSelectionInput): SapEnvironmentSelection {
+  const candidates: EnvironmentId[] = [];
+  const seen = new Set<EnvironmentId>();
+  const addCandidate = (environmentId: EnvironmentId | null) => {
+    if (environmentId === null || seen.has(environmentId)) return;
+    seen.add(environmentId);
+    candidates.push(environmentId);
+  };
+  addCandidate(input.explicitEnvironmentId);
+  for (const environmentId of input.preferredEnvironmentIds) {
+    addCandidate(environmentId);
+  }
+  const availabilityOf = (environmentId: EnvironmentId): SapAdeAvailability =>
+    input.availabilityByEnvironmentId.get(environmentId) ?? "disabled";
+  const enabledEnvironmentIds = candidates.filter((id) => availabilityOf(id) === "enabled");
+
+  if (input.explicitEnvironmentId !== null) {
+    const explicitAvailability = availabilityOf(input.explicitEnvironmentId);
+    if (explicitAvailability === "enabled") {
+      return {
+        environmentId: input.explicitEnvironmentId,
+        availability: "enabled",
+        enabledEnvironmentIds,
+      };
+    }
+    if (enabledEnvironmentIds.length > 0) {
+      return {
+        environmentId: enabledEnvironmentIds[0]!,
+        availability: "enabled",
+        enabledEnvironmentIds,
+      };
+    }
+    const anyChecking =
+      explicitAvailability === "checking" ||
+      candidates.some((id) => availabilityOf(id) === "checking");
+    return {
+      environmentId: input.explicitEnvironmentId,
+      availability: anyChecking ? "checking" : "disabled",
+      enabledEnvironmentIds,
+    };
+  }
+
+  if (enabledEnvironmentIds.length > 0) {
+    return {
+      environmentId: enabledEnvironmentIds[0]!,
+      availability: "enabled",
+      enabledEnvironmentIds,
+    };
+  }
+  const checkingEnvironmentId = candidates.find((id) => availabilityOf(id) === "checking") ?? null;
+  if (checkingEnvironmentId !== null) {
+    return {
+      environmentId: checkingEnvironmentId,
+      availability: "checking",
+      enabledEnvironmentIds,
+    };
+  }
+  return {
+    environmentId: candidates[0] ?? null,
+    availability: "disabled",
+    enabledEnvironmentIds,
+  };
+}
 
 export type SapSurfaceAction = {
   readonly label: string;
@@ -55,15 +158,39 @@ export type SapSurfaceAction = {
   readonly onClick: () => void;
 };
 
-const declaredAuthHeaders = Effect.fn("sapAde.authHeaders")(function* (input: {
+export const declaredAuthHeaders = Effect.fn("sapAde.authHeaders")(function* (input: {
   readonly prepared: NonNullable<ReturnType<typeof readPreparedConnection>>;
   readonly method: "GET" | "POST";
   readonly url: string;
+  readonly rejectedAccessToken?: string | undefined;
 }) {
-  const authorization = input.prepared.httpAuthorization;
+  let authorization = input.prepared.httpAuthorization;
   if (authorization === null) return {};
   if (authorization._tag === "Bearer") {
     return { Authorization: `Bearer ${authorization.token}` };
+  }
+  const remote = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
+  if (Option.isSome(remote)) {
+    const direct = authorization.directConnection;
+    const refreshed =
+      direct !== undefined
+        ? yield* remote.value
+            .authorizeDirectDpopHttp(direct, input.rejectedAccessToken)
+            .pipe(Effect.option)
+        : yield* remote.value
+            .authorizeDpopHttp({
+              expectedEnvironmentId: input.prepared.environmentId,
+              ...(input.rejectedAccessToken === undefined
+                ? {}
+                : { rejectedAccessToken: input.rejectedAccessToken }),
+            })
+            .pipe(
+              Effect.map((current) => current.httpAuthorization),
+              Effect.option,
+            );
+    if (Option.isSome(refreshed)) {
+      authorization = refreshed.value;
+    }
   }
   const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
   if (Option.isNone(signer)) return {};
@@ -84,6 +211,9 @@ const sapAdeHeadersCommand = createRuntimeCommand(connectionAtomRuntime, {
       prepared,
       method: input.method,
       url: input.url,
+      ...(input.rejectedAccessToken === undefined
+        ? {}
+        : { rejectedAccessToken: input.rejectedAccessToken }),
     });
   }),
 });
@@ -102,11 +232,17 @@ async function requestAuthHeaders(
   environmentId: EnvironmentId,
   method: "GET" | "POST",
   url: string,
+  rejectedAccessToken?: string,
 ): Promise<Record<string, string>> {
   const result = await runAtomCommand(
     appAtomRegistry,
     sapAdeHeadersCommand,
-    { environmentId, method, url },
+    {
+      environmentId,
+      method,
+      url,
+      ...(rejectedAccessToken === undefined ? {} : { rejectedAccessToken }),
+    },
     { reportFailure: false, reportDefect: false },
   );
   return result._tag === "Success" ? result.value : {};
@@ -172,7 +308,8 @@ const sapAdeConnectionAtom = Atom.family((environmentId: EnvironmentId) =>
       environmentId,
       httpBaseUrl,
       credentials: prepared.httpAuthorization === null ? "include" : "omit",
-      getAuthHeaders: (request) => requestAuthHeaders(environmentId, request.method, request.url),
+      getAuthHeaders: (request) =>
+        requestAuthHeaders(environmentId, request.method, request.url, request.rejectedAccessToken),
       getWsUrl: () => requestSapAdeWsUrl(environmentId, httpBaseUrl),
       getFocusedWorkspaceId: () => readSapActiveWorkspaceId(environmentId),
       getFocusedThreadId: () => readSapActiveThreadId(environmentId),
@@ -191,21 +328,54 @@ const sapAdeHealthAtom = Atom.family((environmentId: EnvironmentId) =>
         );
         if (prepared === null) return false;
         const url = `${prepared.httpBaseUrl.replace(/\/+$/, "")}/api/sap-ade/health`;
-        const headers = yield* declaredAuthHeaders({ prepared, method: "GET", url });
-        const response = yield* Effect.promise(() =>
+        const credentials: RequestCredentials =
+          prepared.httpAuthorization === null ? "include" : "omit";
+        let headers = yield* declaredAuthHeaders({ prepared, method: "GET", url });
+        let response = yield* Effect.promise(() =>
           // @effect-diagnostics-next-line globalFetchInEffect:off -- the availability probe targets the SAP endpoint, not the T3 HTTP API.
           fetch(url, {
-            credentials: prepared.httpAuthorization === null ? "include" : "omit",
-            headers,
+            credentials,
+            headers: { accept: "application/json", ...headers },
           }).catch(() => null),
         );
-        return response?.ok === true;
+        if (response?.status === 401) {
+          const rejectedAccessToken = extractDpopAccessToken(headers);
+          if (rejectedAccessToken !== undefined) {
+            const refreshed = yield* declaredAuthHeaders({
+              prepared,
+              method: "GET",
+              url,
+              rejectedAccessToken,
+            });
+            const refreshedToken = extractDpopAccessToken(refreshed);
+            if (refreshedToken !== undefined && refreshedToken !== rejectedAccessToken) {
+              headers = refreshed;
+              response = yield* Effect.promise(() =>
+                // @effect-diagnostics-next-line globalFetchInEffect:off -- retry once after refreshing an expired DPoP access token.
+                fetch(url, {
+                  credentials,
+                  headers: { accept: "application/json", ...headers },
+                }).catch(() => null),
+              );
+            }
+          }
+        }
+        return yield* Effect.promise(() => isSapAdeHealthResponse(response));
       }).pipe(Effect.orElseSucceed(() => false)),
     )
     .pipe(Atom.withLabel(`sap-ade-health:${environmentId}`)),
 );
 
+const sapAdeHealthListAtom = environmentAtomList("sap-ade-health-list", sapAdeHealthAtom);
+
 const EMPTY_HEALTH_ATOM = Atom.make(AsyncResult.initial<boolean>());
+
+function healthResultToAvailability(
+  result: AsyncResult.AsyncResult<boolean, unknown>,
+): SapAdeAvailability {
+  if (result.waiting) return "checking";
+  return result._tag === "Success" && result.value ? "enabled" : "disabled";
+}
 
 export function useSapActiveWorkspaceId(environmentId: EnvironmentId | null): string | null {
   return useAtomValue(
@@ -221,12 +391,82 @@ export function useSapAdeConnection(
   );
 }
 
-export function useSapAdeAvailability(environmentId: EnvironmentId | null): SapAdeAvailability {
+function useSapAdeAvailability(environmentId: EnvironmentId | null): SapAdeAvailability {
   const result = useAtomValue(
     environmentId === null ? EMPTY_HEALTH_ATOM : sapAdeHealthAtom(environmentId),
   );
-  if (result.waiting) return "checking";
-  return result._tag === "Success" && result.value ? "enabled" : "disabled";
+  return healthResultToAvailability(result);
+}
+
+function useResolvedSapEnvironment(input: {
+  readonly explicitEnvironmentId: EnvironmentId | null;
+  readonly preferredEnvironmentIds: ReadonlyArray<EnvironmentId | null>;
+}): SapEnvironmentSelection {
+  const { environments } = useEnvironments();
+  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+
+  const candidateIds: EnvironmentId[] = [];
+  const seen = new Set<EnvironmentId>();
+  const addId = (environmentId: EnvironmentId | null) => {
+    if (environmentId === null || seen.has(environmentId)) return;
+    seen.add(environmentId);
+    candidateIds.push(environmentId);
+  };
+  addId(input.explicitEnvironmentId);
+  addId(localEnvironmentId);
+  addId(primaryEnvironmentId);
+  for (const preferred of input.preferredEnvironmentIds) {
+    addId(preferred);
+  }
+  for (const environment of environments) {
+    if (environment.connection.phase === "connected") {
+      addId(environment.environmentId);
+    }
+  }
+  for (const environment of environments) {
+    addId(environment.environmentId);
+  }
+
+  const healthResults = useAtomValue(sapAdeHealthListAtom(environmentIdsKey(candidateIds)));
+  const availabilityByEnvironmentId = new Map<EnvironmentId, SapAdeAvailability>();
+  for (let index = 0; index < candidateIds.length; index += 1) {
+    const id = candidateIds[index]!;
+    const result = healthResults[index];
+    availabilityByEnvironmentId.set(
+      id,
+      result === undefined ? "disabled" : healthResultToAvailability(result),
+    );
+  }
+
+  return selectSapEnvironment({
+    explicitEnvironmentId: input.explicitEnvironmentId,
+    preferredEnvironmentIds: candidateIds,
+    availabilityByEnvironmentId,
+  });
+}
+
+export function useResolvedSapSettingsEnvironment(): SapEnvironmentSelection {
+  const settingsScope = useOptionalSettingsScope();
+  const explicitEnvironmentId =
+    settingsScope?.scope.kind === "environment"
+      ? (settingsScope.environment?.environmentId ?? null)
+      : null;
+  return useResolvedSapEnvironment({
+    explicitEnvironmentId,
+    preferredEnvironmentIds: [
+      settingsScope?.environment?.environmentId ?? null,
+      ...(settingsScope?.connectedEnvironments.map((environment) => environment.environmentId) ??
+        []),
+    ],
+  });
+}
+
+export function useResolvedSapDefaultEnvironment(): SapEnvironmentSelection {
+  return useResolvedSapEnvironment({
+    explicitEnvironmentId: null,
+    preferredEnvironmentIds: [],
+  });
 }
 
 export function notifySap(notification: SapUiNotification): void {
@@ -261,21 +501,43 @@ async function resolveSapWorkspaceId(
   threadId: string | undefined,
 ): Promise<string | null> {
   const url = `${connection.httpBaseUrl}/api/sap-ade/rpc/sap.context`;
-  const headers = (await connection.getAuthHeaders?.({ method: "POST", url })) ?? {};
-  const response = await fetch(url, {
+  const body = JSON.stringify({
+    params: { workspaceRoot, threadId },
+    caller: {
+      surface: "panel",
+      contributionId: "sap",
+      workspaceId: workspaceRoot,
+      threadId,
+    },
+  });
+  let headers = (await connection.getAuthHeaders?.({ method: "POST", url })) ?? {};
+  let response = await fetch(url, {
     method: "POST",
     ...(connection.credentials === undefined ? {} : { credentials: connection.credentials }),
-    headers: { "content-type": "application/json", ...headers },
-    body: JSON.stringify({
-      params: { workspaceRoot, threadId },
-      caller: {
-        surface: "panel",
-        contributionId: "sap",
-        workspaceId: workspaceRoot,
-        threadId,
-      },
-    }),
+    headers: { "content-type": "application/json", accept: "application/json", ...headers },
+    body,
   }).catch(() => null);
+  if (response?.status === 401) {
+    const rejectedAccessToken = extractDpopAccessToken(headers);
+    if (rejectedAccessToken !== undefined) {
+      const refreshed =
+        (await connection.getAuthHeaders?.({
+          method: "POST",
+          url,
+          rejectedAccessToken,
+        })) ?? {};
+      const refreshedToken = extractDpopAccessToken(refreshed);
+      if (refreshedToken !== undefined && refreshedToken !== rejectedAccessToken) {
+        headers = refreshed;
+        response = await fetch(url, {
+          method: "POST",
+          ...(connection.credentials === undefined ? {} : { credentials: connection.credentials }),
+          headers: { "content-type": "application/json", accept: "application/json", ...headers },
+          body,
+        }).catch(() => null);
+      }
+    }
+  }
   if (response?.ok !== true) return null;
   const envelope = (await response.json().catch(() => null)) as {
     readonly ok?: boolean;
@@ -500,10 +762,7 @@ export function SapSettingsNavSlot(props: {
   readonly activePath: string;
   readonly compactSearchOpen: boolean;
 }) {
-  const settingsEnvironmentId = useOptionalSettingsScope()?.environment?.environmentId ?? null;
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const environmentId = settingsEnvironmentId ?? primaryEnvironmentId;
-  const availability = useSapAdeAvailability(environmentId);
+  const { availability } = useResolvedSapSettingsEnvironment();
   const navigate = useNavigate();
   if (availability !== "enabled") return null;
   const isActive = props.activePath === "/settings/sap";
