@@ -1,3 +1,4 @@
+import type { SapAdeMcpRoleProfile } from "@sap-ade/core";
 import type { McpServerConfig, McpServers, ProjectId, ServerSettings } from "@t3tools/contracts";
 import { resolveProjectSettings as resolveBaseProjectSettings } from "@t3tools/shared/projectSettings";
 
@@ -5,6 +6,7 @@ import { resolveProjectSettings as resolveBaseProjectSettings } from "@t3tools/s
 export const SAP_ADE_MCP_SERVER_NAME = "sap-ade";
 export const SAP_ADE_MCP_URL_VARIABLE = "SAP_ADE_MCP_URL";
 export const SAP_ADE_MCP_TOKEN_VARIABLE = "SAP_ADE_MCP_TOKEN";
+export const SAP_ADE_MCP_ROLE_PROFILE_VARIABLE = "SAP_ADE_MCP_ROLE_PROFILE";
 export const SAP_ADE_PROJECT_ID_VARIABLE = "SAP_ADE_PROJECT_ID";
 export const SAP_ADE_THREAD_ID_VARIABLE = "T3CODE_THREAD_ID";
 export const SAP_ADE_ELECTRON_RUN_AS_NODE_VARIABLE = "ELECTRON_RUN_AS_NODE";
@@ -23,6 +25,8 @@ export interface SapAdeMcpBridgeDescriptor {
   readonly scriptPath: string;
   /** Packaged Electron runs the bridge with its own binary, which needs ELECTRON_RUN_AS_NODE. */
   readonly electronRunAsNode?: boolean | undefined;
+  /** Optional default MCP tool role profile propagated to spawned stdio bridge sessions. */
+  readonly roleProfile?: SapAdeMcpRoleProfile | undefined;
 }
 
 let activeBridge: SapAdeMcpBridgeDescriptor | undefined;
@@ -45,30 +49,43 @@ export const isSapAdeMcpEnabled = (): boolean => agentMcpEnabled;
 export const sapAdeMcpServerConfig = (
   bridge: SapAdeMcpBridgeDescriptor,
   projectId?: ProjectId | null,
-): McpServerConfig => ({
-  enabled: true,
-  transport: {
-    type: "stdio",
-    command: bridge.nodeCommand,
-    args: [bridge.scriptPath],
-    env: [
-      { name: SAP_ADE_MCP_URL_VARIABLE, value: bridge.url, sensitive: false },
-      { name: SAP_ADE_MCP_TOKEN_VARIABLE, value: bridge.token, sensitive: true },
-      ...(bridge.electronRunAsNode === true
-        ? [
-            {
-              name: SAP_ADE_ELECTRON_RUN_AS_NODE_VARIABLE,
-              value: "1",
-              sensitive: false,
-            },
-          ]
-        : []),
-      ...(projectId === undefined || projectId === null
-        ? []
-        : [{ name: SAP_ADE_PROJECT_ID_VARIABLE, value: projectId, sensitive: false }]),
-    ],
-  },
-});
+  roleProfile?: SapAdeMcpRoleProfile,
+): McpServerConfig => {
+  const effectiveProfile = roleProfile ?? bridge.roleProfile;
+  return {
+    enabled: true,
+    transport: {
+      type: "stdio",
+      command: bridge.nodeCommand,
+      args: [bridge.scriptPath],
+      env: [
+        { name: SAP_ADE_MCP_URL_VARIABLE, value: bridge.url, sensitive: false },
+        { name: SAP_ADE_MCP_TOKEN_VARIABLE, value: bridge.token, sensitive: true },
+        ...(bridge.electronRunAsNode === true
+          ? [
+              {
+                name: SAP_ADE_ELECTRON_RUN_AS_NODE_VARIABLE,
+                value: "1",
+                sensitive: false,
+              },
+            ]
+          : []),
+        ...(effectiveProfile !== undefined && effectiveProfile !== "full"
+          ? [
+              {
+                name: SAP_ADE_MCP_ROLE_PROFILE_VARIABLE,
+                value: effectiveProfile,
+                sensitive: false,
+              },
+            ]
+          : []),
+        ...(projectId === undefined || projectId === null
+          ? []
+          : [{ name: SAP_ADE_PROJECT_ID_VARIABLE, value: projectId, sensitive: false }]),
+      ],
+    },
+  };
+};
 
 /**
  * Adds the `sap-ade` server to every provider session while the feature and the user's
@@ -78,12 +95,13 @@ export const sapAdeMcpServerConfig = (
 export function withSapAdeMcpServers(
   servers: McpServers,
   projectId?: ProjectId | null,
+  roleProfile?: SapAdeMcpRoleProfile,
 ): McpServers {
   if (!agentMcpEnabled || activeBridge === undefined) return servers;
   if (Object.hasOwn(servers, SAP_ADE_MCP_SERVER_NAME)) return servers;
   return {
     ...servers,
-    [SAP_ADE_MCP_SERVER_NAME]: sapAdeMcpServerConfig(activeBridge, projectId),
+    [SAP_ADE_MCP_SERVER_NAME]: sapAdeMcpServerConfig(activeBridge, projectId, roleProfile),
   };
 }
 

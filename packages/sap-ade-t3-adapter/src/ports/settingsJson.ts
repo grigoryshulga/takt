@@ -3,18 +3,26 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import type { SettingsPort } from "@sap-ade/core/ports";
+import type { SapAdeMcpRoleProfile, SettingsPort } from "@sap-ade/core/ports";
+
+import { DEFAULT_SAP_ADE_MCP_ROLE_PROFILE, parseSapAdeMcpRoleProfile } from "../mcpToolCatalog.ts";
+
+export const SAP_ADE_DEFAULT_MCP_SPILL_THRESHOLD_BYTES = 8 * 1024;
 
 export const SAP_ADE_SETTINGS_DEFAULTS = {
   agentMcp: true,
   allowUnprotectedFileSecrets: false,
   executable: "",
+  mcpRoleProfile: DEFAULT_SAP_ADE_MCP_ROLE_PROFILE as SapAdeMcpRoleProfile,
+  mcpSpillThresholdBytes: SAP_ADE_DEFAULT_MCP_SPILL_THRESHOLD_BYTES as number,
 } as const;
 
 export interface SapAdeSettingsValues {
   agentMcp: boolean;
   allowUnprotectedFileSecrets: boolean;
   executable: string;
+  mcpRoleProfile: SapAdeMcpRoleProfile;
+  mcpSpillThresholdBytes: number;
 }
 
 export interface SapAdeSettingsPort extends SettingsPort {
@@ -31,6 +39,12 @@ export interface SapAdeSettingsPortOptions {
 const sanitize = (raw: unknown, defaults: SapAdeSettingsValues): SapAdeSettingsValues => {
   if (typeof raw !== "object" || raw === null) return { ...defaults };
   const record = raw as Record<string, unknown>;
+  const parsedProfile = parseSapAdeMcpRoleProfile(record.mcpRoleProfile);
+  const rawThreshold = record.mcpSpillThresholdBytes;
+  const mcpSpillThresholdBytes =
+    typeof rawThreshold === "number" && Number.isFinite(rawThreshold) && rawThreshold >= 0
+      ? Math.floor(rawThreshold)
+      : defaults.mcpSpillThresholdBytes;
   return {
     agentMcp: typeof record.agentMcp === "boolean" ? record.agentMcp : defaults.agentMcp,
     allowUnprotectedFileSecrets:
@@ -38,6 +52,8 @@ const sanitize = (raw: unknown, defaults: SapAdeSettingsValues): SapAdeSettingsV
         ? record.allowUnprotectedFileSecrets
         : defaults.allowUnprotectedFileSecrets,
     executable: typeof record.executable === "string" ? record.executable : defaults.executable,
+    mcpRoleProfile: parsedProfile ?? defaults.mcpRoleProfile,
+    mcpSpillThresholdBytes,
   };
 };
 

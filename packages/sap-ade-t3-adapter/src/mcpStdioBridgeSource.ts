@@ -12,6 +12,7 @@ const baseUrl = NodeProcess.env.SAP_ADE_MCP_URL || "";
 const token = NodeProcess.env.SAP_ADE_MCP_TOKEN || "";
 const worktreeRoot = NodeFS.realpathSync.native(NodeProcess.cwd());
 const threadId = NodeProcess.env.T3CODE_THREAD_ID || "";
+const roleProfile = (NodeProcess.env.SAP_ADE_MCP_ROLE_PROFILE || "").trim();
 
 if (!baseUrl || !token) {
   NodeProcess.stderr.write("SAP ADE MCP bridge: SAP_ADE_MCP_URL and SAP_ADE_MCP_TOKEN are required.\n");
@@ -23,6 +24,7 @@ const headers = {
   "content-type": "application/json",
   "x-sap-ade-worktree-root": worktreeRoot,
   ...(threadId ? { "x-sap-ade-thread-id": threadId } : {}),
+  ...(roleProfile ? { "x-sap-ade-mcp-profile": roleProfile } : {}),
 };
 
 const post = (body) =>

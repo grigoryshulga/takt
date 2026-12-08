@@ -1,8 +1,21 @@
 import { customerName, methodIdentifier } from '../abap/abap-names.mjs'
 import { DEFAULT_CORE_CONFIG } from '../config.mjs'
+import {
+  buildSpillPreviewText, buildSpillSapUri, cleanupContextDirectory, DEFAULT_CONTEXT_DIRECTORY,
+  DEFAULT_CONTEXT_MAX_AGE_MS, DEFAULT_CONTEXT_MAX_FILES, DEFAULT_CONTEXT_SPILL_THRESHOLD_BYTES,
+  DEFAULT_PREVIEW_MAX_CHARS, DEFAULT_PREVIEW_MAX_LINES, extractSpillMetadata, isSpilledMcpResult,
+  pruneContextArtifacts, resolveSpillThresholdBytes, spillMcpPayload, withContextSpilling
+} from './context-spill.mjs'
 import { oversizedRequest, requestFrames } from './ipc/stdio-launcher.mjs'
 import { startUnixSocket } from './ipc/socket.mjs'
 import { startWindowsPipe } from './ipc/windows-pipe.mjs'
+
+export {
+  buildSpillPreviewText, buildSpillSapUri, cleanupContextDirectory, DEFAULT_CONTEXT_DIRECTORY,
+  DEFAULT_CONTEXT_MAX_AGE_MS, DEFAULT_CONTEXT_MAX_FILES, DEFAULT_CONTEXT_SPILL_THRESHOLD_BYTES,
+  DEFAULT_PREVIEW_MAX_CHARS, DEFAULT_PREVIEW_MAX_LINES, extractSpillMetadata, isSpilledMcpResult,
+  pruneContextArtifacts, resolveSpillThresholdBytes, spillMcpPayload, withContextSpilling
+}
 
 const protocols = new Set(['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'])
 const maxFrameBytes = 1_048_576
@@ -125,16 +138,105 @@ const tools = new Map([
 
 export const agentToolNames = [...tools.keys()]
 
+export const DEFAULT_MCP_ROLE_PROFILE = 'full'
+export const MCP_ROLE_PROFILES = Object.freeze(['full', 'read-only', 'abap-author', 'cts-ops'])
+
+export const MCP_ROLE_PROFILE_TOOLS = Object.freeze({
+  full: Object.freeze([...tools.keys()]),
+  'read-only': Object.freeze(
+    [...tools.values()].filter((entry) => entry.annotations?.readOnlyHint === true).map((entry) => entry.name)
+  ),
+  'abap-author': Object.freeze([
+    'sap_task_context',
+    'sap_search',
+    'sap_read_source',
+    'sap_checkout',
+    'sap_check',
+    'sap_request_approval',
+    'sap_review_status',
+    'sap_operation_status',
+    'sap_run_unit_tests',
+    'sap_table_definition',
+    'sap_table_data',
+    'sap_where_used',
+    'sap_definition',
+    'sap_source_search',
+    'sap_outline',
+    'sap_class_overview',
+    'sap_propose_local_changes',
+    'sap_format'
+  ]),
+  'cts-ops': Object.freeze([
+    'sap_task_context',
+    'sap_search',
+    'sap_bind_transport',
+    'sap_request_transport',
+    'sap_transport_status',
+    'sap_review_status',
+    'sap_operations_catalog',
+    'sap_operation_read',
+    'sap_operation_propose',
+    'sap_operation_status',
+    'sap_table_definition',
+    'sap_propose_publish_batch'
+  ])
+})
+
+const profileToolSets = new Map(
+  MCP_ROLE_PROFILES.map((profile) => [profile, new Set(MCP_ROLE_PROFILE_TOOLS[profile])])
+)
+
+export function parseMcpRoleProfile(value) {
+  if (typeof value !== 'string') return null
+  const normalized = value.trim().toLowerCase()
+  return profileToolSets.has(normalized) ? normalized : null
+}
+
+export function isMcpRoleProfile(value) {
+  return parseMcpRoleProfile(value) !== null
+}
+
+export function normalizeMcpRoleProfile(value, fallback = DEFAULT_MCP_ROLE_PROFILE) {
+  if (value === undefined || value === null) return fallback
+  if (typeof value === 'string' && value.trim().length === 0) return fallback
+  const parsed = parseMcpRoleProfile(value)
+  if (!parsed) {
+    throw new Error(
+      `Unsupported SAP ADE MCP role profile: ${String(value)}. Expected one of: ${MCP_ROLE_PROFILES.join(', ')}.`
+    )
+  }
+  return parsed
+}
+
+export function isToolAllowedInProfile(name, profile = DEFAULT_MCP_ROLE_PROFILE) {
+  const normalized = normalizeMcpRoleProfile(profile)
+  if (normalized === 'full') return true
+  return profileToolSets.get(normalized)?.has(name) === true
+}
+
+export function filterAgentToolsByProfile(definitions, profile = DEFAULT_MCP_ROLE_PROFILE) {
+  const normalized = normalizeMcpRoleProfile(profile)
+  if (normalized === 'full') return [...definitions]
+  const allowed = profileToolSets.get(normalized)
+  return definitions.filter((entry) => allowed?.has(entry?.name))
+}
+
 // Transport-agnostic access to the exact JSON schemas the MCP server exposes.
-export function listAgentTools() {
-  return structuredClone([...tools.values()])
+export function listAgentTools(options) {
+  const profile = typeof options === 'string'
+    ? options
+    : options?.roleProfile ?? (typeof options?.profile === 'string' ? options.profile : undefined)
+  const filtered = filterAgentToolsByProfile([...tools.values()], profile)
+  return structuredClone(filtered)
 }
 
 export const agentToolDefinitions = Object.freeze([...tools.values()])
 
-export function agentToolMatches(name, args) {
+export function agentToolMatches(name, args, options = {}) {
   const entry = tools.get(name)
-  return Boolean(entry) && argumentsMatch(args, entry.inputSchema)
+  if (!entry) return false
+  if (options?.profile !== undefined && !isToolAllowedInProfile(name, options.profile)) return false
+  return argumentsMatch(args, entry.inputSchema)
 }
 
 function ruleMatches(value, rule) {
@@ -171,7 +273,8 @@ export function resultContent(value, isError = false) {
 // One JSON-RPC request in, one response out. HTTP/SSE adapters can reuse the
 // exact validation, response budget and result envelope without a socket.
 export async function handleAgentMcpRequest(request, {
-  scope, call, timeoutMs = () => 15_000, signal, serverName = 'sap-ade-worktrees'
+  scope, call, timeoutMs = () => 15_000, signal, serverName = 'sap-ade-worktrees',
+  profile = DEFAULT_MCP_ROLE_PROFILE, contextSpill
 } = {}) {
   const { id, method, params } = request ?? {}
   if (request?.jsonrpc !== '2.0' || typeof method !== 'string' ||
@@ -190,13 +293,26 @@ export async function handleAgentMcpRequest(request, {
     } }
   }
   if (method === 'ping') return { jsonrpc: '2.0', id, result: {} }
-  if (method === 'tools/list') return { jsonrpc: '2.0', id, result: { tools: listAgentTools() } }
+  let activeProfile
+  try {
+    const rawProfile = typeof profile === 'function' ? await profile(scope) : profile
+    activeProfile = normalizeMcpRoleProfile(rawProfile)
+  } catch (cause) {
+    return { jsonrpc: '2.0', id, error: { code: -32602, message: cause instanceof Error ? cause.message : 'Invalid MCP role profile' } }
+  }
+  if (method === 'tools/list') return { jsonrpc: '2.0', id, result: { tools: listAgentTools({ profile: activeProfile }) } }
   if (method !== 'tools/call') return { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } }
   const entry = tools.get(params?.name)
   const args = params?.arguments === undefined ? {} : params.arguments
   if (!entry || !argumentsMatch(args, entry.inputSchema)) {
     return { jsonrpc: '2.0', id, error: { code: -32602, message: 'Unknown tool or invalid arguments' } }
   }
+  if (!isToolAllowedInProfile(entry.name, activeProfile)) {
+    return { jsonrpc: '2.0', id, error: { code: -32602, message: `Tool ${entry.name} is not available in the ${activeProfile} MCP profile` } }
+  }
+  const invoke = contextSpill === false
+    ? call
+    : withContextSpilling(call, contextSpill && typeof contextSpill === 'object' ? contextSpill : {})
   const controller = new AbortController()
   const cancelled = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal
   try {
@@ -205,7 +321,7 @@ export async function handleAgentMcpRequest(request, {
     const budget = Math.max(125_000, adapterTimeout * 4 + 15_000)
     const limited = AbortSignal.any([cancelled, AbortSignal.timeout(budget)])
     limited.throwIfAborted()
-    return { jsonrpc: '2.0', id, result: resultContent(await call(scope, entry.name, args, limited)) }
+    return { jsonrpc: '2.0', id, result: resultContent(await invoke(scope, entry.name, args, limited)) }
   } catch (cause) {
     return { jsonrpc: '2.0', id, result: resultContent(
       cause instanceof Error ? cause.message : 'SAP Worktrees operation failed.', true) }
@@ -226,11 +342,25 @@ async function waitFor(action, signal) {
   }
 }
 
-function serve(socket, { open, call, timeoutMs = () => 15_000 }, serverName) {
+function serve(socket, { open, call, timeoutMs = () => 15_000, roleProfile }, serverName, config = DEFAULT_CORE_CONFIG) {
   const queue = new Map()
   const closed = new AbortController()
+  const invoke = withContextSpilling(call, {
+    contextDirectory: config?.contextDirectory ?? DEFAULT_CONTEXT_DIRECTORY,
+    thresholdBytes: config?.contextSpillThresholdBytes,
+    maxFiles: config?.contextSpillMaxFiles,
+    maxAgeMs: config?.contextSpillMaxAgeMs
+  })
   let binding
+  let sessionProfile
   let protocol
+  const resolveSessionProfile = async (scope) => {
+    const candidate = sessionProfile ??
+      (typeof roleProfile === 'function' ? await roleProfile(scope) : undefined) ??
+      process.env.SAP_ADE_MCP_ROLE_PROFILE ??
+      config?.mcpRoleProfile
+    return normalizeMcpRoleProfile(candidate)
+  }
   const frame = (message) => `${JSON.stringify(message)}\n`
   const reply = (id, value) => {
     if (socket.destroyed) return
@@ -278,6 +408,10 @@ function serve(socket, { open, call, timeoutMs = () => 15_000 }, serverName) {
     }
     if (!binding) {
       if (typeof message?.worktree !== 'string' || message.worktree.length > 4096) return socket.destroy()
+      if (message.profile !== undefined) {
+        if (typeof message.profile !== 'string' || !isMcpRoleProfile(message.profile)) return socket.destroy()
+        sessionProfile = parseMcpRoleProfile(message.profile)
+      }
       binding = Promise.resolve().then(() => open(message.worktree)).then(
         (scope) => ({ scope }), (cause) => ({ error: cause.message }))
       return
@@ -302,7 +436,15 @@ function serve(socket, { open, call, timeoutMs = () => 15_000 }, serverName) {
     }
     if (method === 'ping') return reply(id, { result: {} })
     if (!protocol) return error(id, -32002, 'Server is not initialized')
-    if (method === 'tools/list') return reply(id, { result: { tools: [...tools.values()] } })
+    if (method === 'tools/list') {
+      try {
+        const session = await binding
+        const activeProfile = await resolveSessionProfile(session?.scope)
+        return reply(id, { result: { tools: listAgentTools({ profile: activeProfile }) } })
+      } catch (cause) {
+        return error(id, -32602, cause instanceof Error ? cause.message : 'Invalid MCP role profile')
+      }
+    }
     if (method !== 'tools/call') return error(id, -32601, 'Method not found')
     const entry = tools.get(params?.name)
     const args = params?.arguments === undefined ? {} : params.arguments
@@ -315,11 +457,15 @@ function serve(socket, { open, call, timeoutMs = () => 15_000 }, serverName) {
       const setup = AbortSignal.any([cancelled, AbortSignal.timeout(10_000)])
       const session = await waitFor(() => binding, setup)
       if (session.error) throw new Error(session.error)
+      const activeProfile = await waitFor(() => resolveSessionProfile(session.scope), setup)
+      if (!isToolAllowedInProfile(entry.name, activeProfile)) {
+        return error(id, -32602, `Tool ${entry.name} is not available in the ${activeProfile} MCP profile`)
+      }
       const adapterTimeout = await waitFor(() => timeoutMs(session.scope), setup)
       const budget = Math.max(125_000, adapterTimeout * 4 + 15_000)
       const signal = AbortSignal.any([cancelled, AbortSignal.timeout(budget)])
       signal.throwIfAborted()
-      const value = await call(session.scope, entry.name, args, signal)
+      const value = await invoke(session.scope, entry.name, args, signal)
       reply(id, { result: resultContent(value) })
     } catch (cause) {
       reply(id, { result: resultContent(cause instanceof Error ? cause.message : 'SAP Worktrees operation failed.', true) })
@@ -331,7 +477,7 @@ function serve(socket, { open, call, timeoutMs = () => 15_000 }, serverName) {
 
 async function startAgentMcp(actions, directory, config, launcher, onFailure = () => {}) {
   const listen = process.platform === 'win32' ? startWindowsPipe : startUnixSocket
-  return listen((socket) => serve(socket, actions, config.mcpServerName),
+  return listen((socket) => serve(socket, actions, config.mcpServerName, config),
     process.platform === 'win32'
       ? { onFailure, pipeFlag: config.mcpWindowsPipeFlag, config }
       : { directory: directory ?? config.mcpDirectory ?? `/tmp/${config.mcpUnixDirPrefix}-${process.getuid()}`,

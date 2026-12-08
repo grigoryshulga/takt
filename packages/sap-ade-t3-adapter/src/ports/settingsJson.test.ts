@@ -29,6 +29,8 @@ describe("SAP ADE settings port", () => {
     expect(await port.get("agentMcp")).toBe(true);
     expect(await port.get("allowUnprotectedFileSecrets")).toBe(false);
     expect(await port.get("executable")).toBe("");
+    expect(await port.get("mcpRoleProfile")).toBe("full");
+    expect(await port.get("mcpSpillThresholdBytes")).toBe(8192);
     expect(await port.get("unknown")).toBeUndefined();
   });
 
@@ -48,6 +50,8 @@ describe("SAP ADE settings port", () => {
       agentMcp: true,
       allowUnprotectedFileSecrets: false,
       executable: "",
+      mcpRoleProfile: "full",
+      mcpSpillThresholdBytes: 8192,
     });
     expect(await port.getAll()).toEqual(port.values);
   });
@@ -87,6 +91,21 @@ describe("SAP ADE settings port", () => {
       agentMcp: true,
       allowUnprotectedFileSecrets: false,
       executable: "",
+      mcpRoleProfile: "full",
+      mcpSpillThresholdBytes: 8192,
     });
+  });
+
+  it("sanitizes mcpRoleProfile and mcpSpillThresholdBytes values", async () => {
+    const port = makePort();
+    await port.set("mcpRoleProfile", "READ-ONLY");
+    await port.set("mcpSpillThresholdBytes", 4096);
+    expect(port.values.mcpRoleProfile).toBe("read-only");
+    expect(port.values.mcpSpillThresholdBytes).toBe(4096);
+
+    await port.set("mcpRoleProfile", "invalid-role");
+    await port.set("mcpSpillThresholdBytes", -10);
+    expect(port.values.mcpRoleProfile).toBe("full");
+    expect(port.values.mcpSpillThresholdBytes).toBe(8192);
   });
 });

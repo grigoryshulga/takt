@@ -1,6 +1,16 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Host ports are plain Node boundaries; Effect services wrap them at the HTTP seam.
-import type { SapAdeCoreInstance, SapAdeCoreOptions } from "@sap-ade/core";
-import { createSapAdeCore, loadSapAdeAgentToolCatalog } from "@sap-ade/core";
+import type {
+  CorePathsConfig,
+  SapAdeCoreInstance,
+  SapAdeCoreOptions,
+  SapAdeMcpRoleProfile,
+} from "@sap-ade/core";
+import {
+  createSapAdeCore,
+  loadSapAdeAgentToolCatalog,
+  resolveSapAdeSpillThresholdBytes,
+  spillSapAdeMcpPayload,
+} from "@sap-ade/core";
 import type { RpcCaller, SecretStorePort } from "@sap-ade/core/ports";
 import { AuthOrchestrationOperateScope, type ProjectId, type ThreadId } from "@t3tools/contracts";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -32,7 +42,13 @@ import {
   setSapAdeMcpEnabled,
   type SapAdeMcpBridgeDescriptor,
 } from "./mcpSeam.ts";
-import { SAP_ADE_AGENT_TOOLS } from "./mcpToolCatalog.ts";
+import {
+  SAP_ADE_AGENT_TOOLS,
+  filterSapAdeAgentTools,
+  isSapAdeToolAllowedInProfile,
+  parseSapAdeMcpRoleProfile,
+  resolveSapAdeMcpRoleProfile,
+} from "./mcpToolCatalog.ts";
 import {
   collectSapBindingsSummary,
   transportMetaKey,
@@ -102,6 +118,10 @@ export type SapAdeCoreFactory = (options: SapAdeCoreOptions) => SapAdeCoreInstan
 export interface SapAdeHttpLayerOptions {
   /** Tests use a short interval; production keeps the 25 second keepalive. */
   readonly wsPingIntervalMs?: number;
+  /** Optional default MCP tool role profile (`full`, `read-only`, `abap-author`, `cts-ops`). */
+  readonly mcpRoleProfile?: SapAdeMcpRoleProfile | undefined;
+  /** Optional MCP context-spilling threshold in bytes (`0` or `false` disables spilling). */
+  readonly mcpSpillThresholdBytes?: number | boolean | null | undefined;
 }
 
 interface SapAdePushEvent {
@@ -139,6 +159,9 @@ export interface SapAdeRuntime {
   readonly storage: SapAdeSqliteStorage;
   readonly workspace: SapAdeWorkspacePort;
   readonly sidecar: SapAdeSidecarResolution;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly mcpRoleProfile?: SapAdeMcpRoleProfile | undefined;
+  readonly mcpSpillThresholdBytes?: number | boolean | null | undefined;
 }
 
 const isSapAdeEnabled = (flags: FeatureFlags.FeatureFlagValues): boolean =>
@@ -253,7 +276,25 @@ const adapterBinDirFor = (
     : undefined;
 };
 
-const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (factory: SapAdeCoreFactory) {
+const resolveRuntimeSpillThreshold = (
+  override: number | boolean | null | undefined,
+  settingsValue: number,
+  env: Readonly<Record<string, string | undefined>>,
+): number => {
+  if (override !== undefined) return resolveSapAdeSpillThresholdBytes(override, {});
+  if (
+    typeof env.SAP_ADE_MCP_SPILL_THRESHOLD_BYTES === "string" &&
+    env.SAP_ADE_MCP_SPILL_THRESHOLD_BYTES.trim().length > 0
+  ) {
+    return resolveSapAdeSpillThresholdBytes(undefined, env);
+  }
+  return resolveSapAdeSpillThresholdBytes(settingsValue, {});
+};
+
+const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
+  factory: SapAdeCoreFactory,
+  options: SapAdeHttpLayerOptions = {},
+) {
   const host = yield* SapAdeHostServices;
   const platform = yield* HostProcess.Platform;
   const arch = yield* HostProcess.Architecture;
@@ -364,6 +405,14 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (factory: SapAdeCo
     }),
   );
 
+  const envMcpRoleProfile = parseSapAdeMcpRoleProfile(env.SAP_ADE_MCP_ROLE_PROFILE) ?? undefined;
+  const configuredMcpRoleProfile =
+    options.mcpRoleProfile !== undefined
+      ? resolveSapAdeMcpRoleProfile(options.mcpRoleProfile)
+      : envMcpRoleProfile;
+  const effectiveRoleProfile = (): SapAdeMcpRoleProfile =>
+    configuredMcpRoleProfile ?? settings.values.mcpRoleProfile;
+
   const sidecar = resolveSapAdeSidecar({
     platform,
     arch,
@@ -372,12 +421,22 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (factory: SapAdeCo
     ...(host.resourcesPath === undefined ? {} : { resourcesPath: host.resourcesPath }),
   });
   const adapterBinDir = adapterBinDirFor(sidecar, platform, arch, settings.values.executable);
+  const initialSpillThresholdBytes = resolveRuntimeSpillThreshold(
+    options.mcpSpillThresholdBytes,
+    settings.values.mcpSpillThresholdBytes,
+    env,
+  );
+  const coreConfig: Partial<CorePathsConfig> = {
+    ...(adapterBinDir === undefined ? {} : { adapterBinDir }),
+    mcpRoleProfile: effectiveRoleProfile(),
+    contextSpillThresholdBytes: initialSpillThresholdBytes,
+  };
 
   const core = yield* Effect.acquireRelease(
     Effect.gen(function* () {
       const created = factory({
         ports: { storage, secrets, settings, workspace, ui: ui.port, events, editor },
-        ...(adapterBinDir === undefined ? {} : { config: { adapterBinDir } }),
+        config: coreConfig,
       });
       yield* Effect.promise(() => Promise.resolve(created.ready));
       return created;
@@ -546,20 +605,29 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (factory: SapAdeCo
       reason: port === 0 ? "port-zero" : "no-http-server",
     });
   }
-  const bridge: SapAdeMcpBridgeDescriptor = {
-    url: `http://127.0.0.1:${port ?? 0}${SAP_ADE_MCP_PATH}`,
-    token: bridgeToken,
-    nodeCommand: executablePath,
-    scriptPath: bridgeScriptPath,
-    electronRunAsNode: host.mode === "desktop",
+  const buildBridge = (): SapAdeMcpBridgeDescriptor => {
+    const profile = effectiveRoleProfile();
+    return {
+      url: `http://127.0.0.1:${port ?? 0}${SAP_ADE_MCP_PATH}`,
+      token: bridgeToken,
+      nodeCommand: executablePath,
+      scriptPath: bridgeScriptPath,
+      electronRunAsNode: host.mode === "desktop",
+      ...(profile === "full" ? {} : { roleProfile: profile }),
+    };
   };
+  const bridge: SapAdeMcpBridgeDescriptor = buildBridge();
   yield* Effect.acquireRelease(
     Effect.sync(() => {
       registerActiveSapAdeMcpBridge(bridge);
-      return bridge;
+      const unsubscribeProfile = settings.onDidChange(({ key }) => {
+        if (key === "mcpRoleProfile") registerActiveSapAdeMcpBridge(buildBridge());
+      });
+      return unsubscribeProfile;
     }),
-    () =>
+    (unsubscribeProfile) =>
       Effect.sync(() => {
+        unsubscribeProfile();
         registerActiveSapAdeMcpBridge(undefined);
       }),
   );
@@ -578,6 +646,11 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (factory: SapAdeCo
     storage,
     workspace,
     sidecar,
+    env,
+    ...(configuredMcpRoleProfile === undefined ? {} : { mcpRoleProfile: configuredMcpRoleProfile }),
+    ...(options.mcpSpillThresholdBytes === undefined
+      ? {}
+      : { mcpSpillThresholdBytes: options.mcpSpillThresholdBytes }),
   };
   return runtime;
 });
@@ -1189,6 +1262,7 @@ const websocketRoute = <const Path extends `/${string}`>(
 interface SapAdeMcpIdentity {
   readonly worktreeRoot: string;
   readonly threadId?: string | undefined;
+  readonly roleProfile?: SapAdeMcpRoleProfile | undefined;
 }
 
 type SapAdeMcpIdentityOutcome =
@@ -1279,14 +1353,23 @@ const mcpResultContent = (value: unknown, isError = false): Record<string, unkno
 const resolveMcpToolCatalog = async (
   runtime: SapAdeRuntime,
   scope: unknown,
-): Promise<ReadonlyArray<unknown>> => {
+  roleProfile: SapAdeMcpRoleProfile,
+): Promise<ReadonlyArray<{ readonly name: string }>> => {
   if (runtime.core.agentMcp.listTools !== undefined) {
-    const tools = await runtime.core.agentMcp.listTools(scope);
-    if (tools.length > 0) return tools;
+    const tools = await runtime.core.agentMcp.listTools(
+      roleProfile === "full" ? scope : { roleProfile },
+    );
+    if (tools.length > 0) return tools as ReadonlyArray<{ readonly name: string }>;
   }
-  const vendorTools = await loadSapAdeAgentToolCatalog().catch(() => null);
+  const vendorTools = await loadSapAdeAgentToolCatalog(roleProfile).catch(() => null);
   return vendorTools !== null && vendorTools.length > 0 ? vendorTools : SAP_ADE_AGENT_TOOLS;
 };
+
+const resolveRequestMcpRoleProfile = (
+  runtime: SapAdeRuntime,
+  identity: SapAdeMcpIdentity,
+): SapAdeMcpRoleProfile =>
+  identity.roleProfile ?? runtime.mcpRoleProfile ?? runtime.settings.values.mcpRoleProfile;
 
 const dispatchMcp = async (
   runtime: SapAdeRuntime,
@@ -1300,6 +1383,7 @@ const dispatchMcp = async (
   }
   if (isNotification) return null;
 
+  const activeProfile = resolveRequestMcpRoleProfile(runtime, identity);
   const scope = await runtime.core.agentMcp.open(identity.worktreeRoot);
   const timeoutMs = await runtime.core.agentMcp.timeoutMs(scope);
   const signal =
@@ -1333,8 +1417,8 @@ const dispatchMcp = async (
     case "ping":
       return jsonRpcResult(message.id, {});
     case "tools/list": {
-      const tools = await resolveMcpToolCatalog(runtime, scope);
-      return jsonRpcResult(message.id, { tools });
+      const tools = await resolveMcpToolCatalog(runtime, scope, activeProfile);
+      return jsonRpcResult(message.id, { tools: filterSapAdeAgentTools(tools, activeProfile) });
     }
     case "tools/call": {
       const params = (message.params ?? {}) as {
@@ -1344,10 +1428,30 @@ const dispatchMcp = async (
       if (typeof params.name !== "string") {
         return jsonRpcError(message.id, -32602, "tools/call requires a tool name.");
       }
+      if (activeProfile !== "full" && !isSapAdeToolAllowedInProfile(params.name, activeProfile)) {
+        return jsonRpcError(
+          message.id,
+          -32602,
+          `Tool "${params.name}" is not available in the "${activeProfile}" MCP profile.`,
+        );
+      }
       const input = isPlainRecord(params.arguments) ? params.arguments : {};
       try {
-        const value = await runtime.core.agentMcp.call(scope, params.name, input, signal);
-        return jsonRpcResult(message.id, mcpResultContent(value));
+        const rawValue = await runtime.core.agentMcp.call(scope, params.name, input, signal);
+        const thresholdBytes = resolveRuntimeSpillThreshold(
+          runtime.mcpSpillThresholdBytes,
+          runtime.settings.values.mcpSpillThresholdBytes,
+          runtime.env,
+        );
+        const spilled = await spillSapAdeMcpPayload({
+          worktreeRoot: identity.worktreeRoot,
+          tool: params.name,
+          input,
+          value: rawValue,
+          thresholdBytes,
+          signal,
+        });
+        return jsonRpcResult(message.id, mcpResultContent(spilled.value));
       } catch (error) {
         const messageText = redactSapSecrets(
           error instanceof Error ? error.message : "SAP ADE MCP tool failed.",
@@ -1391,6 +1495,36 @@ const mcpRoute = (runtime: SapAdeRuntime) =>
         );
       }
 
+      const rawHeaderProfile = request.headers["x-sap-ade-mcp-profile"];
+      const rawQueryProfile = (() => {
+        try {
+          return new URL(request.url, "http://localhost").searchParams.get("profile") ?? undefined;
+        } catch {
+          return undefined;
+        }
+      })();
+      const rawSessionProfile =
+        typeof rawHeaderProfile === "string" && rawHeaderProfile.trim().length > 0
+          ? rawHeaderProfile
+          : rawQueryProfile !== undefined && rawQueryProfile.trim().length > 0
+            ? rawQueryProfile
+            : undefined;
+      let sessionProfile: SapAdeMcpRoleProfile | undefined;
+      if (rawSessionProfile !== undefined) {
+        const parsedProfile = parseSapAdeMcpRoleProfile(rawSessionProfile);
+        if (parsedProfile === null) {
+          return jsonResponse(
+            {
+              ok: false,
+              code: "rpc_error",
+              error: `Unsupported SAP ADE MCP role profile: ${rawSessionProfile}.`,
+            },
+            400,
+          );
+        }
+        sessionProfile = parsedProfile;
+      }
+
       const body = yield* readJsonBody(request);
       if (!body.ok) {
         return jsonResponse(
@@ -1412,9 +1546,13 @@ const mcpRoute = (runtime: SapAdeRuntime) =>
         );
       }
       const message = body.value as SapAdeJsonRpcMessage;
+      const effectiveIdentity: SapAdeMcpIdentity =
+        sessionProfile === undefined
+          ? identity.identity
+          : { ...identity.identity, roleProfile: sessionProfile };
       const response = yield* Effect.promise(async (signal) => {
         try {
-          return await dispatchMcp(runtime, identity.identity, message, signal);
+          return await dispatchMcp(runtime, effectiveIdentity, message, signal);
         } catch (error) {
           return jsonRpcError(
             message.id,
@@ -1437,7 +1575,7 @@ export const makeSapAdeHttpLayer = (
       const flags = yield* FeatureFlags.FeatureFlags;
       if (!isSapAdeEnabled(flags)) return Layer.empty as Layer.Layer<never>;
       const pingIntervalMs = options.wsPingIntervalMs ?? SAP_ADE_WS_PING_INTERVAL_MS;
-      const runtime = yield* makeRuntime(factory);
+      const runtime = yield* makeRuntime(factory, options);
       return Layer.mergeAll(
         healthRoute(runtime),
         rpcRoute(runtime),

@@ -7,6 +7,7 @@ import {
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
 import {
+  SAP_ADE_MCP_ROLE_PROFILE_VARIABLE,
   SAP_ADE_MCP_SERVER_NAME,
   getActiveSapAdeMcpBridge,
   registerActiveSapAdeMcpBridge,
@@ -132,5 +133,34 @@ describe("SAP ADE MCP seam", () => {
     expect(disabled.settings.mcpServers.existing).toBeDefined();
     expect(disabled.settings.mcpServers.projectOnly).toBeDefined();
     expect(disabled.settings.mcpServers[SAP_ADE_MCP_SERVER_NAME]).toBeUndefined();
+  });
+
+  it("propagates a configured roleProfile into SAP_ADE_MCP_ROLE_PROFILE env var", () => {
+    registerActiveSapAdeMcpBridge({ ...bridge, roleProfile: "read-only" });
+    const injected = withSapAdeMcpServers({});
+    const server = injected[SAP_ADE_MCP_SERVER_NAME];
+    if (server?.transport.type !== "stdio") throw new Error("expected stdio transport");
+    expect(server.transport.env).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: SAP_ADE_MCP_ROLE_PROFILE_VARIABLE,
+          value: "read-only",
+          sensitive: false,
+        }),
+      ]),
+    );
+
+    const overridden = withSapAdeMcpServers({}, null, "cts-ops");
+    const overriddenServer = overridden[SAP_ADE_MCP_SERVER_NAME];
+    if (overriddenServer?.transport.type !== "stdio") throw new Error("expected stdio transport");
+    expect(overriddenServer.transport.env).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: SAP_ADE_MCP_ROLE_PROFILE_VARIABLE,
+          value: "cts-ops",
+          sensitive: false,
+        }),
+      ]),
+    );
   });
 });

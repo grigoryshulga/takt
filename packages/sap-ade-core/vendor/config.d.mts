@@ -4,6 +4,11 @@ export interface CorePathsConfig {
   readonly diffDirectory: string
   readonly historyDirectory: string
   readonly viewDirectory: string
+  readonly contextDirectory: string
+  readonly contextSpillThresholdBytes: number
+  readonly contextSpillMaxFiles: number
+  readonly contextSpillMaxAgeMs: number
+  readonly mcpRoleProfile: 'full' | 'read-only' | 'abap-author' | 'cts-ops'
   readonly publicationGitSubdir: string
   readonly legacyPublicationGitSubdirs: readonly string[]
   readonly credentialSnapshotDirName: string
