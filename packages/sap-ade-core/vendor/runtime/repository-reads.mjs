@@ -11,7 +11,7 @@ import { digest } from '../git/local-changes.mjs'
 import { readSap } from '../sap/sap.mjs'
 import { boundedReadResult } from '../sap/sap-read-results.mjs'
 import { readObjectDetails } from '../views/object-details.mjs'
-import { repositoryTarget } from '../views/repository.mjs'
+import { assertSourceReply, repositoryTarget, sourceReadRequest } from '../views/repository.mjs'
 
 const objectNamePattern = /^(?:\/[A-Z0-9_]+\/)?[A-Z0-9_$<>=]+$/i
 const tableNamePattern = /^(?:\/[A-Z0-9_]+\/)?[A-Z0-9_$]+$/i
@@ -54,7 +54,7 @@ export function sapFields(value) {
 export { controlCharacters }
 
 export function createRepositoryReads({
-  ports, config = DEFAULT_CORE_CONFIG, handle, ctx, repository, history, reviews, checkout, localCache
+  ports, config = DEFAULT_CORE_CONFIG, handle, ctx, repository, history, reviews, checkout, localCache, readSapTool = readSap
 }) {
   const storage = ports.storage
   const requireBoundFocus = ctx.requireBoundFocus
@@ -80,19 +80,13 @@ export function createRepositoryReads({
   handle('sap.repository.children', repository.children)
   handle('sap.repository.search', repository.search)
   handle('sap.repository.source', repository.source)
-  handle('sap.repository.openSource', async ({ workspaceId, object }, signal) => {
+  handle('sap.repository.openSource', async ({ workspaceId, object, method }, signal) => {
     const context = await ctx.active(workspaceId)
-    const target = repositoryTarget(object)
-    if (!target) throw new Error('Для этого вида объекта просмотр исходника недоступен.')
-    const args = target.type === 'FUNCTION' ? { ...target, state: 'ACTIVE' } : target
-    const reply = await readSap(context.executable, context.profile, 'sap_read_source', args, signal, context.timeoutMs)
-    if (!Array.isArray(reply?.lines) || !reply.lines.every((line) => typeof line === 'string') ||
-        (reply.type != null && reply.type !== target.type) || (reply.name != null && reply.name !== target.name) ||
-        (reply.function?.state != null && reply.function.state !== 'ACTIVE')) {
-      throw new Error('SAP вернул неожиданный исходник.')
-    }
+    const request = sourceReadRequest(object, method)
+    const reply = await readSapTool(context.executable, context.profile, 'sap_read_source', request.args, signal, context.timeoutMs)
+    assertSourceReply(reply, request)
     await requireBoundFocus(context, signal)
-    const filename = `${abapFileName(target.name)}-${context.profile.system}-${context.profile.client}-${randomUUID()}.abap`
+    const filename = `${abapFileName(request.expectedName)}-${context.profile.system}-${context.profile.client}-${randomUUID()}.abap`
     const path = await saveDiffFile(context.workspace.path, filename, sourceText(reply.lines), signal, config)
     const snapshot = await open(join(context.workspace.path, path), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
     try {

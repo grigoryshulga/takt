@@ -16,6 +16,41 @@ export function repositoryTarget(object) {
   return sourceTarget({ type: object?.type === 'PROG' ? 'REPORT' : object?.type, name: object?.name })
 }
 
+export function sourceReadRequest(object, method) {
+  const target = repositoryTarget(object)
+  if (!target) throw new Error('Для этого вида объекта просмотр исходника недоступен.')
+  if (method != null) {
+    if (!validMethodName(method)) {
+      throw new Error('Укажите корректное имя метода SAP длиной до 61 символа.')
+    }
+    if (target.type !== 'CLASS') {
+      throw new Error('Просмотр исходника метода доступен только для классов SAP.')
+    }
+  }
+  const normalizedMethod = method != null ? method.toUpperCase() : null
+  const args = {
+    ...target,
+    ...(normalizedMethod ? { method: normalizedMethod } : {}),
+    ...(target.type === 'FUNCTION' ? { state: 'ACTIVE' } : {})
+  }
+  return {
+    target,
+    method: normalizedMethod,
+    args,
+    expectedType: normalizedMethod ? 'METHOD' : target.type,
+    expectedName: normalizedMethod ? `${target.name}.${normalizedMethod}` : target.name
+  }
+}
+
+export function assertSourceReply(reply, { expectedType, expectedName }) {
+  if (!Array.isArray(reply?.lines) || !reply.lines.every((line) => typeof line === 'string') ||
+      (reply.type != null && reply.type !== expectedType) ||
+      (reply.name != null && reply.name !== expectedName) ||
+      (reply.function?.state != null && reply.function.state !== 'ACTIVE')) {
+    throw new Error('SAP вернул неожиданный исходник.')
+  }
+}
+
 function catalog(reply) {
   if (!Array.isArray(reply?.objects) || typeof reply.limitReached !== 'boolean' || reply.objects.length > 1000) {
     throw new Error('SAP вернул каталог объектов в неизвестном формате.')
@@ -108,18 +143,9 @@ export function createRepositoryReader({ loadContext, requireFocus, readSapTool 
   }
 
   async function source({ workspaceId, object, method }, signal) {
-    const target = repositoryTarget(object)
-    if (!target) throw new Error('Для этого вида объекта просмотр исходника недоступен.')
-    if (method != null && !validMethodName(method)) {
-      throw new Error('Укажите корректное имя метода SAP длиной до 61 символа.')
-    }
-    const args = { ...target, ...(method ? { method } : {}), ...(target.type === 'FUNCTION' ? { state: 'ACTIVE' } : {}) }
-    const reply = await read(workspaceId, 'sap_read_source', args, signal)
-    if (!Array.isArray(reply?.lines) || !reply.lines.every((line) => typeof line === 'string') ||
-        (reply.name != null && reply.name !== target.name) || (reply.type != null && reply.type !== target.type) ||
-        (target.type === 'FUNCTION' && reply.function?.state != null && reply.function.state !== 'ACTIVE')) {
-      throw new Error('SAP вернул неожиданный исходник.')
-    }
+    const request = sourceReadRequest(object, method)
+    const reply = await read(workspaceId, 'sap_read_source', request.args, signal)
+    assertSourceReply(reply, request)
     let bytes = 0
     let included = 0
     for (const line of reply.lines) {

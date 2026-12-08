@@ -957,6 +957,7 @@ export interface SapRepositorySourceResult {
 export interface SapRepositoryOpenSourceRequest {
   readonly workspaceId: string;
   readonly object: SapObjectRef;
+  readonly method?: string | undefined;
 }
 
 export interface SapRepositoryCheckoutRequest {
