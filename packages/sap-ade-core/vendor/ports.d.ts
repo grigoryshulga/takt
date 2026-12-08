@@ -365,6 +365,11 @@ export interface CorePathsConfig {
   readonly diffDirectory: string
   readonly historyDirectory: string
   readonly viewDirectory: string
+  readonly contextDirectory: string
+  readonly contextSpillThresholdBytes: number
+  readonly contextSpillMaxFiles: number
+  readonly contextSpillMaxAgeMs: number
+  readonly mcpRoleProfile: 'full' | 'read-only' | 'abap-author' | 'cts-ops'
   readonly publicationGitSubdir: string
   readonly legacyPublicationGitSubdirs: readonly string[]
   readonly credentialSnapshotDirName: string
@@ -408,8 +413,8 @@ export interface SapAdeCoreInstance {
     ): Promise<{ path: string; workspaceId: string; profile: Record<string, unknown> | null; threadId?: string | null }>
     call(scope: unknown, tool: string, input: Record<string, unknown>, signal: AbortSignal): Promise<unknown>
     timeoutMs(scope?: unknown): Promise<number>
-    /** All 25 tool definitions for HTTP/SSE embedding. */
-    listTools?(): readonly unknown[]
+    /** All 25 tool definitions (or filtered by role profile) for HTTP/SSE embedding. */
+    listTools?(options?: { readonly profile?: string } | string): readonly unknown[]
     /** The shared MCP result envelope used by the socket server. */
     formatResult?(value: unknown, isError?: boolean): unknown
   }

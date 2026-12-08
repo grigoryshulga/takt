@@ -1,4 +1,15 @@
-import type { SapAdeAgentToolDefinition } from "@sap-ade/core";
+import type { SapAdeAgentToolDefinition, SapAdeMcpRoleProfile } from "@sap-ade/core";
+
+export type { SapAdeMcpRoleProfile };
+
+export const DEFAULT_SAP_ADE_MCP_ROLE_PROFILE: SapAdeMcpRoleProfile = "full";
+
+export const SAP_ADE_MCP_ROLE_PROFILES = [
+  "full",
+  "read-only",
+  "abap-author",
+  "cts-ops",
+] as const satisfies ReadonlyArray<SapAdeMcpRoleProfile>;
 
 const text = (
   maxLength: number,
@@ -322,3 +333,89 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
     false,
   ),
 ];
+
+const isReadOnlyTool = (entry: SapAdeAgentToolDefinition): boolean =>
+  typeof entry.annotations === "object" &&
+  entry.annotations !== null &&
+  (entry.annotations as { readonly readOnlyHint?: unknown }).readOnlyHint === true;
+
+export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
+  Record<SapAdeMcpRoleProfile, ReadonlySet<string>>
+> = Object.freeze({
+  full: new Set(SAP_ADE_AGENT_TOOLS.map((entry) => entry.name)),
+  "read-only": new Set(SAP_ADE_AGENT_TOOLS.filter(isReadOnlyTool).map((entry) => entry.name)),
+  "abap-author": new Set([
+    "sap_task_context",
+    "sap_search",
+    "sap_read_source",
+    "sap_checkout",
+    "sap_check",
+    "sap_request_approval",
+    "sap_review_status",
+    "sap_operation_status",
+    "sap_run_unit_tests",
+    "sap_table_definition",
+    "sap_table_data",
+    "sap_where_used",
+    "sap_definition",
+    "sap_source_search",
+    "sap_outline",
+    "sap_class_overview",
+    "sap_propose_local_changes",
+    "sap_format",
+  ]),
+  "cts-ops": new Set([
+    "sap_task_context",
+    "sap_search",
+    "sap_bind_transport",
+    "sap_request_transport",
+    "sap_transport_status",
+    "sap_review_status",
+    "sap_operations_catalog",
+    "sap_operation_read",
+    "sap_operation_propose",
+    "sap_operation_status",
+    "sap_table_definition",
+    "sap_propose_publish_batch",
+  ]),
+});
+
+const PROFILE_SET = new Set<string>(SAP_ADE_MCP_ROLE_PROFILES);
+
+export const parseSapAdeMcpRoleProfile = (value: unknown): SapAdeMcpRoleProfile | null => {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().toLowerCase();
+  return PROFILE_SET.has(normalized) ? (normalized as SapAdeMcpRoleProfile) : null;
+};
+
+export const resolveSapAdeMcpRoleProfile = (
+  value: unknown,
+  fallback: SapAdeMcpRoleProfile = DEFAULT_SAP_ADE_MCP_ROLE_PROFILE,
+): SapAdeMcpRoleProfile => {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value === "string" && value.trim().length === 0) return fallback;
+  const parsed = parseSapAdeMcpRoleProfile(value);
+  if (parsed === null) {
+    throw new Error(
+      `Unsupported SAP ADE MCP role profile: ${String(value)}. Expected one of: ${SAP_ADE_MCP_ROLE_PROFILES.join(", ")}.`,
+    );
+  }
+  return parsed;
+};
+
+export const isSapAdeToolAllowedInProfile = (
+  toolName: string,
+  profile: SapAdeMcpRoleProfile = DEFAULT_SAP_ADE_MCP_ROLE_PROFILE,
+): boolean => {
+  if (profile === "full") return true;
+  return SAP_ADE_MCP_ROLE_PROFILE_TOOLS[profile].has(toolName);
+};
+
+export const filterSapAdeAgentTools = <T extends { readonly name: string }>(
+  tools: ReadonlyArray<T>,
+  profile: SapAdeMcpRoleProfile = DEFAULT_SAP_ADE_MCP_ROLE_PROFILE,
+): ReadonlyArray<T> => {
+  if (profile === "full") return tools;
+  const allowed = SAP_ADE_MCP_ROLE_PROFILE_TOOLS[profile];
+  return tools.filter((entry) => allowed.has(entry.name));
+};

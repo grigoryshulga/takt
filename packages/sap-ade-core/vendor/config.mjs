@@ -6,13 +6,18 @@ export const DEFAULT_CORE_CONFIG = Object.freeze({
   diffDirectory: '.sap-ade-diffs',
   historyDirectory: '.sap-ade-history',
   viewDirectory: '.sap-ade-views',
+  contextDirectory: '.sap-ade/context',
+  contextSpillThresholdBytes: 8 * 1024,
+  contextSpillMaxFiles: 50,
+  contextSpillMaxAgeMs: 24 * 60 * 60 * 1000,
+  mcpRoleProfile: 'full',
   publicationGitSubdir: 'sap-ade-publications',
   legacyPublicationGitSubdirs: Object.freeze(['orca-sap-publications']),
   credentialSnapshotDirName: '.sap-ade-credentials',
   credentialRedactionMarkers: Object.freeze(['.sap-ade-credentials', '.orca-sap-worktrees-credentials']),
-  hiddenWorktreePrefixes: Object.freeze(['.sap-ade-', '.orca-sap-']),
+  hiddenWorktreePrefixes: Object.freeze(['.sap-ade', '.sap-ade-', '.orca-sap-']),
   rollbackExcludedDirs: Object.freeze([
-    '.sap-ade-diffs', '.sap-ade-history', '.sap-ade-views',
+    '.sap-ade', '.sap-ade-diffs', '.sap-ade-history', '.sap-ade-views',
     '.orca-sap-diffs', '.orca-sap-history', '.orca-sap-views'
   ]),
   tempPrefixes: Object.freeze({ diff: 'sap-ade-diff-', merge3: 'sap-ade-merge3-' }),
@@ -55,16 +60,21 @@ export function resolveCoreConfig(overrides = {}) {
     ...(overrides?.credentialRedactionMarkers ?? []),
     merged.credentialSnapshotDirName
   ])
+  const contextRootDir = typeof merged.contextDirectory === 'string'
+    ? merged.contextDirectory.split('/').filter(Boolean)[0]
+    : undefined
   merged.hiddenWorktreePrefixes = freezeList([
     ...DEFAULT_CORE_CONFIG.hiddenWorktreePrefixes,
-    ...(overrides?.hiddenWorktreePrefixes ?? [])
+    ...(overrides?.hiddenWorktreePrefixes ?? []),
+    contextRootDir
   ])
   merged.rollbackExcludedDirs = freezeList([
     ...DEFAULT_CORE_CONFIG.rollbackExcludedDirs,
     ...(overrides?.rollbackExcludedDirs ?? []),
     merged.diffDirectory,
     merged.historyDirectory,
-    merged.viewDirectory
+    merged.viewDirectory,
+    contextRootDir
   ])
   merged.legacyPublicationGitSubdirs = freezeList([
     ...DEFAULT_CORE_CONFIG.legacyPublicationGitSubdirs,

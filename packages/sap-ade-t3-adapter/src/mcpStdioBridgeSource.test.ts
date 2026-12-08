@@ -26,18 +26,21 @@ const makeRoot = (): string => {
 interface RunningServer {
   readonly url: string;
   readonly received: unknown[];
+  readonly headers: ReadonlyArray<NodeHttp.IncomingHttpHeaders>;
 }
 
 const startServer = async (
   responder: (body: unknown) => { readonly status: number; readonly body: unknown },
 ): Promise<RunningServer> => {
   const received: unknown[] = [];
+  const headers: Array<NodeHttp.IncomingHttpHeaders> = [];
   const server = NodeHttp.createServer((request, response) => {
     const chunks: Array<Buffer> = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", () => {
       const body: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       received.push(body);
+      headers.push(request.headers);
       const answer = responder(body);
       response.writeHead(answer.status, { "content-type": "application/json" });
       response.end(JSON.stringify(answer.body));
@@ -47,10 +50,14 @@ const startServer = async (
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   if (address === null || typeof address === "string") throw new Error("No server address.");
-  return { url: `http://127.0.0.1:${address.port}/mcp/sap-ade`, received };
+  return { url: `http://127.0.0.1:${address.port}/mcp/sap-ade`, received, headers };
 };
 
-const startBridge = (root: string, url: string): NodeChildProcess.ChildProcess => {
+const startBridge = (
+  root: string,
+  url: string,
+  extraEnv: Record<string, string> = {},
+): NodeChildProcess.ChildProcess => {
   const scriptPath = NodePath.join(root, SAP_ADE_MCP_STDIO_BRIDGE_FILE_NAME);
   NodeFS.writeFileSync(scriptPath, SAP_ADE_MCP_STDIO_BRIDGE_SOURCE, { mode: 0o600 });
   const child = NodeChildProcess.spawn(NodeProcess.execPath, [scriptPath], {
@@ -59,6 +66,7 @@ const startBridge = (root: string, url: string): NodeChildProcess.ChildProcess =
       ...NodeProcess.env,
       SAP_ADE_MCP_URL: url,
       SAP_ADE_MCP_TOKEN: "bridge-token",
+      ...extraEnv,
     },
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -135,5 +143,18 @@ describe("SAP ADE MCP stdio bridge", () => {
       error: { code: -32000 },
     });
     expect(String((response.error as { message?: unknown }).message)).toContain("HTTP 403");
+  });
+
+  it("forwards SAP_ADE_MCP_ROLE_PROFILE as x-sap-ade-mcp-profile header", async () => {
+    const root = makeRoot();
+    const server = await startServer((body) => ({
+      status: 200,
+      body: { jsonrpc: "2.0", id: (body as { id?: unknown }).id, result: { ok: true } },
+    }));
+    const child = startBridge(root, server.url, { SAP_ADE_MCP_ROLE_PROFILE: "read-only" });
+    child.stdin?.write(frame({ jsonrpc: "2.0", id: 11, method: "tools/list", params: {} }));
+    const response = await nextLine(child);
+    expect(response.id).toBe(11);
+    expect(server.headers[0]?.["x-sap-ade-mcp-profile"]).toBe("read-only");
   });
 });
