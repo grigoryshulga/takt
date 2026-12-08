@@ -451,3 +451,30 @@ NodeTest.test("verify-desktop-packaging.mjs passes on the real checkout", () => 
   NodeAssert.ok(names.includes("desktop-extra-resources"));
   NodeAssert.ok(names.includes("sidecar-path-parity"));
 });
+
+NodeTest.test("check-seam-budget.mjs excludes files in EXEMPT_UPSTREAM_FILES with reasons", () => {
+  const root = temporaryDirectory();
+  initRepo(root);
+  write(root, "t3.json", '{ "scripts": [] }\n');
+  commitAll(root, "add t3.json at base");
+  git(root, ["tag", "-f", "v0.1.14"]);
+  git(root, ["checkout", "-b", "feat/exempt-test"]);
+  const manyLines = Array.from({ length: 80 }, (_, index) => `  // line ${index}`).join("\n");
+  write(root, "t3.json", `{\n${manyLines}\n}\n`);
+  commitAll(root, "touch exempt file past line budget");
+
+  const result = run(root, NodeProcess.execPath, [
+    NodePath.join(root, "scripts", "sap-ade", "check-seam-budget.mjs"),
+    "--base",
+    "v0.1.14",
+    "--json",
+  ]);
+
+  NodeAssert.equal(result.status, 0, result.stderr);
+  const report = parseJson(result.stdout);
+  NodeAssert.equal(report.ok, true);
+  NodeAssert.equal(report.upstreamLines, 0);
+  NodeAssert.equal(report.exemptFiles.length, 1);
+  NodeAssert.equal(report.exemptFiles[0].path, "t3.json");
+  NodeAssert.ok(report.exemptFiles[0].reason.length > 0);
+});

@@ -52,8 +52,7 @@ sap-ade:test:
     - $LINUX_RUNNER_TAG
   before_script:
     - mkdir -p "$TMPDIR"
-    - corepack enable
-    - corepack prepare "pnpm@${PNPM_VERSION}" --activate
+    - npm install -g --no-audit --no-fund "pnpm@${PNPM_VERSION}"
     - pnpm install --frozen-lockfile
   script:
     - pnpm --filter @sap-ade/core typecheck
@@ -83,8 +82,7 @@ sap-ade:package-linux:
       allow_failure: true
   before_script:
     - mkdir -p "$TMPDIR"
-    - corepack enable
-    - corepack prepare "pnpm@${PNPM_VERSION}" --activate
+    - npm install -g --no-audit --no-fund "pnpm@${PNPM_VERSION}"
     - apt-get update
     - apt-get install -y --no-install-recommends libsecret-1-dev pkg-config imagemagick build-essential curl
     - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable

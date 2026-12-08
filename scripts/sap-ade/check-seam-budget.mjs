@@ -2,7 +2,12 @@
 // Fails when a change touches a red-zone upstream file or grows the thin seam past its budget.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeProcess from "node:process";
-import { GENERATED_FILES, RED_ZONE, UPSTREAM_LINE_BUDGET } from "./seam-budget-config.mjs";
+import {
+  EXEMPT_UPSTREAM_FILES,
+  GENERATED_FILES,
+  RED_ZONE,
+  UPSTREAM_LINE_BUDGET,
+} from "./seam-budget-config.mjs";
 
 const argv = NodeProcess.argv.slice(2);
 
@@ -59,6 +64,7 @@ const existedAtBase = (path) => {
 const existingUpstreamFiles = [];
 const newFiles = [];
 const generatedFiles = [];
+const exemptFiles = [];
 const redZoneViolations = [];
 
 for (const file of files) {
@@ -68,6 +74,11 @@ for (const file of files) {
   }
   if (RED_ZONE.has(file.path)) {
     redZoneViolations.push(file);
+    continue;
+  }
+  const exemptReason = EXEMPT_UPSTREAM_FILES.get(file.path);
+  if (exemptReason !== undefined) {
+    exemptFiles.push({ ...file, reason: exemptReason });
     continue;
   }
   if (existedAtBase(file.path)) {
@@ -91,6 +102,7 @@ const report = {
   upstreamLineBudget: UPSTREAM_LINE_BUDGET,
   newFiles,
   generatedFiles,
+  exemptFiles,
   redZoneViolations,
   ok: redZoneViolations.length === 0 && !budgetViolation,
 };
@@ -99,7 +111,7 @@ if (JSON_OUTPUT) {
   NodeProcess.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 } else {
   NodeProcess.stdout.write(
-    `Seam budget vs ${BASE}${STAGED ? " (staged index)" : ""}: ${upstreamLines}/${UPSTREAM_LINE_BUDGET} lines in ${existingUpstreamFiles.length} existing upstream files, ${newFiles.length} new files, ${generatedFiles.length} generated files exempt.\n`,
+    `Seam budget vs ${BASE}${STAGED ? " (staged index)" : ""}: ${upstreamLines}/${UPSTREAM_LINE_BUDGET} lines in ${existingUpstreamFiles.length} existing upstream files, ${newFiles.length} new files, ${generatedFiles.length} generated and ${exemptFiles.length} exempt files excluded.\n`,
   );
   for (const file of existingUpstreamFiles) {
     NodeProcess.stdout.write(`  ${file.path} +${file.added} -${file.deleted}\n`);
