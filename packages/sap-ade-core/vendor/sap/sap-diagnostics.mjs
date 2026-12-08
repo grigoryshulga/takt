@@ -2,7 +2,9 @@ const messages = new Map(Object.entries({
   ACTIVATION_FAILED: 'SAP не подтвердил активацию.',
   ADAPTER_EXIT: 'Адаптер SAP неожиданно завершился.',
   CANCELLED: 'Запрос SAP отменён.',
+  HTTP_400: 'SAP отклонил запрос (HTTP 400).',
   INVALID_ARGUMENTS: 'Адаптер SAP отклонил аргументы.',
+  INVALID_DDIC_DEFINITION: 'Некорректное определение DDIC.',
   INVALID_ETAG: 'Адаптер SAP отклонил ETag.',
   INVALID_RESPONSE: 'SAP вернул ответ в неизвестном формате.',
   INVALID_TARGET: 'Адаптер SAP отклонил объект.',
@@ -138,7 +140,35 @@ export function syntaxCheckResult(data, credentials) {
   return result
 }
 
-export function toolDiagnostics(data, credentials = {}) {
+export const preMutationWritePhases = new Set([
+  'write', 'create_transport', 'record_object', 'activate', 'create_package', 'revert',
+  'create_component', 'write_class_texts', 'move_method_visibility', 'write_class_part',
+  'create_function_group', 'create_function_module', 'delete_editor_buffer', 'patch_structure',
+  'move_object_package', 'install_bridge', 'delete_class_component', 'delete_ddic', 'delete_object'
+])
+
+const validationDetailCodes = new Set(['HTTP_400', 'INVALID_DDIC_DEFINITION'])
+const maxDiagnosticDetailChars = 500
+
+export const isValidationDetailCode = (code) => validationDetailCodes.has(code)
+
+export function isPreMutationBadRequest(cause) {
+  const code = sapErrorCode(cause?.sapCode) ?? sapErrorCode(cause?.code)
+  if (code !== 'HTTP_400' && cause?.status !== 400) return false
+  if (cause?.responded === true) return false
+  const phase = cause?.phase
+  return phase === undefined || phase === null || preMutationWritePhases.has(phase)
+}
+
+function sanitizeDiagnosticText(value, credentials) {
+  if (typeof value !== 'string') return ''
+  const redact = credentialRedactor(credentials)
+  const cleaned = redact(value).replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim()
+  if (!cleaned) return ''
+  return cleaned.length > maxDiagnosticDetailChars ? `${cleaned.slice(0, maxDiagnosticDetailChars - 1)}…` : cleaned
+}
+
+export function toolDiagnostics(data, credentials = {}, options = {}) {
   const result = {}
   for (const key of ['lockOwner', 'owner', 'existingTransport']) {
     const value = data?.[key]
@@ -153,15 +183,35 @@ export function toolDiagnostics(data, credentials = {}) {
   if (data?.adapterExit && Number.isInteger(data.adapterExit.code) && data.adapterExit.code >= 0 && data.adapterExit.code <= 255) {
     result.adapterExit = { code: data.adapterExit.code }
   }
+  const allowDetail = options.allowDetail === true || isValidationDetailCode(data?.code) || data?.status === 400
+  if (allowDetail) {
+    const rawDetail = typeof data?.detail === 'string' && data.detail.trim() ? data.detail
+      : data?.code === 'INVALID_DDIC_DEFINITION' && typeof data?.message === 'string' ? data.message : ''
+    const detail = sanitizeDiagnosticText(rawDetail, credentials)
+    if (detail) result.detail = detail
+    const backendCode = data?.backendCode
+    if (typeof backendCode === 'string' && /^[A-Z0-9_.:-]{1,64}$/i.test(backendCode) &&
+        !containsCredential(backendCode, credentials)) {
+      result.backendCode = backendCode
+    }
+  }
   return result
 }
 
 export function formatToolDiagnostics(message, details) {
-  const diagnostic = Object.entries(details).map(([key, value]) =>
-    `${key}=${typeof value === 'string' ? value : JSON.stringify(value)}`).join(' · ')
-  return diagnostic ? `${message} ${diagnostic}` : message
+  if (!details || typeof details !== 'object') return message
+  const detailText = typeof details.detail === 'string' && details.detail.trim() ? details.detail.trim() : ''
+  const rest = Object.entries(details)
+    .filter(([key]) => key !== 'detail')
+    .map(([key, value]) => `${key}=${typeof value === 'string' ? value : JSON.stringify(value)}`)
+    .join(' · ')
+  return [message, detailText, rest].filter(Boolean).join(' ')
 }
 
 export function publicationDiagnostic(error) {
-  return formatToolDiagnostics(sapErrorMessage(sapErrorCode(error?.sapCode) ?? 'ERROR'), toolDiagnostics(error?.details))
+  const code = sapErrorCode(error?.sapCode) ?? 'ERROR'
+  return formatToolDiagnostics(
+    sapErrorMessage(code),
+    toolDiagnostics(error?.details, undefined, { allowDetail: isValidationDetailCode(code) })
+  )
 }

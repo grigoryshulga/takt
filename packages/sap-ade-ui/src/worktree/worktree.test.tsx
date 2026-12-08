@@ -2,6 +2,7 @@ import type { ReactElement, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
+import { createSapStore } from "../core/sapStore";
 import {
   writeDiffDocument,
   type AvailableProfile,
@@ -15,7 +16,11 @@ import {
   type TargetProfile,
   type Workspace,
 } from "../core/models";
-import type { SapLocalFileChange, SapRollbackPreviewResult } from "../core/sapRpcTypes";
+import type {
+  SapLocalFileChange,
+  SapReviewDiffOpened,
+  SapRollbackPreviewResult,
+} from "../core/sapRpcTypes";
 import { AgentReviewCard } from "./AgentReviewCard";
 import { SapWorktreePane } from "./index";
 import {
@@ -31,6 +36,7 @@ import { MrApprovalCard } from "./MrApprovalCard";
 import { ObjectFooterCard } from "./ObjectFooterCard";
 import { createObjectLaunchers } from "./objectLaunchers";
 import { PublishSafetyAlerts } from "./WorktreePublishWizard";
+import { openWorkspaceApprovalDiff } from "./WorktreeApprovalsTab";
 import { WorktreeObjectsTab } from "./WorktreeObjectsTab";
 import { isTransportNumberQuery, WorktreeTransportsTab } from "./WorktreeTransportsTab";
 import {
@@ -1096,5 +1102,99 @@ describe("round-2 regressions", () => {
     expect(transportsHtml).toContain("DEVK900123");
     expect(transportsHtml).toContain("ZCL_ORDER");
     expect(transportsHtml).toContain('data-slot="sap-object-action-menu-trigger"');
+  });
+});
+
+describe("approval diff opening lifecycle", () => {
+  it("keeps sap.operations.diff alive across same-workspace surface switch and aborts on workspace switch", async () => {
+    const store = createSapStore();
+    store.getState().setActiveWorkspace("ws-1");
+
+    const metadata: DiffDocumentMetadata = {
+      version: 1,
+      files: [],
+      warnings: [],
+      reviewDigest: "c".repeat(64),
+      token: "tok-approval-1",
+      workspaceId: "ws-1",
+    };
+    const rawText = writeDiffDocument(metadata, "");
+    let capturedSignal: AbortSignal | undefined;
+    let capturedCaller: unknown;
+    const finishDiff = Promise.withResolvers<{
+      readonly path: string;
+      readonly token: string;
+      readonly reviewDigest: string;
+      readonly canApprove: boolean;
+    }>();
+
+    const client: SapApiClient = {
+      environmentId: "test",
+      getHealth: () => Promise.reject(new Error("unused")),
+      subscribeEvents: () => () => {},
+      request: (async (method: string, _params: unknown, options?: unknown) => {
+        if (method === "sap.operations.diff") {
+          const opts = options as { signal?: AbortSignal; caller?: unknown } | undefined;
+          capturedSignal = opts?.signal;
+          capturedCaller = opts?.caller;
+          return finishDiff.promise;
+        }
+        if (method === "sap.diff.readSnapshot") {
+          return {
+            rawText,
+            contentBytes: rawText.length,
+            contentDigest: "f".repeat(64),
+            document: { ...metadata, rawText },
+          };
+        }
+        throw new Error(`Unexpected RPC: ${method}`);
+      }) as SapApiClient["request"],
+    };
+
+    const pending = openWorkspaceApprovalDiff(
+      client,
+      "ws-1",
+      (options) =>
+        client.request("sap.operations.diff", { workspaceId: "ws-1", id: "p1" }, options),
+      store,
+    );
+
+    // Switching the right panel surface to "diff" (as sap.view.opened does) must not abort the request.
+    store.getState().setSurface("ws-1", "diff");
+    expect(capturedSignal?.aborted).toBe(false);
+    expect(capturedCaller).toEqual({
+      surface: "panel",
+      contributionId: "sap",
+      workspaceId: "ws-1",
+    });
+
+    finishDiff.resolve({
+      path: ".sap-ade/diffs/p1.sap-review.diff",
+      token: "tok-approval-1",
+      reviewDigest: metadata.reviewDigest!,
+      canApprove: true,
+    });
+    const opened = await pending;
+    expect(opened?.review.token).toBe("tok-approval-1");
+    expect(opened?.payload?.rawText).toBe(rawText);
+
+    // Switching to another workspace must abort an in-flight diff request for the previous workspace.
+    let secondSignal: AbortSignal | undefined;
+    const pendingSecond = openWorkspaceApprovalDiff(
+      client,
+      "ws-1",
+      (options) => {
+        secondSignal = options.signal;
+        return new Promise<SapReviewDiffOpened>((_resolve, reject) => {
+          options.signal.addEventListener("abort", () =>
+            reject(new DOMException("Aborted", "AbortError")),
+          );
+        });
+      },
+      store,
+    );
+    store.getState().setActiveWorkspace("ws-2");
+    expect(secondSignal?.aborted).toBe(true);
+    expect(await pendingSecond).toBeNull();
   });
 });

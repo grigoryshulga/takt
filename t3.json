@@ -13,6 +13,31 @@
       "command": "node scripts/setup-worktree.ts",
       "icon": "configure",
       "runOnWorktreeCreate": true
+    },
+    {
+      "name": "SAP ADE: Checks",
+      "command": "mkdir -p /var/tmp/sap-testtmp && TMPDIR=/var/tmp/sap-testtmp node --test scripts/sap-ade/*.test.mjs && node scripts/sap-ade/verify-desktop-packaging.mjs && pnpm --filter @sap-ade/core test && pnpm --filter @sap-ade/t3-adapter test && pnpm --filter @sap-ade/ui test && pnpm exec vp lint --report-unused-disable-directives scripts/sap-ade packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui",
+      "icon": "test"
+    },
+    {
+      "name": "SAP ADE: Release Status",
+      "command": "node scripts/sap-ade/release.mjs status",
+      "icon": "debug"
+    },
+    {
+      "name": "SAP ADE: Prepare Release",
+      "command": "node scripts/sap-ade/release.mjs prepare",
+      "icon": "configure"
+    },
+    {
+      "name": "SAP ADE: Tag & Trigger Builds",
+      "command": "node scripts/sap-ade/release.mjs tag",
+      "icon": "build"
+    },
+    {
+      "name": "SAP ADE: Sync Release to GitLab",
+      "command": "node scripts/sap-ade/release.mjs sync --wait",
+      "icon": "play"
     }
   ]
 }

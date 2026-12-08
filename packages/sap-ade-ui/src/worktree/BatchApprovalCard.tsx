@@ -15,6 +15,7 @@ import { SapCheckbox } from "../core/ui/SapCheckbox";
 import { SapCollapsible } from "../core/ui/SapCollapsible";
 import { SapInput } from "../core/ui/SapInput";
 import { MrApprovalCard } from "./MrApprovalCard";
+import { ReconciliationCardSummary } from "./ReconciliationModal";
 import {
   argsFileMissing,
   batchRecovery,
@@ -47,6 +48,7 @@ export interface BatchApprovalCardProps {
   onResolve(): void;
   onArgsFileChange?(value: string): void;
   onOpenTransport?(number: string): void;
+  onOpenReconciliation?(): void;
 }
 
 function mismatchedTarget(plan: Plan, profile: TargetProfile): TargetProfile | null {
@@ -83,6 +85,7 @@ export function BatchApprovalCard({
   onResolve,
   onArgsFileChange,
   onOpenTransport,
+  onOpenReconciliation,
 }: BatchApprovalCardProps) {
   const steps = plan.steps ?? [];
   const recovery = batchRecovery(plan);
@@ -111,11 +114,6 @@ export function BatchApprovalCard({
     typeof failedError?.message === "string"
       ? failedError.message
       : "Проверьте шаг и подготовьте оставшиеся объекты.";
-  const evidence = inspection?.comparison
-    ? JSON.stringify(inspection.comparison, null, 2)
-    : inspection
-      ? JSON.stringify(inspection.reads, null, 2)
-      : "";
   const recoverable = !orphaned || routeProven;
   const argsMissing = argsFileMissing(plan, argsFile);
   const isSubmitting = submitting || progress?.state === "submitting";
@@ -306,30 +304,40 @@ export function BatchApprovalCard({
               value={argsFile}
             />
           ) : null}
-          <SapButton disabled={busy || argsMissing} onClick={onInspect} size="sm" variant="outline">
-            Сверить с SAP и CTS
-          </SapButton>
-          {evidence ? (
-            <pre className="max-h-40 overflow-auto scrollbar-gutter-both rounded-lg border border-border/60 bg-code p-2 font-mono text-2xs">
-              {evidence.slice(0, 6000)}
-            </pre>
-          ) : null}
-          {inspection?.token ? (
+          {inspection ? (
             <>
-              <SapCheckbox
-                checked={checked}
-                label="Результат сверен в SAP и CTS"
-                onCheckedChange={onCheckedChange}
+              <ReconciliationCardSummary
+                busy={busy || argsMissing}
+                inspection={inspection}
+                onOpenModal={onOpenReconciliation}
+                onRetry={onInspect}
+                plan={plan}
               />
-              <div className="flex justify-end">
-                <SapButton disabled={busy || !checked} onClick={onResolve} size="sm">
-                  Завершить сверку
-                </SapButton>
-              </div>
+              {!onOpenReconciliation && inspection.token ? (
+                <>
+                  <SapCheckbox
+                    checked={checked}
+                    label="Результат сверен в SAP и CTS"
+                    onCheckedChange={onCheckedChange}
+                  />
+                  <div className="flex justify-end">
+                    <SapButton disabled={busy || !checked} onClick={onResolve} size="sm">
+                      Завершить сверку
+                    </SapButton>
+                  </div>
+                </>
+              ) : null}
             </>
-          ) : inspection ? (
-            <SapAlert tone="warning">Сверка не завершена. Проверьте результаты чтения.</SapAlert>
-          ) : null}
+          ) : (
+            <SapButton
+              disabled={busy || argsMissing}
+              onClick={onInspect}
+              size="sm"
+              variant="outline"
+            >
+              Сверить с SAP и CTS
+            </SapButton>
+          )}
         </>
       ) : null}
 

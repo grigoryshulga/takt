@@ -5,7 +5,7 @@
 
 import { bufferArgs } from '../abap/abap-class-methods.mjs'
 import { compareSnapshots, sourceText } from '../git/diff.mjs'
-import { formatToolDiagnostics, toolDiagnostics } from '../sap/sap-diagnostics.mjs'
+import { formatToolDiagnostics, isPreMutationBadRequest, toolDiagnostics } from '../sap/sap-diagnostics.mjs'
 import { isSyntaxConfirmed, readObjectStatus } from '../sap/sap-preflight.mjs'
 import {
   evidence, goVerifiedFastPathMutations, mutationError, mutationEvidence, preflight, reconciliationBlockEvidence,
@@ -565,7 +565,7 @@ export function createMultiPublish(deps) {
           failure = error
         }
         if (failure) {
-          const definite = !invoked || failure?.mutationMayHaveOccurred === false
+          const definite = !invoked || failure?.mutationMayHaveOccurred === false || isPreMutationBadRequest(failure)
           const settled = await persistSettlement(key, settle(plan, index, definite ? {
             stepState: 'failed_preflight', planState: 'partial_stopped', fields: { error: mutationError(failure, profile) }
           } : {

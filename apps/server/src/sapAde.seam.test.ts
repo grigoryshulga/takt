@@ -374,12 +374,13 @@ const fakeCoreFactory =
     };
   };
 
-it.effect("keeps the sapAde flag off unless T3CODE_FEATURE_FLAGS names it", () =>
+it.effect("enables the sapAde flag by default and allows explicit opt-out", () =>
   Effect.gen(function* () {
-    expect((yield* FeatureFlags.resolve(undefined)).sapAde).toBe(false);
-    expect((yield* FeatureFlags.resolve("tanstack_source")).sapAde).toBe(false);
+    expect((yield* FeatureFlags.resolve(undefined)).sapAde).toBe(true);
+    expect((yield* FeatureFlags.resolve("tanstack_source")).sapAde).toBe(true);
     expect((yield* FeatureFlags.resolve("sap_ade")).sapAde).toBe(true);
-    expect((yield* FeatureFlags.resolve("tanstack_source,sap_ade")).sapAde).toBe(true);
+    expect((yield* FeatureFlags.resolve("sap_ade=0")).sapAde).toBe(false);
+    expect((yield* FeatureFlags.resolve("tanstack_source,sap_ade=false")).sapAde).toBe(false);
   }),
 );
 

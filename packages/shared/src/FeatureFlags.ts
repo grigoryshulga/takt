@@ -17,7 +17,7 @@ const config = Config.all({
   tanstackSource: Config.Boolean("tanstack_source").pipe(Config.withDefault(false)),
   /** The public client ID of the T3 Code for GitHub app; unset turns its sign-in off. */
   githubAppClientId: Config.option(Config.String("github_app_client_id")),
-  sapAde: Config.Boolean("sap_ade").pipe(Config.withDefault(false)),
+  sapAde: Config.Boolean("sap_ade").pipe(Config.withDefault(true)),
 });
 
 export type FeatureFlagValues = Config.Success<typeof config>;

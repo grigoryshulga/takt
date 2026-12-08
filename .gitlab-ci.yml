@@ -16,12 +16,12 @@ stages:
 variables:
   # Node image used by the Docker executor. Override per installed runner if needed.
   NODE_IMAGE: "node:26-bookworm"
-  # Runner tag for the Linux packaging job (Ubuntu 24.04 with Docker or shell).
-  LINUX_RUNNER_TAG: "ubuntu-24.04"
+  # Runner tag matching gl.sdvor.com fleeting Linux Docker runners.
+  LINUX_RUNNER_TAG: "common"
   # Upstream base tag used by the seam-budget gate. Bump it when syncing upstream.
   SAP_ADE_BASE_TAG: "v0.1.14"
-  # Runtime activation for builds produced here; launchers must set these too.
-  T3CODE_FEATURE_FLAGS: "sap_ade"
+  # Rolling electron-updater generic feed served from GitLab Generic Package Registry.
+  T3CODE_DESKTOP_UPDATE_URL: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/t3code-sap-ade/latest"
   TMPDIR: "/var/tmp/sap-testtmp"
   PNPM_VERSION: "12.14.0"
 
@@ -92,7 +92,16 @@ sap-ade:package-linux:
     - rustup target add x86_64-unknown-linux-gnu
     - pnpm install --frozen-lockfile
   script:
-    - node scripts/build-desktop-artifact.ts --platform linux --target AppImage --arch x64 --output-dir release-artifacts
+    - |
+      build_version=""
+      if [ -n "${CI_COMMIT_TAG:-}" ]; then
+        build_version="$(node scripts/sap-ade/publish-gitlab-updates.mjs --print-build-version "${CI_COMMIT_TAG}")"
+      fi
+      if [ -n "$build_version" ]; then
+        node scripts/build-desktop-artifact.ts --platform linux --target AppImage --arch x64 --build-version "$build_version" --output-dir release-artifacts
+      else
+        node scripts/build-desktop-artifact.ts --platform linux --target AppImage --arch x64 --output-dir release-artifacts
+      fi
     - |
       (
         cd release-artifacts
@@ -105,8 +114,8 @@ sap-ade:package-linux:
       - release-artifacts/
     expire_in: 1 week
 
-# Upload the packaged files to the GitLab Generic Package Registry using the
-# per-job token. No static registry token exists anywhere in this repository.
+# Upload packaged files to GitLab Generic Package Registry using the per-job
+# token. Tagged releases also update the rolling `latest` auto-updater feed.
 sap-ade:publish-gitlab-package:
   stage: release
   image: $NODE_IMAGE
@@ -121,12 +130,36 @@ sap-ade:publish-gitlab-package:
       allow_failure: true
   script:
     - |
-      version="${CI_COMMIT_TAG:-${CI_COMMIT_SHORT_SHA}}"
-      for file in release-artifacts/*; do
-        [ -f "$file" ] || continue
-        echo "Uploading $(basename "$file") to t3code-sap-ade/${version}"
-        curl --fail --silent --show-error \
-          --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-          --upload-file "$file" \
-          "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/t3code-sap-ade/${version}/$(basename "$file")"
-      done
+      archive_version="${CI_COMMIT_TAG:-${CI_COMMIT_SHORT_SHA}}"
+      if [ -n "${CI_COMMIT_TAG:-}" ]; then
+        node scripts/sap-ade/publish-gitlab-updates.mjs \
+          --dir release-artifacts \
+          --release-tag "${CI_COMMIT_TAG}" \
+          --archive-version "$archive_version"
+      else
+        node scripts/sap-ade/publish-gitlab-updates.mjs \
+          --dir release-artifacts \
+          --archive-version "$archive_version" \
+          --no-feed \
+          --no-gitlab-release
+      fi
+
+# Manual job to pull multi-OS (Windows/Linux) artifacts from the GitHub mirror
+# release into GitLab Generic Package Registry + rolling `latest` feed.
+# Requires GH_TOKEN in GitLab CI/CD Variables; alternatively run the same
+# script locally inside VPN with `gh` + `glab` auth.
+sap-ade:sync-github-release:
+  stage: release
+  image: $NODE_IMAGE
+  tags:
+    - $LINUX_RUNNER_TAG
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
+      when: manual
+      allow_failure: true
+  script:
+    - |
+      node scripts/sap-ade/publish-gitlab-updates.mjs \
+        --from-github-release "${CI_COMMIT_TAG}" \
+        --release-tag "${CI_COMMIT_TAG}" \
+        --archive-version "${CI_COMMIT_TAG}"
