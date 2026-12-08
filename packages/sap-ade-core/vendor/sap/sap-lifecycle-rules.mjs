@@ -199,15 +199,31 @@ export async function lifecyclePreflight({ name, args, summary, scope, call, hel
     }
     case 'sap_write_class_part': {
       const part = upper(args.part)
-      if (!Object.hasOwn(classPartKeys, part.toLowerCase())) throw problem('INVALID_TARGET', 'Choose a class-pool part.')
+      const partKey = classPartKeys[part.toLowerCase()]
+      if (!partKey) throw problem('INVALID_TARGET', 'Choose a class-pool part.')
       let before
       try { before = await call('sap_read_class_part', { name: target.name, part: part.toLowerCase() }) }
       catch (error) { if (!sapObjectAbsent(error) || summary.expectedEtag) throw error }
       if (before?.readback === 'NO_CODE' && before.etag === null) before = summary.expectedEtag ? before : null
       if (before && before.etag !== summary.expectedEtag) throw problem('STALE_SOURCE', 'The class-pool part changed since it was read.')
       const diff = unifiedDiff(diffText(before?.lines), diffText(args.lines), `${target.name}.${part.toLowerCase()}.abap`)
-      return editableProposal(call, scope, summary, helpers,
+      const preview = await editableProposal(call, scope, summary, helpers,
         { expectedEtag: before?.etag ?? null, existing: Boolean(before), changed: diff !== '', diff })
+      const parent = preview.request?.parent?.trkorr ?? preview.request?.selected?.trkorr
+      const normalizePart = (value) => typeof value === 'string' ? value.trim().toUpperCase().replace(/\s+/g, ' ') : ''
+      if (parent) {
+        const rows = ctsRows(preview.occupancy)
+        if (rows.some((row) => row.modifiable && row.trkorr !== parent && (row.part === null || normalizePart(row.part) === partKey))) {
+          throw problem('TRANSPORT_CONFLICT', 'The class-pool part is already assigned to another open SAP request.')
+        }
+        const taskInfo = await call('sap_workbench_tasks', { transport: parent })
+        const selectedTask = preview.request?.parent ? preview.request.selected?.trkorr : null
+        if (taskInfo?.transport !== parent || !Array.isArray(taskInfo.tasks) || !taskInfo.tasks.length ||
+            (selectedTask && !taskInfo.tasks.includes(selectedTask))) {
+          throw problem('OWN_TASK_REQUIRED', 'Choose a Workbench request with a modifiable task owned by the SAP user.')
+        }
+      }
+      return preview
     }
     case 'sap_create_function_group': {
       try {

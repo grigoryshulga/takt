@@ -100,7 +100,10 @@ export function createSapAdeCore({ ports, config, mcpLauncher } = {}) {
       sourcePublisher.readLocalFile({ ...localSource, workspaceId: context.workspace.id }, signal),
     onLocalSourceConfirmed: ({ context, plan, args, result, receipt }) => sourcePublisher.recordConfirmed({
       context, workspaceId: context.workspace.id, path: plan.localSource.path, transport: plan.localSource.transport,
-      type: plan.localSource.type, name: plan.localSource.name, source: args.source, etag: result.etag,
+      type: plan.localSource.type, name: plan.localSource.name,
+      ...(plan.localSource.part ? { part: plan.localSource.part } : {}),
+      source: args.source ?? (Array.isArray(args.lines) ? `${args.lines.join('\n')}${args.lines.length ? '\n' : ''}` : ''),
+      etag: result.etag,
       baselineSha: plan.localSource.baselineSha, fileDigest: plan.localSource.fileDigest,
       sourceHash: plan.localSource.sourceHash, operationId: receipt?.id ?? plan.id,
       task: receipt?.task ?? result.task ?? result.write?.task ?? null

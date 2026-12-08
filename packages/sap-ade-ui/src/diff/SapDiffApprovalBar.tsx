@@ -1,4 +1,4 @@
-import { PackageIcon, ShieldAlertIcon } from "lucide-react";
+import { PackageIcon, RefreshCwIcon, ShieldAlertIcon } from "lucide-react";
 import { useState } from "react";
 import type { DiffApproval } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
@@ -31,6 +31,8 @@ export interface SapDiffApprovalBarProps {
   readonly uncertain: boolean;
   readonly onApprove: () => void;
   readonly onReject: () => void;
+  readonly onRefresh?: (() => void) | undefined;
+  readonly refreshBusy?: boolean | undefined;
 }
 
 export function SapDiffApprovalBar({
@@ -46,6 +48,8 @@ export function SapDiffApprovalBar({
   uncertain,
   onApprove,
   onReject,
+  onRefresh,
+  refreshBusy = false,
 }: SapDiffApprovalBarProps) {
   const tone = approval?.environmentTone ?? "neutral";
   const prd = tone === "prd";
@@ -224,15 +228,29 @@ export function SapDiffApprovalBar({
             ) : null}
           </div>
 
-          <SapButton
-            disabled={!gate.canApprove || busy}
-            loading={busy}
-            onClick={onApprove}
-            size="sm"
-            variant={destructive ? "destructive" : "default"}
-          >
-            Подтвердить в SAP
-          </SapButton>
+          <div className="flex shrink-0 items-center gap-2">
+            {stale && onRefresh && !uncertain && status !== "decided" ? (
+              <SapButton
+                disabled={busy || refreshBusy}
+                loading={refreshBusy}
+                onClick={onRefresh}
+                size="sm"
+                variant="outline"
+              >
+                <RefreshCwIcon aria-hidden className="size-3.5" />
+                Обновить снимок
+              </SapButton>
+            ) : null}
+            <SapButton
+              disabled={!gate.canApprove || busy}
+              loading={busy}
+              onClick={onApprove}
+              size="sm"
+              variant={destructive ? "destructive" : "default"}
+            >
+              Подтвердить в SAP
+            </SapButton>
+          </div>
         </div>
 
         {!approval ? <p className="text-2xs text-muted-foreground">Только просмотр</p> : null}
