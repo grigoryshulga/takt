@@ -25,15 +25,17 @@ variables:
   SAP_ADE_BASE_TAG: "v0.1.14"
   # Rolling electron-updater generic feed served from GitLab Generic Package Registry.
   T3CODE_DESKTOP_UPDATE_URL: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/t3code-sap-ade/latest"
-  TMPDIR: "/var/tmp/sap-testtmp"
+  # Exported as TMPDIR inside job scripts only (never globally, so the separate
+  # gitlab-runner-helper container keeps /tmp for fastzip cache archiving).
+  SAP_TEST_TMPDIR: "/var/tmp/sap-testtmp"
   PNPM_VERSION: "12.14.0"
   # Shallow checkout everywhere; sap-ade:gates fetches only the base tag and
   # commit history needed to compute the merge-base via blobless partial fetch.
   GIT_DEPTH: "1"
   GIT_SUBMODULE_STRATEGY: "none"
   GIT_FETCH_EXTRA_FLAGS: "--prune --quiet --no-tags"
-  # Keep .ci-cache on warm fleeting runners so pnpm store and verification metadata
-  # stay hot on local disk in addition to GitLab Runner cache.
+  # Preserve .ci-cache on warm fleeting runners so pnpm store and metadata stay
+  # hot on local disk in addition to Yandex Cloud S3 distributed cache.
   GIT_CLEAN_FLAGS: "-ffdx -e .ci-cache/"
   PNPM_HOME: "${CI_PROJECT_DIR}/.ci-cache/pnpm-home"
   PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS: "false"
@@ -48,7 +50,8 @@ variables:
   tags:
     - $LINUX_RUNNER_TAG
   before_script:
-    - mkdir -p "$TMPDIR" "$PNPM_HOME" "$pnpm_config_store_dir" "$pnpm_config_cache_dir"
+    - mkdir -p "$SAP_TEST_TMPDIR" "$PNPM_HOME" "$pnpm_config_store_dir" "$pnpm_config_cache_dir"
+    - export TMPDIR="$SAP_TEST_TMPDIR"
     - export PATH="${PNPM_HOME}/bin:${PNPM_HOME}/node_modules/.bin:${PATH}"
     - |
       if [ "$(cat "${PNPM_HOME}/.version" 2>/dev/null || true)" != "${PNPM_VERSION}" ] || ! pnpm --version >/dev/null 2>&1; then
@@ -68,7 +71,8 @@ sap-ade:gates:
     - $LINUX_RUNNER_TAG
   needs: []
   before_script:
-    - mkdir -p "$TMPDIR"
+    - mkdir -p "$SAP_TEST_TMPDIR"
+    - export TMPDIR="$SAP_TEST_TMPDIR"
     - |
       if ! git merge-base "${SAP_ADE_BASE_TAG}" HEAD >/dev/null 2>&1; then
         git fetch --no-tags --filter=blob:none --depth=1 origin "+refs/tags/${SAP_ADE_BASE_TAG}:refs/tags/${SAP_ADE_BASE_TAG}"
@@ -98,67 +102,31 @@ sap-ade:gates:
     - node scripts/sap-ade/verify-desktop-packaging.mjs --json
     - node --test scripts/sap-ade/*.test.mjs
 
-# SAP ADE package typecheck, lint, format, unit tests, and FeatureFlags test.
-# Filtered install covers only the 7 required workspaces (skips apps/mobile,
-# apps/desktop, apps/marketing, apps/server, and all native postinstall scripts).
+# SAP ADE typecheck, package tests, seam tests, lint, format, and scoped knip.
+# Runs in parallel with sap-ade:gates (needs: []). Filtered install excludes
+# apps/mobile (incl. react-native-enriched-markdown), apps/desktop, apps/marketing,
+# apps/docs, infra/*, evals, and all postinstall scripts.
 sap-ade:test:
   extends: .pnpm-setup
   stage: test
   needs: []
   variables:
-    npm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/packages/pnpm-store"
-    pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/packages/pnpm-store"
-    pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/packages/pnpm-meta"
+    npm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/test/pnpm-store"
+    pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/test/pnpm-store"
+    pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/test/pnpm-meta"
   cache:
     - key:
         files:
           - pnpm-lock.yaml
           - pnpm-workspace.yaml
-        prefix: sap-ade-packages-v1
+        prefix: sap-ade-test-v1
       fallback_keys:
-        - sap-ade-packages-v1
+        - sap-ade-test-v1
       paths:
         - .ci-cache/pnpm-home/
-        - .ci-cache/packages/pnpm-store/
-        - .ci-cache/packages/pnpm-meta/
-      policy: pull-push
-  script:
-    - |
-      pnpm install --frozen-lockfile --ignore-scripts --prefer-offline \
-        --filter @t3tools/monorepo \
-        --filter @sap-ade/core... \
-        --filter @sap-ade/t3-adapter... \
-        --filter @sap-ade/ui... \
-        --filter @t3tools/oxlint-plugin-t3code...
-    - pnpm exec vp run --parallel --filter @sap-ade/core --filter @sap-ade/t3-adapter --filter @sap-ade/ui typecheck
-    - pnpm exec vp lint --report-unused-disable-directives scripts/sap-ade packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
-    - pnpm exec vp fmt --check scripts/sap-ade docs/sap-ade packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
-    - pnpm exec vp run --parallel --concurrency-limit 2 --filter @sap-ade/core --filter @sap-ade/t3-adapter --filter @sap-ade/ui test
-    - pnpm exec vp test run packages/shared/src/FeatureFlags.test.ts
-
-# Server seam test + SAP ADE unused-code check, running in parallel with
-# sap-ade:gates and sap-ade:test. Excludes mobile, desktop, marketing, and infra.
-sap-ade:seam:
-  extends: .pnpm-setup
-  stage: test
-  needs: []
-  variables:
-    npm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/seam/pnpm-store"
-    pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/seam/pnpm-store"
-    pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/seam/pnpm-meta"
-  cache:
-    - key:
-        files:
-          - pnpm-lock.yaml
-          - pnpm-workspace.yaml
-        prefix: sap-ade-seam-v1
-      fallback_keys:
-        - sap-ade-seam-v1
-      paths:
-        - .ci-cache/pnpm-home/
-        - .ci-cache/seam/pnpm-store/
-        - .ci-cache/seam/pnpm-meta/
-        - .ci-cache/seam/knip/
+        - .ci-cache/test/pnpm-store/
+        - .ci-cache/test/pnpm-meta/
+        - .ci-cache/test/knip/
       policy: pull-push
   script:
     - |
@@ -168,14 +136,19 @@ sap-ade:seam:
         --filter @t3tools/shared... \
         --filter @sap-ade/core... \
         --filter @sap-ade/t3-adapter... \
-        --filter @sap-ade/ui...
-    - pnpm exec vp test run apps/server/src/sapAde.seam.test.ts
+        --filter @sap-ade/ui... \
+        --filter @t3tools/oxlint-plugin-t3code...
+    - pnpm exec vp run --parallel --filter @sap-ade/core --filter @sap-ade/t3-adapter --filter @sap-ade/ui typecheck
+    - pnpm exec vp lint --report-unused-disable-directives scripts/sap-ade packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
+    - pnpm exec vp fmt --check scripts/sap-ade docs/sap-ade packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
+    - pnpm exec vp run --parallel --concurrency-limit 2 --filter @sap-ade/core --filter @sap-ade/t3-adapter --filter @sap-ade/ui test
+    - pnpm exec vp test run apps/server/src/sapAde.seam.test.ts packages/shared/src/FeatureFlags.test.ts
     - |
       pnpm exec knip \
         --include files,dependencies \
         --no-config-hints \
         --cache \
-        --cache-location .ci-cache/seam/knip \
+        --cache-location .ci-cache/test/knip \
         --workspace packages/sap-ade-core \
         --workspace packages/sap-ade-t3-adapter \
         --workspace packages/sap-ade-ui
@@ -187,7 +160,6 @@ sap-ade:package-linux:
   needs:
     - sap-ade:gates
     - sap-ade:test
-    - sap-ade:seam
   variables:
     npm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/package-linux/pnpm-store"
     pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/package-linux/pnpm-store"
