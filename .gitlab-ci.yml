@@ -54,7 +54,7 @@ variables:
   before_script:
     - mkdir -p "$SAP_TEST_TMPDIR" "${CI_PROJECT_DIR}/.ci-cache" "$PNPM_HOME" "$pnpm_config_store_dir" "$pnpm_config_cache_dir"
     - export TMPDIR="$SAP_TEST_TMPDIR"
-    - export PATH="${PNPM_HOME}/bin:${PNPM_HOME}/node_modules/.bin:${PATH}"
+    - export PATH="${CI_PROJECT_DIR}/node_modules/.bin:${PNPM_HOME}/bin:${PNPM_HOME}/node_modules/.bin:${PATH}"
     - |
       LOCK_HASH="$(sha256sum pnpm-lock.yaml pnpm-workspace.yaml | sha256sum | cut -c1-16)"
       export CACHE_STAMP="${CI_PROJECT_DIR}/.ci-cache/${CI_CACHE_SCOPE}/.lock-hash"
