@@ -121,7 +121,11 @@ function InspectorSession({
       } else {
         await client.request(
           "sap.repository.openSource",
-          { workspaceId, object },
+          {
+            workspaceId,
+            object,
+            ...(method ? { method } : {}),
+          },
           {
             signal: controller.signal,
             timeoutMs: 75_000,

@@ -8,7 +8,7 @@ import { localSources, saveDiffFile, sourceText } from '../git/diff.mjs'
 import { boundedReadResult } from '../sap/sap-read-results.mjs'
 import { sameRoute } from '../sap/sap-route.mjs'
 import { readSap, withSapOperations } from '../sap/sap.mjs'
-import { repositoryTarget, validMethodName } from '../views/repository.mjs'
+import { assertSourceReply, sourceReadRequest } from '../views/repository.mjs'
 import { requireViewName, staleView } from '../views/view-documents.mjs'
 import {
   classifyTable, defaultTableFields, isResponseTooLarge, readClassOverview,
@@ -70,7 +70,7 @@ export async function readFmDiagnostics(session, name, signal) {
 }
 
 export function createInspectorViews({
-  ports, config = DEFAULT_CORE_CONFIG, handle, guards, ctx, views, operations, openOperationDiff
+  ports, config = DEFAULT_CORE_CONFIG, handle, guards, ctx, views, operations, openOperationDiff, readSapTool = readSap
 }) {
   const { repositoryPanel, editorGuard } = guards
   const requireBoundFocus = ctx.requireBoundFocus
@@ -281,13 +281,9 @@ export function createInspectorViews({
   handle('sap.view.openSource', async ({ viewId, object, method }, signal, caller) => {
     editorGuard(caller, 'sap-inspect')
     const { context, entry } = await viewContext(viewId, 'sap-inspect')
-    if (method != null && !validMethodName(method)) {
-      throw new Error('Укажите корректное имя метода SAP длиной до 61 символа.')
-    }
-    const target = repositoryTarget(object)
-    if (!target) throw new Error('Для этого вида объекта просмотр исходника недоступен.')
-    if (!method) {
-      const local = await localSources(context.workspace.path, target, signal).catch(() => null)
+    const request = sourceReadRequest(object, method)
+    if (!request.method) {
+      const local = await localSources(context.workspace.path, request.target, signal).catch(() => null)
       signal?.throwIfAborted()
       const files = [...(local?.files.values() ?? [])].filter(({ actual }) => actual)
       const file = files.find(({ path }) => /\.(clas|prog|intf)\.abap$/i.test(path)) ?? files[0]
@@ -298,15 +294,10 @@ export function createInspectorViews({
         return { path: file.path, local: true }
       }
     }
-    const args = { ...target, ...(method ? { method } : {}), ...(target.type === 'FUNCTION' ? { state: 'ACTIVE' } : {}) }
-    const reply = await readSap(context.executable, context.profile, 'sap_read_source', args, signal, context.timeoutMs)
-    if (!Array.isArray(reply?.lines) || !reply.lines.every((line) => typeof line === 'string') ||
-        (reply.type != null && reply.type !== target.type) || (reply.name != null && reply.name !== target.name) ||
-        (reply.function?.state != null && reply.function.state !== 'ACTIVE')) {
-      throw new Error('SAP вернул неожиданный исходник.')
-    }
+    const reply = await readSapTool(context.executable, context.profile, 'sap_read_source', request.args, signal, context.timeoutMs)
+    assertSourceReply(reply, request)
     await finishViewRead(context, signal)
-    const filename = `${abapFileName(target.name)}-${context.profile.system}-${context.profile.client}-${randomUUID()}.abap`
+    const filename = `${abapFileName(request.expectedName)}-${context.profile.system}-${context.profile.client}-${randomUUID()}.abap`
     const path = await saveDiffFile(context.workspace.path, filename, sourceText(reply.lines), signal, config)
     const snapshot = await open(join(context.workspace.path, path), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
     try {
