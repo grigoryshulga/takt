@@ -39,10 +39,11 @@ export function operationOutcome(plan, result = plan.result, principal, { redact
   const knownParent = ctsNumber(result?.header?.trkorr, parent?.trkorr, write?.request, write?.transport, result?.transport, selected?.trkorr)
   const blocks = name === 'sap_write_class_blocks' && Array.isArray(result?.blocks) ? result.blocks.map((entry) => entry?.block) : []
   if (blocks.includes('CPUB')) blocks.push('CLSD')
-  const coversBlock = (part, block) => part === block || part === null && sectionParts.has(block)
+  const coversBlock = (part, block) => part === block || part === null
+  const ctsTarget = summary.part && summary.target ? { ...summary.target, part: summary.part } : summary.target
   const membership = entries.filter((entry) => entry.trkorr === (knownParent ?? expectedParent) &&
     entry.modifiable && (!principal || sapPrincipalDigest(entry.owner) === principal) &&
-    (blocks.length ? blocks.some((block) => coversBlock(entry.part, block)) : coversCtsPart(entry.part, summary.target)))
+    (blocks.length ? blocks.some((block) => coversBlock(entry.part, block)) : coversCtsPart(entry.part, ctsTarget)))
   const tasks = new Set(membership.map((entry) => ctsNumber(entry.task)).filter(Boolean))
   const [candidate] = tasks
   const verifiedTask = tasks.size === 1 && blocks.every((block) => membership.some((entry) =>
@@ -96,7 +97,7 @@ export function fromSourceAttempt(attempt) {
 export function coalesceConfirmedReceipts({ methodAttempts = [], sourceAttempts = [], operationReceipts = [] } = {}) {
   const sourceSet = new Set(sourceAttempts)
   const genericOperationIds = new Set(operationReceipts
-    .filter((record) => record?.operation === 'sap_write_source')
+    .filter((record) => record?.operation === 'sap_write_source' || record?.operation === 'sap_write_class_part')
     .map((record) => record.id).filter((id) => typeof id === 'string'))
   const entries = [...methodAttempts, ...sourceAttempts].filter((attempt) =>
     !(sourceSet.has(attempt) && typeof attempt.operationId === 'string' && genericOperationIds.has(attempt.operationId)))

@@ -175,12 +175,7 @@ export function registerAgentAndDiffReviews({
     const review = reviews.find(input)
     const { workspaceId } = review
     const { kind, id, requestId, object, path, transport, filename } = review.action
-    try {
-      await requireBoundFocus(review.context, signal)
-    } catch {
-      signal?.throwIfAborted()
-      throw staleReview()
-    }
+    await requireBoundFocus(review.context, signal)
     if (kind === 'operation') {
       await openOperationDiff({ workspaceId, id, refresh: true }, signal)
     } else if (kind === 'method') {

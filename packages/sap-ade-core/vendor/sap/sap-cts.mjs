@@ -27,6 +27,7 @@ export function coversCtsPart(part, target) {
   const key = part.trim().toUpperCase().replace(/\s+/g, ' ')
   if (target.method) return key === `METH ${target.method.toUpperCase()}`
   if (target.section) return key === sectionKeys[target.section.toLowerCase()]
+  if (target.part) return key === classPartKeys[target.part.toLowerCase()]
   if (target.type === 'REPORT' || target.type === 'INCLUDE') return key === 'REPS'
   return target.type === 'FUNCTION' && (key === 'FUNC' || key.startsWith('FUGR '))
 }

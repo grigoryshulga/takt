@@ -321,40 +321,69 @@ export async function listLocalChanges(context, offset, signal, object, selectio
     candidates, hasUncommitted: uncommittedCount > 0, uncommittedCount }
 }
 
-function fileTarget(pattern, path, key) {
+const classPartValues = Object.values(classParts)
+
+function fileTarget(pattern, path, key, { allowClassParts = false } = {}) {
   const match = pattern.exec(key ?? '')
   if (!match) return null
   const [, type, name] = match
   if (type === 'FUNCTION') return basename(path).toLowerCase().endsWith(`.fugr.${abapFileName(name)}.abap`) ? { type, name } : null
   const extension = type === 'INTERFACE' ? 'intf' : type === 'CLASS' ? 'clas' : 'prog'
-  return basename(path).toLowerCase() === `${abapFileName(name)}.${extension}.abap` ? { type, name } : null
+  const file = basename(path).toLowerCase()
+  const prefix = `${abapFileName(name)}.${extension}`
+  if (file === `${prefix}.abap`) return { type, name }
+  if (allowClassParts && type === 'CLASS') {
+    for (const part of classPartValues) {
+      if (file === `${prefix}.${part}.abap`) return { type, name, part }
+    }
+  }
+  return null
 }
 
 export function sourceFileTarget(path, key) {
   return fileTarget(sourceObject, path, key)
 }
 
-export function readOnlySourceFileTarget(path, key) {
-  return fileTarget(readableSourceObject, path, key)
+export function localSourceFileTarget(path, key) {
+  return fileTarget(sourceObject, path, key, { allowClassParts: true })
+}
+
+export function readOnlySourceFileTarget(path, key, options) {
+  return fileTarget(readableSourceObject, path, key, options)
+}
+
+function resolvePublicationBaseline(baselines, path) {
+  const link = baselinesByPath(baselines).get(path)
+  if (link) return { key: link.key, baseline: baselines?.[link.key], inBaseline: true }
+  const candidates = inferredObjects(path).filter((key) => {
+    if (!key.startsWith('CLASS:')) return false
+    const files = baselines?.[key]?.paths
+    return Array.isArray(files) && files.some((file) => validPath(file) && dirname(file) === dirname(path))
+  })
+  if (candidates.length !== 1) return { key: null, baseline: null, inBaseline: false }
+  const key = candidates[0]
+  return { key, baseline: baselines?.[key], inBaseline: false }
 }
 
 export async function readPublicationFile(context, path, signal) {
   if (!validPath(path)) throw new Error('Выберите файл в worktree.')
-  const link = baselinesByPath(context.saved.baselines).get(path)
-  const target = readOnlySourceFileTarget(path, link?.key)
-  const baseline = context.saved.baselines?.[link?.key]
-  if (!target || baseline.system !== context.profile.system || baseline.client !== context.profile.client) {
+  const { key, baseline, inBaseline } = resolvePublicationBaseline(context.saved.baselines, path)
+  const target = readOnlySourceFileTarget(path, key, { allowClassParts: true })
+  if (!target || !baseline || baseline.system !== context.profile.system || baseline.client !== context.profile.client) {
     throw new Error('У выбранного файла нет однозначной Git-базы объекта из этой системы SAP.')
   }
   const repo = await openLocalGit(context.workspace.path, signal)
   await repo.assertBase(baseline)
-  const { stdout: conflicts } = await repo.git(['ls-files', '--unmerged', '--', ...baseline.paths.map(literal)])
-  const [before, after] = await filePair(repo, path, 'base', baseline)
+  const conflictPaths = inBaseline ? baseline.paths : [...baseline.paths, path]
+  const { stdout: conflicts } = await repo.git(['ls-files', '--unmerged', '--', ...conflictPaths.map(literal)])
+  const [before, after] = inBaseline
+    ? await filePair(repo, path, 'base', baseline)
+    : [Buffer.alloc(0), await repo.disk(path)]
   if (conflicts || before === null || after === null) throw new Error('Восстановите файл и разрешите конфликты Git.')
   const original = text(before).replace(/\r\n?/g, '\n')
   const source = text(after).replace(/\r\n?/g, '\n')
   const baseParts = await Promise.all(baseline.paths.map(async (file) => [basename(file).toLowerCase(),
-    file === path ? original : text(await repo.blob(baseline.sha, file))?.replace(/\r\n?/g, '\n')]))
+    inBaseline && file === path ? original : text(await repo.blob(baseline.sha, file))?.replace(/\r\n?/g, '\n')]))
   if (digest(baseParts) !== baseline.hash) {
     throw new Error('Содержимое Git-базы объекта не подтверждено.')
   }

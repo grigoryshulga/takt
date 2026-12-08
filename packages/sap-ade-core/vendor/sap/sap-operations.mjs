@@ -416,6 +416,13 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
   function localSourceVerified(descriptor, verified) {
     try {
       const { args, record: facts } = verified ?? {}
+      if (descriptor.part) {
+        return descriptor.type === 'CLASS' && args.name === descriptor.name &&
+          args.part === descriptor.part &&
+          (args.expectedEtag ?? null) === (descriptor.expectedEtag ?? null) &&
+          facts.baselineSha === descriptor.baselineSha && facts.fileDigest === descriptor.fileDigest &&
+          facts.sourceHash === descriptor.sourceHash
+      }
       return args.type === descriptor.type && args.name === descriptor.name &&
         args.expectedEtag === descriptor.expectedEtag &&
         facts.baselineSha === descriptor.baselineSha && facts.fileDigest === descriptor.fileDigest &&
@@ -457,7 +464,7 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
       if (reader && !localSourceVerified(plan.localSource, verified)) {
         throw staleReview('Локальный файл, Git-база или версия SAP изменились. Подготовьте предложение заново.')
       }
-      input = { args: { ...verified.args, ...(plan.localSource.description
+      input = { args: { ...verified.args, ...(plan.name === 'sap_write_source' && plan.localSource.description
         ? { description: plan.localSource.description } : {}) } }
     } else {
       input = plan.argsFile ? await fileInput(context.workspace.path, plan.argsFile, signal) : { args: plan.args }
@@ -555,9 +562,23 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
         previous = routePlans.findLast((plan) => plan.identity === identity)
       }
       if (previous && previous.state !== 'dismissed') {
-        if (previous.state === 'pending') rememberReview(previous, {
-          argsDigest: previous.argsDigest, preview, redactText, ...reviewFacts(previous.name, args)
-        })
+        if (previous.state === 'pending') {
+          const nextUpdatedAt = new Date().toISOString()
+          const refreshed = {
+            ...previous,
+            updatedAt: nextUpdatedAt === previous.updatedAt ? new Date(Date.now() + 1).toISOString() : nextUpdatedAt,
+            ...(Object.keys(label).length ? { proposal: label } : {}),
+            diffStats: diffStatsFor(name, preview),
+            preview: evidence(preview, context.profile, !argsFile && !localSource, redactText)
+          }
+          await beforePersist?.()
+          await save(key, entries, refreshed)
+          rememberReview(refreshed, {
+            argsDigest: refreshed.argsDigest, preview, redactText, ...reviewFacts(refreshed.name, args)
+          })
+          onCreated?.()
+          return show(visible(refreshed), evidence(preview, context.profile, true, redactText))
+        }
         return show(visible(previous), evidence(preview, context.profile, true, redactText))
       }
       if (routePlans.some((plan) => unresolvedSubmission(plan) &&
@@ -607,7 +628,8 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
       } else {
         verified = await inspectLocalSource(context, { ...step.localSource, allowSyntaxError: true }, signal)
       }
-      args = { ...verified.args, ...(step.localSource.description ? { description: step.localSource.description } : {}) }
+      args = { ...verified.args, ...(step.name === 'sap_write_source' && step.localSource.description
+        ? { description: step.localSource.description } : {}) }
     } else if (step.argsFile) {
       const input = await fileInput(context.workspace.path, step.argsFile, signal)
       if (input.fileDigest !== step.fileDigest) throw staleReview('The SAP arguments file changed. Prepare and review a new operation.')
@@ -732,13 +754,14 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
           if (!ok) complete = false
         }
       } else if (typeof preview.diff === 'string') {
+        const block = step.name === 'sap_write_class_part' ? step.summary.part : undefined
         if (preview.changed === true) {
-          changes = [{ changed: true, patch: preview.diff }]
+          changes = [{ ...(block ? { block } : {}), changed: true, patch: preview.diff }]
           if (!preview.diff) complete = false
         } else {
           // The bundled adapter returns separator and header lines for a no-op
           // whole-source preview; only `changed` decides whether there is a diff.
-          changes = [{ changed: false, patch: '' }]
+          changes = [{ ...(block ? { block } : {}), changed: false, patch: '' }]
         }
       } else if (preview.changed === false) {
         changes = [{ changed: false, patch: '' }]
@@ -954,18 +977,26 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
       if (!record(inspection) || !record(inspection.args) || !record(inspection.record)) {
         throw new Error('The local source inspection is unavailable.')
       }
-      const localSource = {
-        path, transport, type: inspection.args.type, name: inspection.args.name,
-        baselineSha: inspection.record.baselineSha, fileDigest: inspection.record.fileDigest,
-        sourceHash: inspection.record.sourceHash, expectedEtag: inspection.args.expectedEtag,
-        ...(description ? { description } : {})
-      }
+      const isClassPart = inspection.operation === 'sap_write_class_part' || Boolean(inspection.record.part)
+      const localSource = isClassPart
+        ? {
+          path, transport, type: 'CLASS', name: inspection.args.name, part: inspection.args.part,
+          baselineSha: inspection.record.baselineSha, fileDigest: inspection.record.fileDigest,
+          sourceHash: inspection.record.sourceHash,
+          ...(inspection.args.expectedEtag ? { expectedEtag: inspection.args.expectedEtag } : {})
+        }
+        : {
+          path, transport, type: inspection.args.type, name: inspection.args.name,
+          baselineSha: inspection.record.baselineSha, fileDigest: inspection.record.fileDigest,
+          sourceHash: inspection.record.sourceHash, expectedEtag: inspection.args.expectedEtag,
+          ...(description ? { description } : {})
+        }
       if (!validLocalSource(localSource) || !localSourceVerified(localSource, inspection)) {
         throw new Error('The local source proposal is invalid.')
       }
       return prepareResolved(context, {
-        name: 'sap_write_source',
-        args: { ...inspection.args, ...(description ? { description } : {}) },
+        name: isClassPart ? 'sap_write_class_part' : 'sap_write_source',
+        args: isClassPart ? inspection.args : { ...inspection.args, ...(description ? { description } : {}) },
         localSource, proposal
       }, signal, onCreated)
     },
@@ -1029,7 +1060,7 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
           expectedBlocks.get(block) === expectedEtag) &&
         preview.changed === blocks.some(({ changed }) => changed === true)) &&
         (!(typeof diff === 'string' && preview.changed === true) || diff.trim() !== '')
-      const narrow = target?.method ?? target?.section
+      const narrow = target?.method ?? target?.section ?? plan.summary?.part
       const warnings = [...new Set(!isBoilerplateWarning(preview.warning) ? [preview.warning] : [])]
       const removedFields = Array.isArray(preview.removedTableFields) ? preview.removedTableFields.filter((value) => typeof value === 'string') : []
       let destructiveWarning = removedFields.length

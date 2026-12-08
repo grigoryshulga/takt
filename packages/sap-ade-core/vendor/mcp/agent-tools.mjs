@@ -142,8 +142,16 @@ export function createAgentTools({
       let plan
       try {
         plan = await operations.prepareBatch(bound, {
-          steps: inspections.map(({ path }) => ({ name: 'sap_write_source',
-            localSource: { path, transport, ...(objectText(input.description) ? { description: objectText(input.description) } : {}) } })),
+          steps: inspections.map(({ path, inspection }) => {
+            const isClassPart = inspection?.operation === 'sap_write_class_part' || Boolean(inspection?.record?.part)
+            return {
+              name: isClassPart ? 'sap_write_class_part' : 'sap_write_source',
+              localSource: {
+                path, transport,
+                ...(!isClassPart && objectText(input.description) ? { description: objectText(input.description) } : {})
+              }
+            }
+          }),
           ...proposal
         }, signal, undefined, {
           // Agent proposals stay bound to their registered worktree. The panel
@@ -202,7 +210,10 @@ export function createAgentTools({
         } catch {
           // The persisted plan is discoverable in the approvals queue.
         }
-        proposals.push({ id: plan.id, path: label(path), type: args.type, name: args.name, state: plan.state })
+        proposals.push({
+          id: plan.id, path: label(path), type: args.type ?? 'CLASS', name: args.name,
+          ...(args.part ? { part: args.part } : {}), state: plan.state
+        })
       } catch (error) {
         failures.push({ path: label(path), message: signal?.aborted ? 'cancelled'
           : error instanceof Error ? error.message : 'preparation failed.' })
