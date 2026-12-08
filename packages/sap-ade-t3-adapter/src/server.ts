@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Host ports are plain Node boundaries; Effect services wrap them at the HTTP seam.
 import type { SapAdeCoreInstance, SapAdeCoreOptions } from "@sap-ade/core";
 import { createSapAdeCore, loadSapAdeAgentToolCatalog } from "@sap-ade/core";
-import type { RpcCaller, SecretStorePort } from "@sap-ade/core/ports";
+import type { AuditSink, RpcCaller, SecretStorePort } from "@sap-ade/core/ports";
 import { AuthOrchestrationOperateScope, type ProjectId, type ThreadId } from "@t3tools/contracts";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -102,6 +102,8 @@ export type SapAdeCoreFactory = (options: SapAdeCoreOptions) => SapAdeCoreInstan
 export interface SapAdeHttpLayerOptions {
   /** Tests use a short interval; production keeps the 25 second keepalive. */
   readonly wsPingIntervalMs?: number;
+  /** Optional external AuditSink hooks (e.g. corporate telemetry) forwarded into @sap-ade/core. */
+  readonly auditSinks?: readonly AuditSink[];
 }
 
 interface SapAdePushEvent {
@@ -253,7 +255,10 @@ const adapterBinDirFor = (
     : undefined;
 };
 
-const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (factory: SapAdeCoreFactory) {
+const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
+  factory: SapAdeCoreFactory,
+  options: SapAdeHttpLayerOptions = {},
+) {
   const host = yield* SapAdeHostServices;
   const platform = yield* HostProcess.Platform;
   const arch = yield* HostProcess.Architecture;
@@ -378,6 +383,7 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (factory: SapAdeCo
       const created = factory({
         ports: { storage, secrets, settings, workspace, ui: ui.port, events, editor },
         ...(adapterBinDir === undefined ? {} : { config: { adapterBinDir } }),
+        ...(options.auditSinks === undefined ? {} : { auditSinks: options.auditSinks }),
       });
       yield* Effect.promise(() => Promise.resolve(created.ready));
       return created;
@@ -1081,6 +1087,7 @@ const rpcRoute = (runtime: SapAdeRuntime) =>
         ...(parsed.caller?.workspaceId === undefined
           ? {}
           : { workspaceId: parsed.caller.workspaceId }),
+        ...(parsed.caller?.threadId === undefined ? {} : { threadId: parsed.caller.threadId }),
       };
 
       const storeValue: SapAdeRpcCallerStoreValue = {
@@ -1300,7 +1307,10 @@ const dispatchMcp = async (
   }
   if (isNotification) return null;
 
-  const scope = await runtime.core.agentMcp.open(identity.worktreeRoot);
+  const scope = await runtime.core.agentMcp.open(
+    identity.worktreeRoot,
+    identity.threadId === undefined ? undefined : { threadId: identity.threadId },
+  );
   const timeoutMs = await runtime.core.agentMcp.timeoutMs(scope);
   const signal =
     Number.isFinite(timeoutMs) && timeoutMs > 0
@@ -1437,7 +1447,7 @@ export const makeSapAdeHttpLayer = (
       const flags = yield* FeatureFlags.FeatureFlags;
       if (!isSapAdeEnabled(flags)) return Layer.empty as Layer.Layer<never>;
       const pingIntervalMs = options.wsPingIntervalMs ?? SAP_ADE_WS_PING_INTERVAL_MS;
-      const runtime = yield* makeRuntime(factory);
+      const runtime = yield* makeRuntime(factory, options);
       return Layer.mergeAll(
         healthRoute(runtime),
         rpcRoute(runtime),

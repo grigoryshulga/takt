@@ -9,15 +9,15 @@ import {
 } from "./rpcPolicy.ts";
 
 describe("SAP ADE RPC policy", () => {
-  it("covers exactly the 109 seam RPCs", () => {
-    expect(SAP_ADE_RPC_METHODS).toHaveLength(109);
-    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(109);
+  it("covers exactly the 114 seam RPCs", () => {
+    expect(SAP_ADE_RPC_METHODS).toHaveLength(114);
+    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(114);
   });
 
   it("splits the allowlist from the mutations with no overlap", () => {
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(38);
-    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(71);
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(109);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(41);
+    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(73);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(114);
     for (const method of SAP_ADE_READ_ONLY_RPC_METHODS) {
       expect(SAP_ADE_OPERATE_RPC_METHODS.has(method)).toBe(false);
       expect(isSapAdeRpcMethod(method)).toBe(true);
@@ -67,7 +67,15 @@ describe("SAP ADE RPC policy", () => {
     expect(classifySapAdeRpc("sap.taskClose.postToJira")).toBe("operate");
   });
 
-  it("rejects methods outside the 109", () => {
+  it("classifies audit, dry-run, and envPolicy RPCs cleanly", () => {
+    expect(classifySapAdeRpc("sap.audit.list")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.operations.dryRun")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.policy.status")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.policy.approveRelaxation")).toBe("operate");
+    expect(classifySapAdeRpc("sap.policy.rejectRelaxation")).toBe("operate");
+  });
+
+  it("rejects methods outside the 114", () => {
     expect(classifySapAdeRpc("sap.deleteEverything")).toBe("unknown");
     expect(classifySapAdeRpc("")).toBe("unknown");
     expect(isSapAdeRpcMethod("sap.context")).toBe(true);

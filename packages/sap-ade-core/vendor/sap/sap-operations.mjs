@@ -14,7 +14,8 @@ import { staleReview } from './review-provenance.mjs'
 import { readRelativeFile } from '../git/safe-file.mjs'
 import * as adapter from './sap.mjs'
 import {
-  adapterMutation, catalogFor, digest, evidence, fileInput, goVerifiedFastPathMutations, mutationError, mutationEvidence, mutations,
+  DEFAULT_ENV_POLICY, adapterMutation, assertEnvPolicyAllowed, catalogFor, digest, evaluateEnvPolicy, evidence, fileInput,
+  goVerifiedFastPathMutations, mutationError, mutationEvidence, mutations,
   operationInput, parseArgs, pick, preflight, preflightDigest, profileRoute, readReconciliation, reconcileReads, reconciliationBlockEvidence, recoveryNumber,
   recoveryProjectionDigest, recoveryProjectionConsistent, recoveryDigestValid, legacyRecoveryVerified, legacyFileRecoveryReads, record, scopeFor,
   standalonePreview, summaryFor, targetKey, validateOperationCredentials, validateTool, validLocalSource, verifiedResult
@@ -61,7 +62,14 @@ function singlePlan(plan, preview = plan.preview) {
 }
 
 export function createSapOperations({ storage, session = adapter.withSapOperations, listWorkspaces, resolveWorkspaceHost,
-  verifyLocalSource, readLocalSource, onLocalSourceConfirmed, onProgress, config = DEFAULT_CORE_CONFIG }) {
+  verifyLocalSource, readLocalSource, onLocalSourceConfirmed, onProgress, policy, config = DEFAULT_CORE_CONFIG }) {
+  async function evaluatePolicy(context, options, signal) {
+    if (typeof policy?.evaluate === 'function') {
+      return policy.evaluate(context, options, signal)
+    }
+    const profile = context?.profile ?? context?.saved?.profile ?? null
+    return evaluateEnvPolicy(DEFAULT_ENV_POLICY, { profile, ...options })
+  }
   const emitSingle = (plan, extra) => {
     if (typeof onProgress !== 'function') return
     try {
@@ -519,6 +527,8 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
     const scope = scopeFor(context)
     const { name, args, argsFile, fileDigest, localSource } = input
     if (!mutations.has(name)) throw new Error('Choose a supported SAP mutation to prepare.')
+    const policyEval = await evaluatePolicy(context, { operation: name }, signal)
+    assertEnvPolicyAllowed(policyEval, { allowConfirm: true })
     const key = workspaceKey(scope)
     return serial(key, async () => {
       signal?.throwIfAborted()
@@ -795,8 +805,17 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
   }
 
   return {
-    prepareBatch(context, input, signal, onCreated, options) {
+    async prepareBatch(context, input, signal, onCreated, options) {
       const scope = scopeFor(context)
+      if (Array.isArray(input?.steps)) {
+        for (const step of input.steps) {
+          const opName = step?.localSource ? 'sap_write_source' : step?.name
+          if (typeof opName === 'string' && opName) {
+            const stepEval = await evaluatePolicy(context, { operation: opName }, signal)
+            assertEnvPolicyAllowed(stepEval, { allowConfirm: true })
+          }
+        }
+      }
       return serial(workspaceKey(scope), async () => show(await multi.prepare(context, input, signal, onCreated, options)))
     },
 
@@ -936,12 +955,66 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
       scopeFor(context)
       const { name, args } = await operationInput(context, request, signal)
       if (mutations.has(name) || adapterMutation(name) === true) throw new Error('Prepare this SAP mutation for confirmation.')
+      const readEval = await evaluatePolicy(context, { operation: name, dryRun: previewTools.has(name) }, signal)
+      assertEnvPolicyAllowed(readEval, { allowConfirm: false })
       return session(context, signal, async ({ list, call, hasCredentialText, redactText }) => {
         if (hasCredentialText) parseArgs(args, hasCredentialText)
         await validateTool(list, name, args)
         const result = await call(name, args)
         return previewTools.has(name) ? standalonePreview(result, context.profile, redactText) : result
       })
+    },
+
+    async dryRun(context, request, signal) {
+      const scope = scopeFor(context)
+      const { title: _title, description: _description, dryRun: _dryRun, ...rest } = request ?? {}
+      const { name, args, argsFile } = await operationInput(context, rest, signal)
+      if (!mutations.has(name)) throw new Error('Choose a supported SAP mutation for dry-run preview.')
+      const dryRunEval = await evaluatePolicy(context, { operation: name, dryRun: true }, signal)
+      assertEnvPolicyAllowed(dryRunEval, { allowConfirm: false })
+      const profile = context.profile ?? context.saved?.profile
+      const { preview, summary, redactText } = await session(context, signal, async ({ list, call,
+        redactText, hasCredentialText = credentialTextGuard(profile?.credentials) }) => {
+        await validateTool(list, name, args, profile)
+        const summary = summaryFor(name, args)
+        validateOperationCredentials(args, summary, argsFile, hasCredentialText)
+        return { preview: await preflight(name, args, scope, call, profile), summary, redactText }
+      }, null)
+      const removedFields = Array.isArray(preview.removedTableFields)
+        ? preview.removedTableFields.filter((value) => typeof value === 'string') : []
+      let destructiveWarning = removedFields.length
+        ? `Удаление столбцов может привести к потере данных: ${removedFields.join(', ')}` : undefined
+      if (destructiveMutations.has(name)) {
+        const impact = record(preview.impact) ? preview.impact : null
+        const facts = []
+        if (Number.isSafeInteger(impact?.whereUsed) && impact.whereUsed > 0) facts.push(`Использование в SAP: ${impact.whereUsed}`)
+        if (impact?.tableHasRows === true) facts.push('В таблице есть данные')
+        if (name === 'sap_delete_ddic' && impact?.tableHasRows !== true && impact?.tableHasRows !== false) {
+          facts.push('Данные таблицы не удалось проверить')
+        }
+        destructiveWarning = facts.length ? `${facts.join('. ')}.` : 'Объект будет удалён из SAP.'
+      }
+      const warnings = [...new Set([
+        ...(!isBoilerplateWarning(preview.warning) ? [preview.warning] : []),
+        ...(destructiveWarning ? [destructiveWarning] : [])
+      ])]
+      return {
+        dryRun: true,
+        name,
+        env: dryRunEval.env,
+        policyDecision: dryRunEval.writeDecision,
+        canPropose: dryRunEval.writeDecision !== 'deny',
+        summary,
+        target: summary.target ?? null,
+        transport: summary.transport ?? null,
+        argsDigest: digest(args),
+        preflightDigest: preflightDigest(preview),
+        diffStats: diffStatsFor(name, preview),
+        preview: evidence(preview, context.profile, true, redactText),
+        warnings,
+        ...(destructiveWarning ? { destructiveWarning } : {}),
+        checkedAt: new Date().toISOString()
+      }
     },
 
     async prepare(context, request, signal, onCreated, beforePersist) {
@@ -1070,9 +1143,19 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
       return serial(`sap-write-route-${scope.destinationDigest}`, () => serial(key, async () => {
         const entries = await load(key)
         const plan = visible(find(entries, scope, id))
-        if (plan.kind === 'batch') return show(await multi.execute(context, id, signal, reviewDigest, verifyReview))
+        if (plan.kind === 'batch') {
+          for (const step of plan.steps ?? []) {
+            if (step?.name) {
+              const stepEval = await evaluatePolicy(context, { operation: step.name }, signal)
+              assertEnvPolicyAllowed(stepEval, { allowConfirm: true })
+            }
+          }
+          return show(await multi.execute(context, id, signal, reviewDigest, verifyReview))
+        }
         if (reviewDigest && reviewDigest !== digest(plan)) throw staleReview()
         if (plan.state !== 'pending') return show(plan)
+        const confirmEval = await evaluatePolicy(context, { operation: plan.name }, signal)
+        assertEnvPolicyAllowed(confirmEval, { allowConfirm: true })
         await assertRouteCanWrite(scope, context.profile ?? context.saved.profile)
         const args = await confirmedInput(context, plan, signal, { fastLocal: true })
         let submitted

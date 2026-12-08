@@ -1,7 +1,7 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 
 /**
- * The 109 RPCs the SAP ADE seam exposes (106 from the core plus adapter-owned
+ * The 114 RPCs the SAP ADE seam exposes (111 from the core plus adapter-owned
  * `sap.diff.readSnapshot`, `sap.bindings.summary`, and `sap.taskClose.postToJira`).
  * Keeping the policy here lets the HTTP seam classify a method before it reaches the core,
  * including methods the vendored core has not registered yet.
@@ -14,6 +14,7 @@ export const SAP_ADE_RPC_METHODS = [
   "sap.agent.submitReview",
   "sap.attach",
   "sap.attachmentOptions",
+  "sap.audit.list",
   "sap.bindTransport",
   "sap.bindings.summary",
   "sap.bridge.prepareInstall",
@@ -54,6 +55,7 @@ export const SAP_ADE_RPC_METHODS = [
   "sap.operations.confirm",
   "sap.operations.diff",
   "sap.operations.dismiss",
+  "sap.operations.dryRun",
   "sap.operations.list",
   "sap.operations.prepare",
   "sap.operations.prepareBatch",
@@ -64,6 +66,9 @@ export const SAP_ADE_RPC_METHODS = [
   "sap.operations.recovery.dismiss",
   "sap.operations.recovery.inspect",
   "sap.operations.recovery.list",
+  "sap.policy.approveRelaxation",
+  "sap.policy.rejectRelaxation",
+  "sap.policy.status",
   "sap.prepareTransportExport",
   "sap.publish.diff",
   "sap.publish.prepare",
@@ -127,12 +132,15 @@ export const SAP_ADE_READ_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
   "sap.settingsBranches",
   "sap.creationOptions",
   "sap.attachmentOptions",
+  "sap.audit.list",
   "sap.operations.catalog",
+  "sap.operations.dryRun",
   "sap.operations.read",
   "sap.operations.list",
   "sap.operations.preview",
   "sap.operations.recovery.list",
   "sap.operations.recovery.inspect",
+  "sap.policy.status",
   "sap.bridge.status",
   "sap.repository.children",
   "sap.repository.search",
@@ -175,7 +183,7 @@ export type SapAdeRpcAccess = "read-only" | "operate";
 
 export const SAP_ADE_REQUIRED_OPERATE_SCOPE = AuthOrchestrationOperateScope;
 
-/** `unknown` is a method outside the 109; the HTTP seam answers it with 404. */
+/** `unknown` is a method outside the 114; the HTTP seam answers it with 404. */
 export function classifySapAdeRpc(method: string): SapAdeRpcAccess | "unknown" {
   if (SAP_ADE_READ_ONLY_RPC_METHODS.has(method)) return "read-only";
   if (SAP_ADE_OPERATE_RPC_METHODS.has(method)) return "operate";

@@ -8,6 +8,7 @@ import type { StoragePort } from "@sap-ade/core/ports";
 export interface SapAdeSqliteStorage extends StoragePort {
   readonly dbPath: string;
   readonly database: NodeSqlite.DatabaseSync;
+  readonly auditDirectory: string;
   close(): void;
 }
 
@@ -52,10 +53,20 @@ const tightenFile = (dbPath: string): void => {
  * One WAL database per T3 Code server home, so every worktree sees the same operation journal
  * and recovery records. Node's built-in SQLite keeps the package free of native addons.
  */
+const STREAM_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+const resolveStreamPath = (directory: string, stream: string): string => {
+  if (!STREAM_NAME_PATTERN.test(stream) || stream.includes("..")) {
+    throw new Error(`Invalid SAP ADE append-only stream name: ${stream}`);
+  }
+  return NodePath.join(directory, stream);
+};
+
 export function createSapAdeSqliteStorage(
   options: SapAdeSqliteStorageOptions,
 ): SapAdeSqliteStorage {
   const dbPath = NodePath.resolve(options.dbPath);
+  const auditDirectory = NodePath.dirname(dbPath);
   ensurePrivateDirectory(dbPath);
   const database = new NodeSqlite.DatabaseSync(dbPath);
   tightenFile(dbPath);
@@ -73,6 +84,7 @@ export function createSapAdeSqliteStorage(
   return {
     dbPath,
     database,
+    auditDirectory,
     get<T = unknown>(key: string): Promise<T | undefined> {
       const row = select.get(key) as { value_json?: string } | undefined;
       if (row?.value_json === undefined) return Promise.resolve(undefined);
@@ -95,6 +107,37 @@ export function createSapAdeSqliteStorage(
     keys(): Promise<string[]> {
       const rows = listKeys.all() as Array<{ key: string }>;
       return Promise.resolve(rows.map((row) => row.key));
+    },
+    async appendLine(stream: string, line: string): Promise<void> {
+      const targetPath = resolveStreamPath(auditDirectory, stream);
+      const sanitizedLine = line.replace(/[\r\n]+/g, " ");
+      await NodeFS.promises.appendFile(targetPath, `${sanitizedLine}\n`, {
+        encoding: "utf8",
+        mode: 0o600,
+      });
+      try {
+        await NodeFS.promises.chmod(targetPath, 0o600);
+      } catch {
+        // Best-effort permission tightening on platforms that ignore POSIX modes.
+      }
+    },
+    async readLines(
+      stream: string,
+      readOptions?: { readonly maxLines?: number },
+    ): Promise<string[]> {
+      const targetPath = resolveStreamPath(auditDirectory, stream);
+      let raw: string;
+      try {
+        raw = await NodeFS.promises.readFile(targetPath, "utf8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return [];
+        throw error;
+      }
+      const lines = raw.split(/\r?\n/).filter((entry) => entry.length > 0);
+      const maxLines = readOptions?.maxLines;
+      return typeof maxLines === "number" && Number.isInteger(maxLines) && maxLines > 0
+        ? lines.slice(-maxLines)
+        : lines;
     },
     close(): void {
       database.close();

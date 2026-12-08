@@ -1,7 +1,7 @@
 import { resolveCoreConfig } from './config.mjs'
 import { saveDiffSnapshot } from './git/diff.mjs'
 import { createLocalCache } from './git/local-cache.mjs'
-import { createAgentMcpLifecycle, listAgentTools, resultContent } from './mcp/agent-mcp.mjs'
+import { agentToolNames, createAgentMcpLifecycle, listAgentTools, resultContent } from './mcp/agent-mcp.mjs'
 import { createAgentTools } from './mcp/agent-tools.mjs'
 import { createMethodPublisher } from './publish/method-publish.mjs'
 import { createSourcePublisher } from './publish/source-publish.mjs'
@@ -19,7 +19,9 @@ import { createTaskClosure } from './views/task-close.mjs'
 import { createTransportReader } from './views/transport-reader.mjs'
 import { createViewDocuments } from './views/view-documents.mjs'
 import { registerAgentAndDiffReviews } from './runtime/agent-reviews.mjs'
+import { AUDIT_EVENT_SCHEMA_VERSION, createAuditLogger, createCompositeAuditSink, createStorageAuditSink, registerAuditHandlers, sanitizeAuditEvent } from './runtime/audit-log.mjs'
 import { createWorktreeContext } from './runtime/context.mjs'
+import { createEnvPolicyManager } from './runtime/env-policy.mjs'
 import { createInspectorViews } from './runtime/inspector-views.mjs'
 import { createLocalPublishReviews } from './runtime/local-publish-reviews.mjs'
 import { createOperationsBridge } from './runtime/operations-bridge.mjs'
@@ -28,17 +30,28 @@ import { createCallerGuards, createMutationQueue, createRpcRegistrar } from './r
 import { createSettings } from './runtime/settings.mjs'
 import { createStatusBar, registerStatusNavigation } from './runtime/status-navigation.mjs'
 import { createTransportCheckout, registerWorktreeAndTransportHandlers } from './runtime/worktree-transports.mjs'
+import {
+  DEFAULT_ENV_POLICY, ENV_POLICY_SCHEMA_VERSION, assertEnvPolicyAllowed, evaluateEnvPolicy,
+  mergeMonotonicEnvPolicy, operationPolicyCategory, parseEnvPolicyConfig, resolveSapEnvironment
+} from './sap/sap-operation-rules.mjs'
 
 export { DEFAULT_CORE_CONFIG, ORCA_COMPAT_CONFIG, resolveCoreConfig } from './config.mjs'
 export { reviewOutcomeState } from './runtime/rpc.mjs'
 export { findFocusedWorkspace, storageKey } from './runtime/context.mjs'
+export {
+  AUDIT_EVENT_SCHEMA_VERSION, createAuditLogger, createCompositeAuditSink, createStorageAuditSink, sanitizeAuditEvent
+}
+export {
+  DEFAULT_ENV_POLICY, ENV_POLICY_SCHEMA_VERSION, evaluateEnvPolicy,
+  mergeMonotonicEnvPolicy, operationPolicyCategory, parseEnvPolicyConfig, resolveSapEnvironment
+}
 export const coreVersion = '0.5.0'
 
 function errorText(error) {
   return error instanceof Error ? error.message : 'Операция SAP не выполнена.'
 }
 
-export function createSapAdeCore({ ports, config, mcpLauncher } = {}) {
+export function createSapAdeCore({ ports, config, mcpLauncher, auditSinks } = {}) {
   if (!ports) throw new Error('createSapAdeCore requires the seven host ports.')
   const cfg = resolveCoreConfig(config)
   // Bind the host singleton configuration before any SAP adapter or credential
@@ -51,6 +64,25 @@ export function createSapAdeCore({ ports, config, mcpLauncher } = {}) {
   const { handle, methods } = createRpcRegistrar({ ui: ports.ui, serialize })
   const guards = createCallerGuards(cfg.hostName)
   const settings = createSettings({ ports, config: cfg, handle, bindingKey: storageKey })
+  const audit = createAuditLogger({
+    storage: ports.storage,
+    sinks: Array.isArray(auditSinks) ? auditSinks : [],
+    stream: cfg.auditLogFile,
+    onEvent: (event) => {
+      try {
+        ports.ui.postEvent('sap.audit.changed', {
+          ...(event.worktreeId ? { workspaceId: event.worktreeId } : {}),
+          id: event.id,
+          kind: event.kind,
+          outcome: event.outcome
+        })
+      } catch {
+        // UI notifications must never break auditing.
+      }
+    },
+    log: (message) => ports.events.log(message)
+  })
+  registerAuditHandlers({ handle, audit })
   const localCache = createLocalCache()
   const warmControllers = new Set()
   const warmCooldown = new Map()
@@ -59,6 +91,7 @@ export function createSapAdeCore({ ports, config, mcpLauncher } = {}) {
     ports, config: cfg, settings,
     canWrite: (context) => operations.assertCanWrite(context)
   })
+  const envPolicy = createEnvPolicyManager({ ports, config: cfg, ctx, audit, handle, guards })
   const openEditor = (workspaceId, path) => ports.editor.openSapView({ workspaceId, viewKind: 'diff', snapshotPath: path })
   const reviews = createReviewProvenance({ requireBoundFocus: ctx.requireBoundFocus, openEditor })
   const views = createViewDocuments({
@@ -106,6 +139,7 @@ export function createSapAdeCore({ ports, config, mcpLauncher } = {}) {
       task: receipt?.task ?? result.task ?? result.write?.task ?? null
     }),
     onProgress: (payload) => operationProgress(payload),
+    policy: envPolicy,
     session: (context, signal, action, writeTool, options) => withSapOperations(context, signal, (session) => action({
       ...session,
       async call(name, args, beforeSend) {
@@ -208,6 +242,7 @@ export function createSapAdeCore({ ports, config, mcpLauncher } = {}) {
     views.resetWorkspace(id)
     preparedAgentReviews.delete(id)
     operations.resetWorkspace(id)
+    envPolicy.resetWorkspace(id)
     return serialize(async () => {
       operations.resetWorkspace(id)
       publisher.resetWorkspace(id)
@@ -221,10 +256,10 @@ export function createSapAdeCore({ ports, config, mcpLauncher } = {}) {
   registerWorktreeAndTransportHandlers({
     ports, config: cfg, handle, context: ctx, settings, operations, transports, checkout,
     reviews, views, preparedAgentReviews, bindingChanged, openDiffSnapshot, guards,
-    publisher, sourcePublisher, localCache, maybeWarmReadPool
+    publisher, sourcePublisher, localCache, maybeWarmReadPool, audit, envPolicy
   })
   const operationsBridge = createOperationsBridge({
-    ports, config: cfg, handle, guards, ctx, operations, reviews, operationChanged, panelReview, localCache
+    ports, config: cfg, handle, guards, ctx, operations, reviews, operationChanged, panelReview, localCache, audit
   })
   const repositoryReads = createRepositoryReads({
     ports, config: cfg, handle, ctx, repository, history, reviews, checkout, localCache
@@ -235,7 +270,7 @@ export function createSapAdeCore({ ports, config, mcpLauncher } = {}) {
   })
   const localPublishReviews = createLocalPublishReviews({
     ports, config: cfg, handle, guards, ctx, settings, publisher, sourcePublisher,
-    reviews, rollbackPreviews, preparedAgentReviews, localCache
+    reviews, rollbackPreviews, preparedAgentReviews, localCache, audit, envPolicy
   })
   registerAgentAndDiffReviews({
     ports, handle, guards, ctx, operations, publisher, sourcePublisher,
@@ -245,7 +280,7 @@ export function createSapAdeCore({ ports, config, mcpLauncher } = {}) {
     openOperationDiff: operationsBridge.openOperationDiff,
     confirmOperation: operationsBridge.confirmOperation,
     dismissOperation: operationsBridge.dismissOperation,
-    panelReview, localCache, operationProgress
+    panelReview, localCache, operationProgress, audit, envPolicy
   })
   const statusNavigation = registerStatusNavigation({
     ports, config: cfg, handle, ctx, closure, navigation, removal, refreshStatusBar
@@ -262,34 +297,162 @@ export function createSapAdeCore({ ports, config, mcpLauncher } = {}) {
     }, transports, agentRepository, publisher, checkout, serialize, operationChanged, config: cfg,
     inspectSourceFile: async (scope, input, signal) =>
       agentSourceInspector(scope).inspectFile({ ...input, workspaceId: scope.workspaceId }, signal),
-    notifyApproval
+    notifyApproval,
+    policy: envPolicy
   })
   const notifiedRequests = new Set()
   const mutatesWorktreeCache = (tool, input) =>
     tool === 'sap_checkout' || tool === 'sap_bind_transport' || (tool === 'sap_format' && input?.write === true)
+  const proposalAgentTools = new Set([
+    'sap_operation_propose', 'sap_propose_local_changes', 'sap_propose_publish_batch',
+    'sap_request_transport', 'sap_request_approval'
+  ])
+  function agentOperationFor(tool, input) {
+    if (tool === 'sap_operation_read' || tool === 'sap_operation_propose') {
+      return typeof input?.name === 'string' && input.name ? input.name : tool
+    }
+    if (tool === 'sap_request_transport') return 'sap_create_transport'
+    if (tool === 'sap_request_approval' || tool === 'sap_propose_local_changes') return 'sap_write_source'
+    return tool
+  }
+  function agentTargetFor(tool, input, result) {
+    if (result?.target && typeof result.target === 'object') return result.target
+    if (result?.summary?.target && typeof result.summary.target === 'object') return result.summary.target
+    if (typeof input?.table === 'string') return { type: 'TABL', name: input.table.toUpperCase() }
+    if (typeof input?.objectName === 'string') {
+      return { type: typeof input.objectType === 'string' ? input.objectType.toUpperCase() : null, name: input.objectName.toUpperCase() }
+    }
+    if (typeof input?.name === 'string' && tool !== 'sap_operation_read' && tool !== 'sap_operation_propose') {
+      return {
+        type: typeof input.type === 'string' ? input.type.toUpperCase() : tool === 'sap_request_approval' ? 'CLASS' : null,
+        name: input.name.toUpperCase(),
+        ...(typeof input.method === 'string' ? { method: input.method.toUpperCase() } : {})
+      }
+    }
+    if (typeof input?.arguments?.name === 'string') {
+      return {
+        type: typeof input.arguments.type === 'string' ? input.arguments.type.toUpperCase() : null,
+        name: input.arguments.name.toUpperCase()
+      }
+    }
+    if (typeof input?.packageName === 'string') return { type: 'DEVC', name: input.packageName.toUpperCase() }
+    if (typeof input?.transport === 'string') return { transport: input.transport.toUpperCase() }
+    return null
+  }
+  function agentAuditKind(tool, operation, dryRun) {
+    if (dryRun) return 'dry_run'
+    if (proposalAgentTools.has(tool)) return 'propose'
+    if (tool === 'sap_bind_transport') return 'cts'
+    if (tool === 'sap_check') return 'preflight'
+    if (operationPolicyCategory(operation) === 'dryRun') return 'preflight'
+    return 'read'
+  }
+  const knownAgentTools = new Set(agentToolNames)
   async function callAgent(scope, tool, input, signal) {
+    const started = Date.now()
     const invalidateCache = mutatesWorktreeCache(tool, input)
+    const dryRun = input?.dryRun === true && proposalAgentTools.has(tool)
+    const operation = agentOperationFor(tool, input)
+    const write = tool === 'sap_format' && input?.write === true
+    const profile = scope?.profile ?? null
+    const threadId = typeof scope?.threadId === 'string' ? scope.threadId : null
+    const kind = agentAuditKind(tool, operation, dryRun)
+    let decision = 'allow'
+    let env = profile ? resolveSapEnvironment(profile) : null
+
     try {
+      if (!knownAgentTools.has(tool)) {
+        throw new Error('Unknown SAP Worktrees MCP tool.')
+      }
+      if (scope?.workspaceId && tool !== 'sap_task_context') {
+        const evalResult = await envPolicy.evaluate(
+          { workspaceId: scope.workspaceId, path: scope.path, profile },
+          { operation, dryRun, write },
+          signal
+        )
+        decision = evalResult.decision
+        env = evalResult.env
+        const allowConfirm = proposalAgentTools.has(tool) && !dryRun
+        assertEnvPolicyAllowed(evalResult, { allowConfirm })
+      }
+
+      let result
       if (tool !== 'sap_request_transport' && tool !== 'sap_request_approval') {
-        return await agentTools.call(scope, tool, input, signal)
+        result = await agentTools.call(scope, tool, input, signal)
+      } else {
+        const saved = await ports.storage.get(storageKey(scope.workspaceId))
+        result = await agentTools.call(scope, tool, input, signal)
+        if (!saved?.agentRequests?.some(({ id }) => id === result.id) && !notifiedRequests.has(result.id)) {
+          notifiedRequests.add(result.id)
+          if (notifiedRequests.size > 100) notifiedRequests.delete(notifiedRequests.values().next().value)
+          notifyApproval(tool === 'sap_request_transport'
+            ? 'Агент предложил создать запрос CTS. Откройте вкладку «Подтверждения».'
+            : 'Агент подготовил изменение метода. Откройте вкладку «Подтверждения».')
+        }
       }
-      const saved = await ports.storage.get(storageKey(scope.workspaceId))
-      const result = await agentTools.call(scope, tool, input, signal)
-      if (!saved?.agentRequests?.some(({ id }) => id === result.id) && !notifiedRequests.has(result.id)) {
-        notifiedRequests.add(result.id)
-        if (notifiedRequests.size > 100) notifiedRequests.delete(notifiedRequests.values().next().value)
-        notifyApproval(tool === 'sap_request_transport'
-          ? 'Агент предложил создать запрос CTS. Откройте вкладку «Подтверждения».'
-          : 'Агент подготовил изменение метода. Откройте вкладку «Подтверждения».')
+
+      const proposalId = !dryRun && proposalAgentTools.has(tool) && typeof result?.id === 'string' ? result.id : null
+      if (proposalId && threadId) {
+        await audit.linkProposalThread(proposalId, threadId)
       }
+      if (!dryRun && Array.isArray(result?.proposals) && threadId) {
+        for (const item of result.proposals) {
+          if (typeof item?.id === 'string') await audit.linkProposalThread(item.id, threadId)
+        }
+      }
+      const ctsTransport = result?.number ?? result?.transport ?? result?.summary?.transport ?? null
+      const ctsReceipt = ctsTransport
+        ? {
+            transport: ctsTransport,
+            ...(typeof result?.task === 'string' ? { task: result.task } : {}),
+            ...(typeof result?.status === 'string' ? { status: result.status } : {})
+          }
+        : null
+      await audit.record({
+        actor: 'agent',
+        kind,
+        dryRun,
+        threadId,
+        worktreeId: scope?.workspaceId ?? null,
+        profile,
+        env,
+        tool,
+        operation,
+        target: agentTargetFor(tool, input, result),
+        proposalId,
+        ctsReceipt,
+        decision: dryRun && typeof result?.policyDecision === 'string' ? result.policyDecision : decision,
+        outcome: dryRun ? 'dry_run' : proposalId ? 'pending' : 'ok',
+        durationMs: Date.now() - started
+      })
       return result
+    } catch (error) {
+      const denied = error?.sapCode === 'ENV_POLICY_DENIED' || error?.sapCode === 'ENV_POLICY_CONFIRM_REQUIRED'
+      await audit.record({
+        actor: 'agent',
+        kind,
+        dryRun,
+        threadId,
+        worktreeId: scope?.workspaceId ?? null,
+        profile,
+        env: error?.env ?? env,
+        tool,
+        operation,
+        target: agentTargetFor(tool, input, null),
+        decision: error?.policyDecision ?? decision,
+        outcome: denied ? 'denied' : 'error',
+        durationMs: Date.now() - started,
+        errorCode: error?.sapCode ?? error?.code ?? null,
+        errorMessage: error instanceof Error ? error.message : 'SAP Worktrees operation failed.'
+      })
+      throw error
     } finally {
       if (invalidateCache) localCache.invalidate(scope.workspaceId, scope.path)
     }
   }
 
   const actions = {
-    open: (root) => ctx.openAgentScope(root),
+    open: (root, meta) => ctx.openAgentScope(root, meta),
     call: callAgent,
     timeoutMs: async () => settings.timeoutMs(await settings.load()),
     listTools: () => listAgentTools(),
@@ -305,12 +468,17 @@ export function createSapAdeCore({ ports, config, mcpLauncher } = {}) {
   return {
     ready,
     rpcMethods: [...methods],
+    audit: {
+      query: (filter) => audit.query(filter),
+      registerSink: (sink) => audit.registerSink(sink)
+    },
     agentMcp: actions,
     async dispose() {
       for (const controller of warmControllers) controller.abort()
       warmControllers.clear()
       statusNavigation.dispose()
       await stopAgentMcp?.()
+      await audit.dispose()
       await disposeSapPool()
       clearSapCatalogCache()
     }

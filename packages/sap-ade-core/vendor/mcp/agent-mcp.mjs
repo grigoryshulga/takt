@@ -22,7 +22,8 @@ const requestId = string(36, '^[a-f0-9-]{36}$')
 const planId = string(64, '^[a-f0-9]{64}$')
 const object = { type: objectType, name: objectName }
 const operation = { name: string(60, '^sap_[a-z0-9_]+$'), arguments: { type: 'object' }, argsFile: string(2048) }
-const proposedOperation = { ...operation, title: proposalTitle, description: proposalDescription }
+const dryRunFlag = { type: 'boolean', description: 'Preview preflight checks, diff, locks, CTS and envPolicy decision without creating an approval plan or writing to SAP.' }
+const proposedOperation = { ...operation, title: proposalTitle, description: proposalDescription, dryRun: dryRunFlag }
 const strings = (maxLength, pattern, maxItems) => ({ type: 'array', items: string(maxLength, pattern), minItems: 1, maxItems })
 const sourceTypes = ['CLASS', 'INTERFACE', 'REPORT', 'INCLUDE', 'FUNCTION']
 const batchLocalSource = {
@@ -108,11 +109,11 @@ const tools = new Map([
     name: dictionaryName
   }, ['name']),
   tool('sap_propose_local_changes', 'Propose checked-out local source files from this worktree for developer confirmation in SAP Worktree → Подтверждения. Multiple paths become one dependency-ordered batch plan. Returns operation plan IDs.', {
-    paths: strings(1024, undefined, 10), transport: requestNumber, title: proposalTitle, description: proposalDescription
+    paths: strings(1024, undefined, 10), transport: requestNumber, title: proposalTitle, description: proposalDescription, dryRun: dryRunFlag
   }, ['paths', 'description'], false),
   tool('sap_propose_publish_batch', 'Propose one dependency-ordered batch of DDIC and local source changes for a single developer confirmation in SAP Worktree → Подтверждения. Each step supplies catalog arguments, a relative JSON file, or a checked-out local source.', {
     steps: { type: 'array', items: batchStep, minItems: 1, maxItems: 25 },
-    transport: requestNumber, title: proposalTitle, description: proposalDescription
+    transport: requestNumber, title: proposalTitle, description: proposalDescription, dryRun: dryRunFlag
   }, ['steps'], false),
   tool('sap_format', 'Format local ABAP 7.02 source files in this worktree deterministically. Defaults to check mode (write: false); pass write: true to update files atomically.', {
     paths: strings(1024, undefined, 20),

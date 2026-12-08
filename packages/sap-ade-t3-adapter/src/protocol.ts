@@ -57,6 +57,8 @@ export type SapAdePushTopic =
   | "sap.operations.progress"
   | "sap.binding.changed"
   | "sap.agent.changed"
+  | "sap.audit.changed"
+  | "sap.policy.changed"
   | "sap.navigation"
   | "sap.view.opened"
   | "sap.openLocalFile"

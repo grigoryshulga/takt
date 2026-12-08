@@ -23,12 +23,159 @@ export interface FocusedWorkspaceContext {
   readonly hostId?: 'local' | string
 }
 
+export type SapEnvironment = 'DEV' | 'QAS' | 'PRD'
+
+export type EnvPolicyDecision = 'allow' | 'confirm' | 'deny'
+
+export type EnvPolicyCategory = 'read' | 'dryRun' | 'local' | 'write' | 'cts' | 'destructive'
+
+export interface EnvPolicyRuleSet {
+  readonly read: EnvPolicyDecision
+  readonly dryRun: EnvPolicyDecision
+  readonly local: EnvPolicyDecision
+  readonly write: EnvPolicyDecision
+  readonly cts: EnvPolicyDecision
+  readonly destructive: EnvPolicyDecision
+  readonly operations: Readonly<Record<string, EnvPolicyDecision>>
+}
+
+export interface EnvPolicyConfig {
+  readonly schemaVersion: 1
+  readonly environments: Readonly<Record<SapEnvironment, EnvPolicyRuleSet>>
+}
+
+export interface PendingPolicyRelaxation {
+  readonly id: string
+  readonly env: SapEnvironment
+  readonly scope: 'category' | 'operation'
+  readonly key: string
+  readonly from: EnvPolicyDecision
+  readonly to: EnvPolicyDecision
+  readonly candidateDigest: string
+  readonly sourcePath: string
+  readonly detectedAt: string
+}
+
+export interface EnvPolicyStatus {
+  readonly workspaceId: string
+  readonly env: SapEnvironment
+  readonly effectivePolicy: EnvPolicyConfig
+  readonly sourcePath: string
+  readonly localFilePresent: boolean
+  readonly fileDigest: string | null
+  readonly parseError: string | null
+  readonly pendingRelaxations: readonly PendingPolicyRelaxation[]
+  readonly approvedRelaxationCount: number
+}
+
+export type AuditEventKind =
+  | 'read'
+  | 'preflight'
+  | 'dry_run'
+  | 'propose'
+  | 'confirm'
+  | 'dismiss'
+  | 'publish'
+  | 'cts'
+  | 'policy'
+
+export type AuditEventOutcome =
+  | 'ok'
+  | 'denied'
+  | 'error'
+  | 'confirmed'
+  | 'dismissed'
+  | 'pending'
+  | 'unknown'
+  | 'partial_stopped'
+  | 'dry_run'
+
+export interface AuditTargetRef {
+  readonly type?: string | null
+  readonly name?: string | null
+  readonly method?: string | null
+  readonly packageName?: string | null
+  readonly transport?: string | null
+}
+
+export interface AuditCtsReceipt {
+  readonly transport?: string | null
+  readonly task?: string | null
+  readonly operationId?: string | null
+  readonly sourceState?: string | null
+  readonly status?: string | null
+}
+
+export interface AuditEvent {
+  readonly schemaVersion: 1
+  readonly id: string
+  readonly timestamp: string
+  readonly actor: 'agent' | 'user' | 'system'
+  readonly kind: AuditEventKind
+  readonly threadId: string | null
+  readonly worktreeId: string | null
+  readonly profileId: string | null
+  readonly system: string | null
+  readonly client: string | null
+  readonly env: SapEnvironment | null
+  readonly tool: string | null
+  readonly operation: string | null
+  readonly target: AuditTargetRef | null
+  readonly proposalId: string | null
+  readonly ctsReceipt: AuditCtsReceipt | null
+  readonly decision: EnvPolicyDecision
+  readonly outcome: AuditEventOutcome
+  readonly durationMs: number
+  readonly dryRun?: boolean
+  readonly errorCode?: string | null
+  readonly errorMessage?: string | null
+  readonly metadata?: Readonly<Record<string, unknown>>
+}
+
+export interface AuditQuery {
+  readonly workspaceId?: string
+  readonly threadId?: string
+  readonly env?: SapEnvironment
+  readonly kind?: AuditEventKind
+  readonly decision?: EnvPolicyDecision
+  readonly outcome?: AuditEventOutcome
+  readonly tool?: string
+  readonly operation?: string
+  readonly proposalId?: string
+  readonly search?: string
+  readonly limit?: number
+  readonly offset?: number
+}
+
+export interface AuditQueryResult {
+  readonly schemaVersion: 1
+  readonly events: readonly AuditEvent[]
+  readonly total: number
+  readonly hasMore: boolean
+  readonly facets?: {
+    readonly threads: readonly string[]
+    readonly tools: readonly string[]
+    readonly operations: readonly string[]
+  }
+}
+
+/** Extensible sink contract for durable local JSONL storage and optional corporate telemetry. */
+export interface AuditSink {
+  readonly name: string
+  append(event: AuditEvent): Promise<void> | void
+  flush?(): Promise<void> | void
+  dispose?(): Promise<void> | void
+}
+
 /** 1. Persistent KV store for bindings, operation/upload journals, package caches, and preferences. */
 export interface StoragePort {
   get<T = unknown>(key: string): Promise<T | undefined>
   set<T = unknown>(key: string, value: T): Promise<void>
   delete?(key: string): Promise<void | boolean>
   keys(): Promise<string[]>
+  /** Optional append-only line log (e.g. `audit.jsonl`) persisted alongside KV storage. */
+  appendLine?(stream: string, line: string): Promise<void>
+  readLines?(stream: string, options?: { readonly maxLines?: number }): Promise<string[]>
   readonly limits?: {
     readonly maxKeys?: number
     readonly maxValueBytes?: number
@@ -86,6 +233,7 @@ export interface RpcCaller {
   readonly surface: 'panel' | 'editor' | string
   readonly contributionId?: 'sap' | 'repository' | 'operations' | 'sap-diff' | 'sap-table' | 'sap-inspect' | string
   readonly workspaceId?: string
+  readonly threadId?: string
 }
 
 export interface RpcContext {
@@ -103,6 +251,8 @@ export type SapUiTopic =
   | 'sap.binding.changed'
   | 'sap.agent.changed'
   | 'sap.navigation'
+  | 'sap.audit.changed'
+  | 'sap.policy.changed'
 
 export type OperationProgressKind = 'operation' | 'batch' | 'method' | 'source'
 
@@ -230,21 +380,32 @@ export interface CorePathsConfig {
   readonly mcpWindowsPipePrefix: string
   readonly mcpWindowsPipeFlag: '--sap-ade-pipe' | '--orca-worktrees-pipe'
   readonly adapterBinDir?: string
+  readonly auditLogFile?: string
+  readonly policyFileName?: string
 }
 
 export interface SapAdeCoreOptions {
   readonly ports: SapAdePorts
   readonly config?: Partial<CorePathsConfig>
+  readonly auditSinks?: readonly AuditSink[]
 }
 
 export interface SapAdeCoreInstance {
   /** Resolves once initial startup credential-snapshot sweep settles. */
   readonly ready: Promise<unknown>
-  /** Registered RPC method names (106 total). */
+  /** Registered RPC method names (111 total). */
   readonly rpcMethods: readonly string[]
+  /** Audit log query and extensible corporate telemetry sink registration. */
+  readonly audit: {
+    query(filter?: AuditQuery): Promise<AuditQueryResult>
+    registerSink(sink: AuditSink): () => void
+  }
   /** Agent MCP actions (`open`, `call`, `timeoutMs`) for HTTP/SSE or custom IPC embedding. */
   readonly agentMcp: {
-    open(worktreeRoot: string): Promise<{ path: string; workspaceId: string; profile: Record<string, unknown> | null }>
+    open(
+      worktreeRoot: string,
+      meta?: { readonly threadId?: string }
+    ): Promise<{ path: string; workspaceId: string; profile: Record<string, unknown> | null; threadId?: string | null }>
     call(scope: unknown, tool: string, input: Record<string, unknown>, signal: AbortSignal): Promise<unknown>
     timeoutMs(scope?: unknown): Promise<number>
     /** All 25 tool definitions for HTTP/SSE embedding. */

@@ -1,18 +1,20 @@
 import { findAgentRequest, saveAgentRequest } from '../sap/agent-requests.mjs'
 import { resultError, staleReview } from '../sap/review-provenance.mjs'
+import { assertEnvPolicyAllowed } from '../sap/sap-operation-rules.mjs'
 import { safeError, storageKey } from '../sap/sap-route.mjs'
 import { reviewOutcomeState } from './rpc.mjs'
 
 export function registerAgentAndDiffReviews({
   ports, handle, guards, ctx, operations, publisher, sourcePublisher, repository, reviews,
   preparedAgentReviews, openSourceReview, openMethodReview, openOperationDiff, confirmOperation,
-  dismissOperation, panelReview, localCache, operationProgress
+  dismissOperation, panelReview, localCache, operationProgress, audit, envPolicy
 }) {
   const { sapPanel, diffEditor, requireConfirmation, requireCompleteReview } = guards
   const storage = ports.storage
   const requireBoundFocus = ctx.requireBoundFocus
 
-  async function dismissAgent({ workspaceId, kind, id }, signal) {
+  async function dismissAgent({ workspaceId, kind, id }, signal, caller) {
+    const started = Date.now()
     if (kind !== 'review' && kind !== 'transport') throw new Error('Неизвестный тип запроса.')
     const context = await ctx.active(workspaceId, false)
     const { saved } = context
@@ -24,11 +26,26 @@ export function registerAgentAndDiffReviews({
     await requireBoundFocus(context, signal)
     await storage.set(storageKey(workspaceId), saveAgentRequest(saved, { ...request, state: 'declined' }))
     ports.ui.postEvent('sap.agent.changed', { workspaceId })
+    const threadId = await audit?.resolveProposalThread(id) ?? caller?.threadId ?? null
+    await audit?.record({
+      actor: 'user',
+      kind: 'dismiss',
+      threadId,
+      worktreeId: workspaceId,
+      profile: saved.profile,
+      tool: 'sap.agent.dismiss',
+      operation: kind === 'transport' ? 'sap_create_transport' : 'sap_write_source',
+      target: kind === 'review' ? { type: 'CLASS', name: request.name, ...(request.method ? { method: request.method } : {}) } : null,
+      proposalId: id,
+      decision: 'confirm',
+      outcome: 'dismissed',
+      durationMs: Date.now() - started
+    })
     return { ok: true }
   }
   handle('sap.agent.dismiss', (input, signal, caller) => {
     sapPanel(caller)
-    return dismissAgent(input, signal)
+    return dismissAgent(input, signal, caller)
   }, true)
 
   async function prepareAgentReview({ workspaceId, id, transport }, signal) {
@@ -46,11 +63,16 @@ export function registerAgentAndDiffReviews({
   handle('sap.agent.prepareReview', prepareAgentReview, true)
   handle('sap.agent.reviewDiff', (input, signal) => openMethodReview(input, signal), true)
 
-  async function submitAgentReview({ workspaceId, id, previewId, directPanelConfirm = false }, signal, verifyReview) {
-    const { saved } = await ctx.active(workspaceId, false)
+  async function submitAgentReview({ workspaceId, id, previewId, directPanelConfirm = false }, signal, verifyReview, caller) {
+    const started = Date.now()
+    const context = await ctx.active(workspaceId, false)
+    const { saved } = context
     const request = findAgentRequest(saved, 'review', id)
     if (request.state !== 'pending' || await publisher.reviewResult(workspaceId, saved.profile, request.name, id)) {
       throw new Error('Предложение уже обработано.')
+    }
+    if (envPolicy) {
+      assertEnvPolicyAllowed(await envPolicy.evaluate(context, { operation: 'sap_write_source' }, signal), { allowConfirm: true })
     }
     const result = await publisher.submit({ workspaceId, requestId: id, previewId, directPanelConfirm }, signal, verifyReview)
     try {
@@ -60,6 +82,27 @@ export function registerAgentAndDiffReviews({
     }
     preparedAgentReviews.delete(workspaceId)
     ports.ui.postEvent('sap.agent.changed', { workspaceId })
+    const threadId = await audit?.resolveProposalThread(id) ?? caller?.threadId ?? null
+    await audit?.record({
+      actor: 'user',
+      kind: 'publish',
+      threadId,
+      worktreeId: workspaceId,
+      profile: saved.profile,
+      tool: 'sap.agent.submitReview',
+      operation: 'sap_write_source',
+      target: { type: 'CLASS', name: request.name, ...(request.method ? { method: request.method } : {}) },
+      proposalId: id,
+      ctsReceipt: {
+        ...(result?.transport ?? request.transport ? { transport: result?.transport ?? request.transport } : {}),
+        ...(result?.task ? { task: result.task } : {}),
+        ...(result?.sourceState ? { sourceState: result.sourceState } : {}),
+        ...(result?.state ? { status: result.state } : {})
+      },
+      decision: 'confirm',
+      outcome: result?.state === 'confirmed' ? 'confirmed' : result?.state === 'unknown' ? 'unknown' : 'ok',
+      durationMs: Date.now() - started
+    })
     return result
   }
 
@@ -80,7 +123,7 @@ export function registerAgentAndDiffReviews({
         const preview = await prepareAgentReview({ workspaceId: input.workspaceId, id: input.id, transport }, signal)
         const result = await submitAgentReview(
           { workspaceId: input.workspaceId, id: input.id, previewId: preview.id, directPanelConfirm: true },
-          signal, undefined
+          signal, undefined, caller
         )
         if (result.state === 'confirmed') {
           operationProgress({
@@ -111,7 +154,7 @@ export function registerAgentAndDiffReviews({
     }
     const review = await panelReview(input, 'method', signal)
     try {
-      const result = await submitAgentReview(input, signal, (stop) => reviews.verify(review, stop))
+      const result = await submitAgentReview(input, signal, (stop) => reviews.verify(review, stop), caller)
       reviews.forget(review.token)
       return result
     } finally {
@@ -196,20 +239,20 @@ export function registerAgentAndDiffReviews({
     return { state: 'confirmed' }
   }, true, true)
 
-  async function rejectReview(review, signal) {
+  async function rejectReview(review, signal, caller) {
     const { workspaceId } = review
     const { kind, id, previewId, requestId } = review.action
     if (kind === 'operation') {
       const context = await ctx.active(workspaceId, false)
       if (await operations.reviewDigest(context, id) !== review.reviewDigest) throw staleReview()
-      await dismissOperation({ workspaceId, id }, signal)
+      await dismissOperation({ workspaceId, id }, signal, caller)
       return { state: 'dismissed' }
     }
     if (kind === 'method') {
       const args = { workspaceId, previewId, requestId }
       if (publisher.reviewPreview(args).stamp !== review.reviewDigest) throw staleReview()
       if (requestId) {
-        await dismissAgent({ workspaceId, kind: 'review', id }, signal)
+        await dismissAgent({ workspaceId, kind: 'review', id }, signal, caller)
         preparedAgentReviews.delete(workspaceId)
       }
       publisher.discard(args)
@@ -221,18 +264,18 @@ export function registerAgentAndDiffReviews({
     return { state: 'rejected' }
   }
 
-  async function approveReview(review, signal) {
+  async function approveReview(review, signal, caller) {
     requireCompleteReview(review)
     const { workspaceId } = review
     const { kind, id, previewId, requestId } = review.action
     const verify = (stop) => reviews.verify(review, stop)
     let result
     if (kind === 'operation') {
-      result = await confirmOperation({ workspaceId, id }, signal, review)
+      result = await confirmOperation({ workspaceId, id }, signal, review, caller)
     } else if (kind === 'method') {
       const args = { workspaceId, previewId, requestId }
       if (publisher.reviewPreview(args).stamp !== review.reviewDigest) throw staleReview()
-      result = requestId ? await submitAgentReview({ ...args, id }, signal, verify)
+      result = requestId ? await submitAgentReview({ ...args, id }, signal, verify, caller)
         : await publisher.submit(args, signal, verify)
     } else {
       const args = { workspaceId, previewId }
@@ -260,7 +303,7 @@ export function registerAgentAndDiffReviews({
       if (review.action.kind === 'object') throw new Error('Для этого сравнения нет запроса на запись в SAP.')
       reviews.requireRenderedDigest(review, input.renderedDigest)
       await reviews.verify(review, signal)
-      const result = await decide(review, signal)
+      const result = await decide(review, signal, caller)
       reviews.forget(review.token)
       return result
     }

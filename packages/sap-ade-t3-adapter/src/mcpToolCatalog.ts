@@ -153,7 +153,10 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
   tool(
     "sap_operation_propose",
     "Prepare an SAP change from sap_operations_catalog for developer confirmation.",
-    objectSchema({ ...operation, title: text(80), description: text(300) }, ["name"]),
+    objectSchema(
+      { ...operation, title: text(80), description: text(300), dryRun: { type: "boolean" } },
+      ["name"],
+    ),
     false,
   ),
   tool(
@@ -265,6 +268,7 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
         transport: text(20, "^[A-Za-z0-9]+$"),
         title: text(80),
         description: text(300),
+        dryRun: { type: "boolean" },
       },
       ["paths", "description"],
     ),
@@ -296,6 +300,7 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
         transport: text(20, "^[A-Za-z0-9]+$"),
         title: text(80),
         description: text(300),
+        dryRun: { type: "boolean" },
       },
       ["steps"],
     ),

@@ -11,6 +11,7 @@ import {
 import { mergeWithSap } from '../git/merge3.mjs'
 import { findAgentRequest } from '../sap/agent-requests.mjs'
 import { credentialTextGuard } from '../sap/sap-diagnostics.mjs'
+import { assertEnvPolicyAllowed } from '../sap/sap-operation-rules.mjs'
 import { profileCredentials, readSap } from '../sap/sap.mjs'
 import { staleReview } from '../sap/review-provenance.mjs'
 import { sameRoute } from '../sap/sap-route.mjs'
@@ -19,7 +20,7 @@ const trackedBaselinePaths = (saved) => [...baselinesByPath(saved?.baselines).ke
 
 export function createLocalPublishReviews({
   ports, config = DEFAULT_CORE_CONFIG, handle, guards, ctx, settings, publisher, sourcePublisher,
-  reviews, rollbackPreviews, preparedAgentReviews, localCache
+  reviews, rollbackPreviews, preparedAgentReviews, localCache, audit, envPolicy
 }) {
   const { sapPanel } = guards
   const storage = ports.storage
@@ -191,8 +192,32 @@ export function createLocalPublishReviews({
   handle('sap.publish.submit', async ({ workspaceId, previewId, requestId }, signal, caller) => {
     sapPanel(caller)
     if (requestId !== undefined) throw new Error('Подтвердите предложение агента в Diff SAP.')
+    const started = Date.now()
+    const context = await ctx.active(workspaceId, false)
+    if (envPolicy) {
+      assertEnvPolicyAllowed(await envPolicy.evaluate(context, { operation: 'sap_write_source' }, signal), { allowConfirm: true })
+    }
     try {
-      return await publisher.submit({ workspaceId, previewId }, signal)
+      const result = await publisher.submit({ workspaceId, previewId }, signal)
+      await audit?.record({
+        actor: 'user',
+        kind: 'publish',
+        threadId: caller?.threadId ?? null,
+        worktreeId: workspaceId,
+        profile: context.saved?.profile,
+        tool: 'sap.publish.submit',
+        operation: 'sap_write_source',
+        target: result?.name ? { type: 'CLASS', name: result.name, ...(result.method ? { method: result.method } : {}) } : null,
+        ctsReceipt: {
+          ...(result?.transport ? { transport: result.transport } : {}),
+          ...(result?.task ? { task: result.task } : {}),
+          ...(result?.state ? { status: result.state } : {})
+        },
+        decision: 'confirm',
+        outcome: result?.state === 'confirmed' ? 'confirmed' : result?.state === 'unknown' ? 'unknown' : 'ok',
+        durationMs: Date.now() - started
+      })
+      return result
     } finally {
       localCache.invalidate(workspaceId)
     }
@@ -207,8 +232,32 @@ export function createLocalPublishReviews({
   handle('sap.source.prepare', sourcePublisher.prepare, true)
   handle('sap.source.submit', async (input, signal, caller) => {
     sapPanel(caller)
+    const started = Date.now()
+    const context = await ctx.active(input.workspaceId, false)
+    if (envPolicy) {
+      assertEnvPolicyAllowed(await envPolicy.evaluate(context, { operation: 'sap_write_source' }, signal), { allowConfirm: true })
+    }
     try {
-      return await sourcePublisher.submit(input, signal)
+      const result = await sourcePublisher.submit(input, signal)
+      await audit?.record({
+        actor: 'user',
+        kind: 'publish',
+        threadId: caller?.threadId ?? null,
+        worktreeId: input.workspaceId,
+        profile: context.saved?.profile,
+        tool: 'sap.source.submit',
+        operation: 'sap_write_source',
+        target: result?.name ? { type: result.type ?? null, name: result.name } : null,
+        ctsReceipt: {
+          ...(result?.transport ? { transport: result.transport } : {}),
+          ...(result?.task ? { task: result.task } : {}),
+          ...(result?.state ? { status: result.state } : {})
+        },
+        decision: 'confirm',
+        outcome: result?.state === 'confirmed' ? 'confirmed' : result?.state === 'unknown' ? 'unknown' : 'ok',
+        durationMs: Date.now() - started
+      })
+      return result
     } finally {
       localCache.invalidate(input.workspaceId)
     }

@@ -9,7 +9,7 @@ import {
 import { readRelativeFile, validRelativePath } from '../git/safe-file.mjs'
 import { readObjectStatus } from './sap-preflight.mjs'
 import {
-  lifecycleMutations, lifecycleOperationObject, lifecyclePreflight, lifecycleReconcileReads,
+  destructiveMutations, lifecycleMutations, lifecycleOperationObject, lifecyclePreflight, lifecycleReconcileReads,
   lifecycleReconciliationFacts, lifecycleSummary, lifecycleSummaryValid, lifecycleTargetKey, lifecycleVerifiedResult,
   sapObjectAbsent
 } from './sap-lifecycle-rules.mjs'
@@ -828,4 +828,307 @@ export function reconciliationFacts(name, args, result, summary) {
     default:
       complete(false)
   }
+}
+
+export const ENV_POLICY_SCHEMA_VERSION = 1
+export const SAP_ENVIRONMENTS = Object.freeze(['DEV', 'QAS', 'PRD'])
+export const ENV_POLICY_DECISIONS = Object.freeze(['allow', 'confirm', 'deny'])
+export const ENV_POLICY_CATEGORIES = Object.freeze(['read', 'dryRun', 'local', 'write', 'cts', 'destructive'])
+
+const policyRank = Object.freeze({ allow: 0, confirm: 1, deny: 2 })
+const prdEnvPattern = /(?:^|[\s\-_./])(prd|prod|production|прод)(?:$|[\s\-_./])/i
+const prdHintPattern = /(?:prod|production|прод|live|боевой)/i
+const qasEnvPattern = /(?:^|[\s\-_./])(qas|qa|qual|test|stg|staging|uat|preprod|тест)(?:$|[\s\-_./])/i
+
+const ctsPolicyOperations = new Set([
+  'sap_create_transport',
+  'sap_create_package',
+  'sap_record_object',
+  'sap_request_transport'
+])
+
+const localPolicyOperations = new Set([
+  'sap_checkout',
+  'sap_bind_transport'
+])
+
+const writeProposalOperations = new Set([
+  'sap_operation_propose',
+  'sap_propose_local_changes',
+  'sap_propose_publish_batch',
+  'sap_request_approval'
+])
+
+const previewPolicyOperations = new Set([...mutations.values()].filter(Boolean))
+
+export const DEFAULT_ENV_POLICY = Object.freeze({
+  schemaVersion: ENV_POLICY_SCHEMA_VERSION,
+  environments: Object.freeze({
+    DEV: Object.freeze({
+      read: 'allow',
+      dryRun: 'allow',
+      local: 'allow',
+      write: 'confirm',
+      cts: 'confirm',
+      destructive: 'confirm',
+      operations: Object.freeze({})
+    }),
+    QAS: Object.freeze({
+      read: 'allow',
+      dryRun: 'allow',
+      local: 'allow',
+      write: 'confirm',
+      cts: 'confirm',
+      destructive: 'deny',
+      operations: Object.freeze({})
+    }),
+    PRD: Object.freeze({
+      read: 'allow',
+      dryRun: 'allow',
+      local: 'confirm',
+      write: 'deny',
+      cts: 'deny',
+      destructive: 'deny',
+      operations: Object.freeze({})
+    })
+  })
+})
+
+export function envPolicyRank(decision) {
+  return Object.hasOwn(policyRank, decision) ? policyRank[decision] : policyRank.deny
+}
+
+export function resolveSapEnvironment(profile) {
+  const explicit = typeof profile?.env === 'string' ? profile.env.trim().toUpperCase()
+    : typeof profile?.environment === 'string' ? profile.environment.trim().toUpperCase() : ''
+  if (SAP_ENVIRONMENTS.includes(explicit)) return explicit
+  const label = typeof profile?.label === 'string' ? profile.label : ''
+  const name = typeof profile?.name === 'string' ? profile.name : ''
+  const system = typeof profile?.system === 'string' ? profile.system.trim() : ''
+  const tier = typeof profile?.tier === 'string' ? profile.tier : ''
+  const combined = `${label} ${name} ${system} ${tier}`.trim()
+  if (prdEnvPattern.test(combined)) return 'PRD'
+  if (/^[A-Z0-9]{2}P$/i.test(system) && prdHintPattern.test(combined)) return 'PRD'
+  if (qasEnvPattern.test(combined)) return 'QAS'
+  return 'DEV'
+}
+
+export function operationPolicyCategory(name, { dryRun = false, write = false } = {}) {
+  if (dryRun === true || previewPolicyOperations.has(name)) return 'dryRun'
+  if (destructiveMutations.has(name) || name === 'sap_delete_editor_buffer') return 'destructive'
+  if (ctsPolicyOperations.has(name)) return 'cts'
+  if (localPolicyOperations.has(name) || (name === 'sap_format' && write === true)) return 'local'
+  if (mutations.has(name) || writeProposalOperations.has(name) || adapterMutation(name) === true) return 'write'
+  return 'read'
+}
+
+export function cloneEnvPolicy(policy = DEFAULT_ENV_POLICY) {
+  const environments = {}
+  for (const env of SAP_ENVIRONMENTS) {
+    const source = policy?.environments?.[env] ?? DEFAULT_ENV_POLICY.environments[env]
+    const entry = {}
+    for (const category of ENV_POLICY_CATEGORIES) {
+      entry[category] = ENV_POLICY_DECISIONS.includes(source?.[category])
+        ? source[category] : DEFAULT_ENV_POLICY.environments[env][category]
+    }
+    const ops = {}
+    if (record(source?.operations)) {
+      for (const key of Object.keys(source.operations).sort()) {
+        if (/^sap_[a-z0-9_]+$/.test(key) && ENV_POLICY_DECISIONS.includes(source.operations[key])) {
+          ops[key] = source.operations[key]
+        }
+      }
+    }
+    entry.operations = ops
+    environments[env] = entry
+  }
+  return { schemaVersion: ENV_POLICY_SCHEMA_VERSION, environments }
+}
+
+export function parseEnvPolicyConfig(raw) {
+  if (!record(raw)) throw new Error('Файл политик SAP ADE должен содержать JSON-объект.')
+  for (const key of Object.keys(raw)) {
+    if (!['schemaVersion', 'environments'].includes(key)) {
+      throw new Error(`Неизвестное поле «${key}» в конфигурации envPolicy.`)
+    }
+  }
+  if (raw.schemaVersion !== undefined && raw.schemaVersion !== ENV_POLICY_SCHEMA_VERSION) {
+    throw new Error(`Неподдерживаемая версия схемы envPolicy: ${String(raw.schemaVersion)}.`)
+  }
+  if (!record(raw.environments)) {
+    throw new Error('Поле environments в envPolicy должно быть объектом.')
+  }
+  const environments = {}
+  for (const [envKey, envValue] of Object.entries(raw.environments)) {
+    if (!SAP_ENVIRONMENTS.includes(envKey)) {
+      throw new Error(`Неизвестная среда «${envKey}» в envPolicy. Допустимы: DEV, QAS, PRD.`)
+    }
+    if (!record(envValue)) {
+      throw new Error(`Правила среды ${envKey} в envPolicy должны быть объектом.`)
+    }
+    const parsedEnv = {}
+    for (const [ruleKey, ruleValue] of Object.entries(envValue)) {
+      if (ruleKey === 'operations') {
+        if (!record(ruleValue)) {
+          throw new Error(`Поле operations для среды ${envKey} должно быть объектом.`)
+        }
+        const operations = {}
+        for (const [opName, opDecision] of Object.entries(ruleValue)) {
+          if (!/^sap_[a-z0-9_]+$/.test(opName)) {
+            throw new Error(`Некорректное имя операции «${opName}» в envPolicy.${envKey}.operations.`)
+          }
+          if (!ENV_POLICY_DECISIONS.includes(opDecision)) {
+            throw new Error(`Некорректное решение «${String(opDecision)}» для ${envKey}.${opName}.`)
+          }
+          operations[opName] = opDecision
+        }
+        parsedEnv.operations = operations
+        continue
+      }
+      if (!ENV_POLICY_CATEGORIES.includes(ruleKey)) {
+        throw new Error(`Неизвестная категория «${ruleKey}» в envPolicy.${envKey}.`)
+      }
+      if (!ENV_POLICY_DECISIONS.includes(ruleValue)) {
+        throw new Error(`Некорректное решение «${String(ruleValue)}» для ${envKey}.${ruleKey}.`)
+      }
+      parsedEnv[ruleKey] = ruleValue
+    }
+    environments[envKey] = parsedEnv
+  }
+  return { schemaVersion: ENV_POLICY_SCHEMA_VERSION, environments }
+}
+
+export function mergeMonotonicEnvPolicy(baseline = DEFAULT_ENV_POLICY, candidate = null, {
+  approvedRelaxations = [],
+  sourcePath = '.sap-ade-policy.json',
+  detectedAt = new Date().toISOString()
+} = {}) {
+  const base = cloneEnvPolicy(baseline)
+  if (!candidate) {
+    return { effectivePolicy: base, blockedRelaxations: [], candidateDigest: null }
+  }
+  const parsed = parseEnvPolicyConfig(candidate)
+  const candidateDigest = digest(parsed)
+  const approvedSet = new Set(
+    (Array.isArray(approvedRelaxations) ? approvedRelaxations : [])
+      .filter((item) => record(item) && item.candidateDigest === candidateDigest)
+      .map((item) => digest([item.env, item.scope, item.key, item.from, item.to, item.candidateDigest]))
+  )
+  const isApproved = (env, scope, key, from, to) =>
+    approvedSet.has(digest([env, scope, key, from, to, candidateDigest]))
+
+  const effective = cloneEnvPolicy(base)
+  const blockedRelaxations = []
+
+  for (const env of SAP_ENVIRONMENTS) {
+    const baseEnv = base.environments[env]
+    const candEnv = parsed.environments[env] ?? {}
+    const nextEnv = effective.environments[env]
+
+    for (const category of ENV_POLICY_CATEGORIES) {
+      const requested = candEnv[category]
+      if (requested === undefined) continue
+      const current = baseEnv[category]
+      if (envPolicyRank(requested) >= envPolicyRank(current)) {
+        nextEnv[category] = requested
+      } else if (isApproved(env, 'category', category, current, requested)) {
+        nextEnv[category] = requested
+      } else {
+        nextEnv[category] = current
+        blockedRelaxations.push({
+          id: digest([env, 'category', category, current, requested, candidateDigest]),
+          env,
+          scope: 'category',
+          key: category,
+          from: current,
+          to: requested,
+          candidateDigest,
+          sourcePath,
+          detectedAt
+        })
+      }
+    }
+
+    const candOps = candEnv.operations ?? {}
+    const allOps = [...new Set([...Object.keys(baseEnv.operations), ...Object.keys(candOps)])].sort()
+    const nextOps = {}
+    for (const op of allOps) {
+      const hasBaseOp = Object.hasOwn(baseEnv.operations, op)
+      const hasCandOp = Object.hasOwn(candOps, op)
+      const category = operationPolicyCategory(op)
+      const current = hasBaseOp ? baseEnv.operations[op] : baseEnv[category]
+      const requested = hasCandOp ? candOps[op] : nextEnv[category]
+      if (envPolicyRank(requested) >= envPolicyRank(current)) {
+        if (hasCandOp) nextOps[op] = requested
+        else if (hasBaseOp && envPolicyRank(current) > envPolicyRank(nextEnv[category])) nextOps[op] = current
+      } else if (isApproved(env, 'operation', op, current, requested)) {
+        if (hasCandOp) nextOps[op] = requested
+      } else {
+        nextOps[op] = current
+        blockedRelaxations.push({
+          id: digest([env, 'operation', op, current, requested, candidateDigest]),
+          env,
+          scope: 'operation',
+          key: op,
+          from: current,
+          to: requested,
+          candidateDigest,
+          sourcePath,
+          detectedAt
+        })
+      }
+    }
+    nextEnv.operations = nextOps
+  }
+
+  return { effectivePolicy: effective, blockedRelaxations, candidateDigest }
+}
+
+export function evaluateEnvPolicy(policy, { env, profile, operation, category, dryRun = false, write = false } = {}) {
+  const resolvedEnv = SAP_ENVIRONMENTS.includes(env) ? env : resolveSapEnvironment(profile)
+  const resolvedCategory = category ?? operationPolicyCategory(operation, { dryRun, write })
+  const envRules = policy?.environments?.[resolvedEnv] ?? DEFAULT_ENV_POLICY.environments[resolvedEnv] ?? DEFAULT_ENV_POLICY.environments.PRD
+  let decision
+  if (dryRun) {
+    decision = operation && previewPolicyOperations.has(operation) && Object.hasOwn(envRules.operations ?? {}, operation)
+      ? envRules.operations[operation]
+      : envRules.dryRun
+  } else if (operation && Object.hasOwn(envRules.operations ?? {}, operation)) {
+    decision = envRules.operations[operation]
+  } else {
+    decision = envRules[resolvedCategory] ?? 'deny'
+  }
+  const writeCategory = operationPolicyCategory(operation, { dryRun: false, write })
+  const writeDecision = operation && Object.hasOwn(envRules.operations ?? {}, operation)
+    ? envRules.operations[operation]
+    : envRules[writeCategory] ?? 'deny'
+  return {
+    env: resolvedEnv,
+    category: resolvedCategory,
+    decision,
+    writeDecision,
+    operation: operation ?? null
+  }
+}
+
+export function policyDeniedError(evaluation, reason) {
+  const requireConfirm = evaluation?.decision === 'confirm'
+  const sapCode = requireConfirm ? 'ENV_POLICY_CONFIRM_REQUIRED' : 'ENV_POLICY_DENIED'
+  const opLabel = evaluation?.operation ? ` (${evaluation.operation})` : ''
+  const envLabel = evaluation?.env ?? 'PRD'
+  const message = reason ?? (requireConfirm
+    ? `Политика среды ${envLabel} требует явного подтверждения для операции${opLabel}.`
+    : `Операция${opLabel} запрещена политикой среды ${envLabel}.`)
+  return Object.assign(new Error(message), {
+    sapCode,
+    mutationMayHaveOccurred: false,
+    policyDecision: evaluation?.decision ?? 'deny',
+    env: envLabel
+  })
+}
+
+export function assertEnvPolicyAllowed(evaluation, { allowConfirm = false, reason } = {}) {
+  if (evaluation?.decision === 'allow') return evaluation
+  if (allowConfirm && evaluation?.decision === 'confirm') return evaluation
+  throw policyDeniedError(evaluation, reason)
 }

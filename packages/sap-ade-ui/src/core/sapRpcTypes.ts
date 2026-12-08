@@ -1,6 +1,9 @@
 import type {
   AbapUnitResult,
   AttachableWorktree,
+  AuditEventKind,
+  AuditEventOutcome,
+  AuditQueryResult,
   AvailableProfile,
   BatchPlan,
   BranchCatalog,
@@ -11,6 +14,9 @@ import type {
   CollisionReport,
   DiffFileEntry,
   DiffSnapshotPayload,
+  DryRunPreviewResult,
+  EnvPolicyDecision,
+  EnvPolicyStatus,
   ExportPlan,
   ExportStep,
   FmDiagnostics,
@@ -22,6 +28,7 @@ import type {
   PlanState,
   RecoveryPlan,
   RecoveryReview,
+  SapEnvironment,
   SettingsProject,
   SettingsSystem,
   Snapshot,
@@ -95,6 +102,8 @@ export type SapAdePushTopic =
   | "sap.operations.progress"
   | "sap.binding.changed"
   | "sap.agent.changed"
+  | "sap.audit.changed"
+  | "sap.policy.changed"
   | "sap.navigation"
   | "sap.view.opened"
   | "sap.openLocalFile"
@@ -158,6 +167,17 @@ export type SapServerEvent =
   | {
       readonly topic: "sap.agent.changed";
       readonly workspaceId: string;
+    }
+  | {
+      readonly topic: "sap.audit.changed";
+      readonly workspaceId?: string | undefined;
+      readonly id?: string | undefined;
+      readonly kind?: string | undefined;
+      readonly outcome?: string | undefined;
+    }
+  | {
+      readonly topic: "sap.policy.changed";
+      readonly workspaceId?: string | undefined;
     }
   | {
       readonly topic: "sap.navigation";
@@ -746,6 +766,45 @@ export interface SapOperationsReadRequest {
   readonly name: string;
   readonly args?: JsonObject | undefined;
   readonly argsFile?: string | undefined;
+}
+
+export interface SapOperationsDryRunRequest {
+  readonly workspaceId: string;
+  readonly name: string;
+  readonly args?: JsonObject | undefined;
+  readonly argsFile?: string | undefined;
+}
+
+export interface SapAuditListRequest {
+  readonly workspaceId?: string | undefined;
+  readonly threadId?: string | undefined;
+  readonly env?: SapEnvironment | undefined;
+  readonly kind?: AuditEventKind | undefined;
+  readonly decision?: EnvPolicyDecision | undefined;
+  readonly outcome?: AuditEventOutcome | undefined;
+  readonly tool?: string | undefined;
+  readonly operation?: string | undefined;
+  readonly proposalId?: string | undefined;
+  readonly search?: string | undefined;
+  readonly limit?: number | undefined;
+  readonly offset?: number | undefined;
+}
+
+export interface SapPolicyStatusRequest {
+  readonly workspaceId: string;
+}
+
+export interface SapPolicyApproveRelaxationRequest {
+  readonly workspaceId: string;
+  readonly relaxationId?: string | undefined;
+  readonly candidateDigest?: string | undefined;
+  readonly confirmed: true;
+}
+
+export interface SapPolicyRejectRelaxationRequest {
+  readonly workspaceId: string;
+  readonly relaxationId?: string | undefined;
+  readonly candidateDigest?: string | undefined;
 }
 
 export interface SapOperationsPreviewRequest {
@@ -1539,6 +1598,26 @@ export interface SapRpcMethodMap {
     readonly input: SapOperationsReadRequest;
     readonly output: JsonValue;
   };
+  readonly "sap.operations.dryRun": {
+    readonly input: SapOperationsDryRunRequest;
+    readonly output: DryRunPreviewResult;
+  };
+  readonly "sap.audit.list": {
+    readonly input: SapAuditListRequest;
+    readonly output: AuditQueryResult;
+  };
+  readonly "sap.policy.status": {
+    readonly input: SapPolicyStatusRequest;
+    readonly output: EnvPolicyStatus;
+  };
+  readonly "sap.policy.approveRelaxation": {
+    readonly input: SapPolicyApproveRelaxationRequest;
+    readonly output: EnvPolicyStatus;
+  };
+  readonly "sap.policy.rejectRelaxation": {
+    readonly input: SapPolicyRejectRelaxationRequest;
+    readonly output: EnvPolicyStatus;
+  };
   readonly "sap.operations.list": {
     readonly input: { readonly workspaceId: string };
     readonly output: readonly Plan[];
@@ -1810,6 +1889,11 @@ export const SAP_RPC_METHODS = [
   "sap.agent.reconcileReview",
   "sap.operations.catalog",
   "sap.operations.read",
+  "sap.operations.dryRun",
+  "sap.audit.list",
+  "sap.policy.status",
+  "sap.policy.approveRelaxation",
+  "sap.policy.rejectRelaxation",
   "sap.operations.list",
   "sap.operations.preview",
   "sap.operations.diff",

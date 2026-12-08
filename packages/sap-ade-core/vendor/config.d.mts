@@ -19,6 +19,8 @@ export interface CorePathsConfig {
   readonly mcpWindowsPipePrefix: string
   readonly mcpWindowsPipeFlag: '--sap-ade-pipe' | '--orca-worktrees-pipe'
   readonly adapterBinDir?: string
+  readonly auditLogFile: string
+  readonly policyFileName: string
 }
 
 export declare const DEFAULT_CORE_CONFIG: CorePathsConfig

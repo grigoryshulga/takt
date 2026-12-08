@@ -12,12 +12,17 @@ import { profileCredentials, readSap, withSapOperations } from '../sap/sap.mjs'
 import { credentialTextGuard } from '../sap/sap-diagnostics.mjs'
 import { boundedReadResult } from '../sap/sap-read-results.mjs'
 import { classKey, digest, sameRoute, storageKey } from '../sap/sap-route.mjs'
+import { DEFAULT_ENV_POLICY, assertEnvPolicyAllowed, evaluateEnvPolicy } from '../sap/sap-operation-rules.mjs'
 import { transportNumber } from '../runtime/worktree-transports.mjs'
 
 export function createAgentTools({
   ports, context, settings, operations, transports, agentRepository, publisher, checkout, serialize, operationChanged,
-  inspectSourceFile, notifyApproval = () => {}, config = DEFAULT_CORE_CONFIG
+  inspectSourceFile, notifyApproval = () => {}, policy, config = DEFAULT_CORE_CONFIG
 }) {
+  async function evaluatePolicy(bound, options, signal) {
+    if (typeof policy?.evaluate === 'function') return policy.evaluate(bound, options, signal)
+    return evaluateEnvPolicy(DEFAULT_ENV_POLICY, { profile: bound?.profile ?? bound?.saved?.profile, ...options })
+  }
   async function agentSource(scope, { type, name, method, part, startLine = 1 }, signal) {
     const target = repositoryTarget({ type: type.toUpperCase(), name })
     if (!target || ((method || part) && target.type !== 'CLASS') || (method && (part || !methodName.test(method.toUpperCase())))) {
@@ -130,6 +135,32 @@ export function createAgentTools({
         throw new Error(`Cannot propose ${label(path)}: ${error instanceof Error ? error.message : 'verification failed.'}`)
       }
     }
+    if (input.dryRun === true) {
+      const dryRunEval = await evaluatePolicy(bound, { operation: 'sap_write_source', dryRun: true }, signal)
+      assertEnvPolicyAllowed(dryRunEval, { allowConfirm: false })
+      const files = inspections.map(({ path, inspection }) => ({
+        path: label(path),
+        type: inspection.args?.type ?? null,
+        name: inspection.args?.name ?? null,
+        transport,
+        expectedEtag: inspection.args?.expectedEtag ?? null,
+        baselineSha: inspection.record?.baselineSha ?? null,
+        fileDigest: inspection.record?.fileDigest ?? null
+      }))
+      return {
+        dryRun: true,
+        env: dryRunEval.env,
+        policyDecision: dryRunEval.writeDecision,
+        canPropose: dryRunEval.writeDecision !== 'deny',
+        transport,
+        files,
+        ...(proposal.title ? { title: proposal.title } : {}),
+        description: input.description,
+        checkedAt: new Date().toISOString()
+      }
+    }
+    const writeEval = await evaluatePolicy(bound, { operation: 'sap_write_source' }, signal)
+    assertEnvPolicyAllowed(writeEval, { allowConfirm: true })
     const proposals = []
     const failures = []
     if (inspections.length > 1 && typeof operations.prepareBatch === 'function') {
@@ -269,6 +300,51 @@ export function createAgentTools({
     })
     await context.readAgentScope(scope)
     signal?.throwIfAborted()
+    if (input.dryRun === true) {
+      const dryRunEval = await evaluatePolicy(bound, { operation: 'sap_propose_publish_batch', dryRun: true }, signal)
+      assertEnvPolicyAllowed(dryRunEval, { allowConfirm: false })
+      const previews = []
+      let canPropose = true
+      for (const [index, step] of steps.entries()) {
+        if (step.localSource) {
+          const inspection = await inspectSourceFile(scope, { ...step.localSource, workspaceId: bound.workspace.id }, signal)
+          const stepEval = await evaluatePolicy(bound, { operation: 'sap_write_source', dryRun: true }, signal)
+          if (stepEval.writeDecision === 'deny') canPropose = false
+          previews.push({
+            index,
+            operation: 'sap_write_source',
+            policyDecision: stepEval.writeDecision,
+            target: { type: inspection.args?.type ?? null, name: inspection.args?.name ?? null },
+            transport: step.localSource.transport ?? defaultTransport
+          })
+        } else {
+          const preview = await operations.dryRun(bound, {
+            name: step.name,
+            ...(step.argsFile !== undefined ? { argsFile: step.argsFile } : { args: step.args })
+          }, signal)
+          if (!preview.canPropose) canPropose = false
+          previews.push({
+            index,
+            operation: step.name,
+            policyDecision: preview.policyDecision,
+            target: preview.target,
+            transport: preview.transport,
+            diffStats: preview.diffStats,
+            warnings: preview.warnings
+          })
+        }
+      }
+      return {
+        dryRun: true,
+        kind: 'batch',
+        env: dryRunEval.env,
+        canPropose,
+        steps: previews,
+        ...(proposal.title ? { title: proposal.title } : {}),
+        ...(input.description ? { description: input.description } : {}),
+        checkedAt: new Date().toISOString()
+      }
+    }
     let plan
     try {
       plan = await operations.prepareBatch(bound, { steps, ...proposal }, signal, undefined, {
@@ -308,6 +384,9 @@ export function createAgentTools({
     const { workspace } = bound
     let { saved } = bound
     if (!saved) throw new Error('Link a SAP profile to this worktree in Orca first.')
+    const reqOp = kind === 'transport' ? 'sap_create_transport' : 'sap_write_source'
+    const reqEval = await evaluatePolicy(bound, { operation: reqOp }, signal)
+    assertEnvPolicyAllowed(reqEval, { allowConfirm: true })
     let fields
     if (kind === 'transport') {
       fields = transportDraft(input.text, input.packageName)
@@ -372,13 +451,18 @@ export function createAgentTools({
     const verify = () => context.readAgentScope(scope)
     if (tool === 'sap_operations_catalog') return { tools: await operations.catalog(await context.loadAgentContext(scope), signal) }
     if (tool === 'sap_operation_read' || tool === 'sap_operation_propose') {
-      const { arguments: args, ...request } = input
+      const { arguments: args, dryRun, ...request } = input
       if (args !== undefined) request.args = args
-      if (tool === 'sap_operation_propose') return serialize(async () => {
-        const plan = await operations.prepare(await context.loadAgentContext(scope), request, signal)
-        operationChanged(scope.workspaceId)
-        return plan
-      })
+      if (tool === 'sap_operation_propose') {
+        if (dryRun === true) {
+          return operations.dryRun(await context.loadAgentContext(scope), request, signal)
+        }
+        return serialize(async () => {
+          const plan = await operations.prepare(await context.loadAgentContext(scope), request, signal)
+          operationChanged(scope.workspaceId)
+          return plan
+        })
+      }
       const result = await operations.read(await context.loadAgentContext(scope), request, signal)
       await verify()
       return result

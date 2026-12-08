@@ -2262,3 +2262,144 @@ export function normalizeTableDocument(
     ...(viewId ? { viewId } : {}),
   };
 }
+
+export type SapEnvironment = "DEV" | "QAS" | "PRD";
+
+export type EnvPolicyDecision = "allow" | "confirm" | "deny";
+
+export type EnvPolicyCategory = "read" | "dryRun" | "local" | "write" | "cts" | "destructive";
+
+export interface EnvPolicyRuleSet {
+  readonly read: EnvPolicyDecision;
+  readonly dryRun: EnvPolicyDecision;
+  readonly local: EnvPolicyDecision;
+  readonly write: EnvPolicyDecision;
+  readonly cts: EnvPolicyDecision;
+  readonly destructive: EnvPolicyDecision;
+  readonly operations: Readonly<Record<string, EnvPolicyDecision>>;
+}
+
+export interface EnvPolicyConfig {
+  readonly schemaVersion: 1;
+  readonly environments: Readonly<Record<SapEnvironment, EnvPolicyRuleSet>>;
+}
+
+export interface PendingPolicyRelaxation {
+  readonly id: string;
+  readonly env: SapEnvironment;
+  readonly scope: "category" | "operation";
+  readonly key: string;
+  readonly from: EnvPolicyDecision;
+  readonly to: EnvPolicyDecision;
+  readonly candidateDigest: string;
+  readonly sourcePath: string;
+  readonly detectedAt: string;
+}
+
+export interface EnvPolicyStatus {
+  readonly workspaceId: string;
+  readonly env: SapEnvironment;
+  readonly effectivePolicy: EnvPolicyConfig;
+  readonly sourcePath: string;
+  readonly localFilePresent: boolean;
+  readonly fileDigest: string | null;
+  readonly parseError: string | null;
+  readonly pendingRelaxations: readonly PendingPolicyRelaxation[];
+  readonly approvedRelaxationCount: number;
+}
+
+export type AuditEventKind =
+  | "read"
+  | "preflight"
+  | "dry_run"
+  | "propose"
+  | "confirm"
+  | "dismiss"
+  | "publish"
+  | "cts"
+  | "policy";
+
+export type AuditEventOutcome =
+  | "ok"
+  | "denied"
+  | "error"
+  | "confirmed"
+  | "dismissed"
+  | "pending"
+  | "unknown"
+  | "partial_stopped"
+  | "dry_run";
+
+export interface AuditTargetRef {
+  readonly type?: string | null | undefined;
+  readonly name?: string | null | undefined;
+  readonly method?: string | null | undefined;
+  readonly packageName?: string | null | undefined;
+  readonly transport?: string | null | undefined;
+}
+
+export interface AuditCtsReceipt {
+  readonly transport?: string | null | undefined;
+  readonly task?: string | null | undefined;
+  readonly operationId?: string | null | undefined;
+  readonly sourceState?: string | null | undefined;
+  readonly status?: string | null | undefined;
+}
+
+export interface AuditEvent {
+  readonly schemaVersion: 1;
+  readonly id: string;
+  readonly timestamp: string;
+  readonly actor: "agent" | "user" | "system";
+  readonly kind: AuditEventKind;
+  readonly threadId: string | null;
+  readonly worktreeId: string | null;
+  readonly profileId: string | null;
+  readonly system: string | null;
+  readonly client: string | null;
+  readonly env: SapEnvironment | null;
+  readonly tool: string | null;
+  readonly operation: string | null;
+  readonly target: AuditTargetRef | null;
+  readonly proposalId: string | null;
+  readonly ctsReceipt: AuditCtsReceipt | null;
+  readonly decision: EnvPolicyDecision;
+  readonly outcome: AuditEventOutcome;
+  readonly durationMs: number;
+  readonly dryRun?: boolean | undefined;
+  readonly errorCode?: string | null | undefined;
+  readonly errorMessage?: string | null | undefined;
+  readonly metadata?: Readonly<Record<string, JsonValue>> | undefined;
+}
+
+export interface AuditQueryResult {
+  readonly schemaVersion: 1;
+  readonly events: readonly AuditEvent[];
+  readonly total: number;
+  readonly hasMore: boolean;
+  readonly facets?:
+    | {
+        readonly threads: readonly string[];
+        readonly tools: readonly string[];
+        readonly operations: readonly string[];
+      }
+    | undefined;
+}
+
+export interface DryRunPreviewResult {
+  readonly dryRun: true;
+  readonly name: string;
+  readonly env: SapEnvironment;
+  readonly policyDecision: EnvPolicyDecision;
+  readonly canPropose: boolean;
+  readonly summary: JsonValue;
+  readonly target: AuditTargetRef | null;
+  readonly transport: string | null;
+  readonly argsDigest: string;
+  readonly preflightDigest: string;
+  readonly diffStats?: DiffStats | undefined;
+  readonly preview: JsonValue;
+  readonly warnings: readonly string[];
+  readonly destructiveWarning?: string | undefined;
+  readonly checkedAt: string;
+}
