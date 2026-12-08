@@ -60,7 +60,7 @@ jobs:
       - name: Setup CI dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: "--ignore-scripts --filter @t3tools/monorepo --filter t3... --filter @t3tools/shared... --filter @sap-ade/core... --filter @sap-ade/t3-adapter... --filter @sap-ade/ui... --filter @t3tools/oxlint-plugin-t3code..."
+          install-args: "--ignore-scripts --filter @t3tools/monorepo --filter t3... --filter !@t3tools/web --filter @t3tools/shared... --filter @sap-ade/core... --filter @sap-ade/t3-adapter... --filter @sap-ade/ui... --filter @t3tools/oxlint-plugin-t3code..."
 
       - name: Seam budget
         run: node scripts/sap-ade/check-seam-budget.mjs --json
@@ -80,12 +80,14 @@ jobs:
           typecheck
 
       - name: Test SAP ADE packages
-        run: >-
-          pnpm exec vp run --parallel --concurrency-limit 4
-          --filter @sap-ade/core
-          --filter @sap-ade/t3-adapter
-          --filter @sap-ade/ui
-          test
+        run: |
+          (cd packages/sap-ade-ui && vp test run --no-isolate --config ./vitest.config.ts) &
+          pid_ui=$!
+          (cd packages/sap-ade-t3-adapter && vp test run --no-isolate --config ../../vite.config.ts --dir .) &
+          pid_adapter=$!
+          (cd packages/sap-ade-core && vp test run --passWithNoTests --config ../../vite.config.ts --dir .)
+          wait "$pid_ui"
+          wait "$pid_adapter"
 
       - name: Seam tests
         run: pnpm exec vp test run apps/server/src/sapAde.seam.test.ts packages/shared/src/FeatureFlags.test.ts
