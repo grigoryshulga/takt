@@ -1,0 +1,259 @@
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeTest from "node:test";
+
+import {
+  buildReleaseAssetLinks,
+  classifyFeedArtifacts,
+  computeStaleFeedFileIds,
+  injectReleaseNotesIntoManifest,
+  parseManifestReferencedFiles,
+  publishArtifacts,
+  resolveBuildVersionFromRef,
+  sanitizeArchiveVersion,
+} from "./publish-gitlab-updates.mjs";
+
+NodeTest.test("resolveBuildVersionFromRef extracts clean SemVer from SAP ADE tags", () => {
+  NodeAssert.equal(resolveBuildVersionFromRef("sap-ade-v0.5.0-t3.0.1.14"), "0.5.0");
+  NodeAssert.equal(resolveBuildVersionFromRef("refs/tags/sap-ade-v0.5.1+t3-0.1.14"), "0.5.1");
+  NodeAssert.equal(resolveBuildVersionFromRef("sap-ade-v1.2.3"), "1.2.3");
+  NodeAssert.equal(
+    resolveBuildVersionFromRef("sap-ade-v0.5.2-nightly.20261207.1"),
+    "0.5.2-nightly.20261207.1",
+  );
+  NodeAssert.equal(resolveBuildVersionFromRef("v0.1.14"), "0.1.14");
+  NodeAssert.equal(resolveBuildVersionFromRef("sap-ade/main"), null);
+});
+
+NodeTest.test("sanitizeArchiveVersion replaces plus signs and unsafe characters", () => {
+  NodeAssert.equal(
+    sanitizeArchiveVersion("refs/tags/sap-ade-v0.5.0+t3-0.1.14"),
+    "sap-ade-v0.5.0-t3-0.1.14",
+  );
+  NodeAssert.equal(sanitizeArchiveVersion("sap-ade-v0.5.0-t3.0.1.14"), "sap-ade-v0.5.0-t3.0.1.14");
+});
+
+NodeTest.test("classifyFeedArtifacts orders binaries before manifests and skips checksums", () => {
+  const { feedUploadOrder, archiveOnly } = classifyFeedArtifacts([
+    { name: "SHA256SUMS.txt", path: "/tmp/SHA256SUMS.txt" },
+    { name: "latest-linux.yml", path: "/tmp/latest-linux.yml" },
+    { name: "latest.yml", path: "/tmp/latest.yml" },
+    { name: "T3-Code-0.5.0-x64.exe", path: "/tmp/T3-Code-0.5.0-x64.exe" },
+    { name: "T3-Code-0.5.0-x64.exe.blockmap", path: "/tmp/T3-Code-0.5.0-x64.exe.blockmap" },
+    { name: "T3-Code-x64.AppImage", path: "/tmp/T3-Code-x64.AppImage" },
+    { name: "T3-Code-0.5.0-x64.deb", path: "/tmp/T3-Code-0.5.0-x64.deb" },
+  ]);
+
+  NodeAssert.deepEqual(
+    archiveOnly.map((item) => item.name),
+    ["SHA256SUMS.txt"],
+  );
+  NodeAssert.deepEqual(
+    feedUploadOrder.map((item) => item.name),
+    [
+      "T3-Code-0.5.0-x64.deb",
+      "T3-Code-0.5.0-x64.exe",
+      "T3-Code-0.5.0-x64.exe.blockmap",
+      "T3-Code-x64.AppImage",
+      "latest-linux.yml",
+      "latest.yml",
+    ],
+  );
+});
+
+NodeTest.test("parseManifestReferencedFiles extracts files and blockmaps from yaml", () => {
+  const referenced = parseManifestReferencedFiles(`version: 0.5.1
+files:
+  - url: T3-Code-x64.AppImage
+    sha512: abc
+    size: 100
+  - url: 'T3-Code-0.5.1-x64.deb'
+    sha512: def
+    size: 200
+path: T3-Code-x64.AppImage
+`);
+
+  NodeAssert.deepEqual([...referenced].toSorted(), [
+    "T3-Code-0.5.1-x64.deb",
+    "T3-Code-0.5.1-x64.deb.blockmap",
+    "T3-Code-x64.AppImage",
+    "T3-Code-x64.AppImage.blockmap",
+  ]);
+});
+
+NodeTest.test("computeStaleFeedFileIds deduplicates and prunes only updated platforms", () => {
+  const existingFiles = [
+    // Old Linux 0.5.0 files + newly uploaded 0.5.1 files
+    { id: 10, file_name: "T3-Code-x64.AppImage" },
+    { id: 11, file_name: "T3-Code-0.5.0-x64.deb" },
+    { id: 12, file_name: "latest-linux.yml" },
+    // Existing Windows 0.5.0 files must stay untouched when only Linux is uploaded
+    { id: 13, file_name: "T3-Code-0.5.0-x64.exe" },
+    { id: 14, file_name: "T3-Code-0.5.0-x64.exe.blockmap" },
+    { id: 15, file_name: "latest.yml" },
+    // New Linux 0.5.1 uploads
+    { id: 20, file_name: "T3-Code-x64.AppImage" },
+    { id: 21, file_name: "T3-Code-0.5.1-x64.deb" },
+    { id: 22, file_name: "latest-linux.yml" },
+  ];
+
+  const staleIds = computeStaleFeedFileIds({
+    existingFiles,
+    uploadedFileNames: new Set([
+      "T3-Code-x64.AppImage",
+      "T3-Code-0.5.1-x64.deb",
+      "latest-linux.yml",
+    ]),
+    uploadedManifestContents: {
+      "latest-linux.yml": `version: 0.5.1
+files:
+  - url: T3-Code-x64.AppImage
+    sha512: aaa
+    size: 1
+  - url: T3-Code-0.5.1-x64.deb
+    sha512: bbb
+    size: 2
+`,
+    },
+  });
+
+  NodeAssert.deepEqual(staleIds, [10, 11, 12]);
+});
+
+NodeTest.test(
+  "publishArtifacts uploads binaries before manifests and prunes old feed files",
+  async () => {
+    const dir = await NodeFS.promises.mkdtemp(NodePath.join(NodeOS.tmpdir(), "sap-ade-pub-test-"));
+    try {
+      await NodeFS.promises.writeFile(
+        NodePath.join(dir, "latest.yml"),
+        "version: 0.5.1\nfiles:\n  - url: T3-Code-0.5.1-x64.exe\n    sha512: x\n    size: 1\n",
+      );
+      await NodeFS.promises.writeFile(NodePath.join(dir, "T3-Code-0.5.1-x64.exe"), "exe");
+      await NodeFS.promises.writeFile(NodePath.join(dir, "T3-Code-0.5.1-x64.exe.blockmap"), "map");
+      await NodeFS.promises.writeFile(NodePath.join(dir, "SHA256SUMS.txt"), "sum");
+
+      const uploads = [];
+      const uploadedContents = new Map();
+      const deleted = [];
+      const releases = [];
+      const client = {
+        async uploadGenericFile(pkg, version, fileName, filePath) {
+          uploads.push(`${pkg}/${version}/${fileName}`);
+          uploadedContents.set(
+            `${pkg}/${version}/${fileName}`,
+            await NodeFS.promises.readFile(filePath, "utf8"),
+          );
+        },
+        async findPackageId() {
+          return 77;
+        },
+        async listPackageFiles() {
+          return [
+            { id: 1, file_name: "T3-Code-0.5.0-x64.exe" },
+            { id: 2, file_name: "T3-Code-0.5.0-x64.exe.blockmap" },
+            { id: 3, file_name: "latest.yml" },
+            { id: 4, file_name: "latest-linux.yml" },
+            { id: 5, file_name: "T3-Code-0.5.1-x64.exe" },
+            { id: 6, file_name: "T3-Code-0.5.1-x64.exe.blockmap" },
+            { id: 7, file_name: "latest.yml" },
+          ];
+        },
+        async deletePackageFile(pkgId, fileId) {
+          deleted.push(`${pkgId}:${fileId}`);
+        },
+        async upsertRelease(payload) {
+          releases.push(payload);
+          return { action: "created" };
+        },
+      };
+
+      const report = await publishArtifacts({
+        dir,
+        archiveVersion: "sap-ade-v0.5.1-t3.0.1.14",
+        channel: "latest",
+        updateFeed: true,
+        packageName: "t3code-sap-ade",
+        releaseNotes: "**v0.5.1** · 2 changes\n\n- **Auto-updates.** Pull builds from GitLab.",
+        releaseTag: "sap-ade-v0.5.1-t3.0.1.14",
+        createGitLabRelease: true,
+        client,
+        log: () => {},
+      });
+
+      NodeAssert.deepEqual(report.uploadedFeed, [
+        "T3-Code-0.5.1-x64.exe",
+        "T3-Code-0.5.1-x64.exe.blockmap",
+        "latest.yml",
+      ]);
+      NodeAssert.equal(uploads.at(-1), "t3code-sap-ade/latest/latest.yml");
+      NodeAssert.equal(report.releaseNotesInjected, true);
+      NodeAssert.equal(report.gitlabReleaseAction, "created");
+      NodeAssert.match(
+        uploadedContents.get("t3code-sap-ade/latest/latest.yml") ?? "",
+        /releaseName: 'v0\.5\.1'\nreleaseNotes: \|-\n  \*\*v0\.5\.1\*\*/,
+      );
+      NodeAssert.equal(releases.length, 1);
+      NodeAssert.equal(releases[0].tagName, "sap-ade-v0.5.1-t3.0.1.14");
+      NodeAssert.deepEqual(
+        releases[0].assetLinks.map((link) => link.name),
+        ["SHA256SUMS.txt", "T3-Code-0.5.1-x64.exe"],
+      );
+      NodeAssert.deepEqual(deleted, ["77:1", "77:2", "77:3"]);
+    } finally {
+      await NodeFS.promises.rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+NodeTest.test("injectReleaseNotesIntoManifest replaces previous notes idempotently", () => {
+  const base = `version: 0.5.0
+files:
+  - url: T3-Code-x64.AppImage
+    sha512: abc
+    size: 42
+releaseDate: '2026-12-07T15:00:00.000Z'
+`;
+  const once = injectReleaseNotesIntoManifest(base, {
+    version: "0.5.0",
+    releaseNotes: "**v0.5.0** · 1 change\n\n- **GitLab updates.** Pull updates from GPR.",
+  });
+  const twice = injectReleaseNotesIntoManifest(once, {
+    version: "0.5.0",
+    releaseNotes: "**v0.5.0** · 2 changes\n\n- **Updated.** Second pass.",
+  });
+
+  NodeAssert.equal(twice.match(/releaseNotes:/g)?.length, 1);
+  NodeAssert.equal(twice.match(/releaseName:/g)?.length, 1);
+  NodeAssert.match(twice, /releaseName: 'v0\.5\.0'/);
+  NodeAssert.match(twice, /  - \*\*Updated\.\*\* Second pass\./);
+  NodeAssert.doesNotMatch(twice, /Pull updates from GPR/);
+});
+
+NodeTest.test("buildReleaseAssetLinks includes installers and checksums only", () => {
+  const links = buildReleaseAssetLinks({
+    apiUrl: "https://gl.sdvor.com/api/v4",
+    projectId: "3991",
+    packageName: "t3code-sap-ade",
+    archiveVersion: "sap-ade-v0.5.0-t3.0.1.14",
+    files: [
+      { name: "T3-Code-x64.AppImage" },
+      { name: "T3-Code-x64.AppImage.blockmap" },
+      { name: "T3-Code-0.5.0-x64.deb" },
+      { name: "T3-Code-0.5.0-x64.exe" },
+      { name: "latest-linux.yml" },
+      { name: "SHA256SUMS.txt" },
+    ],
+  });
+  NodeAssert.deepEqual(
+    links.map((item) => [item.name, item.link_type]),
+    [
+      ["T3-Code-x64.AppImage", "package"],
+      ["T3-Code-0.5.0-x64.deb", "package"],
+      ["T3-Code-0.5.0-x64.exe", "package"],
+      ["SHA256SUMS.txt", "other"],
+    ],
+  );
+});

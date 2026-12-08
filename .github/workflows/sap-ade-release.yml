@@ -1,9 +1,8 @@
 name: SAP ADE Release
 
 # Builds the SAP ADE desktop artifacts for Linux, macOS, and Windows and
-# publishes them as an unofficial internal fork release. Runtime feature
-# activation is deliberately explicit: launchers or the environment must set
-# T3CODE_FEATURE_FLAGS=sap_ade and T3CODE_DISABLE_AUTO_UPDATE=true.
+# publishes them as an unofficial internal fork release. Auto-updates point to
+# the internal GitLab Generic Package Registry feed, and sap_ade is enabled by default.
 on:
   push:
     tags:
@@ -131,17 +130,29 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libsecret-1-dev pkg-config imagemagick
 
-      # Feature activation is not compiled in: a user launching the app directly
-      # must set T3CODE_FEATURE_FLAGS=sap_ade, and auto-update must stay off for
-      # this unofficial fork. install-local-linux.mjs writes launchers that do both.
+      # Embed the corporate GitLab Generic Package Registry rolling feed so
+      # Linux (AppImage/.deb) and Windows (NSIS) auto-update from gl.sdvor.com.
       - name: Build desktop artifact
         shell: bash
-        run: >-
-          node scripts/build-desktop-artifact.ts
-          --platform ${{ matrix.platform }}
-          --target ${{ matrix.target }}
-          --arch ${{ matrix.arch }}
-          --output-dir release-artifacts
+        env:
+          T3CODE_DESKTOP_UPDATE_URL: ${{ vars.T3CODE_DESKTOP_UPDATE_URL || 'https://gl.sdvor.com/api/v4/projects/3991/packages/generic/t3code-sap-ade/latest' }}
+          RELEASE_REF: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version }}
+        run: |
+          build_version=""
+          if [ -n "$RELEASE_REF" ]; then
+            build_version="$(node scripts/sap-ade/publish-gitlab-updates.mjs --print-build-version "$RELEASE_REF" || true)"
+          fi
+          args=(
+            scripts/build-desktop-artifact.ts
+            --platform "${{ matrix.platform }}"
+            --target "${{ matrix.target }}"
+            --arch "${{ matrix.arch }}"
+            --output-dir release-artifacts
+          )
+          if [ -n "$build_version" ]; then
+            args+=(--build-version "$build_version")
+          fi
+          node "${args[@]}"
 
       - name: Generate checksums (Unix)
         if: matrix.platform != 'win'
@@ -183,6 +194,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout release notes
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            docs/sap-ade/releases
+            scripts/sap-ade
+
       - name: Download all artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -207,5 +225,16 @@ jobs:
             args+=(--prerelease)
           fi
           args+=(--title "$RELEASE_TAG")
-          args+=(--notes "Unofficial internal SAP ADE fork build. This is not an official T3 Code release and is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. Feature activation requires T3CODE_FEATURE_FLAGS=sap_ade and T3CODE_DISABLE_AUTO_UPDATE=true.")
+          build_version="$(node scripts/sap-ade/publish-gitlab-updates.mjs --print-build-version "$RELEASE_TAG" || true)"
+          notes_file="docs/sap-ade/releases/${build_version}.md"
+          disclaimer="> Unofficial internal SAP ADE fork build. This is not an official T3 Code release and is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. Auto-updates point to the internal GitLab Generic Package Registry feed."
+          if [ -n "$build_version" ] && [ -f "$notes_file" ]; then
+            {
+              cat "$notes_file"
+              printf '\n\n%s\n' "$disclaimer"
+            } > release-notes.md
+            args+=(--notes-file release-notes.md)
+          else
+            args+=(--notes "$disclaimer")
+          fi
           gh "${args[@]}"
