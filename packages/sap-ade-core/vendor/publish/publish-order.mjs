@@ -16,7 +16,11 @@ const aliases = new Map([
 
 const subTierRanks = new Map([
   ['0', 0], ['1', 1], ['2', 2], ['3a', 3], ['3b', 4], ['3c', 5], ['3d', 6],
-  ['4', 7], ['5', 8], ['6', 9], ['7a', 10], ['7b', 11], ['7c', 12], ['8', 13]
+  ['4', 7], ['5', 8], ['6', 9], ['6b', 10], ['7a', 11], ['7b', 12], ['7c', 13], ['8', 14]
+])
+
+const classPartOrder = new Map([
+  ['MACROS', 0], ['LOCALS_DEF', 1], ['LOCALS_IMP', 2], ['TESTCLASSES', 3]
 ])
 
 const tiers = new Map([
@@ -145,6 +149,11 @@ export function classifyStep(step) {
   const activate = name === 'sap_activate'
   const target = stepTarget(step)
   if (!target) throw Object.assign(new Error('The batch step does not identify an SAP object.'), { sapCode: 'UNSUPPORTED_BATCH_STEP' })
+  if (name === 'sap_write_class_part' && canonicalType(target.type) === 'CLASS') {
+    const partTier = { tier: 6, subTier: '6b', tierLabel: 'Часть класса' }
+    return { ...partTier, tierRank: partTier.tier, subTierRank: subTierRanks.get(partTier.subTier),
+      type: 'CLASS', wireType: target.type, activate: false }
+  }
   const type = activate ? 'ACTIVATE' : canonicalType(target.type)
   const tier = tiers.get(type)
   if (!tier) throw Object.assign(new Error(`The ${target.type} object type has no dependency tier.`), {
@@ -190,7 +199,9 @@ export function extractReferences(step) {
 }
 
 function priority(entry) {
-  return [entry.tier.tierRank, entry.tier.subTierRank, entry.tier.type, entry.target.name]
+  const part = typeof entry.step?.summary?.part === 'string' ? entry.step.summary.part.toUpperCase() : ''
+  const partRank = part ? (classPartOrder.get(part) ?? 9) : -1
+  return [entry.tier.tierRank, entry.tier.subTierRank, entry.tier.type, entry.target.name, partRank, part]
 }
 
 function compareEntries(left, right) {
@@ -204,6 +215,12 @@ function compareEntries(left, right) {
 }
 
 const targetKey = (target) => `${canonicalType(target.type)}:${target.name}`
+const stepDuplicateKey = (entry) => {
+  const key = targetKey(entry.target)
+  const part = entry.step?.name === 'sap_write_class_part' && typeof entry.step?.summary?.part === 'string'
+    ? entry.step.summary.part.toUpperCase() : ''
+  return part ? `${key}:${part}` : key
+}
 
 export function referencedUpstreamTargets(step, priorSteps = []) {
   const references = extractReferences(step)
@@ -275,7 +292,7 @@ export function orderBatch(steps) {
   })
   const duplicates = new Map()
   for (const entry of entries) {
-    const key = targetKey(entry.target)
+    const key = stepDuplicateKey(entry)
     duplicates.set(key, [...(duplicates.get(key) ?? []), entry])
   }
   for (const [key, group] of duplicates) {
@@ -304,10 +321,24 @@ export function orderBatch(steps) {
 
 function orderTier(group, cycleWarnings) {
   const byName = new Map()
-  for (const entry of group) byName.set(entry.target.name, [...(byName.get(entry.target.name) ?? []), entry])
+  const mainClassByName = new Map()
+  for (const entry of group) {
+    if (entry.step?.name === 'sap_write_class_part') continue
+    byName.set(entry.target.name, [...(byName.get(entry.target.name) ?? []), entry])
+    if (entry.tier.type === 'CLASS' && entry.step?.name === 'sap_write_source') {
+      mainClassByName.set(entry.target.name, entry)
+    }
+  }
   const incoming = new Map(group.map((entry) => [entry, new Set()]))
   const outgoing = new Map(group.map((entry) => [entry, new Set()]))
   for (const entry of group) {
+    if (entry.step?.name === 'sap_write_class_part') {
+      const main = mainClassByName.get(entry.target.name)
+      if (main && main !== entry) {
+        incoming.get(entry).add(main)
+        outgoing.get(main).add(entry)
+      }
+    }
     for (const reference of extractReferences(entry.step)) {
       const candidates = byName.get(reference)
       // A name shared by two object types inside one tier is ambiguous; skip

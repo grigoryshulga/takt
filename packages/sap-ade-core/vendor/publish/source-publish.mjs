@@ -10,6 +10,7 @@ import { checkCtsAdmission, comparePublicationHash, isSyntaxConfirmed, readObjec
 import { readMethodSap, withSapOperations, writeSapSourceFile } from '../sap/sap.mjs'
 import { resultError, staleReview } from '../sap/review-provenance.mjs'
 
+import { sapObjectAbsent } from '../sap/sap-lifecycle-rules.mjs'
 import { isCustomerWriteName, sourceObject, verifyNamespaceSupport } from '../abap/abap-names.mjs'
 const lines = normalizeLines
 const writeStates = new Set(['WRITTEN_ACTIVE', 'CLASS_SOURCE_WRITTEN', 'INTERFACE_SOURCE_WRITTEN', 'UPDATED_INACTIVE'])
@@ -107,9 +108,12 @@ export function createSourcePublisher({ loadContext, requireFocus, storage, allo
     return context
   }
 
-  async function plan(workspaceId, path, transport, context, call, signal, list) {
+  async function plan(workspaceId, path, transport, context, call, signal, list, { allowClassParts = false } = {}) {
     const { target, baseline, original, source, baseParts, bytes } = await readPublicationFile(context, path, signal)
-    const { name, type } = target
+    const { name, type, part } = target
+    if (part && !allowClassParts) {
+      throw new Error('Для публикации локальной части класса используйте sap_propose_local_changes.')
+    }
     if (!isCustomerWriteName(name, context.profile)) throw new Error('Запись разрешена для объектов заказчика.')
     if (list) await verifyNamespaceSupport(name, list)
     const object = `${type}:${name}`
@@ -118,6 +122,46 @@ export function createSourcePublisher({ loadContext, requireFocus, storage, allo
     if (journal?.pending) throw new Error('У объекта есть незавершённая загрузка. Сверьте её с SAP и CTS.')
     if (type === 'CLASS' && (await storage.get(classKey(context.profile, name)))?.pending) {
       throw new Error('У класса есть незавершённая загрузка метода. Сверьте её с SAP и CTS.')
+    }
+    if (part) {
+      const partKey = sourceJournalKey(context.profile, `CLASS:${name}:${part.toUpperCase()}`)
+      const partJournal = await storage.get(partKey)
+      const confirmedPart = partJournal?.confirmed?.[digest(workspaceId)]
+      const checkpoint = confirmedPart?.baselineSha === baseline.sha ? confirmedPart : null
+      const initialLines = lines(original)
+      const initialHash = digest(initialLines)
+      let current = null
+      try {
+        current = await call('sap_read_class_part', { name, part })
+      } catch (error) {
+        if (!sapObjectAbsent(error) && !['HTTP_404', 'NO_CODE'].includes(error?.sapCode)) throw error
+      }
+      if (current?.readback === 'NO_CODE' && current.etag === null) current = null
+      if (current && (!lineArray(current.lines) || (current.name != null && current.name !== name) ||
+          (current.type != null && current.type !== 'CLASS') || (current.part != null && current.part !== part) ||
+          !isValidEtag(current.etag))) {
+        throw new Error('SAP не подтвердил запрошенную локальную часть класса.')
+      }
+      const currentLines = current?.lines ?? []
+      const currentHash = digest(currentLines)
+      const expectedHash = checkpoint?.sourceHash ?? initialHash
+      if (currentHash !== expectedHash || (checkpoint && (current?.etag ?? null) !== (checkpoint.etag ?? null))) {
+        throw new Error('Локальная часть класса в SAP изменилась. Сравните версии перед загрузкой.')
+      }
+      const proposed = lines(source)
+      const sourceHash = digest(proposed)
+      if (sourceHash === currentHash) {
+        throw new Error('Файл уже совпадает с активной частью класса в SAP.')
+      }
+      const cts = await destination(call, { type: 'CLASS', name, part }, transport, true)
+      const args = { name, part, lines: proposed, transport, ...(current?.etag ? { expectedEtag: current.etag } : {}) }
+      const record = { workspaceId, type: 'CLASS', name, part, path, transport, route: publicationDestination(context.profile),
+        baselineSha: baseline.sha, fileDigest: bytes, sourceHash, user: cts.user, packageName: cts.packageName,
+        previousHash: currentHash }
+      const stamp = digest([partKey, context.executable, context.profile.id, context.profile.credentials ?? null,
+        context.profile.userFile ?? null, context.profile.passwordFile ?? null, bytes, baseline.sha, cts, current?.etag ?? null])
+      return { operation: 'sap_write_class_part', key: partKey, journal: partJournal, args, stamp, record, cts,
+        parts: null, before: sourceText(currentLines), draft: false, writeState: 'ACTIVE' }
     }
     const confirmed = journal?.confirmed?.[digest(workspaceId)]
     const checkpoint = confirmed?.baselineSha === baseline.sha ? confirmed : null
@@ -132,10 +176,17 @@ export function createSourcePublisher({ loadContext, requireFocus, storage, allo
       throw new Error('Активный исходник SAP изменился. Сравните версии перед загрузкой.')
     }
     const parts = type === 'CLASS' ? await readClassParts(call, target, active) : null
-    if (parts && Object.entries(parts).some(([part, activeLines]) => {
-      const base = baseParts.find(([file]) => file.endsWith(`.${part}.abap`))?.[1] ?? ''
-      return sourceText(activeLines) !== base
-    })) throw new Error('В SAP изменились локальные части класса. Сравните версии перед загрузкой.')
+    if (parts) {
+      const workspaceKey = digest(workspaceId)
+      for (const [partName, activeLines] of Object.entries(parts)) {
+        const base = baseParts.find(([file]) => file.endsWith(`.${partName}.abap`))?.[1] ?? ''
+        if (sourceText(activeLines) === base) continue
+        const partJournal = await storage.get(sourceJournalKey(context.profile, `CLASS:${name}:${partName.toUpperCase()}`))
+        const confirmedPart = partJournal?.confirmed?.[workspaceKey]
+        if (confirmedPart?.baselineSha === baseline.sha && confirmedPart.sourceHash === digest(activeLines)) continue
+        throw new Error('В SAP изменились локальные части класса. Сравните версии перед загрузкой.')
+      }
+    }
     const proposed = lines(source)
     const sourceHash = digest(proposed)
     if (sourceHash === digest(current.lines)) throw new Error(`Файл уже совпадает с ${draft ? 'черновиком SAP' : 'активным исходником SAP'}.`)
@@ -374,15 +425,15 @@ export function createSourcePublisher({ loadContext, requireFocus, storage, allo
     })
   }
 
-  async function recordConfirmed({ context: loaded, workspaceId, path, transport, type, name, source, etag, baselineSha,
+  async function recordConfirmed({ context: loaded, workspaceId, path, transport, type, name, part, source, etag, baselineSha,
     fileDigest, sourceHash, operationId, task = null, signal }) {
     const context = loaded ?? await loadContext(workspaceId)
-    const target = { type, name }
-    const key = sourceJournalKey(context.profile, `${type}:${name}`)
+    const target = { type, name, ...(part ? { part } : {}) }
+    const key = sourceJournalKey(context.profile, part ? `CLASS:${name}:${part.toUpperCase()}` : `${type}:${name}`)
     const journal = await storage.get(key) ?? {}
     const workspaceKey = digest(workspaceId)
     const attempt = {
-      workspaceId, type, name, path, transport, route: publicationDestination(context.profile),
+      workspaceId, type, name, ...(part ? { part } : {}), path, transport, route: publicationDestination(context.profile),
       baselineSha, fileDigest, sourceHash: sourceHash ?? digest(lines(source)), operationId,
       state: 'confirmed', task, etag,
       sourceState: type === 'FUNCTION' ? 'INACTIVE' : 'ACTIVE', diagnostic: null, diagnosticVersion: 1, responded: true
@@ -396,7 +447,8 @@ export function createSourcePublisher({ loadContext, requireFocus, storage, allo
   async function inspectFile({ workspaceId, path, transport, allowSyntaxError = false }, signal) {
     const context = await load(workspaceId, transport)
     const inspect = async (call, list, hasCredentialText) => {
-      const next = await plan(workspaceId, path, transport, context, call, signal, list)
+      const next = await plan(workspaceId, path, transport, context, call, signal, list, { allowClassParts: true })
+      if (next.operation === 'sap_write_class_part') return next
       if (next.parts) {
         const payload = { type: next.args.type, name: next.args.name, source: next.args.source, classParts: next.parts }
         const guard = hasCredentialText ?? credentialGuard
@@ -421,15 +473,23 @@ export function createSourcePublisher({ loadContext, requireFocus, storage, allo
     return entry
   }
 
-  async function readLocalFile({ workspaceId, path, transport, type, name, expectedEtag, baselineSha, fileDigest, sourceHash, description }, signal) {
+  async function readLocalFile({ workspaceId, path, transport, type, name, part, expectedEtag, baselineSha, fileDigest, sourceHash, description }, signal) {
     const context = await load(workspaceId, transport)
     const { target, baseline, source, bytes } = await readPublicationFile(context, path, signal)
     const proposed = lines(source)
     const actualSourceHash = digest(proposed)
     if (!isCustomerWriteName(target.name, context.profile) || target.type !== type || target.name !== name ||
+        (target.part ?? null) !== (part ?? null) ||
         baseline.sha !== baselineSha || bytes !== fileDigest || actualSourceHash !== sourceHash) {
       throw Object.assign(staleReview('Локальный файл или Git-база изменились. Подготовьте предложение заново.'),
         { mutationMayHaveOccurred: false })
+    }
+    if (part) {
+      return {
+        args: { name: target.name, part: target.part, lines: proposed, transport,
+          ...(expectedEtag ? { expectedEtag } : {}) },
+        record: { baselineSha: baseline.sha, fileDigest: bytes, sourceHash: actualSourceHash }
+      }
     }
     return {
       args: { type: target.type, name: target.name, source: sourceText(proposed), expectedEtag, transport,

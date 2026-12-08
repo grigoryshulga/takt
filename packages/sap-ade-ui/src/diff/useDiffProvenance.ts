@@ -293,6 +293,99 @@ export function classifyDecisionError(error: unknown): {
   };
 }
 
+export function classifyRenderedError(error: unknown): {
+  readonly status: "stale" | "error";
+  readonly message: string;
+} {
+  const failure = classifyDecisionError(error);
+  if (failure.status === "stale") {
+    return { message: failure.message, status: "stale" };
+  }
+  return {
+    message:
+      error instanceof Error && error.message
+        ? error.message
+        : "Не удалось проверить отображаемый снимок сравнения.",
+    status: "error",
+  };
+}
+
+export async function requestDiffRefresh(input: {
+  readonly client: Pick<SapApiClient, "request">;
+  readonly workspaceId: string;
+  readonly identity?: DiffReviewIdentity | undefined;
+  readonly operationId?: string | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<{
+  readonly status: "stale" | "error";
+  readonly message: string;
+  readonly reopened: boolean;
+}> {
+  const { client, workspaceId, identity, operationId, signal } = input;
+  const reopenOperationDiff = async (): Promise<boolean> => {
+    if (!operationId) return false;
+    await client.request(
+      "sap.operations.diff",
+      { workspaceId, id: operationId, refresh: true },
+      {
+        signal,
+        timeoutMs: 120_000,
+        caller: { surface: "panel", contributionId: "sap", workspaceId },
+      },
+    );
+    return true;
+  };
+  try {
+    if (!identity) {
+      await reopenOperationDiff();
+      return { message: "Открыто обновлённое сравнение.", reopened: true, status: "stale" };
+    }
+    const result = await client.request(
+      "sap.diff.refresh",
+      {
+        workspaceId,
+        token: identity.token,
+        reviewDigest: identity.reviewDigest,
+      },
+      {
+        signal,
+        timeoutMs: 120_000,
+        caller: { surface: "editor", contributionId: "sap-diff", workspaceId },
+      },
+    );
+    if (result.state === "stale" && (await reopenOperationDiff())) {
+      return { message: "Открыто обновлённое сравнение.", reopened: true, status: "stale" };
+    }
+    return {
+      message:
+        result.state === "confirmed"
+          ? (result.message ?? "Открыто обновлённое сравнение.")
+          : (result.message ?? staleMessage),
+      reopened: result.state === "confirmed",
+      status: "stale",
+    };
+  } catch (error) {
+    const failure = classifyRenderedError(error);
+    if (failure.status === "stale") {
+      try {
+        if (await reopenOperationDiff()) {
+          return { message: "Открыто обновлённое сравнение.", reopened: true, status: "stale" };
+        }
+      } catch (reopenError) {
+        const reopenFailure = classifyRenderedError(reopenError);
+        return { message: reopenFailure.message, reopened: false, status: reopenFailure.status };
+      }
+      return { message: failure.message, reopened: false, status: "stale" };
+    }
+    return {
+      message:
+        error instanceof Error && error.message ? error.message : "Не удалось обновить сравнение.",
+      reopened: false,
+      status: "error",
+    };
+  }
+}
+
 export interface DiffLifecycleController {
   readonly ensure: () => AbortController;
   readonly install: () => AbortController;
@@ -432,20 +525,26 @@ export function useDiffProvenance({
             });
           }
         } else if (result.state === "stale") {
+          setReportedStale(true);
           setStatus("stale");
           setMessage(result.message ?? staleMessage);
+          clearRenderedProof(workspaceId, identity.token);
         } else {
           setStatus("error");
           setMessage(result.message ?? "Не удалось проверить отображаемый снимок сравнения.");
         }
       } catch (error) {
         if (!mountedRef.current || stopBeforeConfirm()) return;
-        setStatus("error");
-        setMessage(
-          error instanceof Error && error.message
-            ? error.message
-            : "Не удалось проверить отображаемый снимок сравнения.",
-        );
+        const failure = classifyRenderedError(error);
+        if (failure.status === "stale") {
+          setReportedStale(true);
+          setStatus("stale");
+          setMessage(failure.message);
+          clearRenderedProof(workspaceId, identity.token);
+        } else {
+          setStatus("error");
+          setMessage(failure.message);
+        }
       }
     })();
   }, [
@@ -557,46 +656,36 @@ export function useDiffProvenance({
   }, [client, ensureController, identity, nav, parsed.document.path, sourceBusy, workspaceId]);
 
   const refresh = useCallback(() => {
-    if (!identity || sourceBusy) return;
+    const operationId = parsed.approval?.kind === "operation" ? parsed.approval.id : undefined;
+    if ((!identity && !operationId) || sourceBusy) return;
     const controller = ensureController();
     if (controller.signal.aborted) return;
     setSourceBusy("refresh");
     void (async () => {
       try {
-        const result = await client.request(
-          "sap.diff.refresh",
-          {
-            workspaceId,
-            token: identity.token,
-            reviewDigest: identity.reviewDigest,
-          },
-          {
-            signal: controller.signal,
-            timeoutMs: 120_000,
-            caller: { surface: "editor", contributionId: "sap-diff", workspaceId },
-          },
-        );
+        const outcome = await requestDiffRefresh({
+          client,
+          identity,
+          operationId,
+          signal: controller.signal,
+          workspaceId,
+        });
         if (!mountedRef.current || controller.signal.aborted) return;
-        setReportedStale(true);
-        setStatus("stale");
-        setMessage(
-          result.state === "confirmed"
-            ? (result.message ?? "Открыто обновлённое сравнение.")
-            : (result.message ?? staleMessage),
-        );
-        clearRenderedProof(workspaceId, identity.token);
-      } catch (error) {
-        if (!mountedRef.current || controller.signal.aborted) return;
-        setMessage(
-          error instanceof Error && error.message
-            ? error.message
-            : "Не удалось обновить сравнение.",
-        );
+        if (outcome.status === "stale" || outcome.reopened) {
+          setReportedStale(true);
+          setStatus("stale");
+        } else {
+          setStatus("error");
+        }
+        setMessage(outcome.message);
+        if (identity && (outcome.status === "stale" || outcome.reopened)) {
+          clearRenderedProof(workspaceId, identity.token);
+        }
       } finally {
         if (mountedRef.current && !controller.signal.aborted) setSourceBusy(null);
       }
     })();
-  }, [client, ensureController, identity, sourceBusy, workspaceId]);
+  }, [client, ensureController, identity, parsed.approval, sourceBusy, workspaceId]);
 
   const stale = parsed.stale || reportedStale;
   const settled = status === "decided";
@@ -615,7 +704,7 @@ export function useDiffProvenance({
     (status === "uncertain"
       ? uncertainDiffMessage
       : status === "stale" || stale
-        ? staleMessage
+        ? message || staleMessage
         : status === "error"
           ? message
           : status === "verifying"

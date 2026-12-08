@@ -23,7 +23,7 @@ const maxSteps = 25
 const batchStates = new Set(['pending', 'submitted', 'confirmed', 'partial_stopped', 'unknown', 'dismissed'])
 const stepStates = new Set(['pending', 'submitted', 'confirmed', 'failed_preflight', 'unknown', 'unattempted'])
 const syntaxModes = new Set(['verified_at_preflight', 'deferred_upstream', 'backend_post_write'])
-const batchTools = new Set(['sap_write_source', 'sap_write_ddic', 'sap_write_class_blocks', 'sap_activate', 'sap_create_package'])
+const batchTools = new Set(['sap_write_source', 'sap_write_ddic', 'sap_write_class_blocks', 'sap_write_class_part', 'sap_activate', 'sap_create_package'])
 const settledStates = new Set(['confirmed', 'failed_preflight', 'unknown', 'unattempted'])
 const hex = /^[a-f0-9]{64}$/
 
@@ -248,9 +248,7 @@ export function createMultiPublish(deps) {
   }
 
   async function loadStepInput(context, item, signal, guard, verifyLocalSource) {
-    const name = item?.name ?? (item?.localSource ? 'sap_write_source' : undefined)
-    if (!batchTools.has(name)) throw new Error('Choose a supported SAP object for the batch.')
-    if (item.localSource) {
+    if (item?.localSource) {
       const descriptor = item.localSource
       if (typeof descriptor.path !== 'string' || typeof descriptor.transport !== 'string') {
         throw new Error('Choose a local SAP source and its transport.')
@@ -259,21 +257,34 @@ export function createMultiPublish(deps) {
         allowSyntaxError: true,
         ...(descriptor.description ? { description: descriptor.description } : {}) }, signal)
       if (!record(verified?.args) || !record(verified?.record)) throw new Error('The local source inspection is unavailable.')
-      const localSource = {
-        path: descriptor.path, transport: descriptor.transport, type: verified.args.type, name: verified.args.name,
-        baselineSha: verified.record.baselineSha, fileDigest: verified.record.fileDigest,
-        sourceHash: verified.record.sourceHash, expectedEtag: verified.args.expectedEtag,
-        ...(descriptor.description ? { description: descriptor.description } : {})
-      }
+      const isClassPart = verified.operation === 'sap_write_class_part' || Boolean(verified.record.part)
+      const stepName = isClassPart ? 'sap_write_class_part' : (item.name ?? 'sap_write_source')
+      if (!batchTools.has(stepName)) throw new Error('Choose a supported SAP object for the batch.')
+      const localSource = isClassPart
+        ? {
+          path: descriptor.path, transport: descriptor.transport, type: 'CLASS', name: verified.args.name,
+          part: verified.args.part,
+          baselineSha: verified.record.baselineSha, fileDigest: verified.record.fileDigest,
+          sourceHash: verified.record.sourceHash,
+          ...(verified.args.expectedEtag ? { expectedEtag: verified.args.expectedEtag } : {})
+        }
+        : {
+          path: descriptor.path, transport: descriptor.transport, type: verified.args.type, name: verified.args.name,
+          baselineSha: verified.record.baselineSha, fileDigest: verified.record.fileDigest,
+          sourceHash: verified.record.sourceHash, expectedEtag: verified.args.expectedEtag,
+          ...(descriptor.description ? { description: descriptor.description } : {})
+        }
       if (!deps.validLocalSource(localSource) ||
           ['baselineSha', 'fileDigest', 'sourceHash'].some((key) => descriptor[key] && descriptor[key] !== localSource[key])) {
         throw new Error('The local source proposal is invalid.')
       }
-      return { name: 'sap_write_source',
-        args: { ...verified.args, ...(descriptor.description ? { description: descriptor.description } : {}) },
+      return { name: stepName,
+        args: isClassPart ? { ...verified.args } : { ...verified.args, ...(descriptor.description ? { description: descriptor.description } : {}) },
         localSource, ...(verified.parts ? { classParts: verified.parts } : {}),
         ...(verified.syntaxError ? { syntaxError: true, syntaxCheck: verified.syntaxCheck } : {}) }
     }
+    const name = item?.name
+    if (!batchTools.has(name)) throw new Error('Choose a supported SAP object for the batch.')
     const withTransport = (args) => item.transport && args.transport === undefined && args.packageName !== '$TMP'
       ? { ...args, transport: item.transport } : args
     if (item.argsFile !== undefined) {
@@ -343,9 +354,19 @@ export function createMultiPublish(deps) {
     const entries = await load(key)
     const previous = entries.findLast((plan) => plan.identity === identity)
     if (previous && !['dismissed', 'partial_stopped'].includes(previous.state)) {
-      if (previous.state === 'pending' && typeof deps.rememberReview === 'function') {
-        deps.rememberReview(previous, { redactText: sessionRedact, steps: stepsWithPreview.map(({ preview, ...facts }, index) =>
-          ({ id: previous.steps[index].id, argsDigest: previous.steps[index].argsDigest, preview, ...facts })) })
+      if (previous.state === 'pending') {
+        const nextUpdatedAt = new Date().toISOString()
+        const refreshed = {
+          ...previous,
+          updatedAt: nextUpdatedAt === previous.updatedAt ? new Date(Date.now() + 1).toISOString() : nextUpdatedAt
+        }
+        await save(key, refreshed)
+        if (typeof deps.rememberReview === 'function') {
+          deps.rememberReview(refreshed, { redactText: sessionRedact, steps: stepsWithPreview.map(({ preview, ...facts }, index) =>
+            ({ id: refreshed.steps[index].id, argsDigest: refreshed.steps[index].argsDigest, preview, ...facts })) })
+        }
+        if (typeof onCreated === 'function') onCreated()
+        return refreshed
       }
       return previous
     }
@@ -420,7 +441,7 @@ export function createMultiPublish(deps) {
     }
     const tier = classifyStep({ name, summary })
     const now = new Date().toISOString()
-    const syntaxMode = name === 'sap_write_ddic' || name === 'sap_write_class_blocks' ? 'backend_post_write' :
+    const syntaxMode = name === 'sap_write_ddic' || name === 'sap_write_class_blocks' || name === 'sap_write_class_part' ? 'backend_post_write' :
       deferred ? 'deferred_upstream' : 'verified_at_preflight'
     const step = {
       index, id: null, tier: tier.tier, subTier: tier.subTier, tierLabel: tier.tierLabel,
@@ -703,11 +724,11 @@ export function createMultiPublish(deps) {
       updatedAt: now,
       steps: plan.steps.map((step, position) => {
         if (position === index) {
-          const { args, ...rest } = step
+          const { args, classParts: _classParts, ...rest } = step
           return { ...rest, state: stepState, ...fields, updatedAt: now }
         }
         if (position > index && planState !== 'pending') {
-          const { args, ...rest } = step
+          const { args, classParts: _classParts, ...rest } = step
           return { ...rest, state: 'unattempted', updatedAt: now }
         }
         return step
