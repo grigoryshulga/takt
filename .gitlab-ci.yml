@@ -229,7 +229,7 @@ sap-ade:package-linux:
     - mkdir -p "$ELECTRON_CACHE" "$ELECTRON_BUILDER_CACHE" "$CARGO_HOME" "$RUSTUP_HOME"
     - apt-get update -o Acquire::Languages=none
     - apt-get install -y --no-install-recommends libsecret-1-dev pkg-config imagemagick build-essential curl
-    - export PATH="${CARGO_HOME}/bin:${PATH}"
+    - export PATH="${CI_PROJECT_DIR}/node_modules/.bin:${CARGO_HOME}/bin:${PATH}"
     - |
       if ! command -v cargo >/dev/null 2>&1; then
         curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable
