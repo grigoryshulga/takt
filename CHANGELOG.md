@@ -6,6 +6,12 @@
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-08 (T3 Code 0.1.14)
+
+### Fixed
+
+- Добавлены системные библиотеки Electron (`libnspr4`, `libnss3`, `libgtk-3-0` и др.) в `sap-ade:package-linux` для корректной сборки Linux AppImage и публикации релиза 0.6.x в GitLab GPR.
+
 ## [0.6.0] - 2026-12-08 (T3 Code 0.1.14)
 
 ### Added
