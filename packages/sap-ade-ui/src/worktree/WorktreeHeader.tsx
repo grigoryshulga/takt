@@ -44,8 +44,8 @@ export function WorktreeHeader({
   const selectedTab: MainTab = activeTab === "local" ? "objects" : activeTab;
 
   return (
-    <div className="flex shrink-0 flex-col gap-1.5 border-border/60 border-b bg-background">
-      <div className="flex min-w-0 items-center justify-between gap-1.5 px-2.5 pt-1.5">
+    <div className="flex shrink-0 flex-col gap-2.5 border-border/60 border-b bg-background">
+      <div className="flex min-w-0 items-center justify-between gap-2 px-3.5 pt-2.5">
         <SapTabs
           ariaLabel="Разделы SAP Worktree"
           className="min-w-0 flex-1"
@@ -72,7 +72,7 @@ export function WorktreeHeader({
           size="sm"
           value={selectedTab}
         />
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-1">
           <SapIconButton
             disabled={disabled}
             icon={CheckCircle2Icon}
@@ -89,10 +89,10 @@ export function WorktreeHeader({
           />
         </div>
       </div>
-      <div className="px-2.5 pb-1.5">
+      <div className="px-3.5 pb-2.5">
         <SapSearchInput
           aria-label="Фильтр"
-          className="h-7 rounded-md text-xs sm:h-7"
+          className="h-8 rounded-lg text-xs sm:h-8"
           disabled={disabled}
           onChange={(event) => onFilterChange(event.currentTarget.value)}
           placeholder={filterPlaceholders[activeTab]}

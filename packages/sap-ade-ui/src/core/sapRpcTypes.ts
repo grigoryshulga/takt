@@ -339,6 +339,7 @@ export interface SapTransportDetails {
   readonly total: number;
   readonly pageSize: number;
   readonly incomplete?: boolean | undefined;
+  readonly bound?: boolean | undefined;
 }
 
 export interface SapPackageGroup {
@@ -420,6 +421,7 @@ export interface SapTransportOptionsRequest {
   readonly workspaceId: string;
   readonly query?: string | undefined;
   readonly status?: TransportStatus | undefined;
+  readonly includeBound?: boolean | undefined;
 }
 
 export interface SapTransportOptionsResult extends TransportOptions {
@@ -1028,6 +1030,7 @@ export interface SapHistoryListRequest {
 export interface SapHistoryVersion {
   readonly at: string;
   readonly trkorr?: string | undefined;
+  readonly text?: string | undefined;
   readonly author?: string | undefined;
   readonly parts?: readonly string[] | undefined;
   readonly wholeObject?: boolean | undefined;
@@ -1055,6 +1058,14 @@ export interface SapHistoryCompareRequest {
   readonly workspaceId: string;
   readonly object: SapObjectRef;
   readonly at: string;
+  readonly toAt?: string | undefined;
+  readonly openInEditor?: boolean | undefined;
+}
+
+export interface SapHistoryCompareResult extends SapDiffOpenedPathResult {
+  readonly rawText?: string | undefined;
+  readonly contentBytes?: number | undefined;
+  readonly contentDigest?: string | undefined;
 }
 
 export interface SapUnitRunRequest {
@@ -1376,6 +1387,7 @@ export interface SapRpcMethodMap {
       readonly offset?: number | undefined;
       readonly refresh?: boolean | undefined;
       readonly cacheFirst?: boolean | undefined;
+      readonly allowUnbound?: boolean | undefined;
     };
     readonly output: SapTransportDetails;
   };
@@ -1660,7 +1672,7 @@ export interface SapRpcMethodMap {
   };
   readonly "sap.history.compare": {
     readonly input: SapHistoryCompareRequest;
-    readonly output: SapDiffOpenedPathResult;
+    readonly output: SapHistoryCompareResult;
   };
 
   readonly "sap.unit.run": {

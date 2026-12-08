@@ -1,4 +1,4 @@
-import { LoaderCircleIcon, RefreshCwIcon, SettingsIcon } from "lucide-react";
+import { ArrowLeftIcon, LoaderCircleIcon, RefreshCwIcon, SettingsIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { loadDiffSnapshotPayload, type SapConnectionConfig } from "../core/sapApiClient";
 import type { SapLaneNavigation, SapUiNotification } from "../core/laneContracts";
@@ -11,37 +11,49 @@ import {
   type TableViewDocument,
 } from "../core/models";
 import {
-  useSapStore,
+  selectBackLabel,
+  selectCanGoBack,
   selectPendingApprovalCount,
   selectWorkspaceSlice,
+  useSapStore,
   type SapSurfaceMode,
 } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
+import { SapModal } from "../core/ui/SapModal";
 import { SapTabs } from "../core/ui/SapTabs";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { SapDiffPane } from "../diff/index";
 import { SapInspectorPane } from "../inspector/index";
 import { SapOperationsPane } from "../operations/index";
-import { ObjectHistoryModal, SapRepositoryPane } from "../repository/index";
+import { ObjectHistoryPane, SapRepositoryPane } from "../repository/index";
 import { SapTablePane } from "../table/index";
 import { SapWorktreePane } from "../worktree/index";
 import { useSapClient } from "./useSapClient";
 
 interface SurfaceTab {
-  readonly id: SapSurfaceMode;
+  readonly id: "worktree" | "repository";
   readonly label: string;
 }
 
 const surfaceTabs: readonly SurfaceTab[] = [
   { id: "worktree", label: "Worktree" },
-  { id: "diff", label: "Diff SAP" },
-  { id: "operations", label: "Операции" },
   { id: "repository", label: "Репозиторий" },
-  { id: "inspector", label: "Инспектор" },
-  { id: "table", label: "Таблица" },
 ];
+
+function inspectorKindLabel(kind: InspectorViewDocument["viewKind"]): string {
+  switch (kind) {
+    case "class":
+      return "Класс / интерфейс";
+    case "whereUsed":
+      return "Где используется";
+    case "unit":
+      return "ABAP Unit";
+    case "fm":
+      return "Функциональный модуль";
+  }
+}
 
 export interface SapRightPanelProps {
   /** Canonical workspace id, for example `${environmentId}:${workspaceRoot}`; null when no worktree is open. */
@@ -83,6 +95,8 @@ export function SapRightPanel({
   const client = useSapClient(connection);
   const slice = useSapStore((state) => selectWorkspaceSlice(state, workspaceId));
   const pending = useSapStore((state) => selectPendingApprovalCount(state, workspaceId));
+  const canGoBack = useSapStore((state) => selectCanGoBack(state, workspaceId));
+  const backLabel = useSapStore((state) => selectBackLabel(state, workspaceId));
   const callbacksRef = useRef<{
     onOpenLocalFile?: ((relativePath: string, line?: number | undefined) => void) | undefined;
     onOpenFile?: ((relativePath: string, line?: number | undefined) => void) | undefined;
@@ -163,7 +177,6 @@ export function SapRightPanel({
             break;
           }
           if (!document) {
-            store.setSurface(workspaceId, event.viewKind);
             break;
           }
           if (event.viewKind === "inspector") {
@@ -252,9 +265,20 @@ export function SapRightPanel({
     openInspector(document) {
       useSapStore.getState().openInspector(workspaceId, document);
     },
+    closeInspector() {
+      useSapStore.getState().closeInspector(workspaceId);
+    },
     openTable(document) {
       useSapStore.getState().openTable(workspaceId, document);
     },
+    closeTable() {
+      useSapStore.getState().closeTable(workspaceId);
+    },
+    goBack() {
+      useSapStore.getState().goBack(workspaceId);
+    },
+    canGoBack,
+    backLabel: backLabel ?? undefined,
     openHistory(target) {
       useSapStore.getState().setHistoryTarget(workspaceId, target);
     },
@@ -290,6 +314,9 @@ export function SapRightPanel({
     insertChatReference(text) {
       onInsertChatText?.(text);
     },
+    notify(notification) {
+      onNotifyRef.current?.(notification);
+    },
     requestMaximize(maximized) {
       onRequestMaximize?.(maximized);
     },
@@ -307,6 +334,8 @@ export function SapRightPanel({
 
   const workspace = slice?.workspace ?? null;
   const attachable = slice?.attachable ?? null;
+  const activeInspector = slice?.activeInspector ?? null;
+  const activeTable = slice?.activeTable ?? null;
   const tabs = surfaceTabs.map((tab) => ({
     id: tab.id,
     label: tab.label,
@@ -314,6 +343,21 @@ export function SapRightPanel({
       ? { badge: pending, badgeTone: "warning" as const }
       : {}),
   }));
+  const activeTopTab = surface === "worktree" || surface === "repository" ? surface : "";
+  const inspectorTitle =
+    activeInspector?.objectName?.trim() || activeInspector?.functionName?.trim() || "Инспектор SAP";
+  const inspectorSubtitle = activeInspector
+    ? [activeInspector.objectType, inspectorKindLabel(activeInspector.viewKind)]
+        .filter(Boolean)
+        .join(" · ") || undefined
+    : undefined;
+  const tableTitle = activeTable?.title?.trim() || activeTable?.tableName?.trim() || "Таблица SAP";
+  const tableSubtitle = activeTable
+    ? activeTable.description?.trim() ||
+      (activeTable.title && activeTable.tableName && activeTable.title !== activeTable.tableName
+        ? activeTable.tableName
+        : undefined)
+    : undefined;
 
   return (
     <div
@@ -321,7 +365,7 @@ export function SapRightPanel({
       hidden={!visible}
     >
       <header
-        className="flex min-h-10 shrink-0 flex-wrap items-center gap-1.5 border-border/60 border-b bg-background px-2 py-1"
+        className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-border/60 border-b bg-background px-3.5 py-2"
         data-surface-subheader
       >
         <SapTabs
@@ -330,10 +374,9 @@ export function SapRightPanel({
           onValueChange={(id) => {
             const next = id as SapSurfaceMode;
             useSapStore.getState().setSurface(workspaceId, next);
-            if (next === "diff" || next === "table") onRequestMaximize?.(true);
           }}
           size="sm"
-          value={surface}
+          value={activeTopTab}
         />
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {workspace ? <SapTargetBadge emphasizePrd profile={workspace.profile} /> : null}
@@ -375,40 +418,58 @@ export function SapRightPanel({
       ) : null}
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {surface === "worktree" ? (
-          <SapWorktreePane
-            activeTab={slice?.worktreeTab ?? "objects"}
-            attachable={attachable}
-            client={client}
-            key={workspaceId}
-            nav={nav}
-            objectFilter={slice?.worktreeObjectFilter ?? ""}
-            taskCloseMode={slice?.taskCloseMode ?? null}
-            visible={visible}
-            workspace={workspace}
-            workspaceId={workspaceId}
-          />
-        ) : surface === "diff" ? (
+        {surface === "diff" ? (
           <SapDiffPane
+            backLabel={backLabel ?? undefined}
             client={client}
             key={workspaceId}
             nav={nav}
+            onBack={() => useSapStore.getState().goBack(workspaceId)}
             onDecisionSettled={reload}
             payload={slice?.activeDiff ?? null}
             visible={visible}
             workspaceId={workspaceId}
           />
-        ) : surface === "operations" ? (
-          <SapOperationsPane
-            attachable={attachable}
+        ) : surface === "history" ? (
+          <ObjectHistoryPane
+            backLabel={backLabel ?? undefined}
             client={client}
-            initialTab={slice?.operationsInitialTab}
             key={workspaceId}
             nav={nav}
-            visible={visible}
-            workspace={workspace}
+            onBack={() => useSapStore.getState().goBack(workspaceId)}
+            profile={workspace?.profile}
+            target={slice?.historyTarget ?? null}
             workspaceId={workspaceId}
           />
+        ) : surface === "operations" ? (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <div
+              className="flex min-h-9 shrink-0 items-center gap-2 border-border/60 border-b bg-background px-2.5 py-1.5"
+              data-surface-subheader
+            >
+              <SapButton
+                className="shrink-0 px-2"
+                onClick={() => useSapStore.getState().goBack(workspaceId)}
+                size="xs"
+                variant="ghost"
+              >
+                <ArrowLeftIcon aria-hidden className="size-3.5" />
+                <span>{backLabel || "Назад"}</span>
+              </SapButton>
+              <span aria-hidden className="h-4 w-px shrink-0 bg-border/70" />
+              <span className="truncate font-medium text-foreground text-xs">Инструменты SAP</span>
+            </div>
+            <SapOperationsPane
+              attachable={attachable}
+              client={client}
+              initialTab={slice?.operationsInitialTab}
+              key={workspaceId}
+              nav={nav}
+              visible={visible}
+              workspace={workspace}
+              workspaceId={workspaceId}
+            />
+          </div>
         ) : surface === "repository" ? (
           <SapRepositoryPane
             attachable={attachable}
@@ -421,35 +482,61 @@ export function SapRightPanel({
             workspace={workspace}
             workspaceId={workspaceId}
           />
-        ) : surface === "inspector" ? (
-          <SapInspectorPane
-            client={client}
-            document={slice?.activeInspector ?? null}
-            key={workspaceId}
-            nav={nav}
-            visible={visible}
-            workspaceId={workspaceId}
-          />
         ) : (
-          <SapTablePane
+          <SapWorktreePane
+            activeTab={slice?.worktreeTab ?? "objects"}
+            attachable={attachable}
             client={client}
-            document={slice?.activeTable ?? null}
             key={workspaceId}
             nav={nav}
+            objectFilter={slice?.worktreeObjectFilter ?? ""}
+            taskCloseMode={slice?.taskCloseMode ?? null}
             visible={visible}
+            workspace={workspace}
             workspaceId={workspaceId}
           />
         )}
       </div>
 
-      <ObjectHistoryModal
-        client={client}
-        nav={nav}
-        onClose={() => useSapStore.getState().setHistoryTarget(workspaceId, null)}
-        profile={workspace?.profile}
-        target={slice?.historyTarget ?? null}
-        workspaceId={workspaceId}
-      />
+      <SapModal
+        flushBody
+        maxWidth="2xl"
+        onOpenChange={(open) => {
+          if (!open) useSapStore.getState().closeInspector(workspaceId);
+        }}
+        open={activeInspector !== null}
+        subtitle={inspectorSubtitle}
+        title={inspectorTitle}
+      >
+        <SapInspectorPane
+          client={client}
+          document={activeInspector}
+          key={workspaceId}
+          nav={nav}
+          visible={visible && activeInspector !== null}
+          workspaceId={workspaceId}
+        />
+      </SapModal>
+
+      <SapModal
+        flushBody
+        maxWidth="2xl"
+        onOpenChange={(open) => {
+          if (!open) useSapStore.getState().closeTable(workspaceId);
+        }}
+        open={activeTable !== null}
+        subtitle={tableSubtitle}
+        title={tableTitle}
+      >
+        <SapTablePane
+          client={client}
+          document={activeTable}
+          key={workspaceId}
+          nav={nav}
+          visible={visible && activeTable !== null}
+          workspaceId={workspaceId}
+        />
+      </SapModal>
     </div>
   );
 }

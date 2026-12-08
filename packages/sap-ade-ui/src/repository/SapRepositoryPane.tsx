@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { SapRepositoryPaneProps } from "../core/laneContracts";
 import { objectTypeCode, type SourceGroup } from "../core/models";
+import { useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapTabs } from "../core/ui/SapTabs";
-import { ObjectActionsFooter } from "./ObjectActionsFooter";
 import { ObjectDefinitionView } from "./ObjectDefinitionView";
 import { RepositoryCodeSearchTab } from "./RepositoryCodeSearchTab";
-import { RepositoryReferenceBox } from "./RepositoryReferenceBox";
 import { RepositorySearchTab } from "./RepositorySearchTab";
 import { canViewDefinition, isSourceObject, type RepoEntry } from "./repositoryModel";
 
@@ -38,7 +37,9 @@ function RepositorySession({
   initialQuery,
   inspectObject,
 }: SapRepositoryPaneProps) {
-  const [mode, setMode] = useState<RepositoryMode>("search");
+  const [mode, setMode] = useState<RepositoryMode>(
+    () => useSapStore.getState().byWorkspaceId[workspaceId]?.repositoryState.mode ?? "search",
+  );
   const [selected, setSelected] = useState<RepoEntry | null>(null);
   const [inspectTarget, setInspectTarget] = useState<{
     readonly type: string;
@@ -47,6 +48,11 @@ function RepositorySession({
   const [error, setError] = useState("");
   const sourceController = useRef<AbortController | null>(null);
   const sourcePending = useRef(false);
+
+  const changeMode = (nextMode: RepositoryMode) => {
+    setMode(nextMode);
+    useSapStore.getState().patchRepositoryState(workspaceId, { mode: nextMode });
+  };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight SAP source open when the repository pane unmounts
   useEffect(
@@ -76,11 +82,15 @@ function RepositorySession({
       );
     } catch (cause) {
       if (controller.signal.aborted) return;
-      setError(
+      const message =
         cause instanceof Error && cause.message
           ? cause.message
-          : "Не удалось открыть исходник SAP в редакторе.",
-      );
+          : "Не удалось открыть исходник SAP в редакторе.";
+      if (nav.notify) {
+        nav.notify({ title: "Действие не выполнено", body: message, tone: "error" });
+      } else {
+        setError(message);
+      }
     } finally {
       if (sourceController.current === controller) {
         sourceController.current = null;
@@ -119,64 +129,47 @@ function RepositorySession({
         />
       ) : (
         <>
-          <div className="flex shrink-0 items-center justify-between gap-2 border-border/60 border-b bg-background px-2.5 py-1.5">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-border/60 border-b bg-background px-3.5 py-2">
             <SapTabs
               ariaLabel="Репозиторий SAP"
               className="min-w-0 flex-1"
               items={modeTabs}
-              onValueChange={(id) => setMode(id as RepositoryMode)}
+              onValueChange={(id) => changeMode(id as RepositoryMode)}
               size="sm"
               value={mode}
             />
           </div>
 
           {error ? (
-            <div className="shrink-0 px-2.5 pt-2">
+            <div className="shrink-0 px-3.5 pt-2.5">
               <SapAlert title="Действие не выполнено" tone="danger">
                 {error}
               </SapAlert>
             </div>
           ) : null}
 
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-2.5">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-3.5">
             {mode === "search" ? (
               <RepositorySearchTab
                 client={client}
                 initialQuery={initialQuery ?? ""}
+                nav={nav}
                 onOpen={openEntry}
                 onSelect={setSelected}
+                {...(workspace?.profile ? { profile: workspace.profile } : {})}
                 selectedKey={selected ? `${selected.type}:${selected.name}` : ""}
                 workspaceId={workspaceId}
               />
             ) : (
               <RepositoryCodeSearchTab
                 client={client}
+                nav={nav}
                 onOpenSourceInEditor={openSourceInEditor}
                 suggestedPackages={suggestions}
                 workspaceId={workspaceId}
               />
             )}
           </div>
-
-          {selected ? (
-            <div className="flex shrink-0 flex-col gap-2 border-border/60 border-t bg-card/60 p-2.5 surface-glass">
-              <ObjectActionsFooter
-                client={client}
-                entry={selected}
-                key={`${selected.type}:${selected.name}`}
-                nav={nav}
-                onInspect={openEntry}
-                {...(workspace?.profile ? { profile: workspace.profile } : {})}
-                workspaceId={workspaceId}
-              />
-              <RepositoryReferenceBox
-                entry={selected}
-                key={`ref:${selected.type}:${selected.name}`}
-                onInsert={(text) => nav.insertChatReference(text)}
-                {...(workspace?.profile ? { profile: workspace.profile } : {})}
-              />
-            </div>
-          ) : null}
         </>
       )}
     </div>

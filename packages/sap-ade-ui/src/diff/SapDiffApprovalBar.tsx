@@ -81,7 +81,7 @@ export function SapDiffApprovalBar({
   return (
     <div
       className={cn(
-        "surface-glass relative shrink-0 border-border/60 border-t bg-card/85 px-3 py-2.5 text-card-foreground",
+        "surface-glass relative shrink-0 border-border/60 border-t bg-card/90 px-4 py-3 text-card-foreground",
         destructive && "border-t-2 border-t-error/70",
         wiggling && "sap-approval-wiggle motion-reduce:animate-none",
       )}
@@ -118,14 +118,14 @@ export function SapDiffApprovalBar({
         </div>
       ) : null}
 
-      <div className="flex min-w-0 flex-col gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+      <div className="flex min-w-0 flex-col gap-2.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           {tone !== "neutral" ? (
             <SapBadge size="sm" variant={prd ? "error" : tone === "qas" ? "warning" : "success"}>
               {toneLabels[tone]}
             </SapBadge>
           ) : null}
-          <span className="min-w-0 truncate font-medium text-foreground text-xs">
+          <span className="min-w-0 truncate font-semibold text-foreground text-sm tracking-tight">
             {approval?.systemLabel ?? "Подтверждение SAP"}
           </span>
           {approval?.transport ? (

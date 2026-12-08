@@ -135,11 +135,15 @@ function InspectorSession({
       }
     } catch (cause) {
       if (controller.signal.aborted) return;
-      setError(
+      const message =
         cause instanceof Error && cause.message
           ? cause.message
-          : "Не удалось открыть исходник SAP.",
-      );
+          : "Не удалось открыть исходник SAP.";
+      if (nav.notify) {
+        nav.notify({ title: "Действие не выполнено", body: message, tone: "error" });
+      } else {
+        setError(message);
+      }
     } finally {
       if (requestController.current === controller) {
         requestController.current = null;
@@ -186,9 +190,13 @@ function InspectorSession({
       setTab("overview");
     } catch (cause) {
       if (controller.signal.aborted) return;
-      setError(
-        cause instanceof Error && cause.message ? cause.message : "Не удалось прочитать класс SAP.",
-      );
+      const message =
+        cause instanceof Error && cause.message ? cause.message : "Не удалось прочитать класс SAP.";
+      if (nav.notify) {
+        nav.notify({ title: "Действие не выполнено", body: message, tone: "error" });
+      } else {
+        setError(message);
+      }
     } finally {
       if (requestController.current === controller) {
         requestController.current = null;
@@ -209,18 +217,36 @@ function InspectorSession({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
-      <div className="flex shrink-0 min-w-0 items-center gap-1.5 border-border/60 border-b bg-background px-2.5 py-1.5">
+      <div className="flex shrink-0 min-w-0 flex-wrap items-center gap-2.5 border-border/60 border-b bg-muted/20 px-5 py-2.5">
         {stack.length > 0 ? (
           <SapIconButton icon={ArrowLeftIcon} label="Назад" onClick={goBack} size="icon-sm" />
         ) : null}
-        <SapObjectIcon type={objectType} />
-        <span className="min-w-0 truncate font-mono font-semibold text-xs">{objectName}</span>
-        {!classView ? (
+
+        <div className="flex min-w-0 items-center gap-1.5">
+          <SapObjectIcon type={objectType} />
+          <span className="min-w-0 truncate font-mono font-medium text-muted-foreground text-xs">
+            {objectName}
+          </span>
+        </div>
+
+        {classView ? (
+          <SapTabs
+            ariaLabel="Вид инспектора SAP"
+            items={[
+              { id: "overview", label: "Структура" },
+              { id: "where", label: "Где используется" },
+            ]}
+            onValueChange={(id) => setTab(id === "where" ? "where" : "overview")}
+            size="sm"
+            value={tab}
+          />
+        ) : (
           <SapBadge size="sm" variant="outline">
             {viewKindLabels[current.viewKind] ?? current.viewKind}
           </SapBadge>
-        ) : null}
-        <div className="ml-auto flex shrink-0 items-center gap-1">
+        )}
+
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
           {objectType === "CLAS" && current.viewKind !== "unit" ? (
             <SapButton disabled={busy} onClick={openUnit} size="xs" variant="ghost">
               ABAP Unit
@@ -248,22 +274,7 @@ function InspectorSession({
         </div>
       </div>
 
-      {classView ? (
-        <div className="flex shrink-0 items-center border-border/60 border-b bg-background px-2.5 py-1">
-          <SapTabs
-            ariaLabel="Вид инспектора SAP"
-            items={[
-              { id: "overview", label: "Структура" },
-              { id: "where", label: "Где используется" },
-            ]}
-            onValueChange={(id) => setTab(id === "where" ? "where" : "overview")}
-            size="sm"
-            value={tab}
-          />
-        </div>
-      ) : null}
-
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden p-2.5">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden px-5 py-4">
         {error ? (
           <SapAlert title="Действие не выполнено" tone="danger">
             {error}

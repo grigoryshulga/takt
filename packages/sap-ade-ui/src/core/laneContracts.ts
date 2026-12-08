@@ -20,6 +20,11 @@ export interface SapLaneNavigation {
   openDiff(payload: DiffSnapshotPayload): void;
   openInspector(document: InspectorViewDocument): void;
   openTable(document: TableViewDocument): void;
+  closeInspector?(): void;
+  closeTable?(): void;
+  goBack?(): void;
+  readonly canGoBack?: boolean | undefined;
+  readonly backLabel?: string | undefined;
   openHistory(target: { readonly type: string; readonly name: string }): void;
   openObjectDefinition(target: { readonly type: string; readonly name: string }): void;
   openWorktreeTab(tab: MainTab, filterObject?: string | undefined): void;
@@ -31,6 +36,7 @@ export interface SapLaneNavigation {
     readonly create?: boolean | undefined;
   }): void;
   insertChatReference(text: string): void;
+  notify?(notification: SapUiNotification): void;
   requestMaximize(maximized: boolean): void;
   setTaskCloseMode(mode: "close" | "history" | null): void;
   refreshShellMetrics(): Promise<void>;
@@ -67,6 +73,8 @@ export interface SapDiffPaneProps {
   readonly nav: SapLaneNavigation;
   readonly visible: boolean;
   readonly onDecisionSettled?: (() => void) | undefined;
+  readonly onBack?: (() => void) | undefined;
+  readonly backLabel?: string | undefined;
 }
 
 export interface SapInspectorPaneProps {
@@ -92,6 +100,16 @@ export interface ObjectHistoryModalProps {
   readonly client: SapApiClient;
   readonly nav: SapLaneNavigation;
   readonly onClose: () => void;
+}
+
+export interface ObjectHistoryPaneProps {
+  readonly workspaceId: string;
+  readonly target: { readonly type: string; readonly name: string } | null;
+  readonly profile?: TargetProfile | undefined;
+  readonly client: SapApiClient;
+  readonly nav: SapLaneNavigation;
+  readonly onBack: () => void;
+  readonly backLabel?: string | undefined;
 }
 
 export interface SapSettingsPageProps {

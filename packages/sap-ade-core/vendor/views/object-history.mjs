@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { lstat, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { classParts, compareSnapshots, sourceTarget, sourceText } from '../git/diff.mjs'
@@ -152,34 +153,59 @@ export function createObjectHistory({ loadContext, requireFocus, openEditor, con
     return { path: paths[0], paths }
   }
 
-  async function compare({ workspaceId, object, at }, signal) {
+  async function compare({ workspaceId, object, at, toAt, openInEditor = true }, signal) {
     checkMoment(at)
+    if (toAt != null && toAt !== 'ACTIVE') checkMoment(toAt)
+    const comparingToVersion = typeof toAt === 'string' && toAt !== 'ACTIVE'
     const target = historyTarget(object)
     const context = await loadContext(workspaceId)
-    const activeArgs = target.type === 'FUNCTION' ? { ...target, state: 'ACTIVE' } : target
-    const [historic, active] = await Promise.all([
-      readVersion(context, target, at, signal), read(context, 'sap_read_source', activeArgs, signal)
-    ])
-    if (target.type === 'FUNCTION' && active?.function?.state != null && active.function.state !== 'ACTIVE') {
-      throw new Error('SAP вернул черновик вместо активной версии функционального модуля.')
+    let historic
+    let rightFiles
+    if (comparingToVersion) {
+      ;[historic, rightFiles] = await Promise.all([
+        readVersion(context, target, at, signal),
+        readVersion(context, target, toAt, signal)
+      ])
+    } else {
+      const activeArgs = target.type === 'FUNCTION' ? { ...target, state: 'ACTIVE' } : target
+      const [left, active] = await Promise.all([
+        readVersion(context, target, at, signal),
+        read(context, 'sap_read_source', activeArgs, signal)
+      ])
+      if (target.type === 'FUNCTION' && active?.function?.state != null && active.function.state !== 'ACTIVE') {
+        throw new Error('SAP вернул черновик вместо активной версии функционального модуля.')
+      }
+      historic = left
+      rightFiles = filesOf(target, active)
     }
-    const current = filesOf(target, active)
-    const { patch, fileChanges } = await compareSnapshots(historic, current, signal, config)
+    const { patch, fileChanges } = await compareSnapshots(historic, rightFiles, signal, config)
     const sources = fileChanges.filter(({ status }) => status === 'modified')
-      .map(({ path }) => [path, historic.get(path), current.get(path)])
+      .map(({ path }) => [path, historic.get(path), rightFiles.get(path)])
     await guard(workspaceId, signal)
     const storage = await snapshotDirectory(context.workspace.path, config.historyDirectory, markerText(config), signal)
-    const filename = `${prefix(target)}.${target.type.toLowerCase()}.${at}${diffSuffix}`
+    const versionTag = comparingToVersion ? `${at}..${toAt}` : at
+    const filename = `${prefix(target)}.${target.type.toLowerCase()}.${versionTag}${diffSuffix}`
     const path = `${config.historyDirectory}/${filename}`
     await storage.requireIgnored(path)
     const { system, client } = context.profile
-    await writeSnapshotFile(storage.directory, filename, writeDiffDocument({
+    const rawText = writeDiffDocument({
       title: target.name, detail: `${system}/${client}`,
-      before: `Версия SAP ${at}`, after: 'Активный SAP', comparedAt: new Date().toISOString(),
+      before: `Версия SAP ${at}`, after: comparingToVersion ? `Версия SAP ${toAt}` : 'Активный SAP',
+      comparedAt: new Date().toISOString(),
       files: fileChanges, warnings: []
-    }, patch, sources), signal)
-    await openSnapshot(workspaceId, path, signal)
-    return { path }
+    }, patch, sources)
+    await writeSnapshotFile(storage.directory, filename, rawText, signal)
+    if (openInEditor !== false) {
+      await openSnapshot(workspaceId, path, signal)
+      return { path }
+    }
+    const bytes = Buffer.from(rawText, 'utf8')
+    return {
+      path,
+      rawText,
+      contentBytes: bytes.byteLength,
+      contentDigest: createHash('sha256').update(bytes).digest('hex')
+    }
   }
 
   return { list, exportVersion, compare }

@@ -500,7 +500,6 @@ export async function dispatchSapLink(
     switch (parsed.kind) {
       case "object": {
         if (parsed.view === "history") {
-          store.setSurface(workspaceId, "repository");
           store.setHistoryTarget(workspaceId, {
             type: parsed.objectType,
             name: parsed.objectName,

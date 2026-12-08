@@ -5,6 +5,7 @@ import { createSapApiClient, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { Workspace } from "../core/models";
 import { ObjectDefinitionView, definitionPageWindow } from "./ObjectDefinitionView";
+import { RepositoryCodeSearchTab } from "./RepositoryCodeSearchTab";
 import { SapRepositoryPane } from "./SapRepositoryPane";
 import { repositoryReference } from "./RepositoryReferenceBox";
 import { createSapStore } from "../core/sapStore";
@@ -47,7 +48,7 @@ const workspace: Workspace = {
 };
 
 describe("repository lane", () => {
-  it("renders the repository sub-tabs and the empty selection state", () => {
+  it("renders the repository sub-tabs and filter bar without a sticky footer", () => {
     const html = renderToStaticMarkup(
       <SapRepositoryPane
         attachable={null}
@@ -63,7 +64,24 @@ describe("repository lane", () => {
     expect(html).not.toContain('role="tab" type="button">Пакеты</button>');
     expect(html).toContain("Поиск объектов");
     expect(html).toContain("Поиск по коду");
-    expect(html).not.toContain("ссылку для чата");
+    expect(html).toContain("Тип объекта");
+    expect(html).not.toContain("surface-glass");
+    expect(html).not.toContain("Ссылка для чата");
+  });
+
+  it("renders the code search tab without a sticky bottom action bar", () => {
+    const html = renderToStaticMarkup(
+      <RepositoryCodeSearchTab
+        client={stubClient()}
+        onOpenSourceInEditor={() => {}}
+        suggestedPackages={["ZPKG"]}
+        workspaceId="test"
+      />,
+    );
+
+    expect(html).toContain("Строка или выражение в исходниках SAP");
+    expect(html).toContain("ZPKG");
+    expect(html).not.toContain("Открыть в редакторе");
   });
 
   it("renders an object definition view without touching the RPC client", () => {

@@ -66,10 +66,10 @@ export function AgentReviewCard({
         <>
           {rejecting ? (
             <>
-              <SapButton className="mr-auto" onClick={onCancelReject} size="xs" variant="ghost">
+              <SapButton className="mr-auto" onClick={onCancelReject} size="sm" variant="ghost">
                 Отмена
               </SapButton>
-              <SapButton disabled={pending} onClick={onDismiss} size="xs" variant="destructive">
+              <SapButton disabled={pending} onClick={onDismiss} size="sm" variant="destructive">
                 Отклонить предложение
               </SapButton>
             </>
@@ -79,41 +79,41 @@ export function AgentReviewCard({
                 className="mr-auto"
                 disabled={pending}
                 onClick={onDismiss}
-                size="xs"
+                size="sm"
                 variant="ghost"
               >
                 Отклонить
               </SapButton>
               {review.state === "pending" ? (
                 prepared ? (
-                  <>
-                    <SapButton disabled={pending} onClick={onReconcile} size="xs" variant="ghost">
+                  <div className="flex items-center gap-2">
+                    <SapButton disabled={pending} onClick={onReconcile} size="sm" variant="ghost">
                       Сверить
                     </SapButton>
-                    <SapButton disabled={pending} onClick={onOpenDiff} size="xs" variant="outline">
+                    <SapButton disabled={pending} onClick={onOpenDiff} size="sm" variant="outline">
                       Diff
                     </SapButton>
                     <SapButton
                       disabled={pending || !canSubmit}
                       onClick={onSubmit}
-                      size="xs"
+                      size="sm"
                       variant={prd ? "destructive" : "default"}
                     >
                       Подтвердить
                     </SapButton>
-                  </>
+                  </div>
                 ) : (
                   <SapButton
                     disabled={pending || !gate.canPrepare}
                     onClick={onPrepare}
-                    size="xs"
+                    size="sm"
                     variant="outline"
                   >
                     Открыть Diff SAP
                   </SapButton>
                 )
               ) : (
-                <SapButton disabled={pending} onClick={onReconcile} size="xs" variant="outline">
+                <SapButton disabled={pending} onClick={onReconcile} size="sm" variant="outline">
                   Сверить с SAP и CTS
                 </SapButton>
               )}

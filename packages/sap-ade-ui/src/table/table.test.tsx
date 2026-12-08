@@ -194,9 +194,12 @@ describe("table lane", () => {
       />,
     );
 
+    expect(html).toContain("ZORDER");
     expect(html).toContain("Данные");
     expect(html).toContain("WHERE");
     expect(html).toContain("Только ключи");
+    expect(html).toContain("CSV");
+    expect(html).toContain("JSON");
     expect(html).toContain("Выборка ограничена");
     expect(html).toContain("0002");
   });

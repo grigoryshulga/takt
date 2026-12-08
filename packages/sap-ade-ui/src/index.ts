@@ -6,6 +6,8 @@ export { SapTabButton, type SapTabButtonProps } from "./shell/SapTabButton";
 
 export { SapBadgeIndicator, type SapBadgeIndicatorProps } from "./shell/SapBadgeIndicator";
 
+export { SapLogoIcon } from "./core/ui/SapLogoIcon";
+
 export { SapSettingsPage } from "./settings/index";
 export type { SapSettingsPageProps, SapUiNotification } from "./core/laneContracts";
 

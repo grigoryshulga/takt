@@ -4,9 +4,12 @@ import {
   normalizeInspectorDocument,
   normalizeTableDocument,
   normalizeUnitObjectType,
+  objectTypeCode,
 } from "../core/models";
 import type { FooterObject } from "./ObjectFooterCard";
-import { objectKeyOf } from "./worktreeHelpers";
+import { isDefinitionObject, isTableObject, objectKeyOf } from "./worktreeHelpers";
+
+const defaultSourceTypes = new Set(["CLAS", "INTF", "PROG", "INCL", "FUNC", "DDLS"]);
 
 export interface ObjectLaunchers {
   compare(
@@ -21,6 +24,11 @@ export interface ObjectLaunchers {
     isCurrent: () => boolean,
   ): Promise<string>;
   source(
+    object: FooterObject,
+    signal: AbortSignal | undefined,
+    isCurrent: () => boolean,
+  ): Promise<string>;
+  defaultOpen(
     object: FooterObject,
     signal: AbortSignal | undefined,
     isCurrent: () => boolean,
@@ -93,22 +101,69 @@ export function createObjectLaunchers({
     },
 
     async source(object, signal, isCurrent) {
-      const result = await client.request(
-        "sap.openLocal",
+      try {
+        const result = await client.request(
+          "sap.openLocal",
+          {
+            workspaceId,
+            object: {
+              type: object.type,
+              name: object.name,
+              ...(object.comparable !== undefined ? { comparable: object.comparable } : {}),
+            },
+          },
+          { signal },
+        );
+        if (!isCurrent()) return "";
+        if (result.path) {
+          nav.openLocalFile(result.path);
+          return "Исходник открыт.";
+        }
+      } catch (error) {
+        if (signal?.aborted || !isCurrent()) throw error;
+      }
+      if (!isCurrent()) return "";
+      const opened = await client.request(
+        "sap.repository.openSource",
         {
           workspaceId,
           object: {
-            type: object.type,
+            type: objectTypeCode(object.type),
             name: object.name,
-            ...(object.comparable !== undefined ? { comparable: object.comparable } : {}),
           },
         },
-        { signal },
+        {
+          signal,
+          timeoutMs: 75_000,
+          caller: { surface: "panel", contributionId: "repository", workspaceId },
+        },
       );
       if (!isCurrent()) return "";
-      if (!result.path) return "Локальный исходник не найден.";
-      nav.openLocalFile(result.path);
-      return "Исходник открыт.";
+      if (opened.path) {
+        nav.openLocalFile(opened.path);
+        return "Исходник открыт.";
+      }
+      return "Исходник не найден.";
+    },
+
+    async defaultOpen(object, signal, isCurrent) {
+      const code = objectTypeCode(object.type);
+      if (isTableObject(code)) {
+        return this.table(
+          object,
+          code === "STRU" || code === "STRUCTURE" ? "struct" : "data",
+          signal,
+          isCurrent,
+        );
+      }
+      if (defaultSourceTypes.has(code)) {
+        return this.source(object, signal, isCurrent);
+      }
+      if (isDefinitionObject(code)) {
+        nav.openObjectDefinition({ type: object.type, name: object.name });
+        return "";
+      }
+      return this.source(object, signal, isCurrent);
     },
 
     async table(object, mode, signal, isCurrent) {

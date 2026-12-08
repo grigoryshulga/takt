@@ -140,7 +140,7 @@ export function BatchApprovalCard({
               <SapButton
                 disabled={busy}
                 onClick={onStartReject}
-                size="xs"
+                size="sm"
                 variant="destructive-outline"
               >
                 Отклонить план
@@ -153,22 +153,24 @@ export function BatchApprovalCard({
               className="mr-auto"
               disabled={busy}
               onClick={onStartReject}
-              size="xs"
+              size="sm"
               variant="ghost"
             >
               Отклонить
             </SapButton>
-            <SapButton disabled={busy} onClick={onDiff} size="xs" variant="outline">
-              Diff
-            </SapButton>
-            <SapButton
-              disabled={busy || !gate.canConfirm}
-              onClick={onConfirm}
-              size="xs"
-              variant={isDangerPrimary ? "destructive" : "default"}
-            >
-              Подтвердить
-            </SapButton>
+            <div className="flex items-center gap-2">
+              <SapButton disabled={busy} onClick={onDiff} size="sm" variant="outline">
+                Diff
+              </SapButton>
+              <SapButton
+                disabled={busy || !gate.canConfirm}
+                onClick={onConfirm}
+                size="sm"
+                variant={isDangerPrimary ? "destructive" : "default"}
+              >
+                Подтвердить
+              </SapButton>
+            </div>
           </>
         ) : plan.state === "partial_stopped" ? (
           <>
@@ -176,13 +178,13 @@ export function BatchApprovalCard({
               className="mr-auto"
               disabled={busy}
               onClick={onCloseBatch}
-              size="xs"
+              size="sm"
               variant="ghost"
             >
               Закрыть
             </SapButton>
             {recovery.canPrepareRemaining ? (
-              <SapButton disabled={busy} onClick={onPrepareRemaining} size="xs">
+              <SapButton disabled={busy} onClick={onPrepareRemaining} size="sm">
                 Подготовить оставшиеся ({recovery.remaining})
               </SapButton>
             ) : null}
@@ -229,48 +231,50 @@ export function BatchApprovalCard({
 
       {steps.length > 0 ? (
         <SapCollapsible defaultOpen={steps.length <= 4} title={`Состав (${steps.length})`}>
-          <ul className="divide-y divide-border/40">
-            {steps.slice(0, 25).map((step) => {
-              const liveState = progress?.stepStates?.[step.index];
-              const effectiveStep =
-                liveState && liveState !== "running" ? { ...step, state: liveState } : step;
-              const running = liveState === "running";
-              const issue =
-                effectiveStep.state === "failed_preflight" || effectiveStep.state === "unknown";
-              const confirmed = effectiveStep.state === "confirmed";
-              return (
-                <li
-                  className="flex min-w-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-2xs"
-                  key={step.index}
-                >
-                  <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
-                    {step.index + 1}.
-                  </span>
-                  <span className="min-w-0 flex-1 truncate font-mono text-foreground">
-                    {step.target
-                      ? `${step.target.type} ${step.target.name}`
-                      : operationName(step.name)}
-                  </span>
-                  {!batch && step.transport ? (
-                    <span className="shrink-0 font-mono text-muted-foreground">
-                      {step.transport}
-                    </span>
-                  ) : null}
-                  <SapBadge
-                    size="sm"
-                    variant={issue ? "warning" : confirmed ? "success" : "outline"}
+          <div className="rounded-xl border border-border/50 bg-muted/20 p-2">
+            <ul className="divide-y divide-border/40">
+              {steps.slice(0, 25).map((step) => {
+                const liveState = progress?.stepStates?.[step.index];
+                const effectiveStep =
+                  liveState && liveState !== "running" ? { ...step, state: liveState } : step;
+                const running = liveState === "running";
+                const issue =
+                  effectiveStep.state === "failed_preflight" || effectiveStep.state === "unknown";
+                const confirmed = effectiveStep.state === "confirmed";
+                return (
+                  <li
+                    className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-2xs"
+                    key={step.index}
                   >
-                    {running ? "Выполняется" : batchStepStatus(effectiveStep, steps)}
-                  </SapBadge>
-                </li>
-              );
-            })}
-          </ul>
-          {steps.length > 25 ? (
-            <p className="mt-1 text-2xs text-muted-foreground">
-              Показаны первые 25 шагов из {steps.length}.
-            </p>
-          ) : null}
+                    <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+                      {step.index + 1}.
+                    </span>
+                    <span className="min-w-0 flex-1 truncate font-mono text-foreground">
+                      {step.target
+                        ? `${step.target.type} ${step.target.name}`
+                        : operationName(step.name)}
+                    </span>
+                    {!batch && step.transport ? (
+                      <span className="shrink-0 font-mono text-muted-foreground">
+                        {step.transport}
+                      </span>
+                    ) : null}
+                    <SapBadge
+                      size="sm"
+                      variant={issue ? "warning" : confirmed ? "success" : "outline"}
+                    >
+                      {running ? "Выполняется" : batchStepStatus(effectiveStep, steps)}
+                    </SapBadge>
+                  </li>
+                );
+              })}
+            </ul>
+            {steps.length > 25 ? (
+              <p className="mt-1.5 px-2 text-2xs text-muted-foreground">
+                Показаны первые 25 шагов из {steps.length}.
+              </p>
+            ) : null}
+          </div>
         </SapCollapsible>
       ) : null}
 
@@ -317,7 +321,7 @@ export function BatchApprovalCard({
                     onCheckedChange={onCheckedChange}
                   />
                   <div className="flex justify-end">
-                    <SapButton disabled={busy || !checked} onClick={onResolve} size="xs">
+                    <SapButton disabled={busy || !checked} onClick={onResolve} size="sm">
                       Завершить сверку
                     </SapButton>
                   </div>
@@ -328,7 +332,7 @@ export function BatchApprovalCard({
             <SapButton
               disabled={busy || argsMissing}
               onClick={onInspect}
-              size="xs"
+              size="sm"
               variant="outline"
             >
               Сверить с SAP и CTS

@@ -1,18 +1,20 @@
+import { XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import type { SapLaneNavigation } from "../core/laneContracts";
 import type { SapApiClient } from "../core/sapApiClient";
+import { readSapWorkspaceSlice, useSapStore } from "../core/sapStore";
 import type { SapSourceSkippedItem } from "../core/sapRpcTypes";
 import { groupSourceMatches, objectTypeCode } from "../core/models";
-import type { Checkout } from "../core/models";
+import type { Checkout, SourceGroup } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
-import { SapButton } from "../core/ui/SapButton";
+import { SapButton, SapIconButton } from "../core/ui/SapButton";
+import { SapSwitch } from "../core/ui/SapCheckbox";
 import { SapCollapsible } from "../core/ui/SapCollapsible";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapInput, SapSearchInput } from "../core/ui/SapInput";
+import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapSelect } from "../core/ui/SapSelect";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
-import { SapSwitch } from "../core/ui/SapCheckbox";
-import { SapObjectIcon } from "../core/ui/SapObjectIcon";
-import type { SourceGroup } from "../core/models";
 
 const matchLimits = [
   { value: "50", label: "50 совпадений" },
@@ -47,6 +49,7 @@ const emptyResult: CodeSearchState = {
 export interface RepositoryCodeSearchTabProps {
   readonly workspaceId: string;
   readonly client: SapApiClient;
+  readonly nav?: SapLaneNavigation | undefined;
   readonly suggestedPackages: readonly string[];
   readonly onOpenSourceInEditor: (group: SourceGroup) => void;
 }
@@ -76,20 +79,51 @@ function checkoutSummary(checkout: Checkout): string {
 export function RepositoryCodeSearchTab({
   workspaceId,
   client,
+  nav,
   suggestedPackages,
   onOpenSourceInEditor,
 }: RepositoryCodeSearchTabProps) {
-  const [query, setQuery] = useState("");
-  const [packages, setPackages] = useState<readonly string[]>([]);
+  const cached = readSapWorkspaceSlice(workspaceId)?.repositoryState.codeSearch;
+  const [query, setQuery] = useState(() => cached?.query ?? "");
+  const [packages, setPackages] = useState<readonly string[]>(() => cached?.packages ?? []);
   const [draft, setDraft] = useState("");
-  const [regex, setRegex] = useState(false);
-  const [limit, setLimit] = useState("150");
-  const [result, setResult] = useState<CodeSearchState>(emptyResult);
+  const [regex, setRegex] = useState(() => cached?.regex ?? false);
+  const [limit, setLimit] = useState(() => cached?.limit ?? "150");
+  const [result, setResult] = useState<CodeSearchState>(() =>
+    cached
+      ? {
+          matches: cached.matches,
+          skipped: cached.skipped,
+          truncated: cached.truncated,
+          pending: false,
+          error: null,
+          query: cached.searchedQuery,
+        }
+      : emptyResult,
+  );
   const [selectedKey, setSelectedKey] = useState("");
   const [checkingOut, setCheckingOut] = useState("");
-  const [checkout, setCheckout] = useState<Checkout | null>(null);
+  const [checkout, setCheckout] = useState<{
+    readonly objectName: string;
+    readonly outcome: Checkout;
+  } | null>(null);
   const [actionError, setActionError] = useState("");
   const controllers = useRef(new Map<string, AbortController>());
+
+  const persistCodeSearch = (
+    patch: Partial<{
+      readonly query: string;
+      readonly packages: readonly string[];
+      readonly regex: boolean;
+      readonly limit: string;
+      readonly searchedQuery: string;
+      readonly matches: CodeSearchState["matches"];
+      readonly skipped: readonly string[];
+      readonly truncated: boolean;
+    }>,
+  ) => {
+    useSapStore.getState().patchRepositoryState(workspaceId, { codeSearch: patch });
+  };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight SAP code searches and checkouts when the tab unmounts
   useEffect(
@@ -104,11 +138,15 @@ export function RepositoryCodeSearchTab({
     const name = raw.trim().toUpperCase();
     setDraft("");
     if (!name || packages.includes(name) || packages.length >= 10) return;
-    setPackages((previous) => [...previous, name]);
+    const next = [...packages, name];
+    setPackages(next);
+    persistCodeSearch({ packages: next });
   };
 
   const removePackage = (name: string) => {
-    setPackages((previous) => previous.filter((item) => item !== name));
+    const next = packages.filter((item) => item !== name);
+    setPackages(next);
+    persistCodeSearch({ packages: next });
   };
 
   async function find() {
@@ -140,13 +178,25 @@ export function RepositoryCodeSearchTab({
       const skipped = Array.isArray(data.skippedObjects)
         ? [...new Set(data.skippedObjects.map(formatSkippedObject).filter(Boolean))]
         : [];
+      const matches = Array.isArray(data.matches) ? data.matches : [];
+      const truncated = data.truncated === true;
       setResult({
-        matches: Array.isArray(data.matches) ? data.matches : [],
+        matches,
         skipped,
-        truncated: data.truncated === true,
+        truncated,
         pending: false,
         error: null,
         query: text,
+      });
+      persistCodeSearch({
+        query: text,
+        packages,
+        regex,
+        limit,
+        searchedQuery: text,
+        matches,
+        skipped,
+        truncated,
       });
     } catch (cause) {
       if (controller.signal.aborted) return;
@@ -182,10 +232,28 @@ export function RepositoryCodeSearchTab({
         },
       );
       if (controller.signal.aborted) return;
-      setCheckout(outcome);
+      if (nav?.notify) {
+        const warnings = (outcome.warnings ?? []).join(" · ");
+        const body = [checkoutSummary(outcome), warnings].filter(Boolean).join(" ");
+        nav.notify({
+          title:
+            outcome.status === "ready"
+              ? `Выгрузка в worktree · ${group.objectName}`
+              : `Выгрузка недоступна · ${group.objectName}`,
+          body,
+          tone: outcome.status === "ready" ? "success" : "warning",
+        });
+      } else {
+        setCheckout({ objectName: group.objectName, outcome });
+      }
     } catch (cause) {
       if (controller.signal.aborted) return;
-      setActionError(errorText(cause));
+      const message = errorText(cause);
+      if (nav?.notify) {
+        nav.notify({ title: "Действие не выполнено", body: message, tone: "error" });
+      } else {
+        setActionError(message);
+      }
     } finally {
       if (controllers.current.get("checkout") === controller) {
         controllers.current.delete("checkout");
@@ -195,15 +263,14 @@ export function RepositoryCodeSearchTab({
   }
 
   const groups = groupSourceMatches(result.matches);
-  const selected = groups.find((group) => group.key === selectedKey);
   const quick = suggestedPackages
     .filter((name) => name && !packages.includes(name.toUpperCase()))
     .slice(0, 6);
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5">
       <form
-        className="flex min-w-0 items-center gap-1.5"
+        className="flex min-w-0 items-center gap-2"
         onSubmit={(event) => {
           event.preventDefault();
           void find();
@@ -211,15 +278,19 @@ export function RepositoryCodeSearchTab({
       >
         <SapSearchInput
           aria-label="Строка в исходниках SAP"
-          className="h-7 min-w-0 flex-1 rounded-md text-xs sm:h-7"
+          className="h-8 min-w-0 flex-1 rounded-md text-xs sm:h-8"
           maxLength={512}
-          onChange={(event) => setQuery(event.currentTarget.value)}
+          onChange={(event) => {
+            const nextQuery = event.currentTarget.value;
+            setQuery(nextQuery);
+            persistCodeSearch({ query: nextQuery });
+          }}
           placeholder="Строка или выражение в исходниках SAP"
           value={query}
         />
         <SapButton
           disabled={!query.trim() || packages.length === 0}
-          size="sm"
+          size="default"
           type="submit"
           variant="default"
         >
@@ -228,11 +299,21 @@ export function RepositoryCodeSearchTab({
       </form>
 
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <SapSwitch checked={regex} label="RegEx" onCheckedChange={setRegex} />
+        <SapSwitch
+          checked={regex}
+          label="RegEx"
+          onCheckedChange={(next) => {
+            setRegex(next);
+            persistCodeSearch({ regex: next });
+          }}
+        />
         <SapSelect
           ariaLabel="Лимит совпадений"
           className="w-36"
-          onValueChange={setLimit}
+          onValueChange={(next) => {
+            setLimit(next);
+            persistCodeSearch({ limit: next });
+          }}
           options={matchLimits}
           value={limit}
         />
@@ -248,10 +329,10 @@ export function RepositoryCodeSearchTab({
         </div>
       ) : null}
 
-      <div className="flex min-w-0 items-center gap-1.5">
+      <div className="flex min-w-0 items-center gap-2">
         <SapInput
           aria-label="Пакет SAP"
-          className="h-7 min-w-0 flex-1 rounded-md font-mono text-xs sm:h-7"
+          className="h-8 min-w-0 flex-1 rounded-md font-mono text-xs sm:h-8"
           maxLength={30}
           onChange={(event) => setDraft(event.currentTarget.value)}
           onKeyDown={(event) => {
@@ -265,7 +346,7 @@ export function RepositoryCodeSearchTab({
         <SapButton
           disabled={!draft.trim()}
           onClick={() => addPackage(draft)}
-          size="sm"
+          size="default"
           variant="outline"
         >
           Добавить
@@ -298,19 +379,42 @@ export function RepositoryCodeSearchTab({
       ) : null}
 
       {actionError ? (
-        <SapAlert title="Действие не выполнено" tone="danger">
+        <SapAlert
+          action={
+            <SapIconButton
+              icon={XIcon}
+              label="Скрыть уведомление"
+              onClick={() => setActionError("")}
+              size="icon-sm"
+            />
+          }
+          title="Действие не выполнено"
+          tone="danger"
+        >
           {actionError}
         </SapAlert>
       ) : null}
 
       {checkout ? (
         <SapAlert
-          title={checkout.status === "ready" ? "Выгрузка в worktree" : "Выгрузка недоступна"}
-          tone={checkout.status === "ready" ? "success" : "warning"}
+          action={
+            <SapIconButton
+              icon={XIcon}
+              label="Скрыть уведомление"
+              onClick={() => setCheckout(null)}
+              size="icon-sm"
+            />
+          }
+          title={
+            checkout.outcome.status === "ready"
+              ? `Выгрузка в worktree · ${checkout.objectName}`
+              : `Выгрузка недоступна · ${checkout.objectName}`
+          }
+          tone={checkout.outcome.status === "ready" ? "success" : "warning"}
         >
-          {checkoutSummary(checkout)}
-          {(checkout.warnings ?? []).length > 0 ? (
-            <span className="mt-1 block">{(checkout.warnings ?? []).join(" · ")}</span>
+          {checkoutSummary(checkout.outcome)}
+          {(checkout.outcome.warnings ?? []).length > 0 ? (
+            <span className="mt-1 block">{(checkout.outcome.warnings ?? []).join(" · ")}</span>
           ) : null}
         </SapAlert>
       ) : null}
@@ -320,50 +424,77 @@ export function RepositoryCodeSearchTab({
           <SapEmptyState compact title="Нет совпадений" />
         ) : null}
 
-        <div className="flex min-w-0 flex-col gap-1.5">
+        <div className="flex min-w-0 flex-col gap-2.5">
           {groups.map((group) => {
             const isSelected = group.key === selectedKey;
             return (
               <div
                 className={[
-                  "min-w-0 rounded-xl border px-2.5 py-2 transition-colors",
+                  "min-w-0 rounded-xl border p-3 transition-colors",
                   isSelected
                     ? "border-primary/40 bg-accent/50"
                     : "border-border/60 bg-card/40 dark:bg-card",
                 ].join(" ")}
                 key={group.key}
               >
-                <button
-                  className="flex min-h-6 w-full min-w-0 cursor-pointer items-center gap-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  onClick={() => {
-                    setSelectedKey(group.key);
-                    setCheckout(null);
-                    setActionError("");
-                  }}
-                  type="button"
+                <div
+                  className="flex min-h-6 min-w-0 items-center gap-2"
+                  onDoubleClick={() => onOpenSourceInEditor(group)}
                 >
-                  <SapObjectIcon type={group.objectType} />
-                  <span className="min-w-0 truncate font-medium font-mono text-xs">
-                    {group.objectName}
-                  </span>
-                  <span className="shrink-0 font-mono text-muted-foreground text-2xs">
-                    {group.objectType}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-right text-muted-foreground text-2xs tabular-nums">
-                    {group.matches.length > 1
-                      ? `${group.matches.length} совпадений`
-                      : "1 совпадение"}
-                  </span>
-                </button>
-                <div className="mt-1.5 flex min-w-0 flex-col gap-0.5 rounded-md bg-code p-1.5">
+                  <button
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    onClick={() => {
+                      setSelectedKey(group.key);
+                      setActionError("");
+                    }}
+                    type="button"
+                  >
+                    <SapObjectIcon className="size-4" type={group.objectType} />
+                    <span className="min-w-0 truncate font-medium font-mono text-foreground text-xs">
+                      {group.objectName}
+                    </span>
+                    <span className="shrink-0 text-muted-foreground text-2xs tabular-nums">
+                      {group.matches.length > 1 ? `· ${group.matches.length} совп.` : "· 1 совп."}
+                    </span>
+                  </button>
+
+                  <div className="flex shrink-0 items-center gap-1">
+                    <SapButton
+                      disabled={Boolean(checkingOut)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void checkoutGroup(group);
+                      }}
+                      onDoubleClick={(event) => event.stopPropagation()}
+                      size="xs"
+                      variant="ghost"
+                    >
+                      {checkingOut === group.key ? "Добавляем…" : "В worktree"}
+                    </SapButton>
+                    <SapButton
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onOpenSourceInEditor(group);
+                      }}
+                      onDoubleClick={(event) => event.stopPropagation()}
+                      size="xs"
+                      variant="outline"
+                    >
+                      Открыть
+                    </SapButton>
+                  </div>
+                </div>
+
+                <div className="mt-2 flex min-w-0 flex-col gap-0.5 rounded-lg bg-code p-2">
                   {group.matches.slice(0, 10).map((match) => {
                     const line =
                       match.lineNumber ??
                       (Number.isSafeInteger(match.line) ? (match.line as number) + 1 : undefined);
                     return (
                       <div
-                        className="flex min-w-0 items-baseline gap-2 font-mono text-2xs"
+                        className="flex min-w-0 cursor-pointer items-baseline gap-2 rounded-xs px-1 py-0.5 font-mono text-2xs transition-colors hover:bg-accent/40"
                         key={`${group.key}:${String(line ?? "x")}:${String(match.text ?? "").slice(0, 48)}`}
+                        onDoubleClick={() => onOpenSourceInEditor(group)}
                       >
                         <span className="w-7 shrink-0 text-right text-muted-foreground tabular-nums">
                           {line ?? "-"}
@@ -375,7 +506,7 @@ export function RepositoryCodeSearchTab({
                     );
                   })}
                   {group.matches.length > 10 ? (
-                    <span className="pl-9 text-muted-foreground text-2xs tabular-nums">
+                    <span className="pl-10 text-muted-foreground text-2xs tabular-nums">
                       {`Ещё ${group.matches.length - 10} совпадений`}
                     </span>
                   ) : null}
@@ -386,7 +517,7 @@ export function RepositoryCodeSearchTab({
         </div>
 
         {result.skipped.length > 0 ? (
-          <SapCollapsible className="mt-2" title={`Пропущено объектов: ${result.skipped.length}`}>
+          <SapCollapsible className="mt-2.5" title={`Пропущено объектов: ${result.skipped.length}`}>
             <div className="flex min-w-0 flex-col gap-0.5 py-1">
               {result.skipped.map((object) => (
                 <span className="truncate font-mono text-2xs" key={object}>
@@ -409,22 +540,6 @@ export function RepositoryCodeSearchTab({
           </p>
         ) : null}
       </div>
-
-      {selected ? (
-        <div className="flex shrink-0 items-center justify-end gap-1.5 border-border/60 border-t pt-2">
-          <SapButton
-            disabled={Boolean(checkingOut)}
-            onClick={() => void checkoutGroup(selected)}
-            size="sm"
-            variant="ghost"
-          >
-            {checkingOut === selected.key ? "Добавляем…" : "В worktree"}
-          </SapButton>
-          <SapButton onClick={() => onOpenSourceInEditor(selected)} size="sm" variant="outline">
-            Открыть в редакторе
-          </SapButton>
-        </div>
-      ) : null}
     </div>
   );
 }
