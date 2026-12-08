@@ -105,38 +105,71 @@ async function resolveGlobalWsUrl(connection: SapConnectionConfig): Promise<stri
   return `${httpToWs(origin)}/ws/sap-ade`;
 }
 
+function extractDpopAccessToken(headers: Readonly<Record<string, string>>): string | undefined {
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() !== "authorization") continue;
+    const match = /^DPoP\s+(\S+)$/i.exec(value.trim());
+    if (match?.[1]) return match[1];
+  }
+  return undefined;
+}
+
 async function fetchSapBindingsSummary(
   connection: SapConnectionConfig,
 ): Promise<SapBindingsSummaryMap | null> {
   const fetchImpl = storeDeps.fetch ?? globalThis.fetch.bind(globalThis);
   const base = connection.httpBaseUrl.replace(/\/+$/, "");
   const url = `${base}/api/sap-ade/rpc/sap.bindings.summary`;
+  const body = JSON.stringify({
+    params: {},
+    caller: { surface: "panel", contributionId: "sap" },
+  });
   let headers: Record<string, string> = {};
   try {
     headers = (await connection.getAuthHeaders?.({ method: "POST", url })) ?? {};
   } catch {
     return null;
   }
-  const hasExplicitAuth = Object.keys(headers).length > 0;
-  let response: Response;
-  try {
-    response = await fetchImpl(url, {
-      method: "POST",
-      credentials: connection.credentials ?? (hasExplicitAuth ? "omit" : "include"),
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json",
-        ...headers,
-      },
-      body: JSON.stringify({
-        params: {},
-        caller: { surface: "panel", contributionId: "sap" },
-      }),
-    });
-  } catch {
-    return null;
+  let response: Response | null = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const hasExplicitAuth = Object.keys(headers).length > 0;
+    try {
+      response = await fetchImpl(url, {
+        method: "POST",
+        credentials: connection.credentials ?? (hasExplicitAuth ? "omit" : "include"),
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json",
+          ...headers,
+        },
+        body,
+      });
+    } catch {
+      return null;
+    }
+    if (response.status === 401 && attempt === 0) {
+      const rejectedAccessToken = extractDpopAccessToken(headers);
+      if (rejectedAccessToken !== undefined) {
+        try {
+          const refreshed =
+            (await connection.getAuthHeaders?.({
+              method: "POST",
+              url,
+              rejectedAccessToken,
+            })) ?? {};
+          const refreshedToken = extractDpopAccessToken(refreshed);
+          if (refreshedToken !== undefined && refreshedToken !== rejectedAccessToken) {
+            headers = refreshed;
+            continue;
+          }
+        } catch {
+          return null;
+        }
+      }
+    }
+    break;
   }
-  if (!response.ok) return null;
+  if (response === null || !response.ok) return null;
   let payload: unknown;
   try {
     payload = await response.json();

@@ -21,6 +21,7 @@ export interface SapConnectionConfig {
     | ((request: {
         readonly method: "GET" | "POST";
         readonly url: string;
+        readonly rejectedAccessToken?: string | undefined;
       }) => Promise<Record<string, string>>)
     | undefined;
   /**
@@ -156,6 +157,15 @@ function withQuery(url: string, query: Readonly<Record<string, string>> | undefi
 
 function normalizeErrorCode(value: unknown): string {
   return typeof value === "string" && value ? value : "rpc_error";
+}
+
+function extractDpopAccessToken(headers: Readonly<Record<string, string>>): string | undefined {
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() !== "authorization") continue;
+    const match = /^DPoP\s+(\S+)$/i.exec(value.trim());
+    if (match?.[1]) return match[1];
+  }
+  return undefined;
 }
 
 function ssrWebSocketFactory(url: string): SapWebSocketLike {
@@ -398,9 +408,16 @@ export function createSapApiClient(
   async function authHeaders(
     method: "GET" | "POST",
     url: string,
+    rejectedAccessToken?: string,
   ): Promise<Readonly<Record<string, string>>> {
     try {
-      return (await config.getAuthHeaders?.({ method, url })) ?? {};
+      return (
+        (await config.getAuthHeaders?.({
+          method,
+          url,
+          ...(rejectedAccessToken === undefined ? {} : { rejectedAccessToken }),
+        })) ?? {}
+      );
     } catch {
       throw new SapRpcError({
         message: "Не удалось получить авторизацию для SAP ADE.",
@@ -411,38 +428,74 @@ export function createSapApiClient(
     }
   }
 
+  async function fetchWithAuthRetry(input: {
+    readonly method: "GET" | "POST";
+    readonly url: string;
+    readonly signal: AbortSignal;
+    readonly baseHeaders: Readonly<Record<string, string>>;
+    readonly body?: string;
+    readonly options?: SapRequestOptions;
+  }): Promise<Response> {
+    let headers = await authHeaders(input.method, input.url);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const hasExplicitAuth = Object.keys(headers).length > 0;
+      let response: Response;
+      try {
+        response = await fetchImpl(input.url, {
+          method: input.method,
+          credentials: config.credentials ?? (hasExplicitAuth ? "omit" : "include"),
+          headers: {
+            ...input.baseHeaders,
+            ...headers,
+          },
+          ...(input.body === undefined ? {} : { body: input.body }),
+          signal: input.signal,
+        });
+      } catch (cause) {
+        if (input.options?.signal?.aborted) throw input.options.signal.reason;
+        const timedOut = cause instanceof DOMException && cause.name === "TimeoutError";
+        throw new SapRpcError({
+          message: "Соединение с сервером SAP ADE прервано.",
+          code: timedOut ? "timeout" : "network_error",
+          httpStatus: 0,
+          deterministicRejection: false,
+        });
+      }
+      if (response.status === 401 && attempt === 0) {
+        const rejectedAccessToken = extractDpopAccessToken(headers);
+        if (rejectedAccessToken !== undefined) {
+          const refreshed = await authHeaders(input.method, input.url, rejectedAccessToken);
+          const refreshedToken = extractDpopAccessToken(refreshed);
+          if (refreshedToken !== undefined && refreshedToken !== rejectedAccessToken) {
+            headers = refreshed;
+            continue;
+          }
+        }
+      }
+      return response;
+    }
+    throw new SapRpcError({
+      message: "Соединение с сервером SAP ADE прервано.",
+      code: "network_error",
+      httpStatus: 0,
+      deterministicRejection: false,
+    });
+  }
+
   async function getHealth(options?: SapRequestOptions): Promise<SapAdeHealthResponse> {
     const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const url = withQuery(`${base}/api/sap-ade/health`, config.query);
-    const headers = await authHeaders("GET", url);
-    const hasExplicitAuth = Object.keys(headers).length > 0;
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const signal = options?.signal
       ? AbortSignal.any([options.signal, timeoutSignal])
       : timeoutSignal;
-    let response: Response;
-    try {
-      response = await fetchImpl(url, {
-        method: "GET",
-        credentials: config.credentials ?? (hasExplicitAuth ? "omit" : "include"),
-        headers: {
-          accept: "application/json",
-          ...headers,
-        },
-        signal,
-      });
-    } catch (cause) {
-      if (options?.signal?.aborted) throw options.signal.reason;
-      throw new SapRpcError({
-        message: "Соединение с сервером SAP ADE прервано.",
-        code:
-          cause instanceof DOMException && cause.name === "TimeoutError"
-            ? "timeout"
-            : "network_error",
-        httpStatus: 0,
-        deterministicRejection: false,
-      });
-    }
+    const response = await fetchWithAuthRetry({
+      method: "GET",
+      url,
+      signal,
+      baseHeaders: { accept: "application/json" },
+      ...(options === undefined ? {} : { options }),
+    });
     if (!response.ok) {
       throw new SapRpcError({
         message: `Сервер SAP ADE недоступен (HTTP ${response.status}).`,
@@ -483,8 +536,6 @@ export function createSapApiClient(
       `${base}/api/sap-ade/rpc/${encodeURIComponent(String(method))}`,
       config.query,
     );
-    const headers = await authHeaders("POST", url);
-    const hasExplicitAuth = Object.keys(headers).length > 0;
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const signal = options?.signal
       ? AbortSignal.any([options.signal, timeoutSignal])
@@ -497,37 +548,25 @@ export function createSapApiClient(
     const callerWorkspaceId = caller.workspaceId ?? (focusedWorkspaceId || undefined);
     const callerThreadId = caller.threadId ?? (config.getFocusedThreadId?.() || undefined);
 
-    let response: Response;
-    try {
-      response = await fetchImpl(url, {
-        method: "POST",
-        credentials: config.credentials ?? (hasExplicitAuth ? "omit" : "include"),
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json",
-          ...headers,
+    const response = await fetchWithAuthRetry({
+      method: "POST",
+      url,
+      signal,
+      baseHeaders: {
+        "content-type": "application/json",
+        accept: "application/json",
+      },
+      body: JSON.stringify({
+        params: params ?? {},
+        caller: {
+          surface: caller.surface,
+          contributionId: caller.contributionId,
+          ...(callerWorkspaceId ? { workspaceId: callerWorkspaceId } : {}),
+          ...(callerThreadId ? { threadId: callerThreadId } : {}),
         },
-        body: JSON.stringify({
-          params: params ?? {},
-          caller: {
-            surface: caller.surface,
-            contributionId: caller.contributionId,
-            ...(callerWorkspaceId ? { workspaceId: callerWorkspaceId } : {}),
-            ...(callerThreadId ? { threadId: callerThreadId } : {}),
-          },
-        }),
-        signal,
-      });
-    } catch (cause) {
-      if (options?.signal?.aborted) throw options.signal.reason;
-      const timedOut = cause instanceof DOMException && cause.name === "TimeoutError";
-      throw new SapRpcError({
-        message: "Соединение с сервером SAP ADE прервано.",
-        code: timedOut ? "timeout" : "network_error",
-        httpStatus: 0,
-        deterministicRejection: false,
-      });
-    }
+      }),
+      ...(options === undefined ? {} : { options }),
+    });
 
     let payload: unknown = null;
     try {
