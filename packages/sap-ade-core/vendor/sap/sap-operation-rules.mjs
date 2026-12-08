@@ -1,7 +1,11 @@
 import { classPartKeys, ctsRows, sectionKeys, validCtsHeader, validCtsInventory } from './sap-cts.mjs'
 import { lineArray } from '../abap/abap-class-methods.mjs'
 import { isCustomerWriteName, methodName, verifyNamespaceSupport } from '../abap/abap-names.mjs'
-import { credentialRedactor, credentialTextGuard, diagnosticPhases, redactTransportIdentifiers, safeTransportIdentifier, sapErrorCode, sapErrorMessage, toolDiagnostics } from './sap-diagnostics.mjs'
+import {
+  credentialRedactor, credentialTextGuard, diagnosticPhases, formatToolDiagnostics,
+  isPreMutationBadRequest, isValidationDetailCode, redactTransportIdentifiers,
+  safeTransportIdentifier, sapErrorCode, sapErrorMessage, toolDiagnostics
+} from './sap-diagnostics.mjs'
 import { readRelativeFile, validRelativePath } from '../git/safe-file.mjs'
 import { readObjectStatus } from './sap-preflight.mjs'
 import {
@@ -729,15 +733,24 @@ export function verifiedResult(plan, result) {
 
 export function mutationError(cause, profile) {
   const code = sapErrorCode(cause?.sapCode) ?? sapErrorCode(cause?.code) ?? 'SUBMISSION_INTERRUPTED'
-  const detail = cause?.sapResult ?? cause?.details ?? cause?.evidence
-  const error = { code, message: sapErrorMessage(code) }
+  const rawDetail = cause?.sapResult ?? cause?.details ?? cause?.evidence ??
+    (typeof cause?.detail === 'string' || typeof cause?.backendCode === 'string' ? cause : undefined)
+  const diagnostics = toolDiagnostics(rawDetail, profile?.credentials, {
+    allowDetail: isValidationDetailCode(code) || cause?.status === 400
+  })
+  const error = {
+    code,
+    message: diagnostics.detail
+      ? formatToolDiagnostics(sapErrorMessage(code), { detail: diagnostics.detail })
+      : sapErrorMessage(code)
+  }
   if (diagnosticPhases.has(cause?.phase)) error.phase = cause.phase
   if (Number.isInteger(cause?.status) && cause.status >= 100 && cause.status <= 599) error.status = cause.status
-  if (typeof cause?.mutationMayHaveOccurred === 'boolean') error.mutationMayHaveOccurred = cause.mutationMayHaveOccurred
+  if (isPreMutationBadRequest(cause)) error.mutationMayHaveOccurred = false
+  else if (typeof cause?.mutationMayHaveOccurred === 'boolean') error.mutationMayHaveOccurred = cause.mutationMayHaveOccurred
   if (typeof cause?.responded === 'boolean') error.responded = cause.responded
   const transport = safeTransportIdentifier(cause?.number ?? cause?.transport, profile?.credentials)
   if (transport) error.transport = transport
-  const diagnostics = toolDiagnostics(detail, profile?.credentials)
   if (Object.keys(diagnostics).length) error.evidence = diagnostics
   return error
 }
