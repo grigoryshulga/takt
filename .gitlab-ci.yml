@@ -26,7 +26,7 @@ variables:
   # Rolling electron-updater generic feed served from GitLab Generic Package Registry.
   T3CODE_DESKTOP_UPDATE_URL: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/t3code-sap-ade/latest"
   # Exported as TMPDIR inside job scripts only (never globally, so the separate
-  # gitlab-runner-helper container keeps /tmp for fastzip cache archiving).
+  # gitlab-runner-helper container keeps /tmp).
   SAP_TEST_TMPDIR: "/var/tmp/sap-testtmp"
   PNPM_VERSION: "12.14.0"
   # Shallow checkout everywhere; sap-ade:gates fetches only the base tag and
@@ -34,25 +34,46 @@ variables:
   GIT_DEPTH: "1"
   GIT_SUBMODULE_STRATEGY: "none"
   GIT_FETCH_EXTRA_FLAGS: "--prune --quiet --no-tags"
-  # Preserve .ci-cache on warm fleeting runners so pnpm store and metadata stay
-  # hot on local disk in addition to Yandex Cloud S3 distributed cache.
+  # Keep .ci-cache on warm fleeting runners so pnpm store, pnpm CLI, and knip
+  # cache stay hot on local disk with 0s restore/upload overhead.
   GIT_CLEAN_FLAGS: "-ffdx -e .ci-cache/"
   PNPM_HOME: "${CI_PROJECT_DIR}/.ci-cache/pnpm-home"
   PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS: "false"
-  # Multi-threaded fast zip for cache and artifact archiving.
-  FF_USE_FASTZIP: "true"
-  CACHE_COMPRESSION_LEVEL: "fastest"
   ARTIFACT_COMPRESSION_LEVEL: "fast"
 
-# Shared pnpm bootstrap cached inside $CI_PROJECT_DIR/.ci-cache/pnpm-home.
+# Two-tier lazy dependency cache:
+#   1. Warm runner local disk (.ci-cache/<scope>) -> 0s restore, 0s upload.
+#   2. Cold runner fallback -> streams one .tar.gz bundle from internal GitLab
+#      Generic Package Registry (ci-pnpm-cache) using CI_JOB_TOKEN, avoiding
+#      GitLab Runner's 3-minute per-file zip extract/re-zip of 67k store files.
 .pnpm-setup:
   image: $NODE_IMAGE
   tags:
     - $LINUX_RUNNER_TAG
   before_script:
-    - mkdir -p "$SAP_TEST_TMPDIR" "$PNPM_HOME" "$pnpm_config_store_dir" "$pnpm_config_cache_dir"
+    - mkdir -p "$SAP_TEST_TMPDIR" "${CI_PROJECT_DIR}/.ci-cache" "$PNPM_HOME" "$pnpm_config_store_dir" "$pnpm_config_cache_dir"
     - export TMPDIR="$SAP_TEST_TMPDIR"
     - export PATH="${PNPM_HOME}/bin:${PNPM_HOME}/node_modules/.bin:${PATH}"
+    - |
+      LOCK_HASH="$(sha256sum pnpm-lock.yaml pnpm-workspace.yaml | sha256sum | cut -c1-16)"
+      export CACHE_STAMP="${CI_PROJECT_DIR}/.ci-cache/${CI_CACHE_SCOPE}/.lock-hash"
+      export CACHE_STAMP_EXPECTED="${LOCK_HASH}-${PNPM_VERSION}"
+      export CACHE_BUNDLE_URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ci-pnpm-cache/v1-${CACHE_STAMP_EXPECTED}/${CI_CACHE_BUNDLE_NAME}.tar.gz"
+      export CACHE_LOCAL_HIT="false"
+      if [ "$(cat "$CACHE_STAMP" 2>/dev/null || true)" = "$CACHE_STAMP_EXPECTED" ] \
+         && [ -d "$pnpm_config_store_dir" ] \
+         && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ]; then
+        echo "Cache hit (local runner disk): ${CI_CACHE_SCOPE} (${CACHE_STAMP_EXPECTED})"
+        export CACHE_LOCAL_HIT="true"
+      elif curl -fsSL --connect-timeout 5 --max-time 180 \
+           --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+           "$CACHE_BUNDLE_URL" | tar -xz -C "${CI_PROJECT_DIR}/.ci-cache" 2>/dev/null; then
+        echo "Cache hit (GitLab GPR tarball): ${CI_CACHE_SCOPE} (${CACHE_STAMP_EXPECTED})"
+        printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
+        export CACHE_LOCAL_HIT="true"
+      else
+        echo "Cache miss: ${CI_CACHE_SCOPE} (${CACHE_STAMP_EXPECTED}) — will install and populate GPR bundle"
+      fi
     - |
       if [ "$(cat "${PNPM_HOME}/.version" 2>/dev/null || true)" != "${PNPM_VERSION}" ] || ! pnpm --version >/dev/null 2>&1; then
         rm -rf "${PNPM_HOME}"
@@ -111,23 +132,11 @@ sap-ade:test:
   stage: test
   needs: []
   variables:
+    CI_CACHE_SCOPE: "test"
+    CI_CACHE_BUNDLE_NAME: "sap-ade-test"
     npm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/test/pnpm-store"
     pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/test/pnpm-store"
     pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/test/pnpm-meta"
-  cache:
-    - key:
-        files:
-          - pnpm-lock.yaml
-          - pnpm-workspace.yaml
-        prefix: sap-ade-test-v1
-      fallback_keys:
-        - sap-ade-test-v1
-      paths:
-        - .ci-cache/pnpm-home/
-        - .ci-cache/test/pnpm-store/
-        - .ci-cache/test/pnpm-meta/
-        - .ci-cache/test/knip/
-      policy: pull-push
   script:
     - |
       pnpm install --frozen-lockfile --ignore-scripts --prefer-offline \
@@ -138,6 +147,7 @@ sap-ade:test:
         --filter @sap-ade/t3-adapter... \
         --filter @sap-ade/ui... \
         --filter @t3tools/oxlint-plugin-t3code...
+    - printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
     - pnpm exec vp run --parallel --filter @sap-ade/core --filter @sap-ade/t3-adapter --filter @sap-ade/ui typecheck
     - pnpm exec vp lint --report-unused-disable-directives scripts/sap-ade packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
     - pnpm exec vp fmt --check scripts/sap-ade docs/sap-ade packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
@@ -152,6 +162,21 @@ sap-ade:test:
         --workspace packages/sap-ade-core \
         --workspace packages/sap-ade-t3-adapter \
         --workspace packages/sap-ade-ui
+    - |
+      if [ "$CACHE_LOCAL_HIT" != "true" ]; then
+        if ! curl -fsI --connect-timeout 5 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$CACHE_BUNDLE_URL" >/dev/null 2>&1; then
+          bundle_tmp="${TMPDIR}/${CI_CACHE_BUNDLE_NAME}-${CI_JOB_ID}.tar.gz"
+          GZIP=-1 tar -czf "$bundle_tmp" -C "${CI_PROJECT_DIR}/.ci-cache" \
+            pnpm-home "${CI_CACHE_SCOPE}/pnpm-store" "${CI_CACHE_SCOPE}/pnpm-meta"
+          curl -fsS --connect-timeout 5 --max-time 180 \
+            --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+            --upload-file "$bundle_tmp" \
+            "$CACHE_BUNDLE_URL" \
+            && echo "Uploaded cache bundle to GitLab GPR (${CACHE_STAMP_EXPECTED})" \
+            || echo "Cache bundle upload skipped"
+          rm -f "$bundle_tmp"
+        fi
+      fi
 
 # Linux AppImage packaging on tags, or manually from sap-ade/main.
 sap-ade:package-linux:
@@ -161,6 +186,8 @@ sap-ade:package-linux:
     - sap-ade:gates
     - sap-ade:test
   variables:
+    CI_CACHE_SCOPE: "package-linux"
+    CI_CACHE_BUNDLE_NAME: "sap-ade-package-linux"
     npm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/package-linux/pnpm-store"
     pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/package-linux/pnpm-store"
     pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/package-linux/pnpm-meta"
@@ -168,23 +195,6 @@ sap-ade:package-linux:
     ELECTRON_BUILDER_CACHE: "${CI_PROJECT_DIR}/.ci-cache/package-linux/electron-builder"
     CARGO_HOME: "${CI_PROJECT_DIR}/.ci-cache/package-linux/cargo"
     RUSTUP_HOME: "${CI_PROJECT_DIR}/.ci-cache/package-linux/rustup"
-  cache:
-    - key:
-        files:
-          - pnpm-lock.yaml
-          - pnpm-workspace.yaml
-        prefix: sap-ade-package-linux-v1
-      fallback_keys:
-        - sap-ade-package-linux-v1
-      paths:
-        - .ci-cache/pnpm-home/
-        - .ci-cache/package-linux/pnpm-store/
-        - .ci-cache/package-linux/pnpm-meta/
-        - .ci-cache/package-linux/electron/
-        - .ci-cache/package-linux/electron-builder/
-        - .ci-cache/package-linux/cargo/
-        - .ci-cache/package-linux/rustup/
-      policy: pull-push
   rules:
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
     - if: $CI_COMMIT_BRANCH == "sap-ade/main"
@@ -210,6 +220,7 @@ sap-ade:package-linux:
         --filter @sap-ade/core... \
         --filter @sap-ade/t3-adapter... \
         --filter @sap-ade/ui...
+    - printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
     - |
       build_version=""
       if [ -n "${CI_COMMIT_TAG:-}" ]; then
@@ -226,6 +237,23 @@ sap-ade:package-linux:
         find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' -printf '%f\n' | sort | xargs -d '\n' sha256sum > ../SHA256SUMS-linux-x64.txt
       )
       mv SHA256SUMS-linux-x64.txt release-artifacts/SHA256SUMS-linux-x64.txt
+    - |
+      if [ "$CACHE_LOCAL_HIT" != "true" ]; then
+        if ! curl -fsI --connect-timeout 5 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$CACHE_BUNDLE_URL" >/dev/null 2>&1; then
+          bundle_tmp="${TMPDIR}/${CI_CACHE_BUNDLE_NAME}-${CI_JOB_ID}.tar.gz"
+          GZIP=-1 tar -czf "$bundle_tmp" -C "${CI_PROJECT_DIR}/.ci-cache" \
+            pnpm-home "${CI_CACHE_SCOPE}/pnpm-store" "${CI_CACHE_SCOPE}/pnpm-meta" \
+            "${CI_CACHE_SCOPE}/electron" "${CI_CACHE_SCOPE}/electron-builder" \
+            "${CI_CACHE_SCOPE}/cargo" "${CI_CACHE_SCOPE}/rustup"
+          curl -fsS --connect-timeout 5 --max-time 300 \
+            --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+            --upload-file "$bundle_tmp" \
+            "$CACHE_BUNDLE_URL" \
+            && echo "Uploaded package-linux cache bundle to GitLab GPR (${CACHE_STAMP_EXPECTED})" \
+            || echo "Cache bundle upload skipped"
+          rm -f "$bundle_tmp"
+        fi
+      fi
   artifacts:
     name: "t3code-sap-ade-linux-x64-$CI_COMMIT_REF_SLUG"
     paths:
