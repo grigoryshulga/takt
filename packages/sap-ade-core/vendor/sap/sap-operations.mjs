@@ -8,7 +8,7 @@ import { isLocal, operationJournalKey, storageKey } from './sap-route.mjs'
 import { DEFAULT_CORE_CONFIG } from '../config.mjs'
 import { classPartKeys, sectionKeys } from './sap-cts.mjs'
 import { destructiveMutations, lifecycleSummaryValid } from './sap-lifecycle-rules.mjs'
-import { credentialRedactor, credentialTextGuard, redactTransportIdentifiers } from './sap-diagnostics.mjs'
+import { credentialRedactor, credentialTextGuard, isPreMutationBadRequest, redactTransportIdentifiers } from './sap-diagnostics.mjs'
 import { cleanDiffStats, diffStatsFor, proposalLabel, storedLabel } from '../publish/proposal-label.mjs'
 import { staleReview } from './review-provenance.mjs'
 import { readRelativeFile } from '../git/safe-file.mjs'
@@ -1131,7 +1131,7 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
             }
           }
         } catch (error) {
-          if (!invoked || error?.mutationMayHaveOccurred === false) {
+          if (!invoked || error?.mutationMayHaveOccurred === false || isPreMutationBadRequest(error)) {
             try {
               if (activeSubmissions.has(plan.id)) {
                 emitSingle(plan, {
