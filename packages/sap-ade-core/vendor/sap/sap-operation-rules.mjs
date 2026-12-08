@@ -198,6 +198,7 @@ export async function validateTool(list, name, args, profile) {
 const objectTarget = (args) => ({ type: args.type, name: args.name.toUpperCase() })
 const transportNumber = (value) => value?.trim().toUpperCase()
 const packageName = (value) => value?.trim().toUpperCase()
+const packageIdentifier = /^(?:\/[A-Z0-9_]+\/)?[A-Z0-9_$]+$/
 
 export function summaryFor(name, args) {
   const lifecycle = lifecycleSummary(name, args)
@@ -209,6 +210,10 @@ export function summaryFor(name, args) {
   if (args.section) summary.target.section = args.section
   if (args.transport) summary.transport = transportNumber(args.transport)
   if (args.packageName) summary.packageName = packageName(args.packageName)
+  if (typeof args.superPackage === 'string') {
+    const superPackage = packageName(args.superPackage)
+    if (superPackage) summary.superPackage = superPackage
+  }
   if (args.transportLayer) summary.transportLayer = args.transportLayer.toUpperCase()
   if (args.expectedEtag) summary.expectedEtag = args.expectedEtag
   if (args.text) summary.text = args.text.trim()
@@ -310,12 +315,20 @@ export async function preflight(name, args, scope, call, profile) {
   if (name === 'sap_create_package') {
     if (!isCustomerWriteName(summary.packageName, profile)) throw new Error('Select a customer package name.')
     if (!summary.description || /\p{Cc}/u.test(summary.description)) throw new Error('Enter a package description without control characters.')
+    if (args.superPackage !== undefined && args.superPackage !== '') {
+      const parent = summary.superPackage
+      if (typeof args.superPackage !== 'string' || !parent || parent.length > 30 || !packageIdentifier.test(parent) ||
+          parent === summary.packageName || /\p{Cc}/u.test(args.superPackage)) {
+        throw new Error('Supply a valid superPackage distinct from the new package.')
+      }
+    }
     const pkg = await packageFacts(call, summary.packageName)
     if (pkg.exists) throw new Error('The SAP package already exists.')
     const taskInfo = await call('sap_workbench_tasks', { transport: summary.transport })
     if (taskInfo?.transport !== summary.transport || !Array.isArray(taskInfo.tasks) ||
         taskInfo.tasks.some((item) => !number.test(item))) throw new Error('Could not verify the SAP Workbench request.')
-    return { ...summary, package: pkg, tasks: sortValues(taskInfo.tasks), writeState: 'TOP_LEVEL_PACKAGE',
+    return { ...summary, package: pkg, tasks: sortValues(taskInfo.tasks),
+      writeState: summary.superPackage ? 'SUBPACKAGE' : 'TOP_LEVEL_PACKAGE',
       note: 'Go checks for an eligible owned task during submission. Its package check also considers unclassified tasks.' }
   }
   if (name === 'sap_revert_source') {
@@ -514,7 +527,10 @@ export function recoveryProjectionConsistent(plan) {
     return preview.text === summary.text && (preview.packageName ?? null) === (summary.packageName ?? null)
   }
   if ((preview.transport || null) !== (summary.transport || null)) return false
-  if (name === 'sap_create_package') return ['packageName', 'description', 'transportLayer'].every((field) => preview[field] === summary[field])
+  if (name === 'sap_create_package') {
+    return ['packageName', 'description', 'transportLayer'].every((field) => preview[field] === summary[field]) &&
+      (preview.superPackage ?? null) === (summary.superPackage ?? null)
+  }
   if (!targetMatches(preview.target, summary.target)) return false
   if (name === 'sap_revert_source') return etag.test(revertActiveEtag(plan) ?? '')
   if (name !== 'sap_write_class_blocks') return true
@@ -686,8 +702,11 @@ export function verifiedResult(plan, result) {
   }
   if (name === 'sap_create_package') {
     const pkg = result?.package
+    const expectedParent = typeof summary.superPackage === 'string' ? packageName(summary.superPackage) : ''
+    const actualParent = typeof pkg?.parent === 'string' ? packageName(pkg.parent) : null
     return result?.status === 'PACKAGE_CREATED' && pkg?.packageName === summary.packageName &&
-      pkg.exists === true && pkg.parent === '' && pkg.transportLayer === summary.transportLayer && result.transport === summary.transport
+      pkg.exists === true && actualParent === expectedParent &&
+      pkg.transportLayer === summary.transportLayer && result.transport === summary.transport
   }
   if (name === 'sap_record_object') {
     return result?.recorded === true && result.occupancy?.supported === true && targetMatches(result.occupancy, summary.target)
