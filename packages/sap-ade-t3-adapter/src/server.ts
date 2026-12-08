@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Host ports are plain Node boundaries; Effect services wrap them at the HTTP seam.
 import type {
   CorePathsConfig,
+  SapAdeAgentToolDefinition,
   SapAdeCoreInstance,
   SapAdeCoreOptions,
   SapAdeMcpRoleProfile,
@@ -11,7 +12,12 @@ import {
   resolveSapAdeSpillThresholdBytes,
   spillSapAdeMcpPayload,
 } from "@sap-ade/core";
-import type { AuditSink, RpcCaller, SecretStorePort } from "@sap-ade/core/ports";
+import type {
+  AuditSink,
+  RpcCaller,
+  SecretStorePort,
+  StatusBarItemUpdate,
+} from "@sap-ade/core/ports";
 import { AuthOrchestrationOperateScope, type ProjectId, type ThreadId } from "@t3tools/contracts";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -45,10 +51,17 @@ import {
 import {
   SAP_ADE_AGENT_TOOLS,
   filterSapAdeAgentTools,
+  filterSapAdeAgentToolsForCatalog,
+  isSapAdeToolAllowedInCatalog,
   isSapAdeToolAllowedInProfile,
   parseSapAdeMcpRoleProfile,
   resolveSapAdeMcpRoleProfile,
 } from "./mcpToolCatalog.ts";
+import {
+  createSapAdeGoHostClient,
+  type GoHostMcpIdentity,
+  type SapAdeGoHostClient,
+} from "./goHostClient.ts";
 import {
   collectSapBindingsSummary,
   transportMetaKey,
@@ -72,9 +85,11 @@ import {
   type SapAdeWsServerFrame,
 } from "./protocol.ts";
 import {
-  SAP_ADE_READ_ONLY_RPC_METHODS,
+  SAP_ADE_HOST_OWNED_RPC_MANIFEST,
   SAP_ADE_REQUIRED_OPERATE_SCOPE,
-  classifySapAdeRpc,
+  createDynamicSapAdeRpcPolicy,
+  createStaticSapAdeRpcPolicy,
+  type SapAdeRpcPolicyResolver,
 } from "./rpcPolicy.ts";
 import { resolveSapAdeSidecar, type SapAdeSidecarResolution } from "./sidecarPath.ts";
 import { createSapAdeEditorHostPort, type SapAdeEditorHost } from "./ports/editorHost.ts";
@@ -115,6 +130,26 @@ const MCP_STRUCTURED_CONTENT_MAX = 256 * 1024;
 
 export type SapAdeCoreFactory = (options: SapAdeCoreOptions) => SapAdeCoreInstance;
 
+export type SapAdeEngineMode = "js" | "go";
+
+export interface SapAdeGoHostLaunchOverride {
+  readonly executable: string;
+  readonly args?: readonly string[] | undefined;
+  readonly maxFrameBytes?: number | undefined;
+  readonly initializeTimeoutMs?: number | undefined;
+  readonly shutdownGraceMs?: number | undefined;
+  readonly cancelGraceMs?: number | undefined;
+}
+
+export const resolveSapAdeEngineMode = (
+  override?: SapAdeEngineMode | undefined,
+  env?: Readonly<Record<string, string | undefined>>,
+): SapAdeEngineMode => {
+  if (override === "go" || override === "js") return override;
+  if (env?.SAP_ADE_ENGINE?.trim().toLowerCase() === "go") return "go";
+  return "js";
+};
+
 export interface SapAdeHttpLayerOptions {
   /** Tests use a short interval; production keeps the 25 second keepalive. */
   readonly wsPingIntervalMs?: number;
@@ -124,6 +159,10 @@ export interface SapAdeHttpLayerOptions {
   readonly mcpRoleProfile?: SapAdeMcpRoleProfile | undefined;
   /** Optional MCP context-spilling threshold in bytes (`0` or `false` disables spilling). */
   readonly mcpSpillThresholdBytes?: number | boolean | null | undefined;
+  /** Engine selection override (`go` or `js`; defaults to `SAP_ADE_ENGINE` env or `js`). */
+  readonly engine?: SapAdeEngineMode | undefined;
+  /** Launch override for the RFC-0001 Go host process (used by tests and custom binaries). */
+  readonly goHost?: SapAdeGoHostLaunchOverride | undefined;
 }
 
 interface SapAdePushEvent {
@@ -148,7 +187,11 @@ const deferredEditorEventsStore = new NodeAsyncHooks.AsyncLocalStorage<
 >();
 
 export interface SapAdeRuntime {
-  readonly core: SapAdeCoreInstance;
+  readonly engine: SapAdeEngineMode;
+  readonly core?: SapAdeCoreInstance | undefined;
+  readonly goHost?: SapAdeGoHostClient | undefined;
+  readonly rpcPolicy: SapAdeRpcPolicyResolver;
+  readonly mcpTools?: readonly SapAdeAgentToolDefinition[] | undefined;
   readonly host: SapAdeHostServicesShape;
   readonly bridge: SapAdeMcpBridgeDescriptor;
   readonly bridgeToken: string;
@@ -156,13 +199,14 @@ export interface SapAdeRuntime {
   readonly ui: SapAdeUiBridge;
   readonly editor: SapAdeEditorHost;
   readonly events: SapAdeEventBus;
-  readonly settings: SapAdeSettingsPort;
+  readonly settings?: SapAdeSettingsPort | undefined;
   readonly secrets: SecretStorePort;
-  readonly storage: SapAdeSqliteStorage;
+  readonly storage?: SapAdeSqliteStorage | undefined;
   readonly workspace: SapAdeWorkspacePort;
   readonly sidecar: SapAdeSidecarResolution;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly mcpRoleProfile?: SapAdeMcpRoleProfile | undefined;
+  readonly goMcpRoleProfile?: SapAdeMcpRoleProfile | undefined;
   readonly mcpSpillThresholdBytes?: number | boolean | null | undefined;
 }
 
@@ -292,6 +336,162 @@ const resolveRuntimeSpillThreshold = (
   }
   return resolveSapAdeSpillThresholdBytes(settingsValue, {});
 };
+const numericStatusBarText = (item: StatusBarItemUpdate | undefined): number | undefined => {
+  if (item?.text === undefined) return undefined;
+  const parsed = Number.parseInt(item.text, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+};
+
+const statusBarItemWorkspaceId = (item: StatusBarItemUpdate): string | undefined => {
+  const value = (item as StatusBarItemUpdate & { readonly workspaceId?: unknown }).workspaceId;
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+};
+
+interface TaskClosePostToJiraDeps {
+  readonly host: SapAdeHostServicesShape;
+  readonly workspace: SapAdeWorkspacePort;
+  readonly ui: SapAdeUiBridge;
+  readonly storage?: SapAdeSqliteStorage | undefined;
+  readonly goHost?: SapAdeGoHostClient | undefined;
+}
+
+const handleTaskClosePostToJira = async (
+  deps: TaskClosePostToJiraDeps,
+  input: unknown,
+  signal?: AbortSignal,
+): Promise<SapAdeRpcOutcome> => {
+  const params = isPlainRecord(input) ? input : {};
+  if (params.confirmed !== true) {
+    return {
+      error: "Отправка итога в Jira требует явного подтверждения разработчика (confirmed: true).",
+    };
+  }
+  const workspaceId = typeof params.workspaceId === "string" ? params.workspaceId.trim() : "";
+  if (workspaceId.length === 0) {
+    return { error: "Укажите worktree для отправки итога в Jira." };
+  }
+  const rawJiraKey = typeof params.jiraKey === "string" ? params.jiraKey.trim() : "";
+  if (!/^[A-Z][A-Z0-9]+-\d+$/i.test(rawJiraKey)) {
+    return { error: "Укажите корректный ключ задачи Jira, например LT-1234." };
+  }
+  const jiraKey = rawJiraKey.toUpperCase();
+  const markdown = typeof params.markdown === "string" ? params.markdown.trim() : "";
+  if (markdown.length === 0) {
+    return { error: "Текст итога для отправки в Jira не может быть пустым." };
+  }
+  if (deps.host.postTaskCloseToJira === undefined) {
+    return { error: "Интеграция Jira не настроена для этого проекта." };
+  }
+
+  const { workspaces } = await deps.workspace.listWorkspaces();
+  const canonicalRequested = canonicalWorkspacePath(workspaceId);
+  const ws = workspaces.find(
+    (candidate) =>
+      candidate.id === workspaceId ||
+      (candidate.path !== undefined &&
+        canonicalWorkspacePath(candidate.path) === canonicalRequested),
+  );
+  const resolvedWorkspaceId = ws?.id ?? workspaceId;
+
+  const caller = sapAdeRpcCallerStore.getStore()?.caller;
+  const focused = await deps.workspace.readFocusedContext();
+  if (focused === null || focused.workspaceId !== resolvedWorkspaceId) {
+    return {
+      error: "Откройте нужное worktree и повторите отправку итога в Jira.",
+    };
+  }
+  const verifiedThreadId =
+    typeof caller?.threadId === "string" && caller.threadId.trim().length > 0
+      ? (caller.threadId.trim() as ThreadId)
+      : undefined;
+
+  const outcomeId = NodeCrypto.createHash("sha256")
+    .update(JSON.stringify(resolvedWorkspaceId))
+    .digest("hex");
+  let verifiedMarkdown: string | undefined;
+  if (deps.goHost !== undefined) {
+    try {
+      const receiptResponse = await deps.goHost.rpcCall(
+        "sap.taskClose.get",
+        { id: outcomeId },
+        {
+          surface: "panel",
+          contributionId: "sap",
+          workspaceId: resolvedWorkspaceId,
+        },
+        signal,
+      );
+      if (
+        receiptResponse.ok &&
+        isPlainRecord(receiptResponse.data) &&
+        typeof receiptResponse.data.markdown === "string" &&
+        receiptResponse.data.markdown.trim().length > 0
+      ) {
+        verifiedMarkdown = receiptResponse.data.markdown.trim();
+      }
+    } catch {
+      // Treat receipt lookup failure as missing receipt.
+    }
+  } else if (deps.ui.handlers.has("sap.taskClose.get")) {
+    const receiptResult = await deps.ui.invoke(
+      "sap.taskClose.get",
+      { id: outcomeId },
+      {
+        caller: {
+          surface: "panel",
+          contributionId: "sap",
+          workspaceId: resolvedWorkspaceId,
+        },
+        ...(signal === undefined ? {} : { signal }),
+      },
+    );
+    if (
+      receiptResult.error === undefined &&
+      isPlainRecord(receiptResult.data) &&
+      typeof receiptResult.data.markdown === "string" &&
+      receiptResult.data.markdown.trim().length > 0
+    ) {
+      verifiedMarkdown = receiptResult.data.markdown.trim();
+    }
+  } else if (deps.storage !== undefined) {
+    const storedOutcome = await deps.storage.get(`sap-task-outcome-${outcomeId}`);
+    if (
+      isPlainRecord(storedOutcome) &&
+      typeof storedOutcome.markdown === "string" &&
+      storedOutcome.markdown.trim().length > 0
+    ) {
+      verifiedMarkdown = storedOutcome.markdown.trim();
+    }
+  }
+  if (verifiedMarkdown === undefined) {
+    return { error: "Для этого worktree нет подтверждённого итога SAP-задачи." };
+  }
+  if (markdown !== verifiedMarkdown) {
+    return {
+      error: "Текст итога не совпадает с подтверждённой квитанцией SAP-задачи.",
+    };
+  }
+
+  try {
+    const result = await Effect.runPromise(
+      deps.host.postTaskCloseToJira({
+        ...(verifiedThreadId === undefined ? {} : { threadId: verifiedThreadId }),
+        ...(ws?.projectId === undefined ? {} : { projectId: ws.projectId as ProjectId }),
+        ...(ws?.path === undefined ? {} : { worktreePath: ws.path }),
+        jiraKey,
+        markdown: verifiedMarkdown,
+      }),
+    );
+    return { data: result };
+  } catch (error) {
+    return {
+      error: redactSapSecrets(
+        error instanceof Error ? error.message : "Не удалось отправить итог в Jira.",
+      ),
+    };
+  }
+};
+
 const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
   factory: SapAdeCoreFactory,
   options: SapAdeHttpLayerOptions = {},
@@ -304,22 +504,11 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
   const httpServer = yield* Effect.serviceOption(HttpServer.HttpServer);
   const effectContext = yield* Effect.context<never>();
 
+  const engine = resolveSapAdeEngineMode(options.engine, env);
   const sapDirectory = NodePath.join(host.stateDir, "sap-ade");
   NodeFS.mkdirSync(sapDirectory, { recursive: true, mode: 0o700 });
 
   const pubsub = yield* PubSub.unbounded<SapAdePushEvent>();
-  const storage = yield* Effect.acquireRelease(
-    Effect.sync(() =>
-      createSapAdeSqliteStorage({ dbPath: NodePath.join(sapDirectory, "state.sqlite") }),
-    ),
-    (value) =>
-      Effect.sync(() => {
-        value.close();
-      }),
-  );
-  const settings = createSapAdeSettingsPort({
-    settingsPath: NodePath.join(sapDirectory, "settings.json"),
-  });
   const secrets = makeSecretStore(host);
   const events = createSapAdeEventBus({
     log: (message, meta) => {
@@ -347,6 +536,309 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
     },
   });
 
+  const envMcpRoleProfile = parseSapAdeMcpRoleProfile(env.SAP_ADE_MCP_ROLE_PROFILE) ?? undefined;
+  const configuredMcpRoleProfile =
+    options.mcpRoleProfile !== undefined
+      ? resolveSapAdeMcpRoleProfile(options.mcpRoleProfile)
+      : envMcpRoleProfile;
+
+  let core: SapAdeCoreInstance | undefined;
+  let goHost: SapAdeGoHostClient | undefined;
+  let storage: SapAdeSqliteStorage | undefined;
+  let settings: SapAdeSettingsPort | undefined;
+  let sidecar: SapAdeSidecarResolution;
+  let rpcPolicy: SapAdeRpcPolicyResolver;
+  let mcpTools: readonly SapAdeAgentToolDefinition[] | undefined;
+  let goMcpRoleProfile: SapAdeMcpRoleProfile | undefined;
+
+  if (engine === "go") {
+    sidecar =
+      options.goHost !== undefined
+        ? { available: true, executable: options.goHost.executable, source: "configured" }
+        : resolveSapAdeSidecar({
+            platform,
+            arch,
+            env,
+            ...(env.SAP_ADE_SIDECAR_PATH ? { configuredPath: env.SAP_ADE_SIDECAR_PATH } : {}),
+            ...(host.resourcesPath === undefined ? {} : { resourcesPath: host.resourcesPath }),
+          });
+    if (!sidecar.available) {
+      return yield* Effect.die(
+        new Error("SAP_ADE_ENGINE=go requires sap-ade-sidecar, but no executable was found."),
+      );
+    }
+
+    const initialSpillThresholdBytes = resolveRuntimeSpillThreshold(
+      options.mcpSpillThresholdBytes,
+      8192,
+      env,
+    );
+    const goHostOverride = options.goHost;
+    const resolvedExecutable = sidecar.executable;
+
+    goHost = yield* Effect.acquireRelease(
+      Effect.promise(() =>
+        createSapAdeGoHostClient({
+          executable: resolvedExecutable,
+          ...(goHostOverride?.args === undefined ? {} : { args: goHostOverride.args }),
+          stateDir: sapDirectory,
+          hostName: "T3Code",
+          capabilities: {
+            hostStorage: false,
+            hostSettings: false,
+            focusViaCaller: true,
+            openPanel: true,
+            statusBar: true,
+            registerCommands: false,
+          },
+          config: {
+            mcpServerName: "sap-ade",
+            diffDirectory: ".sap-ade-diffs",
+            historyDirectory: ".sap-ade-history",
+            viewDirectory: ".sap-ade-views",
+            contextDirectory: ".sap-ade/context",
+            contextSpillThresholdBytes: initialSpillThresholdBytes,
+            contextSpillMaxFiles: 50,
+            contextSpillMaxAgeMs: 86_400_000,
+            mcpRoleProfile: configuredMcpRoleProfile ?? "full",
+            publicationGitSubdir: "sap-ade-publications",
+            legacyPublicationGitSubdirs: ["orca-sap-publications"],
+            auditLogFile: "audit.jsonl",
+            policyFileName: ".sap-ade-policy.json",
+          },
+          env,
+          secrets,
+          workspace,
+          onUiEvent: (topic, payload) => {
+            publish(topic as SapAdePushTopic, payload);
+          },
+          onUiNotify: (params) => {
+            publish("sap.notification", {
+              title: redactSapSecrets(params.title),
+              ...(params.body !== undefined ? { body: redactSapSecrets(params.body) } : {}),
+              message: redactSapSecrets(params.body ?? params.title),
+              ...(params.tone !== undefined ? { tone: params.tone } : {}),
+            });
+          },
+          onUiStatusBar: ({ items }) => {
+            const workspaceId = items
+              .map(statusBarItemWorkspaceId)
+              .find((value) => value !== undefined);
+            const pendingApprovals = numericStatusBarText(
+              items.find((item) => item.id === "sap-approvals"),
+            );
+            const activeAgentRequests = numericStatusBarText(
+              items.find((item) => item.id === "agent-mcp"),
+            );
+            for (const item of items) {
+              publish("sap.status.changed", {
+                ...(workspaceId === undefined ? {} : { workspaceId }),
+                ...(pendingApprovals === undefined ? {} : { pendingApprovals }),
+                ...(activeAgentRequests === undefined ? {} : { activeAgentRequests }),
+                id: item.id,
+                item,
+              });
+            }
+          },
+          onUiOpenPanel: (params) => {
+            publish("sap.panel.open", {
+              panel: params.panel,
+              openedAt: nowMs(),
+              ...(params.workspaceId !== undefined ? { workspaceId: params.workspaceId } : {}),
+              ...(params.threadId !== undefined ? { threadId: params.threadId } : {}),
+            });
+          },
+          onEditorOpenLocalFile: (params) => {
+            publish("sap.openLocalFile", {
+              workspaceId: params.workspaceId,
+              relativePath: params.relativePath,
+              ...(params.readonly !== undefined ? { readonly: params.readonly } : {}),
+            });
+          },
+          onEditorOpenSapView: (params) => {
+            void editor
+              .openSapView({
+                workspaceId: params.workspaceId,
+                viewKind: params.viewKind,
+                snapshotPath: params.snapshotPath,
+                ...(params.viewId === undefined ? {} : { viewId: params.viewId }),
+                ...(params.token === undefined ? {} : { token: params.token }),
+                ...(params.document === undefined ? {} : { document: params.document }),
+              })
+              .then((res) => {
+                if (!res.opened) {
+                  publish("sap.view.opened", {
+                    workspaceId: params.workspaceId,
+                    viewKind: params.viewKind,
+                    viewId: params.viewId ?? params.token ?? "",
+                    token: params.token ?? null,
+                    snapshotPath: params.snapshotPath,
+                    document: params.document ?? null,
+                  });
+                }
+              });
+          },
+          onHostLog: (params) => {
+            events.log(params.message, { level: params.level, ...params.meta });
+          },
+          onStderr: (line) => {
+            events.log(`sap-ade-sidecar stderr: ${line}`, { level: "warn" });
+          },
+          ...(goHostOverride?.maxFrameBytes === undefined
+            ? {}
+            : { maxFrameBytes: goHostOverride.maxFrameBytes }),
+          ...(goHostOverride?.initializeTimeoutMs === undefined
+            ? {}
+            : { initializeTimeoutMs: goHostOverride.initializeTimeoutMs }),
+          ...(goHostOverride?.shutdownGraceMs === undefined
+            ? {}
+            : { shutdownGraceMs: goHostOverride.shutdownGraceMs }),
+          ...(goHostOverride?.cancelGraceMs === undefined
+            ? {}
+            : { cancelGraceMs: goHostOverride.cancelGraceMs }),
+        }),
+      ),
+      (client) => Effect.promise(() => client.shutdown()),
+    );
+
+    const activeGoHost = goHost;
+    const initialGoSettings = yield* Effect.promise(() =>
+      activeGoHost.settingsGetAll().catch(() => ({}) as Record<string, unknown>),
+    );
+    setSapAdeMcpEnabled(
+      typeof initialGoSettings.agentMcp === "boolean" ? initialGoSettings.agentMcp : true,
+    );
+    goMcpRoleProfile = parseSapAdeMcpRoleProfile(initialGoSettings.mcpRoleProfile) ?? "full";
+    rpcPolicy = createDynamicSapAdeRpcPolicy(
+      activeGoHost.rpcManifest,
+      SAP_ADE_HOST_OWNED_RPC_MANIFEST,
+    );
+    mcpTools = activeGoHost.mcpTools;
+  } else {
+    storage = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        createSapAdeSqliteStorage({ dbPath: NodePath.join(sapDirectory, "state.sqlite") }),
+      ),
+      (value) =>
+        Effect.sync(() => {
+          value.close();
+        }),
+    );
+    settings = createSapAdeSettingsPort({
+      settingsPath: NodePath.join(sapDirectory, "settings.json"),
+    });
+
+    setSapAdeMcpEnabled(settings.values.agentMcp);
+    const activeSettings = settings;
+    const unsubscribeSettings = activeSettings.onDidChange(({ key }) => {
+      if (key === "agentMcp") setSapAdeMcpEnabled(activeSettings.values.agentMcp);
+    });
+    yield* Effect.acquireRelease(Effect.succeed(unsubscribeSettings), (unsubscribe) =>
+      Effect.sync(() => {
+        unsubscribe();
+      }),
+    );
+
+    sidecar = resolveSapAdeSidecar({
+      platform,
+      arch,
+      env,
+      configuredPath: activeSettings.values.executable,
+      ...(host.resourcesPath === undefined ? {} : { resourcesPath: host.resourcesPath }),
+    });
+    const adapterBinDir = adapterBinDirFor(
+      sidecar,
+      platform,
+      arch,
+      activeSettings.values.executable,
+    );
+    const initialSpillThresholdBytes = resolveRuntimeSpillThreshold(
+      options.mcpSpillThresholdBytes,
+      activeSettings.values.mcpSpillThresholdBytes,
+      env,
+    );
+    const coreConfig: Partial<CorePathsConfig> = {
+      ...(adapterBinDir === undefined ? {} : { adapterBinDir }),
+      mcpRoleProfile: configuredMcpRoleProfile ?? activeSettings.values.mcpRoleProfile,
+      contextSpillThresholdBytes: initialSpillThresholdBytes,
+    };
+
+    const activeStorage = storage;
+    core = yield* Effect.acquireRelease(
+      Effect.gen(function* () {
+        const created = factory({
+          ports: {
+            storage: activeStorage,
+            secrets,
+            settings: activeSettings,
+            workspace,
+            ui: ui.port,
+            events,
+            editor,
+          },
+          config: coreConfig,
+          ...(options.auditSinks === undefined ? {} : { auditSinks: options.auditSinks }),
+        });
+        yield* Effect.promise(() => Promise.resolve(created.ready));
+        return created;
+      }),
+      (created) => Effect.promise(() => created.dispose()),
+    );
+
+    if (!ui.handlers.has("sap.diff.readSnapshot")) {
+      ui.port.handleRpc("sap.diff.readSnapshot", async (input) => {
+        const params = isPlainRecord(input) ? input : {};
+        const workspaceId = typeof params.workspaceId === "string" ? params.workspaceId : undefined;
+        const reference =
+          typeof params.token === "string"
+            ? params.token
+            : typeof params.viewId === "string"
+              ? params.viewId
+              : undefined;
+        if (workspaceId === undefined || reference === undefined) {
+          return { error: "A workspace and snapshot token are required." };
+        }
+        const record = editor.findView(workspaceId, reference);
+        if (record === undefined) {
+          return { error: "The SAP ADE snapshot is no longer open." };
+        }
+        return {
+          data: {
+            rawText: record.rawText,
+            contentBytes: record.contentBytes,
+            contentDigest: record.contentDigest,
+            document: record.document,
+          },
+        };
+      });
+    }
+
+    if (!ui.handlers.has("sap.bindings.summary")) {
+      ui.port.handleRpc("sap.bindings.summary", async () => {
+        const data = await collectSapBindingsSummary({
+          workspace,
+          settings: activeSettings,
+          storage: activeStorage,
+        });
+        return { data };
+      });
+    }
+
+    if (!ui.handlers.has("sap.taskClose.postToJira")) {
+      ui.port.handleRpc("sap.taskClose.postToJira", async (input, ctx) =>
+        handleTaskClosePostToJira(
+          { host, workspace, ui, storage: activeStorage },
+          input,
+          ctx.signal,
+        ),
+      );
+    }
+
+    rpcPolicy = createStaticSapAdeRpcPolicy();
+  }
+
+  const activeGoHostForEvents = goHost;
+  const activeStorageForEvents = storage;
   yield* host
     .subscribeWorkspaceEvents((event) => {
       const worktreePath =
@@ -359,7 +851,14 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
       });
       if (event.type === "workspace.changed") {
         workspace.emitWorkspaceChanged(workspaceId === undefined ? undefined : { workspaceId });
+        if (activeGoHostForEvents !== undefined) {
+          activeGoHostForEvents.notifyWorkspaceChanged(
+            workspaceId === undefined ? {} : { workspaceId },
+          );
+          return;
+        }
         if (
+          activeStorageForEvents !== undefined &&
           event.threadId !== undefined &&
           worktreePath !== undefined &&
           workspaceId !== undefined &&
@@ -367,7 +866,7 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
         ) {
           const linkIssue = host.linkTransportJiraIssue;
           const threadId = event.threadId as ThreadId;
-          void storage
+          void activeStorageForEvents
             .get(transportMetaKey(workspaceId))
             .then(async (meta) => {
               if (!isPlainRecord(meta)) return;
@@ -393,205 +892,14 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
       if (workspaceId !== undefined) removed.workspaceId = workspaceId;
       if (event.threadId !== undefined) removed.workspaceListId = event.threadId;
       workspace.emitWorkspaceRemoved(removed);
+      if (activeGoHostForEvents !== undefined) {
+        activeGoHostForEvents.notifyWorkspaceRemoved(removed);
+      }
     })
     .pipe(Effect.forkScoped);
 
-  setSapAdeMcpEnabled(settings.values.agentMcp);
-  const unsubscribeSettings = settings.onDidChange(({ key }) => {
-    if (key === "agentMcp") setSapAdeMcpEnabled(settings.values.agentMcp);
-  });
-  yield* Effect.acquireRelease(Effect.succeed(unsubscribeSettings), (unsubscribe) =>
-    Effect.sync(() => {
-      unsubscribe();
-    }),
-  );
-
-  const envMcpRoleProfile = parseSapAdeMcpRoleProfile(env.SAP_ADE_MCP_ROLE_PROFILE) ?? undefined;
-  const configuredMcpRoleProfile =
-    options.mcpRoleProfile !== undefined
-      ? resolveSapAdeMcpRoleProfile(options.mcpRoleProfile)
-      : envMcpRoleProfile;
   const effectiveRoleProfile = (): SapAdeMcpRoleProfile =>
-    configuredMcpRoleProfile ?? settings.values.mcpRoleProfile;
-
-  const sidecar = resolveSapAdeSidecar({
-    platform,
-    arch,
-    env,
-    configuredPath: settings.values.executable,
-    ...(host.resourcesPath === undefined ? {} : { resourcesPath: host.resourcesPath }),
-  });
-  const adapterBinDir = adapterBinDirFor(sidecar, platform, arch, settings.values.executable);
-  const initialSpillThresholdBytes = resolveRuntimeSpillThreshold(
-    options.mcpSpillThresholdBytes,
-    settings.values.mcpSpillThresholdBytes,
-    env,
-  );
-  const coreConfig: Partial<CorePathsConfig> = {
-    ...(adapterBinDir === undefined ? {} : { adapterBinDir }),
-    mcpRoleProfile: effectiveRoleProfile(),
-    contextSpillThresholdBytes: initialSpillThresholdBytes,
-  };
-
-  const core = yield* Effect.acquireRelease(
-    Effect.gen(function* () {
-      const created = factory({
-        ports: { storage, secrets, settings, workspace, ui: ui.port, events, editor },
-        config: coreConfig,
-        ...(options.auditSinks === undefined ? {} : { auditSinks: options.auditSinks }),
-      });
-      yield* Effect.promise(() => Promise.resolve(created.ready));
-      return created;
-    }),
-    (created) => Effect.promise(() => created.dispose()),
-  );
-
-  if (!ui.handlers.has("sap.diff.readSnapshot")) {
-    ui.port.handleRpc("sap.diff.readSnapshot", async (input) => {
-      const params = isPlainRecord(input) ? input : {};
-      const workspaceId = typeof params.workspaceId === "string" ? params.workspaceId : undefined;
-      const reference =
-        typeof params.token === "string"
-          ? params.token
-          : typeof params.viewId === "string"
-            ? params.viewId
-            : undefined;
-      if (workspaceId === undefined || reference === undefined) {
-        return { error: "A workspace and snapshot token are required." };
-      }
-      const record = editor.findView(workspaceId, reference);
-      if (record === undefined) {
-        return { error: "The SAP ADE snapshot is no longer open." };
-      }
-      return {
-        data: {
-          rawText: record.rawText,
-          contentBytes: record.contentBytes,
-          contentDigest: record.contentDigest,
-          document: record.document,
-        },
-      };
-    });
-  }
-
-  if (!ui.handlers.has("sap.bindings.summary")) {
-    ui.port.handleRpc("sap.bindings.summary", async () => {
-      const data = await collectSapBindingsSummary({ workspace, settings, storage });
-      return { data };
-    });
-  }
-
-  if (!ui.handlers.has("sap.taskClose.postToJira")) {
-    ui.port.handleRpc("sap.taskClose.postToJira", async (input) => {
-      const params = isPlainRecord(input) ? input : {};
-      if (params.confirmed !== true) {
-        return {
-          error:
-            "Отправка итога в Jira требует явного подтверждения разработчика (confirmed: true).",
-        };
-      }
-      const workspaceId = typeof params.workspaceId === "string" ? params.workspaceId.trim() : "";
-      if (workspaceId.length === 0) {
-        return { error: "Укажите worktree для отправки итога в Jira." };
-      }
-      const rawJiraKey = typeof params.jiraKey === "string" ? params.jiraKey.trim() : "";
-      if (!/^[A-Z][A-Z0-9]+-\d+$/i.test(rawJiraKey)) {
-        return { error: "Укажите корректный ключ задачи Jira, например LT-1234." };
-      }
-      const jiraKey = rawJiraKey.toUpperCase();
-      const markdown = typeof params.markdown === "string" ? params.markdown.trim() : "";
-      if (markdown.length === 0) {
-        return { error: "Текст итога для отправки в Jira не может быть пустым." };
-      }
-      if (host.postTaskCloseToJira === undefined) {
-        return { error: "Интеграция Jira не настроена для этого проекта." };
-      }
-
-      const { workspaces } = await workspace.listWorkspaces();
-      const canonicalRequested = canonicalWorkspacePath(workspaceId);
-      const ws = workspaces.find(
-        (candidate) =>
-          candidate.id === workspaceId ||
-          (candidate.path !== undefined &&
-            canonicalWorkspacePath(candidate.path) === canonicalRequested),
-      );
-      const resolvedWorkspaceId = ws?.id ?? workspaceId;
-
-      const caller = sapAdeRpcCallerStore.getStore()?.caller;
-      const focused = await workspace.readFocusedContext();
-      if (focused === null || focused.workspaceId !== resolvedWorkspaceId) {
-        return {
-          error: "Откройте нужное worktree и повторите отправку итога в Jira.",
-        };
-      }
-      const verifiedThreadId =
-        typeof caller?.threadId === "string" && caller.threadId.trim().length > 0
-          ? (caller.threadId.trim() as ThreadId)
-          : undefined;
-
-      const outcomeId = NodeCrypto.createHash("sha256")
-        .update(JSON.stringify(resolvedWorkspaceId))
-        .digest("hex");
-      let verifiedMarkdown: string | undefined;
-      if (ui.handlers.has("sap.taskClose.get")) {
-        const receiptResult = await ui.invoke(
-          "sap.taskClose.get",
-          { id: outcomeId },
-          {
-            caller: {
-              surface: "panel",
-              contributionId: "sap",
-              workspaceId: resolvedWorkspaceId,
-            },
-          },
-        );
-        if (
-          receiptResult.error === undefined &&
-          isPlainRecord(receiptResult.data) &&
-          typeof receiptResult.data.markdown === "string" &&
-          receiptResult.data.markdown.trim().length > 0
-        ) {
-          verifiedMarkdown = receiptResult.data.markdown.trim();
-        }
-      } else {
-        const storedOutcome = await storage.get(`sap-task-outcome-${outcomeId}`);
-        if (
-          isPlainRecord(storedOutcome) &&
-          typeof storedOutcome.markdown === "string" &&
-          storedOutcome.markdown.trim().length > 0
-        ) {
-          verifiedMarkdown = storedOutcome.markdown.trim();
-        }
-      }
-      if (verifiedMarkdown === undefined) {
-        return { error: "Для этого worktree нет подтверждённого итога SAP-задачи." };
-      }
-      if (markdown !== verifiedMarkdown) {
-        return {
-          error: "Текст итога не совпадает с подтверждённой квитанцией SAP-задачи.",
-        };
-      }
-
-      try {
-        const result = await Effect.runPromiseWith(effectContext)(
-          host.postTaskCloseToJira({
-            ...(verifiedThreadId === undefined ? {} : { threadId: verifiedThreadId }),
-            ...(ws?.projectId === undefined ? {} : { projectId: ws.projectId as ProjectId }),
-            ...(ws?.path === undefined ? {} : { worktreePath: ws.path }),
-            jiraKey,
-            markdown: verifiedMarkdown,
-          }),
-        );
-        return { data: result };
-      } catch (error) {
-        return {
-          error: redactSapSecrets(
-            error instanceof Error ? error.message : "Не удалось отправить итог в Jira.",
-          ),
-        };
-      }
-    });
-  }
+    configuredMcpRoleProfile ?? settings?.values.mcpRoleProfile ?? goMcpRoleProfile ?? "full";
 
   const bridgeToken = NodeCrypto.randomBytes(32).toString("base64url");
   const bridgeScriptPath = NodePath.join(sapDirectory, SAP_ADE_MCP_STDIO_BRIDGE_FILE_NAME);
@@ -619,23 +927,28 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
     };
   };
   const bridge: SapAdeMcpBridgeDescriptor = buildBridge();
+  const settingsForBridge = settings;
   yield* Effect.acquireRelease(
     Effect.sync(() => {
       registerActiveSapAdeMcpBridge(bridge);
-      const unsubscribeProfile = settings.onDidChange(({ key }) => {
+      if (settingsForBridge === undefined) return undefined;
+      return settingsForBridge.onDidChange(({ key }) => {
         if (key === "mcpRoleProfile") registerActiveSapAdeMcpBridge(buildBridge());
       });
-      return unsubscribeProfile;
     }),
     (unsubscribeProfile) =>
       Effect.sync(() => {
-        unsubscribeProfile();
+        unsubscribeProfile?.();
         registerActiveSapAdeMcpBridge(undefined);
       }),
   );
 
   const runtime: SapAdeRuntime = {
-    core,
+    engine,
+    ...(core === undefined ? {} : { core }),
+    ...(goHost === undefined ? {} : { goHost }),
+    rpcPolicy,
+    ...(mcpTools === undefined ? {} : { mcpTools }),
     host,
     bridge,
     bridgeToken,
@@ -643,13 +956,14 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
     ui,
     editor,
     events,
-    settings,
+    ...(settings === undefined ? {} : { settings }),
     secrets,
-    storage,
+    ...(storage === undefined ? {} : { storage }),
     workspace,
     sidecar,
     env,
     ...(configuredMcpRoleProfile === undefined ? {} : { mcpRoleProfile: configuredMcpRoleProfile }),
+    ...(goMcpRoleProfile === undefined ? {} : { goMcpRoleProfile }),
     ...(options.mcpSpillThresholdBytes === undefined
       ? {}
       : { mcpSpillThresholdBytes: options.mcpSpillThresholdBytes }),
@@ -670,13 +984,7 @@ const insufficientScope = (): SapAdeRpcResponse<never> => ({
   requiredScope: SAP_ADE_REQUIRED_OPERATE_SCOPE,
 });
 
-const isStatefulReviewRpc = (method: string): boolean =>
-  method.startsWith("sap.diff.") ||
-  method.startsWith("sap.agent.") ||
-  method.startsWith("sap.publish.") ||
-  method.startsWith("sap.source.");
-
-const rpcEnvelope = (method: string, outcome: SapAdeRpcOutcome): SapAdeRpcResponse => {
+const rpcEnvelope = (isStateful: boolean, outcome: SapAdeRpcOutcome): SapAdeRpcResponse => {
   if (outcome.error !== undefined) {
     return {
       ok: false,
@@ -685,7 +993,7 @@ const rpcEnvelope = (method: string, outcome: SapAdeRpcOutcome): SapAdeRpcRespon
       ...(outcome.reviewState === undefined ? {} : { reviewState: outcome.reviewState }),
     };
   }
-  if (isStatefulReviewRpc(method) && isPlainRecord(outcome.data)) {
+  if (isStateful && isPlainRecord(outcome.data)) {
     const state = outcome.data.state;
     if (state === "unknown" || state === "stale") {
       const message =
@@ -861,6 +1169,7 @@ const persistTransportMeta = async (
   trkorr: string,
   entry: SapAdeTransportMetaEntry,
 ): Promise<void> => {
+  if (runtime.storage === undefined) return;
   const key = transportMetaKey(workspaceId);
   const existing = await runtime.storage.get(key).catch(() => undefined);
   const record: Record<string, unknown> = isPlainRecord(existing) ? { ...existing } : {};
@@ -884,42 +1193,94 @@ const invokeSapAdeRpc = async (
 ): Promise<SapAdeRpcOutcome> => {
   const params = isPlainRecord(rawParams) ? rawParams : {};
 
-  if (method === "sap.transportOptions") {
-    const profileId = typeof params.profileId === "string" ? params.profileId.trim() : "";
-    const workspaceId = typeof params.workspaceId === "string" ? params.workspaceId.trim() : "";
-    if (profileId.length > 0 && workspaceId.length === 0) {
-      const status =
-        params.status === "R"
-          ? "R"
-          : params.status === "D" || params.status === undefined
-            ? "D"
-            : null;
-      if (status === null) {
-        return { error: "Выберите статус транспорта." };
-      }
-      try {
-        const data = await listTransportsForProfile(
-          {
-            settings: runtime.settings,
-            storage: runtime.storage,
-            secrets: runtime.secrets,
-            sidecar: runtime.sidecar,
-          },
-          { profileId, status, signal },
-        );
-        return { data };
-      } catch (error) {
-        return {
-          error: redactSapSecrets(
-            error instanceof Error ? error.message : "Не удалось загрузить список транспортов SAP.",
-          ),
-        };
+  let outcome: SapAdeRpcOutcome;
+  if (runtime.engine === "go" && runtime.goHost !== undefined) {
+    if (method === "sap.taskClose.postToJira") {
+      return await handleTaskClosePostToJira(
+        {
+          host: runtime.host,
+          workspace: runtime.workspace,
+          ui: runtime.ui,
+          goHost: runtime.goHost,
+        },
+        rawParams,
+        signal,
+      );
+    }
+    try {
+      const response = await runtime.goHost.rpcCall(method, rawParams, caller, signal);
+      outcome = response.ok
+        ? { data: response.data }
+        : {
+            error: redactSapSecrets(response.error),
+            ...(response.reviewState === undefined ? {} : { reviewState: response.reviewState }),
+          };
+    } catch (error) {
+      return {
+        error: redactSapSecrets(
+          error instanceof Error ? error.message : "SAP ADE Go host request failed.",
+        ),
+      };
+    }
+  } else {
+    if (
+      method === "sap.transportOptions" &&
+      runtime.settings !== undefined &&
+      runtime.storage !== undefined
+    ) {
+      const profileId = typeof params.profileId === "string" ? params.profileId.trim() : "";
+      const workspaceId = typeof params.workspaceId === "string" ? params.workspaceId.trim() : "";
+      if (profileId.length > 0 && workspaceId.length === 0) {
+        const status =
+          params.status === "R"
+            ? "R"
+            : params.status === "D" || params.status === undefined
+              ? "D"
+              : null;
+        if (status === null) {
+          return { error: "Выберите статус транспорта." };
+        }
+        try {
+          const data = await listTransportsForProfile(
+            {
+              settings: runtime.settings,
+              storage: runtime.storage,
+              secrets: runtime.secrets,
+              sidecar: runtime.sidecar,
+            },
+            { profileId, status, signal },
+          );
+          return { data };
+        } catch (error) {
+          return {
+            error: redactSapSecrets(
+              error instanceof Error
+                ? error.message
+                : "Не удалось загрузить список транспортов SAP.",
+            ),
+          };
+        }
       }
     }
+
+    outcome = await runtime.ui.invoke(method, rawParams, { caller, signal });
   }
 
-  const outcome = await runtime.ui.invoke(method, rawParams, { caller, signal });
   if (outcome.error !== undefined) return outcome;
+
+  if (runtime.engine === "go" && method === "sap.settingsSetAgentMcp") {
+    const data = isPlainRecord(outcome.data) ? outcome.data : undefined;
+    const enabled =
+      typeof params.enabled === "boolean"
+        ? params.enabled
+        : typeof data?.agentMcp === "boolean"
+          ? data.agentMcp
+          : undefined;
+    if (enabled !== undefined) {
+      setSapAdeMcpEnabled(enabled);
+    }
+    return outcome;
+  }
 
   if (method === "sap.create") {
     const data = isPlainRecord(outcome.data) ? outcome.data : {};
@@ -1103,7 +1464,7 @@ const rpcRoute = (runtime: SapAdeRuntime) =>
       }
       const client = auth.value;
       const canOperate = client.scopes.has(AuthOrchestrationOperateScope);
-      const access = classifySapAdeRpc(method);
+      const access = runtime.rpcPolicy.classify(method);
       if (access === "unknown") {
         return jsonResponse(
           {
@@ -1115,7 +1476,7 @@ const rpcRoute = (runtime: SapAdeRuntime) =>
         );
       }
       const isMutating = access === "operate";
-      if (isMutating && !canOperate && !SAP_ADE_READ_ONLY_RPC_METHODS.has(method)) {
+      if (isMutating && !canOperate) {
         return HttpServerResponse.jsonUnsafe(insufficientScope(), {
           status: 403,
           headers: { "cache-control": "no-store" },
@@ -1187,9 +1548,10 @@ const rpcRoute = (runtime: SapAdeRuntime) =>
         ),
       );
 
-      const envelope = rpcEnvelope(method, result);
+      const isStateful = runtime.rpcPolicy.isStateful(method);
+      const envelope = rpcEnvelope(isStateful, result);
       const statefulError =
-        isStatefulReviewRpc(method) && isPlainRecord(result.data) && result.data.state === "error";
+        isStateful && isPlainRecord(result.data) && result.data.state === "error";
       if (envelope.ok && !statefulError) {
         for (const event of deferredEditorEvents) {
           publishTo(runtime.pubsub, event.topic, event.payload);
@@ -1354,14 +1716,12 @@ const mcpResultContent = (value: unknown, isError = false): Record<string, unkno
 };
 
 const resolveMcpToolCatalog = async (
-  runtime: SapAdeRuntime,
+  core: SapAdeCoreInstance,
   scope: unknown,
   roleProfile: SapAdeMcpRoleProfile,
 ): Promise<ReadonlyArray<{ readonly name: string }>> => {
-  if (runtime.core.agentMcp.listTools !== undefined) {
-    const tools = await runtime.core.agentMcp.listTools(
-      roleProfile === "full" ? scope : { roleProfile },
-    );
+  if (core.agentMcp.listTools !== undefined) {
+    const tools = await core.agentMcp.listTools(roleProfile === "full" ? scope : { roleProfile });
     if (tools.length > 0) return tools as ReadonlyArray<{ readonly name: string }>;
   }
   const vendorTools = await loadSapAdeAgentToolCatalog(roleProfile).catch(() => null);
@@ -1372,7 +1732,11 @@ const resolveRequestMcpRoleProfile = (
   runtime: SapAdeRuntime,
   identity: SapAdeMcpIdentity,
 ): SapAdeMcpRoleProfile =>
-  identity.roleProfile ?? runtime.mcpRoleProfile ?? runtime.settings.values.mcpRoleProfile;
+  identity.roleProfile ??
+  runtime.mcpRoleProfile ??
+  runtime.settings?.values.mcpRoleProfile ??
+  runtime.goMcpRoleProfile ??
+  "full";
 
 const dispatchMcp = async (
   runtime: SapAdeRuntime,
@@ -1384,19 +1748,80 @@ const dispatchMcp = async (
   if (typeof message.method !== "string") {
     return isNotification ? null : jsonRpcError(message.id, -32600, "Invalid Request");
   }
-  if (isNotification) return null;
 
   const activeProfile = resolveRequestMcpRoleProfile(runtime, identity);
-  const scope = await runtime.core.agentMcp.open(
+
+  if (runtime.engine === "go" && runtime.goHost !== undefined) {
+    if (message.method === "tools/call" && activeProfile !== "full") {
+      const params = isPlainRecord(message.params) ? message.params : {};
+      if (typeof params.name !== "string") {
+        return isNotification
+          ? null
+          : jsonRpcError(message.id, -32602, "tools/call requires a tool name.");
+      }
+      if (!isSapAdeToolAllowedInCatalog(params.name, runtime.mcpTools ?? [], activeProfile)) {
+        return isNotification
+          ? null
+          : jsonRpcError(
+              message.id,
+              -32602,
+              `Tool "${params.name}" is not available in the "${activeProfile}" MCP profile.`,
+            );
+      }
+    }
+    const mcpIdentity: GoHostMcpIdentity = {
+      worktreeRoot: identity.worktreeRoot,
+      ...(identity.threadId === undefined ? {} : { threadId: identity.threadId }),
+      ...(activeProfile === "full" ? {} : { roleProfile: activeProfile }),
+    };
+    const result = await runtime.goHost.mcpRequest(
+      mcpIdentity,
+      message as Record<string, unknown>,
+      cancellationSignal,
+    );
+    if (result.response === null || result.response === undefined) {
+      return null;
+    }
+    if (
+      message.method === "tools/list" &&
+      activeProfile !== "full" &&
+      isPlainRecord(result.response) &&
+      isPlainRecord(result.response.result) &&
+      Array.isArray(result.response.result.tools)
+    ) {
+      const tools = result.response.result.tools.filter(
+        (entry): entry is SapAdeAgentToolDefinition =>
+          isPlainRecord(entry) && typeof entry.name === "string",
+      );
+      return {
+        ...result.response,
+        result: {
+          ...result.response.result,
+          tools: filterSapAdeAgentToolsForCatalog(tools, activeProfile),
+        },
+      };
+    }
+    return result.response;
+  }
+
+  if (isNotification) return null;
+
+  const core = runtime.core;
+  const settings = runtime.settings;
+  if (core === undefined || settings === undefined) {
+    return jsonRpcError(message.id, -32603, "SAP ADE runtime is not initialized.");
+  }
+
+  const scope = await core.agentMcp.open(
     identity.worktreeRoot,
     identity.threadId === undefined ? undefined : { threadId: identity.threadId },
   );
-  const timeoutMs = await runtime.core.agentMcp.timeoutMs(scope);
+  const timeoutMs = await core.agentMcp.timeoutMs(scope);
   const signal =
     Number.isFinite(timeoutMs) && timeoutMs > 0
       ? AbortSignal.any([cancellationSignal, AbortSignal.timeout(Math.floor(timeoutMs))])
       : cancellationSignal;
-  const coreWithJsonRpc = runtime.core as SapAdeCoreInstance & {
+  const coreWithJsonRpc = core as SapAdeCoreInstance & {
     readonly agentMcp?: {
       readonly handleJsonRpc?: (
         scope: unknown,
@@ -1423,7 +1848,7 @@ const dispatchMcp = async (
     case "ping":
       return jsonRpcResult(message.id, {});
     case "tools/list": {
-      const tools = await resolveMcpToolCatalog(runtime, scope, activeProfile);
+      const tools = await resolveMcpToolCatalog(core, scope, activeProfile);
       return jsonRpcResult(message.id, { tools: filterSapAdeAgentTools(tools, activeProfile) });
     }
     case "tools/call": {
@@ -1443,10 +1868,10 @@ const dispatchMcp = async (
       }
       const input = isPlainRecord(params.arguments) ? params.arguments : {};
       try {
-        const rawValue = await runtime.core.agentMcp.call(scope, params.name, input, signal);
+        const rawValue = await core.agentMcp.call(scope, params.name, input, signal);
         const thresholdBytes = resolveRuntimeSpillThreshold(
           runtime.mcpSpillThresholdBytes,
-          runtime.settings.values.mcpSpillThresholdBytes,
+          settings.values.mcpSpillThresholdBytes,
           runtime.env,
         );
         const spilled = await spillSapAdeMcpPayload({
