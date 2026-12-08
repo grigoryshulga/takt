@@ -5,6 +5,35 @@ export const UPSTREAM_LINE_BUDGET = 55;
 
 export const GENERATED_FILES = new Set(["pnpm-lock.yaml", "apps/web/src/routeTree.gen.ts"]);
 
+// Explicitly approved upstream backports and fork tooling outside the SAP ADE runtime seam.
+export const EXEMPT_UPSTREAM_FILES = new Map([
+  [
+    "apps/mobile-nitro/src/features/settings/SourceControlScreens.tsx",
+    "upstream #43107 Jira DC backport",
+  ],
+  [
+    "apps/mobile/src/features/settings/components/IssueTrackerSection.tsx",
+    "upstream #43107 Jira DC backport",
+  ],
+  ["apps/server/src/issue/IssueTrackerConnections.test.ts", "upstream #43107 Jira DC backport"],
+  ["apps/server/src/issue/IssueTrackerConnections.ts", "upstream #43107 Jira DC backport"],
+  ["apps/web/src/components/settings/IssueTrackerSettings.tsx", "upstream #43107 Jira DC backport"],
+  ["docs/user/source-control.md", "upstream #43107 Jira DC backport"],
+  ["packages/contracts/src/issue.ts", "upstream #43107 Jira DC backport"],
+  ["packages/issue-tracker-jira/src/server/JiraApi.ts", "upstream #43107 Jira DC backport"],
+  [
+    "packages/issue-tracker-jira/src/server/JiraIssueTracker.test.ts",
+    "upstream #43107 Jira DC backport",
+  ],
+  [
+    "packages/issue-tracker-jira/src/server/JiraIssueTracker.ts",
+    "upstream #43107 Jira DC backport",
+  ],
+  ["scripts/build-desktop-artifact.ts", "fork GitLab GPR auto-updater"],
+  ["scripts/build-desktop-artifact.test.ts", "fork GitLab GPR auto-updater tests"],
+  ["t3.json", "fork SAP ADE workspace actions"],
+]);
+
 export const RED_ZONE = new Set([
   "apps/server/src/ws.ts",
   "packages/contracts/src/rpc.ts",
