@@ -339,7 +339,7 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
     ]);
 
     const slice = useSapStore.getState().byWorkspaceId["ws-1"];
-    expect(slice?.activeSurface).toBe("table");
+    expect(slice?.activeSurface).toBe("worktree");
     expect(slice?.activeTable?.tableName).toBe("VBAK");
     expect(slice?.activeTable?.viewId).toBe("view-vbak-1");
     expect((slice?.activeTable as unknown as { where?: string })?.where).toBe("AUART = 'OR'");
@@ -437,7 +437,7 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
 
     await dispatchSapLink(parseSapUri("sap://fm//SCWM/PACK_READ")!, ctx);
     let slice = useSapStore.getState().byWorkspaceId["ws-core"];
-    expect(slice?.activeSurface).toBe("inspector");
+    expect(slice?.activeSurface).toBe("worktree");
     expect(slice?.activeInspector).toMatchObject({
       viewId: "view-fm-1",
       viewKind: "fm",
@@ -451,7 +451,7 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
 
     await dispatchSapLink(parseSapUri("sap://unit/CLAS/ZCL_ORDER")!, ctx);
     slice = useSapStore.getState().byWorkspaceId["ws-core"];
-    expect(slice?.activeSurface).toBe("inspector");
+    expect(slice?.activeSurface).toBe("worktree");
     expect(slice?.activeInspector).toMatchObject({
       viewId: "view-unit-1",
       viewKind: "unit",
@@ -462,7 +462,7 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
 
     await dispatchSapLink(parseSapUri("sap://object/CLAS/ZCL_ORDER")!, ctx);
     slice = useSapStore.getState().byWorkspaceId["ws-core"];
-    expect(slice?.activeSurface).toBe("inspector");
+    expect(slice?.activeSurface).toBe("worktree");
     expect(slice?.activeInspector).toMatchObject({
       viewId: "view-class-1",
       viewKind: "class",
@@ -472,7 +472,7 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
 
     await dispatchSapLink(parseSapUri("sap://where-used/CLAS/ZCL_ORDER")!, ctx);
     slice = useSapStore.getState().byWorkspaceId["ws-core"];
-    expect(slice?.activeSurface).toBe("inspector");
+    expect(slice?.activeSurface).toBe("worktree");
     expect(slice?.activeInspector).toMatchObject({
       viewId: "view-wu-1",
       viewKind: "whereUsed",
@@ -605,15 +605,19 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
     await dispatchSapLink(parseSapUri("sap://worktree/approvals")!, ctx);
     expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeTab).toBe("approvals");
 
-    await dispatchSapLink(parseSapUri("sap://search/ZSD_*")!, ctx);
-    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.activeSurface).toBe("repository");
-    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.repositoryInitialQuery).toBe("ZSD_*");
-
     await dispatchSapLink(parseSapUri("sap://object/CLAS/ZCL_ORDER?view=history")!, ctx);
+    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.activeSurface).toBe("history");
+    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.navStack.at(-1)?.surface).toBe(
+      "worktree",
+    );
     expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.historyTarget).toEqual({
       type: "CLAS",
       name: "ZCL_ORDER",
     });
+
+    await dispatchSapLink(parseSapUri("sap://search/ZSD_*")!, ctx);
+    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.activeSurface).toBe("repository");
+    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.repositoryInitialQuery).toBe("ZSD_*");
   });
 
   it("preserves sap:// hrefs through wordsHast and sanitizeChatHast", () => {

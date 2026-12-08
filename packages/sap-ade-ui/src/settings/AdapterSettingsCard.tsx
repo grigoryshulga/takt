@@ -47,14 +47,11 @@ export function AdapterSettingsCard({
   onFeedback,
 }: AdapterSettingsCardProps) {
   const [timeoutInput, setTimeoutInput] = useState(String(snapshot.timeoutSeconds));
-  const [executable, setExecutable] = useState(snapshot.adapterExecutable ?? "");
   const [busy, setBusy] = useState<"agent" | "adapter" | "detach" | null>(null);
   const [error, setError] = useState("");
   const [detachOpen, setDetachOpen] = useState(false);
   const timeoutProblem = adapterTimeoutError(timeoutInput);
-  const savedExecutable = snapshot.adapterExecutable ?? "";
-  const unchanged =
-    timeoutInput === String(snapshot.timeoutSeconds) && executable === savedExecutable;
+  const unchanged = timeoutInput === String(snapshot.timeoutSeconds);
   const sidecar = health?.goSidecar;
 
   const setAgentMcp = (enabled: boolean) => {
@@ -160,28 +157,6 @@ export function AdapterSettingsCard({
             />
           }
           title="MCP для агентов"
-        />
-
-        <SapSettingsRow
-          control={
-            <div className="w-full @min-[32rem]/sap-settings-row:w-72">
-              <SapInput
-                aria-label="Путь к Go-адаптеру"
-                className="font-mono"
-                disabled={busy !== null}
-                onChange={(event) => setExecutable(event.currentTarget.value)}
-                placeholder={sidecar?.executable ?? "/usr/local/bin/sap-ade-sidecar"}
-                size="compact"
-                value={executable}
-              />
-            </div>
-          }
-          description={
-            sidecar?.executable ? (
-              <span className="font-mono text-2xs">{sidecar.executable}</span>
-            ) : undefined
-          }
-          title="Исполняемый файл"
         />
 
         <SapSettingsRow

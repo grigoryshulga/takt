@@ -4,10 +4,10 @@ import type { DiffStats, PlanState, TargetProfile } from "../core/models";
 import { operationName, planOutcomes } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
-import { SapCard } from "../core/ui/SapCard";
 import { SapKeyValue } from "../core/ui/SapKeyValue";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { SapTooltip } from "../core/ui/SapTooltip";
+import { cn } from "../core/ui/cn";
 
 const stateVariant = {
   accent: "outline",
@@ -67,9 +67,9 @@ export interface MrApprovalCardProps {
 export function DiffStatsInline({ stats }: { readonly stats?: DiffStats | undefined }) {
   if (!stats || (stats.added === 0 && stats.deleted === 0)) return null;
   return (
-    <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-2xs tabular-nums">
-      <span className="text-success-foreground">+{stats.added}</span>
-      <span className="text-error-foreground">-{stats.deleted}</span>
+    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-muted/40 px-2 py-1 font-mono text-xs tabular-nums">
+      <span className="font-medium text-emerald-600 dark:text-emerald-400">+{stats.added}</span>
+      <span className="font-medium text-rose-600 dark:text-rose-400">-{stats.deleted}</span>
     </span>
   );
 }
@@ -114,14 +114,20 @@ export function MrApprovalCard({
     transportChip?.number && transportChip.number !== "$TMP" && transportChip.onOpen,
   );
   const subtitleText = description || (planName ? operationName(planName) : "");
+  const compactMetaPill = meta?.length === 1 ? meta[0] : undefined;
+  const multiRowMeta = meta && meta.length > 1 ? meta : undefined;
+  const hasPillRow = hasStats || hasTransport || Boolean(compactMetaPill);
 
   return (
-    <SapCard
-      className={`relative overflow-hidden bg-card/60 dark:bg-card ${
-        cardTone === "default" ? "border-border/60" : ""
-      } ${submitting ? "border-primary/40" : ""}`}
-      padding="sm"
-      tone={cardTone}
+    <div
+      className={cn(
+        "relative min-w-0 overflow-hidden rounded-2xl border border-border/60 bg-card/85 p-4 text-card-foreground shadow-xs transition-colors hover:border-border/80 dark:bg-card",
+        cardTone === "danger" && "border-error/36 border-l-2 border-l-error/70",
+        cardTone === "warning" && "border-warning/36 border-l-2 border-l-warning/70",
+        submitting && "border-primary/40",
+      )}
+      data-slot="sap-card"
+      data-tone={cardTone}
     >
       {submitting ? (
         <div className="sap-progress-track absolute top-0 right-0 left-0 h-0.5 bg-muted/60">
@@ -134,8 +140,8 @@ export function MrApprovalCard({
         </div>
       ) : null}
 
-      <div className="flex min-w-0 items-start justify-between gap-2">
-        <span className="min-w-0 truncate font-semibold text-foreground text-xs leading-5">
+      <div className="flex min-w-0 items-start justify-between gap-3">
+        <span className="min-w-0 font-semibold text-foreground text-sm leading-snug tracking-tight">
           {title}
         </span>
         {showTarget || showStateBadge || age ? (
@@ -154,48 +160,60 @@ export function MrApprovalCard({
       </div>
 
       {subtitleText ? (
-        <p className="mt-0.5 break-words text-muted-foreground text-xs leading-4.5">
+        <p className="mt-1.5 break-words text-muted-foreground text-xs leading-relaxed">
           {subtitleText}
         </p>
       ) : null}
 
-      {hasStats || hasTransport ? (
-        <div className="mt-1.5 flex min-w-0 flex-wrap items-center justify-between gap-1.5">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <DiffStatsInline stats={stats} />
-          </div>
+      {hasPillRow ? (
+        <div className="mt-3 flex min-w-0 flex-wrap items-center gap-2">
           {transportChip?.number ? (
             clickableTransport ? (
               <SapTooltip label={`Открыть запрос ${transportChip.number}`}>
                 <button
-                  className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded border border-border/60 bg-muted/50 px-1.5 font-mono text-2xs text-foreground transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border/60 bg-muted/40 px-2.5 py-1 font-mono text-foreground text-xs transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   onClick={transportChip.onOpen}
                   type="button"
                 >
-                  <PackageIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                  <PackageIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
                   <span>{transportChip.number}</span>
                 </button>
               </SapTooltip>
             ) : (
-              <SapBadge className="font-mono" size="sm" variant="outline">
-                {transportChip.number}
-              </SapBadge>
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border/60 bg-muted/40 px-2.5 py-1 font-mono text-foreground text-xs">
+                <PackageIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                <span>{transportChip.number}</span>
+              </span>
             )
+          ) : null}
+          <DiffStatsInline stats={stats} />
+          {compactMetaPill ? (
+            <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-border/50 bg-muted/35 px-2.5 py-1 text-xs">
+              <span className="shrink-0 text-muted-foreground">{compactMetaPill.label}:</span>
+              <span
+                className={cn(
+                  "min-w-0 truncate text-foreground",
+                  compactMetaPill.mono ? "font-mono" : "font-medium",
+                )}
+              >
+                {compactMetaPill.value}
+              </span>
+            </span>
           ) : null}
         </div>
       ) : null}
 
       {submitting ? (
-        <div className="mt-2 flex items-center gap-1.5 rounded-md border border-border/50 bg-muted/30 px-2 py-1.5 text-2xs">
-          <LoaderCircleIcon aria-hidden className="size-3.5 shrink-0 animate-spin text-primary" />
+        <div className="mt-3 flex items-center gap-2.5 rounded-xl border border-primary/25 bg-primary/5 px-3 py-2.5 text-xs">
+          <LoaderCircleIcon aria-hidden className="size-4 shrink-0 animate-spin text-primary" />
           <div className="min-w-0 flex-1">
             <div className="truncate font-medium text-foreground">{submitting.label}</div>
             {submitting.detail ? (
-              <div className="truncate text-muted-foreground">{submitting.detail}</div>
+              <div className="truncate text-2xs text-muted-foreground">{submitting.detail}</div>
             ) : null}
           </div>
           {submitting.pct !== undefined ? (
-            <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+            <span className="shrink-0 font-mono text-muted-foreground text-xs tabular-nums">
               {Math.round(submitting.pct)}%
             </span>
           ) : null}
@@ -203,24 +221,24 @@ export function MrApprovalCard({
       ) : null}
 
       {orphaned ? (
-        <p className="mt-1.5 text-2xs text-warning-foreground">
+        <p className="mt-2.5 text-2xs text-warning-foreground">
           Исходное worktree удалено
           {orphanedWorkspaceId ? `: ${orphanedWorkspaceId}` : ""}
         </p>
       ) : null}
       {orphaned && !routeProven ? (
-        <SapAlert className="mt-1.5" tone="warning">
+        <SapAlert className="mt-2.5" tone="warning">
           Выберите исходный профиль SAP для подтверждения шлюза.
         </SapAlert>
       ) : null}
-      {meta?.length ? <SapKeyValue className="mt-1.5" dense items={meta} /> : null}
-      {children ? <div className="mt-2 flex flex-col gap-1.5">{children}</div> : null}
-      {footer ? <div className="mt-1.5">{footer}</div> : null}
+      {multiRowMeta ? <SapKeyValue className="mt-2.5" items={multiRowMeta} /> : null}
+      {children ? <div className="mt-3 flex flex-col gap-2">{children}</div> : null}
+      {footer ? <div className="mt-2.5">{footer}</div> : null}
       {actions ? (
-        <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5 border-border/50 border-t pt-2">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-border/50 border-t pt-3">
           {actions}
         </div>
       ) : null}
-    </SapCard>
+    </div>
   );
 }

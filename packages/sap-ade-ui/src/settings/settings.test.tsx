@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { SapSecretProtection, SapSettingsSnapshot } from "../core/sapRpcTypes";
 import { createSapApiClient } from "../core/sapApiClient";
 import type { SettingsEditor } from "../core/models";
-import { validAdapterTimeout } from "./AdapterSettingsCard";
+import { AdapterSettingsCard, validAdapterTimeout } from "./AdapterSettingsCard";
 import {
   SecretProtectionBanner,
   credentialStoragePolicy,
@@ -89,6 +89,16 @@ describe("adapter timeout", () => {
     expect(validAdapterTimeout("1")).toBe(true);
     expect(validAdapterTimeout("300")).toBe(true);
     expect(validAdapterTimeout("301")).toBe(false);
+  });
+
+  it("renders adapter controls without the executable path field", () => {
+    const client = createSapApiClient({ environmentId: "test", httpBaseUrl: "https://t3.example" });
+    const html = renderToStaticMarkup(
+      <AdapterSettingsCard client={client} health={null} onSnapshot={noop} snapshot={snapshot} />,
+    );
+    expect(html).toContain("MCP для агентов");
+    expect(html).toContain("Таймаут запросов SAP");
+    expect(html).not.toContain("Исполняемый файл");
   });
 });
 

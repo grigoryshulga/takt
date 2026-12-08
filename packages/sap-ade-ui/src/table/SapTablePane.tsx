@@ -99,7 +99,7 @@ interface TableSessionProps extends SapTablePaneProps {
   readonly document: TableViewDocument;
 }
 
-function TableSession({ workspaceId, client, document }: TableSessionProps) {
+function TableSession({ workspaceId, client, nav, document }: TableSessionProps) {
   const [snapshot, setSnapshot] = useState<TableViewDocument>(document);
   const [mode, setMode] = useState<TableMode>(initialMode(document));
   const [columns, setColumns] = useState<readonly string[]>(initialColumns(document));
@@ -179,7 +179,12 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
       setLimit(requestedLimit);
       setSelected(null);
       if (tooLargeHint(merged.snapshot)) {
-        setNotice("Ответ SAP слишком велик. Ограничьте поля или строки выборки.");
+        const message = "Ответ SAP слишком велик. Ограничьте поля или строки выборки.";
+        if (nav.notify) {
+          nav.notify({ title: "Выборка ограничена", body: message, tone: "warning" });
+        } else {
+          setNotice(message);
+        }
       }
     } catch (cause) {
       if (current.signal.aborted) return;
@@ -209,7 +214,11 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
   function keysOnly() {
     const keys = keyFieldNames(snapshot).slice(0, 8);
     if (keys.length === 0) {
-      setNotice("У таблицы нет ключевых полей.");
+      if (nav.notify) {
+        nav.notify({ title: "Таблица SAP", body: "У таблицы нет ключевых полей.", tone: "info" });
+      } else {
+        setNotice("У таблицы нет ключевых полей.");
+      }
       return;
     }
     setColumns(keys);
@@ -258,21 +267,7 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-border/60 border-b bg-background px-2.5 py-1.5">
-        <span className="min-w-0 truncate font-mono font-semibold text-xs">
-          {snapshot.title || snapshot.tableName}
-        </span>
-        {snapshot.kind && snapshot.kind !== "table" && snapshot.kind !== "structure" ? (
-          <SapBadge size="sm" variant="outline">
-            {describeKind(snapshot.kind ?? snapshot.mode)}
-          </SapBadge>
-        ) : null}
-        {snapshot.description ? (
-          <span className="hidden min-w-0 max-w-44 truncate text-muted-foreground text-2xs sm:inline">
-            {snapshot.description}
-          </span>
-        ) : null}
-
+      <div className="flex shrink-0 flex-wrap items-center gap-2.5 border-border/60 border-b bg-muted/20 px-5 py-2.5">
         <div
           aria-label="Режим таблицы SAP"
           className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-input/40 p-0.5"
@@ -281,7 +276,7 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
           {structureOnly ? null : (
             <button
               aria-selected={effectiveMode === "data"}
-              className={`inline-flex h-6 cursor-pointer items-center rounded-md px-2 font-medium text-2xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+              className={`inline-flex h-6 cursor-pointer items-center rounded-md px-2.5 font-medium text-2xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
                 effectiveMode === "data"
                   ? "bg-background text-foreground shadow-xs/10 dark:bg-input/72"
                   : "text-muted-foreground hover:text-foreground"
@@ -298,7 +293,7 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
           )}
           <button
             aria-selected={effectiveMode === "struct"}
-            className={`inline-flex h-6 cursor-pointer items-center rounded-md px-2 font-medium text-2xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+            className={`inline-flex h-6 cursor-pointer items-center rounded-md px-2.5 font-medium text-2xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
               effectiveMode === "struct"
                 ? "bg-background text-foreground shadow-xs/10 dark:bg-input/72"
                 : "text-muted-foreground hover:text-foreground"
@@ -314,7 +309,16 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
           </button>
         </div>
 
-        <div className="ml-auto flex shrink-0 flex-wrap items-center gap-1">
+        <span className="min-w-0 truncate font-mono text-muted-foreground text-xs">
+          {snapshot.title || snapshot.tableName}
+        </span>
+        {snapshot.kind && snapshot.kind !== "table" && snapshot.kind !== "structure" ? (
+          <SapBadge size="sm" variant="outline">
+            {describeKind(snapshot.kind ?? snapshot.mode)}
+          </SapBadge>
+        ) : null}
+
+        <div className="ml-auto flex shrink-0 flex-wrap items-center gap-1.5">
           {effectiveMode === "struct" ? null : (
             <>
               <SapButton onClick={keysOnly} size="xs" variant="ghost">
@@ -346,12 +350,12 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
         </div>
       </div>
 
-      <div className="flex shrink-0 flex-col gap-1.5 border-border/60 border-b bg-muted/20 px-2.5 py-1.5">
+      <div className="flex shrink-0 flex-col gap-2 border-border/60 border-b bg-background px-5 py-2.5">
         {effectiveMode === "data" ? (
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <SapInput
               aria-label="WHERE условие"
-              className="h-7 min-w-0 flex-1 rounded-md font-mono text-xs sm:h-7"
+              className="h-8 min-w-0 flex-1 rounded-md font-mono text-xs sm:h-8"
               onChange={(event) => setWhere(event.currentTarget.value)}
               onKeyDown={(event) => {
                 if (event.key !== "Enter") return;
@@ -375,7 +379,7 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
             <SapButton
               disabled={pending}
               onClick={() => void runQuery()}
-              size="sm"
+              size="default"
               variant="default"
             >
               Выполнить
@@ -383,10 +387,10 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
           </div>
         ) : null}
 
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex min-w-0 items-center gap-2">
           <SapSearchInput
             aria-label={effectiveMode === "struct" ? "Фильтр полей" : "Фильтр строк"}
-            className="h-7 rounded-md text-xs sm:h-7"
+            className="h-8 rounded-md text-xs sm:h-8"
             onChange={(event) => setFilter(event.currentTarget.value)}
             placeholder={effectiveMode === "struct" ? "Фильтр полей" : "Фильтр строк"}
             value={filter}
@@ -395,7 +399,7 @@ function TableSession({ workspaceId, client, document }: TableSessionProps) {
       </div>
 
       {tooLargeHint(snapshot) || notice || error || pending ? (
-        <div className="flex shrink-0 flex-col gap-1.5 px-2.5 pt-2">
+        <div className="flex shrink-0 flex-col gap-2 px-5 pt-3">
           {tooLargeHint(snapshot) ? (
             <SapAlert title="Выборка ограничена" tone="warning">
               Ответ SAP слишком велик. Ограничьте список столбцов или лимит строк.

@@ -97,7 +97,7 @@ export function SapSwitch({
         disabled={disabled}
         onCheckedChange={onCheckedChange}
       >
-        <SwitchPrimitive.Thumb className="pointer-events-none block size-4 rounded-full bg-background shadow-sm/5 transition-transform duration-150 dark:data-unchecked:bg-muted-foreground data-checked:translate-x-4 sm:size-3.5 sm:data-checked:translate-x-3.5" />
+        <SwitchPrimitive.Thumb className="pointer-events-none block size-4 shrink-0 rounded-full bg-background shadow-xs transition-[translate,background-color] duration-150 data-checked:translate-x-4 data-checked:bg-primary-foreground dark:data-unchecked:bg-muted-foreground dark:data-checked:bg-white sm:size-3.5 sm:data-checked:translate-x-3.5" />
       </SwitchPrimitive.Root>
       {label || description ? (
         <span className="min-w-0">

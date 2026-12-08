@@ -161,7 +161,7 @@ describe("SapSidebarThreadBadge & SapSidebarHoverRowsContent", () => {
       />,
     );
     expect(devHtml).toContain("bg-success");
-    expect(devHtml).toContain("S4D/100");
+    expect(devHtml).toContain("S4D Dev");
     expect(devHtml).toContain("S4DK900142");
     expect(devHtml).toContain("text-success-foreground");
     expect(devHtml).toContain("+1");
@@ -197,6 +197,7 @@ describe("SapSidebarThreadBadge & SapSidebarHoverRowsContent", () => {
       <SapSidebarThreadBadge
         summary={makeSummary({
           environmentTone: "qas",
+          profileLabel: "S4Q",
           systemId: "S4Q",
           client: "200",
           transports: [],
@@ -207,7 +208,8 @@ describe("SapSidebarThreadBadge & SapSidebarHoverRowsContent", () => {
       />,
     );
     expect(qasNoTransportSlimHtml).toContain("bg-warning");
-    expect(qasNoTransportSlimHtml).toContain("S4Q/200");
+    expect(qasNoTransportSlimHtml).toContain("S4Q");
+    expect(qasNoTransportSlimHtml).not.toContain(">S4Q/200<");
   });
 
   it("opens approvals tab when pendingApprovals > 0 and transports tab when 0", () => {

@@ -1,4 +1,4 @@
-import { ChevronDownIcon, ChevronRightIcon, RefreshCwIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, FileCodeIcon, RefreshCwIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
@@ -62,7 +62,7 @@ export function WorktreeLocalTab({
   data,
   filter,
 }: WorktreeLocalTabProps) {
-  const action = useWorktreeAction(workspaceId);
+  const action = useWorktreeAction(workspaceId, nav.notify);
   const [list, setList] = useState<SapLocalListResult | null>(null);
   const [catalogue, setCatalogue] = useState<Record<string, SapLocalFileChange>>({});
   const [uploadedOpen, setUploadedOpen] = useState(false);
@@ -236,9 +236,10 @@ export function WorktreeLocalTab({
   const changeRow = (change: SapLocalFileChange, uploadable: boolean) => {
     const open = expanded === change.path;
     const parsed = parseObjectKey(change.object);
+    const deleted = change.status === "deleted";
     return (
       <div className="border-border/50 border-b py-1 last:border-b-0" key={change.path}>
-        <div className="flex min-w-0 items-center gap-1">
+        <div className="group flex min-w-0 items-center gap-1">
           {uploadable && change.canPrepare ? (
             <SapCheckbox
               checked={selected.has(change.path)}
@@ -251,8 +252,11 @@ export function WorktreeLocalTab({
           )}
           <button
             aria-expanded={open}
-            className="flex min-h-7 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-accent/60"
+            className="flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-accent/60"
             onClick={() => setExpanded(open ? "" : change.path)}
+            onDoubleClick={() => {
+              if (!deleted) nav.openLocalFile(change.path);
+            }}
             type="button"
           >
             {open ? (
@@ -274,6 +278,16 @@ export function WorktreeLocalTab({
               </SapBadge>
             ) : null}
           </button>
+          {!deleted ? (
+            <SapIconButton
+              className="size-6 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+              disabled={action.busy}
+              icon={FileCodeIcon}
+              label={`Открыть ${localFileName(change.path)}`}
+              onClick={() => nav.openLocalFile(change.path)}
+              size="icon-sm"
+            />
+          ) : null}
         </div>
         {open ? (
           <div className="ml-5 flex flex-col gap-1.5 py-1">
@@ -340,7 +354,7 @@ export function WorktreeLocalTab({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2.5">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden px-3.5 py-3">
         {action.error ? (
           <SapAlert title="Не удалось завершить операцию" tone="danger">
             {action.error}
@@ -418,14 +432,34 @@ export function WorktreeLocalTab({
           />
         ) : null}
 
-        <div className="flex shrink-0 items-center justify-end gap-2">
-          <SapIconButton
-            disabled={action.busy}
-            icon={RefreshCwIcon}
-            label="Обновить локальные файлы"
-            onClick={refreshAll}
-            size="icon-sm"
-          />
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            {action.busy ? <SapSkeleton className="h-6 w-24" label="Выполняем действие" /> : null}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <SapButton
+              disabled={action.busy || !hasChanges}
+              onClick={() => setRollbackOpen(true)}
+              size="xs"
+              variant="destructive-outline"
+            >
+              Откатить…
+            </SapButton>
+            <SapButton
+              disabled={action.busy || selectedChanges.length === 0 || transports.length === 0}
+              onClick={() => setPublishFiles(selectedChanges)}
+              size="xs"
+            >
+              {selectedChanges.length ? `К загрузке (${selectedChanges.length})` : "К загрузке"}
+            </SapButton>
+            <SapIconButton
+              disabled={action.busy}
+              icon={RefreshCwIcon}
+              label="Обновить локальные файлы"
+              onClick={refreshAll}
+              size="icon-sm"
+            />
+          </div>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-0.5">
@@ -589,27 +623,6 @@ export function WorktreeLocalTab({
             </div>
           )}
         </div>
-      </div>
-
-      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 border-border/60 border-t bg-card/80 px-2.5 py-2 surface-glass">
-        {action.busy ? (
-          <SapSkeleton className="mr-auto h-6 w-24" label="Выполняем действие" />
-        ) : null}
-        <SapButton
-          disabled={action.busy || !hasChanges}
-          onClick={() => setRollbackOpen(true)}
-          size="xs"
-          variant="destructive-outline"
-        >
-          Откатить…
-        </SapButton>
-        <SapButton
-          disabled={action.busy || selectedChanges.length === 0 || transports.length === 0}
-          onClick={() => setPublishFiles(selectedChanges)}
-          size="xs"
-        >
-          {selectedChanges.length ? `К загрузке (${selectedChanges.length})` : "К загрузке"}
-        </SapButton>
       </div>
     </div>
   );

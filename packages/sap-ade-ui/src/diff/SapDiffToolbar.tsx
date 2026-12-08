@@ -1,4 +1,5 @@
 import {
+  ArrowLeftIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   DownloadIcon,
@@ -13,7 +14,7 @@ import {
 } from "lucide-react";
 import { hunkCounter, type DiffApproval } from "../core/models";
 import { SapBadge } from "../core/ui/SapBadge";
-import { SapIconButton } from "../core/ui/SapButton";
+import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapInput } from "../core/ui/SapInput";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { cn } from "../core/ui/cn";
@@ -21,6 +22,8 @@ import { cn } from "../core/ui/cn";
 type EnvironmentTone = NonNullable<DiffApproval["environmentTone"]>;
 
 export interface SapDiffToolbarProps {
+  readonly onBack?: (() => void) | undefined;
+  readonly backLabel?: string | undefined;
   readonly title: string;
   readonly environmentTone: EnvironmentTone;
   readonly totalAdded: number;
@@ -65,6 +68,8 @@ const envBadgeVariant: Readonly<
 };
 
 export function SapDiffToolbar({
+  onBack,
+  backLabel,
   title,
   environmentTone,
   totalAdded,
@@ -106,6 +111,15 @@ export function SapDiffToolbar({
     >
       <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          {onBack ? (
+            <>
+              <SapButton className="shrink-0 px-2" onClick={onBack} size="xs" variant="ghost">
+                <ArrowLeftIcon aria-hidden className="size-3.5" />
+                <span>{backLabel ?? "Назад"}</span>
+              </SapButton>
+              <span aria-hidden className="h-4 w-px shrink-0 bg-border/70" />
+            </>
+          ) : null}
           <SapTooltip label={title}>
             <span className="min-w-0 truncate font-medium font-mono text-foreground text-xs">
               {title}

@@ -1,8 +1,8 @@
-import { DatabaseZapIcon } from "lucide-react";
 import { useEffect } from "react";
 import type { SapConnectionConfig } from "../core/sapApiClient";
 import { useSapStore, selectPendingApprovalCount } from "../core/sapStore";
 import { cn } from "../core/ui/cn";
+import { SapLogoIcon } from "../core/ui/SapLogoIcon";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { SapBadgeIndicator } from "./SapBadgeIndicator";
 import { useSapClient } from "./useSapClient";
@@ -88,7 +88,7 @@ export function SapTabButton({
         onClick={onClick}
         type="button"
       >
-        <DatabaseZapIcon aria-hidden className="size-3.5" />
+        <SapLogoIcon className="size-3.5 shrink-0" />
         <span>SAP</span>
         {pending > 0 ? <SapBadgeIndicator count={pending} workspaceId={workspaceId} /> : null}
       </button>

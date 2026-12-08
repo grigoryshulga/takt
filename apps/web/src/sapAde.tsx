@@ -9,15 +9,14 @@ import {
 } from "@t3tools/client-runtime/state/deviceHubAccess";
 import { createRuntimeCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
-import type { SapConnectionConfig, SapUiNotification } from "@sap-ade/ui";
+import { SapLogoIcon, type SapConnectionConfig, type SapUiNotification } from "@sap-ade/ui";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
-import { DatabaseIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, type ComponentType, type ReactNode } from "react";
 
 import { connectionAtomRuntime } from "./connection/runtime";
-import { useSettingsScope } from "./components/settings/SettingsScopeContext";
+import { useOptionalSettingsScope } from "./components/settings/SettingsScopeContext";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./components/ui/sidebar";
 import { toastManager } from "./components/ui/toast";
 import { useRightPanelStore } from "./rightPanelStore";
@@ -448,16 +447,17 @@ function useResolvedSapEnvironment(input: {
 }
 
 export function useResolvedSapSettingsEnvironment(): SapEnvironmentSelection {
-  const settingsScope = useSettingsScope();
+  const settingsScope = useOptionalSettingsScope();
   const explicitEnvironmentId =
-    settingsScope.scope.kind === "environment"
+    settingsScope?.scope.kind === "environment"
       ? (settingsScope.environment?.environmentId ?? null)
       : null;
   return useResolvedSapEnvironment({
     explicitEnvironmentId,
     preferredEnvironmentIds: [
-      settingsScope.environment?.environmentId ?? null,
-      ...settingsScope.connectedEnvironments.map((environment) => environment.environmentId),
+      settingsScope?.environment?.environmentId ?? null,
+      ...(settingsScope?.connectedEnvironments.map((environment) => environment.environmentId) ??
+        []),
     ],
   });
 }
@@ -595,7 +595,7 @@ export function SapTabSurfaceIcon(props: {
   const workspaceId = useSapActiveWorkspaceId(props.environmentId ?? null);
   return (
     <span className="relative inline-flex shrink-0 items-center justify-center">
-      <DatabaseIcon className={props.className ?? "size-3 shrink-0"} />
+      <SapLogoIcon className={props.className ?? "size-3.5 shrink-0"} />
       {workspaceId === null ? null : (
         <Suspense fallback={null}>
           <SapBadgeSlot workspaceId={workspaceId} />
@@ -774,7 +774,7 @@ export function SapSettingsNavSlot(props: {
           isActive={isActive}
           onClick={() => void navigate({ to: "/settings/sap" })}
         >
-          <DatabaseIcon />
+          <SapLogoIcon className="size-4 shrink-0" />
           <span className={props.compactSearchOpen ? undefined : "max-md:sr-only"}>SAP</span>
         </SidebarMenuButton>
       </SidebarMenuItem>

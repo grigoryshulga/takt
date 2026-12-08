@@ -1,5 +1,3 @@
-@source "../**/*.{ts,tsx}";
-
 /*
  * SAP environment tones mirror apps/web/src/index.css semantic tokens, so the
  * panel follows the active T3Code theme without editing the host stylesheet.

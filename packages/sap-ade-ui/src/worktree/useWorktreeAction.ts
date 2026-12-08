@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { SapUiNotification } from "../core/laneContracts";
 import { errorText, isUncertainFailure, uncertainOutcomeMessage } from "./worktreeHelpers";
 
 export interface WorktreeGuard {
@@ -25,13 +26,22 @@ export interface WorktreeAction {
   clear(): void;
 }
 
-export function useWorktreeAction(_workspaceId = ""): WorktreeAction {
+export function useWorktreeAction(
+  _workspaceId = "",
+  notify?: ((notification: SapUiNotification) => void) | undefined,
+): WorktreeAction {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [error, setErrorState] = useState("");
+  const [notice, setNoticeState] = useState("");
   const [uncertain, setUncertain] = useState("");
   const mounted = useRef(true);
   const controller = useRef<AbortController | null>(null);
+  const notifyRef = useRef(notify);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latest toast notifier ref without recreating action callbacks
+  useEffect(() => {
+    notifyRef.current = notify;
+  }, [notify]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the unmount guard and in-flight abort in step with this component
   useEffect(() => {
@@ -41,6 +51,22 @@ export function useWorktreeAction(_workspaceId = ""): WorktreeAction {
       controller.current?.abort();
       controller.current = null;
     };
+  }, []);
+
+  const setError = useCallback((value: string) => {
+    if (value && notifyRef.current) {
+      notifyRef.current({ title: "Действие не выполнено", body: value, tone: "error" });
+      return;
+    }
+    setErrorState(value);
+  }, []);
+
+  const setNotice = useCallback((value: string) => {
+    if (value && notifyRef.current) {
+      notifyRef.current({ title: "SAP", body: value, tone: "success" });
+      return;
+    }
+    setNoticeState(value);
   }, []);
 
   const run = useCallback(
@@ -54,13 +80,13 @@ export function useWorktreeAction(_workspaceId = ""): WorktreeAction {
       const isCurrent = () =>
         mounted.current && !active.signal.aborted && controller.current === active;
       setBusy(true);
-      setError("");
-      setNotice("");
+      setErrorState("");
+      setNoticeState("");
       setUncertain("");
       try {
         const result = await task({ isCurrent, signal: active.signal });
         if (!isCurrent()) return;
-        if (typeof result === "string") setNotice(result);
+        if (typeof result === "string" && result) setNotice(result);
       } catch (cause) {
         if (!isCurrent()) return;
         if (isUncertainFailure(cause)) {
@@ -74,7 +100,7 @@ export function useWorktreeAction(_workspaceId = ""): WorktreeAction {
         if (controller.current === active) controller.current = null;
       }
     },
-    [],
+    [setError, setNotice],
   );
 
   return {
@@ -87,8 +113,8 @@ export function useWorktreeAction(_workspaceId = ""): WorktreeAction {
     setNotice,
     setUncertain,
     clear: useCallback(() => {
-      setError("");
-      setNotice("");
+      setErrorState("");
+      setNoticeState("");
       setUncertain("");
     }, []),
   };
