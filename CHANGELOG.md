@@ -6,6 +6,24 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-08 (T3 Code 0.1.14)
+
+### Added
+
+- Поддержка 100% Go-ядра `sap-ade-core v0.6.0` (RFC-0001 v1.0) за флагом `SAP_ADE_ENGINE=go|js` (по умолчанию `js`): двунаправленный `GoHostClient`, динамическая политика RPC (`rpcManifest`), синхронизация `mcpTools` и живое обновление настроек по `sap.settings.changed`.
+- Сквозной аудит-лог `audit.jsonl` с маскированием секретов, интерфейс `AuditSink`, монотонные политики сред `DEV`/`QAS`/`PRD` с подтверждением ослаблений и режим `dry-run` превью.
+- Context-spilling тяжёлых ответов MCP в `.sap-ade/context/` и ролевые профили каталога инструментов (`read-only`, `abap-author`, `cts-ops`, `full`).
+
+### Fixed
+
+- Устранён ложный `TRANSPORT_CONFLICT` при пуше `TESTCLASSES`, добавлена поддержка локальных частей класса в `sap_propose_local_changes` и исправлено состояние `stale` в Diff SAP.
+- Исправлены сборка Linux-пакета (`PATH` для `vp`) и загрузка кэша зависимостей в GitLab GPR (чанки по 50 MiB).
+
+### Changed
+
+- Обновлены все 5 кроссплатформенных Go-бинарей `sap-ade-sidecar` до `v0.6.0` (RFC-0001 v1.0, фикс Issue #7 и сравнение версий истории `toAt`).
+- Ускорен CI за счёт sparse-checkout, локального кэша `node_modules` и `--no-isolate`.
+
 ## [0.5.0] - 2026-12-08 (T3 Code 0.1.14)
 
 ### Added
