@@ -34,6 +34,7 @@ import {
   type SapAdeGoHostLaunchOverride,
   type SapAdeHttpLayerOptions,
 } from "./server.ts";
+import { resolveSapAdeSidecar } from "./sidecarPath.ts";
 import { makeTestTempDir } from "./testing/tempDir.ts";
 
 const MOCK_GO_DAEMON_SOURCE = `
@@ -41,9 +42,21 @@ import * as readline from "node:readline";
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 const receivedRpcMethods = [];
+const receivedRpcCalls = [];
 const receivedWorkspaceEvents = [];
 const receivedMcpCalls = [];
 const receiptsById = new Map();
+const boundWorkspaces = new Map();
+const availableProfiles = [
+  {
+    id: "prof-dev-100",
+    label: "DEV",
+    system: "dev-100",
+    client: "100",
+    baseUrl: "https://sap-dev.example",
+    verification: "verified",
+  },
+];
 const attachCalls = [];
 const rejectedAttachCalls = [];
 const boundProfiles = new Map();
@@ -72,36 +85,58 @@ const send = (obj) => {
 const handleRpcCall = (params) => {
   const method = params.method;
   const rpcParams = params.params ?? {};
+  const caller = params.caller ?? {};
   receivedRpcMethods.push(method);
+  receivedRpcCalls.push({ method, params: rpcParams, caller });
 
   if (method === "sap.custom.read") {
     return { ok: true, data: { custom: true, echo: rpcParams } };
   }
+  if (method === "sap.attachmentOptions") {
+    const wsId = rpcParams.workspaceId ?? caller.workspaceId ?? "";
+    if (!wsId || caller.workspaceId !== wsId) {
+      return { ok: false, code: "rpc_error", error: "Откройте нужное worktree и повторите действие." };
+    }
+    return { ok: true, data: { workspaceId: wsId, profiles: availableProfiles } };
+  }
   if (method === "sap.attach") {
-    const wsId = rpcParams.workspaceId ?? params.caller?.workspaceId ?? "";
+    const wsId = rpcParams.workspaceId ?? caller.workspaceId ?? "";
     const profileId = rpcParams.profileId ?? "";
     if (profileId && deletedProfiles.has(profileId)) {
       rejectedAttachCalls.push({ workspaceId: wsId, profileId });
       return { ok: false, code: "rpc_error", error: "Выберите профиль SAP." };
     }
-    attachCalls.push({ workspaceId: wsId, profileId });
-    if (wsId && profileId) {
+    if (profileId) {
+      if (!wsId || caller.workspaceId !== wsId) {
+        return { ok: false, code: "rpc_error", error: "Откройте нужное worktree и повторите действие." };
+      }
+      attachCalls.push({ workspaceId: wsId, profileId });
       boundProfiles.set(wsId, profileId);
       detachedWorkspaces.delete(wsId);
-    }
-    return {
-      ok: true,
-      data: {
+      const profile = availableProfiles.find((p) => p.id === profileId) ?? {
+        id: profileId,
+        label: profileId,
+        system: "dev-100",
+        client: "100",
+      };
+      const binding = {
         attached: true,
-        ...(wsId ? { workspaceId: wsId } : {}),
-        ...(profileId ? { profile: { id: profileId } } : {}),
-      },
-    };
+        workspaceId: wsId,
+        profile: { id: profile.id, label: profile.label, system: profile.system, client: profile.client },
+        transports: [],
+        baselines: {},
+      };
+      boundWorkspaces.set(wsId, binding);
+      return { ok: true, data: binding };
+    }
+    attachCalls.push({ workspaceId: wsId, profileId });
+    return { ok: true, data: { attached: true } };
   }
   if (method === "sap.settingsDetach") {
-    const wsId = rpcParams.workspaceId ?? params.caller?.workspaceId ?? "";
+    const wsId = rpcParams.workspaceId ?? caller.workspaceId ?? "";
     if (wsId) {
       boundProfiles.delete(wsId);
+      boundWorkspaces.delete(wsId);
       detachedWorkspaces.add(wsId);
     }
     return { ok: true, data: { detached: true } };
@@ -110,22 +145,50 @@ const handleRpcCall = (params) => {
     return { ok: true, data: { state: "unknown", message: "Uncertain SAP state" } };
   }
   if (method === "sap.context") {
-    const wsId = rpcParams.workspaceId ?? params.caller?.workspaceId;
-    const boundProfileId = wsId ? boundProfiles.get(wsId) : undefined;
-    const isDetached = wsId ? detachedWorkspaces.has(wsId) : false;
-    return {
-      ok: true,
-      data: {
-        bound: Boolean(boundProfileId),
-        ...(isDetached ? { detached: true } : {}),
-        ...(boundProfileId ? { profile: { id: boundProfileId } } : {}),
-        workspace: {
-          id: wsId,
-          path: rpcParams.worktreePath,
-          kind: "worktree",
+    if (rpcParams.worktreePath !== undefined) {
+      const wsId = rpcParams.workspaceId ?? caller.workspaceId;
+      const boundProfileId = wsId ? boundProfiles.get(wsId) : undefined;
+      const isDetached = wsId ? detachedWorkspaces.has(wsId) : false;
+      return {
+        ok: true,
+        data: {
+          ...(boundProfileId ? { bound: true, profile: { id: boundProfileId } } : {}),
+          ...(isDetached ? { detached: true } : {}),
+          workspace: {
+            id: wsId,
+            path: rpcParams.worktreePath,
+            kind: "worktree",
+          },
         },
-      },
+      };
+    }
+    const wsId = typeof caller.workspaceId === "string" && caller.workspaceId.startsWith("wt:")
+      ? caller.workspaceId
+      : null;
+    if (!wsId) {
+      return { ok: true, data: { bound: false, workspace: null, workspaceId: null } };
+    }
+    const binding = boundWorkspaces.get(wsId);
+    const meta = {
+      id: wsId,
+      name: rpcParams.workspaceRoot ? rpcParams.workspaceRoot.split("/").pop() : "Worktree",
+      path: rpcParams.workspaceRoot ?? "",
+      branch: rpcParams.workspaceRoot?.includes("wt-") ? "feat/sap" : "",
     };
+    if (binding) {
+      return {
+        ok: true,
+        data: {
+          bound: true,
+          workspaceId: wsId,
+          profile: binding.profile,
+          transports: binding.transports,
+          baselines: binding.baselines,
+          workspace: meta,
+        },
+      };
+    }
+    return { ok: true, data: { bound: false, workspaceId: wsId, workspace: meta } };
   }
   if (method === "sap.bindTransport") {
     return {
@@ -237,6 +300,7 @@ const handleRpcCall = (params) => {
       ok: true,
       data: {
         receivedRpcMethods: [...receivedRpcMethods],
+        receivedRpcCalls: [...receivedRpcCalls],
         receivedWorkspaceEvents: [...receivedWorkspaceEvents],
         receivedMcpCalls: [...receivedMcpCalls],
         attachCalls: [...attachCalls],
@@ -303,6 +367,7 @@ rl.on("line", (line) => {
         coreVersion: "0.6.0-mock",
         rpcManifest: [
           { method: "sap.context", access: "read-only", stateful: false },
+          { method: "sap.attachmentOptions", access: "read-only", stateful: false },
           { method: "sap.custom.read", access: "read-only", stateful: false },
           { method: "sap.attach", access: "operate", stateful: false },
           { method: "sap.settingsDetach", access: "operate", stateful: false },
@@ -959,6 +1024,351 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     expect(isSapAdeMcpEnabled()).toBe(true);
     expect(getActiveSapAdeMcpBridge()?.roleProfile).toBeUndefined();
   });
+
+  it("normalizes web workspaceRoot payloads to canonical wt:<hash> for sap.context, sap.attachmentOptions, sap.attach, and repo threads", async () => {
+    const projectRoot = makeRoot();
+    const worktreeDir = NodePath.join(projectRoot, "wt-sales");
+    NodeFS.mkdirSync(worktreeDir, { recursive: true });
+    const canonicalProject = canonicalWorkspacePath(projectRoot);
+    const canonicalWt = canonicalWorkspacePath(worktreeDir);
+    const projectWsId = workspaceIdForPath(canonicalProject);
+    const wtWsId = workspaceIdForPath(canonicalWt);
+    const goHost = writeMockDaemon(projectRoot);
+
+    const threads: SapAdeThreadRecord[] = [
+      {
+        id: "thread-wt" as ThreadId,
+        projectId: "project-1" as ProjectId,
+        title: "Sales order fix",
+        branch: "feat/sap",
+        worktreePath: worktreeDir,
+        archivedAt: null,
+        deletedAt: null,
+        issues: [{ tracker: "jira", displayKey: "LT-100", title: "Sales order" }],
+      },
+      {
+        id: "thread-repo" as ThreadId,
+        projectId: "project-1" as ProjectId,
+        title: "Repo root thread",
+        branch: "main",
+        worktreePath: null,
+        archivedAt: null,
+        deletedAt: null,
+      },
+    ];
+
+    const host = makeHost({ projectRoot, threads });
+    const built = makeGoHandler({ host, options: { engine: "go", goHost } });
+    await built.ready();
+
+    // 1. Exact web payload for unbound worktree: workspaceRoot path in both params and caller.
+    const unboundRes = await built.handler(
+      rpcRequest("sap.context", {
+        params: { workspaceRoot: worktreeDir, threadId: "thread-wt" },
+        caller: {
+          surface: "panel",
+          contributionId: "sap",
+          workspaceId: worktreeDir,
+          threadId: "thread-wt",
+        },
+      }),
+    );
+    expect(unboundRes.status).toBe(200);
+    expect(await unboundRes.json()).toMatchObject({
+      ok: true,
+      data: {
+        bound: false,
+        workspaceId: wtWsId,
+        workspace: { id: wtWsId, path: worktreeDir },
+      },
+    });
+    // Unbound context must not materialize SKILL.md prematurely.
+    expect(
+      NodeFS.existsSync(
+        NodePath.join(worktreeDir, ".agents", "skills", "sap-worktree", "SKILL.md"),
+      ),
+    ).toBe(false);
+
+    // 2. sap.attachmentOptions accepts raw path or canonical ID once focus matches.
+    const optionsRes = await built.handler(
+      rpcRequest("sap.attachmentOptions", {
+        params: { workspaceId: worktreeDir },
+        caller: {
+          surface: "panel",
+          contributionId: "sap",
+          workspaceId: worktreeDir,
+          threadId: "thread-wt",
+        },
+      }),
+    );
+    expect(optionsRes.status).toBe(200);
+    expect(await optionsRes.json()).toMatchObject({
+      ok: true,
+      data: {
+        workspaceId: wtWsId,
+        profiles: [{ id: "prof-dev-100", system: "dev-100", client: "100" }],
+      },
+    });
+
+    // 3. sap.attach binds the worktree and materializes SKILL.md.
+    const attachRes = await built.handler(
+      rpcRequest("sap.attach", {
+        params: { workspaceId: wtWsId, profileId: "prof-dev-100" },
+        caller: {
+          surface: "panel",
+          contributionId: "sap",
+          workspaceId: worktreeDir,
+          threadId: "thread-wt",
+        },
+      }),
+    );
+    expect(attachRes.status).toBe(200);
+    expect(await attachRes.json()).toMatchObject({
+      ok: true,
+      data: {
+        workspaceId: wtWsId,
+        profile: { id: "prof-dev-100", system: "dev-100", client: "100" },
+        transports: [],
+      },
+    });
+    expect(
+      NodeFS.existsSync(
+        NodePath.join(worktreeDir, ".agents", "skills", "sap-worktree", "SKILL.md"),
+      ),
+    ).toBe(true);
+
+    // 4. Subsequent sap.context with exact web payload returns bound context and linked Jira issues.
+    const boundRes = await built.handler(
+      rpcRequest("sap.context", {
+        params: { workspaceRoot: worktreeDir, threadId: "thread-wt" },
+        caller: {
+          surface: "panel",
+          contributionId: "sap",
+          workspaceId: worktreeDir,
+          threadId: "thread-wt",
+        },
+      }),
+    );
+    expect(boundRes.status).toBe(200);
+    expect(await boundRes.json()).toMatchObject({
+      ok: true,
+      data: {
+        bound: true,
+        workspaceId: wtWsId,
+        profile: { id: "prof-dev-100", system: "dev-100", client: "100" },
+        transports: [],
+        issues: [{ tracker: "jira", displayKey: "LT-100", title: "Sales order" }],
+      },
+    });
+
+    // 5. Thread without separate git-worktree (worktreePath === null) resolves project.workspaceRoot.
+    const repoRes = await built.handler(
+      rpcRequest("sap.context", {
+        params: { workspaceRoot: projectRoot, threadId: "thread-repo" },
+        caller: {
+          surface: "panel",
+          contributionId: "sap",
+          workspaceId: projectRoot,
+          threadId: "thread-repo",
+        },
+      }),
+    );
+    expect(repoRes.status).toBe(200);
+    expect(await repoRes.json()).toMatchObject({
+      ok: true,
+      data: {
+        bound: false,
+        workspaceId: projectWsId,
+        workspace: { id: projectWsId, path: projectRoot },
+      },
+    });
+
+    // 6. sap.context with params.workspaceRoot only (omitted caller.workspaceId) also resolves.
+    const paramsOnlyRes = await built.handler(
+      rpcRequest("sap.context", {
+        params: { workspaceRoot: projectRoot, threadId: "thread-repo" },
+      }),
+    );
+    expect(paramsOnlyRes.status).toBe(200);
+    expect(await paramsOnlyRes.json()).toMatchObject({
+      ok: true,
+      data: { bound: false, workspaceId: projectWsId },
+    });
+
+    // 7. Mismatched threadId fails closed: caller.workspaceId is stripped before Go sees it.
+    const mismatchedContextRes = await built.handler(
+      rpcRequest("sap.context", {
+        params: { workspaceRoot: worktreeDir, threadId: "thread-repo" },
+        caller: {
+          surface: "panel",
+          contributionId: "sap",
+          workspaceId: worktreeDir,
+          threadId: "thread-repo",
+        },
+      }),
+    );
+    expect(mismatchedContextRes.status).toBe(200);
+    expect(await mismatchedContextRes.json()).toEqual({
+      ok: true,
+      data: { bound: false, workspace: null, workspaceId: null },
+    });
+
+    const mismatchedAttachRes = await built.handler(
+      rpcRequest("sap.attach", {
+        params: { workspaceId: wtWsId, profileId: "prof-dev-100" },
+        caller: {
+          surface: "panel",
+          contributionId: "sap",
+          workspaceId: wtWsId,
+          threadId: "thread-repo",
+        },
+      }),
+    );
+    expect(mismatchedAttachRes.status).toBe(200);
+    expect(await mismatchedAttachRes.json()).toMatchObject({
+      ok: false,
+      code: "rpc_error",
+    });
+  });
+
+  it.live(
+    "resolves real v0.6.0 sap-ade-sidecar sap.context and sap.attachmentOptions from web workspaceRoot payloads",
+    () =>
+      Effect.gen(function* () {
+        const hostPlatform = yield* HostProcess.Platform;
+        const hostArch = yield* HostProcess.Architecture;
+        const hostEnv = yield* HostProcess.Environment;
+        const realSidecar = resolveSapAdeSidecar({
+          platform: hostPlatform,
+          arch: hostArch,
+          env: hostEnv,
+        });
+        if (!realSidecar.available) return;
+
+        const projectRoot = makeRoot();
+        const worktreeDir = NodePath.join(projectRoot, "wt-real");
+        NodeFS.mkdirSync(worktreeDir, { recursive: true });
+        const canonicalProject = canonicalWorkspacePath(projectRoot);
+        const canonicalWt = canonicalWorkspacePath(worktreeDir);
+        const projectWsId = workspaceIdForPath(canonicalProject);
+        const wtWsId = workspaceIdForPath(canonicalWt);
+
+        const threads: SapAdeThreadRecord[] = [
+          {
+            id: "thread-real-wt" as ThreadId,
+            projectId: "project-1" as ProjectId,
+            title: "Real WT",
+            branch: "feat/real",
+            worktreePath: worktreeDir,
+            archivedAt: null,
+            deletedAt: null,
+          },
+          {
+            id: "thread-real-repo" as ThreadId,
+            projectId: "project-1" as ProjectId,
+            title: "Real Repo",
+            branch: "main",
+            worktreePath: null,
+            archivedAt: null,
+            deletedAt: null,
+          },
+        ];
+
+        const host = makeHost({ projectRoot, threads });
+        const built = makeGoHandler({
+          host,
+          options: {
+            engine: "go",
+            goHost: { executable: realSidecar.executable },
+          },
+        });
+        yield* Effect.promise(() => built.ready());
+
+        const wtCtxRes = yield* Effect.promise(() =>
+          built.handler(
+            rpcRequest("sap.context", {
+              params: { workspaceRoot: worktreeDir, threadId: "thread-real-wt" },
+              caller: {
+                surface: "panel",
+                contributionId: "sap",
+                workspaceId: worktreeDir,
+                threadId: "thread-real-wt",
+              },
+            }),
+          ),
+        );
+        expect(wtCtxRes.status).toBe(200);
+        expect(yield* Effect.promise(() => wtCtxRes.json())).toMatchObject({
+          ok: true,
+          data: {
+            bound: false,
+            workspaceId: wtWsId,
+            workspace: { id: wtWsId, name: "Real WT", branch: "feat/real" },
+          },
+        });
+
+        const repoCtxRes = yield* Effect.promise(() =>
+          built.handler(
+            rpcRequest("sap.context", {
+              params: { workspaceRoot: projectRoot, threadId: "thread-real-repo" },
+              caller: {
+                surface: "panel",
+                contributionId: "sap",
+                workspaceId: projectRoot,
+                threadId: "thread-real-repo",
+              },
+            }),
+          ),
+        );
+        expect(repoCtxRes.status).toBe(200);
+        expect(yield* Effect.promise(() => repoCtxRes.json())).toMatchObject({
+          ok: true,
+          data: {
+            bound: false,
+            workspaceId: projectWsId,
+            workspace: { id: projectWsId, name: "Orders" },
+          },
+        });
+
+        const optionsRes = yield* Effect.promise(() =>
+          built.handler(
+            rpcRequest("sap.attachmentOptions", {
+              params: { workspaceId: wtWsId },
+              caller: {
+                surface: "panel",
+                contributionId: "sap",
+                workspaceId: wtWsId,
+                threadId: "thread-real-wt",
+              },
+            }),
+          ),
+        );
+        expect(optionsRes.status).toBe(200);
+        expect(yield* Effect.promise(() => optionsRes.json())).toMatchObject({
+          ok: true,
+          data: { workspaceId: wtWsId, profiles: [] },
+        });
+
+        const mismatchedRes = yield* Effect.promise(() =>
+          built.handler(
+            rpcRequest("sap.context", {
+              params: { workspaceRoot: worktreeDir, threadId: "thread-real-repo" },
+              caller: {
+                surface: "panel",
+                contributionId: "sap",
+                workspaceId: worktreeDir,
+                threadId: "thread-real-repo",
+              },
+            }),
+          ),
+        );
+        expect(mismatchedRes.status).toBe(200);
+        expect(yield* Effect.promise(() => mismatchedRes.json())).toEqual({
+          ok: true,
+          data: { bound: false, workspace: null, workspaceId: null },
+        });
+      }),
+  );
 
   it("reads/saves sap.projectSettings and auto-attaches new worktrees in Go mode with idempotency and detach protection", async () => {
     const projectRoot = makeRoot();

@@ -260,7 +260,12 @@ export interface SapCreationOptionsResult {
   readonly profiles: readonly AvailableProfile[];
 }
 
-export type SapAttachmentOptionsResult = readonly AvailableProfile[];
+export type SapAttachmentOptionsResult =
+  | readonly AvailableProfile[]
+  | {
+      readonly profiles: readonly AvailableProfile[];
+      readonly workspaceId?: string | undefined;
+    };
 
 export interface SapAttachRequest {
   readonly workspaceId: string;

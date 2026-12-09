@@ -15,6 +15,11 @@ import type {
   WorkspacePort,
 } from "@sap-ade/core/ports";
 import { redactSapPayload, redactSapSecrets } from "./ports/eventBus.ts";
+import {
+  runWithSapAdeRpcCaller,
+  sapAdeRpcCallerStore,
+  type SapAdeRpcCallerStoreValue,
+} from "./ports/workspaceT3.ts";
 import type { SapAdeRpcResponse } from "./protocol.ts";
 
 export const GO_HOST_PROTOCOL_VERSION = "1.0" as const;
@@ -196,6 +201,8 @@ export interface SapAdeGoHostClient {
 }
 
 interface PendingRequest {
+  readonly method: string;
+  readonly callerStore?: SapAdeRpcCallerStoreValue | undefined;
   readonly resolve: (value: unknown) => void;
   readonly reject: (error: Error) => void;
   readonly cleanup: () => void;
@@ -535,6 +542,7 @@ export async function createSapAdeGoHostClient(
     params: unknown,
     signal?: AbortSignal,
     timeoutMs?: number,
+    callerStore?: SapAdeRpcCallerStoreValue | undefined,
   ): Promise<T> => {
     if (exited) {
       return Promise.reject(buildExitError());
@@ -581,6 +589,8 @@ export async function createSapAdeGoHostClient(
       };
 
       const entry: PendingRequest = {
+        method,
+        ...(callerStore === undefined ? {} : { callerStore }),
         resolve: (value) => resolve(value as T),
         reject,
         cleanup,
@@ -616,6 +626,60 @@ export async function createSapAdeGoHostClient(
         current.reject(err instanceof Error ? err : new Error(String(err)));
       });
     });
+  };
+
+  const resolveReverseCallerStore = (
+    params: unknown,
+  ):
+    | { readonly mode: "use"; readonly store: SapAdeRpcCallerStoreValue }
+    | { readonly mode: "direct" }
+    | { readonly mode: "ambiguous" } => {
+    if (sapAdeRpcCallerStore.getStore() !== undefined) {
+      return { mode: "direct" };
+    }
+    if (isRecord(params)) {
+      const correlatedId = isNonEmptyString(params.requestId)
+        ? params.requestId
+        : isNonEmptyString(params.rpcRequestId)
+          ? params.rpcRequestId
+          : undefined;
+      if (correlatedId !== undefined) {
+        const matched = pending.get(correlatedId);
+        if (matched?.callerStore !== undefined) {
+          return { mode: "use", store: matched.callerStore };
+        }
+      }
+    }
+    const activeStores: SapAdeRpcCallerStoreValue[] = [];
+    for (const entry of pending.values()) {
+      if (entry.method === "rpc.call" && entry.callerStore !== undefined) {
+        activeStores.push(entry.callerStore);
+      }
+    }
+    if (activeStores.length === 0) {
+      return { mode: "direct" };
+    }
+    const first = activeStores[0]!;
+    if (activeStores.length === 1) {
+      return { mode: "use", store: first };
+    }
+    const firstWorkspaceId = first.caller?.workspaceId;
+    const firstThreadId = first.caller?.threadId;
+    const sameTarget = activeStores.every(
+      (store) =>
+        store.caller?.workspaceId === firstWorkspaceId && store.caller?.threadId === firstThreadId,
+    );
+    if (!sameTarget) {
+      return { mode: "ambiguous" };
+    }
+    return {
+      mode: "use",
+      store: {
+        ...first,
+        canOperate: activeStores.every((store) => store.canOperate),
+        isMutating: activeStores.some((store) => store.isMutating === true),
+      },
+    };
   };
 
   const dispatchReverseMethod = async (method: string, params: unknown): Promise<unknown> => {
@@ -663,8 +727,16 @@ export async function createSapAdeGoHostClient(
       case "host.workspace.listWorkspaces":
         return await options.workspace.listWorkspaces();
 
-      case "host.workspace.readFocusedContext":
+      case "host.workspace.readFocusedContext": {
+        const resolved = resolveReverseCallerStore(params);
+        if (resolved.mode === "ambiguous") return null;
+        if (resolved.mode === "use") {
+          return await runWithSapAdeRpcCaller(resolved.store, () =>
+            options.workspace.readFocusedContext(),
+          );
+        }
         return await options.workspace.readFocusedContext();
+      }
 
       case "host.workspace.createWorktree": {
         if (
@@ -1096,10 +1168,13 @@ export async function createSapAdeGoHostClient(
       caller: RpcCaller,
       signal?: AbortSignal,
     ): Promise<SapAdeRpcResponse> {
+      const callerStore = sapAdeRpcCallerStore.getStore();
       return sendRequest<SapAdeRpcResponse>(
         "rpc.call",
         { method, params: params ?? {}, caller },
         signal,
+        undefined,
+        callerStore,
       );
     },
 

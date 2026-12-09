@@ -10,6 +10,7 @@ import type {
 import type { SapContextResult } from "./sapRpcTypes";
 import {
   createSapStore,
+  normalizeContextPayload,
   selectBackLabel,
   selectCanGoBack,
   selectEnvironmentTone,
@@ -417,5 +418,153 @@ describe("sapStore views and badges", () => {
     store.getState().disposeWorkspace("A");
     expect(store.getState().activeWorkspaceId).toBeNull();
     expect(store.getState().byWorkspaceId["A"]).toBeUndefined();
+  });
+});
+
+describe("normalizeContextPayload (JS and Go formats)", () => {
+  it("normalizes Go unbound context { bound: false, workspaceId, workspace } into attachable", async () => {
+    const goUnbound = {
+      bound: false,
+      workspaceId: "wt:111",
+      workspace: {
+        id: "wt:111",
+        name: "Sales order fix",
+        path: "/repo/wt-sales",
+        branch: "feat/sales",
+      },
+    };
+    expect(normalizeContextPayload(goUnbound)).toEqual({
+      workspace: null,
+      attachable: {
+        workspaceId: "wt:111",
+        name: "Sales order fix",
+        branch: "feat/sales",
+      },
+      canOperate: true,
+      pendingApprovals: undefined,
+      activeAgentRequests: undefined,
+      unresolvedTransportCreation: undefined,
+      collisions: undefined,
+      unresolvedPlans: undefined,
+      orphanedRecoveryPlans: undefined,
+    });
+
+    const store = createSapStore();
+    const client = fakeClient((call) => {
+      call.deferred.resolve(goUnbound);
+    });
+    store.getState().setActiveWorkspace("wt:111");
+    await store.getState().loadWorkspaceContext(client, "wt:111", {
+      workspaceRoot: "/repo/wt-sales",
+      threadId: "thread-1",
+    });
+    const slice = store.getState().byWorkspaceId["wt:111"];
+    expect(slice?.workspace).toBeNull();
+    expect(slice?.attachable).toEqual({
+      workspaceId: "wt:111",
+      name: "Sales order fix",
+      branch: "feat/sales",
+    });
+  });
+
+  it("normalizes Go unbound repo context (worktreePath === null, empty branch) into attachable", () => {
+    expect(
+      normalizeContextPayload({
+        bound: false,
+        workspaceId: "wt:repo",
+        workspace: {
+          id: "wt:repo",
+          name: "Orders",
+          path: "/repo",
+          branch: "",
+        },
+      }),
+    ).toMatchObject({
+      workspace: null,
+      attachable: {
+        workspaceId: "wt:repo",
+        name: "Orders",
+        branch: "",
+      },
+      canOperate: true,
+    });
+  });
+
+  it("normalizes Go bound context with top-level profile/transports and metadata workspace", () => {
+    const goBound = {
+      bound: true,
+      workspaceId: "wt:111",
+      profile: { id: "prof-1", label: "DEV", system: "dev-100", client: "100" },
+      transports: ["DEVK900123"],
+      baselines: {},
+      workspace: {
+        id: "wt:111",
+        name: "Sales order fix",
+        path: "/repo/wt-sales",
+        branch: "feat/sales",
+        issues: [{ tracker: "jira", displayKey: "LT-100", title: "Sales" }],
+      },
+      issues: [{ tracker: "jira", displayKey: "LT-100", title: "Sales" }],
+    };
+    const normalized = normalizeContextPayload(goBound);
+    expect(normalized.attachable).toBeNull();
+    expect(normalized.workspace).toEqual({
+      workspaceId: "wt:111",
+      profile: { id: "prof-1", label: "DEV", system: "dev-100", client: "100" },
+      transports: ["DEVK900123"],
+      baselines: {},
+      issues: [{ tracker: "jira", displayKey: "LT-100", title: "Sales" }],
+    });
+    expect(normalized.unresolvedTransportCreation).toBe(0);
+  });
+
+  it("normalizes Go unfocused context { bound: false, workspace: null, workspaceId: null } to empty", () => {
+    expect(
+      normalizeContextPayload({ bound: false, workspace: null, workspaceId: null }),
+    ).toMatchObject({
+      workspace: null,
+      attachable: null,
+      canOperate: true,
+    });
+  });
+
+  it("preserves JS flat Workspace, flat AttachableWorktree, and wrapped SapContextResult", () => {
+    expect(
+      normalizeContextPayload({
+        workspaceId: "wt:js",
+        profile: { id: "p1", label: "DEV", system: "dev-100", client: "100" },
+        transports: ["DEVK900001"],
+      }),
+    ).toMatchObject({
+      workspace: {
+        workspaceId: "wt:js",
+        profile: { id: "p1", label: "DEV", system: "dev-100", client: "100" },
+        transports: ["DEVK900001"],
+      },
+      attachable: null,
+    });
+
+    expect(
+      normalizeContextPayload({
+        workspaceId: "wt:js-unbound",
+        name: "My WT",
+        branch: "feat/x",
+      }),
+    ).toMatchObject({
+      workspace: null,
+      attachable: { workspaceId: "wt:js-unbound", name: "My WT", branch: "feat/x" },
+    });
+
+    expect(
+      normalizeContextPayload({
+        workspace: null,
+        attachable: { workspaceId: "wt:wrapped", name: "Wrapped", branch: "main" },
+        canOperate: false,
+      }),
+    ).toMatchObject({
+      workspace: null,
+      attachable: { workspaceId: "wt:wrapped", name: "Wrapped", branch: "main" },
+      canOperate: false,
+    });
   });
 });
