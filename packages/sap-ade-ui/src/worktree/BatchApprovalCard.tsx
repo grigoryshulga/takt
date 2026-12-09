@@ -1,9 +1,17 @@
+import {
+  AlertTriangleIcon,
+  ArrowRightIcon,
+  CheckCircle2Icon,
+  LoaderCircleIcon,
+} from "lucide-react";
+import { Fragment } from "react";
 import type { Plan, RecoveryReview, TargetProfile } from "../core/models";
 import type { SapOperationProgressEvent } from "../core/sapRpcTypes";
 import {
   asJsonObject,
   batchStepStatus,
   batchTransport,
+  isNewTransportSentinel,
   operationName,
   proposalSummary,
   relativeTimeRu,
@@ -14,15 +22,19 @@ import { SapButton } from "../core/ui/SapButton";
 import { SapCheckbox } from "../core/ui/SapCheckbox";
 import { SapCollapsible } from "../core/ui/SapCollapsible";
 import { SapInput } from "../core/ui/SapInput";
+import { cn } from "../core/ui/cn";
 import { MrApprovalCard } from "./MrApprovalCard";
 import { ReconciliationCardSummary } from "./ReconciliationModal";
 import {
   argsFileMissing,
+  batchPipelineStages,
   batchRecovery,
+  formatBatchStepLabel,
   isPrdProfile,
   operationConfirmGate,
   operationTransport,
   type ApprovalProof,
+  type BatchPipelineStage,
 } from "./worktreeHelpers";
 
 export interface BatchApprovalCardProps {
@@ -62,6 +74,56 @@ function primaryTransportNumber(label: string): string {
   return label.trim().split(/\s+/)[0] ?? "";
 }
 
+function BatchPipelineChain({ stages }: { readonly stages: readonly BatchPipelineStage[] }) {
+  return (
+    <div
+      aria-label="Этапы пакетной загрузки"
+      className="flex flex-wrap items-center gap-1 rounded-xl border border-border/50 bg-muted/25 px-2.5 py-2"
+      data-slot="sap-batch-pipeline"
+    >
+      {stages.map((stage, index) => (
+        <Fragment key={stage.id}>
+          {index > 0 ? (
+            <ArrowRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/60" />
+          ) : null}
+          <span
+            className={cn(
+              "inline-flex min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-2xs font-medium leading-tight",
+              stage.status === "confirmed" &&
+                "border-success/32 bg-success/8 text-success-foreground dark:bg-success/16",
+              stage.status === "running" && "border-primary/40 bg-primary/8 text-foreground",
+              stage.status === "failed" && "border-error/32 bg-error-surface text-error-foreground",
+              stage.status === "unknown" &&
+                "border-warning/32 bg-warning-surface text-warning-foreground",
+              stage.status === "pending" &&
+                "border-border/50 bg-background/60 text-muted-foreground",
+            )}
+            data-stage={stage.id}
+            data-status={stage.status}
+          >
+            {stage.status === "confirmed" ? (
+              <CheckCircle2Icon aria-hidden className="size-3 shrink-0" />
+            ) : stage.status === "running" ? (
+              <LoaderCircleIcon aria-hidden className="size-3 shrink-0 animate-spin text-primary" />
+            ) : stage.status === "failed" || stage.status === "unknown" ? (
+              <AlertTriangleIcon aria-hidden className="size-3 shrink-0" />
+            ) : (
+              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
+            )}
+            <span className="truncate">{stage.label}</span>
+            {stage.count > 1 ? (
+              <span className="shrink-0 tabular-nums opacity-75">· {stage.count}</span>
+            ) : null}
+            {stage.detail ? (
+              <span className="shrink-0 font-mono text-3xs opacity-90">{stage.detail}</span>
+            ) : null}
+          </span>
+        </Fragment>
+      ))}
+    </div>
+  );
+}
+
 export function BatchApprovalCard({
   plan,
   profile,
@@ -89,14 +151,29 @@ export function BatchApprovalCard({
 }: BatchApprovalCardProps) {
   const steps = plan.steps ?? [];
   const recovery = batchRecovery(plan);
+  const stages = batchPipelineStages(plan, progress?.stepStates);
+  const showPipeline = stages.length >= 2 || stages.some((stage) => stage.id === "transport");
   const gate = operationConfirmGate(plan, proof);
   const transport = operationTransport(plan);
   const batch = batchTransport(plan);
   const { title, description } = proposalSummary(plan);
   const createdAt = plan.createdAt ? Date.parse(plan.createdAt) : Number.NaN;
   const age = Number.isFinite(createdAt) ? relativeTimeRu(createdAt) : undefined;
-  const transportLabel = batch ?? transport;
-  const transportCode = transportLabel ? primaryTransportNumber(transportLabel) : "";
+  const resolvedTransport =
+    recovery.createdTransport ??
+    batch ??
+    (transport && transport !== "Новый запрос Workbench" ? transport : undefined);
+  const pendingNewTransport =
+    !resolvedTransport &&
+    (plan.deferredTransport === true ||
+      plan.transportPending === true ||
+      steps.some((step) => step.name === "sap_create_transport"));
+  const transportLabel = recovery.createdTransport
+    ? recovery.createdTask
+      ? `${recovery.createdTransport} · ${recovery.createdTask}`
+      : recovery.createdTransport
+    : (resolvedTransport ?? (pendingNewTransport ? "Новый запрос (шаг 1)" : undefined));
+  const transportCode = resolvedTransport ? primaryTransportNumber(resolvedTransport) : "";
   const mismatched = mismatchedTarget(plan, profile);
   const prd = isPrdProfile(profile);
   const showTarget = prd || Boolean(mismatched);
@@ -104,16 +181,20 @@ export function BatchApprovalCard({
   const isDangerPrimary = isDestructive || prd;
 
   const failedName = recovery.failed
-    ? (recovery.failed.target?.name ?? operationName(recovery.failed.name))
+    ? recovery.failed.name === "sap_create_transport"
+      ? "Создание запроса"
+      : (recovery.failed.target?.name ?? operationName(recovery.failed.name))
     : "";
   const uncertainName = recovery.uncertain
-    ? (recovery.uncertain.target?.name ?? operationName(recovery.uncertain.name))
+    ? recovery.uncertain.name === "sap_create_transport"
+      ? "Создание запроса"
+      : (recovery.uncertain.target?.name ?? operationName(recovery.uncertain.name))
     : "";
   const failedError = asJsonObject(recovery.failed?.error);
   const failedMessage =
     typeof failedError?.message === "string"
       ? failedError.message
-      : "Проверьте шаг и подготовьте оставшиеся объекты.";
+      : "Проверьте шаг и повторите загрузку с упавшего шага.";
   const recoverable = !orphaned || routeProven;
   const argsMissing = argsFileMissing(plan, argsFile);
   const isSubmitting = submitting || progress?.state === "submitting";
@@ -185,7 +266,7 @@ export function BatchApprovalCard({
             </SapButton>
             {recovery.canPrepareRemaining ? (
               <SapButton disabled={busy} onClick={onPrepareRemaining} size="sm">
-                Подготовить оставшиеся ({recovery.remaining})
+                Повторить с упавшего шага ({recovery.remaining})
               </SapButton>
             ) : null}
           </>
@@ -229,8 +310,13 @@ export function BatchApprovalCard({
         </SapAlert>
       ) : null}
 
+      {showPipeline ? <BatchPipelineChain stages={stages} /> : null}
+
       {steps.length > 0 ? (
-        <SapCollapsible defaultOpen={steps.length <= 4} title={`Состав (${steps.length})`}>
+        <SapCollapsible
+          defaultOpen={steps.length <= 5 || plan.state === "partial_stopped" || isSubmitting}
+          title={`Состав (${steps.length})`}
+        >
           <div className="rounded-xl border border-border/50 bg-muted/20 p-2">
             <ul className="divide-y divide-border/40">
               {steps.slice(0, 25).map((step) => {
@@ -238,9 +324,16 @@ export function BatchApprovalCard({
                 const effectiveStep =
                   liveState && liveState !== "running" ? { ...step, state: liveState } : step;
                 const running = liveState === "running";
-                const issue =
-                  effectiveStep.state === "failed_preflight" || effectiveStep.state === "unknown";
+                const failed = effectiveStep.state === "failed_preflight";
+                const uncertainStep =
+                  effectiveStep.state === "unknown" || effectiveStep.state === "submitted";
                 const confirmed = effectiveStep.state === "confirmed";
+                const label = formatBatchStepLabel(step, plan);
+                const stepTransport =
+                  step.resolvedTransport ??
+                  (step.transport && !isNewTransportSentinel(step.transport)
+                    ? step.transport
+                    : null);
                 return (
                   <li
                     className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-2xs"
@@ -249,19 +342,46 @@ export function BatchApprovalCard({
                     <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
                       {step.index + 1}.
                     </span>
-                    <span className="min-w-0 flex-1 truncate font-mono text-foreground">
-                      {step.target
-                        ? `${step.target.type} ${step.target.name}`
-                        : operationName(step.name)}
-                    </span>
-                    {!batch && step.transport ? (
+                    <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+                      <span
+                        className={cn(
+                          "min-w-0 truncate text-foreground",
+                          step.name === "sap_create_transport" ? "font-medium" : "font-mono",
+                        )}
+                      >
+                        {label.primary}
+                      </span>
+                      {label.secondary ? (
+                        <span
+                          className={cn(
+                            "shrink-0 truncate text-3xs text-muted-foreground",
+                            step.name === "sap_create_transport" && recovery.createdTransport
+                              ? "font-mono"
+                              : "",
+                          )}
+                        >
+                          · {label.secondary}
+                        </span>
+                      ) : null}
+                    </div>
+                    {!resolvedTransport && stepTransport ? (
                       <span className="shrink-0 font-mono text-muted-foreground">
-                        {step.transport}
+                        {stepTransport}
                       </span>
                     ) : null}
                     <SapBadge
                       size="sm"
-                      variant={issue ? "warning" : confirmed ? "success" : "outline"}
+                      variant={
+                        running
+                          ? "info"
+                          : failed
+                            ? "error"
+                            : uncertainStep
+                              ? "warning"
+                              : confirmed
+                                ? "success"
+                                : "outline"
+                      }
                     >
                       {running ? "Выполняется" : batchStepStatus(effectiveStep, steps)}
                     </SapBadge>
@@ -283,7 +403,24 @@ export function BatchApprovalCard({
           title={`Шаг ${recovery.failed.index + 1} (${failedName}) не выполнен`}
           tone="warning"
         >
-          {failedMessage}
+          <div className="flex flex-col gap-1">
+            <span>{failedMessage}</span>
+            {recovery.reusesCreatedTransport && recovery.createdTransport ? (
+              <span className="text-muted-foreground">
+                Запрос{" "}
+                <span className="font-mono text-foreground">{recovery.createdTransport}</span>
+                {recovery.createdTask ? (
+                  <>
+                    {" "}
+                    (задача{" "}
+                    <span className="font-mono text-foreground">{recovery.createdTask}</span>)
+                  </>
+                ) : null}{" "}
+                уже создан. Повтор продолжит с шага {recovery.failed.index + 1} без пересоздания
+                запроса.
+              </span>
+            ) : null}
+          </div>
         </SapAlert>
       ) : null}
 

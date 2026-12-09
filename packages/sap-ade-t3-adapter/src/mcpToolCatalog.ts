@@ -55,6 +55,27 @@ const objectRef = {
   name: text(40, "^(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_]+$"),
 };
 
+const batchTransport = text(20, "^(?:[A-Za-z0-9]+|\\$NEW_TRANSPORT)$", {
+  description:
+    'Existing Workbench TRKORR or "$NEW_TRANSPORT" when creating a new transport as step 1.',
+});
+
+const createTransport = {
+  ...objectSchema(
+    {
+      text: text(60, undefined, {
+        description: "Short description for the new Workbench transport request.",
+      }),
+      packageName: text(30, undefined, {
+        description: "Optional package name associated with the new transport.",
+      }),
+    },
+    ["text"],
+  ),
+  description:
+    'Create a new Workbench transport request as step 1 of this batch and automatically bind/assign it to all subsequent steps that omit transport or pass "$NEW_TRANSPORT".',
+};
+
 const operation = {
   name: text(60, "^sap_[a-z0-9_]+$"),
   arguments: { type: "object" },
@@ -127,7 +148,7 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
   ),
   tool(
     "sap_request_transport",
-    "Propose creating an SAP transport for a developer to confirm.",
+    "Send a standalone transport proposal to SAP Worktree → Подтверждения. If you also have SAP objects to publish in the new transport, prefer sap_propose_publish_batch with createTransport so the developer confirms everything in one batch.",
     objectSchema({ text: text(60), packageName: text(30) }, ["text"]),
     false,
   ),
@@ -163,7 +184,7 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
   ),
   tool(
     "sap_operation_propose",
-    "Prepare an SAP change from sap_operations_catalog for developer confirmation.",
+    "Prepare a single SAP change from sap_operations_catalog for SAP Worktree → Подтверждения. Pass arguments or a relative JSON file in the worktree. For multi-step changes or changes requiring a new transport, prefer sap_propose_publish_batch. Add title and description so the developer sees what changes and why.",
     objectSchema(
       { ...operation, title: text(80), description: text(300), dryRun: { type: "boolean" } },
       ["name"],
@@ -287,7 +308,7 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
   ),
   tool(
     "sap_propose_publish_batch",
-    "Propose one dependency-ordered batch of DDIC and local source changes.",
+    'Propose one dependency-ordered batch for a single developer confirmation in SAP Worktree → Подтверждения. Batch-first rule: whenever a change spans multiple steps or needs a new transport request, submit one batch covering transport creation (createTransport or sap_create_transport step 1 with "$NEW_TRANSPORT"), packages, DDIC, structures, classes, class parts (TESTCLASSES/LOCALS_DEF/LOCALS_IMP/MACROS), class/interface components, function groups/modules, CTS recording, and activation.',
     objectSchema(
       {
         steps: {
@@ -296,10 +317,11 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
             name: text(60, "^sap_[a-z0-9_]+$"),
             args: { type: "object" },
             argsFile: text(2048),
+            transport: batchTransport,
             localSource: objectSchema(
               {
                 path: text(1024),
-                transport: text(20, "^[A-Za-z0-9]+$"),
+                transport: batchTransport,
                 description: text(60),
               },
               ["path"],
@@ -308,7 +330,8 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
           minItems: 1,
           maxItems: 25,
         },
-        transport: text(20, "^[A-Za-z0-9]+$"),
+        createTransport,
+        transport: batchTransport,
         title: text(80),
         description: text(300),
         dryRun: { type: "boolean" },

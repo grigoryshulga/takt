@@ -2,6 +2,8 @@ import {
   asJsonObject,
   formatTarget,
   formatTransportLine,
+  isNewTransportSentinel,
+  operationName,
   planOutcomes,
   planTransport,
   readDiffDocument,
@@ -351,6 +353,9 @@ export interface BatchRecovery {
   readonly uncertain: BatchStep | null;
   readonly remaining: number;
   readonly canPrepareRemaining: boolean;
+  readonly createdTransport: string | null;
+  readonly createdTask: string | null;
+  readonly reusesCreatedTransport: boolean;
 }
 
 export function batchRecovery(plan: Plan): BatchRecovery {
@@ -365,11 +370,197 @@ export function batchRecovery(plan: Plan): BatchRecovery {
       : -1;
   const failed = failedIndex >= 0 ? (steps[failedIndex] ?? null) : null;
   const uncertain = uncertainIndex >= 0 ? (steps[uncertainIndex] ?? null) : null;
+  const createdTransport =
+    typeof plan.createdTransport === "string" &&
+    plan.createdTransport.trim() &&
+    !isNewTransportSentinel(plan.createdTransport)
+      ? plan.createdTransport.trim()
+      : null;
+  const createdTask =
+    typeof plan.createdTask === "string" && plan.createdTask.trim()
+      ? plan.createdTask.trim()
+      : null;
   return {
     failed,
     uncertain,
     remaining: Math.max(0, failedIndex >= 0 ? steps.length - failedIndex : steps.length),
     canPrepareRemaining: plan.state === "partial_stopped" && plan.canPrepareRemaining === true,
+    createdTransport,
+    createdTask,
+    reusesCreatedTransport:
+      plan.state === "partial_stopped" && createdTransport !== null && failedIndex > 0,
+  };
+}
+
+export type BatchPipelineStageId = "transport" | "packages_ddic" | "code" | "activation";
+export type BatchPipelineStageStatus = "pending" | "running" | "confirmed" | "failed" | "unknown";
+
+export interface BatchPipelineStage {
+  readonly id: BatchPipelineStageId;
+  readonly label: string;
+  readonly count: number;
+  readonly confirmedCount: number;
+  readonly status: BatchPipelineStageStatus;
+  readonly detail?: string | undefined;
+}
+
+const packagesDdicTargetTypes = new Set([
+  "DEVC",
+  "DOMA",
+  "DTEL",
+  "STRUCTURE",
+  "STRU",
+  "TABL",
+  "VIEW",
+  "TTYP",
+  "ENQU",
+  "SHLP",
+]);
+
+export function classifyBatchStepStage(step: BatchStep): BatchPipelineStageId {
+  const targetType = step.target?.type?.toUpperCase() ?? "";
+  const subTier = String(step.subTier ?? "");
+  if (step.name === "sap_create_transport" || targetType === "TRKORR" || subTier === "0a") {
+    return "transport";
+  }
+  if (
+    step.name === "sap_activate" ||
+    step.name === "sap_record_object" ||
+    targetType === "ACTIVATE" ||
+    targetType === "RECORD" ||
+    step.tier === 8 ||
+    subTier === "7e" ||
+    subTier === "8"
+  ) {
+    return "activation";
+  }
+  if (
+    step.name === "sap_create_package" ||
+    step.name === "sap_write_ddic" ||
+    step.name === "sap_patch_structure" ||
+    step.name === "sap_move_object_package" ||
+    packagesDdicTargetTypes.has(targetType) ||
+    (typeof step.tier === "number" && step.tier >= 0 && step.tier <= 3)
+  ) {
+    return "packages_ddic";
+  }
+  return "code";
+}
+
+const stageOrder: readonly BatchPipelineStageId[] = [
+  "transport",
+  "packages_ddic",
+  "code",
+  "activation",
+];
+
+function stageLabel(id: BatchPipelineStageId, steps: readonly BatchStep[]): string {
+  switch (id) {
+    case "transport":
+      return steps[0]?.index === 0 ? "Шаг 1: Запрос (+ задача)" : "Запрос (+ задача)";
+    case "packages_ddic":
+      return "Пакеты / DDIC";
+    case "code":
+      return "Классы / части / ФМ";
+    case "activation":
+      return steps.every((step) => step.name === "sap_record_object")
+        ? "Запись в CTS"
+        : "Активация";
+  }
+}
+
+export function batchPipelineStages(
+  plan: Plan,
+  liveStepStates?: readonly string[] | undefined,
+): BatchPipelineStage[] {
+  const steps = plan.steps ?? [];
+  if (steps.length === 0) return [];
+  const grouped = new Map<BatchPipelineStageId, BatchStep[]>();
+  for (const step of steps) {
+    const id = classifyBatchStepStage(step);
+    const list = grouped.get(id);
+    if (list) list.push(step);
+    else grouped.set(id, [step]);
+  }
+  const createdTransport =
+    typeof plan.createdTransport === "string" &&
+    plan.createdTransport.trim() &&
+    !isNewTransportSentinel(plan.createdTransport)
+      ? plan.createdTransport.trim()
+      : null;
+  const createdTask =
+    typeof plan.createdTask === "string" && plan.createdTask.trim()
+      ? plan.createdTask.trim()
+      : null;
+
+  return stageOrder.flatMap((id) => {
+    const stageSteps = grouped.get(id);
+    if (!stageSteps || stageSteps.length === 0) return [];
+    const states = stageSteps.map((step) => liveStepStates?.[step.index] ?? step.state);
+    const confirmedCount = states.filter((state) => state === "confirmed").length;
+    const status: BatchPipelineStageStatus = states.some((state) => state === "running")
+      ? "running"
+      : states.some((state) => state === "unknown" || state === "submitted")
+        ? "unknown"
+        : states.some((state) => state === "failed_preflight")
+          ? "failed"
+          : confirmedCount === stageSteps.length
+            ? "confirmed"
+            : "pending";
+    const detail =
+      id === "transport" && createdTransport
+        ? createdTask
+          ? `${createdTransport} · ${createdTask}`
+          : createdTransport
+        : undefined;
+    return [
+      {
+        id,
+        label: stageLabel(id, stageSteps),
+        count: stageSteps.length,
+        confirmedCount,
+        status,
+        ...(detail ? { detail } : {}),
+      },
+    ];
+  });
+}
+
+export function formatBatchStepLabel(
+  step: BatchStep,
+  plan: Plan,
+): { readonly primary: string; readonly secondary?: string | undefined } {
+  if (step.name === "sap_create_transport") {
+    const createdTransport =
+      typeof plan.createdTransport === "string" &&
+      plan.createdTransport.trim() &&
+      !isNewTransportSentinel(plan.createdTransport)
+        ? plan.createdTransport.trim()
+        : step.target && !isNewTransportSentinel(step.target.name)
+          ? step.target.name
+          : "";
+    const createdTask =
+      typeof plan.createdTask === "string" && plan.createdTask.trim()
+        ? plan.createdTask.trim()
+        : "";
+    return {
+      primary: "Создание запроса (+ задача)",
+      secondary: createdTransport
+        ? createdTask
+          ? `${createdTransport} · задача ${createdTask}`
+          : createdTransport
+        : "Новый запрос Workbench",
+    };
+  }
+  const primary = step.target
+    ? `${step.target.type} ${step.target.name}`
+    : operationName(step.name);
+  const secondary =
+    step.tierLabel?.trim() ||
+    (step.target && step.name !== "sap_write_source" ? operationName(step.name) : undefined);
+  return {
+    primary,
+    ...(secondary && secondary !== primary ? { secondary } : {}),
   };
 }
 

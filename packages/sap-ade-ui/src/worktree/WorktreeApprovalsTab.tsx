@@ -13,6 +13,7 @@ import type {
   Workspace,
 } from "../core/models";
 import {
+  batchTransport,
   destructiveImpact,
   planOutcomes,
   proposalSummary,
@@ -422,10 +423,15 @@ export function WorktreeApprovalsTab({
         if (!isCurrent()) return;
         clearEvidence(plan.id);
         await nav.refreshShellMetrics();
+        if (result.createdTransport) {
+          await data.refreshTransports();
+        }
         await load();
         if (result.state === "confirmed") {
           const summary = proposalSummary(plan);
-          const transport = operationTransport(plan);
+          const transport =
+            batchTransport(result) ??
+            (operationTransport(result) || batchTransport(plan) || operationTransport(plan));
           const target = operationTarget(plan);
           const title =
             summary.title ??
@@ -449,7 +455,9 @@ export function WorktreeApprovalsTab({
           return undefined;
         }
         if (result.state === "partial_stopped") {
-          return "Загрузка остановлена перед ошибкой. Подготовьте оставшиеся объекты.";
+          return result.createdTransport
+            ? `Загрузка остановлена перед ошибкой. Запрос ${result.createdTransport} уже создан. Повторите с упавшего шага.`
+            : "Загрузка остановлена перед ошибкой. Повторите с упавшего шага.";
         }
         if (result.state === "unknown" || result.state === "submitted") {
           setUncertainPlans((current) => new Set([...current, plan.id]));
@@ -520,7 +528,8 @@ export function WorktreeApprovalsTab({
       if (!isCurrent()) return;
       setClosed((current) => new Set([...current, plan.id]));
       await load();
-      return `Подготовлен новый план для оставшихся объектов (${(result.steps ?? []).length}).`;
+      const resumedTransport = batchTransport(result) ?? batchTransport(plan);
+      return `Подготовлен повтор с упавшего шага (${(result.steps ?? []).length})${resumedTransport ? ` в запросе ${resumedTransport}` : ""}.`;
     });
 
   const inspectPlan = (plan: Plan) =>
@@ -898,7 +907,15 @@ export function WorktreeApprovalsTab({
       if (!query) return true;
       const { title, description } = proposalSummary(plan);
       const target = operationTarget(plan);
-      return [title ?? "", description ?? "", plan.name, target.name, operationTransport(plan)]
+      return [
+        title ?? "",
+        description ?? "",
+        plan.name,
+        target.name,
+        batchTransport(plan) ?? "",
+        plan.createdTask ?? "",
+        operationTransport(plan),
+      ]
         .join(" ")
         .toLocaleLowerCase()
         .includes(query);

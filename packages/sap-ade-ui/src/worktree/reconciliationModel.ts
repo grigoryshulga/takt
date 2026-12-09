@@ -319,8 +319,14 @@ function extractPlanContext(plan: Plan): PlanContext {
     uncertainStep?.target?.name ??
     nonEmptyStr(summaryTarget?.name) ??
     nonEmptyStr(previewTarget?.name);
+  const rawStepTransport =
+    uncertainStep?.resolvedTransport ??
+    (uncertainStep?.transport && uncertainStep.transport !== "$NEW_TRANSPORT"
+      ? uncertainStep.transport
+      : undefined);
   const transport =
-    uncertainStep?.transport ??
+    rawStepTransport ??
+    nonEmptyStr(plan.createdTransport) ??
     nonEmptyStr(summary?.transport) ??
     nonEmptyStr(preview?.transport) ??
     nonEmptyStr(selectedRequest?.trkorr);
