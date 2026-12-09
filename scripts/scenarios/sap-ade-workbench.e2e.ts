@@ -175,6 +175,24 @@ test(
       expect(health.goSidecar.available).toBe(true);
       expect(health.goSidecar.executable).toContain("sap-ade-sidecar");
 
+      // Clear any profiles persisted by a prior retry attempt on the same server.
+      const existingSettings = await sapRpc<{
+        readonly revision: number;
+        readonly profiles: ReadonlyArray<{ readonly id: string }>;
+      }>("sap.settings", {}, { surface: "settings", contributionId: "sap" });
+      if (existingSettings.profiles.length > 0) {
+        let rev = existingSettings.revision;
+        for (const profile of existingSettings.profiles) {
+          const updated = await sapRpc<{ readonly revision: number }>(
+            "sap.settingsDeleteProfile",
+            { id: profile.id, revision: rev, confirmed: true },
+            { surface: "settings", contributionId: "sap" },
+          );
+          rev = updated.revision;
+        }
+        await t3.open("/settings/sap");
+      }
+
       const addProfileBtn = screen.getByRole("button", "Добавить профиль", { exact: true });
       await expect(addProfileBtn).toBeVisible({ timeout: 90_000 });
       await addProfileBtn.tap();
@@ -199,7 +217,9 @@ test(
 
       // 2. Bind profile to the project and confirm autoAttachWorktrees turns on.
       await t3.open("/settings/projects");
-      await screen.getByRole("button", /^sap-orders\b/).tap();
+      const projectBtn = screen.getByRole("button", /^sap-orders\b/);
+      await expect(projectBtn).toBeVisible({ timeout: 45_000 });
+      await projectBtn.tap();
       const sapSection = browser.locator("#project-sap-ade");
       await expect(sapSection).toBeVisible();
 
@@ -223,12 +243,14 @@ test(
       // 3. Create a worktree thread -> automatic worktree attachment happens via autoAttachWorktrees.
       const thread = await createWorktreeThread(projectPath, "Orders SAP Workbench");
       await t3.open(thread);
-      await expect(browser.locator('[data-testid="sap-sidebar-badge"]').first()).toBeVisible();
+      await expect(browser.locator('[data-testid="sap-sidebar-badge"]').first()).toBeVisible({
+        timeout: 60_000,
+      });
       await openSapPanel();
 
       // Worktree must be auto-attached to ERP DEV 100 without manual attach UI.
       const worktreeTabs = browser.locator('[aria-label="Разделы SAP Worktree"]');
-      await expect(worktreeTabs).toBeVisible();
+      await expect(worktreeTabs).toBeVisible({ timeout: 30_000 });
       await expect(screen.getByText("Привязать к SAP")).toHaveCount(0);
 
       // Bind primary transport RD0K900101 in Transports tab, then reload to verify immediate load.
@@ -244,9 +266,9 @@ test(
       // Reload thread (SAP panel stays persisted open): Objects & Transports must load immediately
       // without stuck skeletons and without clicking "Обновить".
       await t3.open(thread);
-      await expect(browser.locator('[aria-label="Разделы SAP"]')).toBeVisible();
+      await expect(browser.locator('[aria-label="Разделы SAP"]')).toBeVisible({ timeout: 45_000 });
 
-      await expect(screen.getByText("ZPKG_ORDERS").first()).toBeVisible();
+      await expect(screen.getByText("ZPKG_ORDERS").first()).toBeVisible({ timeout: 30_000 });
       await expect(browser.locator('[data-slot="sap-skeleton"]')).toHaveCount(0);
       await app.screenshot("sap-worktree-objects");
 

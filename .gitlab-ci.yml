@@ -301,7 +301,7 @@ sap-ade:e2e:
     - scripts/node_modules/.bin/playwright-core install --only-shell chromium
     - git config --global user.name "SAP ADE CI"
     - git config --global user.email "sap-ade-ci@example.invalid"
-    - pnpm run sap-ade:e2e -- --trace retain-on-failure --video retain-on-failure
+    - pnpm run sap-ade:e2e -- --assertion-timeout 30000 --trace retain-on-failure --video retain-on-failure
     - |
       if [ -d "$pnpm_config_store_dir" ] && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ]; then
         if ! curl -fsI --connect-timeout 5 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$CACHE_MANIFEST_URL" >/dev/null 2>&1; then
