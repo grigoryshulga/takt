@@ -13,7 +13,7 @@ const argv = NodeProcess.argv.slice(2);
 
 const baseValue = () => {
   const index = argv.indexOf("--base");
-  if (index === -1) return "v0.1.14";
+  if (index === -1) return "v0.1.15";
   const value = argv[index + 1];
   if (value === undefined || value.startsWith("-")) {
     NodeProcess.stderr.write("--base requires a value that does not start with -.\n");

@@ -22,13 +22,13 @@ variables:
   # Runner tag matching gl.sdvor.com fleeting Linux Docker runners.
   LINUX_RUNNER_TAG: "common"
   # Upstream base tag used by the seam-budget gate. Bump it when syncing upstream.
-  SAP_ADE_BASE_TAG: "v0.1.14"
+  SAP_ADE_BASE_TAG: "v0.1.15"
   # Rolling electron-updater generic feed served from GitLab Generic Package Registry.
   T3CODE_DESKTOP_UPDATE_URL: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/t3code-sap-ade/latest"
   # Exported as TMPDIR inside job scripts only (never globally, so the separate
   # gitlab-runner-helper container keeps /tmp).
   SAP_TEST_TMPDIR: "/var/tmp/sap-testtmp"
-  PNPM_VERSION: "12.14.0"
+  PNPM_VERSION: "12.26.0"
   # Default shallow fetch for lightweight release upload jobs; gates/test/package
   # override with GIT_STRATEGY: none + sparse checkout excluding 241 MiB .repos/.
   GIT_DEPTH: "1"
@@ -221,6 +221,7 @@ sap-ade:test:
       vp test run apps/server/src/sapAde.seam.test.ts packages/shared/src/FeatureFlags.test.ts &
       pid_seam=$!
       knip \
+        --config scripts/sap-ade/knip.json \
         --include files,dependencies \
         --no-config-hints \
         --cache \

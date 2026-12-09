@@ -40,7 +40,7 @@ jobs:
 
       - name: Fetch seam budget base tag
         run: |
-          base_tag="v0.1.14"
+          base_tag="v0.1.15"
           if ! git merge-base "$base_tag" HEAD >/dev/null 2>&1; then
             git fetch --no-tags --filter=blob:none --depth=1 origin "+refs/tags/${base_tag}:refs/tags/${base_tag}"
             depth=64
@@ -112,6 +112,7 @@ jobs:
       - name: Check unused code (SAP ADE workspaces)
         run: >-
           pnpm exec knip
+          --config scripts/sap-ade/knip.json
           --include files,dependencies
           --no-config-hints
           --workspace packages/sap-ade-core

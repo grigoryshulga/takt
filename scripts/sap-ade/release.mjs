@@ -20,7 +20,7 @@ import {
 const REPO_ROOT = NodePath.resolve(NodeURL.fileURLToPath(new URL("../..", import.meta.url)));
 const PUBLISH_SCRIPT = NodePath.join(REPO_ROOT, "scripts", "sap-ade", "publish-gitlab-updates.mjs");
 const DEFAULT_FIRST_VERSION = "0.5.0";
-const DEFAULT_UPSTREAM_TAG = "v0.1.14";
+const DEFAULT_UPSTREAM_TAG = "v0.1.15";
 const SEMVER_PATTERN = /^\d+\.\d+\.\d+$/;
 const CONVENTIONAL_COMMIT = /^([a-z]+)(?:\(([^)]*)\))?(!)?:\s*(.+)$/i;
 
