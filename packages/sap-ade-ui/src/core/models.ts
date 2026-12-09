@@ -1749,6 +1749,7 @@ export interface WhereUsedSnippet {
 export interface WhereUsedHit {
   readonly objectType?: string | null;
   readonly objectName?: string | null;
+  readonly name?: string | null;
   readonly include?: string | null;
   readonly evidenceStatus?: string | null;
   readonly sourceReadError?: string | null;
@@ -1772,18 +1773,24 @@ export function whereUsedGroups(
   result: { readonly hits?: readonly WhereUsedHit[] | null } | null | undefined,
 ): WhereUsedGroup[] {
   const hits = Array.isArray(result?.hits) ? result.hits : [];
-  return hits.map((hit) => ({
-    key: [hit.objectType, hit.objectName, hit.include ?? ""].join(":"),
-    objectType: String(hit.objectType ?? ""),
-    objectName: String(hit.objectName ?? ""),
-    include: String(hit.include ?? ""),
-    evidenceStatus: hit.evidenceStatus ?? null,
-    sourceReadError: hit.sourceReadError ?? hit.readError ?? null,
-    sourceLineCount: Number.isSafeInteger(hit.sourceLineCount)
-      ? (hit.sourceLineCount ?? null)
-      : null,
-    snippets: Array.isArray(hit.snippets) ? hit.snippets : [],
-  }));
+  return hits.map((hit) => {
+    const objectName = String(hit.objectName ?? "").trim();
+    const include = String(hit.include ?? "").trim();
+    const fallbackName = String(hit.name ?? "").trim();
+    const resolvedName = objectName || include || fallbackName;
+    return {
+      key: [hit.objectType, resolvedName, include].join(":"),
+      objectType: String(hit.objectType ?? ""),
+      objectName: resolvedName,
+      include,
+      evidenceStatus: hit.evidenceStatus ?? null,
+      sourceReadError: hit.sourceReadError ?? hit.readError ?? null,
+      sourceLineCount: Number.isSafeInteger(hit.sourceLineCount)
+        ? (hit.sourceLineCount ?? null)
+        : null,
+      snippets: Array.isArray(hit.snippets) ? hit.snippets : [],
+    };
+  });
 }
 
 export interface WhereUsedEntry extends WhereUsedGroup {

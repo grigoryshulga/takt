@@ -340,6 +340,8 @@ describe("sapStore views and badges", () => {
     expect(selectBackLabel(store.getState(), "A")).toBeNull();
 
     store.getState().navigateWorktreeTab("A", "local", "ZCL_DEMO");
+    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("objects");
+    expect(store.getState().byWorkspaceId["A"]?.worktreeOnlyChanged).toBe(true);
     store.getState().openDiff("A", {
       version: 1,
       files: [],
@@ -348,7 +350,7 @@ describe("sapStore views and badges", () => {
     });
     expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("diff");
     expect(selectCanGoBack(store.getState(), "A")).toBe(true);
-    expect(selectBackLabel(store.getState(), "A")).toBe("Локальные правки");
+    expect(selectBackLabel(store.getState(), "A")).toBe("Объекты");
 
     // Opening another diff while already on diff does not duplicate stack entry
     store.getState().openDiff("A", {
@@ -371,14 +373,20 @@ describe("sapStore views and badges", () => {
     store.getState().setHistoryTarget("A", null);
     expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("diff");
     expect(store.getState().byWorkspaceId["A"]?.historyTarget).toBeNull();
-    expect(selectBackLabel(store.getState(), "A")).toBe("Локальные правки");
+    expect(selectBackLabel(store.getState(), "A")).toBe("Объекты");
 
-    // Go back from diff -> worktree/local with filter preserved
+    // Go back from diff -> worktree/objects with onlyChanged and filter preserved
     store.getState().goBack("A");
     expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("worktree");
-    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("local");
+    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("objects");
+    expect(store.getState().byWorkspaceId["A"]?.worktreeOnlyChanged).toBe(true);
     expect(store.getState().byWorkspaceId["A"]?.worktreeObjectFilter).toBe("ZCL_DEMO");
     expect(selectCanGoBack(store.getState(), "A")).toBe(false);
+
+    // Toggling worktreeOnlyChanged updates the slice without resetting the filter
+    store.getState().setWorktreeOnlyChanged("A", false);
+    expect(store.getState().byWorkspaceId["A"]?.worktreeOnlyChanged).toBe(false);
+    expect(store.getState().byWorkspaceId["A"]?.worktreeObjectFilter).toBe("ZCL_DEMO");
 
     // Drill down from repository -> operations -> goBack
     store.getState().navigateRepository("A", { query: "ZCL" });

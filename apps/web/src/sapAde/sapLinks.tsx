@@ -783,7 +783,17 @@ export async function dispatchSapLink(
         return;
       }
       case "worktree": {
-        store.navigateWorktreeTab(workspaceId, parsed.tab, parsed.filter ?? "");
+        if (parsed.tab === "local") {
+          store.navigateWorktreeTab(workspaceId, "objects", parsed.filter ?? "", {
+            onlyChanged: true,
+          });
+        } else if (parsed.tab === "objects") {
+          store.navigateWorktreeTab(workspaceId, "objects", parsed.filter ?? "", {
+            onlyChanged: false,
+          });
+        } else {
+          store.navigateWorktreeTab(workspaceId, parsed.tab, parsed.filter ?? "");
+        }
         return;
       }
       case "search": {

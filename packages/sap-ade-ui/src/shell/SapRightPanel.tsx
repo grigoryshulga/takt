@@ -312,8 +312,8 @@ export function SapRightPanel({
       }
       useSapStore.getState().navigateRepository(workspaceId, { inspectObject: target });
     },
-    openWorktreeTab(tab, filterObject) {
-      useSapStore.getState().navigateWorktreeTab(workspaceId, tab, filterObject);
+    openWorktreeTab(tab, filterObject, opts) {
+      useSapStore.getState().navigateWorktreeTab(workspaceId, tab, filterObject, opts);
     },
     openOperations(tab) {
       useSapStore.getState().navigateOperations(workspaceId, tab);
@@ -508,6 +508,10 @@ export function SapRightPanel({
             key={workspaceId}
             nav={nav}
             objectFilter={slice?.worktreeObjectFilter ?? ""}
+            onOnlyChangedChange={(value) =>
+              useSapStore.getState().setWorktreeOnlyChanged(workspaceId, value)
+            }
+            onlyChanged={slice?.worktreeOnlyChanged ?? false}
             taskCloseMode={slice?.taskCloseMode ?? null}
             visible={visible}
             workspace={workspace}

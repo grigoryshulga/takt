@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { Collision, Workspace } from "../core/models";
 import type {
+  SapLocalListResult,
   SapObjectChangeEntry,
   SapPackageNode,
   SapTransportDetails,
@@ -22,10 +23,16 @@ export interface WorktreeData {
   readonly transportsLoading?: boolean | undefined;
   readonly transportsError: string;
   readonly objectChanges: Readonly<Record<string, SapObjectChangeEntry>>;
+  readonly localList?: SapLocalListResult | null | undefined;
+  readonly localListLoading?: boolean | undefined;
+  readonly localListError?: string | undefined;
   readonly collisions: readonly Collision[];
   refreshPackages(): Promise<void>;
   refreshTransports(): Promise<void>;
   refreshObjectChanges(): Promise<void>;
+  refreshLocalList?:
+    | ((opts?: { readonly force?: boolean | undefined }) => Promise<void>)
+    | undefined;
   refreshCollisions(): Promise<void>;
 }
 
@@ -60,7 +67,7 @@ export function shouldAutoRecoverWorktreeTab(input: {
   }
   return {
     recoverPackages:
-      input.activeTab === "objects" &&
+      (input.activeTab === "objects" || input.activeTab === "local") &&
       input.packages === null &&
       !input.packagesLoading &&
       !input.packagesError,
@@ -94,11 +101,15 @@ export function useWorktreeData({
   const [objectChanges, setObjectChanges] = useState<
     Readonly<Record<string, SapObjectChangeEntry>>
   >({});
+  const [localList, setLocalList] = useState<SapLocalListResult | null>(null);
+  const [localListLoading, setLocalListLoading] = useState(false);
+  const [localListError, setLocalListError] = useState("");
   const [collisions, setCollisions] = useState<readonly Collision[]>([]);
 
   const mounted = useRef(true);
   const packagesReqSeq = useRef(0);
   const transportsReqSeq = useRef(0);
+  const localListReqSeq = useRef(0);
   const transportKey = (workspace?.transports ?? []).join(",");
   const bound = workspace !== null;
   const sliceGeneration = useSapStore((state) => state.byWorkspaceId[workspaceId]?.generation ?? 0);
@@ -296,6 +307,41 @@ export function useWorktreeData({
     }
   }, [bound, client, guarded, workspaceId]);
 
+  const refreshLocalList = useCallback(
+    async (opts?: { readonly force?: boolean | undefined }) => {
+      if (!bound) return;
+      const reqId = ++localListReqSeq.current;
+      setLocalListLoading(true);
+      try {
+        await guarded("localList", async ({ signal, isCurrent }) => {
+          const result = await client.request(
+            "sap.local.list",
+            {
+              workspaceId,
+              offset: 0,
+              otherOffset: 0,
+              committedOffset: 0,
+              ...(opts?.force ? { force: true } : {}),
+            },
+            { signal },
+          );
+          if (!isCurrent() || !mounted.current) return;
+          setLocalList(result);
+          setLocalListError("");
+        });
+      } catch (error) {
+        if (mounted.current && localListReqSeq.current === reqId) {
+          setLocalListError(errorText(error, "Не удалось прочитать локальные файлы."));
+        }
+      } finally {
+        if (mounted.current && localListReqSeq.current === reqId) {
+          setLocalListLoading(false);
+        }
+      }
+    },
+    [bound, client, guarded, workspaceId],
+  );
+
   const refreshCollisions = useCallback(async () => {
     if (!bound) return;
     try {
@@ -351,18 +397,14 @@ export function useWorktreeData({
     visible,
   ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads Git object status and Collision Radar from the RPC service
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads Git object status, local file list, and Collision Radar from the RPC service
   useEffect(() => {
     if (!bound || sliceGeneration < 0) return;
     void refreshObjectChanges();
+    // oxlint-disable-next-line react/set-state-in-effect -- the effect starts the RPC read that owns this state
+    void refreshLocalList();
     void refreshCollisions();
-  }, [bound, refreshCollisions, refreshObjectChanges, sliceGeneration]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Collision Radar is refreshed when the Правки tab becomes active
-  useEffect(() => {
-    if (!bound || activeTab !== "local") return;
-    void refreshCollisions();
-  }, [activeTab, bound, refreshCollisions]);
+  }, [bound, refreshCollisions, refreshLocalList, refreshObjectChanges, sliceGeneration]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps visible worktree status in sync with SAP every 15 seconds
   useEffect(() => {
@@ -370,10 +412,21 @@ export function useWorktreeData({
     const timer = setInterval(() => {
       void refreshObjectChanges();
       void refreshCollisions();
-      if (activeTab === "objects") void refreshPackages();
+      if (activeTab === "objects" || activeTab === "local") {
+        void refreshPackages();
+        void refreshLocalList();
+      }
     }, 15_000);
     return () => clearInterval(timer);
-  }, [activeTab, bound, refreshCollisions, refreshObjectChanges, refreshPackages, visible]);
+  }, [
+    activeTab,
+    bound,
+    refreshCollisions,
+    refreshLocalList,
+    refreshObjectChanges,
+    refreshPackages,
+    visible,
+  ]);
 
   return {
     packages,
@@ -387,10 +440,14 @@ export function useWorktreeData({
     transportsLoading,
     transportsError,
     objectChanges,
+    localList,
+    localListLoading,
+    localListError,
     collisions,
     refreshPackages,
     refreshTransports,
     refreshObjectChanges,
+    refreshLocalList,
     refreshCollisions,
   };
 }
