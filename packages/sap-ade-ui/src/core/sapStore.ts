@@ -13,6 +13,7 @@ import type {
   TargetTone,
   Workspace,
 } from "./models";
+import { readAutoNotifyChatPreference, writeAutoNotifyChatPreference } from "./chatBridge";
 import { targetTone } from "./models";
 import type { SapContextRequest, SapContextResult } from "./sapRpcTypes";
 
@@ -168,6 +169,8 @@ export interface SapStatusPatch {
 export interface SapStoreState {
   readonly activeWorkspaceId: string | null;
   readonly byWorkspaceId: Readonly<Record<string, WorkspaceSapSlice>>;
+  readonly autoNotifyChat: boolean;
+  setAutoNotifyChat(enabled: boolean): void;
   setActiveWorkspace(workspaceId: string | null): void;
   runGuarded<T>(
     workspaceId: string,
@@ -550,6 +553,14 @@ export function createSapStore() {
     return {
       activeWorkspaceId: null,
       byWorkspaceId: {},
+      autoNotifyChat: readAutoNotifyChatPreference(),
+
+      setAutoNotifyChat(enabled) {
+        writeAutoNotifyChatPreference(enabled);
+        set((state) =>
+          state.autoNotifyChat === enabled ? state : { ...state, autoNotifyChat: enabled },
+        );
+      },
 
       setActiveWorkspace(workspaceId) {
         const previousId = get().activeWorkspaceId;

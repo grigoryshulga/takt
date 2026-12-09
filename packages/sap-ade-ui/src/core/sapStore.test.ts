@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { formatApprovalChatMessage } from "./chatBridge";
 import type { SapApiClient, SapRequestOptions } from "./sapApiClient";
 import type {
   InspectorViewDocument,
@@ -574,5 +575,57 @@ describe("normalizeContextPayload (JS and Go formats)", () => {
       attachable: { workspaceId: "wt:wrapped", name: "Wrapped", branch: "main" },
       canOperate: false,
     });
+  });
+});
+
+describe("chatBridge and autoNotifyChat store preference", () => {
+  it("toggles autoNotifyChat in sapStore", () => {
+    const store = createSapStore();
+    expect(store.getState().autoNotifyChat).toBe(false);
+    store.getState().setAutoNotifyChat(true);
+    expect(store.getState().autoNotifyChat).toBe(true);
+    store.getState().setAutoNotifyChat(false);
+    expect(store.getState().autoNotifyChat).toBe(false);
+  });
+
+  it("formats structured chat notifications with sap:// links for approval, rejection, and transport binding", () => {
+    expect(
+      formatApprovalChatMessage({
+        status: "confirmed",
+        target: { type: "CLAS", name: "ZCL_ORDER" },
+        transport: "DEVK900123",
+        proposalId: "plan-1",
+        diffKind: "operation",
+      }),
+    ).toBe(
+      "Подтверждено в SAP: [CLAS ZCL_ORDER](sap://object/CLAS/ZCL_ORDER) · запрос [DEVK900123](sap://transport/DEVK900123)",
+    );
+
+    expect(
+      formatApprovalChatMessage({
+        status: "rejected",
+        title: "Обновление метода SAVE",
+        proposalId: "rev-2",
+        diffKind: "review",
+      }),
+    ).toBe("Отклонено без записи в SAP: [Обновление метода SAVE](sap://diff/rev-2?kind=review)");
+
+    expect(
+      formatApprovalChatMessage({
+        status: "transport_bound",
+        title: "Запрос DEVK900555",
+        transport: "DEVK900555",
+        detail: "LT-42 Fix pricing",
+      }),
+    ).toBe(
+      "Запрос привязан к worktree: Запрос DEVK900555 · запрос [DEVK900555](sap://transport/DEVK900555) · LT-42 Fix pricing",
+    );
+
+    expect(
+      formatApprovalChatMessage({
+        status: "partial_stopped",
+        target: { type: "PROG", name: "Z_ORDER_REPORT" },
+      }),
+    ).toContain("[Подтверждения](sap://worktree/approvals)");
   });
 });

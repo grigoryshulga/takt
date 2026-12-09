@@ -1,9 +1,20 @@
-import { PackageIcon, RefreshCwIcon, ShieldAlertIcon } from "lucide-react";
+import {
+  ArrowRightIcon,
+  CheckIcon,
+  FileCode2Icon,
+  FlaskConicalIcon,
+  MessageSquareShareIcon,
+  PackageIcon,
+  RefreshCwIcon,
+  ScaleIcon,
+  ShieldAlertIcon,
+} from "lucide-react";
 import { useState } from "react";
 import type { DiffApproval } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
+import { SapCheckbox } from "../core/ui/SapCheckbox";
 import { cn } from "../core/ui/cn";
 import type {
   DiffGateDecision,
@@ -22,6 +33,8 @@ export interface SapDiffApprovalBarProps {
   readonly approval: DiffApproval | null | undefined;
   readonly gate: DiffGateDecision;
   readonly message: string;
+  readonly errorCode?: string | null | undefined;
+  readonly decisionAction?: "approve" | "reject" | null | undefined;
   readonly outcome: DiffProvenanceOutcome | null;
   readonly status?: DiffProvenanceStatus | undefined;
   readonly busy: boolean;
@@ -33,12 +46,27 @@ export interface SapDiffApprovalBarProps {
   readonly onReject: () => void;
   readonly onRefresh?: (() => void) | undefined;
   readonly refreshBusy?: boolean | undefined;
+  readonly onReconcile?: (() => void) | undefined;
+  readonly reconcileBusy?: boolean | undefined;
+  readonly onNotifyAgent?: (() => void) | undefined;
+  readonly agentNotified?: boolean | undefined;
+  readonly autoNotifyChat?: boolean | undefined;
+  readonly onAutoNotifyChatChange?: ((enabled: boolean) => void) | undefined;
+  readonly onRunUnit?: (() => void) | undefined;
+  readonly unitBusy?: boolean | undefined;
+  readonly onOpenPostDeploySource?: (() => void) | undefined;
+  readonly sourceOpenBusy?: boolean | undefined;
+  readonly onNextApproval?: (() => void) | undefined;
+  readonly nextApprovalCount?: number | undefined;
+  readonly nextApprovalBusy?: boolean | undefined;
 }
 
 export function SapDiffApprovalBar({
   approval,
   gate,
   message,
+  errorCode,
+  decisionAction,
   outcome,
   status,
   busy,
@@ -50,6 +78,19 @@ export function SapDiffApprovalBar({
   onReject,
   onRefresh,
   refreshBusy = false,
+  onReconcile,
+  reconcileBusy = false,
+  onNotifyAgent,
+  agentNotified = false,
+  autoNotifyChat = false,
+  onAutoNotifyChatChange,
+  onRunUnit,
+  unitBusy = false,
+  onOpenPostDeploySource,
+  sourceOpenBusy = false,
+  onNextApproval,
+  nextApprovalCount = 0,
+  nextApprovalBusy = false,
 }: SapDiffApprovalBarProps) {
   const tone = approval?.environmentTone ?? "neutral";
   const prd = tone === "prd";
@@ -74,13 +115,25 @@ export function SapDiffApprovalBar({
       ? "success"
       : outcome?.tone === "warning"
         ? "warning"
-        : outcome?.tone === "danger" || status === "error"
+        : outcome?.tone === "danger" || status === "error" || uncertain
           ? "danger"
           : undefined;
-  const liveBusy = busy || (progressPct !== undefined && outcome === null && status !== "error");
+  const liveBusy =
+    busy ||
+    reconcileBusy ||
+    (progressPct !== undefined && outcome === null && status !== "error" && !uncertain);
   const barPct = liveBusy ? Math.max(12, Math.min(100, Math.round(progressPct ?? 66))) : 100;
-  const showProgress = liveBusy || outcome !== null || status === "error";
+  const showProgress = liveBusy || outcome !== null || status === "error" || uncertain;
   const statusText = progressLabel && liveBusy ? progressLabel : message;
+  const isSettled = outcome !== null && status === "decided";
+  const isApprovedSuccess = isSettled && outcome.tone === "success" && decisionAction !== "reject";
+  const showPostActions =
+    isSettled &&
+    Boolean(
+      onNotifyAgent ||
+      (isApprovedSuccess &&
+        (onRunUnit || onOpenPostDeploySource || (onNextApproval && nextApprovalCount > 0))),
+    );
 
   return (
     <div
@@ -143,7 +196,7 @@ export function SapDiffApprovalBar({
               {approval.syntaxSummary}
             </span>
           ) : null}
-          <span className="ml-auto flex shrink-0 items-center gap-1">
+          <span className="ml-auto flex shrink-0 flex-wrap items-center gap-1">
             {stale ? (
               <SapBadge size="sm" variant="warning">
                 Устарело
@@ -152,6 +205,16 @@ export function SapDiffApprovalBar({
             {uncertain ? (
               <SapBadge size="sm" variant="error">
                 Требуется сверка
+              </SapBadge>
+            ) : null}
+            {errorCode && (uncertain || status === "error") ? (
+              <SapBadge
+                className="font-mono"
+                data-slot="sap-diff-error-code"
+                size="sm"
+                variant="error"
+              >
+                {errorCode}
               </SapBadge>
             ) : null}
           </span>
@@ -175,14 +238,16 @@ export function SapDiffApprovalBar({
 
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-            <SapButton
-              disabled={!gate.canReject || busy || uncertain}
-              onClick={onReject}
-              size="sm"
-              variant="ghost"
-            >
-              Отклонить
-            </SapButton>
+            {!isSettled ? (
+              <SapButton
+                disabled={!gate.canReject || busy || uncertain}
+                onClick={onReject}
+                size="sm"
+                variant="ghost"
+              >
+                Отклонить
+              </SapButton>
+            ) : null}
             {outcome ? (
               <span
                 aria-live="polite"
@@ -216,9 +281,9 @@ export function SapDiffApprovalBar({
                 aria-live="polite"
                 className={cn(
                   "min-w-0 break-words text-xs",
-                  status === "error"
+                  status === "error" || uncertain
                     ? "font-medium text-error-foreground"
-                    : uncertain || stale
+                    : stale
                       ? "text-warning-foreground"
                       : "text-muted-foreground",
                 )}
@@ -228,30 +293,119 @@ export function SapDiffApprovalBar({
             ) : null}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            {stale && onRefresh && !uncertain && status !== "decided" ? (
-              <SapButton
-                disabled={busy || refreshBusy}
-                loading={refreshBusy}
-                onClick={onRefresh}
-                size="sm"
-                variant="outline"
-              >
-                <RefreshCwIcon aria-hidden className="size-3.5" />
-                Обновить снимок
-              </SapButton>
-            ) : null}
-            <SapButton
-              disabled={!gate.canApprove || busy}
-              loading={busy}
-              onClick={onApprove}
-              size="sm"
-              variant={destructive ? "destructive" : "default"}
-            >
-              Подтвердить в SAP
-            </SapButton>
-          </div>
+          {!isSettled ? (
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {uncertain && onReconcile ? (
+                <SapButton
+                  disabled={busy || reconcileBusy}
+                  loading={reconcileBusy}
+                  onClick={onReconcile}
+                  size="sm"
+                  variant="default"
+                >
+                  <ScaleIcon aria-hidden className="size-3.5" />
+                  Сверить с SAP и CTS
+                </SapButton>
+              ) : null}
+              {stale && onRefresh && !uncertain ? (
+                <SapButton
+                  disabled={busy || refreshBusy}
+                  loading={refreshBusy}
+                  onClick={onRefresh}
+                  size="sm"
+                  variant="outline"
+                >
+                  <RefreshCwIcon aria-hidden className="size-3.5" />
+                  Обновить снимок
+                </SapButton>
+              ) : null}
+              {!uncertain ? (
+                <SapButton
+                  disabled={!gate.canApprove || busy}
+                  loading={busy}
+                  onClick={onApprove}
+                  size="sm"
+                  variant={destructive ? "destructive" : "default"}
+                >
+                  Подтвердить в SAP
+                </SapButton>
+              ) : null}
+            </div>
+          ) : null}
         </div>
+
+        {showPostActions ? (
+          <div
+            className="flex min-w-0 flex-wrap items-center justify-between gap-1.5 border-border/50 border-t pt-2"
+            data-slot="sap-diff-post-actions"
+          >
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              {isApprovedSuccess && onRunUnit ? (
+                <SapButton
+                  disabled={unitBusy}
+                  loading={unitBusy}
+                  onClick={onRunUnit}
+                  size="xs"
+                  variant="outline"
+                >
+                  <FlaskConicalIcon aria-hidden className="size-3" />
+                  Запустить ABAP Unit
+                </SapButton>
+              ) : null}
+              {isApprovedSuccess && onOpenPostDeploySource ? (
+                <SapButton
+                  disabled={sourceOpenBusy}
+                  loading={sourceOpenBusy}
+                  onClick={onOpenPostDeploySource}
+                  size="xs"
+                  variant="outline"
+                >
+                  <FileCode2Icon aria-hidden className="size-3" />
+                  Открыть исходник
+                </SapButton>
+              ) : null}
+              {isApprovedSuccess && onNextApproval && nextApprovalCount > 0 ? (
+                <SapButton
+                  disabled={nextApprovalBusy}
+                  loading={nextApprovalBusy}
+                  onClick={onNextApproval}
+                  size="xs"
+                  variant="default"
+                >
+                  <span>
+                    {nextApprovalCount > 1
+                      ? `Следующее подтверждение (${nextApprovalCount}) →`
+                      : "Следующее подтверждение →"}
+                  </span>
+                  <ArrowRightIcon aria-hidden className="size-3" />
+                </SapButton>
+              ) : null}
+              {onNotifyAgent ? (
+                <SapButton onClick={onNotifyAgent} size="xs" variant="ghost">
+                  {agentNotified ? (
+                    <>
+                      <CheckIcon aria-hidden className="size-3" />
+                      В чате
+                    </>
+                  ) : (
+                    <>
+                      <MessageSquareShareIcon aria-hidden className="size-3" />
+                      Сообщить агенту →
+                    </>
+                  )}
+                </SapButton>
+              ) : null}
+            </div>
+            {onAutoNotifyChatChange ? (
+              <SapCheckbox
+                checked={autoNotifyChat}
+                className="text-2xs text-muted-foreground"
+                label="Авто-сообщать в чат"
+                onCheckedChange={onAutoNotifyChatChange}
+              />
+            ) : null}
+          </div>
+        ) : null}
 
         {!approval ? <p className="text-2xs text-muted-foreground">Только просмотр</p> : null}
       </div>

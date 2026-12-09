@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
+import { formatReconciliationChatMessage } from "../core/chatBridge";
 import type { Plan, RecoveryReview, TargetProfile } from "../core/models";
 import { BatchApprovalCard } from "./BatchApprovalCard";
 import {
@@ -701,5 +702,45 @@ describe("Reconciliation UI components", () => {
     expect(summaryHtml).toContain("Есть расхождения");
     expect(summaryHtml).toContain("расхождений: 1");
     expect(summaryHtml).toContain("Открыть сверку");
+  });
+
+  it("renders 'Отправить сводку агенту' button in ReconciliationFooter and builds compact chat summary", () => {
+    const plan = createPackagePlan();
+    const summary = buildReconciliationSummary(plan, {
+      token: "rec-chat-1",
+      reads: [
+        {
+          name: "sap_read_package",
+          args: { packageName: "ZTEST_PKG" },
+          result: {
+            packageName: "ZTEST_PKG",
+            exists: true,
+            parent: "ZMOBILE_PICKING",
+            transportLayer: "ZDEV",
+          },
+        },
+      ],
+    });
+
+    const footerHtml = renderToStaticMarkup(
+      <ReconciliationFooter
+        busy={false}
+        checked={false}
+        onCheckedChange={() => {}}
+        onClose={() => {}}
+        onResolve={() => {}}
+        onRetry={() => {}}
+        onSendToChat={() => {}}
+        summary={summary}
+      />,
+    );
+    expect(footerHtml).toContain("Отправить сводку агенту");
+
+    const chatText = formatReconciliationChatMessage(summary, plan.id);
+    expect(chatText).toContain("Сверка SAP/CTS (есть расхождения)");
+    expect(chatText).toContain("sap://object/DEVC/ZTEST_PKG");
+    expect(chatText).toContain("sap://transport/DEVK900123");
+    expect(chatText).toContain("UNVERIFIED_RESULT");
+    expect(chatText).toContain("ZMOBILE_PICKING");
   });
 });

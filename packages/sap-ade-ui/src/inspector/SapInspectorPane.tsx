@@ -97,41 +97,69 @@ function InspectorSession({
     setError("");
   };
 
-  const openSource = async (method?: string) => {
+  const openSource = async (
+    target?: string | { readonly method?: string | undefined; readonly line?: number | undefined },
+  ) => {
     if (busy) return;
+    const method = typeof target === "string" ? target : target?.method;
+    const line = typeof target === "object" ? target?.line : undefined;
     const controller = trackRequest();
     setBusy(true);
     setError("");
     try {
       const object = { type: objectTypeCode(objectType), name: objectName };
-      if (current.viewId) {
-        await client.request(
-          "sap.view.openSource",
-          {
-            viewId: current.viewId,
-            object,
-            ...(method ? { method } : {}),
-          },
-          {
-            signal: controller.signal,
-            timeoutMs: 75_000,
-            caller: { surface: "editor", contributionId: "sap-inspect", workspaceId },
-          },
-        );
-      } else {
-        await client.request(
-          "sap.repository.openSource",
-          {
-            workspaceId,
-            object,
-            ...(method ? { method } : {}),
-          },
-          {
-            signal: controller.signal,
-            timeoutMs: 75_000,
-            caller: { surface: "panel", contributionId: "repository", workspaceId },
-          },
-        );
+      if (line !== undefined) {
+        try {
+          const local = await client.request(
+            "sap.openLocal",
+            { workspaceId, object },
+            {
+              signal: controller.signal,
+              timeoutMs: 30_000,
+              caller: { surface: "panel", contributionId: "sap", workspaceId },
+            },
+          );
+          if (controller.signal.aborted) return;
+          if (local?.path) {
+            nav.openLocalFile(local.path, line);
+            return;
+          }
+        } catch {
+          if (controller.signal.aborted) return;
+        }
+      }
+      const result = (
+        current.viewId
+          ? await client.request(
+              "sap.view.openSource",
+              {
+                viewId: current.viewId,
+                object,
+                ...(method ? { method } : {}),
+              },
+              {
+                signal: controller.signal,
+                timeoutMs: 75_000,
+                caller: { surface: "editor", contributionId: "sap-inspect", workspaceId },
+              },
+            )
+          : await client.request(
+              "sap.repository.openSource",
+              {
+                workspaceId,
+                object,
+                ...(method ? { method } : {}),
+              },
+              {
+                signal: controller.signal,
+                timeoutMs: 75_000,
+                caller: { surface: "panel", contributionId: "repository", workspaceId },
+              },
+            )
+      ) as { readonly path?: string | undefined } | null;
+      if (controller.signal.aborted) return;
+      if (result?.path) {
+        nav.openLocalFile(result.path, line);
       }
     } catch (cause) {
       if (controller.signal.aborted) return;
@@ -305,6 +333,8 @@ function InspectorSession({
             client={client}
             document={current}
             key={`${workspaceId}:${objectType}:${objectName}`}
+            onOpenSource={(target) => void openSource(target)}
+            onSendToChat={(text) => nav.insertChatReference(text)}
             reloadToken={reloadToken}
             workspaceId={workspaceId}
           />

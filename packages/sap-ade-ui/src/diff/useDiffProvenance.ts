@@ -68,6 +68,8 @@ export interface DiffProvenanceController {
   readonly status: DiffProvenanceStatus;
   readonly renderedDigest: string | null;
   readonly message: string;
+  readonly errorCode: string | null;
+  readonly decisionAction: "approve" | "reject" | null;
   readonly outcome: DiffProvenanceOutcome | null;
   readonly busy: boolean;
   readonly sourceBusy: "openSource" | "refresh" | null;
@@ -79,13 +81,43 @@ export interface DiffProvenanceController {
   readonly reject: () => void;
   readonly openSource: () => void;
   readonly refresh: () => void;
+  readonly markReconciled: (message?: string | undefined) => void;
+  readonly recordReconcileDiagnostic: (message: string, code?: string | null | undefined) => void;
 }
 
 export interface DecisionTransition {
   readonly status: "decided" | "stale" | "uncertain";
   readonly tone?: "success" | "warning" | "danger" | undefined;
   readonly message: string;
+  readonly errorCode?: string | undefined;
   readonly settled: boolean;
+}
+
+const GENERIC_RPC_CODES = new Set(["rpc_error", "worker_error", "http_error"]);
+const SAP_ERROR_CODE_RE = /\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b/;
+
+export function extractSapErrorCode(
+  error: unknown,
+  fallbackMessage?: string | undefined,
+): string | undefined {
+  if (error instanceof SapRpcError) {
+    const code = error.code.trim();
+    if (code && !GENERIC_RPC_CODES.has(code.toLowerCase())) {
+      return code.toUpperCase();
+    }
+    const fromMessage = SAP_ERROR_CODE_RE.exec(error.message)?.[1];
+    if (fromMessage) return fromMessage;
+    if (error.httpStatus >= 400) return `HTTP_${error.httpStatus}`;
+  }
+  if (error instanceof Error) {
+    const fromError = SAP_ERROR_CODE_RE.exec(error.message)?.[1];
+    if (fromError) return fromError;
+  }
+  if (fallbackMessage) {
+    const fromFallback = SAP_ERROR_CODE_RE.exec(fallbackMessage)?.[1];
+    if (fromFallback) return fromFallback;
+  }
+  return undefined;
 }
 
 const staleMessage =
@@ -285,8 +317,10 @@ export function classifyDecisionState(
       status: "stale",
     };
   }
+  const errorCode = extractSapErrorCode(undefined, message);
   return {
-    message: message ?? uncertainDiffMessage,
+    message: message?.trim() || uncertainDiffMessage,
+    ...(errorCode ? { errorCode } : {}),
     settled: false,
     status: "uncertain",
     tone: "danger",
@@ -297,11 +331,14 @@ export function classifyDecisionError(error: unknown): {
   readonly status: "stale" | "uncertain" | "error";
   readonly retryAllowed: boolean;
   readonly message: string;
+  readonly errorCode?: string | undefined;
 } {
+  const errorCode = extractSapErrorCode(error);
   if (error instanceof SapRpcError) {
     if (error.reviewState === "stale") {
       return {
         message: error.message || staleMessage,
+        ...(errorCode ? { errorCode } : {}),
         retryAllowed: false,
         status: "stale",
       };
@@ -309,13 +346,23 @@ export function classifyDecisionError(error: unknown): {
     if (error.deterministicRejection && error.reviewState !== "unknown") {
       return {
         message: error.message || "Не удалось выполнить действие.",
+        ...(errorCode ? { errorCode } : {}),
         retryAllowed: true,
         status: "error",
       };
     }
+    const detail = error.message.trim();
+    return {
+      message: detail || uncertainDiffMessage,
+      ...(errorCode ? { errorCode } : {}),
+      retryAllowed: false,
+      status: "uncertain",
+    };
   }
+  const detail = error instanceof Error ? error.message.trim() : "";
   return {
-    message: uncertainDiffMessage,
+    message: detail || uncertainDiffMessage,
+    ...(errorCode ? { errorCode } : {}),
     retryAllowed: false,
     status: "uncertain",
   };
@@ -345,7 +392,7 @@ export async function requestDiffRefresh(input: {
   readonly operationId?: string | undefined;
   readonly signal?: AbortSignal | undefined;
 }): Promise<{
-  readonly status: "stale" | "error";
+  readonly status: "confirmed" | "stale" | "error";
   readonly message: string;
   readonly reopened: boolean;
 }> {
@@ -366,7 +413,7 @@ export async function requestDiffRefresh(input: {
   try {
     if (!identity) {
       await reopenOperationDiff();
-      return { message: "Открыто обновлённое сравнение.", reopened: true, status: "stale" };
+      return { message: "Открыто обновлённое сравнение.", reopened: true, status: "confirmed" };
     }
     const result = await client.request(
       "sap.diff.refresh",
@@ -382,14 +429,18 @@ export async function requestDiffRefresh(input: {
       },
     );
     if (result.state === "stale" && (await reopenOperationDiff())) {
-      return { message: "Открыто обновлённое сравнение.", reopened: true, status: "stale" };
+      return { message: "Открыто обновлённое сравнение.", reopened: true, status: "confirmed" };
+    }
+    if (result.state === "confirmed") {
+      return {
+        message: result.message ?? "Открыто обновлённое сравнение.",
+        reopened: true,
+        status: "confirmed",
+      };
     }
     return {
-      message:
-        result.state === "confirmed"
-          ? (result.message ?? "Открыто обновлённое сравнение.")
-          : (result.message ?? staleMessage),
-      reopened: result.state === "confirmed",
+      message: result.message ?? staleMessage,
+      reopened: false,
       status: "stale",
     };
   } catch (error) {
@@ -397,7 +448,7 @@ export async function requestDiffRefresh(input: {
     if (failure.status === "stale") {
       try {
         if (await reopenOperationDiff()) {
-          return { message: "Открыто обновлённое сравнение.", reopened: true, status: "stale" };
+          return { message: "Открыто обновлённое сравнение.", reopened: true, status: "confirmed" };
         }
       } catch (reopenError) {
         const reopenFailure = classifyRenderedError(reopenError);
@@ -450,6 +501,13 @@ export interface UseDiffProvenanceOptions {
   readonly parsed: ParsedDiffPayload;
   readonly nav: { openLocalFile(relativePath: string, line?: number | undefined): void };
   readonly onDecisionSettled?: (() => void) | undefined;
+  readonly onDecisionOutcome?:
+    | ((info: {
+        readonly action: "approve" | "reject";
+        readonly state: string;
+        readonly message: string;
+      }) => void)
+    | undefined;
 }
 
 export function useDiffProvenance({
@@ -458,14 +516,18 @@ export function useDiffProvenance({
   parsed,
   nav,
   onDecisionSettled,
+  onDecisionOutcome,
 }: UseDiffProvenanceOptions): DiffProvenanceController {
   const [status, setStatus] = useState<DiffProvenanceStatus>("initial");
   const [renderedDigest, setRenderedDigest] = useState<string | null>(null);
   const [message, setMessage] = useState("");
+  const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [decisionAction, setDecisionAction] = useState<"approve" | "reject" | null>(null);
   const [outcome, setOutcome] = useState<DiffProvenanceOutcome | null>(null);
   const [busy, setBusy] = useState(false);
   const [sourceBusy, setSourceBusy] = useState<"openSource" | "refresh" | null>(null);
   const [reportedStale, setReportedStale] = useState(false);
+  const [refreshedFresh, setRefreshedFresh] = useState(false);
   const startedRef = useRef(false);
   const startedByRef = useRef<AbortController | null>(null);
   const renderedDigestRef = useRef<string | null>(null);
@@ -592,6 +654,7 @@ export function useDiffProvenance({
       if (controller.signal.aborted) return;
       setBusy(true);
       setOutcome(null);
+      setErrorCode(null);
       void (async () => {
         try {
           const result = await client.request(
@@ -612,23 +675,37 @@ export function useDiffProvenance({
           const transition = classifyDecisionState(result.state, action, result.message);
           if (transition.status === "decided") {
             setStatus("decided");
+            setDecisionAction(action);
             setOutcome({ message: transition.message, tone: transition.tone ?? "success" });
             clearRenderedProof(workspaceId, identity.token);
-            if (transition.settled) onDecisionSettled?.();
+            if (transition.settled) {
+              onDecisionSettled?.();
+              onDecisionOutcome?.({
+                action,
+                state: result.state,
+                message: transition.message,
+              });
+            }
           } else if (transition.status === "stale") {
+            setReportedStale(true);
+            setRefreshedFresh(false);
             setStatus("stale");
             setMessage(transition.message);
             clearRenderedProof(workspaceId, identity.token);
           } else {
             setStatus("uncertain");
             setMessage(transition.message);
+            setErrorCode(transition.errorCode ?? null);
             clearRenderedProof(workspaceId, identity.token);
           }
         } catch (error) {
           if (!mountedRef.current || controller.signal.aborted) return;
           const failure = classifyDecisionError(error);
           setMessage(failure.message);
+          setErrorCode(failure.errorCode ?? null);
           if (failure.status === "stale") {
+            setReportedStale(true);
+            setRefreshedFresh(false);
             setStatus("stale");
           } else if (failure.retryAllowed) {
             setStatus("error");
@@ -641,7 +718,15 @@ export function useDiffProvenance({
         }
       })();
     },
-    [client, ensureController, identity, onDecisionSettled, renderedDigest, workspaceId],
+    [
+      client,
+      ensureController,
+      identity,
+      onDecisionOutcome,
+      onDecisionSettled,
+      renderedDigest,
+      workspaceId,
+    ],
   );
 
   const openSource = useCallback(() => {
@@ -699,15 +784,23 @@ export function useDiffProvenance({
           workspaceId,
         });
         if (!mountedRef.current || controller.signal.aborted) return;
-        if (outcome.status === "stale" || outcome.reopened) {
+        if (outcome.status === "confirmed") {
+          setReportedStale(false);
+          setRefreshedFresh(true);
+          setErrorCode(null);
+          setStatus(renderedDigestRef.current ? "ready" : "initial");
+          setMessage(outcome.message);
+        } else if (outcome.status === "stale") {
           setReportedStale(true);
+          setRefreshedFresh(false);
           setStatus("stale");
+          setMessage(outcome.message);
+          if (identity) {
+            clearRenderedProof(workspaceId, identity.token);
+          }
         } else {
           setStatus("error");
-        }
-        setMessage(outcome.message);
-        if (identity && (outcome.status === "stale" || outcome.reopened)) {
-          clearRenderedProof(workspaceId, identity.token);
+          setMessage(outcome.message);
         }
       } finally {
         if (mountedRef.current && !controller.signal.aborted) setSourceBusy(null);
@@ -715,7 +808,30 @@ export function useDiffProvenance({
     })();
   }, [client, ensureController, identity, parsed.approval, sourceBusy, workspaceId]);
 
-  const stale = parsed.stale || reportedStale;
+  const markReconciled = useCallback(
+    (reconcileMessage?: string | undefined) => {
+      setStatus("decided");
+      setErrorCode(null);
+      setDecisionAction("approve");
+      setOutcome({
+        message: reconcileMessage?.trim() || "Сверка с SAP и CTS завершена.",
+        tone: "success",
+      });
+      if (identity) clearRenderedProof(workspaceId, identity.token);
+      onDecisionSettled?.();
+    },
+    [identity, onDecisionSettled, workspaceId],
+  );
+
+  const recordReconcileDiagnostic = useCallback(
+    (diagnosticMessage: string, code?: string | null | undefined) => {
+      setMessage(diagnosticMessage);
+      if (code !== undefined) setErrorCode(code);
+    },
+    [],
+  );
+
+  const stale = (!refreshedFresh && parsed.stale) || reportedStale;
   const settled = status === "decided";
   const gate = evaluateDiffGate({
     busy,
@@ -730,7 +846,7 @@ export function useDiffProvenance({
   const statusMessage =
     outcome?.message ??
     (status === "uncertain"
-      ? uncertainDiffMessage
+      ? message || uncertainDiffMessage
       : status === "stale" || stale
         ? message || staleMessage
         : status === "error"
@@ -743,6 +859,8 @@ export function useDiffProvenance({
     status,
     renderedDigest,
     message: statusMessage,
+    errorCode,
+    decisionAction,
     outcome,
     busy,
     sourceBusy,
@@ -754,5 +872,7 @@ export function useDiffProvenance({
     reject: () => decide("reject"),
     openSource,
     refresh,
+    markReconciled,
+    recordReconcileDiagnostic,
   };
 }

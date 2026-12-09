@@ -1,4 +1,10 @@
+import { CheckIcon, ExternalLinkIcon, FilterIcon, MessageSquareShareIcon } from "lucide-react";
 import { useEffect, useState } from "react";
+import {
+  extractUnitTestLine,
+  extractUnitTestMethod,
+  formatFailedUnitTestsChatMessage,
+} from "../core/chatBridge";
 import type { SapApiClient } from "../core/sapApiClient";
 import {
   assertionPair,
@@ -17,20 +23,28 @@ import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapSearchInput } from "../core/ui/SapInput";
 import { SapSelect } from "../core/ui/SapSelect";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
+import { cn } from "../core/ui/cn";
 import { copyToClipboard, downloadTextFile } from "../core/ui/fileActions";
 
-const runModes = [
-  { value: "A", label: "Режим A" },
-  { value: "S", label: "Режим S" },
-  { value: "D", label: "Режим D" },
-  { value: "C", label: "Режим C" },
-];
+export const abapUnitRunModes = [
+  { value: "A", label: "Все тесты (A)" },
+  { value: "S", label: "Короткие (S)" },
+  { value: "D", label: "С опасными (D)" },
+  { value: "C", label: "С критическими (C)" },
+] as const;
+
+export interface AbapUnitOpenSourceTarget {
+  readonly method?: string | undefined;
+  readonly line?: number | undefined;
+}
 
 export interface AbapUnitPaneProps {
   readonly workspaceId: string;
   readonly client: SapApiClient;
   readonly document: InspectorViewDocument;
   readonly reloadToken: number;
+  readonly onSendToChat?: ((text: string) => void) | undefined;
+  readonly onOpenSource?: ((target: AbapUnitOpenSourceTarget) => void) | undefined;
 }
 
 function errorText(cause: unknown): string {
@@ -55,6 +69,11 @@ const verdictVariants = {
 
 function testStatus(test: AbapUnitTest): string {
   return String(test.status ?? "").toUpperCase();
+}
+
+export function isFailedUnitTest(test: AbapUnitTest): boolean {
+  const status = testStatus(test);
+  return status === "FAILED" || status === "ERROR";
 }
 
 function testText(test: AbapUnitTest): string {
@@ -103,8 +122,15 @@ async function runUnit(
   );
 }
 
-export function AbapUnitPane({ workspaceId, client, document, reloadToken }: AbapUnitPaneProps) {
-  const [mode, setMode] = useState("A");
+export function AbapUnitPane({
+  workspaceId,
+  client,
+  document,
+  reloadToken,
+  onSendToChat,
+  onOpenSource,
+}: AbapUnitPaneProps) {
+  const [mode, setMode] = useState<string>(document.runMode ?? "A");
   const [nonce, setNonce] = useState(0);
   const objectType = objectTypeCode(document.objectType ?? "CLAS");
   const objectName = document.objectName ?? "";
@@ -118,7 +144,9 @@ export function AbapUnitPane({ workspaceId, client, document, reloadToken }: Aba
         setMode(value);
         setNonce((current) => current + 1);
       }}
+      onOpenSource={onOpenSource}
       onRetry={() => setNonce((value) => value + 1)}
+      onSendToChat={onSendToChat}
       skipInitialFetch={document.unit !== undefined && reloadToken === 0 && nonce === 0}
       workspaceId={workspaceId}
     />
@@ -132,6 +160,8 @@ interface AbapUnitBodyProps {
   readonly mode: string;
   readonly onModeChange: (mode: string) => void;
   readonly onRetry: () => void;
+  readonly onSendToChat?: ((text: string) => void) | undefined;
+  readonly onOpenSource?: ((target: AbapUnitOpenSourceTarget) => void) | undefined;
   readonly skipInitialFetch: boolean;
 }
 
@@ -142,6 +172,8 @@ function AbapUnitBody({
   mode,
   onModeChange,
   onRetry,
+  onSendToChat,
+  onOpenSource,
   skipInitialFetch,
 }: AbapUnitBodyProps) {
   const objectType = objectTypeCode(document.objectType ?? "CLAS");
@@ -150,8 +182,10 @@ function AbapUnitBody({
   const [pending, setPending] = useState(!skipInitialFetch);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  const [onlyFailed, setOnlyFailed] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [sentFailedToChat, setSentFailedToChat] = useState(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs the SAP ABAP Unit runner for the inspected object from the RPC service
   useEffect(() => {
@@ -190,15 +224,18 @@ function AbapUnitBody({
       : null,
   );
   const tests = unit?.tests ?? [];
+  const failedTests = tests.filter(isFailedUnitTest);
   const needle = filter.trim().toLocaleLowerCase();
-  const visible = needle
-    ? tests.filter((test) =>
-        `${test.name} ${test.message ?? ""} ${testStatus(test)}`
-          .toLocaleLowerCase()
-          .includes(needle),
-      )
-    : tests;
+  const visible = tests.filter((test) => {
+    if (onlyFailed && !isFailedUnitTest(test)) return false;
+    if (!needle) return true;
+    return `${test.name} ${test.message ?? ""} ${testStatus(test)}`
+      .toLocaleLowerCase()
+      .includes(needle);
+  });
   const selected = visible[selectedIndex] ?? visible[0];
+  const selectedLine = selected ? extractUnitTestLine(selected) : undefined;
+  const selectedMethod = selected ? extractUnitTestMethod(selected) : undefined;
   const testKeys = new Map<string, number>();
   const assertionKeys = new Map<string, number>();
 
@@ -214,18 +251,40 @@ function AbapUnitBody({
     setCopied(ok);
   };
 
+  const sendFailedToChat = () => {
+    if (!onSendToChat || failedTests.length === 0) return;
+    onSendToChat(formatFailedUnitTestsChatMessage(objectType, objectName, failedTests));
+    setSentFailedToChat(true);
+    setTimeout(() => setSentFailedToChat(false), 1800);
+  };
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         <SapBadge variant={verdictVariants[verdict.tone]}>{verdict.text}</SapBadge>
         <SapSelect
           ariaLabel="Режим ABAP Unit"
-          className="w-32"
+          className="w-44"
           onValueChange={onModeChange}
-          options={runModes}
+          options={abapUnitRunModes}
           value={mode}
         />
         <span className="min-w-0 flex-1" />
+        {onSendToChat && failedTests.length > 0 ? (
+          <SapButton onClick={sendFailedToChat} size="xs" variant="outline">
+            {sentFailedToChat ? (
+              <>
+                <CheckIcon aria-hidden className="size-3" />
+                Отправлено в чат
+              </>
+            ) : (
+              <>
+                <MessageSquareShareIcon aria-hidden className="size-3" />
+                Отправить упавшие в чат
+              </>
+            )}
+          </SapButton>
+        ) : null}
         <SapButton onClick={() => void copyForAgent()} size="xs" variant="ghost">
           {copied ? "Скопировано" : "Для агента"}
         </SapButton>
@@ -260,13 +319,40 @@ function AbapUnitBody({
       {tests.length > 0 ? (
         <div className="flex min-h-0 min-w-0 flex-1 gap-2.5">
           <div className="flex min-h-0 w-[38%] min-w-0 flex-col gap-1.5 border-border/50 border-r pr-2.5">
-            <SapSearchInput
-              aria-label="Фильтр результатов ABAP Unit"
-              className="h-7 rounded-md text-xs sm:h-7"
-              onChange={(event) => setFilter(event.currentTarget.value)}
-              placeholder="Фильтр результатов"
-              value={filter}
-            />
+            <div className="flex min-w-0 items-center gap-1">
+              <SapSearchInput
+                aria-label="Фильтр результатов ABAP Unit"
+                className="h-7 min-w-0 flex-1 rounded-md text-xs sm:h-7"
+                onChange={(event) => {
+                  setFilter(event.currentTarget.value);
+                  setSelectedIndex(0);
+                }}
+                placeholder="Фильтр результатов"
+                value={filter}
+              />
+              <button
+                aria-pressed={onlyFailed}
+                className={cn(
+                  "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 font-medium text-2xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  onlyFailed
+                    ? "border-error/45 bg-error-surface text-error-foreground"
+                    : "border-border/70 bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
+                )}
+                data-slot="sap-unit-only-failed"
+                onClick={() => {
+                  setOnlyFailed((current) => !current);
+                  setSelectedIndex(0);
+                }}
+                type="button"
+              >
+                <FilterIcon aria-hidden className="size-3 shrink-0" />
+                <span>
+                  {failedTests.length > 0
+                    ? `Только упавшие (${failedTests.length})`
+                    : "Только упавшие"}
+                </span>
+              </button>
+            </div>
             <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-0.5">
               <div className="flex min-w-0 flex-col gap-0.5">
                 {visible.map((test) => {
@@ -274,6 +360,7 @@ function AbapUnitBody({
                   const baseKey = `${test.name}:${testStatus(test)}`;
                   const occurrence = testKeys.get(baseKey) ?? 0;
                   testKeys.set(baseKey, occurrence + 1);
+                  const line = extractUnitTestLine(test);
                   return (
                     <button
                       className={[
@@ -288,7 +375,7 @@ function AbapUnitBody({
                         aria-hidden
                         className={[
                           "size-1.5 shrink-0 rounded-full",
-                          testStatus(test) === "FAILED"
+                          isFailedUnitTest(test)
                             ? "bg-error"
                             : testStatus(test) === "PASSED"
                               ? "bg-success"
@@ -296,6 +383,11 @@ function AbapUnitBody({
                         ].join(" ")}
                       />
                       <span className="min-w-0 flex-1 truncate font-mono text-xs">{test.name}</span>
+                      {line ? (
+                        <span className="shrink-0 font-mono text-3xs text-muted-foreground tabular-nums">
+                          :{line}
+                        </span>
+                      ) : null}
                       <span className="shrink-0 font-mono text-muted-foreground text-2xs">
                         {testStatus(test) || "-"}
                       </span>
@@ -305,7 +397,7 @@ function AbapUnitBody({
               </div>
               {visible.length === 0 ? (
                 <p className="px-2 py-2 text-muted-foreground text-xs">
-                  Нет совпадений с фильтром.
+                  {onlyFailed ? "Упавших тестов нет." : "Нет совпадений с фильтром."}
                 </p>
               ) : null}
             </div>
@@ -314,14 +406,33 @@ function AbapUnitBody({
           <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto scrollbar-gutter-both pr-0.5">
             {selected ? (
               <>
-                <div className="flex min-w-0 items-baseline gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <span className="min-w-0 truncate font-mono font-semibold text-xs">
                     {selected.name}
                   </span>
-                  {testStatus(selected) === "FAILED" ? (
+                  {isFailedUnitTest(selected) ? (
                     <SapBadge size="sm" variant="error">
-                      FAILED
+                      {testStatus(selected)}
                     </SapBadge>
+                  ) : null}
+                  {onOpenSource ? (
+                    <SapButton
+                      className="ml-auto"
+                      data-slot="sap-unit-open-source"
+                      onClick={() =>
+                        onOpenSource({
+                          ...(selectedMethod ? { method: selectedMethod } : {}),
+                          ...(selectedLine !== undefined ? { line: selectedLine } : {}),
+                        })
+                      }
+                      size="xs"
+                      variant="outline"
+                    >
+                      <ExternalLinkIcon aria-hidden className="size-3" />
+                      {selectedLine !== undefined
+                        ? `Перейти к строке :${selectedLine}`
+                        : "Перейти к коду"}
+                    </SapButton>
                   ) : null}
                 </div>
                 {selected.message ? <p className="text-xs">{selected.message}</p> : null}
@@ -329,7 +440,22 @@ function AbapUnitBody({
                   const baseKey = `${assertion.kind ?? "assertion"}:${assertion.message ?? ""}:${String(assertion.expected ?? "")}`;
                   const occurrence = assertionKeys.get(baseKey) ?? 0;
                   assertionKeys.set(baseKey, occurrence + 1);
-                  return <AssertionCard assertion={assertion} key={`${baseKey}:${occurrence}`} />;
+                  const assertionLine = assertion.lineNumber ?? assertion.line;
+                  return (
+                    <AssertionCard
+                      assertion={assertion}
+                      key={`${baseKey}:${occurrence}`}
+                      onOpenLine={
+                        onOpenSource && assertionLine !== undefined && assertionLine > 0
+                          ? () =>
+                              onOpenSource({
+                                ...(selectedMethod ? { method: selectedMethod } : {}),
+                                line: assertionLine,
+                              })
+                          : undefined
+                      }
+                    />
+                  );
                 })}
                 {(selected.assertions ?? []).length === 0 ? (
                   <p className="text-muted-foreground text-xs">Проверок в тесте нет.</p>
@@ -347,9 +473,11 @@ function AbapUnitBody({
 
 interface AssertionCardProps {
   readonly assertion: AbapUnitAssertion;
+  readonly onOpenLine?: (() => void) | undefined;
 }
 
-function AssertionCard({ assertion }: AssertionCardProps) {
+function AssertionCard({ assertion, onOpenLine }: AssertionCardProps) {
+  const assertionLine = assertion.lineNumber ?? assertion.line;
   const textPair = assertionPair(assertion.message);
   const pair =
     textPair ??
@@ -361,22 +489,40 @@ function AssertionCard({ assertion }: AssertionCardProps) {
       : null);
   if (pair) {
     return (
-      <div className="grid min-w-0 grid-cols-2 gap-2">
-        <div className="min-w-0 rounded-xl border border-success/32 bg-success/8 p-2.5 dark:bg-success/16">
-          <div className="font-medium text-2xs text-success-foreground">Ожидалось</div>
-          <div className="mt-1 break-words font-mono text-2xs tabular-nums">{pair.expected}</div>
+      <div className="flex min-w-0 flex-col gap-1.5">
+        <div className="grid min-w-0 grid-cols-2 gap-2">
+          <div className="min-w-0 rounded-xl border border-success/32 bg-success/8 p-2.5 dark:bg-success/16">
+            <div className="font-medium text-2xs text-success-foreground">Ожидалось</div>
+            <div className="mt-1 break-words font-mono text-2xs tabular-nums">{pair.expected}</div>
+          </div>
+          <div className="min-w-0 rounded-xl border border-error/32 bg-error-surface p-2.5">
+            <div className="font-medium text-2xs text-error-foreground">Получено</div>
+            <div className="mt-1 break-words font-mono text-2xs tabular-nums">{pair.received}</div>
+          </div>
         </div>
-        <div className="min-w-0 rounded-xl border border-error/32 bg-error-surface p-2.5">
-          <div className="font-medium text-2xs text-error-foreground">Получено</div>
-          <div className="mt-1 break-words font-mono text-2xs tabular-nums">{pair.received}</div>
-        </div>
+        {onOpenLine && assertionLine !== undefined && assertionLine > 0 ? (
+          <div className="flex justify-end">
+            <SapButton onClick={onOpenLine} size="xs" variant="ghost">
+              <ExternalLinkIcon aria-hidden className="size-3" />
+              Строка :{assertionLine}
+            </SapButton>
+          </div>
+        ) : null}
       </div>
     );
   }
   return (
     <div className="min-w-0 rounded-xl border border-border/60 bg-card/40 p-2.5">
-      <div className="font-medium text-2xs text-muted-foreground">
-        {assertion.kind ?? "Проверка"}
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-medium text-2xs text-muted-foreground">
+          {assertion.kind ?? "Проверка"}
+        </span>
+        {onOpenLine && assertionLine !== undefined && assertionLine > 0 ? (
+          <SapButton onClick={onOpenLine} size="xs" variant="ghost">
+            <ExternalLinkIcon aria-hidden className="size-3" />
+            Строка :{assertionLine}
+          </SapButton>
+        ) : null}
       </div>
       {assertion.message ? (
         <p className="mt-1 break-words font-mono text-2xs">{assertion.message}</p>

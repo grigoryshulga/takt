@@ -1,5 +1,6 @@
-import { RefreshCwIcon, XIcon } from "lucide-react";
+import { CheckIcon, MessageSquareShareIcon, RefreshCwIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { formatApprovalChatMessage, type ApprovalChatStatus } from "../core/chatBridge";
 import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type {
@@ -21,6 +22,7 @@ import {
 import { selectWorkspaceSlice, useSapStore, type SapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
+import { SapCheckbox } from "../core/ui/SapCheckbox";
 import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapInput } from "../core/ui/SapInput";
@@ -70,9 +72,20 @@ interface AgentPrepared {
 
 interface ConfirmedReceipt {
   readonly id: string;
+  readonly status: ApprovalChatStatus;
   readonly title: string;
   readonly detail?: string | undefined;
+  readonly chatMessage: string;
+  readonly notified?: boolean | undefined;
 }
+
+const receiptLabels: Readonly<Record<ApprovalChatStatus, string>> = {
+  confirmed: "Подтверждено в SAP",
+  rejected: "Отклонено",
+  partial_stopped: "Остановлено частично",
+  transport_bound: "Запрос привязан",
+  reconciled: "Сверка завершена",
+};
 
 const isRecoveryPlan = (plan: Plan): plan is RecoveryPlan => "routeProven" in plan;
 
@@ -165,6 +178,8 @@ export function WorktreeApprovalsTab({
   const [agentTransport, setAgentTransport] = useState<Record<string, string>>({});
   const [confirmTarget, setConfirmTarget] = useState<ConfirmTarget>(null);
   const [receipts, setReceipts] = useState<readonly ConfirmedReceipt[]>([]);
+  const [sentReceiptIds, setSentReceiptIds] = useState<ReadonlySet<string>>(() => new Set());
+  const autoNotifyChat = useSapStore((state) => state.autoNotifyChat);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [uncertain, setUncertain] = useState("");
@@ -285,13 +300,32 @@ export function WorktreeApprovalsTab({
   };
 
   const pushReceipt = (receipt: ConfirmedReceipt) => {
+    const shouldAutoNotify = useSapStore.getState().autoNotifyChat;
+    if (shouldAutoNotify && receipt.chatMessage) {
+      nav.insertChatReference(receipt.chatMessage);
+    }
+    const entry: ConfirmedReceipt = shouldAutoNotify ? { ...receipt, notified: true } : receipt;
     setReceipts((current) =>
-      [receipt, ...current.filter((item) => item.id !== receipt.id)].slice(0, 4),
+      [entry, ...current.filter((item) => item.id !== entry.id)].slice(0, 4),
     );
+    if (shouldAutoNotify) {
+      setSentReceiptIds((current) => new Set([...current, entry.id]));
+    }
+  };
+
+  const notifyReceiptToChat = (receipt: ConfirmedReceipt) => {
+    nav.insertChatReference(receipt.chatMessage);
+    setSentReceiptIds((current) => new Set([...current, receipt.id]));
   };
 
   const dismissReceipt = (id: string) => {
     setReceipts((current) => current.filter((item) => item.id !== id));
+    setSentReceiptIds((current) => {
+      if (!current.has(id)) return current;
+      const next = new Set(current);
+      next.delete(id);
+      return next;
+    });
   };
 
   const act = async (
@@ -392,14 +426,25 @@ export function WorktreeApprovalsTab({
         if (result.state === "confirmed") {
           const summary = proposalSummary(plan);
           const transport = operationTransport(plan);
+          const target = operationTarget(plan);
+          const title =
+            summary.title ??
+            (result.kind === "batch"
+              ? `Пакетная загрузка (${plan.steps?.length ?? 0})`
+              : plan.name);
           pushReceipt({
             id: plan.id,
-            title:
-              summary.title ??
-              (result.kind === "batch"
-                ? `Пакетная загрузка (${plan.steps?.length ?? 0})`
-                : plan.name),
+            status: "confirmed",
+            title,
             ...(transport ? { detail: transport } : {}),
+            chatMessage: formatApprovalChatMessage({
+              status: "confirmed",
+              title,
+              target: target.type && target.name ? target : undefined,
+              transport,
+              proposalId: plan.id,
+              diffKind: "operation",
+            }),
           });
           return undefined;
         }
@@ -444,6 +489,24 @@ export function WorktreeApprovalsTab({
       if (!isCurrent()) return;
       setClosed((current) => new Set([...current, plan.id]));
       await load();
+      const summary = proposalSummary(plan);
+      const target = operationTarget(plan);
+      const transport = operationTransport(plan);
+      const title = summary.title ?? plan.name;
+      pushReceipt({
+        id: `dismiss:${plan.id}`,
+        status: "rejected",
+        title,
+        ...(transport ? { detail: transport } : {}),
+        chatMessage: formatApprovalChatMessage({
+          status: "rejected",
+          title,
+          target: target.type && target.name ? target : undefined,
+          transport,
+          proposalId: plan.id,
+          diffKind: "operation",
+        }),
+      });
       return "План отклонён.";
     });
 
@@ -515,12 +578,33 @@ export function WorktreeApprovalsTab({
       setReconciliationPlanId((current) => (current === plan.id ? null : current));
       setClosed((current) => new Set([...current, plan.id]));
       await load();
+      const summary = proposalSummary(plan);
+      const target = operationTarget(plan);
+      const transport = operationTransport(plan);
+      const title = summary.title ?? plan.name;
+      pushReceipt({
+        id: `reconciled:${plan.id}`,
+        status: "reconciled",
+        title,
+        ...(transport ? { detail: transport } : {}),
+        chatMessage: formatApprovalChatMessage({
+          status: "reconciled",
+          title,
+          target: target.type && target.name ? target : undefined,
+          transport,
+          proposalId: plan.id,
+          diffKind: "operation",
+        }),
+      });
       return "Сверка завершена.";
     });
 
   const dismissAgent = (kind: "review" | "transport", id: string) =>
     act(id, async (signal, isCurrent) => {
       setConfirmTarget(null);
+      const matched = (workspace.agentRequests ?? []).find(
+        (request) => request.kind === kind && request.id === id,
+      );
       await client.request("sap.agent.dismiss", { workspaceId, kind, id }, { signal });
       if (!isCurrent()) return;
       setAgentPrepared((current) => {
@@ -530,6 +614,28 @@ export function WorktreeApprovalsTab({
       });
       await nav.refreshShellMetrics();
       await load();
+      const title =
+        matched?.kind === "review"
+          ? matched.title?.trim() || "Изменение метода"
+          : matched?.kind === "transport"
+            ? matched.text
+            : "Предложение агента";
+      const target = matched?.kind === "review" ? matched.target : undefined;
+      const transport = matched?.kind === "review" ? matched.transport : undefined;
+      pushReceipt({
+        id: `dismiss:${id}`,
+        status: "rejected",
+        title,
+        ...(transport ? { detail: transport } : {}),
+        chatMessage: formatApprovalChatMessage({
+          status: "rejected",
+          title,
+          target,
+          transport,
+          proposalId: kind === "review" ? id : undefined,
+          diffKind: kind === "review" ? "review" : undefined,
+        }),
+      });
       return "Предложение агента отклонено.";
     });
 
@@ -549,8 +655,15 @@ export function WorktreeApprovalsTab({
           await load();
           pushReceipt({
             id,
+            status: "transport_bound",
             title: result.number ? `Запрос ${result.number}` : "Запрос Workbench",
             detail: text,
+            chatMessage: formatApprovalChatMessage({
+              status: "transport_bound",
+              title: result.number ? `Запрос ${result.number}` : "Запрос Workbench",
+              transport: result.number,
+              detail: text,
+            }),
           });
           return undefined;
         } finally {
@@ -568,6 +681,18 @@ export function WorktreeApprovalsTab({
       if (!isCurrent()) return;
       await nav.refreshShellMetrics();
       await data.refreshTransports();
+      pushReceipt({
+        id: `bind:${number}`,
+        status: "transport_bound",
+        title: `Запрос ${number}`,
+        ...(workspace.transportCreation?.text ? { detail: workspace.transportCreation.text } : {}),
+        chatMessage: formatApprovalChatMessage({
+          status: "transport_bound",
+          title: `Запрос ${number}`,
+          transport: number,
+          detail: workspace.transportCreation?.text,
+        }),
+      });
       return `Запрос ${number} привязан.`;
     });
 
@@ -696,10 +821,20 @@ export function WorktreeApprovalsTab({
           const review = (workspace.agentRequests ?? []).find(
             (request): request is AgentReview => request.id === id && request.kind === "review",
           );
+          const title = review?.title?.trim() || "Изменение метода";
           pushReceipt({
             id,
-            title: review?.title?.trim() || "Изменение метода",
+            status: "confirmed",
+            title,
             ...(review?.transport ? { detail: review.transport } : {}),
+            chatMessage: formatApprovalChatMessage({
+              status: "confirmed",
+              title,
+              target: review?.target,
+              transport: review?.transport,
+              proposalId: id,
+              diffKind: "review",
+            }),
           });
           return undefined;
         } finally {
@@ -828,28 +963,62 @@ export function WorktreeApprovalsTab({
           {uncertain}
         </SapAlert>
       ) : null}
-      {receipts.map((receipt) => (
-        <div
-          className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-success/32 bg-success/8 px-3 py-2 text-success-foreground text-xs dark:bg-success/16"
-          key={`receipt:${receipt.id}`}
-          role="status"
-        >
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span className="min-w-0 truncate font-medium">
-              {`✓ ${receipt.title} · Подтверждено в SAP`}
-            </span>
-            {receipt.detail ? (
-              <span className="shrink-0 font-mono text-2xs opacity-85">{receipt.detail}</span>
-            ) : null}
+      {receipts.map((receipt) => {
+        const sent = sentReceiptIds.has(receipt.id);
+        const isRejected = receipt.status === "rejected";
+        return (
+          <div
+            className={
+              isRejected
+                ? "flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/40 px-3 py-2 text-foreground text-xs"
+                : "flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-success/32 bg-success/8 px-3 py-2 text-success-foreground text-xs dark:bg-success/16"
+            }
+            data-slot="sap-approval-receipt"
+            key={`receipt:${receipt.id}`}
+            role="status"
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <span className="min-w-0 truncate font-medium">
+                {`${isRejected ? "×" : "✓"} ${receipt.title} · ${receiptLabels[receipt.status]}`}
+              </span>
+              {receipt.detail ? (
+                <span className="shrink-0 font-mono text-2xs opacity-85">{receipt.detail}</span>
+              ) : null}
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <SapButton onClick={() => notifyReceiptToChat(receipt)} size="xs" variant="outline">
+                {sent ? (
+                  <>
+                    <CheckIcon aria-hidden className="size-3" />
+                    В чате
+                  </>
+                ) : (
+                  <>
+                    <MessageSquareShareIcon aria-hidden className="size-3" />
+                    Сообщить агенту →
+                  </>
+                )}
+              </SapButton>
+              <SapIconButton
+                icon={XIcon}
+                label="Скрыть уведомление"
+                onClick={() => dismissReceipt(receipt.id)}
+                size="icon-sm"
+              />
+            </div>
           </div>
-          <SapIconButton
-            icon={XIcon}
-            label="Скрыть уведомление"
-            onClick={() => dismissReceipt(receipt.id)}
-            size="icon-sm"
+        );
+      })}
+      {receipts.length > 0 || visible.length > 0 || transportProposal || reviewProposal ? (
+        <div className="flex items-center justify-end px-0.5">
+          <SapCheckbox
+            checked={autoNotifyChat}
+            className="text-2xs text-muted-foreground"
+            label="Авто-сообщать агенту в чат"
+            onCheckedChange={(checked) => useSapStore.getState().setAutoNotifyChat(checked)}
           />
         </div>
-      ))}
+      ) : null}
       {notice ? <SapAlert tone="success">{notice}</SapAlert> : null}
       {busyId && !submittingId ? (
         <SapSkeleton className="h-6" label="Выполняем действие SAP" />
@@ -1213,6 +1382,7 @@ export function WorktreeApprovalsTab({
         onRetry={() => {
           if (reconciliationPlan) void inspectPlan(reconciliationPlan);
         }}
+        onSendToChat={(text) => nav.insertChatReference(text)}
         open={Boolean(reconciliationPlan && reconciliationInspection)}
         plan={reconciliationPlan}
         profile={
