@@ -102,6 +102,7 @@ function fakeJira(
       credentials: { get: () => Effect.succeed(Option.fromNullishOr(stored)) },
     }),
   );
+  const jiraApi = JiraApi.make.pipe(Effect.provide(Layer.merge(http, host)));
   // Every write this tracker declares is implemented; the type says so for the calls below.
   const tracker = JiraIssueTracker.make.pipe(
     Effect.map(
@@ -111,7 +112,7 @@ function fakeJira(
     ),
     Effect.provide(JiraApi.layer.pipe(Layer.provide(Layer.merge(http, host)))),
   );
-  return { tracker, requests };
+  return { tracker, jiraApi, requests };
 }
 
 const target = { cwd: "/w/web", host: "atlassian.net", scope: "ENG" };
@@ -400,6 +401,86 @@ describe("JiraIssueTracker", () => {
         },
       });
     }),
+  );
+
+  it.effect(
+    "preserves untranslatedName and hierarchyLevel and selects Task or level-0 types over Epics",
+    () =>
+      Effect.gen(function* () {
+        const { tracker, jiraApi, requests } = fakeJira({
+          "GET /rest/api/3/issue/createmeta/FR/issuetypes": () => ({
+            issueTypes: [
+              { id: "10", name: "Épopée", untranslatedName: "Epic", hierarchyLevel: 1 },
+              { id: "11", name: "Histoire", untranslatedName: "Story", hierarchyLevel: 0 },
+              { id: "12", name: "Tâche", untranslatedName: "Task", hierarchyLevel: 0 },
+              {
+                id: "13",
+                name: "Sous-tâche",
+                untranslatedName: "Sub-task",
+                subtask: true,
+                hierarchyLevel: -1,
+              },
+            ],
+          }),
+          "GET /rest/api/3/issue/createmeta/LVL/issuetypes": () => ({
+            issueTypes: [
+              { id: "20", name: "Initiative", hierarchyLevel: 2 },
+              { id: "21", name: "Мегацель", hierarchyLevel: 1 },
+              { id: "22", name: "CustomWithoutLevel" },
+              { id: "23", name: "Story", hierarchyLevel: 0 },
+              { id: "24", name: "Sub-item", hierarchyLevel: -1 },
+            ],
+          }),
+          "POST /rest/api/3/issue": ({ body }) => {
+            const project = (body as { fields: { project: { key: string } } }).fields.project.key;
+            return { id: "1", key: `${project}-1` };
+          },
+        });
+        const jira = yield* jiraApi;
+        expect(yield* jira.issueTypes("FR")).toEqual([
+          { id: "10", name: "Épopée", subtask: false, untranslatedName: "Epic", hierarchyLevel: 1 },
+          {
+            id: "11",
+            name: "Histoire",
+            subtask: false,
+            untranslatedName: "Story",
+            hierarchyLevel: 0,
+          },
+          { id: "12", name: "Tâche", subtask: false, untranslatedName: "Task", hierarchyLevel: 0 },
+          {
+            id: "13",
+            name: "Sous-tâche",
+            subtask: true,
+            untranslatedName: "Sub-task",
+            hierarchyLevel: -1,
+          },
+        ]);
+
+        const api = yield* tracker;
+        yield* api.create({
+          ...target,
+          scope: "FR",
+          title: "Localized Task",
+          body: "",
+          labels: [],
+          assignees: [],
+        });
+        expect(requests.at(-1)?.body).toMatchObject({
+          fields: { project: { key: "FR" }, issuetype: { id: "12" } },
+        });
+
+        yield* api.create({
+          ...target,
+          scope: "LVL",
+          title: "Level zero fallback",
+          body: "",
+          labels: [],
+          assignees: [],
+        });
+        expect(requests.at(-1)?.body).toMatchObject({
+          fields: { project: { key: "LVL" }, issuetype: { id: "23" } },
+        });
+      }),
   );
 
   it.effect("refuses to rewrite a description markdown would lose part of", () =>

@@ -124,6 +124,38 @@ const DATA_CENTER: Dialect = {
 
 const COMMENTS_PAGE = 50;
 const CATEGORY_ORDER = ["new", "indeterminate", "done"];
+const TASK_ISSUE_TYPE_NAMES = new Set(["task", "задача"]);
+const EPIC_ISSUE_TYPE_NAMES = new Set(["epic", "эпик"]);
+
+const normalizeIssueTypeName = (value: string | undefined) => value?.trim().toLowerCase() ?? "";
+
+const isSubtaskIssueType = (candidate: JiraApi.JiraIssueType) =>
+  candidate.subtask || (candidate.hierarchyLevel !== undefined && candidate.hierarchyLevel < 0);
+
+const isEpicIssueType = (candidate: JiraApi.JiraIssueType) =>
+  (candidate.hierarchyLevel !== undefined && candidate.hierarchyLevel > 0) ||
+  EPIC_ISSUE_TYPE_NAMES.has(normalizeIssueTypeName(candidate.untranslatedName)) ||
+  EPIC_ISSUE_TYPE_NAMES.has(normalizeIssueTypeName(candidate.name));
+
+/**
+ * Picks a standalone standard issue type for `create`, skipping subtasks and epics (which fail
+ * without an Epic Name on Data Center) when Jira localizes `Task`.
+ */
+function selectDefaultIssueType(
+  types: ReadonlyArray<JiraApi.JiraIssueType>,
+): JiraApi.JiraIssueType | undefined {
+  const eligible = types.filter(
+    (candidate) => !isSubtaskIssueType(candidate) && !isEpicIssueType(candidate),
+  );
+  return (
+    eligible.find((candidate) => normalizeIssueTypeName(candidate.untranslatedName) === "task") ??
+    eligible.find((candidate) =>
+      TASK_ISSUE_TYPE_NAMES.has(normalizeIssueTypeName(candidate.name)),
+    ) ??
+    eligible.find((candidate) => candidate.hierarchyLevel === 0) ??
+    eligible[0]
+  );
+}
 
 /** Jira writes `+0000` where ISO 8601 has `+00:00`. */
 function iso(value: string): string {
@@ -520,15 +552,14 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
           accountId("create", { project }, input.assignees),
           dialect,
         ]);
-        // Jira files nothing without a type; a Task is the one nearly every project has.
-        const type =
-          types.find((candidate) => candidate.name === "Task") ??
-          types.find((candidate) => !candidate.subtask);
+        const type = selectDefaultIssueType(types);
         if (type === undefined) {
           return yield* JiraApi.fail(
             "create",
             "failed",
-            `Jira project ${project} has no issue type this account can create.`,
+            types.length === 0
+              ? `Jira project ${project} has no issue type this account can create.`
+              : `Jira project ${project} has no standard non-epic issue type this account can create (available: ${types.map((candidate) => candidate.name).join(", ")}).`,
           );
         }
         const created = yield* jira.createIssue({
