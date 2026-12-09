@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { Plan, PlanState, TargetProfile } from "../core/models";
+import { useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCard } from "../core/ui/SapCard";
@@ -18,6 +19,7 @@ import type {
 } from "../core/sapRpcTypes";
 import { useWorktreeAction } from "./useWorktreeAction";
 import {
+  errorText,
   isPrdProfile,
   isUncertainState,
   localFileName,
@@ -115,10 +117,20 @@ export function WorktreePublishWizard({
   const [plan, setPlan] = useState<Plan | null>(null);
   const [proof, setProof] = useState<ApprovalProof | null>(null);
   const [diffOpened, setDiffOpened] = useState(false);
+  const [diffBusy, setDiffBusy] = useState(false);
   const [result, setResult] = useState<PublishOutcome | null>(null);
   const [batchState, setBatchState] = useState<PlanState | null>(null);
+  const mounted = useRef(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount lifecycle for store-guarded diff RPC completion
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const modifiable = transports.filter((transport) => transport.status === "D");
-  const gate = publishGate(proof, diffOpened, action.busy);
+  const busy = action.busy || diffBusy;
+  const gate = publishGate(proof, diffOpened, busy);
   const routes = files.map((file) => ({
     file,
     transport: resolvePublishTransport(file, choices, transports),
@@ -189,52 +201,65 @@ export function WorktreePublishWizard({
       return "Загрузка подготовлена к проверке.";
     });
 
-  const openDiff = () =>
-    action.run(async ({ isCurrent, signal }) => {
-      if (kind === "batch") {
-        if (!plan) return "Сначала подготовьте пакет.";
-        const diff = await client.request(
-          "sap.operations.diff",
-          { workspaceId, id: plan.id },
-          { signal },
-        );
-        if (!isCurrent()) return;
-        const payload = await loadDiffSnapshotPayload(client, workspaceId, diff, { signal }).catch(
-          () => null,
-        );
-        if (!isCurrent()) return;
-        const nextProof = (payload ? proofFromPayload(payload) : null) ?? proofFromReviewDiff(diff);
-        if (!nextProof) return "Снимок сравнения недоступен.";
-        setProof(nextProof);
-        if (payload) nav.openDiff(payload);
-        setDiffOpened(true);
-        return "Diff SAP открыт.";
+  const openDiff = async () => {
+    if (kind === "batch" && !plan) {
+      action.setNotice("Сначала подготовьте пакет.");
+      return;
+    }
+    if (kind !== "batch" && !prepared) {
+      action.setNotice("Сначала подготовьте загрузку.");
+      return;
+    }
+    action.clear();
+    setDiffBusy(true);
+    try {
+      await useSapStore
+        .getState()
+        .runGuarded(workspaceId, "publish", async ({ isCurrent, signal }) => {
+          const diff =
+            kind === "batch"
+              ? await client.request(
+                  "sap.operations.diff",
+                  { workspaceId, id: plan!.id },
+                  { signal },
+                )
+              : prepared!.kind === "method"
+                ? await client.request(
+                    "sap.publish.diff",
+                    { workspaceId, previewId: prepared!.preview.id },
+                    { signal },
+                  )
+                : await client.request(
+                    "sap.source.diff",
+                    { workspaceId, previewId: prepared!.preview.id },
+                    { signal },
+                  );
+          if (!isCurrent()) return;
+          const payload = await loadDiffSnapshotPayload(client, workspaceId, diff, {
+            signal,
+          }).catch(() => null);
+          if (!isCurrent()) return;
+          const nextProof =
+            (payload ? proofFromPayload(payload) : null) ?? proofFromReviewDiff(diff);
+          if (!nextProof) {
+            if (mounted.current) action.setNotice("Снимок сравнения недоступен.");
+            return;
+          }
+          if (mounted.current) {
+            setProof(nextProof);
+            setDiffOpened(true);
+            action.setNotice("Diff SAP открыт.");
+          }
+          if (payload) nav.openDiff(payload);
+        });
+    } catch (cause) {
+      if (mounted.current) {
+        action.setError(errorText(cause));
       }
-      if (!prepared) return "Сначала подготовьте загрузку.";
-      const diff =
-        prepared.kind === "method"
-          ? await client.request(
-              "sap.publish.diff",
-              { workspaceId, previewId: prepared.preview.id },
-              { signal },
-            )
-          : await client.request(
-              "sap.source.diff",
-              { workspaceId, previewId: prepared.preview.id },
-              { signal },
-            );
-      if (!isCurrent()) return;
-      const payload = await loadDiffSnapshotPayload(client, workspaceId, diff, { signal }).catch(
-        () => null,
-      );
-      if (!isCurrent()) return;
-      const nextProof = (payload ? proofFromPayload(payload) : null) ?? proofFromReviewDiff(diff);
-      if (!nextProof) return "Снимок сравнения недоступен.";
-      setProof(nextProof);
-      if (payload) nav.openDiff(payload);
-      setDiffOpened(true);
-      return "Diff SAP открыт.";
-    });
+    } finally {
+      if (mounted.current) setDiffBusy(false);
+    }
+  };
 
   const submit = () =>
     action.run(
@@ -364,7 +389,7 @@ export function WorktreePublishWizard({
               </div>
               <SapSelect
                 ariaLabel={`Запрос для ${file.path}`}
-                disabled={action.busy}
+                disabled={busy}
                 onValueChange={(value) => chooseTransport(file.path, value)}
                 options={modifiable.map((candidate) => ({
                   value: candidate.number,
@@ -409,7 +434,7 @@ export function WorktreePublishWizard({
 
       <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5 border-border/50 border-t pt-2">
         <SapButton
-          disabled={action.busy || uncertain || routes.some((route) => !route.transport)}
+          disabled={busy || uncertain || routes.some((route) => !route.transport)}
           onClick={() => void prepare()}
           size="xs"
           variant="outline"
@@ -417,7 +442,7 @@ export function WorktreePublishWizard({
           К проверке
         </SapButton>
         <SapButton
-          disabled={action.busy || (!plan && !prepared)}
+          disabled={busy || (!plan && !prepared)}
           onClick={() => void openDiff()}
           size="xs"
           variant="outline"
@@ -433,12 +458,7 @@ export function WorktreePublishWizard({
           Подтвердить в SAP
         </SapButton>
         {uncertain || result || batchState ? (
-          <SapButton
-            disabled={action.busy}
-            onClick={() => void reconcile()}
-            size="xs"
-            variant="ghost"
-          >
+          <SapButton disabled={busy} onClick={() => void reconcile()} size="xs" variant="ghost">
             Сверить
           </SapButton>
         ) : null}

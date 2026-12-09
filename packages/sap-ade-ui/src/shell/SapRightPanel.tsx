@@ -198,6 +198,25 @@ export function SapRightPanel({
           if (!document) {
             break;
           }
+          if (event.viewKind === "history") {
+            const record = document as Readonly<Record<string, unknown>>;
+            const rawName =
+              typeof record.objectName === "string"
+                ? record.objectName
+                : typeof record.name === "string"
+                  ? record.name
+                  : "";
+            const rawType =
+              typeof record.objectType === "string"
+                ? record.objectType
+                : typeof record.type === "string"
+                  ? record.type
+                  : "";
+            if (rawName.trim() && rawType.trim()) {
+              store.setHistoryTarget(workspaceId, { type: rawType.trim(), name: rawName.trim() });
+            }
+            break;
+          }
           if (event.viewKind === "inspector") {
             store.openInspector(
               workspaceId,
@@ -436,6 +455,31 @@ export function SapRightPanel({
       ) : null}
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <div
+          className={
+            surface === "worktree"
+              ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+              : "hidden"
+          }
+          hidden={surface !== "worktree"}
+        >
+          <SapWorktreePane
+            activeTab={slice?.worktreeTab ?? "objects"}
+            attachable={attachable}
+            client={client}
+            key={workspaceId}
+            nav={nav}
+            objectFilter={slice?.worktreeObjectFilter ?? ""}
+            onOnlyChangedChange={(value) =>
+              useSapStore.getState().setWorktreeOnlyChanged(workspaceId, value)
+            }
+            onlyChanged={slice?.worktreeOnlyChanged ?? false}
+            taskCloseMode={slice?.taskCloseMode ?? null}
+            visible={visible && surface === "worktree"}
+            workspace={workspace}
+            workspaceId={workspaceId}
+          />
+        </div>
         {surface === "diff" ? (
           <SapDiffPane
             backLabel={backLabel ?? undefined}
@@ -500,24 +544,7 @@ export function SapRightPanel({
             workspace={workspace}
             workspaceId={workspaceId}
           />
-        ) : (
-          <SapWorktreePane
-            activeTab={slice?.worktreeTab ?? "objects"}
-            attachable={attachable}
-            client={client}
-            key={workspaceId}
-            nav={nav}
-            objectFilter={slice?.worktreeObjectFilter ?? ""}
-            onOnlyChangedChange={(value) =>
-              useSapStore.getState().setWorktreeOnlyChanged(workspaceId, value)
-            }
-            onlyChanged={slice?.worktreeOnlyChanged ?? false}
-            taskCloseMode={slice?.taskCloseMode ?? null}
-            visible={visible}
-            workspace={workspace}
-            workspaceId={workspaceId}
-          />
-        )}
+        ) : null}
       </div>
 
       <SapModal

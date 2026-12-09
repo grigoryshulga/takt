@@ -25,7 +25,12 @@ import {
   type SapAdeThreadRecord,
   type SapAdeWorkspaceDomainEvent,
 } from "./hostServices.ts";
-import { getActiveSapAdeMcpBridge, isSapAdeMcpEnabled } from "./mcpSeam.ts";
+import {
+  getActiveSapAdeMcpBridge,
+  isSapAdeMcpEnabled,
+  registerActiveSapAdeMcpBridge,
+  setSapAdeMcpEnabled,
+} from "./mcpSeam.ts";
 import { canonicalWorkspacePath, workspaceIdForPath } from "./ports/workspaceT3.ts";
 import {
   makeSapAdeHttpLayer,
@@ -97,7 +102,7 @@ const handleRpcCall = (params) => {
     if (!wsId || caller.workspaceId !== wsId) {
       return { ok: false, code: "rpc_error", error: "Откройте нужное worktree и повторите действие." };
     }
-    return { ok: true, data: { workspaceId: wsId, profiles: availableProfiles } };
+    return { ok: true, data: availableProfiles };
   }
   if (method === "sap.attach") {
     const wsId = rpcParams.workspaceId ?? caller.workspaceId ?? "";
@@ -145,50 +150,52 @@ const handleRpcCall = (params) => {
     return { ok: true, data: { state: "unknown", message: "Uncertain SAP state" } };
   }
   if (method === "sap.context") {
-    if (rpcParams.worktreePath !== undefined) {
-      const wsId = rpcParams.workspaceId ?? caller.workspaceId;
-      const boundProfileId = wsId ? boundProfiles.get(wsId) : undefined;
-      const isDetached = wsId ? detachedWorkspaces.has(wsId) : false;
-      return {
-        ok: true,
-        data: {
-          ...(boundProfileId ? { bound: true, profile: { id: boundProfileId } } : {}),
-          ...(isDetached ? { detached: true } : {}),
-          workspace: {
-            id: wsId,
-            path: rpcParams.worktreePath,
-            kind: "worktree",
-          },
-        },
-      };
-    }
-    const wsId = typeof caller.workspaceId === "string" && caller.workspaceId.startsWith("wt:")
-      ? caller.workspaceId
-      : null;
+    const wsId =
+      typeof caller.workspaceId === "string" && caller.workspaceId.startsWith("wt:")
+        ? caller.workspaceId
+        : typeof rpcParams.workspaceId === "string" && rpcParams.workspaceId.startsWith("wt:")
+          ? rpcParams.workspaceId
+          : null;
     if (!wsId) {
-      return { ok: true, data: { bound: false, workspace: null, workspaceId: null } };
+      return { ok: true, data: null };
     }
     const binding = boundWorkspaces.get(wsId);
-    const meta = {
-      id: wsId,
-      name: rpcParams.workspaceRoot ? rpcParams.workspaceRoot.split("/").pop() : "Worktree",
-      path: rpcParams.workspaceRoot ?? "",
-      branch: rpcParams.workspaceRoot?.includes("wt-") ? "feat/sap" : "",
-    };
+    const isDetached = detachedWorkspaces.has(wsId);
+    const rawPath = rpcParams.workspaceRoot ?? rpcParams.worktreePath ?? "";
+    const name = rawPath ? rawPath.split("/").pop() : "Worktree";
+    const branch = rawPath.includes("wt-") ? "feat/sap" : "main";
     if (binding) {
       return {
         ok: true,
         data: {
-          bound: true,
           workspaceId: wsId,
+          name,
+          branch,
           profile: binding.profile,
           transports: binding.transports,
           baselines: binding.baselines,
-          workspace: meta,
         },
       };
     }
-    return { ok: true, data: { bound: false, workspaceId: wsId, workspace: meta } };
+    if (isDetached) {
+      return {
+        ok: true,
+        data: {
+          workspaceId: wsId,
+          name,
+          branch,
+          detached: true,
+        },
+      };
+    }
+    return {
+      ok: true,
+      data: {
+        workspaceId: wsId,
+        name,
+        branch,
+      },
+    };
   }
   if (method === "sap.bindTransport") {
     return {
@@ -222,7 +229,19 @@ const handleRpcCall = (params) => {
       method: "ui.event",
       params: {
         topic: "sap.operations.progress",
-        payload: { workspaceId: wsId, step: "activate", percent: 50 },
+        payload: {
+          workspaceId: wsId,
+          planId: "plan-1",
+          kind: "operation",
+          phase: "step_running",
+          state: "submitting",
+          stepIndex: 1,
+          totalSteps: 2,
+          pct: 50,
+          objectName: "ZCL_DEMO",
+          objectType: "CLAS",
+          stepStates: ["confirmed", "running"],
+        },
       },
     });
     send({
@@ -294,6 +313,28 @@ const handleRpcCall = (params) => {
       },
     });
     return { ok: true, data: { emitted: true } };
+  }
+  if (method === "sap.test.openViewDeferred") {
+    const wsId = rpcParams.workspaceId ?? caller.workspaceId ?? "wt-1";
+    send({
+      jsonrpc: "2.0",
+      method: "editor.openSapView",
+      params: {
+        workspaceId: wsId,
+        viewKind: rpcParams.viewKind ?? "diff",
+        snapshotPath: rpcParams.snapshotPath ?? "/nonexistent/deferred.diff",
+        viewId: rpcParams.viewId ?? "view-deferred",
+        token: rpcParams.token ?? "tok-deferred",
+        document: { title: "Deferred Diff", token: rpcParams.token ?? "tok-deferred" },
+      },
+    });
+    if (rpcParams.fail === true) {
+      return { ok: false, code: "rpc_error", error: "Deferred RPC failed" };
+    }
+    return { ok: true, data: { token: rpcParams.token ?? "tok-deferred", registered: true } };
+  }
+  if (method === "sap.test.oversizedResponse") {
+    return { ok: true, data: { blob: "z".repeat(4096) } };
   }
   if (method === "sap.test.getState") {
     return {
@@ -378,6 +419,8 @@ rl.on("line", (line) => {
           { method: "sap.taskClose.prepare", access: "operate", stateful: false },
           { method: "sap.test.emitEvents", access: "operate", stateful: false },
           { method: "sap.test.emitSettingsChanged", access: "operate", stateful: false },
+          { method: "sap.test.openViewDeferred", access: "operate", stateful: false },
+          { method: "sap.test.oversizedResponse", access: "read-only", stateful: false },
           { method: "sap.test.getState", access: "read-only", stateful: false },
         ],
         mcpTools: dynamicTools,
@@ -573,6 +616,8 @@ const mcpRequest = (
 
 afterEach(async () => {
   for (const dispose of disposers.splice(0)) await dispose();
+  registerActiveSapAdeMcpBridge(undefined);
+  setSapAdeMcpEnabled(true);
   for (const directory of tempDirs.splice(0)) {
     NodeFS.rmSync(directory, { recursive: true, force: true });
   }
@@ -708,6 +753,19 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
       options: { engine: "go", goHost },
     });
     await built.ready();
+
+    const attachRes = await built.handler(
+      rpcRequest("sap.attach", {
+        params: { workspaceId: wsId, profileId: "prof-dev-100" },
+        caller: {
+          surface: "panel",
+          contributionId: "sap",
+          workspaceId: wsId,
+          threadId: "thread-1",
+        },
+      }),
+    );
+    expect(attachRes.status).toBe(200);
 
     const contextRes = await built.handler(
       rpcRequest("sap.context", {
@@ -1077,9 +1135,9 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     expect(await unboundRes.json()).toMatchObject({
       ok: true,
       data: {
-        bound: false,
         workspaceId: wtWsId,
-        workspace: { id: wtWsId, path: worktreeDir },
+        name: "wt-sales",
+        branch: "feat/sap",
       },
     });
     // Unbound context must not materialize SKILL.md prematurely.
@@ -1104,10 +1162,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     expect(optionsRes.status).toBe(200);
     expect(await optionsRes.json()).toMatchObject({
       ok: true,
-      data: {
-        workspaceId: wtWsId,
-        profiles: [{ id: "prof-dev-100", system: "dev-100", client: "100" }],
-      },
+      data: [{ id: "prof-dev-100", system: "dev-100", client: "100" }],
     });
 
     // 3. sap.attach binds the worktree and materializes SKILL.md.
@@ -1153,7 +1208,6 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     expect(await boundRes.json()).toMatchObject({
       ok: true,
       data: {
-        bound: true,
         workspaceId: wtWsId,
         profile: { id: "prof-dev-100", system: "dev-100", client: "100" },
         transports: [],
@@ -1177,9 +1231,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     expect(await repoRes.json()).toMatchObject({
       ok: true,
       data: {
-        bound: false,
         workspaceId: projectWsId,
-        workspace: { id: projectWsId, path: projectRoot },
       },
     });
 
@@ -1192,7 +1244,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     expect(paramsOnlyRes.status).toBe(200);
     expect(await paramsOnlyRes.json()).toMatchObject({
       ok: true,
-      data: { bound: false, workspaceId: projectWsId },
+      data: { workspaceId: projectWsId },
     });
 
     // 7. Mismatched threadId fails closed: caller.workspaceId is stripped before Go sees it.
@@ -1210,7 +1262,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     expect(mismatchedContextRes.status).toBe(200);
     expect(await mismatchedContextRes.json()).toEqual({
       ok: true,
-      data: { bound: false, workspace: null, workspaceId: null },
+      data: null,
     });
 
     const mismatchedAttachRes = await built.handler(
@@ -1553,13 +1605,31 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     const goHost = writeMockDaemon(outer);
     const subscribed = Promise.withResolvers<(event: SapAdeWorkspaceDomainEvent) => void>();
     const threads: SapAdeThreadRecord[] = [];
+    let waitingForDelayedProjection = false;
+    let delayedSeeded = false;
 
     const host: SapAdeHostServicesShape = {
       ...makeHost({
         projectRoot: symlinkProjectRoot,
         threads,
       }),
-      listActiveThreads: () => Effect.succeed(threads),
+      listActiveThreads: () =>
+        Effect.sync(() => {
+          const snapshot = [...threads];
+          if (waitingForDelayedProjection && !delayedSeeded) {
+            delayedSeeded = true;
+            threads.push({
+              id: "thread-go-delayed" as ThreadId,
+              projectId: "project-1" as ProjectId,
+              title: "Go Delayed WT",
+              branch: "feat/go-delayed",
+              worktreePath: canonicalDelayed,
+              archivedAt: null,
+              deletedAt: null,
+            });
+          }
+          return snapshot;
+        }),
       findThread: (id) => Effect.succeed(threads.find((t) => t.id === id) ?? null),
       subscribeWorkspaceEvents: (listener) =>
         Effect.sync(() => {
@@ -1626,7 +1696,6 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     expect(await ctxRes.json()).toMatchObject({
       ok: true,
       data: {
-        bound: true,
         workspaceId: wsLazyId,
         profile: { id: "prof-dev-100" },
       },
@@ -1642,24 +1711,13 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     });
 
     // 2. workspace.changed arrives before ProjectionStore catches up -> retry attaches with canonical caller.
+    waitingForDelayedProjection = true;
     emitWorkspaceEvent({
       type: "workspace.changed",
       path: canonicalDelayed,
       threadId: "thread-go-delayed",
       projectId: "project-1",
     });
-    // @effect-diagnostics-next-line globalTimers:off -- Simulates delayed ProjectionStore catch-up in an async integration test.
-    setTimeout(() => {
-      threads.push({
-        id: "thread-go-delayed" as ThreadId,
-        projectId: "project-1" as ProjectId,
-        title: "Go Delayed WT",
-        branch: "feat/go-delayed",
-        worktreePath: canonicalDelayed,
-        archivedAt: null,
-        deletedAt: null,
-      });
-    }, 45);
     await expect
       .poll(async () => (await readGoState()).attachCalls.length, { timeout: 3000 })
       .toBe(2);
@@ -1744,8 +1802,15 @@ it.live("forwards all Go host push notifications over /ws/sap-ade", () =>
 
         expect(received.get("sap.operations.progress")?.[0]).toMatchObject({
           workspaceId: "wt-ws",
-          step: "activate",
-          percent: 50,
+          planId: "plan-1",
+          kind: "operation",
+          phase: "step_running",
+          state: "submitting",
+          stepIndex: 1,
+          totalSteps: 2,
+          pct: 50,
+          objectName: "ZCL_DEMO",
+          objectType: "CLAS",
         });
         expect(received.get("sap.notification")?.[0]).toMatchObject({
           title: "SAP Notice",
@@ -1793,6 +1858,49 @@ it.live("forwards all Go host push notifications over /ws/sap-ade", () =>
           document: { title: "Diff Preview" },
         });
 
+        // Deferred editor.openSapView: failed RPC must NOT publish sap.view.opened;
+        // successful RPC publishes sap.view.opened only after the RPC settles.
+        const deferredUrl = `http://${socketHost}:${address.port}/api/sap-ade/rpc/sap.test.openViewDeferred`;
+        const failedViewRes = yield* Effect.promise(() =>
+          fetch(deferredUrl, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              params: { workspaceId: "wt-ws", token: "tok-should-not-emit", fail: true },
+            }),
+          }),
+        );
+        expect(failedViewRes.status).toBe(200);
+        expect(yield* Effect.promise(() => failedViewRes.json())).toMatchObject({
+          ok: false,
+          code: "rpc_error",
+        });
+
+        const okViewRes = yield* Effect.promise(() =>
+          fetch(deferredUrl, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              params: { workspaceId: "wt-ws", token: "tok-deferred-ok" },
+            }),
+          }),
+        );
+        expect(okViewRes.status).toBe(200);
+        expect(yield* Effect.promise(() => okViewRes.json())).toMatchObject({
+          ok: true,
+          data: { token: "tok-deferred-ok", registered: true },
+        });
+        const deferredFrame = yield* Effect.promise(next).pipe(Effect.timeout("5 seconds"));
+        expect(deferredFrame).toMatchObject({
+          type: "event",
+          topic: "sap.view.opened",
+          payload: {
+            workspaceId: "wt-ws",
+            viewKind: "diff",
+            token: "tok-deferred-ok",
+          },
+        });
+
         const closed = Promise.withResolvers<void>();
         socket.addEventListener("close", () => closed.resolve());
         socket.close();
@@ -1801,3 +1909,22 @@ it.live("forwards all Go host push notifications over /ws/sap-ade", () =>
     );
   }).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+
+describe("SAP ADE Go host oversized response handling over HTTP", () => {
+  it("returns an rpc_error envelope instead of hanging when Go sidecar replies with an oversized frame", async () => {
+    const projectRoot = makeRoot();
+    const goHost: SapAdeGoHostLaunchOverride = {
+      ...writeMockDaemon(projectRoot),
+      maxFrameBytes: 2048,
+    };
+    const host = makeHost({ projectRoot });
+    const built = makeGoHandler({ host, options: { engine: "go", goHost } });
+    await built.ready();
+
+    const oversizedRes = await built.handler(rpcRequest("sap.test.oversizedResponse", {}));
+    expect(oversizedRes.status).toBe(200);
+    const oversizedBody = (await oversizedRes.json()) as { ok: boolean; error?: string };
+    expect(oversizedBody.ok).toBe(false);
+    expect(oversizedBody.error).toContain("FRAME_TOO_LARGE");
+  });
+});

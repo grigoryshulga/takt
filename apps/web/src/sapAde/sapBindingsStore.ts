@@ -463,6 +463,28 @@ export function findSapBindingByWorkspaceId(
 
 const NOOP_SUBSCRIBE = () => () => {};
 const EMPTY_SNAPSHOT = (): SapSidebarBindingSummary | null => null;
+const summarySubscribersByConnection = new WeakMap<
+  SapConnectionConfig,
+  Map<EnvironmentId, (onStoreChange: () => void) => () => void>
+>();
+
+function getStableSummarySubscriber(
+  environmentId: EnvironmentId,
+  connection: SapConnectionConfig,
+): (onStoreChange: () => void) => () => void {
+  let byEnv = summarySubscribersByConnection.get(connection);
+  if (!byEnv) {
+    byEnv = new Map();
+    summarySubscribersByConnection.set(connection, byEnv);
+  }
+  let subscribe = byEnv.get(environmentId);
+  if (!subscribe) {
+    subscribe = (onStoreChange: () => void) =>
+      subscribeSapBindingsSummary(environmentId, connection, onStoreChange);
+    byEnv.set(environmentId, subscribe);
+  }
+  return subscribe;
+}
 
 export function useSapBindingSummary(
   environmentId: EnvironmentId | null,
@@ -471,10 +493,9 @@ export function useSapBindingSummary(
   connection: SapConnectionConfig | null,
 ): SapSidebarBindingSummary | null {
   const active = enabled && environmentId !== null && connection !== null && Boolean(worktreePath);
+  const subscribe = active ? getStableSummarySubscriber(environmentId, connection) : NOOP_SUBSCRIBE;
   return useSyncExternalStore(
-    active
-      ? (onStoreChange) => subscribeSapBindingsSummary(environmentId, connection, onStoreChange)
-      : NOOP_SUBSCRIBE,
+    subscribe,
     active ? () => findSapBindingByWorktreePath(environmentId, worktreePath) : EMPTY_SNAPSHOT,
     EMPTY_SNAPSHOT,
   );

@@ -180,5 +180,73 @@ describe("SAP ADE editor host port", () => {
       }),
     ).toEqual({ opened: true });
     expect(events[2]?.[1]?.document).toBeNull();
+
+    files["/tmp/history.json"] = JSON.stringify({
+      objectType: "CLAS",
+      objectName: "ZCL_ORDER",
+    });
+    expect(
+      await port.openSapView({
+        workspaceId: "wt-1",
+        viewKind: "history",
+        viewId: "hist-1",
+        snapshotPath: "/tmp/history.json",
+      }),
+    ).toEqual({ opened: true });
+    expect(events[3]?.[1]?.viewKind).toBe("history");
+    expect(events[3]?.[1]?.document).toEqual({ objectType: "CLAS", objectName: "ZCL_ORDER" });
+  });
+
+  it("bounds viewRecords with LRU and TTL eviction and clears records on workspace removal", async () => {
+    let clock = 1_000;
+    const port = createSapAdeEditorHostPort({
+      publish: () => undefined,
+      readFile: () => new TextEncoder().encode("{}"),
+      maxRecords: 2,
+      maxRecordAgeMs: 5_000,
+      now: () => clock,
+    });
+
+    await port.openSapView({
+      workspaceId: "wt-1",
+      viewKind: "inspector",
+      viewId: "v-1",
+      snapshotPath: "/tmp/v1.json",
+      document: { id: 1 },
+    });
+    clock += 1_000;
+    await port.openSapView({
+      workspaceId: "wt-1",
+      viewKind: "inspector",
+      viewId: "v-2",
+      snapshotPath: "/tmp/v2.json",
+      document: { id: 2 },
+    });
+    // Access v-1 so v-2 becomes the least-recently-used record.
+    clock += 1_000;
+    expect(port.findView("wt-1", "v-1")?.viewId).toBe("v-1");
+
+    clock += 1_000;
+    await port.openSapView({
+      workspaceId: "wt-2",
+      viewKind: "table",
+      viewId: "v-3",
+      snapshotPath: "/tmp/v3.json",
+      document: { id: 3 },
+    });
+    expect(port.viewRecords.size).toBe(2);
+    expect(port.findView("wt-1", "v-2")).toBeUndefined();
+    expect(port.findView("wt-1", "v-1")?.viewId).toBe("v-1");
+    expect(port.findView("wt-2", "v-3")?.viewId).toBe("v-3");
+
+    // Workspace cleanup drops only records belonging to the removed workspace.
+    expect(port.clearWorkspace("wt-1")).toBe(1);
+    expect(port.findView("wt-1", "v-1")).toBeUndefined();
+    expect(port.findView("wt-2", "v-3")?.viewId).toBe("v-3");
+
+    // TTL expiration evicts stale records once maxRecordAgeMs elapses.
+    clock += 6_000;
+    expect(port.findView("wt-2", "v-3")).toBeUndefined();
+    expect(port.viewRecords.size).toBe(0);
   });
 });

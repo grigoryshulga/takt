@@ -1,5 +1,5 @@
 import { RefreshCwIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { SapTablePaneProps } from "../core/laneContracts";
 import {
   csvText,
@@ -127,14 +127,20 @@ function TableSession({ workspaceId, client, nav, document }: TableSessionProps)
   const definition = definitionFields(snapshot);
   const fields = definition.length > 0 ? definition : returnedFields(snapshot);
   const effectiveMode: TableMode = structureOnly ? "struct" : mode;
-  const rows = filterTableRows(snapshot.data?.rows ?? [], columns, filter);
-  const sortedRows = sort ? sortRows(rows, sort.column, sort.direction) : rows;
+  const rawRows = snapshot.data?.rows;
+  const filteredRows = useMemo(
+    () => filterTableRows(rawRows ?? [], columns, filter),
+    [rawRows, columns, filter],
+  );
+  const sortedRows = useMemo(
+    () => (sort ? sortRows(filteredRows, sort.column, sort.direction) : filteredRows),
+    [filteredRows, sort],
+  );
 
   async function runQuery(overrides?: {
     readonly columns?: readonly string[];
     readonly maxRows?: number;
   }) {
-    if (pending) return;
     controller.current?.abort();
     const current = new AbortController();
     controller.current = current;
@@ -439,6 +445,7 @@ function TableSession({ workspaceId, client, nav, document }: TableSessionProps)
             filter={filter}
             onSelect={(row) => setSelected(selected === row ? null : row)}
             onSort={(column) => setSort((current) => sortToggle(current, column))}
+            rows={sortedRows}
             selected={selected}
             snapshot={snapshot}
             sort={sort}

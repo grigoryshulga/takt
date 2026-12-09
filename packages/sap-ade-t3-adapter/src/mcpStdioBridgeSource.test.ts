@@ -157,4 +157,89 @@ describe("SAP ADE MCP stdio bridge", () => {
     expect(response.id).toBe(11);
     expect(server.headers[0]?.["x-sap-ade-mcp-profile"]).toBe("read-only");
   });
+
+  it("waits for in-flight HTTP answers before exiting after stdin EOF", async () => {
+    const root = makeRoot();
+    const release = Promise.withResolvers<void>();
+    const requestArrived = Promise.withResolvers<void>();
+    const server = NodeHttp.createServer((request, response) => {
+      const chunks: Array<Buffer> = [];
+      request.on("data", (chunk: Buffer) => chunks.push(chunk));
+      request.on("end", () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { id?: unknown };
+        requestArrived.resolve();
+        void release.promise.then(() => {
+          response.writeHead(200, { "content-type": "application/json" });
+          response.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { flushed: true } }));
+        });
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (address === null || typeof address === "string") throw new Error("No server address.");
+    const url = `http://127.0.0.1:${address.port}/mcp/sap-ade`;
+
+    const child = startBridge(root, url);
+    const exitPromise = new Promise<number | null>((resolve) =>
+      child.once("exit", (code) => resolve(code)),
+    );
+    const responsePromise = nextLine(child);
+    child.stdin?.end(`${JSON.stringify({ jsonrpc: "2.0", id: 21, method: "ping", params: {} })}\n`);
+    await requestArrived.promise;
+    release.resolve();
+
+    const response = await responsePromise;
+    expect(response).toEqual({ jsonrpc: "2.0", id: 21, result: { flushed: true } });
+    expect(await exitPromise).toBe(0);
+  });
+
+  it("does not stall the buffer on leading empty lines or transient network failures", async () => {
+    const root = makeRoot();
+    let attempt = 0;
+    const server = NodeHttp.createServer((request, response) => {
+      const chunks: Array<Buffer> = [];
+      request.on("data", (chunk: Buffer) => chunks.push(chunk));
+      request.on("end", () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { id?: unknown };
+        attempt += 1;
+        if (attempt === 1) {
+          request.socket.destroy();
+          return;
+        }
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { ok: true } }));
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (address === null || typeof address === "string") throw new Error("No server address.");
+    const url = `http://127.0.0.1:${address.port}/mcp/sap-ade`;
+
+    const child = startBridge(root, url);
+    const lines: Array<Record<string, unknown>> = [];
+    const twoReceived = Promise.withResolvers<void>();
+    let partial = "";
+    child.stdout?.on("data", (chunk: Buffer) => {
+      partial += chunk.toString("utf8");
+      for (;;) {
+        const nl = partial.indexOf("\n");
+        if (nl === -1) break;
+        const raw = partial.slice(0, nl).trim();
+        partial = partial.slice(nl + 1);
+        if (!raw) continue;
+        lines.push(JSON.parse(raw) as Record<string, unknown>);
+        if (lines.length === 2) twoReceived.resolve();
+      }
+    });
+
+    child.stdin?.write(
+      `\n\r\n${JSON.stringify({ jsonrpc: "2.0", id: 31, method: "ping", params: {} })}\n\n${JSON.stringify({ jsonrpc: "2.0", id: 32, method: "ping", params: {} })}\n`,
+    );
+
+    await twoReceived.promise;
+    expect(lines[0]).toMatchObject({ jsonrpc: "2.0", id: 31, error: { code: -32000 } });
+    expect(lines[1]).toEqual({ jsonrpc: "2.0", id: 32, result: { ok: true } });
+  });
 });

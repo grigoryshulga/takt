@@ -45,6 +45,7 @@ export type RequestChannel =
   | "repository"
   | "inspector"
   | "diff"
+  | "publish"
   | "table";
 
 export type OperationsTab = "catalog" | "plans" | "history" | "recovery" | "bridge";

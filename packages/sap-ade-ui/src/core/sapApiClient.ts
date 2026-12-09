@@ -303,8 +303,10 @@ function parseServerEvent(frame: SapAdeWsServerFrame): SapServerEvent | null {
       const workspaceId = asString(payload.workspaceId);
       return { topic: frame.topic, ...(workspaceId ? { workspaceId } : {}) };
     }
-    case "sap.navigation": {
-      const panel = payload.panel;
+    case "sap.navigation":
+    case "sap.panel.open": {
+      const rawPanel = payload.panel;
+      const panel = rawPanel === "worktree" ? "sap" : rawPanel;
       if (panel !== "sap" && panel !== "repository" && panel !== "operations") return null;
       const screen = payload.screen;
       const validScreen =
@@ -314,7 +316,7 @@ function parseServerEvent(frame: SapAdeWsServerFrame): SapServerEvent | null {
         screen === "settings";
       const workspaceId = asString(payload.workspaceId);
       return {
-        topic: frame.topic,
+        topic: "sap.navigation",
         panel,
         ...(validScreen ? { screen } : {}),
         ...(workspaceId ? { workspaceId } : {}),
@@ -325,7 +327,10 @@ function parseServerEvent(frame: SapAdeWsServerFrame): SapServerEvent | null {
       const viewKind = payload.viewKind;
       if (
         !workspaceId ||
-        (viewKind !== "diff" && viewKind !== "inspector" && viewKind !== "table")
+        (viewKind !== "diff" &&
+          viewKind !== "inspector" &&
+          viewKind !== "table" &&
+          viewKind !== "history")
       ) {
         return null;
       }
@@ -345,7 +350,11 @@ function parseServerEvent(frame: SapAdeWsServerFrame): SapServerEvent | null {
         ...(contentBytes !== undefined ? { contentBytes } : {}),
         ...(contentDigest ? { contentDigest } : {}),
         document: isRecord(document)
-          ? (document as unknown as DiffSnapshotPayload | InspectorViewDocument | TableViewDocument)
+          ? (document as unknown as
+              | DiffSnapshotPayload
+              | InspectorViewDocument
+              | TableViewDocument
+              | Readonly<Record<string, unknown>>)
           : null,
       };
     }

@@ -1,4 +1,5 @@
 import { ArrowUpDownIcon } from "lucide-react";
+import { useMemo } from "react";
 import {
   cellText,
   filterTableRows,
@@ -17,6 +18,7 @@ export interface TableDataGridProps {
   readonly columns: readonly string[];
   readonly filter: string;
   readonly sort: TableSort | null;
+  readonly rows?: readonly Readonly<Record<string, unknown>>[] | undefined;
   readonly onSort: (column: string) => void;
   readonly onSelect: (row: Readonly<Record<string, unknown>>) => void;
   readonly selected: Readonly<Record<string, unknown>> | null;
@@ -32,13 +34,19 @@ export function TableDataGrid({
   columns,
   filter,
   sort,
+  rows: precomputedRows,
   onSort,
   onSelect,
   selected,
 }: TableDataGridProps) {
-  const filtered = filterTableRows(snapshot.data?.rows ?? [], columns, filter);
-  const rows = sort ? sortRows(filtered, sort.column, sort.direction) : filtered;
-  const keys = new Set(keyFieldNames(snapshot));
+  const rawRows = snapshot.data?.rows;
+  const computedRows = useMemo(() => {
+    if (precomputedRows !== undefined) return precomputedRows;
+    const filtered = filterTableRows(rawRows ?? [], columns, filter);
+    return sort ? sortRows(filtered, sort.column, sort.direction) : filtered;
+  }, [precomputedRows, rawRows, columns, filter, sort]);
+  const rows = computedRows;
+  const keys = useMemo(() => new Set(keyFieldNames(snapshot)), [snapshot]);
   const seen = new Map<string, number>();
 
   return (
