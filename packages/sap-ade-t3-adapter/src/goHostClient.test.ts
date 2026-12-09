@@ -67,6 +67,11 @@ const handleRequest = async (req) => {
             name: "sap_task_context",
             description: "Read SAP task context",
             inputSchema: { type: "object", properties: {} },
+            outputSchema: {
+              type: "object",
+              properties: { bound: { type: "boolean" } },
+              required: ["bound"],
+            },
           },
         ],
         ...(includeCommands ? { commands: ["sap.openWorktree", "sap.toggleAgentMcp"] } : {}),
@@ -542,6 +547,11 @@ describe("SapAdeGoHostClient (RFC-0001 bidirectional NDJSON JSON-RPC 2.0)", () =
         name: "sap_task_context",
         description: "Read SAP task context",
         inputSchema: { type: "object", properties: {} },
+        outputSchema: {
+          type: "object",
+          properties: { bound: { type: "boolean" } },
+          required: ["bound"],
+        },
       },
     ]);
 

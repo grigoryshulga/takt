@@ -79,24 +79,104 @@ const createTransport = {
 const operation = {
   name: text(60, "^sap_[a-z0-9_]+$"),
   arguments: { type: "object" },
+  args: { type: "object" },
   argsFile: text(2048),
 };
+
+const SPILLED_RESULT_OUTPUT_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  description:
+    "Compact descriptor returned when a large tool response was spilled to .sap-ade/context/.",
+  properties: {
+    spilled: { type: "boolean", const: true },
+    tool: { type: "string" },
+    id: { type: "string" },
+    filePath: { type: "string" },
+    sapUri: { type: "string" },
+    sizeBytes: { type: "integer", minimum: 0 },
+    payloadBytes: { type: "integer", minimum: 0 },
+    format: { type: "string", enum: ["json", "abap", "txt"] },
+    metadata: { type: "object", additionalProperties: true },
+    preview: { type: "string" },
+    hint: { type: "string" },
+  },
+  required: [
+    "spilled",
+    "tool",
+    "id",
+    "filePath",
+    "sizeBytes",
+    "payloadBytes",
+    "format",
+    "metadata",
+    "preview",
+    "hint",
+  ],
+  additionalProperties: false,
+};
+
+const TRUNCATED_STRUCTURED_CONTENT_OUTPUT_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  description:
+    "Compact structuredContent descriptor returned when an unspilled response exceeds the structuredContent size limit; full JSON remains in content[0].text.",
+  properties: {
+    structuredContentTruncated: { type: "boolean", const: true },
+    reason: {
+      type: "string",
+      enum: ["structured_content_limit_exceeded", "frame_size_limit"],
+    },
+    tool: { type: "string" },
+    payloadBytes: { type: "integer", minimum: 0 },
+    limitBytes: { type: "integer", minimum: 1 },
+    metadata: { type: "object", additionalProperties: true },
+    preview: { type: "string" },
+    hint: { type: "string" },
+  },
+  required: [
+    "structuredContentTruncated",
+    "reason",
+    "payloadBytes",
+    "limitBytes",
+    "preview",
+    "hint",
+  ],
+  additionalProperties: false,
+};
+
+export const wrapSapAdeToolOutputSchema = (
+  inline: Record<string, unknown> = { type: "object", additionalProperties: true },
+): Record<string, unknown> => ({
+  type: "object",
+  oneOf: [
+    {
+      type: "object",
+      ...inline,
+      not: {
+        anyOf: [{ required: ["spilled"] }, { required: ["structuredContentTruncated"] }],
+      },
+    },
+    SPILLED_RESULT_OUTPUT_SCHEMA,
+    TRUNCATED_STRUCTURED_CONTENT_OUTPUT_SCHEMA,
+  ],
+});
 
 const tool = (
   name: string,
   description: string,
   inputSchema: Record<string, unknown> = objectSchema({}),
   readOnlyHint = true,
+  outputSchema: Record<string, unknown> = wrapSapAdeToolOutputSchema(),
 ): SapAdeAgentToolDefinition => ({
   name,
   description,
   inputSchema,
+  outputSchema,
   annotations: { readOnlyHint, destructiveHint: false },
 });
 
 /**
- * Baseline 25 SAP agent tool definitions used for MCP role-profile classification.
- * Runtime MCP `tools/list` comes dynamically from the Go sidecar (`sap-ade-sidecar host`).
+ * Baseline 26 SAP agent tool definitions used for MCP role-profile classification.
+ * Runtime MCP `tools/list` (including per-tool `outputSchema`) comes dynamically from the Go sidecar (`sap-ade-sidecar host`).
  */
 export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
   tool("sap_task_context", "Read the current worktree, SAP profile and linked transports."),
@@ -107,11 +187,12 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
   ),
   tool(
     "sap_read_source",
-    "Read active SAP source, optionally a class method or local part.",
+    "Read active SAP source, optionally a single class method, a batch of class methods (methods[]), or a local part.",
     objectSchema(
       {
         ...objectRef,
         method: text(61),
+        methods: listOf(61, undefined, 20),
         part: { type: "string", enum: ["LOCALS_DEF", "LOCALS_IMP", "MACROS", "TESTCLASSES"] },
         startLine: integer(1, 1_000_000),
       },
@@ -126,17 +207,15 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
   ),
   tool(
     "sap_check",
-    "Check a checked-out local source in an SAP buffer.",
-    objectSchema(
-      {
-        type: {
-          type: "string",
-          enum: ["CLASS", "INTERFACE", "REPORT", "INCLUDE", "FUNCTION"],
-        },
-        name: objectRef.name,
+    "Check one checked-out local source (by name/type) or a batch of local ABAP files (by paths[]) in an SAP buffer.",
+    objectSchema({
+      type: {
+        type: "string",
+        enum: ["CLASS", "INTERFACE", "REPORT", "INCLUDE", "FUNCTION"],
       },
-      ["name"],
-    ),
+      name: objectRef.name,
+      paths: listOf(1024, undefined, 20),
+    }),
   ),
   tool(
     "sap_bind_transport",
@@ -155,7 +234,14 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
   tool(
     "sap_transport_status",
     "Read the status of a transport proposal in this worktree.",
-    objectSchema({ id: text(36, "^[a-f0-9-]{36}$") }, ["id"]),
+    objectSchema(
+      {
+        id: {
+          anyOf: [text(64, "^[a-f0-9]{64}$"), text(36, "^[a-f0-9-]{36}$")],
+        },
+      },
+      ["id"],
+    ),
   ),
   tool(
     "sap_request_approval",
@@ -174,9 +260,39 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
   tool(
     "sap_review_status",
     "Read the review and verified SAP and CTS outcome of a single-method upload.",
-    objectSchema({ id: text(36, "^[a-f0-9-]{36}$") }, ["id"]),
+    objectSchema(
+      {
+        id: {
+          anyOf: [text(36, "^[a-f0-9-]{36}$"), text(64, "^[a-f0-9]{64}$")],
+        },
+      },
+      ["id"],
+    ),
   ),
-  tool("sap_operations_catalog", "List SAP operation names, input schemas, and approval rules."),
+  tool(
+    "sap_operations_catalog",
+    "List SAP operation names, categories, approval requirements, and (optionally) input schemas.",
+    objectSchema({
+      names: listOf(60, "^sap_[a-z0-9_]+$", 50),
+      query: text(60),
+      category: {
+        type: "string",
+        enum: [
+          "read",
+          "write",
+          "ddic",
+          "class",
+          "function",
+          "cts",
+          "package",
+          "bridge",
+          "source",
+          "lifecycle",
+        ],
+      },
+      includeSchemas: { type: "boolean" },
+    }),
+  ),
   tool(
     "sap_operation_read",
     "Run a read or preview from sap_operations_catalog in the current SAP worktree.",
@@ -316,6 +432,7 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
           items: objectSchema({
             name: text(60, "^sap_[a-z0-9_]+$"),
             args: { type: "object" },
+            arguments: { type: "object" },
             argsFile: text(2048),
             transport: batchTransport,
             localSource: objectSchema(
@@ -355,6 +472,20 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
     ),
     false,
   ),
+  tool(
+    "sap_read_message_class",
+    "Read numbered short texts of an SAP message class (T100 / SE91). Language defaults to R when omitted.",
+    objectSchema(
+      {
+        name: text(20, "^(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_]+$"),
+        language: text(1, "^[A-Za-z0-9]$", {
+          description: "One-character SAP language key (e.g. R, E, D). Defaults to R.",
+        }),
+      },
+      ["name"],
+    ),
+    true,
+  ),
 ];
 
 const isReadOnlyTool = (entry: SapAdeAgentToolDefinition): boolean =>
@@ -386,6 +517,7 @@ export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
     "sap_class_overview",
     "sap_propose_local_changes",
     "sap_format",
+    "sap_read_message_class",
   ]),
   "cts-ops": new Set([
     "sap_task_context",
