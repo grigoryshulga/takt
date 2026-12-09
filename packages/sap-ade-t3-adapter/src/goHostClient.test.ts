@@ -73,6 +73,12 @@ const handleRequest = async (req) => {
               required: ["bound"],
             },
           },
+          {
+            name: "sap_where_used",
+            description: "Find cross-references",
+            inputSchema: { type: "object", properties: {} },
+            execution: { taskSupport: "optional" },
+          },
         ],
         ...(includeCommands ? { commands: ["sap.openWorktree", "sap.toggleAgentMcp"] } : {}),
       },
@@ -552,6 +558,12 @@ describe("SapAdeGoHostClient (RFC-0001 bidirectional NDJSON JSON-RPC 2.0)", () =
           properties: { bound: { type: "boolean" } },
           required: ["bound"],
         },
+      },
+      {
+        name: "sap_where_used",
+        description: "Find cross-references",
+        inputSchema: { type: "object", properties: {} },
+        execution: { taskSupport: "optional" },
       },
     ]);
 
