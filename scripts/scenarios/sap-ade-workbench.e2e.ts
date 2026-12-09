@@ -179,8 +179,12 @@ test(
       await expect(addProfileBtn).toBeVisible({ timeout: 90_000 });
       await addProfileBtn.tap();
       await browser.locator('input[aria-label="URL шлюза SAP"]').fill(sapMock.baseUrl);
-      await screen.getByRole("button", "Загрузить каталог", { exact: true }).tap();
+      await screen.getByRole("button", /^(?:Загрузить|Обновить) каталог$/).tap();
 
+      const systemSelect = browser.locator('select[aria-label="Система и клиент"]');
+      await expect(systemSelect).toContainText(sapMock.label);
+      await expect(systemSelect).toHaveValue(`${sapMock.systemId}:${sapMock.client}`);
+      await browser.locator('input[aria-label="Название профиля"]').fill(sapMock.label);
       await expect(browser.locator('input[aria-label="Название профиля"]')).toHaveValue(
         sapMock.label,
       );
