@@ -140,6 +140,8 @@ const deferredEditorEventsStore = new NodeAsyncHooks.AsyncLocalStorage<
   Array<DeferredEditorEvent>
 >();
 
+type AutoAttachOutcome = "attached" | "already_bound" | "skipped";
+
 export interface SapAdeRuntime {
   readonly engine: SapAdeEngineMode;
   readonly goHost: SapAdeGoHostClient;
@@ -156,7 +158,7 @@ export interface SapAdeRuntime {
   readonly workspace: SapAdeWorkspacePort;
   readonly sidecar: SapAdeSidecarResolution;
   readonly env: Readonly<Record<string, string | undefined>>;
-  readonly autoAttachInFlight: Map<string, Promise<boolean>>;
+  readonly autoAttachInFlight: Map<string, Promise<AutoAttachOutcome>>;
   readonly logAutoAttachWarning: (message: string, meta?: Record<string, unknown>) => void;
   readonly mcpRoleProfile?: SapAdeMcpRoleProfile | undefined;
   readonly goMcpRoleProfile?: SapAdeMcpRoleProfile | undefined;
@@ -532,7 +534,7 @@ interface AutoAttachWorktreeDeps {
   readonly projectSettings: SapAdeProjectSettingsStore;
   readonly publish: (topic: SapAdePushTopic, payload: Record<string, unknown>) => void;
   readonly logWarning: (message: string, meta?: Record<string, unknown>) => void;
-  readonly inFlight: Map<string, Promise<boolean>>;
+  readonly inFlight: Map<string, Promise<AutoAttachOutcome>>;
 }
 
 const AUTO_ATTACH_PROJECTION_RETRY_DELAYS_MS = [25, 50, 100, 200] as const;
@@ -562,17 +564,17 @@ const autoAttachNewWorktree = (
     readonly projectId?: string | undefined;
     readonly waitForProjection?: boolean | undefined;
   },
-): Promise<boolean> => {
-  if (defaultIsWslUncPath(event.worktreePath)) return Promise.resolve(false);
+): Promise<AutoAttachOutcome> => {
+  if (defaultIsWslUncPath(event.worktreePath)) return Promise.resolve("skipped");
   const canonicalPath = canonicalWorkspacePath(event.worktreePath);
   const effectiveWorkspaceId = event.workspaceId || workspaceIdForPath(canonicalPath);
   const existingTask = deps.inFlight.get(effectiveWorkspaceId);
   if (existingTask !== undefined) return existingTask;
 
-  const task = (async (): Promise<boolean> => {
+  const task = (async (): Promise<AutoAttachOutcome> => {
     try {
       if (deps.projectSettings.isWorktreeDetached(effectiveWorkspaceId, canonicalPath)) {
-        return false;
+        return "skipped";
       }
 
       if (event.threadId !== undefined) {
@@ -583,7 +585,7 @@ const autoAttachNewWorktree = (
           directThread !== null &&
           (directThread.deletedAt !== null || directThread.archivedAt !== null)
         ) {
-          return false;
+          return "skipped";
         }
       }
 
@@ -611,7 +613,7 @@ const autoAttachNewWorktree = (
       }
 
       if (ws !== undefined && ws.kind !== "worktree") {
-        return false;
+        return "skipped";
       }
 
       if (ws === undefined) {
@@ -652,7 +654,7 @@ const autoAttachNewWorktree = (
               ...(event.projectId === undefined ? {} : { projectId: event.projectId }),
             },
           );
-          return false;
+          return "skipped";
         }
       }
 
@@ -660,7 +662,7 @@ const autoAttachNewWorktree = (
       const resolvedWorktreePath =
         ws.path !== undefined ? canonicalWorkspacePath(ws.path) : canonicalPath;
       if (deps.projectSettings.isWorktreeDetached(resolvedWorkspaceId, resolvedWorktreePath)) {
-        return false;
+        return "skipped";
       }
 
       let resolvedThreadId = event.threadId;
@@ -712,7 +714,7 @@ const autoAttachNewWorktree = (
         !projectConfig.autoAttachWorktrees ||
         projectConfig.defaultProfileId === null
       ) {
-        return false;
+        return "skipped";
       }
 
       const profileId = projectConfig.defaultProfileId;
@@ -746,14 +748,17 @@ const autoAttachNewWorktree = (
           profileId,
           reason: redactSapSecrets(contextResponse.error),
         });
-        return false;
+        return "skipped";
       }
       const status = classifySapContextBinding(contextResponse.data);
-      if (status === "bound" || status === "detached") {
-        return false;
+      if (status === "bound") {
+        return "already_bound";
+      }
+      if (status === "detached") {
+        return "skipped";
       }
       if (deps.projectSettings.isWorktreeDetached(resolvedWorkspaceId, resolvedWorktreePath)) {
-        return false;
+        return "skipped";
       }
       const attachResponse = await runWithSapAdeRpcCaller(
         {
@@ -778,7 +783,7 @@ const autoAttachNewWorktree = (
           profileId,
           reason: redactSapSecrets(attachResponse.error),
         });
-        return false;
+        return "skipped";
       }
 
       await materializeSapWorktreeSkill(resolvedWorktreePath).catch((error) => {
@@ -794,13 +799,13 @@ const autoAttachNewWorktree = (
         profileId,
         autoAttached: true,
       });
-      return true;
+      return "attached";
     } catch (error) {
       deps.logWarning("SAP ADE auto-attach failed unexpectedly.", {
         workspaceId: effectiveWorkspaceId,
         reason: redactSapSecrets(error instanceof Error ? error.message : String(error)),
       });
-      return false;
+      return "skipped";
     } finally {
       deps.inFlight.delete(effectiveWorkspaceId);
     }
@@ -1143,7 +1148,7 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
   );
   const mcpTools = goHost.mcpTools;
 
-  const autoAttachInFlight = new Map<string, Promise<boolean>>();
+  const autoAttachInFlight = new Map<string, Promise<AutoAttachOutcome>>();
   const logAutoAttachWarning = (message: string, meta?: Record<string, unknown>): void => {
     events.log(message, { level: "warn", ...meta });
     Effect.runForkWith(effectContext)(Effect.logWarning(message, meta));
@@ -1741,14 +1746,14 @@ const invokeSapAdeRpc = async (
         projectConfig.defaultProfileId !== null &&
         !runtime.projectSettings.isWorktreeDetached(ws.id, canonicalWorktree)
       ) {
-        const attached = await autoAttachNewWorktree(buildAutoAttachDeps(runtime), {
+        const attachOutcome = await autoAttachNewWorktree(buildAutoAttachDeps(runtime), {
           workspaceId: ws.id,
           worktreePath: canonicalWorktree,
           ...(callerThreadId === undefined ? {} : { threadId: callerThreadId }),
           ...(resolvedProjectId === undefined ? {} : { projectId: resolvedProjectId }),
           waitForProjection: false,
         });
-        if (attached) {
+        if (attachOutcome === "attached" || attachOutcome === "already_bound") {
           const refreshed = await executeCoreRpc(runtime, method, rawParams, caller, signal);
           if (refreshed.error === undefined && isPlainRecord(refreshed.data)) {
             outcome = refreshed;
