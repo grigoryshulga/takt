@@ -95,8 +95,14 @@ const doneMessages: Readonly<Record<"approve" | "reject", string>> = {
   reject: "План отклонён.",
 };
 
-function normalizeDiffPath(path: string): string {
-  return path.replace(/^[ab]\//u, "");
+export function normalizeDiffPath(path: string): string {
+  return path
+    .replaceAll("\\", "/")
+    .replace(/^(?:\.\/)+/u, "")
+    .replace(/^\/+/u, "")
+    .replace(/^[ab]\//u, "")
+    .replace(/^(?:\.\/)+/u, "")
+    .replace(/^\/+/u, "");
 }
 
 function countHunkLines(metadata: FileDiffMetadata): { added: number; deleted: number } {
@@ -146,25 +152,47 @@ export function parseDiffPayload(payload: DiffSnapshotPayload): ParsedDiffPayloa
     return name === file.name ? file : { ...file, name };
   });
   const headerFiles =
-    document.files.length > 0 ? document.files : normalizedFiles.map(entryFromMetadata);
+    document.files.length > 0
+      ? document.files.map((entry) => {
+          const path = normalizeDiffPath(entry.path);
+          return path === entry.path ? entry : { ...entry, path };
+        })
+      : normalizedFiles.map(entryFromMetadata);
   const { byPath, ordered } = orderedDiffFiles(headerFiles, normalizedFiles);
   if (ordered.length !== normalizedFiles.length) {
     throw new Error("Имена файлов в файле .patch и в сводке различаются.");
   }
   const sourcesByPath = new Map(
-    (document.sources ?? []).map(([path, before, after]) => [
-      normalizeDiffPath(path),
-      {
-        newFile: { contents: after, name: normalizeDiffPath(path) },
-        oldFile: { contents: before, name: normalizeDiffPath(path) },
-      },
-    ]),
+    (document.sources ?? []).map(([path, before, after]) => {
+      const normalized = normalizeDiffPath(path);
+      return [
+        normalized,
+        {
+          newFile: { contents: after, name: normalized },
+          oldFile: { contents: before, name: normalized },
+        },
+      ];
+    }),
   );
   const files = ordered.flatMap((entry) => {
     const source = sourcesByPath.get(entry.path);
     const parsed = byPath.get(entry.path);
     if (parsed?.isPartial && source) {
-      return [{ entry, metadata: hydratePartialDiff("merge", parsed, source) }];
+      if (parsed.type === "change" || parsed.type === "rename-changed") {
+        return [{ entry, metadata: hydratePartialDiff("merge", parsed, source) }];
+      }
+      if (parsed.type === "rename-pure") {
+        return [
+          {
+            entry,
+            metadata: hydratePartialDiff("merge", parsed, {
+              oldFile: null,
+              newFile: source.newFile,
+            }),
+          },
+        ];
+      }
+      return [{ entry, metadata: parseDiffFromFile(source.oldFile, source.newFile) }];
     }
     if (parsed) return [{ entry, metadata: parsed }];
     if (!source) return [];

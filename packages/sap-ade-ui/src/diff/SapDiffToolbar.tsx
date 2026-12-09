@@ -19,6 +19,9 @@ import { SapInput } from "../core/ui/SapInput";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { cn } from "../core/ui/cn";
 
+export const expandContextUnavailableMessage =
+  "Полный контекст недоступен: снимок содержит только изменённые фрагменты";
+
 type EnvironmentTone = NonNullable<DiffApproval["environmentTone"]>;
 
 export interface SapDiffToolbarProps {
@@ -34,6 +37,7 @@ export interface SapDiffToolbarProps {
   readonly onWrapChange: (wrap: boolean) => void;
   readonly lineNumbers: boolean;
   readonly onLineNumbersChange: (lineNumbers: boolean) => void;
+  readonly canExpandContext: boolean;
   readonly expandContext: boolean;
   readonly onExpandContextChange: (expandContext: boolean) => void;
   readonly findOpen: boolean;
@@ -80,6 +84,7 @@ export function SapDiffToolbar({
   onWrapChange,
   lineNumbers,
   onLineNumbersChange,
+  canExpandContext,
   expandContext,
   onExpandContextChange,
   findOpen,
@@ -103,6 +108,7 @@ export function SapDiffToolbar({
   className,
 }: SapDiffToolbarProps) {
   const showFind = findOpen || query.length > 0;
+  const effectiveExpandContext = canExpandContext && expandContext;
 
   return (
     <div
@@ -213,14 +219,28 @@ export function SapDiffToolbar({
             onClick={() => onLineNumbersChange(!lineNumbers)}
             size="icon-sm"
           />
-          <SapIconButton
-            aria-pressed={expandContext}
-            className={expandContext ? "bg-accent text-foreground" : undefined}
-            icon={UnfoldVerticalIcon}
-            label={expandContext ? "Свернуть неизменённые строки" : "Раскрыть контекст"}
-            onClick={() => onExpandContextChange(!expandContext)}
-            size="icon-sm"
-          />
+          {canExpandContext ? (
+            <SapIconButton
+              aria-pressed={effectiveExpandContext}
+              className={effectiveExpandContext ? "bg-accent text-foreground" : undefined}
+              icon={UnfoldVerticalIcon}
+              label={effectiveExpandContext ? "Свернуть неизменённые строки" : "Раскрыть контекст"}
+              onClick={() => onExpandContextChange(!effectiveExpandContext)}
+              size="icon-sm"
+            />
+          ) : (
+            <SapTooltip label={expandContextUnavailableMessage}>
+              <span className="inline-flex">
+                <SapIconButton
+                  aria-pressed={false}
+                  disabled
+                  icon={UnfoldVerticalIcon}
+                  label={expandContextUnavailableMessage}
+                  size="icon-sm"
+                />
+              </span>
+            </SapTooltip>
+          )}
           <SapIconButton
             aria-pressed={showFind}
             className={showFind ? "bg-accent text-foreground" : undefined}
