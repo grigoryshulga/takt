@@ -1,10 +1,8 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 
 /**
- * The 114 RPCs the SAP ADE seam exposes (111 from the core plus adapter-owned
- * `sap.diff.readSnapshot`, `sap.bindings.summary`, and `sap.taskClose.postToJira`).
- * Keeping the policy here lets the HTTP seam classify a method before it reaches the core,
- * including methods the vendored core has not registered yet.
+ * 116 seam RPCs (111 core + adapter-owned `readSnapshot`, `bindings.summary`,
+ * `projectSettings.{get,set}`, `taskClose.postToJira`), classified before core dispatch.
  */
 export const SAP_ADE_RPC_METHODS = [
   "sap.agent.dismiss",
@@ -70,6 +68,8 @@ export const SAP_ADE_RPC_METHODS = [
   "sap.policy.rejectRelaxation",
   "sap.policy.status",
   "sap.prepareTransportExport",
+  "sap.projectSettings.get",
+  "sap.projectSettings.set",
   "sap.publish.diff",
   "sap.publish.prepare",
   "sap.publish.reconcile",
@@ -169,6 +169,7 @@ export const SAP_ADE_READ_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
   "sap.compare",
   "sap.diff.readSnapshot",
   "sap.bindings.summary",
+  "sap.projectSettings.get",
 ]);
 
 /**
@@ -184,7 +185,7 @@ export type SapAdeRpcAccess = "read-only" | "operate";
 
 export const SAP_ADE_REQUIRED_OPERATE_SCOPE = AuthOrchestrationOperateScope;
 
-/** `unknown` is a method outside the 114; the HTTP seam answers it with 404. */
+/** `unknown` is a method outside the 116; the HTTP seam answers it with 404. */
 export function classifySapAdeRpc(method: string): SapAdeRpcAccess | "unknown" {
   if (SAP_ADE_READ_ONLY_RPC_METHODS.has(method)) return "read-only";
   if (SAP_ADE_OPERATE_RPC_METHODS.has(method)) return "operate";
@@ -211,6 +212,8 @@ export interface SapAdeRpcPolicyResolver {
 }
 
 export const SAP_ADE_HOST_OWNED_RPC_MANIFEST: readonly SapAdeRpcManifestEntry[] = [
+  { method: "sap.projectSettings.get", access: "read-only", stateful: false },
+  { method: "sap.projectSettings.set", access: "operate", stateful: false },
   { method: "sap.taskClose.postToJira", access: "operate", stateful: false },
 ];
 

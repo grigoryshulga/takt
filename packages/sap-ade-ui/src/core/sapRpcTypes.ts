@@ -42,7 +42,7 @@ import type {
   Workspace,
 } from "./models";
 
-export type SapCallerSurface = "panel" | "editor";
+export type SapCallerSurface = "panel" | "editor" | "settings";
 
 export type SapContributionId =
   | "sap"
@@ -1364,6 +1364,28 @@ export interface SapTaskCloseGetRequest {
   readonly id: string;
 }
 
+export interface SapProjectSettings {
+  readonly projectId: string | null;
+  readonly workspaceRoot: string | null;
+  readonly isSapRepository: boolean;
+  readonly defaultProfileId: string | null;
+  readonly autoAttachWorktrees: boolean;
+  readonly updatedAt: string | null;
+}
+
+export interface SapProjectSettingsGetRequest {
+  readonly projectId?: string | undefined;
+  readonly workspaceRoot?: string | undefined;
+}
+
+export interface SapProjectSettingsSetRequest {
+  readonly projectId?: string | undefined;
+  readonly workspaceRoot?: string | undefined;
+  readonly isSapRepository: boolean;
+  readonly defaultProfileId?: string | null | undefined;
+  readonly autoAttachWorktrees: boolean;
+}
+
 export interface SapRpcMethodMap {
   readonly "sap.context": {
     readonly input: SapContextRequest;
@@ -1437,6 +1459,14 @@ export interface SapRpcMethodMap {
   readonly "sap.settingsSetAdapter": {
     readonly input: SapSettingsSetAdapterRequest;
     readonly output: SapSettingsSnapshot;
+  };
+  readonly "sap.projectSettings.get": {
+    readonly input: SapProjectSettingsGetRequest;
+    readonly output: SapProjectSettings;
+  };
+  readonly "sap.projectSettings.set": {
+    readonly input: SapProjectSettingsSetRequest;
+    readonly output: SapProjectSettings;
   };
 
   readonly "sap.transport": {
@@ -1852,6 +1882,8 @@ export const SAP_RPC_METHODS = [
   "sap.settingsImport",
   "sap.settingsSetDefault",
   "sap.settingsSetAdapter",
+  "sap.projectSettings.get",
+  "sap.projectSettings.set",
   "sap.transport",
   "sap.transportPackages",
   "sap.refreshPackageTransport",

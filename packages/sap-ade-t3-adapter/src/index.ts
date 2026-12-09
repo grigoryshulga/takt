@@ -3,6 +3,7 @@ export * from "./hostServices.ts";
 export * from "./rpcPolicy.ts";
 export * from "./goHostClient.ts";
 export * from "./bindingsSummary.ts";
+export * from "./projectSettings.ts";
 export * from "./profileTransports.ts";
 export * from "./skillMaterializer.ts";
 export * from "./mcpSeam.ts";
