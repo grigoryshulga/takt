@@ -112,6 +112,7 @@ jobs:
       - name: Check unused code (SAP ADE workspaces)
         run: >-
           pnpm exec knip
+          --config scripts/sap-ade/knip.json
           --include files,dependencies
           --no-config-hints
           --workspace packages/sap-ade-core

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "rules": {
+    "types": "off",
+    "nsTypes": "off"
+  },
+  "ignoreWorkspaces": [
+    "apps/*",
+    "apps/mobile-nitro/Modules/*",
+    "evals",
+    "infra/*",
+    "oxlint-plugin-t3code",
+    "scripts",
+    "packages/!(sap-ade-*)"
+  ],
+  "workspaces": {
+    ".": {
+      "project": [],
+      "entry": [],
+      "github-actions": false,
+      "vite": false,
+      "vitest": false
+    },
+    "packages/sap-ade-core": {
+      "includeEntryExports": true,
+      "ignore": ["vendor/**"]
+    },
+    "packages/sap-ade-t3-adapter": {
+      "includeEntryExports": true
+    },
+    "packages/sap-ade-ui": {
+      "includeEntryExports": true
+    }
+  }
+}
