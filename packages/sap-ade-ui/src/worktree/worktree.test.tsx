@@ -194,6 +194,17 @@ describe("SAP worktree attachment flow", () => {
     expect(resolveSelectedProfileId(loaded, "two")).toBe("two");
     expect(resolveSelectedProfileId([profiles[0]!], "")).toBe("one");
 
+    const goWrappedClient: SapApiClient = {
+      ...client,
+      request: (async (method: string) => {
+        if (method === "sap.attachmentOptions") {
+          return { workspaceId: "ws-1", profiles };
+        }
+        throw new Error(`Unexpected RPC: ${method}`);
+      }) as SapApiClient["request"],
+    };
+    expect(await loadAttachmentProfiles(goWrappedClient, "ws-1")).toEqual(profiles);
+
     const attached = await attachWorktreeProfile(client, "ws-1", profiles[0]!);
     expect(attached).toEqual(expectedWorkspace);
     expect(calls).toEqual([

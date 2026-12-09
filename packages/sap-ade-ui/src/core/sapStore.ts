@@ -263,55 +263,170 @@ function emptySlice(workspaceId: string): WorkspaceSapSlice {
   };
 }
 
-function normalizeContextPayload(raw: unknown): SapContextResult {
-  if (!raw || typeof raw !== "object") {
+function isRecordObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isProfileObject(value: unknown): value is Workspace["profile"] {
+  if (!isRecordObject(value)) return false;
+  return (
+    typeof value.id === "string" &&
+    typeof value.system === "string" &&
+    typeof value.client === "string"
+  );
+}
+
+function isBoundWorkspace(value: unknown): value is Workspace {
+  if (!isRecordObject(value)) return false;
+  return (
+    typeof value.workspaceId === "string" &&
+    value.workspaceId.length > 0 &&
+    isProfileObject(value.profile) &&
+    Array.isArray(value.transports)
+  );
+}
+
+function toAttachableWorktree(
+  value: unknown,
+  fallbackWorkspaceId?: string,
+): AttachableWorktree | null {
+  if (!isRecordObject(value)) return null;
+  const workspaceId =
+    typeof value.workspaceId === "string" && value.workspaceId.length > 0
+      ? value.workspaceId
+      : typeof value.id === "string" && value.id.length > 0
+        ? value.id
+        : fallbackWorkspaceId;
+  if (!workspaceId) return null;
+  const name =
+    typeof value.name === "string" && value.name.length > 0 ? value.name : "Текущее worktree";
+  const branch = typeof value.branch === "string" ? value.branch : "";
+  return { workspaceId, name, branch };
+}
+
+export function normalizeContextPayload(raw: unknown): SapContextResult {
+  if (!isRecordObject(raw)) {
     return { workspace: null, attachable: null, canOperate: true };
   }
-  const record = raw as Record<string, unknown>;
-  if ("workspace" in record || "attachable" in record) {
-    return {
-      workspace: (record.workspace as Workspace | null | undefined) ?? null,
-      attachable: (record.attachable as AttachableWorktree | null | undefined) ?? null,
-      canOperate: typeof record.canOperate === "boolean" ? record.canOperate : true,
-      pendingApprovals:
-        typeof record.pendingApprovals === "number" ? record.pendingApprovals : undefined,
-      activeAgentRequests:
-        typeof record.activeAgentRequests === "number" ? record.activeAgentRequests : undefined,
-      unresolvedTransportCreation:
-        typeof record.unresolvedTransportCreation === "number"
-          ? record.unresolvedTransportCreation
+  const record = raw;
+
+  const canOperate = typeof record.canOperate === "boolean" ? record.canOperate : true;
+  const pendingApprovals =
+    typeof record.pendingApprovals === "number" ? record.pendingApprovals : undefined;
+  const collisions = Array.isArray(record.collisions)
+    ? (record.collisions as readonly Collision[])
+    : undefined;
+  const unresolvedPlans = Array.isArray(record.unresolvedPlans)
+    ? (record.unresolvedPlans as readonly Plan[])
+    : undefined;
+  const orphanedRecoveryPlans = Array.isArray(record.orphanedRecoveryPlans)
+    ? (record.orphanedRecoveryPlans as readonly RecoveryPlan[])
+    : undefined;
+
+  const extraMetrics = (ws: Workspace | null) => ({
+    canOperate,
+    pendingApprovals,
+    activeAgentRequests:
+      typeof record.activeAgentRequests === "number"
+        ? record.activeAgentRequests
+        : ws && Array.isArray(ws.agentRequests)
+          ? ws.agentRequests.length
           : undefined,
-      collisions: Array.isArray(record.collisions)
-        ? (record.collisions as readonly Collision[])
-        : undefined,
-      unresolvedPlans: Array.isArray(record.unresolvedPlans)
-        ? (record.unresolvedPlans as readonly Plan[])
-        : undefined,
-      orphanedRecoveryPlans: Array.isArray(record.orphanedRecoveryPlans)
-        ? (record.orphanedRecoveryPlans as readonly RecoveryPlan[])
-        : undefined,
+    unresolvedTransportCreation:
+      typeof record.unresolvedTransportCreation === "number"
+        ? record.unresolvedTransportCreation
+        : ws
+          ? ws.transportCreation
+            ? 1
+            : 0
+          : undefined,
+    collisions,
+    unresolvedPlans,
+    orphanedRecoveryPlans,
+  });
+
+  if (isBoundWorkspace(record.workspace)) {
+    return {
+      workspace: record.workspace,
+      attachable: null,
+      ...extraMetrics(record.workspace),
     };
   }
-  if ("profile" in record && "transports" in record && typeof record.workspaceId === "string") {
-    const workspace = record as unknown as Workspace;
+
+  // Handle both JS flat Workspace and Go bound format (`bound: true`, top-level profile/transports,
+  // alongside metadata `workspace: { id, name, path, branch }`).
+  if (
+    record.bound !== false &&
+    typeof record.workspaceId === "string" &&
+    record.workspaceId.length > 0 &&
+    isProfileObject(record.profile) &&
+    (Array.isArray(record.transports) || record.bound === true)
+  ) {
+    const nestedWorkspace = isRecordObject(record.workspace) ? record.workspace : undefined;
+    const issues = Array.isArray(record.issues)
+      ? record.issues
+      : Array.isArray(nestedWorkspace?.issues)
+        ? nestedWorkspace.issues
+        : undefined;
+    const workspace: Workspace & { readonly issues?: readonly unknown[] } = {
+      workspaceId: record.workspaceId,
+      profile: record.profile,
+      transports: Array.isArray(record.transports) ? (record.transports as readonly string[]) : [],
+      ...(isRecordObject(record.baselines)
+        ? { baselines: record.baselines as Workspace["baselines"] }
+        : {}),
+      ...(isRecordObject(record.transportCreation)
+        ? {
+            transportCreation:
+              record.transportCreation as unknown as Workspace["transportCreation"],
+          }
+        : {}),
+      ...(Array.isArray(record.agentRequests)
+        ? { agentRequests: record.agentRequests as Workspace["agentRequests"] }
+        : {}),
+      ...(issues !== undefined ? { issues } : {}),
+    };
     return {
       workspace,
       attachable: null,
-      canOperate: true,
-      activeAgentRequests: Array.isArray(workspace.agentRequests)
-        ? workspace.agentRequests.length
-        : undefined,
-      unresolvedTransportCreation: workspace.transportCreation ? 1 : 0,
+      ...extraMetrics(workspace),
     };
   }
-  if (typeof record.workspaceId === "string") {
+
+  const topLevelWorkspaceId =
+    typeof record.workspaceId === "string" && record.workspaceId.length > 0
+      ? record.workspaceId
+      : undefined;
+
+  if (isRecordObject(record.attachable)) {
     return {
       workspace: null,
-      attachable: record as unknown as AttachableWorktree,
-      canOperate: true,
+      attachable: toAttachableWorktree(record.attachable, topLevelWorkspaceId),
+      ...extraMetrics(null),
     };
   }
-  return { workspace: null, attachable: null, canOperate: true };
+
+  if (isRecordObject(record.workspace)) {
+    return {
+      workspace: null,
+      attachable: toAttachableWorktree(record.workspace, topLevelWorkspaceId),
+      ...extraMetrics(null),
+    };
+  }
+
+  if (topLevelWorkspaceId !== undefined) {
+    return {
+      workspace: null,
+      attachable: toAttachableWorktree(record, topLevelWorkspaceId),
+      ...extraMetrics(null),
+    };
+  }
+
+  return {
+    workspace: null,
+    attachable: null,
+    ...extraMetrics(null),
+  };
 }
 
 function errorMessage(error: unknown): string {

@@ -543,13 +543,16 @@ async function resolveSapWorkspaceId(
     readonly ok?: boolean;
     readonly data?: {
       readonly workspaceId?: string;
-      readonly workspace?: { readonly workspaceId?: string } | null;
+      readonly workspace?: { readonly workspaceId?: string; readonly id?: string } | null;
       readonly attachable?: { readonly workspaceId?: string } | null;
     } | null;
   } | null;
   const data = envelope?.ok === true ? envelope.data : null;
   const candidate =
-    data?.workspaceId ?? data?.workspace?.workspaceId ?? data?.attachable?.workspaceId;
+    data?.workspaceId ??
+    data?.workspace?.workspaceId ??
+    data?.workspace?.id ??
+    data?.attachable?.workspaceId;
   return typeof candidate === "string" && candidate.length > 0 ? candidate : null;
 }
 

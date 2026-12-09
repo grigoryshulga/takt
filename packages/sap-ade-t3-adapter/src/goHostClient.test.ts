@@ -16,6 +16,7 @@ import {
   type GoHostUiStatusBarParams,
   type SapAdeGoHostClient,
 } from "./goHostClient.ts";
+import { runWithSapAdeRpcCaller, sapAdeRpcCallerStore } from "./ports/workspaceT3.ts";
 import { makeTestTempDir } from "./testing/tempDir.ts";
 
 const MOCK_DAEMON_SOURCE = `
@@ -229,6 +230,17 @@ const handleRequest = async (req) => {
         }
       }
       send({ jsonrpc: "2.0", id, result: { ok: true, data: results } });
+      return;
+    }
+
+    if (rpcMethod === "test.readFocus") {
+      const delayMs = typeof rpcParams.delayMs === "number" ? rpcParams.delayMs : 0;
+      if (delayMs > 0) {
+        await new Promise((r) => setTimeout(r, delayMs));
+      }
+      const reverseParams = rpcParams.correlate === true ? { requestId: id } : {};
+      const focused = await callHost("host.workspace.readFocusedContext", reverseParams);
+      send({ jsonrpc: "2.0", id, result: { ok: true, data: { focused } } });
       return;
     }
 
@@ -914,5 +926,117 @@ describe("SapAdeGoHostClient (RFC-0001 bidirectional NDJSON JSON-RPC 2.0)", () =
     await expect(cmdClient.executeCommand("sap.unknownCommand")).rejects.toSatisfy(
       (err: unknown) => err instanceof GoHostJsonRpcError && err.code === -32601,
     );
+  });
+
+  it("restores sapAdeRpcCallerStore during reverse host.workspace.readFocusedContext callbacks", async () => {
+    const { scriptPath, stateDir } = createFixture();
+    const { secrets, workspace: baseWorkspace } = createMockPorts();
+
+    const workspace: WorkspacePort = {
+      ...baseWorkspace,
+      async readFocusedContext() {
+        const store = sapAdeRpcCallerStore.getStore();
+        if (!store?.caller?.workspaceId) return null;
+        return { workspaceId: store.caller.workspaceId, hostId: "local" };
+      },
+    };
+
+    const client = await createSapAdeGoHostClient({
+      executable: process.execPath,
+      args: [scriptPath, "host", "--state-dir", stateDir],
+      stateDir,
+      capabilities: { focusViaCaller: false },
+      secrets,
+      workspace,
+    });
+    activeClients.push(client);
+
+    const single = await runWithSapAdeRpcCaller(
+      {
+        sessionId: "s-1",
+        canOperate: true,
+        isMutating: false,
+        caller: { workspaceId: "wt:single", threadId: "th-1" },
+      },
+      () => client.rpcCall("test.readFocus", {}, { surface: "panel", workspaceId: "wt:single" }),
+    );
+    expect(single).toEqual({
+      ok: true,
+      data: { focused: { workspaceId: "wt:single", hostId: "local" } },
+    });
+
+    // Conflicting concurrent tabs without requestId fail closed instead of leaking focus.
+    const [tabA, tabB] = await Promise.all([
+      runWithSapAdeRpcCaller(
+        {
+          sessionId: "s-1",
+          canOperate: true,
+          isMutating: false,
+          caller: { workspaceId: "wt:tab-a", threadId: "th-a" },
+        },
+        () =>
+          client.rpcCall(
+            "test.readFocus",
+            { delayMs: 25 },
+            { surface: "panel", workspaceId: "wt:tab-a" },
+          ),
+      ),
+      runWithSapAdeRpcCaller(
+        {
+          sessionId: "s-1",
+          canOperate: true,
+          isMutating: false,
+          caller: { workspaceId: "wt:tab-b", threadId: "th-b" },
+        },
+        () =>
+          client.rpcCall(
+            "test.readFocus",
+            { delayMs: 25 },
+            { surface: "panel", workspaceId: "wt:tab-b" },
+          ),
+      ),
+    ]);
+    expect(tabA).toEqual({ ok: true, data: { focused: null } });
+    expect(tabB).toEqual({ ok: true, data: { focused: null } });
+
+    // Correlated requestId resolves each concurrent tab's exact caller context.
+    const [corrA, corrB] = await Promise.all([
+      runWithSapAdeRpcCaller(
+        {
+          sessionId: "s-1",
+          canOperate: true,
+          isMutating: false,
+          caller: { workspaceId: "wt:tab-a", threadId: "th-a" },
+        },
+        () =>
+          client.rpcCall(
+            "test.readFocus",
+            { delayMs: 25, correlate: true },
+            { surface: "panel", workspaceId: "wt:tab-a" },
+          ),
+      ),
+      runWithSapAdeRpcCaller(
+        {
+          sessionId: "s-1",
+          canOperate: true,
+          isMutating: false,
+          caller: { workspaceId: "wt:tab-b", threadId: "th-b" },
+        },
+        () =>
+          client.rpcCall(
+            "test.readFocus",
+            { delayMs: 25, correlate: true },
+            { surface: "panel", workspaceId: "wt:tab-b" },
+          ),
+      ),
+    ]);
+    expect(corrA).toEqual({
+      ok: true,
+      data: { focused: { workspaceId: "wt:tab-a", hostId: "local" } },
+    });
+    expect(corrB).toEqual({
+      ok: true,
+      data: { focused: { workspaceId: "wt:tab-b", hostId: "local" } },
+    });
   });
 });

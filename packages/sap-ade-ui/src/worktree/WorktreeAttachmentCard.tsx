@@ -158,12 +158,20 @@ export async function loadAttachmentProfiles(
   workspaceId: string,
   signal?: AbortSignal,
 ): Promise<readonly AvailableProfile[]> {
-  const result = await client.request(
+  const result = (await client.request(
     "sap.attachmentOptions",
     { workspaceId },
     signal ? { signal } : undefined,
-  );
-  return Array.isArray(result) ? result : [];
+  )) as unknown;
+  if (Array.isArray(result)) return result as readonly AvailableProfile[];
+  if (
+    result &&
+    typeof result === "object" &&
+    Array.isArray((result as { readonly profiles?: unknown }).profiles)
+  ) {
+    return (result as { readonly profiles: readonly AvailableProfile[] }).profiles;
+  }
+  return [];
 }
 
 export function resolveSelectedProfileId(

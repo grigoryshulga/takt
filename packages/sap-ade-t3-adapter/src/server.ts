@@ -227,6 +227,9 @@ const chmodQuietly = (path: string, mode: number): void => {
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+const nonEmptyString = (value: unknown): string | undefined =>
+  typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+
 const publishTo = (
   pubsub: PubSub.PubSub<SapAdePushEvent>,
   topic: SapAdePushTopic,
@@ -1203,6 +1206,62 @@ const persistTransportMeta = async (
   await runtime.storage.set(key, record).catch(() => undefined);
 };
 
+const normalizeGoRpcInput = async (
+  runtime: SapAdeRuntime,
+  method: string,
+  rawParams: unknown,
+  caller: RpcCaller,
+): Promise<{
+  readonly caller: RpcCaller;
+  readonly params: unknown;
+}> => {
+  // With focusViaCaller: true, Go trusts caller.workspaceId directly. Validate focus and
+  // threadId through workspace.readFocusedContext() first, and normalize raw paths to wt:<hash>.
+  const focused = await runtime.workspace.readFocusedContext();
+  const normalizedCaller: RpcCaller = {
+    surface: caller.surface,
+    ...(caller.contributionId === undefined ? {} : { contributionId: caller.contributionId }),
+    ...(focused !== null ? { workspaceId: focused.workspaceId } : {}),
+    ...(caller.threadId === undefined ? {} : { threadId: caller.threadId }),
+  };
+
+  if (!isPlainRecord(rawParams)) {
+    return { caller: normalizedCaller, params: rawParams };
+  }
+
+  if (method === "sap.context") {
+    if (focused !== null && rawParams.workspaceId !== focused.workspaceId) {
+      return {
+        caller: normalizedCaller,
+        params: { ...rawParams, workspaceId: focused.workspaceId },
+      };
+    }
+    return { caller: normalizedCaller, params: rawParams };
+  }
+
+  const rawWorkspaceId = nonEmptyString(rawParams.workspaceId);
+  if (rawWorkspaceId !== undefined && !rawWorkspaceId.startsWith("wt:")) {
+    if (
+      focused !== null &&
+      canonicalWorkspacePath(rawWorkspaceId) === canonicalWorkspacePath(caller.workspaceId ?? "")
+    ) {
+      return {
+        caller: normalizedCaller,
+        params: { ...rawParams, workspaceId: focused.workspaceId },
+      };
+    }
+    const ws = await resolveWorkspaceRef(runtime, rawWorkspaceId);
+    if (ws !== null && ws.id !== rawWorkspaceId) {
+      return {
+        caller: normalizedCaller,
+        params: { ...rawParams, workspaceId: ws.id },
+      };
+    }
+  }
+
+  return { caller: normalizedCaller, params: rawParams };
+};
+
 const invokeSapAdeRpc = async (
   runtime: SapAdeRuntime,
   method: string,
@@ -1227,8 +1286,14 @@ const invokeSapAdeRpc = async (
         signal,
       );
     }
+    const { caller: goCaller, params: goParams } = await normalizeGoRpcInput(
+      runtime,
+      method,
+      rawParams,
+      caller,
+    );
     try {
-      const response = await runtime.goHost.rpcCall(method, rawParams, caller, signal);
+      const response = await runtime.goHost.rpcCall(method, goParams, goCaller, signal);
       outcome = response.ok
         ? { data: response.data }
         : {
@@ -1350,9 +1415,14 @@ const invokeSapAdeRpc = async (
   if (method === "sap.context" && isPlainRecord(outcome.data)) {
     const data = outcome.data;
     const workspaceData = isPlainRecord(data.workspace) ? data.workspace : null;
+    if (workspaceData === null && data.workspaceId === null) {
+      return outcome;
+    }
     const wsId =
       (typeof workspaceData?.id === "string" ? workspaceData.id : undefined) ??
+      (typeof data.workspaceId === "string" ? data.workspaceId : undefined) ??
       (typeof params.workspaceId === "string" ? params.workspaceId : undefined) ??
+      (typeof params.workspaceRoot === "string" ? params.workspaceRoot : undefined) ??
       caller.workspaceId;
     const ws = await resolveWorkspaceRef(runtime, wsId);
     const worktreePath =
@@ -1360,6 +1430,7 @@ const invokeSapAdeRpc = async (
 
     if (
       workspaceData !== null &&
+      data.bound !== false &&
       worktreePath !== undefined &&
       (workspaceData.kind === "worktree" || ws?.kind === "worktree")
     ) {
@@ -1528,16 +1599,27 @@ const rpcRoute = (runtime: SapAdeRuntime) =>
         );
       }
       const parsed = body.value as SapAdeRpcRequest;
+      const parsedParams = isPlainRecord(parsed.params) ? parsed.params : {};
+      const fallbackContextWorkspaceId =
+        method === "sap.context"
+          ? (nonEmptyString(parsedParams.workspaceId) ?? nonEmptyString(parsedParams.workspaceRoot))
+          : undefined;
+      const fallbackContextThreadId =
+        method === "sap.context" ? nonEmptyString(parsedParams.threadId) : undefined;
+      const effectiveCallerWorkspaceId =
+        nonEmptyString(parsed.caller?.workspaceId) ?? fallbackContextWorkspaceId;
+      const effectiveCallerThreadId =
+        nonEmptyString(parsed.caller?.threadId) ?? fallbackContextThreadId;
 
       const caller: RpcCaller = {
         surface: parsed.caller?.surface ?? "panel",
         ...(parsed.caller?.contributionId === undefined
           ? {}
           : { contributionId: parsed.caller.contributionId }),
-        ...(parsed.caller?.workspaceId === undefined
+        ...(effectiveCallerWorkspaceId === undefined
           ? {}
-          : { workspaceId: parsed.caller.workspaceId }),
-        ...(parsed.caller?.threadId === undefined ? {} : { threadId: parsed.caller.threadId }),
+          : { workspaceId: effectiveCallerWorkspaceId }),
+        ...(effectiveCallerThreadId === undefined ? {} : { threadId: effectiveCallerThreadId }),
       };
 
       const storeValue: SapAdeRpcCallerStoreValue = {
@@ -1545,10 +1627,10 @@ const rpcRoute = (runtime: SapAdeRuntime) =>
         canOperate,
         isMutating,
         caller: {
-          ...(parsed.caller?.workspaceId === undefined
+          ...(effectiveCallerWorkspaceId === undefined
             ? {}
-            : { workspaceId: parsed.caller.workspaceId }),
-          ...(parsed.caller?.threadId === undefined ? {} : { threadId: parsed.caller.threadId }),
+            : { workspaceId: effectiveCallerWorkspaceId }),
+          ...(effectiveCallerThreadId === undefined ? {} : { threadId: effectiveCallerThreadId }),
         },
       };
 
@@ -1561,7 +1643,7 @@ const rpcRoute = (runtime: SapAdeRuntime) =>
               method,
               parsed.params ?? {},
               caller,
-              parsed.caller?.threadId,
+              effectiveCallerThreadId,
               signal,
             ),
           ),
