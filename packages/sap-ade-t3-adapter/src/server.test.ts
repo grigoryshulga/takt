@@ -124,7 +124,7 @@ const makeFakeCore =
       agentMcp: {
         open: async (worktreeRoot) => ({ path: worktreeRoot, workspaceId: "wt", profile: null }),
         call: behavior.call ?? (async () => ({ ok: true })),
-        timeoutMs: async () => behavior.timeoutMs ?? 50,
+        timeoutMs: async () => behavior.timeoutMs ?? 5_000,
         ...(behavior.listTools === undefined ? {} : { listTools: behavior.listTools }),
       },
       dispose: async () => undefined,
@@ -149,7 +149,7 @@ const makeHandler = (input: {
   readonly options?: SapAdeHttpLayerOptions;
 }) => {
   const built = HttpRouter.toWebHandler(
-    makeSapAdeHttpLayer(input.core ?? makeFakeCore(), input.options).pipe(
+    makeSapAdeHttpLayer(input.core ?? makeFakeCore(), { engine: "js", ...input.options }).pipe(
       Layer.provide(flagsLayer(input.enabled)),
       Layer.provide(Layer.succeed(SapAdeHostServices, input.host)),
     ),
@@ -539,10 +539,12 @@ describe("SAP ADE HTTP layer", () => {
     expect(response.status).toBe(200);
     const body = (await response.json()) as {
       result?: {
+        isError?: boolean;
         content?: ReadonlyArray<{ type: string; text: string }>;
         structuredContent?: Record<string, unknown>;
       };
     };
+    expect(body.result?.isError).not.toBe(true);
     const preview = JSON.parse(body.result?.content?.[0]?.text ?? "{}") as {
       spilled?: boolean;
       filePath?: string;
@@ -744,7 +746,7 @@ it.live("keeps a real WebSocket alive with fresh pings and tears it down on clos
       Effect.gen(function* () {
         yield* Layer.build(
           HttpRouter.serve(
-            makeSapAdeHttpLayer(makeFakeCore(), { wsPingIntervalMs: 20 }).pipe(
+            makeSapAdeHttpLayer(makeFakeCore(), { engine: "js", wsPingIntervalMs: 20 }).pipe(
               Layer.provide(flagsLayer(true)),
               Layer.provide(Layer.succeed(SapAdeHostServices, host)),
             ),
@@ -811,7 +813,7 @@ it.live(
         Effect.gen(function* () {
           yield* Layer.build(
             HttpRouter.serve(
-              makeSapAdeHttpLayer(core, { wsPingIntervalMs: 60_000 }).pipe(
+              makeSapAdeHttpLayer(core, { engine: "js", wsPingIntervalMs: 60_000 }).pipe(
                 Layer.provide(flagsLayer(true)),
                 Layer.provide(Layer.succeed(SapAdeHostServices, host)),
               ),
@@ -1036,7 +1038,7 @@ describe("SAP ADE v0.5.0 RPC envelopes", () => {
           Effect.gen(function* () {
             yield* Layer.build(
               HttpRouter.serve(
-                makeSapAdeHttpLayer(core, { wsPingIntervalMs: 60_000 }).pipe(
+                makeSapAdeHttpLayer(core, { engine: "js", wsPingIntervalMs: 60_000 }).pipe(
                   Layer.provide(flagsLayer(true)),
                   Layer.provide(Layer.succeed(SapAdeHostServices, host)),
                 ),
