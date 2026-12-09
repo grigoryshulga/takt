@@ -87,7 +87,6 @@ export interface GoHostUiNotifyParams {
 }
 
 export interface GoHostStatusBarItemUpdate extends StatusBarItemUpdate {
-  readonly command?: string | undefined;
   readonly workspaceId?: string | undefined;
 }
 
@@ -271,8 +270,9 @@ const parseInitializeResult = (value: unknown): GoHostInitializeResult => {
     mcpTools.push({
       name: tool.name,
       ...(typeof tool.description === "string" ? { description: tool.description } : {}),
-      ...(tool.inputSchema !== undefined ? { inputSchema: tool.inputSchema } : {}),
-      ...(tool.annotations !== undefined ? { annotations: tool.annotations } : {}),
+      ...(isRecord(tool.inputSchema) ? { inputSchema: tool.inputSchema } : {}),
+      ...(isRecord(tool.outputSchema) ? { outputSchema: tool.outputSchema } : {}),
+      ...(isRecord(tool.annotations) ? { annotations: tool.annotations } : {}),
     });
   }
   let commands: readonly string[] | undefined;

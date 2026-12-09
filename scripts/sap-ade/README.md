@@ -1,24 +1,26 @@
 # SAP ADE upstream sync and seam gates
 
-This directory keeps the SAP ADE fork reproducible. It syncs the vendored core,
-proves the upstream touch budget, verifies desktop packaging, and merges stable
-upstream T3 Code release tags.
+This directory keeps the SAP ADE fork reproducible. It syncs the Go sidecar
+binaries and TypeScript contracts from `sap-ade-core`, proves the upstream touch
+budget, verifies desktop packaging, and merges stable upstream T3 Code release tags.
 
 All scripts are Node ESM with no npm dependencies. Run them from the repository
 root.
 
-## Sync the vendored core
+## Sync Go sidecar binaries and TS contracts
 
 ```sh
 node scripts/sap-ade/sync-core.mjs
 node scripts/sap-ade/sync-core.mjs --check
-node scripts/sap-ade/sync-core.mjs --source ../orca-sap-ade
+node scripts/sap-ade/sync-core.mjs --source ../sap-ade-core
 ```
 
-`sync-core.mjs` mirrors `orca-sap-ade/packages/sap-ade-core` into
-`packages/sap-ade-core/vendor` and the `sap-ade-sidecar` binaries into
-`packages/sap-ade-core/bin`. `--check` exits non-zero on drift without writing.
-`SAP_ADE_CORE_SOURCE` can point at the source checkout instead of `--source`.
+`sync-core.mjs` mirrors the five `sap-ade-sidecar` binaries from `sap-ade-core/bin`
+into `packages/sap-ade-core/bin` and the top-level TypeScript contract declarations
+(`src/*.d.ts`, `src/*.d.mts`) into `packages/sap-ade-core/src/contracts`. It never
+creates `packages/sap-ade-core/vendor/` and removes any legacy `vendor/` directory.
+`--check` exits non-zero on drift without writing. `SAP_ADE_CORE_SOURCE` can point
+at the source checkout instead of `--source`.
 
 ## Check the seam budget
 

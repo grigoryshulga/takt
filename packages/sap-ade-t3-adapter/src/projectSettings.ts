@@ -223,7 +223,7 @@ export function classifySapContextBinding(data: unknown): SapContextBindingStatu
 /**
  * Persistent SAP ADE project settings and detached-worktree registry stored in
  * `<stateDir>/sap-ade/project-settings.json` (0o600 atomic writes, lazy on first write).
- * Shared identically by both `SAP_ADE_ENGINE=js` and `SAP_ADE_ENGINE=go`.
+ * Inspects a `sap.context` payload returned by the Go sidecar to determine binding state.
  */
 export function createSapAdeProjectSettingsStore(
   options: SapAdeProjectSettingsStoreOptions,

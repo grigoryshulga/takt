@@ -63,7 +63,7 @@ test(
     const engineMode = await runPromise(
       Effect.map(HostProcess.Environment, (env) => env.SAP_ADE_ENGINE?.trim().toLowerCase() ?? ""),
     );
-    expect(engineMode).toBe("go");
+    expect(engineMode === "" || engineMode === "go").toBe(true);
 
     const sapMock = await startSapMockServer();
 
