@@ -1371,6 +1371,7 @@ it.live(
     const createdThread = makeThread(ThreadId.make("auto-attach-thread"), now, {
       worktreePath: canonicalWt,
     });
+    const threads: Array<OrchestrationV2AppThread> = [];
     const attachCalls: Array<{ readonly workspaceId: string; readonly profileId: string }> = [];
 
     return Effect.gen(function* () {
@@ -1433,7 +1434,7 @@ it.live(
         Layer.provide(
           hostDeps({
             stateDir,
-            threads: [createdThread],
+            threads,
             projects: [projectRow(repoDir)],
             events: Stream.fromPubSub(eventPubSub),
           }),
@@ -1487,6 +1488,7 @@ it.live(
             (yield* Effect.promise(nextFrame).pipe(Effect.timeout("5 seconds"), Effect.orDie)).type,
           ).toBe("ready");
 
+          threads.push(createdThread);
           yield* PubSub.publish(eventPubSub, threadEvent("thread.created", createdThread, now));
 
           let autoAttachedEvent: Record<string, unknown> | undefined;

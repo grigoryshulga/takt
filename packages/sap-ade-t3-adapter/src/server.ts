@@ -212,6 +212,8 @@ export interface SapAdeRuntime {
   readonly workspace: SapAdeWorkspacePort;
   readonly sidecar: SapAdeSidecarResolution;
   readonly env: Readonly<Record<string, string | undefined>>;
+  readonly autoAttachInFlight: Map<string, Promise<boolean>>;
+  readonly logAutoAttachWarning: (message: string, meta?: Record<string, unknown>) => void;
   readonly mcpRoleProfile?: SapAdeMcpRoleProfile | undefined;
   readonly goMcpRoleProfile?: SapAdeMcpRoleProfile | undefined;
   readonly mcpSpillThresholdBytes?: number | boolean | null | undefined;
@@ -608,6 +610,9 @@ const handleProjectSettingsSet = async (
       ...(saved.projectId === null ? {} : { projectId: saved.projectId }),
       ...(saved.workspaceRoot === null ? {} : { workspaceRoot: saved.workspaceRoot }),
     });
+    if (saved.isSapRepository && saved.autoAttachWorktrees && saved.defaultProfileId !== null) {
+      void autoAttachProjectWorktrees(runtime, saved);
+    }
     return { data: saved };
   } catch (error) {
     return {
@@ -628,8 +633,29 @@ interface AutoAttachWorktreeDeps {
   readonly projectSettings: SapAdeProjectSettingsStore;
   readonly publish: (topic: SapAdePushTopic, payload: Record<string, unknown>) => void;
   readonly logWarning: (message: string, meta?: Record<string, unknown>) => void;
-  readonly inFlight: Map<string, Promise<void>>;
+  readonly inFlight: Map<string, Promise<boolean>>;
 }
+
+const AUTO_ATTACH_PROJECTION_RETRY_DELAYS_MS = [25, 50, 100, 200] as const;
+
+const sleepMs = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    // @effect-diagnostics-next-line globalTimers:off -- Bounded backoff waits for ProjectionStore catch-up outside Effect services.
+    setTimeout(resolve, ms);
+  });
+
+const buildAutoAttachDeps = (runtime: SapAdeRuntime): AutoAttachWorktreeDeps => ({
+  engine: runtime.engine,
+  ...(runtime.goHost === undefined ? {} : { goHost: runtime.goHost }),
+  ui: runtime.ui,
+  ...(runtime.storage === undefined ? {} : { storage: runtime.storage }),
+  workspace: runtime.workspace,
+  host: runtime.host,
+  projectSettings: runtime.projectSettings,
+  publish: (topic, payload) => publishTo(runtime.pubsub, topic, payload),
+  logWarning: runtime.logAutoAttachWarning,
+  inFlight: runtime.autoAttachInFlight,
+});
 
 const autoAttachNewWorktree = (
   deps: AutoAttachWorktreeDeps,
@@ -638,36 +664,107 @@ const autoAttachNewWorktree = (
     readonly worktreePath: string;
     readonly threadId?: string | undefined;
     readonly projectId?: string | undefined;
+    readonly waitForProjection?: boolean | undefined;
   },
-): Promise<void> => {
-  if (defaultIsWslUncPath(event.worktreePath)) return Promise.resolve();
-  const existingTask = deps.inFlight.get(event.workspaceId);
+): Promise<boolean> => {
+  if (defaultIsWslUncPath(event.worktreePath)) return Promise.resolve(false);
+  const canonicalPath = canonicalWorkspacePath(event.worktreePath);
+  const effectiveWorkspaceId = event.workspaceId || workspaceIdForPath(canonicalPath);
+  const existingTask = deps.inFlight.get(effectiveWorkspaceId);
   if (existingTask !== undefined) return existingTask;
 
-  const task = (async () => {
+  const task = (async (): Promise<boolean> => {
     try {
-      if (deps.projectSettings.isWorktreeDetached(event.workspaceId, event.worktreePath)) {
-        return;
+      if (deps.projectSettings.isWorktreeDetached(effectiveWorkspaceId, canonicalPath)) {
+        return false;
       }
 
-      const [{ workspaces }, projects] = await Promise.all([
-        deps.workspace.listWorkspaces(),
+      if (event.threadId !== undefined) {
+        const directThread = await Effect.runPromise(
+          deps.host.findThread(event.threadId as ThreadId).pipe(Effect.orElseSucceed(() => null)),
+        );
+        if (
+          directThread !== null &&
+          (directThread.deletedAt !== null || directThread.archivedAt !== null)
+        ) {
+          return false;
+        }
+      }
+
+      const findWorkspaceInCatalog = async () => {
+        const { workspaces } = await deps.workspace.listWorkspaces();
+        return workspaces.find(
+          (candidate) =>
+            candidate.id === effectiveWorkspaceId ||
+            (candidate.path !== undefined &&
+              canonicalWorkspacePath(candidate.path) === canonicalPath),
+        );
+      };
+
+      let [ws, projects] = await Promise.all([
+        findWorkspaceInCatalog(),
         Effect.runPromise(deps.host.listProjects().pipe(Effect.orElseSucceed(() => []))),
       ]);
-      const ws = workspaces.find(
-        (candidate) =>
-          candidate.id === event.workspaceId ||
-          (candidate.path !== undefined &&
-            canonicalWorkspacePath(candidate.path) === event.worktreePath),
-      );
-      if (ws === undefined || ws.kind !== "worktree") {
-        return;
+
+      if (ws === undefined && event.waitForProjection !== false) {
+        for (const delayMs of AUTO_ATTACH_PROJECTION_RETRY_DELAYS_MS) {
+          await sleepMs(delayMs);
+          ws = await findWorkspaceInCatalog();
+          if (ws !== undefined) break;
+        }
       }
+
+      if (ws !== undefined && ws.kind !== "worktree") {
+        return false;
+      }
+
+      if (ws === undefined) {
+        const fallbackProject =
+          event.projectId === undefined
+            ? undefined
+            : projects.find(
+                (candidate) => candidate.id === event.projectId && candidate.deletedAt === null,
+              );
+        if (
+          fallbackProject !== undefined &&
+          canonicalPath !== canonicalWorkspacePath(fallbackProject.workspaceRoot) &&
+          NodeFS.existsSync(canonicalPath)
+        ) {
+          const fallbackName = NodePath.basename(canonicalPath) || fallbackProject.title;
+          deps.workspace.registerPendingWorktree({
+            workspaceId: effectiveWorkspaceId,
+            worktreePath: canonicalPath,
+            projectId: fallbackProject.id,
+            name: fallbackName,
+          });
+          ws = {
+            id: effectiveWorkspaceId,
+            kind: "worktree",
+            path: canonicalPath,
+            hostId: "local",
+            projectId: fallbackProject.id,
+            name: fallbackName,
+            displayName: fallbackName,
+            branch: null,
+          };
+        } else {
+          deps.logWarning(
+            "SAP ADE auto-attach skipped: worktree not found in workspace registry.",
+            {
+              workspaceId: effectiveWorkspaceId,
+              worktreePath: canonicalPath,
+              ...(event.projectId === undefined ? {} : { projectId: event.projectId }),
+            },
+          );
+          return false;
+        }
+      }
+
       const resolvedWorkspaceId = ws.id;
       const resolvedWorktreePath =
-        ws.path !== undefined ? canonicalWorkspacePath(ws.path) : event.worktreePath;
+        ws.path !== undefined ? canonicalWorkspacePath(ws.path) : canonicalPath;
       if (deps.projectSettings.isWorktreeDetached(resolvedWorkspaceId, resolvedWorktreePath)) {
-        return;
+        return false;
       }
 
       let resolvedThreadId = event.threadId;
@@ -719,7 +816,7 @@ const autoAttachNewWorktree = (
         !projectConfig.autoAttachWorktrees ||
         projectConfig.defaultProfileId === null
       ) {
-        return;
+        return false;
       }
 
       const profileId = projectConfig.defaultProfileId;
@@ -731,7 +828,7 @@ const autoAttachNewWorktree = (
       };
 
       if (deps.engine === "go") {
-        if (deps.goHost === undefined) return;
+        if (deps.goHost === undefined) return false;
         const contextResponse = await runWithSapAdeRpcCaller(
           {
             sessionId: "sap-ade-auto-attach",
@@ -755,14 +852,14 @@ const autoAttachNewWorktree = (
             profileId,
             reason: redactSapSecrets(contextResponse.error),
           });
-          return;
+          return false;
         }
         const status = classifySapContextBinding(contextResponse.data);
         if (status === "bound" || status === "detached") {
-          return;
+          return false;
         }
         if (deps.projectSettings.isWorktreeDetached(resolvedWorkspaceId, resolvedWorktreePath)) {
-          return;
+          return false;
         }
         const attachResponse = await runWithSapAdeRpcCaller(
           {
@@ -787,7 +884,7 @@ const autoAttachNewWorktree = (
             profileId,
             reason: redactSapSecrets(attachResponse.error),
           });
-          return;
+          return false;
         }
       } else {
         if (deps.storage !== undefined) {
@@ -795,19 +892,19 @@ const autoAttachNewWorktree = (
             .get(workspaceBindingStorageKey(resolvedWorkspaceId))
             .catch(() => undefined);
           if (isPlainRecord(existing)) {
-            if (existing.detached === true) return;
+            if (existing.detached === true) return false;
             const existingProfile = isPlainRecord(existing.profile) ? existing.profile : null;
             if (
               existingProfile !== null &&
               typeof existingProfile.id === "string" &&
               existingProfile.id.trim().length > 0
             ) {
-              return;
+              return false;
             }
           }
         }
         if (deps.projectSettings.isWorktreeDetached(resolvedWorkspaceId, resolvedWorktreePath)) {
-          return;
+          return false;
         }
         const attachOutcome = await runWithSapAdeRpcCaller(
           {
@@ -832,7 +929,7 @@ const autoAttachNewWorktree = (
             profileId,
             reason: redactSapSecrets(attachOutcome.error),
           });
-          return;
+          return false;
         }
       }
 
@@ -849,18 +946,114 @@ const autoAttachNewWorktree = (
         profileId,
         autoAttached: true,
       });
+      return true;
     } catch (error) {
       deps.logWarning("SAP ADE auto-attach failed unexpectedly.", {
-        workspaceId: event.workspaceId,
+        workspaceId: effectiveWorkspaceId,
         reason: redactSapSecrets(error instanceof Error ? error.message : String(error)),
       });
+      return false;
     } finally {
-      deps.inFlight.delete(event.workspaceId);
+      deps.inFlight.delete(effectiveWorkspaceId);
     }
   })();
 
-  deps.inFlight.set(event.workspaceId, task);
+  deps.inFlight.set(effectiveWorkspaceId, task);
   return task;
+};
+
+const autoAttachProjectWorktrees = async (
+  runtime: SapAdeRuntime,
+  saved: SapProjectSettings,
+): Promise<void> => {
+  try {
+    const [{ workspaces }, activeThreads, projects] = await Promise.all([
+      runtime.workspace.listWorkspaces(),
+      Effect.runPromise(runtime.host.listActiveThreads().pipe(Effect.orElseSucceed(() => []))),
+      Effect.runPromise(runtime.host.listProjects().pipe(Effect.orElseSucceed(() => []))),
+    ]);
+
+    const matchingProjectIds = new Set<string>();
+    if (saved.projectId !== null) matchingProjectIds.add(saved.projectId);
+    const savedRoot =
+      saved.workspaceRoot === null ? null : canonicalWorkspacePath(saved.workspaceRoot);
+    if (savedRoot !== null) {
+      for (const project of projects) {
+        if (
+          project.deletedAt === null &&
+          canonicalWorkspacePath(project.workspaceRoot) === savedRoot
+        ) {
+          matchingProjectIds.add(project.id);
+        }
+      }
+    }
+    if (matchingProjectIds.size === 0) return;
+
+    const candidates = new Map<
+      string,
+      {
+        readonly workspaceId: string;
+        readonly worktreePath: string;
+        readonly projectId: string;
+        threadId?: string | undefined;
+      }
+    >();
+
+    for (const ws of workspaces) {
+      if (ws.kind !== "worktree" || ws.path === undefined) continue;
+      if (ws.projectId === undefined || !matchingProjectIds.has(ws.projectId)) continue;
+      const canonicalPath = canonicalWorkspacePath(ws.path);
+      candidates.set(canonicalPath, {
+        workspaceId: ws.id,
+        worktreePath: canonicalPath,
+        projectId: ws.projectId,
+      });
+    }
+
+    for (const thread of activeThreads) {
+      if (
+        thread.deletedAt !== null ||
+        thread.archivedAt !== null ||
+        thread.worktreePath === null ||
+        !matchingProjectIds.has(thread.projectId)
+      ) {
+        continue;
+      }
+      const canonicalPath = canonicalWorkspacePath(thread.worktreePath);
+      const existing = candidates.get(canonicalPath);
+      if (existing !== undefined) {
+        existing.threadId ??= thread.id;
+      } else {
+        candidates.set(canonicalPath, {
+          workspaceId: workspaceIdForPath(canonicalPath),
+          worktreePath: canonicalPath,
+          projectId: thread.projectId,
+          threadId: thread.id,
+        });
+      }
+    }
+
+    const deps = buildAutoAttachDeps(runtime);
+    for (const candidate of candidates.values()) {
+      if (
+        runtime.projectSettings.isWorktreeDetached(candidate.workspaceId, candidate.worktreePath)
+      ) {
+        continue;
+      }
+      await autoAttachNewWorktree(deps, {
+        workspaceId: candidate.workspaceId,
+        worktreePath: candidate.worktreePath,
+        ...(candidate.threadId === undefined ? {} : { threadId: candidate.threadId }),
+        projectId: candidate.projectId,
+        waitForProjection: false,
+      });
+    }
+  } catch (error) {
+    runtime.logAutoAttachWarning("SAP ADE auto-attach scan failed unexpectedly.", {
+      ...(saved.projectId === null ? {} : { projectId: saved.projectId }),
+      reason: redactSapSecrets(error instanceof Error ? error.message : String(error)),
+    });
+  }
 };
 
 const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
@@ -1225,7 +1418,7 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
 
   const activeGoHostForEvents = goHost;
   const activeStorageForEvents = storage;
-  const autoAttachInFlight = new Map<string, Promise<void>>();
+  const autoAttachInFlight = new Map<string, Promise<boolean>>();
   const logAutoAttachWarning = (message: string, meta?: Record<string, unknown>): void => {
     events.log(message, { level: "warn", ...meta });
     Effect.runForkWith(effectContext)(Effect.logWarning(message, meta));
@@ -1387,6 +1580,8 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
     workspace,
     sidecar,
     env,
+    autoAttachInFlight,
+    logAutoAttachWarning,
     ...(configuredMcpRoleProfile === undefined ? {} : { mcpRoleProfile: configuredMcpRoleProfile }),
     get goMcpRoleProfile(): SapAdeMcpRoleProfile | undefined {
       return goMcpRoleProfile;
@@ -1673,24 +1868,15 @@ const normalizeGoRpcInput = async (
   return { caller: normalizedCaller, params: rawParams };
 };
 
-const invokeSapAdeRpc = async (
+const executeCoreRpc = async (
   runtime: SapAdeRuntime,
   method: string,
   rawParams: unknown,
   caller: RpcCaller,
-  callerThreadId: string | undefined,
   signal: AbortSignal,
 ): Promise<SapAdeRpcOutcome> => {
   const params = isPlainRecord(rawParams) ? rawParams : {};
 
-  if (method === "sap.projectSettings.get") {
-    return await handleProjectSettingsGet(runtime, rawParams);
-  }
-  if (method === "sap.projectSettings.set") {
-    return await handleProjectSettingsSet(runtime, rawParams);
-  }
-
-  let outcome: SapAdeRpcOutcome;
   if (runtime.engine === "go" && runtime.goHost !== undefined) {
     if (method === "sap.taskClose.postToJira") {
       return await handleTaskClosePostToJira(
@@ -1712,7 +1898,7 @@ const invokeSapAdeRpc = async (
     );
     try {
       const response = await runtime.goHost.rpcCall(method, goParams, goCaller, signal);
-      outcome = response.ok
+      return response.ok
         ? { data: response.data }
         : {
             error: redactSapSecrets(response.error),
@@ -1725,49 +1911,67 @@ const invokeSapAdeRpc = async (
         ),
       };
     }
-  } else {
-    if (
-      method === "sap.transportOptions" &&
-      runtime.settings !== undefined &&
-      runtime.storage !== undefined
-    ) {
-      const profileId = typeof params.profileId === "string" ? params.profileId.trim() : "";
-      const workspaceId = typeof params.workspaceId === "string" ? params.workspaceId.trim() : "";
-      if (profileId.length > 0 && workspaceId.length === 0) {
-        const status =
-          params.status === "R"
-            ? "R"
-            : params.status === "D" || params.status === undefined
-              ? "D"
-              : null;
-        if (status === null) {
-          return { error: "Выберите статус транспорта." };
-        }
-        try {
-          const data = await listTransportsForProfile(
-            {
-              settings: runtime.settings,
-              storage: runtime.storage,
-              secrets: runtime.secrets,
-              sidecar: runtime.sidecar,
-            },
-            { profileId, status, signal },
-          );
-          return { data };
-        } catch (error) {
-          return {
-            error: redactSapSecrets(
-              error instanceof Error
-                ? error.message
-                : "Не удалось загрузить список транспортов SAP.",
-            ),
-          };
-        }
+  }
+
+  if (
+    method === "sap.transportOptions" &&
+    runtime.settings !== undefined &&
+    runtime.storage !== undefined
+  ) {
+    const profileId = typeof params.profileId === "string" ? params.profileId.trim() : "";
+    const workspaceId = typeof params.workspaceId === "string" ? params.workspaceId.trim() : "";
+    if (profileId.length > 0 && workspaceId.length === 0) {
+      const status =
+        params.status === "R"
+          ? "R"
+          : params.status === "D" || params.status === undefined
+            ? "D"
+            : null;
+      if (status === null) {
+        return { error: "Выберите статус транспорта." };
+      }
+      try {
+        const data = await listTransportsForProfile(
+          {
+            settings: runtime.settings,
+            storage: runtime.storage,
+            secrets: runtime.secrets,
+            sidecar: runtime.sidecar,
+          },
+          { profileId, status, signal },
+        );
+        return { data };
+      } catch (error) {
+        return {
+          error: redactSapSecrets(
+            error instanceof Error ? error.message : "Не удалось загрузить список транспортов SAP.",
+          ),
+        };
       }
     }
-
-    outcome = await runtime.ui.invoke(method, rawParams, { caller, signal });
   }
+
+  return await runtime.ui.invoke(method, rawParams, { caller, signal });
+};
+
+const invokeSapAdeRpc = async (
+  runtime: SapAdeRuntime,
+  method: string,
+  rawParams: unknown,
+  caller: RpcCaller,
+  callerThreadId: string | undefined,
+  signal: AbortSignal,
+): Promise<SapAdeRpcOutcome> => {
+  const params = isPlainRecord(rawParams) ? rawParams : {};
+
+  if (method === "sap.projectSettings.get") {
+    return await handleProjectSettingsGet(runtime, rawParams);
+  }
+  if (method === "sap.projectSettings.set") {
+    return await handleProjectSettingsSet(runtime, rawParams);
+  }
+
+  let outcome = await executeCoreRpc(runtime, method, rawParams, caller, signal);
 
   if (outcome.error !== undefined) return outcome;
 
@@ -1849,14 +2053,16 @@ const invokeSapAdeRpc = async (
   }
 
   if (method === "sap.context" && isPlainRecord(outcome.data)) {
-    const data = outcome.data;
-    const workspaceData = isPlainRecord(data.workspace) ? data.workspace : null;
-    if (workspaceData === null && data.workspaceId === null) {
+    let data = outcome.data;
+    let workspaceData = isPlainRecord(data.workspace) ? data.workspace : null;
+    const attachableData = isPlainRecord(data.attachable) ? data.attachable : null;
+    if (workspaceData === null && attachableData === null && data.workspaceId === null) {
       return outcome;
     }
     const wsId =
       (typeof workspaceData?.id === "string" ? workspaceData.id : undefined) ??
       (typeof data.workspaceId === "string" ? data.workspaceId : undefined) ??
+      (typeof attachableData?.workspaceId === "string" ? attachableData.workspaceId : undefined) ??
       (typeof params.workspaceId === "string" ? params.workspaceId : undefined) ??
       (typeof params.workspaceRoot === "string" ? params.workspaceRoot : undefined) ??
       caller.workspaceId;
@@ -1865,15 +2071,65 @@ const invokeSapAdeRpc = async (
       (typeof workspaceData?.path === "string" ? workspaceData.path : undefined) ?? ws?.path;
 
     if (
-      workspaceData !== null &&
-      data.bound !== false &&
-      worktreePath !== undefined &&
-      (workspaceData.kind === "worktree" || ws?.kind === "worktree")
+      classifySapContextBinding(data) === "unbound" &&
+      ws !== null &&
+      ws.kind === "worktree" &&
+      worktreePath !== undefined
     ) {
-      await materializeSapWorktreeSkill(worktreePath).catch(() => undefined);
+      const canonicalWorktree = canonicalWorkspacePath(worktreePath);
+      const resolvedProjectId = nonEmptyString(params.projectId) ?? ws.projectId;
+      const projects = await Effect.runPromise(
+        runtime.host.listProjects().pipe(Effect.orElseSucceed(() => [])),
+      );
+      const project =
+        resolvedProjectId === undefined
+          ? undefined
+          : projects.find(
+              (candidate) => candidate.id === resolvedProjectId && candidate.deletedAt === null,
+            );
+      const projectConfig = runtime.projectSettings.get({
+        ...(resolvedProjectId === undefined ? {} : { projectId: resolvedProjectId }),
+        ...(project === undefined
+          ? {}
+          : { workspaceRoot: canonicalWorkspacePath(project.workspaceRoot) }),
+      });
+      if (
+        projectConfig.isSapRepository &&
+        projectConfig.autoAttachWorktrees &&
+        projectConfig.defaultProfileId !== null &&
+        !runtime.projectSettings.isWorktreeDetached(ws.id, canonicalWorktree)
+      ) {
+        const attached = await autoAttachNewWorktree(buildAutoAttachDeps(runtime), {
+          workspaceId: ws.id,
+          worktreePath: canonicalWorktree,
+          ...(callerThreadId === undefined ? {} : { threadId: callerThreadId }),
+          ...(resolvedProjectId === undefined ? {} : { projectId: resolvedProjectId }),
+          waitForProjection: false,
+        });
+        if (attached) {
+          const refreshed = await executeCoreRpc(runtime, method, rawParams, caller, signal);
+          if (refreshed.error === undefined && isPlainRecord(refreshed.data)) {
+            outcome = refreshed;
+            data = refreshed.data;
+            workspaceData = isPlainRecord(data.workspace) ? data.workspace : null;
+          }
+        }
+      }
     }
 
-    const issues = await resolveLinkedIssues(runtime, callerThreadId, worktreePath);
+    const effectiveWorktreePath =
+      (typeof workspaceData?.path === "string" ? workspaceData.path : undefined) ?? worktreePath;
+
+    if (
+      workspaceData !== null &&
+      data.bound !== false &&
+      effectiveWorktreePath !== undefined &&
+      (workspaceData.kind === "worktree" || ws?.kind === "worktree")
+    ) {
+      await materializeSapWorktreeSkill(effectiveWorktreePath).catch(() => undefined);
+    }
+
+    const issues = await resolveLinkedIssues(runtime, callerThreadId, effectiveWorktreePath);
     if (issues.length === 0 && workspaceData === null) return outcome;
     return {
       ...outcome,

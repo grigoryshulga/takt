@@ -1264,15 +1264,6 @@ describe("SAP ADE v0.5.0 RPC envelopes", () => {
         archivedAt: null,
         deletedAt: null,
       },
-      {
-        id: "thread-missing" as ThreadId,
-        projectId: "project-1" as ProjectId,
-        title: "Missing Profile WT",
-        branch: "feat/missing",
-        worktreePath: canonicalMissing,
-        archivedAt: null,
-        deletedAt: null,
-      },
     ];
 
     let emitWorkspaceEvent: ((event: SapAdeWorkspaceDomainEvent) => void) | undefined;
@@ -1363,13 +1354,7 @@ describe("SAP ADE v0.5.0 RPC envelopes", () => {
     );
     expect(setRes.status).toBe(200);
 
-    // 1. New unbound worktree -> auto-attaches and materializes sap-worktree skill.
-    emitWorkspaceEvent!({
-      type: "workspace.changed",
-      path: canonicalNew,
-      threadId: "thread-new",
-      projectId: "project-1",
-    });
+    // 1. Enabling auto-attach immediately scans and attaches existing unbound worktree (skipping pre-detached).
     const skillPath = NodePath.join(canonicalNew, ".agents", "skills", "sap-worktree", "SKILL.md");
     await expect.poll(() => attachCalls.length, { timeout: 3000 }).toBe(1);
     expect(attachCalls[0]).toEqual({ workspaceId: wsNewId, profileId: "prof-dev" });
@@ -1411,9 +1396,18 @@ describe("SAP ADE v0.5.0 RPC envelopes", () => {
       projectId: "project-1",
     });
 
-    // 5. Deleted/unavailable profile -> logs warning, does not throw, does not attach.
+    // 5. Deleted/unavailable profile on a newly created worktree -> logs warning, does not throw, does not attach.
     // Polling until this final event settles also drains all skipped auto-attach checks above.
     validProfiles.clear();
+    threads.push({
+      id: "thread-missing" as ThreadId,
+      projectId: "project-1" as ProjectId,
+      title: "Missing Profile WT",
+      branch: "feat/missing",
+      worktreePath: canonicalMissing,
+      archivedAt: null,
+      deletedAt: null,
+    });
     emitWorkspaceEvent!({
       type: "workspace.changed",
       path: canonicalMissing,
@@ -1425,5 +1419,166 @@ describe("SAP ADE v0.5.0 RPC envelopes", () => {
       .toBe(true);
     expect(attachCalls).toHaveLength(1);
     expect(wsMissingId.length).toBeGreaterThan(0);
+  });
+
+  it("auto-attaches via sap.context lazy fallback, tolerates ProjectionStore lag, and resolves symlinked project roots", async () => {
+    const outer = makeRoot();
+    const realProjectRoot = NodePath.join(outer, "archive", "sap-repo");
+    const linkParent = NodePath.join(outer, "work");
+    const symlinkProjectRoot = NodePath.join(linkParent, "sap-repo");
+    const wtContext = NodePath.join(outer, "wt-lazy-context");
+    const wtDelayed = NodePath.join(outer, "wt-projection-lag");
+    NodeFS.mkdirSync(realProjectRoot, { recursive: true });
+    NodeFS.mkdirSync(linkParent, { recursive: true });
+    NodeFS.symlinkSync(realProjectRoot, symlinkProjectRoot, "dir");
+    NodeFS.mkdirSync(wtContext, { recursive: true });
+    NodeFS.mkdirSync(wtDelayed, { recursive: true });
+
+    const canonicalContext = canonicalWorkspacePath(wtContext);
+    const canonicalDelayed = canonicalWorkspacePath(wtDelayed);
+    const wsContextId = workspaceIdForPath(canonicalContext);
+    const wsDelayedId = workspaceIdForPath(canonicalDelayed);
+
+    const threads: SapAdeThreadRecord[] = [];
+    let emitWorkspaceEvent: ((event: SapAdeWorkspaceDomainEvent) => void) | undefined;
+    const attachCalls: Array<{ readonly workspaceId: string; readonly profileId: string }> = [];
+
+    const coreFactory: SapAdeCoreFactory = (options) => {
+      options.ports.ui.handleRpc("sap.context", async (input) => {
+        const params = (input ?? {}) as { workspaceId?: string; workspaceRoot?: string };
+        const focused = await options.ports.workspace.readFocusedContext();
+        const wsId = focused?.workspaceId ?? params.workspaceId ?? null;
+        if (!wsId) return { data: { workspace: null, attachable: null } };
+        const key = `workspace-${NodeCrypto.createHash("sha256").update(wsId).digest("hex")}`;
+        const stored = await options.ports.storage.get<Record<string, unknown>>(key);
+        if (stored && typeof stored.profile === "object" && stored.profile !== null) {
+          return {
+            data: {
+              bound: true,
+              workspaceId: wsId,
+              profile: stored.profile,
+              transports: [],
+              workspace: { id: wsId, path: canonicalContext, kind: "worktree" },
+            },
+          };
+        }
+        return {
+          data: {
+            workspace: null,
+            attachable: { workspaceId: wsId, name: "Lazy WT", branch: "feat/lazy" },
+          },
+        };
+      });
+      options.ports.ui.handleRpc("sap.attach", async (input) => {
+        const params = (input ?? {}) as { workspaceId?: string; profileId?: string };
+        const focused = await options.ports.workspace.readFocusedContext();
+        if (focused?.workspaceId !== params.workspaceId) {
+          return { error: "Откройте нужное worktree и повторите действие." };
+        }
+        const profileId = String(params.profileId ?? "");
+        attachCalls.push({ workspaceId: String(params.workspaceId), profileId });
+        const key = `workspace-${NodeCrypto.createHash("sha256").update(String(params.workspaceId)).digest("hex")}`;
+        await options.ports.storage.set(key, {
+          profile: { id: profileId, system: "S4D", client: "100" },
+          transports: [],
+        });
+        return { data: { workspaceId: params.workspaceId, profile: { id: profileId } } };
+      });
+      return {
+        ready: Promise.resolve(),
+        rpcMethods: ["sap.context", "sap.attach"],
+        agentMcp: {
+          open: async (worktreeRoot) => ({ path: worktreeRoot, workspaceId: "wt", profile: null }),
+          call: async () => ({ ok: true }),
+          timeoutMs: async () => 50,
+        },
+        dispose: async () => undefined,
+      };
+    };
+
+    const host: SapAdeHostServicesShape = {
+      ...makeHost({ authenticated: true, canOperate: true, projectRoot: symlinkProjectRoot }),
+      listActiveThreads: () => Effect.succeed(threads),
+      findThread: (id) => Effect.succeed(threads.find((t) => t.id === id) ?? null),
+      subscribeWorkspaceEvents: (listener) => {
+        emitWorkspaceEvent = listener;
+        return Effect.void;
+      },
+    };
+
+    const built = makeHandler({
+      enabled: true,
+      host,
+      core: coreFactory,
+      options: { engine: "js" },
+    });
+    await built.ready();
+
+    // Save project settings using the real (canonical) path while T3 project uses the symlink path.
+    const setRes = await built.handler(
+      rpcRequest("sap.projectSettings.set", {
+        params: {
+          workspaceRoot: realProjectRoot,
+          isSapRepository: true,
+          defaultProfileId: "prof-sym",
+          autoAttachWorktrees: true,
+        },
+      }),
+    );
+    expect(setRes.status).toBe(200);
+
+    // 1. Thread appears in ProjectionStore without a prior workspace.changed event -> sap.context lazily auto-attaches and returns bound context.
+    threads.push({
+      id: "thread-lazy" as ThreadId,
+      projectId: "project-1" as ProjectId,
+      title: "Lazy WT",
+      branch: "feat/lazy",
+      worktreePath: canonicalContext,
+      archivedAt: null,
+      deletedAt: null,
+    });
+    const ctxRes = await built.handler(
+      rpcRequest("sap.context", {
+        params: { workspaceRoot: canonicalContext, threadId: "thread-lazy" },
+        caller: {
+          surface: "panel",
+          contributionId: "sap",
+          workspaceId: canonicalContext,
+          threadId: "thread-lazy",
+        },
+      }),
+    );
+    expect(ctxRes.status).toBe(200);
+    expect(await ctxRes.json()).toMatchObject({
+      ok: true,
+      data: {
+        bound: true,
+        workspaceId: wsContextId,
+        profile: { id: "prof-sym" },
+      },
+    });
+    expect(attachCalls).toEqual([{ workspaceId: wsContextId, profileId: "prof-sym" }]);
+
+    // 2. workspace.changed fires BEFORE ProjectionStore contains thread-delayed -> retries catch up and attach!
+    emitWorkspaceEvent!({
+      type: "workspace.changed",
+      path: canonicalDelayed,
+      threadId: "thread-delayed",
+      projectId: "project-1",
+    });
+    // @effect-diagnostics-next-line globalTimers:off -- Simulates delayed ProjectionStore catch-up in an async integration test.
+    setTimeout(() => {
+      threads.push({
+        id: "thread-delayed" as ThreadId,
+        projectId: "project-1" as ProjectId,
+        title: "Delayed WT",
+        branch: "feat/delayed",
+        worktreePath: canonicalDelayed,
+        archivedAt: null,
+        deletedAt: null,
+      });
+    }, 45);
+    await expect.poll(() => attachCalls.length, { timeout: 3000 }).toBe(2);
+    expect(attachCalls[1]).toEqual({ workspaceId: wsDelayedId, profileId: "prof-sym" });
   });
 });

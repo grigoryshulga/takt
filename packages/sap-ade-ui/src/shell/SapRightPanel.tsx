@@ -1,5 +1,5 @@
 import { ArrowLeftIcon, LoaderCircleIcon, RefreshCwIcon, SettingsIcon } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { loadDiffSnapshotPayload, type SapConnectionConfig } from "../core/sapApiClient";
 import type { SapLaneNavigation, SapUiNotification } from "../core/laneContracts";
 import {
@@ -103,6 +103,25 @@ export function SapRightPanel({
     onNavigateSettings?: SapRightPanelProps["onNavigateSettings"];
   }>({});
   const onNotifyRef = useRef<SapRightPanelProps["onNotify"]>(onNotify);
+  const lastLocalOpenRef = useRef<{
+    readonly path: string;
+    readonly line: number | undefined;
+    readonly at: number;
+  } | null>(null);
+
+  const openLocalFileDeduplicated = useCallback(
+    (relativePath: string, line?: number | undefined) => {
+      const now = Date.now();
+      const last = lastLocalOpenRef.current;
+      if (last && last.path === relativePath && last.line === line && now - last.at < 500) {
+        return;
+      }
+      lastLocalOpenRef.current = { path: relativePath, line, at: now };
+      const openLocal = callbacksRef.current.onOpenLocalFile ?? callbacksRef.current.onOpenFile;
+      openLocal?.(relativePath, line);
+    },
+    [],
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps WS handlers on the host's latest callbacks without reconnecting
   useEffect(() => {
@@ -199,8 +218,7 @@ export function SapRightPanel({
           break;
         }
         case "sap.openLocalFile": {
-          const openLocal = callbacksRef.current.onOpenLocalFile ?? callbacksRef.current.onOpenFile;
-          openLocal?.(event.relativePath, event.line);
+          openLocalFileDeduplicated(event.relativePath, event.line);
           break;
         }
         case "sap.navigation":
@@ -247,7 +265,7 @@ export function SapRightPanel({
         }
       }
     });
-  }, [client, workspaceId, workspaceRoot, projectId, threadId]);
+  }, [client, openLocalFileDeduplicated, workspaceId, workspaceRoot, projectId, threadId]);
 
   if (!workspaceId) {
     return (
@@ -306,7 +324,7 @@ export function SapRightPanel({
         .navigateRepository(workspaceId, initialQuery !== undefined ? { query: initialQuery } : {});
     },
     openLocalFile(relativePath, line) {
-      (onOpenLocalFile ?? onOpenFile)?.(relativePath, line);
+      openLocalFileDeduplicated(relativePath, line);
     },
     openSettings(opts) {
       onNavigateSettings?.(opts);

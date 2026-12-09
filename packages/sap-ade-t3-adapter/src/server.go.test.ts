@@ -1393,15 +1393,6 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
         archivedAt: null,
         deletedAt: null,
       },
-      {
-        id: "thread-go-missing" as ThreadId,
-        projectId: "project-1" as ProjectId,
-        title: "Go Missing WT",
-        branch: "feat/go-missing",
-        worktreePath: canonicalMissing,
-        archivedAt: null,
-        deletedAt: null,
-      },
     ];
 
     const host: SapAdeHostServicesShape = {
@@ -1457,13 +1448,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
       return json.data;
     };
 
-    // 1. Trigger workspace.changed -> Go host attaches profile and adapter materializes skill.
-    emitWorkspaceEvent({
-      type: "workspace.changed",
-      path: canonicalAuto,
-      threadId: "thread-go-auto",
-      projectId: "project-1",
-    });
+    // 1. Enabling auto-attach immediately scans existing unbound worktrees, attaches in Go host, and materializes skill.
     await expect
       .poll(async () => (await readGoState()).attachCalls.length, { timeout: 3000 })
       .toBe(1);
@@ -1514,7 +1499,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
       projectId: "project-1",
     });
 
-    // 4. Deleted/unavailable profile -> attempts attach, receives error cleanly without crashing or recording binding.
+    // 4. Deleted/unavailable profile on a newly created worktree -> attempts attach, receives error cleanly without crashing or recording binding.
     const setDeletedRes = await built.handler(
       rpcRequest("sap.projectSettings.set", {
         params: {
@@ -1526,6 +1511,15 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
       }),
     );
     expect(setDeletedRes.status).toBe(200);
+    threads.push({
+      id: "thread-go-missing" as ThreadId,
+      projectId: "project-1" as ProjectId,
+      title: "Go Missing WT",
+      branch: "feat/go-missing",
+      worktreePath: canonicalMissing,
+      archivedAt: null,
+      deletedAt: null,
+    });
     emitWorkspaceEvent({
       type: "workspace.changed",
       path: canonicalMissing,
@@ -1536,6 +1530,148 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
       .poll(async () => (await readGoState()).rejectedAttachCalls.length, { timeout: 3000 })
       .toBe(1);
     expect((await readGoState()).attachCalls).toHaveLength(1);
+  });
+
+  it("auto-attaches in Go mode via sap.context lazy fallback, ProjectionStore lag retry, symlink root, and passes canonical caller for focusViaCaller", async () => {
+    const outer = makeRoot();
+    const realProjectRoot = NodePath.join(outer, "archive", "go-sap-repo");
+    const linkParent = NodePath.join(outer, "work");
+    const symlinkProjectRoot = NodePath.join(linkParent, "go-sap-repo");
+    const wtLazy = NodePath.join(outer, "wt-go-lazy");
+    const wtDelayed = NodePath.join(outer, "wt-go-delayed");
+    NodeFS.mkdirSync(realProjectRoot, { recursive: true });
+    NodeFS.mkdirSync(linkParent, { recursive: true });
+    NodeFS.symlinkSync(realProjectRoot, symlinkProjectRoot, "dir");
+    NodeFS.mkdirSync(wtLazy, { recursive: true });
+    NodeFS.mkdirSync(wtDelayed, { recursive: true });
+
+    const canonicalLazy = canonicalWorkspacePath(wtLazy);
+    const canonicalDelayed = canonicalWorkspacePath(wtDelayed);
+    const wsLazyId = workspaceIdForPath(canonicalLazy);
+    const wsDelayedId = workspaceIdForPath(canonicalDelayed);
+
+    const goHost = writeMockDaemon(outer);
+    const subscribed = Promise.withResolvers<(event: SapAdeWorkspaceDomainEvent) => void>();
+    const threads: SapAdeThreadRecord[] = [];
+
+    const host: SapAdeHostServicesShape = {
+      ...makeHost({
+        projectRoot: symlinkProjectRoot,
+        threads,
+      }),
+      listActiveThreads: () => Effect.succeed(threads),
+      findThread: (id) => Effect.succeed(threads.find((t) => t.id === id) ?? null),
+      subscribeWorkspaceEvents: (listener) =>
+        Effect.sync(() => {
+          subscribed.resolve(listener);
+        }),
+    };
+    const built = makeGoHandler({
+      host,
+      options: { engine: "go", goHost },
+    });
+    await built.ready();
+    const emitWorkspaceEvent = await subscribed.promise;
+
+    // Save project settings via real canonical path while project uses symlink path.
+    const setRes = await built.handler(
+      rpcRequest("sap.projectSettings.set", {
+        params: {
+          workspaceRoot: realProjectRoot,
+          isSapRepository: true,
+          defaultProfileId: "prof-dev-100",
+          autoAttachWorktrees: true,
+        },
+      }),
+    );
+    expect(setRes.status).toBe(200);
+
+    const readGoState = async () => {
+      const res = await built.handler(rpcRequest("sap.test.getState", {}));
+      const json = (await res.json()) as {
+        data: {
+          receivedRpcCalls: Array<{
+            method: string;
+            params: Record<string, unknown>;
+            caller: Record<string, unknown>;
+          }>;
+          attachCalls: Array<{ workspaceId: string; profileId: string }>;
+        };
+      };
+      return json.data;
+    };
+
+    // 1. sap.context lazy fallback attaches unbound worktree and returns bound context immediately.
+    threads.push({
+      id: "thread-go-lazy" as ThreadId,
+      projectId: "project-1" as ProjectId,
+      title: "Go Lazy WT",
+      branch: "feat/go-lazy",
+      worktreePath: canonicalLazy,
+      archivedAt: null,
+      deletedAt: null,
+    });
+    const ctxRes = await built.handler(
+      rpcRequest("sap.context", {
+        params: { workspaceRoot: canonicalLazy, threadId: "thread-go-lazy" },
+        caller: {
+          surface: "panel",
+          contributionId: "sap",
+          workspaceId: canonicalLazy,
+          threadId: "thread-go-lazy",
+        },
+      }),
+    );
+    expect(ctxRes.status).toBe(200);
+    expect(await ctxRes.json()).toMatchObject({
+      ok: true,
+      data: {
+        bound: true,
+        workspaceId: wsLazyId,
+        profile: { id: "prof-dev-100" },
+      },
+    });
+    const lazyAttachRpc = (await readGoState()).receivedRpcCalls.find(
+      (call) => call.method === "sap.attach" && call.params.workspaceId === wsLazyId,
+    );
+    expect(lazyAttachRpc?.caller).toEqual({
+      surface: "panel",
+      contributionId: "sap",
+      workspaceId: wsLazyId,
+      threadId: "thread-go-lazy",
+    });
+
+    // 2. workspace.changed arrives before ProjectionStore catches up -> retry attaches with canonical caller.
+    emitWorkspaceEvent({
+      type: "workspace.changed",
+      path: canonicalDelayed,
+      threadId: "thread-go-delayed",
+      projectId: "project-1",
+    });
+    // @effect-diagnostics-next-line globalTimers:off -- Simulates delayed ProjectionStore catch-up in an async integration test.
+    setTimeout(() => {
+      threads.push({
+        id: "thread-go-delayed" as ThreadId,
+        projectId: "project-1" as ProjectId,
+        title: "Go Delayed WT",
+        branch: "feat/go-delayed",
+        worktreePath: canonicalDelayed,
+        archivedAt: null,
+        deletedAt: null,
+      });
+    }, 45);
+    await expect
+      .poll(async () => (await readGoState()).attachCalls.length, { timeout: 3000 })
+      .toBe(2);
+    const delayedAttachRpc = (await readGoState()).receivedRpcCalls.find(
+      (call) => call.method === "sap.attach" && call.params.workspaceId === wsDelayedId,
+    );
+    expect(delayedAttachRpc?.caller).toEqual({
+      surface: "panel",
+      contributionId: "sap",
+      workspaceId: wsDelayedId,
+      threadId: "thread-go-delayed",
+    });
   });
 });
 

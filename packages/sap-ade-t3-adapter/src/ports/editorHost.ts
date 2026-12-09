@@ -54,6 +54,16 @@ const parseDiffSnapshot = (rawText: string): Record<string, unknown> | null => {
   }
 };
 
+/** Parses a JSON view snapshot (`inspector` or `table`) when the core omits `document`. */
+const parseJsonSnapshot = (rawText: string): unknown => {
+  try {
+    const parsed: unknown = JSON.parse(rawText);
+    return typeof parsed === "object" && parsed !== null ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
 /** Opens files through the host UI and forwards SAP views with their snapshot provenance. */
 export function createSapAdeEditorHostPort(options: SapAdeEditorHostOptions): SapAdeEditorHost {
   const viewRecords = new Map<string, SapAdeOpenViewRecord>();
@@ -95,11 +105,17 @@ export function createSapAdeEditorHostPort(options: SapAdeEditorHostOptions): Sa
         const contentDigest = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
         const rawText = new TextDecoder().decode(bytes);
         const diffDocument = input.viewKind === "diff" ? parseDiffSnapshot(rawText) : null;
+        const jsonDocument =
+          input.document === undefined &&
+          (input.viewKind === "inspector" || input.viewKind === "table")
+            ? parseJsonSnapshot(rawText)
+            : null;
         const token =
           input.token ?? (typeof diffDocument?.token === "string" ? diffDocument.token : undefined);
         const document =
           input.document ??
           diffDocument ??
+          jsonDocument ??
           (input.viewKind === "diff" ? { rawText, viewKind: "diff" } : null);
         const record: SapAdeOpenViewRecord = {
           workspaceId: input.workspaceId,

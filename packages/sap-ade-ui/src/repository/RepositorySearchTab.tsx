@@ -1,6 +1,8 @@
+import { Popover } from "@base-ui/react/popover";
 import {
   BoxesIcon,
   CheckIcon,
+  ChevronDownIcon,
   Code2Icon,
   CopyIcon,
   CopyPlusIcon,
@@ -43,8 +45,9 @@ import {
 } from "../core/ui/SapObjectActionMenu";
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapPagination } from "../core/ui/SapPagination";
-import { SapSelect } from "../core/ui/SapSelect";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
+import { SapTooltip } from "../core/ui/SapTooltip";
+import { cn } from "../core/ui/cn";
 import { copyToClipboard } from "../core/ui/fileActions";
 import { repositoryReference } from "./RepositoryReferenceBox";
 import {
@@ -61,6 +64,90 @@ import {
   repositoryTypeOptions,
   type RepoEntry,
 } from "./repositoryModel";
+
+const quickChipValues = new Set(repositoryTypeChips.map((chip) => chip.value));
+
+interface RepositoryTypeMenuProps {
+  readonly type: string;
+  readonly typeGroup: "" | RepositoryTypeGroup;
+  readonly onSelectType: (value: string) => void;
+}
+
+function RepositoryTypeMenu({ type, typeGroup, onSelectType }: RepositoryTypeMenuProps) {
+  const [open, setOpen] = useState(false);
+  const isExtraType = typeGroup === "" && type !== "all" && !quickChipValues.has(type);
+  const selectedOption = repositoryTypeOptions.find((option) => option.value === type);
+  const triggerLabel = isExtraType
+    ? `Тип объекта: ${selectedOption?.label ?? type}`
+    : "Другие типы объектов";
+
+  return (
+    <Popover.Root onOpenChange={setOpen} open={open}>
+      <SapTooltip label={triggerLabel}>
+        <Popover.Trigger
+          aria-label={triggerLabel}
+          className={cn(
+            "inline-flex h-6 shrink-0 cursor-pointer select-none items-center justify-center rounded-md border border-transparent text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            isExtraType
+              ? "gap-1 bg-secondary px-2 font-medium text-secondary-foreground hover:bg-secondary/90 active:bg-secondary/80 data-popup-open:bg-secondary/90"
+              : "w-6 text-muted-foreground hover:bg-accent hover:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground",
+          )}
+          data-slot="sap-repository-type-trigger"
+          title={triggerLabel}
+          type="button"
+        >
+          {isExtraType ? <span className="font-mono">{type}</span> : null}
+          <ChevronDownIcon aria-hidden className={isExtraType ? "size-3 shrink-0" : "size-3.5"} />
+        </Popover.Trigger>
+      </SapTooltip>
+      <Popover.Portal>
+        <Popover.Positioner align="end" className="z-50" side="bottom" sideOffset={4}>
+          <Popover.Popup
+            aria-label="Типы объектов репозитория"
+            className="max-h-72 w-56 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-border/70 bg-popover p-1 text-popover-foreground shadow-lg outline-none transition-[transform,opacity] duration-120 data-ending-style:scale-97 data-starting-style:scale-97 data-ending-style:opacity-0 data-starting-style:opacity-0 [-webkit-app-region:no-drag]"
+            data-slot="sap-repository-type-menu"
+            role="menu"
+          >
+            <div className="flex flex-col gap-0.5">
+              {repositoryTypeOptions.map((option) => {
+                const selected = typeGroup === "" && type === option.value;
+                return (
+                  <button
+                    aria-checked={selected}
+                    className={cn(
+                      "flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      selected
+                        ? "bg-accent font-medium text-accent-foreground"
+                        : "text-popover-foreground hover:bg-accent hover:text-accent-foreground",
+                    )}
+                    key={option.value}
+                    onClick={() => {
+                      setOpen(false);
+                      onSelectType(option.value);
+                    }}
+                    role="menuitemradio"
+                    type="button"
+                  >
+                    <CheckIcon
+                      aria-hidden
+                      className={cn("size-3.5 shrink-0", selected ? "opacity-100" : "opacity-0")}
+                    />
+                    <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                    {option.value !== "all" ? (
+                      <span className="shrink-0 font-mono text-3xs text-muted-foreground">
+                        {option.value}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
 
 interface SearchState {
   readonly query: string;
@@ -143,7 +230,74 @@ async function searchObjects(
   };
 }
 
-interface MenuActionHandlers {
+export async function openRepositoryObjectSource(
+  client: SapApiClient,
+  workspaceId: string,
+  entry: { readonly type: string; readonly name: string },
+  nav: Pick<SapLaneNavigation, "openLocalFile">,
+  signal?: AbortSignal,
+): Promise<void> {
+  const objectType = objectTypeCode(entry.type);
+  const result = (await client.request(
+    "sap.repository.openSource",
+    { workspaceId, object: { type: objectType, name: entry.name } },
+    {
+      ...(signal ? { signal } : {}),
+      timeoutMs: 75_000,
+      caller: { surface: "panel", contributionId: "repository", workspaceId },
+    },
+  )) as { readonly path?: string | undefined; readonly opened?: boolean | undefined } | null;
+  if (signal?.aborted) return;
+  if (result?.path) {
+    nav.openLocalFile(result.path);
+    return;
+  }
+  if (result?.opened === false) {
+    throw new Error("Не удалось открыть исходный код объекта в редакторе.");
+  }
+}
+
+export async function openRepositoryObjectDiff(
+  client: SapApiClient,
+  workspaceId: string,
+  entry: { readonly type: string; readonly name: string },
+  nav: Pick<SapLaneNavigation, "openDiff">,
+  signal?: AbortSignal,
+): Promise<void> {
+  const objectType = objectTypeCode(entry.type);
+  const opened = await client.request(
+    "sap.openDiff",
+    { workspaceId, object: { type: objectType, name: entry.name } },
+    {
+      ...(signal ? { signal } : {}),
+      timeoutMs: 120_000,
+      caller: { surface: "panel", contributionId: "repository", workspaceId },
+    },
+  );
+  if (signal?.aborted) return;
+  const payload = await loadDiffSnapshotPayload(
+    client,
+    workspaceId,
+    { path: opened.path },
+    signal ? { signal } : undefined,
+  );
+  if (signal?.aborted) return;
+  if (!payload) {
+    throw new Error("Не удалось загрузить снимок Diff SAP.");
+  }
+  nav.openDiff(payload);
+}
+
+export function resolveRepositoryDoubleClickAction(
+  entry: RepoEntry,
+): "source" | "table" | "definition" | null {
+  if (isSourceObject(entry)) return "source";
+  if (isTableObject(entry)) return "table";
+  if (canViewDefinition(entry)) return "definition";
+  return null;
+}
+
+export interface MenuActionHandlers {
   readonly openSource: (entry: RepoEntry) => void;
   readonly openDiff: (entry: RepoEntry) => void;
   readonly openHistory: (target: { readonly type: string; readonly name: string }) => void;
@@ -153,7 +307,7 @@ interface MenuActionHandlers {
   readonly onOpen: (entry: RepoEntry) => void;
 }
 
-function buildMenuGroups(
+export function buildRepositoryMenuGroups(
   entry: RepoEntry,
   pendingAction: string,
   handlers: MenuActionHandlers,
@@ -310,7 +464,7 @@ function SearchResultRow({
     { label: "Тип", value: objectType, mono: true },
     { label: "Описание", value: entry.description },
   ];
-  const groups = buildMenuGroups(entry, pendingAction, {
+  const groups = buildRepositoryMenuGroups(entry, pendingAction, {
     openSource: onOpenSource,
     openDiff: onOpenDiff,
     openHistory: onOpenHistory,
@@ -552,15 +706,7 @@ export function RepositorySearchTab({
   const openSource = (entry: RepoEntry) => {
     const objectType = objectTypeCode(entry.type);
     void runAction(`source:${objectType}:${entry.name}`, async (signal) => {
-      await client.request(
-        "sap.repository.openSource",
-        { workspaceId, object: { type: objectType, name: entry.name } },
-        {
-          signal,
-          timeoutMs: 75_000,
-          caller: { surface: "panel", contributionId: "repository", workspaceId },
-        },
-      );
+      await openRepositoryObjectSource(client, workspaceId, entry, nav, signal);
     });
   };
 
@@ -598,24 +744,7 @@ export function RepositorySearchTab({
   const openDiff = (entry: RepoEntry) => {
     const objectType = objectTypeCode(entry.type);
     void runAction(`diff:${objectType}:${entry.name}`, async (signal) => {
-      const opened = await client.request(
-        "sap.openDiff",
-        { workspaceId, object: { type: objectType, name: entry.name } },
-        {
-          signal,
-          timeoutMs: 120_000,
-          caller: { surface: "panel", contributionId: "repository", workspaceId },
-        },
-      );
-      if (signal.aborted) return;
-      const payload = await loadDiffSnapshotPayload(
-        client,
-        workspaceId,
-        { path: opened.path },
-        { signal },
-      ).catch(() => null);
-      if (signal.aborted) return;
-      if (payload) nav.openDiff(payload);
+      await openRepositoryObjectDiff(client, workspaceId, entry, nav, signal);
     });
   };
 
@@ -651,6 +780,8 @@ export function RepositorySearchTab({
 
   const openInspector = (entry: RepoEntry, viewKind: InspectorViewDocument["viewKind"]) => {
     const objectType = objectTypeCode(entry.type);
+    const resolvedObjectType =
+      viewKind === "unit" ? normalizeUnitObjectType(objectType) : objectType;
     void runAction(`inspector:${viewKind}:${objectType}:${entry.name}`, async (signal) => {
       const result = await client.request(
         "sap.view.openInspector",
@@ -658,7 +789,7 @@ export function RepositorySearchTab({
           workspaceId,
           kind: viewKind,
           name: entry.name,
-          objectType: viewKind === "unit" ? normalizeUnitObjectType(objectType) : objectType,
+          objectType: resolvedObjectType,
         },
         {
           signal,
@@ -673,7 +804,7 @@ export function RepositorySearchTab({
       }
       nav.openInspector({
         viewKind,
-        objectType,
+        objectType: resolvedObjectType,
         objectName: entry.name,
         ...(viewKind === "fm" ? { functionName: entry.name } : {}),
       });
@@ -682,15 +813,16 @@ export function RepositorySearchTab({
 
   const handleRowDoubleClick = (entry: RepoEntry) => {
     onSelect(entry);
-    if (isSourceObject(entry)) {
+    const action = resolveRepositoryDoubleClickAction(entry);
+    if (action === "source") {
       openSource(entry);
       return;
     }
-    if (isTableObject(entry)) {
+    if (action === "table") {
       openTable(entry);
       return;
     }
-    if (canViewDefinition(entry)) {
+    if (action === "definition") {
       onOpen(entry);
     }
   };
@@ -881,7 +1013,7 @@ export function RepositorySearchTab({
         </SapButton>
       </form>
 
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-1">
         {repositoryTypeChips.map((chip) => {
           const active =
             chip.value === "DDIC"
@@ -907,17 +1039,16 @@ export function RepositorySearchTab({
             </SapButton>
           );
         })}
-        <SapSelect
-          ariaLabel="Тип объекта"
-          className="ml-auto w-44 shrink-0"
-          onValueChange={(value) => {
+        <RepositoryTypeMenu
+          onSelectType={(value) => {
             setType(value);
             setTypeGroup("");
-            persistSearch({ type: value, typeGroup: "" });
-            if (search.entries.length > 0 && mask.trim()) void run(mask, value, "", false);
+            setOffset(0);
+            persistSearch({ type: value, typeGroup: "", offset: 0 });
+            if (mask.trim()) void run(mask, value, "", false);
           }}
-          options={repositoryTypeOptions}
-          value={type}
+          type={type}
+          typeGroup={typeGroup}
         />
       </div>
 

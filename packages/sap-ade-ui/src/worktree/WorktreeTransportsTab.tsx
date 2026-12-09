@@ -1168,7 +1168,23 @@ export function WorktreeTransportsTab({
             ) : null}
 
             {data.transports === null && workspace.transports.length > 0 ? (
-              <SapSkeleton className="h-12" label="Читаем запросы SAP" />
+              (data.transportsLoading ?? !data.transportsError) ? (
+                <SapSkeleton className="h-12" label="Читаем запросы SAP" />
+              ) : (
+                <SapEmptyState
+                  action={
+                    <SapButton onClick={reload} size="sm" variant="outline">
+                      Повторить
+                    </SapButton>
+                  }
+                  compact
+                  title={
+                    data.transportsError
+                      ? "Не удалось прочитать запросы SAP"
+                      : "Запросы SAP ещё не загружены"
+                  }
+                />
+              )
             ) : numbers.length === 0 ? (
               !hasUnboundSection && !hasSapSearchSection ? (
                 <SapEmptyState

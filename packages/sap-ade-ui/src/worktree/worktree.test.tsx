@@ -39,6 +39,7 @@ import { PublishSafetyAlerts } from "./WorktreePublishWizard";
 import { openWorkspaceApprovalDiff } from "./WorktreeApprovalsTab";
 import { WorktreeObjectsTab } from "./WorktreeObjectsTab";
 import { isTransportNumberQuery, WorktreeTransportsTab } from "./WorktreeTransportsTab";
+import { attachMountRef, shouldAutoRecoverWorktreeTab } from "./useWorktreeChanges";
 import {
   argsFileMissing,
   attachmentProfileOptions,
@@ -1207,5 +1208,191 @@ describe("approval diff opening lifecycle", () => {
     store.getState().setActiveWorkspace("ws-2");
     expect(secondSignal?.aborted).toBe(true);
     expect(await pendingSecond).toBeNull();
+  });
+});
+
+describe("worktree skeleton & StrictMode mount recovery (#17)", () => {
+  it("restores mounted.current = true after a StrictMode cleanup-and-remount cycle", () => {
+    const mounted = { current: true };
+    const firstCleanup = attachMountRef(mounted);
+    expect(mounted.current).toBe(true);
+
+    // React StrictMode / <Activity> invokes cleanup before re-running the effect.
+    firstCleanup();
+    expect(mounted.current).toBe(false);
+
+    const secondCleanup = attachMountRef(mounted);
+    expect(mounted.current).toBe(true);
+
+    secondCleanup();
+    expect(mounted.current).toBe(false);
+  });
+
+  it("re-triggers Objects or Transports load when returning to a tab with null data after cancellation", () => {
+    expect(
+      shouldAutoRecoverWorktreeTab({
+        bound: true,
+        visible: true,
+        activeTab: "objects",
+        packages: null,
+        packagesLoading: false,
+        packagesError: "",
+        transports: null,
+        transportsLoading: false,
+        transportsError: "",
+      }),
+    ).toEqual({ recoverPackages: true, recoverTransports: false });
+
+    expect(
+      shouldAutoRecoverWorktreeTab({
+        bound: true,
+        visible: true,
+        activeTab: "transports",
+        packages: null,
+        packagesLoading: false,
+        packagesError: "",
+        transports: null,
+        transportsLoading: false,
+        transportsError: "",
+      }),
+    ).toEqual({ recoverPackages: false, recoverTransports: true });
+
+    // Never loops while loading, after error, or once populated.
+    expect(
+      shouldAutoRecoverWorktreeTab({
+        bound: true,
+        visible: true,
+        activeTab: "objects",
+        packages: null,
+        packagesLoading: true,
+        packagesError: "",
+        transports: [],
+        transportsLoading: false,
+        transportsError: "",
+      }),
+    ).toEqual({ recoverPackages: false, recoverTransports: false });
+
+    expect(
+      shouldAutoRecoverWorktreeTab({
+        bound: true,
+        visible: true,
+        activeTab: "objects",
+        packages: null,
+        packagesLoading: false,
+        packagesError: "RFC timeout",
+        transports: null,
+        transportsLoading: false,
+        transportsError: "RFC timeout",
+      }),
+    ).toEqual({ recoverPackages: false, recoverTransports: false });
+  });
+
+  it("renders error + retry instead of an infinite skeleton when initial Objects or Transports load fails", () => {
+    const nav = {
+      openDiff: () => {},
+      openInspector: () => {},
+      openTable: () => {},
+      openHistory: () => {},
+      openObjectDefinition: () => {},
+      openWorktreeTab: () => {},
+      openOperations: () => {},
+      openRepository: () => {},
+      openLocalFile: () => {},
+      openSettings: () => {},
+      insertChatReference: () => {},
+      requestMaximize: () => {},
+      setTaskCloseMode: () => {},
+      refreshShellMetrics: async () => {},
+    };
+    const client = {
+      environmentId: "test",
+      getHealth: async () => ({ ok: true }),
+      subscribeEvents: () => () => {},
+      request: async () => ({}),
+    } as unknown as SapApiClient;
+    const workspace: Workspace = {
+      workspaceId: "ws-err",
+      profile: { id: "dev", label: "DEV", system: "ERP", client: "100" },
+      transports: ["DEVK900123"],
+    };
+
+    const loadingData = {
+      collisions: [],
+      hierarchyIncomplete: false,
+      objectChanges: {},
+      packageFailures: [],
+      packageTransport: {},
+      packages: null,
+      packagesLoading: true,
+      packagesError: "",
+      packagesIncomplete: false,
+      refreshCollisions: async () => {},
+      refreshObjectChanges: async () => {},
+      refreshPackages: async () => {},
+      refreshTransports: async () => {},
+      transports: null,
+      transportsLoading: true,
+      transportsError: "",
+    };
+
+    const objectsLoadingHtml = renderToStaticMarkup(
+      <WorktreeObjectsTab
+        client={client}
+        data={loadingData}
+        filter=""
+        nav={nav}
+        workspace={workspace}
+        workspaceId="ws-err"
+      />,
+    );
+    expect(objectsLoadingHtml).toContain("Загружаем пакеты SAP");
+
+    const transportsLoadingHtml = renderToStaticMarkup(
+      <WorktreeTransportsTab
+        client={client}
+        data={loadingData}
+        filter=""
+        nav={nav}
+        workspace={workspace}
+        workspaceId="ws-err"
+      />,
+    );
+    expect(transportsLoadingHtml).toContain("Читаем запросы SAP");
+
+    const failedData = {
+      ...loadingData,
+      packagesLoading: false,
+      packagesError: "Сервер SAP недоступен.",
+      transportsLoading: false,
+      transportsError: "Не удалось прочитать DEVK900123.",
+    };
+
+    const objectsFailedHtml = renderToStaticMarkup(
+      <WorktreeObjectsTab
+        client={client}
+        data={failedData}
+        filter=""
+        nav={nav}
+        workspace={workspace}
+        workspaceId="ws-err"
+      />,
+    );
+    expect(objectsFailedHtml).not.toContain("Загружаем пакеты SAP");
+    expect(objectsFailedHtml).toContain("Сервер SAP недоступен.");
+    expect(objectsFailedHtml).toContain("Повторить");
+
+    const transportsFailedHtml = renderToStaticMarkup(
+      <WorktreeTransportsTab
+        client={client}
+        data={failedData}
+        filter=""
+        nav={nav}
+        workspace={workspace}
+        workspaceId="ws-err"
+      />,
+    );
+    expect(transportsFailedHtml).not.toContain("Читаем запросы SAP");
+    expect(transportsFailedHtml).toContain("Не удалось прочитать DEVK900123.");
+    expect(transportsFailedHtml).toContain("Повторить");
   });
 });

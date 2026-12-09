@@ -6,9 +6,15 @@ import type { SapLaneNavigation } from "../core/laneContracts";
 import type { Workspace } from "../core/models";
 import { ObjectDefinitionView, definitionPageWindow } from "./ObjectDefinitionView";
 import { RepositoryCodeSearchTab } from "./RepositoryCodeSearchTab";
+import {
+  buildRepositoryMenuGroups,
+  openRepositoryObjectDiff,
+  openRepositoryObjectSource,
+  resolveRepositoryDoubleClickAction,
+} from "./RepositorySearchTab";
 import { SapRepositoryPane } from "./SapRepositoryPane";
 import { repositoryReference } from "./RepositoryReferenceBox";
-import { createSapStore } from "../core/sapStore";
+import { createSapStore, useSapStore } from "../core/sapStore";
 import { canOpenEntry, entryFromObject, isDirectory, pageOffset } from "./repositoryModel";
 
 function stubClient(): SapApiClient {
@@ -48,7 +54,7 @@ const workspace: Workspace = {
 };
 
 describe("repository lane", () => {
-  it("renders the repository sub-tabs and filter bar without a sticky footer", () => {
+  it("renders the repository sub-tabs and compact inline chevron type filter without a wide SapSelect", () => {
     const html = renderToStaticMarkup(
       <SapRepositoryPane
         attachable={null}
@@ -64,9 +70,142 @@ describe("repository lane", () => {
     expect(html).not.toContain('role="tab" type="button">Пакеты</button>');
     expect(html).toContain("Поиск объектов");
     expect(html).toContain("Поиск по коду");
-    expect(html).toContain("Тип объекта");
+    expect(html).toContain('data-slot="sap-repository-type-trigger"');
+    expect(html).toContain('aria-label="Другие типы объектов"');
+    expect(html).not.toContain('data-slot="sap-select"');
+    expect(html).not.toContain("w-44");
     expect(html).not.toContain("surface-glass");
     expect(html).not.toContain("Ссылка для чата");
+  });
+
+  it("displays a compact highlighted code trigger when a non-chip repository type is selected", () => {
+    const wsId = "test-rare-type";
+    useSapStore.getState().patchRepositoryState(wsId, {
+      search: {
+        mask: "ZDOM*",
+        type: "DOMA",
+        typeGroup: "",
+        query: "ZDOM*",
+        entries: [],
+        limitReached: false,
+        offset: 0,
+      },
+    });
+    const html = renderToStaticMarkup(
+      <SapRepositoryPane
+        attachable={null}
+        client={stubClient()}
+        nav={stubNav()}
+        visible
+        workspace={workspace}
+        workspaceId={wsId}
+      />,
+    );
+    expect(html).toContain('data-slot="sap-repository-type-trigger"');
+    expect(html).toContain('aria-label="Тип объекта: Домены"');
+    expect(html).toContain(">DOMA<");
+    expect(html).not.toContain('data-slot="sap-select"');
+    useSapStore.getState().disposeWorkspace(wsId);
+  });
+
+  it("opens local source directly from sap.repository.openSource result and surfaces diff snapshot errors", async () => {
+    const openedFiles: string[] = [];
+    const openedDiffs: unknown[] = [];
+    const nav: SapLaneNavigation = {
+      ...stubNav(),
+      openLocalFile: (path) => openedFiles.push(path),
+      openDiff: (payload) => openedDiffs.push(payload),
+    };
+
+    const okClient: SapApiClient = {
+      environmentId: "test",
+      getHealth: () => Promise.reject(new Error("unused")),
+      subscribeEvents: () => () => {},
+      request: (async (method: string) => {
+        if (method === "sap.repository.openSource") {
+          return { opened: true, path: ".sap-ade/cache/zcl_order.clas.abap" };
+        }
+        if (method === "sap.openDiff") {
+          return { path: ".sap-ade/diffs/zcl_order.sap-review.diff" };
+        }
+        if (method === "sap.diff.readSnapshot") {
+          throw new Error("Снимок сравнения недоступен.");
+        }
+        throw new Error(`Unexpected RPC: ${method}`);
+      }) as SapApiClient["request"],
+    };
+
+    await openRepositoryObjectSource(okClient, "ws-1", { type: "CLAS", name: "ZCL_ORDER" }, nav);
+    expect(openedFiles).toEqual([".sap-ade/cache/zcl_order.clas.abap"]);
+
+    await expect(
+      openRepositoryObjectDiff(okClient, "ws-1", { type: "CLAS", name: "ZCL_ORDER" }, nav),
+    ).rejects.toThrow("Снимок сравнения недоступен.");
+    expect(openedDiffs).toHaveLength(0);
+
+    const closedClient: SapApiClient = {
+      ...okClient,
+      request: (async () => ({ opened: false })) as SapApiClient["request"],
+    };
+    await expect(
+      openRepositoryObjectSource(closedClient, "ws-1", { type: "CLAS", name: "ZCL_ORDER" }, nav),
+    ).rejects.toThrow("Не удалось открыть исходный код объекта в редакторе.");
+  });
+
+  it("wires double-click and every context menu action for source, table, FM, and DDIC entries", () => {
+    const invoked: string[] = [];
+    const handlers = {
+      openSource: (e: { readonly name: string }) => invoked.push(`source:${e.name}`),
+      openDiff: (e: { readonly name: string }) => invoked.push(`diff:${e.name}`),
+      openHistory: (t: { readonly type: string; readonly name: string }) =>
+        invoked.push(`history:${t.type}:${t.name}`),
+      checkoutObject: (e: { readonly name: string }) => invoked.push(`checkout:${e.name}`),
+      openInspector: (e: { readonly name: string }, kind: string) =>
+        invoked.push(`inspector:${kind}:${e.name}`),
+      openTable: (e: { readonly name: string }) => invoked.push(`table:${e.name}`),
+      onOpen: (e: { readonly name: string }) => invoked.push(`definition:${e.name}`),
+    };
+
+    const cls = entryFromObject({ type: "CLAS", name: "ZCL_ORDER" });
+    const fm = entryFromObject({ type: "FUNC", name: "Z_ORDER_SAVE" });
+    const tbl = entryFromObject({ type: "TABL", name: "VBAK" });
+    const stru = entryFromObject({ type: "STRU", name: "BAPIRET2" });
+    const dtel = entryFromObject({ type: "DTEL", name: "ZORDER_ID" });
+    const pkg = entryFromObject({ type: "DEVC", name: "ZPKG" });
+
+    expect(resolveRepositoryDoubleClickAction(cls)).toBe("source");
+    expect(resolveRepositoryDoubleClickAction(tbl)).toBe("table");
+    expect(resolveRepositoryDoubleClickAction(dtel)).toBe("definition");
+    expect(resolveRepositoryDoubleClickAction(pkg)).toBeNull();
+
+    for (const group of buildRepositoryMenuGroups(cls, "", handlers)) {
+      for (const item of group.items) item.onSelect();
+    }
+    expect(invoked).toEqual([
+      "source:ZCL_ORDER",
+      "diff:ZCL_ORDER",
+      "history:CLAS:ZCL_ORDER",
+      "checkout:ZCL_ORDER",
+      "inspector:class:ZCL_ORDER",
+      "inspector:whereUsed:ZCL_ORDER",
+      "inspector:unit:ZCL_ORDER",
+    ]);
+
+    const fmIds = buildRepositoryMenuGroups(fm, "", handlers).flatMap((g) =>
+      g.items.map((i) => i.id),
+    );
+    expect(fmIds).toContain("fm-draft");
+
+    const tblLabels = buildRepositoryMenuGroups(tbl, "", handlers).flatMap((g) =>
+      g.items.map((i) => i.label),
+    );
+    expect(tblLabels).toContain("Данные таблицы");
+    expect(tblLabels).toContain("Определение");
+
+    const struLabels = buildRepositoryMenuGroups(stru, "", handlers).flatMap((g) =>
+      g.items.map((i) => i.label),
+    );
+    expect(struLabels).toContain("Структура таблицы");
   });
 
   it("renders the code search tab without a sticky bottom action bar", () => {

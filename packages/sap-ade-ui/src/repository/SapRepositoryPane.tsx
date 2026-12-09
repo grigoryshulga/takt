@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { SapRepositoryPaneProps } from "../core/laneContracts";
-import { objectTypeCode, type SourceGroup } from "../core/models";
+import type { SourceGroup } from "../core/models";
 import { useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapTabs } from "../core/ui/SapTabs";
 import { ObjectDefinitionView } from "./ObjectDefinitionView";
 import { RepositoryCodeSearchTab } from "./RepositoryCodeSearchTab";
-import { RepositorySearchTab } from "./RepositorySearchTab";
+import { RepositorySearchTab, openRepositoryObjectSource } from "./RepositorySearchTab";
 import { canViewDefinition, isSourceObject, type RepoEntry } from "./repositoryModel";
 
 type RepositoryMode = "search" | "code";
@@ -71,14 +71,12 @@ function RepositorySession({
     sourcePending.current = true;
     setError("");
     try {
-      await client.request(
-        "sap.repository.openSource",
-        { workspaceId, object: { type: objectTypeCode(objectType), name: objectName } },
-        {
-          signal: controller.signal,
-          timeoutMs: 75_000,
-          caller: { surface: "panel", contributionId: "repository", workspaceId },
-        },
+      await openRepositoryObjectSource(
+        client,
+        workspaceId,
+        { type: objectType, name: objectName },
+        nav,
+        controller.signal,
       );
     } catch (cause) {
       if (controller.signal.aborted) return;
