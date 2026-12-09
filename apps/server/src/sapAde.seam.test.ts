@@ -343,36 +343,209 @@ const routesWith = (
   );
 };
 
-const fakeCoreFactory =
-  (capture: {
-    postEvent: (topic: "sap.openLocalFile", payload: Record<string, unknown>) => void;
-  }) =>
-  (options: {
-    readonly ports: {
-      readonly ui: {
-        postEvent(topic: "sap.openLocalFile", payload: Record<string, unknown>): void;
-      };
-    };
-  }) => {
-    capture.postEvent = (topic, payload) => options.ports.ui.postEvent(topic, payload);
-    return {
-      ready: Promise.resolve({ status: "seam" }),
-      rpcMethods: [],
-      agentMcp: {
-        open: async (worktreeRoot: string) => ({
-          path: worktreeRoot,
-          workspaceId: "wt:seam",
-          profile: null,
-        }),
-        call: async () => ({ ok: true }),
-        timeoutMs: async () => 0,
-        listTools: async () => [
-          { name: "sap_task_context", description: "Reads the SAP task context." },
-        ],
+const writeMockSeamGoHost = (
+  stateDir: string,
+  config: {
+    readonly rpcManifest?: ReadonlyArray<{
+      readonly method: string;
+      readonly access: "read-only" | "operate";
+      readonly stateful?: boolean;
+    }>;
+    readonly bindingsSummary?: Record<string, unknown>;
+    readonly wsId?: string;
+    readonly canonicalWt?: string;
+    readonly outcomeId?: string;
+    readonly initialHasReceipt?: boolean;
+  } = {},
+): SapAdeHttp.SapAdeGoHostLaunchOverride => {
+  const scriptPath = NodePath.join(
+    stateDir,
+    `mock-seam-go-host-${NodeCrypto.randomUUID().slice(0, 8)}.mjs`,
+  );
+  const manifest = config.rpcManifest ?? [
+    { method: "sap.context", access: "read-only", stateful: false },
+    { method: "sap.bindings.summary", access: "read-only", stateful: false },
+    { method: "sap.taskClose.prepare", access: "read-only", stateful: false },
+    { method: "sap.taskClose.get", access: "read-only", stateful: false },
+    { method: "sap.bindTransport", access: "operate", stateful: false },
+    { method: "sap.createTransport", access: "operate", stateful: false },
+    { method: "sap.attach", access: "operate", stateful: false },
+    { method: "sap.test.emitEvent", access: "operate", stateful: false },
+    { method: "sap.test.setReceipt", access: "operate", stateful: false },
+    { method: "sap.test.attachCalls", access: "read-only", stateful: false },
+  ];
+  const source = `
+import * as readline from "node:readline";
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+const cfg = ${JSON.stringify({
+    manifest,
+    bindingsSummary: config.bindingsSummary ?? {},
+    wsId: config.wsId ?? "wt:seam",
+    canonicalWt: config.canonicalWt ?? "",
+    outcomeId: config.outcomeId ?? "",
+    initialHasReceipt: config.initialHasReceipt ?? false,
+  })};
+let hasConfirmedReceipt = cfg.initialHasReceipt;
+const attachCalls = [];
+const boundSet = new Set();
+
+rl.on("line", (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  const msg = JSON.parse(trimmed);
+  if (msg.method === "initialize") {
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        protocolVersion: "1.0",
+        coreVersion: "0.8.0-seam",
+        rpcManifest: cfg.manifest,
+        mcpTools: [{ name: "sap_task_context", description: "Reads the SAP task context." }],
       },
-      dispose: async () => {},
-    };
+    });
+    return;
+  }
+  if (msg.method === "settings.getAll") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { agentMcp: true, mcpRoleProfile: "full" } });
+    return;
+  }
+  if (msg.method === "shutdown") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { ok: true } });
+    process.exit(0);
+    return;
+  }
+  if (msg.method === "rpc.call") {
+    const method = msg.params?.method;
+    const params = msg.params?.params ?? {};
+    const caller = msg.params?.caller ?? {};
+    if (method === "sap.test.emitEvent") {
+      send({
+        jsonrpc: "2.0",
+        method: "ui.event",
+        params: { topic: params.topic, payload: params.payload ?? {} },
+      });
+      send({ jsonrpc: "2.0", id: msg.id, result: { ok: true, data: { emitted: true } } });
+      return;
+    }
+    if (method === "sap.test.setReceipt") {
+      hasConfirmedReceipt = params.enabled === true;
+      send({ jsonrpc: "2.0", id: msg.id, result: { ok: true, data: { hasConfirmedReceipt } } });
+      return;
+    }
+    if (method === "sap.test.attachCalls") {
+      send({ jsonrpc: "2.0", id: msg.id, result: { ok: true, data: attachCalls } });
+      return;
+    }
+    if (method === "sap.bindings.summary") {
+      send({ jsonrpc: "2.0", id: msg.id, result: { ok: true, data: cfg.bindingsSummary } });
+      return;
+    }
+    if (method === "sap.context") {
+      const wsId = params.workspaceId ?? caller.workspaceId ?? cfg.wsId;
+      if (boundSet.has(wsId)) {
+        send({
+          jsonrpc: "2.0",
+          id: msg.id,
+          result: {
+            ok: true,
+            data: {
+              workspace: { id: wsId, kind: "worktree", path: cfg.canonicalWt, name: "Jira WT" },
+              profile: { id: "prof-s4d-100", system: "S4D", client: "100" },
+              transports: ["S4DK900555"],
+            },
+          },
+        });
+        return;
+      }
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          ok: true,
+          data: {
+            workspace: { id: wsId, kind: "worktree", path: cfg.canonicalWt, name: "Jira WT" },
+            transports: ["S4DK900555"],
+          },
+        },
+      });
+      return;
+    }
+    if (method === "sap.attach") {
+      const wsId = params.workspaceId ?? caller.workspaceId ?? "";
+      const profileId = params.profileId ?? "";
+      if (!wsId || caller.workspaceId !== wsId) {
+        send({ jsonrpc: "2.0", id: msg.id, result: { ok: false, code: "rpc_error", error: "Focus mismatch" } });
+        return;
+      }
+      attachCalls.push({ workspaceId: wsId, profileId });
+      boundSet.add(wsId);
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { ok: true, data: { workspaceId: wsId, profile: { id: profileId } } },
+      });
+      return;
+    }
+    if (method === "sap.taskClose.prepare") {
+      send({ jsonrpc: "2.0", id: msg.id, result: { ok: true, data: { id: "preview-1", blockers: [], remaining: [] } } });
+      return;
+    }
+    if (method === "sap.taskClose.get") {
+      if (!hasConfirmedReceipt || params.id !== cfg.outcomeId) {
+        send({ jsonrpc: "2.0", id: msg.id, result: { ok: false, code: "rpc_error", error: "Итог SAP-задачи не найден." } });
+        return;
+      }
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { ok: true, data: { id: cfg.outcomeId, issue: "LT-1234", markdown: "## Summary\\n- S4DK900555" } },
+      });
+      return;
+    }
+    if (method === "sap.bindTransport") {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { ok: true, data: { number: params.number ?? "S4DK900555", text: "LT-5678 Pricing hotfix", status: "D", total: 2 } },
+      });
+      return;
+    }
+    if (method === "sap.createTransport") {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { ok: true, data: { number: "S4DK900556", text: "LT-5678 Follow-up", status: "D", total: 0 } },
+      });
+      return;
+    }
+    send({ jsonrpc: "2.0", id: msg.id, result: { ok: false, code: "not_found", error: "Unknown" } });
+    return;
+  }
+  if (msg.method === "mcp.request") {
+    const inner = msg.params?.message ?? {};
+    if (inner.id === undefined) {
+      send({ jsonrpc: "2.0", id: msg.id, result: { response: null } });
+      return;
+    }
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: { response: { jsonrpc: "2.0", id: inner.id, result: { serverInfo: { name: "sap-ade" } } } },
+    });
+  }
+});
+`;
+  NodeFS.writeFileSync(scriptPath, source, "utf8");
+  return {
+    executable: process.execPath,
+    args: [scriptPath],
+    initializeTimeoutMs: 5_000,
+    requestTimeoutMs: 5_000,
+    shutdownGraceMs: 1_000,
   };
+};
 
 it.effect("enables the sapAde flag by default and allows explicit opt-out", () =>
   Effect.gen(function* () {
@@ -660,10 +833,9 @@ it.live("authenticates the SAP health route through the T3 host", () => {
 
 it.live("opens /ws/sap-ade and pushes routed events", () => {
   const stateDir = tempStateDir();
-  const capture = {
-    postEvent: (_topic: "sap.openLocalFile", _payload: Record<string, unknown>) => undefined,
-  };
-  const routes = SapAdeHttp.makeSapAdeHttpLayer(fakeCoreFactory(capture) as never, {
+  const goHost = writeMockSeamGoHost(stateDir);
+  const routes = SapAdeHttp.makeSapAdeHttpLayer({
+    goHost,
     wsPingIntervalMs: 60_000,
   }).pipe(
     Layer.provide(SapAde.hostServicesLayer),
@@ -691,7 +863,18 @@ it.live("opens /ws/sap-ade and pushes routed events", () => {
             }),
         );
       expect((yield* nextFrame()).type).toBe("ready");
-      capture.postEvent("sap.openLocalFile", { workspaceId: "wt:seam", relativePath: "z.abap" });
+      yield* Effect.promise(() =>
+        fetch(`${baseUrl}/api/sap-ade/rpc/sap.test.emitEvent`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            params: {
+              topic: "sap.openLocalFile",
+              payload: { workspaceId: "wt:seam", relativePath: "z.abap" },
+            },
+          }),
+        }),
+      );
       const event = yield* nextFrame();
       expect(event).toMatchObject({
         type: "event",
@@ -778,45 +961,23 @@ it.live(
     const now = DateTime.makeUnsafe(0);
     const thread = makeThread(ThreadId.make("summary-thread"), now, { worktreePath: canonicalWt });
 
-    const seedFactory = (options: {
-      readonly ports: {
-        readonly storage: { set(key: string, value: unknown): Promise<void> };
-      };
-    }) => {
-      const ready = (async () => {
-        const hash = NodeCrypto.createHash("sha256").update(wsId).digest("hex");
-        await options.ports.storage.set(`workspace-${hash}`, {
-          profile: {
-            id: "dev-100",
-            label: "S4D Dev",
-            system: "S4D",
-            client: "100",
-            baseUrl: "https://internal.sap.local:8443",
-          },
-          transports: ["S4DK900111"],
-        });
-        return { status: "seam" };
-      })();
-      return {
-        ready,
-        rpcMethods: [],
-        agentMcp: {
-          open: async (worktreeRoot: string) => ({
-            path: worktreeRoot,
-            workspaceId: wsId,
-            profile: null,
-          }),
-          call: async () => ({ ok: true }),
-          timeoutMs: async () => 0,
-          listTools: async () => [],
+    const goHost = writeMockSeamGoHost(stateDir, {
+      wsId,
+      canonicalWt,
+      bindingsSummary: {
+        [canonicalWt]: {
+          workspaceId: wsId,
+          systemId: "S4D",
+          client: "100",
+          transports: [{ trkorr: "S4DK900111" }],
         },
-        dispose: async () => {},
-      };
-    };
+      },
+    });
 
     return Effect.gen(function* () {
       const eventsPubSub = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
-      const routes = SapAdeHttp.makeSapAdeHttpLayer(seedFactory as never, {
+      const routes = SapAdeHttp.makeSapAdeHttpLayer({
+        goHost,
         wsPingIntervalMs: 60_000,
       }).pipe(
         Layer.provide(SapAde.hostServicesLayer),
@@ -918,79 +1079,13 @@ it.live(
     const commentCalls: Array<{ key: string; body: string }> = [];
 
     const outcomeId = NodeCrypto.createHash("sha256").update(JSON.stringify(wsId)).digest("hex");
-    let hasConfirmedReceipt = false;
     let activeTracker = IssueTrackerKind.make("jira");
-
-    const jiraCoreFactory = (options: {
-      readonly ports: {
-        readonly storage: { set(key: string, value: unknown): Promise<void> };
-        readonly ui: {
-          handleRpc(
-            method: string,
-            handler: (input: unknown) => Promise<{ data?: unknown; error?: string }>,
-          ): void;
-        };
-      };
-    }) => {
-      options.ports.ui.handleRpc("sap.context", async () => ({
-        data: {
-          workspace: { id: wsId, kind: "worktree", path: canonicalWt, name: "Jira WT" },
-          transports: ["S4DK900555"],
-        },
-      }));
-      options.ports.ui.handleRpc("sap.taskClose.prepare", async () => ({
-        data: { id: "preview-1", blockers: [], remaining: [] },
-      }));
-      options.ports.ui.handleRpc("sap.taskClose.get", async (input) => {
-        const requestedId =
-          typeof input === "object" && input !== null && "id" in input ? input.id : undefined;
-        if (!hasConfirmedReceipt || requestedId !== outcomeId) {
-          return { error: "Итог SAP-задачи не найден." };
-        }
-        return {
-          data: {
-            id: outcomeId,
-            issue: "LT-1234",
-            markdown: "## Summary\n- S4DK900555",
-          },
-        };
-      });
-      options.ports.ui.handleRpc("sap.bindTransport", async () => ({
-        data: { number: "S4DK900555", text: "LT-5678 Pricing hotfix", status: "D", total: 2 },
-      }));
-      options.ports.ui.handleRpc("sap.createTransport", async () => ({
-        data: { number: "S4DK900556", text: "LT-5678 Follow-up", status: "D", total: 0 },
-      }));
-      const hash = NodeCrypto.createHash("sha256").update(wsId).digest("hex");
-      const otherOutcomeId = NodeCrypto.createHash("sha256")
-        .update(JSON.stringify("other-workspace"))
-        .digest("hex");
-      const ready = Promise.all([
-        options.ports.storage.set(`workspace-${hash}`, {
-          profile: { id: "dev-100", system: "S4D", client: "100", baseUrl: "https://sap.local" },
-          transports: ["S4DK900555"],
-        }),
-        options.ports.storage.set(`sap-task-outcome-${otherOutcomeId}`, {
-          id: otherOutcomeId,
-          markdown: "## Other workspace",
-        }),
-      ]).then(() => ({ status: "seam" }));
-      return {
-        ready,
-        rpcMethods: [],
-        agentMcp: {
-          open: async (worktreeRoot: string) => ({
-            path: worktreeRoot,
-            workspaceId: wsId,
-            profile: null,
-          }),
-          call: async () => ({ ok: true }),
-          timeoutMs: async () => 0,
-          listTools: async () => [],
-        },
-        dispose: async () => {},
-      };
-    };
+    const goHost = writeMockSeamGoHost(stateDir, {
+      wsId,
+      canonicalWt,
+      outcomeId,
+      initialHasReceipt: false,
+    });
 
     const jiraServices = Layer.mergeAll(
       Layer.mock(IssueService.IssueService)({
@@ -1040,7 +1135,8 @@ it.live(
       }),
     );
 
-    const routes = SapAdeHttp.makeSapAdeHttpLayer(jiraCoreFactory as never, {
+    const routes = SapAdeHttp.makeSapAdeHttpLayer({
+      goHost,
       wsPingIntervalMs: 60_000,
     }).pipe(
       Layer.provide(SapAde.hostServicesLayer),
@@ -1156,7 +1252,7 @@ it.live(
         expect(missingReceipt.json).toMatchObject({ ok: false, code: "rpc_error" });
         expect(commentCalls).toHaveLength(0);
 
-        hasConfirmedReceipt = true;
+        yield* postRpc(baseUrl, "sap.test.setReceipt", { params: { enabled: true } });
 
         // ADR-0003: postToJira rejects when caller.threadId is missing or focused elsewhere.
         const unfocused = yield* postRpc(baseUrl, "sap.taskClose.postToJira", {
@@ -1251,37 +1347,10 @@ it.live(
     const now = DateTime.makeUnsafe(0);
     const thread = makeThread(ThreadId.make("nojira-thread"), now, { worktreePath: canonicalWt });
 
-    const coreFactory = (options: {
-      readonly ports: {
-        readonly ui: {
-          handleRpc(
-            method: string,
-            handler: (input: unknown) => Promise<{ data?: unknown; error?: string }>,
-          ): void;
-        };
-      };
-    }) => {
-      options.ports.ui.handleRpc("sap.bindTransport", async () => ({
-        data: { number: "S4DK900999", text: "LT-9999 No Jira configured", status: "D", total: 1 },
-      }));
-      return {
-        ready: Promise.resolve({ status: "seam" }),
-        rpcMethods: [],
-        agentMcp: {
-          open: async (worktreeRoot: string) => ({
-            path: worktreeRoot,
-            workspaceId: wsId,
-            profile: null,
-          }),
-          call: async () => ({ ok: true }),
-          timeoutMs: async () => 0,
-          listTools: async () => [],
-        },
-        dispose: async () => {},
-      };
-    };
+    const goHost = writeMockSeamGoHost(stateDir, { wsId, canonicalWt });
 
-    const readOnlyRoutes = SapAdeHttp.makeSapAdeHttpLayer(coreFactory as never, {
+    const readOnlyRoutes = SapAdeHttp.makeSapAdeHttpLayer({
+      goHost,
       wsPingIntervalMs: 60_000,
     }).pipe(
       Layer.provide(SapAde.hostServicesLayer),
@@ -1296,7 +1365,8 @@ it.live(
       Layer.provide(FeatureFlags.layerTest({ sapAde: true })),
     );
 
-    const operateNoJiraRoutes = SapAdeHttp.makeSapAdeHttpLayer(coreFactory as never, {
+    const operateNoJiraRoutes = SapAdeHttp.makeSapAdeHttpLayer({
+      goHost,
       wsPingIntervalMs: 60_000,
     }).pipe(
       Layer.provide(SapAde.hostServicesLayer),
@@ -1372,62 +1442,13 @@ it.live(
       worktreePath: canonicalWt,
     });
     const threads: Array<OrchestrationV2AppThread> = [];
-    const attachCalls: Array<{ readonly workspaceId: string; readonly profileId: string }> = [];
 
     return Effect.gen(function* () {
       const eventPubSub = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
-      const coreFactory = (options: {
-        readonly ports: {
-          readonly storage: {
-            set(key: string, value: unknown): Promise<void>;
-          };
-          readonly workspace: {
-            readFocusedContext(): Promise<{ readonly workspaceId: string } | null>;
-          };
-          readonly ui: {
-            handleRpc(
-              method: string,
-              handler: (input: unknown) => Promise<{ data?: unknown; error?: string }>,
-            ): void;
-          };
-        };
-      }) => {
-        options.ports.ui.handleRpc("sap.attach", async (input) => {
-          const params = (input ?? {}) as { workspaceId?: string; profileId?: string };
-          const focused = await options.ports.workspace.readFocusedContext();
-          if (focused?.workspaceId !== params.workspaceId) {
-            return { error: "Focus mismatch" };
-          }
-          attachCalls.push({
-            workspaceId: String(params.workspaceId),
-            profileId: String(params.profileId),
-          });
-          const key = `workspace-${NodeCrypto.createHash("sha256").update(String(params.workspaceId)).digest("hex")}`;
-          await options.ports.storage.set(key, {
-            profile: { id: String(params.profileId), system: "S4D", client: "100" },
-            transports: [],
-          });
-          return { data: { workspaceId: params.workspaceId, profile: { id: params.profileId } } };
-        });
-        return {
-          ready: Promise.resolve({ status: "seam" }),
-          rpcMethods: ["sap.attach"],
-          agentMcp: {
-            open: async (worktreeRoot: string) => ({
-              path: worktreeRoot,
-              workspaceId: wsId,
-              profile: null,
-            }),
-            call: async () => ({ ok: true }),
-            timeoutMs: async () => 0,
-            listTools: async () => [],
-          },
-          dispose: async () => {},
-        };
-      };
+      const goHost = writeMockSeamGoHost(stateDir, { wsId, canonicalWt });
 
-      const routes = SapAdeHttp.makeSapAdeHttpLayer(coreFactory as never, {
-        engine: "js",
+      const routes = SapAdeHttp.makeSapAdeHttpLayer({
+        goHost,
         wsPingIntervalMs: 60_000,
       }).pipe(
         Layer.provide(SapAde.hostServicesLayer),
@@ -1518,7 +1539,21 @@ it.live(
               autoAttached: true,
             },
           });
-          expect(attachCalls).toEqual([{ workspaceId: wsId, profileId: "prof-s4d-100" }]);
+          const callsRes = yield* Effect.promise(() =>
+            fetch(`${baseUrl}/api/sap-ade/rpc/sap.test.attachCalls`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ params: {} }),
+            }),
+          );
+          const callsBody = (yield* Effect.promise(() => callsRes.json())) as {
+            ok: boolean;
+            data: Array<{ workspaceId: string; profileId: string }>;
+          };
+          expect(callsBody).toEqual({
+            ok: true,
+            data: [{ workspaceId: wsId, profileId: "prof-s4d-100" }],
+          });
           const skillPath = NodePath.join(
             canonicalWt,
             ".agents",

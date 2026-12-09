@@ -22,8 +22,7 @@
       "vitest": false
     },
     "packages/sap-ade-core": {
-      "includeEntryExports": true,
-      "ignore": ["vendor/**"]
+      "includeEntryExports": true
     },
     "packages/sap-ade-t3-adapter": {
       "includeEntryExports": true

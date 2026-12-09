@@ -1,6 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off globalErrorInEffectFailure:off globalFetchInEffect:off -- Integration tests spawn a mock NDJSON Go host daemon and test HTTP/WS/MCP routes.
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
-import type { SapAdeCoreInstance } from "@sap-ade/core";
 import {
   AuthOrchestrationOperateScope,
   type AuthEnvironmentScope,
@@ -11,6 +10,7 @@ import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import { HttpRouter, HttpServer } from "effect/http";
 import type * as NetAddress from "effect/net/NetAddress";
@@ -35,7 +35,6 @@ import { canonicalWorkspacePath, workspaceIdForPath } from "./ports/workspaceT3.
 import {
   makeSapAdeHttpLayer,
   resolveSapAdeEngineMode,
-  type SapAdeCoreFactory,
   type SapAdeGoHostLaunchOverride,
   type SapAdeHttpLayerOptions,
 } from "./server.ts";
@@ -573,19 +572,23 @@ const flagsLayer = () => {
 
 const makeGoHandler = (input: {
   readonly host: SapAdeHostServicesShape;
-  readonly factory?: SapAdeCoreFactory;
   readonly options?: SapAdeHttpLayerOptions;
   readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly logger?: Logger.Logger<unknown, void>;
 }) => {
-  const baseLayer = makeSapAdeHttpLayer(input.factory, input.options).pipe(
+  const baseLayer = makeSapAdeHttpLayer(input.options).pipe(
     Layer.provide(flagsLayer()),
     Layer.provide(Layer.succeed(SapAdeHostServices, input.host)),
   );
-  const fullLayer =
+  const envLayer =
     input.env === undefined
       ? baseLayer
       : baseLayer.pipe(Layer.provide(Layer.succeed(HostProcess.Environment, input.env)));
-  const built = HttpRouter.toWebHandler(fullLayer, { disableLogger: true });
+  const fullLayer =
+    input.logger === undefined
+      ? envLayer
+      : envLayer.pipe(Layer.provide(Logger.layer([input.logger])));
+  const built = HttpRouter.toWebHandler(fullLayer, { disableLogger: input.logger === undefined });
   disposers.push(built.dispose);
   return built;
 };
@@ -624,19 +627,13 @@ afterEach(async () => {
 });
 
 describe("SAP ADE HTTP layer (Go host engine)", () => {
-  it("never calls JS core factory and never creates state.sqlite or settings.json in go mode", async () => {
+  it("always runs on the Go engine and never creates legacy state.sqlite or settings.json", async () => {
     const projectRoot = makeRoot();
     const goHost = writeMockDaemon(projectRoot);
-    let factoryCalls = 0;
-    const throwingFactory: SapAdeCoreFactory = () => {
-      factoryCalls += 1;
-      throw new Error("JS core factory must not be called in go mode");
-    };
     const host = makeHost({ projectRoot });
     const built = makeGoHandler({
       host,
-      factory: throwingFactory,
-      options: { engine: "go", goHost },
+      options: { goHost },
     });
     await built.ready();
 
@@ -648,7 +645,6 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
       enabled: true,
       goSidecar: { available: true, executable: process.execPath },
     });
-    expect(factoryCalls).toBe(0);
     expect(NodeFS.existsSync(NodePath.join(projectRoot, "sap-ade", "state.sqlite"))).toBe(false);
     expect(NodeFS.existsSync(NodePath.join(projectRoot, "sap-ade", "settings.json"))).toBe(false);
   });
@@ -660,7 +656,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     const readOnlyHost = makeHost({ projectRoot, canOperate: false });
     const readOnlyBuilt = makeGoHandler({
       host: readOnlyHost,
-      options: { engine: "go", goHost },
+      options: { goHost },
     });
     await readOnlyBuilt.ready();
 
@@ -691,7 +687,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     const operateHost = makeHost({ projectRoot, canOperate: true });
     const operateBuilt = makeGoHandler({
       host: operateHost,
-      options: { engine: "go", goHost },
+      options: { goHost },
     });
     await operateBuilt.ready();
 
@@ -750,7 +746,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     });
     const built = makeGoHandler({
       host,
-      options: { engine: "go", goHost },
+      options: { goHost },
     });
     await built.ready();
 
@@ -850,7 +846,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     const host = makeHost({ projectRoot });
     const built = makeGoHandler({
       host,
-      options: { engine: "go", goHost },
+      options: { goHost },
     });
     await built.ready();
 
@@ -955,7 +951,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     };
     const built = makeGoHandler({
       host,
-      options: { engine: "go", goHost },
+      options: { goHost },
     });
     await built.ready();
     const listener = await subscribed.promise;
@@ -984,64 +980,54 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     ]);
   });
 
-  it("selects go mode via SAP_ADE_ENGINE=go env and defaults to js mode when unset", async () => {
-    expect(resolveSapAdeEngineMode(undefined, {})).toBe("js");
-    expect(resolveSapAdeEngineMode(undefined, { SAP_ADE_ENGINE: "go" })).toBe("go");
-    expect(resolveSapAdeEngineMode(undefined, { SAP_ADE_ENGINE: " GO " })).toBe("go");
-    expect(resolveSapAdeEngineMode("js", { SAP_ADE_ENGINE: "go" })).toBe("js");
-    expect(resolveSapAdeEngineMode("go", { SAP_ADE_ENGINE: "js" })).toBe("go");
+  it("always resolves go mode, ignores SAP_ADE_ENGINE=go without warnings, and warns on legacy SAP_ADE_ENGINE=js while still running Go", async () => {
+    expect(resolveSapAdeEngineMode()).toBe("go");
+    expect(resolveSapAdeEngineMode({})).toBe("go");
+    expect(resolveSapAdeEngineMode({ SAP_ADE_ENGINE: "go" })).toBe("go");
+    expect(resolveSapAdeEngineMode({ SAP_ADE_ENGINE: " GO " })).toBe("go");
+    expect(resolveSapAdeEngineMode({ SAP_ADE_ENGINE: "js" })).toBe("go");
 
+    const goWarnings: string[] = [];
     const goRoot = makeRoot();
     const goHost = writeMockDaemon(goRoot);
-    let goFactoryCalls = 0;
     const goBuilt = makeGoHandler({
       host: makeHost({ projectRoot: goRoot }),
-      factory: () => {
-        goFactoryCalls += 1;
-        throw new Error("JS core factory should not run when SAP_ADE_ENGINE=go");
-      },
       options: { goHost },
       env: { SAP_ADE_ENGINE: "go" },
+      logger: Logger.make(({ logLevel, message }) => {
+        if (logLevel === "Warn") goWarnings.push(String(message));
+      }),
     });
     await goBuilt.ready();
-    expect(goFactoryCalls).toBe(0);
+    expect(goWarnings.filter((msg) => msg.includes("SAP_ADE_ENGINE"))).toEqual([]);
     const goRes = await goBuilt.handler(rpcRequest("sap.custom.read", {}));
     expect(goRes.status).toBe(200);
 
-    const jsRoot = makeRoot();
-    let jsFactoryCalls = 0;
-    const jsFactory: SapAdeCoreFactory = (coreOptions) => {
-      jsFactoryCalls += 1;
-      coreOptions.ports.ui.handleRpc("sap.context", async () => ({ data: { engine: "js" } }));
-      const instance: SapAdeCoreInstance = {
-        ready: Promise.resolve(),
-        rpcMethods: ["sap.context"],
-        agentMcp: {
-          open: async (worktreeRoot) => ({ path: worktreeRoot, workspaceId: "wt", profile: null }),
-          call: async () => ({ ok: true }),
-          timeoutMs: async () => 50,
-        },
-        dispose: async () => undefined,
-      };
-      return instance;
-    };
-    const jsBuilt = makeGoHandler({
-      host: makeHost({ projectRoot: jsRoot }),
-      factory: jsFactory,
-      env: {},
+    const legacyWarnings: string[] = [];
+    const legacyRoot = makeRoot();
+    const legacyGoHost = writeMockDaemon(legacyRoot);
+    const legacyBuilt = makeGoHandler({
+      host: makeHost({ projectRoot: legacyRoot }),
+      options: { goHost: legacyGoHost },
+      env: { SAP_ADE_ENGINE: "js" },
+      logger: Logger.make(({ logLevel, message }) => {
+        if (logLevel === "Warn") legacyWarnings.push(String(message));
+      }),
     });
-    await jsBuilt.ready();
-    expect(jsFactoryCalls).toBe(1);
-    const jsRes = await jsBuilt.handler(rpcRequest("sap.context", {}));
-    expect(jsRes.status).toBe(200);
-    expect(await jsRes.json()).toEqual({ ok: true, data: { engine: "js" } });
+    await legacyBuilt.ready();
+    expect(
+      legacyWarnings.some((msg) => msg.includes("SAP_ADE_ENGINE=js") && msg.includes("v0.8.0")),
+    ).toBe(true);
+    const legacyRes = await legacyBuilt.handler(rpcRequest("sap.custom.read", {}));
+    expect(legacyRes.status).toBe(200);
+    expect(await legacyRes.json()).toEqual({ ok: true, data: { custom: true, echo: {} } });
   });
 
   it("updates cached agentMcp and mcpRoleProfile dynamically on sap.settings.changed", async () => {
     const projectRoot = makeRoot();
     const goHost = writeMockDaemon(projectRoot);
     const host = makeHost({ projectRoot });
-    const built = makeGoHandler({ host, options: { engine: "go", goHost } });
+    const built = makeGoHandler({ host, options: { goHost } });
     await built.ready();
 
     expect(isSapAdeMcpEnabled()).toBe(true);
@@ -1116,7 +1102,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     ];
 
     const host = makeHost({ projectRoot, threads });
-    const built = makeGoHandler({ host, options: { engine: "go", goHost } });
+    const built = makeGoHandler({ host, options: { goHost } });
     await built.ready();
 
     // 1. Exact web payload for unbound worktree: workspaceRoot path in both params and caller.
@@ -1330,7 +1316,6 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
         const built = makeGoHandler({
           host,
           options: {
-            engine: "go",
             goHost: { executable: realSidecar.executable },
           },
         });
@@ -1459,7 +1444,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     };
     const built = makeGoHandler({
       host,
-      options: { engine: "go", goHost },
+      options: { goHost },
     });
     await built.ready();
     const emitWorkspaceEvent = await subscribed.promise;
@@ -1638,7 +1623,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     };
     const built = makeGoHandler({
       host,
-      options: { engine: "go", goHost },
+      options: { goHost },
     });
     await built.ready();
     const emitWorkspaceEvent = await subscribed.promise;
@@ -1742,8 +1727,7 @@ it.live("forwards all Go host push notifications over /ws/sap-ade", () =>
       Effect.gen(function* () {
         yield* Layer.build(
           HttpRouter.serve(
-            makeSapAdeHttpLayer(undefined, {
-              engine: "go",
+            makeSapAdeHttpLayer({
               goHost,
               wsPingIntervalMs: 60_000,
             }).pipe(
@@ -1918,7 +1902,7 @@ describe("SAP ADE Go host oversized response handling over HTTP", () => {
       maxFrameBytes: 2048,
     };
     const host = makeHost({ projectRoot });
-    const built = makeGoHandler({ host, options: { engine: "go", goHost } });
+    const built = makeGoHandler({ host, options: { goHost } });
     await built.ready();
 
     const oversizedRes = await built.handler(rpcRequest("sap.test.oversizedResponse", {}));

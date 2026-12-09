@@ -2,7 +2,7 @@
   "name": "@sap-ade/core",
   "version": "0.5.0",
   "private": true,
-  "description": "Host-agnostic SAP ABAP worktree, journaled write-confirmation, and agent MCP domain core.",
+  "description": "Go-only SAP ADE domain core (sap-ade-sidecar binaries) and TypeScript host/protocol contracts.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -11,8 +11,7 @@
   },
   "files": [
     "src",
-    "bin",
-    "vendor"
+    "bin"
   ],
   "type": "module",
   "exports": {
@@ -23,14 +22,6 @@
     "./ports": {
       "types": "./src/ports.ts",
       "import": "./src/ports.ts"
-    },
-    "./ui-models": {
-      "types": "./src/ui-models.ts",
-      "import": "./src/ui-models.ts"
-    },
-    "./ui-models/*": {
-      "types": "./vendor/ui-models/*.d.mts",
-      "import": "./vendor/ui-models/*.mjs"
     }
   },
   "scripts": {

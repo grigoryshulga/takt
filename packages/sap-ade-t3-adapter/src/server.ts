@@ -1,23 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Host ports are plain Node boundaries; Effect services wrap them at the HTTP seam.
-import type {
-  CorePathsConfig,
-  SapAdeAgentToolDefinition,
-  SapAdeCoreInstance,
-  SapAdeCoreOptions,
-  SapAdeMcpRoleProfile,
-} from "@sap-ade/core";
-import {
-  createSapAdeCore,
-  loadSapAdeAgentToolCatalog,
-  resolveSapAdeSpillThresholdBytes,
-  spillSapAdeMcpPayload,
-} from "@sap-ade/core";
-import type {
-  AuditSink,
-  RpcCaller,
-  SecretStorePort,
-  StatusBarItemUpdate,
-} from "@sap-ade/core/ports";
+import type { SapAdeAgentToolDefinition, SapAdeMcpRoleProfile } from "@sap-ade/core";
+import { resolveSapAdeSpillThresholdBytes } from "@sap-ade/core";
+import type { RpcCaller, SecretStorePort, StatusBarItemUpdate } from "@sap-ade/core/ports";
 import { AuthOrchestrationOperateScope, type ProjectId, type ThreadId } from "@t3tools/contracts";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -49,11 +33,8 @@ import {
   type SapAdeMcpBridgeDescriptor,
 } from "./mcpSeam.ts";
 import {
-  SAP_ADE_AGENT_TOOLS,
-  filterSapAdeAgentTools,
   filterSapAdeAgentToolsForCatalog,
   isSapAdeToolAllowedInCatalog,
-  isSapAdeToolAllowedInProfile,
   parseSapAdeMcpRoleProfile,
   resolveSapAdeMcpRoleProfile,
 } from "./mcpToolCatalog.ts";
@@ -62,12 +43,6 @@ import {
   type GoHostMcpIdentity,
   type SapAdeGoHostClient,
 } from "./goHostClient.ts";
-import {
-  collectSapBindingsSummary,
-  transportMetaKey,
-  type SapAdeTransportMetaEntry,
-} from "./bindingsSummary.ts";
-import { listTransportsForProfile } from "./profileTransports.ts";
 import { executeReadOnlyProfileRpc, isReadOnlyProfileOverrideMethod } from "./profileReadOnly.ts";
 import {
   classifySapContextBinding,
@@ -95,15 +70,12 @@ import {
   SAP_ADE_HOST_OWNED_RPC_MANIFEST,
   SAP_ADE_REQUIRED_OPERATE_SCOPE,
   createDynamicSapAdeRpcPolicy,
-  createStaticSapAdeRpcPolicy,
   type SapAdeRpcPolicyResolver,
 } from "./rpcPolicy.ts";
 import { resolveSapAdeSidecar, type SapAdeSidecarResolution } from "./sidecarPath.ts";
 import { createSapAdeEditorHostPort, type SapAdeEditorHost } from "./ports/editorHost.ts";
 import { createSapAdeEventBus, redactSapSecrets, type SapAdeEventBus } from "./ports/eventBus.ts";
 import { createSapAdeSecretStore } from "./ports/secretStore.ts";
-import { createSapAdeSettingsPort, type SapAdeSettingsPort } from "./ports/settingsJson.ts";
-import { createSapAdeSqliteStorage, type SapAdeSqliteStorage } from "./ports/storageSqlite.ts";
 import {
   canonicalWorkspacePath,
   createSapAdeWorkspacePort,
@@ -114,31 +86,13 @@ import {
   type SapAdeRpcCallerStoreValue,
   type SapAdeWorkspacePort,
 } from "./ports/workspaceT3.ts";
-import {
-  createSapAdeUiBridge,
-  type SapAdeRpcOutcome,
-  type SapAdeUiBridge,
-} from "./ports/uiBridge.ts";
+import type { SapAdeRpcOutcome } from "./ports/uiBridge.ts";
 
-export const SAP_ADE_VERSION = "0.5.0";
-
-export const SAP_ADE_MCP_INSTRUCTIONS = [
-  "SAP ADE worktree MCP server for the SAP system bound to this Git worktree.",
-  "",
-  "- Call `sap_task_context` first to confirm the bound SAP profile, system/client, and linked transports.",
-  "- Read efficiently: use `sap_outline` or `sap_class_overview` before `sap_read_source`, `sap_table_definition` before `sap_table_data`, and `sap_operations_catalog` before `sap_operation_read` or `sap_operation_propose`.",
-  '- Edit loop (batch-first): `sap_checkout` -> edit local ABAP file -> `sap_format` (`write: true`) -> `sap_check` -> propose. Default to one `sap_propose_publish_batch` approval whenever a task needs a new transport (`createTransport` or step 1 `sap_create_transport` + `"$NEW_TRANSPORT"`) or spans multiple objects/DDIC/class parts/activation; use `sap_request_approval`, `sap_propose_local_changes`, `sap_operation_propose`, or `sap_request_transport` only for isolated single-step proposals.',
-  "- Human-confirmed writes (ADR-0003): SAP mutations are never applied directly. After proposing a change or transport, share `[Review in Diff SAP](sap://diff/<id>)` (or `[Open Approvals](sap://worktree/approvals)`) and stop. Do not poll `*_status` in a loop while waiting for developer confirmation.",
-  "- Read `.agents/skills/sap-worktree/SKILL.md` (the `sap-worktree` skill) for the full workflow, write-tool selection matrix, ABAP 7.02 rules, and `sap://` deep-link syntax.",
-].join("\n");
+export const SAP_ADE_VERSION = "0.8.0";
 
 const decodeJsonBody = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
-const MCP_STRUCTURED_CONTENT_MAX = 256 * 1024;
-const MCP_SPILL_TIMEOUT_MS = 10_000;
 
-export type SapAdeCoreFactory = (options: SapAdeCoreOptions) => SapAdeCoreInstance;
-
-export type SapAdeEngineMode = "js" | "go";
+export type SapAdeEngineMode = "go";
 
 export interface SapAdeGoHostLaunchOverride {
   readonly executable: string;
@@ -151,25 +105,16 @@ export interface SapAdeGoHostLaunchOverride {
 }
 
 export const resolveSapAdeEngineMode = (
-  override?: SapAdeEngineMode | undefined,
-  env?: Readonly<Record<string, string | undefined>>,
-): SapAdeEngineMode => {
-  if (override === "go" || override === "js") return override;
-  if (env?.SAP_ADE_ENGINE?.trim().toLowerCase() === "go") return "go";
-  return "js";
-};
+  _env?: Readonly<Record<string, string | undefined>>,
+): SapAdeEngineMode => "go";
 
 export interface SapAdeHttpLayerOptions {
   /** Tests use a short interval; production keeps the 25 second keepalive. */
   readonly wsPingIntervalMs?: number;
-  /** Optional external AuditSink hooks (e.g. corporate telemetry) forwarded into @sap-ade/core. */
-  readonly auditSinks?: readonly AuditSink[];
   /** Optional default MCP tool role profile (`full`, `read-only`, `abap-author`, `cts-ops`). */
   readonly mcpRoleProfile?: SapAdeMcpRoleProfile | undefined;
   /** Optional MCP context-spilling threshold in bytes (`0` or `false` disables spilling). */
   readonly mcpSpillThresholdBytes?: number | boolean | null | undefined;
-  /** Engine selection override (`go` or `js`; defaults to `SAP_ADE_ENGINE` env or `js`). */
-  readonly engine?: SapAdeEngineMode | undefined;
   /** Launch override for the RFC-0001 Go host process (used by tests and custom binaries). */
   readonly goHost?: SapAdeGoHostLaunchOverride | undefined;
 }
@@ -197,20 +142,16 @@ const deferredEditorEventsStore = new NodeAsyncHooks.AsyncLocalStorage<
 
 export interface SapAdeRuntime {
   readonly engine: SapAdeEngineMode;
-  readonly core?: SapAdeCoreInstance | undefined;
-  readonly goHost?: SapAdeGoHostClient | undefined;
+  readonly goHost: SapAdeGoHostClient;
   readonly rpcPolicy: SapAdeRpcPolicyResolver;
-  readonly mcpTools?: readonly SapAdeAgentToolDefinition[] | undefined;
+  readonly mcpTools: readonly SapAdeAgentToolDefinition[];
   readonly host: SapAdeHostServicesShape;
   readonly bridge: SapAdeMcpBridgeDescriptor;
   readonly bridgeToken: string;
   readonly pubsub: PubSub.PubSub<SapAdePushEvent>;
-  readonly ui: SapAdeUiBridge;
   readonly editor: SapAdeEditorHost;
   readonly events: SapAdeEventBus;
-  readonly settings?: SapAdeSettingsPort | undefined;
   readonly secrets: SecretStorePort;
-  readonly storage?: SapAdeSqliteStorage | undefined;
   readonly projectSettings: SapAdeProjectSettingsStore;
   readonly workspace: SapAdeWorkspacePort;
   readonly sidecar: SapAdeSidecarResolution;
@@ -233,6 +174,18 @@ const chmodQuietly = (path: string, mode: number): void => {
     NodeFS.chmodSync(path, mode);
   } catch {
     // The write mode already applied on a fresh file.
+  }
+};
+
+const readExplicitAgentMcpSetting = (sapDirectory: string): boolean | undefined => {
+  try {
+    const raw = NodeFS.readFileSync(NodePath.join(sapDirectory, "settings.json"), "utf8");
+    const parsed: unknown = JSON.parse(raw);
+    return isPlainRecord(parsed) && typeof parsed.agentMcp === "boolean"
+      ? parsed.agentMcp
+      : undefined;
+  } catch {
+    return undefined;
   }
 };
 
@@ -320,26 +273,9 @@ const makeSecretStore = (host: SapAdeHostServicesShape): SecretStorePort => {
   });
 };
 
-const adapterBinDirFor = (
-  sidecar: SapAdeSidecarResolution,
-  platform: NodeJS.Platform,
-  arch: string,
-  configuredExecutable: string,
-): string | undefined => {
-  if (sidecar.available) {
-    const directory = NodePath.dirname(sidecar.executable);
-    return NodePath.basename(directory) === `${platform}-${arch}`
-      ? NodePath.dirname(directory)
-      : directory;
-  }
-  return configuredExecutable.length > 0 && NodePath.isAbsolute(configuredExecutable)
-    ? NodePath.dirname(configuredExecutable)
-    : undefined;
-};
-
 const resolveRuntimeSpillThreshold = (
   override: number | boolean | null | undefined,
-  settingsValue: number,
+  defaultValue: number,
   env: Readonly<Record<string, string | undefined>>,
 ): number => {
   if (override !== undefined) return resolveSapAdeSpillThresholdBytes(override, {});
@@ -349,7 +285,7 @@ const resolveRuntimeSpillThreshold = (
   ) {
     return resolveSapAdeSpillThresholdBytes(undefined, env);
   }
-  return resolveSapAdeSpillThresholdBytes(settingsValue, {});
+  return resolveSapAdeSpillThresholdBytes(defaultValue, {});
 };
 const numericStatusBarText = (item: StatusBarItemUpdate | undefined): number | undefined => {
   if (item?.text === undefined) return undefined;
@@ -365,9 +301,7 @@ const statusBarItemWorkspaceId = (item: StatusBarItemUpdate): string | undefined
 interface TaskClosePostToJiraDeps {
   readonly host: SapAdeHostServicesShape;
   readonly workspace: SapAdeWorkspacePort;
-  readonly ui: SapAdeUiBridge;
-  readonly storage?: SapAdeSqliteStorage | undefined;
-  readonly goHost?: SapAdeGoHostClient | undefined;
+  readonly goHost: SapAdeGoHostClient;
 }
 
 const handleTaskClosePostToJira = async (
@@ -424,59 +358,27 @@ const handleTaskClosePostToJira = async (
     .update(JSON.stringify(resolvedWorkspaceId))
     .digest("hex");
   let verifiedMarkdown: string | undefined;
-  if (deps.goHost !== undefined) {
-    try {
-      const receiptResponse = await deps.goHost.rpcCall(
-        "sap.taskClose.get",
-        { id: outcomeId },
-        {
-          surface: "panel",
-          contributionId: "sap",
-          workspaceId: resolvedWorkspaceId,
-        },
-        signal,
-      );
-      if (
-        receiptResponse.ok &&
-        isPlainRecord(receiptResponse.data) &&
-        typeof receiptResponse.data.markdown === "string" &&
-        receiptResponse.data.markdown.trim().length > 0
-      ) {
-        verifiedMarkdown = receiptResponse.data.markdown.trim();
-      }
-    } catch {
-      // Treat receipt lookup failure as missing receipt.
-    }
-  } else if (deps.ui.handlers.has("sap.taskClose.get")) {
-    const receiptResult = await deps.ui.invoke(
+  try {
+    const receiptResponse = await deps.goHost.rpcCall(
       "sap.taskClose.get",
       { id: outcomeId },
       {
-        caller: {
-          surface: "panel",
-          contributionId: "sap",
-          workspaceId: resolvedWorkspaceId,
-        },
-        ...(signal === undefined ? {} : { signal }),
+        surface: "panel",
+        contributionId: "sap",
+        workspaceId: resolvedWorkspaceId,
       },
+      signal,
     );
     if (
-      receiptResult.error === undefined &&
-      isPlainRecord(receiptResult.data) &&
-      typeof receiptResult.data.markdown === "string" &&
-      receiptResult.data.markdown.trim().length > 0
+      receiptResponse.ok &&
+      isPlainRecord(receiptResponse.data) &&
+      typeof receiptResponse.data.markdown === "string" &&
+      receiptResponse.data.markdown.trim().length > 0
     ) {
-      verifiedMarkdown = receiptResult.data.markdown.trim();
+      verifiedMarkdown = receiptResponse.data.markdown.trim();
     }
-  } else if (deps.storage !== undefined) {
-    const storedOutcome = await deps.storage.get(`sap-task-outcome-${outcomeId}`);
-    if (
-      isPlainRecord(storedOutcome) &&
-      typeof storedOutcome.markdown === "string" &&
-      storedOutcome.markdown.trim().length > 0
-    ) {
-      verifiedMarkdown = storedOutcome.markdown.trim();
-    }
+  } catch {
+    // Treat receipt lookup failure as missing receipt.
   }
   if (verifiedMarkdown === undefined) {
     return { error: "Для этого worktree нет подтверждённого итога SAP-задачи." };
@@ -506,9 +408,6 @@ const handleTaskClosePostToJira = async (
     };
   }
 };
-
-const workspaceBindingStorageKey = (workspaceId: string): string =>
-  `workspace-${NodeCrypto.createHash("sha256").update(workspaceId).digest("hex")}`;
 
 const resolveProjectIdentity = async (
   host: SapAdeHostServicesShape,
@@ -627,10 +526,7 @@ const handleProjectSettingsSet = async (
 };
 
 interface AutoAttachWorktreeDeps {
-  readonly engine: SapAdeEngineMode;
-  readonly goHost?: SapAdeGoHostClient | undefined;
-  readonly ui: SapAdeUiBridge;
-  readonly storage?: SapAdeSqliteStorage | undefined;
+  readonly goHost: SapAdeGoHostClient;
   readonly workspace: SapAdeWorkspacePort;
   readonly host: SapAdeHostServicesShape;
   readonly projectSettings: SapAdeProjectSettingsStore;
@@ -648,10 +544,7 @@ const sleepMs = (ms: number): Promise<void> =>
   });
 
 const buildAutoAttachDeps = (runtime: SapAdeRuntime): AutoAttachWorktreeDeps => ({
-  engine: runtime.engine,
-  ...(runtime.goHost === undefined ? {} : { goHost: runtime.goHost }),
-  ui: runtime.ui,
-  ...(runtime.storage === undefined ? {} : { storage: runtime.storage }),
+  goHost: runtime.goHost,
   workspace: runtime.workspace,
   host: runtime.host,
   projectSettings: runtime.projectSettings,
@@ -830,110 +723,62 @@ const autoAttachNewWorktree = (
         ...(resolvedThreadId === undefined ? {} : { threadId: resolvedThreadId }),
       };
 
-      if (deps.engine === "go") {
-        if (deps.goHost === undefined) return false;
-        const contextResponse = await runWithSapAdeRpcCaller(
-          {
-            sessionId: "sap-ade-auto-attach",
-            canOperate: false,
-            isMutating: false,
-            caller: {
-              workspaceId: resolvedWorkspaceId,
-              ...(resolvedThreadId === undefined ? {} : { threadId: resolvedThreadId }),
-            },
-          },
-          () =>
-            deps.goHost!.rpcCall(
-              "sap.context",
-              { workspaceId: resolvedWorkspaceId, worktreePath: resolvedWorktreePath },
-              caller,
-            ),
-        );
-        if (!contextResponse.ok) {
-          deps.logWarning("SAP ADE auto-attach skipped: could not inspect worktree binding.", {
+      const contextResponse = await runWithSapAdeRpcCaller(
+        {
+          sessionId: "sap-ade-auto-attach",
+          canOperate: false,
+          isMutating: false,
+          caller: {
             workspaceId: resolvedWorkspaceId,
-            profileId,
-            reason: redactSapSecrets(contextResponse.error),
-          });
-          return false;
-        }
-        const status = classifySapContextBinding(contextResponse.data);
-        if (status === "bound" || status === "detached") {
-          return false;
-        }
-        if (deps.projectSettings.isWorktreeDetached(resolvedWorkspaceId, resolvedWorktreePath)) {
-          return false;
-        }
-        const attachResponse = await runWithSapAdeRpcCaller(
-          {
-            sessionId: "sap-ade-auto-attach",
-            canOperate: true,
-            isMutating: true,
-            caller: {
-              workspaceId: resolvedWorkspaceId,
-              ...(resolvedThreadId === undefined ? {} : { threadId: resolvedThreadId }),
-            },
+            ...(resolvedThreadId === undefined ? {} : { threadId: resolvedThreadId }),
           },
-          () =>
-            deps.goHost!.rpcCall(
-              "sap.attach",
-              { workspaceId: resolvedWorkspaceId, profileId },
-              caller,
-            ),
-        );
-        if (!attachResponse.ok) {
-          deps.logWarning("SAP ADE auto-attach skipped: could not attach default profile.", {
+        },
+        () =>
+          deps.goHost.rpcCall(
+            "sap.context",
+            { workspaceId: resolvedWorkspaceId, worktreePath: resolvedWorktreePath },
+            caller,
+          ),
+      );
+      if (!contextResponse.ok) {
+        deps.logWarning("SAP ADE auto-attach skipped: could not inspect worktree binding.", {
+          workspaceId: resolvedWorkspaceId,
+          profileId,
+          reason: redactSapSecrets(contextResponse.error),
+        });
+        return false;
+      }
+      const status = classifySapContextBinding(contextResponse.data);
+      if (status === "bound" || status === "detached") {
+        return false;
+      }
+      if (deps.projectSettings.isWorktreeDetached(resolvedWorkspaceId, resolvedWorktreePath)) {
+        return false;
+      }
+      const attachResponse = await runWithSapAdeRpcCaller(
+        {
+          sessionId: "sap-ade-auto-attach",
+          canOperate: true,
+          isMutating: true,
+          caller: {
             workspaceId: resolvedWorkspaceId,
-            profileId,
-            reason: redactSapSecrets(attachResponse.error),
-          });
-          return false;
-        }
-      } else {
-        if (deps.storage !== undefined) {
-          const existing = await deps.storage
-            .get(workspaceBindingStorageKey(resolvedWorkspaceId))
-            .catch(() => undefined);
-          if (isPlainRecord(existing)) {
-            if (existing.detached === true) return false;
-            const existingProfile = isPlainRecord(existing.profile) ? existing.profile : null;
-            if (
-              existingProfile !== null &&
-              typeof existingProfile.id === "string" &&
-              existingProfile.id.trim().length > 0
-            ) {
-              return false;
-            }
-          }
-        }
-        if (deps.projectSettings.isWorktreeDetached(resolvedWorkspaceId, resolvedWorktreePath)) {
-          return false;
-        }
-        const attachOutcome = await runWithSapAdeRpcCaller(
-          {
-            sessionId: "sap-ade-auto-attach",
-            canOperate: true,
-            isMutating: true,
-            caller: {
-              workspaceId: resolvedWorkspaceId,
-              ...(resolvedThreadId === undefined ? {} : { threadId: resolvedThreadId }),
-            },
+            ...(resolvedThreadId === undefined ? {} : { threadId: resolvedThreadId }),
           },
-          () =>
-            deps.ui.invoke(
-              "sap.attach",
-              { workspaceId: resolvedWorkspaceId, profileId },
-              { caller },
-            ),
-        );
-        if (attachOutcome.error !== undefined) {
-          deps.logWarning("SAP ADE auto-attach skipped: could not attach default profile.", {
-            workspaceId: resolvedWorkspaceId,
-            profileId,
-            reason: redactSapSecrets(attachOutcome.error),
-          });
-          return false;
-        }
+        },
+        () =>
+          deps.goHost.rpcCall(
+            "sap.attach",
+            { workspaceId: resolvedWorkspaceId, profileId },
+            caller,
+          ),
+      );
+      if (!attachResponse.ok) {
+        deps.logWarning("SAP ADE auto-attach skipped: could not attach default profile.", {
+          workspaceId: resolvedWorkspaceId,
+          profileId,
+          reason: redactSapSecrets(attachResponse.error),
+        });
+        return false;
       }
 
       await materializeSapWorktreeSkill(resolvedWorktreePath).catch((error) => {
@@ -1060,7 +905,6 @@ const autoAttachProjectWorktrees = async (
 };
 
 const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
-  factory: SapAdeCoreFactory,
   options: SapAdeHttpLayerOptions = {},
 ) {
   const host = yield* SapAdeHostServices;
@@ -1071,7 +915,7 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
   const httpServer = yield* Effect.serviceOption(HttpServer.HttpServer);
   const effectContext = yield* Effect.context<never>();
 
-  const engine = resolveSapAdeEngineMode(options.engine, env);
+  const engine = resolveSapAdeEngineMode(env);
   const sapDirectory = NodePath.join(host.stateDir, "sap-ade");
   NodeFS.mkdirSync(sapDirectory, { recursive: true, mode: 0o700 });
 
@@ -1082,6 +926,17 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
       Effect.runForkWith(effectContext)(Effect.logInfo(message, meta));
     },
   });
+
+  const rawEngine = env.SAP_ADE_ENGINE?.trim().toLowerCase();
+  if (rawEngine !== undefined && rawEngine.length > 0 && rawEngine !== "go") {
+    const message =
+      rawEngine === "js"
+        ? "SAP_ADE_ENGINE=js is no longer supported (JS core was removed in v0.8.0); running on the Go engine (sap-ade-sidecar)."
+        : `Unsupported SAP_ADE_ENGINE="${env.SAP_ADE_ENGINE ?? ""}"; SAP ADE runs exclusively on the Go engine (sap-ade-sidecar).`;
+    events.log(message, { level: "warn", configuredEngine: env.SAP_ADE_ENGINE });
+    yield* Effect.logWarning(message, { configuredEngine: env.SAP_ADE_ENGINE });
+  }
+
   const publish = (topic: SapAdePushTopic, payload: Record<string, unknown>) => {
     publishTo(pubsub, topic, payload);
   };
@@ -1093,7 +948,6 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
     }
     publish(topic, payload);
   };
-  const ui = createSapAdeUiBridge({ publish });
   const projectSettings = createSapAdeProjectSettingsStore({
     filePath: NodePath.join(sapDirectory, "project-settings.json"),
   });
@@ -1112,317 +966,183 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
       ? resolveSapAdeMcpRoleProfile(options.mcpRoleProfile)
       : envMcpRoleProfile;
 
-  let core: SapAdeCoreInstance | undefined;
-  let goHost: SapAdeGoHostClient | undefined;
-  let storage: SapAdeSqliteStorage | undefined;
-  let settings: SapAdeSettingsPort | undefined;
-  let sidecar: SapAdeSidecarResolution;
-  let rpcPolicy: SapAdeRpcPolicyResolver;
-  let mcpTools: readonly SapAdeAgentToolDefinition[] | undefined;
   let goMcpRoleProfile: SapAdeMcpRoleProfile | undefined;
   let refreshGoMcpBridge: (() => void) | undefined;
 
-  if (engine === "go") {
-    sidecar =
-      options.goHost !== undefined
-        ? { available: true, executable: options.goHost.executable, source: "configured" }
-        : resolveSapAdeSidecar({
-            platform,
-            arch,
-            env,
-            ...(env.SAP_ADE_SIDECAR_PATH ? { configuredPath: env.SAP_ADE_SIDECAR_PATH } : {}),
-            ...(host.resourcesPath === undefined ? {} : { resourcesPath: host.resourcesPath }),
-          });
-    if (!sidecar.available) {
-      return yield* Effect.die(
-        new Error("SAP_ADE_ENGINE=go requires sap-ade-sidecar, but no executable was found."),
-      );
-    }
-
-    const initialSpillThresholdBytes = resolveRuntimeSpillThreshold(
-      options.mcpSpillThresholdBytes,
-      8192,
-      env,
-    );
-    const goHostOverride = options.goHost;
-    const resolvedExecutable = sidecar.executable;
-
-    goHost = yield* Effect.acquireRelease(
-      Effect.promise(() =>
-        createSapAdeGoHostClient({
-          executable: resolvedExecutable,
-          ...(goHostOverride?.args === undefined ? {} : { args: goHostOverride.args }),
-          stateDir: sapDirectory,
-          hostName: "T3Code",
-          capabilities: {
-            hostStorage: false,
-            hostSettings: false,
-            focusViaCaller: true,
-            openPanel: true,
-            statusBar: true,
-            registerCommands: false,
-          },
-          config: {
-            mcpServerName: "sap-ade",
-            diffDirectory: ".sap-ade-diffs",
-            historyDirectory: ".sap-ade-history",
-            viewDirectory: ".sap-ade-views",
-            contextDirectory: ".sap-ade/context",
-            contextSpillThresholdBytes: initialSpillThresholdBytes,
-            contextSpillMaxFiles: 50,
-            contextSpillMaxAgeMs: 86_400_000,
-            mcpRoleProfile: configuredMcpRoleProfile ?? "full",
-            publicationGitSubdir: "sap-ade-publications",
-            legacyPublicationGitSubdirs: ["orca-sap-publications"],
-            auditLogFile: "audit.jsonl",
-            policyFileName: ".sap-ade-policy.json",
-          },
+  const sidecar: SapAdeSidecarResolution =
+    options.goHost !== undefined
+      ? { available: true, executable: options.goHost.executable, source: "configured" }
+      : resolveSapAdeSidecar({
+          platform,
+          arch,
           env,
-          secrets,
-          workspace,
-          onUiEvent: (topic, payload) => {
-            if (topic === "sap.settings.changed") {
-              if (typeof payload.agentMcp === "boolean") {
-                setSapAdeMcpEnabled(payload.agentMcp);
-              }
-              const nextProfile = parseSapAdeMcpRoleProfile(payload.mcpRoleProfile);
-              if (nextProfile !== null && nextProfile !== goMcpRoleProfile) {
-                goMcpRoleProfile = nextProfile;
-                refreshGoMcpBridge?.();
-              }
-            }
-            publish(topic as SapAdePushTopic, payload);
-          },
-          onUiNotify: (params) => {
-            publish("sap.notification", {
-              title: redactSapSecrets(params.title),
-              ...(params.body !== undefined ? { body: redactSapSecrets(params.body) } : {}),
-              message: redactSapSecrets(params.body ?? params.title),
-              ...(params.tone !== undefined ? { tone: params.tone } : {}),
-            });
-          },
-          onUiStatusBar: ({ items }) => {
-            const workspaceId = items
-              .map(statusBarItemWorkspaceId)
-              .find((value) => value !== undefined);
-            const pendingApprovals = numericStatusBarText(
-              items.find((item) => item.id === "sap-approvals"),
-            );
-            const activeAgentRequests = numericStatusBarText(
-              items.find((item) => item.id === "agent-mcp"),
-            );
-            for (const item of items) {
-              publish("sap.status.changed", {
-                ...(workspaceId === undefined ? {} : { workspaceId }),
-                ...(pendingApprovals === undefined ? {} : { pendingApprovals }),
-                ...(activeAgentRequests === undefined ? {} : { activeAgentRequests }),
-                id: item.id,
-                visible: item.visible,
-                item,
-              });
-            }
-          },
-          onUiOpenPanel: (params) => {
-            publish("sap.panel.open", {
-              panel: params.panel,
-              openedAt: nowMs(),
-              ...(params.workspaceId !== undefined ? { workspaceId: params.workspaceId } : {}),
-              ...(params.threadId !== undefined ? { threadId: params.threadId } : {}),
-            });
-          },
-          onEditorOpenLocalFile: (params) => {
-            publish("sap.openLocalFile", {
-              workspaceId: params.workspaceId,
-              relativePath: params.relativePath,
-              ...(params.readonly !== undefined ? { readonly: params.readonly } : {}),
-            });
-          },
-          onEditorOpenSapView: (params) =>
-            editor
-              .openSapView({
-                workspaceId: params.workspaceId,
-                viewKind: params.viewKind,
-                snapshotPath: params.snapshotPath,
-                ...(params.viewId === undefined ? {} : { viewId: params.viewId }),
-                ...(params.token === undefined ? {} : { token: params.token }),
-                ...(params.document === undefined ? {} : { document: params.document }),
-              })
-              .then((res) => {
-                if (!res.opened) {
-                  publishEditorEvent("sap.view.opened", {
-                    workspaceId: params.workspaceId,
-                    viewKind: params.viewKind,
-                    viewId: params.viewId ?? params.token ?? "",
-                    token: params.token ?? null,
-                    snapshotPath: params.snapshotPath,
-                    document: params.document ?? null,
-                  });
-                }
-              }),
-          onHostLog: (params) => {
-            events.log(params.message, { level: params.level, ...params.meta });
-          },
-          onStderr: (line) => {
-            events.log(`sap-ade-sidecar stderr: ${line}`, { level: "warn" });
-          },
-          ...(goHostOverride?.maxFrameBytes === undefined
-            ? {}
-            : { maxFrameBytes: goHostOverride.maxFrameBytes }),
-          ...(goHostOverride?.initializeTimeoutMs === undefined
-            ? {}
-            : { initializeTimeoutMs: goHostOverride.initializeTimeoutMs }),
-          ...(goHostOverride?.requestTimeoutMs === undefined
-            ? {}
-            : { requestTimeoutMs: goHostOverride.requestTimeoutMs }),
-          ...(goHostOverride?.shutdownGraceMs === undefined
-            ? {}
-            : { shutdownGraceMs: goHostOverride.shutdownGraceMs }),
-          ...(goHostOverride?.cancelGraceMs === undefined
-            ? {}
-            : { cancelGraceMs: goHostOverride.cancelGraceMs }),
-        }),
-      ),
-      (client) => Effect.promise(() => client.shutdown()),
-    );
-
-    const activeGoHost = goHost;
-    const initialGoSettings = yield* Effect.promise(() =>
-      activeGoHost.settingsGetAll().catch(() => ({}) as Record<string, unknown>),
-    );
-    setSapAdeMcpEnabled(
-      typeof initialGoSettings.agentMcp === "boolean" ? initialGoSettings.agentMcp : true,
-    );
-    goMcpRoleProfile = parseSapAdeMcpRoleProfile(initialGoSettings.mcpRoleProfile) ?? "full";
-    rpcPolicy = createDynamicSapAdeRpcPolicy(
-      activeGoHost.rpcManifest,
-      SAP_ADE_HOST_OWNED_RPC_MANIFEST,
-    );
-    mcpTools = activeGoHost.mcpTools;
-  } else {
-    storage = yield* Effect.acquireRelease(
-      Effect.sync(() =>
-        createSapAdeSqliteStorage({ dbPath: NodePath.join(sapDirectory, "state.sqlite") }),
-      ),
-      (value) =>
-        Effect.sync(() => {
-          value.close();
-        }),
-    );
-    settings = createSapAdeSettingsPort({
-      settingsPath: NodePath.join(sapDirectory, "settings.json"),
-    });
-
-    setSapAdeMcpEnabled(settings.values.agentMcp);
-    const activeSettings = settings;
-    const unsubscribeSettings = activeSettings.onDidChange(({ key }) => {
-      if (key === "agentMcp") setSapAdeMcpEnabled(activeSettings.values.agentMcp);
-    });
-    yield* Effect.acquireRelease(Effect.succeed(unsubscribeSettings), (unsubscribe) =>
-      Effect.sync(() => {
-        unsubscribe();
-      }),
-    );
-
-    sidecar = resolveSapAdeSidecar({
-      platform,
-      arch,
-      env,
-      configuredPath: activeSettings.values.executable,
-      ...(host.resourcesPath === undefined ? {} : { resourcesPath: host.resourcesPath }),
-    });
-    const adapterBinDir = adapterBinDirFor(
-      sidecar,
-      platform,
-      arch,
-      activeSettings.values.executable,
-    );
-    const initialSpillThresholdBytes = resolveRuntimeSpillThreshold(
-      options.mcpSpillThresholdBytes,
-      activeSettings.values.mcpSpillThresholdBytes,
-      env,
-    );
-    const coreConfig: Partial<CorePathsConfig> = {
-      ...(adapterBinDir === undefined ? {} : { adapterBinDir }),
-      mcpRoleProfile: configuredMcpRoleProfile ?? activeSettings.values.mcpRoleProfile,
-      contextSpillThresholdBytes: initialSpillThresholdBytes,
-    };
-
-    const activeStorage = storage;
-    core = yield* Effect.acquireRelease(
-      Effect.gen(function* () {
-        const created = factory({
-          ports: {
-            storage: activeStorage,
-            secrets,
-            settings: activeSettings,
-            workspace,
-            ui: ui.port,
-            events,
-            editor,
-          },
-          config: coreConfig,
-          ...(options.auditSinks === undefined ? {} : { auditSinks: options.auditSinks }),
+          ...(env.SAP_ADE_SIDECAR_PATH ? { configuredPath: env.SAP_ADE_SIDECAR_PATH } : {}),
+          ...(host.resourcesPath === undefined ? {} : { resourcesPath: host.resourcesPath }),
         });
-        yield* Effect.promise(() => Promise.resolve(created.ready));
-        return created;
-      }),
-      (created) => Effect.promise(() => created.dispose()),
+  if (!sidecar.available) {
+    return yield* Effect.die(
+      new Error("SAP ADE requires sap-ade-sidecar, but no executable was found."),
     );
-
-    if (!ui.handlers.has("sap.diff.readSnapshot")) {
-      ui.port.handleRpc("sap.diff.readSnapshot", async (input) => {
-        const params = isPlainRecord(input) ? input : {};
-        const workspaceId = typeof params.workspaceId === "string" ? params.workspaceId : undefined;
-        const reference =
-          typeof params.token === "string"
-            ? params.token
-            : typeof params.viewId === "string"
-              ? params.viewId
-              : undefined;
-        if (workspaceId === undefined || reference === undefined) {
-          return { error: "A workspace and snapshot token are required." };
-        }
-        const record = editor.findView(workspaceId, reference);
-        if (record === undefined) {
-          return { error: "The SAP ADE snapshot is no longer open." };
-        }
-        return {
-          data: {
-            rawText: record.rawText,
-            contentBytes: record.contentBytes,
-            contentDigest: record.contentDigest,
-            document: record.document,
-          },
-        };
-      });
-    }
-
-    if (!ui.handlers.has("sap.bindings.summary")) {
-      ui.port.handleRpc("sap.bindings.summary", async () => {
-        const data = await collectSapBindingsSummary({
-          workspace,
-          settings: activeSettings,
-          storage: activeStorage,
-        });
-        return { data };
-      });
-    }
-
-    if (!ui.handlers.has("sap.taskClose.postToJira")) {
-      ui.port.handleRpc("sap.taskClose.postToJira", async (input, ctx) =>
-        handleTaskClosePostToJira(
-          { host, workspace, ui, storage: activeStorage },
-          input,
-          ctx.signal,
-        ),
-      );
-    }
-
-    rpcPolicy = createStaticSapAdeRpcPolicy();
   }
 
-  const activeGoHostForEvents = goHost;
-  const activeStorageForEvents = storage;
+  const initialSpillThresholdBytes = resolveRuntimeSpillThreshold(
+    options.mcpSpillThresholdBytes,
+    8192,
+    env,
+  );
+  const goHostOverride = options.goHost;
+  const resolvedExecutable = sidecar.executable;
+
+  const goHost = yield* Effect.acquireRelease(
+    Effect.promise(() =>
+      createSapAdeGoHostClient({
+        executable: resolvedExecutable,
+        ...(goHostOverride?.args === undefined ? {} : { args: goHostOverride.args }),
+        stateDir: sapDirectory,
+        hostName: "T3Code",
+        capabilities: {
+          hostStorage: false,
+          hostSettings: false,
+          focusViaCaller: true,
+          openPanel: true,
+          statusBar: true,
+          registerCommands: false,
+        },
+        config: {
+          mcpServerName: "sap-ade",
+          diffDirectory: ".sap-ade-diffs",
+          historyDirectory: ".sap-ade-history",
+          viewDirectory: ".sap-ade-views",
+          contextDirectory: ".sap-ade/context",
+          contextSpillThresholdBytes: initialSpillThresholdBytes,
+          contextSpillMaxFiles: 50,
+          contextSpillMaxAgeMs: 86_400_000,
+          mcpRoleProfile: configuredMcpRoleProfile ?? "full",
+          publicationGitSubdir: "sap-ade-publications",
+          legacyPublicationGitSubdirs: ["orca-sap-publications"],
+          auditLogFile: "audit.jsonl",
+          policyFileName: ".sap-ade-policy.json",
+        },
+        env,
+        secrets,
+        workspace,
+        onUiEvent: (topic, payload) => {
+          if (topic === "sap.settings.changed") {
+            if (typeof payload.agentMcp === "boolean") {
+              setSapAdeMcpEnabled(payload.agentMcp);
+            }
+            const nextProfile = parseSapAdeMcpRoleProfile(payload.mcpRoleProfile);
+            if (nextProfile !== null && nextProfile !== goMcpRoleProfile) {
+              goMcpRoleProfile = nextProfile;
+              refreshGoMcpBridge?.();
+            }
+          }
+          publish(topic as SapAdePushTopic, payload);
+        },
+        onUiNotify: (params) => {
+          publish("sap.notification", {
+            title: redactSapSecrets(params.title),
+            ...(params.body !== undefined ? { body: redactSapSecrets(params.body) } : {}),
+            message: redactSapSecrets(params.body ?? params.title),
+            ...(params.tone !== undefined ? { tone: params.tone } : {}),
+          });
+        },
+        onUiStatusBar: ({ items }) => {
+          const workspaceId = items
+            .map(statusBarItemWorkspaceId)
+            .find((value) => value !== undefined);
+          const pendingApprovals = numericStatusBarText(
+            items.find((item) => item.id === "sap-approvals"),
+          );
+          const activeAgentRequests = numericStatusBarText(
+            items.find((item) => item.id === "agent-mcp"),
+          );
+          for (const item of items) {
+            publish("sap.status.changed", {
+              ...(workspaceId === undefined ? {} : { workspaceId }),
+              ...(pendingApprovals === undefined ? {} : { pendingApprovals }),
+              ...(activeAgentRequests === undefined ? {} : { activeAgentRequests }),
+              id: item.id,
+              visible: item.visible,
+              item,
+            });
+          }
+        },
+        onUiOpenPanel: (params) => {
+          publish("sap.panel.open", {
+            panel: params.panel,
+            openedAt: nowMs(),
+            ...(params.workspaceId !== undefined ? { workspaceId: params.workspaceId } : {}),
+            ...(params.threadId !== undefined ? { threadId: params.threadId } : {}),
+          });
+        },
+        onEditorOpenLocalFile: (params) => {
+          publish("sap.openLocalFile", {
+            workspaceId: params.workspaceId,
+            relativePath: params.relativePath,
+            ...(params.readonly !== undefined ? { readonly: params.readonly } : {}),
+          });
+        },
+        onEditorOpenSapView: (params) =>
+          editor
+            .openSapView({
+              workspaceId: params.workspaceId,
+              viewKind: params.viewKind,
+              snapshotPath: params.snapshotPath,
+              ...(params.viewId === undefined ? {} : { viewId: params.viewId }),
+              ...(params.token === undefined ? {} : { token: params.token }),
+              ...(params.document === undefined ? {} : { document: params.document }),
+            })
+            .then((res) => {
+              if (!res.opened) {
+                publishEditorEvent("sap.view.opened", {
+                  workspaceId: params.workspaceId,
+                  viewKind: params.viewKind,
+                  viewId: params.viewId ?? params.token ?? "",
+                  token: params.token ?? null,
+                  snapshotPath: params.snapshotPath,
+                  document: params.document ?? null,
+                });
+              }
+            }),
+        onHostLog: (params) => {
+          events.log(params.message, { level: params.level, ...params.meta });
+        },
+        onStderr: (line) => {
+          events.log(`sap-ade-sidecar stderr: ${line}`, { level: "warn" });
+        },
+        ...(goHostOverride?.maxFrameBytes === undefined
+          ? {}
+          : { maxFrameBytes: goHostOverride.maxFrameBytes }),
+        ...(goHostOverride?.initializeTimeoutMs === undefined
+          ? {}
+          : { initializeTimeoutMs: goHostOverride.initializeTimeoutMs }),
+        ...(goHostOverride?.requestTimeoutMs === undefined
+          ? {}
+          : { requestTimeoutMs: goHostOverride.requestTimeoutMs }),
+        ...(goHostOverride?.shutdownGraceMs === undefined
+          ? {}
+          : { shutdownGraceMs: goHostOverride.shutdownGraceMs }),
+        ...(goHostOverride?.cancelGraceMs === undefined
+          ? {}
+          : { cancelGraceMs: goHostOverride.cancelGraceMs }),
+      }),
+    ),
+    (client) => Effect.promise(() => client.shutdown()),
+  );
+
+  const initialGoSettings = yield* Effect.promise(() =>
+    goHost.settingsGetAll().catch(() => ({}) as Record<string, unknown>),
+  );
+  // Go sidecar defaults agentMcp to false when unset on disk; T3 Code enables it unless explicitly disabled.
+  setSapAdeMcpEnabled(readExplicitAgentMcpSetting(sapDirectory) ?? true);
+  goMcpRoleProfile = parseSapAdeMcpRoleProfile(initialGoSettings.mcpRoleProfile) ?? "full";
+  const rpcPolicy = createDynamicSapAdeRpcPolicy(
+    goHost.rpcManifest,
+    SAP_ADE_HOST_OWNED_RPC_MANIFEST,
+  );
+  const mcpTools = goHost.mcpTools;
+
   const autoAttachInFlight = new Map<string, Promise<boolean>>();
   const logAutoAttachWarning = (message: string, meta?: Record<string, unknown>): void => {
     events.log(message, { level: "warn", ...meta });
@@ -1440,18 +1160,11 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
       });
       if (event.type === "workspace.changed") {
         workspace.emitWorkspaceChanged(workspaceId === undefined ? undefined : { workspaceId });
-        if (activeGoHostForEvents !== undefined) {
-          activeGoHostForEvents.notifyWorkspaceChanged(
-            workspaceId === undefined ? {} : { workspaceId },
-          );
-        }
+        goHost.notifyWorkspaceChanged(workspaceId === undefined ? {} : { workspaceId });
         if (worktreePath !== undefined && workspaceId !== undefined) {
           void autoAttachNewWorktree(
             {
-              engine,
-              ...(activeGoHostForEvents === undefined ? {} : { goHost: activeGoHostForEvents }),
-              ui,
-              ...(activeStorageForEvents === undefined ? {} : { storage: activeStorageForEvents }),
+              goHost,
               workspace,
               host,
               projectSettings,
@@ -1467,38 +1180,6 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
             },
           );
         }
-        if (activeGoHostForEvents !== undefined) {
-          return;
-        }
-        if (
-          activeStorageForEvents !== undefined &&
-          event.threadId !== undefined &&
-          worktreePath !== undefined &&
-          workspaceId !== undefined &&
-          host.linkTransportJiraIssue !== undefined
-        ) {
-          const linkIssue = host.linkTransportJiraIssue;
-          const threadId = event.threadId as ThreadId;
-          void activeStorageForEvents
-            .get(transportMetaKey(workspaceId))
-            .then(async (meta) => {
-              if (!isPlainRecord(meta)) return;
-              for (const [trkorr, entry] of Object.entries(meta)) {
-                if (!isPlainRecord(entry) || typeof entry.description !== "string") continue;
-                const description = entry.description.trim();
-                if (description.length === 0) continue;
-                await Effect.runPromiseWith(effectContext)(
-                  linkIssue({
-                    threadId,
-                    worktreePath,
-                    transportNumber: trkorr,
-                    transportText: description,
-                  }),
-                ).catch(() => null);
-              }
-            })
-            .catch(() => undefined);
-        }
         return;
       }
       if (workspaceId !== undefined || worktreePath !== undefined) {
@@ -1511,14 +1192,12 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
       if (workspaceId !== undefined) removed.workspaceId = workspaceId;
       if (event.threadId !== undefined) removed.workspaceListId = event.threadId;
       workspace.emitWorkspaceRemoved(removed);
-      if (activeGoHostForEvents !== undefined) {
-        activeGoHostForEvents.notifyWorkspaceRemoved(removed);
-      }
+      goHost.notifyWorkspaceRemoved(removed);
     })
     .pipe(Effect.forkScoped);
 
   const effectiveRoleProfile = (): SapAdeMcpRoleProfile =>
-    configuredMcpRoleProfile ?? settings?.values.mcpRoleProfile ?? goMcpRoleProfile ?? "full";
+    configuredMcpRoleProfile ?? goMcpRoleProfile ?? "full";
 
   const bridgeToken = NodeCrypto.randomBytes(32).toString("base64url");
   const bridgeScriptPath = NodePath.join(sapDirectory, SAP_ADE_MCP_STDIO_BRIDGE_FILE_NAME);
@@ -1546,44 +1225,32 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
     };
   };
   const bridge: SapAdeMcpBridgeDescriptor = buildBridge();
-  const settingsForBridge = settings;
   yield* Effect.acquireRelease(
     Effect.sync(() => {
       registerActiveSapAdeMcpBridge(bridge);
-      if (engine === "go") {
-        refreshGoMcpBridge = () => {
-          registerActiveSapAdeMcpBridge(buildBridge());
-        };
-      }
-      if (settingsForBridge === undefined) return undefined;
-      return settingsForBridge.onDidChange(({ key }) => {
-        if (key === "mcpRoleProfile") registerActiveSapAdeMcpBridge(buildBridge());
-      });
+      refreshGoMcpBridge = () => {
+        registerActiveSapAdeMcpBridge(buildBridge());
+      };
     }),
-    (unsubscribeProfile) =>
+    () =>
       Effect.sync(() => {
         refreshGoMcpBridge = undefined;
-        unsubscribeProfile?.();
         registerActiveSapAdeMcpBridge(undefined);
       }),
   );
 
   const runtime: SapAdeRuntime = {
     engine,
-    ...(core === undefined ? {} : { core }),
-    ...(goHost === undefined ? {} : { goHost }),
+    goHost,
     rpcPolicy,
-    ...(mcpTools === undefined ? {} : { mcpTools }),
+    mcpTools,
     host,
     bridge,
     bridgeToken,
     pubsub,
-    ui,
     editor,
     events,
-    ...(settings === undefined ? {} : { settings }),
     secrets,
-    ...(storage === undefined ? {} : { storage }),
     projectSettings,
     workspace,
     sidecar,
@@ -1793,26 +1460,6 @@ const resolveLinkedIssues = async (
   return [];
 };
 
-const persistTransportMeta = async (
-  runtime: SapAdeRuntime,
-  workspaceId: string,
-  trkorr: string,
-  entry: SapAdeTransportMetaEntry,
-): Promise<void> => {
-  if (runtime.storage === undefined) return;
-  const key = transportMetaKey(workspaceId);
-  const existing = await runtime.storage.get(key).catch(() => undefined);
-  const record: Record<string, unknown> = isPlainRecord(existing) ? { ...existing } : {};
-  const prior = isPlainRecord(record[trkorr]) ? record[trkorr] : {};
-  record[trkorr] = {
-    ...prior,
-    ...(entry.description !== undefined ? { description: entry.description } : {}),
-    ...(entry.status !== undefined ? { status: entry.status } : {}),
-    ...(entry.objectCount !== undefined ? { objectCount: entry.objectCount } : {}),
-  };
-  await runtime.storage.set(key, record).catch(() => undefined);
-};
-
 const normalizeGoRpcInput = async (
   runtime: SapAdeRuntime,
   method: string,
@@ -1893,8 +1540,6 @@ const executeCoreRpc = async (
     try {
       const data = await executeReadOnlyProfileRpc(
         {
-          settings: runtime.settings,
-          storage: runtime.storage,
           goHost: runtime.goHost,
           secrets: runtime.secrets,
           sidecar: runtime.sidecar,
@@ -1916,81 +1561,39 @@ const executeCoreRpc = async (
     }
   }
 
-  if (runtime.engine === "go" && runtime.goHost !== undefined) {
-    if (method === "sap.taskClose.postToJira") {
-      return await handleTaskClosePostToJira(
-        {
-          host: runtime.host,
-          workspace: runtime.workspace,
-          ui: runtime.ui,
-          goHost: runtime.goHost,
-        },
-        rawParams,
-        signal,
-      );
-    }
-    const { caller: goCaller, params: goParams } = await normalizeGoRpcInput(
-      runtime,
-      method,
+  if (method === "sap.taskClose.postToJira") {
+    return await handleTaskClosePostToJira(
+      {
+        host: runtime.host,
+        workspace: runtime.workspace,
+        goHost: runtime.goHost,
+      },
       rawParams,
-      caller,
+      signal,
     );
-    try {
-      const response = await runtime.goHost.rpcCall(method, goParams, goCaller, signal);
-      return response.ok
-        ? { data: response.data }
-        : {
-            error: redactSapSecrets(response.error),
-            ...(response.reviewState === undefined ? {} : { reviewState: response.reviewState }),
-          };
-    } catch (error) {
-      return {
-        error: redactSapSecrets(
-          error instanceof Error ? error.message : "SAP ADE Go host request failed.",
-        ),
-      };
-    }
   }
 
-  if (
-    method === "sap.transportOptions" &&
-    runtime.settings !== undefined &&
-    runtime.storage !== undefined
-  ) {
-    const profileId = typeof params.profileId === "string" ? params.profileId.trim() : "";
-    const workspaceId = typeof params.workspaceId === "string" ? params.workspaceId.trim() : "";
-    if (profileId.length > 0 && workspaceId.length === 0) {
-      const status =
-        params.status === "R"
-          ? "R"
-          : params.status === "D" || params.status === undefined
-            ? "D"
-            : null;
-      if (status === null) {
-        return { error: "Выберите статус транспорта." };
-      }
-      try {
-        const data = await listTransportsForProfile(
-          {
-            settings: runtime.settings,
-            storage: runtime.storage,
-            secrets: runtime.secrets,
-            sidecar: runtime.sidecar,
-          },
-          { profileId, status, signal },
-        );
-        return { data };
-      } catch (error) {
-        return {
-          error: redactSapSecrets(
-            error instanceof Error ? error.message : "Не удалось загрузить список транспортов SAP.",
-          ),
+  const { caller: goCaller, params: goParams } = await normalizeGoRpcInput(
+    runtime,
+    method,
+    rawParams,
+    caller,
+  );
+  try {
+    const response = await runtime.goHost.rpcCall(method, goParams, goCaller, signal);
+    return response.ok
+      ? { data: response.data }
+      : {
+          error: redactSapSecrets(response.error),
+          ...(response.reviewState === undefined ? {} : { reviewState: response.reviewState }),
         };
-      }
-    }
+  } catch (error) {
+    return {
+      error: redactSapSecrets(
+        error instanceof Error ? error.message : "SAP ADE Go host request failed.",
+      ),
+    };
   }
-
-  return await runtime.ui.invoke(method, rawParams, { caller, signal });
 };
 
 const invokeSapAdeRpc = async (
@@ -2014,7 +1617,7 @@ const invokeSapAdeRpc = async (
 
   if (outcome.error !== undefined) return outcome;
 
-  if (runtime.engine === "go" && method === "sap.settingsSetAgentMcp") {
+  if (method === "sap.settingsSetAgentMcp") {
     const data = isPlainRecord(outcome.data) ? outcome.data : undefined;
     const enabled =
       typeof params.enabled === "boolean"
@@ -2225,29 +1828,11 @@ const invokeSapAdeRpc = async (
           : typeof params.text === "string"
             ? params.text
             : "";
-    const status: "D" | "R" | "unknown" =
-      data.status === "R" ? "R" : data.status === "unknown" ? "unknown" : "D";
-    const objectCount =
-      typeof data.total === "number" && Number.isFinite(data.total)
-        ? Math.max(0, Math.trunc(data.total))
-        : typeof data.objectCount === "number" && Number.isFinite(data.objectCount)
-          ? Math.max(0, Math.trunc(data.objectCount))
-          : Array.isArray(data.objects)
-            ? data.objects.length
-            : 0;
     const wsId =
       (typeof params.workspaceId === "string" ? params.workspaceId : undefined) ??
       (typeof data.workspaceId === "string" ? data.workspaceId : undefined) ??
       caller.workspaceId;
     const ws = await resolveWorkspaceRef(runtime, wsId);
-    const resolvedWorkspaceId = ws?.id ?? wsId;
-    if (resolvedWorkspaceId !== undefined && trkorr.length > 0) {
-      await persistTransportMeta(runtime, resolvedWorkspaceId, trkorr, {
-        description: transportText,
-        status,
-        objectCount,
-      });
-    }
     if (
       runtime.host.linkTransportJiraIssue !== undefined &&
       trkorr.length > 0 &&
@@ -2520,55 +2105,17 @@ interface SapAdeJsonRpcMessage {
   readonly params?: unknown;
 }
 
-const jsonRpcResult = (id: string | number | null | undefined, result: unknown) => ({
-  jsonrpc: "2.0",
-  id: id ?? null,
-  result,
-});
-
 const jsonRpcError = (id: string | number | null | undefined, code: number, message: string) => ({
   jsonrpc: "2.0",
   id: id ?? null,
   error: { code, message },
 });
 
-const mcpResultContent = (value: unknown, isError = false): Record<string, unknown> => {
-  const text = typeof value === "string" ? value : JSON.stringify(value ?? null);
-  if (isError) return { content: [{ type: "text", text }], isError: true };
-  const structured =
-    text.length > MCP_STRUCTURED_CONTENT_MAX
-      ? undefined
-      : value !== null && typeof value === "object" && !Array.isArray(value)
-        ? value
-        : { data: value ?? null };
-  return {
-    content: [{ type: "text", text }],
-    ...(structured === undefined ? {} : { structuredContent: structured }),
-  };
-};
-
-const resolveMcpToolCatalog = async (
-  core: SapAdeCoreInstance,
-  scope: unknown,
-  roleProfile: SapAdeMcpRoleProfile,
-): Promise<ReadonlyArray<{ readonly name: string }>> => {
-  if (core.agentMcp.listTools !== undefined) {
-    const tools = await core.agentMcp.listTools(roleProfile === "full" ? scope : { roleProfile });
-    if (tools.length > 0) return tools as ReadonlyArray<{ readonly name: string }>;
-  }
-  const vendorTools = await loadSapAdeAgentToolCatalog(roleProfile).catch(() => null);
-  return vendorTools !== null && vendorTools.length > 0 ? vendorTools : SAP_ADE_AGENT_TOOLS;
-};
-
 const resolveRequestMcpRoleProfile = (
   runtime: SapAdeRuntime,
   identity: SapAdeMcpIdentity,
 ): SapAdeMcpRoleProfile =>
-  identity.roleProfile ??
-  runtime.mcpRoleProfile ??
-  runtime.settings?.values.mcpRoleProfile ??
-  runtime.goMcpRoleProfile ??
-  "full";
+  identity.roleProfile ?? runtime.mcpRoleProfile ?? runtime.goMcpRoleProfile ?? "full";
 
 const dispatchMcp = async (
   runtime: SapAdeRuntime,
@@ -2583,154 +2130,56 @@ const dispatchMcp = async (
 
   const activeProfile = resolveRequestMcpRoleProfile(runtime, identity);
 
-  if (runtime.engine === "go" && runtime.goHost !== undefined) {
-    if (message.method === "tools/call" && activeProfile !== "full") {
-      const params = isPlainRecord(message.params) ? message.params : {};
-      if (typeof params.name !== "string") {
-        return isNotification
-          ? null
-          : jsonRpcError(message.id, -32602, "tools/call requires a tool name.");
-      }
-      if (!isSapAdeToolAllowedInCatalog(params.name, runtime.mcpTools ?? [], activeProfile)) {
-        return isNotification
-          ? null
-          : jsonRpcError(
-              message.id,
-              -32602,
-              `Tool "${params.name}" is not available in the "${activeProfile}" MCP profile.`,
-            );
-      }
+  if (message.method === "tools/call" && activeProfile !== "full") {
+    const params = isPlainRecord(message.params) ? message.params : {};
+    if (typeof params.name !== "string") {
+      return isNotification
+        ? null
+        : jsonRpcError(message.id, -32602, "tools/call requires a tool name.");
     }
-    const mcpIdentity: GoHostMcpIdentity = {
-      worktreeRoot: identity.worktreeRoot,
-      ...(identity.threadId === undefined ? {} : { threadId: identity.threadId }),
-      ...(activeProfile === "full" ? {} : { roleProfile: activeProfile }),
-    };
-    const result = await runtime.goHost.mcpRequest(
-      mcpIdentity,
-      message as Record<string, unknown>,
-      cancellationSignal,
-    );
-    if (result.response === null || result.response === undefined) {
-      return null;
+    if (!isSapAdeToolAllowedInCatalog(params.name, runtime.mcpTools, activeProfile)) {
+      return isNotification
+        ? null
+        : jsonRpcError(
+            message.id,
+            -32602,
+            `Tool "${params.name}" is not available in the "${activeProfile}" MCP profile.`,
+          );
     }
-    if (
-      message.method === "tools/list" &&
-      activeProfile !== "full" &&
-      isPlainRecord(result.response) &&
-      isPlainRecord(result.response.result) &&
-      Array.isArray(result.response.result.tools)
-    ) {
-      const tools = result.response.result.tools.filter(
-        (entry): entry is SapAdeAgentToolDefinition =>
-          isPlainRecord(entry) && typeof entry.name === "string",
-      );
-      return {
-        ...result.response,
-        result: {
-          ...result.response.result,
-          tools: filterSapAdeAgentToolsForCatalog(tools, activeProfile),
-        },
-      };
-    }
-    return result.response;
   }
-
-  if (isNotification) return null;
-
-  const core = runtime.core;
-  const settings = runtime.settings;
-  if (core === undefined || settings === undefined) {
-    return jsonRpcError(message.id, -32603, "SAP ADE runtime is not initialized.");
-  }
-
-  const scope = await core.agentMcp.open(
-    identity.worktreeRoot,
-    identity.threadId === undefined ? undefined : { threadId: identity.threadId },
-  );
-  const timeoutMs = await core.agentMcp.timeoutMs(scope);
-  const signal =
-    Number.isFinite(timeoutMs) && timeoutMs > 0
-      ? AbortSignal.any([cancellationSignal, AbortSignal.timeout(Math.floor(timeoutMs))])
-      : cancellationSignal;
-  const coreWithJsonRpc = core as SapAdeCoreInstance & {
-    readonly agentMcp?: {
-      readonly handleJsonRpc?: (
-        scope: unknown,
-        message: SapAdeJsonRpcMessage,
-        signal: AbortSignal,
-      ) => Promise<unknown>;
-    };
+  const mcpIdentity: GoHostMcpIdentity = {
+    worktreeRoot: identity.worktreeRoot,
+    ...(identity.threadId === undefined ? {} : { threadId: identity.threadId }),
+    ...(activeProfile === "full" ? {} : { roleProfile: activeProfile }),
   };
-  if (coreWithJsonRpc.agentMcp?.handleJsonRpc !== undefined) {
-    return coreWithJsonRpc.agentMcp.handleJsonRpc(scope, message, signal);
+  const result = await runtime.goHost.mcpRequest(
+    mcpIdentity,
+    message as Record<string, unknown>,
+    cancellationSignal,
+  );
+  if (result.response === null || result.response === undefined) {
+    return null;
   }
-
-  switch (message.method) {
-    case "initialize": {
-      const params = (message.params ?? {}) as { readonly protocolVersion?: unknown };
-      return jsonRpcResult(message.id, {
-        protocolVersion:
-          typeof params.protocolVersion === "string" ? params.protocolVersion : "2025-06-18",
-        capabilities: { tools: {} },
-        serverInfo: { name: "sap-ade", version: SAP_ADE_VERSION },
-        instructions: SAP_ADE_MCP_INSTRUCTIONS,
-      });
-    }
-    case "ping":
-      return jsonRpcResult(message.id, {});
-    case "tools/list": {
-      const tools = await resolveMcpToolCatalog(core, scope, activeProfile);
-      return jsonRpcResult(message.id, { tools: filterSapAdeAgentTools(tools, activeProfile) });
-    }
-    case "tools/call": {
-      const params = (message.params ?? {}) as {
-        readonly name?: unknown;
-        readonly arguments?: unknown;
-      };
-      if (typeof params.name !== "string") {
-        return jsonRpcError(message.id, -32602, "tools/call requires a tool name.");
-      }
-      if (activeProfile !== "full" && !isSapAdeToolAllowedInProfile(params.name, activeProfile)) {
-        return jsonRpcError(
-          message.id,
-          -32602,
-          `Tool "${params.name}" is not available in the "${activeProfile}" MCP profile.`,
-        );
-      }
-      const input = isPlainRecord(params.arguments) ? params.arguments : {};
-      try {
-        const rawValue = await core.agentMcp.call(scope, params.name, input, signal);
-        const thresholdBytes = resolveRuntimeSpillThreshold(
-          runtime.mcpSpillThresholdBytes,
-          settings.values.mcpSpillThresholdBytes,
-          runtime.env,
-        );
-        // Spilling runs local git/filesystem I/O after the SAP tool already succeeded;
-        // give it its own bounded timeout instead of sharing the spent tool-call deadline.
-        const spillSignal = AbortSignal.any([
-          cancellationSignal,
-          AbortSignal.timeout(MCP_SPILL_TIMEOUT_MS),
-        ]);
-        const spilled = await spillSapAdeMcpPayload({
-          worktreeRoot: identity.worktreeRoot,
-          tool: params.name,
-          input,
-          value: rawValue,
-          thresholdBytes,
-          signal: spillSignal,
-        });
-        return jsonRpcResult(message.id, mcpResultContent(spilled.value));
-      } catch (error) {
-        const messageText = redactSapSecrets(
-          error instanceof Error ? error.message : "SAP ADE MCP tool failed.",
-        );
-        return jsonRpcResult(message.id, mcpResultContent(messageText, true));
-      }
-    }
-    default:
-      return jsonRpcError(message.id, -32601, `Unsupported MCP method: ${message.method}`);
+  if (
+    message.method === "tools/list" &&
+    activeProfile !== "full" &&
+    isPlainRecord(result.response) &&
+    isPlainRecord(result.response.result) &&
+    Array.isArray(result.response.result.tools)
+  ) {
+    const tools = result.response.result.tools.filter(
+      (entry): entry is SapAdeAgentToolDefinition =>
+        isPlainRecord(entry) && typeof entry.name === "string",
+    );
+    return {
+      ...result.response,
+      result: {
+        ...result.response.result,
+        tools: filterSapAdeAgentToolsForCatalog(tools, activeProfile),
+      },
+    };
   }
+  return result.response;
 };
 
 const mcpRoute = (runtime: SapAdeRuntime) =>
@@ -2835,16 +2284,13 @@ const mcpRoute = (runtime: SapAdeRuntime) =>
     }),
   );
 
-export const makeSapAdeHttpLayer = (
-  factory: SapAdeCoreFactory = createSapAdeCore,
-  options: SapAdeHttpLayerOptions = {},
-) =>
+export const makeSapAdeHttpLayer = (options: SapAdeHttpLayerOptions = {}) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const flags = yield* FeatureFlags.FeatureFlags;
       if (!isSapAdeEnabled(flags)) return Layer.empty as Layer.Layer<never>;
       const pingIntervalMs = options.wsPingIntervalMs ?? SAP_ADE_WS_PING_INTERVAL_MS;
-      const runtime = yield* makeRuntime(factory, options);
+      const runtime = yield* makeRuntime(options);
       return Layer.mergeAll(
         healthRoute(runtime),
         rpcRoute(runtime),

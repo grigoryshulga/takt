@@ -95,8 +95,8 @@ const tool = (
 });
 
 /**
- * The 25 SAP agent tools as `worker/agent-mcp.mjs` defines them. The HTTP MCP route falls back
- * to this catalog when the vendored core exports neither `listTools` nor a tool map.
+ * Baseline 25 SAP agent tool definitions used for MCP role-profile classification.
+ * Runtime MCP `tools/list` comes dynamically from the Go sidecar (`sap-ade-sidecar host`).
  */
 export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
   tool("sap_task_context", "Read the current worktree, SAP profile and linked transports."),
