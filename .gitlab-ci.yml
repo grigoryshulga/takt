@@ -207,8 +207,8 @@ sap-ade:test:
         printf '%s' "$NODE_MODULES_STAMP" > node_modules/.sap-ade-lock-hash
       fi
     - vp run --parallel --filter @sap-ade/core --filter @sap-ade/t3-adapter --filter @sap-ade/ui typecheck
-    - vp lint --report-unused-disable-directives scripts/sap-ade packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
-    - vp fmt --check scripts/sap-ade docs/sap-ade packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
+    - vp lint --report-unused-disable-directives scripts/sap-ade scripts/scenarios/sap-ade-mock-server.ts scripts/scenarios/sap-ade-workbench.e2e.ts packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
+    - vp fmt --check scripts/sap-ade scripts/scenarios/sap-ade-mock-server.ts scripts/scenarios/sap-ade-workbench.e2e.ts docs/sap-ade packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
     - |
       (cd packages/sap-ade-ui && vp test run --no-isolate --config ./vitest.config.ts) &
       pid_ui=$!
@@ -269,6 +269,83 @@ sap-ade:test:
         fi
       fi
 
+# Real-browser SAP ADE workbench E2E against the compiled Go sidecar
+# (SAP_ADE_ENGINE=go, real apps/server + apps/web in headless Chromium).
+sap-ade:e2e:
+  extends: .pnpm-setup
+  stage: test
+  needs: []
+  variables:
+    CI_CACHE_SCOPE: "e2e-v1"
+    CI_CACHE_BUNDLE_NAME: "sap-ade-e2e"
+    pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/e2e-v1/pnpm-store"
+    pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/e2e-v1/pnpm-meta"
+    PLAYWRIGHT_BROWSERS_PATH: "${CI_PROJECT_DIR}/.ci-cache/e2e-v1/ms-playwright"
+    E2E_TELEMETRY_DISABLED: "1"
+  script:
+    - mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
+    - |
+      if [ "$NODE_MODULES_HIT" != "true" ] || [ ! -x scripts/node_modules/.bin/e2e ]; then
+        pnpm install --frozen-lockfile --prefer-offline \
+          --filter @t3tools/monorepo \
+          --filter t3... \
+          --filter @t3tools/web... \
+          --filter @t3tools/scripts... \
+          --filter @sap-ade/core... \
+          --filter @sap-ade/t3-adapter... \
+          --filter @sap-ade/ui...
+        printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
+        printf '%s' "$NODE_MODULES_STAMP" > node_modules/.sap-ade-lock-hash
+      fi
+    - scripts/node_modules/.bin/playwright-core install-deps chromium
+    - scripts/node_modules/.bin/playwright-core install --only-shell chromium
+    - git config --global user.name "SAP ADE CI"
+    - git config --global user.email "sap-ade-ci@example.invalid"
+    - pnpm run sap-ade:e2e -- --trace retain-on-failure --video retain-on-failure
+    - |
+      if [ -d "$pnpm_config_store_dir" ] && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ]; then
+        if ! curl -fsI --connect-timeout 5 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$CACHE_MANIFEST_URL" >/dev/null 2>&1; then
+          part_dir="${TMPDIR}/ci-cache-parts-${CI_JOB_ID}"
+          rm -rf "$part_dir" && mkdir -p "$part_dir"
+          tar -cf - -C "${CI_PROJECT_DIR}/.ci-cache" \
+            pnpm-home "${CI_CACHE_SCOPE}/pnpm-store" "${CI_CACHE_SCOPE}/pnpm-meta" \
+            "${CI_CACHE_SCOPE}/ms-playwright" \
+            | gzip -1 \
+            | split -b 50m - "${part_dir}/part-"
+          upload_ok=1
+          : > "${part_dir}/manifest.txt"
+          for f in "${part_dir}"/part-*; do
+            name="$(basename "$f")"
+            if curl -fsS --connect-timeout 5 --max-time 120 \
+                 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+                 --upload-file "$f" \
+                 "${CACHE_BASE_URL}/${name}"; then
+              echo "$name" >> "${part_dir}/manifest.txt"
+            else
+              upload_ok=0
+              break
+            fi
+          done
+          if [ "$upload_ok" -eq 1 ]; then
+            curl -fsS --connect-timeout 5 --max-time 30 \
+              --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+              --upload-file "${part_dir}/manifest.txt" \
+              "$CACHE_MANIFEST_URL" \
+              && echo "Uploaded chunked e2e cache bundle to GitLab GPR (${CACHE_STAMP_EXPECTED})" \
+              || echo "Cache manifest upload skipped"
+          else
+            echo "Cache bundle upload skipped"
+          fi
+          rm -rf "$part_dir"
+        fi
+      fi
+  artifacts:
+    name: "sap-ade-e2e-$CI_COMMIT_REF_SLUG"
+    when: always
+    paths:
+      - scripts/.e2e/
+    expire_in: 1 week
+
 # Linux AppImage packaging on tags, or manually from sap-ade/main.
 sap-ade:package-linux:
   extends: .pnpm-setup
@@ -276,6 +353,7 @@ sap-ade:package-linux:
   needs:
     - sap-ade:gates
     - sap-ade:test
+    - sap-ade:e2e
   variables:
     CI_CACHE_SCOPE: "package-linux"
     CI_CACHE_BUNDLE_NAME: "sap-ade-package-linux"
