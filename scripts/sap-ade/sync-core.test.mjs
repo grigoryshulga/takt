@@ -28,11 +28,11 @@ NodeTest.test(
       NodeFS.mkdirSync(NodePath.join(source, "bin", "linux-x64"), { recursive: true });
       NodeFS.writeFileSync(
         NodePath.join(source, "src", "ports.d.ts"),
-        "export interface DemoPort { readonly id: string }\n",
+        "export interface DemoPort {\n  readonly id: string\n  readonly kind?: 'a' | 'b' | 'c' | 'd' | 'e' | 'f' | 'g' | 'h' | 'i' | 'j' | string\n}\n",
       );
       NodeFS.writeFileSync(
         NodePath.join(source, "src", "index.d.mts"),
-        "export type { DemoPort } from './ports.js'\n",
+        "export type {\n  DemoPort\n} from './ports.js'\n",
       );
       NodeFS.writeFileSync(
         NodePath.join(source, "src", "ui-models", "index.mjs"),
