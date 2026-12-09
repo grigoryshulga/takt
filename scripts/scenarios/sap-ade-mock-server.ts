@@ -1,0 +1,859 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Local mock SAP REST HTTP server for E2E scenarios against the real Go sidecar.
+import * as NodeCrypto from "node:crypto";
+import * as NodeHttp from "node:http";
+
+export interface SapMockRequestLog {
+  readonly method: string;
+  readonly pathname: string;
+  readonly search: string;
+  readonly userAgent: string;
+  readonly sapSystem: string;
+  readonly status: number;
+}
+
+export interface SapMockServer {
+  readonly baseUrl: string;
+  readonly port: number;
+  readonly systemId: string;
+  readonly client: string;
+  readonly label: string;
+  readonly primaryTransport: string;
+  readonly secondaryTransport: string;
+  readonly requests: ReadonlyArray<SapMockRequestLog>;
+  readonly unhandledRequests: ReadonlyArray<SapMockRequestLog>;
+  readonly close: () => Promise<void>;
+}
+
+interface MockTransportRecord {
+  readonly trkorr: string;
+  readonly strkorr: string;
+  readonly status: "D" | "R";
+  readonly user: string;
+  readonly text: string;
+  readonly trfunction: "K" | "S";
+  readonly objects: ReadonlyArray<{
+    readonly pgmid: string;
+    readonly type: string;
+    readonly name: string;
+    readonly devclass: string;
+    readonly description: string;
+  }>;
+}
+
+interface MockObjectRecord {
+  readonly type: "CLAS" | "PROG" | "TABL" | "STRU";
+  readonly apiType: "CLASS" | "REPORT" | "TABLE" | "STRUCTURE";
+  readonly name: string;
+  readonly devclass: string;
+  readonly description: string;
+  readonly lines?: ReadonlyArray<string>;
+}
+
+const etagFor = (lines: ReadonlyArray<string>): string =>
+  NodeCrypto.createHash("sha256").update(lines.join("\n")).digest("hex").slice(0, 16).toUpperCase();
+
+export const MOCK_CLASS_SOURCE = [
+  "CLASS zcl_order_service DEFINITION PUBLIC FINAL CREATE PUBLIC.",
+  "  PUBLIC SECTION.",
+  "    INTERFACES zif_order_api.",
+  "    DATA mv_default_currency TYPE waers VALUE 'RUB'.",
+  "    METHODS create_order",
+  "      IMPORTING iv_customer TYPE kunnr",
+  "                iv_amount   TYPE wrbtr",
+  "      RETURNING VALUE(rv_order_id) TYPE char10.",
+  "    METHODS get_order",
+  "      IMPORTING iv_order_id TYPE char10",
+  "      RETURNING VALUE(rs_order) TYPE ztab_orders.",
+  "ENDCLASS.",
+  "",
+  "CLASS zcl_order_service IMPLEMENTATION.",
+  "  METHOD create_order.",
+  "    rv_order_id = 'ORD-0004'.",
+  "  ENDMETHOD.",
+  "",
+  "  METHOD get_order.",
+  "    SELECT SINGLE * FROM ztab_orders INTO rs_order WHERE order_id = iv_order_id.",
+  "  ENDMETHOD.",
+  "ENDCLASS.",
+] as const;
+
+export const MOCK_REPORT_SOURCE = [
+  "REPORT zrep_order_list.",
+  "",
+  "DATA go_service TYPE REF TO zcl_order_service.",
+  "DATA gv_order_id TYPE char10.",
+  "",
+  "START-OF-SELECTION.",
+  "  CREATE OBJECT go_service.",
+  "  gv_order_id = go_service->create_order( iv_customer = 'CUST-100' iv_amount = '1250.00' ).",
+  "  WRITE: / 'Created order:', gv_order_id.",
+] as const;
+
+const MOCK_OBJECTS: ReadonlyArray<MockObjectRecord> = [
+  {
+    type: "CLAS",
+    apiType: "CLASS",
+    name: "ZCL_ORDER_SERVICE",
+    devclass: "ZPKG_ORDERS",
+    description: "Сервис обработки заказов",
+    lines: MOCK_CLASS_SOURCE,
+  },
+  {
+    type: "PROG",
+    apiType: "REPORT",
+    name: "ZREP_ORDER_LIST",
+    devclass: "ZPKG_ORDERS",
+    description: "Отчёт по заказам",
+    lines: MOCK_REPORT_SOURCE,
+  },
+  {
+    type: "TABL",
+    apiType: "TABLE",
+    name: "ZTAB_ORDERS",
+    devclass: "ZPKG_ORDERS",
+    description: "Таблица заказов",
+  },
+  {
+    type: "STRU",
+    apiType: "STRUCTURE",
+    name: "ZSTR_ORDER_ITEM",
+    devclass: "ZPKG_ORDERS",
+    description: "Структура позиции заказа",
+  },
+];
+
+const MOCK_TABLES: Readonly<
+  Record<
+    string,
+    {
+      readonly kind: "table" | "structure";
+      readonly description: string;
+      readonly fields: ReadonlyArray<{
+        readonly position: string;
+        readonly fieldname: string;
+        readonly keyflag: string;
+        readonly datatype: string;
+        readonly leng: string;
+        readonly decimals: string;
+        readonly domname: string;
+        readonly rollname: string;
+        readonly description: string;
+      }>;
+      readonly rows: ReadonlyArray<Readonly<Record<string, string>>>;
+    }
+  >
+> = {
+  ZTAB_ORDERS: {
+    kind: "table",
+    description: "Таблица заказов",
+    fields: [
+      {
+        position: "0001",
+        fieldname: "MANDT",
+        keyflag: "X",
+        datatype: "CLNT",
+        leng: "3",
+        decimals: "0",
+        domname: "MANDT",
+        rollname: "MANDT",
+        description: "Мандант",
+      },
+      {
+        position: "0002",
+        fieldname: "ORDER_ID",
+        keyflag: "X",
+        datatype: "CHAR",
+        leng: "10",
+        decimals: "0",
+        domname: "CHAR10",
+        rollname: "ZORDER_ID",
+        description: "Номер заказа",
+      },
+      {
+        position: "0003",
+        fieldname: "CUSTOMER",
+        keyflag: "",
+        datatype: "CHAR",
+        leng: "10",
+        decimals: "0",
+        domname: "KUNNR",
+        rollname: "KUNNR",
+        description: "Клиент",
+      },
+      {
+        position: "0004",
+        fieldname: "AMOUNT",
+        keyflag: "",
+        datatype: "CURR",
+        leng: "13",
+        decimals: "2",
+        domname: "WERT7",
+        rollname: "WRBTR",
+        description: "Сумма заказа",
+      },
+      {
+        position: "0005",
+        fieldname: "STATUS",
+        keyflag: "",
+        datatype: "CHAR",
+        leng: "12",
+        decimals: "0",
+        domname: "CHAR12",
+        rollname: "ZORDER_STAT",
+        description: "Статус",
+      },
+    ],
+    rows: [
+      {
+        MANDT: "100",
+        ORDER_ID: "ORD-0001",
+        CUSTOMER: "CUST-100",
+        AMOUNT: "1250.00",
+        STATUS: "OPEN",
+      },
+      {
+        MANDT: "100",
+        ORDER_ID: "ORD-0002",
+        CUSTOMER: "CUST-200",
+        AMOUNT: "3490.50",
+        STATUS: "SHIPPED",
+      },
+      {
+        MANDT: "100",
+        ORDER_ID: "ORD-0003",
+        CUSTOMER: "CUST-300",
+        AMOUNT: "890.00",
+        STATUS: "CLOSED",
+      },
+    ],
+  },
+  ZSTR_ORDER_ITEM: {
+    kind: "structure",
+    description: "Структура позиции заказа",
+    fields: [
+      {
+        position: "0001",
+        fieldname: "ITEM_NO",
+        keyflag: "",
+        datatype: "NUMC",
+        leng: "6",
+        decimals: "0",
+        domname: "POSNR",
+        rollname: "POSNR",
+        description: "Позиция документа",
+      },
+      {
+        position: "0002",
+        fieldname: "MATNR",
+        keyflag: "",
+        datatype: "CHAR",
+        leng: "18",
+        decimals: "0",
+        domname: "MATNR",
+        rollname: "MATNR",
+        description: "Код материала",
+      },
+      {
+        position: "0003",
+        fieldname: "QTY",
+        keyflag: "",
+        datatype: "QUAN",
+        leng: "13",
+        decimals: "3",
+        domname: "MENG13",
+        rollname: "KWMENG",
+        description: "Количество",
+      },
+      {
+        position: "0004",
+        fieldname: "MEINS",
+        keyflag: "",
+        datatype: "UNIT",
+        leng: "3",
+        decimals: "0",
+        domname: "MEINS",
+        rollname: "MEINS",
+        description: "Базовая ЕИ",
+      },
+    ],
+    rows: [],
+  },
+};
+
+function matchesMask(name: string, rawMask: string): boolean {
+  const mask = rawMask.trim().toUpperCase();
+  if (!mask || mask === "*") return true;
+  if (!mask.includes("*")) {
+    return name.toUpperCase().includes(mask);
+  }
+  const escaped = mask.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*");
+  return new RegExp(`^${escaped}$`, "i").test(name);
+}
+
+function normalizeObjectTypeForLookup(rawType: string): string {
+  const upper = rawType.trim().toUpperCase();
+  if (upper === "CLASS") return "CLAS";
+  if (upper === "REPORT" || upper === "PROGRAM") return "PROG";
+  if (upper === "TABLE") return "TABL";
+  if (upper === "STRUCTURE") return "STRU";
+  return upper;
+}
+
+export async function startSapMockServer(): Promise<SapMockServer> {
+  const systemId = "erp-dev-100";
+  const client = "100";
+  const label = "ERP DEV 100";
+  const primaryTransport = "RD0K900101";
+  const secondaryTransport = "RD0K900102";
+
+  const transports = new Map<string, MockTransportRecord>([
+    [
+      primaryTransport,
+      {
+        trkorr: primaryTransport,
+        strkorr: "",
+        status: "D",
+        user: "DEVUSER",
+        text: "Orders service workbench v0.8.0",
+        trfunction: "K",
+        objects: MOCK_OBJECTS.map((object) => ({
+          pgmid: "R3TR",
+          type: object.type,
+          name: object.name,
+          devclass: object.devclass,
+          description: object.description,
+        })),
+      },
+    ],
+    [
+      secondaryTransport,
+      {
+        trkorr: secondaryTransport,
+        strkorr: "",
+        status: "D",
+        user: "DEVUSER",
+        text: "Orders auxiliary helpers",
+        trfunction: "K",
+        objects: [
+          {
+            pgmid: "R3TR",
+            type: "CLAS",
+            name: "ZCL_ORDER_SERVICE",
+            devclass: "ZPKG_ORDERS",
+            description: "Сервис обработки заказов",
+          },
+        ],
+      },
+    ],
+  ]);
+
+  let createdSeq = 200;
+  const requests: SapMockRequestLog[] = [];
+  const unhandledRequests: SapMockRequestLog[] = [];
+
+  const server = NodeHttp.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      const method = (req.method ?? "GET").toUpperCase();
+      const bodyText = Buffer.concat(chunks).toString("utf8");
+      const userAgent = String(req.headers["user-agent"] ?? "");
+      const sapSystem = String(req.headers["x-sap-system"] ?? "");
+
+      const send = (status: number, body: unknown) => {
+        const entry: SapMockRequestLog = {
+          method,
+          pathname: url.pathname,
+          search: url.search,
+          userAgent,
+          sapSystem,
+          status,
+        };
+        requests.push(entry);
+        if (status === 404) unhandledRequests.push(entry);
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(JSON.stringify(body));
+      };
+
+      // System catalog
+      if (method === "GET" && url.pathname === "/system/systems") {
+        return send(200, [{ id: systemId, client, label }]);
+      }
+
+      // Bridge status
+      if (method === "GET" && url.pathname === "/api/ide/bridge/status") {
+        return send(200, { installed: true, status: "INSTALLED", version: "1.0.0" });
+      }
+
+      // Transports list & creation
+      if (url.pathname === "/api/ide/transports") {
+        if (method === "GET") {
+          const statusFilter = (url.searchParams.get("status") ?? "D").toUpperCase();
+          const list = [...transports.values()]
+            .filter((item) => item.status === statusFilter)
+            .map((item) => ({
+              trkorr: item.trkorr,
+              strkorr: item.strkorr,
+              status: item.status,
+              user: item.user,
+              text: item.text,
+              trfunction: item.trfunction,
+            }));
+          return send(200, list);
+        }
+        if (method === "POST") {
+          let payload: { text?: string; packageName?: string } = {};
+          try {
+            payload = JSON.parse(bodyText) as { text?: string; packageName?: string };
+          } catch {
+            return send(400, { detail: "Invalid JSON body" });
+          }
+          createdSeq += 1;
+          const trkorr = `RD0K900${createdSeq}`;
+          const text = payload.text?.trim() || "Created transport";
+          const record: MockTransportRecord = {
+            trkorr,
+            strkorr: "",
+            status: "D",
+            user: "DEVUSER",
+            text,
+            trfunction: "K",
+            objects: [],
+          };
+          transports.set(trkorr, record);
+          return send(200, {
+            trkorr,
+            status: "D",
+            user: "DEVUSER",
+            text,
+            strkorr: "",
+          });
+        }
+      }
+
+      const transportObjectsMatch = /^\/api\/ide\/transports\/([^/]+)\/objects$/.exec(url.pathname);
+      if (method === "GET" && transportObjectsMatch) {
+        const number = decodeURIComponent(transportObjectsMatch[1] ?? "").toUpperCase();
+        const record = transports.get(number);
+        if (!record) return send(404, { detail: `Transport ${number} not found` });
+        return send(
+          200,
+          record.objects.map((object) => ({
+            pgmid: object.pgmid,
+            object: object.type,
+            type: object.type,
+            objName: object.name,
+            name: object.name,
+            devclass: object.devclass,
+            packageName: object.devclass,
+            description: object.description,
+          })),
+        );
+      }
+
+      const transportHeaderMatch = /^\/api\/ide\/transports\/([^/]+)$/.exec(url.pathname);
+      if (method === "GET" && transportHeaderMatch) {
+        const number = decodeURIComponent(transportHeaderMatch[1] ?? "").toUpperCase();
+        const record = transports.get(number);
+        if (!record) return send(404, { detail: `Transport ${number} not found` });
+        return send(200, {
+          trkorr: record.trkorr,
+          strkorr: record.strkorr,
+          status: record.status,
+          user: record.user,
+          text: record.text,
+          trfunction: record.trfunction,
+        });
+      }
+
+      // Object search
+      if (method === "GET" && url.pathname === "/api/ide/objects/search") {
+        const q = url.searchParams.get("q") ?? url.searchParams.get("query") ?? "*";
+        const typeFilter = (url.searchParams.get("type") ?? "").trim().toUpperCase();
+        const max = Number(url.searchParams.get("max") ?? url.searchParams.get("limit") ?? 100);
+        const matched = MOCK_OBJECTS.filter((object) => {
+          if (typeFilter && object.type !== typeFilter) return false;
+          return matchesMask(object.name, q);
+        }).slice(0, Number.isFinite(max) && max > 0 ? max : 100);
+        return send(
+          200,
+          matched.map((object) => ({
+            type: object.type,
+            name: object.name,
+            devclass: object.devclass,
+            description: object.description,
+          })),
+        );
+      }
+
+      // Source read
+      const sourceMatch = /^\/api\/ide\/source\/([^/]+)\/([^/]+)$/.exec(url.pathname);
+      if (method === "GET" && sourceMatch) {
+        const reqType = decodeURIComponent(sourceMatch[1] ?? "").toUpperCase();
+        const reqName = decodeURIComponent(sourceMatch[2] ?? "").toUpperCase();
+        const normalized = normalizeObjectTypeForLookup(reqType);
+        const found = MOCK_OBJECTS.find(
+          (object) => object.name === reqName && object.type === normalized && object.lines,
+        );
+        if (!found || !found.lines) {
+          return send(404, { detail: `Source ${reqType} ${reqName} not found` });
+        }
+        return send(200, {
+          type: found.apiType,
+          name: found.name,
+          lines: [...found.lines],
+          etag: etagFor(found.lines),
+        });
+      }
+
+      // Class overview
+      const overviewMatch = /^\/api\/ide\/class\/([^/]+)\/overview$/.exec(url.pathname);
+      if (method === "GET" && overviewMatch) {
+        const name = decodeURIComponent(overviewMatch[1] ?? "").toUpperCase();
+        if (name !== "ZCL_ORDER_SERVICE") {
+          return send(404, { detail: `Class ${name} not found` });
+        }
+        return send(200, {
+          name: "ZCL_ORDER_SERVICE",
+          objectName: "ZCL_ORDER_SERVICE",
+          objectType: "CLAS",
+          description: "Сервис обработки заказов",
+          packageName: "ZPKG_ORDERS",
+          interfaces: [{ name: "ZIF_ORDER_API", description: "Контракт сервиса заказов" }],
+          methods: [
+            {
+              name: "CREATE_ORDER",
+              exposure: "PUBLIC",
+              kind: "METHOD",
+              description: "Создаёт новый заказ",
+              declaration: "METHODS create_order IMPORTING iv_customer TYPE kunnr.",
+            },
+            {
+              name: "GET_ORDER",
+              exposure: "PUBLIC",
+              kind: "METHOD",
+              description: "Читает заказ по номеру",
+              declaration: "METHODS get_order IMPORTING iv_order_id TYPE char10.",
+            },
+          ],
+          attributes: [
+            {
+              name: "MV_DEFAULT_CURRENCY",
+              exposure: "PUBLIC",
+              kind: "ATTRIBUTE",
+              type: "WAERS",
+              description: "Валюта по умолчанию",
+            },
+          ],
+          events: [],
+          types: [],
+          aliases: [],
+          parameters: [
+            { method: "CREATE_ORDER", name: "IV_CUSTOMER", description: "Код клиента" },
+            { method: "CREATE_ORDER", name: "IV_AMOUNT", description: "Сумма" },
+            { method: "CREATE_ORDER", name: "RV_ORDER_ID", description: "Номер заказа" },
+            { method: "GET_ORDER", name: "IV_ORDER_ID", description: "Номер заказа" },
+          ],
+        });
+      }
+
+      // Class outline
+      const outlineMatch = /^\/api\/ide\/outline\/([^/]+)\/([^/]+)$/.exec(url.pathname);
+      if (method === "GET" && outlineMatch) {
+        const name = decodeURIComponent(outlineMatch[2] ?? "").toUpperCase();
+        return send(200, {
+          name,
+          type: "CLASS",
+          methods: [{ name: "CREATE_ORDER" }, { name: "GET_ORDER" }],
+        });
+      }
+
+      const whereUsedMatch = /^\/api\/ide\/where-used\/([^/]+)$/.exec(url.pathname);
+      if (method === "GET" && whereUsedMatch) {
+        const name = decodeURIComponent(whereUsedMatch[1] ?? "").toUpperCase();
+        const maxResults = Number(url.searchParams.get("max") ?? 50);
+        const contextLines = Number(url.searchParams.get("context") ?? 3);
+        return send(200, {
+          objectName: name,
+          maxResults: Number.isFinite(maxResults) ? maxResults : 50,
+          contextLines: Number.isFinite(contextLines) ? contextLines : 3,
+          hitCount: 1,
+          hits: [
+            {
+              objectType: "PROG",
+              objectName: "ZREP_ORDER_LIST",
+              include: "ZREP_ORDER_LIST",
+              evidenceStatus: "verified",
+              sourceLineCount: MOCK_REPORT_SOURCE.length,
+              snippets: [
+                {
+                  lineNumber: 3,
+                  snippetStartLine: 1,
+                  snippet: [
+                    "REPORT zrep_order_list.",
+                    "",
+                    "DATA go_service TYPE REF TO zcl_order_service.",
+                    "DATA gv_order_id TYPE char10.",
+                  ].join("\n"),
+                },
+              ],
+            },
+          ],
+        });
+      }
+
+      // DDIC structure read (`sap_read_ddic` for STRUCTURE / classifyTable)
+      const structureMatch = /^\/api\/ide\/structures\/([^/]+)$/.exec(url.pathname);
+      if (method === "GET" && structureMatch) {
+        const name = decodeURIComponent(structureMatch[1] ?? "").toUpperCase();
+        const table = MOCK_TABLES[name];
+        if (!table || table.kind !== "structure") {
+          return send(404, { detail: `Structure ${name} not found` });
+        }
+        const hash = NodeCrypto.createHash("sha256")
+          .update(`STRUCTURE:${name}:${JSON.stringify(table.fields)}`)
+          .digest("hex");
+        return send(200, {
+          name,
+          type: "STRUCTURE",
+          tableClass: "INTTAB",
+          packageName: "ZPKG_ORDERS",
+          description: table.description,
+          hash,
+          inactiveVersion: false,
+          components: table.fields.map((field) => ({
+            name: field.fieldname,
+            kind: "dataElement",
+            type: field.rollname,
+            dataType: field.datatype,
+            length: Number(field.leng),
+            decimals: Number(field.decimals),
+            description: field.description,
+          })),
+        });
+      }
+
+      // DDIC object read (used by Go sidecar classifyTable / sap_read_ddic)
+      const ddicMatch = /^\/api\/ide\/ddic\/([^/]+)\/([^/]+)$/.exec(url.pathname);
+      if (method === "GET" && ddicMatch) {
+        const ddicKind = decodeURIComponent(ddicMatch[1] ?? "").toUpperCase();
+        const name = decodeURIComponent(ddicMatch[2] ?? "").toUpperCase();
+        const table = MOCK_TABLES[name];
+        if (!table) return send(404, { detail: `DDIC ${ddicKind} ${name} not found` });
+        if ((ddicKind === "TABL" || ddicKind === "TABLE") && table.kind !== "table") {
+          return send(404, { detail: `${name} is not a transparent table` });
+        }
+        if (ddicKind === "STRUCTURE" && table.kind !== "structure") {
+          return send(404, { detail: `${name} is not a structure` });
+        }
+        const hash = NodeCrypto.createHash("sha256")
+          .update(`${ddicKind}:${name}:${JSON.stringify(table.fields)}`)
+          .digest("hex");
+        return send(200, {
+          name,
+          type: ddicKind === "TABLE" ? "TABL" : ddicKind,
+          packageName: "ZPKG_ORDERS",
+          description: table.description,
+          hash,
+          tables: {
+            DD02V: [
+              {
+                TABNAME: name,
+                TABCLASS: table.kind === "structure" ? "INTTAB" : "TRANSP",
+                CONTFLAG: "A",
+                DDTEXT: table.description,
+              },
+            ],
+            DD03P: table.fields.map((field) => ({
+              TABNAME: name,
+              FIELDNAME: field.fieldname,
+              POSITION: field.position,
+              KEYFLAG: field.keyflag,
+              ROLLNAME: field.rollname,
+              DATATYPE: field.datatype,
+              LENG: field.leng,
+              DECIMALS: field.decimals,
+              DOMNAME: field.domname,
+              DDTEXT: field.description,
+            })),
+          },
+        });
+      }
+
+      // Table definition
+      const tableDefMatch = /^\/api\/ide\/tables\/([^/]+)\/definition$/.exec(url.pathname);
+      if (method === "GET" && tableDefMatch) {
+        const tableName = decodeURIComponent(tableDefMatch[1] ?? "").toUpperCase();
+        const table = MOCK_TABLES[tableName];
+        if (!table) return send(404, { detail: `Table ${tableName} not found` });
+        return send(200, {
+          name: tableName,
+          kind: table.kind,
+          description: table.description,
+          fields: table.fields,
+        });
+      }
+
+      // Table data (including system tables TDEVC, TADIR, E070)
+      const tableDataMatch = /^\/api\/ide\/tables\/([^/]+)\/data$/.exec(url.pathname);
+      if (method === "GET" && tableDataMatch) {
+        const tableName = decodeURIComponent(tableDataMatch[1] ?? "").toUpperCase();
+        if (tableName === "TDEVC") {
+          const allPackages = [{ DEVCLASS: "ZPKG_ORDERS", PARENTCL: "", PDEVCLASS: "" }];
+          const where = url.searchParams.get("where") ?? "";
+          const eqMatch = /DEVCLASS\s*=\s*'([^']+)'/i.exec(where);
+          const inMatch = /DEVCLASS\s+IN\s*\(([^)]+)\)/i.exec(where);
+          let rows = allPackages;
+          if (eqMatch?.[1]) {
+            const target = eqMatch[1].trim().toUpperCase();
+            rows = allPackages.filter((row) => row.DEVCLASS === target);
+          } else if (inMatch?.[1]) {
+            const targets = new Set(
+              [...inMatch[1].matchAll(/'([^']+)'/g)].map((m) => (m[1] ?? "").trim().toUpperCase()),
+            );
+            rows = allPackages.filter((row) => targets.has(row.DEVCLASS));
+          }
+          return send(200, {
+            name: "TDEVC",
+            fields: ["DEVCLASS", "PARENTCL", "PDEVCLASS"],
+            rows,
+          });
+        }
+        if (tableName === "TADIR") {
+          return send(200, {
+            name: "TADIR",
+            rows: MOCK_OBJECTS.map((object) => ({
+              PGMID: "R3TR",
+              OBJECT: object.type,
+              OBJ_NAME: object.name,
+              DEVCLASS: object.devclass,
+            })),
+          });
+        }
+        if (tableName === "E070") {
+          return send(200, {
+            name: "E070",
+            rows: [...transports.values()].map((item) => ({
+              TRKORR: item.trkorr,
+              STRKORR: item.strkorr,
+              TRFUNCTION: item.trfunction,
+              TRSTATUS: item.status,
+              AS4USER: item.user,
+            })),
+          });
+        }
+        const table = MOCK_TABLES[tableName];
+        if (!table) return send(404, { detail: `Table ${tableName} not found` });
+        const max = Number(url.searchParams.get("max") ?? 100);
+        const rows = table.rows.slice(0, Number.isFinite(max) && max > 0 ? max : 100);
+        return send(200, {
+          name: tableName,
+          fields: table.fields.map((field) => field.fieldname),
+          rows,
+          totalRows: table.rows.length,
+        });
+      }
+
+      // Object locks
+      const locksMatch = /^\/api\/ide\/locks\/([^/]+)\/([^/]+)$/.exec(url.pathname);
+      if (method === "GET" && locksMatch) {
+        const reqType = decodeURIComponent(locksMatch[1] ?? "").toUpperCase();
+        const reqName = decodeURIComponent(locksMatch[2] ?? "").toUpperCase();
+        return send(200, {
+          locked: false,
+          type: reqType,
+          name: reqName,
+          own: false,
+          owner: null,
+        });
+      }
+
+      // CTS transport-status
+      if (method === "POST" && url.pathname === "/api/ide/objects/transport-status") {
+        let parsed: { objects?: ReadonlyArray<{ type?: string; name?: string }> } = {};
+        try {
+          parsed = JSON.parse(bodyText) as typeof parsed;
+        } catch {
+          return send(400, { detail: "Invalid JSON body" });
+        }
+        const response = (parsed.objects ?? []).map((item) => {
+          const name = String(item.name ?? "").toUpperCase();
+          const type = String(item.type ?? "").toUpperCase();
+          const found = MOCK_OBJECTS.find((object) => object.name === name);
+          return {
+            type,
+            name,
+            packageName: found?.devclass ?? "ZPKG_ORDERS",
+            supported: true,
+            entries: [
+              {
+                trkorr: primaryTransport,
+                task: null,
+                owner: "DEVUSER",
+                modifiable: true,
+                part: null,
+              },
+            ],
+          };
+        });
+        return send(200, response);
+      }
+
+      // Packages lookup
+      if (method === "GET" && url.pathname.startsWith("/api/ide/packages")) {
+        const suffix = url.pathname.slice("/api/ide/packages".length).replace(/^\/+/, "");
+        if (!suffix) {
+          return send(200, {
+            objects: [
+              {
+                type: "DEVC",
+                name: "ZPKG_ORDERS",
+                devclass: "ZPKG_ROOT",
+                description: "Обработка заказов",
+              },
+            ],
+            limitReached: false,
+          });
+        }
+        const pkgName = decodeURIComponent(suffix.split("/")[0] ?? "").toUpperCase();
+        return send(200, {
+          name: pkgName,
+          objects: MOCK_OBJECTS.filter((object) => object.devclass === pkgName).map((object) => ({
+            type: object.type,
+            name: object.name,
+            devclass: object.devclass,
+            description: object.description,
+          })),
+          limitReached: false,
+        });
+      }
+
+      return send(404, { detail: `Unhandled mock SAP endpoint: ${method} ${url.pathname}` });
+    });
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    server.close();
+    throw new Error("Could not bind mock SAP HTTP server.");
+  }
+
+  return {
+    baseUrl: `http://127.0.0.1:${address.port}`,
+    port: address.port,
+    systemId,
+    client,
+    label,
+    primaryTransport,
+    secondaryTransport,
+    requests,
+    unhandledRequests,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
