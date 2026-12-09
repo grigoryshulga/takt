@@ -4,9 +4,11 @@ import type { Collision, Workspace } from "../core/models";
 import type {
   SapLocalListResult,
   SapObjectChangeEntry,
+  SapPackageGroup,
   SapPackageNode,
   SapTransportDetails,
   SapTransportObject,
+  SapWorkspacePackagesResult,
 } from "../core/sapRpcTypes";
 import { useSapStore, type GuardedRunContext, type RequestChannel } from "../core/sapStore";
 import { buildPackageTreeFromWorkspacePackages, errorText } from "./worktreeHelpers";
@@ -77,6 +79,158 @@ export function shouldAutoRecoverWorktreeTab(input: {
       !input.transportsLoading &&
       !input.transportsError,
   };
+}
+
+const MAX_PACKAGE_PAGES = 20;
+const MAX_PACKAGE_GROUPS = 250;
+
+function collectPackageTransports(
+  nodes: readonly SapPackageNode[],
+  out: Record<string, string | null>,
+): void {
+  for (const node of nodes) {
+    if (node.transport) out[node.name] = node.transport;
+    if (node.children?.length) collectPackageTransports(node.children, out);
+  }
+}
+
+export async function fetchWorkspacePackageTree(
+  client: SapApiClient,
+  workspaceId: string,
+  rootResult: SapWorkspacePackagesResult,
+  context: { readonly signal: AbortSignal; readonly isCurrent: () => boolean },
+): Promise<SapPackageNode[]> {
+  const rootGroups: SapPackageGroup[] = Array.isArray(rootResult.groups)
+    ? [...rootResult.groups]
+    : [];
+  const rootGroupTotal = rootResult.groupTotal ?? rootGroups.length;
+  let rootPageCount = 1;
+  while (
+    rootGroups.length < rootGroupTotal &&
+    rootPageCount < MAX_PACKAGE_PAGES &&
+    context.isCurrent()
+  ) {
+    try {
+      const nextRoot = await client.request(
+        "sap.workspacePackages",
+        { workspaceId, groupOffset: rootGroups.length },
+        { signal: context.signal },
+      );
+      if (!context.isCurrent()) return [];
+      const batch = Array.isArray(nextRoot.groups) ? nextRoot.groups : [];
+      if (batch.length === 0) break;
+      rootGroups.push(...batch);
+      rootPageCount += 1;
+    } catch {
+      break;
+    }
+  }
+
+  const objectsByGroup = new Map<string, readonly SapTransportObject[]>();
+  const childGroupsByParent = new Map<string, readonly SapPackageGroup[]>();
+  const visited = new Set<string>();
+  const queue: string[] = [];
+
+  if (rootResult.contents) {
+    const key = rootResult.contents.name ?? "";
+    const objs = Array.isArray(rootResult.contents.objects) ? rootResult.contents.objects : [];
+    if (objs.length >= (rootResult.contents.total ?? objs.length)) {
+      objectsByGroup.set(key, objs);
+    }
+  }
+
+  const enqueue = (groups: readonly SapPackageGroup[]) => {
+    for (const group of groups) {
+      const key = group.name ?? "";
+      if (visited.has(key) || visited.size >= MAX_PACKAGE_GROUPS) continue;
+      visited.add(key);
+      queue.push(key);
+    }
+  };
+  enqueue(rootGroups);
+
+  const loadGroup = async (groupKey: string) => {
+    if (!context.isCurrent()) return;
+    try {
+      const firstPage = await client.request(
+        "sap.workspacePackages",
+        { workspaceId, packageName: groupKey },
+        { signal: context.signal },
+      );
+      if (!context.isCurrent()) return;
+
+      const objects: SapTransportObject[] = Array.isArray(firstPage.contents?.objects)
+        ? [...firstPage.contents.objects]
+        : [];
+      const objectTotal = firstPage.contents?.total ?? objects.length;
+      let objectPages = 1;
+      while (
+        objects.length < objectTotal &&
+        objectPages < MAX_PACKAGE_PAGES &&
+        context.isCurrent()
+      ) {
+        const nextPage = await client.request(
+          "sap.workspacePackages",
+          { workspaceId, packageName: groupKey, offset: objects.length },
+          { signal: context.signal },
+        );
+        if (!context.isCurrent()) return;
+        const batch = Array.isArray(nextPage.contents?.objects) ? nextPage.contents.objects : [];
+        if (batch.length === 0) break;
+        objects.push(...batch);
+        objectPages += 1;
+      }
+      objectsByGroup.set(groupKey, objects);
+
+      const childGroups: SapPackageGroup[] = Array.isArray(firstPage.groups)
+        ? [...firstPage.groups]
+        : [];
+      const childTotal = firstPage.groupTotal ?? childGroups.length;
+      let groupPages = 1;
+      while (
+        childGroups.length < childTotal &&
+        groupPages < MAX_PACKAGE_PAGES &&
+        context.isCurrent()
+      ) {
+        const nextPage = await client.request(
+          "sap.workspacePackages",
+          { workspaceId, packageName: groupKey, groupOffset: childGroups.length },
+          { signal: context.signal },
+        );
+        if (!context.isCurrent()) return;
+        const batch = Array.isArray(nextPage.groups) ? nextPage.groups : [];
+        if (batch.length === 0) break;
+        childGroups.push(...batch);
+        groupPages += 1;
+      }
+      if (childGroups.length > 0) {
+        childGroupsByParent.set(groupKey, childGroups);
+        enqueue(childGroups);
+      }
+    } catch {
+      // Keep empty group placeholder when a child page fails.
+    }
+  };
+
+  while (queue.length > 0 && context.isCurrent()) {
+    const wave = queue.splice(0, queue.length);
+    const parallel = Math.min(4, wave.length);
+    await Promise.all(
+      Array.from({ length: parallel }, async (_, start) => {
+        for (let index = start; index < wave.length; index += parallel) {
+          const groupKey = wave[index];
+          if (groupKey === undefined || !context.isCurrent()) return;
+          await loadGroup(groupKey);
+        }
+      }),
+    );
+  }
+
+  return buildPackageTreeFromWorkspacePackages(
+    { ...rootResult, groups: rootGroups },
+    objectsByGroup,
+    childGroupsByParent,
+  );
 }
 
 export function useWorktreeData({
@@ -188,49 +342,18 @@ export function useWorktreeData({
       await guarded("packages", async ({ signal, isCurrent }) => {
         const result = await client.request("sap.workspacePackages", { workspaceId }, { signal });
         if (!isCurrent() || !mounted.current) return;
-        const groups = Array.isArray(result.groups) ? result.groups : [];
-        const objectsByGroup = new Map<string, readonly SapTransportObject[]>();
-        if (result.contents) {
-          objectsByGroup.set(
-            result.contents.name ?? "",
-            Array.isArray(result.contents.objects) ? result.contents.objects : [],
-          );
-        }
-        const missingGroups = groups.filter((group) => !objectsByGroup.has(group.name ?? ""));
-        const groupParallel = Math.min(2, missingGroups.length);
-        await Promise.all(
-          Array.from({ length: groupParallel }, async (_, start) => {
-            for (let index = start; index < missingGroups.length; index += groupParallel) {
-              const group = missingGroups[index];
-              if (!group || !isCurrent()) return;
-              try {
-                const page = await client.request(
-                  "sap.workspacePackages",
-                  { workspaceId, packageName: group.name },
-                  { signal },
-                );
-                if (!isCurrent() || !mounted.current) return;
-                objectsByGroup.set(
-                  group.name ?? "",
-                  Array.isArray(page.contents?.objects) ? page.contents.objects : [],
-                );
-              } catch {
-                // Keep empty group placeholder when a child page fails.
-              }
-            }
-          }),
-        );
+        const tree = await fetchWorkspacePackageTree(client, workspaceId, result, {
+          signal,
+          isCurrent: () => isCurrent() && mounted.current,
+        });
         if (!isCurrent() || !mounted.current) return;
-        const tree = buildPackageTreeFromWorkspacePackages(result, objectsByGroup);
         setPackages(tree);
         setPackagesIncomplete(result.incomplete === true);
         setHierarchyIncomplete(result.hierarchyIncomplete === true);
         setPackagesError("");
 
         const resolved: Record<string, string | null> = {};
-        for (const node of tree) {
-          if (node.transport) resolved[node.name] = node.transport;
-        }
+        collectPackageTransports(tree, resolved);
         const failures: string[] = (Array.isArray(result.failures) ? result.failures : []).map(
           (failure) => `${failure.number} · ${failure.message}`,
         );
@@ -266,19 +389,15 @@ export function useWorktreeData({
             { signal },
           );
           if (!isCurrent() || !mounted.current) return;
-          if (updated.contents) {
-            objectsByGroup.set(
-              updated.contents.name ?? "",
-              Array.isArray(updated.contents.objects) ? updated.contents.objects : [],
-            );
-          }
-          const updatedTree = buildPackageTreeFromWorkspacePackages(updated, objectsByGroup);
+          const updatedTree = await fetchWorkspacePackageTree(client, workspaceId, updated, {
+            signal,
+            isCurrent: () => isCurrent() && mounted.current,
+          });
+          if (!isCurrent() || !mounted.current) return;
           setPackages(updatedTree);
           setPackagesIncomplete(updated.incomplete === true);
           setHierarchyIncomplete(updated.hierarchyIncomplete === true);
-          for (const node of updatedTree) {
-            if (node.transport) resolved[node.name] = node.transport;
-          }
+          collectPackageTransports(updatedTree, resolved);
         }
         setPackageTransport(resolved);
         setPackageFailures(failures);

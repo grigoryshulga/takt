@@ -23,6 +23,7 @@ import type {
   SapLocalFormatResult,
   SapLocalMergeResult,
   SapObjectChangeEntry,
+  SapPackageGroup,
   SapPackageNode,
   SapReviewDiffOpened,
   SapRollbackPreviewResult,
@@ -177,26 +178,44 @@ export function objectChangeGlyph(change: SapObjectChangeEntry | undefined): Cha
 export function buildPackageTreeFromWorkspacePackages(
   result: SapWorkspacePackagesResult,
   objectsByGroup: ReadonlyMap<string, readonly SapTransportObject[]>,
+  childGroupsByParent?: ReadonlyMap<string, readonly SapPackageGroup[]>,
 ): SapPackageNode[] {
+  const buildNodes = (
+    groups: readonly SapPackageGroup[],
+    ancestors: ReadonlySet<string>,
+  ): SapPackageNode[] =>
+    groups.map((group) => {
+      const groupKey = group.name ?? "";
+      const label = group.name ?? "Без пакета";
+      const items = objectsByGroup.get(groupKey) ?? [];
+      const objectChildren: SapPackageNode[] = items.map((item) => ({
+        name: item.name,
+        type: item.type,
+        transport: item.transports?.[0] ?? null,
+      }));
+      const nestedGroups =
+        childGroupsByParent && !ancestors.has(groupKey)
+          ? (childGroupsByParent.get(groupKey) ?? [])
+          : [];
+      const nextAncestors = new Set(ancestors);
+      nextAncestors.add(groupKey);
+      const subPackageChildren =
+        nestedGroups.length > 0 ? buildNodes(nestedGroups, nextAncestors) : [];
+      const transport =
+        items[0]?.transports?.[0] ??
+        subPackageChildren.find((child) => child.transport)?.transport ??
+        null;
+      return {
+        name: label,
+        type: "DEVC",
+        transport,
+        children: [...objectChildren, ...subPackageChildren],
+        incomplete: items.length < group.total,
+      };
+    });
+
   const groups = Array.isArray(result.groups) ? result.groups : [];
-  return groups.map((group) => {
-    const groupKey = group.name ?? "";
-    const label = group.name ?? "Без пакета";
-    const items = objectsByGroup.get(groupKey) ?? [];
-    const children: SapPackageNode[] = items.map((item) => ({
-      name: item.name,
-      type: item.type,
-      transport: item.transports?.[0] ?? null,
-    }));
-    const transport = items[0]?.transports?.[0] ?? null;
-    return {
-      name: label,
-      type: "DEVC",
-      transport,
-      children,
-      incomplete: items.length < group.total,
-    };
-  });
+  return buildNodes(groups, new Set());
 }
 
 export interface PackageObject {
