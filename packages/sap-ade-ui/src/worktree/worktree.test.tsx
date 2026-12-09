@@ -43,6 +43,7 @@ import { createObjectLaunchers } from "./objectLaunchers";
 import { PublishSafetyAlerts } from "./WorktreePublishWizard";
 import { openWorkspaceApprovalDiff } from "./WorktreeApprovalsTab";
 import { WorktreeHeader } from "./WorktreeHeader";
+import { fetchWorkspacePackageTree } from "./useWorktreeChanges";
 import { WorktreeObjectsTab } from "./WorktreeObjectsTab";
 import {
   WorktreeTransportsTab,
@@ -2193,5 +2194,170 @@ describe("WorktreeAttachmentCard profile memory", () => {
     expect(LAST_WORKTREE_PROFILE_STORAGE_KEY).toBe("sap-ade:last-worktree-profile-id");
     expect(readLastWorktreeProfileId()).toBe("");
     writeLastWorktreeProfileId("dev-100");
+  });
+});
+
+describe("fetchWorkspacePackageTree recursive subpackages and pagination", () => {
+  it("loads nested subpackages, unassigned objects, and paginated pages into unified objects", async () => {
+    const calls: unknown[] = [];
+    const client = {
+      environmentId: "test",
+      getHealth: async () => ({ ok: true }),
+      subscribeEvents: () => () => {},
+      request: async (method: string, params: Record<string, unknown>) => {
+        calls.push({ method, params });
+        const pkg = params.packageName;
+        const offset = Number(params.offset ?? 0);
+        if (pkg === "ZTDG") {
+          return {
+            total: 4,
+            incomplete: false,
+            hierarchyIncomplete: false,
+            pageSize: 2,
+            groupOffset: 0,
+            groupTotal: 2,
+            groups: [
+              { name: "ZTDG_HTTP", total: 2 },
+              { name: "ZTDG_RUN", total: 1 },
+            ],
+            contents: {
+              name: "ZTDG",
+              offset: 0,
+              total: 1,
+              objects: [{ type: "SICF", name: "TDG_ROOT", transports: ["RD0K9A4XBI"] }],
+            },
+            version: 1,
+            generation: 1,
+            failures: [],
+            stale: [],
+            summaries: [],
+          };
+        }
+        if (pkg === "ZTDG_HTTP" && offset === 0) {
+          return {
+            total: 4,
+            incomplete: false,
+            hierarchyIncomplete: false,
+            pageSize: 1,
+            groupOffset: 0,
+            groupTotal: 0,
+            groups: [],
+            contents: {
+              name: "ZTDG_HTTP",
+              offset: 0,
+              total: 2,
+              objects: [{ type: "CLAS", name: "ZCL_TDTG_API", transports: ["RD0K9A4XBI"] }],
+            },
+            version: 1,
+            generation: 1,
+            failures: [],
+            stale: [],
+            summaries: [],
+          };
+        }
+        if (pkg === "ZTDG_HTTP" && offset === 1) {
+          return {
+            total: 4,
+            incomplete: false,
+            hierarchyIncomplete: false,
+            pageSize: 1,
+            groupOffset: 0,
+            groupTotal: 0,
+            groups: [],
+            contents: {
+              name: "ZTDG_HTTP",
+              offset: 1,
+              total: 2,
+              objects: [{ type: "CLAS", name: "ZCL_TDTG_AUDIT", transports: ["RD0K9A4XBI"] }],
+            },
+            version: 1,
+            generation: 1,
+            failures: [],
+            stale: [],
+            summaries: [],
+          };
+        }
+        if (pkg === "ZTDG_RUN") {
+          return {
+            total: 4,
+            incomplete: false,
+            hierarchyIncomplete: false,
+            pageSize: 2,
+            groupOffset: 0,
+            groupTotal: 0,
+            groups: [],
+            contents: {
+              name: "ZTDG_RUN",
+              offset: 0,
+              total: 1,
+              objects: [{ type: "CLAS", name: "ZCL_TDTG_ACTOR", transports: ["RD0K9A4XBI"] }],
+            },
+            version: 1,
+            generation: 1,
+            failures: [],
+            stale: [],
+            summaries: [],
+          };
+        }
+        if (pkg === "") {
+          return {
+            total: 4,
+            incomplete: false,
+            hierarchyIncomplete: false,
+            pageSize: 2,
+            groupOffset: 0,
+            groupTotal: 0,
+            groups: [],
+            contents: {
+              name: null,
+              offset: 0,
+              total: 1,
+              objects: [{ type: "TABU", name: "TDDAT", transports: ["RD0K9A4XBI"] }],
+            },
+            version: 1,
+            generation: 1,
+            failures: [],
+            stale: [],
+            summaries: [],
+          };
+        }
+        throw new Error(`Unexpected call: ${JSON.stringify(params)}`);
+      },
+    } as unknown as SapApiClient;
+
+    const rootResult = {
+      total: 5,
+      incomplete: false,
+      hierarchyIncomplete: false,
+      pageSize: 2,
+      groupOffset: 0,
+      groupTotal: 2,
+      groups: [
+        { name: "ZTDG", total: 1 },
+        { name: null, total: 1 },
+      ],
+      contents: null,
+      version: 1,
+      generation: 1,
+      failures: [],
+      stale: [],
+      summaries: [],
+    };
+
+    const tree = await fetchWorkspacePackageTree(client, "ws-1", rootResult, {
+      signal: new AbortController().signal,
+      isCurrent: () => true,
+    });
+    const unified = buildUnifiedObjectTree({
+      packages: tree,
+      objectChanges: {},
+    });
+
+    const byName = new Map(unified.map((group) => [group.name, group.objects.map((o) => o.name)]));
+    expect(byName.get("ZTDG")).toEqual(["TDG_ROOT"]);
+    expect(byName.get("ZTDG_HTTP")).toEqual(["ZCL_TDTG_API", "ZCL_TDTG_AUDIT"]);
+    expect(byName.get("ZTDG_RUN")).toEqual(["ZCL_TDTG_ACTOR"]);
+    expect(byName.get("Без пакета")).toEqual(["TDDAT"]);
+    expect(calls.length).toBe(5);
   });
 });

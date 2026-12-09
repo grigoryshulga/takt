@@ -180,17 +180,20 @@ function collectPackageLeaves(
 
     if (children.length > 0 || code === "DEVC") {
       const pkgName = node.name || "Без пакета";
-      let bucket = acc.get(pkgName);
-      if (!bucket) {
-        bucket = {
+      const hasOnlySubPackages =
+        children.length > 0 &&
+        children.every(
+          (child) => (child.children?.length ?? 0) > 0 || objectTypeCode(child.type) === "DEVC",
+        );
+      if (!hasOnlySubPackages && !acc.has(pkgName)) {
+        acc.set(pkgName, {
           id: pkgName,
           name: pkgName,
           ...(node.description ? { description: node.description } : {}),
           transport: nodeTransport,
           ...(node.incomplete !== undefined ? { incomplete: node.incomplete } : {}),
           objects: [],
-        };
-        acc.set(pkgName, bucket);
+        });
       }
       if (children.length > 0) {
         collectPackageLeaves(children, pkgName, nodeTransport, acc);
