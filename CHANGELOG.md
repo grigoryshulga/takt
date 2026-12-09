@@ -6,6 +6,12 @@
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-09 (T3 Code 0.1.15)
+
+### Fixed
+
+- Устранён `Broken pipe` (`SIGPIPE` под `set -o pipefail`) в шаге `Select Xcode 26+` workflow `.github/workflows/sap-ade-release.yml`, что разблокировало публикацию GitHub Release и синхронизацию Windows-установщика (`latest.yml`) в GitLab.
+
 ## [0.6.2] - 2026-12-09 (T3 Code 0.1.15)
 
 ### Changed

@@ -135,7 +135,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          xcode_version="$(xcodebuild -version | awk '/^Xcode / { print $2; exit }')"
+          xcode_output="$(xcodebuild -version)"
+          xcode_version="$(awk '/^Xcode / { print $2; exit }' <<< "$xcode_output")"
           xcode_major="${xcode_version%%.*}"
           if [[ -z "$xcode_major" || "$xcode_major" -lt 26 ]]; then
             candidate="$(node -e '
