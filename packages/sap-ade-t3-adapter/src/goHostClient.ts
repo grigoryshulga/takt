@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Host ports are plain Node boundaries; Effect services wrap them at the HTTP seam.
 // @effect-diagnostics extendsNativeError:off -- Plain Node JSON-RPC transport error surfaced at the host boundary.
 // @effect-diagnostics globalTimers:off -- Plain Node child-process grace and timeout timers outside Effect runtime.
+import * as NodeAsyncHooks from "node:async_hooks";
 import * as NodeChildProcess from "node:child_process";
 
 import type { SapAdeAgentToolDefinition } from "@sap-ade/core";
@@ -26,10 +27,13 @@ export const GO_HOST_PROTOCOL_VERSION = "1.0" as const;
 export const GO_HOST_MAX_FRAME_BYTES = 16 * 1024 * 1024;
 
 const DEFAULT_INITIALIZE_TIMEOUT_MS = 15_000;
+const DEFAULT_REQUEST_TIMEOUT_MS = 300_000;
 const DEFAULT_SHUTDOWN_GRACE_MS = 2_000;
 const DEFAULT_CANCEL_GRACE_MS = 1_000;
 const MAX_STDERR_LINES = 20;
 const MAX_STDERR_LINE_CHARS = 4_096;
+const OVERSIZED_PREFIX_BYTES = 1_024;
+const OVERSIZED_TAIL_BYTES = 256;
 
 const JSONRPC_INVALID_REQUEST = -32600;
 const JSONRPC_METHOD_NOT_FOUND = -32601;
@@ -154,7 +158,7 @@ export interface GoHostClientOptions {
   readonly onUiStatusBar?: ((params: GoHostUiStatusBarParams) => void) | undefined;
   readonly onUiOpenPanel?: ((params: GoHostUiOpenPanelParams) => void) | undefined;
   readonly onEditorOpenLocalFile?: ((params: GoHostEditorOpenLocalFileParams) => void) | undefined;
-  readonly onEditorOpenSapView?: ((params: GoHostEditorOpenSapViewParams) => void) | undefined;
+  readonly onEditorOpenSapView?: ((params: GoHostEditorOpenSapViewParams) => unknown) | undefined;
   readonly onHostLog?: ((params: GoHostLogParams) => void) | undefined;
   readonly onStderr?: ((line: string) => void) | undefined;
   readonly onExit?:
@@ -166,6 +170,7 @@ export interface GoHostClientOptions {
     | undefined;
   readonly maxFrameBytes?: number | undefined;
   readonly initializeTimeoutMs?: number | undefined;
+  readonly requestTimeoutMs?: number | undefined;
   readonly shutdownGraceMs?: number | undefined;
   readonly cancelGraceMs?: number | undefined;
 }
@@ -202,7 +207,10 @@ export interface SapAdeGoHostClient {
 
 interface PendingRequest {
   readonly method: string;
+  readonly workspaceId?: string | undefined;
   readonly callerStore?: SapAdeRpcCallerStoreValue | undefined;
+  readonly runInCallerAsyncContext: <R>(fn: () => R) => R;
+  readonly pendingTasks: Array<Promise<void>>;
   readonly resolve: (value: unknown) => void;
   readonly reject: (error: Error) => void;
   readonly cleanup: () => void;
@@ -291,11 +299,61 @@ const safeInvoke = (fn: () => void): void => {
   }
 };
 
+const extractFrameIdFromFragment = (fragment: string): string | number | null => {
+  const match = /"id"\s*:\s*(?:"((?:[^"\\]|\\.)*)"|(-?\d+))/.exec(fragment);
+  if (!match) return null;
+  if (match[1] !== undefined) {
+    try {
+      const parsed: unknown = JSON.parse(`"${match[1]}"`);
+      return typeof parsed === "string" ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  if (match[2] !== undefined) {
+    const parsed = Number(match[2]);
+    return Number.isSafeInteger(parsed) ? parsed : null;
+  }
+  return null;
+};
+
+const collectBoundedPrefix = (
+  chunks: readonly Buffer[],
+  extra: Buffer,
+  maxBytes: number,
+): Buffer => {
+  const parts: Buffer[] = [];
+  let remaining = maxBytes;
+  for (const chunk of chunks) {
+    if (remaining <= 0) break;
+    const slice = chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk;
+    if (slice.byteLength > 0) {
+      parts.push(slice);
+      remaining -= slice.byteLength;
+    }
+  }
+  if (remaining > 0 && extra.byteLength > 0) {
+    parts.push(extra.byteLength > remaining ? extra.subarray(0, remaining) : extra);
+  }
+  return parts.length === 1 ? parts[0]! : Buffer.concat(parts);
+};
+
+const collectBoundedTail = (prev: Buffer, next: Buffer, maxBytes: number): Buffer => {
+  if (next.byteLength >= maxBytes) {
+    return next.subarray(next.byteLength - maxBytes);
+  }
+  const combined = prev.byteLength === 0 ? next : Buffer.concat([prev, next]);
+  return combined.byteLength > maxBytes
+    ? combined.subarray(combined.byteLength - maxBytes)
+    : combined;
+};
+
 export async function createSapAdeGoHostClient(
   options: GoHostClientOptions,
 ): Promise<SapAdeGoHostClient> {
   const maxFrameBytes = options.maxFrameBytes ?? GO_HOST_MAX_FRAME_BYTES;
   const initializeTimeoutMs = options.initializeTimeoutMs ?? DEFAULT_INITIALIZE_TIMEOUT_MS;
+  const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   const shutdownGraceMs = options.shutdownGraceMs ?? DEFAULT_SHUTDOWN_GRACE_MS;
   const cancelGraceMs = options.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS;
 
@@ -543,6 +601,7 @@ export async function createSapAdeGoHostClient(
     signal?: AbortSignal,
     timeoutMs?: number,
     callerStore?: SapAdeRpcCallerStoreValue | undefined,
+    workspaceId?: string | undefined,
   ): Promise<T> => {
     if (exited) {
       return Promise.reject(buildExitError());
@@ -562,6 +621,8 @@ export async function createSapAdeGoHostClient(
         ),
       );
     }
+
+    const runInCallerAsyncContext = NodeAsyncHooks.AsyncLocalStorage.snapshot();
 
     return new Promise<T>((resolve, reject) => {
       let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
@@ -590,7 +651,10 @@ export async function createSapAdeGoHostClient(
 
       const entry: PendingRequest = {
         method,
+        ...(workspaceId === undefined ? {} : { workspaceId }),
         ...(callerStore === undefined ? {} : { callerStore }),
+        runInCallerAsyncContext,
+        pendingTasks: [],
         resolve: (value) => resolve(value as T),
         reject,
         cleanup,
@@ -916,7 +980,65 @@ export async function createSapAdeGoHostClient(
             ...(typeof params.token === "string" ? { token: params.token } : {}),
             ...(params.document !== undefined ? { document: params.document } : {}),
           };
-          safeInvoke(() => options.onEditorOpenSapView?.(openViewParams));
+          const correlatedId = isNonEmptyString(params.requestId)
+            ? params.requestId
+            : isNonEmptyString(params.rpcRequestId)
+              ? params.rpcRequestId
+              : undefined;
+          let matched: PendingRequest | undefined =
+            correlatedId !== undefined ? pending.get(correlatedId) : undefined;
+          if (matched === undefined) {
+            const activeRpcCalls: PendingRequest[] = [];
+            for (const entry of pending.values()) {
+              if (entry.method === "rpc.call") activeRpcCalls.push(entry);
+            }
+            const sameWorkspace = activeRpcCalls.filter(
+              (entry) =>
+                entry.workspaceId === openViewParams.workspaceId ||
+                entry.callerStore?.caller?.workspaceId === openViewParams.workspaceId,
+            );
+            if (sameWorkspace.length === 1) {
+              matched = sameWorkspace[0];
+            } else if (sameWorkspace.length === 0 && activeRpcCalls.length === 1) {
+              matched = activeRpcCalls[0];
+            }
+          }
+          const toPendingTask = (value: unknown): Promise<void> | undefined => {
+            if (
+              value !== null &&
+              (typeof value === "object" || typeof value === "function") &&
+              "then" in value &&
+              typeof (value as PromiseLike<unknown>).then === "function"
+            ) {
+              return Promise.resolve(value).then(
+                () => undefined,
+                () => undefined,
+              );
+            }
+            return undefined;
+          };
+          if (matched !== undefined) {
+            let task: Promise<void> | undefined;
+            try {
+              task = toPendingTask(
+                matched.runInCallerAsyncContext(() =>
+                  options.onEditorOpenSapView?.(openViewParams),
+                ),
+              );
+            } catch {
+              task = undefined;
+            }
+            if (task !== undefined) {
+              matched.pendingTasks.push(task);
+            }
+          } else {
+            safeInvoke(() => {
+              const task = toPendingTask(options.onEditorOpenSapView?.(openViewParams));
+              if (task !== undefined) {
+                void task;
+              }
+            });
+          }
         }
         return;
       }
@@ -982,20 +1104,28 @@ export async function createSapAdeGoHostClient(
       if (entry.cancelTimer !== undefined) clearTimeout(entry.cancelTimer);
       entry.cleanup();
 
-      if (isRecord(parsed.error)) {
-        const code =
-          typeof parsed.error.code === "number" ? parsed.error.code : JSONRPC_SERVER_ERROR;
-        const message = redactSapSecrets(
-          typeof parsed.error.message === "string" ? parsed.error.message : "JSON-RPC error",
-        );
-        entry.reject(new GoHostJsonRpcError(code, message, parsed.error.data));
+      const settle = () => {
+        if (isRecord(parsed.error)) {
+          const code =
+            typeof parsed.error.code === "number" ? parsed.error.code : JSONRPC_SERVER_ERROR;
+          const message = redactSapSecrets(
+            typeof parsed.error.message === "string" ? parsed.error.message : "JSON-RPC error",
+          );
+          entry.reject(new GoHostJsonRpcError(code, message, parsed.error.data));
+        } else {
+          entry.resolve(parsed.result);
+        }
+      };
+
+      if (entry.pendingTasks.length > 0) {
+        void Promise.allSettled(entry.pendingTasks).then(settle);
       } else {
-        entry.resolve(parsed.result);
+        settle();
       }
     }
   };
 
-  const handleOversizedIncomingFrame = (): void => {
+  const handleOversizedIncomingFrame = (prefix: string, tail: string): void => {
     safeInvoke(() =>
       options.onHostLog?.({
         level: "error",
@@ -1010,12 +1140,38 @@ export async function createSapAdeGoHostClient(
         message: "Frame exceeds maximum allowed size",
       },
     }).catch(() => undefined);
+
+    const extractedId = extractFrameIdFromFragment(prefix) ?? extractFrameIdFromFragment(tail);
+    let targetIdKey: string | undefined;
+    if (extractedId !== null && pending.has(String(extractedId))) {
+      targetIdKey = String(extractedId);
+    } else if (!/"method"\s*:/.test(prefix) && pending.size === 1) {
+      targetIdKey = pending.keys().next().value;
+    }
+
+    if (targetIdKey !== undefined) {
+      const entry = pending.get(targetIdKey);
+      if (entry !== undefined) {
+        pending.delete(targetIdKey);
+        if (entry.cancelTimer !== undefined) clearTimeout(entry.cancelTimer);
+        entry.cleanup();
+        entry.reject(
+          new GoHostJsonRpcError(
+            JSONRPC_INVALID_REQUEST,
+            `FRAME_TOO_LARGE: Incoming frame from Go host exceeded maximum allowed size (${maxFrameBytes} bytes)`,
+            { code: "FRAME_TOO_LARGE", maxFrameBytes },
+          ),
+        );
+      }
+    }
   };
 
   // Accumulate raw bytes with a hard cap so an oversized frame cannot exhaust host memory.
   let lineChunks: Buffer[] = [];
   let lineBytes = 0;
   let discardingOversized = false;
+  let oversizedPrefix: Buffer = Buffer.alloc(0);
+  let oversizedTail: Buffer = Buffer.alloc(0);
 
   child.stdout.on("data", (chunk: Buffer) => {
     let offset = 0;
@@ -1023,15 +1179,18 @@ export async function createSapAdeGoHostClient(
       const nlIndex = chunk.indexOf(0x0a, offset);
       if (nlIndex === -1) {
         const rest = chunk.subarray(offset);
-        if (!discardingOversized) {
-          if (lineBytes + rest.byteLength > maxFrameBytes) {
-            discardingOversized = true;
-            lineChunks = [];
-            lineBytes = 0;
-          } else if (rest.byteLength > 0) {
-            lineChunks.push(rest);
-            lineBytes += rest.byteLength;
-          }
+        if (discardingOversized) {
+          oversizedTail = collectBoundedTail(oversizedTail, rest, OVERSIZED_TAIL_BYTES);
+        } else if (lineBytes + rest.byteLength > maxFrameBytes) {
+          discardingOversized = true;
+          oversizedPrefix = collectBoundedPrefix(lineChunks, rest, OVERSIZED_PREFIX_BYTES);
+          const seed = lineChunks.length === 0 ? rest : Buffer.concat([...lineChunks, rest]);
+          oversizedTail = collectBoundedTail(Buffer.alloc(0), seed, OVERSIZED_TAIL_BYTES);
+          lineChunks = [];
+          lineBytes = 0;
+        } else if (rest.byteLength > 0) {
+          lineChunks.push(rest);
+          lineBytes += rest.byteLength;
         }
         break;
       }
@@ -1040,17 +1199,28 @@ export async function createSapAdeGoHostClient(
       offset = nlIndex + 1;
 
       if (discardingOversized) {
+        const finalTail = collectBoundedTail(oversizedTail, segment, OVERSIZED_TAIL_BYTES);
+        const prefixText = oversizedPrefix.toString("utf8");
+        const tailText = finalTail.toString("utf8");
         discardingOversized = false;
+        oversizedPrefix = Buffer.alloc(0);
+        oversizedTail = Buffer.alloc(0);
         lineChunks = [];
         lineBytes = 0;
-        handleOversizedIncomingFrame();
+        handleOversizedIncomingFrame(prefixText, tailText);
         continue;
       }
 
       if (lineBytes + segment.byteLength > maxFrameBytes) {
+        const prefixBuf = collectBoundedPrefix(lineChunks, segment, OVERSIZED_PREFIX_BYTES);
+        const seed =
+          lineChunks.length === 0
+            ? segment
+            : Buffer.concat([...lineChunks, segment], lineBytes + segment.byteLength);
+        const tailBuf = collectBoundedTail(Buffer.alloc(0), seed, OVERSIZED_TAIL_BYTES);
         lineChunks = [];
         lineBytes = 0;
-        handleOversizedIncomingFrame();
+        handleOversizedIncomingFrame(prefixBuf.toString("utf8"), tailBuf.toString("utf8"));
         continue;
       }
 
@@ -1169,12 +1339,16 @@ export async function createSapAdeGoHostClient(
       signal?: AbortSignal,
     ): Promise<SapAdeRpcResponse> {
       const callerStore = sapAdeRpcCallerStore.getStore();
+      const workspaceId =
+        caller.workspaceId ??
+        (isRecord(params) && isNonEmptyString(params.workspaceId) ? params.workspaceId : undefined);
       return sendRequest<SapAdeRpcResponse>(
         "rpc.call",
         { method, params: params ?? {}, caller },
         signal,
-        undefined,
+        requestTimeoutMs,
         callerStore,
+        workspaceId,
       );
     },
 
@@ -1187,15 +1361,16 @@ export async function createSapAdeGoHostClient(
         "mcp.request",
         { identity, message },
         signal,
+        requestTimeoutMs,
       );
     },
 
     auditQuery(query?: AuditQuery, signal?: AbortSignal): Promise<AuditQueryResult> {
-      return sendRequest<AuditQueryResult>("audit.query", query ?? {}, signal);
+      return sendRequest<AuditQueryResult>("audit.query", query ?? {}, signal, requestTimeoutMs);
     },
 
     async settingsGetAll(signal?: AbortSignal): Promise<Record<string, unknown>> {
-      const result = await sendRequest<unknown>("settings.getAll", {}, signal);
+      const result = await sendRequest<unknown>("settings.getAll", {}, signal, requestTimeoutMs);
       if (!isRecord(result)) return {};
       if (isRecord(result.values) && Object.keys(result).length === 1) {
         return result.values;
@@ -1204,11 +1379,16 @@ export async function createSapAdeGoHostClient(
     },
 
     async settingsSet(key: string, value: unknown, signal?: AbortSignal): Promise<void> {
-      await sendRequest("settings.set", { key, value }, signal);
+      await sendRequest("settings.set", { key, value }, signal, requestTimeoutMs);
     },
 
     executeCommand(name: string, args?: unknown, signal?: AbortSignal): Promise<unknown> {
-      return sendRequest("command.execute", args === undefined ? { name } : { name, args }, signal);
+      return sendRequest(
+        "command.execute",
+        args === undefined ? { name } : { name, args },
+        signal,
+        requestTimeoutMs,
+      );
     },
 
     notifyWorkspaceChanged(event?: { readonly workspaceId?: string | undefined }): void {

@@ -9,7 +9,12 @@ import {
 } from "@t3tools/client-runtime/state/deviceHubAccess";
 import { createRuntimeCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
-import { SapLogoIcon, type SapConnectionConfig, type SapUiNotification } from "@sap-ade/ui";
+import {
+  SapLogoIcon,
+  useSapStore,
+  type SapConnectionConfig,
+  type SapUiNotification,
+} from "@sap-ade/ui";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
@@ -618,22 +623,23 @@ function useSapSurfaceAction(
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to shared SAP WS events so sap.panel.open opens the SAP right panel for the active thread
   useEffect(() => {
+    const scopedRef = selectionScope == null ? null : parseScopedThreadKey(selectionScope);
     if (
       availability !== "enabled" ||
       environmentId === null ||
       connection === null ||
-      ref === null
+      scopedRef === null
     ) {
       return;
     }
     return subscribeSapEnvironmentEvents(environmentId, connection, (event) => {
-      if (event.topic !== "sap.panel.open") return;
+      if (event.topic !== "sap.panel.open" && event.topic !== "sap.navigation") return;
       const targetThreadId =
         typeof event.payload.threadId === "string" ? event.payload.threadId : undefined;
       const targetWorkspaceId =
         typeof event.payload.workspaceId === "string" ? event.payload.workspaceId : undefined;
       const activeWorkspaceId = readSapActiveWorkspaceId(environmentId);
-      if (targetThreadId && targetThreadId !== ref.threadId) return;
+      if (targetThreadId && targetThreadId !== scopedRef.threadId) return;
       if (
         !targetThreadId &&
         targetWorkspaceId &&
@@ -642,9 +648,21 @@ function useSapSurfaceAction(
       ) {
         return;
       }
-      useRightPanelStore.getState().open(ref, "sap");
+      useRightPanelStore.getState().open(scopedRef, "sap");
+      const resolvedWorkspaceId = targetWorkspaceId ?? activeWorkspaceId;
+      const panel = event.payload.panel;
+      if (resolvedWorkspaceId) {
+        const store = useSapStore.getState();
+        if (panel === "repository") {
+          store.navigateRepository(resolvedWorkspaceId);
+        } else if (panel === "operations") {
+          store.navigateOperations(resolvedWorkspaceId);
+        } else if (panel === "sap" || panel === "worktree") {
+          store.setSurface(resolvedWorkspaceId, "worktree");
+        }
+      }
     });
-  }, [availability, environmentId, connection, ref]);
+  }, [availability, environmentId, connection, selectionScope]);
 
   if (availability !== "enabled" || ref === null) return null;
   return {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapOperationsPaneProps } from "../core/laneContracts";
-import type { Plan, Tool } from "../core/models";
+import type { EnvPolicyStatus, Plan, Tool } from "../core/models";
 import type { OperationsTab } from "../core/sapStore";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
@@ -156,6 +156,10 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
     };
   }, []);
 
+  const handlePolicyUpdated = useCallback((status: EnvPolicyStatus) => {
+    setPendingRelaxations(status.pendingRelaxations.length);
+  }, []);
+
   if (!props.workspace) {
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-background" hidden={!props.visible}>
@@ -255,7 +259,7 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
         ) : tab === "history" ? (
           <OperationsHistoryTab
             client={props.client}
-            onPolicyUpdated={(status) => setPendingRelaxations(status.pendingRelaxations.length)}
+            onPolicyUpdated={handlePolicyUpdated}
             workspaceId={props.workspaceId}
           />
         ) : tab === "recovery" ? (

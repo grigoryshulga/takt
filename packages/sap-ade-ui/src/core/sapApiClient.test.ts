@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  getSharedClientEntry,
+  releaseSharedClientEntry,
+  retainSharedClientEntry,
+} from "../shell/useSapClient";
+import {
   createSapApiClient,
   loadDiffSnapshotPayload,
   SapRpcError,
@@ -749,5 +754,86 @@ describe("sapApiClient WebSocket", () => {
       },
     ]);
     unsubscribe();
+  });
+
+  it("parses sap.panel.open as sap.navigation and preserves viewKind history on sap.view.opened", async () => {
+    FakeSocket.instances = [];
+    const events: SapServerEvent[] = [];
+    const client = createSapApiClient(connection, {
+      createWebSocket: (url) => new FakeSocket(url),
+    });
+    const unsubscribe = client.subscribeEvents((event) => events.push(event));
+    await flushMicrotasks();
+    const socket = FakeSocket.instances[0]!;
+
+    socket.emit({
+      type: "event",
+      topic: "sap.panel.open",
+      payload: { panel: "repository", workspaceId: "w1", threadId: "t1" },
+      timestamp: 20,
+    });
+    socket.emit({
+      type: "event",
+      topic: "sap.panel.open",
+      payload: { panel: "operations", workspaceId: "w1" },
+      timestamp: 21,
+    });
+    socket.emit({
+      type: "event",
+      topic: "sap.view.opened",
+      payload: {
+        workspaceId: "w1",
+        viewKind: "history",
+        viewId: "hist-1",
+        snapshotPath: ".sap-ade-history/zcl_demo.json",
+        document: { objectType: "CLAS", objectName: "ZCL_DEMO" },
+      },
+      timestamp: 22,
+    });
+
+    expect(events).toEqual([
+      { topic: "sap.navigation", panel: "repository", workspaceId: "w1" },
+      { topic: "sap.navigation", panel: "operations", workspaceId: "w1" },
+      {
+        topic: "sap.view.opened",
+        workspaceId: "w1",
+        viewKind: "history",
+        viewId: "hist-1",
+        snapshotPath: ".sap-ade-history/zcl_demo.json",
+        document: { objectType: "CLAS", objectName: "ZCL_DEMO" },
+      },
+    ]);
+    unsubscribe();
+  });
+
+  it("keeps shared useSapClient entry alive across React StrictMode mount/unmount/remount without duplicating clients", async () => {
+    const strictConnection: SapConnectionConfig = {
+      environmentId: "env-strictmode",
+      httpBaseUrl: "https://t3.example",
+    };
+    const key = `${strictConnection.environmentId}\u0000${strictConnection.httpBaseUrl}`;
+
+    const entryA = getSharedClientEntry(key, strictConnection);
+    expect(retainSharedClientEntry(key, entryA)).toEqual({ canonical: entryA, switched: false });
+    // StrictMode cleanup followed synchronously by remount before microtask eviction runs
+    releaseSharedClientEntry(key, entryA);
+    expect(retainSharedClientEntry(key, entryA)).toEqual({ canonical: entryA, switched: false });
+    await flushMicrotasks();
+
+    // A second consumer mounting afterwards must reuse the exact same SapApiClient
+    const entryB = getSharedClientEntry(key, strictConnection);
+    expect(entryB).toBe(entryA);
+    expect(entryB.client).toBe(entryA.client);
+    expect(retainSharedClientEntry(key, entryB)).toEqual({ canonical: entryA, switched: false });
+
+    // Only once all consumers truly unmount does the entry get evicted
+    releaseSharedClientEntry(key, entryA);
+    releaseSharedClientEntry(key, entryB);
+    await flushMicrotasks();
+
+    const entryAfterEvict = getSharedClientEntry(key, strictConnection);
+    expect(entryAfterEvict).not.toBe(entryA);
+    releaseSharedClientEntry(key, entryAfterEvict);
+    await flushMicrotasks();
   });
 });

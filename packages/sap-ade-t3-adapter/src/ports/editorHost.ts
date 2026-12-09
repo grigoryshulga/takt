@@ -27,12 +27,19 @@ export interface SapAdeEditorHostOptions {
   readonly resolveWorkspacePath?:
     | ((workspaceId: string) => Promise<string | undefined> | string | undefined)
     | undefined;
+  readonly maxRecords?: number | undefined;
+  readonly maxRecordAgeMs?: number | undefined;
+  readonly now?: (() => number) | undefined;
 }
 
 export interface SapAdeEditorHost extends EditorHostPort {
   readonly viewRecords: ReadonlyMap<string, SapAdeOpenViewRecord>;
   findView(workspaceId: string, reference: string): SapAdeOpenViewRecord | undefined;
+  clearWorkspace(workspaceId: string): number;
 }
+
+const DEFAULT_MAX_VIEW_RECORDS = 50;
+const DEFAULT_MAX_VIEW_RECORD_AGE_MS = 30 * 60 * 1000;
 
 const recordKey = (workspaceId: string, input: OpenSapViewInput): string =>
   `${workspaceId}:${input.viewId ?? input.token ?? input.snapshotPath}`;
@@ -67,19 +74,70 @@ const parseJsonSnapshot = (rawText: string): unknown => {
 /** Opens files through the host UI and forwards SAP views with their snapshot provenance. */
 export function createSapAdeEditorHostPort(options: SapAdeEditorHostOptions): SapAdeEditorHost {
   const viewRecords = new Map<string, SapAdeOpenViewRecord>();
+  const lastAccessedAt = new Map<string, number>();
+  const maxRecords = Math.max(1, options.maxRecords ?? DEFAULT_MAX_VIEW_RECORDS);
+  const maxRecordAgeMs = Math.max(0, options.maxRecordAgeMs ?? DEFAULT_MAX_VIEW_RECORD_AGE_MS);
+  const now =
+    options.now ??
+    (() => {
+      // @effect-diagnostics-next-line globalDate:off -- Editor host port is a plain Node boundary managing TTL eviction.
+      return Date.now();
+    });
   const readFile =
     options.readFile ?? ((snapshotPath: string) => NodeFS.readFileSync(snapshotPath));
 
+  const deleteKey = (key: string): void => {
+    viewRecords.delete(key);
+    lastAccessedAt.delete(key);
+  };
+
+  const pruneExpired = (currentMs: number): void => {
+    if (maxRecordAgeMs <= 0) return;
+    for (const [key, touchedAt] of lastAccessedAt) {
+      if (currentMs - touchedAt > maxRecordAgeMs) {
+        deleteKey(key);
+      }
+    }
+  };
+
+  const evictOverflow = (): void => {
+    while (viewRecords.size > maxRecords) {
+      const oldestKey = viewRecords.keys().next().value;
+      if (oldestKey === undefined) break;
+      deleteKey(oldestKey);
+    }
+  };
+
+  const touchRecord = (key: string, record: SapAdeOpenViewRecord, currentMs: number): void => {
+    viewRecords.delete(key);
+    viewRecords.set(key, record);
+    lastAccessedAt.delete(key);
+    lastAccessedAt.set(key, currentMs);
+  };
+
   return {
     viewRecords,
+    clearWorkspace(workspaceId) {
+      let removed = 0;
+      for (const [key, record] of viewRecords) {
+        if (record.workspaceId === workspaceId) {
+          deleteKey(key);
+          removed += 1;
+        }
+      }
+      return removed;
+    },
     findView(workspaceId, reference) {
-      for (const record of viewRecords.values()) {
+      const currentMs = now();
+      pruneExpired(currentMs);
+      for (const [key, record] of viewRecords) {
         if (record.workspaceId !== workspaceId) continue;
         if (
           record.token === reference ||
           record.viewId === reference ||
           record.snapshotPath === reference
         ) {
+          touchRecord(key, record, currentMs);
           return record;
         }
       }
@@ -107,7 +165,9 @@ export function createSapAdeEditorHostPort(options: SapAdeEditorHostOptions): Sa
         const diffDocument = input.viewKind === "diff" ? parseDiffSnapshot(rawText) : null;
         const jsonDocument =
           input.document === undefined &&
-          (input.viewKind === "inspector" || input.viewKind === "table")
+          (input.viewKind === "inspector" ||
+            input.viewKind === "table" ||
+            input.viewKind === "history")
             ? parseJsonSnapshot(rawText)
             : null;
         const token =
@@ -128,7 +188,10 @@ export function createSapAdeEditorHostPort(options: SapAdeEditorHostOptions): Sa
           rawText,
           document,
         };
-        viewRecords.set(recordKey(input.workspaceId, input), record);
+        const currentMs = now();
+        pruneExpired(currentMs);
+        touchRecord(recordKey(input.workspaceId, input), record, currentMs);
+        evictOverflow();
         options.publish("sap.view.opened", {
           workspaceId: input.workspaceId,
           viewKind: input.viewKind,

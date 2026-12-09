@@ -336,6 +336,16 @@ const handleRequest = async (req) => {
       return;
     }
 
+    if (rpcMethod === "test.oversizedResponse") {
+      const huge = "y".repeat(4096);
+      send({ jsonrpc: "2.0", id, result: { ok: true, data: { blob: huge } } });
+      return;
+    }
+
+    if (rpcMethod === "test.hangForever") {
+      return;
+    }
+
     if (rpcMethod === "test.crashNow") {
       process.stderr.write("fatal: password=crash-secret-999\\n");
       setTimeout(() => process.exit(42), 10);
@@ -902,21 +912,59 @@ describe("SapAdeGoHostClient (RFC-0001 bidirectional NDJSON JSON-RPC 2.0)", () =
       client.rpcCall("test.echo", { blob: "a".repeat(3000) }, { surface: "panel" }),
     ).rejects.toSatisfy((err: unknown) => err instanceof GoHostJsonRpcError && err.code === -32600);
 
-    // Incoming oversized frame triggers -32600 back to daemon, logs error, and subsequent frames still work
+    // Incoming oversized notification triggers -32600 back to daemon, logs error, and subsequent frames still work
     const recovered = await client.rpcCall("test.emitOversizedThenOk", {}, { surface: "panel" });
     expect(recovered).toEqual({ ok: true, data: { recovered: true } });
 
+    // Incoming oversized JSON-RPC response rejects its pending promise immediately with FRAME_TOO_LARGE
+    await expect(
+      client.rpcCall("test.oversizedResponse", {}, { surface: "panel" }),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof GoHostJsonRpcError &&
+        err.code === -32600 &&
+        err.message.includes("FRAME_TOO_LARGE"),
+    );
+
+    // Client remains healthy after rejecting the oversized response
     const after = await client.rpcCall("test.inspectState", {}, { surface: "panel" });
     expect(after.ok).toBe(true);
     if (after.ok) {
       const data = after.data as { receivedErrors: Array<{ code: number; message: string }> };
       expect(data.receivedErrors).toEqual([
         { code: -32600, message: "Frame exceeds maximum allowed size" },
+        { code: -32600, message: "Frame exceeds maximum allowed size" },
       ]);
     }
     expect(
       hostLogs.some((entry) => entry.level === "error" && entry.message.includes("2048")),
     ).toBe(true);
+  });
+
+  it("enforces default requestTimeoutMs so unresponsive rpcCall does not hang forever", async () => {
+    const { scriptPath, stateDir } = createFixture();
+    const { secrets, workspace } = createMockPorts();
+
+    const client = await createSapAdeGoHostClient({
+      executable: process.execPath,
+      args: [scriptPath, "host", "--state-dir", stateDir],
+      stateDir,
+      secrets,
+      workspace,
+      requestTimeoutMs: 120,
+    });
+    activeClients.push(client);
+
+    await expect(client.rpcCall("test.hangForever", {}, { surface: "panel" })).rejects.toThrow(
+      /timed out after 120ms/,
+    );
+
+    const state = await client.rpcCall("test.inspectState", {}, { surface: "panel" });
+    expect(state.ok).toBe(true);
+    if (state.ok) {
+      const data = state.data as { cancelledIds: string[] };
+      expect(data.cancelledIds.length).toBe(1);
+    }
   });
 
   it("supports optional initialize commands and command.execute per RFC-0001 v1.0", async () => {

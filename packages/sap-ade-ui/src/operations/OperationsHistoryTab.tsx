@@ -24,6 +24,7 @@ import { SapSelect } from "../core/ui/SapSelect";
 import { operationErrorMessage as errorMessage } from "./errorText";
 
 const PAGE_SIZE = 50;
+const SEARCH_DEBOUNCE_MS = 250;
 
 const KIND_LABELS: Readonly<Record<AuditEventKind, string>> = {
   read: "Чтение",
@@ -362,80 +363,122 @@ export function OperationsHistoryTab({
   const [envFilter, setEnvFilter] = useState<"" | SapEnvironment>("");
   const [outcomeFilter, setOutcomeFilter] = useState<"" | AuditEventOutcome>("");
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [limit, setLimit] = useState(PAGE_SIZE);
 
   const loadAbort = useRef<AbortController | null>(null);
+  const onPolicyUpdatedRef = useRef(onPolicyUpdated);
 
-  const fetchHistory = useCallback(
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latest policy callback without triggering history refetches or WS resubscribes
+  useEffect(() => {
+    onPolicyUpdatedRef.current = onPolicyUpdated;
+  }, [onPolicyUpdated]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- debounces audit search input before issuing sap.audit.list RPCs
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (!trimmed) {
+      // oxlint-disable-next-line react/set-state-in-effect -- clears active search filter immediately when the input is emptied
+      setDebouncedSearch("");
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedSearch(trimmed);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const fetchAuditList = useCallback(
     async (signal: AbortSignal) => {
-      const [auditResult, policyResult] = await Promise.all([
-        client.request(
-          "sap.audit.list",
-          {
-            workspaceId,
-            ...(threadFilter ? { threadId: threadFilter } : {}),
-            ...(kindFilter ? { kind: kindFilter } : {}),
-            ...(envFilter ? { env: envFilter } : {}),
-            ...(outcomeFilter ? { outcome: outcomeFilter } : {}),
-            ...(search.trim() ? { search: search.trim() } : {}),
-            limit,
-            offset: 0,
-          },
-          { signal },
-        ),
-        client.request("sap.policy.status", { workspaceId }, { signal }).catch(() => null),
-      ]);
+      const auditResult = await client.request(
+        "sap.audit.list",
+        {
+          workspaceId,
+          ...(threadFilter ? { threadId: threadFilter } : {}),
+          ...(kindFilter ? { kind: kindFilter } : {}),
+          ...(envFilter ? { env: envFilter } : {}),
+          ...(outcomeFilter ? { outcome: outcomeFilter } : {}),
+          ...(debouncedSearch ? { search: debouncedSearch } : {}),
+          limit,
+          offset: 0,
+        },
+        { signal },
+      );
       if (signal.aborted) return;
       setEvents(auditResult.events);
       setTotal(auditResult.total);
       setHasMore(auditResult.hasMore);
       setThreads(auditResult.facets?.threads ?? []);
-      if (policyResult) {
-        setPolicyStatus(policyResult);
-        onPolicyUpdated?.(policyResult);
-      }
       setError("");
     },
     [
       client,
+      debouncedSearch,
       envFilter,
       kindFilter,
       limit,
-      onPolicyUpdated,
       outcomeFilter,
-      search,
       threadFilter,
       workspaceId,
     ],
   );
 
-  const loadHistory = useCallback(() => {
-    loadAbort.current?.abort();
-    const controller = new AbortController();
-    loadAbort.current = controller;
-    setRefreshing(true);
-    void (async () => {
-      try {
-        await fetchHistory(controller.signal);
-      } catch (failure) {
-        if (!controller.signal.aborted) {
-          setError(errorMessage(failure, "Не удалось загрузить историю действий SAP ADE."));
-        }
-      } finally {
-        if (loadAbort.current === controller) {
-          loadAbort.current = null;
-          setRefreshing(false);
-        }
-      }
-    })();
-  }, [fetchHistory]);
+  const fetchPolicyStatus = useCallback(
+    async (signal: AbortSignal) => {
+      const policyResult = await client
+        .request("sap.policy.status", { workspaceId }, { signal })
+        .catch(() => null);
+      if (signal.aborted || !policyResult) return;
+      setPolicyStatus(policyResult);
+      onPolicyUpdatedRef.current?.(policyResult);
+    },
+    [client, workspaceId],
+  );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches filtered audit history and policy status when filters or workspace change
+  const loadHistory = useCallback(
+    (opts?: { readonly includePolicy?: boolean | undefined }) => {
+      loadAbort.current?.abort();
+      const controller = new AbortController();
+      loadAbort.current = controller;
+      setRefreshing(true);
+      const includePolicy = opts?.includePolicy ?? true;
+      void (async () => {
+        try {
+          if (includePolicy) {
+            await Promise.all([
+              fetchAuditList(controller.signal),
+              fetchPolicyStatus(controller.signal),
+            ]);
+          } else {
+            await fetchAuditList(controller.signal);
+          }
+        } catch (failure) {
+          if (!controller.signal.aborted) {
+            setError(errorMessage(failure, "Не удалось загрузить историю действий SAP ADE."));
+          }
+        } finally {
+          if (loadAbort.current === controller) {
+            loadAbort.current = null;
+            setRefreshing(false);
+          }
+        }
+      })();
+    },
+    [fetchAuditList, fetchPolicyStatus],
+  );
+
+  const loadHistoryRef = useRef(loadHistory);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps WS event handler pointed at latest filter-aware reload without resubscribing
+  useEffect(() => {
+    loadHistoryRef.current = loadHistory;
+  }, [loadHistory]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches filtered audit history when filters, debounced search, or workspace change
   useEffect(() => {
     const controller = new AbortController();
     void (async () => {
       try {
-        await fetchHistory(controller.signal);
+        await fetchAuditList(controller.signal);
       } catch (failure) {
         if (!controller.signal.aborted) {
           setError(errorMessage(failure, "Не удалось загрузить историю действий SAP ADE."));
@@ -445,7 +488,18 @@ export function OperationsHistoryTab({
     return () => {
       controller.abort();
     };
-  }, [fetchHistory]);
+  }, [fetchAuditList]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads workspace policy status once per workspace binding
+  useEffect(() => {
+    const controller = new AbortController();
+    void (async () => {
+      await fetchPolicyStatus(controller.signal);
+    })();
+    return () => {
+      controller.abort();
+    };
+  }, [fetchPolicyStatus]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts manual refresh requests on unmount
   useEffect(() => {
@@ -466,9 +520,9 @@ export function OperationsHistoryTab({
         return;
       }
       if ("workspaceId" in event && event.workspaceId && event.workspaceId !== workspaceId) return;
-      loadHistory();
+      loadHistoryRef.current({ includePolicy: event.topic === "sap.policy.changed" });
     });
-  }, [client, loadHistory, workspaceId]);
+  }, [client, workspaceId]);
 
   const handleApproveRelaxation = (relaxation: PendingPolicyRelaxation) => {
     if (busy) return;
@@ -487,8 +541,8 @@ export function OperationsHistoryTab({
           { caller: { surface: "panel", contributionId: "operations", workspaceId } },
         );
         setPolicyStatus(next);
-        onPolicyUpdated?.(next);
-        loadHistory();
+        onPolicyUpdatedRef.current?.(next);
+        loadHistory({ includePolicy: false });
       } catch (failure) {
         setError(errorMessage(failure, "Не удалось подтвердить ослабление политики."));
       } finally {
@@ -513,8 +567,8 @@ export function OperationsHistoryTab({
           { caller: { surface: "panel", contributionId: "operations", workspaceId } },
         );
         setPolicyStatus(next);
-        onPolicyUpdated?.(next);
-        loadHistory();
+        onPolicyUpdatedRef.current?.(next);
+        loadHistory({ includePolicy: false });
       } catch (failure) {
         setError(errorMessage(failure, "Не удалось отклонить ослабление политики."));
       } finally {
@@ -549,7 +603,7 @@ export function OperationsHistoryTab({
             placeholder="Поиск по объекту, операции, треду или CTS"
             value={search}
           />
-          <SapButton disabled={loading} onClick={loadHistory} size="xs" variant="ghost">
+          <SapButton disabled={loading} onClick={() => loadHistory()} size="xs" variant="ghost">
             <RefreshCwIcon aria-hidden className={loading ? "animate-spin" : undefined} />
             Обновить
           </SapButton>

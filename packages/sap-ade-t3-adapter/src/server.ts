@@ -144,6 +144,7 @@ export interface SapAdeGoHostLaunchOverride {
   readonly args?: readonly string[] | undefined;
   readonly maxFrameBytes?: number | undefined;
   readonly initializeTimeoutMs?: number | undefined;
+  readonly requestTimeoutMs?: number | undefined;
   readonly shutdownGraceMs?: number | undefined;
   readonly cancelGraceMs?: number | undefined;
 }
@@ -1235,8 +1236,8 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
               ...(params.readonly !== undefined ? { readonly: params.readonly } : {}),
             });
           },
-          onEditorOpenSapView: (params) => {
-            void editor
+          onEditorOpenSapView: (params) =>
+            editor
               .openSapView({
                 workspaceId: params.workspaceId,
                 viewKind: params.viewKind,
@@ -1247,7 +1248,7 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
               })
               .then((res) => {
                 if (!res.opened) {
-                  publish("sap.view.opened", {
+                  publishEditorEvent("sap.view.opened", {
                     workspaceId: params.workspaceId,
                     viewKind: params.viewKind,
                     viewId: params.viewId ?? params.token ?? "",
@@ -1256,8 +1257,7 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
                     document: params.document ?? null,
                   });
                 }
-              });
-          },
+              }),
           onHostLog: (params) => {
             events.log(params.message, { level: params.level, ...params.meta });
           },
@@ -1270,6 +1270,9 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
           ...(goHostOverride?.initializeTimeoutMs === undefined
             ? {}
             : { initializeTimeoutMs: goHostOverride.initializeTimeoutMs }),
+          ...(goHostOverride?.requestTimeoutMs === undefined
+            ? {}
+            : { requestTimeoutMs: goHostOverride.requestTimeoutMs }),
           ...(goHostOverride?.shutdownGraceMs === undefined
             ? {}
             : { shutdownGraceMs: goHostOverride.shutdownGraceMs }),
@@ -1499,6 +1502,9 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
       }
       if (workspaceId !== undefined || worktreePath !== undefined) {
         projectSettings.clearWorktreeDetached(workspaceId ?? "", worktreePath);
+      }
+      if (workspaceId !== undefined) {
+        editor.clearWorkspace(workspaceId);
       }
       const removed: { workspaceId?: string; workspaceListId?: string } = {};
       if (workspaceId !== undefined) removed.workspaceId = workspaceId;
@@ -2122,10 +2128,9 @@ const invokeSapAdeRpc = async (
       (typeof workspaceData?.path === "string" ? workspaceData.path : undefined) ?? worktreePath;
 
     if (
-      workspaceData !== null &&
-      data.bound !== false &&
+      classifySapContextBinding(data) === "bound" &&
       effectiveWorktreePath !== undefined &&
-      (workspaceData.kind === "worktree" || ws?.kind === "worktree")
+      (workspaceData?.kind === "worktree" || ws?.kind === "worktree")
     ) {
       await materializeSapWorktreeSkill(effectiveWorktreePath).catch(() => undefined);
     }

@@ -105,6 +105,7 @@ export type SapAdePushTopic =
   | "sap.audit.changed"
   | "sap.policy.changed"
   | "sap.navigation"
+  | "sap.panel.open"
   | "sap.view.opened"
   | "sap.openLocalFile"
   | "sap.status.changed"
@@ -188,13 +189,18 @@ export type SapServerEvent =
   | {
       readonly topic: "sap.view.opened";
       readonly workspaceId: string;
-      readonly viewKind: "diff" | "inspector" | "table";
+      readonly viewKind: "diff" | "inspector" | "table" | "history";
       readonly viewId: string;
       readonly token?: string | undefined;
       readonly snapshotPath?: string | undefined;
       readonly contentBytes?: number | undefined;
       readonly contentDigest?: string | undefined;
-      readonly document: DiffSnapshotPayload | InspectorViewDocument | TableViewDocument | null;
+      readonly document:
+        | DiffSnapshotPayload
+        | InspectorViewDocument
+        | TableViewDocument
+        | Readonly<Record<string, unknown>>
+        | null;
     }
   | {
       readonly topic: "sap.openLocalFile";

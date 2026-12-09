@@ -72,7 +72,24 @@ const errorResponse = (id, code, message) => ({
 
 const forward = async (message) => {
   const id = responseId(message);
-  const { status, body } = await post(message);
+  let status;
+  let body;
+  try {
+    ({ status, body } = await post(message));
+  } catch (error) {
+    fail(error);
+    if (id !== undefined) {
+      respond(
+        errorResponse(
+          id,
+          -32000,
+          "SAP ADE MCP bridge network error: " +
+            (error instanceof Error ? error.message : String(error)),
+        ),
+      );
+    }
+    return;
+  }
   const text = body.toString("utf8");
   if (status < 200 || status >= 300) {
     if (id !== undefined) {
@@ -105,28 +122,53 @@ const forward = async (message) => {
 
 let buffer = Buffer.alloc(0);
 let draining = false;
+let stdinEnded = false;
 
 const CONTENT_LENGTH_HEADER = "content-length:";
 
 const takeMessage = () => {
-  if (buffer.length >= CONTENT_LENGTH_HEADER.length &&
-      buffer.subarray(0, CONTENT_LENGTH_HEADER.length).toString("latin1").toLowerCase() === CONTENT_LENGTH_HEADER) {
-    const separator = buffer.indexOf("\r\n\r\n");
-    if (separator === -1) return undefined;
-    const length = Number(
-      /content-length:\s*(\d+)/i.exec(buffer.subarray(0, separator).toString("latin1"))?.[1] || 0,
-    );
-    const start = separator + 4;
-    if (buffer.length < start + length) return undefined;
-    const message = buffer.subarray(start, start + length);
-    buffer = buffer.subarray(start + length);
-    return message;
+  for (;;) {
+    if (buffer.length === 0) return undefined;
+    if (
+      buffer.length >= CONTENT_LENGTH_HEADER.length &&
+      buffer.subarray(0, CONTENT_LENGTH_HEADER.length).toString("latin1").toLowerCase() ===
+        CONTENT_LENGTH_HEADER
+    ) {
+      const separator = buffer.indexOf("\r\n\r\n");
+      if (separator === -1) return undefined;
+      const length = Number(
+        /content-length:\s*(\d+)/i.exec(buffer.subarray(0, separator).toString("latin1"))?.[1] || 0,
+      );
+      const start = separator + 4;
+      if (buffer.length < start + length) return undefined;
+      const message = buffer.subarray(start, start + length);
+      buffer = buffer.subarray(start + length);
+      if (message.length === 0) continue;
+      return message;
+    }
+    const newline = buffer.indexOf(0x0a);
+    if (newline === -1) {
+      if (!stdinEnded) return undefined;
+      const tail = buffer;
+      buffer = Buffer.alloc(0);
+      const trimmed = tail.toString("utf8").trim();
+      return trimmed.length === 0 ? undefined : Buffer.from(trimmed, "utf8");
+    }
+    let line = buffer.subarray(0, newline);
+    buffer = buffer.subarray(newline + 1);
+    if (line.length > 0 && line[line.length - 1] === 0x0d) {
+      line = line.subarray(0, line.length - 1);
+    }
+    if (line.length === 0 || line.toString("utf8").trim().length === 0) {
+      continue;
+    }
+    return line;
   }
-  const newline = buffer.indexOf(0x0a);
-  if (newline === -1) return undefined;
-  const line = buffer.subarray(0, newline);
-  buffer = buffer.subarray(newline + 1);
-  return line.length === 0 ? undefined : line;
+};
+
+const maybeExit = () => {
+  if (!stdinEnded || draining) return;
+  NodeProcess.stdout.write("", () => NodeProcess.exit(0));
 };
 
 const drain = async () => {
@@ -136,10 +178,25 @@ const drain = async () => {
     for (;;) {
       const message = takeMessage();
       if (message === undefined) return;
-      await forward(message);
+      try {
+        await forward(message);
+      } catch (error) {
+        fail(error);
+      }
     }
   } finally {
     draining = false;
+    if (buffer.length > 0 && takeMessage !== undefined) {
+      const nextReady =
+        buffer.indexOf(0x0a) !== -1 ||
+        buffer.indexOf("\r\n\r\n") !== -1 ||
+        stdinEnded;
+      if (nextReady && buffer.toString("utf8").trim().length > 0) {
+        void drain();
+        return;
+      }
+    }
+    maybeExit();
   }
 };
 
@@ -151,9 +208,13 @@ const fail = (error) => {
 
 NodeProcess.stdin.on("data", (chunk) => {
   buffer = Buffer.concat([buffer, chunk]);
-  void drain().catch(fail);
+  void drain();
 });
-NodeProcess.stdin.on("end", () => NodeProcess.exit(0));
+NodeProcess.stdin.on("end", () => {
+  stdinEnded = true;
+  if (draining) return;
+  void drain();
+});
 `;
 
 export const SAP_ADE_MCP_STDIO_BRIDGE_FILE_NAME = "mcp-stdio-bridge.mjs";
