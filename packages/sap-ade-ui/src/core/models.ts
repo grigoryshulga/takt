@@ -1489,6 +1489,19 @@ export function hunkCounter(active: number, total: number): string {
   return `${Math.min(Math.trunc(active) + 1, Math.trunc(total))}/${Math.trunc(total)}`;
 }
 
+export type ClassPoolPart = "LOCALS_DEF" | "LOCALS_IMP" | "MACROS" | "TESTCLASSES";
+
+export const classPoolParts: readonly {
+  readonly id: ClassPoolPart;
+  readonly label: string;
+  readonly description: string;
+}[] = [
+  { id: "LOCALS_DEF", label: "LOCALS_DEF", description: "Локальные определения (CCDEF)" },
+  { id: "LOCALS_IMP", label: "LOCALS_IMP", description: "Локальные реализации (CCIMP)" },
+  { id: "MACROS", label: "MACROS", description: "Макросы класса (CCMAC)" },
+  { id: "TESTCLASSES", label: "TESTCLASSES", description: "Локальные тест-классы (CCAU)" },
+];
+
 export interface ClassMember {
   readonly name: string;
   readonly exposure?: string | null | undefined;
@@ -1497,6 +1510,24 @@ export interface ClassMember {
   readonly declaration?: string | null | undefined;
   readonly interfaceName?: string | null | undefined;
   readonly type?: string | null | undefined;
+  readonly isStatic?: boolean | null | undefined;
+  readonly static?: boolean | null | undefined;
+  readonly level?: string | null | undefined;
+  readonly isRedefined?: boolean | null | undefined;
+  readonly redefinition?: boolean | null | undefined;
+  readonly redefined?: boolean | null | undefined;
+  readonly isAbstract?: boolean | null | undefined;
+  readonly abstract?: boolean | null | undefined;
+  readonly isFinal?: boolean | null | undefined;
+  readonly final?: boolean | null | undefined;
+  readonly readOnly?: boolean | null | undefined;
+  readonly isReadOnly?: boolean | null | undefined;
+  readonly isConstant?: boolean | null | undefined;
+  readonly constant?: boolean | null | undefined;
+  readonly target?: string | null | undefined;
+  readonly aliasFor?: string | null | undefined;
+  readonly value?: string | null | undefined;
+  readonly inherited?: boolean | null | undefined;
 }
 
 export interface MethodParameter {
@@ -1512,18 +1543,81 @@ export interface ClassInterface {
 
 export type ClassOverviewInterface = string | ClassInterface;
 
+export interface ClassRelation {
+  readonly name: string;
+  readonly description?: string | null | undefined;
+  readonly packageName?: string | null | undefined;
+}
+
+export type ClassOverviewRelation = string | ClassRelation;
+
 export interface ClassOverview {
   readonly name?: string | undefined;
   readonly objectType?: string | undefined;
   readonly objectName?: string | undefined;
+  readonly description?: string | null | undefined;
+  readonly packageName?: string | null | undefined;
+  readonly devclass?: string | null | undefined;
+  readonly package?: string | null | undefined;
+  readonly author?: string | null | undefined;
+  readonly responsible?: string | null | undefined;
+  readonly createdBy?: string | null | undefined;
+  readonly final?: boolean | null | undefined;
+  readonly isFinal?: boolean | null | undefined;
+  readonly abstract?: boolean | null | undefined;
+  readonly isAbstract?: boolean | null | undefined;
+  readonly inactive?: boolean | null | undefined;
+  readonly state?: string | null | undefined;
+  readonly exposure?: string | null | undefined;
+  readonly visibility?: string | null | undefined;
+  readonly createVisibility?: string | null | undefined;
   readonly superClass?: string | null | undefined;
   readonly interfaces?: readonly ClassOverviewInterface[] | undefined;
+  readonly subClasses?: readonly ClassOverviewRelation[] | undefined;
+  readonly implementingClasses?: readonly ClassOverviewRelation[] | undefined;
   readonly methods?: readonly ClassMember[] | undefined;
   readonly attributes?: readonly ClassMember[] | undefined;
   readonly events?: readonly ClassMember[] | undefined;
   readonly types?: readonly ClassMember[] | undefined;
   readonly aliases?: readonly ClassMember[] | undefined;
   readonly parameters?: readonly MethodParameter[] | undefined;
+}
+
+export interface ClassOverviewMetadata {
+  readonly description: string | null;
+  readonly packageName: string | null;
+  readonly author: string | null;
+  readonly isFinal: boolean;
+  readonly isAbstract: boolean;
+  readonly isInactive: boolean;
+  readonly exposure: string | null;
+}
+
+export function overviewMetadata(
+  overview: ClassOverview | null | undefined,
+): ClassOverviewMetadata {
+  const description =
+    typeof overview?.description === "string" ? overview.description.trim() || null : null;
+  const rawPackage = overview?.packageName ?? overview?.devclass ?? overview?.package;
+  const packageName = typeof rawPackage === "string" ? rawPackage.trim() || null : null;
+  const rawAuthor = overview?.author ?? overview?.responsible ?? overview?.createdBy;
+  const author = typeof rawAuthor === "string" ? rawAuthor.trim() || null : null;
+  const rawExposure = overview?.createVisibility ?? overview?.visibility ?? overview?.exposure;
+  const exposure =
+    typeof rawExposure === "string" ? rawExposure.trim().toUpperCase() || null : null;
+  return {
+    description,
+    packageName,
+    author,
+    isFinal: overview?.final === true || overview?.isFinal === true,
+    isAbstract: overview?.abstract === true || overview?.isAbstract === true,
+    isInactive:
+      overview?.inactive === true ||
+      String(overview?.state ?? "")
+        .trim()
+        .toUpperCase() === "INACTIVE",
+    exposure,
+  };
 }
 
 export function overviewInterfaces(overview: ClassOverview | null | undefined): ClassInterface[] {
@@ -1548,6 +1642,83 @@ export function overviewInterfaces(overview: ClassOverview | null | undefined): 
     result.push(description ? { name, description } : { name });
   }
   return result;
+}
+
+function normalizeClassRelations(
+  raw: readonly ClassOverviewRelation[] | undefined,
+): ClassRelation[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const result: ClassRelation[] = [];
+  for (const item of raw) {
+    const name =
+      typeof item === "string"
+        ? item.trim()
+        : item && typeof item === "object" && typeof item.name === "string"
+          ? item.name.trim()
+          : "";
+    if (!name) continue;
+    const key = name.toUpperCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const description =
+      item && typeof item === "object" && typeof item.description === "string"
+        ? item.description.trim() || null
+        : null;
+    const packageName =
+      item && typeof item === "object" && typeof item.packageName === "string"
+        ? item.packageName.trim() || null
+        : null;
+    result.push({
+      name,
+      ...(description ? { description } : {}),
+      ...(packageName ? { packageName } : {}),
+    });
+  }
+  return result.sort((left, right) => left.name.localeCompare(right.name, "en"));
+}
+
+export function overviewRelations(
+  overview: ClassOverview | null | undefined,
+  objectType: string | null | undefined,
+): { readonly provided: boolean; readonly items: ClassRelation[] } {
+  const code = objectTypeCode(objectType ?? overview?.objectType ?? "CLAS");
+  const raw = code === "INTF" ? overview?.implementingClasses : overview?.subClasses;
+  if (!Array.isArray(raw)) {
+    return { provided: false, items: [] };
+  }
+  return { provided: true, items: normalizeClassRelations(raw) };
+}
+
+export function buildSeometarelWhere(
+  objectType: string | null | undefined,
+  objectName: string,
+): string {
+  const escaped = objectName.trim().toUpperCase().replaceAll("'", "''");
+  const relType = objectTypeCode(objectType ?? "CLAS") === "INTF" ? "1" : "2";
+  return `REFCLSNAME = '${escaped}' AND RELTYPE = '${relType}' AND VERSION = '1'`;
+}
+
+export function parseSeometarelRows(
+  rows: readonly Readonly<Record<string, unknown>>[] | null | undefined,
+  excludeName?: string | null | undefined,
+): ClassRelation[] {
+  if (!Array.isArray(rows)) return [];
+  const exclude = String(excludeName ?? "")
+    .trim()
+    .toUpperCase();
+  const seen = new Set<string>();
+  const result: ClassRelation[] = [];
+  for (const row of rows) {
+    const raw = row?.CLSNAME ?? row?.clsname;
+    const name = typeof raw === "string" ? raw.trim() : "";
+    if (!name) continue;
+    const key = name.toUpperCase();
+    if (key === exclude || seen.has(key)) continue;
+    seen.add(key);
+    result.push({ name });
+  }
+  return result.sort((left, right) => left.name.localeCompare(right.name, "en"));
 }
 
 export interface UnitVerdict {
@@ -1635,6 +1806,297 @@ const exposureOrder: Readonly<Record<string, number>> = {
   PRIVATE: 2,
 };
 
+export interface ClassMemberFlags {
+  readonly isStatic: boolean;
+  readonly isRedefined: boolean;
+  readonly isInterface: boolean;
+  readonly isOwn: boolean;
+  readonly isReadOnly: boolean;
+  readonly isConstant: boolean;
+  readonly isAbstract: boolean;
+  readonly isFinal: boolean;
+  readonly interfaceName: string | null;
+}
+
+export function classMemberFlags(member: ClassMember | null | undefined): ClassMemberFlags {
+  const declaration = String(member?.declaration ?? "");
+  const name = String(member?.name ?? "");
+  const tildeIndex = name.indexOf("~");
+  const explicitIface =
+    typeof member?.interfaceName === "string" ? member.interfaceName.trim() : "";
+  const inferredIface = tildeIndex > 0 ? name.slice(0, tildeIndex).trim() : "";
+  const interfaceName = explicitIface || inferredIface || null;
+  const level = String(member?.level ?? "")
+    .trim()
+    .toUpperCase();
+  const isStatic =
+    member?.isStatic === true ||
+    member?.static === true ||
+    level === "STATIC" ||
+    /^\s*(?:CLASS-METHODS|CLASS-DATA|CLASS-EVENTS)\b/i.test(declaration);
+  const isRedefined =
+    member?.isRedefined === true ||
+    member?.redefinition === true ||
+    member?.redefined === true ||
+    /\bREDEFINITION\b/i.test(declaration);
+  const isInterface = Boolean(interfaceName);
+  const isReadOnly =
+    member?.readOnly === true || member?.isReadOnly === true || /\bREAD-ONLY\b/i.test(declaration);
+  const isConstant =
+    member?.isConstant === true ||
+    member?.constant === true ||
+    level === "CONSTANT" ||
+    /^\s*CONSTANTS\b/i.test(declaration);
+  const isAbstract =
+    member?.isAbstract === true || member?.abstract === true || /\bABSTRACT\b/i.test(declaration);
+  const isFinal =
+    member?.isFinal === true || member?.final === true || /\bFINAL\b/i.test(declaration);
+  const isOwn = !isInterface && !isRedefined && member?.inherited !== true;
+  return {
+    isStatic,
+    isRedefined,
+    isInterface,
+    isOwn,
+    isReadOnly,
+    isConstant,
+    isAbstract,
+    isFinal,
+    interfaceName,
+  };
+}
+
+export function memberExposureShort(exposure: string | null | undefined): string {
+  const upper = String(exposure ?? "")
+    .trim()
+    .toUpperCase();
+  if (upper === "PUBLIC") return "PUB";
+  if (upper === "PROTECTED") return "PRO";
+  if (upper === "PRIVATE") return "PRI";
+  return upper ? upper.slice(0, 3) : "";
+}
+
+export type MethodParameterDirection =
+  | "IMPORTING"
+  | "EXPORTING"
+  | "CHANGING"
+  | "RETURNING"
+  | "RAISING"
+  | "EXCEPTIONS";
+
+export interface ParsedMethodParameter {
+  readonly name: string;
+  readonly direction: MethodParameterDirection | null;
+  readonly typeSpec: string;
+  readonly optional: boolean;
+  readonly passByValue: boolean;
+  readonly description: string;
+}
+
+function stripAbapComments(source: string): string {
+  return source
+    .split(/\r?\n/)
+    .map((line) => {
+      if (line.startsWith("*")) return "";
+      let inQuote = false;
+      for (let index = 0; index < line.length; index += 1) {
+        const ch = line[index];
+        if (ch === "'") {
+          inQuote = !inQuote;
+        } else if (ch === '"' && !inQuote) {
+          return line.slice(0, index);
+        }
+      }
+      return line;
+    })
+    .join(" ");
+}
+
+function parseSectionParameters(
+  direction: MethodParameterDirection,
+  rawBody: string,
+): Omit<ParsedMethodParameter, "description">[] {
+  const body = rawBody.replace(/\.\s*$/, "").trim();
+  if (!body) return [];
+
+  if (direction === "RAISING" || direction === "EXCEPTIONS") {
+    const cleaned = body.replace(/\bRESUMABLE\s*\(\s*([^)]+?)\s*\)/gi, "$1");
+    const tokens = cleaned
+      .split(/[\s,]+/)
+      .map((token) => token.trim())
+      .filter((token) => Boolean(token) && /^[A-Za-z0-9_/~-]+$/.test(token));
+    return tokens.map((token) => ({
+      name: token.toUpperCase(),
+      direction,
+      typeSpec: "",
+      optional: false,
+      passByValue: false,
+    }));
+  }
+
+  const withoutPreferred = body.replace(/\bPREFERRED\s+PARAMETER\s+!?\S+/gi, "").trim();
+  const paramHeader =
+    /(?:^|\s)(?:(VALUE|REFERENCE)\s*\(\s*!?([A-Za-z_][A-Za-z0-9_]*)\s*\)|!?([A-Za-z_][A-Za-z0-9_]*))(?=\s+(?:TYPE|LIKE)\b)/gi;
+
+  const matches: {
+    readonly index: number;
+    readonly end: number;
+    readonly name: string;
+    readonly passByValue: boolean;
+  }[] = [];
+
+  for (const match of withoutPreferred.matchAll(paramHeader)) {
+    const start = match.index ?? 0;
+    const rawName = match[2] ?? match[3] ?? "";
+    if (!rawName) continue;
+    matches.push({
+      index: start,
+      end: start + match[0].length,
+      name: rawName.toUpperCase(),
+      passByValue: String(match[1] ?? "").toUpperCase() === "VALUE",
+    });
+  }
+
+  if (matches.length === 0) {
+    const fallback = withoutPreferred
+      .split(/[\s,]+/)
+      .map((token) => token.replace(/^!/, "").trim())
+      .filter(
+        (token) =>
+          Boolean(token) &&
+          !/^(?:OPTIONAL|DEFAULT|PREFERRED|PARAMETER)$/i.test(token) &&
+          /^[A-Za-z_][A-Za-z0-9_]*$/.test(token),
+      );
+    return fallback.map((token) => ({
+      name: token.toUpperCase(),
+      direction,
+      typeSpec: "",
+      optional: /\b(?:OPTIONAL|DEFAULT)\b/i.test(withoutPreferred),
+      passByValue: false,
+    }));
+  }
+
+  return matches.map((entry, idx) => {
+    const nextStart = matches[idx + 1]?.index ?? withoutPreferred.length;
+    const clause = withoutPreferred.slice(entry.end, nextStart).trim();
+    const optional = /\b(?:OPTIONAL|DEFAULT)\b/i.test(clause);
+    const typeSpec = clause
+      .replace(/\bOPTIONAL\b/gi, "")
+      .replace(/\bDEFAULT\s+(?:'(?:''|[^'])*'|[^\s,]+)/gi, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    return {
+      name: entry.name,
+      direction,
+      typeSpec,
+      optional,
+      passByValue: entry.passByValue,
+    };
+  });
+}
+
+export function parseMethodParameters(
+  overview: ClassOverview | null | undefined,
+  member: ClassMember | null | undefined,
+): ParsedMethodParameter[] {
+  if (!member) return [];
+  const docParams = memberParameters(overview, member.name);
+  const descriptions = new Map<string, string>();
+  for (const param of docParams) {
+    const key = param.name.trim().toUpperCase();
+    if (key && !descriptions.has(key)) {
+      descriptions.set(key, param.description);
+    }
+  }
+
+  const cleaned = stripAbapComments(String(member.declaration ?? ""));
+  const sectionPattern = /\b(IMPORTING|EXPORTING|CHANGING|RETURNING|RAISING|EXCEPTIONS)\b/gi;
+  const sections: {
+    readonly direction: MethodParameterDirection;
+    readonly start: number;
+    readonly bodyStart: number;
+  }[] = [];
+  for (const match of cleaned.matchAll(sectionPattern)) {
+    const start = match.index ?? 0;
+    sections.push({
+      direction: match[1]!.toUpperCase() as MethodParameterDirection,
+      start,
+      bodyStart: start + match[0].length,
+    });
+  }
+
+  const result: ParsedMethodParameter[] = [];
+  const seen = new Set<string>();
+  for (let idx = 0; idx < sections.length; idx += 1) {
+    const current = sections[idx]!;
+    const end = sections[idx + 1]?.start ?? cleaned.length;
+    const parsed = parseSectionParameters(current.direction, cleaned.slice(current.bodyStart, end));
+    for (const item of parsed) {
+      const key = item.name.toUpperCase();
+      seen.add(key);
+      result.push({
+        ...item,
+        description: descriptions.get(key) ?? "",
+      });
+    }
+  }
+
+  for (const param of docParams) {
+    const key = param.name.trim().toUpperCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    result.push({
+      name: param.name,
+      direction: null,
+      typeSpec: "",
+      optional: false,
+      passByValue: false,
+      description: param.description,
+    });
+  }
+
+  return result;
+}
+
+export function memberTypeSummary(member: ClassMember): string {
+  const kind = String(member.kind ?? "").toUpperCase();
+  const declaration = String(member.declaration ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (kind === "ALIAS") {
+    const explicit = String(member.target ?? member.aliasFor ?? "").trim();
+    if (explicit) return explicit;
+    const match = /\bFOR\s+([^\s.]+)/i.exec(declaration);
+    if (match?.[1]) return match[1].trim();
+    return declaration || "-";
+  }
+  const explicitType = String(member.type ?? "").trim();
+  if (explicitType) return explicitType;
+  if (declaration) {
+    const cleaned = declaration.replace(/\.$/, "").trim();
+    const typeMatch = /\b(?:TYPE|LIKE)\s+(.+)$/i.exec(cleaned);
+    if (typeMatch?.[1]) {
+      return typeMatch[1]
+        .replace(/\bREAD-ONLY\b/gi, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+    return cleaned;
+  }
+  return "-";
+}
+
+export function membersInDeclarationOrder(
+  overview: ClassOverview | null | undefined,
+): ClassMember[] {
+  return [
+    ...(overview?.methods ?? []).map((member) => ({ ...member, kind: "METHOD" })),
+    ...(overview?.attributes ?? []).map((member) => ({ ...member, kind: "ATTRIBUTE" })),
+    ...(overview?.types ?? []).map((member) => ({ ...member, kind: "TYPE" })),
+    ...(overview?.events ?? []).map((member) => ({ ...member, kind: "EVENT" })),
+    ...(overview?.aliases ?? []).map((member) => ({ ...member, kind: "ALIAS" })),
+  ];
+}
+
 export function members(overview: ClassOverview | null | undefined): ClassMember[] {
   const list: ClassMember[] = [
     ...(overview?.methods ?? []).map((member) => ({ ...member, kind: "METHOD" })),
@@ -1651,27 +2113,109 @@ export function members(overview: ClassOverview | null | undefined): ClassMember
   );
 }
 
+export type ClassMemberModifier = "all" | "own" | "redefined" | "static" | "interface";
+export type ClassMemberSort = "default" | "name-asc" | "name-desc" | "exposure";
+export type ClassOverviewTabId =
+  | "methods"
+  | "attributes"
+  | "types"
+  | "events"
+  | "aliases"
+  | "relations"
+  | "all";
+
+export function defaultOverviewTab(counts: {
+  readonly methods: number;
+  readonly attributes: number;
+  readonly types: number;
+  readonly events: number;
+  readonly aliases: number;
+  readonly relations: number;
+}): ClassOverviewTabId {
+  if (counts.methods > 0) return "methods";
+  if (counts.attributes > 0) return "attributes";
+  if (counts.types > 0) return "types";
+  if (counts.events > 0) return "events";
+  if (counts.aliases > 0) return "aliases";
+  if (counts.relations > 0) return "relations";
+  return "methods";
+}
+
 export function filterMembers(
   memberList: readonly ClassMember[],
   {
     query = "",
     exposure = "all",
     kind = "all",
+    modifier = "all",
+    interfaceFilter = "",
+    overview,
   }: {
     readonly query?: string | undefined;
     readonly exposure?: string | undefined;
     readonly kind?: string | undefined;
+    readonly modifier?: ClassMemberModifier | undefined;
+    readonly interfaceFilter?: string | undefined;
+    readonly overview?: ClassOverview | null | undefined;
   } = {},
 ): ClassMember[] {
   const needle = String(query).trim().toLocaleLowerCase();
+  const ifaceNeedle = String(interfaceFilter).trim().toUpperCase();
   return memberList.filter((member) => {
     if (exposure !== "all" && String(member.exposure ?? "").toUpperCase() !== exposure)
       return false;
     if (kind !== "all" && String(member.kind ?? "").toUpperCase() !== kind) return false;
+    const flags = classMemberFlags(member);
+    if (ifaceNeedle) {
+      const memberIface = (flags.interfaceName ?? "").toUpperCase();
+      const targetUpper = String(member.target ?? member.aliasFor ?? "").toUpperCase();
+      const declUpper = String(member.declaration ?? "").toUpperCase();
+      if (
+        memberIface !== ifaceNeedle &&
+        !targetUpper.startsWith(`${ifaceNeedle}~`) &&
+        !declUpper.includes(`${ifaceNeedle}~`)
+      ) {
+        return false;
+      }
+    }
+    if (modifier === "own" && !flags.isOwn) return false;
+    if (modifier === "redefined" && !flags.isRedefined) return false;
+    if (modifier === "static" && !flags.isStatic) return false;
+    if (modifier === "interface" && !flags.isInterface) return false;
     if (!needle) return true;
-    return `${member.name} ${member.description ?? ""} ${member.declaration ?? ""} ${member.interfaceName ?? ""}`
-      .toLocaleLowerCase()
-      .includes(needle);
+    const baseHaystack = `${member.name} ${member.description ?? ""} ${member.declaration ?? ""} ${member.type ?? ""} ${member.target ?? ""} ${member.aliasFor ?? ""} ${flags.interfaceName ?? ""}`;
+    if (baseHaystack.toLocaleLowerCase().includes(needle)) return true;
+    if (overview && String(member.kind ?? "").toUpperCase() === "METHOD") {
+      const params = memberParameters(overview, member.name);
+      if (
+        params.some((param) =>
+          `${param.name} ${param.description}`.toLocaleLowerCase().includes(needle),
+        )
+      ) {
+        return true;
+      }
+    }
+    return false;
+  });
+}
+
+export function sortMembers(
+  memberList: readonly ClassMember[],
+  sortBy: ClassMemberSort,
+): ClassMember[] {
+  if (sortBy === "default") return [...memberList];
+  return [...memberList].sort((left, right) => {
+    if (sortBy === "name-asc") {
+      return String(left.name).localeCompare(String(right.name), "en");
+    }
+    if (sortBy === "name-desc") {
+      return String(right.name).localeCompare(String(left.name), "en");
+    }
+    return (
+      (exposureOrder[String(left.exposure ?? "").toUpperCase()] ?? 9) -
+        (exposureOrder[String(right.exposure ?? "").toUpperCase()] ?? 9) ||
+      String(left.name).localeCompare(String(right.name), "en")
+    );
   });
 }
 
@@ -1703,6 +2247,15 @@ export function memberDeclaration(
   const name = String(member.name ?? "");
   if (member.kind === "ATTRIBUTE") {
     return `DATA ${name.toLowerCase()} TYPE ${String(member.type ?? "abap_bool").toLowerCase()}.`;
+  }
+  if (member.kind === "TYPE") {
+    return `TYPES ${name.toLowerCase()}${member.type ? ` TYPE ${String(member.type).toLowerCase()}` : ""}.`;
+  }
+  if (member.kind === "ALIAS") {
+    const target = String(member.target ?? member.aliasFor ?? "").trim();
+    return target
+      ? `ALIASES ${name.toLowerCase()} FOR ${target.toLowerCase()}.`
+      : `ALIASES ${name.toLowerCase()}.`;
   }
   if (member.kind === "EVENT") return `EVENTS ${name.toLowerCase()}.`;
   return `METHODS ${name.toLowerCase()}.`;

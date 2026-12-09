@@ -1,9 +1,12 @@
-import { ArrowLeftIcon, RefreshCwIcon } from "lucide-react";
+import { ArrowLeftIcon, ChevronRightIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SapInspectorPaneProps } from "../core/laneContracts";
+import type { SapApiClient } from "../core/sapApiClient";
+import type { SapRepositoryOpenSourceRequest, SapViewOpenSourceRequest } from "../core/sapRpcTypes";
 import {
   normalizeInspectorDocument,
   objectTypeCode,
+  type ClassPoolPart,
   type InspectorViewDocument,
 } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
@@ -12,10 +15,80 @@ import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapTabs } from "../core/ui/SapTabs";
+import { SapTooltip } from "../core/ui/SapTooltip";
 import { AbapUnitPane } from "./AbapUnitPane";
 import { ClassOverviewPane } from "./ClassOverviewPane";
 import { FmDiagnosticsPane } from "./FmDiagnosticsPane";
 import { WhereUsedPane } from "./WhereUsedPane";
+
+export type InspectorOpenSourceTarget =
+  | string
+  | {
+      readonly method?: string | undefined;
+      readonly part?: ClassPoolPart | undefined;
+      readonly line?: number | undefined;
+    };
+
+export async function requestInspectorOpenSource(
+  client: SapApiClient,
+  input: {
+    readonly workspaceId: string;
+    readonly viewId?: string | undefined;
+    readonly object: { readonly type: string; readonly name: string };
+    readonly method?: string | undefined;
+    readonly part?: ClassPoolPart | undefined;
+    readonly signal: AbortSignal;
+  },
+): Promise<{ readonly path?: string | undefined } | null> {
+  const send = async (includePart: boolean) => {
+    const partField = includePart && input.part ? { part: input.part } : {};
+    if (input.viewId) {
+      const payload: SapViewOpenSourceRequest & { readonly part?: ClassPoolPart } = {
+        viewId: input.viewId,
+        object: input.object,
+        ...(input.method ? { method: input.method } : {}),
+        ...partField,
+      };
+      return (await client.request("sap.view.openSource", payload, {
+        signal: input.signal,
+        timeoutMs: 75_000,
+        caller: {
+          surface: "editor",
+          contributionId: "sap-inspect",
+          workspaceId: input.workspaceId,
+        },
+      })) as { readonly path?: string | undefined } | null;
+    }
+    const payload: SapRepositoryOpenSourceRequest & { readonly part?: ClassPoolPart } = {
+      workspaceId: input.workspaceId,
+      object: input.object,
+      ...(input.method ? { method: input.method } : {}),
+      ...partField,
+    };
+    return (await client.request("sap.repository.openSource", payload, {
+      signal: input.signal,
+      timeoutMs: 75_000,
+      caller: { surface: "panel", contributionId: "repository", workspaceId: input.workspaceId },
+    })) as { readonly path?: string | undefined } | null;
+  };
+
+  if (!input.part) {
+    return send(false);
+  }
+  try {
+    return await send(true);
+  } catch (error) {
+    if (input.signal.aborted) throw error;
+    return send(false);
+  }
+}
+
+export function inspectorBreadcrumbLabel(doc: InspectorViewDocument): string {
+  const name = (doc.objectName ?? doc.functionName ?? "").trim();
+  if (doc.viewKind === "unit") return name ? `${name} · Unit` : "ABAP Unit";
+  if (doc.viewKind === "whereUsed") return name ? `${name} · Где исп.` : "Где используется";
+  return name || viewKindLabels[doc.viewKind] || doc.viewKind;
+}
 
 const viewKindLabels: Readonly<Record<string, string>> = {
   class: "Класс",
@@ -97,11 +170,19 @@ function InspectorSession({
     setError("");
   };
 
-  const openSource = async (
-    target?: string | { readonly method?: string | undefined; readonly line?: number | undefined },
-  ) => {
+  const goToBreadcrumb = (index: number) => {
+    const targetDoc = stack[index];
+    if (!targetDoc) return;
+    setStack((entries) => entries.slice(0, index));
+    setCurrent(targetDoc);
+    setTab(targetDoc.viewKind === "whereUsed" ? "where" : "overview");
+    setError("");
+  };
+
+  const openSource = async (target?: InspectorOpenSourceTarget) => {
     if (busy) return;
     const method = typeof target === "string" ? target : target?.method;
+    const part = typeof target === "object" ? target?.part : undefined;
     const line = typeof target === "object" ? target?.line : undefined;
     const controller = trackRequest();
     setBusy(true);
@@ -128,35 +209,14 @@ function InspectorSession({
           if (controller.signal.aborted) return;
         }
       }
-      const result = (
-        current.viewId
-          ? await client.request(
-              "sap.view.openSource",
-              {
-                viewId: current.viewId,
-                object,
-                ...(method ? { method } : {}),
-              },
-              {
-                signal: controller.signal,
-                timeoutMs: 75_000,
-                caller: { surface: "editor", contributionId: "sap-inspect", workspaceId },
-              },
-            )
-          : await client.request(
-              "sap.repository.openSource",
-              {
-                workspaceId,
-                object,
-                ...(method ? { method } : {}),
-              },
-              {
-                signal: controller.signal,
-                timeoutMs: 75_000,
-                caller: { surface: "panel", contributionId: "repository", workspaceId },
-              },
-            )
-      ) as { readonly path?: string | undefined } | null;
+      const result = await requestInspectorOpenSource(client, {
+        workspaceId,
+        viewId: current.viewId,
+        object,
+        method,
+        part,
+        signal: controller.signal,
+      });
       if (controller.signal.aborted) return;
       if (result?.path) {
         nav.openLocalFile(result.path, line);
@@ -242,6 +302,8 @@ function InspectorSession({
     });
 
   const classView = current.viewKind === "class";
+  const breadcrumbOffset = stack.length > 3 ? stack.length - 2 : 0;
+  const visibleBreadcrumbs = stack.slice(breadcrumbOffset);
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
@@ -250,12 +312,41 @@ function InspectorSession({
           <SapIconButton icon={ArrowLeftIcon} label="Назад" onClick={goBack} size="icon-sm" />
         ) : null}
 
-        <div className="flex min-w-0 items-center gap-1.5">
-          <SapObjectIcon type={objectType} />
-          <span className="min-w-0 truncate font-mono font-medium text-muted-foreground text-xs">
-            {objectName}
-          </span>
-        </div>
+        <nav aria-label="История навигации" className="flex min-w-0 items-center gap-1 text-xs">
+          {breadcrumbOffset > 0 ? (
+            <>
+              <span className="text-muted-foreground/70">…</span>
+              <ChevronRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/60" />
+            </>
+          ) : null}
+          {visibleBreadcrumbs.map((entry, idx) => {
+            const targetIndex = breadcrumbOffset + idx;
+            const label = inspectorBreadcrumbLabel(entry);
+            return (
+              <span className="flex min-w-0 items-center gap-1" key={`${targetIndex}:${label}`}>
+                <SapTooltip label={label}>
+                  <button
+                    className="max-w-36 cursor-pointer truncate rounded px-1 py-0.5 font-mono text-2xs text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    onClick={() => goToBreadcrumb(targetIndex)}
+                    type="button"
+                  >
+                    {label}
+                  </button>
+                </SapTooltip>
+                <ChevronRightIcon
+                  aria-hidden
+                  className="size-3 shrink-0 text-muted-foreground/60"
+                />
+              </span>
+            );
+          })}
+          <div className="flex min-w-0 items-center gap-1.5">
+            <SapObjectIcon type={objectType} />
+            <span className="min-w-0 truncate font-mono font-medium text-foreground text-xs">
+              {objectName}
+            </span>
+          </div>
+        </nav>
 
         {classView ? (
           <SapTabs
@@ -315,8 +406,9 @@ function InspectorSession({
             document={current}
             key={`${workspaceId}:${objectType}:${objectName}`}
             onNavigateObject={(type, name) => void navigateObject(type, name)}
-            onOpenSource={(part) => void openSource(part)}
+            onOpenSource={(target) => void openSource(target)}
             onOpenUnit={openUnit}
+            onSendToChat={(text) => nav.insertChatReference(text)}
             reloadToken={reloadToken}
             workspaceId={workspaceId}
           />
