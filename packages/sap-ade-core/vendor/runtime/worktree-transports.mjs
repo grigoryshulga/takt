@@ -87,7 +87,7 @@ export function createTransportCheckout({ storage, config = DEFAULT_CORE_CONFIG,
     }
     return { ...result, baseline, warnings }
   }
-  async function transportOptions({ workspaceId, status, includeBound }, signal) {
+  async function transportOptions({ workspaceId, status }, signal) {
     if (status !== 'D' && status !== 'R') throw new Error('Выберите статус транспорта.')
     const bound = await context.active(workspaceId)
     const { executable, profile, timeoutMs } = bound
@@ -95,11 +95,11 @@ export function createTransportCheckout({ storage, config = DEFAULT_CORE_CONFIG,
     if (!Array.isArray(reply) || reply.some((row) => typeof row?.trkorr !== 'string' || !/^[A-Z0-9]{1,20}$/i.test(row.trkorr))) {
       throw new Error('Адаптер SAP вернул список транспортов в неизвестном формате.')
     }
-    const existing = includeBound === true ? null : new Set(bound.saved.transports)
+    const existing = new Set(bound.saved.transports)
     const list = new Map()
     for (const row of reply) {
       const number = row.trkorr.toUpperCase()
-      if (!existing || !existing.has(number)) list.set(number, { number, text: typeof row.text === 'string' ? row.text : '' })
+      if (!existing.has(number)) list.set(number, { number, text: typeof row.text === 'string' ? row.text : '' })
     }
     return { transports: [...list.values()], limitReached: reply.length >= 100 }
   }
@@ -359,14 +359,7 @@ export function registerWorktreeAndTransportHandlers({
     return { ...ctx.snapshot(workspaceId, saved), opened }
   }, true)
 
-  handle('sap.transport', async ({ workspaceId, ...page }, signal) => {
-    if (page.allowUnbound === true) {
-      const id = transportNumber(page.number)
-      const context = await ctx.active(workspaceId)
-      return transports.unboundPage(context, id, page.offset ?? 0, signal)
-    }
-    return transports.flatPage(workspaceId, page, signal)
-  })
+  handle('sap.transport', ({ workspaceId, ...page }, signal) => transports.flatPage(workspaceId, page, signal))
   handle('sap.transportPackages', async ({ workspaceId, ...page }, signal) => {
     const context = await ctx.boundTransport(workspaceId, page.number)
     return transports.transportPackages(workspaceId, context, page, signal)

@@ -21,9 +21,91 @@ function codeLine(line) {
   return line.replace(/'(?:[^']|'')*'|`(?:[^`]|``)*`/g, '_').split('"', 1)[0].trim()
 }
 
+function isBlankLine(line) {
+  return /^[ \t]*$/.test(line)
+}
+
+function isCommentLine(line) {
+  return line.startsWith('*') || /^[ \t]*"/.test(line)
+}
+
+function normalizeOutsidePrefix(prefix) {
+  let implIdx = prefix.length - 1
+  while (implIdx >= 0 && isBlankLine(prefix[implIdx])) implIdx--
+  if (implIdx < 0) return prefix
+  const implMatch = /^\s*CLASS\s+(\S+)\s+IMPLEMENTATION\s*\.$/i.exec(prefix[implIdx])
+  if (!implMatch) return prefix
+  const normalizedImpl = `CLASS ${implMatch[1].toUpperCase()} IMPLEMENTATION.`
+  let defEndIdx = implIdx - 1
+  while (defEndIdx >= 0 && isBlankLine(prefix[defEndIdx])) defEndIdx--
+  if (defEndIdx >= 0 && /^\s*ENDCLASS\s*\.$/i.test(prefix[defEndIdx])) {
+    return [...prefix.slice(0, defEndIdx), 'ENDCLASS.', '', normalizedImpl]
+  }
+  return [...prefix.slice(0, implIdx), normalizedImpl]
+}
+
+function normalizeOutsideSuffix(suffix) {
+  let idx = 0
+  while (idx < suffix.length && isBlankLine(suffix[idx])) idx++
+  if (idx === suffix.length - 1 && /^\s*ENDCLASS\s*\.$/i.test(suffix[idx])) {
+    return ['ENDCLASS.']
+  }
+  return suffix
+}
+
+function canonicalOutside(source, spans) {
+  if (!spans.length) return [...source]
+  const items = spans.map((span) => ({
+    name: span.name,
+    leading: [],
+    header: source[span.start],
+    footer: source[span.end],
+    trailing: []
+  }))
+
+  let prefixEnd = spans[0].start
+  while (prefixEnd > 0 && isCommentLine(source[prefixEnd - 1])) prefixEnd--
+  items[0].leading = source.slice(prefixEnd, spans[0].start)
+  const prefix = normalizeOutsidePrefix(source.slice(0, prefixEnd))
+
+  for (let i = 1; i < spans.length; i++) {
+    const gap = source.slice(spans[i - 1].end + 1, spans[i].start)
+    if (gap.some((line) => !isBlankLine(line) && !isCommentLine(line))) {
+      return null
+    }
+    const firstBlank = gap.findIndex((line) => isBlankLine(line))
+    if (firstBlank >= 0) {
+      if (firstBlank > 0) items[i - 1].trailing = gap.slice(0, firstBlank)
+      const rest = gap.slice(firstBlank + 1)
+      let restStart = 0
+      while (restStart < rest.length && isBlankLine(rest[restStart])) restStart++
+      items[i].leading = rest.slice(restStart)
+    } else if (gap.length > 0) {
+      items[i].leading = gap
+    }
+  }
+
+  let suffixStart = spans.at(-1).end + 1
+  let trailEnd = suffixStart
+  while (trailEnd < source.length && isCommentLine(source[trailEnd])) trailEnd++
+  if (trailEnd > suffixStart) {
+    items.at(-1).trailing = source.slice(suffixStart, trailEnd)
+    suffixStart = trailEnd
+  }
+  const suffix = normalizeOutsideSuffix(source.slice(suffixStart))
+
+  items.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  return [
+    ...prefix,
+    ['__METHODS__', ...items.map((item) => [item.name, item.leading, item.header, item.footer, item.trailing])],
+    ...suffix
+  ]
+}
+
 export function classMethods(source) {
   const methods = new Map()
-  const outside = []
+  const positionalOutside = []
+  const spans = []
   let open = null
   for (const [index, line] of source.entries()) {
     const code = codeLine(line)
@@ -33,20 +115,22 @@ export function classMethods(source) {
       const name = header[1].toUpperCase()
       if (open || methods.has(name) || name.length > 61) throw new Error('Границы методов в исходнике неоднозначны.')
       open = { name, start: index }
-      outside.push([line, name])
+      positionalOutside.push([line, name])
     } else if (end) {
       if (!open) throw new Error('В исходнике найден ENDMETHOD без METHOD.')
       methods.set(open.name, source.slice(open.start, index + 1))
-      outside.push(line)
+      spans.push({ name: open.name, start: open.start, end: index })
+      positionalOutside.push(line)
       open = null
     } else {
       if (/(?:^|\.\s*)\b(?:METHOD|ENDMETHOD)\b/i.test(code)) {
         throw new Error('Для загрузки отдельного метода его METHOD и ENDMETHOD должны быть на отдельных строках.')
       }
-      if (!open) outside.push(line)
+      if (!open) positionalOutside.push(line)
     }
   }
   if (open) throw new Error('В исходнике отсутствует закрывающий ENDMETHOD.')
+  const outside = canonicalOutside(source, spans) ?? positionalOutside
   return { methods, outside }
 }
 

@@ -390,12 +390,17 @@ export function createSapPool(options = {}) {
     try { entry.child.stdin?.end() } catch { /* already closed */ }
     const finish = async () => {
       if (entry.child.exitCode === null && entry.child.signalCode === null) {
-        try { entry.child.kill() } catch { /* already gone */ }
-        await Promise.race([entry.exited, delay(config.killGraceMs)])
-      }
-      if (entry.child.exitCode === null && entry.child.signalCode === null) {
-        try { entry.child.kill('SIGKILL') } catch { /* already gone */ }
-        await Promise.race([entry.exited, delay(config.killGraceMs)])
+        refEntry(entry)
+        try {
+          try { entry.child.kill() } catch { /* already gone */ }
+          await Promise.race([entry.exited, delay(config.killGraceMs)])
+          if (entry.child.exitCode === null && entry.child.signalCode === null) {
+            try { entry.child.kill('SIGKILL') } catch { /* already gone */ }
+            await Promise.race([entry.exited, delay(config.killGraceMs)])
+          }
+        } finally {
+          unrefEntry(entry)
+        }
       }
       // Release the credential snapshot only after the child has exited, so Windows
       // cannot keep a file handle that blocks recursive removal.

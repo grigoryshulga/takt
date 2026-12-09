@@ -1232,7 +1232,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
   });
 
   it.live(
-    "resolves real v0.6.0 sap-ade-sidecar sap.context and sap.attachmentOptions from web workspaceRoot payloads",
+    "resolves real v0.7.0 sap-ade-sidecar sap.context and sap.attachmentOptions from web workspaceRoot payloads",
     () =>
       Effect.gen(function* () {
         const hostPlatform = yield* HostProcess.Platform;
@@ -1301,9 +1301,9 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
         expect(yield* Effect.promise(() => wtCtxRes.json())).toMatchObject({
           ok: true,
           data: {
-            bound: false,
             workspaceId: wtWsId,
-            workspace: { id: wtWsId, name: "Real WT", branch: "feat/real" },
+            name: "Real WT",
+            branch: "feat/real",
           },
         });
 
@@ -1324,9 +1324,8 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
         expect(yield* Effect.promise(() => repoCtxRes.json())).toMatchObject({
           ok: true,
           data: {
-            bound: false,
             workspaceId: projectWsId,
-            workspace: { id: projectWsId, name: "Orders" },
+            name: "Orders",
           },
         });
 
@@ -1344,9 +1343,9 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
           ),
         );
         expect(optionsRes.status).toBe(200);
-        expect(yield* Effect.promise(() => optionsRes.json())).toMatchObject({
+        expect(yield* Effect.promise(() => optionsRes.json())).toEqual({
           ok: true,
-          data: { workspaceId: wtWsId, profiles: [] },
+          data: [],
         });
 
         const mismatchedRes = yield* Effect.promise(() =>
@@ -1365,7 +1364,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
         expect(mismatchedRes.status).toBe(200);
         expect(yield* Effect.promise(() => mismatchedRes.json())).toEqual({
           ok: true,
-          data: { bound: false, workspace: null, workspaceId: null },
+          data: null,
         });
       }),
   );

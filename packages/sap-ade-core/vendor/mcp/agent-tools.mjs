@@ -140,9 +140,8 @@ export function createAgentTools({
       assertEnvPolicyAllowed(dryRunEval, { allowConfirm: false })
       const files = inspections.map(({ path, inspection }) => ({
         path: label(path),
-        type: inspection.args?.type ?? (inspection.record?.part ? 'CLASS' : null),
+        type: inspection.args?.type ?? null,
         name: inspection.args?.name ?? null,
-        ...(inspection.args?.part ? { part: inspection.args.part } : {}),
         transport,
         expectedEtag: inspection.args?.expectedEtag ?? null,
         baselineSha: inspection.record?.baselineSha ?? null,
@@ -160,12 +159,8 @@ export function createAgentTools({
         checkedAt: new Date().toISOString()
       }
     }
-    for (const { inspection } of inspections) {
-      const opName = inspection?.operation === 'sap_write_class_part' || Boolean(inspection?.record?.part)
-        ? 'sap_write_class_part' : 'sap_write_source'
-      const writeEval = await evaluatePolicy(bound, { operation: opName }, signal)
-      assertEnvPolicyAllowed(writeEval, { allowConfirm: true })
-    }
+    const writeEval = await evaluatePolicy(bound, { operation: 'sap_write_source' }, signal)
+    assertEnvPolicyAllowed(writeEval, { allowConfirm: true })
     const proposals = []
     const failures = []
     if (inspections.length > 1 && typeof operations.prepareBatch === 'function') {
