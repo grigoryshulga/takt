@@ -76,6 +76,13 @@ export interface SapAdeWorkspacePort extends WorkspacePort {
     readonly worktreePath: string;
     readonly branch: string;
   }>;
+  readonly registerPendingWorktree: (input: {
+    readonly workspaceId?: string | undefined;
+    readonly worktreePath: string;
+    readonly projectId: string;
+    readonly name: string;
+    readonly branch?: string | null | undefined;
+  }) => void;
   readonly emitWorkspaceChanged: (event?: { readonly workspaceId?: string }) => void;
   readonly emitWorkspaceRemoved: (event: {
     readonly workspaceId?: string;
@@ -317,6 +324,23 @@ export function createSapAdeWorkspacePort(
         });
       }
       return { workspaceId, worktreePath: canonicalPath, branch: created.branch };
+    },
+
+    registerPendingWorktree(input): void {
+      const canonicalPath = canonicalWorkspacePath(input.worktreePath);
+      if (isWsl(canonicalPath) || !NodeFS.existsSync(canonicalPath)) return;
+      if (pendingWorktrees.has(canonicalPath)) return;
+      const workspaceId = input.workspaceId ?? workspaceIdForPath(canonicalPath);
+      pendingWorktrees.set(canonicalPath, {
+        id: workspaceId,
+        kind: "worktree",
+        path: canonicalPath,
+        hostId: "local",
+        projectId: input.projectId,
+        name: input.name,
+        displayName: input.name,
+        branch: input.branch ?? null,
+      });
     },
 
     async openWorkspace(workspaceId: string): Promise<boolean> {

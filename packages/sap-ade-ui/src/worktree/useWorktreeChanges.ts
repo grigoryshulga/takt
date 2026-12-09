@@ -12,12 +12,14 @@ import { buildPackageTreeFromWorkspacePackages, errorText } from "./worktreeHelp
 
 export interface WorktreeData {
   readonly packages: readonly SapPackageNode[] | null;
+  readonly packagesLoading?: boolean | undefined;
   readonly packagesError: string;
   readonly packagesIncomplete: boolean;
   readonly hierarchyIncomplete: boolean;
   readonly packageTransport: Readonly<Record<string, string | null>>;
   readonly packageFailures: readonly string[];
   readonly transports: readonly SapTransportDetails[] | null;
+  readonly transportsLoading?: boolean | undefined;
   readonly transportsError: string;
   readonly objectChanges: Readonly<Record<string, SapObjectChangeEntry>>;
   readonly collisions: readonly Collision[];
@@ -35,6 +37,41 @@ export interface UseWorktreeDataOptions {
   readonly visible: boolean;
 }
 
+export function attachMountRef(mounted: { current: boolean }): () => void {
+  mounted.current = true;
+  return () => {
+    mounted.current = false;
+  };
+}
+
+export function shouldAutoRecoverWorktreeTab(input: {
+  readonly bound: boolean;
+  readonly visible: boolean;
+  readonly activeTab: string;
+  readonly packages: readonly SapPackageNode[] | null;
+  readonly packagesLoading: boolean;
+  readonly packagesError: string;
+  readonly transports: readonly SapTransportDetails[] | null;
+  readonly transportsLoading: boolean;
+  readonly transportsError: string;
+}): { readonly recoverPackages: boolean; readonly recoverTransports: boolean } {
+  if (!input.bound || !input.visible) {
+    return { recoverPackages: false, recoverTransports: false };
+  }
+  return {
+    recoverPackages:
+      input.activeTab === "objects" &&
+      input.packages === null &&
+      !input.packagesLoading &&
+      !input.packagesError,
+    recoverTransports:
+      input.activeTab === "transports" &&
+      input.transports === null &&
+      !input.transportsLoading &&
+      !input.transportsError,
+  };
+}
+
 export function useWorktreeData({
   client,
   workspaceId,
@@ -43,12 +80,16 @@ export function useWorktreeData({
   visible,
 }: UseWorktreeDataOptions): WorktreeData {
   const [packages, setPackages] = useState<readonly SapPackageNode[] | null>(null);
+  const [packagesLoading, setPackagesLoading] = useState(() => workspace !== null);
   const [packagesError, setPackagesError] = useState("");
   const [packagesIncomplete, setPackagesIncomplete] = useState(false);
   const [hierarchyIncomplete, setHierarchyIncomplete] = useState(false);
   const [packageTransport, setPackageTransport] = useState<Record<string, string | null>>({});
   const [packageFailures, setPackageFailures] = useState<readonly string[]>([]);
   const [transports, setTransports] = useState<readonly SapTransportDetails[] | null>(null);
+  const [transportsLoading, setTransportsLoading] = useState(
+    () => workspace !== null && (workspace.transports ?? []).length > 0,
+  );
   const [transportsError, setTransportsError] = useState("");
   const [objectChanges, setObjectChanges] = useState<
     Readonly<Record<string, SapObjectChangeEntry>>
@@ -56,16 +97,14 @@ export function useWorktreeData({
   const [collisions, setCollisions] = useState<readonly Collision[]>([]);
 
   const mounted = useRef(true);
+  const packagesReqSeq = useRef(0);
+  const transportsReqSeq = useRef(0);
   const transportKey = (workspace?.transports ?? []).join(",");
   const bound = workspace !== null;
+  const sliceGeneration = useSapStore((state) => state.byWorkspaceId[workspaceId]?.generation ?? 0);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the unmount guard when this keyed worktree lane closes
-  useEffect(
-    () => () => {
-      mounted.current = false;
-    },
-    [],
-  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount lifecycle across StrictMode/Activity re-mounts
+  useEffect(() => attachMountRef(mounted), []);
 
   const guarded = useCallback(
     async <T>(
@@ -77,13 +116,18 @@ export function useWorktreeData({
 
   const refreshTransports = useCallback(async () => {
     if (!bound) return;
+    const reqId = ++transportsReqSeq.current;
     const numbers = transportKey ? transportKey.split(",") : [];
     if (numbers.length === 0) {
+      setTransportsLoading(false);
       await guarded("transports", async () => {});
-      setTransports([]);
-      setTransportsError("");
+      if (mounted.current && transportsReqSeq.current === reqId) {
+        setTransports([]);
+        setTransportsError("");
+      }
       return;
     }
+    setTransportsLoading(true);
     try {
       await guarded("transports", async ({ signal, isCurrent }) => {
         const loaded: (SapTransportDetails | undefined)[] = Array.from({ length: numbers.length });
@@ -115,14 +159,20 @@ export function useWorktreeData({
         setTransportsError(failures.join(" "));
       });
     } catch (error) {
-      if (mounted.current) {
+      if (mounted.current && transportsReqSeq.current === reqId) {
         setTransportsError(errorText(error, "Не удалось прочитать запросы SAP."));
+      }
+    } finally {
+      if (mounted.current && transportsReqSeq.current === reqId) {
+        setTransportsLoading(false);
       }
     }
   }, [bound, client, guarded, transportKey, workspaceId]);
 
   const refreshPackages = useCallback(async () => {
     if (!bound) return;
+    const reqId = ++packagesReqSeq.current;
+    setPackagesLoading(true);
     try {
       await guarded("packages", async ({ signal, isCurrent }) => {
         const result = await client.request("sap.workspacePackages", { workspaceId }, { signal });
@@ -223,8 +273,12 @@ export function useWorktreeData({
         setPackageFailures(failures);
       });
     } catch (error) {
-      if (mounted.current) {
+      if (mounted.current && packagesReqSeq.current === reqId) {
         setPackagesError(errorText(error, "Не удалось прочитать пакеты SAP."));
+      }
+    } finally {
+      if (mounted.current && packagesReqSeq.current === reqId) {
+        setPackagesLoading(false);
       }
     }
   }, [bound, client, guarded, workspaceId]);
@@ -255,20 +309,54 @@ export function useWorktreeData({
     }
   }, [bound, client, guarded, workspaceId]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads bound SAP transports and the package tree from the RPC service
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads bound SAP transports and the package tree from the RPC service (and restarts after store generation bumps)
   useEffect(() => {
-    if (!bound) return;
+    if (!bound || sliceGeneration < 0) return;
     // oxlint-disable-next-line react/set-state-in-effect -- the effect starts the RPC read that owns this state
     void refreshTransports();
     void refreshPackages();
-  }, [bound, refreshPackages, refreshTransports]);
+  }, [bound, refreshPackages, refreshTransports, sliceGeneration]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- recovers if an initial Objects or Transports load was aborted before populating data
+  useEffect(() => {
+    const recovery = shouldAutoRecoverWorktreeTab({
+      bound,
+      visible,
+      activeTab,
+      packages,
+      packagesLoading,
+      packagesError,
+      transports,
+      transportsLoading,
+      transportsError,
+    });
+    if (recovery.recoverPackages) {
+      // oxlint-disable-next-line react/set-state-in-effect -- restarts a cancelled initial RPC read when returning to the Objects tab
+      void refreshPackages();
+    }
+    if (recovery.recoverTransports) {
+      void refreshTransports();
+    }
+  }, [
+    activeTab,
+    bound,
+    packages,
+    packagesError,
+    packagesLoading,
+    refreshPackages,
+    refreshTransports,
+    transports,
+    transportsError,
+    transportsLoading,
+    visible,
+  ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads Git object status and Collision Radar from the RPC service
   useEffect(() => {
-    if (!bound) return;
+    if (!bound || sliceGeneration < 0) return;
     void refreshObjectChanges();
     void refreshCollisions();
-  }, [bound, refreshCollisions, refreshObjectChanges]);
+  }, [bound, refreshCollisions, refreshObjectChanges, sliceGeneration]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Collision Radar is refreshed when the Правки tab becomes active
   useEffect(() => {
@@ -289,12 +377,14 @@ export function useWorktreeData({
 
   return {
     packages,
+    packagesLoading,
     packagesError,
     packagesIncomplete,
     hierarchyIncomplete,
     packageTransport,
     packageFailures,
     transports,
+    transportsLoading,
     transportsError,
     objectChanges,
     collisions,

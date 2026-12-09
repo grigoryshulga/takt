@@ -65,6 +65,12 @@ const normalizeOptionalRoot = (value: unknown): string | null => {
   return trimmed.length > 0 ? canonicalWorkspacePath(trimmed) : null;
 };
 
+const normalizeRawResolvedRoot = (value: unknown): string | null => {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? NodePath.resolve(trimmed) : null;
+};
+
 const nowIso = (): string => {
   // @effect-diagnostics-next-line globalDate:off -- Project settings record wall-clock update timestamps outside Effect services.
   return new Date().toISOString();
@@ -235,8 +241,26 @@ export function createSapAdeProjectSettingsStore(
     get(query: SapProjectSettingsGetParams): SapProjectSettings {
       const projectId = normalizeOptionalId(query.projectId);
       const workspaceRoot = normalizeOptionalRoot(query.workspaceRoot);
+      const rawResolvedRoot = normalizeRawResolvedRoot(query.workspaceRoot);
       const byId = projectId !== null ? doc.projectsById[projectId] : undefined;
-      const byRoot = workspaceRoot !== null ? doc.projectsByRoot[workspaceRoot] : undefined;
+      let byRoot =
+        workspaceRoot !== null
+          ? (doc.projectsByRoot[workspaceRoot] ??
+            (rawResolvedRoot !== null && rawResolvedRoot !== workspaceRoot
+              ? doc.projectsByRoot[rawResolvedRoot]
+              : undefined))
+          : undefined;
+      if (byRoot === undefined && workspaceRoot !== null) {
+        const findByCanonicalRoot = (
+          entries: Record<string, StoredProjectEntry>,
+        ): StoredProjectEntry | undefined =>
+          Object.values(entries).find(
+            (entry) =>
+              entry.workspaceRoot !== null &&
+              canonicalWorkspacePath(entry.workspaceRoot) === workspaceRoot,
+          );
+        byRoot = findByCanonicalRoot(doc.projectsByRoot) ?? findByCanonicalRoot(doc.projectsById);
+      }
       const matched = byId ?? byRoot;
       if (matched === undefined) {
         return defaultSapProjectSettings({
@@ -300,7 +324,10 @@ export function createSapAdeProjectSettingsStore(
       const normalizedPath = normalizeOptionalRoot(worktreePath);
       if (normalizedPath === null) return false;
       return Object.values(doc.detachedWorkspaces).some(
-        (entry) => entry.worktreePath !== null && entry.worktreePath === normalizedPath,
+        (entry) =>
+          entry.worktreePath !== null &&
+          (entry.worktreePath === normalizedPath ||
+            canonicalWorkspacePath(entry.worktreePath) === normalizedPath),
       );
     },
 

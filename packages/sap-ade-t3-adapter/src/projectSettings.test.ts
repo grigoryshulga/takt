@@ -112,6 +112,40 @@ describe("createSapAdeProjectSettingsStore", () => {
     });
     expect(saved.isSapRepository).toBe(true);
   });
+
+  it("matches settings across symlinked and canonical workspaceRoot paths", () => {
+    const root = makeDir();
+    const realRepo = NodePath.join(root, "archive", "sap-mobile-picking");
+    const linkParent = NodePath.join(root, "work");
+    const symlinkRepo = NodePath.join(linkParent, "sap-mobile-picking");
+    NodeFS.mkdirSync(realRepo, { recursive: true });
+    NodeFS.mkdirSync(linkParent, { recursive: true });
+    NodeFS.symlinkSync(realRepo, symlinkRepo, "dir");
+
+    const filePath = NodePath.join(root, "sap-ade", "project-settings.json");
+    const store = createSapAdeProjectSettingsStore({ filePath });
+    store.set({
+      projectId: "proj-sym",
+      workspaceRoot: symlinkRepo,
+      isSapRepository: true,
+      defaultProfileId: "prof-dev",
+      autoAttachWorktrees: true,
+    });
+
+    const reloaded = createSapAdeProjectSettingsStore({ filePath });
+    expect(reloaded.get({ workspaceRoot: realRepo })).toMatchObject({
+      projectId: "proj-sym",
+      isSapRepository: true,
+      defaultProfileId: "prof-dev",
+      autoAttachWorktrees: true,
+    });
+    expect(reloaded.get({ workspaceRoot: symlinkRepo })).toMatchObject({
+      projectId: "proj-sym",
+      isSapRepository: true,
+      defaultProfileId: "prof-dev",
+      autoAttachWorktrees: true,
+    });
+  });
 });
 
 describe("classifySapContextBinding", () => {

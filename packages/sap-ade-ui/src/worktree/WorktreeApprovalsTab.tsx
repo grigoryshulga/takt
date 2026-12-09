@@ -173,15 +173,15 @@ export function WorktreeApprovalsTab({
   const controllerRef = useRef<AbortController | null>(null);
   const loadAbort = useRef<AbortController | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the unmount guard and aborts in-flight SAP writes
-  useEffect(
-    () => () => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount lifecycle across StrictMode/Activity re-mounts and aborts in-flight SAP writes
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
       mounted.current = false;
       controllerRef.current?.abort();
       loadAbort.current?.abort();
-    },
-    [],
-  );
+    };
+  }, []);
 
   const load = useCallback(async () => {
     loadAbort.current?.abort();

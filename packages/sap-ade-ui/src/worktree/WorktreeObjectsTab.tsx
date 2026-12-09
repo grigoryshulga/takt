@@ -783,7 +783,30 @@ export function WorktreeObjectsTab({
 
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-0.5">
           {packages === null ? (
-            <SapSkeleton className="h-10" label="Загружаем пакеты SAP" />
+            (data.packagesLoading ?? !data.packagesError) ? (
+              <SapSkeleton className="h-10" label="Загружаем пакеты SAP" />
+            ) : (
+              <SapEmptyState
+                action={
+                  <SapButton
+                    onClick={() => {
+                      void data.refreshPackages();
+                      void data.refreshObjectChanges();
+                    }}
+                    size="sm"
+                    variant="outline"
+                  >
+                    Повторить
+                  </SapButton>
+                }
+                compact
+                title={
+                  data.packagesError
+                    ? "Не удалось загрузить объекты SAP"
+                    : "Объекты SAP ещё не загружены"
+                }
+              />
+            )
           ) : packages.length === 0 ? (
             <SapEmptyState
               action={

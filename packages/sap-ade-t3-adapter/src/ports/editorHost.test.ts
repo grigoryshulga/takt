@@ -132,4 +132,53 @@ describe("SAP ADE editor host port", () => {
       { workspaceId: "wt-1", relativePath: "src/zcl_test.clas.abap" },
     ]);
   });
+
+  it("parses JSON snapshots for inspector and table views when document is omitted", async () => {
+    const events: Array<[SapAdePushTopic, Record<string, unknown>]> = [];
+    const inspectorPayload = { viewKind: "class", objectType: "CLAS", objectName: "ZCL_ORDER" };
+    const tablePayload = { kind: "table", tableName: "VBAK", rows: [{ VBELN: "1001" }] };
+    const files: Record<string, string> = {
+      "/tmp/inspector.json": JSON.stringify(inspectorPayload),
+      "/tmp/table.json": JSON.stringify(tablePayload),
+      "/tmp/broken.json": "{not-valid-json",
+    };
+    const port = createSapAdeEditorHostPort({
+      publish: (topic, payload) => events.push([topic, payload]),
+      readFile: (path) => new TextEncoder().encode(files[path] ?? ""),
+    });
+
+    expect(
+      await port.openSapView({
+        workspaceId: "wt-1",
+        viewKind: "inspector",
+        viewId: "insp-1",
+        snapshotPath: "/tmp/inspector.json",
+      }),
+    ).toEqual({ opened: true });
+    expect(events[0]?.[0]).toBe("sap.view.opened");
+    expect(events[0]?.[1]?.document).toEqual(inspectorPayload);
+    expect(port.findView("wt-1", "insp-1")?.document).toEqual(inspectorPayload);
+
+    expect(
+      await port.openSapView({
+        workspaceId: "wt-1",
+        viewKind: "table",
+        viewId: "tbl-1",
+        snapshotPath: "/tmp/table.json",
+      }),
+    ).toEqual({ opened: true });
+    expect(events[1]?.[0]).toBe("sap.view.opened");
+    expect(events[1]?.[1]?.document).toEqual(tablePayload);
+    expect(port.findView("wt-1", "tbl-1")?.document).toEqual(tablePayload);
+
+    expect(
+      await port.openSapView({
+        workspaceId: "wt-1",
+        viewKind: "inspector",
+        viewId: "broken-1",
+        snapshotPath: "/tmp/broken.json",
+      }),
+    ).toEqual({ opened: true });
+    expect(events[2]?.[1]?.document).toBeNull();
+  });
 });
