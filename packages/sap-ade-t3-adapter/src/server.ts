@@ -133,6 +133,7 @@ export const SAP_ADE_MCP_INSTRUCTIONS = [
 
 const decodeJsonBody = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 const MCP_STRUCTURED_CONTENT_MAX = 256 * 1024;
+const MCP_SPILL_TIMEOUT_MS = 10_000;
 
 export type SapAdeCoreFactory = (options: SapAdeCoreOptions) => SapAdeCoreInstance;
 
@@ -2668,13 +2669,19 @@ const dispatchMcp = async (
           settings.values.mcpSpillThresholdBytes,
           runtime.env,
         );
+        // Spilling runs local git/filesystem I/O after the SAP tool already succeeded;
+        // give it its own bounded timeout instead of sharing the spent tool-call deadline.
+        const spillSignal = AbortSignal.any([
+          cancellationSignal,
+          AbortSignal.timeout(MCP_SPILL_TIMEOUT_MS),
+        ]);
         const spilled = await spillSapAdeMcpPayload({
           worktreeRoot: identity.worktreeRoot,
           tool: params.name,
           input,
           value: rawValue,
           thresholdBytes,
-          signal,
+          signal: spillSignal,
         });
         return jsonRpcResult(message.id, mcpResultContent(spilled.value));
       } catch (error) {
