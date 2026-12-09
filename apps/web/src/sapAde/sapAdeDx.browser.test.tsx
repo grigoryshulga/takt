@@ -7,7 +7,9 @@ import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../test/render";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { useRightPanelStore } from "../rightPanelStore";
 import { SapRightPanelHost } from "../sapAdePanels";
+import { SapMarkdownLinkChip, parseSapUri } from "./sapLinks";
 
 const envId = EnvironmentId.make("env-dx");
 const projectId = ProjectId.make("proj-dx");
@@ -601,5 +603,293 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         line: undefined,
       });
     });
+  });
+
+  it("Package C: clickable health indicator, SE16 1-click WHERE & RO profile switcher, Where-Used line jump, and live Approvals sync", async () => {
+    const rpcCalls: Array<{ method: string; params: Record<string, unknown> }> = [];
+    const openedFiles: Array<{ path: string; line?: number | undefined }> = [];
+    let contextAgentRequests: unknown[] = [];
+
+    using _env = createDxTestEnv((method, params) => {
+      rpcCalls.push({ method, params: (params ?? {}) as Record<string, unknown> });
+      if (method === "sap.context") {
+        return {
+          ok: true,
+          data: {
+            workspaceId,
+            profile: { id: "prof-dev", label: "DEV 100", system: "DEV", client: "100" },
+            transports: ["DEVK900123"],
+            agentRequests: contextAgentRequests,
+          },
+        };
+      }
+      if (method === "sap.bridge.status") {
+        return {
+          ok: true,
+          data: {
+            group: "ZMCP_BRIDGE",
+            installed: ["Z_MCP_CHECK_CLAS"],
+            missing: [],
+            capabilities: {
+              classOverview: true,
+              functionInactive: true,
+            },
+          },
+        };
+      }
+      if (method === "sap.attachmentOptions") {
+        return {
+          ok: true,
+          data: [
+            {
+              id: "prof-dev",
+              label: "DEV 100",
+              system: "DEV",
+              client: "100",
+              verification: "verified",
+            },
+            {
+              id: "prof-test",
+              label: "TEST 800",
+              system: "TEST",
+              client: "800",
+              verification: "verified",
+            },
+          ],
+        };
+      }
+      if (method === "sap.table.data") {
+        const p = (params ?? {}) as { where?: string; profileId?: string };
+        return {
+          ok: true,
+          data: {
+            definition: {
+              fields: [
+                {
+                  fieldname: "VBELN",
+                  datatype: "CHAR",
+                  leng: "10",
+                  keyflag: "X",
+                  description: "Документ",
+                },
+                {
+                  fieldname: "AUART",
+                  datatype: "CHAR",
+                  leng: "4",
+                  keyflag: "",
+                  description: "Вид",
+                },
+              ],
+            },
+            data: {
+              fields: ["VBELN", "AUART"],
+              rows: [{ VBELN: p.profileId === "prof-test" ? "8000001" : "1000001", AUART: "OR" }],
+            },
+          },
+        };
+      }
+      if (method === "sap.openLocal") {
+        return { ok: true, data: { path: "src/zcl_caller.clas.abap" } };
+      }
+      if (method === "sap.operations.list" || method === "sap.operations.recovery.list") {
+        return { ok: true, data: [] };
+      }
+      return defaultRpcData(method);
+    });
+
+    await using screen = await render(
+      <div className="h-[720px] w-[640px]">
+        <SapRightPanelHost
+          environmentId={envId}
+          onOpenFile={(path, line) => {
+            openedFiles.push({ path, line });
+          }}
+          projectId={projectId}
+          threadRef={threadRef}
+          visible
+          workspaceRoot="/tmp/wt-dx"
+        />
+      </div>,
+    );
+
+    await vi.waitFor(() => {
+      expect(useSapStore.getState().byWorkspaceId[workspaceId]?.workspace).not.toBeNull();
+    });
+
+    // Block 6: Clickable SAP/Bridge health indicator opens Bridge diagnostics
+    const healthBtn = await vi.waitFor(() => {
+      const el = screen.container.querySelector<HTMLButtonElement>(
+        "[data-slot='sap-health-indicator']",
+      );
+      expect(el).not.toBeNull();
+      expect(el?.getAttribute("data-health")).toBe("degraded");
+      return el!;
+    });
+    await userEvent.click(healthBtn);
+    await vi.waitFor(() => {
+      expect(useSapStore.getState().byWorkspaceId[workspaceId]?.activeSurface).toBe("operations");
+      expect(useSapStore.getState().byWorkspaceId[workspaceId]?.operationsInitialTab).toBe(
+        "bridge",
+      );
+    });
+
+    // Block 4: Live Approvals sync when activeAgentRequests changes in store
+    useSapStore.getState().navigateWorktreeTab(workspaceId, "approvals");
+    await vi.waitFor(() => {
+      expect(rpcCalls.some((c) => c.method === "sap.operations.list")).toBe(true);
+    });
+    const listCountBefore = rpcCalls.filter((c) => c.method === "sap.operations.list").length;
+    contextAgentRequests = [
+      {
+        id: "req-live-1",
+        kind: "review",
+        state: "pending",
+        title: "Live method review",
+        target: { type: "CLAS", name: "ZCL_LIVE" },
+      },
+    ];
+    useSapStore.getState().applyStatusPatch(workspaceId, { activeAgentRequests: 1 });
+    await vi.waitFor(() => {
+      expect(rpcCalls.filter((c) => c.method === "sap.operations.list").length).toBeGreaterThan(
+        listCountBefore,
+      );
+      expect(screen.container.textContent).toContain("Live method review");
+    });
+
+    // Block 5: 1-click WHERE in TableRowDrawer
+    useSapStore.getState().openTable(workspaceId, {
+      viewKind: "table",
+      tableName: "VBAK",
+      kind: "table",
+      maxRows: 100,
+      definition: {
+        fields: [
+          {
+            fieldname: "VBELN",
+            datatype: "CHAR",
+            leng: "10",
+            keyflag: "X",
+            description: "Документ",
+          },
+          { fieldname: "AUART", datatype: "CHAR", leng: "4", keyflag: "", description: "Вид" },
+        ],
+      },
+      data: {
+        fields: ["VBELN", "AUART"],
+        rows: [{ VBELN: "1000001", AUART: "OR" }],
+      },
+    });
+
+    const rowCell = await vi.waitFor(() => {
+      const td = Array.from(document.body.querySelectorAll("td")).find((cell) =>
+        cell.textContent?.includes("1000001"),
+      );
+      expect(td).toBeDefined();
+      return td!;
+    });
+    await userEvent.click(rowCell);
+
+    const filterBtn = await vi.waitFor(() => {
+      const btn = document.body.querySelector<HTMLButtonElement>(
+        "button[aria-label=\"Фильтр WHERE: VBELN = '1000001'\"]",
+      );
+      expect(btn).not.toBeNull();
+      return btn!;
+    });
+    await userEvent.click(filterBtn);
+    await vi.waitFor(() => {
+      expect(
+        rpcCalls.some(
+          (c) => c.method === "sap.table.data" && c.params.where === "VBELN = '1000001'",
+        ),
+      ).toBe(true);
+    });
+    useSapStore.getState().closeTable(workspaceId);
+
+    // Block 5: Where-Used line jump calls openFile with exact line
+    useSapStore.getState().openInspector(workspaceId, {
+      viewKind: "whereUsed",
+      objectType: "CLAS",
+      objectName: "ZCL_TARGET",
+      whereUsed: {
+        hits: [
+          {
+            objectType: "CLAS",
+            objectName: "ZCL_CALLER",
+            snippets: [
+              { snippet: "CALL METHOD zcl_target=>run( ).", lineNumber: 77, snippetStartLine: 76 },
+            ],
+          },
+        ],
+      },
+    });
+    const openEditorBtn = await vi.waitFor(() => {
+      const btn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Открыть в редакторе"),
+      );
+      expect(btn).toBeDefined();
+      return btn!;
+    });
+    await userEvent.click(openEditorBtn);
+    await vi.waitFor(() => {
+      expect(openedFiles).toContainEqual({ path: "src/zcl_caller.clas.abap", line: 77 });
+    });
+    useSapStore.getState().closeInspector(workspaceId);
+  });
+
+  it("Package C Block 3: SapMarkdownLinkChip shows pending spinner while dispatching", async () => {
+    let resolveRpc!: (value: unknown) => void;
+    const pendingPromise = new Promise((resolve) => {
+      resolveRpc = resolve;
+    });
+    const mockClient = {
+      environmentId: envId,
+      getHealth: vi.fn(),
+      subscribeEvents: vi.fn(() => () => {}),
+      request: vi.fn(() => pendingPromise),
+    } as never;
+
+    const href = "sap://table/MARA";
+    const parsed = parseSapUri(href)!;
+    await using screen = await render(
+      <SapMarkdownLinkChip
+        context={{
+          environmentId: envId,
+          threadRef,
+          cwd: "/tmp/wt-dx",
+          readConnection: () => testState.connection,
+          readActiveWorkspaceId: () => workspaceId,
+          readWorkspaceId: async () => workspaceId,
+          notify: () => {},
+          createClient: () => mockClient,
+        }}
+        href={href}
+        parsed={parsed}
+      />,
+    );
+
+    const chip = screen.container.querySelector<HTMLButtonElement>(
+      `button[data-sap-uri="${href}"]`,
+    )!;
+    expect(chip).not.toBeNull();
+    expect(chip.getAttribute("data-pending")).toBeNull();
+
+    await userEvent.click(chip);
+    await vi.waitFor(() => {
+      expect(chip.getAttribute("data-pending")).toBe("true");
+      expect(chip.disabled).toBe(true);
+    });
+
+    resolveRpc({
+      viewId: "v-mara",
+      document: { tableName: "MARA", kind: "table" },
+    });
+    await vi.waitFor(() => {
+      expect(chip.getAttribute("data-pending")).toBeNull();
+      expect(chip.disabled).toBe(false);
+    });
+    expect(
+      useRightPanelStore.getState().byThreadKey[`${envId}:${threadRef.threadId}`]?.isOpen,
+    ).toBe(true);
   });
 });

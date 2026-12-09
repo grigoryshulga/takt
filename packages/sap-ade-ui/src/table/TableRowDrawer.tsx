@@ -1,16 +1,24 @@
-import { XIcon } from "lucide-react";
+import { FilterIcon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { abapRowValue, cellText, returnedFields, type TableSnapshot } from "../core/models";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { copyToClipboard } from "../core/ui/fileActions";
 
+export function formatAbapWhereCondition(fieldname: string, rawValue: unknown): string {
+  const field = fieldname.trim().toUpperCase();
+  const text = rawValue === null || rawValue === undefined ? "" : String(rawValue);
+  const escaped = text.replace(/'/g, "''");
+  return `${field} = '${escaped}'`;
+}
+
 export interface TableRowDrawerProps {
   readonly snapshot: TableSnapshot;
   readonly row: Readonly<Record<string, unknown>>;
   readonly onClose: () => void;
+  readonly onFilterWhere?: ((whereClause: string) => void) | undefined;
 }
 
-export function TableRowDrawer({ snapshot, row, onClose }: TableRowDrawerProps) {
+export function TableRowDrawer({ snapshot, row, onClose, onFilterWhere }: TableRowDrawerProps) {
   const [copied, setCopied] = useState<{
     readonly row: Readonly<Record<string, unknown>>;
     readonly kind: "abap" | "tsv";
@@ -58,17 +66,32 @@ export function TableRowDrawer({ snapshot, row, onClose }: TableRowDrawerProps) 
       </div>
 
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-0.5">
-        <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
-          {fields.map((field) => (
-            <div className="contents" key={field.fieldname}>
-              <dt className="min-w-0 truncate font-mono text-muted-foreground text-2xs">
-                {field.fieldname}
-              </dt>
-              <dd className="min-w-0 break-words font-mono text-2xs tabular-nums">
-                {cellText(row[field.fieldname]) || "-"}
-              </dd>
-            </div>
-          ))}
+        <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1">
+          {fields.map((field) => {
+            const rawValue = row[field.fieldname];
+            const clause = formatAbapWhereCondition(field.fieldname, rawValue);
+            return (
+              <div className="group contents" key={field.fieldname}>
+                <dt className="min-w-0 truncate font-mono text-muted-foreground text-2xs">
+                  {field.fieldname}
+                </dt>
+                <dd className="min-w-0 break-words font-mono text-2xs tabular-nums">
+                  {cellText(rawValue) || "-"}
+                </dd>
+                <div className="flex shrink-0 items-center">
+                  {onFilterWhere ? (
+                    <SapIconButton
+                      className="size-5 opacity-60 transition-opacity hover:opacity-100 focus-visible:opacity-100"
+                      icon={FilterIcon}
+                      label={`Фильтр WHERE: ${clause}`}
+                      onClick={() => onFilterWhere(clause)}
+                      size="icon-sm"
+                    />
+                  ) : null}
+                </div>
+              </div>
+            );
+          })}
         </dl>
       </div>
     </aside>

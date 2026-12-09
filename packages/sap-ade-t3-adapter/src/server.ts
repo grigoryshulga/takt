@@ -68,6 +68,7 @@ import {
   type SapAdeTransportMetaEntry,
 } from "./bindingsSummary.ts";
 import { listTransportsForProfile } from "./profileTransports.ts";
+import { executeReadOnlyProfileRpc, isReadOnlyProfileOverrideMethod } from "./profileReadOnly.ts";
 import {
   classifySapContextBinding,
   createSapAdeProjectSettingsStore,
@@ -1883,6 +1884,37 @@ const executeCoreRpc = async (
   signal: AbortSignal,
 ): Promise<SapAdeRpcOutcome> => {
   const params = isPlainRecord(rawParams) ? rawParams : {};
+
+  if (
+    isReadOnlyProfileOverrideMethod(method) &&
+    typeof params.profileId === "string" &&
+    params.profileId.trim().length > 0
+  ) {
+    try {
+      const data = await executeReadOnlyProfileRpc(
+        {
+          settings: runtime.settings,
+          storage: runtime.storage,
+          goHost: runtime.goHost,
+          secrets: runtime.secrets,
+          sidecar: runtime.sidecar,
+          workspace: runtime.workspace,
+        },
+        method,
+        params,
+        signal,
+      );
+      return { data };
+    } catch (error) {
+      return {
+        error: redactSapSecrets(
+          error instanceof Error
+            ? error.message
+            : "Не удалось выполнить чтение SAP с выбранным профилем.",
+        ),
+      };
+    }
+  }
 
   if (runtime.engine === "go" && runtime.goHost !== undefined) {
     if (method === "sap.taskClose.postToJira") {

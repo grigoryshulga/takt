@@ -5,7 +5,10 @@ import { createSapApiClient, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { Workspace } from "../core/models";
 import { ObjectDefinitionView, definitionPageWindow } from "./ObjectDefinitionView";
-import { RepositoryCodeSearchTab } from "./RepositoryCodeSearchTab";
+import {
+  RepositoryCodeSearchTab,
+  resolveInitialCodeSearchPackages,
+} from "./RepositoryCodeSearchTab";
 import {
   buildRepositoryMenuGroups,
   openRepositoryObjectDiff,
@@ -409,5 +412,91 @@ describe("repository lane", () => {
       method: "sap.repository.openSource",
       params: { workspaceId: "ws-1", object: { type: "CLAS", name: "ZCL_ORDER" } },
     });
+  });
+
+  it("hides checkout and diff actions in read-only profile override mode", () => {
+    const cls = entryFromObject({ type: "CLAS", name: "ZCL_ORDER" });
+    const noop = () => {};
+    const handlers = {
+      openSource: noop,
+      openDiff: noop,
+      openHistory: noop,
+      checkoutObject: noop,
+      openInspector: noop,
+      openTable: noop,
+      onOpen: noop,
+    };
+    const ids = buildRepositoryMenuGroups(cls, "", handlers, { readOnlyOverride: true }).flatMap(
+      (g) => g.items.map((i) => i.id),
+    );
+    expect(ids).toContain("open-source");
+    expect(ids).not.toContain("checkout");
+    expect(ids).not.toContain("open-diff");
+  });
+
+  it("auto-populates default worktree packages unless user manually edited code search packages", () => {
+    expect(resolveInitialCodeSearchPackages(undefined, ["zpkg_a", "ZPKG_B", "ZPKG_A"])).toEqual([
+      "ZPKG_A",
+      "ZPKG_B",
+    ]);
+    expect(
+      resolveInitialCodeSearchPackages({ packages: [], userEditedPackages: true }, ["ZPKG_A"]),
+    ).toEqual([]);
+    expect(
+      resolveInitialCodeSearchPackages({ packages: ["ZCUSTOM"], userEditedPackages: true }, [
+        "ZPKG_A",
+      ]),
+    ).toEqual(["ZCUSTOM"]);
+  });
+
+  it("forwards line number and read-only profileId when opening repository source", async () => {
+    const opened: Array<{ path: string; line?: number | undefined }> = [];
+    const requests: Array<{ method: string; params: unknown }> = [];
+    const client: SapApiClient = {
+      environmentId: "test",
+      getHealth: (() => Promise.reject(new Error("unused"))) as SapApiClient["getHealth"],
+      request: (async (method: string, params: unknown) => {
+        requests.push({ method, params });
+        if (method === "sap.openLocal") return { path: "src/zcl_order.clas.abap" };
+        if (method === "sap.repository.openSource") {
+          return { path: ".sap-ade-diffs/zcl_order-TEST-800.abap" };
+        }
+        return {};
+      }) as SapApiClient["request"],
+      subscribeEvents: () => () => {},
+    };
+    const nav = {
+      openLocalFile: (path: string, line?: number) => {
+        opened.push({ path, line });
+      },
+    };
+
+    await openRepositoryObjectSource(
+      client,
+      "ws-1",
+      { type: "CLAS", name: "ZCL_ORDER" },
+      nav,
+      undefined,
+      { line: 42 },
+    );
+    expect(opened[0]).toEqual({ path: "src/zcl_order.clas.abap", line: 42 });
+
+    await openRepositoryObjectSource(
+      client,
+      "ws-1",
+      { type: "CLAS", name: "ZCL_ORDER" },
+      nav,
+      undefined,
+      { line: 15, profileId: "prof-test-800" },
+    );
+    expect(requests.at(-1)).toEqual({
+      method: "sap.repository.openSource",
+      params: {
+        workspaceId: "ws-1",
+        object: { type: "CLAS", name: "ZCL_ORDER" },
+        profileId: "prof-test-800",
+      },
+    });
+    expect(opened[1]).toEqual({ path: ".sap-ade-diffs/zcl_order-TEST-800.abap", line: 15 });
   });
 });

@@ -248,21 +248,35 @@ export function WorktreeApprovalsTab({
     void load();
   }, [load, refreshNonce]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reloads plans when the SAP operations event updates the store slice
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reloads plans and agent requests when SAP status/operations/agent events update the store slice
   useEffect(
     () =>
       useSapStore.subscribe((state, previous) => {
         const before = selectWorkspaceSlice(previous, workspaceId);
         const after = selectWorkspaceSlice(state, workspaceId);
-        if (
-          before?.unresolvedPlans === after?.unresolvedPlans &&
-          before?.orphanedRecoveryPlans === after?.orphanedRecoveryPlans
-        ) {
+        const plansChanged =
+          before?.unresolvedPlans !== after?.unresolvedPlans ||
+          before?.orphanedRecoveryPlans !== after?.orphanedRecoveryPlans;
+        const agentRequestsChanged =
+          before?.activeAgentRequests !== after?.activeAgentRequests ||
+          before?.unresolvedTransportCreation !== after?.unresolvedTransportCreation ||
+          before?.reportedPendingApprovals !== after?.reportedPendingApprovals;
+        if (!plansChanged && !agentRequestsChanged) {
           return;
         }
         void load();
+        if (agentRequestsChanged) {
+          const loadedAgentCount = after?.workspace?.agentRequests?.length ?? 0;
+          const loadedTransportCreation = after?.workspace?.transportCreation ? 1 : 0;
+          const needsContextRefresh =
+            (after?.activeAgentRequests ?? 0) !== loadedAgentCount ||
+            (after?.unresolvedTransportCreation ?? 0) !== loadedTransportCreation;
+          if (needsContextRefresh) {
+            void nav.refreshShellMetrics();
+          }
+        }
       }),
-    [load, workspaceId],
+    [load, nav, workspaceId],
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- streams live SAP operation step progress into active approval cards

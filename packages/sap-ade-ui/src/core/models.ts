@@ -2274,6 +2274,10 @@ export interface TableViewDocument extends TableSnapshot {
   readonly where?: string | undefined;
   readonly title?: string | undefined;
   readonly description?: string | undefined;
+  readonly profileId?: string | undefined;
+  readonly system?: string | undefined;
+  readonly client?: string | undefined;
+  readonly profileLabel?: string | undefined;
 }
 
 export function normalizeUnitObjectType(type: string | null | undefined): string {

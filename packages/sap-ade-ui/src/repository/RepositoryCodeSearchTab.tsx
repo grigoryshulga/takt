@@ -51,7 +51,9 @@ export interface RepositoryCodeSearchTabProps {
   readonly client: SapApiClient;
   readonly nav?: SapLaneNavigation | undefined;
   readonly suggestedPackages: readonly string[];
-  readonly onOpenSourceInEditor: (group: SourceGroup) => void;
+  readonly defaultPackages?: readonly string[] | undefined;
+  readonly readProfileId?: string | null | undefined;
+  readonly onOpenSourceInEditor: (group: SourceGroup, line?: number | undefined) => void;
 }
 
 function formatSkippedObject(item: SapSourceSkippedItem): string {
@@ -76,16 +78,45 @@ function checkoutSummary(checkout: Checkout): string {
     : checkout.message;
 }
 
+export function resolveInitialCodeSearchPackages(
+  cached:
+    | {
+        readonly packages: readonly string[];
+        readonly userEditedPackages?: boolean | undefined;
+      }
+    | undefined,
+  defaultPackages: readonly string[] | undefined,
+): readonly string[] {
+  if (cached && (cached.packages.length > 0 || cached.userEditedPackages)) {
+    return cached.packages;
+  }
+  return Array.from(
+    new Set(
+      (defaultPackages ?? [])
+        .map((item) => item.trim().toUpperCase())
+        .filter((item) => item.length > 0),
+    ),
+  ).slice(0, 10);
+}
+
 export function RepositoryCodeSearchTab({
   workspaceId,
   client,
   nav,
   suggestedPackages,
+  defaultPackages,
+  readProfileId,
   onOpenSourceInEditor,
 }: RepositoryCodeSearchTabProps) {
+  const isReadOnlyOverride = Boolean(readProfileId);
   const cached = readSapWorkspaceSlice(workspaceId)?.repositoryState.codeSearch;
   const [query, setQuery] = useState(() => cached?.query ?? "");
-  const [packages, setPackages] = useState<readonly string[]>(() => cached?.packages ?? []);
+  const [packages, setPackages] = useState<readonly string[]>(() =>
+    resolveInitialCodeSearchPackages(cached, defaultPackages),
+  );
+  const [userEditedPackages, setUserEditedPackages] = useState(
+    () => cached?.userEditedPackages === true,
+  );
   const [draft, setDraft] = useState("");
   const [regex, setRegex] = useState(() => cached?.regex ?? false);
   const [limit, setLimit] = useState(() => cached?.limit ?? "150");
@@ -114,6 +145,7 @@ export function RepositoryCodeSearchTab({
     patch: Partial<{
       readonly query: string;
       readonly packages: readonly string[];
+      readonly userEditedPackages: boolean;
       readonly regex: boolean;
       readonly limit: string;
       readonly searchedQuery: string;
@@ -124,6 +156,24 @@ export function RepositoryCodeSearchTab({
   ) => {
     useSapStore.getState().patchRepositoryState(workspaceId, { codeSearch: patch });
   };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- seeds code search with current worktree packages once loaded unless user edited the list
+  useEffect(() => {
+    if (userEditedPackages || packages.length > 0) return;
+    const normalized = Array.from(
+      new Set(
+        (defaultPackages ?? [])
+          .map((item) => item.trim().toUpperCase())
+          .filter((item) => item.length > 0),
+      ),
+    ).slice(0, 10);
+    if (normalized.length === 0) return;
+    // oxlint-disable-next-line react/set-state-in-effect -- hydrates default worktree packages once from async RPC
+    setPackages(normalized);
+    useSapStore.getState().patchRepositoryState(workspaceId, {
+      codeSearch: { packages: normalized },
+    });
+  }, [defaultPackages, packages.length, userEditedPackages, workspaceId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight SAP code searches and checkouts when the tab unmounts
   useEffect(
@@ -140,13 +190,15 @@ export function RepositoryCodeSearchTab({
     if (!name || packages.includes(name) || packages.length >= 10) return;
     const next = [...packages, name];
     setPackages(next);
-    persistCodeSearch({ packages: next });
+    setUserEditedPackages(true);
+    persistCodeSearch({ packages: next, userEditedPackages: true });
   };
 
   const removePackage = (name: string) => {
     const next = packages.filter((item) => item !== name);
     setPackages(next);
-    persistCodeSearch({ packages: next });
+    setUserEditedPackages(true);
+    persistCodeSearch({ packages: next, userEditedPackages: true });
   };
 
   async function find() {
@@ -167,6 +219,7 @@ export function RepositoryCodeSearchTab({
           packages,
           regex,
           maxResults: Number(limit),
+          ...(readProfileId ? { profileId: readProfileId } : {}),
         },
         {
           signal: controller.signal,
@@ -427,6 +480,13 @@ export function RepositoryCodeSearchTab({
         <div className="flex min-w-0 flex-col gap-2.5">
           {groups.map((group) => {
             const isSelected = group.key === selectedKey;
+            const firstMatch = group.matches[0];
+            const firstLine = firstMatch
+              ? (firstMatch.lineNumber ??
+                (Number.isSafeInteger(firstMatch.line)
+                  ? (firstMatch.line as number) + 1
+                  : undefined))
+              : undefined;
             return (
               <div
                 className={[
@@ -439,7 +499,7 @@ export function RepositoryCodeSearchTab({
               >
                 <div
                   className="flex min-h-6 min-w-0 items-center gap-2"
-                  onDoubleClick={() => onOpenSourceInEditor(group)}
+                  onDoubleClick={() => onOpenSourceInEditor(group, firstLine)}
                 >
                   <button
                     className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
@@ -459,22 +519,24 @@ export function RepositoryCodeSearchTab({
                   </button>
 
                   <div className="flex shrink-0 items-center gap-1">
+                    {!isReadOnlyOverride ? (
+                      <SapButton
+                        disabled={Boolean(checkingOut)}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void checkoutGroup(group);
+                        }}
+                        onDoubleClick={(event) => event.stopPropagation()}
+                        size="xs"
+                        variant="ghost"
+                      >
+                        {checkingOut === group.key ? "Добавляем…" : "В worktree"}
+                      </SapButton>
+                    ) : null}
                     <SapButton
-                      disabled={Boolean(checkingOut)}
                       onClick={(event) => {
                         event.stopPropagation();
-                        void checkoutGroup(group);
-                      }}
-                      onDoubleClick={(event) => event.stopPropagation()}
-                      size="xs"
-                      variant="ghost"
-                    >
-                      {checkingOut === group.key ? "Добавляем…" : "В worktree"}
-                    </SapButton>
-                    <SapButton
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onOpenSourceInEditor(group);
+                        onOpenSourceInEditor(group, firstLine);
                       }}
                       onDoubleClick={(event) => event.stopPropagation()}
                       size="xs"
@@ -491,10 +553,12 @@ export function RepositoryCodeSearchTab({
                       match.lineNumber ??
                       (Number.isSafeInteger(match.line) ? (match.line as number) + 1 : undefined);
                     return (
-                      <div
-                        className="flex min-w-0 cursor-pointer items-baseline gap-2 rounded-xs px-1 py-0.5 font-mono text-2xs transition-colors hover:bg-accent/40"
+                      <button
+                        className="flex min-w-0 cursor-pointer items-baseline gap-2 rounded-xs px-1 py-0.5 text-left font-mono text-2xs transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                         key={`${group.key}:${String(line ?? "x")}:${String(match.text ?? "").slice(0, 48)}`}
-                        onDoubleClick={() => onOpenSourceInEditor(group)}
+                        onClick={() => onOpenSourceInEditor(group, line)}
+                        onDoubleClick={() => onOpenSourceInEditor(group, line)}
+                        type="button"
                       >
                         <span className="w-7 shrink-0 text-right text-muted-foreground tabular-nums">
                           {line ?? "-"}
@@ -502,7 +566,7 @@ export function RepositoryCodeSearchTab({
                         <span className="min-w-0 truncate text-foreground">
                           {String(match.text ?? "").trim()}
                         </span>
-                      </div>
+                      </button>
                     );
                   })}
                   {group.matches.length > 10 ? (

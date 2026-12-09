@@ -25,6 +25,10 @@ import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapInput, SapSearchInput } from "../core/ui/SapInput";
+import {
+  SapReadProfileSwitcher,
+  useAvailableReadProfiles,
+} from "../core/ui/SapReadProfileSwitcher";
 import { SapSelect } from "../core/ui/SapSelect";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { downloadTextFile } from "../core/ui/fileActions";
@@ -44,7 +48,7 @@ export function initialWhere(document: TableViewDocument): string {
 }
 
 export function documentKey(document: TableViewDocument): string {
-  return `${document.viewId ?? document.tableName}|${document.kind ?? ""}|${document.mode ?? ""}|${initialWhere(document)}`;
+  return `${document.viewId ?? document.tableName}|${document.kind ?? ""}|${document.mode ?? ""}|${initialWhere(document)}|${document.profileId ?? ""}`;
 }
 
 export function mergeQueryResult(
@@ -99,7 +103,7 @@ interface TableSessionProps extends SapTablePaneProps {
   readonly document: TableViewDocument;
 }
 
-function TableSession({ workspaceId, client, nav, document }: TableSessionProps) {
+function TableSession({ workspaceId, workspace, client, nav, document }: TableSessionProps) {
   const [snapshot, setSnapshot] = useState<TableViewDocument>(document);
   const [mode, setMode] = useState<TableMode>(initialMode(document));
   const [columns, setColumns] = useState<readonly string[]>(initialColumns(document));
@@ -112,6 +116,13 @@ function TableSession({ workspaceId, client, nav, document }: TableSessionProps)
   const [error, setError] = useState<string | null>(null);
   const [columnsOpen, setColumnsOpen] = useState(false);
   const [notice, setNotice] = useState("");
+  const boundProfile = workspace?.profile ?? null;
+  const [readProfileId, setReadProfileId] = useState<string | null>(() => {
+    const docProfileId = document.profileId?.trim();
+    if (docProfileId && docProfileId !== boundProfile?.id) return docProfileId;
+    return null;
+  });
+  const availableProfiles = useAvailableReadProfiles(client, workspaceId);
   const controller = useRef<AbortController | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight SAP table query when the table session unmounts
@@ -140,12 +151,17 @@ function TableSession({ workspaceId, client, nav, document }: TableSessionProps)
   async function runQuery(overrides?: {
     readonly columns?: readonly string[];
     readonly maxRows?: number;
+    readonly where?: string;
+    readonly profileId?: string | null;
   }) {
     controller.current?.abort();
     const current = new AbortController();
     controller.current = current;
     const requestedColumns = overrides?.columns ?? columns;
     const requestedLimit = overrides?.maxRows ?? limit;
+    const requestedWhere = (overrides?.where ?? where).trim();
+    const effectiveProfileId =
+      overrides && "profileId" in overrides ? (overrides.profileId ?? null) : readProfileId;
     const requestedFields = queryFields(requestedColumns, keyFieldNames(snapshot));
     setPending(true);
     setError(null);
@@ -156,28 +172,30 @@ function TableSession({ workspaceId, client, nav, document }: TableSessionProps)
         timeoutMs: 120_000,
         caller: { surface: "editor" as const, contributionId: "sap-table" as const, workspaceId },
       };
-      const result = snapshot.viewId
-        ? await client.request(
-            "sap.view.queryTable",
-            {
-              viewId: snapshot.viewId,
-              where: where.trim(),
-              ...(requestedFields.length > 0 ? { fields: requestedFields } : {}),
-              maxRows: requestedLimit,
-            },
-            requestOptions,
-          )
-        : await client.request(
-            "sap.table.data",
-            {
-              workspaceId,
-              name: snapshot.tableName,
-              where: where.trim(),
-              ...(requestedFields.length > 0 ? { fields: requestedFields } : {}),
-              maxRows: requestedLimit,
-            },
-            requestOptions,
-          );
+      const result =
+        snapshot.viewId && !effectiveProfileId
+          ? await client.request(
+              "sap.view.queryTable",
+              {
+                viewId: snapshot.viewId,
+                where: requestedWhere,
+                ...(requestedFields.length > 0 ? { fields: requestedFields } : {}),
+                maxRows: requestedLimit,
+              },
+              requestOptions,
+            )
+          : await client.request(
+              "sap.table.data",
+              {
+                workspaceId,
+                name: snapshot.tableName,
+                where: requestedWhere,
+                ...(requestedFields.length > 0 ? { fields: requestedFields } : {}),
+                maxRows: requestedLimit,
+                ...(effectiveProfileId ? { profileId: effectiveProfileId } : {}),
+              },
+              requestOptions,
+            );
       if (current.signal.aborted) return;
       const merged = mergeQueryResult(snapshot, result, requestedColumns);
       setSnapshot(merged.snapshot);
@@ -201,6 +219,17 @@ function TableSession({ workspaceId, client, nav, document }: TableSessionProps)
         setPending(false);
       }
     }
+  }
+
+  function applyRowWhereFilter(clause: string) {
+    const trimmed = where.trim();
+    const nextWhere = !trimmed
+      ? clause
+      : trimmed.toUpperCase().includes(clause.toUpperCase())
+        ? trimmed
+        : `${trimmed} AND ${clause}`;
+    setWhere(nextWhere);
+    void runQuery({ where: nextWhere });
   }
 
   function toggleColumn(name: string, checked: boolean) {
@@ -323,6 +352,17 @@ function TableSession({ workspaceId, client, nav, document }: TableSessionProps)
             {describeKind(snapshot.kind ?? snapshot.mode)}
           </SapBadge>
         ) : null}
+
+        <SapReadProfileSwitcher
+          boundProfile={boundProfile}
+          disabled={pending}
+          onChange={(nextProfileId) => {
+            setReadProfileId(nextProfileId);
+            void runQuery({ profileId: nextProfileId });
+          }}
+          profiles={availableProfiles}
+          readProfileId={readProfileId}
+        />
 
         <div className="ml-auto flex shrink-0 flex-wrap items-center gap-1.5">
           {effectiveMode === "struct" ? null : (
@@ -452,7 +492,12 @@ function TableSession({ workspaceId, client, nav, document }: TableSessionProps)
           />
         )}
         {selected && effectiveMode === "data" ? (
-          <TableRowDrawer onClose={() => setSelected(null)} row={selected} snapshot={snapshot} />
+          <TableRowDrawer
+            onClose={() => setSelected(null)}
+            onFilterWhere={applyRowWhereFilter}
+            row={selected}
+            snapshot={snapshot}
+          />
         ) : null}
       </div>
     </div>

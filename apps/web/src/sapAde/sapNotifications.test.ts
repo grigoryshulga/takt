@@ -140,6 +140,54 @@ describe("createSapNotificationPresenter", () => {
     expect(toastAddMock).not.toHaveBeenCalled();
   });
 
+  it("does NOT suppress approval toast when SapRightPanel is open on another tab (e.g. repository or worktree/objects)", () => {
+    Object.defineProperty(globalThis, "document", {
+      value: { visibilityState: "visible", hasFocus: () => true },
+      configurable: true,
+    });
+    activeParams = { environmentId: envId, threadId };
+    useRightPanelStore.getState().open(scopeThreadRef(envId, threadId), "sap");
+    useSapStore.getState().setActiveWorkspace("ws-bg");
+    useSapStore.getState().navigateWorktreeTab("ws-bg", "objects");
+
+    const presenter = createSapNotificationPresenter(registry, router);
+    presenter.present({
+      environmentId: envId,
+      workspaceId: "ws-bg",
+      worktreePath: "/worktrees/sap-bg",
+      title: "SAP ADE · Требуется подтверждение",
+      body: "S4D/100: ожидает подтверждений: 1",
+      tone: "warning",
+      kind: "approval",
+    });
+    expect(toastAddMock).toHaveBeenCalledTimes(1);
+
+    useSapStore.getState().navigateRepository("ws-bg");
+    presenter.present({
+      environmentId: envId,
+      workspaceId: "ws-bg",
+      worktreePath: "/worktrees/sap-bg",
+      title: "SAP ADE · Требуется подтверждение",
+      body: "S4D/100: ожидает подтверждений: 2",
+      tone: "warning",
+      kind: "approval",
+    });
+    expect(toastAddMock).toHaveBeenCalledTimes(2);
+
+    // Suppress only when actively viewing Approvals tab for that workspace
+    useSapStore.getState().navigateWorktreeTab("ws-bg", "approvals");
+    presenter.present({
+      environmentId: envId,
+      workspaceId: "ws-bg",
+      worktreePath: "/worktrees/sap-bg",
+      title: "SAP ADE · Требуется подтверждение",
+      body: "S4D/100: ожидает подтверждений: 3",
+      tone: "warning",
+      kind: "approval",
+    });
+    expect(toastAddMock).toHaveBeenCalledTimes(2);
+  });
+
   it("fires OS Notification, plays sound, and updates badge when window is unfocused", () => {
     const focusMock = vi.fn();
     const createdNotifications: Array<{

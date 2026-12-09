@@ -174,6 +174,7 @@ export interface RepositorySearchTabProps {
   readonly client: SapApiClient;
   readonly nav: SapLaneNavigation;
   readonly profile?: TargetProfile | undefined;
+  readonly readProfileId?: string | null | undefined;
   readonly initialQuery: string;
   readonly selectedKey: string;
   readonly onSelect: (entry: RepoEntry) => void;
@@ -204,6 +205,7 @@ async function searchObjects(
   type: string,
   typeGroup: "" | RepositoryTypeGroup,
   signal: AbortSignal,
+  profileId?: string | null | undefined,
 ): Promise<SearchObjectsResult> {
   const data = await client.request(
     "sap.repository.search",
@@ -212,6 +214,7 @@ async function searchObjects(
       query,
       ...(type !== "all" ? { type } : {}),
       ...(typeGroup ? { typeGroup } : {}),
+      ...(profileId ? { profileId } : {}),
     },
     {
       signal,
@@ -236,11 +239,41 @@ export async function openRepositoryObjectSource(
   entry: { readonly type: string; readonly name: string },
   nav: Pick<SapLaneNavigation, "openLocalFile">,
   signal?: AbortSignal,
+  opts?: {
+    readonly line?: number | undefined;
+    readonly profileId?: string | null | undefined;
+  },
 ): Promise<void> {
   const objectType = objectTypeCode(entry.type);
+  const line = opts?.line;
+  const profileId = opts?.profileId ?? undefined;
+  if (line !== undefined && !profileId) {
+    try {
+      const local = await client.request(
+        "sap.openLocal",
+        { workspaceId, object: { type: objectType, name: entry.name } },
+        {
+          ...(signal ? { signal } : {}),
+          timeoutMs: 30_000,
+          caller: { surface: "panel", contributionId: "sap", workspaceId },
+        },
+      );
+      if (signal?.aborted) return;
+      if (local?.path) {
+        nav.openLocalFile(local.path, line);
+        return;
+      }
+    } catch {
+      if (signal?.aborted) return;
+    }
+  }
   const result = (await client.request(
     "sap.repository.openSource",
-    { workspaceId, object: { type: objectType, name: entry.name } },
+    {
+      workspaceId,
+      object: { type: objectType, name: entry.name },
+      ...(profileId ? { profileId } : {}),
+    },
     {
       ...(signal ? { signal } : {}),
       timeoutMs: 75_000,
@@ -249,7 +282,7 @@ export async function openRepositoryObjectSource(
   )) as { readonly path?: string | undefined; readonly opened?: boolean | undefined } | null;
   if (signal?.aborted) return;
   if (result?.path) {
-    nav.openLocalFile(result.path);
+    nav.openLocalFile(result.path, line);
     return;
   }
   if (result?.opened === false) {
@@ -311,12 +344,14 @@ export function buildRepositoryMenuGroups(
   entry: RepoEntry,
   pendingAction: string,
   handlers: MenuActionHandlers,
+  opts?: { readonly readOnlyOverride?: boolean | undefined },
 ): readonly SapObjectActionGroup[] {
   const objectType = objectTypeCode(entry.type);
   const source = isSourceObject(entry);
   const table = isTableObject(entry);
   const structure = objectType === "STRU";
   const disabled = Boolean(pendingAction);
+  const readOnly = opts?.readOnlyOverride === true;
 
   const codeItems: SapObjectActionItem[] = source
     ? [
@@ -327,28 +362,34 @@ export function buildRepositoryMenuGroups(
           disabled,
           onSelect: () => handlers.openSource(entry),
         },
-        {
-          id: "open-diff",
-          label: "Diff SAP",
-          icon: GitCompareArrowsIcon,
-          disabled,
-          onSelect: () => handlers.openDiff(entry),
-        },
-        {
-          id: "open-history",
-          label: "История версий",
-          icon: HistoryIcon,
-          disabled,
-          onSelect: () => handlers.openHistory({ type: objectType, name: entry.name }),
-        },
-        {
-          id: "checkout",
-          label:
-            pendingAction === `checkout:${objectType}:${entry.name}` ? "Добавляем…" : "В worktree",
-          icon: DownloadIcon,
-          disabled,
-          onSelect: () => handlers.checkoutObject(entry),
-        },
+        ...(readOnly
+          ? []
+          : [
+              {
+                id: "open-diff",
+                label: "Diff SAP",
+                icon: GitCompareArrowsIcon,
+                disabled,
+                onSelect: () => handlers.openDiff(entry),
+              },
+              {
+                id: "open-history",
+                label: "История версий",
+                icon: HistoryIcon,
+                disabled,
+                onSelect: () => handlers.openHistory({ type: objectType, name: entry.name }),
+              },
+              {
+                id: "checkout",
+                label:
+                  pendingAction === `checkout:${objectType}:${entry.name}`
+                    ? "Добавляем…"
+                    : "В worktree",
+                icon: DownloadIcon,
+                disabled,
+                onSelect: () => handlers.checkoutObject(entry),
+              },
+            ]),
       ]
     : [];
 
@@ -420,6 +461,7 @@ interface SearchResultRowProps {
   readonly menuOpen: boolean;
   readonly pendingAction: string;
   readonly profile?: TargetProfile | undefined;
+  readonly readOnlyOverride?: boolean | undefined;
   readonly copiedReference: string;
   readonly onSelect: (entry: RepoEntry) => void;
   readonly onDoubleClick: (entry: RepoEntry) => void;
@@ -441,6 +483,7 @@ function SearchResultRow({
   menuOpen,
   pendingAction,
   profile,
+  readOnlyOverride = false,
   copiedReference,
   onSelect,
   onDoubleClick,
@@ -464,15 +507,20 @@ function SearchResultRow({
     { label: "Тип", value: objectType, mono: true },
     { label: "Описание", value: entry.description },
   ];
-  const groups = buildRepositoryMenuGroups(entry, pendingAction, {
-    openSource: onOpenSource,
-    openDiff: onOpenDiff,
-    openHistory: onOpenHistory,
-    checkoutObject: onCheckout,
-    openInspector: onOpenInspector,
-    openTable: onOpenTable,
-    onOpen: onOpenDefinition,
-  });
+  const groups = buildRepositoryMenuGroups(
+    entry,
+    pendingAction,
+    {
+      openSource: onOpenSource,
+      openDiff: onOpenDiff,
+      openHistory: onOpenHistory,
+      checkoutObject: onCheckout,
+      openInspector: onOpenInspector,
+      openTable: onOpenTable,
+      onOpen: onOpenDefinition,
+    },
+    { readOnlyOverride },
+  );
 
   return (
     <div
@@ -617,11 +665,13 @@ export function RepositorySearchTab({
   client,
   nav,
   profile,
+  readProfileId,
   initialQuery,
   selectedKey,
   onSelect,
   onOpen,
 }: RepositorySearchTabProps) {
+  const isReadOnlyOverride = Boolean(readProfileId);
   const cached = readSapWorkspaceSlice(workspaceId)?.repositoryState.search;
   const shouldUseCache =
     Boolean(cached) && (!initialQuery.trim() || initialQuery.trim() === cached?.query);
@@ -706,7 +756,9 @@ export function RepositorySearchTab({
   const openSource = (entry: RepoEntry) => {
     const objectType = objectTypeCode(entry.type);
     void runAction(`source:${objectType}:${entry.name}`, async (signal) => {
-      await openRepositoryObjectSource(client, workspaceId, entry, nav, signal);
+      await openRepositoryObjectSource(client, workspaceId, entry, nav, signal, {
+        profileId: readProfileId,
+      });
     });
   };
 
@@ -759,6 +811,7 @@ export function RepositorySearchTab({
           name: entry.name,
           mode: structure ? "struct" : "data",
           maxRows: 100,
+          ...(readProfileId ? { profileId: readProfileId } : {}),
         },
         {
           signal,
@@ -768,12 +821,21 @@ export function RepositorySearchTab({
       );
       if (signal.aborted) return;
       if (result.document) {
-        nav.openTable(normalizeTableDocument(result.document, result.viewId));
+        nav.openTable(
+          normalizeTableDocument(
+            {
+              ...result.document,
+              ...(readProfileId ? { profileId: readProfileId } : {}),
+            },
+            result.viewId,
+          ),
+        );
         return;
       }
       nav.openTable({
         tableName: entry.name,
         ...(structure ? { kind: "structure" } : {}),
+        ...(readProfileId ? { profileId: readProfileId } : {}),
       });
     });
   };
@@ -870,6 +932,7 @@ export function RepositorySearchTab({
         effectiveType,
         effectiveGroup,
         controller.signal,
+        readProfileId,
       );
       if (controller.signal.aborted) return;
       setSearch({
@@ -927,7 +990,15 @@ export function RepositorySearchTab({
     const controller = new AbortController();
     controllers.current.get("search")?.abort();
     controllers.current.set("search", controller);
-    void searchObjects(client, workspaceId, query, effectiveType, effectiveGroup, controller.signal)
+    void searchObjects(
+      client,
+      workspaceId,
+      query,
+      effectiveType,
+      effectiveGroup,
+      controller.signal,
+      readProfileId,
+    )
       .then((data) => {
         if (controller.signal.aborted) return;
         setType(effectiveType);
@@ -973,7 +1044,7 @@ export function RepositorySearchTab({
       controller.abort();
       if (controllers.current.get("search") === controller) controllers.current.delete("search");
     };
-  }, [client, workspaceId, initialQuery]);
+  }, [client, workspaceId, initialQuery, readProfileId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight SAP object searches and actions when the tab unmounts
   useEffect(
@@ -1143,6 +1214,7 @@ export function RepositorySearchTab({
                   onSelect={onSelect}
                   pendingAction={pendingAction}
                   {...(profile ? { profile } : {})}
+                  readOnlyOverride={isReadOnlyOverride}
                   selected={selectedKey === key}
                 />
               </div>

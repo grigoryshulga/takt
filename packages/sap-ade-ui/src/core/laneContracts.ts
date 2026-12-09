@@ -1,5 +1,5 @@
 import type { SapApiClient, SapConnectionConfig } from "./sapApiClient";
-import type { OperationsTab } from "./sapStore";
+import type { OperationsTab, SapDiffFallback } from "./sapStore";
 import type {
   AttachableWorktree,
   DiffSnapshotPayload,
@@ -75,6 +75,7 @@ export interface SapRepositoryPaneProps extends SapLaneCommonProps {
 export interface SapDiffPaneProps {
   readonly workspaceId: string;
   readonly payload: DiffSnapshotPayload | null;
+  readonly fallback?: SapDiffFallback | null | undefined;
   readonly client: SapApiClient;
   readonly nav: SapLaneNavigation;
   readonly visible: boolean;
@@ -93,6 +94,7 @@ export interface SapInspectorPaneProps {
 
 export interface SapTablePaneProps {
   readonly workspaceId: string;
+  readonly workspace?: Workspace | null | undefined;
   readonly document: TableViewDocument | null;
   readonly client: SapApiClient;
   readonly nav: SapLaneNavigation;

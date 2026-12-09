@@ -77,9 +77,16 @@ export interface SapRepositoryCodeMatchCache {
   readonly text?: string | undefined;
 }
 
+export interface SapDiffFallback {
+  readonly id: string;
+  readonly message: string;
+  readonly target?: { readonly type: string; readonly name: string } | undefined;
+}
+
 export interface SapRepositoryCodeSearchCache {
   readonly query: string;
   readonly packages: readonly string[];
+  readonly userEditedPackages?: boolean | undefined;
   readonly regex: boolean;
   readonly limit: string;
   readonly searchedQuery: string;
@@ -90,6 +97,7 @@ export interface SapRepositoryCodeSearchCache {
 
 export interface SapRepositoryWorkspaceState {
   readonly mode: "search" | "code";
+  readonly readProfileId?: string | null | undefined;
   readonly search: SapRepositorySearchCache;
   readonly codeSearch: SapRepositoryCodeSearchCache;
 }
@@ -148,6 +156,7 @@ export interface WorkspaceSapSlice {
   readonly unresolvedPlans: readonly Plan[];
   readonly orphanedRecoveryPlans: readonly RecoveryPlan[];
   readonly activeDiff: DiffSnapshotPayload | null;
+  readonly diffFallback: SapDiffFallback | null;
   readonly activeInspector: InspectorViewDocument | null;
   readonly activeTable: TableViewDocument | null;
   readonly historyTarget: { readonly type: string; readonly name: string } | null;
@@ -197,9 +206,11 @@ export interface SapStoreState {
     opts?: {
       readonly query?: string | undefined;
       readonly inspectObject?: { readonly type: string; readonly name: string } | null | undefined;
+      readonly readProfileId?: string | null | undefined;
     },
   ): void;
   openDiff(workspaceId: string, payload: DiffSnapshotPayload): void;
+  openDiffFallback(workspaceId: string, fallback: SapDiffFallback): void;
   clearDiff(workspaceId: string): void;
   openInspector(workspaceId: string, document: InspectorViewDocument): void;
   closeInspector(workspaceId: string): void;
@@ -215,6 +226,7 @@ export interface SapStoreState {
     workspaceId: string,
     patch: {
       readonly mode?: "search" | "code" | undefined;
+      readonly readProfileId?: string | null | undefined;
       readonly search?: Partial<SapRepositorySearchCache> | undefined;
       readonly codeSearch?: Partial<SapRepositoryCodeSearchCache> | undefined;
     },
@@ -270,6 +282,7 @@ function emptySlice(workspaceId: string): WorkspaceSapSlice {
     unresolvedPlans: [],
     orphanedRecoveryPlans: [],
     activeDiff: null,
+    diffFallback: null,
     activeInspector: null,
     activeTable: null,
     historyTarget: null,
@@ -726,6 +739,14 @@ export function createSapStore() {
           ...(opts && "inspectObject" in opts
             ? { inspectObjectTarget: opts.inspectObject ?? null }
             : {}),
+          ...(opts && "readProfileId" in opts
+            ? {
+                repositoryState: {
+                  ...slice.repositoryState,
+                  readProfileId: opts.readProfileId ?? null,
+                },
+              }
+            : {}),
         }));
       },
 
@@ -737,6 +758,19 @@ export function createSapStore() {
             ? { navStack: pushNavEntry(slice.navStack, navEntryForSlice(slice)) }
             : {}),
           activeDiff: payload,
+          diffFallback: null,
+        }));
+      },
+
+      openDiffFallback(workspaceId, fallback) {
+        updateSlice(workspaceId, (slice) => ({
+          ...slice,
+          activeSurface: "diff",
+          ...(slice.activeSurface !== "diff"
+            ? { navStack: pushNavEntry(slice.navStack, navEntryForSlice(slice)) }
+            : {}),
+          activeDiff: null,
+          diffFallback: fallback,
         }));
       },
 
@@ -745,6 +779,7 @@ export function createSapStore() {
           ...slice,
           activeSurface: "diff",
           activeDiff: null,
+          diffFallback: null,
         }));
       },
 
@@ -781,6 +816,7 @@ export function createSapStore() {
       goBack(workspaceId) {
         updateSlice(workspaceId, (slice) => {
           const leavingHistory = slice.activeSurface === "history";
+          const leavingDiff = slice.activeSurface === "diff";
           const previous = slice.navStack[slice.navStack.length - 1];
           if (!previous) {
             return {
@@ -788,6 +824,7 @@ export function createSapStore() {
               activeSurface: "worktree",
               navStack: [],
               historyTarget: null,
+              ...(leavingDiff ? { diffFallback: null } : {}),
             };
           }
           return {
@@ -798,6 +835,7 @@ export function createSapStore() {
             worktreeOnlyChanged: previous.worktreeOnlyChanged ?? false,
             navStack: slice.navStack.slice(0, -1),
             ...(leavingHistory ? { historyTarget: null } : {}),
+            ...(leavingDiff ? { diffFallback: null } : {}),
           };
         });
       },
@@ -848,6 +886,11 @@ export function createSapStore() {
           const current = slice.repositoryState;
           const nextRepo: SapRepositoryWorkspaceState = {
             mode: patch.mode ?? current.mode,
+            ...("readProfileId" in patch
+              ? { readProfileId: patch.readProfileId ?? null }
+              : current.readProfileId !== undefined
+                ? { readProfileId: current.readProfileId }
+                : {}),
             search: patch.search ? { ...current.search, ...patch.search } : current.search,
             codeSearch: patch.codeSearch
               ? { ...current.codeSearch, ...patch.codeSearch }

@@ -361,6 +361,14 @@ export interface SapTransportSummary {
   readonly total: number;
 }
 
+export interface SapTransportTask {
+  readonly number: string;
+  readonly owner: string;
+  readonly type: string;
+  readonly status: string;
+  readonly text?: string | undefined;
+}
+
 export interface SapTransportDetails {
   readonly number: string;
   readonly text: string;
@@ -371,6 +379,8 @@ export interface SapTransportDetails {
   readonly pageSize: number;
   readonly incomplete?: boolean | undefined;
   readonly bound?: boolean | undefined;
+  readonly tasks?: readonly SapTransportTask[] | undefined;
+  readonly currentUser?: string | undefined;
 }
 
 export interface SapPackageGroup {
@@ -1000,6 +1010,7 @@ export interface SapRepositorySearchRequest {
   readonly query: string;
   readonly type?: string | undefined;
   readonly typeGroup?: string | undefined;
+  readonly profileId?: string | undefined;
 }
 
 export interface SapRepositoryObject {
@@ -1019,6 +1030,7 @@ export interface SapRepositorySourceRequest {
   readonly workspaceId: string;
   readonly object: SapObjectRef;
   readonly method?: string | undefined;
+  readonly profileId?: string | undefined;
 }
 
 export interface SapRepositorySourceResult {
@@ -1030,6 +1042,7 @@ export interface SapRepositoryOpenSourceRequest {
   readonly workspaceId: string;
   readonly object: SapObjectRef;
   readonly method?: string | undefined;
+  readonly profileId?: string | undefined;
 }
 
 export interface SapRepositoryCheckoutRequest {
@@ -1043,6 +1056,7 @@ export interface SapSourceSearchRequest {
   readonly packages: readonly string[];
   readonly regex?: boolean | undefined;
   readonly maxResults?: number | undefined;
+  readonly profileId?: string | undefined;
 }
 
 export interface SapSourceSkippedObject {
@@ -1062,6 +1076,7 @@ export interface SapObjectDetailsRequest {
   readonly workspaceId: string;
   readonly object: SapObjectRef;
   readonly language?: string | undefined;
+  readonly profileId?: string | undefined;
 }
 
 export interface SapObjectDetailsAttribute {
@@ -1151,6 +1166,7 @@ export interface SapTableDataRequest {
   readonly fields?: readonly string[] | undefined;
   readonly where?: string | undefined;
   readonly maxRows?: number | undefined;
+  readonly profileId?: string | undefined;
 }
 
 export interface SapTableQueryResult {
@@ -1164,6 +1180,7 @@ export interface SapWhereUsedRequest {
   readonly name: string;
   readonly contextLines?: number | undefined;
   readonly maxResults?: number | undefined;
+  readonly profileId?: string | undefined;
 }
 
 export interface SapWhereUsedResult {
@@ -1190,6 +1207,7 @@ export interface SapWhereUsedResult {
 export interface SapClassOverviewRequest {
   readonly workspaceId: string;
   readonly name: string;
+  readonly profileId?: string | undefined;
 }
 
 export interface SapEditorBufferRequest {
@@ -1213,6 +1231,7 @@ export interface SapViewOpenTableRequest {
   readonly where?: string | undefined;
   readonly fields?: readonly string[] | undefined;
   readonly maxRows?: number | undefined;
+  readonly profileId?: string | undefined;
 }
 
 export interface SapViewOpenTableResult {

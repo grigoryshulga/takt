@@ -1,4 +1,4 @@
-import { ArrowLeftIcon } from "lucide-react";
+import { ArrowLeftIcon, Code2Icon, HistoryIcon } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -126,6 +126,48 @@ export function SapDiffPane(props: SapDiffPaneProps) {
   }, [props.payload]);
 
   if (!props.payload) {
+    const fallback = props.fallback;
+    const fallbackTarget = fallback?.target;
+    const openFallbackSource = async () => {
+      if (!fallbackTarget) {
+        props.nav.openRepository();
+        return;
+      }
+      const object = { type: objectTypeCode(fallbackTarget.type), name: fallbackTarget.name };
+      try {
+        const local = await props.client.request(
+          "sap.openLocal",
+          { workspaceId: props.workspaceId, object },
+          { caller: { surface: "panel", contributionId: "sap", workspaceId: props.workspaceId } },
+        );
+        if (local?.path) {
+          props.nav.openLocalFile(local.path);
+          return;
+        }
+      } catch {
+        // Fall back to read-only repository source snapshot.
+      }
+      try {
+        const remote = await props.client.request(
+          "sap.repository.openSource",
+          { workspaceId: props.workspaceId, object },
+          {
+            caller: {
+              surface: "panel",
+              contributionId: "repository",
+              workspaceId: props.workspaceId,
+            },
+          },
+        );
+        if (remote?.path) {
+          props.nav.openLocalFile(remote.path);
+          return;
+        }
+      } catch {
+        props.nav.openRepository(fallbackTarget.name);
+      }
+    };
+
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-background" hidden={!props.visible}>
         {props.onBack ? (
@@ -139,7 +181,43 @@ export function SapDiffPane(props: SapDiffPaneProps) {
             </SapButton>
           </div>
         ) : null}
-        <SapEmptyState compact title="Нет активного сравнения" />
+        {fallback ? (
+          <div className="flex flex-col gap-3 p-3.5" data-slot="sap-diff-fallback">
+            <SapAlert title="Снимок сравнения устарел или недоступен" tone="warning">
+              {fallback.message}
+            </SapAlert>
+            <div className="flex flex-wrap items-center gap-2">
+              <SapButton onClick={() => void openFallbackSource()} size="xs" variant="outline">
+                <Code2Icon aria-hidden className="size-3.5" />
+                Открыть исходник
+              </SapButton>
+              {fallbackTarget ? (
+                <SapButton
+                  onClick={() =>
+                    props.nav.openHistory({
+                      type: objectTypeCode(fallbackTarget.type),
+                      name: fallbackTarget.name,
+                    })
+                  }
+                  size="xs"
+                  variant="outline"
+                >
+                  <HistoryIcon aria-hidden className="size-3.5" />
+                  История версий
+                </SapButton>
+              ) : null}
+              <SapButton
+                onClick={() => props.nav.openWorktreeTab("approvals")}
+                size="xs"
+                variant="ghost"
+              >
+                Подтверждения
+              </SapButton>
+            </div>
+          </div>
+        ) : (
+          <SapEmptyState compact title="Нет активного сравнения" />
+        )}
       </div>
     );
   }

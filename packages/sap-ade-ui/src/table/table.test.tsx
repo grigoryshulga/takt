@@ -11,7 +11,9 @@ import {
   structureFields,
   type TableViewDocument,
 } from "../core/models";
+import { SapReadProfileSwitcher, matchSapProfileQuery } from "../core/ui/SapReadProfileSwitcher";
 import { SapTablePane, mergeQueryResult } from "./SapTablePane";
+import { TableRowDrawer, formatAbapWhereCondition } from "./TableRowDrawer";
 
 function stubClient(): SapApiClient {
   const request = () => Promise.reject(new Error("RPC is unavailable in the render test"));
@@ -236,5 +238,46 @@ describe("table lane", () => {
     );
     expect(merged.snapshot.data?.rows).toEqual([{ ORDER_ID: "0003", AMOUNT: "42.00" }]);
     expect(merged.snapshot.tooLarge).toBe(false);
+  });
+
+  it("formats ABAP WHERE conditions and renders 1-click WHERE buttons in TableRowDrawer", () => {
+    expect(formatAbapWhereCondition("vbeln", "000123")).toBe("VBELN = '000123'");
+    expect(formatAbapWhereCondition("TEXT", "O'Reilly")).toBe("TEXT = 'O''Reilly'");
+    expect(formatAbapWhereCondition("KUNNR", null)).toBe("KUNNR = ''");
+
+    const html = renderToStaticMarkup(
+      <TableRowDrawer
+        onClose={() => {}}
+        onFilterWhere={() => {}}
+        row={{ ORDER_ID: "0001", AMOUNT: "10.50" }}
+        snapshot={tableDocument}
+      />,
+    );
+    expect(html).toContain("Фильтр WHERE: ORDER_ID = &#x27;0001&#x27;");
+    expect(html).toContain("Фильтр WHERE: AMOUNT = &#x27;10.50&#x27;");
+  });
+
+  it("matches SAP profiles by id, label, route, or system and renders RO badge in SapReadProfileSwitcher", () => {
+    const profiles = [
+      { id: "prof-dev", label: "ERP DEV", system: "DEV", client: "100" },
+      { id: "prof-test", label: "ERP TEST", system: "TEST", client: "800" },
+    ];
+    expect(matchSapProfileQuery(profiles, "prof-test")?.id).toBe("prof-test");
+    expect(matchSapProfileQuery(profiles, "ERP TEST")?.id).toBe("prof-test");
+    expect(matchSapProfileQuery(profiles, "TEST/800")?.id).toBe("prof-test");
+    expect(matchSapProfileQuery(profiles, "TEST 800")?.id).toBe("prof-test");
+    expect(matchSapProfileQuery(profiles, "TEST")?.id).toBe("prof-test");
+    expect(matchSapProfileQuery(profiles, "UNKNOWN")).toBeNull();
+
+    const html = renderToStaticMarkup(
+      <SapReadProfileSwitcher
+        boundProfile={profiles[0]}
+        onChange={() => {}}
+        profiles={profiles}
+        readProfileId="prof-test"
+      />,
+    );
+    expect(html).toContain('data-readonly-override="true"');
+    expect(html).toContain("RO · ERP TEST");
   });
 });

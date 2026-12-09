@@ -6,6 +6,7 @@ export { SapTabButton, type SapTabButtonProps } from "./shell/SapTabButton";
 
 export { SapBadgeIndicator, type SapBadgeIndicatorProps } from "./shell/SapBadgeIndicator";
 
+export { loadVerifiedProfiles, matchSapProfileQuery } from "./core/ui/SapReadProfileSwitcher";
 export { SapLogoIcon } from "./core/ui/SapLogoIcon";
 
 export { SapSettingsPage } from "./settings/index";
@@ -32,7 +33,12 @@ export type {
   MainTab,
   TableViewDocument,
 } from "./core/models";
-export { useSapStore, type OperationsTab, type SapSurfaceMode } from "./core/sapStore";
+export {
+  useSapStore,
+  type OperationsTab,
+  type SapDiffFallback,
+  type SapSurfaceMode,
+} from "./core/sapStore";
 export type {
   SapCallerContext,
   SapCallerSurface,

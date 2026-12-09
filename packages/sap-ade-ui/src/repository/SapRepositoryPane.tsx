@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { SapRepositoryPaneProps } from "../core/laneContracts";
 import type { SourceGroup } from "../core/models";
-import { useSapStore } from "../core/sapStore";
+import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
+import {
+  SapReadProfileSwitcher,
+  useAvailableReadProfiles,
+} from "../core/ui/SapReadProfileSwitcher";
 import { SapTabs } from "../core/ui/SapTabs";
 import { ObjectDefinitionView } from "./ObjectDefinitionView";
 import { RepositoryCodeSearchTab } from "./RepositoryCodeSearchTab";
@@ -37,6 +41,9 @@ function RepositorySession({
   initialQuery,
   inspectObject,
 }: SapRepositoryPaneProps) {
+  const storedReadProfileId = useSapStore(
+    (state) => selectWorkspaceSlice(state, workspaceId)?.repositoryState.readProfileId ?? null,
+  );
   const [mode, setMode] = useState<RepositoryMode>(
     () => useSapStore.getState().byWorkspaceId[workspaceId]?.repositoryState.mode ?? "search",
   );
@@ -45,14 +52,53 @@ function RepositorySession({
     readonly type: string;
     readonly name: string;
   } | null>(inspectObject ?? null);
+  const [worktreePackages, setWorktreePackages] = useState<readonly string[]>([]);
   const [error, setError] = useState("");
+  const availableProfiles = useAvailableReadProfiles(client, workspaceId);
   const sourceController = useRef<AbortController | null>(null);
   const sourcePending = useRef(false);
+
+  const effectiveReadProfileId =
+    storedReadProfileId && storedReadProfileId !== workspace?.profile.id
+      ? storedReadProfileId
+      : null;
+  const activeProfile =
+    (effectiveReadProfileId
+      ? availableProfiles.find((item) => item.id === effectiveReadProfileId)
+      : undefined) ?? workspace?.profile;
 
   const changeMode = (nextMode: RepositoryMode) => {
     setMode(nextMode);
     useSapStore.getState().patchRepositoryState(workspaceId, { mode: nextMode });
   };
+
+  const changeReadProfile = (nextProfileId: string | null) => {
+    useSapStore.getState().patchRepositoryState(workspaceId, { readProfileId: nextProfileId });
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads bound worktree packages to prefill code search by default
+  useEffect(() => {
+    if (!workspace) return;
+    const controller = new AbortController();
+    void client
+      .request("sap.workspacePackages", { workspaceId }, { signal: controller.signal })
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        const fromGroups = Array.isArray(result?.groups)
+          ? result.groups
+              .map((group) =>
+                typeof group?.name === "string" ? group.name.trim().toUpperCase() : "",
+              )
+              .filter(Boolean)
+          : [];
+        const unique = Array.from(new Set(fromGroups)).slice(0, 10);
+        setWorktreePackages(unique);
+      })
+      .catch(() => {
+        // Non-fatal: code search still works with manual packages.
+      });
+    return () => controller.abort();
+  }, [client, workspace, workspaceId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight SAP source open when the repository pane unmounts
   useEffect(
@@ -63,7 +109,7 @@ function RepositorySession({
     [],
   );
 
-  const openSource = async (objectType: string, objectName: string) => {
+  const openSource = async (objectType: string, objectName: string, line?: number | undefined) => {
     if (sourcePending.current) return;
     sourceController.current?.abort();
     const controller = new AbortController();
@@ -77,6 +123,10 @@ function RepositorySession({
         { type: objectType, name: objectName },
         nav,
         controller.signal,
+        {
+          ...(line !== undefined ? { line } : {}),
+          ...(effectiveReadProfileId ? { profileId: effectiveReadProfileId } : {}),
+        },
       );
     } catch (cause) {
       if (controller.signal.aborted) return;
@@ -97,7 +147,8 @@ function RepositorySession({
     }
   };
 
-  const openSourceInEditor = (group: SourceGroup) => openSource(group.objectType, group.objectName);
+  const openSourceInEditor = (group: SourceGroup, line?: number | undefined) =>
+    openSource(group.objectType, group.objectName, line);
 
   const openEntry = (entry: RepoEntry) => {
     setSelected(entry);
@@ -110,6 +161,7 @@ function RepositorySession({
 
   const suggestions = Array.from(
     new Set([
+      ...worktreePackages,
       ...(selected?.packageName ? [selected.packageName] : []),
       ...(selected?.type === "DEVC" && selected.name ? [selected.name] : []),
     ]),
@@ -122,19 +174,26 @@ function RepositorySession({
           client={client}
           key={targetKey(inspectTarget)}
           onClose={() => setInspectTarget(null)}
+          profileId={effectiveReadProfileId}
           target={inspectTarget}
           workspaceId={workspaceId}
         />
       ) : (
         <>
-          <div className="flex shrink-0 items-center justify-between gap-2 border-border/60 border-b bg-background px-3.5 py-2">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-border/60 border-b bg-background px-3.5 py-2">
             <SapTabs
               ariaLabel="Репозиторий SAP"
-              className="min-w-0 flex-1"
+              className="min-w-0"
               items={modeTabs}
               onValueChange={(id) => changeMode(id as RepositoryMode)}
               size="sm"
               value={mode}
+            />
+            <SapReadProfileSwitcher
+              boundProfile={workspace?.profile ?? null}
+              onChange={(nextProfileId) => changeReadProfile(nextProfileId)}
+              profiles={availableProfiles}
+              readProfileId={effectiveReadProfileId}
             />
           </div>
 
@@ -154,15 +213,18 @@ function RepositorySession({
                 nav={nav}
                 onOpen={openEntry}
                 onSelect={setSelected}
-                {...(workspace?.profile ? { profile: workspace.profile } : {})}
+                {...(activeProfile ? { profile: activeProfile } : {})}
+                readProfileId={effectiveReadProfileId}
                 selectedKey={selected ? `${selected.type}:${selected.name}` : ""}
                 workspaceId={workspaceId}
               />
             ) : (
               <RepositoryCodeSearchTab
                 client={client}
+                defaultPackages={worktreePackages}
                 nav={nav}
                 onOpenSourceInEditor={openSourceInEditor}
+                readProfileId={effectiveReadProfileId}
                 suggestedPackages={suggestions}
                 workspaceId={workspaceId}
               />
