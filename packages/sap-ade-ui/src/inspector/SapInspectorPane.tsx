@@ -325,6 +325,7 @@ function InspectorSession({
             client={client}
             document={current}
             key={`${workspaceId}:${objectType}:${objectName}`}
+            onOpenLocalFile={(relativePath, line) => nav.openLocalFile(relativePath, line)}
             reloadToken={reloadToken}
             workspaceId={workspaceId}
           />

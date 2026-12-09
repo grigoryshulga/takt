@@ -701,4 +701,135 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
     const panel = useRightPanelStore.getState().byThreadKey[`${envId}:${threadId}`];
     expect(panel?.surfaces.some((s) => s.kind === "file")).toBe(true);
   });
+
+  it("parses and dispatches ?profile=<idOrName> read-only overrides for table and search links", async () => {
+    expect(parseSapUri("sap://table/MARA?where=MATNR%20%3D%20'1'&profile=TEST%20800")).toEqual({
+      kind: "table",
+      table: "MARA",
+      where: "MATNR = '1'",
+      maxRows: 100,
+      mode: "data",
+      profile: "TEST 800",
+    });
+    expect(parseSapUri("sap://search/ZCL_*?profile=TEST")).toEqual({
+      kind: "search",
+      query: "ZCL_*",
+      profile: "TEST",
+    });
+    expect(parseSapUri("sap://table/MARA?profile=../etc")).toBeNull();
+
+    const calls: Array<{ method: string; params: unknown }> = [];
+    const mockClient: SapApiClient = {
+      environmentId: envId,
+      getHealth: vi.fn(),
+      subscribeEvents: vi.fn(() => () => {}),
+      request: vi.fn(async (method: string, params: unknown) => {
+        calls.push({ method, params });
+        if (method === "sap.attachmentOptions") {
+          return [
+            {
+              id: "prof-dev",
+              label: "DEV 100",
+              system: "DEV",
+              client: "100",
+              verification: "verified",
+            },
+            {
+              id: "prof-test",
+              label: "TEST 800",
+              system: "TEST",
+              client: "800",
+              verification: "verified",
+            },
+          ];
+        }
+        if (method === "sap.view.openTable") {
+          return {
+            viewId: "",
+            document: {
+              tableName: "MARA",
+              kind: "table",
+              profileId: "prof-test",
+              system: "TEST",
+              client: "800",
+            },
+          };
+        }
+        return {};
+      }) as unknown as SapApiClient["request"],
+    };
+
+    const notify = vi.fn();
+    const ctx = {
+      environmentId: envId,
+      threadRef,
+      cwd: "/repo/wt-sap",
+      readConnection: () => connection,
+      readActiveWorkspaceId: () => "ws-prof",
+      readWorkspaceId: vi.fn(async () => "ws-prof"),
+      notify,
+      createClient: () => mockClient,
+    };
+
+    await dispatchSapLink(parseSapUri("sap://table/MARA?profile=TEST/800")!, ctx);
+    expect(
+      calls.some(
+        (c) =>
+          c.method === "sap.view.openTable" &&
+          (c.params as { profileId?: string }).profileId === "prof-test",
+      ),
+    ).toBe(true);
+    expect(useSapStore.getState().byWorkspaceId["ws-prof"]?.activeTable?.profileId).toBe(
+      "prof-test",
+    );
+
+    await dispatchSapLink(parseSapUri("sap://search/ZSD_*?profile=TEST")!, ctx);
+    expect(useSapStore.getState().byWorkspaceId["ws-prof"]?.repositoryState.readProfileId).toBe(
+      "prof-test",
+    );
+
+    await dispatchSapLink(parseSapUri("sap://table/MARA?profile=NONEXISTENT")!, ctx);
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tone: "warning",
+        body: expect.stringContaining("NONEXISTENT"),
+      }),
+    );
+  });
+
+  it("opens diffFallback with object target when sap://diff/... snapshot is stale or unavailable", async () => {
+    const mockClient: SapApiClient = {
+      environmentId: envId,
+      getHealth: vi.fn(),
+      subscribeEvents: vi.fn(() => () => {}),
+      request: vi.fn(async () => {
+        throw new Error("Снимок сравнения устарел.");
+      }) as unknown as SapApiClient["request"],
+    };
+
+    const notify = vi.fn();
+    const ctx = {
+      environmentId: envId,
+      threadRef,
+      cwd: "/repo/wt-sap",
+      readConnection: () => connection,
+      readActiveWorkspaceId: () => "ws-stale-diff",
+      readWorkspaceId: vi.fn(async () => "ws-stale-diff"),
+      notify,
+      createClient: () => mockClient,
+    };
+
+    await dispatchSapLink(
+      parseSapUri("sap://diff/expired-id?kind=object&type=CLAS&name=ZCL_EXPIRED")!,
+      ctx,
+    );
+    const slice = useSapStore.getState().byWorkspaceId["ws-stale-diff"];
+    expect(slice?.activeSurface).toBe("diff");
+    expect(slice?.activeDiff).toBeNull();
+    expect(slice?.diffFallback).toEqual({
+      id: "expired-id",
+      message: "Снимок сравнения устарел.",
+      target: { type: "CLAS", name: "ZCL_EXPIRED" },
+    });
+  });
 });

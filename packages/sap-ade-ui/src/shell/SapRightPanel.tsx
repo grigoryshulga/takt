@@ -1,11 +1,13 @@
 import { ArrowLeftIcon, LoaderCircleIcon, RefreshCwIcon, SettingsIcon } from "lucide-react";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { loadDiffSnapshotPayload, type SapConnectionConfig } from "../core/sapApiClient";
 import type { SapLaneNavigation, SapUiNotification } from "../core/laneContracts";
 import {
+  bridgeStatusView,
   normalizeInspectorDocument,
   normalizeTableDocument,
   objectTypeCode,
+  targetTitle,
   type DiffSnapshotPayload,
   type InspectorViewDocument,
   type TableViewDocument,
@@ -19,11 +21,13 @@ import {
   type SapSurfaceMode,
 } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
+import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapModal } from "../core/ui/SapModal";
 import { SapTabs } from "../core/ui/SapTabs";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
+import { SapTooltip } from "../core/ui/SapTooltip";
 import { SapDiffPane } from "../diff/index";
 import { SapInspectorPane } from "../inspector/index";
 import { SapOperationsPane } from "../operations/index";
@@ -97,6 +101,14 @@ export function SapRightPanel({
   const pending = useSapStore((state) => selectPendingApprovalCount(state, workspaceId));
   const canGoBack = useSapStore((state) => selectCanGoBack(state, workspaceId));
   const backLabel = useSapStore((state) => selectBackLabel(state, workspaceId));
+  const [bridgeHealth, setBridgeHealth] = useState<{
+    readonly key: string;
+    readonly status: "checking" | "ok" | "degraded" | "error";
+    readonly available?: number | undefined;
+    readonly total?: number | undefined;
+    readonly error?: string | undefined;
+  }>({ key: "", status: "checking" });
+  const [healthNonce, setHealthNonce] = useState(0);
   const callbacksRef = useRef<{
     onOpenLocalFile?: ((relativePath: string, line?: number | undefined) => void) | undefined;
     onOpenFile?: ((relativePath: string, line?: number | undefined) => void) | undefined;
@@ -140,12 +152,47 @@ export function SapRightPanel({
 
   const reload = () => {
     if (!workspaceId) return;
+    setHealthNonce((current) => current + 1);
     void useSapStore.getState().loadWorkspaceContext(client, workspaceId, {
       workspaceRoot,
       projectId: projectId ?? undefined,
       threadId,
     });
   };
+
+  const boundProfileId = slice?.workspace?.profile.id ?? "";
+  const healthKey = workspaceId && boundProfileId ? `${workspaceId}:${boundProfileId}` : "";
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- probes SAP/Bridge health for the clickable header indicator
+  useEffect(() => {
+    if (!workspaceId || !boundProfileId || !visible || healthNonce < 0) return;
+    const controller = new AbortController();
+    const requestKey = `${workspaceId}:${boundProfileId}`;
+    void client.request("sap.bridge.status", { workspaceId }, { signal: controller.signal }).then(
+      (result) => {
+        if (controller.signal.aborted) return;
+        const view = bridgeStatusView(result);
+        setBridgeHealth({
+          key: requestKey,
+          status: view.allAvailable ? "ok" : "degraded",
+          available: view.available,
+          total: view.total,
+        });
+      },
+      (cause: unknown) => {
+        if (controller.signal.aborted) return;
+        setBridgeHealth({
+          key: requestKey,
+          status: "error",
+          error:
+            cause instanceof Error && cause.message
+              ? cause.message
+              : "Не удалось проверить SAP Bridge.",
+        });
+      },
+    );
+    return () => controller.abort();
+  }, [boundProfileId, client, healthNonce, visible, workspaceId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the SAP route bound to this worktree from the RPC service
   useEffect(() => {
@@ -396,6 +443,39 @@ export function SapRightPanel({
         : undefined)
     : undefined;
 
+  const activeBridgeHealth = healthKey && bridgeHealth.key === healthKey ? bridgeHealth : null;
+  const effectiveHealth: "checking" | "ok" | "degraded" | "error" = slice?.contextError
+    ? "error"
+    : !workspace
+      ? "checking"
+      : (activeBridgeHealth?.status ?? "checking");
+  const healthDotClass =
+    effectiveHealth === "ok"
+      ? "bg-success"
+      : effectiveHealth === "degraded"
+        ? "bg-warning"
+        : effectiveHealth === "error"
+          ? "bg-error"
+          : "bg-muted-foreground/50";
+  const healthTooltip = slice?.contextError
+    ? `SAP недоступен: ${slice.contextError}. Нажмите для настроек подключения.`
+    : workspace
+      ? effectiveHealth === "ok"
+        ? `${targetTitle(workspace.profile)} · SAP и Bridge доступны (${activeBridgeHealth?.available ?? 0}/${activeBridgeHealth?.total ?? 0}). Нажмите для диагностики Bridge.`
+        : effectiveHealth === "degraded"
+          ? `${targetTitle(workspace.profile)} · Bridge: ${activeBridgeHealth?.available ?? 0}/${activeBridgeHealth?.total ?? 0} модулей. Нажмите для диагностики Bridge.`
+          : effectiveHealth === "error"
+            ? `${targetTitle(workspace.profile)} · ${activeBridgeHealth?.error ?? "Ошибка проверки SAP Bridge"}. Нажмите для диагностики подключения.`
+            : `${targetTitle(workspace.profile)} · Проверка SAP Bridge… Нажмите для диагностики.`
+      : "Настройки подключения SAP";
+  const openHealthDiagnostics = () => {
+    if (workspace && !slice?.contextError) {
+      useSapStore.getState().navigateOperations(workspaceId, "bridge");
+      return;
+    }
+    onNavigateSettings?.(workspace ? { profileId: workspace.profile.id } : undefined);
+  };
+
   return (
     <div
       className="flex h-full min-h-0 min-w-0 flex-col bg-background text-foreground"
@@ -416,7 +496,37 @@ export function SapRightPanel({
           value={activeTopTab}
         />
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          {workspace ? <SapTargetBadge emphasizePrd profile={workspace.profile} /> : null}
+          {workspace ? (
+            <SapTooltip label={healthTooltip}>
+              <button
+                aria-label={healthTooltip}
+                className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 transition-colors hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                data-health={effectiveHealth}
+                data-slot="sap-health-indicator"
+                onClick={openHealthDiagnostics}
+                type="button"
+              >
+                <span aria-hidden className={`size-2 shrink-0 rounded-full ${healthDotClass}`} />
+                <SapTargetBadge emphasizePrd profile={workspace.profile} />
+              </button>
+            </SapTooltip>
+          ) : slice?.contextError ? (
+            <SapTooltip label={healthTooltip}>
+              <button
+                aria-label={healthTooltip}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 transition-colors hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                data-health="error"
+                data-slot="sap-health-indicator"
+                onClick={openHealthDiagnostics}
+                type="button"
+              >
+                <span aria-hidden className="size-2 shrink-0 rounded-full bg-error" />
+                <SapBadge size="sm" variant="error">
+                  Нет связи
+                </SapBadge>
+              </button>
+            </SapTooltip>
+          ) : null}
           {slice?.loadingContext ? (
             <LoaderCircleIcon
               aria-label="Загрузка SAP"
@@ -484,6 +594,7 @@ export function SapRightPanel({
           <SapDiffPane
             backLabel={backLabel ?? undefined}
             client={client}
+            fallback={slice?.diffFallback ?? null}
             key={workspaceId}
             nav={nav}
             onBack={() => useSapStore.getState().goBack(workspaceId)}
@@ -583,6 +694,7 @@ export function SapRightPanel({
           key={workspaceId}
           nav={nav}
           visible={visible && activeTable !== null}
+          workspace={workspace}
           workspaceId={workspaceId}
         />
       </SapModal>

@@ -27,9 +27,12 @@ import { AgentReviewCard } from "./AgentReviewCard";
 import { SapWorktreePane } from "./index";
 import {
   AttachmentPicker,
+  LAST_WORKTREE_PROFILE_STORAGE_KEY,
   attachWorktreeProfile,
   loadAttachmentProfiles,
+  readLastWorktreeProfileId,
   resolveSelectedProfileId,
+  writeLastWorktreeProfileId,
 } from "./WorktreeAttachmentCard";
 import { BatchApprovalCard } from "./BatchApprovalCard";
 import { CollisionRadarBanner } from "./CollisionRadarBanner";
@@ -41,7 +44,14 @@ import { PublishSafetyAlerts } from "./WorktreePublishWizard";
 import { openWorkspaceApprovalDiff } from "./WorktreeApprovalsTab";
 import { WorktreeHeader } from "./WorktreeHeader";
 import { WorktreeObjectsTab } from "./WorktreeObjectsTab";
-import { isTransportNumberQuery, WorktreeTransportsTab } from "./WorktreeTransportsTab";
+import {
+  WorktreeTransportsTab,
+  ctsTaskStatusLabel,
+  ctsTaskTypeLabel,
+  evaluateOwnOpenTaskState,
+  isTransportNumberQuery,
+  parseE070TransportTasks,
+} from "./WorktreeTransportsTab";
 import {
   LOCAL_UNBOUND_PACKAGE_LABEL,
   buildUnifiedObjectTree,
@@ -2028,5 +2038,160 @@ describe("unified objects tree, sync statuses, and header refresh (#19)", () => 
     expect(localCompatHtml).not.toContain("Локальные правки");
     expect(localCompatHtml).toContain('aria-pressed="true"');
     expect(localCompatHtml).toContain("Только с правками");
+  });
+});
+
+describe("CTS subtasks visibility and missing own open task warning", () => {
+  const noop = () => {};
+  const client: SapApiClient = {
+    environmentId: "test",
+    getHealth: (() => Promise.reject(new Error("unused"))) as SapApiClient["getHealth"],
+    request: (() => Promise.reject(new Error("unused"))) as SapApiClient["request"],
+    subscribeEvents: () => () => {},
+  };
+  const nav = {
+    openDiff: noop,
+    openInspector: noop,
+    openTable: noop,
+    openHistory: noop,
+    openObjectDefinition: noop,
+    openWorktreeTab: noop,
+    openOperations: noop,
+    openRepository: noop,
+    openLocalFile: noop,
+    openSettings: noop,
+    insertChatReference: noop,
+    requestMaximize: noop,
+    setTaskCloseMode: noop,
+    refreshShellMetrics: () => Promise.resolve(),
+  };
+
+  it("parses E070 task rows and evaluates own open task state for modifiable vs released transports", () => {
+    const tasks = parseE070TransportTasks({
+      data: {
+        rows: [
+          {
+            TRKORR: "DEVK900125",
+            AS4USER: "OTHERDEV",
+            TRFUNCTION: "S",
+            TRSTATUS: "D",
+          },
+          {
+            TRKORR: "DEVK900124",
+            AS4USER: "GSHULGA",
+            TRFUNCTION: "X",
+            TRSTATUS: "R",
+          },
+        ],
+      },
+    });
+    expect(tasks).toEqual([
+      { number: "DEVK900124", owner: "GSHULGA", type: "X", status: "R" },
+      { number: "DEVK900125", owner: "OTHERDEV", type: "S", status: "D" },
+    ]);
+    expect(ctsTaskTypeLabel("S")).toBe("Разработка/коррекция");
+    expect(ctsTaskTypeLabel("X")).toBe("Неклассифицированная");
+    expect(ctsTaskStatusLabel("D")).toContain("Открыта");
+    expect(ctsTaskStatusLabel("R")).toBe("Деблокирована");
+
+    const missing = evaluateOwnOpenTaskState({
+      transportStatus: "D",
+      tasks,
+      currentUser: "GSHULGA",
+    });
+    expect(missing.checked).toBe(true);
+    expect(missing.hasOwnOpenTask).toBe(false);
+
+    const present = evaluateOwnOpenTaskState({
+      transportStatus: "D",
+      tasks,
+      currentUser: "OTHERDEV",
+    });
+    expect(present.checked).toBe(true);
+    expect(present.hasOwnOpenTask).toBe(true);
+    expect(present.ownOpenTasks).toEqual(["DEVK900125"]);
+
+    const released = evaluateOwnOpenTaskState({
+      transportStatus: "R",
+      tasks,
+      currentUser: "GSHULGA",
+    });
+    expect(released.hasOwnOpenTask).toBe(true);
+  });
+
+  it("renders CTS subtasks (number, owner, type S/X, status D/R) and preventive warning badge", () => {
+    const workspace: Workspace = {
+      profile: { id: "prof-dev", label: "DEV", system: "S4D", client: "100" },
+      transports: ["DEVK900123"],
+      workspaceId: "ws-cts-tasks",
+    };
+    const data = {
+      collisions: [],
+      hierarchyIncomplete: false,
+      objectChanges: {},
+      packageFailures: [],
+      packageTransport: {},
+      packages: [],
+      packagesError: "",
+      packagesIncomplete: false,
+      refreshCollisions: async () => {},
+      refreshObjectChanges: async () => {},
+      refreshPackages: async () => {},
+      refreshTransports: async () => {},
+      transports: [
+        {
+          number: "DEVK900123",
+          text: "Запрос без моей открытой задачи",
+          status: "D" as const,
+          objects: [{ type: "CLAS", name: "ZCL_ORDER" }],
+          offset: 0,
+          total: 1,
+          pageSize: 30,
+          currentUser: "GSHULGA",
+          tasks: [
+            { number: "DEVK900124", owner: "GSHULGA", type: "X", status: "R" },
+            { number: "DEVK900125", owner: "COLLEAGUE", type: "S", status: "D" },
+          ],
+        },
+      ],
+      transportsError: "",
+    };
+
+    const html = renderToStaticMarkup(
+      <WorktreeTransportsTab
+        client={client}
+        data={data}
+        filter="DEVK900123"
+        nav={nav}
+        workspace={workspace}
+        workspaceId="ws-cts-tasks"
+      />,
+    );
+    expect(html).toContain("Нет вашей задачи");
+    expect(html).toContain("OWN_TASK_REQUIRED");
+    expect(html).toContain("Подзадачи");
+    expect(html).toContain("DEVK900124");
+    expect(html).toContain("DEVK900125");
+    expect(html).toContain("COLLEAGUE");
+    expect(html).toContain(">S<");
+    expect(html).toContain(">X<");
+    expect(html).toContain(">D<");
+    expect(html).toContain(">R<");
+  });
+});
+
+describe("WorktreeAttachmentCard profile memory", () => {
+  it("prefers current selection, then remembered profile id, then single profile", () => {
+    const profiles = [
+      { id: "dev-100", label: "DEV 100", system: "DEV", client: "100" },
+      { id: "test-800", label: "TEST 800", system: "TEST", client: "800" },
+    ];
+    expect(resolveSelectedProfileId(profiles, "", "test-800")).toBe("test-800");
+    expect(resolveSelectedProfileId(profiles, "dev-100", "test-800")).toBe("dev-100");
+    expect(resolveSelectedProfileId(profiles, "", "deleted-profile")).toBe("");
+    expect(resolveSelectedProfileId([profiles[0]!], "", "deleted-profile")).toBe("dev-100");
+    expect(LAST_WORKTREE_PROFILE_STORAGE_KEY).toBe("sap-ade:last-worktree-profile-id");
+    expect(readLastWorktreeProfileId()).toBe("");
+    writeLastWorktreeProfileId("dev-100");
   });
 });

@@ -174,15 +174,41 @@ export async function loadAttachmentProfiles(
   return [];
 }
 
+export const LAST_WORKTREE_PROFILE_STORAGE_KEY = "sap-ade:last-worktree-profile-id";
+
+export function readLastWorktreeProfileId(): string {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return "";
+    return window.localStorage.getItem(LAST_WORKTREE_PROFILE_STORAGE_KEY)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function writeLastWorktreeProfileId(profileId: string): void {
+  const trimmed = profileId.trim();
+  if (!trimmed) return;
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    window.localStorage.setItem(LAST_WORKTREE_PROFILE_STORAGE_KEY, trimmed);
+  } catch {
+    // Ignore restricted storage environments.
+  }
+}
+
 export function resolveSelectedProfileId(
   profiles: readonly AvailableProfile[],
   current: string,
+  rememberedProfileId?: string | null | undefined,
 ): string {
-  return profiles.some((profile) => profile.id === current)
-    ? current
-    : profiles.length === 1
-      ? (profiles[0]?.id ?? "")
-      : "";
+  if (current && profiles.some((profile) => profile.id === current)) {
+    return current;
+  }
+  const remembered = rememberedProfileId?.trim();
+  if (remembered && profiles.some((profile) => profile.id === remembered)) {
+    return remembered;
+  }
+  return profiles.length === 1 ? (profiles[0]?.id ?? "") : "";
 }
 
 export async function attachWorktreeProfile(
@@ -221,7 +247,8 @@ export function WorktreeAttachmentCard({
       const list = await loadAttachmentProfiles(client, attachable.workspaceId, controller.signal);
       if (controller.signal.aborted) return;
       setProfiles(list);
-      setSelectedProfileId((current) => resolveSelectedProfileId(list, current));
+      const remembered = readLastWorktreeProfileId();
+      setSelectedProfileId((current) => resolveSelectedProfileId(list, current, remembered));
     } catch (error) {
       if (controller.signal.aborted) return;
       setProfiles([]);
@@ -242,6 +269,7 @@ export function WorktreeAttachmentCard({
       if (!selected) return "Выберите профиль SAP.";
       const result = await attachWorktreeProfile(client, workspaceId, selected, signal);
       if (!isCurrent()) return;
+      writeLastWorktreeProfileId(selected.id);
       onAttached(result);
       return "Профиль SAP привязан к worktree.";
     });
@@ -257,7 +285,10 @@ export function WorktreeAttachmentCard({
       onOpenSettings={() => nav.openSettings()}
       onQueryChange={setQuery}
       onRefresh={() => void loadProfiles()}
-      onSelect={setSelectedProfileId}
+      onSelect={(profileId) => {
+        setSelectedProfileId(profileId);
+        writeLastWorktreeProfileId(profileId);
+      }}
       onVerify={(profileId) => nav.openSettings({ profileId })}
       profiles={profiles}
       query={query}

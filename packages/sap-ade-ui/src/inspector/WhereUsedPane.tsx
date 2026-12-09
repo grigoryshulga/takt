@@ -34,6 +34,9 @@ export interface WhereUsedPaneProps {
   readonly client: SapApiClient;
   readonly document: InspectorViewDocument;
   readonly reloadToken: number;
+  readonly onOpenLocalFile?:
+    | ((relativePath: string, line?: number | undefined) => void)
+    | undefined;
 }
 
 function errorText(cause: unknown): string {
@@ -112,7 +115,13 @@ function entryKey(entry: WhereUsedEntry): string {
   return `${entry.objectType}:${whereUsedEntryLabel(entry)}:${entry.include}:${String(entry.line ?? 0)}`;
 }
 
-export function WhereUsedPane({ workspaceId, client, document, reloadToken }: WhereUsedPaneProps) {
+export function WhereUsedPane({
+  workspaceId,
+  client,
+  document,
+  reloadToken,
+  onOpenLocalFile,
+}: WhereUsedPaneProps) {
   const [contextLines, setContextLines] = useState(1);
   const [maxResults, setMaxResults] = useState(50);
   const [nonce, setNonce] = useState(0);
@@ -133,6 +142,7 @@ export function WhereUsedPane({ workspaceId, client, document, reloadToken }: Wh
         setMaxResults(value);
         setNonce((current) => current + 1);
       }}
+      onOpenLocalFile={onOpenLocalFile}
       onRetry={() => setNonce((value) => value + 1)}
       skipInitialFetch={document.whereUsed !== undefined && reloadToken === 0 && nonce === 0}
       workspaceId={workspaceId}
@@ -148,6 +158,9 @@ interface WhereUsedBodyProps {
   readonly maxResults: number;
   readonly onContextChange: (value: number) => void;
   readonly onMaxResultsChange: (value: number) => void;
+  readonly onOpenLocalFile?:
+    | ((relativePath: string, line?: number | undefined) => void)
+    | undefined;
   readonly onRetry: () => void;
   readonly skipInitialFetch: boolean;
 }
@@ -160,6 +173,7 @@ function WhereUsedBody({
   maxResults,
   onContextChange,
   onMaxResultsChange,
+  onOpenLocalFile,
   onRetry,
   skipInitialFetch,
 }: WhereUsedBodyProps) {
@@ -243,10 +257,12 @@ function WhereUsedBody({
     setCopied(await copyToClipboard(text));
   };
 
-  const openInEditor = async (entry: WhereUsedEntry) => {
+  const openInEditor = async (entry: WhereUsedEntry, explicitLine?: number | undefined) => {
     if (busy) return;
     const targetName = whereUsedEntryLabel(entry);
     if (!targetName) return;
+    const targetLine =
+      explicitLine ?? (entry.line !== null && Number.isFinite(entry.line) ? entry.line : undefined);
     actionController.current?.abort();
     const controller = new AbortController();
     actionController.current = controller;
@@ -257,26 +273,50 @@ function WhereUsedBody({
         type: objectTypeCode(entry.objectType || (entry.include ? "INCL" : "")),
         name: targetName,
       };
-      if (document.viewId) {
-        await client.request(
-          "sap.view.openSource",
-          { viewId: document.viewId, object },
-          {
-            signal: controller.signal,
-            timeoutMs: 75_000,
-            caller: { surface: "editor", contributionId: "sap-inspect", workspaceId },
-          },
-        );
-      } else {
-        await client.request(
-          "sap.repository.openSource",
-          { workspaceId, object },
-          {
-            signal: controller.signal,
-            timeoutMs: 75_000,
-            caller: { surface: "panel", contributionId: "repository", workspaceId },
-          },
-        );
+      if (!document.viewId && targetLine !== undefined) {
+        try {
+          const local = await client.request(
+            "sap.openLocal",
+            { workspaceId, object },
+            {
+              signal: controller.signal,
+              timeoutMs: 30_000,
+              caller: { surface: "panel", contributionId: "sap", workspaceId },
+            },
+          );
+          if (controller.signal.aborted) return;
+          if (local?.path) {
+            onOpenLocalFile?.(local.path, targetLine);
+            return;
+          }
+        } catch {
+          if (controller.signal.aborted) return;
+        }
+      }
+      const result = (
+        document.viewId
+          ? await client.request(
+              "sap.view.openSource",
+              { viewId: document.viewId, object },
+              {
+                signal: controller.signal,
+                timeoutMs: 75_000,
+                caller: { surface: "editor", contributionId: "sap-inspect", workspaceId },
+              },
+            )
+          : await client.request(
+              "sap.repository.openSource",
+              { workspaceId, object },
+              {
+                signal: controller.signal,
+                timeoutMs: 75_000,
+                caller: { surface: "panel", contributionId: "repository", workspaceId },
+              },
+            )
+      ) as { readonly path?: string | undefined } | null;
+      if (controller.signal.aborted) return;
+      if (result?.path) {
+        onOpenLocalFile?.(result.path, targetLine);
       }
     } catch (cause) {
       if (controller.signal.aborted) return;
@@ -426,19 +466,22 @@ function WhereUsedBody({
                 {selected.snippet ? (
                   <pre className="min-w-0 overflow-x-auto rounded-lg border border-border/60 bg-code p-3 font-mono text-2xs tabular-nums">
                     {lines.map((line) => (
-                      <div
-                        className={
+                      <button
+                        className={[
+                          "block w-full cursor-pointer text-left transition-colors hover:bg-accent/50",
                           line.highlight
                             ? "-mx-1 rounded-xs bg-primary/10 px-1 text-foreground"
-                            : undefined
-                        }
+                            : "",
+                        ].join(" ")}
                         key={line.number}
+                        onClick={() => void openInEditor(selected, line.number)}
+                        type="button"
                       >
                         <span className="mr-2 inline-block w-8 text-right text-muted-foreground tabular-nums">
                           {line.number}
                         </span>
                         {line.text}
-                      </div>
+                      </button>
                     ))}
                   </pre>
                 ) : (

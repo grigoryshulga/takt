@@ -45,7 +45,7 @@ export function SapRightPanelHost(props: {
   readonly workspaceRoot: string | undefined;
   readonly projectId: ProjectId | undefined;
   readonly visible: boolean;
-  readonly onOpenFile: (relativePath: string) => void;
+  readonly onOpenFile: (relativePath: string, line?: number | undefined) => void;
 }) {
   const connection = useSapAdeConnection(props.environmentId);
   const navigate = useNavigate();
@@ -86,7 +86,12 @@ export function SapRightPanelHost(props: {
       threadId={threadId}
       connection={connection}
       visible={props.visible}
-      onOpenLocalFile={props.onOpenFile}
+      onOpenLocalFile={(relativePath, line) => {
+        props.onOpenFile(relativePath, line);
+        if (line !== undefined) {
+          useRightPanelStore.getState().openFile(props.threadRef, relativePath, line);
+        }
+      }}
       onNavigateSettings={() => void navigate({ to: "/settings/sap" })}
       onInsertChatText={(text) => {
         appendSapTextToComposer(props.threadRef, text);

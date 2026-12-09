@@ -41,7 +41,12 @@ import {
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapPagination } from "../core/ui/SapPagination";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
-import type { SapTransportDetails, SapTransportObject } from "../core/sapRpcTypes";
+import { SapTooltip } from "../core/ui/SapTooltip";
+import type {
+  SapTransportDetails,
+  SapTransportObject,
+  SapTransportTask,
+} from "../core/sapRpcTypes";
 import type { FooterObject } from "./ObjectFooterCard";
 import { createObjectLaunchers } from "./objectLaunchers";
 import { TransportAddView } from "./TransportAddView";
@@ -79,6 +84,137 @@ interface SapSearchCandidate {
   readonly number: string;
   readonly text: string;
   readonly status: TransportStatus;
+}
+
+interface TransportTaskSnapshot {
+  readonly loading: boolean;
+  readonly tasks: readonly SapTransportTask[];
+  readonly ownOpenTasks?: readonly string[] | undefined;
+  readonly currentUser?: string | undefined;
+  readonly fetched: boolean;
+}
+
+export interface OwnTaskEvaluation {
+  readonly checked: boolean;
+  readonly hasOwnOpenTask: boolean;
+  readonly ownOpenTasks: readonly string[];
+  readonly currentUser: string;
+}
+
+const taskTypeLabels: Readonly<Record<string, string>> = {
+  S: "Разработка/коррекция",
+  X: "Неклассифицированная",
+  R: "Исправление",
+  Q: "Настройка",
+  T: "Транспорт копий",
+};
+
+const taskStatusLabels: Readonly<Record<string, string>> = {
+  D: "Открыта (изменяемая)",
+  R: "Деблокирована",
+  L: "Защищена",
+  O: "Деблокирование начато",
+};
+
+export function ctsTaskTypeLabel(type: string): string {
+  const code = type.trim().toUpperCase();
+  return taskTypeLabels[code] ?? (code || "Задача");
+}
+
+export function ctsTaskStatusLabel(status: string): string {
+  const code = status.trim().toUpperCase();
+  return taskStatusLabels[code] ?? (code || "Неизвестно");
+}
+
+export function parseE070TransportTasks(raw: unknown): readonly SapTransportTask[] {
+  const rows = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === "object" && Array.isArray((raw as { readonly rows?: unknown }).rows)
+      ? (raw as { readonly rows: readonly unknown[] }).rows
+      : raw &&
+          typeof raw === "object" &&
+          (raw as { readonly data?: unknown }).data &&
+          typeof (raw as { readonly data?: unknown }).data === "object" &&
+          Array.isArray((raw as { readonly data: { readonly rows?: unknown } }).data.rows)
+        ? (raw as { readonly data: { readonly rows: readonly unknown[] } }).data.rows
+        : [];
+  const seen = new Map<string, SapTransportTask>();
+  for (const item of rows) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Readonly<Record<string, unknown>>;
+    const number = String(row.TRKORR ?? row.trkorr ?? row.number ?? "")
+      .trim()
+      .toUpperCase();
+    if (!number) continue;
+    const owner = String(row.AS4USER ?? row.as4user ?? row.owner ?? row.user ?? "")
+      .trim()
+      .toUpperCase();
+    const type = String(row.TRFUNCTION ?? row.trfunction ?? row.type ?? "")
+      .trim()
+      .toUpperCase();
+    const status = String(row.TRSTATUS ?? row.trstatus ?? row.status ?? "")
+      .trim()
+      .toUpperCase();
+    const text =
+      typeof row.AS4TEXT === "string"
+        ? row.AS4TEXT.trim()
+        : typeof row.text === "string"
+          ? row.text.trim()
+          : undefined;
+    seen.set(number, {
+      number,
+      owner,
+      type,
+      status,
+      ...(text ? { text } : {}),
+    });
+  }
+  return [...seen.values()].sort((a, b) => a.number.localeCompare(b.number));
+}
+
+export function evaluateOwnOpenTaskState(input: {
+  readonly transportStatus?: string | undefined;
+  readonly tasks?: readonly SapTransportTask[] | undefined;
+  readonly ownOpenTasks?: readonly string[] | undefined;
+  readonly currentUser?: string | undefined;
+}): OwnTaskEvaluation {
+  const user = (input.currentUser ?? "").trim().toUpperCase();
+  if ((input.transportStatus ?? "").trim().toUpperCase() === "R") {
+    return {
+      checked: true,
+      hasOwnOpenTask: true,
+      ownOpenTasks: input.ownOpenTasks ?? [],
+      currentUser: user,
+    };
+  }
+  if (input.ownOpenTasks !== undefined) {
+    return {
+      checked: true,
+      hasOwnOpenTask: input.ownOpenTasks.length > 0,
+      ownOpenTasks: input.ownOpenTasks,
+      currentUser: user,
+    };
+  }
+  if (input.tasks !== undefined && user) {
+    const matched = input.tasks
+      .filter(
+        (task) =>
+          task.owner.trim().toUpperCase() === user && task.status.trim().toUpperCase() === "D",
+      )
+      .map((task) => task.number);
+    return {
+      checked: true,
+      hasOwnOpenTask: matched.length > 0,
+      ownOpenTasks: matched,
+      currentUser: user,
+    };
+  }
+  return {
+    checked: false,
+    hasOwnOpenTask: true,
+    ownOpenTasks: [],
+    currentUser: user,
+  };
 }
 
 type ConfirmAction =
@@ -151,10 +287,16 @@ export function WorktreeTransportsTab({
     readonly results: readonly SapSearchCandidate[];
     readonly error: string;
   } | null>(null);
+  const [taskInfoByTransport, setTaskInfoByTransport] = useState<
+    Readonly<Record<string, TransportTaskSnapshot>>
+  >({});
+  const [tasksCollapsed, setTasksCollapsed] = useState<Readonly<Record<string, boolean>>>({});
 
   const initialFilterRef = useRef(filter.trim());
   const unboundAbortRef = useRef<AbortController | null>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
+  const taskAbortControllersRef = useRef(new Map<string, AbortController>());
+  const taskFetchedRef = useRef(new Set<string>());
 
   const normalizedFilter = filter.trim().toUpperCase();
   const exactBoundMatch =
@@ -164,6 +306,108 @@ export function WorktreeTransportsTab({
 
   const detailsFor = (number: string): SapTransportDetails | undefined =>
     overrides[number] ?? data.transports?.find((transport) => transport.number === number);
+
+  const loadTransportTasks = useCallback(
+    async (number: string, force = false) => {
+      const normalized = number.trim().toUpperCase();
+      if (!normalized) return;
+      if (!force && taskFetchedRef.current.has(normalized)) return;
+      taskFetchedRef.current.add(normalized);
+      taskAbortControllersRef.current.get(normalized)?.abort();
+      const controller = new AbortController();
+      taskAbortControllersRef.current.set(normalized, controller);
+      setTaskInfoByTransport((current) => ({
+        ...current,
+        [normalized]: {
+          loading: true,
+          tasks: current[normalized]?.tasks ?? [],
+          ...(current[normalized]?.ownOpenTasks !== undefined
+            ? { ownOpenTasks: current[normalized].ownOpenTasks }
+            : {}),
+          ...(current[normalized]?.currentUser !== undefined
+            ? { currentUser: current[normalized].currentUser }
+            : {}),
+          fetched: current[normalized]?.fetched ?? false,
+        },
+      }));
+      const safeTrkorr = normalized.replace(/'/g, "''");
+      const [e070Result, workbenchResult] = await Promise.allSettled([
+        client.request(
+          "sap.operations.read",
+          {
+            workspaceId,
+            name: "sap_table_data",
+            args: {
+              table: "E070",
+              fields: ["TRKORR", "TRFUNCTION", "TRSTATUS", "STRKORR", "AS4USER"],
+              where: `STRKORR = '${safeTrkorr}'`,
+              maxRows: 50,
+            },
+          },
+          { signal: controller.signal },
+        ),
+        client.request(
+          "sap.operations.read",
+          {
+            workspaceId,
+            name: "sap_workbench_tasks",
+            args: { transport: normalized },
+          },
+          { signal: controller.signal },
+        ),
+      ]);
+      if (controller.signal.aborted) return;
+      if (taskAbortControllersRef.current.get(normalized) === controller) {
+        taskAbortControllersRef.current.delete(normalized);
+      }
+
+      let currentUser: string | undefined;
+      let ownOpenTasks: readonly string[] | undefined;
+      if (workbenchResult.status === "fulfilled" && workbenchResult.value) {
+        const record = workbenchResult.value as Readonly<Record<string, unknown>>;
+        if (typeof record.user === "string" && record.user.trim()) {
+          currentUser = record.user.trim().toUpperCase();
+        }
+        if (Array.isArray(record.tasks)) {
+          ownOpenTasks = record.tasks
+            .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+            .map((item) => item.trim().toUpperCase());
+        }
+      } else if (workbenchResult.status === "rejected") {
+        const message =
+          workbenchResult.reason instanceof Error
+            ? workbenchResult.reason.message
+            : String(workbenchResult.reason ?? "");
+        if (/OWN_TASK_REQUIRED/i.test(message)) {
+          ownOpenTasks = [];
+        }
+      }
+
+      let tasks: readonly SapTransportTask[] = [];
+      if (e070Result.status === "fulfilled") {
+        tasks = parseE070TransportTasks(e070Result.value);
+      } else if (ownOpenTasks && ownOpenTasks.length > 0) {
+        tasks = ownOpenTasks.map((taskNumber) => ({
+          number: taskNumber,
+          owner: currentUser ?? "",
+          type: "S",
+          status: "D",
+        }));
+      }
+
+      setTaskInfoByTransport((current) => ({
+        ...current,
+        [normalized]: {
+          loading: false,
+          tasks,
+          ...(ownOpenTasks !== undefined ? { ownOpenTasks } : {}),
+          ...(currentUser !== undefined ? { currentUser } : {}),
+          fetched: true,
+        },
+      }));
+    },
+    [client, workspaceId],
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queries SAP for an unbound transport matching the filter number
   useEffect(() => {
@@ -280,13 +524,28 @@ export function WorktreeTransportsTab({
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight SAP searches on unmount
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const taskControllers = taskAbortControllersRef.current;
+    return () => {
       unboundAbortRef.current?.abort();
       searchAbortRef.current?.abort();
-    },
-    [],
-  );
+      for (const controller of taskControllers.values()) controller.abort();
+      taskControllers.clear();
+    };
+  }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- eagerly checks CTS tasks for bound modifiable transports to warn before OWN_TASK_REQUIRED
+  useEffect(() => {
+    const bound = workspace.transports ?? [];
+    for (const number of bound) {
+      const detail = overrides[number] ?? data.transports?.find((item) => item.number === number);
+      if (!detail || detail.status === "R") continue;
+      if (detail.tasks !== undefined) continue;
+      if (!taskFetchedRef.current.has(number.toUpperCase())) {
+        void loadTransportTasks(number);
+      }
+    }
+  }, [data.transports, loadTransportTasks, overrides, workspace.transports]);
 
   const query = filter.trim().toLocaleLowerCase();
   const numbers = workspace.transports.filter((number) => {
@@ -332,6 +591,7 @@ export function WorktreeTransportsTab({
       );
       if (!isCurrent()) return;
       setOverrides((current) => ({ ...current, [number]: result }));
+      void loadTransportTasks(number, true);
       return `Состав ${number} обновлён.`;
     });
 
@@ -889,6 +1149,129 @@ export function WorktreeTransportsTab({
     );
   };
 
+  const resolveTransportTaskInfo = (
+    number: string,
+    details: SapTransportDetails | undefined,
+    status: string | undefined,
+  ) => {
+    const normalized = number.trim().toUpperCase();
+    const loaded = taskInfoByTransport[normalized];
+    const tasks = details?.tasks ?? loaded?.tasks ?? [];
+    const currentUser = details?.currentUser ?? loaded?.currentUser;
+    const ownOpenTasks = details?.tasks !== undefined ? undefined : loaded?.ownOpenTasks;
+    const evaluation = evaluateOwnOpenTaskState({
+      transportStatus: status ?? details?.status,
+      ...(details?.tasks !== undefined || loaded?.fetched ? { tasks } : {}),
+      ...(ownOpenTasks !== undefined ? { ownOpenTasks } : {}),
+      ...(currentUser !== undefined ? { currentUser } : {}),
+    });
+    return {
+      loading: details?.tasks === undefined && loaded?.loading === true,
+      tasks,
+      evaluation,
+    };
+  };
+
+  const renderTasksSection = (
+    number: string,
+    details: SapTransportDetails | undefined,
+    status: string | undefined,
+  ) => {
+    const normalized = number.trim().toUpperCase();
+    const { loading, tasks, evaluation } = resolveTransportTaskInfo(number, details, status);
+    const released = (status ?? details?.status) === "R";
+    const missingOwnTask = !released && evaluation.checked && !evaluation.hasOwnOpenTask;
+    const collapsed = tasksCollapsed[normalized] === true;
+    const ownTaskSet = new Set(evaluation.ownOpenTasks.map((t) => t.toUpperCase()));
+
+    if (!loading && tasks.length === 0 && !missingOwnTask) return null;
+
+    return (
+      <div className="flex flex-col gap-1.5" data-slot="sap-transport-tasks">
+        {missingOwnTask ? (
+          <div data-slot="sap-missing-own-task-alert">
+            <SapAlert tone="warning">
+              {evaluation.currentUser
+                ? `Нет вашей открытой задачи (D) для ${evaluation.currentUser} в запросе ${number}. Создайте подзадачу в SE09/SE10 до публикации (OWN_TASK_REQUIRED).`
+                : `Нет вашей открытой задачи (D) в запросе ${number}. Создайте подзадачу в SE09/SE10 до публикации (OWN_TASK_REQUIRED).`}
+            </SapAlert>
+          </div>
+        ) : null}
+        {loading ? (
+          <SapSkeleton className="h-6" label={`Читаем подзадачи ${number}`} />
+        ) : tasks.length > 0 ? (
+          <div className="rounded-lg border border-border/50 bg-muted/20">
+            <button
+              aria-expanded={!collapsed}
+              className="flex min-h-7 w-full cursor-pointer items-center gap-1.5 px-2 py-1 text-left text-2xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+              onClick={() =>
+                setTasksCollapsed((current) => ({ ...current, [normalized]: !collapsed }))
+              }
+              type="button"
+            >
+              {collapsed ? (
+                <ChevronRightIcon aria-hidden className="size-3 shrink-0" />
+              ) : (
+                <ChevronDownIcon aria-hidden className="size-3 shrink-0" />
+              )}
+              <span className="font-medium">Подзадачи</span>
+              <span className="tabular-nums">{tasks.length}</span>
+            </button>
+            {!collapsed ? (
+              <div className="flex flex-col divide-y divide-border/35 border-border/40 border-t px-2 py-1">
+                {tasks.map((task) => {
+                  const taskReleased = task.status.toUpperCase() === "R";
+                  const taskOpen = task.status.toUpperCase() === "D";
+                  const isOwn =
+                    ownTaskSet.has(task.number.toUpperCase()) ||
+                    (Boolean(evaluation.currentUser) &&
+                      task.owner.toUpperCase() === evaluation.currentUser);
+                  return (
+                    <div
+                      className="flex min-w-0 items-center gap-1.5 py-1 text-2xs"
+                      data-slot="sap-transport-task-row"
+                      key={task.number}
+                    >
+                      <span className="shrink-0 font-medium font-mono text-foreground">
+                        {task.number}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">
+                        {task.owner || "-"}
+                        {isOwn ? " · вы" : ""}
+                      </span>
+                      {task.type ? (
+                        <SapTooltip label={`Тип задачи: ${ctsTaskTypeLabel(task.type)}`}>
+                          <span className="inline-flex shrink-0">
+                            <SapBadge className="font-mono" size="sm" variant="outline">
+                              {task.type}
+                            </SapBadge>
+                          </span>
+                        </SapTooltip>
+                      ) : null}
+                      {task.status ? (
+                        <SapTooltip label={`Статус: ${ctsTaskStatusLabel(task.status)}`}>
+                          <span className="inline-flex shrink-0">
+                            <SapBadge
+                              className="font-mono"
+                              size="sm"
+                              variant={taskOpen ? "success" : taskReleased ? "warning" : "outline"}
+                            >
+                              {task.status}
+                            </SapBadge>
+                          </span>
+                        </SapTooltip>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
   const renderUnboundCard = (
     number: string,
     summaryText: string,
@@ -915,8 +1298,9 @@ export function WorktreeTransportsTab({
             onClick={() => {
               const nextOpen = !open;
               setUnboundExpanded((current) => ({ ...current, [number]: nextOpen }));
-              if (nextOpen && !details) {
-                void loadUnboundDetails(number);
+              if (nextOpen) {
+                if (!details) void loadUnboundDetails(number);
+                if (details?.tasks === undefined) void loadTransportTasks(number);
               }
             }}
             type="button"
@@ -962,6 +1346,7 @@ export function WorktreeTransportsTab({
               <SapSkeleton className="h-10" label={`Читаем состав ${number}`} />
             ) : details ? (
               <>
+                {renderTasksSection(number, details, status)}
                 {objects.length ? (
                   <div className="flex flex-col gap-0.5">
                     {page.map((object) => renderObjectRow(number, object, false))}
@@ -1271,6 +1656,9 @@ export function WorktreeTransportsTab({
                   const objects = details?.objects ?? [];
                   const offset = objectPages[number] ?? 0;
                   const page = objects.slice(offset, offset + objectPageSize);
+                  const taskInfo = resolveTransportTaskInfo(number, details, details?.status);
+                  const missingOwnTask =
+                    !released && taskInfo.evaluation.checked && !taskInfo.evaluation.hasOwnOpenTask;
                   return (
                     <div
                       className="min-w-0 rounded-xl border border-border/60 bg-card/40 dark:bg-card"
@@ -1287,6 +1675,7 @@ export function WorktreeTransportsTab({
                             } else {
                               setExpanded(number);
                               if (collapsedExact === number) setCollapsedExact("");
+                              if (details?.tasks === undefined) void loadTransportTasks(number);
                             }
                           }}
                           type="button"
@@ -1314,6 +1703,24 @@ export function WorktreeTransportsTab({
                           ) : (
                             <span className="min-w-0 flex-1" />
                           )}
+                          {missingOwnTask ? (
+                            <SapTooltip
+                              label={
+                                taskInfo.evaluation.currentUser
+                                  ? `Нет открытой (D) задачи для ${taskInfo.evaluation.currentUser} в ${number} (OWN_TASK_REQUIRED)`
+                                  : `Нет вашей открытой (D) задачи в ${number} (OWN_TASK_REQUIRED)`
+                              }
+                            >
+                              <span
+                                className="inline-flex shrink-0"
+                                data-slot="sap-missing-own-task-badge"
+                              >
+                                <SapBadge size="sm" variant="warning">
+                                  Нет вашей задачи
+                                </SapBadge>
+                              </span>
+                            </SapTooltip>
+                          ) : null}
                           <SapBadge size="sm" variant={released ? "warning" : "success"}>
                             {details ? transportStatusLabel(details.status) : "Запрос"}
                           </SapBadge>
@@ -1331,6 +1738,7 @@ export function WorktreeTransportsTab({
                         <div className="flex flex-col gap-2 border-border/50 border-t px-2.5 py-2">
                           {details ? (
                             <>
+                              {renderTasksSection(number, details, details.status)}
                               {objects.length ? (
                                 <div className="flex flex-col gap-0.5">
                                   {page.map((object) => renderObjectRow(number, object, true))}

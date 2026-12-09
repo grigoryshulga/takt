@@ -664,4 +664,46 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
     expect(row41Add.getAttribute("data-sap-find-current")).toBeNull();
     expect(row3Add.getAttribute("data-sap-find-match")).toBeNull();
   });
+
+  it("renders stale/unavailable diff fallback with 'Открыть исходник' and 'История версий' actions", () => {
+    const stubClient = {
+      environmentId: "test",
+      getHealth: () => Promise.reject(new Error("unused")),
+      request: () => Promise.reject(new Error("unused")),
+      subscribeEvents: () => () => {},
+    } as never;
+    const stubNav = {
+      openDiff: noop,
+      openInspector: noop,
+      openTable: noop,
+      openHistory: noop,
+      openObjectDefinition: noop,
+      openWorktreeTab: noop,
+      openOperations: noop,
+      openRepository: noop,
+      openLocalFile: noop,
+      openSettings: noop,
+      insertChatReference: noop,
+      requestMaximize: noop,
+      setTaskCloseMode: noop,
+      refreshShellMetrics: () => Promise.resolve(),
+    };
+    const html = renderToStaticMarkup(
+      <SapDiffPane
+        client={stubClient}
+        fallback={{
+          id: "expired-diff-1",
+          message: "Снимок сравнения устарел.",
+          target: { type: "CLAS", name: "ZCL_ORDER" },
+        }}
+        nav={stubNav}
+        payload={null}
+        visible
+        workspaceId="ws-1"
+      />,
+    );
+    expect(html).toContain("Снимок сравнения устарел или недоступен");
+    expect(html).toContain("Открыть исходник");
+    expect(html).toContain("История версий");
+  });
 });

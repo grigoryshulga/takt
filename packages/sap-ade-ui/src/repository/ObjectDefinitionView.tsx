@@ -36,6 +36,7 @@ export interface ObjectDefinitionViewProps {
   readonly workspaceId: string;
   readonly client: SapApiClient;
   readonly target: { readonly type: string; readonly name: string };
+  readonly profileId?: string | null | undefined;
   readonly onClose: () => void;
 }
 
@@ -58,11 +59,12 @@ export function ObjectDefinitionView(props: ObjectDefinitionViewProps) {
   return (
     <DefinitionBody
       client={props.client}
-      key={`${props.workspaceId}:${objectType}:${props.target.name}:${nonce}`}
+      key={`${props.workspaceId}:${objectType}:${props.target.name}:${props.profileId ?? ""}:${nonce}`}
       language={language}
       onClose={props.onClose}
       onLanguageChange={setLanguage}
       onReload={() => setNonce((value) => value + 1)}
+      profileId={props.profileId}
       target={props.target}
       workspaceId={props.workspaceId}
     />
@@ -85,6 +87,7 @@ function DefinitionBody({
   workspaceId,
   client,
   target,
+  profileId,
   onClose,
   language,
   onLanguageChange,
@@ -119,6 +122,7 @@ function DefinitionBody({
           workspaceId,
           object: { type: objectType, name: objectName },
           ...(requestedLanguage !== undefined ? { language: requestedLanguage } : {}),
+          ...(profileId ? { profileId } : {}),
         },
         {
           signal: controller.signal,
@@ -138,7 +142,7 @@ function DefinitionBody({
         setPending(false);
       });
     return () => controller.abort();
-  }, [client, workspaceId, objectType, objectName, requestedLanguage, validLanguage]);
+  }, [client, workspaceId, objectType, objectName, profileId, requestedLanguage, validLanguage]);
 
   const attributes = Array.isArray(details?.attributes) ? details.attributes : [];
   const sections = Array.isArray(details?.sections) ? details.sections : [];

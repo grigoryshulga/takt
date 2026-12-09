@@ -46,6 +46,7 @@ export interface SapNotificationPayload {
   readonly title: string;
   readonly body: string;
   readonly tone: "info" | "success" | "warning" | "error";
+  readonly kind?: "approval" | "general" | undefined;
 }
 
 function asString(value: unknown): string | undefined {
@@ -75,6 +76,12 @@ function resolveThreadIdForWorkspace(
   return null;
 }
 
+function isApprovalNotification(input: SapNotificationPayload): boolean {
+  if (input.kind === "approval") return true;
+  if (input.kind === "general") return false;
+  return /подтверждени|approval/i.test(`${input.title} ${input.body}`);
+}
+
 function isSapPanelOpenOnActiveRoute(
   router: AnyRouter,
   environmentId: EnvironmentId,
@@ -89,6 +96,20 @@ function isSapPanelOpenOnActiveRoute(
   const key = scopedThreadKey(scopeThreadRef(environmentId, threadId));
   const panel = useRightPanelStore.getState().byThreadKey[key];
   return panel?.isOpen === true && panel.activeSurfaceId === "sap";
+}
+
+function isSapApprovalsOpenOnActiveRoute(
+  router: AnyRouter,
+  environmentId: EnvironmentId,
+  threadId: ThreadId | null,
+  workspaceId: string | undefined,
+): boolean {
+  if (!isSapPanelOpenOnActiveRoute(router, environmentId, threadId)) return false;
+  const store = useSapStore.getState();
+  const resolvedWorkspaceId = workspaceId ?? store.activeWorkspaceId;
+  if (!resolvedWorkspaceId) return false;
+  const slice = store.byWorkspaceId[resolvedWorkspaceId];
+  return slice?.activeSurface === "worktree" && slice.worktreeTab === "approvals";
 }
 
 function openApprovalsForTarget(
@@ -136,7 +157,10 @@ export function createSapNotificationPresenter(
     const focused = document.visibilityState === "visible" && document.hasFocus();
 
     if (focused) {
-      if (isSapPanelOpenOnActiveRoute(router, input.environmentId, threadId)) return;
+      const suppressed = isApprovalNotification(input)
+        ? isSapApprovalsOpenOnActiveRoute(router, input.environmentId, threadId, input.workspaceId)
+        : isSapPanelOpenOnActiveRoute(router, input.environmentId, threadId);
+      if (suppressed) return;
       if (!inAppNotificationsEnabled) return;
       const toastId = toastManager.add({
         title: input.title,
@@ -222,6 +246,7 @@ export function startSapNotificationsWithAdapter(
           title: "SAP ADE · Требуется подтверждение",
           body: `${item.profileLabel} (${formatSapRoute(item)}): ожидает подтверждений: ${item.pendingApprovals}`,
           tone: "warning",
+          kind: "approval",
         });
       }
     }
@@ -260,6 +285,7 @@ export function startSapNotificationsWithAdapter(
           title: "SAP ADE · Требуется подтверждение",
           body: `${label}: ожидает подтверждений: ${nextCount}`,
           tone: "warning",
+          kind: "approval",
         });
       }
     }
