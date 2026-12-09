@@ -31,6 +31,7 @@ const receivedNotifications = [];
 const cancelledIds = [];
 const receivedErrors = [];
 const inflightCancellable = new Map();
+const readFocusBarriers = new Map();
 const settings = { agentMcp: { enabled: true }, mcpRoleProfile: "full" };
 
 const send = (obj) => {
@@ -234,12 +235,36 @@ const handleRequest = async (req) => {
     }
 
     if (rpcMethod === "test.readFocus") {
+      const barrierKey = typeof rpcParams.barrierKey === "string" ? rpcParams.barrierKey : null;
+      const barrierCount = typeof rpcParams.barrierCount === "number" ? rpcParams.barrierCount : 0;
+      const awaitBarrier = async (phase) => {
+        if (!barrierKey || barrierCount < 2) return;
+        const key = barrierKey + ":" + phase;
+        let state = readFocusBarriers.get(key);
+        if (!state) {
+          let release;
+          const promise = new Promise((r) => {
+            release = r;
+          });
+          state = { count: 0, promise, release };
+          readFocusBarriers.set(key, state);
+        }
+        state.count += 1;
+        if (state.count >= barrierCount) {
+          readFocusBarriers.delete(key);
+          state.release();
+        } else {
+          await state.promise;
+        }
+      };
+      await awaitBarrier("before");
       const delayMs = typeof rpcParams.delayMs === "number" ? rpcParams.delayMs : 0;
       if (delayMs > 0) {
         await new Promise((r) => setTimeout(r, delayMs));
       }
       const reverseParams = rpcParams.correlate === true ? { requestId: id } : {};
       const focused = await callHost("host.workspace.readFocusedContext", reverseParams);
+      await awaitBarrier("after");
       send({ jsonrpc: "2.0", id, result: { ok: true, data: { focused } } });
       return;
     }
@@ -977,7 +1002,7 @@ describe("SapAdeGoHostClient (RFC-0001 bidirectional NDJSON JSON-RPC 2.0)", () =
         () =>
           client.rpcCall(
             "test.readFocus",
-            { delayMs: 25 },
+            { barrierKey: "uncorrelated", barrierCount: 2 },
             { surface: "panel", workspaceId: "wt:tab-a" },
           ),
       ),
@@ -991,7 +1016,7 @@ describe("SapAdeGoHostClient (RFC-0001 bidirectional NDJSON JSON-RPC 2.0)", () =
         () =>
           client.rpcCall(
             "test.readFocus",
-            { delayMs: 25 },
+            { barrierKey: "uncorrelated", barrierCount: 2 },
             { surface: "panel", workspaceId: "wt:tab-b" },
           ),
       ),
@@ -1011,7 +1036,7 @@ describe("SapAdeGoHostClient (RFC-0001 bidirectional NDJSON JSON-RPC 2.0)", () =
         () =>
           client.rpcCall(
             "test.readFocus",
-            { delayMs: 25, correlate: true },
+            { barrierKey: "correlated", barrierCount: 2, correlate: true },
             { surface: "panel", workspaceId: "wt:tab-a" },
           ),
       ),
@@ -1025,7 +1050,7 @@ describe("SapAdeGoHostClient (RFC-0001 bidirectional NDJSON JSON-RPC 2.0)", () =
         () =>
           client.rpcCall(
             "test.readFocus",
-            { delayMs: 25, correlate: true },
+            { barrierKey: "correlated", barrierCount: 2, correlate: true },
             { surface: "panel", workspaceId: "wt:tab-b" },
           ),
       ),

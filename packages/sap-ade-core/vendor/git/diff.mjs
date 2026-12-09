@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { alignClassSourceForCompare } from '../abap/abap-format.mjs'
 import { abapFileName, objectIdentifier } from '../abap/abap-names.mjs'
 import { runGit } from './git-command.mjs'
 import { snapshotDirectory, writeSnapshotFile } from './snapshots.mjs'
@@ -189,7 +190,10 @@ export async function compareSources(localFiles, target, source, signal,
       if (includeContext && key === primary && contents !== null) {
         localSource = { path: file.path, sourceFingerprint: createHash('sha256').update(contents).digest('hex') }
       }
-      const before = lines ? sourceText(lines) : null
+      let before = lines ? sourceText(lines) : null
+      if (target.type === 'CLASS' && key === primary && before !== null && text !== null) {
+        before = alignClassSourceForCompare(before, text)
+      }
       const compared = await compareFile(temp, before, text, file.path, signal)
       diff += compared.patch
       fileChanges.push(compared.change)

@@ -832,7 +832,7 @@ export function createSapOperations({ storage, session = adapter.withSapOperatio
       const scope = scopeFor(context)
       if (Array.isArray(input?.steps)) {
         for (const step of input.steps) {
-          const opName = step?.name || (step?.localSource ? 'sap_write_source' : undefined)
+          const opName = step?.localSource ? 'sap_write_source' : step?.name
           if (typeof opName === 'string' && opName) {
             const stepEval = await evaluatePolicy(context, { operation: opName }, signal)
             assertEnvPolicyAllowed(stepEval, { allowConfirm: true })

@@ -1,7 +1,10 @@
-// Deterministic, line-preserving ABAP 7.02 formatter.
-// The engine only changes leading indentation, blank-line runs, trailing whitespace and,
-// on explicit request, reserved keyword case. Literals, comments, pragmas and opaque
-// bodies stay byte-for-byte intact, and a token-equivalence guard rejects any other change.
+// Deterministic ABAP 7.02 formatter aligned with SAP Class Builder / abapGit serialization.
+// Changes leading indentation, blank-line runs, trailing whitespace, optional reserved
+// keyword case, and canonical global-class formatting (UPPERCASE ASCII alphabetical method
+// order in CLASS ... IMPLEMENTATION, UPPERCASE structural ENDCLASS./CLASS ... IMPLEMENTATION.
+// wrappers, and Class Builder blank-line spacing). Literals, comments, pragmas and opaque
+// bodies stay byte-for-byte intact, comments attached to methods move with their methods,
+// and a token-equivalence guard rejects any unexpected token change.
 
 const aggregates = new Set(['COUNT', 'SUM', 'AVG', 'MIN', 'MAX'])
 const sectionKeywords = new Set(['EXPORTING', 'IMPORTING', 'CHANGING', 'RETURNING', 'RECEIVING', 'TABLES', 'EXCEPTIONS', 'USING', 'RAISING'])
@@ -417,11 +420,12 @@ function chainDepthDelta(tokens, skipLeadingEnd) {
   return delta
 }
 
-function canonical(source, keywordCase) {
+function canonicalLines(lines, keywordCase, caseInsensitiveLines = null) {
   const tokens = []
   const state = { templateStack: [], quote: null }
   const warnings = new Set()
-  for (const line of normalize(source)) {
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+    const line = lines[lineIdx]
     const blob = lexLine(line, state, warnings)
     if (blob.kind === 'blank') continue
     if (blob.kind === 'comment-full') {
@@ -432,22 +436,756 @@ function canonical(source, keywordCase) {
       tokens.push({ kind: 'COMMENT_STANDALONE', value: blob.content.replace(trailing, '') })
       continue
     }
+    const ignoreCase = keywordCase !== 'preserve' || (caseInsensitiveLines !== null && caseInsensitiveLines.has(lineIdx))
     for (const token of blob.tokens) {
       if (token.kind === 'INLINE_COMMENT') tokens.push({ kind: 'COMMENT_INLINE', value: token.raw.replace(trailing, '') })
-      else if (token.kind === 'WORD') tokens.push({ kind: 'WORD', value: keywordCase === 'preserve' ? token.raw : token.upper })
+      else if (token.kind === 'WORD') tokens.push({ kind: 'WORD', value: ignoreCase ? token.upper : token.raw })
       else tokens.push({ kind: token.kind, value: token.raw })
     }
   }
   return tokens
 }
 
-function assertEquivalent(before, after, keywordCase) {
-  const left = canonical(before, keywordCase)
-  const right = canonical(after, keywordCase)
-  if (left.length !== right.length || left.some((token, index) =>
-    token.kind !== right[index].kind || token.value !== right[index].value)) {
+function canonical(source, keywordCase, caseInsensitiveLines = null) {
+  return canonicalLines(normalize(source), keywordCase, caseInsensitiveLines)
+}
+
+function equalTokenLists(left, right) {
+  return left.length === right.length && left.every((token, index) =>
+    token.kind === right[index].kind && token.value === right[index].value)
+}
+
+function readQualifiedName(tokens, startIndex) {
+  let index = startIndex
+  if (tokens[index]?.kind === 'OP' && tokens[index].raw === '!') index++
+  if (tokens[index]?.kind !== 'WORD') return { name: null, next: startIndex }
+  let name = tokens[index].upper
+  index++
+  if (tokens[index]?.kind === 'SELECTOR' && tokens[index].raw === '~' && tokens[index + 1]?.kind === 'WORD') {
+    name = `${name}~${tokens[index + 1].upper}`
+    index += 2
+  }
+  return { name, next: index }
+}
+
+function parseClassDefinitions(lines) {
+  const definitions = new Map()
+  const state = { templateStack: [], quote: null, opaque: null }
+  const warnings = new Set()
+  let current = null
+  let stmtTokens = []
+  let stmtStartLine = -1
+
+  const flushStatement = (tokens, startLine, endLine) => {
+    const words = wordsOf(topOf(tokens))
+    const head = words[0]
+    if (!head) return
+    if (!current) {
+      if (head === 'CLASS' && words.includes('DEFINITION') &&
+          !(words.includes('DEFERRED') || words.includes('LOAD') || (words.includes('LOCAL') && words.includes('FRIENDS')))) {
+        const className = words[1]
+        if (className) {
+          current = {
+            name: className,
+            isPublic: words.includes('PUBLIC'),
+            startLine,
+            endLine: -1
+          }
+        }
+      }
+      return
+    }
+    if (head === 'ENDCLASS') {
+      current.endLine = endLine
+      definitions.set(current.name, {
+        name: current.name,
+        isPublic: current.isPublic,
+        startLine: current.startLine,
+        endLine: current.endLine
+      })
+      current = null
+    }
+  }
+
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+    const line = lines[lineIdx]
+    if (state.opaque !== null) {
+      if (!opaqueCloserPatterns.get(state.opaque)?.test(line)) continue
+    }
+    const blob = lexLine(line, state, warnings)
+    if (blob.kind !== 'code') continue
+    let index = 0
+    while (index < blob.tokens.length) {
+      if (!stmtTokens.length) {
+        while (index < blob.tokens.length && blob.tokens[index].kind === 'INLINE_COMMENT') index++
+        if (index >= blob.tokens.length) break
+        stmtStartLine = lineIdx
+      }
+      const period = blob.tokens.findIndex((token, pos) => pos >= index && token.kind === 'PERIOD')
+      if (period < 0) {
+        stmtTokens.push(...blob.tokens.slice(index))
+        break
+      }
+      stmtTokens.push(...blob.tokens.slice(index, period + 1))
+      const words = wordsOf(topOf(stmtTokens))
+      const head = words[0]
+      if (head === 'EXEC' && words[1] === 'SQL' && state.opaque === null) state.opaque = 'EXEC_SQL'
+      else if (head === 'DEFINE' && state.opaque === null) state.opaque = 'DEFINE'
+      else if (head === 'METHOD' && words.includes('DATABASE') && (words.includes('PROCEDURE') || words.includes('FUNCTION')) && state.opaque === null) state.opaque = 'AMDP'
+      else if (head && opaqueClosers.has(head) && state.opaque === opaqueClosers.get(head)) state.opaque = null
+      flushStatement(stmtTokens, stmtStartLine, lineIdx)
+      stmtTokens = []
+      stmtStartLine = -1
+      index = period + 1
+    }
+  }
+  return definitions
+}
+
+function classifyNonCodeLine(line) {
+  if (/^[ \t]*$/.test(line)) return 'blank'
+  if (line.startsWith('*')) return 'comment-full'
+  if (/^[ \t]*"/.test(line)) return 'comment-standalone'
+  return 'code'
+}
+
+function parseClassImplementations(lines) {
+  const implementations = []
+  const state = { templateStack: [], quote: null, opaque: null }
+  const warnings = new Set()
+  let current = null
+  let openMethod = null
+  let stmtTokens = []
+  let stmtStartLine = -1
+
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+    const line = lines[lineIdx]
+    if (state.opaque !== null) {
+      if (!opaqueCloserPatterns.get(state.opaque)?.test(line)) continue
+    }
+    const blob = lexLine(line, state, warnings)
+    if (blob.kind !== 'code') continue
+
+    const periodsOnLine = blob.tokens.filter((token) => token.kind === 'PERIOD').length
+    let index = 0
+    while (index < blob.tokens.length) {
+      if (!stmtTokens.length) {
+        while (index < blob.tokens.length && blob.tokens[index].kind === 'INLINE_COMMENT') index++
+        if (index >= blob.tokens.length) break
+        stmtStartLine = lineIdx
+      }
+      const period = blob.tokens.findIndex((token, pos) => pos >= index && token.kind === 'PERIOD')
+      if (period < 0) {
+        stmtTokens.push(...blob.tokens.slice(index))
+        break
+      }
+      stmtTokens.push(...blob.tokens.slice(index, period + 1))
+      const top = topOf(stmtTokens).map(({ token }) => token).filter((token) => token.kind !== 'INLINE_COMMENT')
+      const words = top.filter((token) => token.kind === 'WORD').map((token) => token.upper)
+      const head = words[0]
+
+      if (head === 'EXEC' && words[1] === 'SQL' && state.opaque === null) state.opaque = 'EXEC_SQL'
+      else if (head === 'DEFINE' && state.opaque === null) state.opaque = 'DEFINE'
+      else if (head === 'METHOD' && words.includes('DATABASE') && (words.includes('PROCEDURE') || words.includes('FUNCTION')) && state.opaque === null) state.opaque = 'AMDP'
+      else if (head && opaqueClosers.has(head) && state.opaque === opaqueClosers.get(head)) state.opaque = null
+
+      if (!current) {
+        if (head === 'CLASS' && words.includes('IMPLEMENTATION') && words[1]) {
+          current = {
+            name: words[1],
+            headerStart: stmtStartLine,
+            headerEnd: lineIdx,
+            endLine: -1,
+            canReorder: periodsOnLine === 1,
+            methods: [],
+            seenMethods: new Set()
+          }
+          openMethod = null
+        }
+      } else if (openMethod) {
+        if (head === 'ENDMETHOD') {
+          if (periodsOnLine !== 1 || stmtStartLine !== lineIdx) current.canReorder = false
+          current.methods.push({
+            name: openMethod.name,
+            start: openMethod.start,
+            end: lineIdx
+          })
+          openMethod = null
+        } else if (head === 'METHOD' || head === 'ENDCLASS') {
+          current.canReorder = false
+        }
+      } else {
+        if (head === 'ENDCLASS') {
+          if (periodsOnLine !== 1 || stmtStartLine !== lineIdx) current.canReorder = false
+          current.endLine = lineIdx
+          implementations.push(finalizeImplementation(current, lines))
+          current = null
+        } else if (head === 'METHOD') {
+          const { name } = readQualifiedName(top, 1)
+          if (!name || periodsOnLine !== 1 || current.seenMethods.has(name)) {
+            current.canReorder = false
+          }
+          if (name) current.seenMethods.add(name)
+          openMethod = { name: name ?? '', start: stmtStartLine }
+        } else {
+          // Non-comment directive or statement outside METHOD ... ENDMETHOD.
+          current.canReorder = false
+        }
+      }
+
+      stmtTokens = []
+      stmtStartLine = -1
+      index = period + 1
+    }
+  }
+  return implementations
+}
+
+function finalizeImplementation(raw, lines) {
+  const impl = {
+    name: raw.name,
+    headerStart: raw.headerStart,
+    headerEnd: raw.headerEnd,
+    endLine: raw.endLine,
+    canReorder: raw.canReorder && raw.endLine > raw.headerEnd,
+    preamble: [],
+    epilogue: [],
+    blanksAfterHeader: 0,
+    blanksAfterPreamble: 0,
+    blankSeparatorCount: 0,
+    blanksBeforeEnd: 0,
+    hasBlankBeforeEpilogue: false,
+    methods: []
+  }
+  if (!impl.canReorder || raw.methods.length === 0) return impl
+
+  const bodyStart = raw.headerEnd + 1
+  const bodyEnd = raw.endLine
+  const items = raw.methods.map((method, origIndex) => ({
+    name: method.name,
+    origIndex,
+    leadingComments: [],
+    bodyLines: lines.slice(method.start, method.end + 1),
+    trailingComments: []
+  }))
+
+  // Gap 0: between CLASS ... IMPLEMENTATION. and first METHOD
+  {
+    const gap = lines.slice(bodyStart, raw.methods[0].start)
+    let split = gap.length
+    while (split > 0 && classifyNonCodeLine(gap[split - 1]) !== 'blank') split--
+    items[0].leadingComments = gap.slice(split)
+    const pre = gap.slice(0, split)
+    let preStart = 0
+    while (preStart < pre.length && classifyNonCodeLine(pre[preStart]) === 'blank') preStart++
+    let preEnd = pre.length
+    while (preEnd > preStart && classifyNonCodeLine(pre[preEnd - 1]) === 'blank') preEnd--
+    impl.blanksAfterHeader = preStart
+    impl.preamble = pre.slice(preStart, preEnd)
+    impl.blanksAfterPreamble = impl.preamble.length > 0 ? pre.length - preEnd : 0
+  }
+
+  // Gaps 1..k-1: between consecutive methods
+  for (let i = 1; i < raw.methods.length; i++) {
+    const gap = lines.slice(raw.methods[i - 1].end + 1, raw.methods[i].start)
+    const firstBlank = gap.findIndex((line) => classifyNonCodeLine(line) === 'blank')
+    if (firstBlank >= 0) {
+      if (firstBlank > 0) items[i - 1].trailingComments = gap.slice(0, firstBlank)
+      const rest = gap.slice(firstBlank + 1)
+      let restStart = 0
+      while (restStart < rest.length && classifyNonCodeLine(rest[restStart]) === 'blank') restStart++
+      const blankCount = 1 + restStart
+      if (blankCount > impl.blankSeparatorCount) impl.blankSeparatorCount = blankCount
+      items[i].leadingComments = rest.slice(restStart)
+    } else if (gap.length > 0) {
+      items[i].leadingComments = gap
+    }
+  }
+
+  // Gap k: after last ENDMETHOD. before ENDCLASS.
+  {
+    const last = raw.methods.at(-1)
+    const gap = lines.slice(last.end + 1, bodyEnd)
+    let trailEnd = 0
+    while (trailEnd < gap.length && classifyNonCodeLine(gap[trailEnd]) !== 'blank') trailEnd++
+    if (trailEnd > 0) items.at(-1).trailingComments = gap.slice(0, trailEnd)
+    const rest = gap.slice(trailEnd)
+    let epiStart = 0
+    while (epiStart < rest.length && classifyNonCodeLine(rest[epiStart]) === 'blank') epiStart++
+    let epiEnd = rest.length
+    while (epiEnd > epiStart && classifyNonCodeLine(rest[epiEnd - 1]) === 'blank') epiEnd--
+    if (epiEnd > epiStart) {
+      impl.epilogue = rest.slice(epiStart, epiEnd)
+      impl.hasBlankBeforeEpilogue = epiStart > 0
+      impl.blanksBeforeEnd = rest.length - epiEnd
+    } else {
+      impl.blanksBeforeEnd = rest.length
+    }
+  }
+
+  impl.methods = items
+  return impl
+}
+
+function pushBlanks(out, count) {
+  for (let i = 0; i < count; i++) out.push('')
+}
+
+function assembleImplementationBody(impl, orderedMethods, spacing = null) {
+  const blanksAfterHeader = spacing ? spacing.blanksAfterHeader : impl.blanksAfterHeader
+  const blanksAfterPreamble = spacing ? spacing.blanksAfterPreamble : impl.blanksAfterPreamble
+  const blankSeparatorCount = spacing ? spacing.blankSeparatorCount : impl.blankSeparatorCount
+  const blanksBeforeEnd = spacing ? spacing.blanksBeforeEnd : impl.blanksBeforeEnd
+  const out = []
+  if (impl.preamble.length || orderedMethods.length) {
+    pushBlanks(out, blanksAfterHeader)
+  }
+  if (impl.preamble.length) {
+    out.push(...impl.preamble)
+    if (orderedMethods.length) pushBlanks(out, Math.max(1, blanksAfterPreamble))
+  }
+  for (let index = 0; index < orderedMethods.length; index++) {
+    const method = orderedMethods[index]
+    if (index > 0) {
+      const sep = orderedMethods[index - 1].trailingComments.length > 0
+        ? Math.max(1, blankSeparatorCount)
+        : blankSeparatorCount
+      pushBlanks(out, sep)
+    }
+    out.push(...method.leadingComments, ...method.bodyLines, ...method.trailingComments)
+  }
+  if (impl.epilogue.length) {
+    if (out.length && (impl.hasBlankBeforeEpilogue || orderedMethods.at(-1)?.trailingComments.length > 0)) {
+      out.push('')
+    }
+    out.push(...impl.epilogue)
+  }
+  if (out.length) {
+    pushBlanks(out, blanksBeforeEnd)
+  }
+  return out
+}
+
+// SAP Class Builder / abapGit sorts global class method implementations strictly
+// by full method name in UPPERCASE ASCII ('A'..'Z' [65..90] < '_' [95] < '~' [126]).
+function compareClassBuilderMethodNames(a, b) {
+  if (a.name !== b.name) return a.name < b.name ? -1 : 1
+  return a.origIndex - b.origIndex
+}
+
+function splitInlineComment(line) {
+  const state = { templateStack: [], quote: null }
+  const warnings = new Set()
+  const blob = lexLine(line, state, warnings)
+  if (blob.kind !== 'code') return { code: line.trim(), comment: '' }
+  const inline = blob.tokens.find((token) => token.kind === 'INLINE_COMMENT')
+  if (!inline) return { code: blob.content.trim(), comment: '' }
+  const pos = blob.content.lastIndexOf(inline.raw)
+  if (pos < 0) return { code: blob.content.trim(), comment: '' }
+  return {
+    code: blob.content.slice(0, pos).trim(),
+    comment: blob.content.slice(pos).replace(trailing, '')
+  }
+}
+
+function formatGlobalWrapperLine(line, kind, className) {
+  const { code, comment } = splitInlineComment(line)
+  let upper = null
+  if (kind === 'ENDCLASS' && /^ENDCLASS\s*\.$/i.test(code)) {
+    upper = 'ENDCLASS.'
+  } else if (kind === 'CLASS_IMPL') {
+    const match = /^CLASS\s+(\S+)\s+IMPLEMENTATION\s*\.$/i.exec(code)
+    if (match && match[1].toUpperCase() === className) {
+      upper = `CLASS ${className} IMPLEMENTATION.`
+    }
+  }
+  if (upper === null) return line
+  return comment ? `${upper} ${comment}` : upper
+}
+
+function findGlobalClassBoundaries(lines) {
+  const definitions = parseClassDefinitions(lines)
+  const implementations = parseClassImplementations(lines)
+  const globalWrapperLines = new Set()
+  const defToImplBlankLines = new Set()
+  for (const impl of implementations) {
+    const def = definitions.get(impl.name)
+    if (!def || !def.isPublic) continue
+    if (def.endLine >= 0) globalWrapperLines.add(def.endLine)
+    if (impl.headerStart === impl.headerEnd && impl.headerStart >= 0) globalWrapperLines.add(impl.headerStart)
+    if (impl.endLine >= 0) globalWrapperLines.add(impl.endLine)
+    if (def.endLine >= 0 && impl.headerStart > def.endLine) {
+      const between = lines.slice(def.endLine + 1, impl.headerStart)
+      if (between.every((line) => classifyNonCodeLine(line) === 'blank')) {
+        for (let idx = def.endLine + 1; idx < impl.headerStart; idx++) defToImplBlankLines.add(idx)
+      }
+    }
+  }
+  return { definitions, implementations, globalWrapperLines, defToImplBlankLines }
+}
+
+const sapClassBuilderSpacing = {
+  blanksAfterHeader: 2,
+  blanksAfterPreamble: 2,
+  blankSeparatorCount: 2,
+  blanksBeforeEnd: 0
+}
+
+function reorderClassImplementations(lines) {
+  const definitions = parseClassDefinitions(lines)
+  if (definitions.size === 0) return { lines, reordered: false }
+  const implementations = parseClassImplementations(lines)
+  if (implementations.length === 0) return { lines, reordered: false }
+
+  const replacements = []
+  let reordered = false
+  const matchedGlobalDefs = new Map()
+
+  for (const impl of implementations) {
+    const def = definitions.get(impl.name)
+    // Only global classes (CLASS <name> DEFINITION ... PUBLIC ...) are serialized by SAP Class Builder.
+    if (!def || !def.isPublic) continue
+    matchedGlobalDefs.set(def.endLine, { def, impl })
+    if (impl.headerStart === impl.headerEnd) {
+      const upperHeader = formatGlobalWrapperLine(lines[impl.headerStart], 'CLASS_IMPL', impl.name)
+      if (upperHeader !== lines[impl.headerStart]) {
+        replacements.push({ start: impl.headerStart, end: impl.headerStart + 1, lines: [upperHeader] })
+      }
+    }
+    const upperImplEnd = formatGlobalWrapperLine(lines[impl.endLine], 'ENDCLASS', impl.name)
+    if (upperImplEnd !== lines[impl.endLine]) {
+      replacements.push({ start: impl.endLine, end: impl.endLine + 1, lines: [upperImplEnd] })
+    }
+    if (!impl.canReorder) continue
+    if (impl.methods.length === 0) {
+      // Empty implementation: trim any blank lines between header and ENDCLASS.
+      if (impl.endLine - impl.headerEnd > 1) {
+        const gap = lines.slice(impl.headerEnd + 1, impl.endLine)
+        if (gap.every((line) => classifyNonCodeLine(line) === 'blank')) {
+          replacements.push({ start: impl.headerEnd + 1, end: impl.endLine, lines: [] })
+        }
+      }
+      continue
+    }
+    const ordered = [...impl.methods].sort(compareClassBuilderMethodNames)
+    const orderChanged = ordered.some((item, idx) => item.origIndex !== idx)
+    if (orderChanged) reordered = true
+    const assembled = assembleImplementationBody(impl, ordered, sapClassBuilderSpacing)
+    replacements.push({ start: impl.headerEnd + 1, end: impl.endLine, lines: assembled })
+  }
+
+  // Normalize global class boundaries to SAP Class Builder / abapGit layout:
+  // - Trim trailing blank lines immediately before DEFINITION ENDCLASS.
+  // - Uppercase DEFINITION ENDCLASS.
+  // - Exactly 3 blank lines between DEFINITION ENDCLASS. and CLASS <UPPER> IMPLEMENTATION.
+  for (const [defEndLine, { def, impl }] of matchedGlobalDefs) {
+    let trimStart = defEndLine
+    while (trimStart > 0 && classifyNonCodeLine(lines[trimStart - 1]) === 'blank') trimStart--
+    if (trimStart < defEndLine) {
+      replacements.push({ start: trimStart, end: defEndLine, lines: [] })
+    }
+    const upperDefEnd = formatGlobalWrapperLine(lines[defEndLine], 'ENDCLASS', def.name)
+    if (upperDefEnd !== lines[defEndLine]) {
+      replacements.push({ start: defEndLine, end: defEndLine + 1, lines: [upperDefEnd] })
+    }
+    if (impl.headerStart > defEndLine) {
+      const between = lines.slice(defEndLine + 1, impl.headerStart)
+      if (between.every((line) => classifyNonCodeLine(line) === 'blank') && between.length !== 3) {
+        replacements.push({ start: defEndLine + 1, end: impl.headerStart, lines: ['', '', ''] })
+      }
+    }
+  }
+
+  if (replacements.length === 0) return { lines, reordered: false }
+  replacements.sort((a, b) => a.start - b.start || a.end - b.end)
+  const out = []
+  let cursor = 0
+  for (const rep of replacements) {
+    if (rep.start < cursor) continue
+    out.push(...lines.slice(cursor, rep.start))
+    out.push(...rep.lines)
+    cursor = rep.end
+  }
+  out.push(...lines.slice(cursor))
+  return { lines: out, reordered }
+}
+
+function assertEquivalent(before, after, keywordCase, allowMethodReorder = false) {
+  const beforeLines = normalize(before)
+  const afterLines = normalize(after)
+  const beforeBounds = findGlobalClassBoundaries(beforeLines)
+  const afterBounds = findGlobalClassBoundaries(afterLines)
+  if (!allowMethodReorder) {
+    const left = canonicalLines(beforeLines, keywordCase, beforeBounds.globalWrapperLines)
+    const right = canonicalLines(afterLines, keywordCase, afterBounds.globalWrapperLines)
+    if (!equalTokenLists(left, right)) {
+      throw new Error('ABAP formatter internal guard rejected an unexpected token change.')
+    }
+    return
+  }
+  const beforeImpls = beforeBounds.implementations.filter((impl) => impl.canReorder && impl.methods.length > 0 && beforeBounds.definitions.get(impl.name)?.isPublic)
+  const afterImpls = afterBounds.implementations.filter((impl) => impl.canReorder && impl.methods.length > 0 && afterBounds.definitions.get(impl.name)?.isPublic)
+  if (beforeImpls.length !== afterImpls.length) {
     throw new Error('ABAP formatter internal guard rejected an unexpected token change.')
   }
+  const collectOutside = (lines, impls, wrapperLines) => {
+    const kept = []
+    const keptWrapper = new Set()
+    let cursor = 0
+    for (const impl of impls) {
+      for (let idx = cursor; idx <= impl.headerEnd; idx++) {
+        if (wrapperLines.has(idx)) keptWrapper.add(kept.length)
+        kept.push(lines[idx])
+      }
+      cursor = impl.endLine
+    }
+    for (let idx = cursor; idx < lines.length; idx++) {
+      if (wrapperLines.has(idx)) keptWrapper.add(kept.length)
+      kept.push(lines[idx])
+    }
+    return canonicalLines(kept, keywordCase, keptWrapper)
+  }
+  if (!equalTokenLists(
+    collectOutside(beforeLines, beforeImpls, beforeBounds.globalWrapperLines),
+    collectOutside(afterLines, afterImpls, afterBounds.globalWrapperLines)
+  )) {
+    throw new Error('ABAP formatter internal guard rejected an unexpected token change.')
+  }
+  for (let i = 0; i < beforeImpls.length; i++) {
+    const leftImpl = beforeImpls[i]
+    const rightImpl = afterImpls[i]
+    if (leftImpl.name !== rightImpl.name || leftImpl.methods.length !== rightImpl.methods.length) {
+      throw new Error('ABAP formatter internal guard rejected an unexpected token change.')
+    }
+    if (!equalTokenLists(canonicalLines(leftImpl.preamble, keywordCase), canonicalLines(rightImpl.preamble, keywordCase)) ||
+        !equalTokenLists(canonicalLines(leftImpl.epilogue, keywordCase), canonicalLines(rightImpl.epilogue, keywordCase))) {
+      throw new Error('ABAP formatter internal guard rejected an unexpected token change.')
+    }
+    const rightMap = new Map(rightImpl.methods.map((method) => [method.name, method]))
+    for (const leftMethod of leftImpl.methods) {
+      const rightMethod = rightMap.get(leftMethod.name)
+      if (!rightMethod) throw new Error('ABAP formatter internal guard rejected an unexpected token change.')
+      const leftBlock = [...leftMethod.leadingComments, ...leftMethod.bodyLines, ...leftMethod.trailingComments]
+      const rightBlock = [...rightMethod.leadingComments, ...rightMethod.bodyLines, ...rightMethod.trailingComments]
+      if (!equalTokenLists(canonicalLines(leftBlock, keywordCase), canonicalLines(rightBlock, keywordCase))) {
+        throw new Error('ABAP formatter internal guard rejected an unexpected token change.')
+      }
+    }
+  }
+}
+
+function sectionHeaderKind(line) {
+  const trimmed = line.trim().toUpperCase()
+  if (trimmed === 'PROTECTED SECTION.') return 'PROTECTED'
+  if (trimmed === 'PRIVATE SECTION.') return 'PRIVATE'
+  return ''
+}
+
+function isSapSectionBoilerplateLine(line, sectionKind, className) {
+  const trimmed = line.trim().toLowerCase()
+  if (trimmed === '*"* do not include other source files here!!!') return true
+  if (sectionKind === 'PROTECTED' && trimmed === `*"* protected components of class ${className.toLowerCase()}`) return true
+  if (sectionKind === 'PRIVATE' && trimmed === `*"* private components of class ${className.toLowerCase()}`) return true
+  return false
+}
+
+function stripSynthesizedEmptySections(sapLines, localLines) {
+  const sapDefs = parseClassDefinitions(sapLines)
+  const localDefs = parseClassDefinitions(localLines)
+  if (sapDefs.size === 0 || localDefs.size === 0) return sapLines
+
+  const replacements = []
+  for (const [name, sapDef] of sapDefs) {
+    const localDef = localDefs.get(name)
+    if (!localDef) continue
+    const sapBody = sapLines.slice(sapDef.startLine + 1, sapDef.endLine)
+    const localBody = localLines.slice(localDef.startLine + 1, localDef.endLine)
+    const localHasProtected = localBody.some((line) => sectionHeaderKind(line) === 'PROTECTED')
+    const localHasPrivate = localBody.some((line) => sectionHeaderKind(line) === 'PRIVATE')
+    if (localHasProtected && localHasPrivate) continue
+
+    const dropped = new Array(sapBody.length).fill(false)
+    let anyDropped = false
+    for (let i = 0; i < sapBody.length; i++) {
+      const kind = sectionHeaderKind(sapBody[i])
+      if (kind === 'PROTECTED' && !localHasProtected) {
+        let j = i + 1
+        while (j < sapBody.length && (sapBody[j].trim() === '' || isSapSectionBoilerplateLine(sapBody[j], 'PROTECTED', name))) j++
+        if (j === sapBody.length || sectionHeaderKind(sapBody[j]) === 'PRIVATE') {
+          for (let k = i; k < j; k++) dropped[k] = true
+          anyDropped = true
+        }
+      } else if (kind === 'PRIVATE' && !localHasPrivate) {
+        let j = i + 1
+        while (j < sapBody.length && (sapBody[j].trim() === '' || isSapSectionBoilerplateLine(sapBody[j], 'PRIVATE', name))) j++
+        if (j === sapBody.length) {
+          for (let k = i; k < j; k++) dropped[k] = true
+          anyDropped = true
+        }
+      }
+    }
+    if (!anyDropped) continue
+    const inSplice = new Array(sapBody.length).fill(false)
+    for (let k = 0; k < dropped.length; k++) {
+      if (!dropped[k]) continue
+      inSplice[k] = true
+      for (let l = k - 1; l >= 0 && sapBody[l].trim() === ''; l--) inSplice[l] = true
+      for (let r = k + 1; r < sapBody.length && sapBody[r].trim() === ''; r++) inSplice[r] = true
+    }
+    const localPrivateIdx = localBody.findIndex((line) => sectionHeaderKind(line) === 'PRIVATE')
+    let localBlanksBeforePrivate = 0
+    if (localPrivateIdx > 0) {
+      for (let p = localPrivateIdx - 1; p >= 0 && localBody[p].trim() === ''; p--) localBlanksBeforePrivate++
+    }
+    let localTrailingBlanks = 0
+    for (let p = localBody.length - 1; p >= 0 && localBody[p].trim() === ''; p--) localTrailingBlanks++
+
+    const filtered = []
+    for (let idx = 0; idx < sapBody.length; ) {
+      if (!inSplice[idx]) {
+        filtered.push(sapBody[idx])
+        idx++
+        continue
+      }
+      while (idx < sapBody.length && inSplice[idx]) idx++
+      if (idx < sapBody.length && sectionHeaderKind(sapBody[idx]) === 'PRIVATE') {
+        for (let b = 0; b < localBlanksBeforePrivate; b++) filtered.push('')
+      } else if (idx === sapBody.length) {
+        for (let b = 0; b < localTrailingBlanks; b++) filtered.push('')
+      }
+    }
+    replacements.push({ start: sapDef.startLine + 1, end: sapDef.endLine, lines: filtered })
+  }
+  if (replacements.length === 0) return sapLines
+  replacements.sort((a, b) => a.start - b.start || a.end - b.end)
+  const out = []
+  let cursor = 0
+  for (const rep of replacements) {
+    if (rep.start < cursor) continue
+    out.push(...sapLines.slice(cursor, rep.start), ...rep.lines)
+    cursor = rep.end
+  }
+  out.push(...sapLines.slice(cursor))
+  return out
+}
+
+function isPureWrapperLine(line, kind, className) {
+  const { code } = splitInlineComment(line)
+  if (kind === 'ENDCLASS') return /^ENDCLASS\s*\.$/i.test(code)
+  if (kind === 'CLASS_IMPL') {
+    const match = /^CLASS\s+(\S+)\s+IMPLEMENTATION\s*\.$/i.exec(code)
+    return Boolean(match && match[1].toUpperCase() === className)
+  }
+  return false
+}
+
+function sameWrapperLineIgnoringCase(sapLine, localLine, kind, className) {
+  return isPureWrapperLine(sapLine, kind, className) &&
+    isPureWrapperLine(localLine, kind, className) &&
+    formatGlobalWrapperLine(sapLine, kind, className) === formatGlobalWrapperLine(localLine, kind, className)
+}
+
+// Align an SAP active class source to the local class's method implementation order,
+// global class wrapper casing/spacing (abapGit 3/2/2/0 vs sap-mcp 1/0/0/0), and drop
+// SAP-synthesized empty PROTECTED/PRIVATE sections (including standard *"* boilerplate)
+// when absent locally. Method bodies, comments, declarations and all other lines stay
+// byte-for-byte intact so real code or formatting differences remain visible in diffs.
+export function alignClassSourceForCompare(sapSource, localSource) {
+  if (typeof sapSource !== 'string' || typeof localSource !== 'string' || sapSource === localSource) {
+    return sapSource
+  }
+  let sapLines = normalize(sapSource)
+  const localLines = normalize(localSource)
+  sapLines = stripSynthesizedEmptySections(sapLines, localLines)
+
+  const sapDefs = parseClassDefinitions(sapLines)
+  const localDefs = parseClassDefinitions(localLines)
+  const sapImpls = parseClassImplementations(sapLines)
+  const localImpls = parseClassImplementations(localLines)
+  if (sapImpls.length > 0 && localImpls.length > 0) {
+    const localByName = new Map(localImpls.map((impl) => [impl.name, impl]))
+    const replacements = []
+    for (const sapImpl of sapImpls) {
+      const localImpl = localByName.get(sapImpl.name)
+      if (!localImpl) continue
+      const sapDef = sapDefs.get(sapImpl.name)
+      const localDef = localDefs.get(sapImpl.name)
+
+      // Align wrapper casing & blank-line gap between DEFINITION ENDCLASS. and CLASS ... IMPLEMENTATION.
+      if (sapDef && localDef) {
+        if (sapLines[sapDef.endLine] !== localLines[localDef.endLine] &&
+            sameWrapperLineIgnoringCase(sapLines[sapDef.endLine], localLines[localDef.endLine], 'ENDCLASS', sapImpl.name)) {
+          replacements.push({ start: sapDef.endLine, end: sapDef.endLine + 1, lines: [localLines[localDef.endLine]] })
+        }
+        if (sapImpl.headerStart > sapDef.endLine && localImpl.headerStart > localDef.endLine) {
+          const sapBetween = sapLines.slice(sapDef.endLine + 1, sapImpl.headerStart)
+          const localBetween = localLines.slice(localDef.endLine + 1, localImpl.headerStart)
+          if (sapBetween.every((line) => classifyNonCodeLine(line) === 'blank') &&
+              localBetween.every((line) => classifyNonCodeLine(line) === 'blank') &&
+              sapBetween.length !== localBetween.length) {
+            replacements.push({
+              start: sapDef.endLine + 1,
+              end: sapImpl.headerStart,
+              lines: new Array(localBetween.length).fill('')
+            })
+          }
+        }
+      }
+      if (sapImpl.headerStart === sapImpl.headerEnd && localImpl.headerStart === localImpl.headerEnd &&
+          sapLines[sapImpl.headerStart] !== localLines[localImpl.headerStart] &&
+          sameWrapperLineIgnoringCase(sapLines[sapImpl.headerStart], localLines[localImpl.headerStart], 'CLASS_IMPL', sapImpl.name)) {
+        replacements.push({ start: sapImpl.headerStart, end: sapImpl.headerStart + 1, lines: [localLines[localImpl.headerStart]] })
+      }
+      if (sapLines[sapImpl.endLine] !== localLines[localImpl.endLine] &&
+          sameWrapperLineIgnoringCase(sapLines[sapImpl.endLine], localLines[localImpl.endLine], 'ENDCLASS', sapImpl.name)) {
+        replacements.push({ start: sapImpl.endLine, end: sapImpl.endLine + 1, lines: [localLines[localImpl.endLine]] })
+      }
+
+      if (!sapImpl.canReorder || !localImpl.canReorder || sapImpl.methods.length === 0 || localImpl.methods.length === 0) continue
+      const localRank = new Map(localImpl.methods.map((method, idx) => [method.name, idx]))
+      const ordered = [...sapImpl.methods].sort((a, b) => {
+        const aIn = localRank.has(a.name)
+        const bIn = localRank.has(b.name)
+        if (aIn && bIn) return localRank.get(a.name) - localRank.get(b.name)
+        if (aIn) return -1
+        if (bIn) return 1
+        return a.origIndex - b.origIndex
+      })
+      const orderDiffers = ordered.some((item, idx) => item.origIndex !== idx)
+      const spacingDiffers =
+        sapImpl.blanksAfterHeader !== localImpl.blanksAfterHeader ||
+        sapImpl.blanksAfterPreamble !== localImpl.blanksAfterPreamble ||
+        sapImpl.blankSeparatorCount !== localImpl.blankSeparatorCount ||
+        sapImpl.blanksBeforeEnd !== localImpl.blanksBeforeEnd
+      if (orderDiffers || spacingDiffers) {
+        replacements.push({
+          start: sapImpl.headerEnd + 1,
+          end: sapImpl.endLine,
+          lines: assembleImplementationBody(sapImpl, ordered, {
+            blanksAfterHeader: localImpl.blanksAfterHeader,
+            blanksAfterPreamble: localImpl.blanksAfterPreamble,
+            blankSeparatorCount: localImpl.blankSeparatorCount,
+            blanksBeforeEnd: localImpl.blanksBeforeEnd
+          })
+        })
+      }
+    }
+    if (replacements.length > 0) {
+      replacements.sort((a, b) => a.start - b.start || a.end - b.end)
+      const out = []
+      let cursor = 0
+      for (const rep of replacements) {
+        if (rep.start < cursor) continue
+        out.push(...sapLines.slice(cursor, rep.start), ...rep.lines)
+        cursor = rep.end
+      }
+      out.push(...sapLines.slice(cursor))
+      sapLines = out
+    }
+  }
+  const hasTrailingNewline = sapSource.endsWith('\n')
+  if (!sapLines.length) return ''
+  return hasTrailingNewline ? `${sapLines.join('\n')}\n` : sapLines.join('\n')
 }
 
 function hunkHeader(startOld, countOld, startNew, countNew) {
@@ -561,7 +1299,9 @@ export function formatAbap(source, options = {}) {
   if (typeof source !== 'string') throw new TypeError('ABAP source must be a string.')
   if (source.includes('\0')) throw new Error('ABAP source must not contain NUL characters.')
   if (source === '') return { formatted: '', changed: false, linesChanged: 0, totalLines: 0, warnings: [] }
-  const lines = normalize(source)
+  const originalLines = normalize(source)
+  const { lines, reordered } = reorderClassImplementations(originalLines)
+  const { globalWrapperLines, defToImplBlankLines } = findGlobalClassBoundaries(lines)
   const warnings = new Set()
   const state = { templateStack: [], quote: null, opaque: null }
   const out = []
@@ -571,8 +1311,9 @@ export function formatAbap(source, options = {}) {
   let depth = 0
   const size = indentSize
   const limit = () => blockStack.some((tag) => ['METHOD', 'FORM', 'FUNCTION', 'MODULE'].includes(tag)) ? 1 : 2
-  const emitBlank = () => {
-    if (!out.length || blankRun >= limit()) return
+  const emitBlank = (allowThree = false) => {
+    const cap = allowThree ? 3 : limit()
+    if (!out.length || blankRun >= cap) return
     out.push('')
     blankRun++
   }
@@ -729,7 +1470,8 @@ export function formatAbap(source, options = {}) {
       index = period + 1
     }
   }
-  for (const line of lines) {
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+    const line = lines[lineIdx]
     if (state.opaque !== null) {
       if (!opaqueCloserPatterns.get(state.opaque)?.test(line)) {
         out.push(line)
@@ -739,7 +1481,7 @@ export function formatAbap(source, options = {}) {
     const blob = lexLine(line, state, warnings)
     const wordState = { keywordCase }
     if (blob.kind === 'blank') {
-      emitBlank()
+      emitBlank(defToImplBlankLines.has(lineIdx))
       continue
     }
     if (blob.kind === 'comment-full') {
@@ -773,8 +1515,10 @@ export function formatAbap(source, options = {}) {
       }
       const text = `${' '.repeat(indentDepth * size)}${blob.content}`
       // Apply optional keyword case to the leading code segment of the line only.
+      // Global class structural wrappers (ENDCLASS., CLASS <UPPER> IMPLEMENTATION., ENDCLASS.)
+      // keep SAP Class Builder / abapGit uppercase casing regardless of keywordCase.
       let outputText = text
-      if (keywordCase !== 'preserve' && !blob.endsInTemplateText) {
+      if (keywordCase !== 'preserve' && !blob.endsInTemplateText && !globalWrapperLines.has(lineIdx)) {
         outputText = `${' '.repeat(indentDepth * size)}${caseLine(blob.tokens, blob.content, wordState) ?? blob.content}`
       }
       emit(outputText, blob.endsInTemplateText)
@@ -795,11 +1539,11 @@ export function formatAbap(source, options = {}) {
   const formatted = out.length ? `${out.join('\n')}\n` : ''
   let linesChanged = 0
   const outputLines = formatted ? formatted.slice(0, -1).split('\n') : []
-  const length = Math.max(lines.length, outputLines.length)
-  for (let index = 0; index < length; index++) if (lines[index] !== outputLines[index]) linesChanged++
+  const length = Math.max(originalLines.length, outputLines.length)
+  for (let index = 0; index < length; index++) if (originalLines[index] !== outputLines[index]) linesChanged++
   const changed = formatted !== source
-  if (changed) assertEquivalent(source, formatted, keywordCase)
-  return { formatted, changed, linesChanged, totalLines: lines.length, warnings: [...warnings] }
+  if (changed) assertEquivalent(source, formatted, keywordCase, reordered)
+  return { formatted, changed, linesChanged, totalLines: originalLines.length, warnings: [...warnings] }
 }
 
 // Rebuild only the code prefix of one physical line so comments, literals and pragmas

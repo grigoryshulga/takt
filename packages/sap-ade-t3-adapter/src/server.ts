@@ -1634,11 +1634,18 @@ const normalizeGoRpcInput = async (
   }
 
   if (method === "sap.context") {
-    if (focused !== null && rawParams.workspaceId !== focused.workspaceId) {
-      return {
-        caller: normalizedCaller,
-        params: { ...rawParams, workspaceId: focused.workspaceId },
-      };
+    if (focused !== null) {
+      if (rawParams.workspaceId !== focused.workspaceId) {
+        return {
+          caller: normalizedCaller,
+          params: { ...rawParams, workspaceId: focused.workspaceId },
+        };
+      }
+      return { caller: normalizedCaller, params: rawParams };
+    }
+    if ("workspaceId" in rawParams || "workspaceRoot" in rawParams) {
+      const { workspaceId: _wid, workspaceRoot: _wroot, ...rest } = rawParams;
+      return { caller: normalizedCaller, params: rest };
     }
     return { caller: normalizedCaller, params: rawParams };
   }

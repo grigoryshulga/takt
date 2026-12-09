@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { lstat, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { classParts, compareSnapshots, sourceTarget, sourceText } from '../git/diff.mjs'
@@ -153,59 +152,48 @@ export function createObjectHistory({ loadContext, requireFocus, openEditor, con
     return { path: paths[0], paths }
   }
 
-  async function compare({ workspaceId, object, at, toAt, openInEditor = true }, signal) {
+  async function compare({ workspaceId, object, at, toAt }, signal) {
     checkMoment(at)
-    if (toAt != null && toAt !== 'ACTIVE') checkMoment(toAt)
-    const comparingToVersion = typeof toAt === 'string' && toAt !== 'ACTIVE'
+    const compareToHistoric = typeof toAt === 'string' && toAt.trim() !== '' && toAt.trim().toUpperCase() !== 'ACTIVE'
+    if (compareToHistoric) checkMoment(toAt)
     const target = historyTarget(object)
     const context = await loadContext(workspaceId)
     let historic
-    let rightFiles
-    if (comparingToVersion) {
-      ;[historic, rightFiles] = await Promise.all([
+    let current
+    if (compareToHistoric) {
+      ;[historic, current] = await Promise.all([
         readVersion(context, target, at, signal),
         readVersion(context, target, toAt, signal)
       ])
     } else {
       const activeArgs = target.type === 'FUNCTION' ? { ...target, state: 'ACTIVE' } : target
-      const [left, active] = await Promise.all([
-        readVersion(context, target, at, signal),
-        read(context, 'sap_read_source', activeArgs, signal)
+      const [h, active] = await Promise.all([
+        readVersion(context, target, at, signal), read(context, 'sap_read_source', activeArgs, signal)
       ])
       if (target.type === 'FUNCTION' && active?.function?.state != null && active.function.state !== 'ACTIVE') {
         throw new Error('SAP вернул черновик вместо активной версии функционального модуля.')
       }
-      historic = left
-      rightFiles = filesOf(target, active)
+      historic = h
+      current = filesOf(target, active)
     }
-    const { patch, fileChanges } = await compareSnapshots(historic, rightFiles, signal, config)
+    const { patch, fileChanges } = await compareSnapshots(historic, current, signal, config)
     const sources = fileChanges.filter(({ status }) => status === 'modified')
-      .map(({ path }) => [path, historic.get(path), rightFiles.get(path)])
+      .map(({ path }) => [path, historic.get(path), current.get(path)])
     await guard(workspaceId, signal)
     const storage = await snapshotDirectory(context.workspace.path, config.historyDirectory, markerText(config), signal)
-    const versionTag = comparingToVersion ? `${at}..${toAt}` : at
-    const filename = `${prefix(target)}.${target.type.toLowerCase()}.${versionTag}${diffSuffix}`
+    const suffix = compareToHistoric ? `${at}-${toAt}` : at
+    const filename = `${prefix(target)}.${target.type.toLowerCase()}.${suffix}${diffSuffix}`
     const path = `${config.historyDirectory}/${filename}`
     await storage.requireIgnored(path)
     const { system, client } = context.profile
-    const rawText = writeDiffDocument({
+    await writeSnapshotFile(storage.directory, filename, writeDiffDocument({
       title: target.name, detail: `${system}/${client}`,
-      before: `Версия SAP ${at}`, after: comparingToVersion ? `Версия SAP ${toAt}` : 'Активный SAP',
+      before: `Версия SAP ${at}`, after: compareToHistoric ? `Версия SAP ${toAt}` : 'Активный SAP',
       comparedAt: new Date().toISOString(),
       files: fileChanges, warnings: []
-    }, patch, sources)
-    await writeSnapshotFile(storage.directory, filename, rawText, signal)
-    if (openInEditor !== false) {
-      await openSnapshot(workspaceId, path, signal)
-      return { path }
-    }
-    const bytes = Buffer.from(rawText, 'utf8')
-    return {
-      path,
-      rawText,
-      contentBytes: bytes.byteLength,
-      contentDigest: createHash('sha256').update(bytes).digest('hex')
-    }
+    }, patch, sources), signal)
+    await openSnapshot(workspaceId, path, signal)
+    return { path }
   }
 
   return { list, exportVersion, compare }
