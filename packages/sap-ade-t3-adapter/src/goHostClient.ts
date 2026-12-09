@@ -191,6 +191,7 @@ export interface SapAdeGoHostClient {
     identity: GoHostMcpIdentity,
     message: Record<string, unknown>,
     signal?: AbortSignal,
+    timeoutMs?: number,
   ): Promise<{ readonly response: unknown }>;
   auditQuery(query?: AuditQuery, signal?: AbortSignal): Promise<AuditQueryResult>;
   settingsGetAll(signal?: AbortSignal): Promise<Record<string, unknown>>;
@@ -237,6 +238,15 @@ const isSapViewKind = (value: unknown): value is "diff" | "inspector" | "table" 
 const createCancelledError = (): GoHostJsonRpcError =>
   new GoHostJsonRpcError(JSONRPC_REQUEST_CANCELLED, "Request cancelled");
 
+const parseToolExecution = (value: unknown): SapAdeAgentToolDefinition["execution"] | undefined => {
+  if (!isRecord(value)) return undefined;
+  const taskSupport = value.taskSupport;
+  if (taskSupport === "optional" || taskSupport === "required" || taskSupport === "forbidden") {
+    return { taskSupport };
+  }
+  return undefined;
+};
+
 const parseInitializeResult = (value: unknown): GoHostInitializeResult => {
   if (!isRecord(value)) {
     throw new Error("Invalid initialize response from Go host: expected object");
@@ -267,12 +277,14 @@ const parseInitializeResult = (value: unknown): GoHostInitializeResult => {
     if (!isRecord(tool) || typeof tool.name !== "string") {
       throw new Error("Invalid initialize response from Go host: malformed mcpTools entry");
     }
+    const execution = parseToolExecution(tool.execution);
     mcpTools.push({
       name: tool.name,
       ...(typeof tool.description === "string" ? { description: tool.description } : {}),
       ...(isRecord(tool.inputSchema) ? { inputSchema: tool.inputSchema } : {}),
       ...(isRecord(tool.outputSchema) ? { outputSchema: tool.outputSchema } : {}),
       ...(isRecord(tool.annotations) ? { annotations: tool.annotations } : {}),
+      ...(execution === undefined ? {} : { execution }),
     });
   }
   let commands: readonly string[] | undefined;
@@ -1356,12 +1368,13 @@ export async function createSapAdeGoHostClient(
       identity: GoHostMcpIdentity,
       message: Record<string, unknown>,
       signal?: AbortSignal,
+      timeoutMs?: number,
     ): Promise<{ readonly response: unknown }> {
       return sendRequest<{ readonly response: unknown }>(
         "mcp.request",
         { identity, message },
         signal,
-        requestTimeoutMs,
+        timeoutMs ?? requestTimeoutMs,
       );
     },
 

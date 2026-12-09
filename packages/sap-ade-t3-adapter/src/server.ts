@@ -40,6 +40,7 @@ import {
 } from "./mcpToolCatalog.ts";
 import {
   createSapAdeGoHostClient,
+  GoHostJsonRpcError,
   type GoHostMcpIdentity,
   type SapAdeGoHostClient,
 } from "./goHostClient.ts";
@@ -74,7 +75,12 @@ import {
 } from "./rpcPolicy.ts";
 import { resolveSapAdeSidecar, type SapAdeSidecarResolution } from "./sidecarPath.ts";
 import { createSapAdeEditorHostPort, type SapAdeEditorHost } from "./ports/editorHost.ts";
-import { createSapAdeEventBus, redactSapSecrets, type SapAdeEventBus } from "./ports/eventBus.ts";
+import {
+  createSapAdeEventBus,
+  redactSapPayload,
+  redactSapSecrets,
+  type SapAdeEventBus,
+} from "./ports/eventBus.ts";
 import { createSapAdeSecretStore } from "./ports/secretStore.ts";
 import {
   canonicalWorkspacePath,
@@ -1325,10 +1331,18 @@ const tokensMatch = (candidate: string, expected: string): boolean => {
   return left.length === right.length && NodeCrypto.timingSafeEqual(left, right);
 };
 
-const jsonResponse = (body: unknown, status = 200): HttpServerResponse.HttpServerResponse =>
+const jsonResponse = (
+  body: unknown,
+  status = 200,
+  extraHeaders?: Readonly<Record<string, string>>,
+): HttpServerResponse.HttpServerResponse =>
   HttpServerResponse.jsonUnsafe(body, {
     status,
-    headers: { "cache-control": "no-store", "content-type": "application/json" },
+    headers: {
+      "cache-control": "no-store",
+      "content-type": "application/json",
+      ...extraHeaders,
+    },
   });
 
 const readJsonBody = (
@@ -2110,10 +2124,28 @@ interface SapAdeJsonRpcMessage {
   readonly params?: unknown;
 }
 
-const jsonRpcError = (id: string | number | null | undefined, code: number, message: string) => ({
+const SUPPORTED_MCP_PROTOCOL_VERSIONS = new Set([
+  "2024-11-05",
+  "2025-03-26",
+  "2025-06-18",
+  "2025-11-25",
+]);
+const DEFAULT_MCP_PROTOCOL_VERSION = "2025-11-25";
+const VALID_MCP_SESSION_ID_PATTERN = /^[\x21-\x7e]{1,256}$/;
+
+const jsonRpcError = (
+  id: string | number | null | undefined,
+  code: number,
+  message: string,
+  data?: unknown,
+) => ({
   jsonrpc: "2.0",
   id: id ?? null,
-  error: { code, message },
+  error: {
+    code,
+    message,
+    ...(data === undefined ? {} : { data }),
+  },
 });
 
 const resolveRequestMcpRoleProfile = (
@@ -2269,6 +2301,42 @@ const mcpRoute = (runtime: SapAdeRuntime) =>
         );
       }
       const message = body.value as SapAdeJsonRpcMessage;
+
+      const rawSessionHeader = request.headers["mcp-session-id"];
+      const incomingSessionId =
+        typeof rawSessionHeader === "string" && rawSessionHeader.trim().length > 0
+          ? rawSessionHeader.trim()
+          : undefined;
+      if (
+        incomingSessionId !== undefined &&
+        !VALID_MCP_SESSION_ID_PATTERN.test(incomingSessionId)
+      ) {
+        return jsonResponse(
+          jsonRpcError(message.id, -32600, "Invalid Mcp-Session-Id header."),
+          400,
+        );
+      }
+
+      const rawProtocolHeader = request.headers["mcp-protocol-version"];
+      const incomingProtocolVersion =
+        typeof rawProtocolHeader === "string" && rawProtocolHeader.trim().length > 0
+          ? rawProtocolHeader.trim()
+          : undefined;
+      if (
+        message.method !== "initialize" &&
+        incomingProtocolVersion !== undefined &&
+        !SUPPORTED_MCP_PROTOCOL_VERSIONS.has(incomingProtocolVersion)
+      ) {
+        return jsonResponse(
+          jsonRpcError(
+            message.id,
+            -32600,
+            `Unsupported MCP-Protocol-Version: ${incomingProtocolVersion}.`,
+          ),
+          400,
+        );
+      }
+
       const effectiveIdentity: SapAdeMcpIdentity =
         sessionProfile === undefined
           ? identity.identity
@@ -2277,6 +2345,18 @@ const mcpRoute = (runtime: SapAdeRuntime) =>
         try {
           return await dispatchMcp(runtime, effectiveIdentity, message, signal);
         } catch (error) {
+          if (message.id === undefined) return null;
+          if (error instanceof GoHostJsonRpcError) {
+            const redactedData = isPlainRecord(error.data)
+              ? redactSapPayload(error.data)
+              : error.data;
+            return jsonRpcError(
+              message.id,
+              error.code,
+              redactSapSecrets(error.message),
+              redactedData,
+            );
+          }
           return jsonRpcError(
             message.id,
             -32603,
@@ -2284,8 +2364,37 @@ const mcpRoute = (runtime: SapAdeRuntime) =>
           );
         }
       });
-      if (response === null) return HttpServerResponse.empty({ status: 202 });
-      return jsonResponse(response);
+
+      const responseHeaders: Record<string, string> = {};
+      if (
+        message.method === "initialize" &&
+        isPlainRecord(response) &&
+        isPlainRecord(response.result) &&
+        response.error === undefined
+      ) {
+        const negotiated =
+          typeof response.result.protocolVersion === "string" &&
+          response.result.protocolVersion.trim().length > 0
+            ? response.result.protocolVersion.trim()
+            : DEFAULT_MCP_PROTOCOL_VERSION;
+        responseHeaders["mcp-protocol-version"] = negotiated;
+        responseHeaders["mcp-session-id"] = incomingSessionId ?? NodeCrypto.randomUUID();
+      } else {
+        if (incomingSessionId !== undefined) {
+          responseHeaders["mcp-session-id"] = incomingSessionId;
+        }
+        if (incomingProtocolVersion !== undefined) {
+          responseHeaders["mcp-protocol-version"] = incomingProtocolVersion;
+        }
+      }
+
+      if (response === null) {
+        return HttpServerResponse.empty({
+          status: 202,
+          headers: { "cache-control": "no-store", ...responseHeaders },
+        });
+      }
+      return jsonResponse(response, 200, responseHeaders);
     }),
   );
 

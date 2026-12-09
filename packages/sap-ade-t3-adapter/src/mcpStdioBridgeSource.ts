@@ -19,7 +19,16 @@ if (!baseUrl || !token) {
   NodeProcess.exit(1);
 }
 
-const headers = {
+const parsePositiveTimeout = (raw, fallback) => {
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+};
+
+const pollTimeoutMs = parsePositiveTimeout(NodeProcess.env.SAP_ADE_MCP_POLL_TIMEOUT_MS, 30_000);
+const longTimeoutMs = parsePositiveTimeout(NodeProcess.env.SAP_ADE_MCP_LONG_TIMEOUT_MS, 330_000);
+
+const baseHeaders = {
+  accept: "application/json",
   authorization: "Bearer " + token,
   "content-type": "application/json",
   "x-sap-ade-worktree-root": worktreeRoot,
@@ -27,55 +36,193 @@ const headers = {
   ...(roleProfile ? { "x-sap-ade-mcp-profile": roleProfile } : {}),
 };
 
-const post = (body) =>
-  new Promise((resolve, reject) => {
+let mcpSessionId = "";
+let mcpProtocolVersion = "";
+const inFlight = new Set();
+const inFlightById = new Map();
+
+const requestIdKey = (id) => (id === undefined || id === null ? undefined : JSON.stringify(id));
+
+const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+
+const parseRequestMeta = (message) => {
+  try {
+    const parsed = JSON.parse(message.toString("utf8"));
+    if (!isRecord(parsed)) return {};
+    return {
+      id: Object.hasOwn(parsed, "id") ? parsed.id : undefined,
+      method: typeof parsed.method === "string" ? parsed.method : undefined,
+      params: isRecord(parsed.params) ? parsed.params : undefined,
+    };
+  } catch {
+    return {};
+  }
+};
+
+const isTaskAugmentedCall = (meta) =>
+  meta.method === "tools/call" && isRecord(meta.params?.task);
+
+const isLongRunningRequest = (meta) =>
+  meta.method === "tasks/result" || (meta.method === "tools/call" && !isTaskAugmentedCall(meta));
+
+const isConcurrentRequest = (meta) =>
+  meta.method === "tasks/result" || meta.method === "tools/call";
+
+const timeoutForRequest = (meta) => (isLongRunningRequest(meta) ? longTimeoutMs : pollTimeoutMs);
+
+const headerString = (headers, name) => {
+  const value = headers?.[name];
+  if (typeof value === "string") return value.trim();
+  if (Array.isArray(value) && typeof value[0] === "string") return value[0].trim();
+  return "";
+};
+
+const post = (body, meta) => {
+  const timeoutMs = timeoutForRequest(meta);
+  const idKey = requestIdKey(meta.id);
+  const state = { request: null, cancelled: false };
+
+  const promise = new Promise((resolve, reject) => {
+    let settled = false;
+    const settleResolve = (value) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const settleReject = (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
     const url = new URL(baseUrl);
+    const requestHeaders = {
+      ...baseHeaders,
+      ...(mcpSessionId ? { "mcp-session-id": mcpSessionId } : {}),
+      ...(mcpProtocolVersion && meta.method !== "initialize"
+        ? { "mcp-protocol-version": mcpProtocolVersion }
+        : {}),
+      "content-length": body.length,
+    };
     const request = NodeHTTP.request(
       {
         protocol: url.protocol,
         hostname: url.hostname,
         port: url.port,
-        path: url.pathname,
+        path: url.pathname + url.search,
         method: "POST",
-        headers: { ...headers, "content-length": body.length },
+        headers: requestHeaders,
       },
       (response) => {
         const chunks = [];
         response.on("data", (chunk) => chunks.push(chunk));
         response.on("end", () =>
-          resolve({ status: response.statusCode || 0, body: Buffer.concat(chunks) }),
+          settleResolve({
+            status: response.statusCode || 0,
+            headers: response.headers || {},
+            body: Buffer.concat(chunks),
+          }),
         );
+        response.on("error", (error) => {
+          if (state.cancelled) {
+            settleResolve({ status: 204, headers: {}, body: Buffer.alloc(0), cancelled: true });
+            return;
+          }
+          settleReject(error);
+        });
+        response.on("close", () => {
+          if (settled) return;
+          if (state.cancelled) {
+            settleResolve({ status: 204, headers: {}, body: Buffer.alloc(0), cancelled: true });
+            return;
+          }
+          settleReject(new Error("response closed prematurely"));
+        });
       },
     );
-    request.on("error", reject);
+    state.request = request;
+    if (idKey !== undefined) {
+      inFlightById.set(idKey, state);
+    }
+    request.setTimeout(timeoutMs, () => {
+      const label = meta.method ? " (" + meta.method + ")" : "";
+      request.destroy(new Error("request timed out after " + timeoutMs + "ms" + label));
+    });
+    request.on("error", (error) => {
+      if (state.cancelled) {
+        settleResolve({ status: 204, headers: {}, body: Buffer.alloc(0), cancelled: true });
+        return;
+      }
+      settleReject(error);
+    });
     request.end(body);
   });
+
+  return promise.finally(() => {
+    if (idKey !== undefined && inFlightById.get(idKey) === state) {
+      inFlightById.delete(idKey);
+    }
+  });
+};
 
 const respond = (payload) => {
   NodeProcess.stdout.write(JSON.stringify(payload) + "\n");
 };
 
-const responseId = (message) => {
+const errorResponse = (id, code, message, data) => ({
+  jsonrpc: "2.0",
+  id,
+  error: {
+    code,
+    message,
+    ...(data === undefined ? {} : { data }),
+  },
+});
+
+const tryParseJsonRpcError = (text) => {
   try {
-    const parsed = JSON.parse(message.toString("utf8"));
-    return parsed && typeof parsed === "object" && Object.hasOwn(parsed, "id") ? parsed.id : undefined;
+    const parsed = JSON.parse(text);
+    if (
+      isRecord(parsed) &&
+      parsed.jsonrpc === "2.0" &&
+      isRecord(parsed.error) &&
+      typeof parsed.error.code === "number" &&
+      typeof parsed.error.message === "string"
+    ) {
+      return parsed;
+    }
   } catch {
-    return undefined;
+    // Non-JSON or non-JSON-RPC HTTP error body.
+  }
+  return null;
+};
+
+const captureSessionHeaders = (meta, responseHeaders, parsedBody) => {
+  const nextSessionId = headerString(responseHeaders, "mcp-session-id");
+  if (nextSessionId) {
+    mcpSessionId = nextSessionId;
+  }
+  const nextProtocolHeader = headerString(responseHeaders, "mcp-protocol-version");
+  if (nextProtocolHeader) {
+    mcpProtocolVersion = nextProtocolHeader;
+  } else if (
+    meta.method === "initialize" &&
+    isRecord(parsedBody) &&
+    isRecord(parsedBody.result) &&
+    typeof parsedBody.result.protocolVersion === "string" &&
+    parsedBody.result.protocolVersion.trim().length > 0
+  ) {
+    mcpProtocolVersion = parsedBody.result.protocolVersion.trim();
   }
 };
 
-const errorResponse = (id, code, message) => ({
-  jsonrpc: "2.0",
-  id,
-  error: { code, message },
-});
-
-const forward = async (message) => {
-  const id = responseId(message);
+const forward = async (message, meta) => {
+  const { id } = meta;
   let status;
+  let responseHeaders;
   let body;
+  let cancelled;
   try {
-    ({ status, body } = await post(message));
+    ({ status, headers: responseHeaders, body, cancelled } = await post(message, meta));
   } catch (error) {
     fail(error);
     if (id !== undefined) {
@@ -90,20 +237,32 @@ const forward = async (message) => {
     }
     return;
   }
+  if (cancelled) return;
   const text = body.toString("utf8");
   if (status < 200 || status >= 300) {
     if (id !== undefined) {
-      respond(
-        errorResponse(
-          id,
-          -32000,
-          "SAP ADE MCP bridge HTTP " + status + ": " + (text || "request failed"),
-        ),
-      );
+      const rpcErr = tryParseJsonRpcError(text);
+      if (rpcErr !== null) {
+        respond({
+          ...rpcErr,
+          id: rpcErr.id === undefined || rpcErr.id === null ? id : rpcErr.id,
+        });
+      } else {
+        respond(
+          errorResponse(
+            id,
+            -32000,
+            "SAP ADE MCP bridge HTTP " + status + ": " + (text || "request failed"),
+          ),
+        );
+      }
     }
     return;
   }
-  if (status === 202 || status === 204 || text.length === 0) return;
+  if (status === 202 || status === 204 || text.length === 0) {
+    captureSessionHeaders(meta, responseHeaders, undefined);
+    return;
+  }
   let parsed;
   try {
     parsed = JSON.parse(text);
@@ -113,11 +272,28 @@ const forward = async (message) => {
     }
     return;
   }
+  captureSessionHeaders(meta, responseHeaders, parsed);
   if (Array.isArray(parsed)) {
     for (const entry of parsed) respond(entry);
     return;
   }
   respond(parsed);
+};
+
+const handleCancelledNotification = (meta) => {
+  if (!isRecord(meta.params) || !Object.hasOwn(meta.params, "requestId")) return false;
+  const key = requestIdKey(meta.params.requestId);
+  if (key === undefined) return false;
+  const active = inFlightById.get(key);
+  if (active === undefined) return false;
+  active.cancelled = true;
+  inFlightById.delete(key);
+  try {
+    active.request?.destroy();
+  } catch {
+    // Request already closed.
+  }
+  return true;
 };
 
 let buffer = Buffer.alloc(0);
@@ -167,8 +343,20 @@ const takeMessage = () => {
 };
 
 const maybeExit = () => {
-  if (!stdinEnded || draining) return;
+  if (!stdinEnded || draining || inFlight.size > 0) return;
   NodeProcess.stdout.write("", () => NodeProcess.exit(0));
+};
+
+const launchConcurrent = (message, meta) => {
+  const task = forward(message, meta)
+    .catch((error) => {
+      fail(error);
+    })
+    .finally(() => {
+      inFlight.delete(task);
+      maybeExit();
+    });
+  inFlight.add(task);
 };
 
 const drain = async () => {
@@ -178,8 +366,17 @@ const drain = async () => {
     for (;;) {
       const message = takeMessage();
       if (message === undefined) return;
+      const meta = parseRequestMeta(message);
+      if (meta.id === undefined && meta.method === "notifications/cancelled") {
+        handleCancelledNotification(meta);
+        continue;
+      }
+      if (isConcurrentRequest(meta)) {
+        launchConcurrent(message, meta);
+        continue;
+      }
       try {
-        await forward(message);
+        await forward(message, meta);
       } catch (error) {
         fail(error);
       }
