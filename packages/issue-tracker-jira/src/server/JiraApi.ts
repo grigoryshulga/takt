@@ -141,6 +141,14 @@ const Comment = Schema.Struct({
 });
 export type JiraComment = typeof Comment.Type;
 
+export interface JiraIssueType {
+  readonly id: string;
+  readonly name: string;
+  readonly subtask: boolean;
+  readonly untranslatedName?: string | undefined;
+  readonly hierarchyLevel?: number | undefined;
+}
+
 const ISSUE_FIELDS = [
   "summary",
   "status",
@@ -344,10 +352,7 @@ export class JiraApi extends Context.Service<
     ) => Effect.Effect<Readonly<Record<string, boolean>>, IssueTrackerError>;
     readonly issueTypes: (
       project: string,
-    ) => Effect.Effect<
-      ReadonlyArray<{ readonly id: string; readonly name: string; readonly subtask: boolean }>,
-      IssueTrackerError
-    >;
+    ) => Effect.Effect<ReadonlyArray<JiraIssueType>, IssueTrackerError>;
     readonly createIssue: (
       fields: Record<string, unknown>,
     ) => Effect.Effect<{ readonly key: string }, IssueTrackerError>;
@@ -736,7 +741,9 @@ export const make = Effect.gen(function* () {
       const type = Schema.Struct({
         id: Schema.String,
         name: Schema.String,
-        subtask: Schema.optional(Schema.Boolean),
+        subtask: Schema.optional(Schema.NullOr(Schema.Boolean)),
+        untranslatedName: Schema.optional(Schema.NullOr(Schema.String)),
+        hierarchyLevel: Schema.optional(Schema.NullOr(Schema.Number)),
       });
       const Page = Schema.Struct({
         // Data Center answers `values`; the same route on Cloud answers `issueTypes`.
@@ -747,11 +754,7 @@ export const make = Effect.gen(function* () {
         last: Schema.optional(Schema.Boolean),
       });
       const site = yield* storedSite("issueTypes");
-      const items: Array<{
-        readonly id: string;
-        readonly name: string;
-        readonly subtask: boolean;
-      }> = [];
+      const items: Array<JiraIssueType> = [];
       for (let page = 0; page < MAX_PAGES; page += 1) {
         const answer = yield* send("issueTypes", Page, {
           method: "GET",
@@ -759,10 +762,19 @@ export const make = Effect.gen(function* () {
           query: { startAt: items.length, maxResults: PAGE },
           site,
         });
-        const batch = (answer.issueTypes ?? answer.values ?? []).map((candidate) => ({
-          ...candidate,
-          subtask: candidate.subtask === true,
-        }));
+        const batch = (answer.issueTypes ?? answer.values ?? []).map(
+          (candidate): JiraIssueType => ({
+            id: candidate.id,
+            name: candidate.name,
+            subtask: candidate.subtask === true,
+            ...(candidate.untranslatedName == null
+              ? {}
+              : { untranslatedName: candidate.untranslatedName }),
+            ...(candidate.hierarchyLevel == null
+              ? {}
+              : { hierarchyLevel: candidate.hierarchyLevel }),
+          }),
+        );
         items.push(...batch);
         const last = answer.isLast ?? answer.last;
         if (

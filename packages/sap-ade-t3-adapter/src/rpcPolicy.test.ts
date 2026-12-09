@@ -14,15 +14,15 @@ import {
 } from "./rpcPolicy.ts";
 
 describe("SAP ADE RPC policy", () => {
-  it("covers exactly the 114 seam RPCs", () => {
-    expect(SAP_ADE_RPC_METHODS).toHaveLength(114);
-    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(114);
+  it("covers exactly the 116 seam RPCs", () => {
+    expect(SAP_ADE_RPC_METHODS).toHaveLength(116);
+    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(116);
   });
 
   it("splits the allowlist from the mutations with no overlap", () => {
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(42);
-    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(72);
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(114);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(43);
+    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(73);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(116);
     for (const method of SAP_ADE_READ_ONLY_RPC_METHODS) {
       expect(SAP_ADE_OPERATE_RPC_METHODS.has(method)).toBe(false);
       expect(isSapAdeRpcMethod(method)).toBe(true);
@@ -66,9 +66,11 @@ describe("SAP ADE RPC policy", () => {
     expect(classifySapAdeRpc("sap.objectDetails")).toBe("read-only");
   });
 
-  it("treats the adapter-owned readSnapshot and bindings.summary as reads and postToJira as operate", () => {
+  it("treats the adapter-owned readSnapshot, bindings.summary, and projectSettings.get as reads and projectSettings.set/postToJira as operate", () => {
     expect(classifySapAdeRpc("sap.diff.readSnapshot")).toBe("read-only");
     expect(classifySapAdeRpc("sap.bindings.summary")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.projectSettings.get")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.projectSettings.set")).toBe("operate");
     expect(classifySapAdeRpc("sap.taskClose.postToJira")).toBe("operate");
   });
 
@@ -80,7 +82,7 @@ describe("SAP ADE RPC policy", () => {
     expect(classifySapAdeRpc("sap.policy.rejectRelaxation")).toBe("operate");
   });
 
-  it("rejects methods outside the 114", () => {
+  it("rejects methods outside the 116", () => {
     expect(classifySapAdeRpc("sap.deleteEverything")).toBe("unknown");
     expect(classifySapAdeRpc("")).toBe("unknown");
     expect(isSapAdeRpcMethod("sap.context")).toBe(true);
@@ -132,6 +134,8 @@ describe("SAP ADE RPC policy", () => {
         "sap.diff.approve",
         "sap.custom.read",
         "sap.custom.mutate",
+        "sap.projectSettings.get",
+        "sap.projectSettings.set",
         "sap.taskClose.postToJira",
       ]),
     );
@@ -139,6 +143,8 @@ describe("SAP ADE RPC policy", () => {
 
   it("includes host-owned RPCs by default and allows overriding hostEntries", () => {
     expect(SAP_ADE_HOST_OWNED_RPC_MANIFEST).toEqual([
+      { method: "sap.projectSettings.get", access: "read-only", stateful: false },
+      { method: "sap.projectSettings.set", access: "operate", stateful: false },
       { method: "sap.taskClose.postToJira", access: "operate", stateful: false },
     ]);
 

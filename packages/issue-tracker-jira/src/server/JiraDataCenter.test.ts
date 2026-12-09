@@ -88,6 +88,7 @@ function fakeDataCenter(
       credentials: { get: () => Effect.succeedSome(stored) },
     }),
   );
+  const jiraApi = JiraApi.make.pipe(Effect.provide(Layer.merge(http, host)));
   const tracker = JiraIssueTracker.make.pipe(
     Effect.map(
       (api) =>
@@ -101,7 +102,7 @@ function fakeDataCenter(
     ),
     Effect.provide(JiraApi.layer.pipe(Layer.provide(Layer.merge(http, host)))),
   );
-  return { tracker, requests };
+  return { tracker, jiraApi, requests };
 }
 
 const target = { cwd: "/w/web", host: "atlassian.net", scope: "PROJ" };
@@ -533,6 +534,153 @@ describe("JiraIssueTracker on Data Center", () => {
       expect(lossy.operation).toBe("update");
       expect(requests.map((request) => request.route)).not.toContain("PUT /issue/PROJ-8");
     }),
+  );
+
+  it.effect(
+    "reads createmeta issue types with optional untranslatedName and hierarchyLevel fields",
+    () =>
+      Effect.gen(function* () {
+        const { jiraApi } = fakeDataCenter({
+          "GET /issue/createmeta/LT/issuetypes": () => ({
+            values: [
+              { id: "10000", name: "Эпик", subtask: false, hierarchyLevel: 1 },
+              { id: "10001", name: "Задача", subtask: false, untranslatedName: "Task" },
+              {
+                id: "10002",
+                name: "История",
+                subtask: null,
+                untranslatedName: null,
+                hierarchyLevel: null,
+              },
+              { id: "10003", name: "Дефект" },
+            ],
+            isLast: true,
+          }),
+        });
+        const jira = yield* jiraApi;
+        const types = yield* jira.issueTypes("LT");
+        expect(types).toEqual([
+          { id: "10000", name: "Эпик", subtask: false, hierarchyLevel: 1 },
+          { id: "10001", name: "Задача", subtask: false, untranslatedName: "Task" },
+          { id: "10002", name: "История", subtask: false },
+          { id: "10003", name: "Дефект", subtask: false },
+        ]);
+      }),
+  );
+
+  it.effect(
+    "picks localized Russian Задача instead of falling back to Эпик when creating on Data Center",
+    () =>
+      Effect.gen(function* () {
+        const { tracker, requests } = fakeDataCenter({
+          "GET /issue/createmeta/LT/issuetypes": () => ({
+            values: [
+              { id: "10000", name: "Эпик", subtask: false },
+              { id: "10001", name: "История", subtask: false },
+              { id: "10002", name: "Задача", subtask: false },
+              { id: "10003", name: "Подзадача", subtask: true },
+            ],
+            isLast: true,
+          }),
+          "GET /issue/createmeta/UPPER/issuetypes": () => ({
+            values: [
+              { id: "20000", name: "ЭПИК", subtask: false },
+              { id: "20001", name: "ЗАДАЧА", subtask: false },
+            ],
+            isLast: true,
+          }),
+          "POST /issue": ({ body }) => {
+            const project = (body as { fields: { project: { key: string } } }).fields.project.key;
+            return { id: "1", key: `${project}-42` };
+          },
+        });
+        const api = yield* tracker;
+        const created = yield* api.create({
+          ...target,
+          scope: "LT",
+          title: "Исправить баг",
+          body: "",
+          labels: [],
+          assignees: [],
+        });
+        expect(created).toEqual({
+          key: "LT-42",
+          displayKey: "LT-42",
+          url: `${SERVER}/browse/LT-42`,
+        });
+        expect(requests.at(-1)?.body).toEqual({
+          fields: {
+            project: { key: "LT" },
+            issuetype: { id: "10002" },
+            summary: "Исправить баг",
+          },
+        });
+
+        yield* api.create({
+          ...target,
+          scope: "UPPER",
+          title: "Case insensitive",
+          body: "",
+          labels: [],
+          assignees: [],
+        });
+        expect(requests.at(-1)?.body).toMatchObject({
+          fields: { project: { key: "UPPER" }, issuetype: { id: "20001" } },
+        });
+      }),
+  );
+
+  it.effect(
+    "skips Эпик in fallback when no Task/Задача exists and refuses epic-only projects clearly",
+    () =>
+      Effect.gen(function* () {
+        const { tracker, requests } = fakeDataCenter({
+          "GET /issue/createmeta/LT/issuetypes": () => ({
+            values: [
+              { id: "10000", name: "Эпик", subtask: false },
+              { id: "10001", name: "Дефект", subtask: false },
+              { id: "10002", name: "Подзадача", subtask: true },
+            ],
+            isLast: true,
+          }),
+          "GET /issue/createmeta/EPICONLY/issuetypes": () => ({
+            values: [
+              { id: "10000", name: "Эпик", subtask: false },
+              { id: "10002", name: "Подзадача", subtask: true },
+            ],
+            isLast: true,
+          }),
+          "POST /issue": () => ({ id: "1", key: "LT-43" }),
+        });
+        const api = yield* tracker;
+        yield* api.create({
+          ...target,
+          scope: "LT",
+          title: "Fallback",
+          body: "",
+          labels: [],
+          assignees: [],
+        });
+        expect(requests.at(-1)?.body).toMatchObject({
+          fields: { project: { key: "LT" }, issuetype: { id: "10001" } },
+        });
+
+        const before = requests.length;
+        const refused = yield* api
+          .create({
+            ...target,
+            scope: "EPICONLY",
+            title: "Cannot create epic",
+            body: "",
+            labels: [],
+            assignees: [],
+          })
+          .pipe(Effect.flip);
+        expect(refused.operation).toBe("create");
+        expect(refused.detail).toContain("no standard non-epic issue type");
+        expect(refused.detail).toContain("Эпик");
+        expect(requests.slice(before).map((request) => request.route)).not.toContain("POST /issue");
+      }),
   );
 
   it.effect("offers assignable people by login and the labels Jira suggests", () =>

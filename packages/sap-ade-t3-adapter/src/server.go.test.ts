@@ -57,6 +57,11 @@ const availableProfiles = [
     verification: "verified",
   },
 ];
+const attachCalls = [];
+const rejectedAttachCalls = [];
+const boundProfiles = new Map();
+const detachedWorkspaces = new Set();
+const deletedProfiles = new Set(["prof-deleted"]);
 
 const dynamicTools = [
   {
@@ -95,13 +100,27 @@ const handleRpcCall = (params) => {
     return { ok: true, data: { workspaceId: wsId, profiles: availableProfiles } };
   }
   if (method === "sap.attach") {
-    if (rpcParams.profileId) {
-      const wsId = rpcParams.workspaceId ?? "";
+    const wsId = rpcParams.workspaceId ?? caller.workspaceId ?? "";
+    const profileId = rpcParams.profileId ?? "";
+    if (profileId && deletedProfiles.has(profileId)) {
+      rejectedAttachCalls.push({ workspaceId: wsId, profileId });
+      return { ok: false, code: "rpc_error", error: "Выберите профиль SAP." };
+    }
+    if (profileId) {
       if (!wsId || caller.workspaceId !== wsId) {
         return { ok: false, code: "rpc_error", error: "Откройте нужное worktree и повторите действие." };
       }
-      const profile = availableProfiles.find((p) => p.id === rpcParams.profileId) ?? availableProfiles[0];
+      attachCalls.push({ workspaceId: wsId, profileId });
+      boundProfiles.set(wsId, profileId);
+      detachedWorkspaces.delete(wsId);
+      const profile = availableProfiles.find((p) => p.id === profileId) ?? {
+        id: profileId,
+        label: profileId,
+        system: "dev-100",
+        client: "100",
+      };
       const binding = {
+        attached: true,
         workspaceId: wsId,
         profile: { id: profile.id, label: profile.label, system: profile.system, client: profile.client },
         transports: [],
@@ -110,18 +129,33 @@ const handleRpcCall = (params) => {
       boundWorkspaces.set(wsId, binding);
       return { ok: true, data: binding };
     }
+    attachCalls.push({ workspaceId: wsId, profileId });
     return { ok: true, data: { attached: true } };
+  }
+  if (method === "sap.settingsDetach") {
+    const wsId = rpcParams.workspaceId ?? caller.workspaceId ?? "";
+    if (wsId) {
+      boundProfiles.delete(wsId);
+      boundWorkspaces.delete(wsId);
+      detachedWorkspaces.add(wsId);
+    }
+    return { ok: true, data: { detached: true } };
   }
   if (method === "sap.diff.refresh") {
     return { ok: true, data: { state: "unknown", message: "Uncertain SAP state" } };
   }
   if (method === "sap.context") {
     if (rpcParams.worktreePath !== undefined) {
+      const wsId = rpcParams.workspaceId ?? caller.workspaceId;
+      const boundProfileId = wsId ? boundProfiles.get(wsId) : undefined;
+      const isDetached = wsId ? detachedWorkspaces.has(wsId) : false;
       return {
         ok: true,
         data: {
+          ...(boundProfileId ? { bound: true, profile: { id: boundProfileId } } : {}),
+          ...(isDetached ? { detached: true } : {}),
           workspace: {
-            id: rpcParams.workspaceId,
+            id: wsId,
             path: rpcParams.worktreePath,
             kind: "worktree",
           },
@@ -269,6 +303,8 @@ const handleRpcCall = (params) => {
         receivedRpcCalls: [...receivedRpcCalls],
         receivedWorkspaceEvents: [...receivedWorkspaceEvents],
         receivedMcpCalls: [...receivedMcpCalls],
+        attachCalls: [...attachCalls],
+        rejectedAttachCalls: [...rejectedAttachCalls],
       },
     };
   }
@@ -334,6 +370,7 @@ rl.on("line", (line) => {
           { method: "sap.attachmentOptions", access: "read-only", stateful: false },
           { method: "sap.custom.read", access: "read-only", stateful: false },
           { method: "sap.attach", access: "operate", stateful: false },
+          { method: "sap.settingsDetach", access: "operate", stateful: false },
           { method: "sap.diff.refresh", access: "operate", stateful: true },
           { method: "sap.bindTransport", access: "operate", stateful: false },
           { method: "sap.taskClose.seedReceipt", access: "operate", stateful: false },
@@ -1332,6 +1369,175 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
         });
       }),
   );
+
+  it("reads/saves sap.projectSettings and auto-attaches new worktrees in Go mode with idempotency and detach protection", async () => {
+    const projectRoot = makeRoot();
+    const wtAuto = NodePath.join(projectRoot, "wt-go-auto");
+    const wtDeletedProfile = NodePath.join(projectRoot, "wt-go-missing");
+    NodeFS.mkdirSync(wtAuto, { recursive: true });
+    NodeFS.mkdirSync(wtDeletedProfile, { recursive: true });
+
+    const canonicalAuto = canonicalWorkspacePath(wtAuto);
+    const canonicalMissing = canonicalWorkspacePath(wtDeletedProfile);
+    const wsAutoId = workspaceIdForPath(canonicalAuto);
+
+    const goHost = writeMockDaemon(projectRoot);
+    const subscribed = Promise.withResolvers<(event: SapAdeWorkspaceDomainEvent) => void>();
+
+    const threads: SapAdeThreadRecord[] = [
+      {
+        id: "thread-go-auto" as ThreadId,
+        projectId: "project-1" as ProjectId,
+        title: "Go Auto WT",
+        branch: "feat/go-auto",
+        worktreePath: canonicalAuto,
+        archivedAt: null,
+        deletedAt: null,
+      },
+      {
+        id: "thread-go-missing" as ThreadId,
+        projectId: "project-1" as ProjectId,
+        title: "Go Missing WT",
+        branch: "feat/go-missing",
+        worktreePath: canonicalMissing,
+        archivedAt: null,
+        deletedAt: null,
+      },
+    ];
+
+    const host: SapAdeHostServicesShape = {
+      ...makeHost({
+        projectRoot,
+        threads,
+      }),
+      subscribeWorkspaceEvents: (listener) =>
+        Effect.sync(() => {
+          subscribed.resolve(listener);
+        }),
+    };
+    const built = makeGoHandler({
+      host,
+      options: { engine: "go", goHost },
+    });
+    await built.ready();
+    const emitWorkspaceEvent = await subscribed.promise;
+
+    // Save project SAP settings via host-owned RPC.
+    const setRes = await built.handler(
+      rpcRequest("sap.projectSettings.set", {
+        params: {
+          projectId: "project-1",
+          isSapRepository: true,
+          defaultProfileId: "prof-go-dev",
+          autoAttachWorktrees: true,
+        },
+      }),
+    );
+    expect(setRes.status).toBe(200);
+    expect(await setRes.json()).toMatchObject({
+      ok: true,
+      data: {
+        projectId: "project-1",
+        isSapRepository: true,
+        defaultProfileId: "prof-go-dev",
+        autoAttachWorktrees: true,
+      },
+    });
+    expect(NodeFS.existsSync(NodePath.join(projectRoot, "sap-ade", "state.sqlite"))).toBe(false);
+    expect(NodeFS.existsSync(NodePath.join(projectRoot, "sap-ade", "settings.json"))).toBe(false);
+
+    const readGoState = async () => {
+      const res = await built.handler(rpcRequest("sap.test.getState", {}));
+      const json = (await res.json()) as {
+        data: {
+          receivedRpcMethods: Array<string>;
+          attachCalls: Array<{ workspaceId: string; profileId: string }>;
+          rejectedAttachCalls: Array<{ workspaceId: string; profileId: string }>;
+        };
+      };
+      return json.data;
+    };
+
+    // 1. Trigger workspace.changed -> Go host attaches profile and adapter materializes skill.
+    emitWorkspaceEvent({
+      type: "workspace.changed",
+      path: canonicalAuto,
+      threadId: "thread-go-auto",
+      projectId: "project-1",
+    });
+    await expect
+      .poll(async () => (await readGoState()).attachCalls.length, { timeout: 3000 })
+      .toBe(1);
+    expect((await readGoState()).attachCalls[0]).toEqual({
+      workspaceId: wsAutoId,
+      profileId: "prof-go-dev",
+    });
+    const skillPath = NodePath.join(canonicalAuto, ".agents", "skills", "sap-worktree", "SKILL.md");
+    await expect.poll(() => NodeFS.existsSync(skillPath), { timeout: 3000 }).toBe(true);
+
+    // 2. Repeated workspace.changed on already-bound worktree -> inspects sap.context and skips sap.attach.
+    const contextCountBeforeRepeat = (await readGoState()).receivedRpcMethods.filter(
+      (method) => method === "sap.context",
+    ).length;
+    emitWorkspaceEvent({
+      type: "workspace.changed",
+      path: canonicalAuto,
+      threadId: "thread-go-auto",
+      projectId: "project-1",
+    });
+    await expect
+      .poll(
+        async () =>
+          (await readGoState()).receivedRpcMethods.filter((method) => method === "sap.context")
+            .length,
+        { timeout: 3000 },
+      )
+      .toBeGreaterThan(contextCountBeforeRepeat);
+    expect((await readGoState()).attachCalls).toHaveLength(1);
+
+    // 3. Manual detach via sap.settingsDetach -> subsequent workspace.changed must NOT re-attach.
+    const detachRes = await built.handler(
+      rpcRequest("sap.settingsDetach", {
+        params: { workspaceId: wsAutoId, profileId: "prof-go-dev", confirmed: true },
+        caller: {
+          surface: "panel",
+          contributionId: "sap",
+          workspaceId: wsAutoId,
+          threadId: "thread-go-auto",
+        },
+      }),
+    );
+    expect(detachRes.status).toBe(200);
+    emitWorkspaceEvent({
+      type: "workspace.changed",
+      path: canonicalAuto,
+      threadId: "thread-go-auto",
+      projectId: "project-1",
+    });
+
+    // 4. Deleted/unavailable profile -> attempts attach, receives error cleanly without crashing or recording binding.
+    const setDeletedRes = await built.handler(
+      rpcRequest("sap.projectSettings.set", {
+        params: {
+          projectId: "project-1",
+          isSapRepository: true,
+          defaultProfileId: "prof-deleted",
+          autoAttachWorktrees: true,
+        },
+      }),
+    );
+    expect(setDeletedRes.status).toBe(200);
+    emitWorkspaceEvent({
+      type: "workspace.changed",
+      path: canonicalMissing,
+      threadId: "thread-go-missing",
+      projectId: "project-1",
+    });
+    await expect
+      .poll(async () => (await readGoState()).rejectedAttachCalls.length, { timeout: 3000 })
+      .toBe(1);
+    expect((await readGoState()).attachCalls).toHaveLength(1);
+  });
 });
 
 it.live("forwards all Go host push notifications over /ws/sap-ade", () =>

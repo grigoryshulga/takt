@@ -450,16 +450,19 @@ it.effect("maps thread deletion onto workspace events with the surviving-worktre
             {
               type: "workspace.changed",
               threadId: orphan.id,
+              projectId,
               path: canonical("/tmp/sap-ade-seam-orphan"),
             },
             {
               type: "workspace.changed",
               threadId: deleted.id,
+              projectId,
               path: canonical(shared),
             },
             {
               type: "workspace.removed",
               threadId: orphan.id,
+              projectId,
               path: canonical("/tmp/sap-ade-seam-orphan"),
             },
           ]);
@@ -1348,6 +1351,182 @@ it.live(
           expect(bindRes.status).toBe(200);
           const bindJson = (yield* Effect.promise(() => bindRes.json())) as { ok: boolean };
           expect(bindJson.ok).toBe(true);
+        }),
+      );
+    }).pipe(Effect.ensuring(cleanupStateDir(stateDir)));
+  },
+);
+
+it.live(
+  "auto-attaches new worktree threads from Orchestrator domain events, materializes sap-worktree skill, and broadcasts sap.binding.changed",
+  () => {
+    const stateDir = tempStateDir();
+    const repoDir = NodePath.join(stateDir, "repo");
+    const worktreeDir = NodePath.join(stateDir, "wt-seam-auto");
+    NodeFS.mkdirSync(repoDir, { recursive: true });
+    NodeFS.mkdirSync(worktreeDir, { recursive: true });
+    const canonicalWt = SapAdeHttp.canonicalWorkspacePath(worktreeDir);
+    const wsId = SapAdeHttp.workspaceIdForPath(canonicalWt);
+    const now = DateTime.makeUnsafe(0);
+    const createdThread = makeThread(ThreadId.make("auto-attach-thread"), now, {
+      worktreePath: canonicalWt,
+    });
+    const attachCalls: Array<{ readonly workspaceId: string; readonly profileId: string }> = [];
+
+    return Effect.gen(function* () {
+      const eventPubSub = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
+      const coreFactory = (options: {
+        readonly ports: {
+          readonly storage: {
+            set(key: string, value: unknown): Promise<void>;
+          };
+          readonly workspace: {
+            readFocusedContext(): Promise<{ readonly workspaceId: string } | null>;
+          };
+          readonly ui: {
+            handleRpc(
+              method: string,
+              handler: (input: unknown) => Promise<{ data?: unknown; error?: string }>,
+            ): void;
+          };
+        };
+      }) => {
+        options.ports.ui.handleRpc("sap.attach", async (input) => {
+          const params = (input ?? {}) as { workspaceId?: string; profileId?: string };
+          const focused = await options.ports.workspace.readFocusedContext();
+          if (focused?.workspaceId !== params.workspaceId) {
+            return { error: "Focus mismatch" };
+          }
+          attachCalls.push({
+            workspaceId: String(params.workspaceId),
+            profileId: String(params.profileId),
+          });
+          const key = `workspace-${NodeCrypto.createHash("sha256").update(String(params.workspaceId)).digest("hex")}`;
+          await options.ports.storage.set(key, {
+            profile: { id: String(params.profileId), system: "S4D", client: "100" },
+            transports: [],
+          });
+          return { data: { workspaceId: params.workspaceId, profile: { id: params.profileId } } };
+        });
+        return {
+          ready: Promise.resolve({ status: "seam" }),
+          rpcMethods: ["sap.attach"],
+          agentMcp: {
+            open: async (worktreeRoot: string) => ({
+              path: worktreeRoot,
+              workspaceId: wsId,
+              profile: null,
+            }),
+            call: async () => ({ ok: true }),
+            timeoutMs: async () => 0,
+            listTools: async () => [],
+          },
+          dispose: async () => {},
+        };
+      };
+
+      const routes = SapAdeHttp.makeSapAdeHttpLayer(coreFactory as never, {
+        engine: "js",
+        wsPingIntervalMs: 60_000,
+      }).pipe(
+        Layer.provide(SapAde.hostServicesLayer),
+        Layer.provide(
+          hostDeps({
+            stateDir,
+            threads: [createdThread],
+            projects: [projectRow(repoDir)],
+            events: Stream.fromPubSub(eventPubSub),
+          }),
+        ),
+        Layer.provide(FeatureFlags.layerTest({ sapAde: true })),
+      );
+
+      yield* serveRoutes(routes, (baseUrl) =>
+        Effect.gen(function* () {
+          const setRes = yield* Effect.promise(() =>
+            fetch(`${baseUrl}/api/sap-ade/rpc/sap.projectSettings.set`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                params: {
+                  projectId,
+                  workspaceRoot: repoDir,
+                  isSapRepository: true,
+                  defaultProfileId: "prof-s4d-100",
+                  autoAttachWorktrees: true,
+                },
+              }),
+            }),
+          );
+          expect(setRes.status).toBe(200);
+
+          const wsUrl = `${baseUrl.replace(/^http/i, "ws")}/ws/sap-ade`;
+          const socket = new WebSocket(wsUrl);
+          const frames: Array<Record<string, unknown>> = [];
+          const waiters: Array<(frame: Record<string, unknown>) => void> = [];
+          socket.addEventListener("message", (event) => {
+            const frame = JSON.parse(String(event.data)) as Record<string, unknown>;
+            const waiter = waiters.shift();
+            if (waiter === undefined) frames.push(frame);
+            else waiter(frame);
+          });
+          const nextFrame = () => {
+            const frame = frames.shift();
+            if (frame !== undefined) return Promise.resolve(frame);
+            return new Promise<Record<string, unknown>>((resolve) => waiters.push(resolve));
+          };
+          const opened = Promise.withResolvers<void>();
+          socket.addEventListener("open", () => opened.resolve());
+          socket.addEventListener("error", () => opened.reject(new Error("WebSocket failed")));
+
+          yield* Effect.promise(() => opened.promise).pipe(
+            Effect.timeout("5 seconds"),
+            Effect.orDie,
+          );
+          expect(
+            (yield* Effect.promise(nextFrame).pipe(Effect.timeout("5 seconds"), Effect.orDie)).type,
+          ).toBe("ready");
+
+          yield* PubSub.publish(eventPubSub, threadEvent("thread.created", createdThread, now));
+
+          let autoAttachedEvent: Record<string, unknown> | undefined;
+          for (let attempt = 0; attempt < 5; attempt += 1) {
+            const frame = yield* Effect.promise(nextFrame).pipe(
+              Effect.timeout("5 seconds"),
+              Effect.orDie,
+            );
+            if (
+              frame.type === "event" &&
+              frame.topic === "sap.binding.changed" &&
+              (frame.payload as Record<string, unknown>)?.autoAttached === true
+            ) {
+              autoAttachedEvent = frame;
+              break;
+            }
+          }
+
+          expect(autoAttachedEvent).toMatchObject({
+            type: "event",
+            topic: "sap.binding.changed",
+            payload: {
+              workspaceId: wsId,
+              worktreePath: canonicalWt,
+              threadId: createdThread.id,
+              profileId: "prof-s4d-100",
+              autoAttached: true,
+            },
+          });
+          expect(attachCalls).toEqual([{ workspaceId: wsId, profileId: "prof-s4d-100" }]);
+          const skillPath = NodePath.join(
+            canonicalWt,
+            ".agents",
+            "skills",
+            "sap-worktree",
+            "SKILL.md",
+          );
+          expect(NodeFS.existsSync(skillPath)).toBe(true);
+
+          socket.close();
         }),
       );
     }).pipe(Effect.ensuring(cleanupStateDir(stateDir)));

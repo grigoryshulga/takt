@@ -195,23 +195,26 @@ export const hostServicesLayer = Layer.effect(
       const payload = event.payload;
       if (!isThreadPayload(payload)) return Effect.succeed(null);
       const threadId = payload.id;
+      const projectId = payload.projectId;
       if (event.type !== "thread.deleted") {
         if (payload.worktreePath === null)
-          return Effect.succeed({ type: "workspace.changed", threadId });
+          return Effect.succeed({ type: "workspace.changed", threadId, projectId });
         return Effect.succeed({
           type: "workspace.changed",
           threadId,
+          projectId,
           path: SapAdeHttp.canonicalWorkspacePath(payload.worktreePath),
         });
       }
       if (payload.worktreePath === null) {
-        return Effect.succeed({ type: "workspace.removed", threadId });
+        return Effect.succeed({ type: "workspace.removed", threadId, projectId });
       }
       const path = SapAdeHttp.canonicalWorkspacePath(payload.worktreePath);
       return survivingThreadUsesWorktree(payload, path).pipe(
         Effect.map((survives): SapAdeWorkspaceDomainEvent => ({
           type: survives ? "workspace.changed" : "workspace.removed",
           threadId,
+          projectId,
           path,
         })),
       );

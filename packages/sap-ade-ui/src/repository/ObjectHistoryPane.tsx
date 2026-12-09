@@ -31,6 +31,7 @@ import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { cn } from "../core/ui/cn";
 import { SapDiffCodeView } from "../diff/SapDiffCodeView";
+import { expandContextUnavailableMessage } from "../diff/SapDiffToolbar";
 import { parseDiffPayload } from "../diff/useDiffProvenance";
 
 export const ACTIVE_VERSION_ID = "ACTIVE";
@@ -766,6 +767,10 @@ function ObjectHistoryWorkspace({
   const rangeMax = aRowIndex >= 0 && bRowIndex >= 0 ? Math.max(aRowIndex, bRowIndex) : -1;
 
   const effectiveLayout = narrow ? "unified" : layout;
+  const canExpandContext = Boolean(
+    parsedState?.parsed?.files.some((file) => !file.metadata.isPartial),
+  );
+  const effectiveExpandContext = canExpandContext && expandContext;
   const canSwap = Boolean(pair && pair.targetId !== ACTIVE_VERSION_ID);
   const isIdenticalDiff = Boolean(
     parsedState?.parsed &&
@@ -1205,14 +1210,28 @@ function ObjectHistoryWorkspace({
                 </div>
               ) : null}
 
-              <SapIconButton
-                aria-pressed={expandContext}
-                className={expandContext ? "bg-accent text-foreground" : undefined}
-                icon={UnfoldVerticalIcon}
-                label={expandContext ? "Свернуть контекст" : "Контекст"}
-                onClick={() => setExpandContext((prev) => !prev)}
-                size="icon-sm"
-              />
+              {canExpandContext ? (
+                <SapIconButton
+                  aria-pressed={effectiveExpandContext}
+                  className={effectiveExpandContext ? "bg-accent text-foreground" : undefined}
+                  icon={UnfoldVerticalIcon}
+                  label={effectiveExpandContext ? "Свернуть контекст" : "Контекст"}
+                  onClick={() => setExpandContext((prev) => !prev)}
+                  size="icon-sm"
+                />
+              ) : (
+                <SapTooltip label={expandContextUnavailableMessage}>
+                  <span className="inline-flex">
+                    <SapIconButton
+                      aria-pressed={false}
+                      disabled
+                      icon={UnfoldVerticalIcon}
+                      label={expandContextUnavailableMessage}
+                      size="icon-sm"
+                    />
+                  </span>
+                </SapTooltip>
+              )}
               <SapIconButton
                 aria-pressed={wrap}
                 className={wrap ? "bg-accent text-foreground" : undefined}
@@ -1285,7 +1304,7 @@ function ObjectHistoryWorkspace({
               />
             ) : parsedState?.parsed ? (
               <SapDiffCodeView
-                expandContext={expandContext}
+                expandContext={effectiveExpandContext}
                 files={renderedDiffFiles}
                 hiddenPaths={EMPTY_HIDDEN_PATHS}
                 layout={effectiveLayout}

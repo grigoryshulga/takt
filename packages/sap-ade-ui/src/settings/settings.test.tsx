@@ -5,6 +5,15 @@ import { createSapApiClient } from "../core/sapApiClient";
 import type { SettingsEditor } from "../core/models";
 import { AdapterSettingsCard, validAdapterTimeout } from "./AdapterSettingsCard";
 import {
+  SAP_PROJECT_PROFILE_NONE,
+  formatSapProfileOptionLabel,
+  isMissingDefaultSapProfile,
+  nextSettingsForAutoAttachToggle,
+  nextSettingsForProfileChange,
+  nextSettingsForRepositoryToggle,
+  sapProjectSettingsDraftFrom,
+} from "./projectSettingsState";
+import {
   SecretProtectionBanner,
   credentialStoragePolicy,
   storedCredentialsAllowed,
@@ -282,5 +291,144 @@ describe("settings RPC contracts", () => {
       { enabled: true },
       { workspaceId: "ws-1", profileId: "p1", confirmed: true },
     ]);
+  });
+
+  it("supports sap.projectSettings.get and sap.projectSettings.set RPCs", async () => {
+    const calls: Array<{ method: string; params: unknown }> = [];
+    const client = createSapApiClient(
+      { environmentId: "env-callibri", httpBaseUrl: "https://t3.example" },
+      {
+        fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const method = url.split("/").at(-1) ?? "";
+          const body = JSON.parse(String(init?.body ?? "{}")) as { params?: unknown };
+          calls.push({ method, params: body.params });
+          const data =
+            method === "sap.projectSettings.get"
+              ? {
+                  projectId: "proj-1",
+                  workspaceRoot: "/repos/sap-erp",
+                  isSapRepository: false,
+                  defaultProfileId: null,
+                  autoAttachWorktrees: false,
+                  updatedAt: null,
+                }
+              : {
+                  projectId: "proj-1",
+                  workspaceRoot: "/repos/sap-erp",
+                  isSapRepository: true,
+                  defaultProfileId: "prof-dev-100",
+                  autoAttachWorktrees: true,
+                  updatedAt: "2026-12-09T10:00:00.000Z",
+                };
+          return new Response(JSON.stringify({ ok: true, data }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }) as typeof fetch,
+      },
+    );
+
+    const initial = await client.request("sap.projectSettings.get", {
+      projectId: "proj-1",
+      workspaceRoot: "/repos/sap-erp",
+    });
+    expect(initial.isSapRepository).toBe(false);
+
+    const updated = await client.request("sap.projectSettings.set", {
+      projectId: "proj-1",
+      workspaceRoot: "/repos/sap-erp",
+      isSapRepository: true,
+      defaultProfileId: "prof-dev-100",
+      autoAttachWorktrees: true,
+    });
+    expect(updated.isSapRepository).toBe(true);
+    expect(updated.defaultProfileId).toBe("prof-dev-100");
+    expect(updated.autoAttachWorktrees).toBe(true);
+    expect(calls).toEqual([
+      {
+        method: "sap.projectSettings.get",
+        params: { projectId: "proj-1", workspaceRoot: "/repos/sap-erp" },
+      },
+      {
+        method: "sap.projectSettings.set",
+        params: {
+          projectId: "proj-1",
+          workspaceRoot: "/repos/sap-erp",
+          isSapRepository: true,
+          defaultProfileId: "prof-dev-100",
+          autoAttachWorktrees: true,
+        },
+      },
+    ]);
+  });
+});
+
+describe("project SAP settings state helpers", () => {
+  it("enables autoAttachWorktrees by default when choosing a profile and clears it on reset", () => {
+    const empty = sapProjectSettingsDraftFrom(null);
+    expect(empty).toEqual({
+      isSapRepository: false,
+      defaultProfileId: null,
+      autoAttachWorktrees: false,
+    });
+
+    const repoEnabled = nextSettingsForRepositoryToggle(empty, true);
+    expect(repoEnabled.isSapRepository).toBe(true);
+
+    const withProfile = nextSettingsForProfileChange(repoEnabled, "prof-dev");
+    expect(withProfile).toEqual({
+      isSapRepository: true,
+      defaultProfileId: "prof-dev",
+      autoAttachWorktrees: true,
+    });
+
+    const manualOff = nextSettingsForAutoAttachToggle(withProfile, false);
+    expect(manualOff.autoAttachWorktrees).toBe(false);
+
+    // Switching to another profile preserves explicit autoAttachWorktrees choice.
+    const switched = nextSettingsForProfileChange(manualOff, "prof-qas");
+    expect(switched).toEqual({
+      isSapRepository: true,
+      defaultProfileId: "prof-qas",
+      autoAttachWorktrees: false,
+    });
+
+    const cleared = nextSettingsForProfileChange(withProfile, SAP_PROJECT_PROFILE_NONE);
+    expect(cleared).toEqual({
+      isSapRepository: true,
+      defaultProfileId: null,
+      autoAttachWorktrees: false,
+    });
+  });
+
+  it("detects missing/deleted default profiles and formats option labels", () => {
+    const profiles = [
+      {
+        id: "prof-dev",
+        label: "ERP DEV",
+        system: "DEV",
+        client: "100",
+        baseUrl: "https://sap.example",
+        git: null,
+        verification: "verified" as const,
+        credentialMode: "stored" as const,
+      },
+      {
+        id: "prof-unverified",
+        label: "ERP QAS",
+        system: "QAS",
+        client: "200",
+        baseUrl: "https://sap.example",
+        git: null,
+        verification: "unverified" as const,
+        credentialMode: "stored" as const,
+      },
+    ];
+    expect(isMissingDefaultSapProfile(profiles, "prof-dev")).toBe(false);
+    expect(isMissingDefaultSapProfile(profiles, "prof-deleted")).toBe(true);
+    expect(isMissingDefaultSapProfile(profiles, null)).toBe(false);
+    expect(formatSapProfileOptionLabel(profiles[0]!)).toBe("ERP DEV (DEV/100)");
+    expect(formatSapProfileOptionLabel(profiles[1]!)).toBe("ERP QAS (QAS/200) · не проверен");
   });
 });

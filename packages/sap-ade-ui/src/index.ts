@@ -9,6 +9,18 @@ export { SapBadgeIndicator, type SapBadgeIndicatorProps } from "./shell/SapBadge
 export { SapLogoIcon } from "./core/ui/SapLogoIcon";
 
 export { SapSettingsPage } from "./settings/index";
+export {
+  SAP_PROJECT_PROFILE_NONE,
+  buildSapProjectSettingsPayload,
+  findSelectedSapProfile,
+  formatSapProfileOptionLabel,
+  isMissingDefaultSapProfile,
+  nextSettingsForAutoAttachToggle,
+  nextSettingsForProfileChange,
+  nextSettingsForRepositoryToggle,
+  sapProjectSettingsDraftFrom,
+  type SapProjectSettingsDraft,
+} from "./settings/projectSettingsState";
 export type { SapSettingsPageProps, SapUiNotification } from "./core/laneContracts";
 
 export type { SapApiClient, SapConnectionConfig } from "./core/sapApiClient";
@@ -25,8 +37,13 @@ export type {
   SapCallerContext,
   SapCallerSurface,
   SapContributionId,
+  SapProjectSettings,
+  SapProjectSettingsGetRequest,
+  SapProjectSettingsSetRequest,
   SapServerEvent,
+  SapSettingsSnapshot,
 } from "./core/sapRpcTypes";
+export type { SettingsProfile } from "./core/models";
 export { useSapClient } from "./shell/useSapClient";
 export {
   SapTransportThreadDialog,
