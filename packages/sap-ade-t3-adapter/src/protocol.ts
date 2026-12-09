@@ -126,6 +126,28 @@ export interface SapTaskClosePostToJiraResult {
   readonly url?: string | null | undefined;
 }
 
+export interface SapProjectSettings {
+  readonly projectId: string | null;
+  readonly workspaceRoot: string | null;
+  readonly isSapRepository: boolean;
+  readonly defaultProfileId: string | null;
+  readonly autoAttachWorktrees: boolean;
+  readonly updatedAt: string | null;
+}
+
+export interface SapProjectSettingsGetParams {
+  readonly projectId?: string | undefined;
+  readonly workspaceRoot?: string | undefined;
+}
+
+export interface SapProjectSettingsSetParams {
+  readonly projectId?: string | undefined;
+  readonly workspaceRoot?: string | undefined;
+  readonly isSapRepository: boolean;
+  readonly defaultProfileId?: string | null | undefined;
+  readonly autoAttachWorktrees: boolean;
+}
+
 export type SapAdeEventTopic = SapAdePushTopic;
 
 export type SapAdeWsServerFrame =

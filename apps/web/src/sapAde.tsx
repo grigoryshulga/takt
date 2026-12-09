@@ -391,7 +391,7 @@ export function useSapAdeConnection(
   );
 }
 
-function useSapAdeAvailability(environmentId: EnvironmentId | null): SapAdeAvailability {
+export function useSapAdeAvailability(environmentId: EnvironmentId | null): SapAdeAvailability {
   const result = useAtomValue(
     environmentId === null ? EMPTY_HEALTH_ATOM : sapAdeHealthAtom(environmentId),
   );

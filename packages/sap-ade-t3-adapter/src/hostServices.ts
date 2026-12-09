@@ -29,8 +29,18 @@ export interface SapAdeProjectRecord {
 }
 
 export type SapAdeWorkspaceDomainEvent =
-  | { readonly type: "workspace.changed"; readonly path?: string; readonly threadId?: string }
-  | { readonly type: "workspace.removed"; readonly path?: string; readonly threadId?: string };
+  | {
+      readonly type: "workspace.changed";
+      readonly path?: string;
+      readonly threadId?: string;
+      readonly projectId?: string;
+    }
+  | {
+      readonly type: "workspace.removed";
+      readonly path?: string;
+      readonly threadId?: string;
+      readonly projectId?: string;
+    };
 
 export interface SapAdeHostServicesShape {
   readonly mode: "web" | "desktop";

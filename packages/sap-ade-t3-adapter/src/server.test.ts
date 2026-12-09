@@ -13,6 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { HttpRouter, HttpServer } from "effect/http";
 import type * as NetAddress from "effect/net/NetAddress";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";
@@ -20,8 +21,13 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 import { makeTestTempDir } from "./testing/tempDir.ts";
 
 import { SapAdeHostServices } from "./hostServices.ts";
-import type { SapAdeHostServicesShape, SapAdeThreadRecord } from "./hostServices.ts";
+import type {
+  SapAdeHostServicesShape,
+  SapAdeThreadRecord,
+  SapAdeWorkspaceDomainEvent,
+} from "./hostServices.ts";
 import { getActiveSapAdeMcpBridge } from "./mcpSeam.ts";
+import { canonicalWorkspacePath, workspaceIdForPath } from "./ports/workspaceT3.ts";
 import {
   makeSapAdeHttpLayer,
   SAP_ADE_MCP_INSTRUCTIONS,
@@ -1146,4 +1152,278 @@ describe("SAP ADE v0.5.0 RPC envelopes", () => {
         );
       }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
+
+  it("reads and persists sap.projectSettings with read-only vs operate scope enforcement", async () => {
+    const projectRoot = makeRoot();
+    const readOnlyHost = makeHost({ authenticated: true, canOperate: false, projectRoot });
+    const readOnlyBuilt = makeHandler({ enabled: true, host: readOnlyHost });
+    await readOnlyBuilt.ready();
+
+    const initialGet = await readOnlyBuilt.handler(
+      rpcRequest("sap.projectSettings.get", { params: { projectId: "project-1" } }),
+    );
+    expect(initialGet.status).toBe(200);
+    expect(await initialGet.json()).toEqual({
+      ok: true,
+      data: {
+        projectId: "project-1",
+        workspaceRoot: canonicalWorkspacePath(projectRoot),
+        isSapRepository: false,
+        defaultProfileId: null,
+        autoAttachWorktrees: false,
+        updatedAt: null,
+      },
+    });
+
+    const forbiddenSet = await readOnlyBuilt.handler(
+      rpcRequest("sap.projectSettings.set", {
+        params: {
+          projectId: "project-1",
+          isSapRepository: true,
+          defaultProfileId: "prof-dev",
+          autoAttachWorktrees: true,
+        },
+      }),
+    );
+    expect(forbiddenSet.status).toBe(403);
+
+    const operateHost = makeHost({ authenticated: true, canOperate: true, projectRoot });
+    const operateBuilt = makeHandler({ enabled: true, host: operateHost });
+    await operateBuilt.ready();
+
+    const savedRes = await operateBuilt.handler(
+      rpcRequest("sap.projectSettings.set", {
+        params: {
+          projectId: "project-1",
+          isSapRepository: true,
+          defaultProfileId: "prof-dev",
+          autoAttachWorktrees: true,
+        },
+      }),
+    );
+    expect(savedRes.status).toBe(200);
+    const savedBody = (await savedRes.json()) as { ok: boolean; data: Record<string, unknown> };
+    expect(savedBody.ok).toBe(true);
+    expect(savedBody.data).toMatchObject({
+      projectId: "project-1",
+      workspaceRoot: canonicalWorkspacePath(projectRoot),
+      isSapRepository: true,
+      defaultProfileId: "prof-dev",
+      autoAttachWorktrees: true,
+    });
+
+    const reloaded = makeHandler({ enabled: true, host: operateHost });
+    await reloaded.ready();
+    const afterReload = await reloaded.handler(
+      rpcRequest("sap.projectSettings.get", { params: { workspaceRoot: projectRoot } }),
+    );
+    expect(afterReload.status).toBe(200);
+    expect(await afterReload.json()).toMatchObject({
+      ok: true,
+      data: {
+        projectId: "project-1",
+        isSapRepository: true,
+        defaultProfileId: "prof-dev",
+        autoAttachWorktrees: true,
+      },
+    });
+  });
+
+  it("auto-attaches new worktrees in JS mode, materializes skill, and respects idempotency, detached state, and missing profiles", async () => {
+    const projectRoot = makeRoot();
+    const wtNew = NodePath.join(projectRoot, "wt-auto-new");
+    const wtDetached = NodePath.join(projectRoot, "wt-auto-detached");
+    const wtMissingProfile = NodePath.join(projectRoot, "wt-auto-missing");
+    NodeFS.mkdirSync(wtNew, { recursive: true });
+    NodeFS.mkdirSync(wtDetached, { recursive: true });
+    NodeFS.mkdirSync(wtMissingProfile, { recursive: true });
+
+    const canonicalNew = canonicalWorkspacePath(wtNew);
+    const canonicalDetached = canonicalWorkspacePath(wtDetached);
+    const canonicalMissing = canonicalWorkspacePath(wtMissingProfile);
+    const wsNewId = workspaceIdForPath(canonicalNew);
+    const wsDetachedId = workspaceIdForPath(canonicalDetached);
+    const wsMissingId = workspaceIdForPath(canonicalMissing);
+
+    const threads: SapAdeThreadRecord[] = [
+      {
+        id: "thread-new" as ThreadId,
+        projectId: "project-1" as ProjectId,
+        title: "New WT",
+        branch: "feat/new",
+        worktreePath: canonicalNew,
+        archivedAt: null,
+        deletedAt: null,
+      },
+      {
+        id: "thread-detached" as ThreadId,
+        projectId: "project-1" as ProjectId,
+        title: "Detached WT",
+        branch: "feat/detached",
+        worktreePath: canonicalDetached,
+        archivedAt: null,
+        deletedAt: null,
+      },
+      {
+        id: "thread-missing" as ThreadId,
+        projectId: "project-1" as ProjectId,
+        title: "Missing Profile WT",
+        branch: "feat/missing",
+        worktreePath: canonicalMissing,
+        archivedAt: null,
+        deletedAt: null,
+      },
+    ];
+
+    let emitWorkspaceEvent: ((event: SapAdeWorkspaceDomainEvent) => void) | undefined;
+    const attachCalls: Array<{ readonly workspaceId: string; readonly profileId: string }> = [];
+    const loggedWarnings: Array<string> = [];
+    const validProfiles = new Set(["prof-dev"]);
+    let coreStorage: SapAdeCoreOptions["ports"]["storage"] | undefined;
+
+    const coreFactory: SapAdeCoreFactory = (options) => {
+      coreStorage = options.ports.storage;
+      const originalLog = options.ports.events.log.bind(options.ports.events);
+      options.ports.events.log = (message, meta) => {
+        if (meta?.level === "warn") loggedWarnings.push(message);
+        originalLog(message, meta);
+      };
+      options.ports.ui.handleRpc("sap.attach", async (input) => {
+        const params = (input ?? {}) as { workspaceId?: string; profileId?: string };
+        const focused = await options.ports.workspace.readFocusedContext();
+        if (focused?.workspaceId !== params.workspaceId) {
+          return { error: "Откройте нужное worktree и повторите действие." };
+        }
+        const profileId = String(params.profileId ?? "");
+        if (!validProfiles.has(profileId)) {
+          return { error: "Выберите профиль SAP." };
+        }
+        attachCalls.push({ workspaceId: String(params.workspaceId), profileId });
+        const key = `workspace-${NodeCrypto.createHash("sha256").update(String(params.workspaceId)).digest("hex")}`;
+        await options.ports.storage.set(key, {
+          profile: { id: profileId, system: "S4D", client: "100" },
+          transports: [],
+        });
+        return { data: { workspaceId: params.workspaceId, profile: { id: profileId } } };
+      });
+      options.ports.ui.handleRpc("sap.settingsDetach", async (input) => {
+        const params = (input ?? {}) as { workspaceId?: string };
+        const key = `workspace-${NodeCrypto.createHash("sha256").update(String(params.workspaceId)).digest("hex")}`;
+        const prev = (await options.ports.storage.get<Record<string, unknown>>(key)) ?? {};
+        await options.ports.storage.set(key, { ...prev, detached: true });
+        return { data: { detached: true } };
+      });
+      return {
+        ready: Promise.resolve(),
+        rpcMethods: ["sap.attach", "sap.settingsDetach"],
+        agentMcp: {
+          open: async (worktreeRoot) => ({ path: worktreeRoot, workspaceId: "wt", profile: null }),
+          call: async () => ({ ok: true }),
+          timeoutMs: async () => 50,
+        },
+        dispose: async () => undefined,
+      };
+    };
+
+    const host: SapAdeHostServicesShape = {
+      ...makeHost({ authenticated: true, canOperate: true, projectRoot }),
+      listActiveThreads: () => Effect.succeed(threads),
+      findThread: (id) => Effect.succeed(threads.find((t) => t.id === id) ?? null),
+      subscribeWorkspaceEvents: (listener) => {
+        emitWorkspaceEvent = listener;
+        return Effect.void;
+      },
+    };
+
+    const built = makeHandler({
+      enabled: true,
+      host,
+      core: coreFactory,
+      options: { engine: "js" },
+    });
+    await built.ready();
+
+    // Seed detached state in SQLite for wtDetached before enabling auto-attach.
+    const detachedKey = `workspace-${NodeCrypto.createHash("sha256").update(wsDetachedId).digest("hex")}`;
+    await coreStorage!.set(detachedKey, {
+      profile: { id: "prof-dev", system: "S4D", client: "100" },
+      detached: true,
+    });
+
+    // Enable SAP repository + auto-attach for project-1.
+    const setRes = await built.handler(
+      rpcRequest("sap.projectSettings.set", {
+        params: {
+          projectId: "project-1",
+          isSapRepository: true,
+          defaultProfileId: "prof-dev",
+          autoAttachWorktrees: true,
+        },
+      }),
+    );
+    expect(setRes.status).toBe(200);
+
+    // 1. New unbound worktree -> auto-attaches and materializes sap-worktree skill.
+    emitWorkspaceEvent!({
+      type: "workspace.changed",
+      path: canonicalNew,
+      threadId: "thread-new",
+      projectId: "project-1",
+    });
+    const skillPath = NodePath.join(canonicalNew, ".agents", "skills", "sap-worktree", "SKILL.md");
+    await expect.poll(() => attachCalls.length, { timeout: 3000 }).toBe(1);
+    expect(attachCalls[0]).toEqual({ workspaceId: wsNewId, profileId: "prof-dev" });
+    await expect.poll(() => NodeFS.existsSync(skillPath), { timeout: 3000 }).toBe(true);
+
+    // 2. Second workspace.changed for already-bound worktree -> idempotent (no duplicate attach).
+    emitWorkspaceEvent!({
+      type: "workspace.changed",
+      path: canonicalNew,
+      threadId: "thread-new",
+      projectId: "project-1",
+    });
+
+    // 3. Manually detached worktree (pre-seeded in storage) -> skipped.
+    emitWorkspaceEvent!({
+      type: "workspace.changed",
+      path: canonicalDetached,
+      threadId: "thread-detached",
+      projectId: "project-1",
+    });
+
+    // 4. Detach via sap.settingsDetach RPC -> subsequent workspace.changed does NOT re-attach.
+    const detachRes = await built.handler(
+      rpcRequest("sap.settingsDetach", {
+        params: { workspaceId: wsNewId, profileId: "prof-dev", confirmed: true },
+        caller: {
+          surface: "panel",
+          contributionId: "sap",
+          workspaceId: wsNewId,
+          threadId: "thread-new",
+        },
+      }),
+    );
+    expect(detachRes.status).toBe(200);
+    emitWorkspaceEvent!({
+      type: "workspace.changed",
+      path: canonicalNew,
+      threadId: "thread-new",
+      projectId: "project-1",
+    });
+
+    // 5. Deleted/unavailable profile -> logs warning, does not throw, does not attach.
+    // Polling until this final event settles also drains all skipped auto-attach checks above.
+    validProfiles.clear();
+    emitWorkspaceEvent!({
+      type: "workspace.changed",
+      path: canonicalMissing,
+      threadId: "thread-missing",
+      projectId: "project-1",
+    });
+    await expect
+      .poll(() => loggedWarnings.some((m) => m.includes("auto-attach")), { timeout: 3000 })
+      .toBe(true);
+    expect(attachCalls).toHaveLength(1);
+    expect(wsMissingId.length).toBeGreaterThan(0);
+  });
 });
