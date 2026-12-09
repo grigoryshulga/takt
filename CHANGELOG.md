@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-09 (T3 Code 0.1.15)
+
+### Changed
+
+- Базовый T3 Code обновлён с `v0.1.14` до `v0.1.15` (523 коммита upstream: `Cmd+Enter`/`Ctrl+Enter`, компактная таблица MCP в Settings -> Tools, автоподключение T3 Connect, Read Aloud, детали диска в треде, приоритет системного `agy` из `PATH`, 61 ускорение и 423 исправления).
+- Обновлены базовый тег `v0.1.15`, `pnpm 12.26.0` и изолированный конфиг `scripts/sap-ade/knip.json` в CI.
+
+### Fixed
+
+- Исправлена сборка релиза для **Windows x64** (`scripts/build-desktop-artifact.ts` учитывает верифицированные файлы `resources/server-compile-cache/manifest.json` поверх базового лимита 80 файлов).
+- Исправлена сборка релиза для **macOS arm64** (раннер `macos-26` + Xcode 26+ для `AppleSpeechEngine.swift` и переносимый расчёт контрольных сумм в `.github/workflows/sap-ade-release.yml`).
+
 ## [0.6.1] - 2026-12-08 (T3 Code 0.1.14)
 
 ### Fixed
