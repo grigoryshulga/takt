@@ -3292,6 +3292,54 @@ const countPayloadFiles = Effect.fn("desktopArtifact.countPayloadFiles")(functio
   return count;
 });
 
+const PreparedServerCompileCacheManifest = Schema.Struct({
+  format: Schema.Literal(1),
+  entries: Schema.Array(
+    Schema.Struct({
+      module: Schema.String,
+      file: Schema.String,
+    }),
+  ),
+});
+
+const decodePreparedServerCompileCacheManifest = Schema.decodeUnknownOption(
+  Schema.fromJsonString(PreparedServerCompileCacheManifest),
+);
+
+const countPreparedServerCompileCacheFiles = Effect.fn(
+  "desktopArtifact.countPreparedServerCompileCacheFiles",
+)(function* (resourcesDir: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const cacheDir = path.join(resourcesDir, "server-compile-cache");
+  const manifestRaw = yield* fs
+    .readFileString(path.join(cacheDir, "manifest.json"))
+    .pipe(Effect.orElseSucceed(() => undefined));
+  if (manifestRaw === undefined) return 0;
+
+  const manifest = decodePreparedServerCompileCacheManifest(manifestRaw);
+  if (Option.isNone(manifest) || manifest.value.entries.length === 0) return 0;
+
+  const validFiles = new Set<string>();
+  for (const entry of manifest.value.entries) {
+    if (
+      !/^[a-f0-9]{8}$/.test(entry.file) ||
+      !/^(app|server)\.asar\/apps\/server\/dist\/[^/\\]+\.mjs$/.test(entry.module)
+    ) {
+      return 0;
+    }
+    const stat = yield* fs
+      .stat(path.join(cacheDir, entry.file))
+      .pipe(Effect.orElseSucceed(() => null));
+    if (stat?.type !== "File") {
+      return 0;
+    }
+    validFiles.add(entry.file);
+  }
+
+  return validFiles.size + 1;
+});
+
 export const verifyWindowsPrimaryFffNativeLoad = Effect.fn(
   "desktopArtifact.verifyWindowsPrimaryFffNativeLoad",
 )(function* (input: {
@@ -3599,13 +3647,16 @@ export const validateWindowsPackagedPayload = Effect.fn(
     }
   }
 
+  // Native Windows builds run afterPack to emit resources/server-compile-cache; exclude verified cache entries from the loose-file ceiling.
+  const preparedServerCacheFileCount = yield* countPreparedServerCompileCacheFiles(resourcesDir);
+  const effectiveFileLimit = fileLimit + preparedServerCacheFileCount;
   const fileCount = yield* countPayloadFiles(packagedAppDir);
-  if (fileCount > fileLimit) {
+  if (fileCount > effectiveFileLimit) {
     return yield* new WindowsPackagedPayloadValidationError({
       reason: "file-limit-exceeded",
       packagedAppDir,
       fileCount,
-      fileLimit,
+      fileLimit: effectiveFileLimit,
     });
   }
 
@@ -3617,7 +3668,7 @@ export const validateWindowsPackagedPayload = Effect.fn(
   });
 
   yield* Effect.log(
-    `[desktop-artifact] Validated Windows payload (${String(fileCount)} files, ${String(unpackedFiles.length)} sidecar natives).`,
+    `[desktop-artifact] Validated Windows payload (${String(fileCount)} files, ${String(unpackedFiles.length)} sidecar natives${preparedServerCacheFileCount > 0 ? `, ${String(preparedServerCacheFileCount)} server-compile-cache files` : ""}).`,
   );
   return { packagedAppDir, fileCount, unpackedFiles } as const;
 });

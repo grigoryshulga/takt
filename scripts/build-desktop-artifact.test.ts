@@ -836,6 +836,83 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect(
+    "allows verified server-compile-cache files above the base Windows payload file limit",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
+          const baseline = yield* validateWindowsPackagedPayload({
+            stageDistDir: fixture.stageDistDir,
+            appExecutableName: fixture.appExecutableName,
+            targetArch: "x64",
+            appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+          });
+          const cacheDir = path.join(fixture.packagedAppDir, "resources", "server-compile-cache");
+          yield* fs.makeDirectory(cacheDir, { recursive: true });
+          const entries = [
+            { module: "server.asar/apps/server/dist/binCli-11111111.mjs", file: "01234567" },
+            { module: "server.asar/apps/server/dist/server-22222222.mjs", file: "89abcdef" },
+            { module: "server.asar/apps/server/dist/chunk-33333333.mjs", file: "deadbeef" },
+          ];
+          for (const entry of entries) {
+            yield* fs.writeFileString(path.join(cacheDir, entry.file), "bytecode");
+          }
+          yield* fs.writeFileString(
+            path.join(cacheDir, "manifest.json"),
+            JSON.stringify({ format: 1, runtime: "test", entries }),
+          );
+
+          const withCache = yield* validateWindowsPackagedPayload({
+            stageDistDir: fixture.stageDistDir,
+            appExecutableName: fixture.appExecutableName,
+            targetArch: "x64",
+            appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+            fileLimit: baseline.fileCount,
+          });
+          assert.equal(withCache.fileCount, baseline.fileCount + entries.length + 1);
+
+          yield* fs.writeFileString(path.join(cacheDir, "stray.tmp"), "unexpected");
+          const strayError = yield* validateWindowsPackagedPayload({
+            stageDistDir: fixture.stageDistDir,
+            appExecutableName: fixture.appExecutableName,
+            targetArch: "x64",
+            appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+            fileLimit: baseline.fileCount,
+          }).pipe(Effect.flip);
+          assert.instanceOf(strayError, WindowsPackagedPayloadValidationError);
+          assert.equal(strayError.reason, "file-limit-exceeded");
+          assert.equal(strayError.fileLimit, baseline.fileCount + entries.length + 1);
+        }),
+      ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+  );
+
+  it.effect("stages only the target-arch SAP ADE sidecar binary for Windows x64", () =>
+    Effect.gen(function* () {
+      const config = yield* createBuildConfig(
+        "win",
+        "nsis",
+        "0.6.1",
+        false,
+        false,
+        undefined,
+        undefined,
+        false,
+        "x64",
+      );
+      const extraResources = config.extraResources as ReadonlyArray<{
+        readonly from: string;
+        readonly to: string;
+        readonly filter?: ReadonlyArray<string>;
+      }>;
+      const sapAde = extraResources.find((entry) => entry.to === "sap-ade/bin");
+      assert.isDefined(sapAde);
+      assert.deepStrictEqual(sapAde.filter, ["win32-x64/**/*"]);
+    }),
+  );
+
   it.effect("rejects a sidecar whose extracted server bundle cannot resolve", () =>
     Effect.scoped(
       Effect.gen(function* () {
