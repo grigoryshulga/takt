@@ -88,7 +88,7 @@ jobs:
             arch: x64
             rust_target: x86_64-unknown-linux-gnu
           - label: macOS arm64
-            os: macos-15
+            os: macos-26
             platform: mac
             target: dmg
             arch: arm64
@@ -130,6 +130,34 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libsecret-1-dev pkg-config imagemagick
 
+      - name: Select Xcode 26+
+        if: matrix.platform == 'mac'
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcode_version="$(xcodebuild -version | awk '/^Xcode / { print $2; exit }')"
+          xcode_major="${xcode_version%%.*}"
+          if [[ -z "$xcode_major" || "$xcode_major" -lt 26 ]]; then
+            candidate="$(node -e '
+              const fs = require("node:fs");
+              const matches = fs.readdirSync("/Applications")
+                .map((name) => {
+                  const m = /^Xcode_(\d+)(?:\.(\d+))?(?:\.(\d+))?\.app$/.exec(name);
+                  return m ? { path: `/Applications/${name}`, v: [Number(m[1]), Number(m[2] ?? 0), Number(m[3] ?? 0)] } : null;
+                })
+                .filter((x) => x && x.v[0] >= 26)
+                .sort((a, b) => a.v[0] - b.v[0] || a.v[1] - b.v[1] || a.v[2] - b.v[2]);
+              if (matches.length > 0) console.log(matches[matches.length - 1].path);
+            ')"
+            if [[ -z "$candidate" ]]; then
+              echo "::error::Xcode 26 or later is required to build the Apple Speech helper (active: ${xcode_version:-unknown})."
+              ls -d /Applications/Xcode*.app || true
+              exit 1
+            fi
+            sudo xcode-select -s "$candidate/Contents/Developer"
+          fi
+          xcodebuild -version
+
       # Embed the corporate GitLab Generic Package Registry rolling feed so
       # Linux (AppImage/.deb) and Windows (NSIS) auto-update from gl.sdvor.com.
       - name: Build desktop artifact
@@ -161,11 +189,11 @@ jobs:
           out="SHA256SUMS-${{ matrix.platform }}-${{ matrix.arch }}.txt"
           (
             cd release-artifacts
+            hash_cmd=(shasum -a 256)
             if command -v sha256sum >/dev/null 2>&1; then
-              find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' -printf '%f\n' | sort | xargs -d '\n' sha256sum > "../$out"
-            else
-              find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' -exec basename {} \; | sort | tr '\n' '\0' | xargs -0 shasum -a 256 > "../$out"
+              hash_cmd=(sha256sum)
             fi
+            find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' -exec basename {} \; | sort | tr '\n' '\0' | xargs -0 "${hash_cmd[@]}" > "../$out"
           )
           mv "$out" "release-artifacts/$out"
 
