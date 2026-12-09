@@ -44,13 +44,22 @@ afterEach(() => {
 });
 
 describe("SAP ADE $sap-worktree skill materializer", () => {
-  it("stays in sync with skills/sap-worktree/SKILL.md", () => {
+  it("stays in sync with skills/sap-worktree/SKILL.md and encodes the batch-first policy", () => {
     const sourcePath = NodeURL.fileURLToPath(
       new URL("../skills/sap-worktree/SKILL.md", import.meta.url),
     );
     const sourceMarkdown = NodeFS.readFileSync(sourcePath, "utf8").replace(/\r\n/g, "\n");
     expect(SAP_WORKTREE_SKILL_CONTENT).toBe(sourceMarkdown);
     expect(sourceMarkdown).toContain(SAP_WORKTREE_SKILL_MARKER);
+    expect(SAP_WORKTREE_SKILL_MARKER).toBe("<!-- sap-ade-managed-skill: v3 -->");
+    expect(sourceMarkdown).toContain("Batch-first");
+    expect(sourceMarkdown).toContain("sap_propose_publish_batch");
+    expect(sourceMarkdown).toContain("createTransport");
+    expect(sourceMarkdown).toContain("$NEW_TRANSPORT");
+    expect(sourceMarkdown).toContain("sap_create_transport");
+    expect(sourceMarkdown).toContain("sap_write_class_part");
+    expect(sourceMarkdown).toContain("sap_activate");
+    expect(sourceMarkdown).toContain("Partial resume");
   });
 
   it("materializes SKILL.md in a standard git repo while keeping git status empty and .gitignore untouched", async () => {

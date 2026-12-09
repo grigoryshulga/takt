@@ -61,17 +61,62 @@ describe("SAP ADE fallback MCP tool catalog", () => {
     }
   });
 
-  it("keeps the publish-batch step properties satisfiable", () => {
+  it("keeps the publish-batch step properties satisfiable and documents step-1 transport creation", () => {
     const tool = SAP_ADE_AGENT_TOOLS.find((entry) => entry.name === "sap_propose_publish_batch");
     const schema = tool?.inputSchema as
-      | { properties?: { steps?: { items?: Record<string, unknown> } } }
+      | {
+          properties?: {
+            createTransport?: { required?: string[]; properties?: Record<string, unknown> };
+            transport?: { pattern?: string };
+            steps?: {
+              items?: {
+                required?: string[];
+                properties?: {
+                  name?: unknown;
+                  transport?: { pattern?: string };
+                  localSource?: { properties?: { transport?: { pattern?: string } } };
+                };
+              };
+            };
+          };
+        }
       | undefined;
     const step = schema?.properties?.steps?.items;
     expect(step?.required).toEqual([]);
     expect(step?.properties).toMatchObject({
       name: expect.any(Object),
+      transport: expect.any(Object),
       localSource: expect.any(Object),
     });
+    expect(schema?.properties?.createTransport?.required).toEqual(["text"]);
+    expect(schema?.properties?.createTransport?.properties).toMatchObject({
+      text: expect.any(Object),
+      packageName: expect.any(Object),
+    });
+    const transportPattern = new RegExp(schema?.properties?.transport?.pattern ?? "");
+    expect(transportPattern.test("DEVK900123")).toBe(true);
+    expect(transportPattern.test("$NEW_TRANSPORT")).toBe(true);
+    const stepTransportPattern = new RegExp(step?.properties?.transport?.pattern ?? "");
+    expect(stepTransportPattern.test("$NEW_TRANSPORT")).toBe(true);
+    const localTransportPattern = new RegExp(
+      step?.properties?.localSource?.properties?.transport?.pattern ?? "",
+    );
+    expect(localTransportPattern.test("$NEW_TRANSPORT")).toBe(true);
+
+    expect(tool?.description).toContain("Batch-first");
+    expect(tool?.description).toContain("createTransport");
+    expect(tool?.description).toContain("$NEW_TRANSPORT");
+    expect(tool?.description).toContain("TESTCLASSES");
+    expect(tool?.description).toContain("activation");
+
+    const requestTransport = SAP_ADE_AGENT_TOOLS.find(
+      (entry) => entry.name === "sap_request_transport",
+    );
+    expect(requestTransport?.description).toContain("sap_propose_publish_batch");
+    const operationPropose = SAP_ADE_AGENT_TOOLS.find(
+      (entry) => entry.name === "sap_operation_propose",
+    );
+    expect(operationPropose?.description).toContain("sap_propose_publish_batch");
   });
 
   it("filters tools by role profile and preserves full catalog by default", () => {

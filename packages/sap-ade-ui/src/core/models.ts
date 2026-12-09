@@ -233,6 +233,7 @@ export interface BatchStep {
   readonly name: string;
   readonly state: StepState;
   readonly tier?: number | undefined;
+  readonly subTier?: string | number | undefined;
   readonly tierLabel?: string | undefined;
   readonly target: { readonly type: string; readonly name: string } | null;
   readonly transport: string | null;
@@ -245,6 +246,9 @@ export interface BatchStep {
     | { readonly errorCount: number; readonly lines: readonly number[] }
     | null
     | undefined;
+  readonly deferredTransport?: boolean | undefined;
+  readonly transportPending?: boolean | undefined;
+  readonly resolvedTransport?: string | null | undefined;
   readonly error?: JsonValue | undefined;
   readonly result?: JsonValue | undefined;
 }
@@ -280,6 +284,10 @@ export interface Plan {
   readonly steps?: readonly BatchStep[] | undefined;
   readonly failedStepIndex?: number | null | undefined;
   readonly uncertainStepIndex?: number | null | undefined;
+  readonly createdTransport?: string | null | undefined;
+  readonly createdTask?: string | null | undefined;
+  readonly deferredTransport?: boolean | undefined;
+  readonly transportPending?: boolean | undefined;
   readonly destructiveWarning?: string | undefined;
   readonly canPrepareRemaining?: boolean | undefined;
   readonly scope?: PlanScope | undefined;
@@ -363,6 +371,7 @@ const operationNames: Readonly<Record<string, string>> = {
   sap_delete_class_component: "Удаление метода класса",
   sap_delete_ddic: "Удаление объекта DDIC",
   sap_delete_object: "Удаление объекта репозитория",
+  sap_publish_batch: "Пакетная загрузка в SAP",
 };
 
 const fieldLabels: Readonly<Record<string, string>> = {
@@ -437,12 +446,21 @@ export function asJsonObject(value: JsonValue | undefined): JsonObject | undefin
   return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
 }
 
+export const NEW_TRANSPORT_SENTINEL = "$NEW_TRANSPORT";
+
+export function isNewTransportSentinel(value: string | null | undefined): boolean {
+  return typeof value === "string" && value.trim().toUpperCase() === NEW_TRANSPORT_SENTINEL;
+}
+
 export function batchStepAfter(step: BatchStep, steps: readonly BatchStep[]): string | undefined {
   const indices = [
     ...new Set(
       (step.dependsOn ?? []).flatMap((target) => {
         const index = steps.findIndex(
-          (entry) => entry.target && `${entry.target.type}:${entry.target.name}` === target,
+          (entry) =>
+            (entry.target && `${entry.target.type}:${entry.target.name}` === target) ||
+            (target === `TRKORR:${NEW_TRANSPORT_SENTINEL}` &&
+              entry.name === "sap_create_transport"),
         );
         return index < 0 ? [] : [index + 1];
       }),
@@ -462,17 +480,31 @@ export function batchStepStatus(step: BatchStep, steps: readonly BatchStep[]): s
   if (step.state === "failed_preflight") return "Ошибка проверки";
   if (step.state === "unattempted") return "Не выполнялся";
   if (step.state === "submitted" || step.state === "unknown") return "Сверка CTS";
-  return step.syntaxMode === "deferred_upstream"
-    ? (batchStepAfter(step, steps) ?? "Готов")
-    : "Готов";
+  if (step.syntaxMode === "deferred_upstream") {
+    return batchStepAfter(step, steps) ?? "Готов";
+  }
+  if (step.deferredTransport && step.transportPending && !step.resolvedTransport) {
+    return "Ждёт TRKORR";
+  }
+  return "Готов";
 }
 
 export function batchTransport(plan: Plan): string | undefined {
+  if (
+    typeof plan.createdTransport === "string" &&
+    plan.createdTransport.trim() &&
+    !isNewTransportSentinel(plan.createdTransport)
+  ) {
+    return plan.createdTransport.trim();
+  }
   const summary = asJsonObject(plan.summary);
   const transports = Array.isArray(summary?.transports)
-    ? summary.transports.filter((value): value is string => typeof value === "string")
+    ? summary.transports.filter(
+        (value): value is string =>
+          typeof value === "string" && value.trim().length > 0 && !isNewTransportSentinel(value),
+      )
     : [];
-  return transports.length === 1 ? transports[0] : undefined;
+  return transports.length === 1 ? transports[0]?.trim() : undefined;
 }
 
 export function proposalSummary(plan: Plan): { title?: string; description?: string } {
@@ -683,13 +715,21 @@ export function destructiveImpact(plan: Plan): {
 }
 
 export function planTransport(plan: Plan): string {
+  if (
+    typeof plan.createdTransport === "string" &&
+    plan.createdTransport.trim() &&
+    !isNewTransportSentinel(plan.createdTransport)
+  ) {
+    return plan.createdTransport.trim();
+  }
   const preview = asJsonObject(plan.preview);
   const transport = preview?.transport;
-  return typeof transport === "string" && transport
-    ? transport
-    : plan.name === "sap_create_transport"
-      ? "Новый запрос Workbench"
-      : "-";
+  if (typeof transport === "string" && transport && !isNewTransportSentinel(transport)) {
+    return transport;
+  }
+  return plan.name === "sap_create_transport" || plan.deferredTransport
+    ? "Новый запрос Workbench"
+    : "-";
 }
 
 export function planDescription(plan: Plan): string {

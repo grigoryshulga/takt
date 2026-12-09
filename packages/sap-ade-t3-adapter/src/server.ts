@@ -126,7 +126,7 @@ export const SAP_ADE_MCP_INSTRUCTIONS = [
   "",
   "- Call `sap_task_context` first to confirm the bound SAP profile, system/client, and linked transports.",
   "- Read efficiently: use `sap_outline` or `sap_class_overview` before `sap_read_source`, `sap_table_definition` before `sap_table_data`, and `sap_operations_catalog` before `sap_operation_read` or `sap_operation_propose`.",
-  "- Edit loop: `sap_checkout` -> edit local ABAP file -> `sap_format` (`write: true`) -> `sap_check` -> propose (`sap_request_approval` for a single class method, `sap_propose_local_changes` for full/multi-file local edits, `sap_operation_propose` for one catalog/DDIC write, `sap_propose_publish_batch` for mixed DDIC + source batches).",
+  '- Edit loop (batch-first): `sap_checkout` -> edit local ABAP file -> `sap_format` (`write: true`) -> `sap_check` -> propose. Default to one `sap_propose_publish_batch` approval whenever a task needs a new transport (`createTransport` or step 1 `sap_create_transport` + `"$NEW_TRANSPORT"`) or spans multiple objects/DDIC/class parts/activation; use `sap_request_approval`, `sap_propose_local_changes`, `sap_operation_propose`, or `sap_request_transport` only for isolated single-step proposals.',
   "- Human-confirmed writes (ADR-0003): SAP mutations are never applied directly. After proposing a change or transport, share `[Review in Diff SAP](sap://diff/<id>)` (or `[Open Approvals](sap://worktree/approvals)`) and stop. Do not poll `*_status` in a loop while waiting for developer confirmation.",
   "- Read `.agents/skills/sap-worktree/SKILL.md` (the `sap-worktree` skill) for the full workflow, write-tool selection matrix, ABAP 7.02 rules, and `sap://` deep-link syntax.",
 ].join("\n");

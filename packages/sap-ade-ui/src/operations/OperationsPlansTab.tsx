@@ -616,7 +616,7 @@ export function OperationsPlansTab({
 
                 {selected.state === "partial_stopped" && selected.canPrepareRemaining ? (
                   <SapButton disabled={busy} onClick={prepareRemaining} size="sm" variant="outline">
-                    Подготовить оставшиеся ({remainingSteps})
+                    Повторить с упавшего шага ({remainingSteps})
                   </SapButton>
                 ) : null}
 

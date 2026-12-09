@@ -4,6 +4,8 @@ import { describe, expect, it } from "vite-plus/test";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import { createSapStore } from "../core/sapStore";
 import {
+  batchStepStatus,
+  batchTransport,
   writeDiffDocument,
   type AvailableProfile,
   type BatchStep,
@@ -52,6 +54,7 @@ import {
   argsFileMissing,
   attachmentProfileOptions,
   attachParams,
+  batchPipelineStages,
   batchRecovery,
   buildPackageTreeFromWorkspacePackages,
   collisionEntries,
@@ -326,7 +329,7 @@ describe("batch partial_stopped recovery", () => {
     );
   });
 
-  it("renders the prepare-remaining action with the remaining count", () => {
+  it("renders the partial-resume action with the remaining count", () => {
     const html = renderToStaticMarkup(
       <BatchApprovalCard
         busy={false}
@@ -345,8 +348,240 @@ describe("batch partial_stopped recovery", () => {
         proof={null}
       />,
     );
-    expect(html).toContain("Подготовить оставшиеся (2)");
+    expect(html).toContain("Повторить с упавшего шага (2)");
     expect(html).toContain("Шаг 2");
+  });
+
+  it("renders the full multi-stage batch pipeline with step-1 transport creation and hides $NEW_TRANSPORT", () => {
+    const comprehensivePlan = batchPlan({
+      name: "sap_publish_batch",
+      state: "pending",
+      failedStepIndex: null,
+      canPrepareRemaining: false,
+      deferredTransport: true,
+      transportPending: true,
+      summary: {
+        title: "Новая таблица и класс с тестами",
+        transports: ["$NEW_TRANSPORT"],
+      },
+      steps: [
+        {
+          index: 0,
+          name: "sap_create_transport",
+          state: "pending",
+          tier: 0,
+          subTier: "0a",
+          tierLabel: "Транспортный запрос",
+          target: { type: "TRKORR", name: "$NEW_TRANSPORT" },
+          transport: null,
+          syntaxMode: "verified_at_preflight",
+        },
+        {
+          index: 1,
+          name: "sap_write_ddic",
+          state: "pending",
+          tier: 3,
+          subTier: "3b",
+          tierLabel: "DDIC Таблица",
+          target: { type: "TABL", name: "ZTEST_ORDER" },
+          transport: "$NEW_TRANSPORT",
+          deferredTransport: true,
+          transportPending: true,
+          syntaxMode: "backend_post_write",
+        },
+        {
+          index: 2,
+          name: "sap_write_source",
+          state: "pending",
+          tier: 6,
+          subTier: "6",
+          tierLabel: "Класс",
+          target: { type: "CLAS", name: "ZCL_ORDER" },
+          transport: "$NEW_TRANSPORT",
+          deferredTransport: true,
+          transportPending: true,
+          dependsOn: ["TABL:ZTEST_ORDER"],
+          syntaxMode: "deferred_upstream",
+        },
+        {
+          index: 3,
+          name: "sap_write_class_part",
+          state: "pending",
+          tier: 6,
+          subTier: "6c",
+          tierLabel: "Часть пула класса",
+          target: { type: "CLAS", name: "ZCL_ORDER" },
+          transport: "$NEW_TRANSPORT",
+          deferredTransport: true,
+          transportPending: true,
+          dependsOn: ["CLAS:ZCL_ORDER"],
+          syntaxMode: "deferred_upstream",
+        },
+        {
+          index: 4,
+          name: "sap_activate",
+          state: "pending",
+          tier: 8,
+          subTier: "8",
+          tierLabel: "Активация",
+          target: { type: "FUNC", name: "Z_ORDER_SAVE" },
+          transport: "$NEW_TRANSPORT",
+          deferredTransport: true,
+          transportPending: true,
+          syntaxMode: "verified_at_preflight",
+        },
+      ],
+    });
+
+    const stages = batchPipelineStages(comprehensivePlan);
+    expect(stages.map((stage) => [stage.id, stage.label, stage.count])).toEqual([
+      ["transport", "Шаг 1: Запрос (+ задача)", 1],
+      ["packages_ddic", "Пакеты / DDIC", 1],
+      ["code", "Классы / части / ФМ", 2],
+      ["activation", "Активация", 1],
+    ]);
+    expect(batchTransport(comprehensivePlan)).toBeUndefined();
+    expect(batchStepStatus(comprehensivePlan.steps![1]!, comprehensivePlan.steps!)).toBe(
+      "Ждёт TRKORR",
+    );
+
+    const html = renderToStaticMarkup(
+      <BatchApprovalCard
+        busy={false}
+        checked={false}
+        inspection={null}
+        onCheckedChange={() => {}}
+        onCloseBatch={() => {}}
+        onConfirm={() => {}}
+        onDiff={() => {}}
+        onInspect={() => {}}
+        onOpenTransport={() => {}}
+        onPrepareRemaining={() => {}}
+        onResolve={() => {}}
+        onStartReject={() => {}}
+        plan={comprehensivePlan}
+        profile={devProfile}
+        proof={null}
+      />,
+    );
+
+    expect(html).toContain('data-slot="sap-batch-pipeline"');
+    expect(html).toContain("Шаг 1: Запрос (+ задача)");
+    expect(html).toContain("Пакеты / DDIC");
+    expect(html).toContain("Классы / части / ФМ");
+    expect(html).toContain("Активация");
+    expect(html).toContain("Новый запрос (шаг 1)");
+    expect(html).toContain("DDIC Таблица");
+    expect(html).toContain("Часть пула класса");
+    expect(html).toContain("Ждёт TRKORR");
+    expect(html).not.toContain("$NEW_TRANSPORT");
+  });
+
+  it("displays created TRKORR and task after step 1 and offers partial resume without recreating transport", () => {
+    const stoppedPlan = batchPlan({
+      name: "sap_publish_batch",
+      state: "partial_stopped",
+      failedStepIndex: 2,
+      canPrepareRemaining: true,
+      createdTransport: "DEVK900555",
+      createdTask: "DEVK900556",
+      deferredTransport: true,
+      transportPending: false,
+      summary: {
+        title: "Пакетное развёртывание",
+        transports: [],
+      },
+      steps: [
+        {
+          index: 0,
+          name: "sap_create_transport",
+          state: "confirmed",
+          tier: 0,
+          subTier: "0a",
+          tierLabel: "Транспортный запрос",
+          target: { type: "TRKORR", name: "DEVK900555" },
+          transport: "DEVK900555",
+          syntaxMode: "verified_at_preflight",
+        },
+        {
+          index: 1,
+          name: "sap_write_ddic",
+          state: "confirmed",
+          tier: 3,
+          subTier: "3b",
+          tierLabel: "DDIC Таблица",
+          target: { type: "TABL", name: "ZTEST_ORDER" },
+          transport: "DEVK900555",
+          deferredTransport: true,
+          transportPending: false,
+          resolvedTransport: "DEVK900555",
+          syntaxMode: "backend_post_write",
+        },
+        {
+          index: 2,
+          name: "sap_write_source",
+          state: "failed_preflight",
+          tier: 6,
+          subTier: "6",
+          tierLabel: "Класс",
+          target: { type: "CLAS", name: "ZCL_ORDER" },
+          transport: "DEVK900555",
+          deferredTransport: true,
+          transportPending: false,
+          resolvedTransport: "DEVK900555",
+          syntaxMode: "deferred_upstream",
+          error: { message: "Объект заблокирован другим пользователем." },
+        },
+        {
+          index: 3,
+          name: "sap_activate",
+          state: "unattempted",
+          tier: 8,
+          subTier: "8",
+          tierLabel: "Активация",
+          target: { type: "CLAS", name: "ZCL_ORDER" },
+          transport: "DEVK900555",
+          deferredTransport: true,
+          transportPending: false,
+          resolvedTransport: "DEVK900555",
+          syntaxMode: "verified_at_preflight",
+        },
+      ],
+    });
+
+    const recovery = batchRecovery(stoppedPlan);
+    expect(recovery.createdTransport).toBe("DEVK900555");
+    expect(recovery.createdTask).toBe("DEVK900556");
+    expect(recovery.reusesCreatedTransport).toBe(true);
+    expect(recovery.remaining).toBe(2);
+    expect(batchTransport(stoppedPlan)).toBe("DEVK900555");
+
+    const html = renderToStaticMarkup(
+      <BatchApprovalCard
+        busy={false}
+        checked={false}
+        inspection={null}
+        onCheckedChange={() => {}}
+        onCloseBatch={() => {}}
+        onConfirm={() => {}}
+        onDiff={() => {}}
+        onInspect={() => {}}
+        onOpenTransport={() => {}}
+        onPrepareRemaining={() => {}}
+        onResolve={() => {}}
+        onStartReject={() => {}}
+        plan={stoppedPlan}
+        profile={devProfile}
+        proof={null}
+      />,
+    );
+
+    expect(html).toContain("DEVK900555 · DEVK900556");
+    expect(html).toContain("Объект заблокирован другим пользователем.");
+    expect(html).toContain("без пересоздания запроса");
+    expect(html).toContain("Повторить с упавшего шага (2)");
+    expect(html).toContain('data-stage="transport" data-status="confirmed"');
+    expect(html).toContain('data-stage="code" data-status="failed"');
   });
 });
 
