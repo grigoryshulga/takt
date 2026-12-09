@@ -1076,39 +1076,27 @@ export function WorktreeTransportsTab({
           />
         ) : null}
 
-        <div className="flex shrink-0 items-center justify-between gap-2">
-          <span className="text-2xs text-muted-foreground tabular-nums">
-            {numbers.length ? `Запросов: ${numbers.length}` : ""}
-          </span>
-          <div className="flex items-center gap-1.5">
-            {filter.trim().length >= 2 && !isUnboundNumberQuery ? (
-              <SapButton
-                disabled={action.busy || sapSearch?.loading}
-                onClick={() => void runSapTextSearch(filter)}
-                size="xs"
-                variant="outline"
-              >
-                <SearchIcon aria-hidden />
-                Найти в SAP
-              </SapButton>
-            ) : null}
-            <SapIconButton
-              disabled={action.busy}
-              icon={RefreshCwIcon}
-              label="Обновить запросы SAP"
-              onClick={reload}
-              size="icon-sm"
-            />
+        <div className="flex shrink-0 items-center justify-end gap-1.5">
+          {filter.trim().length >= 2 && !isUnboundNumberQuery ? (
             <SapButton
-              disabled={action.busy}
-              onClick={() => setAddMode("list")}
+              disabled={action.busy || sapSearch?.loading}
+              onClick={() => void runSapTextSearch(filter)}
               size="xs"
               variant="outline"
             >
-              <PlusIcon aria-hidden />
-              Добавить
+              <SearchIcon aria-hidden />
+              Найти в SAP
             </SapButton>
-          </div>
+          ) : null}
+          <SapButton
+            disabled={action.busy}
+            onClick={() => setAddMode("list")}
+            size="xs"
+            variant="outline"
+          >
+            <PlusIcon aria-hidden />
+            Добавить
+          </SapButton>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-0.5">

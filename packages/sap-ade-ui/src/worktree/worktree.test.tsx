@@ -37,8 +37,16 @@ import { ObjectFooterCard } from "./ObjectFooterCard";
 import { createObjectLaunchers } from "./objectLaunchers";
 import { PublishSafetyAlerts } from "./WorktreePublishWizard";
 import { openWorkspaceApprovalDiff } from "./WorktreeApprovalsTab";
+import { WorktreeHeader } from "./WorktreeHeader";
 import { WorktreeObjectsTab } from "./WorktreeObjectsTab";
 import { isTransportNumberQuery, WorktreeTransportsTab } from "./WorktreeTransportsTab";
+import {
+  LOCAL_UNBOUND_PACKAGE_LABEL,
+  buildUnifiedObjectTree,
+  countUnifiedObjects,
+  filterUnifiedObjectTree,
+  inferSapObjectFromPath,
+} from "./unifiedObjectsModel";
 import { attachMountRef, shouldAutoRecoverWorktreeTab } from "./useWorktreeChanges";
 import {
   argsFileMissing,
@@ -1394,5 +1402,396 @@ describe("worktree skeleton & StrictMode mount recovery (#17)", () => {
     expect(transportsFailedHtml).not.toContain("Читаем запросы SAP");
     expect(transportsFailedHtml).toContain("Не удалось прочитать DEVK900123.");
     expect(transportsFailedHtml).toContain("Повторить");
+  });
+});
+
+describe("unified objects tree, sync statuses, and header refresh (#19)", () => {
+  const nav = {
+    openDiff: () => {},
+    openInspector: () => {},
+    openTable: () => {},
+    openHistory: () => {},
+    openObjectDefinition: () => {},
+    openWorktreeTab: () => {},
+    openOperations: () => {},
+    openRepository: () => {},
+    openLocalFile: () => {},
+    openSettings: () => {},
+    insertChatReference: () => {},
+    requestMaximize: () => {},
+    setTaskCloseMode: () => {},
+    refreshShellMetrics: async () => {},
+  };
+  const client = {
+    environmentId: "test",
+    getHealth: async () => ({ ok: true }),
+    subscribeEvents: () => () => {},
+    request: async () => ({}),
+  } as unknown as SapApiClient;
+  const workspace: Workspace = {
+    workspaceId: "ws-unified",
+    profile: { id: "dev", label: "DEV", system: "ERP", client: "100" },
+    transports: ["RD0K900123"],
+  };
+
+  function makeLocalFile(
+    overrides: Partial<SapLocalFileChange> & { readonly path: string },
+  ): SapLocalFileChange {
+    return {
+      object: null,
+      baseTransport: null,
+      baseSha: null,
+      canPrepare: false,
+      label: "HEAD → диск",
+      side: "working",
+      status: "modified",
+      added: 0,
+      deleted: 0,
+      staged: false,
+      unstaged: true,
+      ...overrides,
+    };
+  }
+
+  it("infers SAP object types from ABAP, class parts, DDIC XML, and namespaced filenames", () => {
+    expect(inferSapObjectFromPath("src/zcl_order.clas.abap")).toEqual({
+      type: "CLAS",
+      name: "ZCL_ORDER",
+    });
+    expect(inferSapObjectFromPath("src/zcl_order.clas.locals_imp.abap")).toEqual({
+      type: "CLAS",
+      name: "ZCL_ORDER",
+    });
+    expect(inferSapObjectFromPath("src/zcl_order.clas.testclasses.abap")).toEqual({
+      type: "CLAS",
+      name: "ZCL_ORDER",
+    });
+    expect(inferSapObjectFromPath("src/ztab_order.tabl.xml")).toEqual({
+      type: "TABL",
+      name: "ZTAB_ORDER",
+    });
+    expect(inferSapObjectFromPath("src/ez_order.enqu.xml")).toEqual({
+      type: "ENQU",
+      name: "EZ_ORDER",
+    });
+    expect(inferSapObjectFromPath("src/#scwm#cl_pack.clas.abap")).toEqual({
+      type: "CLAS",
+      name: "/SCWM/CL_PACK",
+    });
+    expect(inferSapObjectFromPath("README.md")).toBeNull();
+  });
+
+  it("merges local files into SAP packages and synthetic local group with DEV/local statuses and +N/-M stats", () => {
+    const groups = buildUnifiedObjectTree({
+      packages: [
+        {
+          name: "ZCLEAN",
+          type: "DEVC",
+          transport: "RD0K900123",
+          children: [{ name: "ZCL_CLEAN", type: "CLAS", transport: "RD0K900123" }],
+        },
+        {
+          name: "ZORDER",
+          type: "DEVC",
+          transport: "RD0K900123",
+          children: [
+            { name: "ZCL_ORDER", type: "CLAS", transport: "RD0K900123" },
+            { name: "ZCL_HELPER", type: "CLAS", transport: "RD0K900123" },
+          ],
+        },
+      ],
+      objectChanges: {
+        "CLASS:ZCL_ORDER": { state: "uncommitted", kind: "modified" },
+      },
+      localList: {
+        files: [
+          makeLocalFile({
+            path: "src/zcl_order.clas.abap",
+            object: "CLASS:ZCL_ORDER",
+            baseTransport: "RD0K900123",
+            canPrepare: true,
+            status: "modified",
+            added: 12,
+            deleted: 4,
+          }),
+        ],
+        other: {
+          files: [
+            makeLocalFile({
+              path: "src/zcl_order.clas.testclasses.abap",
+              object: null,
+              status: "added",
+              added: 30,
+              deleted: 0,
+            }),
+            makeLocalFile({
+              path: "src/ztab_new.tabl.xml",
+              object: null,
+              status: "added",
+              added: 45,
+              deleted: 0,
+            }),
+            makeLocalFile({
+              path: "src/ez_lock.enqu.xml",
+              object: null,
+              status: "deleted",
+              added: 0,
+              deleted: 18,
+            }),
+          ],
+          offset: 0,
+          pageSize: 20,
+          total: 3,
+        },
+        committed: {
+          files: [
+            makeLocalFile({
+              path: "src/zcl_helper.clas.abap",
+              object: "CLASS:ZCL_HELPER",
+              baseTransport: "RD0K900123",
+              publication: "published",
+              status: "unchanged",
+              added: 0,
+              deleted: 0,
+            }),
+          ],
+          offset: 0,
+          pageSize: 20,
+          total: 1,
+        },
+        offset: 0,
+        pageSize: 20,
+        total: 1,
+        hasUncommitted: true,
+        uncommittedCount: 4,
+        enabled: true,
+        attempts: {},
+        classes: {},
+        sourceAttempts: {},
+        sources: {},
+      },
+    });
+
+    // Groups with edits sort above clean groups; synthetic local group comes first among active groups.
+    expect(groups.map((group) => group.name)).toEqual([
+      LOCAL_UNBOUND_PACKAGE_LABEL,
+      "ZORDER",
+      "ZCLEAN",
+    ]);
+
+    const localGroup = groups[0]!;
+    expect(localGroup.objects.map((item) => item.name)).toEqual(["EZ_LOCK", "ZTAB_NEW"]);
+    expect(localGroup.objects[0]).toMatchObject({
+      code: "ENQU",
+      changeKind: "deleted",
+      syncStatus: "local",
+      diffStats: { added: 0, deleted: 18 },
+    });
+    expect(localGroup.objects[1]).toMatchObject({
+      code: "TABL",
+      changeKind: "added",
+      syncStatus: "local",
+      diffStats: { added: 45, deleted: 0 },
+    });
+
+    const orderGroup = groups[1]!;
+    // Edited ZCL_ORDER floats above untouched ZCL_HELPER inside ZORDER.
+    expect(orderGroup.objects.map((item) => item.name)).toEqual(["ZCL_ORDER", "ZCL_HELPER"]);
+    expect(orderGroup.objects[0]).toMatchObject({
+      syncStatus: "dev_and_local",
+      changeKind: "modified",
+      transport: "RD0K900123",
+      diffStats: { added: 42, deleted: 4 },
+    });
+    expect(orderGroup.objects[0]?.files.map((file) => file.syncStatus)).toEqual([
+      "dev_and_local",
+      "local",
+    ]);
+    expect(orderGroup.objects[1]).toMatchObject({
+      syncStatus: "in_dev",
+      changeKind: null,
+      transport: "RD0K900123",
+    });
+
+    expect(countUnifiedObjects(groups)).toMatchObject({
+      totalObjects: 5,
+      changedObjects: 3,
+    });
+
+    const onlyChanged = filterUnifiedObjectTree(groups, { query: "", onlyChanged: true });
+    expect(countUnifiedObjects(onlyChanged).totalObjects).toBe(3);
+    expect(onlyChanged.map((group) => group.name)).toEqual([LOCAL_UNBOUND_PACKAGE_LABEL, "ZORDER"]);
+  });
+
+  it("renders unified WorktreeObjectsTab without duplicate count or refresh row, and expands files in onlyChanged mode", () => {
+    const data = {
+      collisions: [],
+      hierarchyIncomplete: false,
+      objectChanges: {
+        "CLASS:ZCL_ORDER": { state: "uncommitted" as const, kind: "modified" as const },
+      },
+      localList: {
+        files: [
+          makeLocalFile({
+            path: "src/zcl_order.clas.abap",
+            object: "CLASS:ZCL_ORDER",
+            baseTransport: "RD0K900123",
+            canPrepare: true,
+            status: "modified",
+            added: 7,
+            deleted: 2,
+          }),
+        ],
+        other: {
+          files: [
+            makeLocalFile({
+              path: "src/ztab_new.tabl.xml",
+              status: "added",
+              added: 19,
+              deleted: 0,
+            }),
+          ],
+          offset: 0,
+          pageSize: 20,
+          total: 1,
+        },
+        committed: { files: [], offset: 0, pageSize: 20, total: 0 },
+        offset: 0,
+        pageSize: 20,
+        total: 1,
+        hasUncommitted: true,
+        uncommittedCount: 2,
+        enabled: true,
+        attempts: {},
+        classes: {},
+        sourceAttempts: {},
+        sources: {},
+      },
+      packageFailures: [],
+      packageTransport: { ZORDER: "RD0K900123" },
+      packages: [
+        {
+          name: "ZORDER",
+          type: "DEVC",
+          transport: "RD0K900123",
+          children: [
+            { name: "ZCL_ORDER", type: "CLAS", transport: "RD0K900123" },
+            { name: "ZCL_CLEAN", type: "CLAS", transport: "RD0K900123" },
+          ],
+        },
+      ],
+      packagesError: "",
+      packagesIncomplete: false,
+      refreshCollisions: async () => {},
+      refreshLocalList: async () => {},
+      refreshObjectChanges: async () => {},
+      refreshPackages: async () => {},
+      refreshTransports: async () => {},
+      transports: [
+        {
+          number: "RD0K900123",
+          status: "D" as const,
+          text: "Unified tree test",
+          objects: [{ type: "CLAS", name: "ZCL_ORDER" }],
+          offset: 0,
+          total: 1,
+          pageSize: 30,
+        },
+      ],
+      transportsError: "",
+    };
+
+    const allHtml = renderToStaticMarkup(
+      <WorktreeObjectsTab
+        client={client}
+        data={data}
+        filter=""
+        nav={nav}
+        onlyChanged={false}
+        workspace={workspace}
+        workspaceId="ws-unified"
+      />,
+    );
+    // No duplicate "Объектов: N" counter and no "Найдено X из Y" without active search.
+    expect(allHtml).not.toContain("Объектов:");
+    expect(allHtml).not.toContain("Найдено ");
+    expect(allHtml).toContain("Только с правками");
+    expect(allHtml).toContain("Откатить…");
+    expect(allHtml).toContain("К загрузке");
+    expect(allHtml).toContain("В DEV + локально");
+    expect(allHtml).toContain("В DEV");
+    expect(allHtml).toContain("Локально");
+    expect(allHtml).toContain("RD0K900123");
+    expect(allHtml).toContain("+7");
+    expect(allHtml).toContain("-2");
+    expect(allHtml).toContain("+19");
+
+    // Active search displays "Найдено X из Y".
+    const searchHtml = renderToStaticMarkup(
+      <WorktreeObjectsTab
+        client={client}
+        data={data}
+        filter="ZTAB_NEW"
+        nav={nav}
+        onlyChanged={false}
+        workspace={workspace}
+        workspaceId="ws-unified"
+      />,
+    );
+    expect(searchHtml).toContain("Найдено 1 из 3");
+
+    // onlyChanged mode hides clean DEV objects and expands modified file rows.
+    const onlyChangedHtml = renderToStaticMarkup(
+      <WorktreeObjectsTab
+        client={client}
+        data={data}
+        filter=""
+        nav={nav}
+        onlyChanged={true}
+        workspace={workspace}
+        workspaceId="ws-unified"
+      />,
+    );
+    expect(onlyChangedHtml).toContain("zcl_order.clas.abap");
+    expect(onlyChangedHtml).toContain("ztab_new.tabl.xml");
+    expect(onlyChangedHtml).not.toContain("ZCL_CLEAN");
+  });
+
+  it("places the refresh button in the WorktreeHeader tab row and keeps activeTab='local' backwards-compatible", () => {
+    const headerHtml = renderToStaticMarkup(
+      <WorktreeHeader
+        activeTab="objects"
+        counts={{ objects: 5, transports: 1, local: 2, approvals: 0 }}
+        filter=""
+        onCloseTask={() => {}}
+        onFilterChange={() => {}}
+        onOpenHistory={() => {}}
+        onRefresh={() => {}}
+        onTabChange={() => {}}
+      />,
+    );
+    expect(headerHtml).toContain("Объекты");
+    expect(headerHtml).toContain("Запросы");
+    expect(headerHtml).toContain("Подтверждения");
+    expect(headerHtml).toContain("Обновить объекты и локальные правки");
+    expect(headerHtml).not.toContain("Локальные правки");
+
+    const localCompatHtml = renderToStaticMarkup(
+      <SapWorktreePane
+        activeTab="local"
+        attachable={null}
+        client={client}
+        nav={nav}
+        objectFilter=""
+        taskCloseMode={null}
+        visible={true}
+        workspace={workspace}
+        workspaceId="ws-compat"
+      />,
+    );
+    expect(localCompatHtml).not.toContain("Все объекты");
+    expect(localCompatHtml).not.toContain("Локальные правки");
+    expect(localCompatHtml).toContain('aria-pressed="true"');
+    expect(localCompatHtml).toContain("Только с правками");
   });
 });

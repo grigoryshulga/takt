@@ -14,6 +14,7 @@ import {
 import type { SapLaneNavigation } from "../core/laneContracts";
 import { classifyFmActionError, fmActionGating } from "./FmDiagnosticsPane";
 import { SapInspectorPane } from "./SapInspectorPane";
+import { WhereUsedPane, whereUsedEntryLabel } from "./WhereUsedPane";
 
 function stubClient(): SapApiClient {
   const request = () => Promise.reject(new Error("RPC is unavailable in the render test"));
@@ -309,7 +310,7 @@ describe("inspector lane", () => {
     expect(classifyFmActionError(new Error("plain"))).toBe("none");
   });
 
-  it("flattens where-used hits into one entry per snippet", () => {
+  it("flattens where-used hits into one entry per snippet and falls back to include/name when objectName is empty", () => {
     const entries = whereUsedEntries({
       hits: [
         {
@@ -322,11 +323,55 @@ describe("inspector lane", () => {
             { snippet: "SELECT SINGLE", lineNumber: 20, snippetStartLine: 19 },
           ],
         },
+        {
+          objectType: "INCL",
+          objectName: "",
+          include: "%_CABAP",
+          snippets: [{ snippet: "TYPES ty_x TYPE i.", lineNumber: 211, snippetStartLine: 210 }],
+        },
+        {
+          objectType: "PROG",
+          objectName: null,
+          name: "RS_FALLBACK_PROG",
+          include: "",
+          snippets: [{ snippet: "CALL METHOD zcl=>run.", lineNumber: 42, snippetStartLine: 41 }],
+        },
       ],
     });
-    expect(entries).toHaveLength(2);
+    expect(entries).toHaveLength(4);
     expect(entries[0]?.line).toBe(7);
     expect(entries[1]?.objectName).toBe("ZORDER_PROG");
+    expect(entries[2]?.objectName).toBe("%_CABAP");
+    expect(entries[3]?.objectName).toBe("RS_FALLBACK_PROG");
+    expect(whereUsedEntryLabel({ objectName: "", include: "%_CABAP" })).toBe("%_CABAP");
+    expect(whereUsedEntryLabel({ objectName: " ", include: "", name: "ZFALLBACK" })).toBe(
+      "ZFALLBACK",
+    );
+
+    const html = renderToStaticMarkup(
+      <WhereUsedPane
+        client={stubClient()}
+        document={{
+          viewKind: "whereUsed",
+          objectType: "CLAS",
+          objectName: "ZCL_DEMO",
+          whereUsed: {
+            hits: [
+              {
+                objectType: "INCL",
+                objectName: "",
+                include: "%_CABAP",
+                snippets: [{ snippet: "DATA lv_x TYPE i.", lineNumber: 211 }],
+              },
+            ],
+          },
+        }}
+        reloadToken={0}
+        workspaceId="ws-1"
+      />,
+    );
+    expect(html).toContain("%_CABAP");
+    expect(html).toContain(":211");
   });
 
   it("normalizes core inspector documents (kind/fm) and ABAP Unit object types", () => {

@@ -27,7 +27,11 @@ export interface SapLaneNavigation {
   readonly backLabel?: string | undefined;
   openHistory(target: { readonly type: string; readonly name: string }): void;
   openObjectDefinition(target: { readonly type: string; readonly name: string }): void;
-  openWorktreeTab(tab: MainTab, filterObject?: string | undefined): void;
+  openWorktreeTab(
+    tab: MainTab,
+    filterObject?: string | undefined,
+    opts?: { readonly onlyChanged?: boolean | undefined },
+  ): void;
   openOperations(tab?: OperationsTab | undefined): void;
   openRepository(initialQuery?: string | undefined): void;
   openLocalFile(relativePath: string, line?: number | undefined): void;
@@ -54,6 +58,8 @@ export interface SapLaneCommonProps {
 export interface SapWorktreePaneProps extends SapLaneCommonProps {
   readonly activeTab: MainTab;
   readonly objectFilter: string;
+  readonly onlyChanged?: boolean | undefined;
+  readonly onOnlyChangedChange?: ((value: boolean) => void) | undefined;
   readonly taskCloseMode: "close" | "history" | null;
 }
 

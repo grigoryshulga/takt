@@ -29,6 +29,7 @@ export interface SapNavEntry {
   readonly surface: SapSurfaceMode;
   readonly worktreeTab: MainTab;
   readonly worktreeObjectFilter: string;
+  readonly worktreeOnlyChanged?: boolean | undefined;
   readonly label: string;
 }
 
@@ -37,6 +38,7 @@ export type RequestChannel =
   | "packages"
   | "transports"
   | "local"
+  | "localList"
   | "approvals"
   | "collisions"
   | "operations"
@@ -131,6 +133,7 @@ export interface WorkspaceSapSlice {
   readonly navStack: readonly SapNavEntry[];
   readonly worktreeTab: MainTab;
   readonly worktreeObjectFilter: string;
+  readonly worktreeOnlyChanged: boolean;
   readonly operationsInitialTab: OperationsTab;
   readonly repositoryInitialQuery: string;
   readonly repositoryState: SapRepositoryWorkspaceState;
@@ -177,7 +180,13 @@ export interface SapStoreState {
     channel?: RequestChannel | undefined,
   ): Promise<void>;
   setSurface(workspaceId: string, surface: SapSurfaceMode): void;
-  navigateWorktreeTab(workspaceId: string, tab: MainTab, objectFilter?: string | undefined): void;
+  navigateWorktreeTab(
+    workspaceId: string,
+    tab: MainTab,
+    objectFilter?: string | undefined,
+    opts?: { readonly onlyChanged?: boolean | undefined },
+  ): void;
+  setWorktreeOnlyChanged(workspaceId: string, onlyChanged: boolean): void;
   navigateOperations(workspaceId: string, tab?: OperationsTab | undefined): void;
   navigateRepository(
     workspaceId: string,
@@ -244,6 +253,7 @@ function emptySlice(workspaceId: string): WorkspaceSapSlice {
     navStack: [],
     worktreeTab: "objects",
     worktreeObjectFilter: "",
+    worktreeOnlyChanged: false,
     operationsInitialTab: "catalog",
     repositoryInitialQuery: "",
     repositoryState: emptyRepositoryState(),
@@ -440,11 +450,10 @@ const MAX_NAV_STACK = 16;
 function worktreeTabLabel(tab: MainTab): string {
   switch (tab) {
     case "objects":
+    case "local":
       return "Объекты";
     case "transports":
       return "Запросы";
-    case "local":
-      return "Локальные правки";
     case "approvals":
       return "Подтверждения";
     default:
@@ -478,6 +487,7 @@ export function navEntryForSlice(slice: WorkspaceSapSlice): SapNavEntry {
     surface: slice.activeSurface,
     worktreeTab: slice.worktreeTab,
     worktreeObjectFilter: slice.worktreeObjectFilter,
+    worktreeOnlyChanged: slice.worktreeOnlyChanged,
     label,
   };
 }
@@ -489,6 +499,7 @@ function pushNavEntry(stack: readonly SapNavEntry[], entry: SapNavEntry): readon
     top.surface === entry.surface &&
     top.worktreeTab === entry.worktreeTab &&
     top.worktreeObjectFilter === entry.worktreeObjectFilter &&
+    top.worktreeOnlyChanged === entry.worktreeOnlyChanged &&
     top.label === entry.label
   ) {
     return stack;
@@ -655,14 +666,32 @@ export function createSapStore() {
         }));
       },
 
-      navigateWorktreeTab(workspaceId, tab, objectFilter) {
-        updateSlice(workspaceId, (slice) => ({
-          ...slice,
-          activeSurface: "worktree",
-          navStack: [],
-          worktreeTab: tab,
-          ...(objectFilter !== undefined ? { worktreeObjectFilter: objectFilter } : {}),
-        }));
+      navigateWorktreeTab(workspaceId, tab, objectFilter, opts) {
+        const resolvedTab: MainTab = tab === "local" ? "objects" : tab;
+        updateSlice(workspaceId, (slice) => {
+          const nextOnlyChanged =
+            tab === "local"
+              ? true
+              : opts?.onlyChanged !== undefined
+                ? opts.onlyChanged
+                : slice.worktreeOnlyChanged;
+          return {
+            ...slice,
+            activeSurface: "worktree",
+            navStack: [],
+            worktreeTab: resolvedTab,
+            worktreeOnlyChanged: nextOnlyChanged,
+            ...(objectFilter !== undefined ? { worktreeObjectFilter: objectFilter } : {}),
+          };
+        });
+      },
+
+      setWorktreeOnlyChanged(workspaceId, onlyChanged) {
+        updateSlice(workspaceId, (slice) =>
+          slice.worktreeOnlyChanged === onlyChanged
+            ? slice
+            : { ...slice, worktreeOnlyChanged: onlyChanged },
+        );
       },
 
       navigateOperations(workspaceId, tab) {
@@ -754,6 +783,7 @@ export function createSapStore() {
             activeSurface: previous.surface,
             worktreeTab: previous.worktreeTab,
             worktreeObjectFilter: previous.worktreeObjectFilter,
+            worktreeOnlyChanged: previous.worktreeOnlyChanged ?? false,
             navStack: slice.navStack.slice(0, -1),
             ...(leavingHistory ? { historyTarget: null } : {}),
           };
@@ -780,6 +810,7 @@ export function createSapStore() {
                 activeSurface: previous.surface,
                 worktreeTab: previous.worktreeTab,
                 worktreeObjectFilter: previous.worktreeObjectFilter,
+                worktreeOnlyChanged: previous.worktreeOnlyChanged ?? false,
                 navStack: slice.navStack.slice(0, -1),
                 historyTarget: null,
               };

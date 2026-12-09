@@ -1,5 +1,5 @@
 import { RefreshCwIcon } from "lucide-react";
-import type { ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 import type { MainTab } from "../core/models";
 import type { SapWorktreePaneProps } from "../core/laneContracts";
 import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
@@ -7,12 +7,11 @@ import { SapButton } from "../core/ui/SapButton";
 import { SapLogoIcon } from "../core/ui/SapLogoIcon";
 import { CollisionRadarBanner } from "./CollisionRadarBanner";
 import { TaskCloseModal } from "./TaskCloseModal";
+import { buildUnifiedObjectTree, countUnifiedObjects } from "./unifiedObjectsModel";
 import { useWorktreeData } from "./useWorktreeChanges";
-import { packageObjects } from "./worktreeHelpers";
 import { WorktreeApprovalsTab } from "./WorktreeApprovalsTab";
 import { WorktreeAttachmentCard } from "./WorktreeAttachmentCard";
 import { WorktreeHeader } from "./WorktreeHeader";
-import { WorktreeLocalTab } from "./WorktreeLocalTab";
 import { WorktreeObjectsTab } from "./WorktreeObjectsTab";
 import { WorktreeTransportsTab } from "./WorktreeTransportsTab";
 
@@ -25,11 +24,27 @@ function SapWorktreeContent({
   visible,
   activeTab,
   objectFilter,
+  onlyChanged,
+  onOnlyChangedChange,
   taskCloseMode,
 }: SapWorktreePaneProps): ReactElement {
   const slice = useSapStore((state) => selectWorkspaceSlice(state, workspaceId));
+  const [approvalsRefreshNonce, setApprovalsRefreshNonce] = useState(0);
+  const [localOnlyChanged, setLocalOnlyChanged] = useState(activeTab === "local");
+  const effectiveTab: MainTab = activeTab === "local" ? "objects" : activeTab;
+  const effectiveOnlyChanged = activeTab === "local" ? true : (onlyChanged ?? localOnlyChanged);
+
+  const handleOnlyChangedChange = (value: boolean) => {
+    if (activeTab === "local") {
+      nav.openWorktreeTab("objects", objectFilter, { onlyChanged: value });
+      return;
+    }
+    if (onOnlyChangedChange) onOnlyChangedChange(value);
+    else setLocalOnlyChanged(value);
+  };
+
   const data = useWorktreeData({
-    activeTab,
+    activeTab: effectiveTab,
     client,
     visible,
     workspace,
@@ -77,10 +92,14 @@ function SapWorktreeContent({
     );
   }
 
-  const objects = data.packages ? packageObjects(data.packages) : [];
-  const changedFiles = Object.values(data.objectChanges).filter(
-    (change) => change.state === "uncommitted",
-  ).length;
+  const unifiedGroups = buildUnifiedObjectTree({
+    packages: data.packages,
+    packageTransport: data.packageTransport,
+    objectChanges: data.objectChanges,
+    localList: data.localList,
+    baselines: workspace.baselines,
+  });
+  const unifiedCounts = countUnifiedObjects(unifiedGroups);
   const agentRequests = workspace.agentRequests ?? [];
   const creationDeduplicated =
     workspace.transportCreation &&
@@ -91,22 +110,32 @@ function SapWorktreeContent({
     (slice?.unresolvedPlans.length ?? 0) +
     (slice?.orphanedRecoveryPlans.filter((plan) => plan.orphaned).length ?? 0);
 
+  const handleRefresh = () => {
+    switch (effectiveTab) {
+      case "transports":
+        void data.refreshTransports();
+        void data.refreshPackages();
+        void data.refreshObjectChanges();
+        break;
+      case "approvals":
+        setApprovalsRefreshNonce((current) => current + 1);
+        void nav.refreshShellMetrics();
+        break;
+      case "objects":
+      default:
+        void data.refreshPackages();
+        void data.refreshObjectChanges();
+        void data.refreshLocalList?.({ force: true });
+        void data.refreshCollisions();
+        break;
+    }
+  };
+
   const renderTab = (tab: MainTab): ReactElement => {
     switch (tab) {
       case "transports":
         return (
           <WorktreeTransportsTab
-            client={client}
-            data={data}
-            filter={objectFilter}
-            nav={nav}
-            workspace={workspace}
-            workspaceId={workspaceId}
-          />
-        );
-      case "local":
-        return (
-          <WorktreeLocalTab
             client={client}
             data={data}
             filter={objectFilter}
@@ -122,11 +151,13 @@ function SapWorktreeContent({
             data={data}
             filter={objectFilter}
             nav={nav}
+            refreshNonce={approvalsRefreshNonce}
             workspace={workspace}
             workspaceId={workspaceId}
           />
         );
       case "objects":
+      case "local":
       default:
         return (
           <WorktreeObjectsTab
@@ -134,6 +165,8 @@ function SapWorktreeContent({
             data={data}
             filter={objectFilter}
             nav={nav}
+            onOnlyChangedChange={handleOnlyChangedChange}
+            onlyChanged={effectiveOnlyChanged}
             workspace={workspace}
             workspaceId={workspaceId}
           />
@@ -141,73 +174,26 @@ function SapWorktreeContent({
     }
   };
 
-  const showObjectsSubBar =
-    (activeTab === "objects" || activeTab === "local") &&
-    (changedFiles > 0 || activeTab === "local");
-
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col bg-background text-foreground">
       <WorktreeHeader
-        activeTab={activeTab}
+        activeTab={effectiveTab}
         counts={{
-          objects: objects.length,
+          objects: unifiedCounts.totalObjects,
           transports: workspace.transports.length,
-          local: changedFiles,
+          local: unifiedCounts.changedObjects,
           approvals,
         }}
         filter={objectFilter}
         onCloseTask={() => nav.setTaskCloseMode("close")}
-        onFilterChange={(value) => nav.openWorktreeTab(activeTab, value)}
+        onFilterChange={(value) => nav.openWorktreeTab(effectiveTab, value)}
         onOpenHistory={() => nav.setTaskCloseMode("history")}
+        onRefresh={handleRefresh}
         onTabChange={(tab) => nav.openWorktreeTab(tab, "")}
       />
       <CollisionRadarBanner collisions={data.collisions} />
-      {showObjectsSubBar ? (
-        <div
-          aria-label="Режим вкладки Объекты"
-          className="flex shrink-0 items-center justify-between gap-2 border-border/50 border-b bg-muted/20 px-3.5 py-1.5"
-          role="tablist"
-        >
-          <div className="inline-flex min-w-0 items-center gap-0.5 rounded-md bg-input/40 p-0.5">
-            <button
-              aria-selected={activeTab === "objects"}
-              className={`inline-flex h-5.5 cursor-pointer items-center gap-1 rounded px-2 font-medium text-2xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
-                activeTab === "objects"
-                  ? "bg-background text-foreground shadow-xs/10 dark:bg-input/72"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-              onClick={() => nav.openWorktreeTab("objects", "")}
-              role="tab"
-              type="button"
-            >
-              <span>Все объекты</span>
-              {objects.length > 0 ? (
-                <span className="text-muted-foreground tabular-nums">{objects.length}</span>
-              ) : null}
-            </button>
-            <button
-              aria-selected={activeTab === "local"}
-              className={`inline-flex h-5.5 cursor-pointer items-center gap-1 rounded px-2 font-medium text-2xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
-                activeTab === "local"
-                  ? "bg-background text-foreground shadow-xs/10 dark:bg-input/72"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-              onClick={() => nav.openWorktreeTab("local", "")}
-              role="tab"
-              type="button"
-            >
-              <span>Локальные правки</span>
-              {changedFiles > 0 ? (
-                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-warning/16 px-1 text-3xs text-warning-foreground tabular-nums">
-                  {changedFiles}
-                </span>
-              ) : null}
-            </button>
-          </div>
-        </div>
-      ) : null}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {renderTab(activeTab)}
+        {renderTab(effectiveTab)}
       </div>
       <TaskCloseModal
         client={client}

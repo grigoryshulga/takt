@@ -75,6 +75,7 @@ async function loadWhereUsed(
     hits: (Array.isArray(data.hits) ? data.hits : []).map((hit) => ({
       objectType: hit.objectType ?? null,
       objectName: hit.objectName ?? null,
+      name: (hit as { readonly name?: string | null }).name ?? null,
       include: hit.include ?? null,
       evidenceStatus: hit.evidenceStatus ?? null,
       sourceReadError: hit.sourceReadError ?? null,
@@ -94,8 +95,21 @@ async function loadWhereUsed(
   };
 }
 
+export function whereUsedEntryLabel(
+  entry: Pick<WhereUsedEntry, "objectName" | "include"> & {
+    readonly name?: string | null | undefined;
+  },
+): string {
+  const objectName = entry.objectName.trim();
+  if (objectName) return objectName;
+  const include = entry.include.trim();
+  if (include) return include;
+  const fallbackName = typeof entry.name === "string" ? entry.name.trim() : "";
+  return fallbackName;
+}
+
 function entryKey(entry: WhereUsedEntry): string {
-  return `${entry.objectType}:${entry.objectName}:${entry.include}:${String(entry.line ?? 0)}`;
+  return `${entry.objectType}:${whereUsedEntryLabel(entry)}:${entry.include}:${String(entry.line ?? 0)}`;
 }
 
 export function WhereUsedPane({ workspaceId, client, document, reloadToken }: WhereUsedPaneProps) {
@@ -217,8 +231,9 @@ function WhereUsedBody({
   const lines = selected?.snippet ? snippetLines(selected.snippet, selected.line) : [];
 
   const copyForAgent = async (entry: WhereUsedEntry) => {
+    const targetName = whereUsedEntryLabel(entry);
     const text = [
-      `Использование ${objectName} в ${entry.objectName}:${entry.line ?? "?"}`,
+      `Использование ${objectName} в ${targetName}:${entry.line ?? "?"}`,
       ...(entry.evidenceStatus ? [`Доказательство: ${entry.evidenceStatus}`] : []),
       ...(entry.sourceReadError ? [`Ошибка чтения: ${entry.sourceReadError}`] : []),
       ...(entry.snippet
@@ -230,13 +245,18 @@ function WhereUsedBody({
 
   const openInEditor = async (entry: WhereUsedEntry) => {
     if (busy) return;
+    const targetName = whereUsedEntryLabel(entry);
+    if (!targetName) return;
     actionController.current?.abort();
     const controller = new AbortController();
     actionController.current = controller;
     setBusy(true);
     setActionError("");
     try {
-      const object = { type: objectTypeCode(entry.objectType), name: entry.objectName };
+      const object = {
+        type: objectTypeCode(entry.objectType || (entry.include ? "INCL" : "")),
+        name: targetName,
+      };
       if (document.viewId) {
         await client.request(
           "sap.view.openSource",
@@ -350,7 +370,7 @@ function WhereUsedBody({
                       type="button"
                     >
                       <span className="min-w-0 flex-1 truncate font-mono text-xs">
-                        {entry.objectName}
+                        {whereUsedEntryLabel(entry)}
                       </span>
                       <span className="shrink-0 font-mono text-muted-foreground text-2xs tabular-nums">
                         {entry.line !== null ? `:${entry.line}` : entry.objectType}
@@ -372,7 +392,9 @@ function WhereUsedBody({
               <>
                 <div className="flex min-w-0 items-start justify-between gap-2.5">
                   <div className="min-w-0">
-                    <span className="font-mono font-semibold text-xs">{selected.objectName}</span>
+                    <span className="font-mono font-semibold text-xs">
+                      {whereUsedEntryLabel(selected)}
+                    </span>
                     {selected.line !== null ? (
                       <span className="ml-1.5 text-muted-foreground text-2xs tabular-nums">
                         {`строка ${selected.line}`}

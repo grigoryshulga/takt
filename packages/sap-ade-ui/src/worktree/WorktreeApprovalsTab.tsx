@@ -59,6 +59,7 @@ export interface WorktreeApprovalsTabProps {
   readonly nav: SapLaneNavigation;
   readonly data: WorktreeData;
   readonly filter: string;
+  readonly refreshNonce?: number | undefined;
 }
 
 interface AgentPrepared {
@@ -144,6 +145,7 @@ export function WorktreeApprovalsTab({
   nav,
   data,
   filter,
+  refreshNonce = 0,
 }: WorktreeApprovalsTabProps) {
   const [plans, setPlans] = useState<readonly Plan[] | null>(null);
   const [orphans, setOrphans] = useState<ReadonlySet<string>>(new Set());
@@ -225,9 +227,10 @@ export function WorktreeApprovalsTab({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps operation plans in step with the shell store updated by SAP events
   useEffect(() => {
+    if (refreshNonce < 0) return;
     // oxlint-disable-next-line react/set-state-in-effect -- the effect starts the RPC read that owns this state
     void load();
-  }, [load]);
+  }, [load, refreshNonce]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reloads plans when the SAP operations event updates the store slice
   useEffect(
