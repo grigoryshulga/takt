@@ -270,6 +270,15 @@ function DiffWorkspace({
     "Diff SAP";
   const tone = parsed.approval?.environmentTone ?? "neutral";
   const hasMultipleFiles = parsed.files.length > 1;
+  const canExpandContext = useMemo(
+    () => parsed.files.some((file) => !file.metadata.isPartial),
+    [parsed.files],
+  );
+  const effectiveExpandContext = canExpandContext && expandContext;
+  const codeViewFiles = useMemo(
+    () => parsed.files.map((file) => ({ fileDiff: file.metadata, path: file.entry.path })),
+    [parsed.files],
+  );
   const canRefresh = Boolean(
     parsed.identity || (parsed.approval?.kind === "operation" && parsed.approval.id),
   );
@@ -298,11 +307,12 @@ function DiffWorkspace({
         activeHunk={activeBlock}
         backLabel={backLabel}
         busy={provenance.busy || provenance.sourceBusy !== null}
+        canExpandContext={canExpandContext}
         canOpenSource={Boolean(parsed.identity && parsed.document.path)}
         canRefresh={canRefresh}
         canToggleSidebar={hasMultipleFiles}
         environmentTone={tone}
-        expandContext={expandContext}
+        expandContext={effectiveExpandContext}
         fileCount={matchingFiles.length}
         findOpen={findOpen}
         hunkCount={blocks.length}
@@ -310,7 +320,7 @@ function DiffWorkspace({
         lineNumbers={lineNumbers}
         matchCount={matchCount}
         onBack={onBack}
-        onExpandContextChange={setExpandContext}
+        onExpandContextChange={(next) => setExpandContext(canExpandContext && next)}
         onExportPatch={() => {
           const name = parsed.document.target?.name?.trim() || "sap-diff";
           downloadTextFile({
@@ -402,8 +412,8 @@ function DiffWorkspace({
           />
         ) : null}
         <SapDiffCodeView
-          expandContext={expandContext}
-          files={parsed.files.map((file) => ({ fileDiff: file.metadata, path: file.entry.path }))}
+          expandContext={effectiveExpandContext}
+          files={codeViewFiles}
           hiddenPaths={hiddenPaths}
           layout={effectiveLayout}
           lineNumbers={lineNumbers}

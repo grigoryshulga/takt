@@ -8,6 +8,7 @@ import {
   classifyRenderedError,
   createDiffLifecycleController,
   evaluateDiffGate,
+  normalizeDiffPath,
   parseDiffPayload,
   partialStoppedDiffMessage,
   requestDiffRefresh,
@@ -256,6 +257,96 @@ describe("diff provenance decisions", () => {
         state: "confirmed",
       }),
     ).toThrow("Имена файлов в файле .patch и в сводке различаются.");
+  });
+
+  it("normalizes path prefixes and separators when matching document.sources", () => {
+    expect(normalizeDiffPath("a/src/zcl_first.abap")).toBe("src/zcl_first.abap");
+    expect(normalizeDiffPath("b/src/zcl_first.abap")).toBe("src/zcl_first.abap");
+    expect(normalizeDiffPath("./src/zcl_first.abap")).toBe("src/zcl_first.abap");
+    expect(normalizeDiffPath("/src/zcl_first.abap")).toBe("src/zcl_first.abap");
+    expect(normalizeDiffPath("src\\zcl_first.abap")).toBe("src/zcl_first.abap");
+    expect(normalizeDiffPath("./b/src\\zcl_first.abap")).toBe("src/zcl_first.abap");
+
+    const prefixedPatch = [
+      "diff --git a/src/zcl_first.abap b/src/zcl_first.abap",
+      "--- a/src/zcl_first.abap",
+      "+++ b/src/zcl_first.abap",
+      "@@ -1,1 +1,1 @@",
+      "-old first",
+      "+new first",
+      "diff --git a/src/zcl_second.abap b/src/zcl_second.abap",
+      "--- a/src/zcl_second.abap",
+      "+++ b/src/zcl_second.abap",
+      "@@ -1,1 +1,1 @@",
+      "-old second",
+      "+new second",
+      "",
+    ].join("\n");
+    const docMeta: DiffDocumentMetadata = {
+      ...metadata,
+      files: [
+        { added: 1, deleted: 1, path: "./src\\zcl_first.abap", status: "modified" },
+        { added: 1, deleted: 1, path: "/src/zcl_second.abap", status: "modified" },
+      ],
+    };
+    const parsed = parseDiffPayload({
+      ...docMeta,
+      rawText: writeDiffDocument(docMeta, prefixedPatch, [
+        ["b/src\\zcl_first.abap", "old first\n", "new first\n"],
+      ]),
+      state: "confirmed",
+    });
+
+    expect(parsed.files.map((file) => file.entry.path)).toEqual([
+      "src/zcl_first.abap",
+      "src/zcl_second.abap",
+    ]);
+    expect(parsed.files[0]?.metadata.isPartial).toBe(false);
+    expect(parsed.files[1]?.metadata.isPartial).toBe(true);
+  });
+
+  it("hydrates new, deleted, and pure-rename patches with sources without throwing", () => {
+    const gitPatch = [
+      "diff --git a/zcl_new.abap b/zcl_new.abap",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/zcl_new.abap",
+      "@@ -0,0 +1,2 @@",
+      "+line 1",
+      "+line 2",
+      "diff --git a/zcl_del.abap b/zcl_del.abap",
+      "deleted file mode 100644",
+      "--- a/zcl_del.abap",
+      "+++ /dev/null",
+      "@@ -1,2 +0,0 @@",
+      "-old 1",
+      "-old 2",
+      "diff --git a/zcl_from.abap b/zcl_to.abap",
+      "similarity index 100%",
+      "rename from zcl_from.abap",
+      "rename to zcl_to.abap",
+      "",
+    ].join("\n");
+    const docMeta: DiffDocumentMetadata = {
+      files: [
+        { added: 2, deleted: 0, path: "zcl_new.abap", status: "added" },
+        { added: 0, deleted: 2, path: "zcl_del.abap", status: "deleted" },
+        { added: 0, deleted: 0, path: "zcl_to.abap", status: "renamed" },
+      ],
+      version: 1,
+      warnings: [],
+    };
+    const parsed = parseDiffPayload({
+      ...docMeta,
+      rawText: writeDiffDocument(docMeta, gitPatch, [
+        ["zcl_new.abap", "", "line 1\nline 2\n"],
+        ["zcl_del.abap", "old 1\nold 2\n", ""],
+        ["zcl_to.abap", "same\n", "same\n"],
+      ]),
+    });
+
+    expect(parsed.files).toHaveLength(3);
+    expect(parsed.files.every((file) => !file.metadata.isPartial)).toBe(true);
   });
 });
 

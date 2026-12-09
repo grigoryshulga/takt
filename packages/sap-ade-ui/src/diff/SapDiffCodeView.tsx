@@ -23,7 +23,31 @@ const diffUnsafeCss = `
 }
 `;
 
-type BaseDiffOptions = Omit<FileDiffOptions<undefined, undefined>, "onPostRender">;
+type BaseDiffOptions = Omit<
+  FileDiffOptions<undefined, undefined>,
+  "expandUnchanged" | "hunkSeparators" | "onPostRender"
+>;
+
+export function canExpandDiffFile(fileDiff: FileDiffMetadata): boolean {
+  return !fileDiff.isPartial;
+}
+
+export function buildDiffFileOptions(input: {
+  readonly baseOptions: BaseDiffOptions;
+  readonly canExpandFile: boolean;
+  readonly expandContext: boolean;
+  readonly path: string;
+  readonly onRenderedPath: (path: string) => void;
+}): FileDiffOptions<undefined, undefined> {
+  return {
+    ...input.baseOptions,
+    expandUnchanged: input.canExpandFile && input.expandContext,
+    hunkSeparators: input.canExpandFile ? "line-info" : "metadata",
+    onPostRender: (_node, _instance, phase) => {
+      if (phase !== "unmount") input.onRenderedPath(input.path);
+    },
+  };
+}
 
 function subscribeTheme(onStoreChange: () => void): () => void {
   if (typeof document === "undefined") return () => {};
@@ -84,21 +108,32 @@ export interface SapDiffCodeViewProps {
 
 interface DiffRowProps {
   readonly baseOptions: BaseDiffOptions;
+  readonly expandContext: boolean;
   readonly file: { readonly path: string; readonly fileDiff: FileDiffMetadata };
   readonly hidden: boolean;
   readonly index: number;
   readonly onRenderedPath: (path: string) => void;
 }
 
-function DiffRow({ baseOptions, file, hidden, index, onRenderedPath }: DiffRowProps) {
+function DiffRow({
+  baseOptions,
+  expandContext,
+  file,
+  hidden,
+  index,
+  onRenderedPath,
+}: DiffRowProps) {
+  const canExpandFile = canExpandDiffFile(file.fileDiff);
   const options = useMemo<FileDiffOptions<undefined, undefined>>(
-    () => ({
-      ...baseOptions,
-      onPostRender: (_node, _instance, phase) => {
-        if (phase !== "unmount") onRenderedPath(file.path);
-      },
-    }),
-    [baseOptions, file.path, onRenderedPath],
+    () =>
+      buildDiffFileOptions({
+        baseOptions,
+        canExpandFile,
+        expandContext,
+        onRenderedPath,
+        path: file.path,
+      }),
+    [baseOptions, canExpandFile, expandContext, file.path, onRenderedPath],
   );
   return (
     <section
@@ -169,13 +204,12 @@ export function SapDiffCodeView({
       preferredHighlighter: "highlights",
       overflow: wrap ? "wrap" : "scroll",
       disableLineNumbers: !lineNumbers,
-      expandUnchanged: expandContext,
       expansionLineCount: 20,
       lineDiffType: "word",
       diffIndicators: "classic",
       unsafeCSS: diffUnsafeCss,
     }),
-    [expandContext, layout, lineNumbers, themeType, wrap],
+    [layout, lineNumbers, themeType, wrap],
   );
 
   return (
@@ -196,6 +230,7 @@ export function SapDiffCodeView({
         files.map((file, index) => (
           <DiffRow
             baseOptions={baseOptions}
+            expandContext={expandContext}
             file={file}
             hidden={hiddenPaths.has(file.path)}
             index={index}
