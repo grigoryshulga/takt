@@ -13,6 +13,13 @@ import { SapDiffApprovalBar } from "./SapDiffApprovalBar";
 import { SapDiffCodeView, createDiffRenderTracker } from "./SapDiffCodeView";
 import { SapDiffPane } from "./SapDiffPane";
 import { SapDiffToolbar, expandContextUnavailableMessage } from "./SapDiffToolbar";
+import {
+  applyDiffSearchHighlights,
+  buildDiffHunkTargets,
+  clearDiffSearchHighlights,
+  collectDiffSearchMatches,
+  scrollToDiffHunk,
+} from "./diffNavigation";
 
 const capturedFileDiffs: Array<{
   readonly fileDiff: FileDiffMetadata;
@@ -359,5 +366,302 @@ describe("SapDiffToolbar and SapDiffPane expand context UX", () => {
     );
     expect(mixedHtml).toContain('aria-label="Раскрыть контекст"');
     expect(mixedHtml).not.toContain(expandContextUnavailableMessage);
+  });
+});
+
+describe("SapDiffApprovalBar error code, in-diff reconciliation, and post-deploy loop", () => {
+  const approval = {
+    canApprove: true,
+    environmentTone: "dev" as const,
+    id: "plan-99",
+    kind: "operation" as const,
+    systemLabel: "ERP/100",
+    transport: "RD0K900123",
+  };
+
+  it("shows real SAP error code badge and direct reconcile button when uncertain", () => {
+    const html = renderToStaticMarkup(
+      <SapDiffApprovalBar
+        approval={approval}
+        busy={false}
+        errorCode="READBACK_MISMATCH"
+        gate={{ canApprove: false, canReject: false, reason: "" }}
+        message="SAP сохранил исходник, но обратное чтение отличается."
+        onApprove={noop}
+        onReconcile={noop}
+        onReject={noop}
+        outcome={null}
+        stale={false}
+        status="uncertain"
+        uncertain
+      />,
+    );
+    expect(html).toContain("Требуется сверка");
+    expect(html).toContain("READBACK_MISMATCH");
+    expect(html).toContain("SAP сохранил исходник, но обратное чтение отличается.");
+    expect(html).toContain("Сверить с SAP и CTS");
+    expect(html).not.toContain("Подтвердить в SAP");
+  });
+
+  it("renders post-deploy action strip after successful approval and hides deploy actions after reject", () => {
+    const approvedHtml = renderToStaticMarkup(
+      <SapDiffApprovalBar
+        approval={approval}
+        autoNotifyChat={false}
+        busy={false}
+        decisionAction="approve"
+        gate={{ canApprove: false, canReject: false, reason: "" }}
+        message="Подтверждено в SAP."
+        nextApprovalCount={2}
+        onApprove={noop}
+        onAutoNotifyChatChange={noop}
+        onNextApproval={noop}
+        onNotifyAgent={noop}
+        onOpenPostDeploySource={noop}
+        onReject={noop}
+        onRunUnit={noop}
+        outcome={{ message: "Подтверждено в SAP.", tone: "success" }}
+        stale={false}
+        status="decided"
+        uncertain={false}
+      />,
+    );
+    expect(approvedHtml).toContain("Запустить ABAP Unit");
+    expect(approvedHtml).toContain("Открыть исходник");
+    expect(approvedHtml).toContain("Следующее подтверждение (2) →");
+    expect(approvedHtml).toContain("Сообщить агенту →");
+    expect(approvedHtml).toContain("Авто-сообщать в чат");
+
+    const rejectedHtml = renderToStaticMarkup(
+      <SapDiffApprovalBar
+        approval={approval}
+        busy={false}
+        decisionAction="reject"
+        gate={{ canApprove: false, canReject: false, reason: "" }}
+        message="План отклонён."
+        nextApprovalCount={2}
+        onApprove={noop}
+        onNextApproval={noop}
+        onNotifyAgent={noop}
+        onOpenPostDeploySource={noop}
+        onReject={noop}
+        onRunUnit={noop}
+        outcome={{ message: "План отклонён.", tone: "success" }}
+        stale={false}
+        status="decided"
+        uncertain={false}
+      />,
+    );
+    expect(rejectedHtml).toContain("Сообщить агенту →");
+    expect(rejectedHtml).not.toContain("Запустить ABAP Unit");
+    expect(rejectedHtml).not.toContain("Следующее подтверждение");
+  });
+});
+
+describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
+  const multiHunkPatch = [
+    "diff --git a/zcl_order.clas.abap b/zcl_order.clas.abap",
+    "--- a/zcl_order.clas.abap",
+    "+++ b/zcl_order.clas.abap",
+    "@@ -2,3 +2,3 @@",
+    " DATA lv_a TYPE i.",
+    "-lv_total = 1.",
+    "+lv_total = 2.",
+    " RETURN.",
+    "@@ -40,3 +40,3 @@",
+    " DATA lv_b TYPE i.",
+    "-lv_total = 10.",
+    "+lv_total = 20.",
+    " ENDMETHOD.",
+    "",
+  ].join("\n");
+
+  function createFakeNode(attrs: Record<string, string>) {
+    const map = new Map(Object.entries(attrs));
+    const scrolled: Array<unknown> = [];
+    return {
+      attrs: map,
+      scrolled,
+      getAttribute: (key: string) => map.get(key) ?? null,
+      setAttribute: (key: string, value: string) => {
+        map.set(key, value);
+      },
+      removeAttribute: (key: string) => {
+        map.delete(key);
+      },
+      closest: () => null,
+      scrollIntoView: (opts?: unknown) => {
+        scrolled.push(opts);
+      },
+    };
+  }
+
+  it("collects matches only from visible diff hunks and renders Prev/Next controls in toolbar", () => {
+    const fileDiff = parsePatchFiles(multiHunkPatch, { throwOnError: true })[0]!.files[0]!;
+    const matches = collectDiffSearchMatches(
+      [{ fileDiff, path: "zcl_order.clas.abap" }],
+      new Set(),
+      "lv_total",
+    );
+    expect(matches).toHaveLength(4);
+    expect(matches.map((m) => [m.side, m.lineNumber])).toEqual([
+      ["deletions", 3],
+      ["additions", 3],
+      ["deletions", 41],
+      ["additions", 41],
+    ]);
+
+    const hiddenMatches = collectDiffSearchMatches(
+      [{ fileDiff, path: "zcl_order.clas.abap" }],
+      new Set(["zcl_order.clas.abap"]),
+      "lv_total",
+    );
+    expect(hiddenMatches).toHaveLength(0);
+
+    const toolbarHtml = renderToStaticMarkup(
+      <SapDiffToolbar
+        activeHunk={0}
+        activeMatch={1}
+        busy={false}
+        canExpandContext={false}
+        canOpenSource={false}
+        canRefresh={false}
+        canToggleSidebar={false}
+        environmentTone="dev"
+        expandContext={false}
+        fileCount={1}
+        findOpen
+        hunkCount={2}
+        layout="split"
+        lineNumbers
+        matchCount={4}
+        onExpandContextChange={noop}
+        onExportPatch={noop}
+        onFindOpenChange={noop}
+        onLayoutChange={noop}
+        onLineNumbersChange={noop}
+        onNextHunk={noop}
+        onNextMatch={noop}
+        onOpenSource={noop}
+        onPreviousHunk={noop}
+        onPreviousMatch={noop}
+        onQueryChange={noop}
+        onRefresh={noop}
+        onSidebarOpenChange={noop}
+        onWrapChange={noop}
+        query="lv_total"
+        sidebarOpen={false}
+        title="ZCL_ORDER"
+        totalAdded={2}
+        totalDeleted={2}
+        wrap={false}
+      />,
+    );
+    expect(toolbarHtml).toContain("2/4");
+    expect(toolbarHtml).toContain('aria-label="Предыдущее совпадение"');
+    expect(toolbarHtml).toContain('aria-label="Следующее совпадение"');
+
+    const detailsHtml = renderToStaticMarkup(
+      <SapDiffCodeView
+        expandContext={false}
+        files={[]}
+        hiddenPaths={new Set()}
+        layout="unified"
+        lineNumbers
+        onRendered={noop}
+        query="DEVK900001"
+        requiredPaths={[]}
+        reviewDetails="Transport DEVK900001 создан"
+        wrap={false}
+      />,
+    );
+    expect(detailsHtml).toContain("<mark");
+    expect(detailsHtml).toContain("DEVK900001");
+  });
+
+  it("scrolls j/k to distinct hunk DOM nodes inside shadowRoot instead of file top and highlights active match", () => {
+    const fileDiff = parsePatchFiles(multiHunkPatch, { throwOnError: true })[0]!.files[0]!;
+    const targets = buildDiffHunkTargets([{ fileDiff, path: "zcl_order.clas.abap" }], new Set());
+    expect(targets).toHaveLength(2);
+    expect(targets[0]).toMatchObject({
+      additionLine: 3,
+      deletionLine: 3,
+      fileIndex: 0,
+      hunkIndex: 0,
+    });
+    expect(targets[1]).toMatchObject({
+      additionLine: 41,
+      deletionLine: 41,
+      fileIndex: 0,
+      hunkIndex: 1,
+    });
+
+    const row3Add = createFakeNode({ "data-line": "3", "data-line-type": "change-addition" });
+    const row41Del = createFakeNode({ "data-line": "41", "data-line-type": "change-deletion" });
+    const row41Add = createFakeNode({ "data-line": "41", "data-line-type": "change-addition" });
+    const rows = [row3Add, row41Del, row41Add];
+
+    const shadowRoot = {
+      querySelector: (selector: string) =>
+        rows.find((row) => {
+          const lineMatch = /\[data-line="(\d+)"\]/.exec(selector);
+          const typeMatch = /\[data-line-type="([^"]+)"\]/.exec(selector);
+          if (lineMatch && row.getAttribute("data-line") !== lineMatch[1]) return false;
+          if (typeMatch && row.getAttribute("data-line-type") !== typeMatch[1]) return false;
+          return true;
+        }) ?? null,
+      querySelectorAll: (selector: string) => {
+        if (selector === "[data-line][data-line-type]") return rows;
+        if (selector.includes("data-sap-find")) {
+          return rows.filter(
+            (row) =>
+              row.getAttribute("data-sap-find-match") || row.getAttribute("data-sap-find-current"),
+          );
+        }
+        if (selector.includes("data-sap-active-hunk")) {
+          return rows.filter((row) => row.getAttribute("data-sap-active-hunk"));
+        }
+        return [];
+      },
+    };
+    const section = {
+      scrolled: [] as unknown[],
+      querySelector: (selector: string) => (selector === "diffs-container" ? { shadowRoot } : null),
+      setAttribute: noop,
+      scrollIntoView: (opts?: unknown) => {
+        section.scrolled.push(opts);
+      },
+    };
+    const container = {
+      querySelector: (selector: string) => (selector === "#sap-diff-file-0" ? section : null),
+      querySelectorAll: (selector: string) =>
+        selector === "section[id^='sap-diff-file-']" ? [section] : [],
+    } as unknown as ParentNode;
+
+    const firstTarget = scrollToDiffHunk(container, targets[0]!);
+    expect(firstTarget).toBe(row3Add);
+    expect(row3Add.getAttribute("data-sap-active-hunk")).toBe("true");
+    expect(row3Add.scrolled).toEqual([{ block: "center" }]);
+    expect(section.scrolled).toHaveLength(0);
+
+    const secondTarget = scrollToDiffHunk(container, targets[1]!);
+    expect(secondTarget).toBe(row41Add);
+    expect(row3Add.getAttribute("data-sap-active-hunk")).toBeNull();
+    expect(row41Add.getAttribute("data-sap-active-hunk")).toBe("true");
+    expect(row41Add.scrolled).toEqual([{ block: "center" }]);
+
+    const matches = collectDiffSearchMatches(
+      [{ fileDiff, path: "zcl_order.clas.abap" }],
+      new Set(),
+      "lv_total",
+    );
+    const activeMatchNode = applyDiffSearchHighlights(container, matches, 3);
+    expect(activeMatchNode).toBe(row41Add);
+    expect(row3Add.getAttribute("data-sap-find-match")).toBe("true");
+    expect(row41Add.getAttribute("data-sap-find-current")).toBe("true");
+
+    clearDiffSearchHighlights(container);
+    expect(row41Add.getAttribute("data-sap-find-current")).toBeNull();
+    expect(row3Add.getAttribute("data-sap-find-match")).toBeNull();
   });
 });

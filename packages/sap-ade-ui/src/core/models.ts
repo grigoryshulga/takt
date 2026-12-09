@@ -2175,12 +2175,19 @@ export interface AbapUnitAssertion {
   readonly message?: string | undefined;
   readonly expected?: unknown;
   readonly actual?: unknown;
+  readonly line?: number | undefined;
+  readonly lineNumber?: number | undefined;
 }
 
 export interface AbapUnitTest {
   readonly name: string;
   readonly status?: string | undefined;
   readonly message?: string | undefined;
+  readonly className?: string | undefined;
+  readonly method?: string | undefined;
+  readonly include?: string | undefined;
+  readonly line?: number | undefined;
+  readonly lineNumber?: number | undefined;
   readonly assertions?: readonly AbapUnitAssertion[] | undefined;
 }
 

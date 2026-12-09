@@ -1,7 +1,9 @@
 import {
   ArrowLeftIcon,
+  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  ChevronUpIcon,
   DownloadIcon,
   ExternalLinkIcon,
   FolderTreeIcon,
@@ -45,6 +47,9 @@ export interface SapDiffToolbarProps {
   readonly query: string;
   readonly onQueryChange: (query: string) => void;
   readonly matchCount: number;
+  readonly activeMatch?: number | undefined;
+  readonly onPreviousMatch?: (() => void) | undefined;
+  readonly onNextMatch?: (() => void) | undefined;
   readonly activeHunk: number;
   readonly hunkCount: number;
   readonly onPreviousHunk: () => void;
@@ -92,6 +97,9 @@ export function SapDiffToolbar({
   query,
   onQueryChange,
   matchCount,
+  activeMatch = 0,
+  onPreviousMatch,
+  onNextMatch,
   activeHunk,
   hunkCount,
   onPreviousHunk,
@@ -310,6 +318,10 @@ export function SapDiffToolbar({
                   event.preventDefault();
                   onQueryChange("");
                   onFindOpenChange(false);
+                } else if (event.key === "Enter" && matchCount > 0) {
+                  event.preventDefault();
+                  if (event.shiftKey) onPreviousMatch?.();
+                  else onNextMatch?.();
                 }
               }}
               placeholder="Найти в сравнении"
@@ -318,8 +330,29 @@ export function SapDiffToolbar({
             />
           </span>
           {query ? (
-            <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
-              {matchCount > 0 ? `${matchCount}` : "0"}
+            <span
+              className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums"
+              data-slot="sap-diff-find-count"
+            >
+              {matchCount > 0 ? `${Math.min(activeMatch + 1, matchCount)}/${matchCount}` : "0"}
+            </span>
+          ) : null}
+          {onPreviousMatch && onNextMatch ? (
+            <span className="inline-flex shrink-0 items-center gap-0.5">
+              <SapIconButton
+                disabled={matchCount === 0}
+                icon={ChevronUpIcon}
+                label="Предыдущее совпадение"
+                onClick={onPreviousMatch}
+                size="icon-sm"
+              />
+              <SapIconButton
+                disabled={matchCount === 0}
+                icon={ChevronDownIcon}
+                label="Следующее совпадение"
+                onClick={onNextMatch}
+                size="icon-sm"
+              />
             </span>
           ) : null}
           <SapIconButton

@@ -6,12 +6,14 @@ import {
   CopyIcon,
   ExternalLinkIcon,
   FileCode2Icon,
+  MessageSquareShareIcon,
   PackageIcon,
   RefreshCwIcon,
   ServerIcon,
   XCircleIcon,
 } from "lucide-react";
 import { useState } from "react";
+import { formatReconciliationChatMessage } from "../core/chatBridge";
 import type { Plan, RecoveryReview, TargetProfile } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
@@ -346,6 +348,8 @@ export interface ReconciliationFooterProps {
   readonly summary: ReconciliationSummary;
   readonly checked: boolean;
   readonly busy: boolean;
+  readonly onSendToChat?: (() => void) | undefined;
+  readonly sentToChat?: boolean | undefined;
   onCheckedChange(checked: boolean): void;
   onRetry(): void;
   onResolve(): void;
@@ -356,6 +360,8 @@ export function ReconciliationFooter({
   summary,
   checked,
   busy,
+  onSendToChat,
+  sentToChat = false,
   onCheckedChange,
   onRetry,
   onResolve,
@@ -376,10 +382,27 @@ export function ReconciliationFooter({
         </p>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <SapButton disabled={busy} onClick={onRetry} size="sm" variant="outline">
-          <RefreshCwIcon aria-hidden className={busy ? "animate-spin" : undefined} />
-          Повторить сверку
-        </SapButton>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <SapButton disabled={busy} onClick={onRetry} size="sm" variant="outline">
+            <RefreshCwIcon aria-hidden className={busy ? "animate-spin" : undefined} />
+            Повторить сверку
+          </SapButton>
+          {onSendToChat ? (
+            <SapButton disabled={busy} onClick={onSendToChat} size="sm" variant="outline">
+              {sentToChat ? (
+                <>
+                  <CheckIcon aria-hidden />
+                  Отправлено в чат
+                </>
+              ) : (
+                <>
+                  <MessageSquareShareIcon aria-hidden />
+                  Отправить сводку агенту
+                </>
+              )}
+            </SapButton>
+          ) : null}
+        </div>
         <div className="flex items-center gap-2">
           <SapButton disabled={busy} onClick={onClose} size="sm" variant="ghost">
             Закрыть
@@ -402,6 +425,7 @@ export interface ReconciliationModalProps {
   readonly profile: TargetProfile;
   readonly checked: boolean;
   readonly busy: boolean;
+  readonly onSendToChat?: ((text: string) => void) | undefined;
   onOpenChange(open: boolean): void;
   onCheckedChange(checked: boolean): void;
   onRetry(): void;
@@ -415,13 +439,23 @@ export function ReconciliationModal({
   profile,
   checked,
   busy,
+  onSendToChat,
   onOpenChange,
   onCheckedChange,
   onRetry,
   onResolve,
 }: ReconciliationModalProps) {
+  const [sentToChat, setSentToChat] = useState(false);
   if (!plan || !inspection) return null;
   const summary = buildReconciliationSummary(plan, inspection);
+
+  const handleSendToChat = onSendToChat
+    ? () => {
+        onSendToChat(formatReconciliationChatMessage(summary, plan.id));
+        setSentToChat(true);
+        setTimeout(() => setSentToChat(false), 1800);
+      }
+    : undefined;
 
   return (
     <SapModal
@@ -434,6 +468,8 @@ export function ReconciliationModal({
           onClose={() => onOpenChange(false)}
           onResolve={onResolve}
           onRetry={onRetry}
+          onSendToChat={handleSendToChat}
+          sentToChat={sentToChat}
           summary={summary}
         />
       }

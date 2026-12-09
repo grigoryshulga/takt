@@ -18,7 +18,6 @@ import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCard } from "../core/ui/SapCard";
-import { SapCheckbox } from "../core/ui/SapCheckbox";
 import { SapCollapsible } from "../core/ui/SapCollapsible";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapInput } from "../core/ui/SapInput";
@@ -32,6 +31,8 @@ import {
   rememberPlanDiffToken,
   type RenderedDiffProof,
 } from "../diff/renderedProofRegistry";
+import { extractSapErrorCode } from "../diff/useDiffProvenance";
+import { ReconciliationCardSummary, ReconciliationModal } from "../worktree/ReconciliationModal";
 import { operationErrorMessage as errorMessage } from "./errorText";
 
 interface BoundRecoveryReview {
@@ -97,6 +98,7 @@ export function OperationsPlansTab({
   const [confirmDismiss, setConfirmDismiss] = useState(false);
   const [recoveryArgsFile, setRecoveryArgsFile] = useState("");
   const [recoveryReview, setRecoveryReview] = useState<BoundRecoveryReview | null>(null);
+  const [reconciliationModalOpen, setReconciliationModalOpen] = useState(false);
   const [reconciled, setReconciled] = useState(false);
   const mountedRef = useRef(true);
   const actionAbort = useRef<AbortController | null>(null);
@@ -164,6 +166,7 @@ export function OperationsPlansTab({
     setMessage("");
     setConfirmDismiss(false);
     setRecoveryReview(null);
+    setReconciliationModalOpen(false);
     setRecoveryArgsFile("");
     setReconciled(false);
   };
@@ -255,7 +258,14 @@ export function OperationsPlansTab({
         forgetPlanDiffToken(workspaceId, targetPlanId);
         if (result.state === "unknown") {
           addUncertain(targetPlanId);
-          setMessage("Итог операции неизвестен. Проверьте состояние в SAP и CTS.");
+          const errObj =
+            result.error && typeof result.error === "object" && !Array.isArray(result.error)
+              ? (result.error as Readonly<Record<string, unknown>>)
+              : null;
+          const code = typeof errObj?.code === "string" ? errObj.code : undefined;
+          const errMsg = typeof errObj?.message === "string" ? errObj.message : undefined;
+          const detail = [code ? `[${code}]` : "", errMsg].filter(Boolean).join(" ");
+          setMessage(detail || "Итог операции неизвестен. Проверьте состояние в SAP и CTS.");
         } else {
           removeUncertain(targetPlanId);
           setMessage(`План SAP: ${planOutcomes[result.state].label}.`);
@@ -270,7 +280,10 @@ export function OperationsPlansTab({
           (failure instanceof SapRpcError && failure.reviewState === "unknown");
         if (uncertainFailure) {
           addUncertain(targetPlanId);
-          setMessage("Итог операции неизвестен. Проверьте состояние в SAP и CTS.");
+          const code = extractSapErrorCode(failure);
+          const rawMessage = errorMessage(failure, "");
+          const detail = [code ? `[${code}]` : "", rawMessage].filter(Boolean).join(" ");
+          setMessage(detail || "Итог операции неизвестен. Проверьте состояние в SAP и CTS.");
         } else {
           setError(errorMessage(failure, "Не удалось подтвердить план."));
         }
@@ -347,6 +360,7 @@ export function OperationsPlansTab({
         );
         if (!isActive(targetPlanId, signal)) return;
         setRecoveryReview({ planId: targetPlanId, review });
+        setReconciliationModalOpen(true);
       } catch (failure) {
         if (isActive(targetPlanId, signal)) {
           setError(errorMessage(failure, "Не удалось сверить операцию с SAP."));
@@ -371,6 +385,7 @@ export function OperationsPlansTab({
         removeUncertain(targetPlanId);
         setMessage(`Сверка завершена: ${planOutcomes[result.state].label}.`);
         setRecoveryReview(null);
+        setReconciliationModalOpen(false);
         setReconciled(false);
         setRecoveryArgsFile("");
         onRefresh();
@@ -634,30 +649,13 @@ export function OperationsPlansTab({
                       Сверить с SAP и CTS
                     </SapButton>
                     {boundReview ? (
-                      <>
-                        <pre className="max-h-48 overflow-auto rounded-lg border border-border/60 bg-code p-2.5 font-mono text-2xs leading-5 tabular-nums">
-                          {JSON.stringify(boundReview.comparison ?? boundReview.reads, null, 2)}
-                        </pre>
-                        {!boundReview.token ? (
-                          <p className="text-warning-foreground text-xs">
-                            Сверка не завершена. Повторите чтение после устранения ошибок.
-                          </p>
-                        ) : null}
-                        <SapCheckbox
-                          checked={reconciled}
-                          disabled={busy || !boundReview.token}
-                          label="Результат сверен в SAP и CTS"
-                          onCheckedChange={setReconciled}
-                        />
-                        <SapButton
-                          disabled={busy || !reconciled || !boundReview.token}
-                          onClick={dismissUnknown}
-                          size="sm"
-                          variant="outline"
-                        >
-                          Завершить сверку
-                        </SapButton>
-                      </>
+                      <ReconciliationCardSummary
+                        busy={busy}
+                        inspection={boundReview}
+                        onOpenModal={() => setReconciliationModalOpen(true)}
+                        onRetry={inspectUnknown}
+                        plan={selected}
+                      />
                     ) : null}
                   </div>
                 ) : null}
@@ -666,6 +664,20 @@ export function OperationsPlansTab({
           )}
         </div>
       </div>
+
+      <ReconciliationModal
+        busy={busy}
+        checked={reconciled}
+        inspection={boundReview}
+        onCheckedChange={setReconciled}
+        onOpenChange={setReconciliationModalOpen}
+        onResolve={dismissUnknown}
+        onRetry={inspectUnknown}
+        onSendToChat={(text) => nav.insertChatReference(text)}
+        open={Boolean(reconciliationModalOpen && selected && boundReview)}
+        plan={selected}
+        profile={profile}
+      />
     </div>
   );
 }

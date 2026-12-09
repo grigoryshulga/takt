@@ -7,18 +7,37 @@ import {
   useSyncExternalStore,
   type KeyboardEvent,
 } from "react";
+import { formatApprovalChatMessage, type ApprovalChatStatus } from "../core/chatBridge";
 import type { SapDiffPaneProps } from "../core/laneContracts";
-import type { DiffFileEntry } from "../core/models";
+import {
+  normalizeInspectorDocument,
+  normalizeUnitObjectType,
+  objectTypeCode,
+  type DiffFileEntry,
+  type Plan,
+  type RecoveryReview,
+  type TargetProfile,
+} from "../core/models";
+import { loadDiffSnapshotPayload } from "../core/sapApiClient";
 import type { SapOperationProgressEvent } from "../core/sapRpcTypes";
+import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { downloadTextFile } from "../core/ui/fileActions";
+import { ReconciliationModal } from "../worktree/ReconciliationModal";
+import { isUnitObject } from "../worktree/worktreeHelpers";
 import { SapDiffApprovalBar } from "./SapDiffApprovalBar";
 import { SapDiffCodeView } from "./SapDiffCodeView";
 import { SapDiffFileSidebar } from "./SapDiffFileSidebar";
 import { SapDiffToolbar } from "./SapDiffToolbar";
-import { parseDiffPayload, useDiffProvenance, type ParsedDiffPayload } from "./useDiffProvenance";
+import { buildDiffHunkTargets, collectDiffSearchMatches } from "./diffNavigation";
+import {
+  extractSapErrorCode,
+  parseDiffPayload,
+  useDiffProvenance,
+  type ParsedDiffPayload,
+} from "./useDiffProvenance";
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -45,6 +64,49 @@ function fileMatchesQuery(entry: DiffFileEntry, query: string): boolean {
   return [entry.path, entry.block, entry.object?.name, entry.object?.type, entry.after]
     .filter((value): value is string => typeof value === "string" && value.length > 0)
     .some((value) => value.toLocaleLowerCase().includes(term));
+}
+
+function fallbackProfileFromLabel(label: string | undefined): TargetProfile {
+  const raw = (label ?? "").trim();
+  const slash = raw.indexOf("/");
+  if (slash > 0) {
+    return {
+      system: raw.slice(0, slash).trim() || "SAP",
+      client: raw.slice(slash + 1).trim() || "000",
+      label: raw,
+    };
+  }
+  return { system: raw || "SAP", client: "000", label: raw || "SAP" };
+}
+
+function fallbackPlanForDiff(
+  parsed: ParsedDiffPayload,
+  errorCode: string | null,
+  message: string,
+): Plan {
+  const approval = parsed.approval;
+  return {
+    id: approval?.id ?? "diff-plan",
+    name: "sap_write_source",
+    state: "unknown",
+    preview: {
+      ...(parsed.document.target ? { target: parsed.document.target } : {}),
+      ...(approval?.transport ? { transport: approval.transport } : {}),
+    },
+    summary: {
+      ...(parsed.document.title ? { title: parsed.document.title } : {}),
+      ...(parsed.document.target ? { target: parsed.document.target } : {}),
+      ...(approval?.transport ? { transport: approval.transport } : {}),
+    },
+    ...(errorCode || message
+      ? {
+          error: {
+            ...(errorCode ? { code: errorCode } : {}),
+            ...(message ? { message } : {}),
+          },
+        }
+      : {}),
+  };
 }
 
 export function SapDiffPane(props: SapDiffPaneProps) {
@@ -151,16 +213,92 @@ function DiffWorkspace({
   const [expandContext, setExpandContext] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [activeMatch, setActiveMatch] = useState(0);
   const [fileFilter, setFileFilter] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [collapsedPaths, setCollapsedPaths] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [activeHunk, setActiveHunk] = useState(0);
+  const [hunkNavNonce, setHunkNavNonce] = useState(0);
   const [liveProgress, setLiveProgress] = useState<SapOperationProgressEvent | null>(null);
+  const [agentNotified, setAgentNotified] = useState(false);
+  const [reconcileBusy, setReconcileBusy] = useState(false);
+  const [reconciliationModal, setReconciliationModal] = useState<{
+    readonly plan: Plan;
+    readonly inspection: RecoveryReview;
+  } | null>(null);
+  const [reconciliationChecked, setReconciliationChecked] = useState(false);
+  const [postActionBusy, setPostActionBusy] = useState<"unit" | "source" | "next" | null>(null);
   const narrow = useSyncExternalStore(subscribeNarrow, getNarrowSnapshot, () => false);
   const effectiveLayout = narrow ? "unified" : layout;
-  const provenance = useDiffProvenance({ client, nav, onDecisionSettled, parsed, workspaceId });
+  const slice = useSapStore((state) => selectWorkspaceSlice(state, workspaceId));
+  const autoNotifyChat = useSapStore((state) => state.autoNotifyChat);
   const approvalId = parsed.approval?.id;
+
+  const title =
+    parsed.document.title ||
+    [parsed.document.target?.type, parsed.document.target?.name].filter(Boolean).join(" ") ||
+    "Diff SAP";
+
+  const primaryTarget = useMemo(() => {
+    if (parsed.document.target?.type && parsed.document.target?.name) {
+      return parsed.document.target;
+    }
+    const firstWithObject = parsed.files.find(
+      (file) => file.entry.object?.type && file.entry.object?.name,
+    );
+    return firstWithObject?.entry.object ?? null;
+  }, [parsed.document.target, parsed.files]);
+
+  const unitTarget = useMemo(() => {
+    if (primaryTarget && isUnitObject(primaryTarget.type)) return primaryTarget;
+    const match = parsed.files.find(
+      (file) => file.entry.object && isUnitObject(file.entry.object.type),
+    );
+    return match?.entry.object ?? null;
+  }, [parsed.files, primaryTarget]);
+
+  const buildChatStatusMessage = useCallback(
+    (status: ApprovalChatStatus): string => {
+      const approval = parsed.approval;
+      const diffKind =
+        approval?.kind === "operation"
+          ? "operation"
+          : approval?.kind === "method"
+            ? "review"
+            : approval?.kind === "source"
+              ? "publish"
+              : undefined;
+      return formatApprovalChatMessage({
+        status,
+        title,
+        target: primaryTarget,
+        transport: approval?.transport,
+        proposalId: approval?.id,
+        diffKind,
+      });
+    },
+    [parsed.approval, primaryTarget, title],
+  );
+
+  const provenance = useDiffProvenance({
+    client,
+    nav,
+    onDecisionSettled,
+    onDecisionOutcome: ({ action, state }) => {
+      if (!useSapStore.getState().autoNotifyChat) return;
+      const chatStatus: ApprovalChatStatus =
+        state === "partial_stopped"
+          ? "partial_stopped"
+          : action === "reject" || state === "dismissed" || state === "rejected"
+            ? "rejected"
+            : "confirmed";
+      nav.insertChatReference(buildChatStatusMessage(chatStatus));
+      setAgentNotified(true);
+    },
+    parsed,
+    workspaceId,
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- streams live SAP operation progress for the active diff approval snapshot
   useEffect(() => {
@@ -192,19 +330,34 @@ function DiffWorkspace({
       parsed.files.map((file) => file.entry.path).filter((path) => !visible.has(path)),
     );
   }, [parsed.files, renderedFiles]);
-  const blocks = useMemo(
-    () =>
-      renderedFiles.flatMap((file) =>
-        file.metadata.hunks.map((_hunk, index) => ({ index, path: file.entry.path })),
-      ),
-    [renderedFiles],
+  const codeViewFiles = useMemo(
+    () => parsed.files.map((file) => ({ fileDiff: file.metadata, path: file.entry.path })),
+    [parsed.files],
   );
-  const activeBlock = blocks.length === 0 ? 0 : Math.min(activeHunk, blocks.length - 1);
-  const matchCount = useMemo(() => {
+  const hunkTargets = useMemo(
+    () => buildDiffHunkTargets(codeViewFiles, hiddenPaths),
+    [codeViewFiles, hiddenPaths],
+  );
+  const activeBlock = hunkTargets.length === 0 ? 0 : Math.min(activeHunk, hunkTargets.length - 1);
+  const activeHunkTarget = hunkTargets[activeBlock] ?? null;
+
+  const searchMatches = useMemo(() => {
+    if (requiredPaths.length === 0) return [];
+    return collectDiffSearchMatches(codeViewFiles, hiddenPaths, query);
+  }, [codeViewFiles, hiddenPaths, query, requiredPaths.length]);
+
+  const reviewDetailsMatchCount = useMemo(() => {
+    if (requiredPaths.length > 0 || !parsed.document.reviewDetails) return 0;
     const term = query.trim();
     if (!term) return 0;
-    return parsed.rawText.toLocaleLowerCase().split(term.toLocaleLowerCase()).length - 1;
-  }, [parsed.rawText, query]);
+    return (
+      parsed.document.reviewDetails.toLocaleLowerCase().split(term.toLocaleLowerCase()).length - 1
+    );
+  }, [parsed.document.reviewDetails, query, requiredPaths.length]);
+
+  const matchCount = requiredPaths.length > 0 ? searchMatches.length : reviewDetailsMatchCount;
+  const boundedActiveMatch = matchCount === 0 ? 0 : Math.min(activeMatch, matchCount - 1);
+
   const totals = useMemo(
     () =>
       parsed.files.reduce(
@@ -232,19 +385,35 @@ function DiffWorkspace({
 
   const goToBlock = useCallback(
     (index: number) => {
-      setActiveHunk(index);
-      const path = blocks[index]?.path;
-      if (!path) return;
-      scrollToFile(path);
+      if (hunkTargets.length === 0) return;
+      const bounded = Math.max(0, Math.min(index, hunkTargets.length - 1));
+      setActiveHunk(bounded);
+      setHunkNavNonce((nonce) => nonce + 1);
+      const target = hunkTargets[bounded];
+      if (target) setSelectedPath(target.path);
     },
-    [blocks, scrollToFile],
+    [hunkTargets],
   );
+
+  const goToPreviousMatch = useCallback(() => {
+    if (matchCount <= 0) return;
+    setActiveMatch((current) => (current - 1 + matchCount) % matchCount);
+  }, [matchCount]);
+
+  const goToNextMatch = useCallback(() => {
+    if (matchCount <= 0) return;
+    setActiveMatch((current) => (current + 1) % matchCount);
+  }, [matchCount]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLocaleLowerCase() === "f") {
       event.preventDefault();
       setFindOpen(true);
-      requestAnimationFrame(() => document.getElementById("sap-diff-find")?.focus());
+      requestAnimationFrame(() => {
+        const input = document.getElementById("sap-diff-find") as HTMLInputElement | null;
+        input?.focus();
+        input?.select();
+      });
       return;
     }
     if (isTypingTarget(event.target)) return;
@@ -255,7 +424,7 @@ function DiffWorkspace({
       return;
     }
     const key = event.key.toLocaleLowerCase();
-    if (key === "j" && activeBlock < blocks.length - 1) {
+    if (key === "j" && activeBlock < hunkTargets.length - 1) {
       event.preventDefault();
       goToBlock(activeBlock + 1);
     } else if (key === "k" && activeBlock > 0) {
@@ -264,10 +433,236 @@ function DiffWorkspace({
     }
   };
 
-  const title =
-    parsed.document.title ||
-    [parsed.document.target?.type, parsed.document.target?.name].filter(Boolean).join(" ") ||
-    "Diff SAP";
+  const remainingPendingPlans = useMemo(
+    () =>
+      (slice?.unresolvedPlans ?? []).filter(
+        (plan) => plan.state === "pending" && plan.id !== approvalId,
+      ),
+    [approvalId, slice?.unresolvedPlans],
+  );
+  const remainingAgentRequests = useMemo(
+    () => (slice?.workspace?.agentRequests ?? []).filter((request) => request.id !== approvalId),
+    [approvalId, slice?.workspace?.agentRequests],
+  );
+  const nextApprovalCount = remainingPendingPlans.length + remainingAgentRequests.length;
+
+  const handleNotifyAgent = () => {
+    const status: ApprovalChatStatus =
+      provenance.outcome?.tone === "warning"
+        ? "partial_stopped"
+        : provenance.decisionAction === "reject"
+          ? "rejected"
+          : "confirmed";
+    nav.insertChatReference(buildChatStatusMessage(status));
+    setAgentNotified(true);
+  };
+
+  const handleReconcile = async () => {
+    const approval = parsed.approval;
+    if (!approval || reconcileBusy) return;
+    setReconcileBusy(true);
+    try {
+      if (approval.kind === "operation") {
+        const [plansResult, inspection] = await Promise.all([
+          client.request("sap.operations.list", { workspaceId }).catch(() => [] as readonly Plan[]),
+          client.request("sap.operations.recovery.inspect", {
+            workspaceId,
+            id: approval.id,
+            ownPlan: true,
+          }),
+        ]);
+        const matchedPlan =
+          (Array.isArray(plansResult) ? plansResult : []).find((item) => item.id === approval.id) ??
+          fallbackPlanForDiff(parsed, provenance.errorCode, provenance.message);
+        setReconciliationChecked(false);
+        setReconciliationModal({ plan: matchedPlan, inspection });
+        return;
+      }
+
+      if (approval.kind === "method") {
+        let result;
+        try {
+          result = await client.request("sap.agent.reconcileReview", {
+            workspaceId,
+            id: approval.id,
+          });
+        } catch {
+          if (!primaryTarget?.name) throw new Error("Не удалось определить имя класса для сверки.");
+          result = await client.request("sap.publish.reconcile", {
+            workspaceId,
+            name: primaryTarget.name,
+          });
+        }
+        if (result.state === "confirmed") {
+          provenance.markReconciled(result.diagnostic ?? "Результат подтверждён в SAP и CTS.");
+        } else {
+          const code = extractSapErrorCode(undefined, result.diagnostic ?? undefined);
+          provenance.recordReconcileDiagnostic(
+            result.diagnostic ?? "Состояние в SAP ещё не подтверждено.",
+            code ?? provenance.errorCode,
+          );
+        }
+        return;
+      }
+
+      if (!primaryTarget?.type || !primaryTarget?.name) {
+        nav.openWorktreeTab("approvals");
+        return;
+      }
+      const result = await client.request("sap.source.reconcile", {
+        workspaceId,
+        type: primaryTarget.type,
+        name: primaryTarget.name,
+      });
+      if (result.state === "confirmed") {
+        provenance.markReconciled(result.diagnostic ?? "Результат подтверждён в SAP и CTS.");
+      } else {
+        const code = extractSapErrorCode(undefined, result.diagnostic ?? undefined);
+        provenance.recordReconcileDiagnostic(
+          result.diagnostic ?? "Состояние в SAP ещё не подтверждено.",
+          code ?? provenance.errorCode,
+        );
+      }
+    } catch (error) {
+      const code = extractSapErrorCode(error);
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : "Не удалось выполнить сверку с SAP и CTS.";
+      provenance.recordReconcileDiagnostic(message, code ?? provenance.errorCode);
+    } finally {
+      setReconcileBusy(false);
+    }
+  };
+
+  const handleResolveReconciliation = async () => {
+    if (!reconciliationModal || !reconciliationModal.inspection.token || !reconciliationChecked) {
+      return;
+    }
+    setReconcileBusy(true);
+    try {
+      await client.request("sap.operations.recovery.dismiss", {
+        workspaceId,
+        id: reconciliationModal.plan.id,
+        token: reconciliationModal.inspection.token,
+        confirmed: true,
+        ownPlan: true,
+      });
+      setReconciliationModal(null);
+      setReconciliationChecked(false);
+      provenance.markReconciled("Сверка с SAP и CTS завершена.");
+    } catch (error) {
+      const message =
+        error instanceof Error && error.message ? error.message : "Не удалось завершить сверку.";
+      provenance.recordReconcileDiagnostic(
+        message,
+        extractSapErrorCode(error) ?? provenance.errorCode,
+      );
+    } finally {
+      setReconcileBusy(false);
+    }
+  };
+
+  const handleRunUnit = async () => {
+    if (!unitTarget || postActionBusy) return;
+    setPostActionBusy("unit");
+    try {
+      const opened = await client.request(
+        "sap.view.openInspector",
+        {
+          workspaceId,
+          kind: "unit",
+          name: unitTarget.name,
+          objectType: normalizeUnitObjectType(unitTarget.type),
+        },
+        { timeoutMs: 120_000 },
+      );
+      if (opened.document) {
+        nav.openInspector(normalizeInspectorDocument(opened.document, opened.viewId));
+      } else {
+        nav.openInspector({
+          viewKind: "unit",
+          objectType: objectTypeCode(unitTarget.type),
+          objectName: unitTarget.name,
+        });
+      }
+    } catch {
+      nav.openInspector({
+        viewKind: "unit",
+        objectType: objectTypeCode(unitTarget.type),
+        objectName: unitTarget.name,
+      });
+    } finally {
+      setPostActionBusy(null);
+    }
+  };
+
+  const handleOpenPostDeploySource = async () => {
+    if (postActionBusy) return;
+    if (parsed.document.path) {
+      nav.openLocalFile(parsed.document.path);
+      return;
+    }
+    if (!primaryTarget) return;
+    setPostActionBusy("source");
+    try {
+      try {
+        const local = await client.request("sap.openLocal", {
+          workspaceId,
+          object: { type: objectTypeCode(primaryTarget.type), name: primaryTarget.name },
+        });
+        if (local.path) {
+          nav.openLocalFile(local.path);
+          return;
+        }
+      } catch {
+        // Fall through to read-only repository source snapshot.
+      }
+      const opened = await client.request("sap.repository.openSource", {
+        workspaceId,
+        object: { type: objectTypeCode(primaryTarget.type), name: primaryTarget.name },
+      });
+      if (opened.path) {
+        nav.openLocalFile(opened.path);
+      }
+    } catch (error) {
+      nav.notify?.({
+        title: "Исходник SAP",
+        body:
+          error instanceof Error && error.message ? error.message : "Не удалось открыть исходник.",
+        tone: "error",
+      });
+    } finally {
+      setPostActionBusy(null);
+    }
+  };
+
+  const handleNextApproval = async () => {
+    if (postActionBusy) return;
+    const nextPlan = remainingPendingPlans[0];
+    if (!nextPlan) {
+      nav.openWorktreeTab("approvals");
+      return;
+    }
+    setPostActionBusy("next");
+    try {
+      const review = await client.request("sap.operations.diff", {
+        workspaceId,
+        id: nextPlan.id,
+      });
+      const payload = await loadDiffSnapshotPayload(client, workspaceId, review);
+      if (payload) {
+        nav.openDiff(payload);
+      } else {
+        nav.openWorktreeTab("approvals");
+      }
+    } catch {
+      nav.openWorktreeTab("approvals");
+    } finally {
+      setPostActionBusy(null);
+    }
+  };
+
   const tone = parsed.approval?.environmentTone ?? "neutral";
   const hasMultipleFiles = parsed.files.length > 1;
   const canExpandContext = useMemo(
@@ -275,10 +670,6 @@ function DiffWorkspace({
     [parsed.files],
   );
   const effectiveExpandContext = canExpandContext && expandContext;
-  const codeViewFiles = useMemo(
-    () => parsed.files.map((file) => ({ fileDiff: file.metadata, path: file.entry.path })),
-    [parsed.files],
-  );
   const canRefresh = Boolean(
     parsed.identity || (parsed.approval?.kind === "operation" && parsed.approval.id),
   );
@@ -296,6 +687,8 @@ function DiffWorkspace({
           .filter(Boolean)
           .join(" · ")
       : undefined;
+  const modalProfile =
+    slice?.workspace?.profile ?? fallbackProfileFromLabel(parsed.approval?.systemLabel);
 
   return (
     <div
@@ -305,6 +698,7 @@ function DiffWorkspace({
     >
       <SapDiffToolbar
         activeHunk={activeBlock}
+        activeMatch={boundedActiveMatch}
         backLabel={backLabel}
         busy={provenance.busy || provenance.sourceBusy !== null}
         canExpandContext={canExpandContext}
@@ -315,7 +709,7 @@ function DiffWorkspace({
         expandContext={effectiveExpandContext}
         fileCount={matchingFiles.length}
         findOpen={findOpen}
-        hunkCount={blocks.length}
+        hunkCount={hunkTargets.length}
         layout={effectiveLayout}
         lineNumbers={lineNumbers}
         matchCount={matchCount}
@@ -332,10 +726,15 @@ function DiffWorkspace({
         onFindOpenChange={setFindOpen}
         onLayoutChange={setLayout}
         onLineNumbersChange={setLineNumbers}
-        onNextHunk={() => goToBlock(Math.min(activeBlock + 1, blocks.length - 1))}
+        onNextHunk={() => goToBlock(Math.min(activeBlock + 1, hunkTargets.length - 1))}
+        onNextMatch={goToNextMatch}
         onOpenSource={provenance.openSource}
         onPreviousHunk={() => goToBlock(Math.max(activeBlock - 1, 0))}
-        onQueryChange={setQuery}
+        onPreviousMatch={goToPreviousMatch}
+        onQueryChange={(nextQuery) => {
+          setQuery(nextQuery);
+          setActiveMatch(0);
+        }}
         onRefresh={provenance.refresh}
         onSidebarOpenChange={setSidebarOpen}
         onWrapChange={setWrap}
@@ -396,7 +795,7 @@ function DiffWorkspace({
                 return next;
               });
               scrollToFile(path);
-              const firstBlock = blocks.findIndex((block) => block.path === path);
+              const firstBlock = hunkTargets.findIndex((block) => block.path === path);
               if (firstBlock >= 0) setActiveHunk(firstBlock);
             }}
             onToggleCollapse={(path) =>
@@ -412,36 +811,76 @@ function DiffWorkspace({
           />
         ) : null}
         <SapDiffCodeView
+          activeHunkTarget={activeHunkTarget}
+          activeMatchIndex={boundedActiveMatch}
           expandContext={effectiveExpandContext}
           files={codeViewFiles}
           hiddenPaths={hiddenPaths}
+          hunkNavNonce={hunkNavNonce}
           layout={effectiveLayout}
           lineNumbers={lineNumbers}
           onRendered={provenance.markRendered}
+          query={query}
           requiredPaths={requiredPaths}
           reviewDetails={parsed.document.reviewDetails}
+          searchMatches={searchMatches}
           wrap={wrap}
         />
       </div>
 
       {parsed.approval ? (
         <SapDiffApprovalBar
+          agentNotified={agentNotified}
           approval={parsed.approval}
+          autoNotifyChat={autoNotifyChat}
           busy={provenance.busy}
+          decisionAction={provenance.decisionAction}
+          errorCode={provenance.errorCode}
           gate={provenance.gate}
           message={provenance.message}
+          nextApprovalBusy={postActionBusy === "next"}
+          nextApprovalCount={nextApprovalCount}
           onApprove={provenance.approve}
+          onAutoNotifyChatChange={(enabled) => useSapStore.getState().setAutoNotifyChat(enabled)}
+          onNextApproval={nextApprovalCount > 0 ? () => void handleNextApproval() : undefined}
+          onNotifyAgent={handleNotifyAgent}
+          onOpenPostDeploySource={
+            parsed.document.path || primaryTarget
+              ? () => void handleOpenPostDeploySource()
+              : undefined
+          }
+          onReconcile={() => void handleReconcile()}
           onRefresh={canRefresh ? provenance.refresh : undefined}
           onReject={provenance.reject}
+          onRunUnit={unitTarget ? () => void handleRunUnit() : undefined}
           outcome={provenance.outcome}
           progressLabel={progressLabel}
           progressPct={liveProgress?.state === "submitting" ? liveProgress.pct : undefined}
+          reconcileBusy={reconcileBusy}
           refreshBusy={provenance.sourceBusy === "refresh"}
+          sourceOpenBusy={postActionBusy === "source"}
           stale={provenance.stale}
           status={provenance.status}
           uncertain={provenance.uncertain}
+          unitBusy={postActionBusy === "unit"}
         />
       ) : null}
+
+      <ReconciliationModal
+        busy={reconcileBusy}
+        checked={reconciliationChecked}
+        inspection={reconciliationModal?.inspection ?? null}
+        onCheckedChange={setReconciliationChecked}
+        onOpenChange={(open) => {
+          if (!open) setReconciliationModal(null);
+        }}
+        onResolve={() => void handleResolveReconciliation()}
+        onRetry={() => void handleReconcile()}
+        onSendToChat={(text) => nav.insertChatReference(text)}
+        open={reconciliationModal !== null}
+        plan={reconciliationModal?.plan ?? null}
+        profile={modalProfile}
+      />
     </div>
   );
 }

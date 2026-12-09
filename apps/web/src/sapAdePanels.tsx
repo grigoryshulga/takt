@@ -26,6 +26,7 @@ import {
   useSapAdeConnection,
 } from "./sapAde";
 import { refreshSapBindingsSummary } from "./sapAde/sapBindingsStore";
+import { appendSapTextToComposer } from "./sapAde/sapChatBridge";
 import { readProjects } from "./state/entities";
 
 export function SapBadgeSlot(props: { readonly workspaceId: string }) {
@@ -87,6 +88,9 @@ export function SapRightPanelHost(props: {
       visible={props.visible}
       onOpenLocalFile={props.onOpenFile}
       onNavigateSettings={() => void navigate({ to: "/settings/sap" })}
+      onInsertChatText={(text) => {
+        appendSapTextToComposer(props.threadRef, text);
+      }}
       onNotify={notifySap}
     />
   );

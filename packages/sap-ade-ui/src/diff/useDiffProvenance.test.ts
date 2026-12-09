@@ -8,6 +8,7 @@ import {
   classifyRenderedError,
   createDiffLifecycleController,
   evaluateDiffGate,
+  extractSapErrorCode,
   normalizeDiffPath,
   parseDiffPayload,
   partialStoppedDiffMessage,
@@ -136,7 +137,7 @@ describe("diff provenance", () => {
     expect(stale.reason).toContain("устарел");
   });
 
-  it("marks an uncertain network failure as unrecoverable until SAP is checked", () => {
+  it("marks an uncertain network failure as unrecoverable until SAP is checked while preserving real reason and code", () => {
     const uncertain = classifyDecisionError(
       new SapRpcError({
         deterministicRejection: false,
@@ -146,7 +147,49 @@ describe("diff provenance", () => {
     );
     expect(uncertain.status).toBe("uncertain");
     expect(uncertain.retryAllowed).toBe(false);
-    expect(uncertain.message).toBe(uncertainDiffMessage);
+    expect(uncertain.message).toBe("gateway timeout");
+    expect(uncertain.errorCode).toBe("HTTP_504");
+
+    const readbackMismatch = classifyDecisionError(
+      new SapRpcError({
+        code: "READBACK_MISMATCH",
+        deterministicRejection: false,
+        httpStatus: 500,
+        message: "SAP сохранил исходник, но обратное чтение отличается.",
+        reviewState: "unknown",
+      }),
+    );
+    expect(readbackMismatch).toMatchObject({
+      errorCode: "READBACK_MISMATCH",
+      message: "SAP сохранил исходник, но обратное чтение отличается.",
+      retryAllowed: false,
+      status: "uncertain",
+    });
+
+    const ownTaskRequired = classifyDecisionError(
+      new SapRpcError({
+        code: "OWN_TASK_REQUIRED",
+        deterministicRejection: true,
+        httpStatus: 409,
+        message: "Choose a Workbench request with a modifiable task owned by the SAP user.",
+      }),
+    );
+    expect(ownTaskRequired).toMatchObject({
+      errorCode: "OWN_TASK_REQUIRED",
+      retryAllowed: true,
+      status: "error",
+    });
+
+    expect(
+      extractSapErrorCode(
+        new SapRpcError({
+          code: "rpc_error",
+          deterministicRejection: false,
+          httpStatus: 500,
+          message: "[OWN_TASK_REQUIRED] Требуется собственная задача CTS",
+        }),
+      ),
+    ).toBe("OWN_TASK_REQUIRED");
 
     const gate = evaluateDiffGate({
       busy: false,
@@ -235,12 +278,19 @@ describe("diff provenance decisions", () => {
       }),
     );
     expect(unknown).toMatchObject({
-      message: uncertainDiffMessage,
+      errorCode: "HTTP_409",
+      message: "Состояние неизвестно",
       retryAllowed: false,
       status: "uncertain",
     });
 
     expect(classifyDecisionError(new Error("socket dropped"))).toMatchObject({
+      message: "socket dropped",
+      retryAllowed: false,
+      status: "uncertain",
+    });
+
+    expect(classifyDecisionError(new Error(""))).toMatchObject({
       message: uncertainDiffMessage,
       retryAllowed: false,
       status: "uncertain",
@@ -443,7 +493,7 @@ describe("diff lifecycle under StrictMode replay", () => {
     expect(outcome).toEqual({
       message: "Открыто обновлённое сравнение.",
       reopened: true,
-      status: "stale",
+      status: "confirmed",
     });
     expect(calls).toEqual([
       {
@@ -455,6 +505,26 @@ describe("diff lifecycle under StrictMode replay", () => {
         params: { id: "plan-42", refresh: true, workspaceId: "ws-1" },
       },
     ]);
+  });
+
+  it("returns confirmed status and resets stale when sap.diff.refresh succeeds directly", async () => {
+    const client = {
+      request: async (method: string) => {
+        expect(method).toBe("sap.diff.refresh");
+        return { message: "Снимок обновлён.", state: "confirmed" };
+      },
+    } as Parameters<typeof requestDiffRefresh>[0]["client"];
+
+    const outcome = await requestDiffRefresh({
+      client,
+      identity: { reviewDigest, token: "token-1", workspaceId: "ws-1" },
+      workspaceId: "ws-1",
+    });
+    expect(outcome).toEqual({
+      message: "Снимок обновлён.",
+      reopened: true,
+      status: "confirmed",
+    });
   });
 
   it("keeps stale status with server reason when reopening the operation diff also reports stale", async () => {

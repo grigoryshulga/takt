@@ -1,4 +1,5 @@
 import {
+  CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   Code2Icon,
@@ -9,6 +10,7 @@ import {
   HistoryIcon,
   LayersIcon,
   Link2Icon,
+  MessageSquareShareIcon,
   PlayIcon,
   PlusIcon,
   RefreshCwIcon,
@@ -17,12 +19,15 @@ import {
   UnlinkIcon,
   WaypointsIcon,
   WrenchIcon,
+  XIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { formatApprovalChatMessage } from "../core/chatBridge";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { ExportReport, TransportStatus, Workspace } from "../core/models";
 import { objectTypeCode, relativeTimeRu } from "../core/models";
+import { useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
@@ -119,6 +124,11 @@ export function WorktreeTransportsTab({
   const [selectedRowKey, setSelectedRowKey] = useState("");
   const [menuRowKey, setMenuRowKey] = useState("");
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
+  const [boundReceipt, setBoundReceipt] = useState<{
+    readonly number: string;
+    readonly chatMessage: string;
+    readonly sent: boolean;
+  } | null>(null);
 
   // Unbound transport direct lookup state
   const [unboundLookup, setUnboundLookup] = useState<{
@@ -325,6 +335,21 @@ export function WorktreeTransportsTab({
       return `Состав ${number} обновлён.`;
     });
 
+  const recordBoundTransport = useCallback(
+    (number: string, detail?: string | undefined) => {
+      const chatMessage = formatApprovalChatMessage({
+        status: "transport_bound",
+        title: `Запрос ${number}`,
+        transport: number,
+        detail,
+      });
+      const auto = useSapStore.getState().autoNotifyChat;
+      if (auto) nav.insertChatReference(chatMessage);
+      setBoundReceipt({ number, chatMessage, sent: auto });
+    },
+    [nav],
+  );
+
   const bindTransport = (number: string) =>
     action.run(async ({ isCurrent, signal }) => {
       await client.request("sap.bindTransport", { workspaceId, number }, { signal });
@@ -337,6 +362,7 @@ export function WorktreeTransportsTab({
           ? { ...current, results: current.results.filter((item) => item.number !== number) }
           : null,
       );
+      recordBoundTransport(number, detailsFor(number)?.text);
       reload();
       return `Запрос ${number} привязан.`;
     });
@@ -437,6 +463,7 @@ export function WorktreeTransportsTab({
     action.run(async ({ isCurrent, signal }) => {
       await client.request("sap.bindTransport", { workspaceId, number }, { signal });
       if (!isCurrent()) return;
+      recordBoundTransport(number, workspace.transportCreation?.text);
       reload();
       setAddMode(null);
       return `Запрос ${number} привязан.`;
@@ -974,6 +1001,7 @@ export function WorktreeTransportsTab({
         onBound={(boundNumber) => {
           setAddMode(null);
           setExpanded(boundNumber);
+          recordBoundTransport(boundNumber);
           action.setNotice(`Запрос ${boundNumber} привязан.`);
           void nav.refreshShellMetrics().then(() => {
             void data.refreshTransports();
@@ -985,7 +1013,10 @@ export function WorktreeTransportsTab({
         }}
         onCreated={(_workspace, number) => {
           setAddMode(null);
-          if (number) setExpanded(number);
+          if (number) {
+            setExpanded(number);
+            recordBoundTransport(number);
+          }
           action.setNotice(
             number ? `Запрос ${number} создан и привязан.` : "Запрос создан и привязан.",
           );
@@ -1024,7 +1055,47 @@ export function WorktreeTransportsTab({
             {action.uncertain}
           </SapAlert>
         ) : null}
-        {action.notice ? <SapAlert tone="success">{action.notice}</SapAlert> : null}
+        {boundReceipt ? (
+          <div
+            className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-success/32 bg-success/8 px-3 py-2 text-success-foreground text-xs dark:bg-success/16"
+            data-slot="sap-transport-bound-receipt"
+            role="status"
+          >
+            <span className="min-w-0 flex-1 truncate font-medium">
+              {`✓ Запрос ${boundReceipt.number} привязан`}
+            </span>
+            <div className="flex shrink-0 items-center gap-1">
+              <SapButton
+                onClick={() => {
+                  nav.insertChatReference(boundReceipt.chatMessage);
+                  setBoundReceipt((current) => (current ? { ...current, sent: true } : null));
+                }}
+                size="xs"
+                variant="outline"
+              >
+                {boundReceipt.sent ? (
+                  <>
+                    <CheckIcon aria-hidden className="size-3" />
+                    В чате
+                  </>
+                ) : (
+                  <>
+                    <MessageSquareShareIcon aria-hidden className="size-3" />
+                    Сообщить агенту →
+                  </>
+                )}
+              </SapButton>
+              <SapIconButton
+                icon={XIcon}
+                label="Скрыть уведомление"
+                onClick={() => setBoundReceipt(null)}
+                size="icon-sm"
+              />
+            </div>
+          </div>
+        ) : action.notice ? (
+          <SapAlert tone="success">{action.notice}</SapAlert>
+        ) : null}
         {data.transportsError ? (
           <SapAlert title="Не удалось прочитать запросы SAP" tone="warning">
             {data.transportsError}

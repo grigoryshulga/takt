@@ -12,6 +12,12 @@ import {
   type InspectorViewDocument,
 } from "../core/models";
 import type { SapLaneNavigation } from "../core/laneContracts";
+import {
+  extractUnitTestLine,
+  extractUnitTestMethod,
+  formatFailedUnitTestsChatMessage,
+} from "../core/chatBridge";
+import { abapUnitRunModes, isFailedUnitTest } from "./AbapUnitPane";
 import { classifyFmActionError, fmActionGating } from "./FmDiagnosticsPane";
 import { SapInspectorPane } from "./SapInspectorPane";
 import { WhereUsedPane, whereUsedEntryLabel } from "./WhereUsedPane";
@@ -175,6 +181,61 @@ describe("inspector lane", () => {
     expect(html).toContain("Ожидалось");
     expect(html).toContain("Получено");
     expect(html).toContain("Ошибки ABAP Unit");
+    expect(html).toContain("Только упавшие (1)");
+    expect(html).toContain("Отправить упавшие в чат");
+    expect(html).toContain("Перейти к коду");
+    expect(html).toContain("Все тесты (A)");
+    expect(abapUnitRunModes.map((m) => m.label)).toEqual([
+      "Все тесты (A)",
+      "Короткие (S)",
+      "С опасными (D)",
+      "С критическими (C)",
+    ]);
+  });
+
+  it("extracts test location, filters failed unit tests, and formats chat handoff with sap://unit link", () => {
+    const failedTest = {
+      name: "LCL_ORDER_TEST=>TEST_SAVE",
+      status: "FAILED",
+      message: "Assertion failed at line 42",
+      assertions: [{ kind: "ASSERT_EQUALS", message: "Expected: 2, Actual: 3", lineNumber: 42 }],
+    };
+    const passedTest = {
+      name: "LCL_ORDER_TEST=>TEST_READ",
+      status: "PASSED",
+    };
+    expect(isFailedUnitTest(failedTest)).toBe(true);
+    expect(isFailedUnitTest(passedTest)).toBe(false);
+    expect(extractUnitTestLine(failedTest)).toBe(42);
+    expect(extractUnitTestMethod(failedTest)).toBe("TEST_SAVE");
+
+    const chatMsg = formatFailedUnitTestsChatMessage("CLAS", "ZCL_ORDER", [failedTest]);
+    expect(chatMsg).toContain("[ABAP Unit CLAS ZCL_ORDER](sap://unit/CLAS/ZCL_ORDER)");
+    expect(chatMsg).toContain("LCL_ORDER_TEST=>TEST_SAVE");
+    expect(chatMsg).toContain("строка 42");
+    expect(chatMsg).toContain("ожидалось 2, получено 3");
+
+    const html = renderToStaticMarkup(
+      <SapInspectorPane
+        client={stubClient()}
+        document={{
+          viewKind: "unit",
+          objectType: "CLAS",
+          objectName: "ZCL_ORDER",
+          unit: {
+            passed: false,
+            testsFound: true,
+            failureCount: 1,
+            tests: [failedTest, passedTest],
+          },
+        }}
+        nav={stubNav()}
+        workspaceId="test"
+      />,
+    );
+    expect(html).toContain("Перейти к строке :42");
+    expect(html).toContain("Строка :42");
+    expect(html).toContain("Только упавшие (1)");
   });
 
   it("renders where-used snippets with the evidence warning strip", () => {
