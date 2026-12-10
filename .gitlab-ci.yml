@@ -161,12 +161,17 @@ variables:
 
 # Pure Node gates. No workspace install is required: the scripts only read the
 # sparse checkout (and the base tag for the seam budget).
+# Skipped on sap-ade-v* tags because the tagged commit is already green on sap-ade/main.
 sap-ade:gates:
   stage: gates
   image: $NODE_IMAGE
   tags:
     - $LINUX_RUNNER_TAG
   needs: []
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
+      when: never
+    - when: on_success
   variables:
     GIT_STRATEGY: none
   before_script:
@@ -198,6 +203,7 @@ sap-ade:gates:
         done
       fi
   script:
+    - 'echo "CI_REGISTRY=${CI_REGISTRY:-<unset>} CI_REGISTRY_IMAGE=${CI_REGISTRY_IMAGE:-<unset>}"'
     - node scripts/sap-ade/check-seam-budget.mjs --base "$SAP_ADE_BASE_TAG" --json
     - node scripts/sap-ade/verify-desktop-packaging.mjs --json
     - node --test scripts/sap-ade/*.test.mjs
@@ -209,6 +215,10 @@ sap-ade:test:
   extends: .pnpm-setup
   stage: test
   needs: []
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
+      when: never
+    - when: on_success
   variables:
     CI_CACHE_SCOPE: "test-v2"
     CI_CACHE_BUNDLE_NAME: "sap-ade-test"
@@ -231,8 +241,8 @@ sap-ade:test:
         printf '%s' "$NODE_MODULES_STAMP" > node_modules/.sap-ade-lock-hash
       fi
     - vp run --parallel --filter @sap-ade/core --filter @sap-ade/t3-adapter --filter @sap-ade/ui typecheck
-    - vp lint --report-unused-disable-directives scripts/sap-ade scripts/scenarios/sap-ade-mock-server.ts scripts/scenarios/sap-ade-workbench.e2e.ts packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
-    - vp fmt --check scripts/sap-ade scripts/scenarios/sap-ade-mock-server.ts scripts/scenarios/sap-ade-workbench.e2e.ts docs/sap-ade packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
+    - vp lint --report-unused-disable-directives scripts/sap-ade scripts/scenarios/sap-ade-*.ts packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
+    - vp fmt --check scripts/sap-ade scripts/scenarios/sap-ade-*.ts docs/sap-ade packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
     - |
       (cd packages/sap-ade-ui && vp test run --no-isolate --config ./vitest.config.ts) &
       pid_ui=$!
@@ -300,8 +310,10 @@ sap-ade:e2e:
   stage: test
   needs: []
   rules:
-    - if: $CI_COMMIT_BRANCH == "sap-ade/main"
+    # Tag commits are already validated on sap-ade/main; pure release-notes/changelog
+    # edits (CHANGELOG.md, docs/sap-ade/releases/*) do not trigger browser E2E.
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
+      when: never
     - changes:
         - apps/server/**/*
         - apps/web/**/*
@@ -392,14 +404,11 @@ sap-ade:e2e:
       - scripts/.e2e/
     expire_in: 1 week
 
-# Linux AppImage packaging on tags, or manually from sap-ade/main.
+# Linux AppImage packaging (manual fallback; primary multi-OS builds run in GitHub Actions).
 sap-ade:package-linux:
   extends: .pnpm-setup
   stage: package
-  needs:
-    - sap-ade:gates
-    - sap-ade:test
-    - sap-ade:e2e
+  needs: []
   variables:
     CI_CACHE_SCOPE: "package-linux"
     CI_CACHE_BUNDLE_NAME: "sap-ade-package-linux"
@@ -411,6 +420,8 @@ sap-ade:package-linux:
     RUSTUP_HOME: "${CI_PROJECT_DIR}/.ci-cache/package-linux/rustup"
   rules:
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
+      when: manual
+      allow_failure: true
     - if: $CI_COMMIT_BRANCH == "sap-ade/main"
       when: manual
       allow_failure: true
@@ -509,6 +520,8 @@ sap-ade:publish-gitlab-package:
     - sap-ade:package-linux
   rules:
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
+      when: manual
+      allow_failure: true
     - if: $CI_COMMIT_BRANCH == "sap-ade/main"
       when: manual
       allow_failure: true
