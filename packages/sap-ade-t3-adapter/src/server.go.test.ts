@@ -1177,6 +1177,49 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     expect(await legacyRes.json()).toEqual({ ok: true, data: { custom: true, echo: {} } });
   });
 
+  it("materializes the Antigravity subagent MCP plugin on startup and follows agentMcp toggles", async () => {
+    const projectRoot = makeRoot();
+    const profile = NodePath.join(projectRoot, "providers", "antigravity", "profile-hash");
+    NodeFS.mkdirSync(NodePath.join(profile, "config"), { recursive: true, mode: 0o700 });
+    const goHost = writeMockDaemon(projectRoot);
+    const host = makeHost({ projectRoot });
+    const built = makeGoHandler({ host, options: { goHost } });
+    await built.ready();
+
+    const pluginConfigPath = NodePath.join(
+      profile,
+      "config",
+      "plugins",
+      "sap-ade",
+      "mcp_config.json",
+    );
+    const readToken = (): unknown =>
+      (
+        JSON.parse(NodeFS.readFileSync(pluginConfigPath, "utf8")) as {
+          mcpServers?: Record<string, { env?: Record<string, string> }>;
+        }
+      ).mcpServers?.["sap-ade"]?.env?.SAP_ADE_MCP_TOKEN;
+    expect(readToken()).toBe(getActiveSapAdeMcpBridge()?.token);
+
+    const disableRes = await built.handler(
+      rpcRequest("sap.test.emitSettingsChanged", {
+        params: { key: "agentMcp", agentMcp: false },
+      }),
+    );
+    expect(disableRes.status).toBe(200);
+    expect(isSapAdeMcpEnabled()).toBe(false);
+    expect(NodeFS.existsSync(pluginConfigPath)).toBe(false);
+
+    const enableRes = await built.handler(
+      rpcRequest("sap.test.emitSettingsChanged", {
+        params: { key: "agentMcp", agentMcp: true },
+      }),
+    );
+    expect(enableRes.status).toBe(200);
+    expect(isSapAdeMcpEnabled()).toBe(true);
+    expect(readToken()).toBe(getActiveSapAdeMcpBridge()?.token);
+  });
+
   it("updates cached agentMcp and mcpRoleProfile dynamically on sap.settings.changed", async () => {
     const projectRoot = makeRoot();
     const goHost = writeMockDaemon(projectRoot);
