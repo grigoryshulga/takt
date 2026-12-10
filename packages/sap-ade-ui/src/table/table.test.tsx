@@ -40,7 +40,6 @@ function stubNav(): SapLaneNavigation {
     openSettings: noop,
     insertChatReference: noop,
     requestMaximize: noop,
-    setTaskCloseMode: noop,
     refreshShellMetrics: () => Promise.resolve(),
   };
 }

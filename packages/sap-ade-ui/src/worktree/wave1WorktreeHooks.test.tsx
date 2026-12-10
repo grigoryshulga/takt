@@ -1,9 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import type { Workspace } from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { SapAdeThreadIssueSummary } from "../core/wave1Contracts";
-import { postTaskCloseToJira, resolveFallbackJiraKey } from "./TaskCloseModal";
 import { TransportAddView, formatJiraTransportDescription } from "./TransportAddView";
 
 function createStubClient(
@@ -93,72 +92,5 @@ describe("TransportAddView Jira pre-fill", () => {
       />,
     );
     expect(html).toContain('value="SAP-200: Explicit linked issue"');
-  });
-});
-
-describe("TaskCloseModal Jira fallback and postToJira helper", () => {
-  it("resolves fallback Jira key in priority order: suggested -> linkedIssues -> previewIssues -> storeIssues", () => {
-    expect(
-      resolveFallbackJiraKey({
-        suggestedJiraKey: "ERP-1",
-        linkedIssues: [{ tracker: "jira", displayKey: "ERP-2", title: "Linked" }],
-      }),
-    ).toBe("ERP-1");
-
-    expect(
-      resolveFallbackJiraKey({
-        suggestedJiraKey: "",
-        linkedIssues: [{ tracker: "jira", displayKey: "ERP-2", title: "Linked" }],
-        previewIssues: [{ tracker: "jira", displayKey: "ERP-3", title: "Preview" }],
-      }),
-    ).toBe("ERP-2");
-
-    expect(
-      resolveFallbackJiraKey({
-        suggestedJiraKey: undefined,
-        previewIssues: [{ tracker: "jira", displayKey: "ERP-3", title: "Preview" }],
-        storeIssues: [{ tracker: "jira", displayKey: "ERP-4", title: "Store" }],
-      }),
-    ).toBe("ERP-3");
-
-    expect(
-      resolveFallbackJiraKey({
-        storeIssues: [{ tracker: "jira", displayKey: "ERP-4", title: "Store" }],
-      }),
-    ).toBe("ERP-4");
-  });
-
-  it("dispatches sap.taskClose.postToJira with confirmed: true and handles errors cleanly", async () => {
-    const spy = vi.fn(async (method: string, params: unknown) => {
-      expect(method).toBe("sap.taskClose.postToJira");
-      expect(params).toEqual({
-        workspaceId: "ws-close",
-        jiraKey: "ERP-99",
-        markdown: "# Итог\n- ZCL_DEMO",
-        confirmed: true,
-      });
-      return { posted: true, jiraKey: "ERP-99", commentId: "c-1" };
-    });
-
-    const result = await postTaskCloseToJira(createStubClient(spy), {
-      workspaceId: "ws-close",
-      jiraKey: "ERP-99",
-      markdown: "# Итог\n- ZCL_DEMO",
-      confirmed: true,
-    });
-    expect(spy).toHaveBeenCalledTimes(1);
-    expect(result).toEqual({ posted: true, jiraKey: "ERP-99", commentId: "c-1" });
-
-    const failingClient = createStubClient(async () => {
-      throw new Error("Jira token expired");
-    });
-    await expect(
-      postTaskCloseToJira(failingClient, {
-        workspaceId: "ws-close",
-        jiraKey: "ERP-99",
-        markdown: "# Итог",
-        confirmed: true,
-      }),
-    ).rejects.toThrow("Jira token expired");
   });
 });

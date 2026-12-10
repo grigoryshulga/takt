@@ -167,7 +167,6 @@ export interface WorkspaceSapSlice {
   readonly diffFallback: SapDiffFallback | null;
   readonly openViews: Readonly<Record<string, SapOpenedView>>;
   readonly lastOpenedViewKey: string | null;
-  readonly taskCloseMode: "close" | "history" | null;
 }
 
 export interface GuardedRunContext {
@@ -239,7 +238,6 @@ export interface SapStoreState {
     target: { readonly type: string; readonly name: string } | null,
     profileId?: string | null | undefined,
   ): SapOpenedView | null;
-  setTaskCloseMode(workspaceId: string, mode: "close" | "history" | null): void;
   patchRepositoryState(
     workspaceId: string,
     patch: {
@@ -305,7 +303,6 @@ function emptySlice(workspaceId: string): WorkspaceSapSlice {
     diffFallback: null,
     openViews: {},
     lastOpenedViewKey: null,
-    taskCloseMode: null,
   };
 }
 
@@ -1081,10 +1078,6 @@ export function createSapStore() {
           return cleaned;
         });
         return null;
-      },
-
-      setTaskCloseMode(workspaceId, mode) {
-        updateSlice(workspaceId, (slice) => ({ ...slice, taskCloseMode: mode }));
       },
 
       patchRepositoryState(workspaceId, patch) {

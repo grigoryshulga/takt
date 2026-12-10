@@ -7,7 +7,6 @@ import type {
   SapBindingsSummaryMap,
   SapEnvironmentTone,
   SapSidebarBindingSummary,
-  SapSidebarReceiptSummary,
   SapSidebarTransportSummary,
 } from "./protocol.ts";
 import { canonicalWorkspacePath } from "./ports/workspaceT3.ts";
@@ -186,39 +185,6 @@ const parseCacheRecord = (record: unknown): CachedTransportMeta | null => {
   return { description, status, objectCount };
 };
 
-const parseReceiptRecord = (record: unknown): SapSidebarReceiptSummary | null => {
-  if (!isPlainRecord(record)) return null;
-  const confirmedAt =
-    typeof record.createdAt === "string" && record.createdAt.length > 0
-      ? record.createdAt
-      : typeof record.confirmedAt === "string" && record.confirmedAt.length > 0
-        ? record.confirmedAt
-        : typeof record.closedAt === "string" && record.closedAt.length > 0
-          ? record.closedAt
-          : null;
-  if (confirmedAt === null) return null;
-  const jiraKey =
-    typeof record.jiraKey === "string" && record.jiraKey.trim().length > 0
-      ? record.jiraKey.trim()
-      : typeof record.issue === "string" && record.issue.trim().length > 0
-        ? record.issue.trim()
-        : null;
-  const outcomes = Array.isArray(record.outcomes) ? record.outcomes : undefined;
-  const firstOutcome = outcomes && isPlainRecord(outcomes[0]) ? outcomes[0] : undefined;
-  const transport =
-    typeof firstOutcome?.transport === "string" && firstOutcome.transport.trim().length > 0
-      ? firstOutcome.transport.trim()
-      : typeof record.transport === "string" && record.transport.trim().length > 0
-        ? record.transport.trim()
-        : null;
-  return {
-    confirmedAt,
-    jiraKey,
-    transport,
-    ...(outcomes === undefined ? {} : { objectCount: outcomes.length }),
-  };
-};
-
 /**
  * Pure local aggregation of SAP bindings across all registered workspaces.
  * Never spawns the Go sidecar or performs SAP network I/O, and strips all secrets/URLs (ADR-0005).
@@ -234,19 +200,16 @@ export async function collectSapBindingsSummary(
 
   const keySet = new Set(allKeys);
   const operationKeys = allKeys.filter((key) => key.startsWith("sap-operations-v1-"));
-  const outcomeKeys = allKeys.filter((key) => key.startsWith("sap-task-outcome-"));
   const cacheKeys = allKeys.filter((key) => key.startsWith("sap-cache-v1-"));
 
-  const [sapSettings, sapProfilesV1, operationRecords, outcomeRecords, cacheRecords] =
-    await Promise.all([
-      keySet.has("sap-settings") ? deps.storage.get("sap-settings") : Promise.resolve(undefined),
-      keySet.has("sap-profiles-v1")
-        ? deps.storage.get("sap-profiles-v1")
-        : Promise.resolve(undefined),
-      Promise.all(operationKeys.map(async (key) => [key, await deps.storage.get(key)] as const)),
-      Promise.all(outcomeKeys.map(async (key) => [key, await deps.storage.get(key)] as const)),
-      Promise.all(cacheKeys.map(async (key) => [key, await deps.storage.get(key)] as const)),
-    ]);
+  const [sapSettings, sapProfilesV1, operationRecords, cacheRecords] = await Promise.all([
+    keySet.has("sap-settings") ? deps.storage.get("sap-settings") : Promise.resolve(undefined),
+    keySet.has("sap-profiles-v1")
+      ? deps.storage.get("sap-profiles-v1")
+      : Promise.resolve(undefined),
+    Promise.all(operationKeys.map(async (key) => [key, await deps.storage.get(key)] as const)),
+    Promise.all(cacheKeys.map(async (key) => [key, await deps.storage.get(key)] as const)),
+  ]);
 
   const profilesById = extractProfilesMap(settingsAll, sapSettings, sapProfilesV1);
 
@@ -433,27 +396,6 @@ export async function collectSapBindingsSummary(
         if (target !== null) targets.add(target);
       }
 
-      const expectedOutcomeKeyCore = `sap-task-outcome-${sha256(JSON.stringify(ws.id))}`;
-      const expectedOutcomeKeyRaw = `sap-task-outcome-${sha256(ws.id)}`;
-      let lastReceiptSummary: SapSidebarReceiptSummary | null = null;
-      for (const [key, record] of outcomeRecords) {
-        if (!isPlainRecord(record)) continue;
-        const matchesWorkspace =
-          record.workspaceId === ws.id ||
-          (isPlainRecord(record.workspace) && record.workspace.id === ws.id) ||
-          key === expectedOutcomeKeyCore ||
-          key === expectedOutcomeKeyRaw;
-        if (!matchesWorkspace) continue;
-        const parsed = parseReceiptRecord(record);
-        if (parsed === null) continue;
-        if (
-          lastReceiptSummary === null ||
-          parsed.confirmedAt.localeCompare(lastReceiptSummary.confirmedAt) > 0
-        ) {
-          lastReceiptSummary = parsed;
-        }
-      }
-
       const worktreePath = canonicalWorkspacePath(ws.path);
       const routeKey = `${systemId}|${client}|${normalizeBaseUrl(mergedProfile.baseUrl)}`;
       drafts.push({
@@ -472,7 +414,6 @@ export async function collectSapBindingsSummary(
           readOnly,
           transports,
           pendingApprovals,
-          lastReceiptSummary,
         },
       });
     }),

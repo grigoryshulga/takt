@@ -41,7 +41,6 @@ function makeSummary(overrides: Partial<SapSidebarBindingSummary> = {}): SapSide
     pendingApprovals: 0,
     collisionCount: 0,
     collisionTargets: [],
-    lastReceiptSummary: null,
     ...overrides,
   };
 }

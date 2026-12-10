@@ -42,7 +42,6 @@ export interface SapLaneNavigation {
   insertChatReference(text: string): void;
   notify?(notification: SapUiNotification): void;
   requestMaximize(maximized: boolean): void;
-  setTaskCloseMode(mode: "close" | "history" | null): void;
   refreshShellMetrics(): Promise<void>;
 }
 
@@ -60,7 +59,6 @@ export interface SapWorktreePaneProps extends SapLaneCommonProps {
   readonly objectFilter: string;
   readonly onlyChanged?: boolean | undefined;
   readonly onOnlyChangedChange?: ((value: boolean) => void) | undefined;
-  readonly taskCloseMode: "close" | "history" | null;
 }
 
 export interface SapOperationsPaneProps extends SapLaneCommonProps {

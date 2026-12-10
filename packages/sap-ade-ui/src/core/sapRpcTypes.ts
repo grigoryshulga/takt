@@ -183,7 +183,7 @@ export type SapServerEvent =
   | {
       readonly topic: "sap.navigation";
       readonly panel: "sap" | "repository" | "operations";
-      readonly screen?: "approvals" | "refresh" | "close" | "settings" | undefined;
+      readonly screen?: "approvals" | "refresh" | "settings" | undefined;
       readonly workspaceId?: string | undefined;
     }
   | {
@@ -292,7 +292,7 @@ export interface SapCreateWorkspaceRequest {
 
 export type SapCreateWorkspaceResult = Workspace & { readonly opened: boolean };
 
-export type SapNavigationTakeResult = "approvals" | "refresh" | "close" | "settings" | null;
+export type SapNavigationTakeResult = "approvals" | "refresh" | "settings" | null;
 
 export interface SapSettingsSnapshot extends Snapshot {
   readonly protection?: SapSecretProtection | undefined;
@@ -1316,86 +1316,99 @@ export interface SapViewOpenSourceResult {
   readonly readonly?: boolean | undefined;
 }
 
-export interface SapTaskClosePrepareRequest {
+export interface SapPublicationsHistoryRequest {
   readonly workspaceId: string;
-  readonly allowDrafts?: boolean | undefined;
 }
 
-export interface SapTaskCloseOutcome {
-  readonly object: string;
-  readonly transport?: string | null | undefined;
-  readonly task?: string | null | undefined;
-  readonly sourceState?: "ACTIVE" | "INACTIVE" | "REVERTED" | string | undefined;
-  readonly checks?:
-    | {
-        readonly source?: boolean | undefined;
-        readonly syntax?: boolean | undefined;
-        readonly cts?: boolean | undefined;
-      }
-    | undefined;
-}
-
-export interface SapTaskCloseRecord {
-  readonly project: string | null;
-  readonly worktree: string;
-  readonly branch: string | null;
+export interface SapPublicationsHistoryResult {
+  readonly workspaceId: string;
+  readonly worktreeName: string;
+  readonly branch: string;
   readonly system: string;
   readonly client: string;
-  readonly outcomes: readonly SapTaskCloseOutcome[];
+  readonly summary: SapPublicationsSummary;
+  readonly entries: readonly SapPublicationHistoryEntry[];
 }
 
-export interface SapTaskCloseRemainingFile {
-  readonly path: string;
-  readonly reason: string;
-}
-
-export interface SapTaskClosePreview {
-  readonly id: string | null;
-  readonly record: SapTaskCloseRecord;
-  readonly suggestedIssue: string;
-  readonly drafts: readonly string[];
-  readonly blockers: readonly string[];
-  readonly remaining: readonly SapTaskCloseRemainingFile[];
-  readonly remainingCount: number;
-}
-
-export interface SapTaskCloseConfirmRequest {
-  readonly workspaceId: string;
-  readonly previewId: string;
-  readonly issue?: string | undefined;
-}
-
-export interface SapTaskCloseReceipt extends SapTaskCloseRecord {
-  readonly id: string;
-  readonly closedAt: string;
-  readonly issue: string | null;
+export interface SapPublicationsSummary {
+  readonly publishedCount: number;
+  readonly errorCount: number;
+  readonly rejectedCount: number;
+  readonly objectCount: number;
+  readonly objects: readonly SapPublishedObjectSummary[];
+  readonly transports: readonly SapPublishedTransportSummary[];
   readonly markdown: string;
 }
 
-export interface SapTaskCloseSummary {
-  readonly id: string;
-  readonly closedAt: string;
-  readonly issue: string | null;
-  readonly worktree: string;
-  readonly branch: string | null;
-  readonly system: string;
-  readonly client: string;
+export interface SapPublishedObjectSummary {
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly label: string;
+  readonly lastOperation: string;
+  readonly actionLabel: string;
+  readonly sourceState: "ACTIVE" | "INACTIVE" | "REVERTED" | string | null;
+  readonly activationIssues: boolean;
+  readonly methods: readonly string[];
+  readonly transport: string | null;
+  readonly task: string | null;
+  readonly localPath: string | null;
+  readonly updatedAt: string;
+  readonly publishCount: number;
+}
+
+export interface SapPublishedTransportSummary {
+  readonly transport: string;
+  readonly tasks: readonly string[];
   readonly objectCount: number;
-  readonly transports: readonly string[];
 }
 
-export interface SapTaskCloseListRequest {
-  readonly offset?: number | undefined;
+export interface SapPublicationEntryDiffStats {
+  readonly added: number;
+  readonly deleted: number;
+  readonly fileCount: number;
 }
 
-export interface SapTaskCloseListResult {
-  readonly records: readonly SapTaskCloseSummary[];
-  readonly total: number;
-  readonly nextOffset: number | null;
+export interface SapPublicationStepDiffStats {
+  readonly added: number;
+  readonly deleted: number;
 }
 
-export interface SapTaskCloseGetRequest {
+export interface SapPublicationHistoryStep {
+  readonly index: number;
+  readonly operation: string;
+  readonly title: string;
+  readonly objectType: string | null;
+  readonly objectName: string | null;
+  readonly method: string | null;
+  readonly blocks: readonly string[];
+  readonly status: "published" | "error" | "rejected" | "pending" | "unattempted";
+  readonly transport: string | null;
+  readonly task: string | null;
+  readonly localPath: string | null;
+  readonly diffStats: SapPublicationStepDiffStats | null;
+  readonly errorMessage: string | null;
+}
+
+export interface SapPublicationHistoryEntry {
   readonly id: string;
+  readonly kind: "operation" | "batch" | "method" | "source" | string;
+  readonly status: "published" | "error" | "rejected";
+  readonly timestamp: string;
+  readonly title: string;
+  readonly description: string;
+  readonly operation: string;
+  readonly objectType: string | null;
+  readonly objectName: string | null;
+  readonly method: string | null;
+  readonly blocks: readonly string[];
+  readonly transport: string | null;
+  readonly task: string | null;
+  readonly localPath: string | null;
+  readonly diffPlanId: string | null;
+  readonly diffAvailable: boolean;
+  readonly diffStats: SapPublicationEntryDiffStats | null;
+  readonly errorMessage: string | null;
+  readonly steps: readonly SapPublicationHistoryStep[];
 }
 
 export interface SapProjectSettings {
@@ -1883,21 +1896,9 @@ export interface SapRpcMethodMap {
     readonly output: SapViewOpenSourceResult;
   };
 
-  readonly "sap.taskClose.prepare": {
-    readonly input: SapTaskClosePrepareRequest;
-    readonly output: SapTaskClosePreview;
-  };
-  readonly "sap.taskClose.confirm": {
-    readonly input: SapTaskCloseConfirmRequest;
-    readonly output: SapTaskCloseReceipt;
-  };
-  readonly "sap.taskClose.list": {
-    readonly input: SapTaskCloseListRequest;
-    readonly output: SapTaskCloseListResult;
-  };
-  readonly "sap.taskClose.get": {
-    readonly input: SapTaskCloseGetRequest;
-    readonly output: SapTaskCloseReceipt;
+  readonly "sap.publications.history": {
+    readonly input: SapPublicationsHistoryRequest;
+    readonly output: SapPublicationsHistoryResult;
   };
 }
 
@@ -2013,10 +2014,7 @@ export const SAP_RPC_METHODS = [
   "sap.view.prepareRevert",
   "sap.view.prepareDeleteEditorBuffer",
   "sap.view.openSource",
-  "sap.taskClose.prepare",
-  "sap.taskClose.confirm",
-  "sap.taskClose.list",
-  "sap.taskClose.get",
+  "sap.publications.history",
 ] as const satisfies readonly (keyof SapRpcMethodMap)[];
 
 export type SapRpcMethod = (typeof SAP_RPC_METHODS)[number];

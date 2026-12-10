@@ -17,7 +17,6 @@ const FORBIDDEN_WRITE_RPCS = new Set([
   "sap.operations.confirm",
   "sap.publish.submit",
   "sap.source.submit",
-  "sap.taskClose.confirm",
 ]);
 
 describe("parseSapUri & isSapMarkdownHref", () => {

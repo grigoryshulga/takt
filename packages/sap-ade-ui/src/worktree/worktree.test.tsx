@@ -21,6 +21,7 @@ import {
 } from "../core/models";
 import type {
   SapLocalFileChange,
+  SapPublicationsHistoryResult,
   SapReviewDiffOpened,
   SapRollbackPreviewResult,
 } from "../core/sapRpcTypes";
@@ -47,6 +48,12 @@ import {
   isSettledApprovalState,
   openWorkspaceApprovalDiff,
 } from "./WorktreeApprovalsTab";
+import {
+  PublicationsHistorySection,
+  buildFallbackPublicationsHistory,
+  isPublicationsHistoryUnsupportedError,
+  normalizePublicationsHistoryResult,
+} from "./PublicationsHistorySection";
 import { WorktreeHeader } from "./WorktreeHeader";
 import { fetchWorkspacePackageTree } from "./useWorktreeChanges";
 import { WorktreeObjectsTab } from "./WorktreeObjectsTab";
@@ -826,7 +833,6 @@ describe("A -> B -> A workspace isolation", () => {
       openTable() {},
       openWorktreeTab() {},
       requestMaximize() {},
-      setTaskCloseMode() {},
       async refreshShellMetrics() {},
     };
     const element = SapWorktreePane({
@@ -835,7 +841,6 @@ describe("A -> B -> A workspace isolation", () => {
       client: { request: async () => ({}) } as unknown as SapApiClient,
       nav,
       objectFilter: "",
-      taskCloseMode: null,
       visible: true,
       workspace: null,
       workspaceId: "ws-A",
@@ -1189,7 +1194,6 @@ describe("round-2 regressions", () => {
         openSettings: () => {},
         insertChatReference: () => {},
         requestMaximize: () => {},
-        setTaskCloseMode: () => {},
         refreshShellMetrics: () => Promise.resolve(),
       },
       workspaceId: "ws-1",
@@ -1272,7 +1276,6 @@ describe("round-2 regressions", () => {
         openSettings: () => {},
         insertChatReference: () => {},
         requestMaximize: () => {},
-        setTaskCloseMode: () => {},
         refreshShellMetrics: () => Promise.resolve(),
       },
       workspaceId: "ws-1",
@@ -1313,7 +1316,6 @@ describe("round-2 regressions", () => {
       openTable() {},
       openWorktreeTab() {},
       requestMaximize() {},
-      setTaskCloseMode() {},
       async refreshShellMetrics() {},
     };
     const client = {
@@ -1573,7 +1575,6 @@ describe("worktree skeleton & StrictMode mount recovery (#17)", () => {
       openSettings: () => {},
       insertChatReference: () => {},
       requestMaximize: () => {},
-      setTaskCloseMode: () => {},
       refreshShellMetrics: async () => {},
     };
     const client = {
@@ -1683,7 +1684,6 @@ describe("unified objects tree, sync statuses, and header refresh (#19)", () => 
     openSettings: () => {},
     insertChatReference: () => {},
     requestMaximize: () => {},
-    setTaskCloseMode: () => {},
     refreshShellMetrics: async () => {},
   };
   const client = {
@@ -2027,9 +2027,7 @@ describe("unified objects tree, sync statuses, and header refresh (#19)", () => 
         activeTab="objects"
         counts={{ objects: 5, transports: 1, local: 2, approvals: 0 }}
         filter=""
-        onCloseTask={() => {}}
         onFilterChange={() => {}}
-        onOpenHistory={() => {}}
         onRefresh={() => {}}
         onTabChange={() => {}}
       />,
@@ -2046,9 +2044,7 @@ describe("unified objects tree, sync statuses, and header refresh (#19)", () => 
         activeTab="approvals"
         counts={{ objects: 5, transports: 1, local: 2, approvals: 3 }}
         filter=""
-        onCloseTask={() => {}}
         onFilterChange={() => {}}
-        onOpenHistory={() => {}}
         onRefresh={() => {}}
         onTabChange={() => {}}
       />,
@@ -2064,7 +2060,6 @@ describe("unified objects tree, sync statuses, and header refresh (#19)", () => 
         client={client}
         nav={nav}
         objectFilter=""
-        taskCloseMode={null}
         visible={true}
         workspace={workspace}
         workspaceId="ws-compat"
@@ -2399,7 +2394,6 @@ describe("CTS subtasks visibility and missing own open task warning", () => {
     openSettings: noop,
     insertChatReference: noop,
     requestMaximize: noop,
-    setTaskCloseMode: noop,
     refreshShellMetrics: () => Promise.resolve(),
   };
 
@@ -2719,7 +2713,6 @@ describe("Publication tab live badge, optimistic settlement helpers, and Russian
     openSettings: noop,
     insertChatReference: noop,
     requestMaximize: noop,
-    setTaskCloseMode: noop,
     refreshShellMetrics: () => Promise.resolve(),
   };
   const baseWorkspace: Workspace = {
@@ -2763,7 +2756,6 @@ describe("Publication tab live badge, optimistic settlement helpers, and Russian
         client={stubClient}
         nav={stubNav}
         objectFilter=""
-        taskCloseMode={null}
         visible
         workspace={{
           ...baseWorkspace,
@@ -2823,5 +2815,288 @@ describe("Publication tab live badge, optimistic settlement helpers, and Russian
     );
     expect(html).toContain("Загружаем публикации");
     expect(html).not.toContain("Загружаем подтверждения");
+  });
+});
+
+describe("Publications history and removal of task-close header controls (Issue #29)", () => {
+  const noop = () => {};
+  const stubNav = {
+    openDiff: noop,
+    openInspector: noop,
+    openTable: noop,
+    openHistory: noop,
+    openObjectDefinition: noop,
+    openWorktreeTab: noop,
+    openOperations: noop,
+    openRepository: noop,
+    openLocalFile: noop,
+    openSettings: noop,
+    insertChatReference: noop,
+    requestMaximize: noop,
+    refreshShellMetrics: () => Promise.resolve(),
+  };
+
+  const sampleHistory: SapPublicationsHistoryResult = {
+    workspaceId: "ws-hist-1",
+    worktreeName: "feat-order-pricing",
+    branch: "feat/order-pricing",
+    system: "S4D",
+    client: "100",
+    summary: {
+      publishedCount: 2,
+      errorCount: 1,
+      rejectedCount: 1,
+      objectCount: 2,
+      objects: [
+        {
+          objectType: "CLAS",
+          objectName: "ZCL_ORDER_PRICING",
+          label: "CLAS ZCL_ORDER_PRICING",
+          lastOperation: "sap_write_class_blocks",
+          actionLabel: "Обновление класса",
+          sourceState: "INACTIVE",
+          activationIssues: true,
+          methods: ["CALC_PRICE", "VALIDATE"],
+          transport: "S4DK900321",
+          task: "S4DK900322",
+          localPath: "src/zcl_order_pricing.clas.abap",
+          updatedAt: "2026-12-10T08:00:00.000Z",
+          publishCount: 2,
+        },
+        {
+          objectType: "TABL",
+          objectName: "ZORDER_CFG",
+          label: "TABL ZORDER_CFG",
+          lastOperation: "sap_write_ddic",
+          actionLabel: "Изменение таблицы",
+          sourceState: "REVERTED",
+          activationIssues: false,
+          methods: [],
+          transport: "$TMP",
+          task: null,
+          localPath: null,
+          updatedAt: "2026-12-10T07:30:00.000Z",
+          publishCount: 1,
+        },
+      ],
+      transports: [
+        { transport: "S4DK900321", tasks: ["S4DK900322"], objectCount: 1 },
+        { transport: "$TMP", tasks: [], objectCount: 1 },
+      ],
+      markdown: "## Итог публикаций SAP (S4D/100)\n- CLAS ZCL_ORDER_PRICING (S4DK900321)",
+    },
+    entries: [
+      {
+        id: "hist-1",
+        kind: "batch",
+        status: "published",
+        timestamp: "2026-12-10T08:00:00.000Z",
+        title: "Обновление расчёта цены",
+        description: "Обновлены методы CALC_PRICE и VALIDATE",
+        operation: "sap_propose_publish_batch",
+        objectType: "CLAS",
+        objectName: "ZCL_ORDER_PRICING",
+        method: "CALC_PRICE",
+        blocks: ["PUBLIC", "IMPL"],
+        transport: "S4DK900321",
+        task: "S4DK900322",
+        localPath: "src/zcl_order_pricing.clas.abap",
+        diffPlanId: "plan-hist-1",
+        diffAvailable: true,
+        diffStats: { added: 18, deleted: 4, fileCount: 2 },
+        errorMessage: null,
+        steps: [
+          {
+            index: 0,
+            operation: "sap_write_class_blocks",
+            title: "Запись блоков класса",
+            objectType: "CLAS",
+            objectName: "ZCL_ORDER_PRICING",
+            method: "CALC_PRICE",
+            blocks: ["IMPL"],
+            status: "published",
+            transport: "S4DK900321",
+            task: "S4DK900322",
+            localPath: "src/zcl_order_pricing.clas.abap",
+            diffStats: { added: 18, deleted: 4 },
+            errorMessage: null,
+          },
+        ],
+      },
+      {
+        id: "hist-2",
+        kind: "operation",
+        status: "error",
+        timestamp: "2026-12-10T07:45:00.000Z",
+        title: "Активация таблицы",
+        description: "",
+        operation: "sap_activate",
+        objectType: "TABL",
+        objectName: "ZORDER_CFG",
+        method: null,
+        blocks: [],
+        transport: "S4DK900321",
+        task: null,
+        localPath: null,
+        diffPlanId: null,
+        diffAvailable: false,
+        diffStats: null,
+        errorMessage: "Syntax error in ZORDER_CFG field NETWR",
+        steps: [],
+      },
+      {
+        id: "hist-3",
+        kind: "method",
+        status: "rejected",
+        timestamp: "2026-12-10T07:00:00.000Z",
+        title: "Удаление устаревшего метода",
+        description: "",
+        operation: "sap_request_approval",
+        objectType: "CLAS",
+        objectName: "ZCL_LEGACY",
+        method: "OLD_STEP",
+        blocks: [],
+        transport: "$TMP",
+        task: null,
+        localPath: null,
+        diffPlanId: null,
+        diffAvailable: false,
+        diffStats: null,
+        errorMessage: null,
+        steps: [],
+      },
+    ],
+  };
+
+  it("omits Закрыть SAP-задачу and Итоги SAP-задач buttons from WorktreeHeader while keeping Refresh", () => {
+    const html = renderToStaticMarkup(
+      <WorktreeHeader
+        activeTab="approvals"
+        counts={{ objects: 3, transports: 1, local: 0, approvals: 0 }}
+        filter=""
+        onFilterChange={noop}
+        onRefresh={noop}
+        onTabChange={noop}
+      />,
+    );
+    expect(html).toContain("Обновить публикации");
+    expect(html).not.toContain("Закрыть SAP-задачу");
+    expect(html).not.toContain("Итоги SAP-задач");
+  });
+
+  it("renders Сводка по задаче, affected objects with state badges, and Лента публикаций respecting search filter", () => {
+    const html = renderToStaticMarkup(
+      <PublicationsHistorySection
+        filter=""
+        history={sampleHistory}
+        nav={stubNav}
+        onOpenDiff={noop}
+      />,
+    );
+    expect(html).toContain("Сводка по задаче");
+    expect(html).toContain("Публикаций: 2 · Объектов: 2 · Ошибок: 1 · Отклонено: 1");
+    expect(html).toContain("Скопировать итог");
+    expect(html).toContain("S4DK900321 · S4DK900322");
+    expect(html).toContain("CLAS ZCL_ORDER_PRICING");
+    expect(html).toContain("×2");
+    expect(html).toContain("Черновик");
+    expect(html).toContain("Ошибки активации");
+    expect(html).toContain("CALC_PRICE, VALIDATE");
+    expect(html).toContain("TABL ZORDER_CFG");
+    expect(html).toContain("Сброшен");
+    expect(html).toContain("История публикаций");
+    expect(html).toContain("Опубликовано");
+    expect(html).toContain("Ошибка");
+    expect(html).toContain("Отклонено");
+    expect(html).toContain("Шаги (1)");
+    expect(html).toContain("+18");
+    expect(html).toContain("−4");
+    expect(html).toContain("Syntax error in ZORDER_CFG field NETWR");
+
+    const filteredHtml = renderToStaticMarkup(
+      <PublicationsHistorySection
+        filter="ZORDER_CFG"
+        history={sampleHistory}
+        nav={stubNav}
+        onOpenDiff={noop}
+      />,
+    );
+    expect(filteredHtml).toContain("TABL ZORDER_CFG");
+    expect(filteredHtml).not.toContain("CLAS ZCL_ORDER_PRICING");
+    expect(filteredHtml).toContain("Активация таблицы");
+    expect(filteredHtml).not.toContain("Обновление расчёта цены");
+  });
+
+  it("detects unsupported sap.publications.history errors and builds client fallback from sap.operations.list plans", () => {
+    expect(
+      isPublicationsHistoryUnsupportedError(
+        new SapRpcError({
+          message: "Unknown SAP ADE RPC method",
+          code: "not_found",
+          httpStatus: 404,
+          deterministicRejection: true,
+        }),
+      ),
+    ).toBe(true);
+    expect(isPublicationsHistoryUnsupportedError(new Error("Method not found"))).toBe(true);
+    expect(
+      isPublicationsHistoryUnsupportedError(
+        new SapRpcError({
+          message: "Backend timeout",
+          code: "timeout",
+          httpStatus: 504,
+          deterministicRejection: false,
+        }),
+      ),
+    ).toBe(false);
+
+    expect(normalizePublicationsHistoryResult({})).toBeNull();
+    expect(normalizePublicationsHistoryResult(sampleHistory)).toBe(sampleHistory);
+
+    const workspace: Workspace = {
+      workspaceId: "ws-fallback",
+      profile: { id: "dev", system: "S4D", client: "100", label: "DEV" },
+      transports: ["S4DK900111"],
+    };
+    const fallbackPlans: readonly Plan[] = [
+      {
+        id: "p-ok",
+        name: "sap_write_source",
+        state: "confirmed",
+        createdAt: "2026-12-10T09:00:00.000Z",
+        createdTask: "S4DK900112",
+        preview: {
+          target: { type: "CLAS", name: "ZCL_FALLBACK" },
+          transport: "S4DK900111",
+        },
+        diffStats: { added: 10, deleted: 2 },
+      },
+      {
+        id: "p-rej",
+        name: "sap_write_ddic",
+        state: "dismissed",
+        createdAt: "2026-12-10T08:30:00.000Z",
+        preview: { target: { type: "TABL", name: "ZTAB_SKIP" } },
+      },
+      {
+        id: "p-pending",
+        name: "sap_write_source",
+        state: "pending",
+        createdAt: "2026-12-10T09:30:00.000Z",
+        preview: { target: { type: "CLAS", name: "ZCL_STILL_PENDING" } },
+      },
+    ];
+
+    const fallback = buildFallbackPublicationsHistory("ws-fallback", workspace, fallbackPlans);
+    expect(fallback.summary.publishedCount).toBe(1);
+    expect(fallback.summary.rejectedCount).toBe(1);
+    expect(fallback.summary.errorCount).toBe(0);
+    expect(fallback.summary.objectCount).toBe(1);
+    expect(fallback.summary.objects[0]?.objectName).toBe("ZCL_FALLBACK");
+    expect(fallback.summary.transports).toEqual([
+      { transport: "S4DK900111", tasks: ["S4DK900112"], objectCount: 1 },
+    ]);
+    expect(fallback.summary.markdown).toContain("ZCL_FALLBACK");
+    expect(fallback.entries.map((entry) => entry.id)).toEqual(["p-ok", "p-rej"]);
   });
 });

@@ -6,7 +6,6 @@ import { selectWorkspaceSlice, useSapStore, type WorkspaceSapSlice } from "../co
 import { SapButton } from "../core/ui/SapButton";
 import { SapLogoIcon } from "../core/ui/SapLogoIcon";
 import { CollisionRadarBanner } from "./CollisionRadarBanner";
-import { TaskCloseModal } from "./TaskCloseModal";
 import { buildUnifiedObjectTree, countUnifiedObjects } from "./unifiedObjectsModel";
 import { useWorktreeData } from "./useWorktreeChanges";
 import { WorktreeApprovalsTab } from "./WorktreeApprovalsTab";
@@ -53,7 +52,6 @@ function SapWorktreeContent({
   objectFilter,
   onlyChanged,
   onOnlyChangedChange,
-  taskCloseMode,
 }: SapWorktreePaneProps): ReactElement {
   const slice = useSapStore((state) => selectWorkspaceSlice(state, workspaceId));
   const [approvalsRefreshNonce, setApprovalsRefreshNonce] = useState(0);
@@ -204,9 +202,7 @@ function SapWorktreeContent({
           approvals,
         }}
         filter={objectFilter}
-        onCloseTask={() => nav.setTaskCloseMode("close")}
         onFilterChange={(value) => nav.openWorktreeTab(effectiveTab, value)}
-        onOpenHistory={() => nav.setTaskCloseMode("history")}
         onRefresh={handleRefresh}
         onTabChange={(tab) => nav.openWorktreeTab(tab, "")}
       />
@@ -214,15 +210,6 @@ function SapWorktreeContent({
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {renderTab(effectiveTab)}
       </div>
-      <TaskCloseModal
-        client={client}
-        key={`${workspaceId}:${taskCloseMode ?? "closed"}`}
-        mode={taskCloseMode ?? "close"}
-        onClose={() => nav.setTaskCloseMode(null)}
-        open={taskCloseMode !== null}
-        profile={workspace.profile}
-        workspaceId={workspaceId}
-      />
     </div>
   );
 }

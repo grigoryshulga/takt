@@ -51,9 +51,7 @@ export function SapSidebarThreadBadge(props: {
   const primary = primaryTransport(summary.transports);
   const route = formatSapRoute(summary);
   const badgeLabel = summary.profileLabel?.trim() || route;
-  const isReleased =
-    primary !== null &&
-    (primary.status === "R" || summary.lastReceiptSummary?.transport === primary.trkorr);
+  const isReleased = primary !== null && primary.status === "R";
   const extraCount = summary.transports.length > 1 ? summary.transports.length - 1 : 0;
 
   const openSapFromBadge = () => {

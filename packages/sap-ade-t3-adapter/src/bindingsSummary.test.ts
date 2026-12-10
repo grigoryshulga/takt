@@ -40,7 +40,7 @@ describe("SAP ADE batch bindings summary", () => {
     expect(classifySapEnvironmentTone({ system: "S4P", label: "Боевой прод" })).toBe("prd");
   });
 
-  it("aggregates bindings locally in under 10ms, computes collisions & receipts, and strips secrets", async () => {
+  it("aggregates bindings locally in under 10ms, computes collisions, and strips secrets", async () => {
     const stateDir = makeDir("sap-ade-summary-state-");
     const wtA = canonicalWorkspacePath(makeDir("sap-ade-wt-a-"));
     const wtB = canonicalWorkspacePath(makeDir("sap-ade-wt-b-"));
@@ -123,17 +123,6 @@ describe("SAP ADE batch bindings summary", () => {
             scope: { workspaceId: idA },
             target: { type: "CLAS", name: "ZCL_CONFIRMED_OP" },
           },
-        ],
-      });
-
-      await storage.set(`sap-task-outcome-${sha256(JSON.stringify(idA))}`, {
-        id: sha256(JSON.stringify(idA)),
-        workspaceId: idA,
-        issue: "LT-1234",
-        closedAt: "2026-12-07T06:00:00.000Z",
-        outcomes: [
-          { object: "CLAS ZCL_ORDER_CHECK", transport: "S4DK900101" },
-          { object: "PROG ZREPORT_ALPHA", transport: "S4DK900101" },
         ],
       });
 
@@ -233,18 +222,11 @@ describe("SAP ADE batch bindings summary", () => {
       expect(a.pendingApprovals).toBe(3);
       expect(a.collisionCount).toBe(2);
       expect(a.collisionTargets).toEqual(["CLASS ZCL_ORDER_CHECK", "CLASS ZCL_SHARED"]);
-      expect(a.lastReceiptSummary).toEqual({
-        confirmedAt: "2026-12-07T06:00:00.000Z",
-        jiraKey: "LT-1234",
-        transport: "S4DK900101",
-        objectCount: 2,
-      });
 
       const prd = summary[wtPrd]!;
       expect(prd.environmentTone).toBe("prd");
       expect(prd.readOnly).toBe(true);
       expect(prd.collisionCount).toBe(0);
-      expect(prd.lastReceiptSummary).toBeNull();
 
       // ADR-0005 secret hygiene: no URLs, credentials, or tokens anywhere in serialized payload.
       const serialized = JSON.stringify(summary);

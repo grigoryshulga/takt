@@ -31,12 +31,19 @@ import { SapSkeleton } from "../core/ui/SapSkeleton";
 import type {
   SapMethodPublishPreview,
   SapOperationProgressEvent,
+  SapPublicationsHistoryResult,
   SapReviewDiffOpened,
   SapRpcMethodMap,
 } from "../core/sapRpcTypes";
 import { AgentReviewCard } from "./AgentReviewCard";
 import { BatchApprovalCard } from "./BatchApprovalCard";
 import { MrApprovalCard } from "./MrApprovalCard";
+import {
+  PublicationsHistorySection,
+  buildFallbackPublicationsHistory,
+  isPublicationsHistoryUnsupportedError,
+  normalizePublicationsHistoryResult,
+} from "./PublicationsHistorySection";
 import { ReconciliationCardSummary, ReconciliationModal } from "./ReconciliationModal";
 import type { WorktreeData } from "./useWorktreeChanges";
 import {
@@ -165,6 +172,9 @@ export function WorktreeApprovalsTab({
   refreshNonce = 0,
 }: WorktreeApprovalsTabProps) {
   const [plans, setPlans] = useState<readonly Plan[] | null>(null);
+  const [history, setHistory] = useState<SapPublicationsHistoryResult | null>(null);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [historyError, setHistoryError] = useState("");
   const [orphans, setOrphans] = useState<ReadonlySet<string>>(new Set());
   const [routeProven, setRouteProven] = useState<Readonly<Record<string, boolean>>>({});
   const [proofs, setProofs] = useState<Record<string, ApprovalProof>>({});
@@ -230,18 +240,22 @@ export function WorktreeApprovalsTab({
     };
   }, []);
 
+  const profileSystem = workspace.profile.system;
+  const profileClient = workspace.profile.client;
+
   const load = useCallback(async () => {
     const seq = ++loadSeqRef.current;
     loadAbort.current?.abort();
     const controller = new AbortController();
     loadAbort.current = controller;
-    const [local, recovery] = await Promise.allSettled([
+    const [local, recovery, historyResponse] = await Promise.allSettled([
       client.request("sap.operations.list", { workspaceId }, { signal: controller.signal }),
       client.request(
         "sap.operations.recovery.list",
         { workspaceId },
         { signal: controller.signal },
       ),
+      client.request("sap.publications.history", { workspaceId }, { signal: controller.signal }),
     ]);
     if (controller.signal.aborted || !mounted.current || loadSeqRef.current !== seq) return;
     const settledInStore = new Set(
@@ -251,9 +265,11 @@ export function WorktreeApprovalsTab({
       unresolved(plan) && !closedRef.current.has(plan.id) && !settledInStore.has(plan.id);
     const previous = plansRef.current;
     const previousOrphans = orphansRef.current;
+    const rawLocalPlans =
+      local.status === "fulfilled" && Array.isArray(local.value) ? local.value : [];
     const localPlans =
       local.status === "fulfilled"
-        ? (Array.isArray(local.value) ? local.value : []).filter(isActive)
+        ? rawLocalPlans.filter(isActive)
         : previous.filter((plan) => !previousOrphans.has(plan.id) && isActive(plan));
     const orphanPlans: readonly RecoveryPlan[] =
       recovery.status === "fulfilled"
@@ -268,6 +284,28 @@ export function WorktreeApprovalsTab({
     } else if (recovery.status === "rejected") {
       setError(errorText(recovery.reason, "Не удалось прочитать журнал восстановления."));
     }
+    const fallbackWorkspace: Workspace = useSapStore.getState().byWorkspaceId[workspaceId]
+      ?.workspace ?? {
+      workspaceId,
+      profile: { id: "", label: "", system: profileSystem, client: profileClient },
+      transports: [],
+    };
+    if (historyResponse.status === "fulfilled") {
+      const normalized = normalizePublicationsHistoryResult(historyResponse.value);
+      setHistory(
+        normalized ??
+          buildFallbackPublicationsHistory(workspaceId, fallbackWorkspace, rawLocalPlans),
+      );
+      setHistoryError("");
+    } else if (isPublicationsHistoryUnsupportedError(historyResponse.reason)) {
+      setHistory(buildFallbackPublicationsHistory(workspaceId, fallbackWorkspace, rawLocalPlans));
+      setHistoryError("");
+    } else {
+      setHistoryError(
+        errorText(historyResponse.reason, "Не удалось прочитать историю публикаций."),
+      );
+    }
+    setHistoryLoaded(true);
     const orphanIds = new Set(orphanPlans.map((plan) => plan.id));
     const proven: Record<string, boolean> = {};
     for (const plan of orphanPlans) proven[plan.id] = plan.routeProven;
@@ -287,7 +325,7 @@ export function WorktreeApprovalsTab({
         suppressStoreReloadRef.current = false;
       }
     }
-  }, [client, workspaceId]);
+  }, [client, profileClient, profileSystem, workspaceId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps operation plans in step with the shell store updated by SAP events
   useEffect(() => {
@@ -496,6 +534,19 @@ export function WorktreeApprovalsTab({
       }
       if (opened.payload) nav.openDiff(opened.payload);
       return "Diff SAP открыт.";
+    });
+
+  const openHistoryDiff = (diffPlanId: string) =>
+    act(`history-diff:${diffPlanId}`, async () => {
+      const opened = await openWorkspaceApprovalDiff(client, workspaceId, (options) =>
+        client.request("sap.operations.diff", { workspaceId, id: diffPlanId }, options),
+      );
+      if (!opened) return;
+      if (opened.payload) {
+        nav.openDiff(opened.payload);
+        return "Diff SAP открыт.";
+      }
+      return "Снимок сравнения недоступен.";
     });
 
   const confirmPlan = (plan: Plan) =>
@@ -1069,6 +1120,14 @@ export function WorktreeApprovalsTab({
   const reconciliationInspection = reconciliationPlan
     ? (inspections[reconciliationPlan.id] ?? null)
     : null;
+  const hasPendingItems =
+    visible.length > 0 || Boolean(transportProposal) || Boolean(reviewProposal) || Boolean(attempt);
+  const hasHistoryContent = Boolean(
+    history && (history.entries.length > 0 || history.summary.objects.length > 0),
+  );
+  const busyHistoryDiffPlanId = busyId.startsWith("history-diff:")
+    ? busyId.slice("history-diff:".length)
+    : "";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto scrollbar-gutter-both p-4">
@@ -1160,6 +1219,10 @@ export function WorktreeApprovalsTab({
       {notice ? <SapAlert tone="success">{notice}</SapAlert> : null}
       {busyId && !submittingId ? (
         <SapSkeleton className="h-6" label="Выполняем действие SAP" />
+      ) : null}
+
+      {hasPendingItems && hasHistoryContent ? (
+        <h3 className="font-semibold text-foreground text-xs">Ожидают публикации</h3>
       ) : null}
 
       {attempt ? (
@@ -1280,13 +1343,17 @@ export function WorktreeApprovalsTab({
 
       {plans === null ? (
         <SapSkeleton className="h-12" label="Загружаем публикации" />
-      ) : visible.length === 0 &&
-        !transportProposal &&
-        !reviewProposal &&
-        !attempt &&
-        receipts.length === 0 &&
-        !error ? (
-        <SapEmptyState compact title="Нет публикаций" />
+      ) : !hasPendingItems && receipts.length === 0 && !error ? (
+        hasHistoryContent ? (
+          <div
+            className="flex items-center justify-between gap-2 rounded-lg border border-border/50 bg-muted/30 px-3 py-1.5 text-muted-foreground text-xs"
+            data-slot="sap-pending-empty-strip"
+          >
+            <span>Нет ожидающих подтверждения публикаций</span>
+          </div>
+        ) : !historyError ? (
+          <SapEmptyState compact title="Нет публикаций" />
+        ) : null
       ) : (
         visible.map((plan) => {
           const orphaned = orphans.has(plan.id);
@@ -1503,6 +1570,23 @@ export function WorktreeApprovalsTab({
           );
         })
       )}
+
+      {historyLoaded && (hasHistoryContent || historyError) ? (
+        <>
+          {hasPendingItems || receipts.length > 0 ? (
+            <div className="border-border/50 border-t" />
+          ) : null}
+          <PublicationsHistorySection
+            busyDiffPlanId={busyHistoryDiffPlanId}
+            error={historyError || undefined}
+            filter={filter}
+            history={hasHistoryContent ? history : null}
+            nav={nav}
+            onOpenDiff={(diffPlanId) => void openHistoryDiff(diffPlanId)}
+            onRetry={() => void load()}
+          />
+        </>
+      ) : null}
 
       <ReconciliationModal
         busy={Boolean(reconciliationPlan && busyId === reconciliationPlan.id)}

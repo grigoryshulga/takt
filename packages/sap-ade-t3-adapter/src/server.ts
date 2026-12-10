@@ -87,7 +87,6 @@ import {
   createSapAdeWorkspacePort,
   defaultIsWslUncPath,
   runWithSapAdeRpcCaller,
-  sapAdeRpcCallerStore,
   workspaceIdForPath,
   type SapAdeRpcCallerStoreValue,
   type SapAdeWorkspacePort,
@@ -304,117 +303,6 @@ const numericStatusBarText = (item: StatusBarItemUpdate | undefined): number | u
 const statusBarItemWorkspaceId = (item: StatusBarItemUpdate): string | undefined => {
   const value = (item as StatusBarItemUpdate & { readonly workspaceId?: unknown }).workspaceId;
   return typeof value === "string" && value.length > 0 ? value : undefined;
-};
-
-interface TaskClosePostToJiraDeps {
-  readonly host: SapAdeHostServicesShape;
-  readonly workspace: SapAdeWorkspacePort;
-  readonly goHost: SapAdeGoHostClient;
-}
-
-const handleTaskClosePostToJira = async (
-  deps: TaskClosePostToJiraDeps,
-  input: unknown,
-  signal?: AbortSignal,
-): Promise<SapAdeRpcOutcome> => {
-  const params = isPlainRecord(input) ? input : {};
-  if (params.confirmed !== true) {
-    return {
-      error: "Отправка итога в Jira требует явного подтверждения разработчика (confirmed: true).",
-    };
-  }
-  const workspaceId = typeof params.workspaceId === "string" ? params.workspaceId.trim() : "";
-  if (workspaceId.length === 0) {
-    return { error: "Укажите worktree для отправки итога в Jira." };
-  }
-  const rawJiraKey = typeof params.jiraKey === "string" ? params.jiraKey.trim() : "";
-  if (!/^[A-Z][A-Z0-9]+-\d+$/i.test(rawJiraKey)) {
-    return { error: "Укажите корректный ключ задачи Jira, например LT-1234." };
-  }
-  const jiraKey = rawJiraKey.toUpperCase();
-  const markdown = typeof params.markdown === "string" ? params.markdown.trim() : "";
-  if (markdown.length === 0) {
-    return { error: "Текст итога для отправки в Jira не может быть пустым." };
-  }
-  if (deps.host.postTaskCloseToJira === undefined) {
-    return { error: "Интеграция Jira не настроена для этого проекта." };
-  }
-
-  const { workspaces } = await deps.workspace.listWorkspaces();
-  const canonicalRequested = canonicalWorkspacePath(workspaceId);
-  const ws = workspaces.find(
-    (candidate) =>
-      candidate.id === workspaceId ||
-      (candidate.path !== undefined &&
-        canonicalWorkspacePath(candidate.path) === canonicalRequested),
-  );
-  const resolvedWorkspaceId = ws?.id ?? workspaceId;
-
-  const caller = sapAdeRpcCallerStore.getStore()?.caller;
-  const focused = await deps.workspace.readFocusedContext();
-  if (focused === null || focused.workspaceId !== resolvedWorkspaceId) {
-    return {
-      error: "Откройте нужное worktree и повторите отправку итога в Jira.",
-    };
-  }
-  const verifiedThreadId =
-    typeof caller?.threadId === "string" && caller.threadId.trim().length > 0
-      ? (caller.threadId.trim() as ThreadId)
-      : undefined;
-
-  const outcomeId = NodeCrypto.createHash("sha256")
-    .update(JSON.stringify(resolvedWorkspaceId))
-    .digest("hex");
-  let verifiedMarkdown: string | undefined;
-  try {
-    const receiptResponse = await deps.goHost.rpcCall(
-      "sap.taskClose.get",
-      { id: outcomeId },
-      {
-        surface: "panel",
-        contributionId: "sap",
-        workspaceId: resolvedWorkspaceId,
-      },
-      signal,
-    );
-    if (
-      receiptResponse.ok &&
-      isPlainRecord(receiptResponse.data) &&
-      typeof receiptResponse.data.markdown === "string" &&
-      receiptResponse.data.markdown.trim().length > 0
-    ) {
-      verifiedMarkdown = receiptResponse.data.markdown.trim();
-    }
-  } catch {
-    // Treat receipt lookup failure as missing receipt.
-  }
-  if (verifiedMarkdown === undefined) {
-    return { error: "Для этого worktree нет подтверждённого итога SAP-задачи." };
-  }
-  if (markdown !== verifiedMarkdown) {
-    return {
-      error: "Текст итога не совпадает с подтверждённой квитанцией SAP-задачи.",
-    };
-  }
-
-  try {
-    const result = await Effect.runPromise(
-      deps.host.postTaskCloseToJira({
-        ...(verifiedThreadId === undefined ? {} : { threadId: verifiedThreadId }),
-        ...(ws?.projectId === undefined ? {} : { projectId: ws.projectId as ProjectId }),
-        ...(ws?.path === undefined ? {} : { worktreePath: ws.path }),
-        jiraKey,
-        markdown: verifiedMarkdown,
-      }),
-    );
-    return { data: result };
-  } catch (error) {
-    return {
-      error: redactSapSecrets(
-        error instanceof Error ? error.message : "Не удалось отправить итог в Jira.",
-      ),
-    };
-  }
 };
 
 const resolveProjectIdentity = async (
@@ -1580,18 +1468,6 @@ const executeCoreRpc = async (
     }
   }
 
-  if (method === "sap.taskClose.postToJira") {
-    return await handleTaskClosePostToJira(
-      {
-        host: runtime.host,
-        workspace: runtime.workspace,
-        goHost: runtime.goHost,
-      },
-      rawParams,
-      signal,
-    );
-  }
-
   const { caller: goCaller, params: goParams } = await normalizeGoRpcInput(
     runtime,
     method,
@@ -1797,33 +1673,6 @@ const invokeSapAdeRpc = async (
         ...data,
         issues,
         ...(workspaceData === null ? {} : { workspace: { ...workspaceData, issues } }),
-      },
-    };
-  }
-
-  if (method === "sap.taskClose.prepare" && isPlainRecord(outcome.data)) {
-    const data = outcome.data;
-    const wsId =
-      (typeof params.workspaceId === "string" ? params.workspaceId : undefined) ??
-      caller.workspaceId;
-    const ws = await resolveWorkspaceRef(runtime, wsId);
-    const issues = await resolveLinkedIssues(runtime, callerThreadId, ws?.path);
-    const existingSuggested =
-      typeof data.suggestedIssue === "string" && data.suggestedIssue.trim().length > 0
-        ? data.suggestedIssue.trim()
-        : typeof data.suggestedJiraKey === "string" && data.suggestedJiraKey.trim().length > 0
-          ? data.suggestedJiraKey.trim()
-          : undefined;
-    const fallbackJiraKey = issues[0]?.displayKey;
-    const resolvedSuggested = existingSuggested ?? fallbackJiraKey;
-    return {
-      ...outcome,
-      data: {
-        ...data,
-        issues,
-        ...(resolvedSuggested !== undefined
-          ? { suggestedIssue: resolvedSuggested, suggestedJiraKey: resolvedSuggested }
-          : {}),
       },
     };
   }
