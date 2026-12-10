@@ -28,6 +28,10 @@ export function isDirectory(entry: RepoEntry | null | undefined): boolean {
   return entry?.type === "DEVC" || entry?.type === "FUGR";
 }
 
+export function isPackageObject(entry: RepoEntry | null | undefined): boolean {
+  return objectTypeCode(entry?.type ?? "") === "DEVC";
+}
+
 const sourceTypes = new Set([
   "CLAS",
   "CLASS",
