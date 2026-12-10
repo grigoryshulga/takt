@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient";
+import {
+  confirmOperationTimeoutMs,
+  loadDiffSnapshotPayload,
+  type SapApiClient,
+} from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { Plan, PlanState, TargetProfile } from "../core/models";
 import { useSapStore } from "../core/sapStore";
@@ -276,7 +280,7 @@ export function WorktreePublishWizard({
               reviewDigest: proof.reviewDigest,
               confirmed: true,
             },
-            { signal },
+            { signal, timeoutMs: confirmOperationTimeoutMs(plan.steps?.length) },
           );
           if (!isCurrent()) return;
           setBatchState(confirmed.state);

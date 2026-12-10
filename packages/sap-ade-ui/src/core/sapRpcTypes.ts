@@ -837,6 +837,10 @@ export interface SapOperationsPreviewRequest {
   readonly id: string;
 }
 
+export interface SapOperationsPrepareRemainingRequest extends SapOperationsPreviewRequest {
+  readonly recoveryToken?: string | undefined;
+}
+
 export interface SapOperationsDiffRequest {
   readonly workspaceId: string;
   readonly id: string;
@@ -1985,7 +1989,7 @@ export interface SapRpcMethodMap {
     readonly output: BatchPlan;
   };
   readonly "sap.operations.prepareRemaining": {
-    readonly input: SapOperationsPreviewRequest;
+    readonly input: SapOperationsPrepareRemainingRequest;
     readonly output: BatchPlan;
   };
   readonly "sap.operations.confirm": {

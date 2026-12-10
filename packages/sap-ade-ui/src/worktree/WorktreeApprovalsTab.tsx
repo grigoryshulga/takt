@@ -1,7 +1,11 @@
 import { CheckIcon, MessageSquareShareIcon, RefreshCwIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatApprovalChatMessage, type ApprovalChatStatus } from "../core/chatBridge";
-import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient";
+import {
+  confirmOperationTimeoutMs,
+  loadDiffSnapshotPayload,
+  type SapApiClient,
+} from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type {
   AgentReview,
@@ -51,6 +55,7 @@ import {
   type ObjectDiffRequest,
 } from "./PublicationsHistorySection";
 import { ReconciliationCardSummary, ReconciliationModal } from "./ReconciliationModal";
+import { formatResumeBatchStatus } from "./reconciliationModel";
 import type { WorktreeData } from "./useWorktreeChanges";
 import {
   argsFileMissing,
@@ -721,7 +726,7 @@ export function WorktreeApprovalsTab({
             reviewDigest: proof.reviewDigest,
             confirmed: true,
           },
-          { signal },
+          { signal, timeoutMs: confirmOperationTimeoutMs(plan.steps?.length) },
         );
         if (!isCurrent()) return;
         clearEvidence(plan.id);
@@ -834,7 +839,7 @@ export function WorktreeApprovalsTab({
       const result = await client.request(
         "sap.operations.prepareRemaining",
         { workspaceId, id: plan.id },
-        { signal },
+        { signal, timeoutMs: 120_000 },
       );
       if (!isCurrent()) return;
       optimisticallyRemoveApproval(plan.id);
@@ -861,13 +866,81 @@ export function WorktreeApprovalsTab({
           ...(argsFile ? { argsFile } : {}),
           ...(!orphaned ? { ownPlan: true } : {}),
         },
-        { signal },
+        { signal, timeoutMs: 120_000 },
       );
       if (!isCurrent()) return;
       setInspections((current) => ({ ...current, [plan.id]: result }));
       setCheckedId("");
       setReconciliationPlanId(plan.id);
       return "Данные сверки прочитаны.";
+    });
+
+  const resumePlanFromReconciliation = (plan: Plan) =>
+    act(plan.id, async (signal, isCurrent) => {
+      const review = inspections[plan.id];
+      if (
+        !review?.token ||
+        checkedId !== plan.id ||
+        !review.canResumeAfterReconcile ||
+        typeof review.resumeFromStepIndex !== "number"
+      ) {
+        return "Подтвердите результат сверки.";
+      }
+      const orphaned = orphans.has(plan.id);
+      if (orphaned && routeProven[plan.id] !== true) {
+        return "Выберите исходный профиль SAP для подтверждения шлюза.";
+      }
+      const nextPlan = await client.request(
+        "sap.operations.prepareRemaining",
+        {
+          workspaceId,
+          id: plan.id,
+          recoveryToken: review.token,
+        },
+        { signal, timeoutMs: 120_000 },
+      );
+      if (!isCurrent()) return;
+      setInspections((current) => {
+        const next = { ...current };
+        delete next[plan.id];
+        return next;
+      });
+      setReconciliationPlanId((current) => (current === plan.id ? null : current));
+      setCheckedId("");
+      optimisticallyRemoveApproval(plan.id);
+      await nav.refreshShellMetrics();
+      await load();
+      const statusMessage = formatResumeBatchStatus(
+        review.resumeFromStepIndex,
+        nextPlan.steps?.length ?? review.resumeStepCount,
+      );
+      if (nextPlan.id) {
+        if (nav.notify) {
+          nav.notify({ title: "Публикация SAP", body: statusMessage, tone: "success" });
+        } else {
+          setNotice(statusMessage);
+        }
+        try {
+          const opened = await openWorkspaceApprovalDiff(client, workspaceId, (options) =>
+            client.request("sap.operations.diff", { workspaceId, id: nextPlan.id }, options),
+          );
+          if (opened) {
+            if (isCurrent()) {
+              const nextProof =
+                (opened.payload ? proofFromPayload(opened.payload) : null) ??
+                proofFromReviewDiff(opened.review);
+              if (nextProof) {
+                setProofs((current) => ({ ...current, [nextPlan.id]: nextProof }));
+              }
+            }
+            if (opened.payload) nav.openDiff(opened.payload);
+          }
+        } catch {
+          // Refreshed pending list already contains the newly prepared batch plan.
+        }
+        return undefined;
+      }
+      return statusMessage;
     });
 
   const resolvePlan = (plan: Plan) =>
@@ -1787,6 +1860,9 @@ export function WorktreeApprovalsTab({
         }}
         onResolve={() => {
           if (reconciliationPlan) void resolvePlan(reconciliationPlan);
+        }}
+        onResumeBatch={() => {
+          if (reconciliationPlan) void resumePlanFromReconciliation(reconciliationPlan);
         }}
         onRetry={() => {
           if (reconciliationPlan) void inspectPlan(reconciliationPlan);

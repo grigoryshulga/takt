@@ -533,6 +533,11 @@ describe("batch partial_stopped recovery", () => {
     expect(html).toContain("Шаг 1: Запрос (+ задача)");
     expect(html).toContain("Пакеты / DDIC");
     expect(html).toContain("Классы / части / ФМ");
+    expect(html).toContain('data-slot="sap-batch-deferred-steps"');
+    expect(html).toContain('data-slot="sap-deferred-syntax-badge"');
+    expect(html).toContain("Отложенная проверка");
+    expect(html).toContain("TABL:ZTEST_ORDER");
+    expect(html).toContain("CLAS:ZCL_ORDER");
     expect(html).toContain("Активация");
     expect(html).not.toContain("$NEW_TRANSPORT");
     expect(html).not.toContain("Состав (");

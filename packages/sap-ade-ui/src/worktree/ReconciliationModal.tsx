@@ -1,5 +1,6 @@
 import {
   AlertTriangleIcon,
+  ArrowRightIcon,
   BoxIcon,
   CheckCircle2Icon,
   CheckIcon,
@@ -350,6 +351,7 @@ export interface ReconciliationFooterProps {
   readonly busy: boolean;
   readonly onSendToChat?: (() => void) | undefined;
   readonly sentToChat?: boolean | undefined;
+  readonly onResumeBatch?: (() => void) | undefined;
   onCheckedChange(checked: boolean): void;
   onRetry(): void;
   onResolve(): void;
@@ -362,11 +364,17 @@ export function ReconciliationFooter({
   busy,
   onSendToChat,
   sentToChat = false,
+  onResumeBatch,
   onCheckedChange,
   onRetry,
   onResolve,
   onClose,
 }: ReconciliationFooterProps) {
+  const showResumeBatch =
+    summary.canResumeAfterReconcile &&
+    typeof summary.resumeFromStepIndex === "number" &&
+    Boolean(onResumeBatch);
+
   return (
     <div className="flex w-full flex-col gap-2.5 border-border/60 border-t pt-3">
       {summary.canResolve ? (
@@ -403,13 +411,30 @@ export function ReconciliationFooter({
             </SapButton>
           ) : null}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <SapButton disabled={busy} onClick={onClose} size="sm" variant="ghost">
             Закрыть
           </SapButton>
           {summary.canResolve ? (
-            <SapButton disabled={busy || !checked} onClick={onResolve} size="sm" variant="default">
+            <SapButton
+              disabled={busy || !checked}
+              onClick={onResolve}
+              size="sm"
+              variant={showResumeBatch ? "outline" : "default"}
+            >
               Завершить сверку
+            </SapButton>
+          ) : null}
+          {showResumeBatch ? (
+            <SapButton
+              disabled={busy || !checked}
+              loading={busy}
+              onClick={onResumeBatch}
+              size="sm"
+              variant="default"
+            >
+              <ArrowRightIcon aria-hidden className="size-3.5" />
+              {`Продолжить батч с шага ${summary.resumeFromStepIndex! + 1}`}
             </SapButton>
           ) : null}
         </div>
@@ -426,6 +451,7 @@ export interface ReconciliationModalProps {
   readonly checked: boolean;
   readonly busy: boolean;
   readonly onSendToChat?: ((text: string) => void) | undefined;
+  readonly onResumeBatch?: (() => void) | undefined;
   onOpenChange(open: boolean): void;
   onCheckedChange(checked: boolean): void;
   onRetry(): void;
@@ -440,6 +466,7 @@ export function ReconciliationModal({
   checked,
   busy,
   onSendToChat,
+  onResumeBatch,
   onOpenChange,
   onCheckedChange,
   onRetry,
@@ -467,6 +494,7 @@ export function ReconciliationModal({
           onCheckedChange={onCheckedChange}
           onClose={() => onOpenChange(false)}
           onResolve={onResolve}
+          onResumeBatch={onResumeBatch}
           onRetry={onRetry}
           onSendToChat={handleSendToChat}
           sentToChat={sentToChat}

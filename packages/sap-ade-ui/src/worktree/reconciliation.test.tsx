@@ -12,6 +12,7 @@ import {
 import {
   buildReconciliationSummary,
   formatReconciliationValue,
+  formatResumeBatchStatus,
   reconciliationCompactSummary,
   reconciliationStatusLabel,
 } from "./reconciliationModel";
@@ -742,5 +743,120 @@ describe("Reconciliation UI components", () => {
     expect(chatText).toContain("sap://transport/DEVK900123");
     expect(chatText).toContain("UNVERIFIED_RESULT");
     expect(chatText).toContain("ZMOBILE_PICKING");
+  });
+
+  it("renders 'Продолжить батч с шага K+1' button only when reconciliation is complete and resumable", () => {
+    const plan = createPackagePlan({
+      kind: "batch",
+      steps: [
+        {
+          index: 0,
+          name: "sap_create_package",
+          state: "confirmed",
+          target: { type: "DEVC", name: "ZTEST_PKG" },
+          transport: "DEVK900123",
+          syntaxMode: "verified_at_preflight",
+        },
+        {
+          index: 1,
+          name: "sap_write_ddic",
+          state: "unknown",
+          target: { type: "STRUCTURE", name: "ZTASK_DOCUMENT_ITEM_S" },
+          transport: "DEVK900123",
+          syntaxMode: "backend_post_write",
+        },
+        {
+          index: 2,
+          name: "sap_write_source",
+          state: "unattempted",
+          target: { type: "INTF", name: "ZIF_TASK_DOCUMENT" },
+          transport: "DEVK900123",
+          syntaxMode: "deferred_upstream",
+          dependsOn: ["STRUCTURE:ZTASK_DOCUMENT_ITEM_S"],
+        },
+      ],
+      uncertainStepIndex: 1,
+    });
+
+    const resumableSummary = buildReconciliationSummary(plan, {
+      token: "rec-resume-1",
+      complete: true,
+      reconciledApplied: true,
+      canResumeAfterReconcile: true,
+      resumeFromStepIndex: 2,
+      resumeStepCount: 1,
+      reads: [
+        {
+          name: "sap_read_package",
+          args: { packageName: "ZTEST_PKG" },
+          result: { packageName: "ZTEST_PKG", exists: true, parent: "", transportLayer: "ZDEV" },
+        },
+      ],
+    });
+    expect(resumableSummary.canResumeAfterReconcile).toBe(true);
+    expect(resumableSummary.resumeFromStepIndex).toBe(2);
+    expect(resumableSummary.resumeStepCount).toBe(1);
+
+    const uncheckedHtml = renderToStaticMarkup(
+      <ReconciliationFooter
+        busy={false}
+        checked={false}
+        onCheckedChange={() => {}}
+        onClose={() => {}}
+        onResolve={() => {}}
+        onResumeBatch={() => {}}
+        onRetry={() => {}}
+        summary={resumableSummary}
+      />,
+    );
+    expect(uncheckedHtml).toContain("Продолжить батч с шага 3");
+    const disabledResume = uncheckedHtml.match(
+      /<button[^>]*>[\s\S]*?Продолжить батч с шага 3<\/button>/,
+    );
+    expect(disabledResume?.[0]).toContain('disabled=""');
+
+    const checkedHtml = renderToStaticMarkup(
+      <ReconciliationFooter
+        busy={false}
+        checked={true}
+        onCheckedChange={() => {}}
+        onClose={() => {}}
+        onResolve={() => {}}
+        onResumeBatch={() => {}}
+        onRetry={() => {}}
+        summary={resumableSummary}
+      />,
+    );
+    const enabledResume = checkedHtml.match(
+      /<button[^>]*>[\s\S]*?Продолжить батч с шага 3<\/button>/,
+    );
+    expect(enabledResume?.[0]).not.toContain('disabled=""');
+    expect(checkedHtml).toContain("Завершить сверку");
+
+    const incompleteSummary = buildReconciliationSummary(plan, {
+      token: "rec-resume-2",
+      complete: false,
+      canResumeAfterReconcile: true,
+      resumeFromStepIndex: 2,
+      reads: [],
+    });
+    expect(incompleteSummary.canResumeAfterReconcile).toBe(false);
+    const incompleteHtml = renderToStaticMarkup(
+      <ReconciliationFooter
+        busy={false}
+        checked={true}
+        onCheckedChange={() => {}}
+        onClose={() => {}}
+        onResolve={() => {}}
+        onResumeBatch={() => {}}
+        onRetry={() => {}}
+        summary={incompleteSummary}
+      />,
+    );
+    expect(incompleteHtml).not.toContain("Продолжить батч с шага");
+
+    expect(formatResumeBatchStatus(2, 1)).toBe("Подготовлен батч с шага 3 (остался 1 шаг)");
+    expect(formatResumeBatchStatus(1, 3)).toBe("Подготовлен батч с шага 2 (осталось 3 шага)");
+    expect(formatResumeBatchStatus(4, 5)).toBe("Подготовлен батч с шага 5 (осталось 5 шагов)");
   });
 });

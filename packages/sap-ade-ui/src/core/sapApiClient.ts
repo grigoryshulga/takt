@@ -109,7 +109,21 @@ export class SapRpcError extends Error {
 }
 
 const DEFAULT_TIMEOUT_MS = 45_000;
+const CONFIRM_TIMEOUT_MIN_MS = 180_000;
+const CONFIRM_TIMEOUT_PER_STEP_MS = 90_000;
+const CONFIRM_TIMEOUT_MAX_MS = 600_000;
 const DEFAULT_RECONNECT_DELAYS = [500, 1_000, 2_000, 5_000, 15_000] as const;
+
+export function confirmOperationTimeoutMs(stepCount?: number | undefined): number {
+  const normalizedSteps =
+    typeof stepCount === "number" && Number.isFinite(stepCount) && stepCount > 0
+      ? Math.ceil(stepCount)
+      : 1;
+  return Math.min(
+    CONFIRM_TIMEOUT_MAX_MS,
+    Math.max(CONFIRM_TIMEOUT_MIN_MS, normalizedSteps * CONFIRM_TIMEOUT_PER_STEP_MS),
+  );
+}
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

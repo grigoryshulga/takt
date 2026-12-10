@@ -324,6 +324,11 @@ export interface RecoveryReview {
   readonly token: string | null;
   readonly reads: JsonValue;
   readonly comparison?: JsonValue | undefined;
+  readonly complete?: boolean | undefined;
+  readonly reconciledApplied?: boolean | undefined;
+  readonly canResumeAfterReconcile?: boolean | undefined;
+  readonly resumeFromStepIndex?: number | undefined;
+  readonly resumeStepCount?: number | undefined;
 }
 
 export interface Draft {
@@ -533,6 +538,20 @@ export function proposalSummary(plan: Plan): { title?: string; description?: str
       ? summary.description.trim()
       : undefined;
   return { ...(title ? { title } : {}), ...(description ? { description } : {}) };
+}
+
+export function stepCountRu(count: number): string {
+  const mod100 = Math.abs(count) % 100;
+  const mod10 = mod100 % 10;
+  const word =
+    mod100 >= 11 && mod100 <= 14
+      ? "шагов"
+      : mod10 === 1
+        ? "шаг"
+        : mod10 >= 2 && mod10 <= 4
+          ? "шага"
+          : "шагов";
+  return `${count} ${word}`;
 }
 
 export function objectCountRu(count: number): string {
@@ -1421,6 +1440,8 @@ export interface DiffFileEntry {
   readonly deleted: number;
   readonly after?: string | undefined;
   readonly stepIndex?: number | undefined;
+  readonly syntaxMode?: BatchStep["syntaxMode"] | undefined;
+  readonly dependsOn?: readonly string[] | undefined;
   readonly object?: { readonly type: string; readonly name: string } | undefined;
   readonly block?: string | undefined;
   readonly collapsed?: boolean | undefined;

@@ -2,6 +2,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import {
   clearSapViewHydrationCache,
+  createSapStore,
   useSapStore,
   type DiffSnapshotPayload,
   type SapConnectionConfig,
@@ -3439,5 +3440,370 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         fallbackLocalDiffCalls.some((call) => call.object === "CLAS:ZCL_MOB_PICK_MATERIAL_SERVICE"),
       ).toBe(true);
     });
+  });
+
+  it("Issue #39: renders deferred-upstream indicator, defaults autoNotifyChat to true with persistence, and resumes batch from step K+1 after reconciliation", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error");
+    document.documentElement.classList.add("dark");
+
+    const prepareRemainingCalls: Array<Record<string, unknown>> = [];
+    let resumedCreated = false;
+
+    const batchDiffPatch = [
+      "diff --git a/src/ztask_document_item_s.tabl.xml b/src/ztask_document_item_s.tabl.xml",
+      "--- a/src/ztask_document_item_s.tabl.xml",
+      "+++ b/src/ztask_document_item_s.tabl.xml",
+      "@@ -1,2 +1,3 @@",
+      " <DD02V>",
+      "+ <FIELDNAME>DOC_ID</FIELDNAME>",
+      " </DD02V>",
+      "diff --git a/src/zif_task_document.intf.abap b/src/zif_task_document.intf.abap",
+      "--- a/src/zif_task_document.intf.abap",
+      "+++ b/src/zif_task_document.intf.abap",
+      "@@ -1,2 +1,3 @@",
+      " INTERFACE zif_task_document PUBLIC.",
+      "+  TYPES ty_item TYPE ztask_document_item_s.",
+      " ENDINTERFACE.",
+      "",
+    ].join("\n");
+
+    const buildBatchDiffRaw = (planId: string, token: string) => {
+      const header = {
+        version: 1 as const,
+        files: [
+          {
+            added: 1,
+            deleted: 0,
+            object: { name: "ZTASK_DOCUMENT_ITEM_S", type: "STRUCTURE" },
+            path: "src/ztask_document_item_s.tabl.xml",
+            status: "modified",
+            stepIndex: 1,
+            syntaxMode: "backend_post_write",
+          },
+          {
+            added: 1,
+            deleted: 0,
+            after: "После #1",
+            dependsOn: ["STRUCTURE:ZTASK_DOCUMENT_ITEM_S"],
+            object: { name: "ZIF_TASK_DOCUMENT", type: "INTF" },
+            path: "src/zif_task_document.intf.abap",
+            status: "modified",
+            stepIndex: 2,
+            syntaxMode: "deferred_upstream",
+          },
+        ],
+        warnings: [],
+        approval: {
+          canApprove: true,
+          environmentTone: "dev" as const,
+          id: planId,
+          kind: "operation" as const,
+          systemLabel: "DEV/100",
+          transport: "DEVK900123",
+        },
+        reviewDigest,
+        target: { name: "ZIF_TASK_DOCUMENT", type: "INTF" },
+        title: "Пакетная загрузка (2)",
+        token,
+        workspaceId,
+      };
+      return `${JSON.stringify(header, null, 2)}\n\n${batchDiffPatch}`;
+    };
+
+    const pendingBatchPlan = {
+      id: "plan-deferred-39",
+      kind: "batch",
+      name: "sap_publish_batch",
+      state: "pending",
+      createdAt: "2026-12-10T10:00:00Z",
+      preview: {},
+      summary: { title: "DDIC + Интерфейс задачи", transport: "DEVK900123" },
+      steps: [
+        {
+          index: 0,
+          name: "sap_write_ddic",
+          state: "pending",
+          target: { type: "STRUCTURE", name: "ZTASK_DOCUMENT_ITEM_S" },
+          transport: "DEVK900123",
+          syntaxMode: "backend_post_write",
+        },
+        {
+          index: 1,
+          name: "sap_write_source",
+          state: "pending",
+          target: { type: "INTF", name: "ZIF_TASK_DOCUMENT" },
+          transport: "DEVK900123",
+          syntaxMode: "deferred_upstream",
+          dependsOn: ["STRUCTURE:ZTASK_DOCUMENT_ITEM_S"],
+        },
+      ],
+    };
+
+    const unknownBatchPlan = {
+      id: "plan-unknown-39",
+      kind: "batch",
+      name: "sap_publish_batch",
+      state: "unknown",
+      createdAt: "2026-12-10T09:50:00Z",
+      preview: {},
+      summary: { title: "Батч на сверке", transport: "DEVK900123" },
+      uncertainStepIndex: 1,
+      steps: [
+        {
+          index: 0,
+          name: "sap_write_ddic",
+          state: "confirmed",
+          target: { type: "STRUCTURE", name: "ZTASK_DOCUMENT_ITEM_S" },
+          transport: "DEVK900123",
+          syntaxMode: "backend_post_write",
+        },
+        {
+          index: 1,
+          name: "sap_write_source",
+          state: "unknown",
+          target: { type: "INTF", name: "ZIF_TASK_DOCUMENT" },
+          transport: "DEVK900123",
+          syntaxMode: "deferred_upstream",
+          dependsOn: ["STRUCTURE:ZTASK_DOCUMENT_ITEM_S"],
+        },
+        {
+          index: 2,
+          name: "sap_write_source",
+          state: "unattempted",
+          target: { type: "CLAS", name: "ZCL_TASK_DOCUMENT" },
+          transport: "DEVK900123",
+          syntaxMode: "deferred_upstream",
+          dependsOn: ["INTF:ZIF_TASK_DOCUMENT"],
+        },
+        {
+          index: 3,
+          name: "sap_activate",
+          state: "unattempted",
+          target: { type: "CLAS", name: "ZCL_TASK_DOCUMENT" },
+          transport: "DEVK900123",
+          syntaxMode: "verified_at_preflight",
+        },
+      ],
+    };
+
+    const resumedBatchPlan = {
+      id: "plan-resumed-39",
+      kind: "batch",
+      name: "sap_publish_batch",
+      state: "pending",
+      createdAt: "2026-12-10T10:05:00Z",
+      preview: {},
+      summary: { title: "Продолжение батча с шага 3", transport: "DEVK900123" },
+      steps: [
+        {
+          index: 0,
+          name: "sap_write_source",
+          state: "pending",
+          target: { type: "CLAS", name: "ZCL_TASK_DOCUMENT" },
+          transport: "DEVK900123",
+          syntaxMode: "verified_at_preflight",
+        },
+        {
+          index: 1,
+          name: "sap_activate",
+          state: "pending",
+          target: { type: "CLAS", name: "ZCL_TASK_DOCUMENT" },
+          transport: "DEVK900123",
+          syntaxMode: "verified_at_preflight",
+        },
+      ],
+    };
+
+    using _env = createDxTestEnv((method, params) => {
+      if (method === "sap.context") {
+        return {
+          ok: true,
+          data: {
+            workspace: {
+              workspaceId,
+              profile: { id: "dev", label: "DEV", system: "S4D", client: "100" },
+              transports: ["DEVK900123"],
+            },
+            attachable: null,
+            canOperate: true,
+          },
+        };
+      }
+      if (method === "sap.operations.list") {
+        return {
+          ok: true,
+          data: resumedCreated
+            ? [resumedBatchPlan, pendingBatchPlan]
+            : [pendingBatchPlan, unknownBatchPlan],
+        };
+      }
+      if (method === "sap.operations.diff") {
+        const planId = String(params?.id ?? "plan-deferred-39");
+        return {
+          ok: true,
+          data: {
+            canApprove: true,
+            path: `${planId}.sap-review.diff`,
+            reviewDigest,
+            token: `tok-${planId}`,
+          },
+        };
+      }
+      if (method === "sap.diff.readSnapshot") {
+        const tok = String(params?.token ?? "tok-plan-deferred-39");
+        const planId = tok.startsWith("tok-") ? tok.slice(4) : "plan-deferred-39";
+        return {
+          ok: true,
+          data: {
+            rawText: buildBatchDiffRaw(planId, tok),
+          },
+        };
+      }
+      if (method === "sap.diff.rendered") return { ok: true, data: { state: "confirmed" } };
+      if (method === "sap.operations.recovery.inspect") {
+        return {
+          ok: true,
+          data: {
+            token: "rec-tok-39",
+            complete: true,
+            reconciledApplied: true,
+            canResumeAfterReconcile: true,
+            resumeFromStepIndex: 2,
+            resumeStepCount: 2,
+            reads: [
+              {
+                name: "sap_get_transport",
+                args: { transport: "DEVK900123" },
+                result: {
+                  header: { trkorr: "DEVK900123", status: "D", strkorr: "" },
+                  objectCount: 2,
+                  matchingObjects: [{ type: "INTF", name: "ZIF_TASK_DOCUMENT" }],
+                },
+              },
+            ],
+          },
+        };
+      }
+      if (method === "sap.operations.prepareRemaining") {
+        prepareRemainingCalls.push(params ?? {});
+        resumedCreated = true;
+        return { ok: true, data: resumedBatchPlan };
+      }
+      return defaultRpcData(method);
+    });
+
+    try {
+      // Simulate fresh localStorage after createDxTestEnv setup and verify fresh store defaults to true.
+      globalThis.localStorage.removeItem("sap-ade:auto-notify-chat");
+      useSapStore.setState({ autoNotifyChat: createSapStore().getState().autoNotifyChat });
+      expect(useSapStore.getState().autoNotifyChat).toBe(true);
+
+      await using screen = await render(
+        <div className="h-[760px] w-[720px]">
+          <SapRightPanelHost
+            environmentId={envId}
+            onOpenFile={() => {}}
+            projectId={projectId}
+            threadRef={threadRef}
+            visible
+            workspaceRoot="/tmp/wt-dx"
+          />
+        </div>,
+      );
+
+      await vi.waitFor(() => {
+        expect(screen.container.textContent).toContain("DDIC + Интерфейс задачи");
+        expect(screen.container.textContent).toContain("Отложенная проверка");
+        expect(screen.container.textContent).toContain("STRUCTURE:ZTASK_DOCUMENT_ITEM_S");
+      });
+
+      // Verify auto-notify checkbox is checked by default and persists to localStorage.
+      const autoNotifyCheckbox = Array.from(
+        screen.container.querySelectorAll<HTMLInputElement>(
+          '[data-slot="sap-checkbox"] input[type="checkbox"]',
+        ),
+      ).find((el) => el.closest("label")?.textContent?.includes("Авто-сообщать агенту в чат"));
+      expect(autoNotifyCheckbox).toBeDefined();
+      expect(autoNotifyCheckbox!.checked).toBe(true);
+      await userEvent.click(autoNotifyCheckbox!);
+      await vi.waitFor(() => {
+        expect(autoNotifyCheckbox!.checked).toBe(false);
+        expect(globalThis.localStorage.getItem("sap-ade:auto-notify-chat")).toBe("0");
+      });
+      await userEvent.click(autoNotifyCheckbox!);
+      await vi.waitFor(() => {
+        expect(autoNotifyCheckbox!.checked).toBe(true);
+        expect(globalThis.localStorage.getItem("sap-ade:auto-notify-chat")).toBe("1");
+      });
+
+      // Open Diff SAP for the deferred-upstream batch and verify banner + sidebar badge.
+      const reviewBtn = Array.from(screen.container.querySelectorAll("button")).find(
+        (btn) => btn.textContent?.trim() === "Проверить",
+      );
+      expect(reviewBtn).toBeDefined();
+      await userEvent.click(reviewBtn!);
+
+      await vi.waitFor(() => {
+        const banner = screen.container.querySelector('[data-slot="sap-diff-deferred-banner"]');
+        expect(banner).not.toBeNull();
+        expect(banner!.textContent).toContain("проверку синтаксиса и активацию последовательно");
+        const sidebarBadges = screen.container.querySelectorAll(
+          '[data-slot="sap-deferred-syntax-badge"]',
+        );
+        expect(sidebarBadges.length).toBeGreaterThan(0);
+      });
+
+      // Return to Pending approvals and inspect the unknown batch to verify resume from step K+1.
+      useSapStore.getState().goBack(workspaceId);
+      const reconcileBtn = await vi.waitFor(() => {
+        const btn = Array.from(screen.container.querySelectorAll("button")).find(
+          (candidate) =>
+            candidate.textContent?.includes("Сверить с SAP и CTS") &&
+            candidate.offsetParent !== null,
+        );
+        expect(btn).toBeDefined();
+        return btn!;
+      });
+      await userEvent.click(reconcileBtn);
+
+      const resumeBtn = await vi.waitFor(() => {
+        const btn = Array.from(document.querySelectorAll("button")).find((candidate) =>
+          candidate.textContent?.includes("Продолжить батч с шага 3"),
+        );
+        expect(btn).toBeDefined();
+        return btn!;
+      });
+      expect(resumeBtn.disabled).toBe(true);
+
+      const modalCheckbox = Array.from(
+        document.querySelectorAll<HTMLInputElement>(
+          '[data-slot="sap-checkbox"] input[type="checkbox"]',
+        ),
+      ).find((el) => el.closest("label")?.textContent?.includes("Результат сверен в SAP и CTS"));
+      expect(modalCheckbox).toBeDefined();
+      await userEvent.click(modalCheckbox!);
+
+      await vi.waitFor(() => {
+        expect(resumeBtn.disabled).toBe(false);
+      });
+
+      await userEvent.click(resumeBtn);
+
+      await vi.waitFor(() => {
+        expect(prepareRemainingCalls).toEqual([
+          {
+            workspaceId,
+            id: "plan-unknown-39",
+            recoveryToken: "rec-tok-39",
+          },
+        ]);
+        expect(useSapStore.getState().byWorkspaceId[workspaceId]?.activeSurface).toBe("diff");
+      });
+
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+    } finally {
+      document.documentElement.classList.remove("dark");
+      consoleErrorSpy.mockRestore();
+    }
   });
 });
