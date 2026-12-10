@@ -19,6 +19,10 @@ stages:
 variables:
   # Node image used by the Docker executor. Override per installed runner if needed.
   NODE_IMAGE: "node:26-bookworm"
+  # Prebaked E2E image (node:26-bookworm + pnpm + Playwright deps + Chromium).
+  # Defaults to $NODE_IMAGE until the image built from scripts/sap-ade/e2e-image/Dockerfile
+  # is published to corporate Harbor (harbor.itlabs.io); override via E2E_IMAGE once published.
+  E2E_IMAGE: "$NODE_IMAGE"
   # Runner tag matching gl.sdvor.com fleeting Linux Docker runners.
   LINUX_RUNNER_TAG: "common"
   # Upstream base tag used by the seam-budget gate. Bump it when syncing upstream.
@@ -161,12 +165,17 @@ variables:
 
 # Pure Node gates. No workspace install is required: the scripts only read the
 # sparse checkout (and the base tag for the seam budget).
+# Skipped on sap-ade-v* tags because the tagged commit is already green on sap-ade/main.
 sap-ade:gates:
   stage: gates
   image: $NODE_IMAGE
   tags:
     - $LINUX_RUNNER_TAG
   needs: []
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
+      when: never
+    - when: on_success
   variables:
     GIT_STRATEGY: none
   before_script:
@@ -209,6 +218,10 @@ sap-ade:test:
   extends: .pnpm-setup
   stage: test
   needs: []
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
+      when: never
+    - when: on_success
   variables:
     CI_CACHE_SCOPE: "test-v2"
     CI_CACHE_BUNDLE_NAME: "sap-ade-test"
@@ -231,8 +244,8 @@ sap-ade:test:
         printf '%s' "$NODE_MODULES_STAMP" > node_modules/.sap-ade-lock-hash
       fi
     - vp run --parallel --filter @sap-ade/core --filter @sap-ade/t3-adapter --filter @sap-ade/ui typecheck
-    - vp lint --report-unused-disable-directives scripts/sap-ade scripts/scenarios/sap-ade-mock-server.ts scripts/scenarios/sap-ade-workbench.e2e.ts packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
-    - vp fmt --check scripts/sap-ade scripts/scenarios/sap-ade-mock-server.ts scripts/scenarios/sap-ade-workbench.e2e.ts docs/sap-ade packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
+    - vp lint --report-unused-disable-directives scripts/sap-ade scripts/scenarios/sap-ade-*.ts packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
+    - vp fmt --check scripts/sap-ade scripts/scenarios/sap-ade-*.ts docs/sap-ade packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
     - |
       (cd packages/sap-ade-ui && vp test run --no-isolate --config ./vitest.config.ts) &
       pid_ui=$!
@@ -297,11 +310,14 @@ sap-ade:test:
 # (SAP_ADE_ENGINE=go, real apps/server + apps/web in headless Chromium).
 sap-ade:e2e:
   extends: .pnpm-setup
+  image: $E2E_IMAGE
   stage: test
   needs: []
   rules:
-    - if: $CI_COMMIT_BRANCH == "sap-ade/main"
+    # Tag commits are already validated on sap-ade/main; pure release-notes/changelog
+    # edits (CHANGELOG.md, docs/sap-ade/releases/*) do not trigger browser E2E.
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
+      when: never
     - changes:
         - apps/server/**/*
         - apps/web/**/*
@@ -313,6 +329,7 @@ sap-ade:e2e:
         - packages/client-runtime/**/*
         - scripts/scenarios/**/*
         - scripts/sap-ade/run-e2e.mjs
+        - scripts/sap-ade/e2e-image/**/*
         - package.json
         - pnpm-lock.yaml
         - .gitlab-ci.yml
@@ -324,7 +341,14 @@ sap-ade:e2e:
     PLAYWRIGHT_BROWSERS_PATH: "${CI_PROJECT_DIR}/.ci-cache/e2e-v1/ms-playwright"
     E2E_TELEMETRY_DISABLED: "1"
   script:
-    - mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
+    - |
+      if [ "${SAP_ADE_E2E_PREBAKED:-0}" = "1" ] && [ -d /opt/ms-playwright ]; then
+        export PLAYWRIGHT_BROWSERS_PATH="/opt/ms-playwright"
+        export PATH="/opt/pnpm/bin:/opt/pnpm/node_modules/.bin:${PATH}"
+        echo "Using prebaked E2E image (skipping apt-get install-deps and browser download)"
+      else
+        mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
+      fi
     - |
       if [ "$NODE_MODULES_HIT" != "true" ] || [ ! -x scripts/node_modules/.bin/e2e ]; then
         pnpm install --frozen-lockfile --prefer-offline \
@@ -338,7 +362,10 @@ sap-ade:e2e:
         printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
         printf '%s' "$NODE_MODULES_STAMP" > node_modules/.sap-ade-lock-hash
       fi
-    - scripts/node_modules/.bin/playwright-core install-deps chromium
+    - |
+      if [ "${SAP_ADE_E2E_PREBAKED:-0}" != "1" ]; then
+        scripts/node_modules/.bin/playwright-core install-deps chromium
+      fi
     - |
       if ! find "$PLAYWRIGHT_BROWSERS_PATH" -maxdepth 2 -name 'chromium_headless_shell*' -print -quit | grep -q .; then
         scripts/node_modules/.bin/playwright-core install --only-shell chromium
@@ -392,14 +419,11 @@ sap-ade:e2e:
       - scripts/.e2e/
     expire_in: 1 week
 
-# Linux AppImage packaging on tags, or manually from sap-ade/main.
+# Linux AppImage packaging (manual fallback; primary multi-OS builds run in GitHub Actions).
 sap-ade:package-linux:
   extends: .pnpm-setup
   stage: package
-  needs:
-    - sap-ade:gates
-    - sap-ade:test
-    - sap-ade:e2e
+  needs: []
   variables:
     CI_CACHE_SCOPE: "package-linux"
     CI_CACHE_BUNDLE_NAME: "sap-ade-package-linux"
@@ -411,6 +435,8 @@ sap-ade:package-linux:
     RUSTUP_HOME: "${CI_PROJECT_DIR}/.ci-cache/package-linux/rustup"
   rules:
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
+      when: manual
+      allow_failure: true
     - if: $CI_COMMIT_BRANCH == "sap-ade/main"
       when: manual
       allow_failure: true
@@ -509,6 +535,8 @@ sap-ade:publish-gitlab-package:
     - sap-ade:package-linux
   rules:
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
+      when: manual
+      allow_failure: true
     - if: $CI_COMMIT_BRANCH == "sap-ade/main"
       when: manual
       allow_failure: true

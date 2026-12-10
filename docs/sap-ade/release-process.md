@@ -126,6 +126,15 @@ glab mr create --target-branch sap-ade/main --remove-source-branch --fill
 
 Дождитесь зелёного CI и смержите Release MR в `sap-ade/main`.
 
+### Правило для релизных стеков из нескольких зависимых MR
+
+Если релизная пачка состоит из нескольких зависимых MR (например, 3–6 MR подряд):
+
+- вливайте их **единой интеграционной веткой** (1 прогон CI на `sap-ade/main` / `main`), **либо**
+- передавайте `[ci skip]` / `-o ci.skip` на промежуточные мержи и оставляйте полный прогон `main`-пайплайна только на финальном коммите стека.
+
+Это исключает серию отменяемых `main`-пайплайнов и экономит минуты fleeting-раннеров.
+
 ### Шаг 3. Поставить тег и запустить сборки Linux + Windows
 
 Переключитесь на обновлённый `sap-ade/main` и запустите экшен **`SAP ADE: Tag & Trigger Builds`** (или вручную):
@@ -139,7 +148,7 @@ node scripts/sap-ade/release.mjs tag --version 0.5.0
 
 - рабочее дерево чистое и `HEAD` совпадает с `origin/sap-ade/main`;
 - файл `docs/sap-ade/releases/0.5.0.md` существует;
-- создаст аннотированный тег `sap-ade-v0.5.0-t3.0.1.14` и запушит его в `origin` (GitLab CI соберёт Linux AppImage + `.deb` и сразу обновит `latest-linux.yml`) и в `github` (GitHub Actions соберёт Windows NSIS `.exe` + `latest.yml`, а также Linux/macOS).
+- создаст аннотированный тег `sap-ade-v0.5.0-t3.0.1.14` и запушит его в `origin` и `github`. Основные сборки Windows (`.exe`) и Linux (`AppImage`, `.deb`) идут в GitHub Actions (`SAP ADE Release`, без повторного блокирующего `gates`), а опциональная macOS arm64 догружается в опубликованный релиз асинхронно. В GitLab на тегах `sap-ade-v*` автоматические дубли `gates`/`test`/`e2e`/`package-linux` отключены (ручные фоллбэки доступны кнопкой).
 
 ### Шаг 4. Синхронизировать Windows-сборку в GitLab GPR
 
