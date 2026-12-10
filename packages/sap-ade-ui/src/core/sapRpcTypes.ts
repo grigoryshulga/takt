@@ -1469,6 +1469,7 @@ export interface SapTransportImportHistoryResult {
 export interface SapDumpsListRequest {
   readonly workspaceId?: string | undefined;
   readonly profileId?: string | undefined;
+  readonly system?: string | undefined;
   readonly date?: string | undefined;
   readonly user?: string | undefined;
   readonly program?: string | undefined;
@@ -1502,6 +1503,7 @@ export interface SapDumpsListResult {
 export interface SapDumpsReadRequest {
   readonly workspaceId?: string | undefined;
   readonly profileId?: string | undefined;
+  readonly system?: string | undefined;
   readonly date?: string | undefined;
   readonly time: string;
   readonly user?: string | undefined;
@@ -1510,25 +1512,26 @@ export interface SapDumpsReadRequest {
 
 export interface SapDumpSourceLine {
   readonly line: number;
-  readonly code: string;
-  readonly active: boolean;
+  readonly text: string;
+  readonly highlight: boolean;
 }
 
 export interface SapDumpStackFrame {
   readonly index: number;
-  readonly event: string;
+  readonly eventType: string;
+  readonly eventName: string;
   readonly program: string;
   readonly include: string;
+  readonly line: number | null;
   readonly objectType: string | null;
   readonly objectName: string | null;
   readonly method: string | null;
-  readonly line: number | null;
   readonly isCustom: boolean;
 }
 
 export interface SapDumpVariable {
   readonly name: string;
-  readonly type: string;
+  readonly type?: string | undefined;
   readonly value: string;
   readonly truncated: boolean;
 }
@@ -1553,95 +1556,106 @@ export interface SapDumpDetailResult {
   readonly variables: readonly SapDumpVariable[];
   readonly spillPath: string | null;
   readonly agentMarkdown: string;
+  readonly error?: string | null | undefined;
 }
 
 export interface SapTransportTrackerScope {
-  readonly id: string;
-  readonly label: string;
+  readonly scope: string;
   readonly profileId: string;
   readonly system: string;
   readonly client: string;
-  readonly user?: string | undefined;
+  readonly label: string;
+  readonly user: string;
+  readonly env: string;
+  readonly writable: boolean;
 }
 
-export interface SapTransportsTrackerScopesRequest {
-  readonly workspaceId?: string | undefined;
-}
+export type SapTransportsTrackerScopesRequest = Readonly<Record<string, never>>;
 
 export interface SapTransportsTrackerScopesResult {
+  readonly configured: boolean;
   readonly scopes: readonly SapTransportTrackerScope[];
-  readonly defaultScopeId?: string | null | undefined;
 }
 
-export interface SapTransportTrackerItem {
-  readonly number: string;
-  readonly text: string;
-  readonly status: TransportStatus;
+export interface SapTransportTrackerListItem {
+  readonly key: string;
+  readonly title: string;
+  readonly status: string;
+  readonly requestType: string;
+  readonly requestTypeLabel: string;
   readonly owner: string;
-  readonly type?: string | undefined;
-  readonly changedAt?: string | null | undefined;
+  readonly targetSystem: string;
+  readonly updatedAt: string;
+  readonly createdAt: string;
+  readonly taskCount: number;
   readonly objectCount: number;
-  readonly taskCount?: number | undefined;
-  readonly linkedWorkspaceId?: string | null | undefined;
-  readonly linkedBranch?: string | null | undefined;
-  readonly profileId?: string | undefined;
-  readonly system?: string | undefined;
-  readonly client?: string | undefined;
 }
 
 export interface SapTransportsTrackerListRequest {
-  readonly workspaceId?: string | undefined;
-  readonly profileId?: string | undefined;
-  readonly scopeId?: string | undefined;
-  readonly owner?: string | undefined;
-  readonly status?: TransportStatus | "all" | undefined;
+  readonly scope: string;
+  readonly state?: "open" | "closed" | "all" | undefined;
+  readonly involvement?: string | undefined;
+  readonly viewer?: string | undefined;
   readonly query?: string | undefined;
-  readonly maxRows?: number | undefined;
-  readonly refresh?: boolean | undefined;
+  readonly sort?: string | undefined;
+  readonly limit?: number | undefined;
+  readonly cursor?: string | undefined;
 }
 
 export interface SapTransportsTrackerListResult {
-  readonly profileId: string;
-  readonly system: string;
-  readonly client: string;
-  readonly currentUser: string;
-  readonly items: readonly SapTransportTrackerItem[];
-  readonly truncated?: boolean | undefined;
+  readonly viewer: string;
+  readonly items: readonly SapTransportTrackerListItem[];
+  readonly nextCursor: string | null;
+}
+
+export interface SapTransportTrackerTask {
+  readonly number: string;
+  readonly owner: string;
+  readonly status: string;
+  readonly description: string;
+}
+
+export interface SapTransportTrackerObject {
+  readonly pgmid: string;
+  readonly object: string;
+  readonly objName: string;
+  readonly description: string;
 }
 
 export interface SapTransportsTrackerGetRequest {
-  readonly workspaceId?: string | undefined;
-  readonly profileId?: string | undefined;
-  readonly number: string;
-  readonly offset?: number | undefined;
-  readonly refresh?: boolean | undefined;
+  readonly scope: string;
+  readonly key: string;
 }
 
-export interface SapTransportsTrackerGetResult extends SapTransportDetails {
-  readonly profileId?: string | undefined;
-  readonly system?: string | undefined;
-  readonly client?: string | undefined;
-  readonly owner?: string | undefined;
-  readonly linkedWorkspaceId?: string | null | undefined;
-  readonly linkedBranch?: string | null | undefined;
+export interface SapTransportsTrackerGetResult {
+  readonly viewer: string;
+  readonly writable: boolean;
+  readonly key: string;
+  readonly title: string;
+  readonly status: string;
+  readonly requestType: string;
+  readonly requestTypeLabel: string;
+  readonly owner: string;
+  readonly targetSystem: string;
+  readonly updatedAt: string;
+  readonly createdAt: string;
+  readonly tasks: readonly SapTransportTrackerTask[];
+  readonly objects: readonly SapTransportTrackerObject[];
+  readonly importHistory: SapTransportImportHistoryResult | null;
 }
 
 export interface SapTransportsTrackerCreateRequest {
-  readonly workspaceId?: string | undefined;
-  readonly profileId?: string | undefined;
-  readonly text: string;
+  readonly scope: string;
+  readonly title: string;
   readonly packageName?: string | undefined;
-  readonly type?: string | undefined;
-  readonly target?: string | undefined;
 }
 
 export interface SapTransportsTrackerCreateResult {
-  readonly number: string;
-  readonly text: string;
-  readonly status: TransportStatus;
-  readonly profileId?: string | undefined;
-  readonly system?: string | undefined;
-  readonly client?: string | undefined;
+  readonly key: string;
+  readonly title: string;
+  readonly status: string;
+  readonly owner: string;
+  readonly task: string;
 }
 
 export interface SapRpcMethodMap {

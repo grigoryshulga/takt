@@ -76,9 +76,16 @@ export function buildFallbackDumpMarkdown(detail: SapDumpDetailResult): string {
         frame.objectType && frame.objectName
           ? `${frame.objectType} ${frame.objectName}`
           : frame.program || frame.include;
-      const method = frame.method ? `=>${frame.method}` : "";
+      const eventLabel = frame.eventType || frame.eventName;
+      const member = frame.method
+        ? `=>${frame.method}`
+        : frame.eventName && frame.eventName !== eventLabel
+          ? ` (${frame.eventName})`
+          : "";
       const line = frame.line !== null ? `:${frame.line}` : "";
-      lines.push(`- #${frame.index} ${frame.event} \`${target}${method}${line}\``);
+      lines.push(
+        `- #${frame.index}${eventLabel ? ` ${eventLabel}` : ""} \`${target}${member}${line}\``,
+      );
     }
   }
   if (detail.spillPath) {
@@ -397,7 +404,7 @@ export function SapDumpPane({
 
         {detail && !detail.available ? (
           <SapAlert title="Дамп недоступен" tone="warning">
-            Подробные данные дампа ST22 недоступны в SAP.
+            {detail.error?.trim() || "Подробные данные дампа ST22 недоступны в SAP."}
           </SapAlert>
         ) : null}
 
@@ -458,10 +465,10 @@ export function SapDumpPane({
                     <button
                       className={cn(
                         "block w-full cursor-pointer px-1 text-left leading-5 transition-colors hover:bg-accent/50",
-                        srcLine.active &&
+                        srcLine.highlight &&
                           "rounded-xs bg-destructive/15 font-semibold text-destructive-foreground",
                       )}
-                      data-active-line={srcLine.active ? "true" : undefined}
+                      data-active-line={srcLine.highlight ? "true" : undefined}
                       key={srcLine.line}
                       onClick={() =>
                         void openCodeAtLine(
@@ -474,9 +481,9 @@ export function SapDumpPane({
                       type="button"
                     >
                       <span className="mr-2 inline-block w-9 select-none text-right text-muted-foreground">
-                        {srcLine.active ? `→ ${srcLine.line}` : srcLine.line}
+                        {srcLine.highlight ? `→ ${srcLine.line}` : srcLine.line}
                       </span>
-                      <span>{srcLine.code}</span>
+                      <span>{srcLine.text}</span>
                     </button>
                   ))}
                 </pre>
@@ -496,6 +503,12 @@ export function SapDumpPane({
                       frame.objectType && frame.objectName
                         ? `${frame.objectType} ${frame.objectName}`
                         : frame.program || frame.include;
+                    const eventBadge = frame.eventType || frame.eventName;
+                    const frameLabel = frame.method
+                      ? `${objectLabel}=>${frame.method}`
+                      : frame.eventName && frame.eventName !== eventBadge
+                        ? `${objectLabel} · ${frame.eventName}`
+                        : objectLabel;
                     return (
                       <button
                         className={cn(
@@ -518,9 +531,11 @@ export function SapDumpPane({
                               Z/Y
                             </SapBadge>
                           ) : null}
-                          <span className="shrink-0 font-mono text-3xs text-muted-foreground">
-                            {frame.event}
-                          </span>
+                          {eventBadge ? (
+                            <span className="shrink-0 font-mono text-3xs text-muted-foreground">
+                              {eventBadge}
+                            </span>
+                          ) : null}
                           <span
                             className={cn(
                               "min-w-0 truncate font-mono",
@@ -529,7 +544,7 @@ export function SapDumpPane({
                                 : "text-foreground/85",
                             )}
                           >
-                            {frame.method ? `${objectLabel}=>${frame.method}` : objectLabel}
+                            {frameLabel}
                           </span>
                           {frame.include && frame.include !== objectLabel ? (
                             <span className="truncate font-mono text-3xs text-muted-foreground">
@@ -568,7 +583,7 @@ export function SapDumpPane({
                     <tbody className="divide-y divide-border/40">
                       {detail.variables.map((variable) => (
                         <tr
-                          key={`${variable.name}:${variable.type}:${variable.value.slice(0, 32)}`}
+                          key={`${variable.name}:${variable.type ?? ""}:${variable.value.slice(0, 32)}`}
                         >
                           <td className="px-2.5 py-1.5 align-top font-semibold text-foreground whitespace-nowrap">
                             {variable.name}

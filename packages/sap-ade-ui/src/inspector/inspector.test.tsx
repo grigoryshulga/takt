@@ -1685,17 +1685,30 @@ describe("inspector lane", () => {
       objectName: "ZCL_ORDER",
       whatHappened: "Деление на ноль",
       errorAnalysis: "Делитель равен 0",
-      sourceExtract: [],
+      sourceExtract: [{ line: 42, text: "lv_res = lv_sum / lv_qty.", highlight: true }],
       stack: [
         {
           index: 1,
-          event: "METHOD",
+          eventType: "METHOD",
+          eventName: "CALC",
           program: "ZCL_ORDER=====================CP",
           include: "ZCL_ORDER=====================CM001",
           objectType: "CLAS",
           objectName: "ZCL_ORDER",
           method: "CALC",
           line: 42,
+          isCustom: true,
+        },
+        {
+          index: 2,
+          eventType: "FORM",
+          eventName: "PROCESS_ITEM",
+          program: "ZREP_ORDER",
+          include: "ZREP_ORDER_F01",
+          objectType: "PROG",
+          objectName: "ZREP_ORDER",
+          method: null,
+          line: 88,
           isCustom: true,
         },
       ],
@@ -1705,6 +1718,7 @@ describe("inspector lane", () => {
     });
     expect(fallbackMd).toContain("CX_SY_ZERODIVIDE");
     expect(fallbackMd).toContain("CLAS ZCL_ORDER=>CALC:42");
+    expect(fallbackMd).toContain("FORM `PROG ZREP_ORDER (PROCESS_ITEM):88`");
     expect(fallbackMd).toContain(".sap-ade/context/dump-20261210-143025.md");
 
     // AbapUnitPane displays contextual Проверить ST22 button on failures

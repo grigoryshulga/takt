@@ -2499,14 +2499,15 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
             whatHappened: "Произошло деление на ноль в методе CALC_TOTAL.",
             errorAnalysis: "Значение делителя LV_QTY равно 0.",
             sourceExtract: [
-              { line: 41, code: "DATA lv_res TYPE p DECIMALS 2.", active: false },
-              { line: 42, code: "lv_res = lv_sum / lv_qty.", active: true },
-              { line: 43, code: "rv_total = lv_res.", active: false },
+              { line: 41, text: "DATA lv_res TYPE p DECIMALS 2.", highlight: false },
+              { line: 42, text: "lv_res = lv_sum / lv_qty.", highlight: true },
+              { line: 43, text: "rv_total = lv_res.", highlight: false },
             ],
             stack: [
               {
                 index: 1,
-                event: "METHOD",
+                eventType: "METHOD",
+                eventName: "CALC_TOTAL",
                 program: "ZCL_ORDER=====================CP",
                 include: "ZCL_ORDER=====================CM001",
                 objectType: "CLAS",
@@ -2517,7 +2518,8 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
               },
               {
                 index: 2,
-                event: "START-OF-SELECTION",
+                eventType: "EVENT",
+                eventName: "START-OF-SELECTION",
                 program: "SAPLSTANDARD",
                 include: "LSTANDARD01",
                 objectType: null,
@@ -2529,7 +2531,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
             ],
             variables: [
               { name: "LV_QTY", type: "I", value: "0", truncated: false },
-              { name: "LV_PAYLOAD", type: "STRING", value: "ABCDEF...", truncated: true },
+              { name: "LV_PAYLOAD", value: "ABCDEF...", truncated: true },
             ],
             spillPath: ".sap-ade/context/st22-20261210-143025.md",
             agentMarkdown:
