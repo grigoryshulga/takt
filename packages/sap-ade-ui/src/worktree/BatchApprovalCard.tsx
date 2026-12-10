@@ -7,18 +7,26 @@ import {
 import { Fragment } from "react";
 import type { Plan, RecoveryReview, TargetProfile } from "../core/models";
 import type { SapOperationProgressEvent } from "../core/sapRpcTypes";
-import { asJsonObject, operationName, proposalSummary, relativeTimeRu } from "../core/models";
+import {
+  asJsonObject,
+  batchStepAfter,
+  operationName,
+  proposalSummary,
+  relativeTimeRu,
+} from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCheckbox } from "../core/ui/SapCheckbox";
 import { SapInput } from "../core/ui/SapInput";
 import { cn } from "../core/ui/cn";
+import { DeferredSyntaxBadge } from "./DeferredSyntaxBadge";
 import { MrApprovalCard } from "./MrApprovalCard";
 import { ReconciliationCardSummary } from "./ReconciliationModal";
 import {
   argsFileMissing,
   batchPipelineStages,
   batchRecovery,
+  formatBatchStepLabel,
   isPrdProfile,
   operationConfirmGate,
   type ApprovalProof,
@@ -133,6 +141,7 @@ export function BatchApprovalCard({
   onOpenReconciliation,
 }: BatchApprovalCardProps) {
   const steps = plan.steps ?? [];
+  const deferredSteps = steps.filter((step) => step.syntaxMode === "deferred_upstream");
   const recovery = batchRecovery(plan);
   const stages = batchPipelineStages(plan, progress?.stepStates);
   const showPipeline = stages.length >= 2 || stages.some((stage) => stage.id === "transport");
@@ -278,6 +287,42 @@ export function BatchApprovalCard({
       ) : null}
 
       {showPipeline ? <BatchPipelineChain stages={stages} /> : null}
+
+      {deferredSteps.length > 0 ? (
+        <ul
+          className="flex flex-col gap-1 rounded-lg border border-warning/25 bg-warning-surface/20 px-2 py-1.5"
+          data-slot="sap-batch-deferred-steps"
+        >
+          {deferredSteps.map((step) => {
+            const label = formatBatchStepLabel(step, plan);
+            const afterLabel = batchStepAfter(step, steps);
+            const deps = (step.dependsOn ?? []).map((item) => item.trim()).filter(Boolean);
+            return (
+              <li
+                className="flex min-w-0 flex-col gap-0.5 text-2xs"
+                key={step.id ?? `${step.index}:${step.name}`}
+              >
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
+                  <span className="flex min-w-0 items-center gap-1">
+                    <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+                      #{step.index + 1}
+                    </span>
+                    <span className="min-w-0 truncate font-mono text-foreground">
+                      {label.primary}
+                    </span>
+                  </span>
+                  <DeferredSyntaxBadge afterLabel={afterLabel} dependsOn={deps} />
+                </div>
+                {deps.length > 0 ? (
+                  <span className="truncate pl-4 font-mono text-3xs text-muted-foreground">
+                    После активации: {deps.join(", ")}
+                  </span>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
 
       {plan.state === "partial_stopped" && recovery.failed ? (
         <SapAlert

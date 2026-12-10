@@ -11,6 +11,7 @@ import { writeDiffDocument, type DiffDocumentMetadata } from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
 import { SapDiffApprovalBar } from "./SapDiffApprovalBar";
 import { SapDiffCodeView, createDiffRenderTracker } from "./SapDiffCodeView";
+import { SapDiffFileSidebar } from "./SapDiffFileSidebar";
 import { SapDiffPane } from "./SapDiffPane";
 import { SapDiffToolbar, expandContextUnavailableMessage } from "./SapDiffToolbar";
 import {
@@ -460,6 +461,68 @@ describe("SapDiffApprovalBar error code, in-diff reconciliation, and post-deploy
     expect(rejectedHtml).toContain("Сообщить агенту →");
     expect(rejectedHtml).not.toContain("Запустить ABAP Unit");
     expect(rejectedHtml).not.toContain("Следующая публикация");
+  });
+
+  it("defaults autoNotifyChat checkbox to checked when prop is omitted", () => {
+    const html = renderToStaticMarkup(
+      <SapDiffApprovalBar
+        approval={approval}
+        busy={false}
+        decisionAction="approve"
+        gate={{ canApprove: false, canReject: false, reason: "" }}
+        message="Подтверждено в SAP."
+        onApprove={noop}
+        onAutoNotifyChatChange={noop}
+        onNotifyAgent={noop}
+        onReject={noop}
+        outcome={{ message: "Подтверждено в SAP.", tone: "success" }}
+        stale={false}
+        status="decided"
+        uncertain={false}
+      />,
+    );
+    expect(html).toContain("Авто-сообщать в чат");
+    expect(html).toContain('type="checkbox" checked=""');
+  });
+
+  it("renders deferred-upstream syntax badge and dependencies in SapDiffFileSidebar", () => {
+    const html = renderToStaticMarkup(
+      <SapDiffFileSidebar
+        collapsedPaths={new Set()}
+        files={[
+          {
+            added: 12,
+            deleted: 0,
+            object: { name: "ZTASK_DOCUMENT_ITEM_S", type: "STRUCTURE" },
+            path: "src/ztask_document_item_s.tabl.xml",
+            status: "added",
+            stepIndex: 1,
+            syntaxMode: "backend_post_write",
+          },
+          {
+            added: 20,
+            deleted: 2,
+            after: "После #1",
+            dependsOn: ["STRUCTURE:ZTASK_DOCUMENT_ITEM_S"],
+            object: { name: "ZIF_TASK_DOCUMENT", type: "INTF" },
+            path: "src/zif_task_document.intf.abap",
+            status: "modified",
+            stepIndex: 2,
+            syntaxMode: "deferred_upstream",
+          },
+        ]}
+        filter=""
+        onCollapseAll={noop}
+        onFilterChange={noop}
+        onSelect={noop}
+        onToggleCollapse={noop}
+        selectedPath="src/zif_task_document.intf.abap"
+        total={2}
+      />,
+    );
+    expect(html).toContain('data-slot="sap-deferred-syntax-badge"');
+    expect(html).toContain("Отложенная проверка");
+    expect(html).toContain("STRUCTURE:ZTASK_DOCUMENT_ITEM_S");
   });
 });
 

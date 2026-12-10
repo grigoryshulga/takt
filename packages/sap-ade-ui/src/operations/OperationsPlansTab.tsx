@@ -1,8 +1,15 @@
 import { RefreshCwIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SapLaneNavigation } from "../core/laneContracts";
-import { loadDiffSnapshotPayload, SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import {
+  confirmOperationTimeoutMs,
+  loadDiffSnapshotPayload,
+  SapRpcError,
+  type SapApiClient,
+} from "../core/sapApiClient";
+import {
+  batchStepAfter,
+  batchStepStatus,
   destructiveImpact,
   hasDeferredDiff,
   operationName,
@@ -32,7 +39,10 @@ import {
   type RenderedDiffProof,
 } from "../diff/renderedProofRegistry";
 import { extractSapErrorCode } from "../diff/useDiffProvenance";
+import { DeferredSyntaxBadge } from "../worktree/DeferredSyntaxBadge";
 import { ReconciliationCardSummary, ReconciliationModal } from "../worktree/ReconciliationModal";
+import { formatResumeBatchStatus } from "../worktree/reconciliationModel";
+import { formatBatchStepLabel } from "../worktree/worktreeHelpers";
 import { operationErrorMessage as errorMessage } from "./errorText";
 
 interface BoundRecoveryReview {
@@ -235,6 +245,7 @@ export function OperationsPlansTab({
   const confirm = () => {
     if (!selected || !token || !proof || !canConfirmPlan(proof, uncertain)) return;
     const targetPlanId = selected.id;
+    const stepCount = selected.steps?.length;
     const confirmToken = proof.token;
     const reviewDigest = proof.reviewDigest;
     run(async (signal) => {
@@ -250,6 +261,7 @@ export function OperationsPlansTab({
           },
           {
             signal,
+            timeoutMs: confirmOperationTimeoutMs(stepCount),
             caller: { surface: "panel", contributionId: "operations", workspaceId },
           },
         );
@@ -397,6 +409,54 @@ export function OperationsPlansTab({
     });
   };
 
+  const resumeFromReconciliation = () => {
+    if (!selected || selected.state !== "unknown") return;
+    if (
+      !boundReview?.token ||
+      !reconciled ||
+      !boundReview.canResumeAfterReconcile ||
+      typeof boundReview.resumeFromStepIndex !== "number"
+    ) {
+      return;
+    }
+    const targetPlanId = selected.id;
+    const reviewToken = boundReview.token;
+    const resumeFromStepIndex = boundReview.resumeFromStepIndex;
+    const fallbackStepCount = boundReview.resumeStepCount;
+    run(async (signal) => {
+      try {
+        const nextPlan = await client.request(
+          "sap.operations.prepareRemaining",
+          { id: targetPlanId, recoveryToken: reviewToken, workspaceId },
+          { signal, timeoutMs: 120_000 },
+        );
+        if (!isActive(targetPlanId, signal)) return;
+        removeUncertain(targetPlanId);
+        setRecoveryReview(null);
+        setReconciliationModalOpen(false);
+        setReconciled(false);
+        setRecoveryArgsFile("");
+        setConfirmDismiss(false);
+        setPreview(null);
+        if (nextPlan.id) {
+          selectedIdRef.current = nextPlan.id;
+          setSelectedId(nextPlan.id);
+        }
+        const statusMessage = formatResumeBatchStatus(
+          resumeFromStepIndex,
+          nextPlan.steps?.length ?? fallbackStepCount,
+        );
+        setMessage(statusMessage);
+        nav.notify?.({ title: "Публикация SAP", body: statusMessage, tone: "success" });
+        onRefresh();
+      } catch (failure) {
+        if (isActive(targetPlanId, signal)) {
+          setError(errorMessage(failure, "Не удалось подготовить продолжение батча."));
+        }
+      }
+    });
+  };
+
   if (loading) {
     return <SapEmptyState compact title="Загрузка планов…" />;
   }
@@ -517,6 +577,52 @@ export function OperationsPlansTab({
                     },
                   ]}
                 />
+                {selected.steps && selected.steps.length > 0 ? (
+                  <ul
+                    className="flex flex-col gap-1 rounded-lg border border-border/50 bg-background/60 p-2"
+                    data-slot="sap-plan-steps"
+                  >
+                    {selected.steps.map((step) => {
+                      const label = formatBatchStepLabel(step, selected);
+                      const isDeferred = step.syntaxMode === "deferred_upstream";
+                      const afterLabel = isDeferred
+                        ? batchStepAfter(step, selected.steps!)
+                        : undefined;
+                      const deps = (step.dependsOn ?? [])
+                        .map((item) => item.trim())
+                        .filter(Boolean);
+                      return (
+                        <li
+                          className="flex min-w-0 flex-col gap-0.5 text-2xs"
+                          key={step.id ?? `${step.index}:${step.name}`}
+                        >
+                          <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+                                #{step.index + 1}
+                              </span>
+                              <span className="min-w-0 truncate font-mono text-foreground">
+                                {label.primary}
+                              </span>
+                            </span>
+                            {isDeferred ? (
+                              <DeferredSyntaxBadge afterLabel={afterLabel} dependsOn={deps} />
+                            ) : (
+                              <span className="shrink-0 text-muted-foreground">
+                                {batchStepStatus(step, selected.steps!)}
+                              </span>
+                            )}
+                          </div>
+                          {isDeferred && deps.length > 0 ? (
+                            <span className="truncate pl-5 font-mono text-3xs text-muted-foreground">
+                              После активации: {deps.join(", ")}
+                            </span>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : null}
                 {selected.state === "unknown" || uncertain ? (
                   <SapAlert title="Результат требует проверки" tone="warning">
                     Проверьте объект и запрос в SAP. Повторное подтверждение заблокировано до
@@ -672,6 +778,7 @@ export function OperationsPlansTab({
         onCheckedChange={setReconciled}
         onOpenChange={setReconciliationModalOpen}
         onResolve={dismissUnknown}
+        onResumeBatch={resumeFromReconciliation}
         onRetry={inspectUnknown}
         onSendToChat={(text) => nav.insertChatReference(text)}
         open={Boolean(reconciliationModalOpen && selected && boundReview)}

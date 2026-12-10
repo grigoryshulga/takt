@@ -5,6 +5,7 @@ import {
   retainSharedClientEntry,
 } from "../shell/useSapClient";
 import {
+  confirmOperationTimeoutMs,
   createSapApiClient,
   loadDiffSnapshotPayload,
   SapRpcError,
@@ -851,5 +852,15 @@ describe("sapApiClient WebSocket", () => {
     expect(entryAfterEvict).not.toBe(entryA);
     releaseSharedClientEntry(key, entryAfterEvict);
     await flushMicrotasks();
+  });
+
+  it("scales confirmOperationTimeoutMs by step count within [180s, 600s]", () => {
+    expect(confirmOperationTimeoutMs()).toBe(180_000);
+    expect(confirmOperationTimeoutMs(0)).toBe(180_000);
+    expect(confirmOperationTimeoutMs(1)).toBe(180_000);
+    expect(confirmOperationTimeoutMs(2)).toBe(180_000);
+    expect(confirmOperationTimeoutMs(3)).toBe(270_000);
+    expect(confirmOperationTimeoutMs(5)).toBe(450_000);
+    expect(confirmOperationTimeoutMs(10)).toBe(600_000);
   });
 });

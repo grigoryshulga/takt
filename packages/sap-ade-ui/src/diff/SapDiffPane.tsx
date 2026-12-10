@@ -1,4 +1,4 @@
-import { ArrowLeftIcon, Code2Icon, HistoryIcon } from "lucide-react";
+import { ArrowLeftIcon, ClockIcon, Code2Icon, HistoryIcon } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -10,10 +10,12 @@ import {
 import { formatApprovalChatMessage, type ApprovalChatStatus } from "../core/chatBridge";
 import type { SapDiffPaneProps } from "../core/laneContracts";
 import {
+  batchStepAfter,
   normalizeDiffEnvironmentTone,
   normalizeInspectorDocument,
   normalizeUnitObjectType,
   objectTypeCode,
+  type BatchStep,
   type DiffFileEntry,
   type Plan,
   type RecoveryReview,
@@ -25,8 +27,11 @@ import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
+import { SapTooltip } from "../core/ui/SapTooltip";
 import { downloadTextFile } from "../core/ui/fileActions";
+import { formatDeferredDiffBanner } from "../worktree/DeferredSyntaxBadge";
 import { ReconciliationModal } from "../worktree/ReconciliationModal";
+import { formatResumeBatchStatus } from "../worktree/reconciliationModel";
 import { isUnitObject } from "../worktree/worktreeHelpers";
 import { SapDiffApprovalBar } from "./SapDiffApprovalBar";
 import { SapDiffCodeView } from "./SapDiffCodeView";
@@ -422,9 +427,77 @@ function DiffWorkspace({
     });
   }, [approvalId, client, workspaceId]);
 
+  const matchedBatchPlan = useMemo(() => {
+    if (parsed.approval?.kind !== "operation" || !approvalId) return null;
+    return (slice?.unresolvedPlans ?? []).find((plan) => plan.id === approvalId) ?? null;
+  }, [approvalId, parsed.approval?.kind, slice?.unresolvedPlans]);
+
+  const enrichedFiles = useMemo(() => {
+    const planSteps = matchedBatchPlan?.steps ?? [];
+    const findStep = (entry: DiffFileEntry): BatchStep | undefined => {
+      if (planSteps.length === 0) return undefined;
+      if (typeof entry.stepIndex === "number" && entry.stepIndex >= 1) {
+        const byIndex = planSteps.find((step) => step.index + 1 === entry.stepIndex);
+        if (byIndex) return byIndex;
+      }
+      if (entry.object?.type && entry.object?.name) {
+        const entryType = objectTypeCode(entry.object.type);
+        const entryName = entry.object.name.trim().toUpperCase();
+        return planSteps.find(
+          (step) =>
+            step.target &&
+            objectTypeCode(step.target.type) === entryType &&
+            step.target.name.trim().toUpperCase() === entryName,
+        );
+      }
+      return undefined;
+    };
+    return parsed.files.map((file) => {
+      const step = findStep(file.entry);
+      if (!step) return file;
+      const syntaxMode = file.entry.syntaxMode ?? step.syntaxMode;
+      const dependsOn = file.entry.dependsOn ?? step.dependsOn;
+      const after =
+        file.entry.after ??
+        (syntaxMode === "deferred_upstream" ? batchStepAfter(step, planSteps) : undefined);
+      if (
+        syntaxMode === file.entry.syntaxMode &&
+        dependsOn === file.entry.dependsOn &&
+        after === file.entry.after
+      ) {
+        return file;
+      }
+      return {
+        ...file,
+        entry: {
+          ...file.entry,
+          syntaxMode,
+          ...(dependsOn ? { dependsOn } : {}),
+          ...(after ? { after } : {}),
+        },
+      };
+    });
+  }, [matchedBatchPlan?.steps, parsed.files]);
+
+  const deferredBanner = useMemo(() => {
+    const deferredEntries = enrichedFiles.filter(
+      (file) => file.entry.syntaxMode === "deferred_upstream",
+    );
+    const deferredPlanSteps = (matchedBatchPlan?.steps ?? []).filter(
+      (step) => step.syntaxMode === "deferred_upstream",
+    );
+    const count = Math.max(deferredEntries.length, deferredPlanSteps.length);
+    if (count === 0) return null;
+    const singleDeps =
+      count === 1
+        ? (deferredEntries[0]?.entry.dependsOn ?? deferredPlanSteps[0]?.dependsOn)
+        : undefined;
+    return formatDeferredDiffBanner(count, singleDeps);
+  }, [enrichedFiles, matchedBatchPlan?.steps]);
+
   const matchingFiles = useMemo(
-    () => parsed.files.filter((file) => fileMatchesQuery(file.entry, fileFilter)),
-    [fileFilter, parsed.files],
+    () => enrichedFiles.filter((file) => fileMatchesQuery(file.entry, fileFilter)),
+    [enrichedFiles, fileFilter],
   );
   const renderedFiles = useMemo(
     () => matchingFiles.filter((file) => !collapsedPaths.has(file.entry.path)),
@@ -657,11 +730,15 @@ function DiffWorkspace({
       if (approval.kind === "operation") {
         const [plansResult, inspection] = await Promise.all([
           client.request("sap.operations.list", { workspaceId }).catch(() => [] as readonly Plan[]),
-          client.request("sap.operations.recovery.inspect", {
-            workspaceId,
-            id: approval.id,
-            ownPlan: true,
-          }),
+          client.request(
+            "sap.operations.recovery.inspect",
+            {
+              workspaceId,
+              id: approval.id,
+              ownPlan: true,
+            },
+            { timeoutMs: 120_000 },
+          ),
         ]);
         const matchedPlan =
           (Array.isArray(plansResult) ? plansResult : []).find((item) => item.id === approval.id) ??
@@ -746,6 +823,68 @@ function DiffWorkspace({
     } catch (error) {
       const message =
         error instanceof Error && error.message ? error.message : "Не удалось завершить сверку.";
+      provenance.recordReconcileDiagnostic(
+        message,
+        extractSapErrorCode(error) ?? provenance.errorCode,
+      );
+    } finally {
+      setReconcileBusy(false);
+    }
+  };
+
+  const handleResumeReconciliation = async () => {
+    const modal = reconciliationModal;
+    if (
+      !modal ||
+      !modal.inspection.token ||
+      !reconciliationChecked ||
+      !modal.inspection.canResumeAfterReconcile ||
+      typeof modal.inspection.resumeFromStepIndex !== "number"
+    ) {
+      return;
+    }
+    const resumeFromStepIndex = modal.inspection.resumeFromStepIndex;
+    setReconcileBusy(true);
+    try {
+      const nextPlan = await client.request(
+        "sap.operations.prepareRemaining",
+        {
+          workspaceId,
+          id: modal.plan.id,
+          recoveryToken: modal.inspection.token,
+        },
+        { timeoutMs: 120_000 },
+      );
+      setReconciliationModal(null);
+      setReconciliationChecked(false);
+      await handleDecisionSettled();
+      const statusMessage = formatResumeBatchStatus(
+        resumeFromStepIndex,
+        nextPlan.steps?.length ?? modal.inspection.resumeStepCount,
+      );
+      nav.notify?.({ title: "Публикация SAP", body: statusMessage, tone: "success" });
+      if (nextPlan.id) {
+        try {
+          const review = await client.request(
+            "sap.operations.diff",
+            { workspaceId, id: nextPlan.id },
+            { timeoutMs: 120_000 },
+          );
+          const payload = await loadDiffSnapshotPayload(client, workspaceId, review);
+          if (payload) {
+            nav.openDiff(payload);
+            return;
+          }
+        } catch {
+          // Fall back to marking reconciled in place if the new diff could not be opened.
+        }
+      }
+      provenance.markReconciled(statusMessage);
+    } catch (error) {
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : "Не удалось подготовить продолжение батча.";
       provenance.recordReconcileDiagnostic(
         message,
         extractSapErrorCode(error) ?? provenance.errorCode,
@@ -951,6 +1090,19 @@ function DiffWorkspace({
         </div>
       ) : null}
 
+      {deferredBanner ? (
+        <div
+          className="flex shrink-0 items-center gap-1.5 border-info/25 border-b bg-info/8 px-3 py-1 text-2xs text-info-foreground dark:bg-info/14"
+          data-slot="sap-diff-deferred-banner"
+          role="status"
+        >
+          <ClockIcon aria-hidden className="size-3 shrink-0" />
+          <SapTooltip label={deferredBanner}>
+            <span className="min-w-0 truncate">{deferredBanner}</span>
+          </SapTooltip>
+        </div>
+      ) : null}
+
       {parsed.document.warnings.length > 0 ? (
         <div
           className="shrink-0 border-warning/25 border-b bg-warning-surface px-3 py-1.5 text-2xs text-warning-foreground"
@@ -1079,6 +1231,7 @@ function DiffWorkspace({
           if (!open) setReconciliationModal(null);
         }}
         onResolve={() => void handleResolveReconciliation()}
+        onResumeBatch={() => void handleResumeReconciliation()}
         onRetry={() => void handleReconcile()}
         onSendToChat={(text) => nav.insertChatReference(text)}
         open={reconciliationModal !== null}

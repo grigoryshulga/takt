@@ -82,7 +82,7 @@ export function SapDiffApprovalBar({
   reconcileBusy = false,
   onNotifyAgent,
   agentNotified = false,
-  autoNotifyChat = false,
+  autoNotifyChat = true,
   onAutoNotifyChatChange,
   onRunUnit,
   unitBusy = false,

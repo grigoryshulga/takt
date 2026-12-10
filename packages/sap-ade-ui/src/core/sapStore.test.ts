@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { formatApprovalChatMessage } from "./chatBridge";
+import {
+  AUTO_NOTIFY_CHAT_STORAGE_KEY,
+  formatApprovalChatMessage,
+  readAutoNotifyChatPreference,
+  writeAutoNotifyChatPreference,
+} from "./chatBridge";
 import type { SapApiClient, SapRequestOptions } from "./sapApiClient";
 import type {
   InspectorViewDocument,
@@ -687,13 +692,98 @@ describe("normalizeContextPayload (JS and Go formats)", () => {
 });
 
 describe("chatBridge and autoNotifyChat store preference", () => {
-  it("toggles autoNotifyChat in sapStore", () => {
-    const store = createSapStore();
-    expect(store.getState().autoNotifyChat).toBe(false);
-    store.getState().setAutoNotifyChat(true);
-    expect(store.getState().autoNotifyChat).toBe(true);
-    store.getState().setAutoNotifyChat(false);
-    expect(store.getState().autoNotifyChat).toBe(false);
+  it("defaults autoNotifyChat to true on fresh storage and persists toggles across store recreation", () => {
+    const data = new Map<string, string>();
+    const storageMock: Storage = {
+      get length() {
+        return data.size;
+      },
+      clear() {
+        data.clear();
+      },
+      getItem(key) {
+        return data.get(key) ?? null;
+      },
+      key(index) {
+        return [...data.keys()][index] ?? null;
+      },
+      removeItem(key) {
+        data.delete(key);
+      },
+      setItem(key, value) {
+        data.set(key, value);
+      },
+    };
+    const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: storageMock,
+    });
+    try {
+      expect(readAutoNotifyChatPreference()).toBe(true);
+      const store1 = createSapStore();
+      expect(store1.getState().autoNotifyChat).toBe(true);
+
+      store1.getState().setAutoNotifyChat(false);
+      expect(store1.getState().autoNotifyChat).toBe(false);
+      expect(storageMock.getItem(AUTO_NOTIFY_CHAT_STORAGE_KEY)).toBe("0");
+
+      const store2 = createSapStore();
+      expect(store2.getState().autoNotifyChat).toBe(false);
+
+      store2.getState().setAutoNotifyChat(true);
+      expect(store2.getState().autoNotifyChat).toBe(true);
+      expect(storageMock.getItem(AUTO_NOTIFY_CHAT_STORAGE_KEY)).toBe("1");
+
+      const store3 = createSapStore();
+      expect(store3.getState().autoNotifyChat).toBe(true);
+
+      writeAutoNotifyChatPreference(false);
+      expect(readAutoNotifyChatPreference()).toBe(false);
+      writeAutoNotifyChatPreference(true);
+      expect(readAutoNotifyChatPreference()).toBe(true);
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(globalThis, "localStorage", originalDescriptor);
+      } else {
+        delete (globalThis as Record<string, unknown>).localStorage;
+      }
+    }
+  });
+
+  it("defaults readAutoNotifyChatPreference to true when localStorage is unavailable or throws", () => {
+    const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: undefined,
+    });
+    try {
+      expect(readAutoNotifyChatPreference()).toBe(true);
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(globalThis, "localStorage", originalDescriptor);
+      } else {
+        delete (globalThis as Record<string, unknown>).localStorage;
+      }
+    }
+
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem() {
+          throw new Error("SecurityError");
+        },
+      },
+    });
+    try {
+      expect(readAutoNotifyChatPreference()).toBe(true);
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(globalThis, "localStorage", originalDescriptor);
+      } else {
+        delete (globalThis as Record<string, unknown>).localStorage;
+      }
+    }
   });
 
   it("formats structured chat notifications with sap:// links for approval, rejection, and transport binding", () => {

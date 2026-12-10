@@ -5,6 +5,7 @@ import { SapIconButton } from "../core/ui/SapButton";
 import { SapInput } from "../core/ui/SapInput";
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { cn } from "../core/ui/cn";
+import { DeferredSyntaxBadge } from "../worktree/DeferredSyntaxBadge";
 
 const statusLabels: Readonly<Record<string, string>> = {
   added: "Добавлен",
@@ -148,7 +149,20 @@ export function SapDiffFileSidebar({
                     <ChevronsUpDownIcon aria-hidden className="size-3" />
                   </button>
                 </div>
-                {file.after ? (
+                {file.syntaxMode === "deferred_upstream" ? (
+                  <div className="flex min-w-0 flex-wrap items-center gap-1 pt-0.5 pr-2 pl-7">
+                    <DeferredSyntaxBadge afterLabel={file.after} dependsOn={file.dependsOn} />
+                    {file.dependsOn?.length ? (
+                      <span className="min-w-0 truncate font-mono text-3xs text-muted-foreground">
+                        {file.dependsOn.join(", ")}
+                      </span>
+                    ) : file.after ? (
+                      <span className="min-w-0 truncate text-3xs text-muted-foreground">
+                        {file.after}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : file.after ? (
                   <div className="pt-0.5 pl-7">
                     <SapBadge size="sm" variant="warning">
                       {file.after}

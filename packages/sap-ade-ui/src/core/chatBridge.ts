@@ -4,11 +4,11 @@ import type { ReconciliationSummary } from "../worktree/reconciliationModel";
 export const AUTO_NOTIFY_CHAT_STORAGE_KEY = "sap-ade:auto-notify-chat";
 
 export function readAutoNotifyChatPreference(): boolean {
-  if (typeof globalThis.localStorage === "undefined") return false;
+  if (typeof globalThis.localStorage === "undefined") return true;
   try {
-    return globalThis.localStorage.getItem(AUTO_NOTIFY_CHAT_STORAGE_KEY) === "1";
+    return globalThis.localStorage.getItem(AUTO_NOTIFY_CHAT_STORAGE_KEY) !== "0";
   } catch {
-    return false;
+    return true;
   }
 }
 

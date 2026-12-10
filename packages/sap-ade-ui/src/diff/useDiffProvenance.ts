@@ -5,7 +5,7 @@ import {
   type FileDiffMetadata,
 } from "@pierre/diffs";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
+import { confirmOperationTimeoutMs, SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import {
   orderedDiffFiles,
   readDiffDocument,
@@ -653,6 +653,11 @@ export function useDiffProvenance({
     workspaceId,
   ]);
 
+  const approveStepCount = Math.max(
+    parsed.files.length,
+    parsed.files.reduce((max, file) => Math.max(max, file.entry.stepIndex ?? 0), 0),
+  );
+
   const decide = useCallback(
     (action: "approve" | "reject") => {
       if (!identity || !renderedDigest) return;
@@ -674,6 +679,9 @@ export function useDiffProvenance({
             },
             {
               signal: controller.signal,
+              ...(action === "approve"
+                ? { timeoutMs: confirmOperationTimeoutMs(approveStepCount) }
+                : {}),
               caller: { surface: "editor", contributionId: "sap-diff", workspaceId },
             },
           );
@@ -730,6 +738,7 @@ export function useDiffProvenance({
     },
     [
       approvalId,
+      approveStepCount,
       client,
       ensureController,
       identity,

@@ -1,5 +1,12 @@
 import type { BatchStep, JsonObject, JsonValue, Plan, RecoveryReview } from "../core/models";
-import { asJsonObject, emptyCell, fieldName, operationName, proposalSummary } from "../core/models";
+import {
+  asJsonObject,
+  emptyCell,
+  fieldName,
+  operationName,
+  proposalSummary,
+  stepCountRu,
+} from "../core/models";
 import { batchRecovery, operationTarget, operationTransport } from "./worktreeHelpers";
 
 export type ReconciliationStatus = "match" | "mismatch" | "error";
@@ -45,6 +52,10 @@ export interface ReconciliationSummary {
   readonly status: ReconciliationStatus;
   readonly complete: boolean;
   readonly canResolve: boolean;
+  readonly reconciledApplied?: boolean | undefined;
+  readonly canResumeAfterReconcile: boolean;
+  readonly resumeFromStepIndex?: number | undefined;
+  readonly resumeStepCount?: number | undefined;
   readonly totalItems: number;
   readonly matchCount: number;
   readonly mismatchCount: number;
@@ -1591,8 +1602,30 @@ export function buildReconciliationSummary(
     mismatchFieldCount += item.fields.filter((field) => field.status === "mismatch").length;
   }
 
-  const canResolve = Boolean(inspection.token);
-  const complete = canResolve && errorCount === 0;
+  const canResolve = Boolean(inspection.token) && inspection.complete !== false;
+  const complete =
+    inspection.complete !== undefined
+      ? inspection.complete && Boolean(inspection.token) && errorCount === 0
+      : canResolve && errorCount === 0;
+  const canResumeAfterReconcile = Boolean(
+    complete &&
+    inspection.token &&
+    inspection.canResumeAfterReconcile === true &&
+    typeof inspection.resumeFromStepIndex === "number" &&
+    Number.isInteger(inspection.resumeFromStepIndex) &&
+    inspection.resumeFromStepIndex >= 0,
+  );
+  const resumeFromStepIndex = canResumeAfterReconcile ? inspection.resumeFromStepIndex : undefined;
+  const resumeStepCount =
+    canResumeAfterReconcile &&
+    typeof inspection.resumeStepCount === "number" &&
+    inspection.resumeStepCount > 0
+      ? inspection.resumeStepCount
+      : canResumeAfterReconcile &&
+          resumeFromStepIndex !== undefined &&
+          batchSteps.length > resumeFromStepIndex
+        ? batchSteps.length - resumeFromStepIndex
+        : undefined;
   const status: ReconciliationStatus =
     errorCount > 0 || !canResolve ? "error" : mismatchCount > 0 ? "mismatch" : "match";
 
@@ -1600,6 +1633,12 @@ export function buildReconciliationSummary(
     status,
     complete,
     canResolve,
+    ...(inspection.reconciledApplied !== undefined
+      ? { reconciledApplied: inspection.reconciledApplied }
+      : {}),
+    canResumeAfterReconcile,
+    ...(resumeFromStepIndex !== undefined ? { resumeFromStepIndex } : {}),
+    ...(resumeStepCount !== undefined ? { resumeStepCount } : {}),
     totalItems: items.length,
     matchCount,
     mismatchCount,
@@ -1614,6 +1653,20 @@ export function buildReconciliationSummary(
     items,
     rawJson,
   };
+}
+
+export function formatResumeBatchStatus(
+  resumeFromStepIndex: number,
+  remainingSteps?: number | undefined,
+): string {
+  const stepNumber = resumeFromStepIndex + 1;
+  if (typeof remainingSteps === "number" && remainingSteps > 0) {
+    const mod100 = Math.abs(remainingSteps) % 100;
+    const mod10 = mod100 % 10;
+    const verb = mod100 !== 11 && mod10 === 1 ? "остался" : "осталось";
+    return `Подготовлен батч с шага ${stepNumber} (${verb} ${stepCountRu(remainingSteps)})`;
+  }
+  return `Подготовлен батч с шага ${stepNumber}`;
 }
 
 export function reconciliationStatusLabel(status: ReconciliationStatus): string {
