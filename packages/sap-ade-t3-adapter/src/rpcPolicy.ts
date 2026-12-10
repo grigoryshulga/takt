@@ -1,8 +1,8 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 
 /**
- * 117 seam RPCs (112 core + adapter-owned `readSnapshot`, `bindings.summary`,
- * `projectSettings.{get,set}`, `taskClose.postToJira`), classified before core dispatch.
+ * 113 seam RPCs (109 core + adapter-owned `readSnapshot`, `bindings.summary`,
+ * `projectSettings.{get,set}`), classified before core dispatch.
  */
 export const SAP_ADE_RPC_METHODS = [
   "sap.agent.dismiss",
@@ -71,6 +71,7 @@ export const SAP_ADE_RPC_METHODS = [
   "sap.prepareTransportExport",
   "sap.projectSettings.get",
   "sap.projectSettings.set",
+  "sap.publications.history",
   "sap.publish.diff",
   "sap.publish.prepare",
   "sap.publish.reconcile",
@@ -100,11 +101,6 @@ export const SAP_ADE_RPC_METHODS = [
   "sap.source.submit",
   "sap.sourceSearch",
   "sap.table.data",
-  "sap.taskClose.confirm",
-  "sap.taskClose.get",
-  "sap.taskClose.list",
-  "sap.taskClose.postToJira",
-  "sap.taskClose.prepare",
   "sap.transport",
   "sap.transportOptions",
   "sap.transportPackages",
@@ -157,8 +153,7 @@ export const SAP_ADE_READ_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
   "sap.view.whereUsed",
   "sap.view.fmDiagnostics",
   "sap.history.list",
-  "sap.taskClose.list",
-  "sap.taskClose.get",
+  "sap.publications.history",
   "sap.local.list",
   "sap.local.uncommitted",
   "sap.local.objectChanges",
@@ -186,7 +181,7 @@ export type SapAdeRpcAccess = "read-only" | "operate";
 
 export const SAP_ADE_REQUIRED_OPERATE_SCOPE = AuthOrchestrationOperateScope;
 
-/** `unknown` is a method outside the 117; the HTTP seam answers it with 404. */
+/** `unknown` is a method outside the 113; the HTTP seam answers it with 404. */
 export function classifySapAdeRpc(method: string): SapAdeRpcAccess | "unknown" {
   if (SAP_ADE_READ_ONLY_RPC_METHODS.has(method)) return "read-only";
   if (SAP_ADE_OPERATE_RPC_METHODS.has(method)) return "operate";
@@ -215,7 +210,6 @@ export interface SapAdeRpcPolicyResolver {
 export const SAP_ADE_HOST_OWNED_RPC_MANIFEST: readonly SapAdeRpcManifestEntry[] = [
   { method: "sap.projectSettings.get", access: "read-only", stateful: false },
   { method: "sap.projectSettings.set", access: "operate", stateful: false },
-  { method: "sap.taskClose.postToJira", access: "operate", stateful: false },
 ];
 
 export function isStaticStatefulReviewRpc(method: string): boolean {
@@ -250,9 +244,11 @@ export function createDynamicSapAdeRpcPolicy(
 
   const addEntry = (entry: SapAdeRpcManifestEntry | null | undefined) => {
     if (!entry || typeof entry !== "object") return;
-    if (typeof entry.method !== "string" || entry.method.trim().length === 0) return;
+    if (typeof entry.method !== "string") return;
+    const method = entry.method.trim();
+    if (method.length === 0 || method.startsWith("sap.taskClose.")) return;
     if (!isValidRpcAccess(entry.access)) return;
-    entries.set(entry.method, {
+    entries.set(method, {
       access: entry.access,
       stateful: entry.stateful === true,
     });

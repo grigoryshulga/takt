@@ -308,11 +308,6 @@ function SapViewPanelBody(props: {
     requestMaximize(maximized) {
       useRightPanelStore.getState().setMaximized(threadRef, maximized);
     },
-    setTaskCloseMode(mode) {
-      if (!workspaceId) return;
-      useSapStore.getState().setTaskCloseMode(workspaceId, mode);
-      useRightPanelStore.getState().open(threadRef, "sap");
-    },
     async refreshShellMetrics() {
       if (!workspaceId) return;
       await useSapStore.getState().loadWorkspaceContext(client, workspaceId, {

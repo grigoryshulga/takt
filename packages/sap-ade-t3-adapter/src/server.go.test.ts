@@ -14,7 +14,6 @@ import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import { HttpRouter, HttpServer } from "effect/http";
 import type * as NetAddress from "effect/net/NetAddress";
-import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";
@@ -49,7 +48,6 @@ const receivedRpcMethods = [];
 const receivedRpcCalls = [];
 const receivedWorkspaceEvents = [];
 const receivedMcpCalls = [];
-const receiptsById = new Map();
 const boundWorkspaces = new Map();
 const availableProfiles = [
   {
@@ -207,19 +205,27 @@ const handleRpcCall = (params) => {
       },
     };
   }
-  if (method === "sap.taskClose.seedReceipt") {
-    receiptsById.set(rpcParams.id, rpcParams.markdown);
-    return { ok: true, data: { seeded: true } };
-  }
-  if (method === "sap.taskClose.get") {
-    const markdown = receiptsById.get(rpcParams.id);
-    if (!markdown) {
-      return { ok: false, code: "rpc_error", error: "Receipt not found" };
-    }
-    return { ok: true, data: { id: rpcParams.id, markdown } };
-  }
-  if (method === "sap.taskClose.prepare") {
-    return { ok: true, data: { summary: "Prepared" } };
+  if (method === "sap.publications.history") {
+    return {
+      ok: true,
+      data: {
+        workspaceId: rpcParams.workspaceId ?? "wt-1",
+        worktreeName: "wt-jira",
+        branch: "feat/lt-42",
+        system: "DEV",
+        client: "100",
+        summary: {
+          publishedCount: 1,
+          errorCount: 0,
+          rejectedCount: 0,
+          objectCount: 1,
+          objects: [],
+          transports: [],
+          markdown: "## Summary",
+        },
+        entries: [],
+      },
+    };
   }
   if (method === "sap.test.emitEvents") {
     const wsId = rpcParams.workspaceId ?? "wt-1";
@@ -413,9 +419,9 @@ rl.on("line", (line) => {
           { method: "sap.settingsDetach", access: "operate", stateful: false },
           { method: "sap.diff.refresh", access: "operate", stateful: true },
           { method: "sap.bindTransport", access: "operate", stateful: false },
-          { method: "sap.taskClose.seedReceipt", access: "operate", stateful: false },
-          { method: "sap.taskClose.get", access: "read-only", stateful: false },
+          { method: "sap.publications.history", access: "read-only", stateful: false },
           { method: "sap.taskClose.prepare", access: "operate", stateful: false },
+          { method: "sap.taskClose.get", access: "read-only", stateful: false },
           { method: "sap.test.emitEvents", access: "operate", stateful: false },
           { method: "sap.test.emitSettingsChanged", access: "operate", stateful: false },
           { method: "sap.test.openViewDeferred", access: "operate", stateful: false },
@@ -498,13 +504,6 @@ interface TestHostOptions {
     readonly transportNumber: string;
     readonly transportText: string;
   }) => void;
-  readonly onPostTaskCloseToJira?: (input: {
-    readonly threadId?: ThreadId | undefined;
-    readonly projectId?: ProjectId | undefined;
-    readonly worktreePath?: string | undefined;
-    readonly jiraKey: string;
-    readonly markdown: string;
-  }) => void;
   readonly workspaceEventListeners?: Array<(event: SapAdeWorkspaceDomainEvent) => void>;
 }
 
@@ -547,15 +546,6 @@ const makeHost = (options: TestHostOptions): SapAdeHostServicesShape => ({
           Effect.sync(() => {
             options.onLinkTransportJira?.(input);
             return null;
-          }),
-      }),
-  ...(options.onPostTaskCloseToJira === undefined
-    ? {}
-    : {
-        postTaskCloseToJira: (input) =>
-          Effect.sync(() => {
-            options.onPostTaskCloseToJira?.(input);
-            return { posted: true as const, jiraKey: input.jiraKey, commentId: "c-101" };
           }),
       }),
 });
@@ -705,7 +695,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     });
   });
 
-  it("runs host post-hooks for sap.context, sap.bindTransport, and host-owned sap.taskClose.postToJira", async () => {
+  it("runs host post-hooks for sap.context and sap.bindTransport, serves sap.publications.history, and rejects legacy sap.taskClose.* with 404", async () => {
     const projectRoot = makeRoot();
     const worktreeDir = NodePath.join(projectRoot, "wt-jira");
     NodeFS.mkdirSync(worktreeDir, { recursive: true });
@@ -714,7 +704,6 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     const goHost = writeMockDaemon(projectRoot);
 
     const linkedTransports: Array<{ transportNumber: string; transportText: string }> = [];
-    const postedJira: Array<{ jiraKey: string; markdown: string; threadId?: string }> = [];
 
     const thread: SapAdeThreadRecord = {
       id: "thread-1" as ThreadId,
@@ -734,13 +723,6 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
         linkedTransports.push({
           transportNumber: input.transportNumber,
           transportText: input.transportText,
-        });
-      },
-      onPostTaskCloseToJira: (input) => {
-        postedJira.push({
-          jiraKey: input.jiraKey,
-          markdown: input.markdown,
-          ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
         });
       },
     });
@@ -805,17 +787,9 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
       { transportNumber: "DEVK900777", transportText: "LT-42 Billing transport" },
     ]);
 
-    const outcomeId = NodeCrypto.createHash("sha256").update(JSON.stringify(wsId)).digest("hex");
-    const markdown = "## Summary\nTransport DEVK900777 verified.";
-    await built.handler(
-      rpcRequest("sap.taskClose.seedReceipt", {
-        params: { id: outcomeId, markdown },
-      }),
-    );
-
-    const postJiraRes = await built.handler(
-      rpcRequest("sap.taskClose.postToJira", {
-        params: { workspaceId: wsId, jiraKey: "LT-42", markdown, confirmed: true },
+    const historyRes = await built.handler(
+      rpcRequest("sap.publications.history", {
+        params: { workspaceId: wsId },
         caller: {
           surface: "panel",
           contributionId: "sap",
@@ -824,19 +798,37 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
         },
       }),
     );
-    expect(postJiraRes.status).toBe(200);
-    expect(await postJiraRes.json()).toEqual({
-      ok: true,
-      data: { posted: true, jiraKey: "LT-42", commentId: "c-101" },
-    });
-    expect(postedJira).toEqual([{ jiraKey: "LT-42", markdown, threadId: "thread-1" }]);
+    expect(historyRes.status).toBe(200);
+    const historyBody = (await historyRes.json()) as {
+      ok: boolean;
+      data?: { workspaceId: string; summary: { publishedCount: number } };
+    };
+    expect(historyBody.ok).toBe(true);
+    expect(historyBody.data?.summary.publishedCount).toBe(1);
+
+    for (const removedMethod of [
+      "sap.taskClose.prepare",
+      "sap.taskClose.confirm",
+      "sap.taskClose.list",
+      "sap.taskClose.get",
+      "sap.taskClose.postToJira",
+    ]) {
+      const removedRes = await built.handler(
+        rpcRequest(removedMethod, {
+          params: { workspaceId: wsId },
+        }),
+      );
+      expect(removedRes.status).toBe(404);
+    }
 
     const stateRes = await built.handler(rpcRequest("sap.test.getState", {}));
     const stateBody = (await stateRes.json()) as {
       ok: boolean;
       data: { receivedRpcMethods: string[] };
     };
-    expect(stateBody.data.receivedRpcMethods).toContain("sap.taskClose.get");
+    expect(stateBody.data.receivedRpcMethods).toContain("sap.publications.history");
+    expect(stateBody.data.receivedRpcMethods).not.toContain("sap.taskClose.prepare");
+    expect(stateBody.data.receivedRpcMethods).not.toContain("sap.taskClose.get");
     expect(stateBody.data.receivedRpcMethods).not.toContain("sap.taskClose.postToJira");
   });
 

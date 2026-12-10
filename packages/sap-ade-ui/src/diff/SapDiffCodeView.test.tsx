@@ -681,7 +681,6 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
       openSettings: noop,
       insertChatReference: noop,
       requestMaximize: noop,
-      setTaskCloseMode: noop,
       refreshShellMetrics: () => Promise.resolve(),
     };
     const html = renderToStaticMarkup(

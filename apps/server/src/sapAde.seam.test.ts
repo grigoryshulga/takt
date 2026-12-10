@@ -354,8 +354,6 @@ const writeMockSeamGoHost = (
     readonly bindingsSummary?: Record<string, unknown>;
     readonly wsId?: string;
     readonly canonicalWt?: string;
-    readonly outcomeId?: string;
-    readonly initialHasReceipt?: boolean;
   } = {},
 ): SapAdeHttp.SapAdeGoHostLaunchOverride => {
   const scriptPath = NodePath.join(
@@ -365,13 +363,13 @@ const writeMockSeamGoHost = (
   const manifest = config.rpcManifest ?? [
     { method: "sap.context", access: "read-only", stateful: false },
     { method: "sap.bindings.summary", access: "read-only", stateful: false },
+    { method: "sap.publications.history", access: "read-only", stateful: false },
     { method: "sap.taskClose.prepare", access: "read-only", stateful: false },
     { method: "sap.taskClose.get", access: "read-only", stateful: false },
     { method: "sap.bindTransport", access: "operate", stateful: false },
     { method: "sap.createTransport", access: "operate", stateful: false },
     { method: "sap.attach", access: "operate", stateful: false },
     { method: "sap.test.emitEvent", access: "operate", stateful: false },
-    { method: "sap.test.setReceipt", access: "operate", stateful: false },
     { method: "sap.test.attachCalls", access: "read-only", stateful: false },
   ];
   const source = `
@@ -383,10 +381,7 @@ const cfg = ${JSON.stringify({
     bindingsSummary: config.bindingsSummary ?? {},
     wsId: config.wsId ?? "wt:seam",
     canonicalWt: config.canonicalWt ?? "",
-    outcomeId: config.outcomeId ?? "",
-    initialHasReceipt: config.initialHasReceipt ?? false,
   })};
-let hasConfirmedReceipt = cfg.initialHasReceipt;
 const attachCalls = [];
 const boundSet = new Set();
 
@@ -427,11 +422,6 @@ rl.on("line", (line) => {
         params: { topic: params.topic, payload: params.payload ?? {} },
       });
       send({ jsonrpc: "2.0", id: msg.id, result: { ok: true, data: { emitted: true } } });
-      return;
-    }
-    if (method === "sap.test.setReceipt") {
-      hasConfirmedReceipt = params.enabled === true;
-      send({ jsonrpc: "2.0", id: msg.id, result: { ok: true, data: { hasConfirmedReceipt } } });
       return;
     }
     if (method === "sap.test.attachCalls") {
@@ -488,19 +478,30 @@ rl.on("line", (line) => {
       });
       return;
     }
-    if (method === "sap.taskClose.prepare") {
-      send({ jsonrpc: "2.0", id: msg.id, result: { ok: true, data: { id: "preview-1", blockers: [], remaining: [] } } });
-      return;
-    }
-    if (method === "sap.taskClose.get") {
-      if (!hasConfirmedReceipt || params.id !== cfg.outcomeId) {
-        send({ jsonrpc: "2.0", id: msg.id, result: { ok: false, code: "rpc_error", error: "Итог SAP-задачи не найден." } });
-        return;
-      }
+    if (method === "sap.publications.history") {
       send({
         jsonrpc: "2.0",
         id: msg.id,
-        result: { ok: true, data: { id: cfg.outcomeId, issue: "LT-1234", markdown: "## Summary\\n- S4DK900555" } },
+        result: {
+          ok: true,
+          data: {
+            workspaceId: params.workspaceId ?? cfg.wsId,
+            worktreeName: "wt-jira",
+            branch: "feat/lt-1234",
+            system: "S4D",
+            client: "100",
+            summary: {
+              publishedCount: 1,
+              errorCount: 0,
+              rejectedCount: 0,
+              objectCount: 1,
+              objects: [],
+              transports: [{ transport: "S4DK900555", tasks: [], objectCount: 1 }],
+              markdown: "## Summary\\n- S4DK900555",
+            },
+            entries: [],
+          },
+        },
       });
       return;
     }
@@ -1050,7 +1051,7 @@ it.live(
 );
 
 it.live(
-  "wires the 4-way Jira loop across sap.context, sap.taskClose.prepare, sap.bindTransport, and sap.taskClose.postToJira",
+  "wires Jira context/transport linking, serves sap.publications.history as read-only, and returns 404 for removed sap.taskClose.* RPCs",
   () => {
     const stateDir = tempStateDir();
     const worktreeDir = NodePath.join(stateDir, "wt-jira");
@@ -1076,15 +1077,10 @@ it.live(
     });
 
     const linkedCalls: Array<{ threadId: string; key: string; source: string }> = [];
-    const commentCalls: Array<{ key: string; body: string }> = [];
 
-    const outcomeId = NodeCrypto.createHash("sha256").update(JSON.stringify(wsId)).digest("hex");
-    let activeTracker = IssueTrackerKind.make("jira");
     const goHost = writeMockSeamGoHost(stateDir, {
       wsId,
       canonicalWt,
-      outcomeId,
-      initialHasReceipt: false,
     });
 
     const jiraServices = Layer.mergeAll(
@@ -1092,7 +1088,7 @@ it.live(
         projectScope: (_projectId, select) =>
           Effect.succeed({
             projectId,
-            tracker: activeTracker,
+            tracker: IssueTrackerKind.make("jira"),
             host: "jira.example.com",
             scope: select?.key?.split("-")[0] ?? "LT",
           }),
@@ -1101,10 +1097,6 @@ it.live(
             displayKey: ref.key,
             title: `Issue ${ref.key}`,
             url: `https://jira.example.com/browse/${ref.key}`,
-          }),
-        comment: (input) =>
-          Effect.sync(() => {
-            commentCalls.push({ key: input.key, body: input.body });
           }),
       }),
       Layer.mock(ThreadIssueService.ThreadIssueService)({
@@ -1183,25 +1175,6 @@ it.live(
           },
         });
 
-        const prep = yield* postRpc(baseUrl, "sap.taskClose.prepare", {
-          params: { workspaceId: wsId },
-          caller: {
-            surface: "panel",
-            contributionId: "sap",
-            workspaceId: wsId,
-            threadId: thread.id,
-          },
-        });
-        expect(prep.status).toBe(200);
-        expect(prep.json).toMatchObject({
-          ok: true,
-          data: {
-            suggestedIssue: "LT-1234",
-            suggestedJiraKey: "LT-1234",
-            issues: [{ tracker: "jira", displayKey: "LT-1234" }],
-          },
-        });
-
         const bind = yield* postRpc(baseUrl, "sap.bindTransport", {
           params: { workspaceId: wsId, number: "S4DK900555" },
           caller: {
@@ -1218,9 +1191,8 @@ it.live(
           source: "manual",
         });
 
-        // ADR-0003: postToJira rejects missing/false confirmed flag.
-        const unconfirmed = yield* postRpc(baseUrl, "sap.taskClose.postToJira", {
-          params: { workspaceId: wsId, jiraKey: "LT-1234", markdown: "## Summary\nDone" },
+        const history = yield* postRpc(baseUrl, "sap.publications.history", {
+          params: { workspaceId: wsId },
           caller: {
             surface: "panel",
             contributionId: "sap",
@@ -1228,116 +1200,34 @@ it.live(
             threadId: thread.id,
           },
         });
-        expect(unconfirmed.status).toBe(200);
-        expect(unconfirmed.json).toMatchObject({ ok: false, code: "rpc_error" });
-        expect(commentCalls).toHaveLength(0);
-
-        // ADR-0003: postToJira rejects when no confirmed receipt exists for this workspace
-        // (even though a binding exists and another workspace has a stored outcome).
-        const missingReceipt = yield* postRpc(baseUrl, "sap.taskClose.postToJira", {
-          params: {
+        expect(history.status).toBe(200);
+        expect(history.json).toMatchObject({
+          ok: true,
+          data: {
             workspaceId: wsId,
-            jiraKey: "LT-1234",
-            markdown: "## Summary\n- S4DK900555",
-            confirmed: true,
-          },
-          caller: {
-            surface: "panel",
-            contributionId: "sap",
-            workspaceId: wsId,
-            threadId: thread.id,
+            summary: { publishedCount: 1 },
           },
         });
-        expect(missingReceipt.status).toBe(200);
-        expect(missingReceipt.json).toMatchObject({ ok: false, code: "rpc_error" });
-        expect(commentCalls).toHaveLength(0);
 
-        yield* postRpc(baseUrl, "sap.test.setReceipt", { params: { enabled: true } });
-
-        // ADR-0003: postToJira rejects when caller.threadId is missing or focused elsewhere.
-        const unfocused = yield* postRpc(baseUrl, "sap.taskClose.postToJira", {
-          params: {
-            workspaceId: wsId,
-            threadId: thread.id,
-            jiraKey: "LT-1234",
-            markdown: "## Summary\n- S4DK900555",
-            confirmed: true,
-          },
-          caller: {
-            surface: "panel",
-            contributionId: "sap",
-            workspaceId: wsId,
-          },
-        });
-        expect(unfocused.status).toBe(200);
-        expect(unfocused.json).toMatchObject({ ok: false, code: "rpc_error" });
-        expect(commentCalls).toHaveLength(0);
-
-        // ADR-0003: postToJira rejects tampered markdown that does not match the confirmed receipt.
-        const tampered = yield* postRpc(baseUrl, "sap.taskClose.postToJira", {
-          params: {
-            workspaceId: wsId,
-            jiraKey: "LT-1234",
-            markdown: "## Tampered summary",
-            confirmed: true,
-          },
-          caller: {
-            surface: "panel",
-            contributionId: "sap",
-            workspaceId: wsId,
-            threadId: thread.id,
-          },
-        });
-        expect(tampered.status).toBe(200);
-        expect(tampered.json).toMatchObject({ ok: false, code: "rpc_error" });
-        expect(commentCalls).toHaveLength(0);
-
-        // Reject when the bound tracker is not Jira.
-        activeTracker = IssueTrackerKind.make("github");
-        const wrongTracker = yield* postRpc(baseUrl, "sap.taskClose.postToJira", {
-          params: {
-            workspaceId: wsId,
-            jiraKey: "LT-1234",
-            markdown: "## Summary\n- S4DK900555",
-            confirmed: true,
-          },
-          caller: {
-            surface: "panel",
-            contributionId: "sap",
-            workspaceId: wsId,
-            threadId: thread.id,
-          },
-        });
-        expect(wrongTracker.status).toBe(200);
-        expect(wrongTracker.json).toMatchObject({ ok: false, code: "rpc_error" });
-        expect(commentCalls).toHaveLength(0);
-        activeTracker = IssueTrackerKind.make("jira");
-
-        // ADR-0003: confirmed: true with focus + verified receipt posts the Markdown comment to Jira.
-        const confirmed = yield* postRpc(baseUrl, "sap.taskClose.postToJira", {
-          params: {
-            workspaceId: wsId,
-            jiraKey: "LT-1234",
-            markdown: "## Summary\n- S4DK900555",
-            confirmed: true,
-          },
-          caller: {
-            surface: "panel",
-            contributionId: "sap",
-            workspaceId: wsId,
-            threadId: thread.id,
-          },
-        });
-        expect(confirmed.status).toBe(200);
-        expect(confirmed.json).toEqual({ ok: true, data: { posted: true, jiraKey: "LT-1234" } });
-        expect(commentCalls).toEqual([{ key: "LT-1234", body: "## Summary\n- S4DK900555" }]);
+        for (const removedMethod of [
+          "sap.taskClose.prepare",
+          "sap.taskClose.confirm",
+          "sap.taskClose.list",
+          "sap.taskClose.get",
+          "sap.taskClose.postToJira",
+        ]) {
+          const res = yield* postRpc(baseUrl, removedMethod, {
+            params: { workspaceId: wsId },
+          });
+          expect(res.status).toBe(404);
+        }
       }),
     ).pipe(Effect.ensuring(cleanupStateDir(stateDir)));
   },
 );
 
 it.live(
-  "enforces operate scope on sap.taskClose.postToJira and degrades gracefully when Jira is absent",
+  "allows read-only sessions to read sap.publications.history and degrades bindTransport gracefully when Jira is absent",
   () => {
     const stateDir = tempStateDir();
     const worktreeDir = NodePath.join(stateDir, "wt-nojira");
@@ -1383,7 +1273,16 @@ it.live(
     return Effect.gen(function* () {
       yield* serveRoutes(readOnlyRoutes, (baseUrl) =>
         Effect.gen(function* () {
-          const res = yield* Effect.promise(() =>
+          const historyRes = yield* Effect.promise(() =>
+            fetch(`${baseUrl}/api/sap-ade/rpc/sap.publications.history`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ params: { workspaceId: wsId } }),
+            }),
+          );
+          expect(historyRes.status).toBe(200);
+
+          const removedRes = yield* Effect.promise(() =>
             fetch(`${baseUrl}/api/sap-ade/rpc/sap.taskClose.postToJira`, {
               method: "POST",
               headers: { "content-type": "application/json" },
@@ -1397,7 +1296,7 @@ it.live(
               }),
             }),
           );
-          expect(res.status).toBe(403);
+          expect(removedRes.status).toBe(404);
         }),
       );
 

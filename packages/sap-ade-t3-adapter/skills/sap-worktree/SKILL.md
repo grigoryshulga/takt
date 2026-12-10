@@ -3,7 +3,7 @@ name: sap-worktree
 description: SAP ADE worktree workflow: bootstrapping bound SAP context, reading ABAP/DDIC efficiently, checkout/format/check/propose lifecycle, write-tool selection, ABAP 7.02 compatibility, interactive sap:// deep links, and ADR-0003 human-confirmed SAP writes.
 ---
 
-<!-- sap-ade-managed-skill: v4 -->
+<!-- sap-ade-managed-skill: v5 -->
 
 # SAP Worktree Workflow
 
@@ -37,6 +37,7 @@ You are working inside a Git worktree bound to an SAP system through the `sap-ad
    - **If preflight/diff validation fails:** When `sap_propose_publish_batch` or `sap_operation_propose` returns a preflight, syntax, or incomplete-diff error, the invalid plan is **not** queued. Fix the reported steps (re-read ETags, resolve syntax/block/diff issues) and retry the call; never hand off a broken plan to the developer.
 6. **Hand off and wait:** Share the Diff SAP link `[Review in Diff SAP](sap://diff/<id>)` (or `[Публикация](sap://worktree/approvals)`) and **stop**. Never poll `sap_review_status`, `sap_operation_status`, or `sap_transport_status` in a loop while waiting for the developer.
 7. **Test after activation:** Once the developer confirms the write in SAP, check status once if needed and run `sap_run_unit_tests` (`CLASS`, `REPORT`, `PROGRAM`, `FUGR`, or `FUNCTION_GROUP`).
+8. **Publication history & task summary:** Every confirmed, failed, or rejected publication is recorded automatically in `SAP Worktree -> Публикация` ([Публикация](sap://worktree/approvals)) under **История публикаций**, including the aggregated task summary (affected SAP objects, CTS transports, and one-click «Скопировать итог» Markdown). No separate task-close step is required.
 
 ## 4. Choosing the Right Write Proposal Tool (ADR-0003, Batch-First Policy)
 

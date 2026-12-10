@@ -86,13 +86,6 @@ export interface SapSidebarTransportSummary {
   readonly isPrimary: boolean;
 }
 
-export interface SapSidebarReceiptSummary {
-  readonly confirmedAt: string;
-  readonly jiraKey?: string | null | undefined;
-  readonly transport?: string | null | undefined;
-  readonly objectCount?: number | undefined;
-}
-
 export interface SapSidebarBindingSummary {
   readonly workspaceId: string;
   readonly worktreePath: string;
@@ -106,25 +99,9 @@ export interface SapSidebarBindingSummary {
   readonly pendingApprovals: number;
   readonly collisionCount: number;
   readonly collisionTargets: readonly string[];
-  readonly lastReceiptSummary: SapSidebarReceiptSummary | null;
 }
 
 export type SapBindingsSummaryMap = Readonly<Record<string, SapSidebarBindingSummary>>;
-
-export interface SapTaskClosePostToJiraParams {
-  readonly workspaceId: string;
-  readonly threadId?: string | undefined;
-  readonly jiraKey: string;
-  readonly markdown: string;
-  readonly confirmed: true;
-}
-
-export interface SapTaskClosePostToJiraResult {
-  readonly posted: true;
-  readonly jiraKey: string;
-  readonly commentId?: string | undefined;
-  readonly url?: string | null | undefined;
-}
 
 export interface SapProjectSettings {
   readonly projectId: string | null;

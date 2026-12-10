@@ -1,4 +1,4 @@
-import { CheckCircle2Icon, FileTextIcon, RefreshCwIcon } from "lucide-react";
+import { RefreshCwIcon } from "lucide-react";
 import type { MainTab, TargetProfile } from "../core/models";
 import { SapIconButton } from "../core/ui/SapButton";
 import { SapSearchInput } from "../core/ui/SapInput";
@@ -22,8 +22,6 @@ export interface WorktreeHeaderProps {
   onTabChange(tab: MainTab): void;
   onFilterChange(value: string): void;
   onRefresh?(): void;
-  onCloseTask(): void;
-  onOpenHistory(): void;
   onOpenSettings?(): void;
 }
 
@@ -51,8 +49,6 @@ export function WorktreeHeader({
   onTabChange,
   onFilterChange,
   onRefresh,
-  onCloseTask,
-  onOpenHistory,
 }: WorktreeHeaderProps) {
   const selectedTab: MainTab = activeTab === "local" ? "objects" : activeTab;
 
@@ -85,8 +81,8 @@ export function WorktreeHeader({
           size="sm"
           value={selectedTab}
         />
-        <div className="flex shrink-0 items-center gap-1">
-          {onRefresh ? (
+        {onRefresh ? (
+          <div className="flex shrink-0 items-center gap-1">
             <SapIconButton
               disabled={disabled || refreshing}
               icon={RefreshCwIcon}
@@ -94,22 +90,8 @@ export function WorktreeHeader({
               onClick={onRefresh}
               size="icon-sm"
             />
-          ) : null}
-          <SapIconButton
-            disabled={disabled}
-            icon={CheckCircle2Icon}
-            label="Закрыть SAP-задачу"
-            onClick={onCloseTask}
-            size="icon-sm"
-          />
-          <SapIconButton
-            disabled={disabled}
-            icon={FileTextIcon}
-            label="Итоги SAP-задач"
-            onClick={onOpenHistory}
-            size="icon-sm"
-          />
-        </div>
+          </div>
+        ) : null}
       </div>
       <div className="px-3.5 pb-2.5">
         <SapSearchInput

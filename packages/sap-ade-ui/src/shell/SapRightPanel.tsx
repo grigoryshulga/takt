@@ -284,8 +284,6 @@ export function SapRightPanel({
             callbacksRef.current.onNavigateSettings?.();
           } else if (event.screen === "approvals") {
             store.navigateWorktreeTab(workspaceId, "approvals");
-          } else if (event.screen === "close") {
-            store.setTaskCloseMode(workspaceId, "close");
           } else if (event.screen === "refresh") {
             void store.loadWorkspaceContext(client, workspaceId, {
               workspaceRoot,
@@ -391,9 +389,6 @@ export function SapRightPanel({
     },
     requestMaximize(maximized) {
       onRequestMaximize?.(maximized);
-    },
-    setTaskCloseMode(mode) {
-      useSapStore.getState().setTaskCloseMode(workspaceId, mode);
     },
     async refreshShellMetrics() {
       await useSapStore.getState().loadWorkspaceContext(client, workspaceId, {
@@ -560,7 +555,6 @@ export function SapRightPanel({
               useSapStore.getState().setWorktreeOnlyChanged(workspaceId, value)
             }
             onlyChanged={slice?.worktreeOnlyChanged ?? false}
-            taskCloseMode={slice?.taskCloseMode ?? null}
             visible={visible && surface === "worktree"}
             workspace={workspace}
             workspaceId={workspaceId}

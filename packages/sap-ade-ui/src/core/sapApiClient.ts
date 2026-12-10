@@ -309,11 +309,7 @@ function parseServerEvent(frame: SapAdeWsServerFrame): SapServerEvent | null {
       const panel = rawPanel === "worktree" ? "sap" : rawPanel;
       if (panel !== "sap" && panel !== "repository" && panel !== "operations") return null;
       const screen = payload.screen;
-      const validScreen =
-        screen === "approvals" ||
-        screen === "refresh" ||
-        screen === "close" ||
-        screen === "settings";
+      const validScreen = screen === "approvals" || screen === "refresh" || screen === "settings";
       const workspaceId = asString(payload.workspaceId);
       return {
         topic: "sap.navigation",

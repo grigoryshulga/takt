@@ -1558,4 +1558,361 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       useRightPanelStore.getState().byThreadKey[`${envId}:${threadRef.threadId}`]?.isOpen,
     ).toBe(true);
   });
+
+  it("Issue #29: renders Publications History inside Публикация, copies Markdown, filters feed, expands steps, navigates, and auto-reloads", async () => {
+    let historyFetches = 0;
+    const openedFiles: string[] = [];
+    const writeTextMock = vi.fn(async () => {});
+    const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+
+    const longErrorText = `${"E".repeat(160)}\nDETAIL: Activation failed in ZCL_ORDER`;
+    const buildHistory = (publishedCount: number) => ({
+      workspaceId,
+      worktreeName: "wt-dx",
+      branch: "feat/publications",
+      system: "DEV",
+      client: "100",
+      summary: {
+        publishedCount,
+        errorCount: 1,
+        rejectedCount: 0,
+        objectCount: 1,
+        objects: [
+          {
+            objectType: "CLAS",
+            objectName: "ZCL_ORDER",
+            label: "CLAS ZCL_ORDER",
+            lastOperation: "sap_write_class_blocks",
+            actionLabel: "Обновление класса",
+            sourceState: "INACTIVE",
+            activationIssues: true,
+            methods: ["CALC_PRICE"],
+            transport: "DEVK900123",
+            task: "DEVK900124",
+            localPath: "src/zcl_order.clas.abap",
+            updatedAt: "2026-12-10T09:00:00.000Z",
+            publishCount: publishedCount,
+          },
+        ],
+        transports: [{ transport: "DEVK900123", tasks: ["DEVK900124"], objectCount: 1 }],
+        markdown: "## Итог публикаций SAP (DEV/100)\n- CLAS ZCL_ORDER (DEVK900123)",
+      },
+      entries: [
+        {
+          id: "entry-pub-1",
+          kind: "batch",
+          status: "published",
+          timestamp: "2026-12-10T09:00:00.000Z",
+          title: "Пакетная публикация ZCL_ORDER",
+          description: "Обновлён метод CALC_PRICE",
+          operation: "sap_propose_publish_batch",
+          objectType: "CLAS",
+          objectName: "ZCL_ORDER",
+          method: "CALC_PRICE",
+          blocks: ["IMPL"],
+          transport: "DEVK900123",
+          task: "DEVK900124",
+          localPath: "src/zcl_order.clas.abap",
+          diffPlanId: "plan-hist-diff-1",
+          diffAvailable: true,
+          diffStats: { added: 12, deleted: 3, fileCount: 1 },
+          errorMessage: null,
+          steps: [
+            {
+              index: 0,
+              operation: "sap_write_class_blocks",
+              title: "Запись блока IMPL",
+              objectType: "CLAS",
+              objectName: "ZCL_ORDER",
+              method: "CALC_PRICE",
+              blocks: ["IMPL"],
+              status: "published",
+              transport: "DEVK900123",
+              task: "DEVK900124",
+              localPath: "src/zcl_order.clas.abap",
+              diffStats: { added: 12, deleted: 3 },
+              errorMessage: null,
+            },
+            {
+              index: 1,
+              operation: "sap_activate",
+              title: "Активация класса",
+              objectType: "CLAS",
+              objectName: "ZCL_ORDER",
+              method: null,
+              blocks: [],
+              status: "published",
+              transport: "DEVK900123",
+              task: "DEVK900124",
+              localPath: null,
+              diffStats: null,
+              errorMessage: null,
+            },
+          ],
+        },
+        {
+          id: "entry-err-2",
+          kind: "operation",
+          status: "error",
+          timestamp: "2026-12-10T08:30:00.000Z",
+          title: "Проверка активации ZTAB_FAIL",
+          description: "",
+          operation: "sap_activate",
+          objectType: "TABL",
+          objectName: "ZTAB_FAIL",
+          method: null,
+          blocks: [],
+          transport: "DEVK900123",
+          task: null,
+          localPath: null,
+          diffPlanId: null,
+          diffAvailable: false,
+          diffStats: null,
+          errorMessage: longErrorText,
+          steps: [],
+        },
+      ],
+    });
+
+    using _env = createDxTestEnv((method, params) => {
+      if (method === "sap.context") {
+        return {
+          ok: true,
+          data: {
+            workspace: {
+              workspaceId,
+              profile: { id: "dev", label: "DEV", system: "DEV", client: "100" },
+              transports: ["DEVK900123"],
+            },
+            attachable: null,
+            canOperate: true,
+            pendingApprovals: 0,
+            unresolvedPlans: [],
+          },
+        };
+      }
+      if (method === "sap.publications.history") {
+        historyFetches += 1;
+        return { ok: true, data: buildHistory(historyFetches >= 2 ? 3 : 2) };
+      }
+      if (method === "sap.operations.diff") {
+        expect((params as { id?: string }).id).toBe("plan-hist-diff-1");
+        return {
+          ok: true,
+          data: {
+            viewId: "v-hist-diff",
+            document: buildDiffPayload(),
+          },
+        };
+      }
+      if (method === "sap.view.classOverview") {
+        return {
+          ok: true,
+          data: {
+            objectType: "CLAS",
+            objectName: "ZCL_ORDER",
+            description: "Order helper",
+            methods: [],
+          },
+        };
+      }
+      return defaultRpcData(method);
+    });
+
+    try {
+      await using screen = await render(
+        <SapRightPanelWithViewTabs
+          onOpenFile={(path) => {
+            openedFiles.push(path);
+          }}
+        />,
+      );
+
+      await vi.waitFor(() => {
+        expect(useSapStore.getState().byWorkspaceId[workspaceId]?.workspace).not.toBeNull();
+      });
+
+      useSapStore.getState().navigateWorktreeTab(workspaceId, "approvals");
+
+      await vi.waitFor(() => {
+        expect(screen.container.textContent).toContain("Нет ожидающих подтверждения публикаций");
+        expect(screen.container.textContent).toContain("Сводка по задаче");
+        expect(screen.container.textContent).toContain("Публикаций: 2 · Объектов: 1 · Ошибок: 1");
+      });
+
+      // Removed task-close controls must not exist.
+      expect(screen.container.querySelector('[aria-label="Закрыть SAP-задачу"]')).toBeNull();
+      expect(screen.container.querySelector('[aria-label="Итоги SAP-задач"]')).toBeNull();
+      expect(screen.container.textContent).not.toContain("Нет публикаций");
+
+      // Copy summary Markdown to clipboard.
+      const copyBtn = Array.from(screen.container.querySelectorAll("button")).find((btn) =>
+        btn.textContent?.includes("Скопировать итог"),
+      );
+      expect(copyBtn).toBeDefined();
+      await userEvent.click(copyBtn!);
+      await vi.waitFor(() => {
+        expect(writeTextMock).toHaveBeenCalledWith(
+          "## Итог публикаций SAP (DEV/100)\n- CLAS ZCL_ORDER (DEVK900123)",
+        );
+        expect(screen.container.textContent).toContain("Скопировано");
+      });
+
+      // Expand batch steps and long error message.
+      const stepsBtn = Array.from(screen.container.querySelectorAll("button")).find((btn) =>
+        btn.textContent?.includes("Шаги (2)"),
+      );
+      expect(stepsBtn).toBeDefined();
+      await userEvent.click(stepsBtn!);
+      await vi.waitFor(() => {
+        expect(screen.container.textContent).toContain("Запись блока IMPL");
+        expect(screen.container.textContent).toContain("Активация класса");
+      });
+
+      const moreErrorBtn = Array.from(screen.container.querySelectorAll("button")).find((btn) =>
+        btn.textContent?.includes("Подробнее"),
+      );
+      expect(moreErrorBtn).toBeDefined();
+      await userEvent.click(moreErrorBtn!);
+      await vi.waitFor(() => {
+        expect(screen.container.textContent).toContain("DETAIL: Activation failed in ZCL_ORDER");
+      });
+
+      // Filter feed to "Ошибки и отклонённые".
+      const issuesTab = Array.from(screen.container.querySelectorAll('[role="tab"]')).find((el) =>
+        el.textContent?.includes("Ошибки и отклонённые"),
+      );
+      expect(issuesTab).toBeDefined();
+      await userEvent.click(issuesTab!);
+      await vi.waitFor(() => {
+        const entries = screen.container.querySelectorAll('[data-slot="sap-publication-entry"]');
+        expect(entries.length).toBe(1);
+        expect(entries[0]?.textContent).toContain("Проверка активации ZTAB_FAIL");
+      });
+
+      // Switch back to "Все" and test local file + Diff + transport quick links.
+      const allTab = Array.from(screen.container.querySelectorAll('[role="tab"]')).find((el) =>
+        el.textContent?.startsWith("Все"),
+      );
+      await userEvent.click(allTab!);
+      await vi.waitFor(() => {
+        expect(
+          screen.container.querySelectorAll('[data-slot="sap-publication-entry"]').length,
+        ).toBe(2);
+      });
+
+      const fileBtn = Array.from(screen.container.querySelectorAll("button")).find(
+        (btn) => btn.textContent?.trim() === "Файл",
+      );
+      await userEvent.click(fileBtn!);
+      expect(openedFiles).toContain("src/zcl_order.clas.abap");
+
+      // Auto-reload on sap.operations.changed WS event.
+      emitWsEvent("sap.operations.changed", { workspaceId });
+      await vi.waitFor(() => {
+        expect(historyFetches).toBeGreaterThanOrEqual(2);
+        expect(screen.container.textContent).toContain("Публикаций: 3 · Объектов: 1 · Ошибок: 1");
+      });
+
+      // Open Diff from history entry.
+      const diffBtn = Array.from(screen.container.querySelectorAll("button")).find(
+        (btn) => btn.textContent?.trim() === "Diff",
+      );
+      await userEvent.click(diffBtn!);
+      await vi.waitFor(() => {
+        expect(useSapStore.getState().byWorkspaceId[workspaceId]?.activeSurface).toBe("diff");
+      });
+
+      // Return to Публикация and click CTS transport chip in summary -> navigates to Запросы with filter.
+      useSapStore.getState().navigateWorktreeTab(workspaceId, "approvals");
+      await vi.waitFor(() => {
+        expect(screen.container.textContent).toContain("DEVK900123 · DEVK900124");
+      });
+      const trChip = screen.container.querySelector<HTMLButtonElement>(
+        '[data-slot="sap-summary-transports"] button',
+      );
+      expect(trChip).not.toBeNull();
+      await userEvent.click(trChip!);
+      await vi.waitFor(() => {
+        const slice = useSapStore.getState().byWorkspaceId[workspaceId];
+        expect(slice?.worktreeTab).toBe("transports");
+        expect(slice?.worktreeObjectFilter).toBe("DEVK900123");
+      });
+    } finally {
+      if (originalClipboardDescriptor) {
+        Object.defineProperty(navigator, "clipboard", originalClipboardDescriptor);
+      } else {
+        delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+      }
+    }
+  });
+
+  it("Issue #29: falls back gracefully from sap.operations.list without error alert when sidecar returns 404 for sap.publications.history", async () => {
+    using _env = createDxTestEnv((method) => {
+      if (method === "sap.context") {
+        return {
+          ok: true,
+          data: {
+            workspace: {
+              workspaceId,
+              profile: { id: "dev", label: "DEV", system: "DEV", client: "100" },
+              transports: ["DEVK900909"],
+            },
+            attachable: null,
+            canOperate: true,
+            pendingApprovals: 0,
+            unresolvedPlans: [],
+          },
+        };
+      }
+      if (method === "sap.publications.history") {
+        return {
+          ok: false,
+          status: 404,
+          code: "not_found",
+          error: "Unknown SAP ADE RPC method: sap.publications.history",
+        };
+      }
+      if (method === "sap.operations.list") {
+        return {
+          ok: true,
+          data: [
+            {
+              id: "plan-fallback-1",
+              name: "sap_write_source",
+              state: "confirmed",
+              createdAt: "2026-12-10T09:00:00.000Z",
+              preview: {
+                target: { type: "CLAS", name: "ZCL_V09_FALLBACK" },
+                transport: "DEVK900909",
+              },
+              diffStats: { added: 5, deleted: 1 },
+            },
+          ],
+        };
+      }
+      return defaultRpcData(method);
+    });
+
+    await using screen = await render(<SapRightPanelWithViewTabs onOpenFile={() => {}} />);
+
+    await vi.waitFor(() => {
+      expect(useSapStore.getState().byWorkspaceId[workspaceId]?.workspace).not.toBeNull();
+    });
+
+    useSapStore.getState().navigateWorktreeTab(workspaceId, "approvals");
+
+    await vi.waitFor(() => {
+      expect(screen.container.textContent).toContain("Нет ожидающих подтверждения публикаций");
+      expect(screen.container.textContent).toContain("CLAS ZCL_V09_FALLBACK");
+      expect(screen.container.textContent).toContain("DEVK900909");
+    });
+
+    // Must not render any danger/warning error alert for unsupported v0.9.0 RPC.
+    expect(screen.container.querySelector('[data-slot="sap-alert"]')).toBeNull();
+  });
 });
