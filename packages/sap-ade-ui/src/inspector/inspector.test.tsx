@@ -1,5 +1,7 @@
+import type { FileContents } from "@pierre/diffs";
+import type { FileOptions } from "@pierre/diffs/react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import {
   assertionPair,
@@ -36,12 +38,42 @@ import {
   resolveOverviewKeyAction,
 } from "./ClassOverviewPane";
 import { classifyFmActionError, fmActionGating } from "./FmDiagnosticsPane";
+import { MethodSourcePreview } from "./MethodSourcePreview";
+import {
+  METHOD_SOURCE_DEBOUNCE_MS,
+  createMethodSourceController,
+  type MethodSourceState,
+} from "./methodSourceLoader";
 import {
   SapInspectorPane,
   inspectorBreadcrumbLabel,
   requestInspectorOpenSource,
 } from "./SapInspectorPane";
 import { WhereUsedPane, whereUsedEntryLabel } from "./WhereUsedPane";
+
+const capturedCodeFiles: Array<{
+  readonly file: FileContents;
+  readonly options: FileOptions<undefined, undefined> | undefined;
+}> = [];
+
+vi.mock("@pierre/diffs/react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@pierre/diffs/react")>();
+  return {
+    ...actual,
+    File: (props: Parameters<typeof actual.File>[0]) => {
+      capturedCodeFiles.push({
+        file: props.file,
+        options: props.options as FileOptions<undefined, undefined> | undefined,
+      });
+      return actual.File(props);
+    },
+  };
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  capturedCodeFiles.length = 0;
+});
 
 function stubClient(): SapApiClient {
   const request = () => Promise.reject(new Error("RPC is unavailable in the render test"));
@@ -1104,5 +1136,318 @@ describe("inspector lane", () => {
         currentIndex: 0,
       }),
     ).toEqual({ type: "clear-search" });
+  });
+
+  it("renders method source preview below parameters in ClassOverviewPane and supports ready, empty, truncated, and error states", () => {
+    const classHtml = renderToStaticMarkup(
+      <ClassOverviewPane
+        client={stubClient()}
+        document={classDocument}
+        initialTab="methods"
+        onNavigateObject={() => {}}
+        onOpenSource={() => {}}
+        onOpenUnit={() => {}}
+        reloadToken={0}
+        workspaceId="ws-1"
+      />,
+    );
+    const paramsPos = classHtml.indexOf('data-slot="method-parameters-table"');
+    const sourcePos = classHtml.indexOf('data-slot="method-source-preview"');
+    expect(paramsPos).toBeGreaterThan(-1);
+    expect(sourcePos).toBeGreaterThan(paramsPos);
+    expect(classHtml).toContain("Код метода");
+    expect(classHtml).toContain("Исходный код метода");
+    expect(classHtml).toContain("Загружаем код метода SAVE");
+
+    const allTabHtml = renderToStaticMarkup(
+      <ClassOverviewPane
+        client={stubClient()}
+        document={classDocument}
+        initialTab="all"
+        onNavigateObject={() => {}}
+        onOpenSource={() => {}}
+        onOpenUnit={() => {}}
+        reloadToken={0}
+        workspaceId="ws-1"
+      />,
+    );
+    expect(allTabHtml).toContain('data-slot="method-source-preview"');
+
+    const attrOnlyHtml = renderToStaticMarkup(
+      <ClassOverviewPane
+        client={stubClient()}
+        document={{
+          viewKind: "class",
+          objectType: "CLAS",
+          objectName: "ZCL_ATTR_ONLY",
+          overview: {
+            objectType: "CLAS",
+            objectName: "ZCL_ATTR_ONLY",
+            attributes: [{ name: "MV_FLAG", exposure: "PRIVATE", type: "abap_bool" }],
+          },
+        }}
+        initialTab="all"
+        onNavigateObject={() => {}}
+        onOpenSource={() => {}}
+        onOpenUnit={() => {}}
+        reloadToken={0}
+        workspaceId="ws-1"
+      />,
+    );
+    expect(attrOnlyHtml).not.toContain('data-slot="method-source-preview"');
+
+    const intfHtml = renderToStaticMarkup(
+      <ClassOverviewPane
+        client={stubClient()}
+        document={{
+          viewKind: "class",
+          objectType: "INTF",
+          objectName: "ZIF_ORDER",
+          overview: {
+            objectType: "INTF",
+            objectName: "ZIF_ORDER",
+            methods: [{ name: "EXECUTE", exposure: "PUBLIC", declaration: "METHODS execute." }],
+          },
+        }}
+        initialTab="methods"
+        onNavigateObject={() => {}}
+        onOpenSource={() => {}}
+        onOpenUnit={() => {}}
+        reloadToken={0}
+        workspaceId="ws-1"
+      />,
+    );
+    expect(intfHtml).toContain("У метода интерфейса нет тела реализации.");
+
+    const code = "METHOD save.\n  rv_ok = abap_true.\nENDMETHOD.";
+    const readyHtml = renderToStaticMarkup(
+      <MethodSourcePreview
+        methodName="SAVE"
+        objectName="ZCL_ORDER"
+        onRetry={() => {}}
+        state={{ status: "ready", methodName: "SAVE", code, truncated: true }}
+      />,
+    );
+    expect(readyHtml).toContain('data-slot="method-source-code"');
+    expect(readyHtml).toContain("3 стр.");
+    expect(readyHtml).toContain("Обрезано");
+    expect(readyHtml).toContain("Копировать");
+    expect(capturedCodeFiles).toHaveLength(1);
+    expect(capturedCodeFiles[0]?.file).toMatchObject({
+      contents: code,
+      lang: "abap",
+    });
+    expect(capturedCodeFiles[0]?.options).toMatchObject({
+      disableFileHeader: true,
+      preferredHighlighter: "highlights",
+    });
+
+    const abstractHtml = renderToStaticMarkup(
+      <MethodSourcePreview
+        methodName="RUN_ABSTRACT"
+        objectName="ZCL_BASE"
+        onRetry={() => {}}
+        state={{ status: "empty", methodName: "RUN_ABSTRACT", reason: "abstract" }}
+      />,
+    );
+    expect(abstractHtml).toContain("Реализация отсутствует (абстрактный метод).");
+
+    const errorHtml = renderToStaticMarkup(
+      <MethodSourcePreview
+        methodName="SAVE"
+        objectName="ZCL_ORDER"
+        onRetry={() => {}}
+        state={{ status: "error", methodName: "SAVE", message: "ADT 500 error" }}
+      />,
+    );
+    expect(errorHtml).toContain("Не удалось загрузить код метода");
+    expect(errorHtml).toContain("ADT 500 error");
+    expect(errorHtml).toContain("Повторить");
+  });
+
+  it("auto-loads method source via sap.repository.source with debounce, cache, refresh reset, race protection, and error retry", async () => {
+    vi.useFakeTimers();
+
+    interface PendingCall {
+      readonly methodName: string;
+      readonly signal: AbortSignal | undefined;
+      readonly resolve: (value: { readonly code: string; readonly truncated: boolean }) => void;
+      readonly reject: (reason: unknown) => void;
+    }
+
+    const requests: Array<{
+      readonly rpcMethod: string;
+      readonly params: unknown;
+      readonly signal: AbortSignal | undefined;
+    }> = [];
+    const pendingCalls: PendingCall[] = [];
+
+    const mockClient: SapApiClient = {
+      environmentId: "test",
+      getHealth: stubClient().getHealth,
+      subscribeEvents: () => () => {},
+      request: ((rpcMethod: string, params: unknown, opts?: { signal?: AbortSignal }) => {
+        requests.push({ rpcMethod, params, signal: opts?.signal });
+        return new Promise<{ readonly code: string; readonly truncated: boolean }>(
+          (resolve, reject) => {
+            pendingCalls.push({
+              methodName: String((params as { method?: string }).method ?? ""),
+              signal: opts?.signal,
+              resolve,
+              reject,
+            });
+          },
+        );
+      }) as SapApiClient["request"],
+    };
+
+    const flushMicrotasks = async () => {
+      for (let i = 0; i < 4; i += 1) {
+        await Promise.resolve();
+      }
+    };
+
+    const states: MethodSourceState[] = [];
+    const controller = createMethodSourceController({
+      client: mockClient,
+      workspaceId: "ws-1",
+      objectName: "ZCL_ORDER",
+      onStateChange: (state) => states.push(state),
+    });
+
+    // Rapid switching via ↑/↓ debounces intermediate methods without firing SAP calls.
+    controller.select({ methodName: "M1" });
+    vi.advanceTimersByTime(50);
+    controller.select({ methodName: "M2" });
+    vi.advanceTimersByTime(50);
+    controller.select({ methodName: "M3" });
+    expect(requests).toHaveLength(0);
+
+    vi.advanceTimersByTime(METHOD_SOURCE_DEBOUNCE_MS);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      rpcMethod: "sap.repository.source",
+      params: {
+        workspaceId: "ws-1",
+        object: { type: "CLAS", name: "ZCL_ORDER" },
+        method: "M3",
+      },
+    });
+
+    pendingCalls[0]?.resolve({ code: "METHOD m3.\nENDMETHOD.", truncated: false });
+    await flushMicrotasks();
+    expect(states.at(-1)).toEqual({
+      status: "ready",
+      methodName: "M3",
+      code: "METHOD m3.\nENDMETHOD.",
+      truncated: false,
+    });
+    expect(controller.hasCached("M3")).toBe(true);
+
+    // Switch to M1 (starts in-flight request), then switch to M2 before M1 finishes -> M1 is aborted and late response ignored.
+    controller.select({ methodName: "M1" });
+    vi.advanceTimersByTime(METHOD_SOURCE_DEBOUNCE_MS);
+    expect(requests).toHaveLength(2);
+    const m1Call = pendingCalls[1]!;
+    expect(m1Call.methodName).toBe("M1");
+    expect(m1Call.signal?.aborted).toBe(false);
+
+    controller.select({ methodName: "M2" });
+    expect(m1Call.signal?.aborted).toBe(true);
+    vi.advanceTimersByTime(METHOD_SOURCE_DEBOUNCE_MS);
+    expect(requests).toHaveLength(3);
+    const m2Call = pendingCalls[2]!;
+    expect(m2Call.methodName).toBe("M2");
+
+    m2Call.resolve({ code: "METHOD m2.\nENDMETHOD.", truncated: false });
+    await flushMicrotasks();
+    expect(states.at(-1)).toEqual({
+      status: "ready",
+      methodName: "M2",
+      code: "METHOD m2.\nENDMETHOD.",
+      truncated: false,
+    });
+
+    // Stale late resolution from M1 must never overwrite M2.
+    m1Call.resolve({ code: "STALE M1 CODE", truncated: false });
+    await flushMicrotasks();
+    expect(states.at(-1)).toEqual({
+      status: "ready",
+      methodName: "M2",
+      code: "METHOD m2.\nENDMETHOD.",
+      truncated: false,
+    });
+
+    // Revisiting cached M3 opens instantaneously without any network request.
+    const requestCountBeforeCacheHit = requests.length;
+    controller.select({ methodName: "M3" });
+    expect(requests).toHaveLength(requestCountBeforeCacheHit);
+    expect(states.at(-1)).toEqual({
+      status: "ready",
+      methodName: "M3",
+      code: "METHOD m3.\nENDMETHOD.",
+      truncated: false,
+    });
+
+    // Clearing cache (as on Refresh) forces a fresh fetch for M3.
+    controller.clearCache();
+    expect(controller.hasCached("M3")).toBe(false);
+    controller.select({ methodName: "M3" });
+    vi.advanceTimersByTime(METHOD_SOURCE_DEBOUNCE_MS);
+    expect(requests).toHaveLength(requestCountBeforeCacheHit + 1);
+    pendingCalls[3]?.resolve({ code: 'METHOD m3.\n  " refreshed\nENDMETHOD.', truncated: false });
+    await flushMicrotasks();
+    expect(states.at(-1)).toEqual({
+      status: "ready",
+      methodName: "M3",
+      code: 'METHOD m3.\n  " refreshed\nENDMETHOD.',
+      truncated: false,
+    });
+
+    // Error state is not cached and retry() immediately re-fetches without debounce.
+    controller.select({ methodName: "BROKEN" });
+    vi.advanceTimersByTime(METHOD_SOURCE_DEBOUNCE_MS);
+    pendingCalls[4]?.reject(new Error("SAP connection lost"));
+    await flushMicrotasks();
+    expect(states.at(-1)).toEqual({
+      status: "error",
+      methodName: "BROKEN",
+      message: "SAP connection lost",
+    });
+    expect(controller.hasCached("BROKEN")).toBe(false);
+
+    controller.retry({ methodName: "BROKEN" });
+    expect(requests).toHaveLength(6);
+    pendingCalls[5]?.resolve({ code: "METHOD broken.\nENDMETHOD.", truncated: false });
+    await flushMicrotasks();
+    expect(states.at(-1)).toEqual({
+      status: "ready",
+      methodName: "BROKEN",
+      code: "METHOD broken.\nENDMETHOD.",
+      truncated: false,
+    });
+
+    // Empty implementation (e.g. abstract method) and interface method states.
+    controller.select({ methodName: "ABS_METHOD", isAbstract: true });
+    vi.advanceTimersByTime(METHOD_SOURCE_DEBOUNCE_MS);
+    pendingCalls[6]?.resolve({ code: "   \n ", truncated: false });
+    await flushMicrotasks();
+    expect(states.at(-1)).toEqual({
+      status: "empty",
+      methodName: "ABS_METHOD",
+      reason: "abstract",
+    });
+
+    const countBeforeIntf = requests.length;
+    controller.select({ methodName: "INTF_METHOD", isInterface: true });
+    vi.advanceTimersByTime(METHOD_SOURCE_DEBOUNCE_MS);
+    expect(requests).toHaveLength(countBeforeIntf);
+    expect(states.at(-1)).toEqual({
+      status: "empty",
+      methodName: "INTF_METHOD",
+      reason: "interface",
+    });
+
+    controller.dispose();
   });
 });

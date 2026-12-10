@@ -10,15 +10,29 @@ import {
   resolveInitialCodeSearchPackages,
 } from "./RepositoryCodeSearchTab";
 import {
+  PackageContentsView,
   buildRepositoryMenuGroups,
   openRepositoryObjectDiff,
   openRepositoryObjectSource,
   resolveRepositoryDoubleClickAction,
 } from "./RepositorySearchTab";
+import {
+  loadPackageChildren,
+  navigatePackageBreadcrumb,
+  partitionPackageEntries,
+  popPackageCrumb,
+  pushPackageCrumb,
+} from "./packageBrowserModel";
 import { SapRepositoryPane } from "./SapRepositoryPane";
 import { repositoryReference } from "./RepositoryReferenceBox";
 import { createSapStore, useSapStore } from "../core/sapStore";
-import { canOpenEntry, entryFromObject, isDirectory, pageOffset } from "./repositoryModel";
+import {
+  canOpenEntry,
+  entryFromObject,
+  isDirectory,
+  isPackageObject,
+  pageOffset,
+} from "./repositoryModel";
 
 function stubClient(): SapApiClient {
   const request = () => Promise.reject(new Error("RPC is unavailable in the render test"));
@@ -158,6 +172,7 @@ describe("repository lane", () => {
   it("wires double-click and every context menu action for source, table, FM, and DDIC entries", () => {
     const invoked: string[] = [];
     const handlers = {
+      openPackage: (e: { readonly name: string }) => invoked.push(`package:${e.name}`),
       openSource: (e: { readonly name: string }) => invoked.push(`source:${e.name}`),
       openDiff: (e: { readonly name: string }) => invoked.push(`diff:${e.name}`),
       openHistory: (t: { readonly type: string; readonly name: string }) =>
@@ -179,7 +194,17 @@ describe("repository lane", () => {
     expect(resolveRepositoryDoubleClickAction(cls)).toBe("source");
     expect(resolveRepositoryDoubleClickAction(tbl)).toBe("table");
     expect(resolveRepositoryDoubleClickAction(dtel)).toBe("definition");
-    expect(resolveRepositoryDoubleClickAction(pkg)).toBeNull();
+    expect(resolveRepositoryDoubleClickAction(pkg)).toBe("package");
+    expect(isPackageObject(pkg)).toBe(true);
+    expect(isPackageObject(cls)).toBe(false);
+
+    const pkgItems = buildRepositoryMenuGroups(pkg, "", handlers).flatMap((g) => g.items);
+    expect(pkgItems.map((i) => ({ id: i.id, label: i.label }))).toEqual([
+      { id: "package-contents", label: "Содержимое пакета" },
+    ]);
+    pkgItems[0]?.onSelect();
+    expect(invoked).toEqual(["package:ZPKG"]);
+    invoked.length = 0;
 
     for (const group of buildRepositoryMenuGroups(cls, "", handlers)) {
       for (const item of group.items) item.onSelect();
@@ -498,5 +523,213 @@ describe("repository lane", () => {
       },
     });
     expect(opened[1]).toEqual({ path: ".sap-ade-diffs/zcl_order-TEST-800.abap", line: 15 });
+  });
+
+  it("loads DEVC package contents via sap.repository.children, sorts subpackages first, and drills down/back via breadcrumbs", async () => {
+    const calls: Array<{ method: string; params: unknown }> = [];
+    const client: SapApiClient = {
+      environmentId: "test",
+      getHealth: (() => Promise.reject(new Error("unused"))) as SapApiClient["getHealth"],
+      subscribeEvents: () => () => {},
+      request: (async (method: string, params: unknown) => {
+        calls.push({ method, params });
+        if (method === "sap.repository.children") {
+          const parentName = (params as { parent?: { name?: string } }).parent?.name;
+          if (parentName === "ZROOT") {
+            return {
+              entries: [
+                { type: "TABL", name: "ZORDER_HDR", description: "Order Header" },
+                { type: "DEVC", name: "ZROOT_SUB", description: "Subpackage" },
+                { type: "CLAS", name: "ZCL_ORDER", description: "Order Service" },
+              ],
+              limitReached: false,
+            };
+          }
+          if (parentName === "ZROOT_SUB") {
+            return {
+              entries: [{ type: "INTF", name: "ZIF_ORDER_SUB", description: "Sub Interface" }],
+              limitReached: true,
+            };
+          }
+        }
+        throw new Error(`Unexpected RPC: ${method}`);
+      }) as SapApiClient["request"],
+    };
+
+    const rootPath = pushPackageCrumb([], { name: "ZROOT", description: "Root package" });
+    expect(rootPath).toEqual([{ name: "ZROOT", description: "Root package" }]);
+
+    const rootChildren = await loadPackageChildren(
+      client,
+      "ws-1",
+      "ZROOT",
+      new AbortController().signal,
+    );
+    expect(calls[0]).toEqual({
+      method: "sap.repository.children",
+      params: { workspaceId: "ws-1", parent: { type: "DEVC", name: "ZROOT" } },
+    });
+    expect(rootChildren.limitReached).toBe(false);
+    expect(rootChildren.entries.map((entry) => `${entry.type}:${entry.name}`)).toEqual([
+      "DEVC:ZROOT_SUB",
+      "CLAS:ZCL_ORDER",
+      "TABL:ZORDER_HDR",
+    ]);
+    expect(rootChildren.entries[1]?.packageName).toBe("ZROOT");
+    expect(rootChildren.entries[0]?.packageName).toBe("");
+
+    const subPath = pushPackageCrumb(rootPath, {
+      name: "ZROOT_SUB",
+      description: "Subpackage",
+    });
+    expect(subPath.map((crumb) => crumb.name)).toEqual(["ZROOT", "ZROOT_SUB"]);
+    expect(pushPackageCrumb(subPath, { name: "ZROOT_SUB" })).toBe(subPath);
+
+    const subChildren = await loadPackageChildren(
+      client,
+      "ws-1",
+      "ZROOT_SUB",
+      new AbortController().signal,
+    );
+    expect(calls[1]).toEqual({
+      method: "sap.repository.children",
+      params: { workspaceId: "ws-1", parent: { type: "DEVC", name: "ZROOT_SUB" } },
+    });
+    expect(subChildren.limitReached).toBe(true);
+    expect(subChildren.entries.map((entry) => `${entry.type}:${entry.name}`)).toEqual([
+      "INTF:ZIF_ORDER_SUB",
+    ]);
+
+    expect(navigatePackageBreadcrumb(subPath, 0).map((c) => c.name)).toEqual(["ZROOT"]);
+    expect(popPackageCrumb(subPath).map((c) => c.name)).toEqual(["ZROOT"]);
+    expect(popPackageCrumb(rootPath)).toEqual([]);
+    expect(navigatePackageBreadcrumb(subPath, -1)).toEqual([]);
+
+    const filtered = partitionPackageEntries(rootChildren.entries, "order");
+    expect(filtered.subpackages).toHaveLength(0);
+    expect(filtered.objects.map((entry) => entry.name)).toEqual(["ZCL_ORDER", "ZORDER_HDR"]);
+  });
+
+  it("renders DEVC quick action in search results and package contents view with breadcrumbs, subpackages, objects, empty and error states", () => {
+    const wsId = "test-devc-search";
+    useSapStore.getState().patchRepositoryState(wsId, {
+      search: {
+        mask: "ZROOT*",
+        type: "DEVC",
+        typeGroup: "",
+        query: "ZROOT*",
+        entries: [{ type: "DEVC", name: "ZROOT", description: "Root package" }],
+        limitReached: false,
+        offset: 0,
+      },
+    });
+    const searchHtml = renderToStaticMarkup(
+      <SapRepositoryPane
+        attachable={null}
+        client={stubClient()}
+        nav={stubNav()}
+        visible
+        workspace={workspace}
+        workspaceId={wsId}
+      />,
+    );
+    expect(searchHtml).toContain("ZROOT");
+    expect(searchHtml).toContain("Содержимое пакета");
+    useSapStore.getState().disposeWorkspace(wsId);
+
+    const noop = () => {};
+    const sharedProps = {
+      copiedReference: "",
+      filter: "",
+      offset: 0,
+      onBack: noop,
+      onCheckout: noop,
+      onCopyReference: noop,
+      onDoubleClick: noop,
+      onExitToSearch: noop,
+      onFilterChange: noop,
+      onInsertReference: noop,
+      onMenuOpenChange: noop,
+      onNavigateBreadcrumb: noop,
+      onOffsetChange: noop,
+      onOpenDefinition: noop,
+      onOpenDiff: noop,
+      onOpenHistory: noop,
+      onOpenInspector: noop,
+      onOpenPackage: noop,
+      onOpenSource: noop,
+      onOpenTable: noop,
+      onRefresh: noop,
+      onSelect: noop,
+      openMenuKey: null,
+      pendingAction: "",
+      profile: workspace.profile,
+      selectedKey: "",
+    };
+
+    const contentsHtml = renderToStaticMarkup(
+      <PackageContentsView
+        {...sharedProps}
+        state={{
+          path: [
+            { name: "ZROOT", description: "Root package" },
+            { name: "ZROOT_SUB", description: "Subpackage" },
+          ],
+          entries: [
+            entryFromObject({ type: "DEVC", name: "ZROOT_SUB_2", description: "Nested sub" }),
+            entryFromObject({ type: "CLAS", name: "ZCL_ORDER", description: "Order class" }),
+            entryFromObject({ type: "TABL", name: "ZORDER_HDR", description: "Order table" }),
+          ],
+          limitReached: true,
+          pending: false,
+          error: null,
+        }}
+      />,
+    );
+    expect(contentsHtml).toContain('data-slot="sap-package-breadcrumbs"');
+    expect(contentsHtml).toContain("Результаты поиска");
+    expect(contentsHtml).toContain("ZROOT");
+    expect(contentsHtml).toContain("ZROOT_SUB");
+    expect(contentsHtml).toContain("На уровень выше");
+    expect(contentsHtml).toContain("Подпакеты (1)");
+    expect(contentsHtml).toContain("Объекты (2)");
+    expect(contentsHtml).toContain("ZROOT_SUB_2");
+    expect(contentsHtml).toContain("ZCL_ORDER");
+    expect(contentsHtml).toContain("ZORDER_HDR");
+    expect(contentsHtml).toContain("Открыть код");
+    expect(contentsHtml).toContain("Открыть таблицу");
+    expect(contentsHtml).toContain("История версий");
+    expect(contentsHtml).toContain("Достигнут лимит выдачи пакета.");
+
+    const emptyHtml = renderToStaticMarkup(
+      <PackageContentsView
+        {...sharedProps}
+        state={{
+          path: [{ name: "ZEMPTY", description: "" }],
+          entries: [],
+          limitReached: false,
+          pending: false,
+          error: null,
+        }}
+      />,
+    );
+    expect(emptyHtml).toContain("Пакет пуст");
+    expect(emptyHtml).toContain("К результатам поиска");
+
+    const errorHtml = renderToStaticMarkup(
+      <PackageContentsView
+        {...sharedProps}
+        state={{
+          path: [{ name: "ZFAIL", description: "" }],
+          entries: [],
+          limitReached: false,
+          pending: false,
+          error: "RFC timeout",
+        }}
+      />,
+    );
+    expect(errorHtml).toContain("Не удалось загрузить пакет");
+    expect(errorHtml).toContain("RFC timeout");
+    expect(errorHtml).toContain("Повторить");
   });
 });

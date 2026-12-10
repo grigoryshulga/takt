@@ -50,6 +50,12 @@ import { SapTooltip } from "../core/ui/SapTooltip";
 import { cn } from "../core/ui/cn";
 import { copyToClipboard } from "../core/ui/fileActions";
 import { ClassMemberTable } from "./ClassMemberTable";
+import { MethodSourcePreview } from "./MethodSourcePreview";
+import {
+  createMethodSourceController,
+  type MethodSourceController,
+  type MethodSourceState,
+} from "./methodSourceLoader";
 import type { InspectorOpenSourceTarget } from "./SapInspectorPane";
 
 const exposureOptions = [
@@ -314,8 +320,10 @@ function ClassOverviewBody({
   const [selectedName, setSelectedName] = useState("");
   const [selectedRelationName, setSelectedRelationName] = useState("");
   const [copiedSignature, setCopiedSignature] = useState(false);
+  const [methodSource, setMethodSource] = useState<MethodSourceState>({ status: "idle" });
 
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const methodSourceControllerRef = useRef<MethodSourceController | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the SAP class structure for the inspected class from the RPC service
   useEffect(() => {
@@ -356,37 +364,8 @@ function ClassOverviewBody({
     return () => controller.abort();
   }, [client, workspaceId, objectType, objectName, shouldFetchSeometarel]);
 
-  if (pending) {
-    return <SapSkeleton className="h-3 w-48" label="Читаем структуру класса SAP" />;
-  }
-
-  if (error) {
-    return (
-      <SapAlert
-        action={
-          <SapButton onClick={onRetry} size="xs" variant="outline">
-            Повторить
-          </SapButton>
-        }
-        title="Не удалось прочитать класс"
-        tone="danger"
-      >
-        {error}
-      </SapAlert>
-    );
-  }
-
-  if (!overview) {
-    return <SapEmptyState compact title="Структура недоступна" />;
-  }
-
-  const meta = overviewMetadata(overview);
-  const superClass = typeof overview.superClass === "string" ? overview.superClass.trim() : "";
-  const interfaces = overviewInterfaces(overview);
   const relations = directRelations.provided ? directRelations.items : (fallbackRelations ?? []);
-  const relationsLabel = isInterface ? "Реализации" : "Наследники";
-
-  const orderedAll = membersInDeclarationOrder(overview);
+  const orderedAll = overview ? membersInDeclarationOrder(overview) : [];
   const methodMembers = orderedAll.filter((member) => member.kind === "METHOD");
   const attributeMembers = orderedAll.filter((member) => member.kind === "ATTRIBUTE");
   const typeMembers = orderedAll.filter((member) => member.kind === "TYPE");
@@ -403,16 +382,6 @@ function ClassOverviewBody({
       aliases: aliasMembers.length,
       relations: relations.length,
     });
-
-  const tabItems: readonly SapTabItem[] = [
-    { id: "methods", label: "Методы", badge: methodMembers.length },
-    { id: "attributes", label: "Атрибуты", badge: attributeMembers.length },
-    { id: "types", label: "Типы", badge: typeMembers.length },
-    { id: "events", label: "События", badge: eventMembers.length },
-    { id: "aliases", label: "Псевдонимы", badge: aliasMembers.length },
-    { id: "relations", label: relationsLabel, badge: relations.length },
-    { id: "all", label: "Все", badge: orderedAll.length },
-  ];
 
   const isMasterDetailTab = activeTab === "methods" || activeTab === "all";
   const isTableTab =
@@ -441,7 +410,7 @@ function ClassOverviewBody({
           exposure,
           modifier,
           interfaceFilter,
-          overview,
+          overview: overview ?? undefined,
         }),
         sortBy,
       )
@@ -452,13 +421,96 @@ function ClassOverviewBody({
               query,
               exposure,
               interfaceFilter,
-              overview,
+              overview: overview ?? undefined,
             }),
             tableSpecialFilter,
           ),
           sortBy,
         )
       : [];
+
+  const selectedMemberIndex = filteredMembers.findIndex((member) => member.name === selectedName);
+  const effectiveMemberIndex =
+    filteredMembers.length === 0 ? -1 : selectedMemberIndex >= 0 ? selectedMemberIndex : 0;
+  const selectedMember: ClassMember | undefined =
+    effectiveMemberIndex >= 0 ? filteredMembers[effectiveMemberIndex] : undefined;
+  const selectedFlags = selectedMember ? classMemberFlags(selectedMember) : null;
+  const isSelectedMethod = Boolean(
+    overview && isMasterDetailTab && selectedMember?.kind === "METHOD",
+  );
+  const selectedMethodName = isSelectedMethod && selectedMember ? selectedMember.name : "";
+  const selectedMethodIsAbstract = Boolean(selectedFlags?.isAbstract);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- manages class-scoped ABAP method source cache, debounce, and abort lifecycle
+  useEffect(() => {
+    const controller = createMethodSourceController({
+      client,
+      workspaceId,
+      objectName,
+      onStateChange: setMethodSource,
+    });
+    methodSourceControllerRef.current = controller;
+    return () => {
+      controller.dispose();
+      if (methodSourceControllerRef.current === controller) {
+        methodSourceControllerRef.current = null;
+      }
+    };
+  }, [client, workspaceId, objectName]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads or reads cached implementation source when the selected method changes
+  useEffect(() => {
+    const controller = methodSourceControllerRef.current;
+    if (!controller) return;
+    if (!selectedMethodName) {
+      controller.select(null);
+      return;
+    }
+    controller.select({
+      methodName: selectedMethodName,
+      isInterface,
+      isAbstract: selectedMethodIsAbstract,
+    });
+  }, [selectedMethodName, isInterface, selectedMethodIsAbstract]);
+
+  if (pending) {
+    return <SapSkeleton className="h-3 w-48" label="Читаем структуру класса SAP" />;
+  }
+
+  if (error) {
+    return (
+      <SapAlert
+        action={
+          <SapButton onClick={onRetry} size="xs" variant="outline">
+            Повторить
+          </SapButton>
+        }
+        title="Не удалось прочитать класс"
+        tone="danger"
+      >
+        {error}
+      </SapAlert>
+    );
+  }
+
+  if (!overview) {
+    return <SapEmptyState compact title="Структура недоступна" />;
+  }
+
+  const meta = overviewMetadata(overview);
+  const superClass = typeof overview.superClass === "string" ? overview.superClass.trim() : "";
+  const interfaces = overviewInterfaces(overview);
+  const relationsLabel = isInterface ? "Реализации" : "Наследники";
+
+  const tabItems: readonly SapTabItem[] = [
+    { id: "methods", label: "Методы", badge: methodMembers.length },
+    { id: "attributes", label: "Атрибуты", badge: attributeMembers.length },
+    { id: "types", label: "Типы", badge: typeMembers.length },
+    { id: "events", label: "События", badge: eventMembers.length },
+    { id: "aliases", label: "Псевдонимы", badge: aliasMembers.length },
+    { id: "relations", label: relationsLabel, badge: relations.length },
+    { id: "all", label: "Все", badge: orderedAll.length },
+  ];
 
   const relationNeedle = relationQuery.trim().toLocaleLowerCase();
   const filteredRelations = relationNeedle
@@ -468,12 +520,6 @@ function ClassOverviewBody({
           .includes(relationNeedle),
       )
     : relations;
-
-  const selectedMemberIndex = filteredMembers.findIndex((member) => member.name === selectedName);
-  const effectiveMemberIndex =
-    filteredMembers.length === 0 ? -1 : selectedMemberIndex >= 0 ? selectedMemberIndex : 0;
-  const selectedMember: ClassMember | undefined =
-    effectiveMemberIndex >= 0 ? filteredMembers[effectiveMemberIndex] : undefined;
 
   const selectedRelationIndex = filteredRelations.findIndex(
     (item) => item.name === selectedRelationName,
@@ -487,7 +533,14 @@ function ClassOverviewBody({
   const hasParameterDetails = parsedParameters.some(
     (param) => param.direction !== null || Boolean(param.typeSpec),
   );
-  const selectedFlags = selectedMember ? classMemberFlags(selectedMember) : null;
+  const displayedMethodSource: MethodSourceState = !selectedMethodName
+    ? { status: "idle" }
+    : methodSource.status !== "idle" &&
+        methodSource.methodName.toUpperCase() === selectedMethodName.toUpperCase()
+      ? methodSource
+      : isInterface
+        ? { status: "empty", methodName: selectedMethodName, reason: "interface" }
+        : { status: "loading", methodName: selectedMethodName };
 
   const handleToggleInterfaceFilter = (ifaceName: string) => {
     const next = interfaceFilter.toUpperCase() === ifaceName.toUpperCase() ? "" : ifaceName;
@@ -1129,6 +1182,21 @@ function ClassOverviewBody({
                       </tbody>
                     </table>
                   </div>
+                ) : null}
+
+                {selectedMethodName ? (
+                  <MethodSourcePreview
+                    methodName={selectedMethodName}
+                    objectName={objectName}
+                    onRetry={() => {
+                      methodSourceControllerRef.current?.retry({
+                        methodName: selectedMethodName,
+                        isInterface,
+                        isAbstract: selectedMethodIsAbstract,
+                      });
+                    }}
+                    state={displayedMethodSource}
+                  />
                 ) : null}
 
                 {selectedFlags?.interfaceName ? (

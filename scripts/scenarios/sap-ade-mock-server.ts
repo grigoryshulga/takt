@@ -352,6 +352,22 @@ function matchesMask(name: string, rawMask: string): boolean {
   return new RegExp(`^${escaped}$`, "i").test(name);
 }
 
+function extractMethodLines(
+  lines: ReadonlyArray<string>,
+  methodName: string,
+): ReadonlyArray<string> {
+  const escaped = methodName.trim().replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+  if (!escaped) return [];
+  const startPattern = new RegExp(`^\\s*METHOD\\s+${escaped}\\s*\\.\\s*$`, "i");
+  const endPattern = /^\s*ENDMETHOD\s*\.\s*$/i;
+  const startIndex = lines.findIndex((line) => startPattern.test(line));
+  if (startIndex < 0) return [];
+  const endOffset = lines.slice(startIndex).findIndex((line) => endPattern.test(line));
+  return endOffset >= 0
+    ? lines.slice(startIndex, startIndex + endOffset + 1)
+    : [lines[startIndex]!];
+}
+
 function normalizeObjectTypeForLookup(rawType: string): string {
   const upper = rawType.trim().toUpperCase();
   if (upper === "CLASS") return "CLAS";
@@ -547,6 +563,33 @@ export async function startSapMockServer(): Promise<SapMockServer> {
             description: object.description,
           })),
         );
+      }
+
+      // Class method source read
+      const methodSourceMatch = /^\/api\/ide\/source\/([^/]+)\/([^/]+)\/method\/([^/]+)$/.exec(
+        url.pathname,
+      );
+      if (method === "GET" && methodSourceMatch) {
+        const reqType = decodeURIComponent(methodSourceMatch[1] ?? "").toUpperCase();
+        const reqName = decodeURIComponent(methodSourceMatch[2] ?? "").toUpperCase();
+        const reqMethod = decodeURIComponent(methodSourceMatch[3] ?? "").toUpperCase();
+        const normalized = normalizeObjectTypeForLookup(reqType);
+        const found = MOCK_OBJECTS.find(
+          (object) => object.name === reqName && object.type === normalized && object.lines,
+        );
+        if (!found || !found.lines) {
+          return send(404, {
+            detail: `Source ${reqType} ${reqName} method ${reqMethod} not found`,
+          });
+        }
+        const methodLines = extractMethodLines(found.lines, reqMethod);
+        return send(200, {
+          type: "METHOD",
+          name: `${found.name}.${reqMethod}`,
+          method: reqMethod,
+          lines: [...methodLines],
+          etag: etagFor(methodLines),
+        });
       }
 
       // Source read
