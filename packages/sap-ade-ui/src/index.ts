@@ -52,11 +52,13 @@ export {
   type WorkspaceSapSlice,
 } from "./core/sapStore";
 export {
+  clearSapViewHydrationCache,
   describeDumpView,
   describeDumpsListView,
   describeHistoryView,
   describeInspectorView,
   describeTableView,
+  hydrateSapViewDescriptor,
   parseSapViewKey,
   parseSapViewSurfaceId,
   restoreSapViewFromDescriptor,

@@ -6,7 +6,7 @@ import {
   type InspectorViewDocument,
   type TableViewDocument,
 } from "./models";
-import type { SapApiClient } from "./sapApiClient";
+import { SapRpcError, type SapApiClient } from "./sapApiClient";
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const OBJECT_TYPE_RE = /^[A-Z0-9_]{2,10}$/;
@@ -502,6 +502,40 @@ function isTableRecord(
   return typeof value === "object" && value !== null && ("tableName" in value || "table" in value);
 }
 
+function shouldRethrowOpenInspectorError(error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true;
+  if (error instanceof SapRpcError) {
+    return !error.deterministicRejection || error.code === "timeout";
+  }
+  return false;
+}
+
+const inFlightViewHydrations = new Map<string, Promise<SapOpenViewInput>>();
+
+export function clearSapViewHydrationCache(): void {
+  inFlightViewHydrations.clear();
+}
+
+export function hydrateSapViewDescriptor(
+  client: SapApiClient,
+  workspaceId: string,
+  descriptor: SapViewDescriptor,
+  opts?: { readonly force?: boolean | undefined },
+): Promise<SapOpenViewInput> {
+  const cacheKey = `${client.environmentId}\u0000${workspaceId}\u0000${descriptor.viewKey}`;
+  if (!opts?.force) {
+    const existing = inFlightViewHydrations.get(cacheKey);
+    if (existing) return existing;
+  }
+  const promise = restoreSapViewFromDescriptor(client, workspaceId, descriptor).finally(() => {
+    if (inFlightViewHydrations.get(cacheKey) === promise) {
+      inFlightViewHydrations.delete(cacheKey);
+    }
+  });
+  inFlightViewHydrations.set(cacheKey, promise);
+  return promise;
+}
+
 export async function restoreSapViewFromDescriptor(
   client: SapApiClient,
   workspaceId: string,
@@ -547,7 +581,7 @@ export async function restoreSapViewFromDescriptor(
           maxRows: 100,
           ...(descriptor.profileId ? { profileId: descriptor.profileId } : {}),
         },
-        { signal, caller },
+        { signal, timeoutMs: 60_000, caller },
       );
       if (isTableRecord(opened.document)) {
         const normalized = normalizeTableDocument(opened.document, opened.viewId);
@@ -581,7 +615,7 @@ export async function restoreSapViewFromDescriptor(
               name: descriptor.objectName,
               objectType: descriptor.objectType,
             },
-            { signal, caller },
+            { signal, timeoutMs: 60_000, caller },
           );
           if (isInspectorRecord(opened.document)) {
             return {
@@ -590,7 +624,7 @@ export async function restoreSapViewFromDescriptor(
             };
           }
         } catch (error) {
-          if (signal?.aborted) throw error;
+          if (shouldRethrowOpenInspectorError(error, signal)) throw error;
         }
       }
       const overview = await client.request(
@@ -600,7 +634,7 @@ export async function restoreSapViewFromDescriptor(
           name: descriptor.objectName,
           ...(descriptor.profileId ? { profileId: descriptor.profileId } : {}),
         },
-        { signal, caller },
+        { signal, timeoutMs: 60_000, caller },
       );
       return {
         kind: "inspector",
@@ -625,7 +659,7 @@ export async function restoreSapViewFromDescriptor(
               name: descriptor.objectName,
               ...(descriptor.objectType ? { objectType: descriptor.objectType } : {}),
             },
-            { signal, caller },
+            { signal, timeoutMs: 90_000, caller },
           );
           if (isInspectorRecord(opened.document)) {
             return {
@@ -634,7 +668,7 @@ export async function restoreSapViewFromDescriptor(
             };
           }
         } catch (error) {
-          if (signal?.aborted) throw error;
+          if (shouldRethrowOpenInspectorError(error, signal)) throw error;
         }
       }
       const result = await client.request(
@@ -644,7 +678,7 @@ export async function restoreSapViewFromDescriptor(
           name: descriptor.objectName,
           ...(descriptor.profileId ? { profileId: descriptor.profileId } : {}),
         },
-        { signal, caller },
+        { signal, timeoutMs: 90_000, caller },
       );
       return {
         kind: "inspector",
@@ -654,16 +688,39 @@ export async function restoreSapViewFromDescriptor(
           objectName: descriptor.objectName,
           ...(descriptor.profileId ? { profileId: descriptor.profileId } : {}),
           whereUsed: {
-            hits: (Array.isArray(result.hits) ? result.hits : []).map((hit) => ({
-              objectType: hit.objectType,
-              objectName: hit.objectName,
-              ...(hit.include ? { include: hit.include } : {}),
-              ...(hit.lineNumber !== undefined ? { lineNumber: hit.lineNumber } : {}),
-              ...(hit.snippet ? { snippet: hit.snippet } : {}),
-              ...(hit.snippetStartLine !== undefined
-                ? { snippetStartLine: hit.snippetStartLine }
-                : {}),
-            })),
+            hits: (Array.isArray(result.hits) ? result.hits : []).map((hit) => {
+              const snippets = Array.isArray(hit.snippets)
+                ? hit.snippets.map(
+                    (snippet: {
+                      readonly snippet?: string | undefined;
+                      readonly snippetStartLine?: number | undefined;
+                      readonly lineNumber?: number | undefined;
+                    }) => ({
+                      snippet: snippet.snippet ?? null,
+                      snippetStartLine: snippet.snippetStartLine ?? null,
+                      lineNumber: snippet.lineNumber ?? null,
+                    }),
+                  )
+                : hit.snippet || hit.lineNumber !== undefined || hit.snippetStartLine !== undefined
+                  ? [
+                      {
+                        snippet: hit.snippet ?? null,
+                        snippetStartLine: hit.snippetStartLine ?? null,
+                        lineNumber: hit.lineNumber ?? null,
+                      },
+                    ]
+                  : [];
+              return {
+                objectType: hit.objectType ?? null,
+                objectName: hit.objectName ?? null,
+                name: (hit as { readonly name?: string | null }).name ?? null,
+                include: hit.include ?? null,
+                evidenceStatus: hit.evidenceStatus ?? null,
+                sourceReadError: hit.sourceReadError ?? null,
+                sourceLineCount: hit.sourceLineCount ?? null,
+                snippets,
+              };
+            }),
           },
         },
       };
@@ -679,7 +736,7 @@ export async function restoreSapViewFromDescriptor(
             name: descriptor.functionName,
             objectType: "FUNC",
           },
-          { signal, caller },
+          { signal, timeoutMs: 90_000, caller },
         );
         if (isInspectorRecord(opened.document)) {
           return {
@@ -715,7 +772,7 @@ export async function restoreSapViewFromDescriptor(
             name: descriptor.objectName,
             objectType: normalizeUnitObjectType(descriptor.objectType),
           },
-          { signal, caller },
+          { signal, timeoutMs: 120_000, caller },
         );
         if (isInspectorRecord(opened.document)) {
           return {

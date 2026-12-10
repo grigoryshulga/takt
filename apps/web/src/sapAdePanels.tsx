@@ -216,16 +216,19 @@ export function SapViewPanelHost(props: {
     }
   };
 
+  const isInvalid = descriptor === null;
+  const { onCloseSurface, surfaceId, threadRef } = props;
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-closes unrecoverable malformed sap-view tabs after reload
   useEffect(() => {
-    if (descriptor === null) {
-      if (props.onCloseSurface) {
-        props.onCloseSurface();
+    if (isInvalid) {
+      if (onCloseSurface) {
+        onCloseSurface();
       } else {
-        useRightPanelStore.getState().closeSurface(props.threadRef, props.surfaceId);
+        useRightPanelStore.getState().closeSurface(threadRef, surfaceId);
       }
     }
-  }, [descriptor, props]);
+  }, [isInvalid, onCloseSurface, surfaceId, threadRef]);
 
   if (descriptor === null || connection === null || props.workspaceRoot === undefined) {
     return null;

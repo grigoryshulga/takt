@@ -1,17 +1,22 @@
+import { Loader2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { Workspace } from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
 import { readSapWorkspaceSlice, selectWorkspaceSlice, useSapStore } from "../core/sapStore";
 import {
+  hydrateSapViewDescriptor,
   parseSapViewKey,
-  restoreSapViewFromDescriptor,
   type SapOpenedView,
+  type SapViewDescriptor,
 } from "../core/sapViews";
 import { SapAlert } from "../core/ui/SapAlert";
+import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
+import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
+import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { SapDumpPane, SapDumpsListPane, SapInspectorPane } from "../inspector/index";
 import { ObjectHistoryPane } from "../repository/index";
 import { SapTablePane } from "../table/index";
@@ -36,6 +41,36 @@ function viewNeedsHydration(view: SapOpenedView | null): boolean {
     if (doc.viewKind === "fm") return doc.diagnostics === undefined && doc.fm === undefined;
   }
   return false;
+}
+
+function descriptorObjectType(descriptor: SapViewDescriptor): string | null {
+  switch (descriptor.kind) {
+    case "class":
+    case "history":
+    case "unit":
+    case "fm":
+      return descriptor.objectType;
+    case "whereUsed":
+      return descriptor.objectType ?? null;
+    case "table":
+      return "TABL";
+    case "dumpsList":
+    case "dump":
+      return null;
+  }
+}
+
+function hydrationStatusMessage(descriptor: SapViewDescriptor): string {
+  switch (descriptor.kind) {
+    case "whereUsed":
+      return `Ищем использования ${descriptor.objectName} в SAP…`;
+    case "class":
+      return `Загружаем структуру ${descriptor.objectName} из SAP…`;
+    case "table":
+      return `Загружаем таблицу ${descriptor.tableName} из SAP…`;
+    default:
+      return "Загружаем представление SAP…";
+  }
 }
 
 export function SapViewSurfacePane({
@@ -71,35 +106,48 @@ export function SapViewSurfacePane({
     readonly message: string;
   } | null>(null);
   const [hydratedKey, setHydratedKey] = useState("");
-  const [retryNonce, setRetryNonce] = useState(0);
+  const [retryState, setRetryState] = useState<{
+    readonly key: string;
+    readonly nonce: number;
+  }>({ key: "", nonce: 0 });
+
+  const isInvalidKey = descriptor === null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- notifies the right-panel host to drop malformed or unrecoverable sap-view surface keys
   useEffect(() => {
-    if (descriptor === null) {
+    if (isInvalidKey) {
       onInvalidViewKey?.(viewKey);
     }
-  }, [descriptor, onInvalidViewKey, viewKey]);
+  }, [isInvalidKey, onInvalidViewKey, viewKey]);
 
-  const attemptKey =
-    descriptor && workspaceId ? `${workspaceId}:${descriptor.viewKey}:${retryNonce}` : "";
+  const viewScopeKey = canonicalKey && workspaceId ? `${workspaceId}:${canonicalKey}` : "";
+  const retryNonce = viewScopeKey && retryState.key === viewScopeKey ? retryState.nonce : 0;
+  const attemptKey = viewScopeKey ? `${viewScopeKey}:${retryNonce}` : "";
   const restoreError =
     attemptKey && restoreErrorState?.key === attemptKey ? restoreErrorState.message : null;
   const needsHydration = viewNeedsHydration(resolvedView) && hydratedKey !== attemptKey;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hydrates persisted or shell-only sap-view tabs when their payload has not been loaded yet
   useEffect(() => {
-    if (!descriptor || !workspaceId || !needsHydration) return;
-    const controller = new AbortController();
-    const currentAttemptKey = `${workspaceId}:${descriptor.viewKey}:${retryNonce}`;
-    void restoreSapViewFromDescriptor(client, workspaceId, descriptor, controller.signal)
+    if (!canonicalKey || !workspaceId || !needsHydration) return;
+    const parsed = parseSapViewKey(canonicalKey);
+    if (!parsed) return;
+    let active = true;
+    const currentAttemptKey = `${workspaceId}:${canonicalKey}:${retryNonce}`;
+    void hydrateSapViewDescriptor(client, workspaceId, parsed)
       .then((input) => {
-        if (controller.signal.aborted) return;
-        useSapStore.getState().openSapView(workspaceId, input, { silent: true });
+        if (
+          active ||
+          useSapStore.getState().byWorkspaceId[workspaceId]?.openViews[canonicalKey] !== undefined
+        ) {
+          useSapStore.getState().openSapView(workspaceId, input, { silent: true });
+        }
+        if (!active) return;
         setHydratedKey(currentAttemptKey);
         setRestoreErrorState((prev) => (prev?.key === currentAttemptKey ? null : prev));
       })
       .catch((cause: unknown) => {
-        if (controller.signal.aborted) return;
+        if (!active) return;
         setRestoreErrorState({
           key: currentAttemptKey,
           message:
@@ -108,8 +156,10 @@ export function SapViewSurfacePane({
               : "Не удалось восстановить представление SAP.",
         });
       });
-    return () => controller.abort();
-  }, [client, descriptor, needsHydration, retryNonce, workspaceId]);
+    return () => {
+      active = false;
+    };
+  }, [canonicalKey, client, needsHydration, retryNonce, workspaceId]);
 
   if (descriptor === null) {
     return null;
@@ -129,32 +179,71 @@ export function SapViewSurfacePane({
   }
 
   if (resolvedView === null || needsHydration) {
+    const objectType = descriptorObjectType(descriptor);
+    const statusMessage = hydrationStatusMessage(descriptor);
     return (
       <div
-        className="flex h-full min-h-0 min-w-0 flex-col gap-3 bg-background p-3.5 text-foreground"
+        className="flex h-full min-h-0 min-w-0 flex-col bg-background text-foreground"
         data-sap-view-key={descriptor.viewKey}
         data-slot="sap-view-surface"
         hidden={!visible}
       >
-        {restoreError ? (
-          <SapAlert
-            action={
-              <SapButton
-                onClick={() => setRetryNonce((value) => value + 1)}
-                size="xs"
-                variant="outline"
+        <div
+          className="flex shrink-0 min-w-0 items-center gap-2 border-border/60 border-b bg-muted/20 px-3.5 py-2"
+          data-surface-subheader
+        >
+          <SapObjectIcon type={objectType ?? ""} />
+          {objectType ? (
+            <SapBadge size="sm" variant="outline">
+              {objectType}
+            </SapBadge>
+          ) : null}
+          <span className="min-w-0 truncate font-medium text-foreground text-xs">
+            {descriptor.title}
+          </span>
+          {resolvedWorkspace?.profile ? (
+            <SapTargetBadge profile={resolvedWorkspace.profile} />
+          ) : null}
+        </div>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 p-3.5">
+          {restoreError ? (
+            <SapAlert
+              action={
+                <SapButton
+                  onClick={() =>
+                    setRetryState((prev) => ({
+                      key: viewScopeKey,
+                      nonce: prev.key === viewScopeKey ? prev.nonce + 1 : 1,
+                    }))
+                  }
+                  size="xs"
+                  variant="outline"
+                >
+                  Повторить
+                </SapButton>
+              }
+              title="Не удалось загрузить представление SAP"
+              tone="danger"
+            >
+              {restoreError}
+            </SapAlert>
+          ) : (
+            <>
+              <div
+                className="flex min-w-0 items-center gap-2 text-muted-foreground text-xs"
+                role="status"
               >
-                Повторить
-              </SapButton>
-            }
-            title="Не удалось загрузить представление SAP"
-            tone="danger"
-          >
-            {restoreError}
-          </SapAlert>
-        ) : (
-          <SapSkeleton className="h-3 w-48" label="Загружаем представление SAP" />
-        )}
+                <Loader2Icon
+                  aria-hidden
+                  className="size-3.5 shrink-0 animate-spin text-muted-foreground"
+                />
+                <span className="min-w-0 truncate">{statusMessage}</span>
+              </div>
+              <SapSkeleton className="h-3 w-48" />
+              <SapSkeleton className="h-16 w-full" shape="card" />
+            </>
+          )}
+        </div>
       </div>
     );
   }
