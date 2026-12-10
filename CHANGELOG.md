@@ -6,6 +6,27 @@
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-10 (T3 Code 0.1.15)
+
+### Added
+
+- **Продолжение батча после сверки (`!70`, `sap-ade-core!30`):** кнопка «Продолжить батч с шага K+1» в окне сверки, `RecoveryReview` (`complete`, `reconciledApplied`, `canResumeAfterReconcile`, `resumeFromStepIndex`) и `RecoveryInspect` + `sap.operations.prepareRemaining` с `recoveryToken`.
+- **MCP `sap-ade` для сабагентов Antigravity (`!69`):** адаптер материализует управляемый плагин (`plugin.json` + `mcp_config.json`, атомарная запись токена, права `0600`) в приватном профиле T3 Code, поэтому `invoke_subagent` в Antigravity видит инструменты `sap-ade`; `~/.gemini` не изменяется, ошибки файловой системы не фатальны.
+- **Отложенная проверка синтаксиса (`!70`, `sap-ade-core!30`):** общий `DeferredSyntaxBadge` «Отложенная проверка» с зависимостями, однострочный баннер в Diff SAP для батчей с `deferred_upstream` и живая проверка в `jitGate`.
+- **Режимы `sap_format` (`sap-ade-core!29`):** `changedOnly` и `lineRanges` для точечного форматирования; скилл `sap-ade-workflow` рекомендует `changedOnly` для legacy-файлов (`sap-workflow-toolkit!13`).
+
+### Fixed
+
+- **Ложный `SUBMISSION_INTERRUPTED` (`sap-ade-core!30`):** до 3 повторных чтений и проверок CTS, сравнение ETag DDIC без учёта регистра, нормализация `INTERFACE` и динамический `timeoutMs` подтверждения `180–600 с` (90 с/шаг) вместо 45 с по умолчанию.
+- **`$NEW_TRANSPORT` во всех типах шагов (`sap-ade-core!30`):** подстановка нового запроса работает и в DDIC/lifecycle, и в `sap_check`.
+- **Форматирование ABAP (`sap-ade-core!29`):** исправлено выравнивание многострочных вызовов (стек скобок) и Open SQL `SELECT`, устранён ложный `empty_diff` при `createTransport` и создании крупного нового класса.
+- **Таймауты подтверждения (`!70`):** `confirmOperationTimeoutMs(stepCount)` применяется во всех вызовах `sap.operations.confirm` и `sap.diff.approve`.
+
+### Changed
+
+- **«Авто-сообщать агенту в чат» включено по умолчанию (`!70`):** значение по умолчанию `true` (`localStorage`), `false` только при явно сохранённом `"0"`.
+- Синхронизированы все 5 платформенных бинарей Go sidecar `sap-ade-sidecar` из `sap-ade-core v0.12.0` (go1.25.14).
+
 ## [0.11.0] - 2026-12-10 (T3 Code 0.1.15)
 
 ### Added
