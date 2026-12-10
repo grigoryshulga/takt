@@ -934,6 +934,48 @@ export async function startSapMockServer(): Promise<SapMockServer> {
         });
       }
 
+      // Stateless SAP MCP passthrough endpoint (/mcp/{systemId}) introduced in v0.10.0
+      if (method === "POST" && /^\/mcp\/[^/]+$/.test(url.pathname)) {
+        let rpc: { id?: unknown; method?: string; params?: { name?: string } } = {};
+        try {
+          rpc = JSON.parse(bodyText) as typeof rpc;
+        } catch {
+          return send(400, { detail: "Invalid JSON-RPC body" });
+        }
+        if (rpc.method === "initialize") {
+          return send(200, {
+            jsonrpc: "2.0",
+            id: rpc.id ?? 1,
+            result: {
+              protocolVersion: "2025-03-26",
+              capabilities: { tools: {} },
+              serverInfo: { name: "mock-sap-mcp", version: "1.0.0" },
+            },
+          });
+        }
+        if (rpc.method === "notifications/initialized") {
+          return send(202, {});
+        }
+        if (rpc.method === "tools/list") {
+          return send(200, {
+            jsonrpc: "2.0",
+            id: rpc.id ?? 1,
+            result: { tools: [] },
+          });
+        }
+        if (rpc.method === "tools/call") {
+          return send(200, {
+            jsonrpc: "2.0",
+            id: rpc.id ?? 1,
+            result: {
+              content: [{ type: "text", text: JSON.stringify({ entries: [], dumps: [] }) }],
+              isError: false,
+            },
+          });
+        }
+        return send(200, { jsonrpc: "2.0", id: rpc.id ?? 1, result: {} });
+      }
+
       return send(404, { detail: `Unhandled mock SAP endpoint: ${method} ${url.pathname}` });
     });
   });
