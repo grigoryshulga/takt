@@ -920,7 +920,7 @@ function ClassOverviewBody({
 
       {isMasterDetailTab ? (
         <div className="flex min-h-0 min-w-0 flex-1 gap-4">
-          <div className="flex min-h-0 w-[44%] min-w-60 flex-col gap-2 border-border/50 border-r pr-3.5">
+          <div className="flex min-h-0 w-[34%] min-w-[290px] max-w-[460px] shrink-0 flex-col gap-2 border-border/50 border-r pr-3.5">
             <SapSearchInput
               aria-label="Поиск участников класса"
               className="h-7 rounded-md text-xs"
@@ -1055,7 +1055,7 @@ function ClassOverviewBody({
           <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-y-auto scrollbar-gutter-both pr-0.5">
             {selectedMember ? (
               <>
-                <div className="flex min-w-0 items-start justify-between gap-2">
+                <div className="flex min-w-0 shrink-0 items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="min-w-0 truncate font-mono font-semibold text-xs">
@@ -1137,12 +1137,12 @@ function ClassOverviewBody({
                   </div>
                 </div>
 
-                <pre className="min-w-0 overflow-x-auto rounded-lg border border-border/60 bg-code p-2.5 font-mono text-2xs leading-relaxed tabular-nums">
+                <pre className="max-h-28 min-w-0 shrink-0 overflow-auto rounded-lg border border-border/60 bg-code p-2.5 font-mono text-2xs leading-relaxed tabular-nums">
                   {memberDeclaration(overview, selectedMember)}
                 </pre>
 
                 {parsedParameters.length > 0 ? (
-                  <div className="overflow-hidden rounded-lg border border-border/60 bg-card/30">
+                  <div className="max-h-48 shrink-0 overflow-y-auto rounded-lg border border-border/60 bg-card/30">
                     <table
                       className="w-full caption-bottom border-collapse text-2xs"
                       data-slot="method-parameters-table"
@@ -1221,7 +1221,7 @@ function ClassOverviewBody({
                 ) : null}
 
                 {selectedFlags?.interfaceName ? (
-                  <div className="flex flex-wrap items-center gap-2 text-2xs">
+                  <div className="flex shrink-0 flex-wrap items-center gap-2 text-2xs">
                     <span className="text-muted-foreground">Интерфейс:</span>
                     <button
                       className="cursor-pointer font-mono text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"

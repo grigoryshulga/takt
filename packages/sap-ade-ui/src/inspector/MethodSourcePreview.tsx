@@ -99,8 +99,11 @@ export function MethodSourcePreview({
   };
 
   return (
-    <div className="flex min-w-0 flex-col gap-1.5" data-slot="method-source-preview">
-      <div className="flex min-w-0 items-center justify-between gap-2">
+    <div
+      className="flex min-h-[200px] min-w-0 flex-1 flex-col gap-1.5"
+      data-slot="method-source-preview"
+    >
+      <div className="flex min-w-0 shrink-0 items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="font-medium text-2xs text-muted-foreground">Исходный код метода</span>
           {state.status === "ready" ? (
@@ -162,9 +165,9 @@ export function MethodSourcePreview({
       ) : null}
 
       {state.status === "ready" ? (
-        <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1">
           <div
-            className="max-h-[420px] min-w-0 overflow-auto rounded-lg border border-border/60 bg-code font-mono text-2xs tabular-nums"
+            className="min-h-0 min-w-0 flex-1 overflow-auto rounded-lg border border-border/60 bg-code font-mono text-2xs tabular-nums"
             data-slot="method-source-code"
           >
             <FileComponent
@@ -186,7 +189,7 @@ export function MethodSourcePreview({
             />
           </div>
           {state.truncated ? (
-            <p className="text-3xs text-muted-foreground">
+            <p className="shrink-0 text-3xs text-muted-foreground">
               Показана часть кода. Нажмите «Код метода», чтобы открыть полную реализацию в
               редакторе.
             </p>

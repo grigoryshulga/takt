@@ -53,6 +53,8 @@ import {
   buildFallbackPublicationsHistory,
   isPublicationsHistoryUnsupportedError,
   normalizePublicationsHistoryResult,
+  resolvePublicationEntryStatusMeta,
+  resolvePublicationStepStatusMeta,
 } from "./PublicationsHistorySection";
 import {
   STMS_CACHE_TTL_MS,
@@ -3203,5 +3205,182 @@ describe("Publications history and removal of task-close header controls (Issue 
     expect(sectionHtml).not.toContain('data-transport="$TMP"');
     expect(sectionHtml).toContain('data-slot="sap-publication-check-st22"');
     expect(sectionHtml).toContain("Проверить ST22");
+  });
+
+  it("Issue #36: resolves canonical, skipped, and unknown publication statuses without crashing when expanding batch steps", () => {
+    expect(resolvePublicationEntryStatusMeta("published")).toEqual({
+      label: "Опубликовано",
+      variant: "success",
+    });
+    expect(resolvePublicationEntryStatusMeta("confirmed")).toEqual({
+      label: "Опубликовано",
+      variant: "success",
+    });
+    expect(resolvePublicationEntryStatusMeta("unknown")).toEqual({
+      label: "Ошибка",
+      variant: "error",
+    });
+    expect(resolvePublicationEntryStatusMeta("partial_stopped")).toEqual({
+      label: "Ошибка",
+      variant: "error",
+    });
+    expect(resolvePublicationEntryStatusMeta("dismissed")).toEqual({
+      label: "Отклонено",
+      variant: "outline",
+    });
+    expect(resolvePublicationEntryStatusMeta("")).toEqual({
+      label: "Неизвестно",
+      variant: "outline",
+    });
+    expect(resolvePublicationEntryStatusMeta(undefined)).toEqual({
+      label: "Неизвестно",
+      variant: "outline",
+    });
+    expect(resolvePublicationEntryStatusMeta("future_custom_status")).toEqual({
+      label: "future_custom_status",
+      variant: "outline",
+    });
+
+    expect(resolvePublicationStepStatusMeta("skipped")).toEqual({
+      label: "Пропущен",
+      variant: "outline",
+    });
+    expect(resolvePublicationStepStatusMeta(" SKIPPED ")).toEqual({
+      label: "Пропущен",
+      variant: "outline",
+    });
+    expect(resolvePublicationStepStatusMeta("confirmed")).toEqual({
+      label: "Опубликовано",
+      variant: "success",
+    });
+    expect(resolvePublicationStepStatusMeta("failed_preflight")).toEqual({
+      label: "Ошибка",
+      variant: "error",
+    });
+    expect(resolvePublicationStepStatusMeta("submitted")).toEqual({
+      label: "Ожидает",
+      variant: "warning",
+    });
+    expect(resolvePublicationStepStatusMeta("unattempted")).toEqual({
+      label: "Не выполнен",
+      variant: "outline",
+    });
+    expect(resolvePublicationStepStatusMeta("")).toEqual({
+      label: "Неизвестно",
+      variant: "outline",
+    });
+    expect(resolvePublicationStepStatusMeta(undefined)).toEqual({
+      label: "Неизвестно",
+      variant: "outline",
+    });
+    expect(resolvePublicationStepStatusMeta("future_custom_status")).toEqual({
+      label: "future_custom_status",
+      variant: "outline",
+    });
+
+    const historyWithSkippedSteps: SapPublicationsHistoryResult = {
+      ...sampleHistory,
+      entries: [
+        {
+          id: "hist-batch-skipped",
+          kind: "batch",
+          status: "error",
+          timestamp: "2026-12-10T09:00:00.000Z",
+          title: "Пакетная публикация с пропущенными шагами",
+          description: "Остановлено на шаге 2",
+          operation: "sap_propose_publish_batch",
+          objectType: null,
+          objectName: null,
+          method: null,
+          blocks: undefined as unknown as readonly string[],
+          transport: "S4DK900321",
+          task: "S4DK900322",
+          localPath: null,
+          diffPlanId: null,
+          diffAvailable: false,
+          diffStats: null,
+          errorMessage: "Шаг 2 не прошёл проверку",
+          steps: [
+            {
+              index: 0,
+              operation: "sap_write_source",
+              title: "Запись класса",
+              objectType: "CLAS",
+              objectName: "ZCL_ONE",
+              method: null,
+              blocks: [],
+              status: "published",
+              transport: "S4DK900321",
+              task: null,
+              localPath: null,
+              diffStats: null,
+              errorMessage: null,
+            },
+            {
+              index: 1,
+              operation: "sap_activate",
+              title: "Активация класса",
+              objectType: "CLAS",
+              objectName: "ZCL_ONE",
+              method: null,
+              blocks: undefined as unknown as readonly string[],
+              status: "error",
+              transport: "S4DK900321",
+              task: null,
+              localPath: null,
+              diffStats: null,
+              errorMessage: "Syntax error",
+            },
+            {
+              index: 2,
+              operation: "sap_write_source",
+              title: "Запись зависимого класса",
+              objectType: "CLAS",
+              objectName: "ZCL_TWO",
+              method: null,
+              blocks: [],
+              status: "skipped",
+              transport: "S4DK900321",
+              task: null,
+              localPath: null,
+              diffStats: null,
+              errorMessage: null,
+            },
+            {
+              index: 3,
+              operation: "sap_custom_step",
+              title: "Нестандартный шаг",
+              objectType: "CLAS",
+              objectName: "ZCL_THREE",
+              method: null,
+              blocks: [],
+              status: "custom_unknown_status" as unknown as "skipped",
+              transport: "S4DK900321",
+              task: null,
+              localPath: null,
+              diffStats: null,
+              errorMessage: null,
+            },
+          ],
+        },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      <PublicationsHistorySection
+        filter=""
+        history={historyWithSkippedSteps}
+        initialExpandedStepIds={["hist-batch-skipped"]}
+        nav={stubNav}
+        onOpenDiff={noop}
+      />,
+    );
+
+    expect(html).toContain('data-slot="sap-publication-steps"');
+    expect(html).toContain("Шаги (4)");
+    expect(html).toContain("Опубликовано");
+    expect(html).toContain("Ошибка");
+    expect(html).toContain("Пропущен");
+    expect(html).toContain("custom_unknown_status");
   });
 });
