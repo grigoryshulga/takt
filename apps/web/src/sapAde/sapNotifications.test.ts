@@ -116,7 +116,7 @@ describe("createSapNotificationPresenter", () => {
     expect(useRightPanelStore.getState().byThreadKey[`${envId}:${threadId}`]?.activeSurfaceId).toBe(
       "sap",
     );
-    expect(useSapStore.getState().byWorkspaceId["ws-bg"]?.worktreeTab).toBe("approvals");
+    expect(useSapStore.getState().byWorkspaceId["ws-bg"]?.worktreeTab).toBe("pending");
   });
 
   it("suppresses toast when SapRightPanel for that workspace is already open on the active thread", () => {
@@ -257,6 +257,6 @@ describe("createSapNotificationPresenter", () => {
       to: "/$environmentId/$threadId",
       params: { environmentId: envId, threadId },
     });
-    expect(useSapStore.getState().byWorkspaceId["ws-bg"]?.worktreeTab).toBe("approvals");
+    expect(useSapStore.getState().byWorkspaceId["ws-bg"]?.worktreeTab).toBe("pending");
   });
 });

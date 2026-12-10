@@ -17,22 +17,29 @@ import type { BatchStep, JsonValue, Plan, Workspace } from "../core/models";
 import { batchTransport, operationName, proposalSummary, relativeTimeRu } from "../core/models";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import type {
+  SapLocalListResult,
+  SapObjectChangeEntry,
   SapPublicationHistoryEntry,
   SapPublicationHistoryStep,
   SapPublicationsHistoryResult,
+  SapPublishedObjectState,
   SapPublishedObjectSummary,
   SapPublishedTransportSummary,
 } from "../core/sapRpcTypes";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
+import { SapEmptyState } from "../core/ui/SapEmptyState";
+import { SapSearchInput } from "../core/ui/SapInput";
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
-import { SapTabs } from "../core/ui/SapTabs";
-import { SapTooltip } from "../core/ui/SapTooltip";
+import { cn } from "../core/ui/cn";
+import {
+  buildSummaryMarkdown,
+  buildSummaryObjects,
+  buildSummaryTransports,
+} from "./publicationsSummaryModel";
 import { TransportStmsBadge } from "./TransportStmsBadge";
 import { operationTarget, operationTransport } from "./worktreeHelpers";
-
-type HistoryStatusFilter = "all" | "published" | "issues";
 
 const UNSUPPORTED_HISTORY_RPC_PATTERN =
   /unknown sap ade rpc method|method not found|not_found|\b404\b/i;
@@ -42,6 +49,14 @@ const LONG_ERROR_THRESHOLD = 140;
 export interface PublicationStatusMeta {
   readonly label: string;
   readonly variant: "success" | "error" | "outline" | "warning";
+}
+
+export interface ObjectDiffRequest {
+  readonly object: SapPublishedObjectSummary;
+  readonly mode: "cumulative" | "step" | "from_baseline";
+  readonly state?: SapPublishedObjectState | undefined;
+  readonly previousState?: SapPublishedObjectState | undefined;
+  readonly busyKey: string;
 }
 
 const CANONICAL_PUBLICATION_STATUS_META: Readonly<Record<string, PublicationStatusMeta>> = {
@@ -100,7 +115,7 @@ function errorMessageFromJson(value: JsonValue | undefined): string | null {
   return null;
 }
 
-function formatRelativeTimestamp(raw: string): string {
+function formatRelativeTimestamp(raw: string | undefined): string {
   if (!raw) return "";
   const parsed = Date.parse(raw);
   return Number.isFinite(parsed) ? relativeTimeRu(parsed) : "";
@@ -126,7 +141,7 @@ function entryDumpProgram(entry: SapPublicationHistoryEntry): string | undefined
   return anyStep?.objectName?.trim().toUpperCase();
 }
 
-function isNavigableTransport(transport: string | null | undefined): transport is string {
+function isTrackableTransport(transport: string | null | undefined): transport is string {
   if (!transport) return false;
   const code = transport.trim();
   return code.length > 0 && code.toUpperCase() !== "$TMP";
@@ -425,10 +440,9 @@ function matchesObjectFilter(obj: SapPublishedObjectSummary, query: string): boo
       obj.label,
       obj.actionLabel,
       obj.lastOperation,
-      obj.transport,
-      obj.task,
       obj.localPath,
       ...obj.methods,
+      ...(obj.blocks ?? []),
     ],
     query,
   );
@@ -445,8 +459,6 @@ function matchesEntryFilter(entry: SapPublicationHistoryEntry, query: string): b
       entry.objectType,
       entry.objectName,
       entry.method,
-      entry.transport,
-      entry.task,
       entry.localPath,
       entry.errorMessage,
       ...entryBlocks,
@@ -456,8 +468,6 @@ function matchesEntryFilter(entry: SapPublicationHistoryEntry, query: string): b
         step.objectType,
         step.objectName,
         step.method,
-        step.transport,
-        step.task,
         step.localPath,
         step.errorMessage,
         ...(Array.isArray(step.blocks) ? step.blocks : []),
@@ -479,38 +489,87 @@ function formatDiffStatsInline(
   );
 }
 
+function stateDotClass(kind: SapPublishedObjectState["kind"]): string {
+  switch (kind) {
+    case "publication":
+      return "bg-emerald-500/80";
+    case "current":
+      return "bg-sky-500";
+    case "baseline":
+    default:
+      return "bg-muted-foreground/50";
+  }
+}
+
+function stateDetailText(state: SapPublishedObjectState): string {
+  const parts: string[] = [];
+  if (state.blocks && state.blocks.length > 0) {
+    parts.push(state.blocks.join(" "));
+  }
+  if (state.methods && state.methods.length > 0) {
+    parts.push(state.methods.join(", "));
+  }
+  if (parts.length === 0 && state.operation) {
+    parts.push(operationName(state.operation));
+  }
+  return parts.join(" · ");
+}
+
 export interface PublicationsHistorySectionProps {
+  readonly view?: "all" | "confirmed" | "summary" | undefined;
   readonly history: SapPublicationsHistoryResult | null;
+  readonly workspace?: Workspace | null | undefined;
+  readonly objectChanges?: Readonly<Record<string, SapObjectChangeEntry>> | undefined;
+  readonly localList?: SapLocalListResult | null | undefined;
   readonly error?: string | undefined;
   readonly filter: string;
+  readonly onFilterChange?: ((value: string) => void) | undefined;
   readonly busyDiffPlanId?: string | undefined;
+  readonly busyObjectDiffKey?: string | undefined;
   readonly workspaceId?: string | undefined;
   readonly client?: SapApiClient | undefined;
   readonly nav: SapLaneNavigation;
   readonly onOpenDiff: (diffPlanId: string) => void;
+  readonly onOpenObjectDiff?: ((request: ObjectDiffRequest) => void) | undefined;
+  readonly onOpenObjectSource?: ((object: SapPublishedObjectSummary) => void) | undefined;
   readonly onRetry?: (() => void) | undefined;
   readonly initialExpandedStepIds?: readonly string[] | undefined;
+  readonly initialExpandedObjectKeys?: readonly string[] | undefined;
 }
 
 export function PublicationsHistorySection({
+  view = "all",
   history,
+  workspace,
+  objectChanges,
+  localList,
   error,
   filter,
+  onFilterChange,
   busyDiffPlanId = "",
+  busyObjectDiffKey = "",
   workspaceId,
   client,
   nav,
   onOpenDiff,
+  onOpenObjectDiff,
+  onOpenObjectSource,
   onRetry,
   initialExpandedStepIds,
+  initialExpandedObjectKeys,
 }: PublicationsHistorySectionProps) {
-  const [statusFilter, setStatusFilter] = useState<HistoryStatusFilter>("all");
+  const [onlyErrors, setOnlyErrors] = useState(false);
+  const [showRejected, setShowRejected] = useState(false);
   const [copied, setCopied] = useState(false);
   const [showMarkdownFallback, setShowMarkdownFallback] = useState(false);
   const [expandedStepIds, setExpandedStepIds] = useState<ReadonlySet<string>>(
     () => new Set(initialExpandedStepIds ?? []),
   );
   const [expandedErrorIds, setExpandedErrorIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [expandedDescIds, setExpandedDescIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [expandedObjectKeys, setExpandedObjectKeys] = useState<ReadonlySet<string>>(
+    () => new Set(initialExpandedObjectKeys ?? []),
+  );
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears clipboard confirmation timeout on unmount
@@ -521,31 +580,58 @@ export function PublicationsHistorySection({
     [],
   );
 
-  if (!history && !error) return null;
+  const summaryObjects = buildSummaryObjects({ history, objectChanges, localList });
+  const summaryTransports = buildSummaryTransports({ history, workspace });
+  const summaryMarkdown = buildSummaryMarkdown({
+    history,
+    workspace,
+    objects: summaryObjects,
+    transports: summaryTransports,
+  });
 
-  const summary = history?.summary;
   const entries = history?.entries ?? [];
   const query = filter.trim().toLocaleLowerCase();
 
-  const filteredObjects = (summary?.objects ?? []).filter((obj) => matchesObjectFilter(obj, query));
-  const publishedEntriesCount = entries.filter((entry) => entry.status === "published").length;
-  const issueEntriesCount = entries.filter((entry) => entry.status !== "published").length;
+  const showSummary = view === "all" || view === "summary";
+  const showConfirmed = view === "all" || view === "confirmed";
+
+  if (!history && !error && summaryObjects.length === 0 && summaryTransports.length === 0) {
+    if (view === "confirmed") {
+      return <SapEmptyState compact title="Нет подтверждённых публикаций" />;
+    }
+    if (view === "summary") {
+      return <SapEmptyState compact title="Нет изменённых объектов" />;
+    }
+    return null;
+  }
+
+  const confirmedEntries = entries.filter(
+    (entry) => entry.status === "published" || entry.status === "error",
+  );
+  const errorEntriesCount = confirmedEntries.filter((entry) => entry.status === "error").length;
+  const rejectedEntriesCount = entries.filter((entry) => entry.status === "rejected").length;
+  const publishedCount =
+    history?.summary.publishedCount ??
+    entries.filter((entry) => entry.status === "published").length;
+
   const filteredEntries = entries.filter((entry) => {
-    if (statusFilter === "published" && entry.status !== "published") return false;
-    if (statusFilter === "issues" && entry.status === "published") return false;
+    if (entry.status === "rejected" && !showRejected) return false;
+    if (onlyErrors && entry.status !== "error") return false;
     return matchesEntryFilter(entry, query);
   });
 
+  const filteredObjects = summaryObjects.filter((obj) => matchesObjectFilter(obj, query));
+  const resolvedWorkspaceId = workspaceId ?? history?.workspaceId ?? workspace?.workspaceId ?? "";
+
   const handleCopySummary = async () => {
-    const markdown = summary?.markdown ?? "";
-    if (!markdown) return;
+    if (!summaryMarkdown) return;
     try {
       const clipboard = globalThis.navigator?.clipboard;
       if (!clipboard?.writeText) {
         setShowMarkdownFallback(true);
         return;
       }
-      await clipboard.writeText(markdown);
+      await clipboard.writeText(summaryMarkdown);
       setShowMarkdownFallback(false);
       setCopied(true);
       if (copiedTimerRef.current !== null) clearTimeout(copiedTimerRef.current);
@@ -553,32 +639,33 @@ export function PublicationsHistorySection({
         copiedTimerRef.current = null;
         setCopied(false);
       }, 2000);
-      nav.notify?.({ title: "Итог публикаций скопирован", tone: "success" });
+      nav.notify?.({ title: "Сводка скопирована", tone: "success" });
     } catch {
       setShowMarkdownFallback(true);
     }
   };
 
-  const toggleSteps = (entryId: string) => {
-    setExpandedStepIds((current) => {
+  const toggleId = (
+    setter: React.Dispatch<React.SetStateAction<ReadonlySet<string>>>,
+    id: string,
+  ) => {
+    setter((current) => {
       const next = new Set(current);
-      if (next.has(entryId)) next.delete(entryId);
-      else next.add(entryId);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   };
 
-  const toggleError = (entryId: string) => {
-    setExpandedErrorIds((current) => {
-      const next = new Set(current);
-      if (next.has(entryId)) next.delete(entryId);
-      else next.add(entryId);
-      return next;
-    });
-  };
+  const showFeedSearch = Boolean(
+    onFilterChange && (confirmedEntries.length >= 3 || filter.trim().length > 0),
+  );
+  const showSummarySearch = Boolean(
+    onFilterChange && (summaryObjects.length >= 3 || filter.trim().length > 0),
+  );
 
   return (
-    <div className="flex flex-col gap-3" data-slot="sap-publications-history">
+    <div className="flex flex-col gap-2.5" data-slot="sap-publications-history">
       {error ? (
         <SapAlert
           action={
@@ -598,19 +685,19 @@ export function PublicationsHistorySection({
         </SapAlert>
       ) : null}
 
-      {summary ? (
+      {showSummary ? (
         <section className="flex flex-col gap-2" data-slot="sap-publications-summary">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-              <h3 className="font-semibold text-foreground text-xs">Сводка по задаче</h3>
-              <span className="text-2xs text-muted-foreground tabular-nums">
-                {`Публикаций: ${summary.publishedCount} · Объектов: ${summary.objectCount}`}
-                {summary.errorCount > 0 ? ` · Ошибок: ${summary.errorCount}` : ""}
-                {summary.rejectedCount > 0 ? ` · Отклонено: ${summary.rejectedCount}` : ""}
-              </span>
-            </div>
-            {summary.markdown ? (
-              <SapButton onClick={() => void handleCopySummary()} size="xs" variant="outline">
+          <div className="flex min-w-0 items-center justify-between gap-2">
+            <span className="truncate text-2xs text-muted-foreground tabular-nums">
+              {`Объектов: ${summaryObjects.length} · Публикаций: ${publishedCount}`}
+            </span>
+            {summaryMarkdown ? (
+              <SapButton
+                className="h-6 px-2 text-2xs"
+                onClick={() => void handleCopySummary()}
+                size="xs"
+                variant="outline"
+              >
                 {copied ? (
                   <>
                     <CheckIcon aria-hidden className="size-3 text-success-foreground" />
@@ -619,14 +706,14 @@ export function PublicationsHistorySection({
                 ) : (
                   <>
                     <CopyIcon aria-hidden className="size-3" />
-                    Скопировать итог
+                    Скопировать сводку
                   </>
                 )}
               </SapButton>
             ) : null}
           </div>
 
-          {showMarkdownFallback && summary.markdown ? (
+          {showMarkdownFallback && summaryMarkdown ? (
             <div
               className="flex flex-col gap-1.5 rounded-lg border border-border/60 bg-code p-2.5"
               data-slot="sap-publications-markdown-fallback"
@@ -635,59 +722,42 @@ export function PublicationsHistorySection({
                 <span>Скопируйте Markdown вручную:</span>
                 <SapIconButton
                   icon={XIcon}
-                  label="Закрыть текст итога"
+                  label="Закрыть текст сводки"
                   onClick={() => setShowMarkdownFallback(false)}
                   size="icon-sm"
                 />
               </div>
               <pre className="max-h-40 select-all overflow-auto whitespace-pre-wrap break-words font-mono text-2xs text-foreground">
-                {summary.markdown}
+                {summaryMarkdown}
               </pre>
             </div>
           ) : null}
 
-          {summary.transports.length > 0 ? (
-            <div className="flex flex-col gap-1.5" data-slot="sap-summary-transports">
-              {summary.transports.map((tr) => {
+          {summaryTransports.length > 0 ? (
+            <div className="flex flex-col gap-1" data-slot="sap-summary-transports">
+              {summaryTransports.map((tr) => {
                 const label =
                   tr.tasks.length > 0 ? `${tr.transport} · ${tr.tasks.join(", ")}` : tr.transport;
-                const navigable = isNavigableTransport(tr.transport);
-                const resolvedWorkspaceId = workspaceId ?? history?.workspaceId ?? "";
+                const trackable = isTrackableTransport(tr.transport);
                 return (
                   <div
-                    className="flex flex-wrap items-start gap-1.5"
+                    className="flex flex-wrap items-center gap-1.5"
                     data-slot="sap-summary-transport-row"
                     key={tr.transport}
                   >
-                    {navigable ? (
-                      <SapTooltip label={`Открыть запрос ${tr.transport}`}>
-                        <button
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-2 py-0.5 font-mono text-2xs text-foreground transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                          onClick={() => nav.openWorktreeTab("transports", tr.transport)}
-                          type="button"
-                        >
-                          <PackageIcon
-                            aria-hidden
-                            className="size-3 shrink-0 text-muted-foreground"
-                          />
-                          <span>{label}</span>
-                          {tr.objectCount > 0 ? (
-                            <span className="text-muted-foreground tabular-nums">
-                              ({tr.objectCount})
-                            </span>
-                          ) : null}
-                        </button>
-                      </SapTooltip>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-2 py-0.5 font-mono text-2xs text-muted-foreground">
-                        <PackageIcon aria-hidden className="size-3 shrink-0" />
-                        <span>{label}</span>
-                        {tr.objectCount > 0 ? (
-                          <span className="tabular-nums">({tr.objectCount})</span>
-                        ) : null}
-                      </span>
-                    )}
-                    {navigable && client && resolvedWorkspaceId ? (
+                    <span className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-3xs text-foreground/90">
+                      <PackageIcon
+                        aria-hidden
+                        className="size-2.5 shrink-0 text-muted-foreground"
+                      />
+                      <span>{label}</span>
+                      {tr.objectCount > 0 ? (
+                        <span className="text-muted-foreground tabular-nums">
+                          ({tr.objectCount})
+                        </span>
+                      ) : null}
+                    </span>
+                    {trackable && client && resolvedWorkspaceId ? (
                       <TransportStmsBadge
                         client={client}
                         transport={tr.transport}
@@ -700,145 +770,441 @@ export function PublicationsHistorySection({
             </div>
           ) : null}
 
-          {summary.objects.length > 0 ? (
+          {showSummarySearch && onFilterChange ? (
+            <SapSearchInput
+              aria-label="Фильтр объектов сводки"
+              className="h-7 rounded-md text-xs sm:h-7"
+              onChange={(event) => onFilterChange(event.currentTarget.value)}
+              placeholder="Фильтр по объекту…"
+              value={filter}
+            />
+          ) : null}
+
+          {summaryObjects.length === 0 ? (
+            <SapEmptyState compact title="Нет изменённых объектов" />
+          ) : (
             <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-card/50">
               {filteredObjects.length === 0 ? (
                 <div className="px-3 py-2 text-2xs text-muted-foreground">
-                  Нет затронутых объектов по фильтру
+                  Нет изменённых объектов по фильтру
                 </div>
               ) : (
                 filteredObjects.map((obj) => {
                   const key = `${obj.objectType}:${obj.objectName}`;
                   const objectTitle = `${obj.objectType} ${obj.objectName}`;
-                  const transportNavigable = isNavigableTransport(obj.transport);
+                  const states = obj.states ?? [];
+                  const hasStates = states.length > 0;
+                  const chainExpanded = expandedObjectKeys.has(key);
+                  const cumulativeKey = `cumulative:${key}`;
+                  const cumulativeBusy = busyObjectDiffKey === cumulativeKey;
+                  const showCumulativeDiff = Boolean(
+                    onOpenObjectDiff &&
+                    (obj.cumulativeDiffAvailable ||
+                      obj.hasLocalChanges ||
+                      states.some((state) => state.kind !== "baseline" && state.diffAvailable)),
+                  );
+                  const latestState = states[states.length - 1];
+                  const stateCount = states.filter((state) => state.kind !== "baseline").length;
+
                   return (
-                    <div
-                      className="flex min-w-0 items-start justify-between gap-2 px-2.5 py-2 transition-colors hover:bg-accent/40"
-                      data-slot="sap-published-object-row"
-                      key={key}
-                    >
-                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                          <SapObjectIcon type={obj.objectType} />
-                          <button
-                            className="min-w-0 cursor-pointer truncate text-left font-medium font-mono text-foreground text-xs outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                            onClick={() =>
-                              nav.openObjectDefinition({
-                                type: obj.objectType,
-                                name: obj.objectName,
-                              })
-                            }
-                            type="button"
-                          >
-                            {objectTitle}
-                          </button>
-                          {obj.publishCount > 1 ? (
-                            <SapBadge size="sm" variant="secondary">
-                              {`×${obj.publishCount}`}
-                            </SapBadge>
-                          ) : null}
-                          {obj.sourceState === "INACTIVE" ? (
-                            <SapBadge size="sm" variant="warning">
-                              Черновик
-                            </SapBadge>
-                          ) : null}
-                          {obj.sourceState === "REVERTED" ? (
-                            <SapBadge size="sm" variant="outline">
-                              Сброшен
-                            </SapBadge>
-                          ) : null}
-                          {obj.activationIssues ? (
-                            <SapBadge size="sm" variant="error">
-                              Ошибки активации
-                            </SapBadge>
-                          ) : null}
-                        </div>
-                        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 pl-5 text-2xs text-muted-foreground">
-                          {obj.actionLabel ? <span>{obj.actionLabel}</span> : null}
-                          {obj.methods.length > 0 ? (
-                            <span className="truncate font-mono text-foreground/80">
-                              {obj.methods.join(", ")}
-                            </span>
-                          ) : null}
-                          {obj.transport ? (
-                            transportNavigable ? (
+                    <div className="flex min-w-0 flex-col" key={key}>
+                      <div
+                        className="flex min-w-0 flex-col gap-1 px-2.5 py-2 transition-colors hover:bg-accent/35"
+                        data-slot="sap-published-object-row"
+                      >
+                        <div className="flex min-w-0 items-center justify-between gap-2">
+                          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                            {hasStates ? (
                               <button
-                                className="cursor-pointer font-mono text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-                                onClick={() => nav.openWorktreeTab("transports", obj.transport!)}
+                                aria-expanded={chainExpanded}
+                                aria-label={`Состояния ${objectTitle}`}
+                                className="inline-flex shrink-0 cursor-pointer items-center rounded-sm p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                                data-slot="sap-object-chain-toggle"
+                                onClick={() => toggleId(setExpandedObjectKeys, key)}
                                 type="button"
                               >
-                                {obj.task ? `${obj.transport} · ${obj.task}` : obj.transport}
+                                {chainExpanded ? (
+                                  <ChevronDownIcon aria-hidden className="size-3.5" />
+                                ) : (
+                                  <ChevronRightIcon aria-hidden className="size-3.5" />
+                                )}
                               </button>
-                            ) : (
-                              <span className="font-mono">{obj.transport}</span>
-                            )
-                          ) : null}
+                            ) : null}
+                            <SapObjectIcon className="size-3.5 shrink-0" type={obj.objectType} />
+                            <button
+                              className="min-w-0 flex-1 cursor-pointer truncate text-left font-medium font-mono text-foreground text-xs outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                              onClick={() =>
+                                hasStates
+                                  ? toggleId(setExpandedObjectKeys, key)
+                                  : nav.openObjectDefinition({
+                                      type: obj.objectType,
+                                      name: obj.objectName,
+                                    })
+                              }
+                              type="button"
+                            >
+                              {objectTitle}
+                            </button>
+                          </div>
+                          {formatDiffStatsInline(obj.diffStats)}
+                        </div>
+
+                        <div className="flex min-w-0 items-center justify-between gap-2 pl-6">
+                          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+                            {obj.publishCount > 1 ? (
+                              <SapBadge className="shrink-0" size="sm" variant="secondary">
+                                {`×${obj.publishCount}`}
+                              </SapBadge>
+                            ) : null}
+                            {obj.hasLocalChanges ? (
+                              <SapBadge className="shrink-0" size="sm" variant="info">
+                                Локально
+                              </SapBadge>
+                            ) : null}
+                            {obj.sourceState === "INACTIVE" ? (
+                              <SapBadge className="shrink-0" size="sm" variant="warning">
+                                Черновик
+                              </SapBadge>
+                            ) : null}
+                            {obj.sourceState === "REVERTED" ? (
+                              <SapBadge className="shrink-0" size="sm" variant="outline">
+                                Сброшен
+                              </SapBadge>
+                            ) : null}
+                            {obj.activationIssues ? (
+                              <SapBadge className="shrink-0" size="sm" variant="error">
+                                Ошибки активации
+                              </SapBadge>
+                            ) : null}
+                            {stateCount > 1 ? (
+                              <span className="shrink-0 font-mono text-3xs text-muted-foreground tabular-nums">
+                                {`${stateCount} ш.`}
+                              </span>
+                            ) : null}
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            {obj.localPath || onOpenObjectSource ? (
+                              <SapButton
+                                className="h-5 px-1.5 text-2xs"
+                                onClick={() => {
+                                  if (obj.localPath) {
+                                    nav.openLocalFile(obj.localPath);
+                                  } else {
+                                    onOpenObjectSource?.(obj);
+                                  }
+                                }}
+                                size="xs"
+                                variant="ghost"
+                              >
+                                <FileCode2Icon aria-hidden className="size-3" />
+                                Код
+                              </SapButton>
+                            ) : null}
+                            <SapButton
+                              className="h-5 px-1.5 text-2xs"
+                              onClick={() =>
+                                nav.openObjectDefinition({
+                                  type: obj.objectType,
+                                  name: obj.objectName,
+                                })
+                              }
+                              size="xs"
+                              variant="ghost"
+                            >
+                              <Code2Icon aria-hidden className="size-3" />
+                              Обзор
+                            </SapButton>
+                            {showCumulativeDiff ? (
+                              <SapButton
+                                className="h-5 px-1.5 text-2xs"
+                                disabled={cumulativeBusy}
+                                onClick={() =>
+                                  onOpenObjectDiff?.({
+                                    object: obj,
+                                    mode: "cumulative",
+                                    state: latestState,
+                                    busyKey: cumulativeKey,
+                                  })
+                                }
+                                size="xs"
+                                variant="outline"
+                              >
+                                <FileDiffIcon aria-hidden className="size-3" />
+                                Diff
+                              </SapButton>
+                            ) : null}
+                          </div>
                         </div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-0.5">
-                        <SapIconButton
-                          icon={Code2Icon}
-                          label={`Открыть объект ${objectTitle}`}
-                          onClick={() =>
-                            nav.openObjectDefinition({
-                              type: obj.objectType,
-                              name: obj.objectName,
-                            })
-                          }
-                          size="icon-sm"
-                        />
-                        {obj.localPath ? (
-                          <SapIconButton
-                            icon={FileCode2Icon}
-                            label={`Открыть локальный файл ${obj.localPath}`}
-                            onClick={() => nav.openLocalFile(obj.localPath!)}
-                            size="icon-sm"
-                          />
-                        ) : null}
-                      </div>
+
+                      {chainExpanded && hasStates ? (
+                        <div
+                          className="mb-2 ml-4 flex flex-col gap-1.5 border-border/60 border-l py-1 pr-2.5 pl-3"
+                          data-slot="sap-object-state-chain"
+                        >
+                          {states.map((state, index) => {
+                            const prevState = index > 0 ? states[index - 1] : undefined;
+                            const stepDiffKey = `step:${key}:${state.id}`;
+                            const baselineDiffKey = `baseline:${key}:${state.id}`;
+                            const currentCumulativeKey = `current-cumulative:${key}`;
+                            const detail = stateDetailText(state);
+                            const age = formatRelativeTimestamp(state.timestamp);
+                            const canStepDiff = Boolean(
+                              onOpenObjectDiff &&
+                              (state.diffAvailable ||
+                                Boolean(state.entryId) ||
+                                state.kind === "current"),
+                            );
+
+                            if (state.kind === "baseline") {
+                              return (
+                                <div
+                                  className="flex min-w-0 items-center gap-2 text-2xs text-muted-foreground"
+                                  data-slot="sap-object-state-node"
+                                  data-state-id={state.id}
+                                  data-state-kind={state.kind}
+                                  key={state.id}
+                                >
+                                  <span
+                                    aria-hidden
+                                    className={cn(
+                                      "size-1.5 shrink-0 rounded-full",
+                                      stateDotClass(state.kind),
+                                    )}
+                                  />
+                                  <span className="truncate">{state.label}</span>
+                                </div>
+                              );
+                            }
+
+                            if (state.kind === "current") {
+                              const hasPublishedBefore = states.some(
+                                (candidate) => candidate.kind === "publication",
+                              );
+                              return (
+                                <div
+                                  className="flex min-w-0 flex-col gap-1"
+                                  data-slot="sap-object-state-node"
+                                  data-state-id={state.id}
+                                  data-state-kind={state.kind}
+                                  key={state.id}
+                                >
+                                  <div className="flex min-w-0 items-center justify-between gap-2">
+                                    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                                      <span
+                                        aria-hidden
+                                        className={cn(
+                                          "size-1.5 shrink-0 rounded-full",
+                                          stateDotClass(state.kind),
+                                        )}
+                                      />
+                                      <span className="truncate font-medium text-2xs text-foreground">
+                                        {state.label}
+                                      </span>
+                                      <SapBadge className="shrink-0" size="sm" variant="info">
+                                        Не опубликовано
+                                      </SapBadge>
+                                    </div>
+                                    <div className="flex shrink-0 items-center gap-1.5">
+                                      {formatDiffStatsInline(state.diffStats)}
+                                    </div>
+                                  </div>
+                                  {canStepDiff ? (
+                                    <div className="flex min-w-0 items-center justify-end gap-1 pl-3">
+                                      <SapButton
+                                        className="h-5 px-1.5 text-2xs"
+                                        data-slot="sap-state-step-diff"
+                                        disabled={busyObjectDiffKey === stepDiffKey}
+                                        onClick={() =>
+                                          onOpenObjectDiff?.({
+                                            object: obj,
+                                            mode: "step",
+                                            state,
+                                            previousState: prevState,
+                                            busyKey: stepDiffKey,
+                                          })
+                                        }
+                                        size="xs"
+                                        variant="outline"
+                                      >
+                                        Diff шага
+                                      </SapButton>
+                                      {hasPublishedBefore ? (
+                                        <SapButton
+                                          className="h-5 px-1.5 text-2xs"
+                                          data-slot="sap-state-cumulative-diff"
+                                          disabled={busyObjectDiffKey === currentCumulativeKey}
+                                          onClick={() =>
+                                            onOpenObjectDiff?.({
+                                              object: obj,
+                                              mode: "cumulative",
+                                              state,
+                                              busyKey: currentCumulativeKey,
+                                            })
+                                          }
+                                          size="xs"
+                                          variant="ghost"
+                                        >
+                                          Суммарный Diff
+                                        </SapButton>
+                                      ) : null}
+                                    </div>
+                                  ) : null}
+                                </div>
+                              );
+                            }
+
+                            return (
+                              <div
+                                className="flex min-w-0 flex-col gap-0.5"
+                                data-slot="sap-object-state-node"
+                                data-state-id={state.id}
+                                data-state-kind={state.kind}
+                                key={state.id}
+                              >
+                                <div className="flex min-w-0 items-center justify-between gap-2">
+                                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                                    <span
+                                      aria-hidden
+                                      className={cn(
+                                        "size-1.5 shrink-0 rounded-full",
+                                        stateDotClass(state.kind),
+                                      )}
+                                    />
+                                    <span className="truncate font-medium text-2xs text-foreground">
+                                      {state.label}
+                                    </span>
+                                    {state.isCurrent ? (
+                                      <SapBadge className="shrink-0" size="sm" variant="secondary">
+                                        Текущее
+                                      </SapBadge>
+                                    ) : null}
+                                  </div>
+                                  <div className="flex shrink-0 items-center gap-1.5">
+                                    {formatDiffStatsInline(state.diffStats)}
+                                    {age ? (
+                                      <span className="shrink-0 text-3xs text-muted-foreground tabular-nums">
+                                        {age}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                </div>
+                                {detail || canStepDiff ? (
+                                  <div className="flex min-w-0 items-center justify-between gap-2 pl-3">
+                                    <span className="min-w-0 flex-1 truncate font-mono text-3xs text-muted-foreground">
+                                      {detail}
+                                    </span>
+                                    {canStepDiff ? (
+                                      <div className="flex shrink-0 items-center gap-1">
+                                        <SapButton
+                                          className="h-5 px-1.5 text-2xs"
+                                          data-slot="sap-state-step-diff"
+                                          disabled={busyObjectDiffKey === stepDiffKey}
+                                          onClick={() =>
+                                            onOpenObjectDiff?.({
+                                              object: obj,
+                                              mode: "step",
+                                              state,
+                                              previousState: prevState,
+                                              busyKey: stepDiffKey,
+                                            })
+                                          }
+                                          size="xs"
+                                          variant="outline"
+                                        >
+                                          Diff шага
+                                        </SapButton>
+                                        {state.stepNumber > 1 ? (
+                                          <SapButton
+                                            className="h-5 px-1.5 text-2xs"
+                                            data-slot="sap-state-baseline-diff"
+                                            disabled={busyObjectDiffKey === baselineDiffKey}
+                                            onClick={() =>
+                                              onOpenObjectDiff?.({
+                                                object: obj,
+                                                mode: "from_baseline",
+                                                state,
+                                                busyKey: baselineDiffKey,
+                                              })
+                                            }
+                                            size="xs"
+                                            variant="ghost"
+                                          >
+                                            С начала
+                                          </SapButton>
+                                        ) : null}
+                                      </div>
+                                    ) : null}
+                                  </div>
+                                ) : null}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : null}
                     </div>
                   );
                 })
               )}
             </div>
-          ) : null}
+          )}
         </section>
       ) : null}
 
-      {entries.length > 0 ? (
+      {showConfirmed ? (
         <section className="flex flex-col gap-2" data-slot="sap-publications-feed">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-semibold text-foreground text-xs">История публикаций</h3>
-            <SapTabs
-              ariaLabel="Фильтр истории публикаций"
-              items={[
-                { id: "all", label: "Все", badge: entries.length },
-                {
-                  id: "published",
-                  label: "Опубликовано",
-                  ...(publishedEntriesCount > 0 ? { badge: publishedEntriesCount } : {}),
-                },
-                {
-                  id: "issues",
-                  label: "Ошибки и отклонённые",
-                  ...(issueEntriesCount > 0
-                    ? { badge: issueEntriesCount, badgeTone: "warning" as const }
-                    : {}),
-                },
-              ]}
-              onValueChange={(value) => setStatusFilter(value as HistoryStatusFilter)}
-              size="sm"
-              value={statusFilter}
-            />
-          </div>
+          {showFeedSearch || errorEntriesCount > 0 || rejectedEntriesCount > 0 ? (
+            <div className="flex min-w-0 items-center gap-1.5">
+              {showFeedSearch && onFilterChange ? (
+                <SapSearchInput
+                  aria-label="Фильтр подтверждённых публикаций"
+                  className="h-7 min-w-0 flex-1 rounded-md text-xs sm:h-7"
+                  onChange={(event) => onFilterChange(event.currentTarget.value)}
+                  placeholder="Фильтр…"
+                  value={filter}
+                />
+              ) : null}
+              <div className="ml-auto flex shrink-0 items-center gap-0.5">
+                {errorEntriesCount > 0 ? (
+                  <SapButton
+                    aria-pressed={onlyErrors}
+                    className="h-6 px-1.5 text-2xs"
+                    data-slot="sap-publications-errors-toggle"
+                    onClick={() => setOnlyErrors((current) => !current)}
+                    size="xs"
+                    variant={onlyErrors ? "secondary" : "ghost"}
+                  >
+                    {`Ошибки (${errorEntriesCount})`}
+                  </SapButton>
+                ) : null}
+                {rejectedEntriesCount > 0 ? (
+                  <SapButton
+                    aria-pressed={showRejected}
+                    className="h-6 px-1.5 text-2xs"
+                    data-slot="sap-publications-rejected-toggle"
+                    onClick={() => setShowRejected((current) => !current)}
+                    size="xs"
+                    variant={showRejected ? "secondary" : "ghost"}
+                  >
+                    {`Отклонённые (${rejectedEntriesCount})`}
+                  </SapButton>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
 
-          <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-card/50">
-            {filteredEntries.length === 0 ? (
-              <div className="px-3 py-3 text-center text-2xs text-muted-foreground">
+          {filteredEntries.length === 0 ? (
+            entries.length === 0 ? (
+              <SapEmptyState compact title="Нет подтверждённых публикаций" />
+            ) : (
+              <div className="rounded-xl border border-border/50 bg-card/40 px-3 py-3 text-center text-2xs text-muted-foreground">
                 Нет записей по выбранному фильтру
               </div>
-            ) : (
-              filteredEntries.map((entry) => {
+            )
+          ) : (
+            <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-card/50">
+              {filteredEntries.map((entry) => {
                 const statusMeta = resolvePublicationEntryStatusMeta(entry.status);
                 const entrySteps = Array.isArray(entry.steps) ? entry.steps : [];
                 const entryBlocks = Array.isArray(entry.blocks) ? entry.blocks : [];
@@ -847,37 +1213,42 @@ export function PublicationsHistorySection({
                   entry.objectType && entry.objectName
                     ? `${entry.objectType} ${entry.objectName}`
                     : "";
-                const hasTransport = Boolean(entry.transport);
-                const transportNavigable = isNavigableTransport(entry.transport);
-                const transportLabel = entry.task
-                  ? `${entry.transport} · ${entry.task}`
-                  : (entry.transport ?? "");
                 const hasSteps = entrySteps.length > 0;
                 const stepsExpanded = expandedStepIds.has(entry.id);
                 const errorMessage = entry.errorMessage?.trim() ?? "";
                 const isLongError =
                   errorMessage.length > LONG_ERROR_THRESHOLD || errorMessage.includes("\n");
                 const errorExpanded = expandedErrorIds.has(entry.id);
+                const descExpanded = expandedDescIds.has(entry.id);
                 const diffBusy = busyDiffPlanId === entry.diffPlanId;
                 const firstStepIndexZero = entrySteps[0]?.index === 0;
+                const showFooterRow = Boolean(
+                  objectLabel ||
+                  entry.method ||
+                  entryBlocks.length > 0 ||
+                  hasSteps ||
+                  (entry.status === "error" && nav.openDumpsList) ||
+                  entry.localPath ||
+                  (entry.diffAvailable && entry.diffPlanId),
+                );
 
                 return (
                   <article
-                    className="flex min-w-0 flex-col gap-1.5 px-3 py-2.5"
+                    className="flex min-w-0 flex-col gap-1 px-2.5 py-2"
                     data-slot="sap-publication-entry"
                     data-status={entry.status}
                     key={entry.id}
                   >
-                    <div className="flex min-w-0 items-start justify-between gap-2">
-                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-                        <SapBadge size="sm" variant={statusMeta.variant}>
+                    <div className="flex min-w-0 items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                        <SapBadge className="shrink-0" size="sm" variant={statusMeta.variant}>
                           {statusMeta.label}
                         </SapBadge>
-                        <span className="min-w-0 truncate font-medium text-foreground text-xs">
+                        <span className="min-w-0 flex-1 truncate font-medium text-foreground text-xs">
                           {entry.title}
                         </span>
                       </div>
-                      <div className="flex shrink-0 items-center gap-2">
+                      <div className="flex shrink-0 items-center gap-1.5">
                         {formatDiffStatsInline(entry.diffStats)}
                         {age ? (
                           <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
@@ -888,252 +1259,228 @@ export function PublicationsHistorySection({
                     </div>
 
                     {entry.description && entry.description !== entry.title ? (
-                      <p className="break-words text-2xs text-muted-foreground leading-relaxed">
+                      <button
+                        className={cn(
+                          "min-w-0 cursor-pointer text-left text-2xs text-muted-foreground leading-snug transition-colors hover:text-foreground/80",
+                          descExpanded ? "whitespace-normal break-words" : "line-clamp-1",
+                        )}
+                        data-slot="sap-publication-description"
+                        onClick={() => toggleId(setExpandedDescIds, entry.id)}
+                        type="button"
+                      >
                         {entry.description}
-                      </p>
+                      </button>
                     ) : null}
-
-                    <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5 text-2xs text-muted-foreground">
-                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                        {objectLabel ? (
-                          <span className="inline-flex items-center gap-1 font-mono text-foreground/90">
-                            <SapObjectIcon className="size-3" type={entry.objectType!} />
-                            <span>{objectLabel}</span>
-                          </span>
-                        ) : null}
-                        {entry.method ? (
-                          <span className="rounded-sm bg-muted/60 px-1 py-0.5 font-mono text-3xs text-foreground">
-                            {entry.method}
-                          </span>
-                        ) : null}
-                        {entryBlocks.length > 0 ? (
-                          <span className="font-mono text-3xs text-muted-foreground">
-                            {entryBlocks.join(", ")}
-                          </span>
-                        ) : null}
-                        {hasTransport ? (
-                          transportNavigable ? (
-                            <button
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-sm border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-3xs text-foreground transition-colors hover:bg-accent"
-                              onClick={() => nav.openWorktreeTab("transports", entry.transport!)}
-                              type="button"
-                            >
-                              <PackageIcon aria-hidden className="size-2.5 text-muted-foreground" />
-                              <span>{transportLabel}</span>
-                            </button>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 rounded-sm border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
-                              <PackageIcon aria-hidden className="size-2.5" />
-                              <span>{transportLabel}</span>
-                            </span>
-                          )
-                        ) : null}
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-1">
-                        {entry.status === "error" && nav.openDumpsList ? (
-                          <SapButton
-                            data-slot="sap-publication-check-st22"
-                            onClick={() => {
-                              const date = entrySapDate(entry.timestamp);
-                              const program = entryDumpProgram(entry);
-                              nav.openDumpsList?.({
-                                ...(date ? { date } : {}),
-                                ...(program ? { program } : {}),
-                              });
-                            }}
-                            size="xs"
-                            variant="outline"
-                          >
-                            <BugIcon aria-hidden className="size-3" />
-                            Проверить ST22
-                          </SapButton>
-                        ) : null}
-                        {entry.objectType && entry.objectName ? (
-                          <SapButton
-                            onClick={() =>
-                              nav.openObjectDefinition({
-                                type: entry.objectType!,
-                                name: entry.objectName!,
-                              })
-                            }
-                            size="xs"
-                            variant="ghost"
-                          >
-                            <Code2Icon aria-hidden className="size-3" />
-                            Объект
-                          </SapButton>
-                        ) : null}
-                        {entry.localPath ? (
-                          <SapButton
-                            onClick={() => nav.openLocalFile(entry.localPath!)}
-                            size="xs"
-                            variant="ghost"
-                          >
-                            <FileCode2Icon aria-hidden className="size-3" />
-                            Файл
-                          </SapButton>
-                        ) : null}
-                        {entry.diffAvailable && entry.diffPlanId ? (
-                          <SapButton
-                            disabled={diffBusy}
-                            onClick={() => onOpenDiff(entry.diffPlanId!)}
-                            size="xs"
-                            variant="outline"
-                          >
-                            <FileDiffIcon aria-hidden className="size-3" />
-                            Diff
-                          </SapButton>
-                        ) : null}
-                      </div>
-                    </div>
 
                     {errorMessage ? (
                       <div
-                        className="rounded-md border border-error/28 bg-error-surface/70 px-2 py-1.5 text-2xs text-destructive-foreground"
+                        className="border-error/75 border-l-2 py-0.5 pl-2 font-mono text-2xs text-destructive-foreground"
                         data-slot="sap-publication-error"
                       >
-                        {isLongError && !errorExpanded ? (
-                          <div className="flex items-start justify-between gap-2">
-                            <span className="min-w-0 flex-1 truncate">
-                              {errorMessage.split("\n")[0]?.slice(0, LONG_ERROR_THRESHOLD)}…
-                            </span>
-                            <button
-                              className="shrink-0 cursor-pointer font-medium underline underline-offset-2"
-                              onClick={() => toggleError(entry.id)}
-                              type="button"
-                            >
-                              Подробнее
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="flex flex-col gap-1">
-                            <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-2xs">
-                              {errorMessage}
-                            </pre>
-                            {isLongError ? (
-                              <button
-                                className="self-start cursor-pointer font-medium underline underline-offset-2"
-                                onClick={() => toggleError(entry.id)}
-                                type="button"
-                              >
-                                Свернуть ошибку
-                              </button>
-                            ) : null}
-                          </div>
-                        )}
+                        <p
+                          className={cn(
+                            "break-words",
+                            !errorExpanded ? "line-clamp-2" : "whitespace-pre-wrap",
+                          )}
+                        >
+                          {errorMessage}
+                        </p>
+                        {isLongError ? (
+                          <button
+                            className="mt-0.5 cursor-pointer font-sans font-medium text-2xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                            onClick={() => toggleId(setExpandedErrorIds, entry.id)}
+                            type="button"
+                          >
+                            {errorExpanded ? "Свернуть" : "Подробнее"}
+                          </button>
+                        ) : null}
                       </div>
                     ) : null}
 
-                    {hasSteps ? (
-                      <div className="flex flex-col gap-1 pt-0.5">
-                        <button
-                          aria-expanded={stepsExpanded}
-                          className="inline-flex w-fit cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 font-medium text-2xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
-                          onClick={() => toggleSteps(entry.id)}
-                          type="button"
-                        >
-                          {stepsExpanded ? (
-                            <ChevronDownIcon aria-hidden className="size-3" />
-                          ) : (
-                            <ChevronRightIcon aria-hidden className="size-3" />
-                          )}
-                          <span>{`Шаги (${entrySteps.length})`}</span>
-                        </button>
-                        {stepsExpanded ? (
-                          <div
-                            className="divide-y divide-border/40 rounded-lg border border-border/50 bg-background/60"
-                            data-slot="sap-publication-steps"
-                          >
-                            {entrySteps.map((step) => {
-                              const stepMeta = resolvePublicationStepStatusMeta(step.status);
-                              const stepBlocks = Array.isArray(step.blocks) ? step.blocks : [];
-                              const stepNumber = firstStepIndexZero ? step.index + 1 : step.index;
-                              const stepObject =
-                                step.objectType && step.objectName
-                                  ? `${step.objectType} ${step.objectName}`
-                                  : "";
-                              return (
-                                <div
-                                  className="flex flex-col gap-1 px-2.5 py-1.5 text-2xs"
-                                  key={`${entry.id}:step:${step.index}`}
-                                >
-                                  <div className="flex min-w-0 items-center justify-between gap-2">
-                                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-                                      <span className="shrink-0 font-mono text-3xs text-muted-foreground tabular-nums">
-                                        {`#${stepNumber}`}
-                                      </span>
-                                      <SapBadge size="sm" variant={stepMeta.variant}>
-                                        {stepMeta.label}
-                                      </SapBadge>
-                                      <span className="min-w-0 truncate text-foreground">
-                                        {step.title}
-                                      </span>
-                                      {stepObject ? (
-                                        <span className="font-mono text-muted-foreground">
-                                          {stepObject}
-                                        </span>
-                                      ) : null}
-                                      {step.method ? (
-                                        <span className="font-mono text-3xs text-muted-foreground">
-                                          {step.method}
-                                        </span>
-                                      ) : null}
-                                      {stepBlocks.length > 0 ? (
-                                        <span className="font-mono text-3xs text-muted-foreground">
-                                          {stepBlocks.join(", ")}
-                                        </span>
-                                      ) : null}
-                                    </div>
-                                    <div className="flex shrink-0 items-center gap-1.5">
-                                      {formatDiffStatsInline(step.diffStats)}
-                                      {step.transport ? (
-                                        <span className="font-mono text-3xs text-muted-foreground">
-                                          {step.task
-                                            ? `${step.transport} · ${step.task}`
-                                            : step.transport}
-                                        </span>
-                                      ) : null}
-                                      {step.objectType && step.objectName ? (
-                                        <SapIconButton
-                                          icon={Code2Icon}
-                                          label={`Открыть объект ${stepObject}`}
-                                          onClick={() =>
-                                            nav.openObjectDefinition({
-                                              type: step.objectType!,
-                                              name: step.objectName!,
-                                            })
-                                          }
-                                          size="icon-sm"
-                                        />
-                                      ) : null}
-                                      {step.localPath ? (
-                                        <SapIconButton
-                                          icon={FileCode2Icon}
-                                          label={`Открыть файл ${step.localPath}`}
-                                          onClick={() => nav.openLocalFile(step.localPath!)}
-                                          size="icon-sm"
-                                        />
-                                      ) : null}
-                                    </div>
-                                  </div>
-                                  {step.errorMessage ? (
-                                    <p className="break-words pl-5 font-mono text-3xs text-destructive-foreground">
-                                      {step.errorMessage}
-                                    </p>
+                    {showFooterRow ? (
+                      <div className="flex min-w-0 items-center justify-between gap-2 text-2xs">
+                        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+                          {objectLabel ? (
+                            <span className="inline-flex min-w-0 items-center gap-1 font-mono text-2xs text-foreground/90">
+                              <SapObjectIcon className="size-3 shrink-0" type={entry.objectType!} />
+                              <span className="truncate">{objectLabel}</span>
+                            </span>
+                          ) : null}
+                          {entry.method ? (
+                            <span className="shrink-0 font-mono text-3xs text-muted-foreground">
+                              {entry.method}
+                            </span>
+                          ) : null}
+                          {entryBlocks.length > 0 ? (
+                            <span className="shrink-0 font-mono text-3xs text-muted-foreground">
+                              {entryBlocks.join(" ")}
+                            </span>
+                          ) : null}
+                          {hasSteps ? (
+                            <button
+                              aria-expanded={stepsExpanded}
+                              className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-sm px-1 py-0.5 font-medium text-2xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+                              data-slot="sap-publication-steps-trigger"
+                              onClick={() => toggleId(setExpandedStepIds, entry.id)}
+                              type="button"
+                            >
+                              {stepsExpanded ? (
+                                <ChevronDownIcon aria-hidden className="size-3" />
+                              ) : (
+                                <ChevronRightIcon aria-hidden className="size-3" />
+                              )}
+                              <span>{`Шаги (${entrySteps.length})`}</span>
+                            </button>
+                          ) : null}
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          {entry.status === "error" && nav.openDumpsList ? (
+                            <SapButton
+                              className="h-5 px-1.5 text-2xs"
+                              data-slot="sap-publication-check-st22"
+                              onClick={() => {
+                                const date = entrySapDate(entry.timestamp);
+                                const program = entryDumpProgram(entry);
+                                nav.openDumpsList?.({
+                                  ...(date ? { date } : {}),
+                                  ...(program ? { program } : {}),
+                                });
+                              }}
+                              size="xs"
+                              variant="outline"
+                            >
+                              <BugIcon aria-hidden className="size-3" />
+                              ST22
+                            </SapButton>
+                          ) : null}
+                          {entry.localPath ? (
+                            <SapButton
+                              className="h-5 px-1.5 text-2xs"
+                              onClick={() => nav.openLocalFile(entry.localPath!)}
+                              size="xs"
+                              variant="ghost"
+                            >
+                              <FileCode2Icon aria-hidden className="size-3" />
+                              Код
+                            </SapButton>
+                          ) : null}
+                          {entry.objectType && entry.objectName ? (
+                            <SapButton
+                              className="h-5 px-1.5 text-2xs"
+                              onClick={() =>
+                                nav.openObjectDefinition({
+                                  type: entry.objectType!,
+                                  name: entry.objectName!,
+                                })
+                              }
+                              size="xs"
+                              variant="ghost"
+                            >
+                              <Code2Icon aria-hidden className="size-3" />
+                              Объект
+                            </SapButton>
+                          ) : null}
+                          {entry.diffAvailable && entry.diffPlanId ? (
+                            <SapButton
+                              className="h-5 px-1.5 text-2xs"
+                              disabled={diffBusy}
+                              onClick={() => onOpenDiff(entry.diffPlanId!)}
+                              size="xs"
+                              variant="outline"
+                            >
+                              <FileDiffIcon aria-hidden className="size-3" />
+                              Diff
+                            </SapButton>
+                          ) : null}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {hasSteps && stepsExpanded ? (
+                      <div
+                        className="mt-0.5 flex flex-col divide-y divide-border/30 border-border/40 border-t pt-1.5"
+                        data-slot="sap-publication-steps"
+                      >
+                        {entrySteps.map((step) => {
+                          const stepMeta = resolvePublicationStepStatusMeta(step.status);
+                          const stepBlocks = Array.isArray(step.blocks) ? step.blocks : [];
+                          const stepNumber = firstStepIndexZero ? step.index + 1 : step.index;
+                          const stepObject =
+                            step.objectType && step.objectName
+                              ? `${step.objectType} ${step.objectName}`
+                              : "";
+                          return (
+                            <div
+                              className="flex flex-col gap-0.5 py-1 text-2xs"
+                              key={`${entry.id}:step:${step.index}`}
+                            >
+                              <div className="flex min-w-0 items-center justify-between gap-2">
+                                <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+                                  <span className="shrink-0 font-mono text-3xs text-muted-foreground tabular-nums">
+                                    {`#${stepNumber}`}
+                                  </span>
+                                  <SapBadge
+                                    className="shrink-0"
+                                    size="sm"
+                                    variant={stepMeta.variant}
+                                  >
+                                    {stepMeta.label}
+                                  </SapBadge>
+                                  <span className="min-w-0 truncate text-foreground">
+                                    {stepObject || step.title}
+                                  </span>
+                                  {step.method ? (
+                                    <span className="shrink-0 font-mono text-3xs text-muted-foreground">
+                                      {step.method}
+                                    </span>
+                                  ) : null}
+                                  {stepBlocks.length > 0 ? (
+                                    <span className="shrink-0 font-mono text-3xs text-muted-foreground">
+                                      {stepBlocks.join(" ")}
+                                    </span>
                                   ) : null}
                                 </div>
-                              );
-                            })}
-                          </div>
-                        ) : null}
+                                <div className="flex shrink-0 items-center gap-1">
+                                  {formatDiffStatsInline(step.diffStats)}
+                                  {step.objectType && step.objectName ? (
+                                    <SapIconButton
+                                      icon={Code2Icon}
+                                      label={`Открыть объект ${stepObject}`}
+                                      onClick={() =>
+                                        nav.openObjectDefinition({
+                                          type: step.objectType!,
+                                          name: step.objectName!,
+                                        })
+                                      }
+                                      size="icon-sm"
+                                    />
+                                  ) : null}
+                                  {step.localPath ? (
+                                    <SapIconButton
+                                      icon={FileCode2Icon}
+                                      label={`Открыть файл ${step.localPath}`}
+                                      onClick={() => nav.openLocalFile(step.localPath!)}
+                                      size="icon-sm"
+                                    />
+                                  ) : null}
+                                </div>
+                              </div>
+                              {step.errorMessage ? (
+                                <p className="ml-4 break-words border-error/70 border-l-2 pl-1.5 font-mono text-3xs text-destructive-foreground">
+                                  {step.errorMessage}
+                                </p>
+                              ) : null}
+                            </div>
+                          );
+                        })}
                       </div>
                     ) : null}
                   </article>
                 );
-              })
-            )}
-          </div>
+              })}
+            </div>
+          )}
         </section>
       ) : null}
     </div>

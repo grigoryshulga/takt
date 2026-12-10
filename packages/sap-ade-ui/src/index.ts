@@ -40,11 +40,13 @@ export {
   normalizeSapEnvironment,
   normalizeSapEnvironmentTone,
   normalizeTableDocument,
+  normalizeWorktreeTab,
 } from "./core/models";
 export type {
   DiffSnapshotPayload,
   InspectorViewDocument,
   MainTab,
+  SapPanelTab,
   TableViewDocument,
 } from "./core/models";
 export {
@@ -78,6 +80,8 @@ export type {
   SapProjectSettings,
   SapProjectSettingsGetRequest,
   SapProjectSettingsSetRequest,
+  SapPublicationsObjectDiffInput,
+  SapPublishedObjectState,
   SapServerEvent,
   SapSettingsSnapshot,
 } from "./core/sapRpcTypes";

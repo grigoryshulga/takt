@@ -14,15 +14,15 @@ import {
 } from "./rpcPolicy.ts";
 
 describe("SAP ADE RPC policy", () => {
-  it("covers exactly the 120 seam RPCs", () => {
-    expect(SAP_ADE_RPC_METHODS).toHaveLength(120);
-    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(120);
+  it("covers exactly the 121 seam RPCs", () => {
+    expect(SAP_ADE_RPC_METHODS).toHaveLength(121);
+    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(121);
   });
 
   it("splits the allowlist from the mutations with no overlap", () => {
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(48);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(49);
     expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(72);
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(120);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(121);
     for (const method of SAP_ADE_READ_ONLY_RPC_METHODS) {
       expect(SAP_ADE_OPERATE_RPC_METHODS.has(method)).toBe(false);
       expect(isSapAdeRpcMethod(method)).toBe(true);
@@ -67,10 +67,11 @@ describe("SAP ADE RPC policy", () => {
     expect(classifySapAdeRpc("sap.objectDetails")).toBe("read-only");
   });
 
-  it("treats readSnapshot, bindings.summary, publications.history, and projectSettings.get as reads and projectSettings.set as operate", () => {
+  it("treats readSnapshot, bindings.summary, publications.{history,objectDiff}, and projectSettings.get as reads and projectSettings.set as operate", () => {
     expect(classifySapAdeRpc("sap.diff.readSnapshot")).toBe("read-only");
     expect(classifySapAdeRpc("sap.bindings.summary")).toBe("read-only");
     expect(classifySapAdeRpc("sap.publications.history")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.publications.objectDiff")).toBe("read-only");
     expect(classifySapAdeRpc("sap.projectSettings.get")).toBe("read-only");
     expect(classifySapAdeRpc("sap.projectSettings.set")).toBe("operate");
   });
@@ -103,6 +104,7 @@ describe("SAP ADE RPC policy", () => {
     expect(classifySapAdeRpc("")).toBe("unknown");
     expect(isSapAdeRpcMethod("sap.context")).toBe(true);
     expect(isSapAdeRpcMethod("sap.publications.history")).toBe(true);
+    expect(isSapAdeRpcMethod("sap.publications.objectDiff")).toBe(true);
     expect(isSapAdeRpcMethod("sap.taskClose.prepare")).toBe(false);
     expect(isSapAdeRpcMethod("toString")).toBe(false);
   });

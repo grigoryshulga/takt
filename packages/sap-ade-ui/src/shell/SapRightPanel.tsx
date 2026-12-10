@@ -3,6 +3,7 @@ import {
   BugIcon,
   LoaderCircleIcon,
   RefreshCwIcon,
+  SearchIcon,
   SettingsIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -12,19 +13,21 @@ import {
   bridgeStatusView,
   normalizeInspectorDocument,
   normalizeTableDocument,
+  normalizeWorktreeTab,
   objectTypeCode,
   targetTitle,
   type DiffSnapshotPayload,
   type InspectorViewDocument,
+  type SapPanelTab,
   type TableViewDocument,
 } from "../core/models";
 import {
   selectBackLabel,
   selectCanGoBack,
+  selectConfirmedPublicationCount,
   selectPendingApprovalCount,
   selectWorkspaceSlice,
   useSapStore,
-  type SapSurfaceMode,
 } from "../core/sapStore";
 import {
   consumeHydrationViewOpenPending,
@@ -88,14 +91,15 @@ export function applySapViewOpenedEvent(
   store.openTable(workspaceId, normalized);
 }
 
-interface SurfaceTab {
-  readonly id: "worktree" | "repository";
+interface PanelTab {
+  readonly id: SapPanelTab;
   readonly label: string;
 }
 
-const surfaceTabs: readonly SurfaceTab[] = [
-  { id: "worktree", label: "Worktree" },
-  { id: "repository", label: "Репозиторий" },
+const mainPanelTabs: readonly PanelTab[] = [
+  { id: "pending", label: "Ожидающие" },
+  { id: "confirmed", label: "Подтверждённые" },
+  { id: "summary", label: "Сводка" },
 ];
 
 export interface SapRightPanelProps {
@@ -143,6 +147,9 @@ export function SapRightPanel({
   const client = useSapClient(connection);
   const slice = useSapStore((state) => selectWorkspaceSlice(state, workspaceId));
   const pending = useSapStore((state) => selectPendingApprovalCount(state, workspaceId));
+  const confirmedCount = useSapStore((state) =>
+    selectConfirmedPublicationCount(state, workspaceId),
+  );
   const canGoBack = useSapStore((state) => selectCanGoBack(state, workspaceId));
   const backLabel = useSapStore((state) => selectBackLabel(state, workspaceId));
   const [bridgeHealth, setBridgeHealth] = useState<{
@@ -458,14 +465,16 @@ export function SapRightPanel({
     !hostHandlesViews && slice?.lastOpenedViewKey
       ? (slice.openViews[slice.lastOpenedViewKey] ?? null)
       : null;
-  const tabs = surfaceTabs.map((tab) => ({
+  const tabs = mainPanelTabs.map((tab) => ({
     id: tab.id,
     label: tab.label,
-    ...(tab.id === "worktree" && pending > 0
+    ...(tab.id === "pending" && pending > 0
       ? { badge: pending, badgeTone: "warning" as const }
       : {}),
+    ...(tab.id === "confirmed" && confirmedCount > 0 ? { badge: confirmedCount } : {}),
   }));
-  const activeTopTab = surface === "worktree" || surface === "repository" ? surface : "";
+  const activeTopTab =
+    surface === "worktree" ? normalizeWorktreeTab(slice?.worktreeTab ?? "pending") : "";
 
   const activeBridgeHealth = healthKey && bridgeHealth.key === healthKey ? bridgeHealth : null;
   const effectiveHealth: "checking" | "ok" | "degraded" | "error" = slice?.contextError
@@ -506,20 +515,31 @@ export function SapRightPanel({
       hidden={!visible}
     >
       <header
-        className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-border/60 border-b bg-background px-3.5 py-2"
+        className="flex min-h-10 shrink-0 flex-wrap items-center gap-1.5 border-border/60 border-b bg-background px-3 py-1.5"
         data-surface-subheader
       >
         <SapTabs
           ariaLabel="Разделы SAP"
           items={tabs}
           onValueChange={(id) => {
-            const next = id as SapSurfaceMode;
-            useSapStore.getState().setSurface(workspaceId, next);
+            useSapStore.getState().navigateWorktreeTab(workspaceId, id as SapPanelTab);
           }}
           size="sm"
           value={activeTopTab}
         />
         <div className="ml-auto flex shrink-0 items-center gap-1">
+          <SapTooltip label="Поиск и инспекция объектов в репозитории SAP">
+            <SapButton
+              aria-pressed={surface === "repository"}
+              data-slot="sap-header-repository-button"
+              onClick={() => useSapStore.getState().navigateRepository(workspaceId)}
+              size="xs"
+              variant={surface === "repository" ? "secondary" : "ghost"}
+            >
+              <SearchIcon aria-hidden className="size-3" />
+              Поиск
+            </SapButton>
+          </SapTooltip>
           {workspace ? (
             <SapTooltip label="Открыть свежие дампы ST22 текущего пользователя">
               <SapButton
@@ -611,7 +631,7 @@ export function SapRightPanel({
           hidden={surface !== "worktree"}
         >
           <SapWorktreePane
-            activeTab={slice?.worktreeTab ?? "objects"}
+            activeTab={slice?.worktreeTab ?? "pending"}
             attachable={attachable}
             client={client}
             key={workspaceId}
@@ -621,6 +641,7 @@ export function SapRightPanel({
               useSapStore.getState().setWorktreeOnlyChanged(workspaceId, value)
             }
             onlyChanged={slice?.worktreeOnlyChanged ?? false}
+            refreshNonce={healthNonce}
             visible={visible && surface === "worktree"}
             workspace={workspace}
             workspaceId={workspaceId}

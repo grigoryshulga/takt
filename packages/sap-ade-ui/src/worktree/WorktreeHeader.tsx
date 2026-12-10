@@ -26,6 +26,9 @@ export interface WorktreeHeaderProps {
 }
 
 const filterPlaceholders: Readonly<Record<MainTab, string>> = {
+  pending: "Поиск по объекту или названию",
+  confirmed: "Поиск по публикациям",
+  summary: "Поиск по изменённым объектам",
   objects: "Поиск по имени, файлу, пакету или запросу",
   transports: "Поиск по номеру или описанию",
   local: "Поиск по имени, файлу, пакету или запросу",
@@ -33,6 +36,9 @@ const filterPlaceholders: Readonly<Record<MainTab, string>> = {
 };
 
 const defaultRefreshLabels: Readonly<Record<MainTab, string>> = {
+  pending: "Обновить ожидающие публикации",
+  confirmed: "Обновить подтверждённые публикации",
+  summary: "Обновить сводку объектов",
   objects: "Обновить объекты и локальные правки",
   transports: "Обновить запросы SAP",
   local: "Обновить объекты и локальные правки",

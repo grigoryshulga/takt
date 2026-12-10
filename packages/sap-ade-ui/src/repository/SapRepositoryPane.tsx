@@ -1,8 +1,10 @@
+import { ArrowLeftIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SapRepositoryPaneProps } from "../core/laneContracts";
 import type { SourceGroup } from "../core/models";
 import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
+import { SapButton } from "../core/ui/SapButton";
 import {
   SapReadProfileSwitcher,
   useAvailableReadProfiles,
@@ -180,15 +182,29 @@ function RepositorySession({
         />
       ) : (
         <>
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-border/60 border-b bg-background px-3.5 py-2">
-            <SapTabs
-              ariaLabel="Репозиторий SAP"
-              className="min-w-0"
-              items={modeTabs}
-              onValueChange={(id) => changeMode(id as RepositoryMode)}
-              size="sm"
-              value={mode}
-            />
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-border/60 border-b bg-background px-3 py-1.5">
+            <div className="flex min-w-0 items-center gap-1.5">
+              {nav.goBack ? (
+                <SapButton
+                  className="shrink-0 px-1.5"
+                  data-slot="sap-repository-back-button"
+                  onClick={() => nav.goBack?.()}
+                  size="xs"
+                  variant="ghost"
+                >
+                  <ArrowLeftIcon aria-hidden className="size-3.5" />
+                  <span>Назад</span>
+                </SapButton>
+              ) : null}
+              <SapTabs
+                ariaLabel="Репозиторий SAP"
+                className="min-w-0"
+                items={modeTabs}
+                onValueChange={(id) => changeMode(id as RepositoryMode)}
+                size="sm"
+                value={mode}
+              />
+            </div>
             <SapReadProfileSwitcher
               boundProfile={workspace?.profile ?? null}
               onChange={(nextProfileId) => changeReadProfile(nextProfileId)}

@@ -9,6 +9,7 @@ import type {
   Plan,
   RecoveryPlan,
   RecoveryReview,
+  SapPanelTab,
   TargetProfile,
   Workspace,
 } from "../core/models";
@@ -26,23 +27,28 @@ import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapCheckbox } from "../core/ui/SapCheckbox";
 import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
-import { SapInput } from "../core/ui/SapInput";
+import { SapInput, SapSearchInput } from "../core/ui/SapInput";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import type {
   SapMethodPublishPreview,
   SapOperationProgressEvent,
   SapPublicationsHistoryResult,
+  SapPublicationsObjectDiffInput,
+  SapPublishedObjectSummary,
   SapReviewDiffOpened,
   SapRpcMethodMap,
 } from "../core/sapRpcTypes";
 import { AgentReviewCard } from "./AgentReviewCard";
 import { BatchApprovalCard } from "./BatchApprovalCard";
 import { MrApprovalCard } from "./MrApprovalCard";
+import { createObjectLaunchers } from "./objectLaunchers";
+import { countConfirmedEntries } from "./publicationsSummaryModel";
 import {
   PublicationsHistorySection,
   buildFallbackPublicationsHistory,
   isPublicationsHistoryUnsupportedError,
   normalizePublicationsHistoryResult,
+  type ObjectDiffRequest,
 } from "./PublicationsHistorySection";
 import { ReconciliationCardSummary, ReconciliationModal } from "./ReconciliationModal";
 import type { WorktreeData } from "./useWorktreeChanges";
@@ -52,6 +58,7 @@ import {
   isPrdProfile,
   isUncertainFailure,
   isUncertainState,
+  objectKeyOf,
   operationConfirmGate,
   operationTarget,
   operationTransport,
@@ -69,6 +76,8 @@ export interface WorktreeApprovalsTabProps {
   readonly nav: SapLaneNavigation;
   readonly data: WorktreeData;
   readonly filter: string;
+  readonly activeView?: SapPanelTab | undefined;
+  readonly onFilterChange?: ((value: string) => void) | undefined;
   readonly refreshNonce?: number | undefined;
 }
 
@@ -120,10 +129,6 @@ function mismatchedTarget(plan: Plan, profile: TargetProfile): TargetProfile | n
   return { system: scope.system, client: scope.client };
 }
 
-function primaryTransportNumber(label: string): string {
-  return label.trim().split(/\s+/)[0] ?? "";
-}
-
 export async function openWorkspaceApprovalDiff<T extends SapReviewDiffOpened>(
   client: SapApiClient,
   workspaceId: string,
@@ -169,6 +174,8 @@ export function WorktreeApprovalsTab({
   nav,
   data,
   filter,
+  activeView = "pending",
+  onFilterChange,
   refreshNonce = 0,
 }: WorktreeApprovalsTabProps) {
   const [plans, setPlans] = useState<readonly Plan[] | null>(null);
@@ -290,15 +297,21 @@ export function WorktreeApprovalsTab({
       profile: { id: "", label: "", system: profileSystem, client: profileClient },
       transports: [],
     };
+    let resolvedHistory: SapPublicationsHistoryResult | null = null;
     if (historyResponse.status === "fulfilled") {
       const normalized = normalizePublicationsHistoryResult(historyResponse.value);
-      setHistory(
+      resolvedHistory =
         normalized ??
-          buildFallbackPublicationsHistory(workspaceId, fallbackWorkspace, rawLocalPlans),
-      );
+        buildFallbackPublicationsHistory(workspaceId, fallbackWorkspace, rawLocalPlans);
+      setHistory(resolvedHistory);
       setHistoryError("");
     } else if (isPublicationsHistoryUnsupportedError(historyResponse.reason)) {
-      setHistory(buildFallbackPublicationsHistory(workspaceId, fallbackWorkspace, rawLocalPlans));
+      resolvedHistory = buildFallbackPublicationsHistory(
+        workspaceId,
+        fallbackWorkspace,
+        rawLocalPlans,
+      );
+      setHistory(resolvedHistory);
       setHistoryError("");
     } else {
       setHistoryError(
@@ -314,12 +327,15 @@ export function WorktreeApprovalsTab({
     setPlans(plansRef.current);
     setOrphans(orphanIds);
     setRouteProven(proven);
-    if (local.status === "fulfilled" || recovery.status === "fulfilled") {
+    if (local.status === "fulfilled" || recovery.status === "fulfilled" || resolvedHistory) {
       suppressStoreReloadRef.current = true;
       try {
         useSapStore.getState().patchWorkspaceMetrics(workspaceId, {
           ...(local.status === "fulfilled" ? { unresolvedPlans: localPlans } : {}),
           ...(recovery.status === "fulfilled" ? { orphanedRecoveryPlans: orphanPlans } : {}),
+          ...(resolvedHistory
+            ? { confirmedPublicationCount: countConfirmedEntries(resolvedHistory) }
+            : {}),
         });
       } finally {
         suppressStoreReloadRef.current = false;
@@ -547,6 +563,145 @@ export function WorktreeApprovalsTab({
         return "Diff SAP открыт.";
       }
       return "Снимок сравнения недоступен.";
+    });
+
+  const openObjectStateDiff = (request: ObjectDiffRequest) =>
+    act(`object-diff:${request.busyKey}`, async (signal, isCurrent) => {
+      const { object, mode, state, previousState } = request;
+      const params: SapPublicationsObjectDiffInput = {
+        workspaceId,
+        objectType: object.objectType,
+        objectName: object.objectName,
+        ...(mode === "cumulative" || mode === "from_baseline"
+          ? { fromStateId: "baseline" }
+          : state?.kind === "current" && previousState?.id
+            ? { fromStateId: previousState.id }
+            : {}),
+        ...(state?.id ? { toStateId: state.id } : {}),
+        ...(state?.entryId ? { entryId: state.entryId } : {}),
+        ...(state?.batchStep !== null && state?.batchStep !== undefined
+          ? { stepIndex: state.batchStep }
+          : {}),
+      };
+
+      try {
+        const opened = await openWorkspaceApprovalDiff(client, workspaceId, (options) =>
+          client.request("sap.publications.objectDiff", params, options),
+        );
+        if (!opened) return;
+        if (opened.payload) {
+          nav.openDiff(opened.payload);
+          return "Diff SAP открыт.";
+        }
+        return "Снимок сравнения недоступен.";
+      } catch (cause) {
+        if (!isPublicationsHistoryUnsupportedError(cause)) {
+          throw cause;
+        }
+      }
+
+      // Graceful fallback when running against a v0.10.x sidecar without sap.publications.objectDiff.
+      if (state?.kind === "publication" && state.entryId) {
+        const opened = await openWorkspaceApprovalDiff(client, workspaceId, (options) =>
+          client.request("sap.operations.diff", { workspaceId, id: state.entryId! }, options),
+        );
+        if (opened?.payload) {
+          nav.openDiff(opened.payload);
+          return "Diff SAP открыт.";
+        }
+        return "Снимок сравнения недоступен.";
+      }
+
+      if (mode === "step" && state?.kind === "current") {
+        const opened = await client.request(
+          "sap.local.objectDiff",
+          { workspaceId, object: objectKeyOf(object.objectType, object.objectName) },
+          { signal },
+        );
+        if (!isCurrent()) return;
+        const payload = await loadDiffSnapshotPayload(
+          client,
+          workspaceId,
+          { path: opened.path },
+          { signal },
+        ).catch(() => null);
+        if (!isCurrent()) return;
+        if (payload) {
+          nav.openDiff(payload);
+          return "Diff SAP открыт.";
+        }
+        return "Снимок сравнения недоступен.";
+      }
+
+      try {
+        const opened = await client.request(
+          "sap.openDiff",
+          {
+            workspaceId,
+            object: { type: object.objectType, name: object.objectName },
+          },
+          { signal },
+        );
+        if (!isCurrent()) return;
+        const payload = await loadDiffSnapshotPayload(
+          client,
+          workspaceId,
+          { path: opened.path },
+          { signal },
+        ).catch(() => null);
+        if (!isCurrent()) return;
+        if (payload) {
+          nav.openDiff(payload);
+          return "Diff SAP открыт.";
+        }
+      } catch {
+        // Fall back to local objectDiff or last published operation diff below.
+      }
+
+      if (object.hasLocalChanges || state?.kind === "current") {
+        const opened = await client.request(
+          "sap.local.objectDiff",
+          { workspaceId, object: objectKeyOf(object.objectType, object.objectName) },
+          { signal },
+        );
+        if (!isCurrent()) return;
+        const payload = await loadDiffSnapshotPayload(
+          client,
+          workspaceId,
+          { path: opened.path },
+          { signal },
+        ).catch(() => null);
+        if (!isCurrent()) return;
+        if (payload) {
+          nav.openDiff(payload);
+          return "Diff SAP открыт.";
+        }
+      }
+
+      const fallbackEntryId = [...(object.states ?? [])]
+        .reverse()
+        .find((candidate) => candidate.entryId)?.entryId;
+      if (fallbackEntryId) {
+        const opened = await openWorkspaceApprovalDiff(client, workspaceId, (options) =>
+          client.request("sap.operations.diff", { workspaceId, id: fallbackEntryId }, options),
+        );
+        if (opened?.payload) {
+          nav.openDiff(opened.payload);
+          return "Diff SAP открыт.";
+        }
+      }
+
+      return "Снимок сравнения недоступен.";
+    });
+
+  const openSummaryObjectSource = (obj: SapPublishedObjectSummary) =>
+    act(`object-source:${obj.objectType}:${obj.objectName}`, async (signal, isCurrent) => {
+      if (obj.localPath) {
+        nav.openLocalFile(obj.localPath);
+        return "Исходник открыт.";
+      }
+      const launchers = createObjectLaunchers({ client, workspaceId, nav });
+      return launchers.source({ type: obj.objectType, name: obj.objectName }, signal, isCurrent);
     });
 
   const confirmPlan = (plan: Plan) =>
@@ -844,7 +999,7 @@ export function WorktreeApprovalsTab({
   const bindTransportCreation = () =>
     act("transport-creation", async (signal, isCurrent) => {
       const number = workspace.transportCreation?.number;
-      if (!number) return "Привяжите запрос по номеру на вкладке «Запросы».";
+      if (!number) return "Привяжите запрос по номеру в задачах треда.";
       await client.request("sap.bindTransport", { workspaceId, number }, { signal });
       if (!isCurrent()) return;
       await nav.refreshShellMetrics();
@@ -1063,7 +1218,6 @@ export function WorktreeApprovalsTab({
     void load();
   };
 
-  const openTransport = (number: string) => nav.openWorktreeTab("transports", number);
   const query = filter.trim().toLocaleLowerCase();
   const profile: TargetProfile = workspace.profile;
   const prd = isPrdProfile(profile);
@@ -1122,15 +1276,92 @@ export function WorktreeApprovalsTab({
     : null;
   const hasPendingItems =
     visible.length > 0 || Boolean(transportProposal) || Boolean(reviewProposal) || Boolean(attempt);
-  const hasHistoryContent = Boolean(
-    history && (history.entries.length > 0 || history.summary.objects.length > 0),
-  );
   const busyHistoryDiffPlanId = busyId.startsWith("history-diff:")
     ? busyId.slice("history-diff:".length)
     : "";
+  const busyObjectDiffKey = busyId.startsWith("object-diff:")
+    ? busyId.slice("object-diff:".length)
+    : "";
+  const showPendingSearch = Boolean(
+    onFilterChange && ((plans?.length ?? 0) >= 3 || filter.trim().length > 0),
+  );
+
+  if (activeView === "confirmed") {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto scrollbar-gutter-both p-3">
+        {notice ? <SapAlert tone="success">{notice}</SapAlert> : null}
+        {busyId && !submittingId ? (
+          <SapSkeleton className="h-6" label="Выполняем действие SAP" />
+        ) : null}
+        {!historyLoaded ? (
+          <SapSkeleton className="h-12" label="Загружаем публикации" />
+        ) : (
+          <PublicationsHistorySection
+            busyDiffPlanId={busyHistoryDiffPlanId}
+            client={client}
+            error={historyError || undefined}
+            filter={filter}
+            history={history}
+            nav={nav}
+            onFilterChange={onFilterChange}
+            onOpenDiff={(diffPlanId) => void openHistoryDiff(diffPlanId)}
+            onRetry={() => void load()}
+            view="confirmed"
+            workspace={workspace}
+            workspaceId={workspaceId}
+          />
+        )}
+      </div>
+    );
+  }
+
+  if (activeView === "summary") {
+    const hasLocalFallbackData =
+      Object.keys(data.objectChanges).length > 0 || Boolean(data.localList);
+    return (
+      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto scrollbar-gutter-both p-3">
+        {notice ? <SapAlert tone="success">{notice}</SapAlert> : null}
+        {busyId && !submittingId ? (
+          <SapSkeleton className="h-6" label="Выполняем действие SAP" />
+        ) : null}
+        {!historyLoaded && !hasLocalFallbackData ? (
+          <SapSkeleton className="h-12" label="Загружаем сводку" />
+        ) : (
+          <PublicationsHistorySection
+            busyDiffPlanId={busyHistoryDiffPlanId}
+            busyObjectDiffKey={busyObjectDiffKey}
+            client={client}
+            error={historyError || undefined}
+            filter={filter}
+            history={history}
+            localList={data.localList}
+            nav={nav}
+            objectChanges={data.objectChanges}
+            onFilterChange={onFilterChange}
+            onOpenDiff={(diffPlanId) => void openHistoryDiff(diffPlanId)}
+            onOpenObjectDiff={(request) => void openObjectStateDiff(request)}
+            onOpenObjectSource={(obj) => void openSummaryObjectSource(obj)}
+            onRetry={() => void load()}
+            view="summary"
+            workspace={workspace}
+            workspaceId={workspaceId}
+          />
+        )}
+      </div>
+    );
+  }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto scrollbar-gutter-both p-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto scrollbar-gutter-both p-3">
+      {showPendingSearch && onFilterChange ? (
+        <SapSearchInput
+          aria-label="Фильтр ожидающих публикаций"
+          className="h-7 rounded-md text-xs sm:h-7"
+          onChange={(event) => onFilterChange(event.currentTarget.value)}
+          placeholder="Фильтр по объекту или названию…"
+          value={filter}
+        />
+      ) : null}
       {error ? (
         <SapAlert
           action={
@@ -1221,10 +1452,6 @@ export function WorktreeApprovalsTab({
         <SapSkeleton className="h-6" label="Выполняем действие SAP" />
       ) : null}
 
-      {hasPendingItems && hasHistoryContent ? (
-        <h3 className="font-semibold text-foreground text-xs">Ожидают публикации</h3>
-      ) : null}
-
       {attempt ? (
         <SapAlert title="Создание приостановлено до проверки SAP" tone="warning">
           <div className="flex flex-col gap-1.5">
@@ -1253,15 +1480,7 @@ export function WorktreeApprovalsTab({
                 >
                   Сверить с SAP и CTS
                 </SapButton>
-              ) : (
-                <SapButton
-                  disabled={Boolean(busyId)}
-                  onClick={() => nav.openWorktreeTab("transports")}
-                  size="xs"
-                >
-                  Привязать найденный запрос
-                </SapButton>
-              )}
+              ) : null}
             </div>
           </div>
         </SapAlert>
@@ -1325,7 +1544,6 @@ export function WorktreeApprovalsTab({
           }
           onDismiss={() => void dismissAgent("review", reviewProposal.id)}
           onOpenDiff={() => void openAgentDiff(reviewProposal.id)}
-          onOpenTransport={openTransport}
           onPrepare={() => void prepareAgentReview(reviewProposal.id)}
           onReconcile={() => void reconcileAgentReview(reviewProposal.id)}
           onSubmit={() => void submitAgentReview(reviewProposal.id)}
@@ -1344,16 +1562,7 @@ export function WorktreeApprovalsTab({
       {plans === null ? (
         <SapSkeleton className="h-12" label="Загружаем публикации" />
       ) : !hasPendingItems && receipts.length === 0 && !error ? (
-        hasHistoryContent ? (
-          <div
-            className="flex items-center justify-between gap-2 rounded-lg border border-border/50 bg-muted/30 px-3 py-1.5 text-muted-foreground text-xs"
-            data-slot="sap-pending-empty-strip"
-          >
-            <span>Нет ожидающих подтверждения публикаций</span>
-          </div>
-        ) : !historyError ? (
-          <SapEmptyState compact title="Нет публикаций" />
-        ) : null
+        <SapEmptyState compact title="Нет ожидающих публикаций" />
       ) : (
         visible.map((plan) => {
           const orphaned = orphans.has(plan.id);
@@ -1380,7 +1589,6 @@ export function WorktreeApprovalsTab({
                 onDiff={() => void openPlanDiff(plan)}
                 onInspect={() => void inspectPlan(plan)}
                 onOpenReconciliation={() => setReconciliationPlanId(plan.id)}
-                onOpenTransport={openTransport}
                 onPrepareRemaining={() => void prepareRemaining(plan)}
                 onResolve={() => void resolvePlan(plan)}
                 onStartReject={() => {
@@ -1404,8 +1612,6 @@ export function WorktreeApprovalsTab({
           const impact = destructiveImpact(plan);
           const target = operationTarget(plan);
           const summary = proposalSummary(plan);
-          const transport = operationTransport(plan);
-          const transportCode = transport ? primaryTransportNumber(transport) : "";
           const createdAt = plan.createdAt ? Date.parse(plan.createdAt) : Number.NaN;
           const age = Number.isFinite(createdAt) ? relativeTimeRu(createdAt) : undefined;
           const mismatched = mismatchedTarget(plan, profile);
@@ -1498,16 +1704,6 @@ export function WorktreeApprovalsTab({
                   : undefined
               }
               title={summary.title ?? plan.name}
-              transportChip={
-                transport
-                  ? {
-                      number: transport,
-                      ...(transportCode && transportCode !== "$TMP"
-                        ? { onOpen: () => openTransport(transportCode) }
-                        : {}),
-                    }
-                  : undefined
-              }
             >
               {removed.length ? (
                 <SapAlert title="Удаление столбцов может привести к потере данных" tone="danger">
@@ -1570,25 +1766,6 @@ export function WorktreeApprovalsTab({
           );
         })
       )}
-
-      {historyLoaded && (hasHistoryContent || historyError) ? (
-        <>
-          {hasPendingItems || receipts.length > 0 ? (
-            <div className="border-border/50 border-t" />
-          ) : null}
-          <PublicationsHistorySection
-            busyDiffPlanId={busyHistoryDiffPlanId}
-            client={client}
-            error={historyError || undefined}
-            filter={filter}
-            history={hasHistoryContent ? history : null}
-            nav={nav}
-            onOpenDiff={(diffPlanId) => void openHistoryDiff(diffPlanId)}
-            onRetry={() => void load()}
-            workspaceId={workspaceId}
-          />
-        </>
-      ) : null}
 
       <ReconciliationModal
         busy={Boolean(reconciliationPlan && busyId === reconciliationPlan.id)}

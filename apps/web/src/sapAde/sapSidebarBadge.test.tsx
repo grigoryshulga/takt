@@ -230,7 +230,7 @@ describe("SapSidebarThreadBadge & SapSidebarHoverRowsContent", () => {
     expect(legacyQasHtml).toContain('data-sap-tone="test"');
   });
 
-  it("opens approvals tab when pendingApprovals > 0 and transports tab when 0", () => {
+  it("opens pending tab when pendingApprovals > 0 and summary tab when 0", () => {
     const onActivate = vi.fn();
     const withApprovals = SapSidebarThreadBadge({
       summary: makeSummary({ pendingApprovals: 2 }),
@@ -244,7 +244,7 @@ describe("SapSidebarThreadBadge & SapSidebarHoverRowsContent", () => {
     expect(
       useRightPanelStore.getState().byThreadKey[`${envId}:thread-badge`]?.activeSurfaceId,
     ).toBe("sap");
-    expect(useSapStore.getState().byWorkspaceId["ws-s4d-1"]?.worktreeTab).toBe("approvals");
+    expect(useSapStore.getState().byWorkspaceId["ws-s4d-1"]?.worktreeTab).toBe("pending");
 
     const withoutApprovals = SapSidebarThreadBadge({
       summary: makeSummary({ pendingApprovals: 0 }),
@@ -253,7 +253,7 @@ describe("SapSidebarThreadBadge & SapSidebarHoverRowsContent", () => {
       onThreadActivate: onActivate,
     });
     withoutApprovals.props.onClick({ stopPropagation: vi.fn() });
-    expect(useSapStore.getState().byWorkspaceId["ws-s4d-1"]?.worktreeTab).toBe("transports");
+    expect(useSapStore.getState().byWorkspaceId["ws-s4d-1"]?.worktreeTab).toBe("summary");
   });
 
   it("renders SapSidebarHoverRowsContent with route, transports, and alert summary", () => {

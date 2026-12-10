@@ -1316,6 +1316,41 @@ export interface SapViewOpenSourceResult {
   readonly readonly?: boolean | undefined;
 }
 
+export interface SapPublishedObjectDiffStats {
+  readonly added: number;
+  readonly deleted: number;
+  readonly fileCount?: number | undefined;
+}
+
+export interface SapPublishedObjectState {
+  readonly id: string;
+  readonly kind: "baseline" | "publication" | "current";
+  readonly stepNumber: number;
+  readonly label: string;
+  readonly isCurrent?: boolean | undefined;
+  readonly operation?: string | undefined;
+  readonly operationId?: string | null | undefined;
+  readonly entryId?: string | null | undefined;
+  readonly batchStep?: number | null | undefined;
+  readonly timestamp?: string | undefined;
+  readonly transport?: string | null | undefined;
+  readonly task?: string | null | undefined;
+  readonly blocks?: readonly string[] | undefined;
+  readonly methods?: readonly string[] | undefined;
+  readonly diffAvailable: boolean;
+  readonly diffStats?: SapPublishedObjectDiffStats | null | undefined;
+}
+
+export interface SapPublicationsObjectDiffInput {
+  readonly workspaceId: string;
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly fromStateId?: string | undefined;
+  readonly toStateId?: string | undefined;
+  readonly entryId?: string | undefined;
+  readonly stepIndex?: number | undefined;
+}
+
 export interface SapPublicationsHistoryRequest {
   readonly workspaceId: string;
 }
@@ -1349,11 +1384,16 @@ export interface SapPublishedObjectSummary {
   readonly sourceState: "ACTIVE" | "INACTIVE" | "REVERTED" | string | null;
   readonly activationIssues: boolean;
   readonly methods: readonly string[];
+  readonly blocks?: readonly string[] | undefined;
   readonly transport: string | null;
   readonly task: string | null;
   readonly localPath: string | null;
   readonly updatedAt: string;
   readonly publishCount: number;
+  readonly hasLocalChanges?: boolean | undefined;
+  readonly diffStats?: SapPublishedObjectDiffStats | null | undefined;
+  readonly cumulativeDiffAvailable?: boolean | undefined;
+  readonly states?: readonly SapPublishedObjectState[] | undefined;
 }
 
 export interface SapPublishedTransportSummary {
@@ -2125,6 +2165,10 @@ export interface SapRpcMethodMap {
     readonly input: SapPublicationsHistoryRequest;
     readonly output: SapPublicationsHistoryResult;
   };
+  readonly "sap.publications.objectDiff": {
+    readonly input: SapPublicationsObjectDiffInput;
+    readonly output: SapReviewDiffOpened;
+  };
   readonly "sap.transport.importHistory": {
     readonly input: SapTransportImportHistoryRequest;
     readonly output: SapTransportImportHistoryResult;
@@ -2268,6 +2312,7 @@ export const SAP_RPC_METHODS = [
   "sap.view.prepareDeleteEditorBuffer",
   "sap.view.openSource",
   "sap.publications.history",
+  "sap.publications.objectDiff",
   "sap.transport.importHistory",
   "sap.dumps.list",
   "sap.dumps.read",

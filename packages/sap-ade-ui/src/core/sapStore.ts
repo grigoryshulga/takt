@@ -14,7 +14,13 @@ import type {
   Workspace,
 } from "./models";
 import { readAutoNotifyChatPreference, writeAutoNotifyChatPreference } from "./chatBridge";
-import { normalizeInspectorDocument, normalizeTableDocument, targetTone } from "./models";
+import {
+  normalizeInspectorDocument,
+  normalizeTableDocument,
+  normalizeWorktreeTab,
+  targetTone,
+  type SapPanelTab,
+} from "./models";
 import type { SapContextRequest, SapContextResult } from "./sapRpcTypes";
 import {
   describeDumpView,
@@ -164,6 +170,7 @@ export interface WorkspaceSapSlice {
   readonly reportedPendingApprovals: number | null;
   readonly unresolvedPlans: readonly Plan[];
   readonly orphanedRecoveryPlans: readonly RecoveryPlan[];
+  readonly confirmedPublicationCount: number;
   readonly settledApprovalIds: readonly string[];
   readonly activeDiff: DiffSnapshotPayload | null;
   readonly diffFallback: SapDiffFallback | null;
@@ -278,6 +285,7 @@ export interface SapStoreState {
         | "newFileCount"
         | "unresolvedPlans"
         | "orphanedRecoveryPlans"
+        | "confirmedPublicationCount"
         | "collisions"
         | "activeAgentRequests"
         | "unresolvedTransportCreation"
@@ -305,7 +313,7 @@ function emptySlice(workspaceId: string): WorkspaceSapSlice {
     canOperate: false,
     activeSurface: "worktree",
     navStack: [],
-    worktreeTab: "objects",
+    worktreeTab: "pending",
     worktreeObjectFilter: "",
     worktreeOnlyChanged: false,
     operationsInitialTab: "catalog",
@@ -319,6 +327,7 @@ function emptySlice(workspaceId: string): WorkspaceSapSlice {
     reportedPendingApprovals: null,
     unresolvedPlans: [],
     orphanedRecoveryPlans: [],
+    confirmedPublicationCount: 0,
     settledApprovalIds: [],
     activeDiff: null,
     diffFallback: null,
@@ -505,16 +514,14 @@ function errorMessage(error: unknown): string {
 const MAX_NAV_STACK = 16;
 
 function worktreeTabLabel(tab: MainTab): string {
-  switch (tab) {
-    case "objects":
-    case "local":
-      return "Объекты";
-    case "transports":
-      return "Запросы";
-    case "approvals":
-      return "Публикация";
+  switch (normalizeWorktreeTab(tab)) {
+    case "confirmed":
+      return "Подтверждённые";
+    case "summary":
+      return "Сводка";
+    case "pending":
     default:
-      return "Worktree";
+      return "Ожидающие";
   }
 }
 
@@ -778,7 +785,7 @@ export function createSapStore() {
       },
 
       navigateWorktreeTab(workspaceId, tab, objectFilter, opts) {
-        const resolvedTab: MainTab = tab === "local" ? "objects" : tab;
+        const resolvedTab: SapPanelTab = normalizeWorktreeTab(tab);
         updateSlice(workspaceId, (slice) => {
           const nextOnlyChanged =
             tab === "local"
@@ -820,7 +827,9 @@ export function createSapStore() {
         updateSlice(workspaceId, (slice) => ({
           ...slice,
           activeSurface: "repository",
-          navStack: [],
+          ...(slice.activeSurface !== "repository"
+            ? { navStack: pushNavEntry(slice.navStack, navEntryForSlice(slice)) }
+            : {}),
           ...(opts?.query !== undefined ? { repositoryInitialQuery: opts.query } : {}),
           ...(opts && "inspectObject" in opts
             ? { inspectObjectTarget: opts.inspectObject ?? null }
@@ -1329,6 +1338,7 @@ export function createSapStore() {
                   collisions: [],
                   unresolvedPlans: [],
                   orphanedRecoveryPlans: [],
+                  confirmedPublicationCount: 0,
                   settledApprovalIds: [],
                   reportedPendingApprovals: null,
                 }
@@ -1384,6 +1394,13 @@ export function selectPendingApprovalCount(
     slice.unresolvedPlans.length +
     slice.orphanedRecoveryPlans.filter((plan) => plan.orphaned).length
   );
+}
+
+export function selectConfirmedPublicationCount(
+  state: SapStoreState,
+  workspaceId: string | null,
+): number {
+  return selectWorkspaceSlice(state, workspaceId)?.confirmedPublicationCount ?? 0;
 }
 
 export function selectEnvironmentTone(

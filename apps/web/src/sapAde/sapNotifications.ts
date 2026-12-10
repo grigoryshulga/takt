@@ -109,7 +109,10 @@ function isSapApprovalsOpenOnActiveRoute(
   const resolvedWorkspaceId = workspaceId ?? store.activeWorkspaceId;
   if (!resolvedWorkspaceId) return false;
   const slice = store.byWorkspaceId[resolvedWorkspaceId];
-  return slice?.activeSurface === "worktree" && slice.worktreeTab === "approvals";
+  return (
+    slice?.activeSurface === "worktree" &&
+    (slice.worktreeTab === "pending" || slice.worktreeTab === "approvals")
+  );
 }
 
 function openApprovalsForTarget(
@@ -129,7 +132,7 @@ function openApprovalsForTarget(
   if (workspaceId) {
     const store = useSapStore.getState();
     store.setActiveWorkspace(workspaceId);
-    store.navigateWorktreeTab(workspaceId, "approvals", "");
+    store.navigateWorktreeTab(workspaceId, "pending", "");
   }
 }
 

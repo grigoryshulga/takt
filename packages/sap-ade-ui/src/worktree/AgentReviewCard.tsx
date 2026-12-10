@@ -47,7 +47,6 @@ export function AgentReviewCard({
   onReconcile,
   onDismiss,
   onCancelReject,
-  onOpenTransport,
 }: AgentReviewCardProps) {
   const gate = agentPrepareGate(chosenTransport, transports);
   const prd = isPrdProfile(profile);
@@ -57,7 +56,6 @@ export function AgentReviewCard({
       ? review.profile
       : null;
   const showTarget = prd || Boolean(mismatched);
-  const activeTransport = review.transport ?? (prepared ? chosenTransport : "");
   const targetLabel = review.target ? `${review.target.type} ${review.target.name}` : "";
 
   return (
@@ -139,16 +137,6 @@ export function AgentReviewCard({
           : undefined
       }
       title={review.title?.trim() || "Предложение агента"}
-      transportChip={
-        activeTransport
-          ? {
-              number: activeTransport,
-              ...(onOpenTransport && activeTransport !== "$TMP"
-                ? { onOpen: () => onOpenTransport(activeTransport) }
-                : {}),
-            }
-          : undefined
-      }
     >
       {!prepared && review.state === "pending" ? (
         transports.length ? (

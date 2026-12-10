@@ -631,19 +631,19 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
     };
 
     await dispatchSapLink(parseSapUri("sap://transport/S4DK900142")!, ctx);
-    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeTab).toBe("transports");
+    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeTab).toBe("summary");
     expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeObjectFilter).toBe("S4DK900142");
 
     await dispatchSapLink(parseSapUri("sap://worktree/approvals")!, ctx);
-    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeTab).toBe("approvals");
+    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeTab).toBe("pending");
 
     await dispatchSapLink(parseSapUri("sap://worktree/local?filter=ZCL_ORDER")!, ctx);
-    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeTab).toBe("objects");
+    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeTab).toBe("summary");
     expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeOnlyChanged).toBe(true);
     expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeObjectFilter).toBe("ZCL_ORDER");
 
     await dispatchSapLink(parseSapUri("sap://worktree/objects")!, ctx);
-    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeTab).toBe("objects");
+    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeTab).toBe("summary");
     expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeOnlyChanged).toBe(false);
 
     await dispatchSapLink(parseSapUri("sap://object/CLAS/ZCL_ORDER?view=history")!, ctx);

@@ -115,7 +115,7 @@ test(
 
       // 1. Open SAP panel -> Repository -> search Z*.
       await openSapPanel();
-      await browser.locator('[aria-label="Разделы SAP"]').getByRole("tab", "Репозиторий").tap();
+      await browser.locator('[data-slot="sap-header-repository-button"]').tap();
       await browser.locator('input[aria-label="Имя или маска"]').fill("Z*");
       await screen.getByRole("button", "Найти", { exact: true }).tap();
       await expect(screen.getByText("ZCL_ORDER_SERVICE", { exact: true }).first()).toBeVisible();

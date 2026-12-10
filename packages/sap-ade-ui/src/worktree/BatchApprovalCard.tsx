@@ -10,8 +10,6 @@ import type { SapOperationProgressEvent } from "../core/sapRpcTypes";
 import {
   asJsonObject,
   batchStepStatus,
-  batchTransport,
-  isNewTransportSentinel,
   operationName,
   proposalSummary,
   relativeTimeRu,
@@ -32,7 +30,6 @@ import {
   formatBatchStepLabel,
   isPrdProfile,
   operationConfirmGate,
-  operationTransport,
   type ApprovalProof,
   type BatchPipelineStage,
 } from "./worktreeHelpers";
@@ -70,15 +67,11 @@ function mismatchedTarget(plan: Plan, profile: TargetProfile): TargetProfile | n
   return { system: scope.system, client: scope.client };
 }
 
-function primaryTransportNumber(label: string): string {
-  return label.trim().split(/\s+/)[0] ?? "";
-}
-
 function BatchPipelineChain({ stages }: { readonly stages: readonly BatchPipelineStage[] }) {
   return (
     <div
       aria-label="Этапы пакетной загрузки"
-      className="flex flex-wrap items-center gap-1 rounded-xl border border-border/50 bg-muted/25 px-2.5 py-2"
+      className="flex flex-wrap items-center gap-1 py-0.5"
       data-slot="sap-batch-pipeline"
     >
       {stages.map((stage, index) => (
@@ -146,7 +139,6 @@ export function BatchApprovalCard({
   onCheckedChange,
   onResolve,
   onArgsFileChange,
-  onOpenTransport,
   onOpenReconciliation,
 }: BatchApprovalCardProps) {
   const steps = plan.steps ?? [];
@@ -154,26 +146,9 @@ export function BatchApprovalCard({
   const stages = batchPipelineStages(plan, progress?.stepStates);
   const showPipeline = stages.length >= 2 || stages.some((stage) => stage.id === "transport");
   const gate = operationConfirmGate(plan, proof);
-  const transport = operationTransport(plan);
-  const batch = batchTransport(plan);
   const { title, description } = proposalSummary(plan);
   const createdAt = plan.createdAt ? Date.parse(plan.createdAt) : Number.NaN;
   const age = Number.isFinite(createdAt) ? relativeTimeRu(createdAt) : undefined;
-  const resolvedTransport =
-    recovery.createdTransport ??
-    batch ??
-    (transport && transport !== "Новый запрос Workbench" ? transport : undefined);
-  const pendingNewTransport =
-    !resolvedTransport &&
-    (plan.deferredTransport === true ||
-      plan.transportPending === true ||
-      steps.some((step) => step.name === "sap_create_transport"));
-  const transportLabel = recovery.createdTransport
-    ? recovery.createdTask
-      ? `${recovery.createdTransport} · ${recovery.createdTask}`
-      : recovery.createdTransport
-    : (resolvedTransport ?? (pendingNewTransport ? "Новый запрос (шаг 1)" : undefined));
-  const transportCode = resolvedTransport ? primaryTransportNumber(resolvedTransport) : "";
   const mismatched = mismatchedTarget(plan, profile);
   const prd = isPrdProfile(profile);
   const showTarget = prd || Boolean(mismatched);
@@ -293,16 +268,6 @@ export function BatchApprovalCard({
           : undefined
       }
       title={title ?? `Пакетная загрузка (${steps.length})`}
-      transportChip={
-        transportLabel
-          ? {
-              number: transportLabel,
-              ...(onOpenTransport && transportCode && transportCode !== "$TMP"
-                ? { onOpen: () => onOpenTransport(transportCode) }
-                : {}),
-            }
-          : undefined
-      }
     >
       {plan.destructiveWarning ? (
         <SapAlert title="Удаление столбцов может привести к потере данных" tone="danger">
@@ -317,8 +282,8 @@ export function BatchApprovalCard({
           defaultOpen={steps.length <= 5 || plan.state === "partial_stopped" || isSubmitting}
           title={`Состав (${steps.length})`}
         >
-          <div className="rounded-xl border border-border/50 bg-muted/20 p-2">
-            <ul className="divide-y divide-border/40">
+          <div className="border-border/40 border-t pt-1">
+            <ul className="divide-y divide-border/30">
               {steps.slice(0, 25).map((step) => {
                 const liveState = progress?.stepStates?.[step.index];
                 const effectiveStep =
@@ -329,16 +294,8 @@ export function BatchApprovalCard({
                   effectiveStep.state === "unknown" || effectiveStep.state === "submitted";
                 const confirmed = effectiveStep.state === "confirmed";
                 const label = formatBatchStepLabel(step, plan);
-                const stepTransport =
-                  step.resolvedTransport ??
-                  (step.transport && !isNewTransportSentinel(step.transport)
-                    ? step.transport
-                    : null);
                 return (
-                  <li
-                    className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-2xs"
-                    key={step.index}
-                  >
+                  <li className="flex min-w-0 items-center gap-2 py-1 text-2xs" key={step.index}>
                     <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
                       {step.index + 1}.
                     </span>
@@ -364,11 +321,6 @@ export function BatchApprovalCard({
                         </span>
                       ) : null}
                     </div>
-                    {!resolvedTransport && stepTransport ? (
-                      <span className="shrink-0 font-mono text-muted-foreground">
-                        {stepTransport}
-                      </span>
-                    ) : null}
                     <SapBadge
                       size="sm"
                       variant={
