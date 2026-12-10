@@ -23,6 +23,7 @@ export interface ObjectLaunchers {
     signal: AbortSignal | undefined,
     isCurrent: () => boolean,
   ): Promise<string>;
+  allDiff(signal: AbortSignal | undefined, isCurrent: () => boolean): Promise<string>;
   source(
     object: FooterObject,
     signal: AbortSignal | undefined,
@@ -98,6 +99,20 @@ export function createObjectLaunchers({
       if (!isCurrent()) return "";
       if (payload) nav.openDiff(payload);
       return "Diff SAP открыт.";
+    },
+
+    async allDiff(signal, isCurrent) {
+      const opened = await client.request("sap.local.allDiff", { workspaceId }, { signal });
+      if (!isCurrent()) return "";
+      const payload = await loadDiffSnapshotPayload(
+        client,
+        workspaceId,
+        { path: opened.path },
+        { signal },
+      ).catch(() => null);
+      if (!isCurrent()) return "";
+      if (payload) nav.openDiff(payload);
+      return "Сводный diff открыт.";
     },
 
     async source(object, signal, isCurrent) {

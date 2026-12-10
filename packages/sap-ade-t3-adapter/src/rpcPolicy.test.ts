@@ -14,15 +14,15 @@ import {
 } from "./rpcPolicy.ts";
 
 describe("SAP ADE RPC policy", () => {
-  it("covers exactly the 116 seam RPCs", () => {
-    expect(SAP_ADE_RPC_METHODS).toHaveLength(116);
-    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(116);
+  it("covers exactly the 117 seam RPCs", () => {
+    expect(SAP_ADE_RPC_METHODS).toHaveLength(117);
+    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(117);
   });
 
   it("splits the allowlist from the mutations with no overlap", () => {
     expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(43);
-    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(73);
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(116);
+    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(74);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(117);
     for (const method of SAP_ADE_READ_ONLY_RPC_METHODS) {
       expect(SAP_ADE_OPERATE_RPC_METHODS.has(method)).toBe(false);
       expect(isSapAdeRpcMethod(method)).toBe(true);
@@ -58,6 +58,7 @@ describe("SAP ADE RPC policy", () => {
       "sap.diff.reject",
       "sap.attach",
       "sap.create",
+      "sap.local.allDiff",
       "sap.local.diff",
       "sap.local.objectDiff",
     ]) {
@@ -82,7 +83,7 @@ describe("SAP ADE RPC policy", () => {
     expect(classifySapAdeRpc("sap.policy.rejectRelaxation")).toBe("operate");
   });
 
-  it("rejects methods outside the 116", () => {
+  it("rejects methods outside the 117", () => {
     expect(classifySapAdeRpc("sap.deleteEverything")).toBe("unknown");
     expect(classifySapAdeRpc("")).toBe("unknown");
     expect(isSapAdeRpcMethod("sap.context")).toBe(true);

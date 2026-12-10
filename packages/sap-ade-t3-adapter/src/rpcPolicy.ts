@@ -1,7 +1,7 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 
 /**
- * 116 seam RPCs (111 core + adapter-owned `readSnapshot`, `bindings.summary`,
+ * 117 seam RPCs (112 core + adapter-owned `readSnapshot`, `bindings.summary`,
  * `projectSettings.{get,set}`, `taskClose.postToJira`), classified before core dispatch.
  */
 export const SAP_ADE_RPC_METHODS = [
@@ -36,6 +36,7 @@ export const SAP_ADE_RPC_METHODS = [
   "sap.history.compare",
   "sap.history.export",
   "sap.history.list",
+  "sap.local.allDiff",
   "sap.local.diff",
   "sap.local.format",
   "sap.local.list",
@@ -185,7 +186,7 @@ export type SapAdeRpcAccess = "read-only" | "operate";
 
 export const SAP_ADE_REQUIRED_OPERATE_SCOPE = AuthOrchestrationOperateScope;
 
-/** `unknown` is a method outside the 116; the HTTP seam answers it with 404. */
+/** `unknown` is a method outside the 117; the HTTP seam answers it with 404. */
 export function classifySapAdeRpc(method: string): SapAdeRpcAccess | "unknown" {
   if (SAP_ADE_READ_ONLY_RPC_METHODS.has(method)) return "read-only";
   if (SAP_ADE_OPERATE_RPC_METHODS.has(method)) return "operate";
