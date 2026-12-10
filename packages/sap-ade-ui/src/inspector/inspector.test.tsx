@@ -53,13 +53,16 @@ import { WhereUsedPane, whereUsedEntryLabel } from "./WhereUsedPane";
 import { useSapStore } from "../core/sapStore";
 import {
   clearSapViewHydrationCache,
+  consumeHydrationViewOpenPending,
   describeDumpView,
   describeDumpsListView,
   hydrateSapViewDescriptor,
+  markHydrationViewOpenPending,
   parseSapViewKey,
   parseSapViewSurfaceId,
   restoreSapViewFromDescriptor,
 } from "../core/sapViews";
+import { applySapViewOpenedEvent } from "../shell/SapRightPanel";
 import { SapViewSurfacePane } from "../shell/SapViewSurfacePane";
 import { buildFallbackDumpMarkdown, resolveDumpFrameTarget } from "./SapDumpPane";
 
@@ -1949,5 +1952,115 @@ describe("inspector lane", () => {
     expect(hydratingWhereUsedHtml).toContain("CLAS");
     expect(hydratingWhereUsedHtml).toContain("Ищем использования ZCL_EXCEL в SAP…");
     expect(hydratingWhereUsedHtml).toContain('data-slot="sap-skeleton"');
+  });
+
+  it("Issue #35: background sap.view.opened hydration updates open views silently without stealing focus or resurrecting closed tabs", async () => {
+    clearSapViewHydrationCache();
+    const wsId = "ws-35-hydration-silent";
+    const store = useSapStore.getState();
+    const whereUsedDesc = parseSapViewKey("whereUsed:CLAS:ZCL_ORDER_SERVICE")!;
+    const tableDesc = parseSapViewKey("table:ZTAB_ORDERS")!;
+
+    // 1. Open shell whereUsed tab, then switch focus to another tab (dumpsList) before hydration finishes.
+    store.openSapView(wsId, {
+      kind: "inspector",
+      document: {
+        viewKind: "whereUsed",
+        objectType: "CLAS",
+        objectName: "ZCL_ORDER_SERVICE",
+      },
+    });
+    const dumpsView = store.openDumpsList(wsId);
+    expect(dumpsView).not.toBeNull();
+    expect(useSapStore.getState().byWorkspaceId[wsId]?.lastOpenedViewKey).toBe(dumpsView?.viewKey);
+
+    // Track focus-taking view-open notifications sent to the right-panel host.
+    const focusEvents: string[] = [];
+    const unsubscribe = store.subscribeViewOpen((event) => {
+      if (event.workspaceId === wsId) {
+        focusEvents.push(event.view.viewKey);
+      }
+    });
+
+    try {
+      // Simulate restoreSapViewFromDescriptor marking pending open and WS push arriving before HTTP resolves.
+      let resolveOpen!: (value: unknown) => void;
+      const client: SapApiClient = {
+        environmentId: "env-35",
+        getHealth: () => Promise.reject(new Error("unused")),
+        subscribeEvents: () => () => {},
+        request: (() =>
+          new Promise<unknown>((resolve) => {
+            resolveOpen = resolve;
+          })) as SapApiClient["request"],
+      };
+
+      const restoring = restoreSapViewFromDescriptor(client, wsId, whereUsedDesc);
+      const hydratedDoc = {
+        viewKind: "whereUsed",
+        objectType: "CLAS",
+        objectName: "ZCL_ORDER_SERVICE",
+        whereUsed: {
+          hits: [{ objectType: "PROG", objectName: "ZREP_ORDER_LIST", snippets: [] }],
+        },
+      };
+
+      // WS sap.view.opened arrives while user is viewing dumpsList -> must update silently without stealing focus.
+      applySapViewOpenedEvent(useSapStore.getState(), wsId, {
+        viewKind: "inspector",
+        viewId: "v-wu-1",
+        document: hydratedDoc,
+      });
+
+      expect(focusEvents).toEqual([]);
+      const updatedView =
+        useSapStore.getState().byWorkspaceId[wsId]?.openViews[whereUsedDesc.viewKey];
+      expect(updatedView?.kind).toBe("inspector");
+      if (updatedView?.kind === "inspector") {
+        expect(updatedView.document.whereUsed?.hits).toHaveLength(1);
+      }
+
+      // Duplicate WS subscriber (e.g. web shell + SapRightPanel) also suppresses the same broadcast.
+      expect(consumeHydrationViewOpenPending(wsId, whereUsedDesc.viewKey)).toBe(true);
+      applySapViewOpenedEvent(useSapStore.getState(), wsId, {
+        viewKind: "inspector",
+        viewId: "v-wu-1",
+        document: hydratedDoc,
+      });
+      expect(focusEvents).toEqual([]);
+
+      resolveOpen({ viewId: "v-wu-1", document: hydratedDoc });
+      await restoring;
+
+      // 2. If user closes a hydrating tab before sap.view.opened arrives, it must NOT be resurrected.
+      markHydrationViewOpenPending(wsId, tableDesc.viewKey);
+      expect(
+        useSapStore.getState().byWorkspaceId[wsId]?.openViews[tableDesc.viewKey],
+      ).toBeUndefined();
+      applySapViewOpenedEvent(useSapStore.getState(), wsId, {
+        viewKind: "table",
+        viewId: "v-tbl-1",
+        document: { tableName: "ZTAB_ORDERS", rows: [] },
+      });
+      expect(
+        useSapStore.getState().byWorkspaceId[wsId]?.openViews[tableDesc.viewKey],
+      ).toBeUndefined();
+      expect(focusEvents).toEqual([]);
+
+      // 3. Explicit (non-hydrating) sap.view.opened still opens and focuses normally.
+      const otherTableDesc = parseSapViewKey("table:ZSTR_ORDER_ITEM")!;
+      applySapViewOpenedEvent(useSapStore.getState(), wsId, {
+        viewKind: "table",
+        viewId: "v-tbl-2",
+        document: { tableName: "ZSTR_ORDER_ITEM", rows: [] },
+      });
+      expect(
+        useSapStore.getState().byWorkspaceId[wsId]?.openViews[otherTableDesc.viewKey],
+      ).toBeDefined();
+      expect(focusEvents).toEqual([otherTableDesc.viewKey]);
+    } finally {
+      unsubscribe();
+      clearSapViewHydrationCache();
+    }
   });
 });

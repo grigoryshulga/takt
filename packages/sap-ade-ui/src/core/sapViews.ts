@@ -511,9 +511,113 @@ function shouldRethrowOpenInspectorError(error: unknown, signal?: AbortSignal): 
 }
 
 const inFlightViewHydrations = new Map<string, Promise<SapOpenViewInput>>();
+const HYDRATION_VIEW_OPEN_SUPPRESS_TTL_MS = 10_000;
+const HYDRATION_VIEW_OPEN_POST_SETTLE_MS = 2_000;
+const pendingHydrationViewOpens = new Map<
+  string,
+  { inFlight: number; suppressUntil: number; timer: ReturnType<typeof setTimeout> | null }
+>();
+
+function hydrationViewOpenKey(workspaceId: string, viewKey: string): string {
+  return `${workspaceId}\u0000${viewKey}`;
+}
+
+function scheduleHydrationViewOpenCleanup(
+  workspaceId: string,
+  viewKey: string,
+  delayMs: number,
+): void {
+  const key = hydrationViewOpenKey(workspaceId, viewKey);
+  const entry = pendingHydrationViewOpens.get(key);
+  if (!entry) return;
+  if (entry.timer) clearTimeout(entry.timer);
+  entry.suppressUntil = Math.max(entry.suppressUntil, Date.now() + delayMs);
+  entry.timer = setTimeout(() => {
+    const current = pendingHydrationViewOpens.get(key);
+    if (current === entry && current.inFlight <= 0 && Date.now() >= current.suppressUntil) {
+      pendingHydrationViewOpens.delete(key);
+    }
+  }, delayMs);
+}
+
+export function markHydrationViewOpenPending(
+  workspaceId: string,
+  viewKey: string,
+  opts?: { readonly scheduleExpiry?: boolean | undefined },
+): void {
+  const key = hydrationViewOpenKey(workspaceId, viewKey);
+  const existing = pendingHydrationViewOpens.get(key);
+  if (existing) {
+    existing.inFlight += 1;
+    if (opts?.scheduleExpiry !== false) {
+      existing.inFlight -= 1;
+      scheduleHydrationViewOpenCleanup(workspaceId, viewKey, HYDRATION_VIEW_OPEN_SUPPRESS_TTL_MS);
+    }
+    return;
+  }
+  const entry = {
+    inFlight: opts?.scheduleExpiry === false ? 1 : 0,
+    suppressUntil:
+      opts?.scheduleExpiry === false ? 0 : Date.now() + HYDRATION_VIEW_OPEN_SUPPRESS_TTL_MS,
+    timer: null as ReturnType<typeof setTimeout> | null,
+  };
+  pendingHydrationViewOpens.set(key, entry);
+  if (opts?.scheduleExpiry !== false) {
+    scheduleHydrationViewOpenCleanup(workspaceId, viewKey, HYDRATION_VIEW_OPEN_SUPPRESS_TTL_MS);
+  }
+}
+
+export function isHydrationViewOpenPending(workspaceId: string, viewKey: string): boolean {
+  const key = hydrationViewOpenKey(workspaceId, viewKey);
+  const existing = pendingHydrationViewOpens.get(key);
+  if (!existing) return false;
+  if (existing.inFlight > 0) return true;
+  if (Date.now() < existing.suppressUntil) return true;
+  if (existing.timer) clearTimeout(existing.timer);
+  pendingHydrationViewOpens.delete(key);
+  return false;
+}
+
+export function consumeHydrationViewOpenPending(workspaceId: string, viewKey: string): boolean {
+  const key = hydrationViewOpenKey(workspaceId, viewKey);
+  const existing = pendingHydrationViewOpens.get(key);
+  if (!existing) return false;
+  const active = existing.inFlight > 0 || Date.now() < existing.suppressUntil;
+  if (!active) {
+    if (existing.timer) clearTimeout(existing.timer);
+    pendingHydrationViewOpens.delete(key);
+    return false;
+  }
+  // Keep a brief grace window when inFlight is already 0 so duplicate WS subscribers
+  // (SapRightPanel + web shell) both suppress the same broadcast without stealing focus.
+  if (existing.inFlight <= 0) {
+    existing.suppressUntil = Math.min(existing.suppressUntil, Date.now() + 250);
+  }
+  return true;
+}
+
+function trackHydrationViewOpen<T>(
+  workspaceId: string,
+  viewKey: string,
+  request: () => Promise<T>,
+): Promise<T> {
+  markHydrationViewOpenPending(workspaceId, viewKey, { scheduleExpiry: false });
+  return request().finally(() => {
+    const key = hydrationViewOpenKey(workspaceId, viewKey);
+    const entry = pendingHydrationViewOpens.get(key);
+    if (entry) {
+      entry.inFlight = Math.max(0, entry.inFlight - 1);
+      scheduleHydrationViewOpenCleanup(workspaceId, viewKey, HYDRATION_VIEW_OPEN_POST_SETTLE_MS);
+    }
+  });
+}
 
 export function clearSapViewHydrationCache(): void {
   inFlightViewHydrations.clear();
+  for (const entry of pendingHydrationViewOpens.values()) {
+    if (entry.timer) clearTimeout(entry.timer);
+  }
+  pendingHydrationViewOpens.clear();
 }
 
 export function hydrateSapViewDescriptor(
@@ -572,16 +676,18 @@ export async function restoreSapViewFromDescriptor(
       };
 
     case "table": {
-      const opened = await client.request(
-        "sap.view.openTable",
-        {
-          workspaceId,
-          name: descriptor.tableName,
-          mode: "data",
-          maxRows: 100,
-          ...(descriptor.profileId ? { profileId: descriptor.profileId } : {}),
-        },
-        { signal, timeoutMs: 60_000, caller },
+      const opened = await trackHydrationViewOpen(workspaceId, descriptor.viewKey, () =>
+        client.request(
+          "sap.view.openTable",
+          {
+            workspaceId,
+            name: descriptor.tableName,
+            mode: "data",
+            maxRows: 100,
+            ...(descriptor.profileId ? { profileId: descriptor.profileId } : {}),
+          },
+          { signal, timeoutMs: 60_000, caller },
+        ),
       );
       if (isTableRecord(opened.document)) {
         const normalized = normalizeTableDocument(opened.document, opened.viewId);
@@ -607,15 +713,17 @@ export async function restoreSapViewFromDescriptor(
     case "class": {
       if (!descriptor.profileId) {
         try {
-          const opened = await client.request(
-            "sap.view.openInspector",
-            {
-              workspaceId,
-              kind: "class",
-              name: descriptor.objectName,
-              objectType: descriptor.objectType,
-            },
-            { signal, timeoutMs: 60_000, caller },
+          const opened = await trackHydrationViewOpen(workspaceId, descriptor.viewKey, () =>
+            client.request(
+              "sap.view.openInspector",
+              {
+                workspaceId,
+                kind: "class",
+                name: descriptor.objectName,
+                objectType: descriptor.objectType,
+              },
+              { signal, timeoutMs: 60_000, caller },
+            ),
           );
           if (isInspectorRecord(opened.document)) {
             return {
@@ -651,15 +759,17 @@ export async function restoreSapViewFromDescriptor(
     case "whereUsed": {
       if (!descriptor.profileId) {
         try {
-          const opened = await client.request(
-            "sap.view.openInspector",
-            {
-              workspaceId,
-              kind: "whereUsed",
-              name: descriptor.objectName,
-              ...(descriptor.objectType ? { objectType: descriptor.objectType } : {}),
-            },
-            { signal, timeoutMs: 90_000, caller },
+          const opened = await trackHydrationViewOpen(workspaceId, descriptor.viewKey, () =>
+            client.request(
+              "sap.view.openInspector",
+              {
+                workspaceId,
+                kind: "whereUsed",
+                name: descriptor.objectName,
+                ...(descriptor.objectType ? { objectType: descriptor.objectType } : {}),
+              },
+              { signal, timeoutMs: 90_000, caller },
+            ),
           );
           if (isInspectorRecord(opened.document)) {
             return {
@@ -728,15 +838,17 @@ export async function restoreSapViewFromDescriptor(
 
     case "fm": {
       try {
-        const opened = await client.request(
-          "sap.view.openInspector",
-          {
-            workspaceId,
-            kind: "fm",
-            name: descriptor.functionName,
-            objectType: "FUNC",
-          },
-          { signal, timeoutMs: 90_000, caller },
+        const opened = await trackHydrationViewOpen(workspaceId, descriptor.viewKey, () =>
+          client.request(
+            "sap.view.openInspector",
+            {
+              workspaceId,
+              kind: "fm",
+              name: descriptor.functionName,
+              objectType: "FUNC",
+            },
+            { signal, timeoutMs: 90_000, caller },
+          ),
         );
         if (isInspectorRecord(opened.document)) {
           return {
@@ -764,15 +876,17 @@ export async function restoreSapViewFromDescriptor(
 
     case "unit": {
       try {
-        const opened = await client.request(
-          "sap.view.openInspector",
-          {
-            workspaceId,
-            kind: "unit",
-            name: descriptor.objectName,
-            objectType: normalizeUnitObjectType(descriptor.objectType),
-          },
-          { signal, timeoutMs: 120_000, caller },
+        const opened = await trackHydrationViewOpen(workspaceId, descriptor.viewKey, () =>
+          client.request(
+            "sap.view.openInspector",
+            {
+              workspaceId,
+              kind: "unit",
+              name: descriptor.objectName,
+              objectType: normalizeUnitObjectType(descriptor.objectType),
+            },
+            { signal, timeoutMs: 120_000, caller },
+          ),
         );
         if (isInspectorRecord(opened.document)) {
           return {
