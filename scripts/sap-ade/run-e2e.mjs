@@ -2,6 +2,7 @@
 // Runs the SAP ADE end-to-end scenarios against the real compiled Go sidecar.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 import * as NodeURL from "node:url";
@@ -12,6 +13,8 @@ const REPO_ROOT = NodePath.resolve(
 );
 const SCRIPTS_DIR = NodePath.join(REPO_ROOT, "scripts");
 const DEFAULT_MAX_WORKERS = 3;
+const LOW_CPU_MAX_WORKERS = 2;
+const LOW_CPU_CORE_THRESHOLD = 3;
 
 const VALUE_FLAGS = new Set([
   "--config",
@@ -70,7 +73,12 @@ function parsePositiveInt(raw) {
   return Number.parseInt(trimmed, 10);
 }
 
-export function buildSapAdeE2eArgs(rawArgv = [], env = {}, discoveredSpecs = []) {
+export function buildSapAdeE2eArgs(
+  rawArgv = [],
+  env = {},
+  discoveredSpecs = [],
+  availableParallelism = NodeOS.availableParallelism(),
+) {
   const forwardedArgs = rawArgv[0] === "--" ? rawArgv.slice(1) : [...rawArgv];
 
   let hasTarget = false;
@@ -108,8 +116,10 @@ export function buildSapAdeE2eArgs(rawArgv = [], env = {}, discoveredSpecs = [])
   const hasExplicitSpecs = positionalSpecs.length > 0;
   const selectedSpecs = hasExplicitSpecs ? positionalSpecs : [...discoveredSpecs];
   const envWorkers = parsePositiveInt(env.SAP_ADE_E2E_WORKERS);
+  const maxDefaultWorkers =
+    availableParallelism <= LOW_CPU_CORE_THRESHOLD ? LOW_CPU_MAX_WORKERS : DEFAULT_MAX_WORKERS;
   const defaultWorkers =
-    envWorkers ?? Math.max(1, Math.min(selectedSpecs.length, DEFAULT_MAX_WORKERS));
+    envWorkers ?? Math.max(1, Math.min(selectedSpecs.length, maxDefaultWorkers));
 
   const defaultFlags = [
     ...(hasTarget ? [] : ["--target", "web"]),

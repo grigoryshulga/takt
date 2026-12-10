@@ -1,5 +1,7 @@
-// @effect-diagnostics globalFetch:off -- Browser-side fetch inside browser.evaluate runs in Chromium with session cookies.
+// @effect-diagnostics globalFetch:off nodeBuiltinImport:off -- Browser-side fetch inside browser.evaluate runs in Chromium with session cookies; node:crypto generates unique profile labels per attempt.
+import * as NodeCrypto from "node:crypto";
 import type { Browser } from "@e2e-dev/web";
+import { CommandId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { expect, type JsonValue, type TestFixtures } from "e2e";
 import * as Effect from "effect/Effect";
@@ -11,7 +13,7 @@ import * as Schema from "effect/Schema";
 import { T3_HOME } from "../e2e.config.ts";
 import { MOCK_CLASS_SOURCE, type SapMockServer } from "./sap-ade-mock-server.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise } from "./t3.ts";
+import { makeState, rpcClient, runPromise } from "./t3.ts";
 
 export type JsonObject = { readonly [key: string]: JsonValue };
 
@@ -33,6 +35,36 @@ export async function assertGoSidecarEngine(): Promise<void> {
   );
   expect(engineMode === "" || engineMode === "go").toBe(true);
 }
+
+export const createProjectThread = (projectPath: string, title: string, baseUrl: string) =>
+  runPromise(
+    Effect.flatMap(rpcClient(T3_HOME, baseUrl), (client) =>
+      Effect.gen(function* () {
+        const { projects } = yield* client["orchestration.getArchivedShellSnapshot"]({});
+        const projectId = projects.find((entry) => entry.workspaceRoot === projectPath)?.id;
+        if (!projectId) {
+          throw new Error(`Scenario project not found for workspaceRoot: ${projectPath}`);
+        }
+        const suffix = NodeCrypto.randomUUID();
+        const threadId = ThreadId.make(`scenario:sap-ade:${suffix}`);
+        yield* client["orchestration.dispatchCommand"]({
+          type: "thread.create",
+          commandId: CommandId.make(`scenario:sap-ade:create:${suffix}`),
+          threadId,
+          projectId,
+          title,
+          createdBy: "user",
+          creationSource: "web",
+          modelSelection: { instanceId: ProviderInstanceId.make("devReplay"), model: "showcase" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: "main",
+          worktreePath: null,
+        });
+        return { threadId, worktreePath: projectPath };
+      }),
+    ).pipe(Effect.scoped),
+  );
 
 export const createWorktreeThread = (project: string, title: string) =>
   runPromise(
@@ -162,12 +194,15 @@ interface SettingsSnapshotShape {
   readonly profiles: ReadonlyArray<{ readonly id: string; readonly label?: string }>;
 }
 
-export async function seedSapProfile(sapRpc: SapRpcFn, sapMock: SapMockServer): Promise<string> {
+export async function seedSapProfile(
+  sapRpc: SapRpcFn,
+  sapMock: SapMockServer,
+): Promise<{ readonly profileId: string; readonly profileLabel: string }> {
   const caller: JsonObject = { surface: "settings", contributionId: "sap" };
+  const profileLabel = `${sapMock.label} #${NodeCrypto.randomUUID().slice(0, 6)}`;
   let lastError: unknown;
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const snapshot = await sapRpc<SettingsSnapshotShape>("sap.settings", {}, caller);
-    const existing = snapshot.profiles.find((p) => p.label === sapMock.label);
     try {
       const saved = await sapRpc<SettingsSnapshotShape>(
         "sap.settingsSaveProfile",
@@ -175,8 +210,7 @@ export async function seedSapProfile(sapRpc: SapRpcFn, sapMock: SapMockServer): 
           revision: snapshot.revision,
           verify: true,
           profile: {
-            ...(existing ? { id: existing.id } : {}),
-            label: sapMock.label,
+            label: profileLabel,
             system: sapMock.systemId,
             client: sapMock.client,
             baseUrl: sapMock.baseUrl,
@@ -185,13 +219,11 @@ export async function seedSapProfile(sapRpc: SapRpcFn, sapMock: SapMockServer): 
         },
         caller,
       );
-      const matched =
-        (existing ? saved.profiles.find((p) => p.id === existing.id) : undefined) ??
-        saved.profiles.find((p) => p.label === sapMock.label);
+      const matched = saved.profiles.find((p) => p.label === profileLabel);
       if (!matched?.id) {
-        throw new Error(`Saved SAP profile "${sapMock.label}" not returned in snapshot`);
+        throw new Error(`Saved SAP profile "${profileLabel}" not returned in snapshot`);
       }
-      return matched.id;
+      return { profileId: matched.id, profileLabel };
     } catch (cause) {
       lastError = cause;
       if (!isRevisionConflictError(cause)) throw cause;
@@ -199,7 +231,7 @@ export async function seedSapProfile(sapRpc: SapRpcFn, sapMock: SapMockServer): 
   }
   throw lastError instanceof Error
     ? lastError
-    : new Error(`Failed to save SAP profile "${sapMock.label}" after revision retries`);
+    : new Error(`Failed to save SAP profile "${profileLabel}" after revision retries`);
 }
 
 export async function attachThreadWorktreeToProfile(
@@ -224,10 +256,14 @@ export async function seedSapProfileAndAttachThread(
   sapRpc: SapRpcFn,
   sapMock: SapMockServer,
   thread: { readonly threadId: string; readonly worktreePath: string },
-): Promise<{ readonly profileId: string; readonly workspaceId: string }> {
-  const savedProfileId = await seedSapProfile(sapRpc, sapMock);
-  const workspaceId = await attachThreadWorktreeToProfile(sapRpc, thread, savedProfileId);
-  return { profileId: savedProfileId, workspaceId };
+): Promise<{
+  readonly profileId: string;
+  readonly profileLabel: string;
+  readonly workspaceId: string;
+}> {
+  const { profileId, profileLabel } = await seedSapProfile(sapRpc, sapMock);
+  const workspaceId = await attachThreadWorktreeToProfile(sapRpc, thread, profileId);
+  return { profileId, profileLabel, workspaceId };
 }
 
 export async function cleanupSapProfile(
@@ -270,7 +306,7 @@ export function createSapUiHelpers(browser: Browser, screen: TestFixtures["scree
       return;
     }
     const toggleBtn = screen.getByRole("button", "Toggle right panel");
-    await expect(toggleBtn).toBeVisible({ timeout: 45_000 });
+    await expect(toggleBtn).toBeVisible({ timeout: 90_000 });
     await toggleBtn.tap();
     const openSurface = browser.locator('[aria-label="Open a surface"]');
     if ((await openSurface.count()) > 0) {
@@ -278,7 +314,7 @@ export function createSapUiHelpers(browser: Browser, screen: TestFixtures["scree
     } else if ((await sapTabs.count()) === 0) {
       await screen.getByRole("button", "SAP", { exact: true }).first().tap();
     }
-    await expect(sapTabs).toBeVisible({ timeout: 45_000 });
+    await expect(sapTabs).toBeVisible({ timeout: 60_000 });
   };
 
   const switchToSapTab = async () => {

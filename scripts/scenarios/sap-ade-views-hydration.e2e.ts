@@ -5,8 +5,8 @@ import {
   cleanupSapProfile,
   commitFileInRepo,
   createBrowserSapRpc,
+  createProjectThread,
   createSapUiHelpers,
-  createWorktreeThread,
   LOCAL_MODIFIED_CLASS_SOURCE,
   seedSapProfileAndAttachThread,
 } from "./sap-ade-e2e-helpers.ts";
@@ -36,6 +36,7 @@ test(
       assertNoRawSapJsonTab,
     } = createSapUiHelpers(browser, screen);
     let savedProfileId: string | undefined;
+    let savedProfileLabel: string | undefined;
     const collectedErrors: string[] = [];
 
     const installErrorCollector = async () => {
@@ -104,12 +105,13 @@ test(
         "Update ZCL_ORDER_SERVICE order number",
       );
 
-      const thread = await createWorktreeThread(projectPath, "Orders SAP Views");
+      const thread = await createProjectThread(projectPath, "Orders SAP Views", app.baseUrl ?? "");
       await t3.open(thread);
       await installErrorCollector();
 
       const attached = await seedSapProfileAndAttachThread(sapRpc, sapMock, thread);
       savedProfileId = attached.profileId;
+      savedProfileLabel = attached.profileLabel;
 
       // 1. Open SAP panel -> Repository -> search Z*.
       await openSapPanel();
@@ -245,7 +247,10 @@ test(
         true,
       );
     } finally {
-      await cleanupSapProfile(sapRpc, { id: savedProfileId, label: sapMock.label });
+      await cleanupSapProfile(sapRpc, {
+        id: savedProfileId,
+        label: savedProfileLabel ?? sapMock.label,
+      });
       await sapMock.close();
     }
   },

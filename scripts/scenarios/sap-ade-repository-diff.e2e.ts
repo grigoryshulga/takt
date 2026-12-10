@@ -4,8 +4,8 @@ import {
   assertGoSidecarEngine,
   cleanupSapProfile,
   createBrowserSapRpc,
+  createProjectThread,
   createSapUiHelpers,
-  createWorktreeThread,
   LOCAL_MODIFIED_CLASS_SOURCE,
   seedSapProfileAndAttachThread,
 } from "./sap-ade-e2e-helpers.ts";
@@ -23,17 +23,23 @@ test(
     const { openSapPanel, switchToSapTab, openObjectAction, assertNoRawSapJsonTab } =
       createSapUiHelpers(browser, screen);
     let savedProfileId: string | undefined;
+    let savedProfileLabel: string | undefined;
 
     try {
       const projectPath = await t3.project("sap-orders-repo", {
         "src/zcl_order_service.clas.abap": LOCAL_MODIFIED_CLASS_SOURCE,
       });
 
-      const thread = await createWorktreeThread(projectPath, "Orders SAP Repository");
+      const thread = await createProjectThread(
+        projectPath,
+        "Orders SAP Repository",
+        app.baseUrl ?? "",
+      );
       await t3.open(thread);
 
       const attached = await seedSapProfileAndAttachThread(sapRpc, sapMock, thread);
       savedProfileId = attached.profileId;
+      savedProfileLabel = attached.profileLabel;
 
       await openSapPanel();
       await browser.locator('[aria-label="Разделы SAP"]').getByRole("tab", "Репозиторий").tap();
@@ -99,7 +105,10 @@ test(
         true,
       );
     } finally {
-      await cleanupSapProfile(sapRpc, { id: savedProfileId, label: sapMock.label });
+      await cleanupSapProfile(sapRpc, {
+        id: savedProfileId,
+        label: savedProfileLabel ?? sapMock.label,
+      });
       await sapMock.close();
     }
   },
