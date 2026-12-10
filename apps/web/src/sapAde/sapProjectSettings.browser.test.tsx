@@ -147,9 +147,9 @@ describe("SapProjectSettingsCard", () => {
           credentialMode: "stored",
         },
         {
-          id: "prof-qas-200",
-          label: "ERP QAS",
-          system: "QAS",
+          id: "prof-test-200",
+          label: "ERP TEST",
+          system: "TEST",
           client: "200",
           baseUrl: "https://sap.example",
           git: null,

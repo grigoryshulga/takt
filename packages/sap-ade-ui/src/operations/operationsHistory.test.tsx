@@ -65,7 +65,7 @@ const samplePolicyStatus: EnvPolicyStatus = {
         destructive: "confirm",
         operations: {},
       },
-      QAS: {
+      TEST: {
         read: "allow",
         dryRun: "allow",
         local: "allow",
@@ -133,6 +133,41 @@ describe("operations history and monotonic policy UI", () => {
     expect(html).toContain("deny → confirm");
     expect(html).toContain("Подтвердить ослабление");
     expect(html).toContain("Отклонить");
+  });
+
+  it("normalizes legacy QAS audit events and policy.status payloads to TEST", () => {
+    const legacyEvent = { ...sampleEvent, env: "QAS" } as unknown as AuditEvent;
+    const rowHtml = renderToStaticMarkup(
+      <ul>
+        <AuditEventRow event={legacyEvent} />
+      </ul>,
+    );
+    expect(rowHtml).toContain("TEST");
+    expect(rowHtml).not.toContain("QAS");
+
+    const legacyPolicy = {
+      ...samplePolicyStatus,
+      env: "QAS",
+      effectivePolicy: {
+        schemaVersion: 1,
+        environments: {
+          DEV: samplePolicyStatus.effectivePolicy.environments.DEV,
+          QAS: samplePolicyStatus.effectivePolicy.environments.TEST,
+          PRD: samplePolicyStatus.effectivePolicy.environments.PRD,
+        },
+      },
+      pendingRelaxations: [{ ...sampleRelaxation, env: "QAS" }],
+    } as unknown as EnvPolicyStatus;
+    const policyHtml = renderToStaticMarkup(
+      <PolicyStatusCard
+        busy={false}
+        onApprove={() => {}}
+        onReject={() => {}}
+        status={legacyPolicy}
+      />,
+    );
+    expect(policyHtml).toContain("TEST");
+    expect(policyHtml).not.toContain("QAS");
   });
 
   it("supports sap.audit.list, sap.operations.dryRun, and sap.policy.* RPC contracts on SapApiClient", async () => {

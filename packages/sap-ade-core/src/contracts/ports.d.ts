@@ -24,7 +24,7 @@ export interface FocusedWorkspaceContext {
   readonly hostId?: "local" | string;
 }
 
-export type SapEnvironment = "DEV" | "QAS" | "PRD";
+export type SapEnvironment = "DEV" | "TEST" | "PRD";
 
 export type EnvPolicyDecision = "allow" | "confirm" | "deny";
 

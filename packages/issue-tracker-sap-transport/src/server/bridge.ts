@@ -5,7 +5,7 @@ import type { IssueLink } from "@t3tools/source-control-core/shared/definition";
 export const SAP_TRANSPORT_TRACKER_KIND = IssueTrackerKind.make("sap-transport");
 export const SAP_TRANSPORT_TRACKER_HOST = "sap-transport.local";
 
-export type SapTransportEnvTier = "DEV" | "QAS" | "PRD";
+export type SapTransportEnvTier = "DEV" | "TEST" | "PRD";
 
 export interface SapTransportTrackerScope {
   readonly scope: string;

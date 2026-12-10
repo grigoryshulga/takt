@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 import {
   classifySapEnvironmentTone,
   collectSapBindingsSummary,
+  normalizeSapBindingsSummaryMap,
+  normalizeSapEnvironmentTone,
   transportMetaKey,
 } from "./bindingsSummary.ts";
 import { createSapAdeSettingsPort } from "./ports/settingsJson.ts";
@@ -32,12 +34,25 @@ afterEach(() => {
 });
 
 describe("SAP ADE batch bindings summary", () => {
-  it("classifies dev, qas, and prd environment tones", () => {
+  it("classifies dev, test, and prd environment tones and normalizes legacy qas", () => {
     expect(classifySapEnvironmentTone({ system: "DEV", label: "Development" })).toBe("dev");
-    expect(classifySapEnvironmentTone({ system: "QAS", label: "Quality" })).toBe("qas");
-    expect(classifySapEnvironmentTone({ system: "S4T", label: "Тест стенд" })).toBe("qas");
+    expect(classifySapEnvironmentTone({ system: "QAS", label: "Quality" })).toBe("test");
+    expect(classifySapEnvironmentTone({ system: "S4T", label: "Тест стенд" })).toBe("test");
     expect(classifySapEnvironmentTone({ system: "PRD", label: "Production" })).toBe("prd");
     expect(classifySapEnvironmentTone({ system: "S4P", label: "Боевой прод" })).toBe("prd");
+
+    expect(normalizeSapEnvironmentTone("qas")).toBe("test");
+    expect(normalizeSapEnvironmentTone("TEST")).toBe("test");
+    expect(normalizeSapEnvironmentTone("prd")).toBe("prd");
+    expect(
+      normalizeSapBindingsSummaryMap({
+        "/wt/legacy": { workspaceId: "ws-1", environmentTone: "qas" },
+        "/wt/dev": { workspaceId: "ws-2", environmentTone: "dev" },
+      }),
+    ).toEqual({
+      "/wt/legacy": { workspaceId: "ws-1", environmentTone: "test" },
+      "/wt/dev": { workspaceId: "ws-2", environmentTone: "dev" },
+    });
   });
 
   it("aggregates bindings locally in under 10ms, computes collisions, and strips secrets", async () => {

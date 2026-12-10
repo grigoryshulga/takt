@@ -34,7 +34,7 @@ export interface CollectSapBindingsSummaryDeps {
 }
 
 const PRD_PATTERN = /(?:^|[\s\-_./])(prd|prod|production|прод)(?:$|[\s\-_./])/i;
-const QAS_PATTERN =
+const TEST_PATTERN =
   /(?:^|[\s\-_./])(qas|qa|qual|test|stg|staging|uat|preprod|тест)(?:$|[\s\-_./])/i;
 const PRD_HINT_PATTERN = /(?:prod|production|прод|live|боевой)/i;
 
@@ -62,6 +62,32 @@ const normalizeBaseUrl = (value: unknown): string => {
   }
 };
 
+export function normalizeSapEnvironmentTone(value: unknown): SapEnvironmentTone {
+  if (typeof value !== "string") return "dev";
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "prd" || normalized === "prod") return "prd";
+  if (normalized === "test" || normalized === "qas") return "test";
+  return "dev";
+}
+
+export function normalizeSapBindingsSummaryMap(data: unknown): unknown {
+  if (!isPlainRecord(data)) return data;
+  let changed = false;
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(data)) {
+    if (isPlainRecord(entry) && typeof entry.environmentTone === "string") {
+      const normalizedTone = normalizeSapEnvironmentTone(entry.environmentTone);
+      if (normalizedTone !== entry.environmentTone) {
+        out[key] = { ...entry, environmentTone: normalizedTone };
+        changed = true;
+        continue;
+      }
+    }
+    out[key] = entry;
+  }
+  return changed ? out : data;
+}
+
 export function classifySapEnvironmentTone(profile: {
   readonly label?: unknown;
   readonly name?: unknown;
@@ -76,7 +102,7 @@ export function classifySapEnvironmentTone(profile: {
 
   if (PRD_PATTERN.test(combined)) return "prd";
   if (/^[A-Z0-9]{2}P$/i.test(system) && PRD_HINT_PATTERN.test(combined)) return "prd";
-  if (QAS_PATTERN.test(combined)) return "qas";
+  if (TEST_PATTERN.test(combined)) return "test";
   return "dev";
 }
 

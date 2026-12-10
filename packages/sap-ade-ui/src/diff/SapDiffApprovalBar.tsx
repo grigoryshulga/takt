@@ -10,7 +10,7 @@ import {
   ShieldAlertIcon,
 } from "lucide-react";
 import { useState } from "react";
-import type { DiffApproval } from "../core/models";
+import { normalizeDiffEnvironmentTone, type DiffApproval } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
@@ -24,7 +24,7 @@ import type {
 
 const toneLabels: Readonly<Record<NonNullable<DiffApproval["environmentTone"]>, string>> = {
   dev: "DEV",
-  qas: "QAS",
+  test: "TEST",
   prd: "PRD",
   neutral: "SAP",
 };
@@ -92,7 +92,7 @@ export function SapDiffApprovalBar({
   nextApprovalCount = 0,
   nextApprovalBusy = false,
 }: SapDiffApprovalBarProps) {
-  const tone = approval?.environmentTone ?? "neutral";
+  const tone = normalizeDiffEnvironmentTone(approval?.environmentTone);
   const prd = tone === "prd";
   const destructive = prd || Boolean(approval?.destructiveWarning);
   const errorSignal = busy
@@ -178,7 +178,7 @@ export function SapDiffApprovalBar({
       <div className="flex min-w-0 flex-col gap-2.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {tone !== "neutral" ? (
-            <SapBadge size="sm" variant={prd ? "error" : tone === "qas" ? "warning" : "success"}>
+            <SapBadge size="sm" variant={prd ? "error" : tone === "test" ? "warning" : "success"}>
               {toneLabels[tone]}
             </SapBadge>
           ) : null}

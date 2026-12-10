@@ -28,14 +28,14 @@ const DEV_SCOPE: SapTransportTrackerScope = {
   writable: true,
 };
 
-const QAS_SCOPE: SapTransportTrackerScope = {
-  scope: "erp-qas-100",
-  profileId: "prof-erp-qas-100",
-  system: "ERP-QAS-100",
+const TEST_SCOPE: SapTransportTrackerScope = {
+  scope: "erp-test-100",
+  profileId: "prof-erp-test-100",
+  system: "ERP-TEST-100",
   client: "100",
-  label: "ERP QAS (100)",
+  label: "ERP TEST (100)",
   user: "GSHULGA",
-  env: "QAS",
+  env: "TEST",
   writable: false,
 };
 
@@ -56,7 +56,7 @@ function makeFakeBridge(
   return {
     getScopes: async () => ({
       configured: true,
-      scopes: [DEV_SCOPE, QAS_SCOPE, PRD_SCOPE],
+      scopes: [DEV_SCOPE, TEST_SCOPE, PRD_SCOPE],
     }),
     isReadOnlyMode: () => false,
     listTransports: async () => ({
@@ -85,7 +85,7 @@ const SAMPLE_DETAIL: SapTransportDetail = {
   requestType: "K",
   requestTypeLabel: "Workbench",
   owner: "GSHULGA",
-  targetSystem: "QAS",
+  targetSystem: "TEST",
   updatedAt: "2026-10-12T10:30:00.000Z",
   createdAt: "2026-10-10T08:00:00.000Z",
   tasks: [
@@ -118,7 +118,7 @@ const SAMPLE_DETAIL: SapTransportDetail = {
       },
       {
         system: "RQ0",
-        role: "QAS",
+        role: "TEST",
         status: "ok",
         maxRc: 0,
         lastImportedAt: "2026-10-12T10:15:00Z",
@@ -170,7 +170,7 @@ describe("SapTransportIssueTracker", () => {
         workspace: SAP_TRANSPORT_TRACKER_HOST,
         scopes: [
           { key: "erp-dev-100", name: "ERP DEV (100)" },
-          { key: "erp-qas-100", name: "ERP QAS (100)" },
+          { key: "erp-test-100", name: "ERP TEST (100)" },
           { key: "erp-prd-100", name: "ERP PRD (100)" },
         ],
       });
@@ -197,12 +197,12 @@ describe("SapTransportIssueTracker", () => {
                   requestType: "K",
                   requestTypeLabel: "Workbench",
                   owner: "GSHULGA",
-                  targetSystem: "QAS",
+                  targetSystem: "TEST",
                   createdAt: "2026-10-01T10:00:00Z",
                   updatedAt: "2026-10-05T12:00:00Z",
                   taskCount: 1,
                   objectCount: 2,
-                  stmsSummary: "QAS RC=0",
+                  stmsSummary: "TEST RC=0",
                 },
                 {
                   key: "RD0K9A4WAA",
@@ -258,7 +258,7 @@ describe("SapTransportIssueTracker", () => {
         labels: [
           { name: "Workbench", color: null },
           { name: "erp-dev-100", color: null },
-          { name: "STMS: QAS RC=0", color: null },
+          { name: "STMS: TEST RC=0", color: null },
         ],
       });
       expect(byUpdated.items[1]).toMatchObject({
@@ -307,7 +307,7 @@ describe("SapTransportIssueTracker", () => {
         expect(detail.labels.map((label) => label.name)).toEqual([
           "Workbench",
           "erp-dev-100",
-          "STMS: QAS RC=0",
+          "STMS: TEST RC=0",
         ]);
         expect(detail.body).toContain("- **Система:** `erp-dev-100`");
         expect(detail.body).toContain("- **Тип:** Workbench (K)");
@@ -318,7 +318,7 @@ describe("SapTransportIssueTracker", () => {
           "| `R3TR` | `CLAS` | `ZCL_ORDER_PRICING` | Order pricing \\| calculator |",
         );
         expect(detail.body).toContain("## История пролива (STMS)");
-        expect(detail.body).toContain("DEV (RC=0) -> QAS (RC=0) -> PRD (Pending)");
+        expect(detail.body).toContain("DEV (RC=0) -> TEST (RC=0) -> PRD (Pending)");
 
         currentDetail = {
           ...SAMPLE_DETAIL,
@@ -344,7 +344,7 @@ describe("SapTransportIssueTracker", () => {
       }),
   );
 
-  it.effect("creates transport in DEV and denies create on QAS, PRD, and read-only mode", () =>
+  it.effect("creates transport in DEV and denies create on TEST, PRD, and read-only mode", () =>
     Effect.gen(function* () {
       let readOnly = false;
       const createdInputs: Array<SapTransportCreateInput> = [];
@@ -381,23 +381,24 @@ describe("SapTransportIssueTracker", () => {
       });
       expect(createdInputs).toEqual([{ scope: "erp-dev-100", title: "New pricing calculation" }]);
 
-      const qasErr = yield* Effect.flip(
+      const testErr = yield* Effect.flip(
         api.create!({
           cwd: "/repo",
           host: SAP_TRANSPORT_TRACKER_HOST,
-          scope: "erp-qas-100",
-          title: "Should fail on QAS",
+          scope: "erp-test-100",
+          title: "Should fail on TEST",
           body: "",
           labels: [],
           assignees: [],
         }),
       );
-      expect(qasErr).toMatchObject({
+      expect(testErr).toMatchObject({
         tracker: SAP_TRANSPORT_TRACKER_KIND,
         operation: "create",
         reason: "failed",
       });
-      expect(qasErr.detail).toContain("DEV");
+      expect(testErr.detail).toContain("DEV");
+      expect(testErr.detail).toContain("TEST/PRD");
 
       const prdErr = yield* Effect.flip(
         api.create!({

@@ -7,9 +7,9 @@
   --sap-env-dev-fg: var(--success-foreground);
   --sap-env-dev-surface: color-mix(in srgb, var(--success) 10%, transparent);
 
-  --sap-env-qas: var(--warning);
-  --sap-env-qas-fg: var(--warning-foreground);
-  --sap-env-qas-surface: var(--warning-surface);
+  --sap-env-test: var(--warning);
+  --sap-env-test-fg: var(--warning-foreground);
+  --sap-env-test-surface: var(--warning-surface);
 
   --sap-env-prd: var(--error);
   --sap-env-prd-fg: var(--error-foreground);
@@ -22,10 +22,11 @@
   --sap-env-tone-surface: var(--sap-env-dev-surface);
 }
 
+[data-sap-env="test"],
 [data-sap-env="qas"] {
-  --sap-env-tone: var(--sap-env-qas);
-  --sap-env-tone-fg: var(--sap-env-qas-fg);
-  --sap-env-tone-surface: var(--sap-env-qas-surface);
+  --sap-env-tone: var(--sap-env-test);
+  --sap-env-tone-fg: var(--sap-env-test-fg);
+  --sap-env-tone-surface: var(--sap-env-test-surface);
 }
 
 [data-sap-env="prd"] {

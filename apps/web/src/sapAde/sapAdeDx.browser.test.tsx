@@ -1931,7 +1931,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     expect(screen.container.querySelector('[data-slot="sap-alert"]')).toBeNull();
   });
 
-  it("Issue #31: renders STMS DEV->QAS->PRD badge, expands import steps, caches 5 min, refreshes on demand, hides $TMP, and degrades gracefully on 404/unavailable", async () => {
+  it("Issue #31: renders STMS DEV->TEST->PRD badge, expands import steps, caches 5 min, refreshes on demand, hides $TMP, and degrades gracefully on 404/unavailable", async () => {
     const stmsCalls: Array<{ readonly transport: string; readonly refresh?: boolean }> = [];
     let prdFailed = false;
     using _env = createDxTestEnv((method, params) => {
@@ -2043,15 +2043,15 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
                 ],
               },
               {
-                system: "QAS",
-                role: "Тест",
+                system: "TEST",
+                role: "QAS",
                 status: "warning",
                 maxRc: 4,
                 lastImportedAt: "2026-12-10T09:30:00.000Z",
                 steps: [
                   {
                     step: "I",
-                    description: "Основной импорт в QAS",
+                    description: "Основной импорт в TEST",
                     rc: 4,
                     timestamp: "2026-12-10T09:30:00.000Z",
                   },
@@ -2111,7 +2111,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     ).toBe("STMS -");
     expect(screen.container.querySelector('[data-slot="sap-alert"]')).toBeNull();
 
-    // Verify per-system tones (DEV=ok, QAS=warning, PRD=pending)
+    // Verify per-system tones (DEV=ok, TEST=warning, PRD=pending)
     expect(
       screen.container
         .querySelector('[data-transport="RD0K931001"] [data-stms-system="DEV"]')
@@ -2119,7 +2119,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     ).toBe("ok");
     expect(
       screen.container
-        .querySelector('[data-transport="RD0K931001"] [data-stms-system="QAS"]')
+        .querySelector('[data-transport="RD0K931001"] [data-stms-system="TEST"]')
         ?.getAttribute("data-stms-tone"),
     ).toBe("warning");
     expect(
@@ -2135,8 +2135,9 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     await userEvent.click(stmsBtn);
     await vi.waitFor(() => {
       const details = screen.container.querySelector('[data-slot="sap-stms-details"]');
-      expect(details?.textContent).toContain("Основной импорт в QAS");
+      expect(details?.textContent).toContain("Основной импорт в TEST");
       expect(details?.textContent).toContain("RC=4");
+      expect(details?.textContent).not.toContain("QAS");
     });
 
     // Switching away and back hits 5-minute client cache (no extra RPC for RD0K931001)

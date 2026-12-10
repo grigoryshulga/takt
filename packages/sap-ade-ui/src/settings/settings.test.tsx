@@ -387,10 +387,10 @@ describe("project SAP settings state helpers", () => {
     expect(manualOff.autoAttachWorktrees).toBe(false);
 
     // Switching to another profile preserves explicit autoAttachWorktrees choice.
-    const switched = nextSettingsForProfileChange(manualOff, "prof-qas");
+    const switched = nextSettingsForProfileChange(manualOff, "prof-test");
     expect(switched).toEqual({
       isSapRepository: true,
-      defaultProfileId: "prof-qas",
+      defaultProfileId: "prof-test",
       autoAttachWorktrees: false,
     });
 
@@ -416,8 +416,8 @@ describe("project SAP settings state helpers", () => {
       },
       {
         id: "prof-unverified",
-        label: "ERP QAS",
-        system: "QAS",
+        label: "ERP TEST",
+        system: "TEST",
         client: "200",
         baseUrl: "https://sap.example",
         git: null,
@@ -429,6 +429,6 @@ describe("project SAP settings state helpers", () => {
     expect(isMissingDefaultSapProfile(profiles, "prof-deleted")).toBe(true);
     expect(isMissingDefaultSapProfile(profiles, null)).toBe(false);
     expect(formatSapProfileOptionLabel(profiles[0]!)).toBe("ERP DEV (DEV/100)");
-    expect(formatSapProfileOptionLabel(profiles[1]!)).toBe("ERP QAS (QAS/200) · не проверен");
+    expect(formatSapProfileOptionLabel(profiles[1]!)).toBe("ERP TEST (TEST/200) · не проверен");
   });
 });

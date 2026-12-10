@@ -34,7 +34,7 @@ import {
 
 const UNAUTHENTICATED_DETAIL = "Подключите профиль SAP в настройках SAP ADE.";
 const CREATE_FORBIDDEN_DETAIL =
-  "Создание транспортных запросов разрешено только в DEV-системах и запрещено на QAS/PRD и в режиме read-only.";
+  "Создание транспортных запросов разрешено только в DEV-системах и запрещено на TEST/PRD и в режиме read-only.";
 const FALLBACK_ISO = "1970-01-01T00:00:00.000Z";
 
 export const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
@@ -327,7 +327,7 @@ export function renderSapTransportMarkdown(scope: string, detail: SapTransportDe
 
 function isPolicyDeniedError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
-  return /ENV_POLICY_DENIED|read-only|только в DEV|QAS\/PRD/iu.test(message);
+  return /ENV_POLICY_DENIED|read-only|только в DEV|(?:TEST|QAS)\/PRD/iu.test(message);
 }
 
 function isNotFoundError(error: unknown): boolean {
