@@ -334,17 +334,17 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
             return (await response.json()) as Record<string, unknown>;
           };
 
-          // 1. tools/list in full profile returns all 26 Go tools with outputSchema
+          // 1. tools/list in full profile returns the Go sidecar's baseline tools (26 in v0.9.0, 27 in v0.10.0+) with outputSchema
           const fullList = (await postMcp({
             jsonrpc: "2.0",
             id: 1,
             method: "tools/list",
           })) as { readonly result: { readonly tools: ReadonlyArray<SapAdeAgentToolDefinition> } };
-          expect(fullList.result.tools).toHaveLength(SAP_ADE_AGENT_TOOLS.length);
-          expect(fullList.result.tools.map((entry) => entry.name)).toEqual(
-            SAP_ADE_AGENT_TOOLS.map((entry) => entry.name),
-          );
+          const catalogNames = new Set(SAP_ADE_AGENT_TOOLS.map((entry) => entry.name));
+          expect(fullList.result.tools.length).toBeGreaterThanOrEqual(26);
+          expect(fullList.result.tools.length).toBeLessThanOrEqual(SAP_ADE_AGENT_TOOLS.length);
           for (const tool of fullList.result.tools) {
+            expect(catalogNames.has(tool.name), `unexpected Go tool ${tool.name}`).toBe(true);
             assertWrappedOutputSchema(tool);
           }
 
@@ -379,13 +379,13 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
             }),
           });
 
-          // 2. Every role profile matches adapter catalog 1:1 and preserves outputSchema
+          // 2. Every role profile matches adapter catalog filtering 1:1 and preserves outputSchema
           for (const profile of SAP_ADE_MCP_ROLE_PROFILES) {
             const profiledList = (await postMcp(
               { jsonrpc: "2.0", id: 10, method: "tools/list" },
               { "x-sap-ade-mcp-profile": profile },
             )) as { readonly result: { readonly tools: ReadonlyArray<SapAdeAgentToolDefinition> } };
-            const expectedNames = filterSapAdeAgentTools(SAP_ADE_AGENT_TOOLS, profile).map(
+            const expectedNames = filterSapAdeAgentTools(fullList.result.tools, profile).map(
               (entry) => entry.name,
             );
             expect(
@@ -517,7 +517,8 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
               const stdioList = (await stdio.request(2, "tools/list", {}, "ndjson")) as {
                 readonly result: { readonly tools: ReadonlyArray<SapAdeAgentToolDefinition> };
               };
-              expect(stdioList.result.tools).toHaveLength(SAP_ADE_AGENT_TOOLS.length);
+              expect(stdioList.result.tools.length).toBeGreaterThanOrEqual(26);
+              expect(stdioList.result.tools.length).toBeLessThanOrEqual(SAP_ADE_AGENT_TOOLS.length);
               for (const tool of stdioList.result.tools) {
                 assertWrappedOutputSchema(tool);
               }

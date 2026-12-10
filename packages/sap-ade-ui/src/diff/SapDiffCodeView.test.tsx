@@ -14,6 +14,11 @@ import { SapDiffCodeView, createDiffRenderTracker } from "./SapDiffCodeView";
 import { SapDiffPane } from "./SapDiffPane";
 import { SapDiffToolbar, expandContextUnavailableMessage } from "./SapDiffToolbar";
 import {
+  buildDiffCommentAnchor,
+  extractDiffLineQuote,
+  formatSapDiffCommentsMarkdown,
+} from "./diffComments";
+import {
   applyDiffSearchHighlights,
   buildDiffHunkTargets,
   clearDiffSearchHighlights,
@@ -23,13 +28,17 @@ import {
 
 const capturedFileDiffs: Array<{
   readonly fileDiff: FileDiffMetadata;
-  readonly options: FileDiffOptions<undefined, undefined> | undefined;
+  readonly options: FileDiffOptions<unknown, undefined> | undefined;
+  readonly lineAnnotations: unknown;
+  readonly renderAnnotation: ((annotation: unknown) => unknown) | undefined;
 }> = [];
 
 const CapturingFileDiff: typeof FileDiff = (props) => {
   capturedFileDiffs.push({
     fileDiff: props.fileDiff,
-    options: props.options as FileDiffOptions<undefined, undefined> | undefined,
+    options: props.options as FileDiffOptions<unknown, undefined> | undefined,
+    lineAnnotations: props.lineAnnotations,
+    renderAnnotation: props.renderAnnotation as ((annotation: unknown) => unknown) | undefined,
   });
   return FileDiff(props);
 };
@@ -701,5 +710,149 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
     expect(html).toContain("Открыть исходник");
     expect(html).toContain("История версий");
     expect(html).toContain("Публикация");
+  });
+
+  it("Issue #31: builds inline diff comment anchors, formats multi-file Markdown, wires @pierre/diffs annotations, and renders toolbar actions", () => {
+    capturedFileDiffs.length = 0;
+    const fileDiff = parsePatchFiles(multiHunkPatch, { throwOnError: true })[0]!.files[0]!;
+
+    expect(extractDiffLineQuote(fileDiff, "new", 3)).toBe("lv_total = 2.");
+    expect(extractDiffLineQuote(fileDiff, "old", 41)).toBe("lv_total = 10.");
+
+    const anchorNew = buildDiffCommentAnchor({
+      path: "zcl_order.clas.abap",
+      fileDiff,
+      range: { start: 3, end: 3, side: "additions", endSide: "additions" },
+      objectType: "CLAS",
+      objectName: "ZCL_ORDER",
+      methodOrPart: "CALC_TOTAL",
+    });
+    expect(anchorNew).toMatchObject({
+      path: "zcl_order.clas.abap",
+      lineNumber: 3,
+      side: "new",
+      objectType: "CLAS",
+      objectName: "ZCL_ORDER",
+      methodOrPart: "CALC_TOTAL",
+      codeQuote: "lv_total = 2.",
+    });
+
+    const anchorOld = buildDiffCommentAnchor({
+      path: "zcl_helper.clas.abap",
+      fileDiff,
+      range: { start: 41, end: 41, side: "deletions", endSide: "deletions" },
+      objectType: "CLAS",
+      objectName: "ZCL_HELPER",
+    });
+    expect(anchorOld).toMatchObject({
+      path: "zcl_helper.clas.abap",
+      lineNumber: 41,
+      side: "old",
+      codeQuote: "lv_total = 10.",
+    });
+
+    const markdown = formatSapDiffCommentsMarkdown({
+      title: "CLAS ZCL_ORDER",
+      target: { type: "CLAS", name: "ZCL_ORDER" },
+      transport: "RD0K900123",
+      comments: [
+        { ...anchorNew, id: "c1", text: "Проверь переполнение суммы." },
+        { ...anchorOld, id: "c2", text: "Верни старую проверку авторизации." },
+      ],
+    });
+    expect(markdown).toContain("## Замечания по Diff SAP (CLAS ZCL_ORDER · запрос RD0K900123)");
+    expect(markdown).toContain("1. **CLAS ZCL_ORDER** (CALC_TOTAL): `zcl_order.clas.abap:3` (new)");
+    expect(markdown).toContain("> `lv_total = 2.`");
+    expect(markdown).toContain("Проверь переполнение суммы.");
+    expect(markdown).toContain("2. **CLAS ZCL_HELPER**: `zcl_helper.clas.abap:41` (old)");
+    expect(markdown).toContain("> `lv_total = 10.`");
+    expect(markdown).toContain("Верни старую проверку авторизации.");
+
+    renderToStaticMarkup(
+      <SapDiffCodeView
+        FileDiffComponent={CapturingFileDiff}
+        activeDraftAnchor={anchorNew}
+        comments={[{ ...anchorNew, id: "c1", text: "Уточни условие" }]}
+        enableComments
+        expandContext={false}
+        files={[
+          {
+            fileDiff,
+            path: "zcl_order.clas.abap",
+            object: { type: "CLAS", name: "ZCL_ORDER" },
+            block: "CALC_TOTAL",
+          },
+        ]}
+        hiddenPaths={new Set()}
+        layout="unified"
+        lineNumbers
+        onCancelDraft={noop}
+        onDeleteComment={noop}
+        onRendered={noop}
+        onSaveComment={noop}
+        onStartComment={noop}
+        onUpdateComment={noop}
+        requiredPaths={["zcl_order.clas.abap"]}
+        wrap={false}
+      />,
+    );
+
+    expect(capturedFileDiffs).toHaveLength(1);
+    const captured = capturedFileDiffs[0]!;
+    expect(captured.options?.enableLineSelection).toBe(true);
+    expect(captured.options?.enableGutterUtility).toBe(true);
+    expect(typeof captured.options?.onGutterUtilityClick).toBe("function");
+    expect(Array.isArray(captured.lineAnnotations)).toBe(true);
+    expect((captured.lineAnnotations as unknown[]).length).toBe(1);
+    const annotationHtml = renderToStaticMarkup(
+      captured.renderAnnotation?.((captured.lineAnnotations as unknown[])[0]) as never,
+    );
+    expect(annotationHtml).toContain('data-slot="sap-diff-comment-card"');
+    expect(annotationHtml).toContain("Уточни условие");
+    expect(annotationHtml).toContain('data-slot="sap-diff-comment-form"');
+    expect(annotationHtml).toContain("zcl_order.clas.abap:3 (new)");
+
+    const toolbarHtml = renderToStaticMarkup(
+      <SapDiffToolbar
+        activeHunk={0}
+        busy={false}
+        canExpandContext={false}
+        canOpenSource={false}
+        canRefresh={false}
+        canToggleSidebar={false}
+        commentCount={2}
+        environmentTone="dev"
+        expandContext={false}
+        fileCount={2}
+        findOpen={false}
+        hunkCount={2}
+        layout="split"
+        lineNumbers
+        matchCount={0}
+        onExpandContextChange={noop}
+        onExportPatch={noop}
+        onFindOpenChange={noop}
+        onInsertCommentsToComposer={noop}
+        onLayoutChange={noop}
+        onLineNumbersChange={noop}
+        onNextHunk={noop}
+        onOpenSource={noop}
+        onPreviousHunk={noop}
+        onQueryChange={noop}
+        onRefresh={noop}
+        onSendCommentsToAgent={noop}
+        onSidebarOpenChange={noop}
+        onWrapChange={noop}
+        query=""
+        sidebarOpen={false}
+        title="ZCL_ORDER"
+        totalAdded={2}
+        totalDeleted={2}
+        wrap={false}
+      />,
+    );
+    expect(toolbarHtml).toContain("Комментариев: 2");
+    expect(toolbarHtml).toContain("На доработку агенту");
+    expect(toolbarHtml).toContain("Вставить в поле ввода");
   });
 });

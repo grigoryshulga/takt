@@ -1,7 +1,20 @@
-import type { FileDiffMetadata, ThemesType } from "@pierre/diffs";
-import { FileDiff, type FileDiffOptions } from "@pierre/diffs/react";
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import type {
+  DiffLineAnnotation,
+  FileDiffMetadata,
+  SelectedLineRange,
+  ThemesType,
+} from "@pierre/diffs";
+import { FileDiff, type FileDiffOptions, type FileDiffProps } from "@pierre/diffs/react";
+import { CheckIcon, PencilIcon, Trash2Icon, XIcon } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { cn } from "../core/ui/cn";
+import {
+  buildDiffCommentAnchor,
+  formatDiffCommentLineLabel,
+  type SapDiffCommentAnchor,
+  type SapDiffCommentDraft,
+} from "./diffComments";
 import {
   applyDiffSearchHighlights,
   clearDiffSearchHighlights,
@@ -48,9 +61,20 @@ const diffUnsafeCss = `
 }
 `;
 
+export interface SapDiffAnnotationMetadata {
+  readonly comments: readonly SapDiffCommentDraft[];
+  readonly hasDraft: boolean;
+}
+
 type BaseDiffOptions = Omit<
-  FileDiffOptions<undefined, undefined>,
-  "expandUnchanged" | "hunkSeparators" | "onPostRender"
+  FileDiffOptions<SapDiffAnnotationMetadata, undefined>,
+  | "expandUnchanged"
+  | "hunkSeparators"
+  | "onPostRender"
+  | "enableLineSelection"
+  | "enableGutterUtility"
+  | "onGutterUtilityClick"
+  | "onLineSelectionEnd"
 >;
 
 export function canExpandDiffFile(fileDiff: FileDiffMetadata): boolean {
@@ -63,11 +87,22 @@ export function buildDiffFileOptions(input: {
   readonly expandContext: boolean;
   readonly path: string;
   readonly onRenderedPath: (path: string) => void;
-}): FileDiffOptions<undefined, undefined> {
+  readonly enableComments?: boolean | undefined;
+  readonly onSelectRange?: ((range: SelectedLineRange | null) => void) | undefined;
+}): FileDiffOptions<SapDiffAnnotationMetadata, undefined> {
+  const onSelectRange = input.enableComments ? input.onSelectRange : undefined;
   return {
     ...input.baseOptions,
     expandUnchanged: input.canExpandFile && input.expandContext,
     hunkSeparators: input.canExpandFile ? "line-info" : "metadata",
+    ...(onSelectRange
+      ? {
+          enableLineSelection: true,
+          enableGutterUtility: true,
+          onGutterUtilityClick: onSelectRange,
+          onLineSelectionEnd: onSelectRange,
+        }
+      : {}),
     onPostRender: (_node, _instance, phase) => {
       if (phase !== "unmount") input.onRenderedPath(input.path);
     },
@@ -115,11 +150,15 @@ export function createDiffRenderTracker(requiredPaths: readonly string[]): DiffR
   };
 }
 
+export interface SapDiffCodeFileEntry {
+  readonly path: string;
+  readonly fileDiff: FileDiffMetadata;
+  readonly object?: { readonly type: string; readonly name: string } | undefined;
+  readonly block?: string | undefined;
+}
+
 export interface SapDiffCodeViewProps {
-  readonly files: readonly {
-    readonly path: string;
-    readonly fileDiff: FileDiffMetadata;
-  }[];
+  readonly files: readonly SapDiffCodeFileEntry[];
   readonly requiredPaths: readonly string[];
   readonly hiddenPaths: ReadonlySet<string>;
   readonly reviewDetails?: string | undefined;
@@ -132,17 +171,188 @@ export interface SapDiffCodeViewProps {
   readonly activeMatchIndex?: number | undefined;
   readonly activeHunkTarget?: DiffHunkTarget | null | undefined;
   readonly hunkNavNonce?: number | undefined;
+  readonly enableComments?: boolean | undefined;
+  readonly comments?: readonly SapDiffCommentDraft[] | undefined;
+  readonly activeDraftAnchor?: SapDiffCommentAnchor | null | undefined;
+  readonly onStartComment?: ((anchor: SapDiffCommentAnchor) => void) | undefined;
+  readonly onCancelDraft?: (() => void) | undefined;
+  readonly onSaveComment?: ((anchor: SapDiffCommentAnchor, text: string) => void) | undefined;
+  readonly onUpdateComment?: ((id: string, text: string) => void) | undefined;
+  readonly onDeleteComment?: ((id: string) => void) | undefined;
   readonly onRendered: () => void;
   readonly className?: string | undefined;
   readonly FileDiffComponent?: typeof FileDiff | undefined;
 }
 
+function InlineDiffCommentCard(props: {
+  readonly comment: SapDiffCommentDraft;
+  readonly onUpdate?: ((id: string, text: string) => void) | undefined;
+  readonly onDelete?: ((id: string) => void) | undefined;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draftText, setDraftText] = useState(props.comment.text);
+
+  const commitEdit = () => {
+    const trimmed = draftText.trim();
+    if (!trimmed) return;
+    props.onUpdate?.(props.comment.id, trimmed);
+    setEditing(false);
+  };
+
+  return (
+    <div
+      className="my-1 flex flex-col gap-1.5 rounded-md border border-border/70 bg-card px-2.5 py-2 font-sans text-xs text-foreground shadow-xs"
+      data-comment-id={props.comment.id}
+      data-slot="sap-diff-comment-card"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-mono text-3xs text-muted-foreground">
+          {`${props.comment.path}:${formatDiffCommentLineLabel(props.comment)}`}
+        </span>
+        {!editing ? (
+          <div className="flex shrink-0 items-center gap-0.5">
+            {props.onUpdate ? (
+              <SapIconButton
+                icon={PencilIcon}
+                label="Редактировать комментарий"
+                onClick={() => {
+                  setDraftText(props.comment.text);
+                  setEditing(true);
+                }}
+                size="icon-sm"
+              />
+            ) : null}
+            {props.onDelete ? (
+              <SapIconButton
+                icon={Trash2Icon}
+                label="Удалить комментарий"
+                onClick={() => props.onDelete?.(props.comment.id)}
+                size="icon-sm"
+              />
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      {editing ? (
+        <div className="flex flex-col gap-1.5">
+          <textarea
+            aria-label="Редактировать текст комментария"
+            className="min-h-14 w-full resize-y rounded-md border border-input bg-background px-2 py-1.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onChange={(event) => setDraftText(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                event.preventDefault();
+                commitEdit();
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                setEditing(false);
+              }
+            }}
+            value={draftText}
+          />
+          <div className="flex items-center justify-end gap-1.5">
+            <SapButton onClick={() => setEditing(false)} size="xs" variant="ghost">
+              Отмена
+            </SapButton>
+            <SapButton
+              disabled={draftText.trim().length === 0}
+              onClick={commitEdit}
+              size="xs"
+              variant="default"
+            >
+              <CheckIcon aria-hidden className="size-3" />
+              Сохранить
+            </SapButton>
+          </div>
+        </div>
+      ) : (
+        <p className="whitespace-pre-wrap break-words text-xs leading-relaxed">
+          {props.comment.text}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function InlineDiffCommentComposer(props: {
+  readonly anchor: SapDiffCommentAnchor;
+  readonly onSave: (anchor: SapDiffCommentAnchor, text: string) => void;
+  readonly onCancel: () => void;
+}) {
+  const [text, setText] = useState("");
+
+  const submit = () => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    props.onSave(props.anchor, trimmed);
+    setText("");
+  };
+
+  return (
+    <div
+      className="my-1 flex flex-col gap-1.5 rounded-md border border-primary/40 bg-background px-2.5 py-2 font-sans text-xs text-foreground shadow-sm"
+      data-slot="sap-diff-comment-form"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate font-mono text-3xs text-muted-foreground">
+          {`Замечание к ${props.anchor.path}:${formatDiffCommentLineLabel(props.anchor)}`}
+        </span>
+        <SapIconButton
+          icon={XIcon}
+          label="Отменить комментарий"
+          onClick={props.onCancel}
+          size="icon-sm"
+        />
+      </div>
+      {props.anchor.codeQuote ? (
+        <code className="truncate rounded-xs bg-muted/60 px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
+          {props.anchor.codeQuote}
+        </code>
+      ) : null}
+      <textarea
+        aria-label="Текст замечания по строке"
+        autoFocus
+        className="min-h-16 w-full resize-y rounded-md border border-input bg-card px-2 py-1.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        onChange={(event) => setText(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+            event.preventDefault();
+            submit();
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            props.onCancel();
+          }
+        }}
+        placeholder="Что нужно поправить агенту… (Ctrl+Enter: сохранить)"
+        value={text}
+      />
+      <div className="flex items-center justify-end gap-1.5">
+        <SapButton onClick={props.onCancel} size="xs" variant="ghost">
+          Отмена
+        </SapButton>
+        <SapButton disabled={text.trim().length === 0} onClick={submit} size="xs" variant="default">
+          Добавить
+        </SapButton>
+      </div>
+    </div>
+  );
+}
+
 interface DiffRowProps {
   readonly baseOptions: BaseDiffOptions;
   readonly expandContext: boolean;
-  readonly file: { readonly path: string; readonly fileDiff: FileDiffMetadata };
+  readonly file: SapDiffCodeFileEntry;
   readonly hidden: boolean;
   readonly index: number;
+  readonly enableComments: boolean;
+  readonly comments: readonly SapDiffCommentDraft[];
+  readonly activeDraftAnchor: SapDiffCommentAnchor | null;
+  readonly onStartComment?: ((anchor: SapDiffCommentAnchor) => void) | undefined;
+  readonly onCancelDraft?: (() => void) | undefined;
+  readonly onSaveComment?: ((anchor: SapDiffCommentAnchor, text: string) => void) | undefined;
+  readonly onUpdateComment?: ((id: string, text: string) => void) | undefined;
+  readonly onDeleteComment?: ((id: string) => void) | undefined;
   readonly onRenderedPath: (path: string) => void;
   readonly FileDiffComponent: typeof FileDiff;
 }
@@ -153,11 +363,38 @@ function DiffRow({
   file,
   hidden,
   index,
+  enableComments,
+  comments,
+  activeDraftAnchor,
+  onStartComment,
+  onCancelDraft,
+  onSaveComment,
+  onUpdateComment,
+  onDeleteComment,
   onRenderedPath,
   FileDiffComponent,
 }: DiffRowProps) {
   const canExpandFile = canExpandDiffFile(file.fileDiff);
-  const options = useMemo<FileDiffOptions<undefined, undefined>>(
+  const fileDraft = activeDraftAnchor?.path === file.path ? activeDraftAnchor : null;
+
+  const handleSelectRange = useCallback(
+    (range: SelectedLineRange | null) => {
+      if (!range || !onStartComment) return;
+      onStartComment(
+        buildDiffCommentAnchor({
+          path: file.path,
+          fileDiff: file.fileDiff,
+          range,
+          objectType: file.object?.type,
+          objectName: file.object?.name,
+          methodOrPart: file.block,
+        }),
+      );
+    },
+    [file.block, file.fileDiff, file.object?.name, file.object?.type, file.path, onStartComment],
+  );
+
+  const options = useMemo<FileDiffOptions<SapDiffAnnotationMetadata, undefined>>(
     () =>
       buildDiffFileOptions({
         baseOptions,
@@ -165,16 +402,103 @@ function DiffRow({
         expandContext,
         onRenderedPath,
         path: file.path,
+        enableComments,
+        onSelectRange: enableComments ? handleSelectRange : undefined,
       }),
-    [baseOptions, canExpandFile, expandContext, file.path, onRenderedPath],
+    [
+      baseOptions,
+      canExpandFile,
+      enableComments,
+      expandContext,
+      file.path,
+      handleSelectRange,
+      onRenderedPath,
+    ],
   );
+
+  const lineAnnotations = useMemo<DiffLineAnnotation<SapDiffAnnotationMetadata>[]>(() => {
+    const groups = new Map<string, DiffLineAnnotation<SapDiffAnnotationMetadata>>();
+    const upsert = (
+      side: "additions" | "deletions",
+      lineNumber: number,
+      update: (meta: SapDiffAnnotationMetadata) => SapDiffAnnotationMetadata,
+    ) => {
+      const key = `${side}:${lineNumber}`;
+      const existing = groups.get(key) ?? {
+        side,
+        lineNumber,
+        metadata: { comments: [], hasDraft: false },
+      };
+      groups.set(key, { ...existing, metadata: update(existing.metadata) });
+    };
+
+    for (const comment of comments) {
+      if (comment.path !== file.path) continue;
+      const side = comment.side === "old" ? "deletions" : "additions";
+      const anchorLine = comment.endLineNumber ?? comment.lineNumber;
+      upsert(side, anchorLine, (meta) => ({
+        ...meta,
+        comments: [...meta.comments, comment],
+      }));
+    }
+
+    if (fileDraft) {
+      const side = fileDraft.side === "old" ? "deletions" : "additions";
+      const anchorLine = fileDraft.endLineNumber ?? fileDraft.lineNumber;
+      upsert(side, anchorLine, (meta) => ({ ...meta, hasDraft: true }));
+    }
+
+    return [...groups.values()];
+  }, [comments, file.path, fileDraft]);
+
+  const selectedLines: SelectedLineRange | null = fileDraft
+    ? {
+        start: fileDraft.lineNumber,
+        end: fileDraft.endLineNumber ?? fileDraft.lineNumber,
+        side: fileDraft.side === "old" ? "deletions" : "additions",
+        endSide: fileDraft.side === "old" ? "deletions" : "additions",
+      }
+    : null;
+
+  const TypedFileDiff = FileDiffComponent as (
+    props: FileDiffProps<SapDiffAnnotationMetadata, undefined>,
+  ) => ReturnType<typeof FileDiff>;
+
   return (
     <section
       className="min-w-0 shrink-0 overflow-hidden rounded-lg border border-border/60 bg-code"
       hidden={hidden}
       id={`sap-diff-file-${index}`}
     >
-      <FileDiffComponent fileDiff={file.fileDiff} options={options} />
+      <TypedFileDiff
+        fileDiff={file.fileDiff}
+        options={options}
+        selectedLines={selectedLines}
+        {...(lineAnnotations.length > 0 ? { lineAnnotations } : {})}
+        {...(enableComments || lineAnnotations.length > 0
+          ? {
+              renderAnnotation: (annotation) => (
+                <div className="px-2 py-1 font-sans">
+                  {annotation.metadata.comments.map((comment) => (
+                    <InlineDiffCommentCard
+                      comment={comment}
+                      key={comment.id}
+                      onDelete={onDeleteComment}
+                      onUpdate={onUpdateComment}
+                    />
+                  ))}
+                  {annotation.metadata.hasDraft && fileDraft && onSaveComment && onCancelDraft ? (
+                    <InlineDiffCommentComposer
+                      anchor={fileDraft}
+                      onCancel={onCancelDraft}
+                      onSave={onSaveComment}
+                    />
+                  ) : null}
+                </div>
+              ),
+            }
+          : {})}
+      />
     </section>
   );
 }
@@ -227,6 +551,14 @@ export function SapDiffCodeView({
   activeMatchIndex = 0,
   activeHunkTarget = null,
   hunkNavNonce = 0,
+  enableComments = false,
+  comments = [],
+  activeDraftAnchor = null,
+  onStartComment,
+  onCancelDraft,
+  onSaveComment,
+  onUpdateComment,
+  onDeleteComment,
   onRendered,
   className,
   FileDiffComponent = FileDiff,
@@ -354,13 +686,21 @@ export function SapDiffCodeView({
         files.map((file, index) => (
           <DiffRow
             FileDiffComponent={FileDiffComponent}
+            activeDraftAnchor={activeDraftAnchor}
             baseOptions={baseOptions}
+            comments={comments}
+            enableComments={enableComments || Boolean(onStartComment)}
             expandContext={expandContext}
             file={file}
             hidden={hiddenPaths.has(file.path)}
             index={index}
             key={file.path}
+            onCancelDraft={onCancelDraft}
+            onDeleteComment={onDeleteComment}
             onRenderedPath={handleRenderedPath}
+            onSaveComment={onSaveComment}
+            onStartComment={onStartComment}
+            onUpdateComment={onUpdateComment}
           />
         ))
       )}

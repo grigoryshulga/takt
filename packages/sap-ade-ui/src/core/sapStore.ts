@@ -17,6 +17,8 @@ import { readAutoNotifyChatPreference, writeAutoNotifyChatPreference } from "./c
 import { normalizeInspectorDocument, normalizeTableDocument, targetTone } from "./models";
 import type { SapContextRequest, SapContextResult } from "./sapRpcTypes";
 import {
+  describeDumpView,
+  describeDumpsListView,
   describeHistoryView,
   describeInspectorView,
   describeTableView,
@@ -232,6 +234,25 @@ export interface SapStoreState {
   closeInspector(workspaceId: string, viewKey?: string | undefined): void;
   openTable(workspaceId: string, document: TableViewDocument): SapOpenedView | null;
   closeTable(workspaceId: string, viewKey?: string | undefined): void;
+  openDumpsList(
+    workspaceId: string,
+    opts?: {
+      readonly date?: string | undefined;
+      readonly program?: string | undefined;
+      readonly user?: string | undefined;
+      readonly profileId?: string | null | undefined;
+    },
+  ): SapOpenedView | null;
+  openDump(
+    workspaceId: string,
+    target: {
+      readonly date: string;
+      readonly time: string;
+      readonly user: string;
+      readonly runtimeError?: string | undefined;
+      readonly profileId?: string | null | undefined;
+    },
+  ): SapOpenedView | null;
   goBack(workspaceId: string): void;
   setHistoryTarget(
     workspaceId: string,
@@ -945,6 +966,73 @@ export function createSapStore() {
                 revision: 1,
               };
             }
+          } else if (input.kind === "dumpsList") {
+            const descriptor = describeDumpsListView({
+              date: input.date,
+              program: input.program,
+              user: input.user,
+              profileId: input.profileId,
+            });
+            const existing = slice.openViews[descriptor.viewKey];
+            if (
+              existing?.kind === "dumpsList" &&
+              existing.user === descriptor.user &&
+              existing.date === descriptor.date &&
+              existing.program === descriptor.program
+            ) {
+              openedView = existing;
+              return slice.lastOpenedViewKey === existing.viewKey
+                ? slice
+                : { ...slice, lastOpenedViewKey: existing.viewKey };
+            }
+            openedView = {
+              kind: "dumpsList",
+              viewKey: descriptor.viewKey,
+              title: descriptor.title,
+              ...(descriptor.date ? { date: descriptor.date } : {}),
+              ...(descriptor.program ? { program: descriptor.program } : {}),
+              ...(descriptor.user ? { user: descriptor.user } : {}),
+              ...(descriptor.profileId ? { profileId: descriptor.profileId } : {}),
+              revision: existing?.kind === "dumpsList" ? existing.revision + 1 : 1,
+            };
+          } else if (input.kind === "dump") {
+            const descriptor = describeDumpView({
+              date: input.date,
+              time: input.time,
+              user: input.user,
+              runtimeError: input.runtimeError,
+              profileId: input.profileId,
+            });
+            if (!descriptor) return slice;
+            const existing = slice.openViews[descriptor.viewKey];
+            if (existing?.kind === "dump") {
+              const nextRuntimeError = descriptor.runtimeError ?? existing.runtimeError;
+              const nextTitle = descriptor.runtimeError ? descriptor.title : existing.title;
+              if (existing.runtimeError === nextRuntimeError && existing.title === nextTitle) {
+                openedView = existing;
+                return slice.lastOpenedViewKey === existing.viewKey
+                  ? slice
+                  : { ...slice, lastOpenedViewKey: existing.viewKey };
+              }
+              openedView = {
+                ...existing,
+                title: nextTitle,
+                ...(nextRuntimeError ? { runtimeError: nextRuntimeError } : {}),
+                revision: existing.revision + 1,
+              };
+            } else {
+              openedView = {
+                kind: "dump",
+                viewKey: descriptor.viewKey,
+                title: descriptor.title,
+                date: descriptor.date,
+                time: descriptor.time,
+                user: descriptor.user,
+                ...(descriptor.runtimeError ? { runtimeError: descriptor.runtimeError } : {}),
+                ...(descriptor.profileId ? { profileId: descriptor.profileId } : {}),
+                revision: 1,
+              };
+            }
           } else {
             const descriptor = describeHistoryView(input.target, input.profileId);
             if (!descriptor || descriptor.kind !== "history") return slice;
@@ -1024,6 +1112,27 @@ export function createSapStore() {
           return cleaned.activeSurface === "table"
             ? { ...cleaned, activeSurface: "worktree" }
             : cleaned;
+        });
+      },
+
+      openDumpsList(workspaceId, opts) {
+        return get().openSapView(workspaceId, {
+          kind: "dumpsList",
+          ...(opts?.date ? { date: opts.date } : {}),
+          ...(opts?.program ? { program: opts.program } : {}),
+          ...(opts?.user ? { user: opts.user } : {}),
+          ...(opts?.profileId !== undefined ? { profileId: opts.profileId } : {}),
+        });
+      },
+
+      openDump(workspaceId, target) {
+        return get().openSapView(workspaceId, {
+          kind: "dump",
+          date: target.date,
+          time: target.time,
+          user: target.user,
+          ...(target.runtimeError ? { runtimeError: target.runtimeError } : {}),
+          ...(target.profileId !== undefined ? { profileId: target.profileId } : {}),
         });
       },
 

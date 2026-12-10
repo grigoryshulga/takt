@@ -33,6 +33,8 @@ const testState = vi.hoisted(() => ({
     | null,
   navigateMock: vi.fn(),
   notifyMock: vi.fn(),
+  threadShell: null as Record<string, unknown> | null,
+  startTurnMock: vi.fn(async (_arg: unknown) => ({ _tag: "Success" as const, value: undefined })),
   connection: {
     environmentId: "env-dx",
     httpBaseUrl: "http://sap-dx.test",
@@ -42,6 +44,16 @@ const testState = vi.hoisted(() => ({
 vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
   useNavigate: () => testState.navigateMock,
+}));
+
+vi.mock(import("../state/entities"), async (original) => ({
+  ...(await original()),
+  useThreadShell: () => testState.threadShell as never,
+}));
+
+vi.mock(import("../state/use-orchestration-command"), async (original) => ({
+  ...(await original()),
+  useOrchestrationCommand: () => testState.startTurnMock as never,
 }));
 
 vi.mock(import("../sapAde"), async (original) => ({
@@ -191,6 +203,9 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     useSapStore.getState().disposeWorkspace(workspaceId);
     useRightPanelStore.setState({ byThreadKey: {} });
     testState.notifyMock.mockReset();
+    testState.threadShell = null;
+    testState.startTurnMock.mockReset();
+    testState.startTurnMock.mockResolvedValue({ _tag: "Success", value: undefined });
     testState.rpcHandler = handler;
     globalThis.WebSocket = SilentWebSocket as unknown as typeof WebSocket;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1914,5 +1929,791 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
 
     // Must not render any danger/warning error alert for unsupported v0.9.0 RPC.
     expect(screen.container.querySelector('[data-slot="sap-alert"]')).toBeNull();
+  });
+
+  it("Issue #31: renders STMS DEV->QAS->PRD badge, expands import steps, caches 5 min, refreshes on demand, hides $TMP, and degrades gracefully on 404/unavailable", async () => {
+    const stmsCalls: Array<{ readonly transport: string; readonly refresh?: boolean }> = [];
+    let prdFailed = false;
+    using _env = createDxTestEnv((method, params) => {
+      const record = (params ?? {}) as Record<string, unknown>;
+      if (method === "sap.context") {
+        return {
+          ok: true,
+          data: {
+            workspace: {
+              workspaceId,
+              profile: { id: "dev", label: "DEV", system: "RD0", client: "100" },
+              transports: ["RD0K931001"],
+            },
+            attachable: null,
+            canOperate: true,
+            pendingApprovals: 0,
+            unresolvedPlans: [],
+          },
+        };
+      }
+      if (method === "sap.publications.history") {
+        return {
+          ok: true,
+          data: {
+            workspaceId,
+            worktreeName: "wt-dx",
+            branch: "feat/stms",
+            system: "RD0",
+            client: "100",
+            summary: {
+              publishedCount: 2,
+              errorCount: 0,
+              rejectedCount: 0,
+              objectCount: 2,
+              objects: [
+                {
+                  objectType: "CLAS",
+                  objectName: "ZCL_ORDER",
+                  label: "CLAS ZCL_ORDER",
+                  lastOperation: "sap_write_source",
+                  actionLabel: "Обновление",
+                  sourceState: "ACTIVE",
+                  activationIssues: false,
+                  methods: [],
+                  transport: "RD0K931001",
+                  task: "RD0K931002",
+                  localPath: "src/zcl_order.clas.abap",
+                  updatedAt: "2026-12-10T10:00:00.000Z",
+                  publishCount: 1,
+                },
+              ],
+              transports: [
+                { transport: "RD0K931001", tasks: ["RD0K931002"], objectCount: 1 },
+                { transport: "RD0K931404", tasks: [], objectCount: 1 },
+                { transport: "RD0K931500", tasks: [], objectCount: 1 },
+                { transport: "$TMP", tasks: [], objectCount: 1 },
+              ],
+              markdown: "## Summary",
+            },
+            entries: [],
+          },
+        };
+      }
+      if (method === "sap.transport.importHistory") {
+        const transport = String(record.transport ?? "");
+        const refresh = record.refresh === true;
+        stmsCalls.push({ transport, ...(refresh ? { refresh } : {}) });
+        if (transport === "RD0K931404") {
+          return {
+            ok: false,
+            status: 404,
+            code: "not_found",
+            error: "Unknown SAP ADE RPC method: sap.transport.importHistory",
+          };
+        }
+        if (transport === "RD0K931500") {
+          return {
+            ok: true,
+            data: {
+              transport,
+              available: false,
+              cachedAt: "2026-12-10T10:00:00.000Z",
+              error: "TMS не настроен",
+              systems: [],
+            },
+          };
+        }
+        if (refresh) prdFailed = true;
+        return {
+          ok: true,
+          data: {
+            transport,
+            available: true,
+            cachedAt: "2026-12-10T10:05:00.000Z",
+            systems: [
+              {
+                system: "DEV",
+                role: "Разработка",
+                status: "ok",
+                maxRc: 0,
+                lastImportedAt: "2026-12-10T09:00:00.000Z",
+                steps: [
+                  {
+                    step: "E",
+                    description: "Экспорт из DEV",
+                    rc: 0,
+                    timestamp: "2026-12-10T09:00:00.000Z",
+                  },
+                ],
+              },
+              {
+                system: "QAS",
+                role: "Тест",
+                status: "warning",
+                maxRc: 4,
+                lastImportedAt: "2026-12-10T09:30:00.000Z",
+                steps: [
+                  {
+                    step: "I",
+                    description: "Основной импорт в QAS",
+                    rc: 4,
+                    timestamp: "2026-12-10T09:30:00.000Z",
+                  },
+                ],
+              },
+              {
+                system: "PRD",
+                role: "Прод",
+                status: prdFailed ? "error" : "pending",
+                maxRc: prdFailed ? 8 : null,
+                lastImportedAt: prdFailed ? "2026-12-10T10:05:00.000Z" : null,
+                steps: prdFailed
+                  ? [
+                      {
+                        step: "I",
+                        description: "Ошибка активации в PRD",
+                        rc: 8,
+                        timestamp: "2026-12-10T10:05:00.000Z",
+                      },
+                    ]
+                  : [],
+              },
+            ],
+          },
+        };
+      }
+      return defaultRpcData(method);
+    });
+
+    await using screen = await render(<SapRightPanelWithViewTabs onOpenFile={() => {}} />);
+
+    await vi.waitFor(() => {
+      expect(useSapStore.getState().byWorkspaceId[workspaceId]?.workspace).not.toBeNull();
+    });
+
+    useSapStore.getState().navigateWorktreeTab(workspaceId, "approvals");
+
+    await vi.waitFor(() => {
+      const badge = screen.container.querySelector<HTMLButtonElement>(
+        '[data-transport="RD0K931001"] [data-slot="sap-stms-badge"]',
+      );
+      expect(badge).not.toBeNull();
+      expect(badge?.getAttribute("data-stms-state")).toBe("available");
+    });
+
+    // $TMP has no STMS badge; 404 and available:false show calm neutral STMS - with no red alert
+    expect(screen.container.querySelector('[data-transport="$TMP"]')).toBeNull();
+    expect(
+      screen.container
+        .querySelector('[data-transport="RD0K931404"] [data-slot="sap-stms-badge"]')
+        ?.textContent?.trim(),
+    ).toBe("STMS -");
+    expect(
+      screen.container
+        .querySelector('[data-transport="RD0K931500"] [data-slot="sap-stms-badge"]')
+        ?.textContent?.trim(),
+    ).toBe("STMS -");
+    expect(screen.container.querySelector('[data-slot="sap-alert"]')).toBeNull();
+
+    // Verify per-system tones (DEV=ok, QAS=warning, PRD=pending)
+    expect(
+      screen.container
+        .querySelector('[data-transport="RD0K931001"] [data-stms-system="DEV"]')
+        ?.getAttribute("data-stms-tone"),
+    ).toBe("ok");
+    expect(
+      screen.container
+        .querySelector('[data-transport="RD0K931001"] [data-stms-system="QAS"]')
+        ?.getAttribute("data-stms-tone"),
+    ).toBe("warning");
+    expect(
+      screen.container
+        .querySelector('[data-transport="RD0K931001"] [data-stms-system="PRD"]')
+        ?.getAttribute("data-stms-tone"),
+    ).toBe("pending");
+
+    // Expand STMS details card on click
+    const stmsBtn = screen.container.querySelector<HTMLButtonElement>(
+      '[data-transport="RD0K931001"] [data-slot="sap-stms-badge"]',
+    )!;
+    await userEvent.click(stmsBtn);
+    await vi.waitFor(() => {
+      const details = screen.container.querySelector('[data-slot="sap-stms-details"]');
+      expect(details?.textContent).toContain("Основной импорт в QAS");
+      expect(details?.textContent).toContain("RC=4");
+    });
+
+    // Switching away and back hits 5-minute client cache (no extra RPC for RD0K931001)
+    const callsBeforeSwitch = stmsCalls.filter((c) => c.transport === "RD0K931001").length;
+    useSapStore.getState().navigateWorktreeTab(workspaceId, "transports");
+    useSapStore.getState().navigateWorktreeTab(workspaceId, "approvals");
+    await vi.waitFor(() => {
+      expect(
+        screen.container.querySelector('[data-transport="RD0K931001"] [data-stms-system="DEV"]'),
+      ).not.toBeNull();
+    });
+    expect(stmsCalls.filter((c) => c.transport === "RD0K931001").length).toBe(callsBeforeSwitch);
+
+    // Manual refresh sends refresh: true and updates PRD to RC=8 error tone
+    const refreshBtn = screen.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Обновить статус STMS для RD0K931001"]',
+    )!;
+    await userEvent.click(refreshBtn);
+    await vi.waitFor(() => {
+      expect(stmsCalls.some((c) => c.transport === "RD0K931001" && c.refresh === true)).toBe(true);
+      expect(
+        screen.container
+          .querySelector('[data-transport="RD0K931001"] [data-stms-system="PRD"]')
+          ?.getAttribute("data-stms-tone"),
+      ).toBe("error");
+    });
+  });
+
+  it("Issue #31: supports multi-file inline Diff SAP comments (add, edit, delete), insert to composer, and 1-click send to active thread", async () => {
+    const twoFilePatch = [
+      "diff --git a/zcl_order.clas.abap b/zcl_order.clas.abap",
+      "--- a/zcl_order.clas.abap",
+      "+++ b/zcl_order.clas.abap",
+      "@@ -2,3 +2,3 @@",
+      " DATA lv_a TYPE i.",
+      "-lv_total = 1.",
+      "+lv_total = 2.",
+      " RETURN.",
+      "diff --git a/zcl_helper.clas.abap b/zcl_helper.clas.abap",
+      "--- a/zcl_helper.clas.abap",
+      "+++ b/zcl_helper.clas.abap",
+      "@@ -9,3 +9,3 @@",
+      " DATA lv_b TYPE i.",
+      "-lv_check = abap_true.",
+      "+lv_check = abap_false.",
+      " ENDMETHOD.",
+      "",
+    ].join("\n");
+
+    using _env = createDxTestEnv((method) => {
+      if (method === "sap.context") {
+        return {
+          ok: true,
+          data: {
+            workspace: {
+              workspaceId,
+              profile: { id: "dev", label: "DEV", system: "S4D", client: "100" },
+              transports: ["DEVK900123"],
+            },
+            attachable: null,
+            canOperate: true,
+          },
+        };
+      }
+      if (method === "sap.diff.rendered") return { ok: true, data: { state: "confirmed" } };
+      return defaultRpcData(method);
+    });
+
+    testState.threadShell = {
+      environmentId: envId,
+      id: threadRef.threadId,
+      projectId,
+      title: "SAP task",
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      modelSelection: { instanceId: "devReplay", model: "default" },
+    };
+
+    await using screen = await render(<SapRightPanelWithViewTabs onOpenFile={() => {}} />);
+
+    await vi.waitFor(() => {
+      expect(useSapStore.getState().byWorkspaceId[workspaceId]?.workspace).not.toBeNull();
+    });
+
+    const header = {
+      version: 1 as const,
+      files: [
+        {
+          added: 1,
+          deleted: 1,
+          object: { name: "ZCL_ORDER", type: "CLAS" },
+          block: "CALC_TOTAL",
+          path: "zcl_order.clas.abap",
+          status: "modified" as const,
+        },
+        {
+          added: 1,
+          deleted: 1,
+          object: { name: "ZCL_HELPER", type: "CLAS" },
+          block: "VALIDATE",
+          path: "zcl_helper.clas.abap",
+          status: "modified" as const,
+        },
+      ],
+      warnings: [],
+      approval: {
+        canApprove: true,
+        environmentTone: "dev" as const,
+        id: "plan-comments-1",
+        kind: "operation" as const,
+        systemLabel: "DEV/100",
+        transport: "DEVK900123",
+      },
+      path: "src/zcl_order.clas.abap",
+      reviewDigest,
+      target: { name: "ZCL_ORDER", type: "CLAS" },
+      title: "CLAS ZCL_ORDER",
+      token: "tok-comments-1",
+      workspaceId,
+    };
+    useSapStore.getState().openDiff(workspaceId, {
+      ...header,
+      rawText: `${JSON.stringify(header, null, 2)}\n\n${twoFilePatch}`,
+      state: "confirmed",
+    });
+
+    const clickLineInFile = async (
+      fileIndex: number,
+      lineNumber: number,
+      lineType: "change-addition" | "change-deletion",
+    ) => {
+      const targetEl = await vi.waitFor(() => {
+        const section = screen.container.querySelector(`#sap-diff-file-${fileIndex}`);
+        const root = section?.querySelector("diffs-container")?.shadowRoot;
+        expect(root).toBeTruthy();
+        const row = root!.querySelector<HTMLElement>(
+          `[data-line="${lineNumber}"][data-line-type="${lineType}"]`,
+        );
+        const gutterNum =
+          root!.querySelector<HTMLElement>(
+            `[data-column-number="${lineNumber}"][data-line-type="${lineType}"]`,
+          ) ??
+          row?.querySelector<HTMLElement>("[data-column-number]") ??
+          row;
+        expect(gutterNum).toBeTruthy();
+        return gutterNum!;
+      });
+      await userEvent.click(targetEl);
+    };
+
+    // Add comment 1 on file 0 (zcl_order.clas.abap:3 new)
+    await clickLineInFile(0, 3, "change-addition");
+    const textarea1 = await vi.waitFor(() => {
+      const el = screen.container.querySelector<HTMLTextAreaElement>(
+        '[data-slot="sap-diff-comment-form"] textarea',
+      );
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await userEvent.fill(textarea1, "Проверь сумму");
+    const addBtn1 = Array.from(
+      screen.container.querySelectorAll('[data-slot="sap-diff-comment-form"] button'),
+    ).find((btn) => btn.textContent?.trim() === "Добавить")!;
+    await userEvent.click(addBtn1);
+
+    await vi.waitFor(() => {
+      expect(screen.container.textContent).toContain("Комментариев: 1");
+      expect(screen.container.textContent).toContain("Проверь сумму");
+    });
+
+    // Edit comment 1
+    const editBtn = screen.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Редактировать комментарий"]',
+    )!;
+    await userEvent.click(editBtn);
+    const editArea = await vi.waitFor(() => {
+      const el = screen.container.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Редактировать текст комментария"]',
+      );
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await userEvent.fill(editArea, "Проверь переполнение суммы");
+    const saveEditBtn = Array.from(
+      screen.container.querySelectorAll('[data-slot="sap-diff-comment-card"] button'),
+    ).find((btn) => btn.textContent?.includes("Сохранить"))!;
+    await userEvent.click(saveEditBtn);
+    await vi.waitFor(() => {
+      expect(screen.container.textContent).toContain("Проверь переполнение суммы");
+    });
+
+    // Add comment 2 on file 1 (zcl_helper.clas.abap:10 old)
+    await clickLineInFile(1, 10, "change-deletion");
+    const textarea2 = await vi.waitFor(() => {
+      const el = screen.container.querySelector<HTMLTextAreaElement>(
+        '[data-slot="sap-diff-comment-form"] textarea',
+      );
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await userEvent.fill(textarea2, "Оставь проверку abap_true");
+    const addBtn2 = Array.from(
+      screen.container.querySelectorAll('[data-slot="sap-diff-comment-form"] button'),
+    ).find((btn) => btn.textContent?.trim() === "Добавить")!;
+    await userEvent.click(addBtn2);
+
+    await vi.waitFor(() => {
+      expect(screen.container.textContent).toContain("Комментариев: 2");
+    });
+
+    // Add temporary comment 3 on file 1 line 10 new, then delete it -> count returns to 2
+    await clickLineInFile(1, 10, "change-addition");
+    const textarea3 = await vi.waitFor(() => {
+      const el = screen.container.querySelector<HTMLTextAreaElement>(
+        '[data-slot="sap-diff-comment-form"] textarea',
+      );
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await userEvent.fill(textarea3, "Временный комментарий");
+    const addBtn3 = Array.from(
+      screen.container.querySelectorAll('[data-slot="sap-diff-comment-form"] button'),
+    ).find((btn) => btn.textContent?.trim() === "Добавить")!;
+    await userEvent.click(addBtn3);
+
+    await vi.waitFor(() => {
+      expect(screen.container.textContent).toContain("Комментариев: 3");
+    });
+    const deleteBtns = screen.container.querySelectorAll<HTMLButtonElement>(
+      'button[aria-label="Удалить комментарий"]',
+    );
+    await userEvent.click(deleteBtns[deleteBtns.length - 1]!);
+    await vi.waitFor(() => {
+      expect(screen.container.textContent).toContain("Комментариев: 2");
+    });
+
+    // Secondary action: Вставить в поле ввода
+    const insertBtn = Array.from(
+      screen.container.querySelectorAll('[data-slot="sap-diff-comments-bar"] button'),
+    ).find((btn) => btn.textContent?.includes("Вставить в поле ввода"))!;
+    await userEvent.click(insertBtn);
+
+    await vi.waitFor(() => {
+      const prompt = useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "";
+      expect(prompt).toContain("Замечания по Diff SAP");
+      expect(prompt).toContain("CLAS ZCL_ORDER");
+      expect(prompt).toContain("CALC_TOTAL");
+      expect(prompt).toContain("zcl_order.clas.abap:3");
+      expect(prompt).toContain("Проверь переполнение суммы");
+      expect(prompt).toContain("CLAS ZCL_HELPER");
+      expect(prompt).toContain("zcl_helper.clas.abap:10");
+      expect(prompt).toContain("Оставь проверку abap_true");
+      expect(screen.container.querySelector('[data-slot="sap-diff-comments-bar"]')).toBeNull();
+    });
+
+    // Primary 1-click action: На доработку агенту -> sends directly via startTurn
+    await clickLineInFile(0, 3, "change-addition");
+    const textarea4 = await vi.waitFor(() => {
+      const el = screen.container.querySelector<HTMLTextAreaElement>(
+        '[data-slot="sap-diff-comment-form"] textarea',
+      );
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await userEvent.fill(textarea4, "Исправь расчёт немедленно");
+    const addBtn4 = Array.from(
+      screen.container.querySelectorAll('[data-slot="sap-diff-comment-form"] button'),
+    ).find((btn) => btn.textContent?.trim() === "Добавить")!;
+    await userEvent.click(addBtn4);
+
+    const sendToAgentBtn = await vi.waitFor(() => {
+      const btn = Array.from(
+        screen.container.querySelectorAll<HTMLButtonElement>(
+          '[data-slot="sap-diff-comments-bar"] button',
+        ),
+      ).find((candidate) => candidate.textContent?.includes("На доработку агенту"));
+      expect(btn).toBeDefined();
+      return btn!;
+    });
+    await userEvent.click(sendToAgentBtn);
+
+    await vi.waitFor(() => {
+      expect(testState.startTurnMock).toHaveBeenCalledTimes(1);
+      const arg = testState.startTurnMock.mock.calls[0]?.[0] as {
+        readonly input: { readonly threadId: string; readonly message: { readonly text: string } };
+      };
+      expect(arg.input.threadId).toBe(threadRef.threadId);
+      expect(arg.input.message.text).toContain("Исправь расчёт немедленно");
+      expect(arg.input.message.text).toContain("zcl_order.clas.abap:3");
+      expect(screen.container.querySelector('[data-slot="sap-diff-comments-bar"]')).toBeNull();
+      expect(testState.notifyMock).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Замечания отправлены агенту", tone: "success" }),
+      );
+    });
+  });
+
+  it("Issue #31: opens ST22 dumps from SAP header, ABAP Unit failures, and Publications History errors; jumps stack frame to exact line and sends dump to agent", async () => {
+    const openedFiles: Array<{ readonly path: string; readonly line: number | undefined }> = [];
+    const dumpListCalls: Array<Record<string, unknown>> = [];
+    using _env = createDxTestEnv((method, params) => {
+      const record = (params ?? {}) as Record<string, unknown>;
+      if (method === "sap.context") {
+        return {
+          ok: true,
+          data: {
+            workspace: {
+              workspaceId,
+              profile: { id: "dev", label: "DEV", system: "RD0", client: "100" },
+              transports: ["RD0K900123"],
+            },
+            attachable: null,
+            canOperate: true,
+          },
+        };
+      }
+      if (method === "sap.dumps.list") {
+        dumpListCalls.push(record);
+        return {
+          ok: true,
+          data: {
+            available: true,
+            system: "RD0",
+            client: "100",
+            defaultUser: "GSHULGA",
+            date: "20261210",
+            items: [
+              {
+                id: "dump-1",
+                date: "20261210",
+                time: "143025",
+                user: "GSHULGA",
+                runtimeError: "CX_SY_ZERODIVIDE",
+                exception: "CX_SY_ZERODIVIDE",
+                program: "ZCL_ORDER=====================CP",
+                objectType: "CLAS",
+                objectName: "ZCL_ORDER",
+                title: "Division by zero in ZCL_ORDER",
+                summary: "Деление на ноль при расчёте итога",
+              },
+            ],
+          },
+        };
+      }
+      if (method === "sap.dumps.read") {
+        return {
+          ok: true,
+          data: {
+            id: "dump-1",
+            available: true,
+            system: "RD0",
+            client: "100",
+            date: "20261210",
+            time: "143025",
+            user: "GSHULGA",
+            runtimeError: "CX_SY_ZERODIVIDE",
+            exception: "CX_SY_ZERODIVIDE",
+            program: "ZCL_ORDER=====================CP",
+            objectType: "CLAS",
+            objectName: "ZCL_ORDER",
+            whatHappened: "Произошло деление на ноль в методе CALC_TOTAL.",
+            errorAnalysis: "Значение делителя LV_QTY равно 0.",
+            sourceExtract: [
+              { line: 41, text: "DATA lv_res TYPE p DECIMALS 2.", highlight: false },
+              { line: 42, text: "lv_res = lv_sum / lv_qty.", highlight: true },
+              { line: 43, text: "rv_total = lv_res.", highlight: false },
+            ],
+            stack: [
+              {
+                index: 1,
+                eventType: "METHOD",
+                eventName: "CALC_TOTAL",
+                program: "ZCL_ORDER=====================CP",
+                include: "ZCL_ORDER=====================CM001",
+                objectType: "CLAS",
+                objectName: "ZCL_ORDER",
+                method: "CALC_TOTAL",
+                line: 42,
+                isCustom: true,
+              },
+              {
+                index: 2,
+                eventType: "EVENT",
+                eventName: "START-OF-SELECTION",
+                program: "SAPLSTANDARD",
+                include: "LSTANDARD01",
+                objectType: null,
+                objectName: null,
+                method: null,
+                line: 100,
+                isCustom: false,
+              },
+            ],
+            variables: [
+              { name: "LV_QTY", type: "I", value: "0", truncated: false },
+              { name: "LV_PAYLOAD", value: "ABCDEF...", truncated: true },
+            ],
+            spillPath: ".sap-ade/context/st22-20261210-143025.md",
+            agentMarkdown:
+              "## ST22 CX_SY_ZERODIVIDE\nФайл: `.sap-ade/context/st22-20261210-143025.md`\nИсправь деление на ноль в ZCL_ORDER=>CALC_TOTAL:42.",
+          },
+        };
+      }
+      if (method === "sap.openLocal") {
+        return { ok: true, data: { path: "src/zcl_order.clas.abap" } };
+      }
+      if (method === "sap.publications.history") {
+        return {
+          ok: true,
+          data: {
+            workspaceId,
+            worktreeName: "wt-dx",
+            branch: "feat/st22",
+            system: "RD0",
+            client: "100",
+            summary: {
+              publishedCount: 0,
+              errorCount: 1,
+              rejectedCount: 0,
+              objectCount: 0,
+              objects: [],
+              transports: [],
+              markdown: "",
+            },
+            entries: [
+              {
+                id: "err-1",
+                kind: "operation",
+                status: "error",
+                timestamp: "2026-12-10T12:00:00.000Z",
+                title: "Публикация ZCL_BROKEN",
+                description: "Ошибка активации",
+                operation: "sap_write_source",
+                objectType: "CLAS",
+                objectName: "ZCL_BROKEN",
+                method: null,
+                blocks: [],
+                transport: "RD0K900123",
+                task: null,
+                localPath: null,
+                diffPlanId: null,
+                diffAvailable: false,
+                diffStats: null,
+                errorMessage: "Short dump occurred",
+                steps: [],
+              },
+            ],
+          },
+        };
+      }
+      return defaultRpcData(method);
+    });
+
+    testState.threadShell = {
+      environmentId: envId,
+      id: threadRef.threadId,
+      projectId,
+      title: "SAP ST22 task",
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      modelSelection: { instanceId: "devReplay", model: "default" },
+    };
+
+    await using screen = await render(
+      <SapRightPanelWithViewTabs
+        onOpenFile={(path, line) => {
+          openedFiles.push({ path, line });
+        }}
+      />,
+    );
+
+    await vi.waitFor(() => {
+      expect(useSapStore.getState().byWorkspaceId[workspaceId]?.workspace).not.toBeNull();
+    });
+
+    // 1. Entry point: SAP header button "Дампы"
+    const headerDumpsBtn = await vi.waitFor(() => {
+      const btn = screen.container.querySelector<HTMLButtonElement>(
+        '[data-slot="sap-header-dumps-button"]',
+      );
+      expect(btn).not.toBeNull();
+      return btn!;
+    });
+    await userEvent.click(headerDumpsBtn);
+
+    const dumpRow = await vi.waitFor(() => {
+      const row = screen.container.querySelector<HTMLButtonElement>('[data-slot="sap-dump-row"]');
+      expect(row).not.toBeNull();
+      return row!;
+    });
+    expect(dumpRow.textContent).toContain("CX_SY_ZERODIVIDE");
+    expect(dumpRow.textContent).toContain("ZCL_ORDER");
+
+    // 2. Open detailed ST22 dump tab
+    await userEvent.click(dumpRow);
+    await vi.waitFor(() => {
+      const pane = screen.container.querySelector('[data-slot="sap-dump-pane"]');
+      expect(pane).not.toBeNull();
+      expect(pane?.textContent).toContain("Произошло деление на ноль");
+      expect(pane?.textContent).toContain("lv_res = lv_sum / lv_qty.");
+      expect(pane?.textContent).toContain("LV_QTY");
+      expect(pane?.textContent).toContain("усечено");
+      expect(pane?.textContent).toContain(".sap-ade/context/st22-20261210-143025.md");
+    });
+
+    // 3. Insert dump markdown to composer & 1-click "Отдать дамп агенту"
+    const insertDumpBtn = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="sap-dump-insert-chat"]',
+    )!;
+    await userEvent.click(insertDumpBtn);
+    await vi.waitFor(() => {
+      const prompt = useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "";
+      expect(prompt).toContain("ST22 CX_SY_ZERODIVIDE");
+      expect(prompt).toContain(".sap-ade/context/st22-20261210-143025.md");
+    });
+
+    const sendDumpBtn = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="sap-dump-send-agent"]',
+    )!;
+    await userEvent.click(sendDumpBtn);
+    await vi.waitFor(() => {
+      expect(testState.startTurnMock).toHaveBeenCalledTimes(1);
+      const arg = testState.startTurnMock.mock.calls[0]?.[0] as {
+        readonly input: { readonly message: { readonly text: string } };
+      };
+      expect(arg.input.message.text).toContain("ST22 CX_SY_ZERODIVIDE");
+      expect(arg.input.message.text).toContain(".sap-ade/context/st22-20261210-143025.md");
+    });
+
+    // 4. Click custom stack frame -> jumps to exact line 42 in editor
+    const customFrame = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="sap-dump-stack-frame"][data-custom="true"]',
+    )!;
+    expect(customFrame).not.toBeNull();
+    await userEvent.click(customFrame);
+    await vi.waitFor(() => {
+      expect(openedFiles).toContainEqual({ path: "src/zcl_order.clas.abap", line: 42 });
+    });
+
+    // 5. Entry point: ABAP Unit failure -> "Проверить ST22" pre-filters by program ZCL_ORDER
+    useSapStore.getState().openInspector(workspaceId, {
+      viewKind: "unit",
+      objectType: "CLAS",
+      objectName: "ZCL_ORDER",
+      unit: {
+        passed: false,
+        testsFound: true,
+        failureCount: 1,
+        tests: [{ name: "LCL_TEST=>TEST_DIV", status: "FAILED", message: "Runtime error" }],
+      },
+    });
+    const unitSt22Btn = await vi.waitFor(() => {
+      const btn = screen.container.querySelector<HTMLButtonElement>(
+        '[data-slot="sap-unit-check-st22"]',
+      );
+      expect(btn).not.toBeNull();
+      return btn!;
+    });
+    await userEvent.click(unitSt22Btn);
+    await vi.waitFor(() => {
+      expect(dumpListCalls.some((call) => call.program === "ZCL_ORDER")).toBe(true);
+    });
+
+    // 6. Entry point: Publications History error card -> "Проверить ST22" pre-filters by date & program ZCL_BROKEN
+    useRightPanelStore.getState().open(threadRef, "sap");
+    useSapStore.getState().navigateWorktreeTab(workspaceId, "approvals");
+    const pubSt22Btn = await vi.waitFor(() => {
+      const btn = screen.container.querySelector<HTMLButtonElement>(
+        '[data-slot="sap-publication-check-st22"]',
+      );
+      expect(btn).not.toBeNull();
+      return btn!;
+    });
+    await userEvent.click(pubSt22Btn);
+    await vi.waitFor(() => {
+      expect(
+        dumpListCalls.some((call) => call.program === "ZCL_BROKEN" && call.date === "20261210"),
+      ).toBe(true);
+    });
   });
 });

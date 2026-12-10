@@ -46,10 +46,11 @@ const assertRequiredMatchesProperties = (schema: unknown, path: string): void =>
 };
 
 describe("SAP ADE fallback MCP tool catalog", () => {
-  it("lists the 26 standard tools with unique names, object inputSchemas, and wrapped outputSchemas", () => {
-    expect(SAP_ADE_AGENT_TOOLS).toHaveLength(26);
-    expect(new Set(SAP_ADE_AGENT_TOOLS.map((tool) => tool.name)).size).toBe(26);
+  it("lists the 27 standard tools with unique names, object inputSchemas, and wrapped outputSchemas", () => {
+    expect(SAP_ADE_AGENT_TOOLS).toHaveLength(27);
+    expect(new Set(SAP_ADE_AGENT_TOOLS.map((tool) => tool.name)).size).toBe(27);
     expect(SAP_ADE_AGENT_TOOLS.some((tool) => tool.name === "sap_read_message_class")).toBe(true);
+    expect(SAP_ADE_AGENT_TOOLS.some((tool) => tool.name === "sap_context_pack")).toBe(true);
     for (const tool of SAP_ADE_AGENT_TOOLS) {
       expect(tool.inputSchema, tool.name).toMatchObject({
         type: "object",
@@ -145,11 +146,11 @@ describe("SAP ADE fallback MCP tool catalog", () => {
     expect(DEFAULT_SAP_ADE_MCP_ROLE_PROFILE).toBe("full");
     expect(SAP_ADE_MCP_ROLE_PROFILES).toEqual(["full", "read-only", "abap-author", "cts-ops"]);
 
-    expect(filterSapAdeAgentTools(SAP_ADE_AGENT_TOOLS)).toHaveLength(26);
-    expect(filterSapAdeAgentTools(SAP_ADE_AGENT_TOOLS, "full")).toHaveLength(26);
+    expect(filterSapAdeAgentTools(SAP_ADE_AGENT_TOOLS)).toHaveLength(27);
+    expect(filterSapAdeAgentTools(SAP_ADE_AGENT_TOOLS, "full")).toHaveLength(27);
 
     const readOnly = filterSapAdeAgentTools(SAP_ADE_AGENT_TOOLS, "read-only");
-    expect(readOnly).toHaveLength(18);
+    expect(readOnly).toHaveLength(19);
     for (const tool of readOnly) {
       expect(
         (tool.annotations as { readonly readOnlyHint?: boolean } | undefined)?.readOnlyHint,
@@ -157,6 +158,7 @@ describe("SAP ADE fallback MCP tool catalog", () => {
     }
     expect(isSapAdeToolAllowedInProfile("sap_read_source", "read-only")).toBe(true);
     expect(isSapAdeToolAllowedInProfile("sap_read_message_class", "read-only")).toBe(true);
+    expect(isSapAdeToolAllowedInProfile("sap_context_pack", "read-only")).toBe(true);
     expect(isSapAdeToolAllowedInProfile("sap_checkout", "read-only")).toBe(false);
     expect(isSapAdeToolAllowedInProfile("sap_propose_local_changes", "read-only")).toBe(false);
 
@@ -166,6 +168,7 @@ describe("SAP ADE fallback MCP tool catalog", () => {
     expect(authorNames.has("sap_format")).toBe(true);
     expect(authorNames.has("sap_check")).toBe(true);
     expect(authorNames.has("sap_read_message_class")).toBe(true);
+    expect(authorNames.has("sap_context_pack")).toBe(true);
     expect(authorNames.has("sap_propose_local_changes")).toBe(true);
     expect(authorNames.has("sap_request_approval")).toBe(true);
     expect(authorNames.has("sap_bind_transport")).toBe(false);
@@ -180,6 +183,7 @@ describe("SAP ADE fallback MCP tool catalog", () => {
     expect(ctsNames.has("sap_operation_propose")).toBe(true);
     expect(ctsNames.has("sap_propose_publish_batch")).toBe(true);
     expect(ctsNames.has("sap_read_message_class")).toBe(false);
+    expect(ctsNames.has("sap_context_pack")).toBe(false);
     expect(ctsNames.has("sap_checkout")).toBe(false);
     expect(ctsNames.has("sap_format")).toBe(false);
     expect(ctsNames.has("sap_request_approval")).toBe(false);
@@ -209,12 +213,12 @@ describe("SAP ADE fallback MCP tool catalog", () => {
     }));
     const fullDynamicCatalog = [...SAP_ADE_AGENT_TOOLS, ...passthroughDefinitions];
 
-    // full: 26 static + 20 passthrough = 46
-    expect(filterSapAdeAgentToolsForCatalog(fullDynamicCatalog, "full")).toHaveLength(46);
+    // full: 27 static + 20 passthrough = 47
+    expect(filterSapAdeAgentToolsForCatalog(fullDynamicCatalog, "full")).toHaveLength(47);
 
-    // read-only: 18 static read-only + 18 passthrough read-only = 36 (no sap_call_abap / sap_execute_function_module)
+    // read-only: 19 static read-only + 18 passthrough read-only = 37 (no sap_call_abap / sap_execute_function_module)
     const readOnlyList = filterSapAdeAgentToolsForCatalog(fullDynamicCatalog, "read-only");
-    expect(readOnlyList).toHaveLength(36);
+    expect(readOnlyList).toHaveLength(37);
     const readOnlyNames = new Set(readOnlyList.map((entry) => entry.name));
     expect(readOnlyNames.has("sap_list_dumps")).toBe(true);
     expect(readOnlyNames.has("sap_get_rfc_interface")).toBe(true);
@@ -222,9 +226,9 @@ describe("SAP ADE fallback MCP tool catalog", () => {
     expect(readOnlyNames.has("sap_execute_function_module")).toBe(false);
     expect(readOnlyNames.has("sap_call_abap")).toBe(false);
 
-    // abap-author: 19 static + 20 passthrough = 39
+    // abap-author: 20 static + 20 passthrough = 40
     const authorList = filterSapAdeAgentToolsForCatalog(fullDynamicCatalog, "abap-author");
-    expect(authorList).toHaveLength(39);
+    expect(authorList).toHaveLength(40);
     const authorNames = new Set(authorList.map((entry) => entry.name));
     for (const name of SAP_ADE_PASSTHROUGH_TOOLS) {
       expect(authorNames.has(name), `abap-author should include ${name}`).toBe(true);

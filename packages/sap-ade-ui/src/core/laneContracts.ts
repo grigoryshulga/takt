@@ -26,6 +26,19 @@ export interface SapLaneNavigation {
   readonly canGoBack?: boolean | undefined;
   readonly backLabel?: string | undefined;
   openHistory(target: { readonly type: string; readonly name: string }): void;
+  openDumpsList?(opts?: {
+    readonly date?: string | undefined;
+    readonly program?: string | undefined;
+    readonly user?: string | undefined;
+    readonly profileId?: string | undefined;
+  }): void;
+  openDump?(target: {
+    readonly date: string;
+    readonly time: string;
+    readonly user: string;
+    readonly runtimeError?: string | undefined;
+    readonly profileId?: string | undefined;
+  }): void;
   openObjectDefinition(target: { readonly type: string; readonly name: string }): void;
   openWorktreeTab(
     tab: MainTab,
@@ -40,6 +53,7 @@ export interface SapLaneNavigation {
     readonly create?: boolean | undefined;
   }): void;
   insertChatReference(text: string): void;
+  sendChatMessage?(text: string): Promise<boolean> | boolean;
   notify?(notification: SapUiNotification): void;
   requestMaximize(maximized: boolean): void;
   refreshShellMetrics(): Promise<void>;

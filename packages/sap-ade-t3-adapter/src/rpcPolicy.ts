@@ -1,7 +1,7 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 
 /**
- * 113 seam RPCs (109 core + adapter-owned `readSnapshot`, `bindings.summary`,
+ * 120 seam RPCs (116 core + adapter-owned `readSnapshot`, `bindings.summary`,
  * `projectSettings.{get,set}`), classified before core dispatch.
  */
 export const SAP_ADE_RPC_METHODS = [
@@ -31,6 +31,8 @@ export const SAP_ADE_RPC_METHODS = [
   "sap.diff.refresh",
   "sap.diff.reject",
   "sap.diff.rendered",
+  "sap.dumps.list",
+  "sap.dumps.read",
   "sap.editorBuffer",
   "sap.exportTransportStep",
   "sap.history.compare",
@@ -102,8 +104,13 @@ export const SAP_ADE_RPC_METHODS = [
   "sap.sourceSearch",
   "sap.table.data",
   "sap.transport",
+  "sap.transport.importHistory",
   "sap.transportOptions",
   "sap.transportPackages",
+  "sap.transports.trackerCreate",
+  "sap.transports.trackerGet",
+  "sap.transports.trackerList",
+  "sap.transports.trackerScopes",
   "sap.unbindTransport",
   "sap.unit.run",
   "sap.view.classOverview",
@@ -159,7 +166,13 @@ export const SAP_ADE_READ_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
   "sap.local.objectChanges",
   "sap.collisions",
   "sap.transport",
+  "sap.transport.importHistory",
   "sap.transportPackages",
+  "sap.transports.trackerScopes",
+  "sap.transports.trackerList",
+  "sap.transports.trackerGet",
+  "sap.dumps.list",
+  "sap.dumps.read",
   "sap.workspacePackages",
   "sap.transportOptions",
   "sap.compare",
@@ -181,7 +194,7 @@ export type SapAdeRpcAccess = "read-only" | "operate";
 
 export const SAP_ADE_REQUIRED_OPERATE_SCOPE = AuthOrchestrationOperateScope;
 
-/** `unknown` is a method outside the 113; the HTTP seam answers it with 404. */
+/** `unknown` is a method outside the 120; the HTTP seam answers it with 404. */
 export function classifySapAdeRpc(method: string): SapAdeRpcAccess | "unknown" {
   if (SAP_ADE_READ_ONLY_RPC_METHODS.has(method)) return "read-only";
   if (SAP_ADE_OPERATE_RPC_METHODS.has(method)) return "operate";

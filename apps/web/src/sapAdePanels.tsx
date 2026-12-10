@@ -19,6 +19,7 @@ import {
 } from "@sap-ade/ui";
 import { useEffect, useState } from "react";
 
+import { newMessageId } from "~/lib/utils";
 import { SidebarInset } from "./components/ui/sidebar";
 import { useNewThreadHandler } from "./hooks/useHandleNewThread";
 import { useRightPanelStore } from "./rightPanelStore";
@@ -35,7 +36,9 @@ import {
 } from "./sapAde";
 import { refreshSapBindingsSummary } from "./sapAde/sapBindingsStore";
 import { appendSapTextToComposer } from "./sapAde/sapChatBridge";
-import { readProjects } from "./state/entities";
+import { readProjects, useThreadShell } from "./state/entities";
+import { threadEnvironment } from "./state/threads";
+import { useOrchestrationCommand } from "./state/use-orchestration-command";
 
 export function SapBadgeSlot(props: { readonly workspaceId: string }) {
   return (
@@ -95,6 +98,54 @@ function useResolvedSapPanelWorkspace(
   return { connection, workspaceId };
 }
 
+function useSapSendChatMessage(threadRef: ScopedThreadRef): (text: string) => Promise<boolean> {
+  const threadShell = useThreadShell(threadRef);
+  const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
+  return async (rawText: string): Promise<boolean> => {
+    const text = rawText.trim();
+    if (!text) return false;
+    if (threadShell === null) {
+      const inserted = appendSapTextToComposer(threadRef, text);
+      if (inserted) {
+        notifySap({
+          title: "Тред ещё не создан",
+          body: "Текст вставлен в поле ввода чата. Отправьте его вручную.",
+          tone: "info",
+        });
+      }
+      return false;
+    }
+    const result = await startTurn({
+      environmentId: threadRef.environmentId,
+      input: {
+        threadId: threadRef.threadId,
+        message: {
+          messageId: newMessageId(),
+          role: "user",
+          text,
+          attachments: [],
+        },
+        ...(threadShell.modelSelection === undefined
+          ? {}
+          : { modelSelection: threadShell.modelSelection }),
+        runtimeMode: threadShell.runtimeMode,
+        interactionMode: threadShell.interactionMode,
+        createdAt: new Date().toISOString(),
+      },
+    });
+    if (result._tag === "Failure") {
+      appendSapTextToComposer(threadRef, text);
+      notifySap({
+        title: "Не удалось отправить сообщение в тред",
+        body: "Текст сохранён в поле ввода чата.",
+        tone: "warning",
+      });
+      return false;
+    }
+    return true;
+  };
+}
+
 export function SapRightPanelHost(props: {
   readonly environmentId: EnvironmentId;
   readonly threadRef: ScopedThreadRef;
@@ -104,6 +155,7 @@ export function SapRightPanelHost(props: {
   readonly onOpenFile: (relativePath: string, line?: number | undefined) => void;
 }) {
   const navigate = useNavigate();
+  const sendChatMessage = useSapSendChatMessage(props.threadRef);
   const { connection, workspaceId } = useResolvedSapPanelWorkspace(
     props.environmentId,
     props.threadRef,
@@ -131,6 +183,7 @@ export function SapRightPanelHost(props: {
       onInsertChatText={(text) => {
         appendSapTextToComposer(props.threadRef, text);
       }}
+      onSendChatMessage={sendChatMessage}
       onRequestMaximize={(maximized) => {
         useRightPanelStore.getState().setMaximized(props.threadRef, maximized);
       }}
@@ -205,6 +258,7 @@ function SapViewPanelBody(props: {
   readonly onCloseSurface: () => void;
 }) {
   const navigate = useNavigate();
+  const sendChatMessage = useSapSendChatMessage(props.threadRef);
   const client = useSapClient(props.connection);
   const workspaceId = props.workspaceId;
   const threadRef = props.threadRef;
@@ -260,6 +314,16 @@ function SapViewPanelBody(props: {
       bindSapWorkspaceThread(workspaceId, threadRef);
       useSapStore.getState().setHistoryTarget(workspaceId, target);
     },
+    openDumpsList(opts) {
+      if (!workspaceId) return;
+      bindSapWorkspaceThread(workspaceId, threadRef);
+      useSapStore.getState().openDumpsList(workspaceId, opts);
+    },
+    openDump(target) {
+      if (!workspaceId) return;
+      bindSapWorkspaceThread(workspaceId, threadRef);
+      useSapStore.getState().openDump(workspaceId, target);
+    },
     openObjectDefinition(target) {
       if (!workspaceId) return;
       const upper = target.type.trim().toUpperCase();
@@ -304,6 +368,7 @@ function SapViewPanelBody(props: {
     insertChatReference(text) {
       appendSapTextToComposer(threadRef, text);
     },
+    sendChatMessage,
     notify: notifySap,
     requestMaximize(maximized) {
       useRightPanelStore.getState().setMaximized(threadRef, maximized);

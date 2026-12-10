@@ -1578,12 +1578,14 @@ export function WorktreeApprovalsTab({
           ) : null}
           <PublicationsHistorySection
             busyDiffPlanId={busyHistoryDiffPlanId}
+            client={client}
             error={historyError || undefined}
             filter={filter}
             history={hasHistoryContent ? history : null}
             nav={nav}
             onOpenDiff={(diffPlanId) => void openHistoryDiff(diffPlanId)}
             onRetry={() => void load()}
+            workspaceId={workspaceId}
           />
         </>
       ) : null}

@@ -379,6 +379,15 @@ function InspectorSession({
             client={client}
             document={document}
             key={`${workspaceId}:${objectType}:${objectName}:${document.profileId ?? ""}`}
+            onCheckSt22={
+              nav.openDumpsList
+                ? () =>
+                    nav.openDumpsList?.({
+                      ...(objectName ? { program: objectName } : {}),
+                      ...(document.profileId ? { profileId: document.profileId } : {}),
+                    })
+                : undefined
+            }
             onOpenSource={(target) => void openSource(target)}
             onSendToChat={(text) => nav.insertChatReference(text)}
             reloadToken={reloadToken}

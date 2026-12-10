@@ -12,7 +12,7 @@ import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
-import { SapInspectorPane } from "../inspector/index";
+import { SapDumpPane, SapDumpsListPane, SapInspectorPane } from "../inspector/index";
 import { ObjectHistoryPane } from "../repository/index";
 import { SapTablePane } from "../table/index";
 
@@ -186,6 +186,31 @@ export function SapViewSurfacePane({
           nav={nav}
           visible={visible}
           workspace={resolvedWorkspace}
+          workspaceId={workspaceId}
+        />
+      ) : resolvedView.kind === "dumpsList" ? (
+        <SapDumpsListPane
+          client={client}
+          initialDate={resolvedView.date}
+          initialProgram={resolvedView.program}
+          initialUser={resolvedView.user}
+          key={`${workspaceId}|${resolvedView.viewKey}|${resolvedView.revision}`}
+          nav={nav}
+          profile={resolvedWorkspace?.profile}
+          profileId={resolvedView.profileId}
+          workspaceId={workspaceId}
+        />
+      ) : resolvedView.kind === "dump" ? (
+        <SapDumpPane
+          client={client}
+          date={resolvedView.date}
+          key={`${workspaceId}|${resolvedView.viewKey}|${resolvedView.revision}`}
+          nav={nav}
+          profile={resolvedWorkspace?.profile}
+          profileId={resolvedView.profileId}
+          runtimeError={resolvedView.runtimeError}
+          time={resolvedView.time}
+          user={resolvedView.user}
           workspaceId={workspaceId}
         />
       ) : (

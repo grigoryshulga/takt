@@ -10,6 +10,26 @@ import type { SapApiClient } from "./sapApiClient";
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const OBJECT_TYPE_RE = /^[A-Z0-9_]{2,10}$/;
+const SAP_DATE_RE = /^\d{8}$/;
+const SAP_TIME_RE = /^\d{6}$/;
+
+export function normalizeSapDateKey(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined;
+  const digits = raw.trim().replaceAll("-", "");
+  return SAP_DATE_RE.test(digits) ? digits : undefined;
+}
+
+export function normalizeSapTimeKey(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined;
+  const digits = raw.trim().replaceAll(":", "");
+  return SAP_TIME_RE.test(digits) ? digits : undefined;
+}
+
+export function formatSapTimeColon(hhmmss: string): string {
+  const digits = normalizeSapTimeKey(hhmmss);
+  if (!digits) return hhmmss;
+  return `${digits.slice(0, 2)}:${digits.slice(2, 4)}:${digits.slice(4, 6)}`;
+}
 
 export type SapViewDescriptor =
   | {
@@ -58,6 +78,25 @@ export type SapViewDescriptor =
       readonly objectType: string;
       readonly objectName: string;
       readonly profileId?: string | undefined;
+    }
+  | {
+      readonly kind: "dumpsList";
+      readonly viewKey: string;
+      readonly title: string;
+      readonly date?: string | undefined;
+      readonly program?: string | undefined;
+      readonly user?: string | undefined;
+      readonly profileId?: string | undefined;
+    }
+  | {
+      readonly kind: "dump";
+      readonly viewKey: string;
+      readonly title: string;
+      readonly date: string;
+      readonly time: string;
+      readonly user: string;
+      readonly runtimeError?: string | undefined;
+      readonly profileId?: string | undefined;
     };
 
 export type SapOpenedView =
@@ -82,6 +121,27 @@ export type SapOpenedView =
       readonly target: { readonly type: string; readonly name: string };
       readonly profileId?: string | undefined;
       readonly revision: number;
+    }
+  | {
+      readonly kind: "dumpsList";
+      readonly viewKey: string;
+      readonly title: string;
+      readonly date?: string | undefined;
+      readonly program?: string | undefined;
+      readonly user?: string | undefined;
+      readonly profileId?: string | undefined;
+      readonly revision: number;
+    }
+  | {
+      readonly kind: "dump";
+      readonly viewKey: string;
+      readonly title: string;
+      readonly date: string;
+      readonly time: string;
+      readonly user: string;
+      readonly runtimeError?: string | undefined;
+      readonly profileId?: string | undefined;
+      readonly revision: number;
     };
 
 export type SapOpenViewInput =
@@ -96,6 +156,21 @@ export type SapOpenViewInput =
   | {
       readonly kind: "history";
       readonly target: { readonly type: string; readonly name: string };
+      readonly profileId?: string | null | undefined;
+    }
+  | {
+      readonly kind: "dumpsList";
+      readonly date?: string | undefined;
+      readonly program?: string | undefined;
+      readonly user?: string | undefined;
+      readonly profileId?: string | null | undefined;
+    }
+  | {
+      readonly kind: "dump";
+      readonly date: string;
+      readonly time: string;
+      readonly user: string;
+      readonly runtimeError?: string | undefined;
       readonly profileId?: string | null | undefined;
     };
 
@@ -139,6 +214,8 @@ export type SapInspectorViewDescriptor = Extract<
 >;
 export type SapTableViewDescriptor = Extract<SapViewDescriptor, { readonly kind: "table" }>;
 export type SapHistoryViewDescriptor = Extract<SapViewDescriptor, { readonly kind: "history" }>;
+export type SapDumpsListViewDescriptor = Extract<SapViewDescriptor, { readonly kind: "dumpsList" }>;
+export type SapDumpViewDescriptor = Extract<SapViewDescriptor, { readonly kind: "dump" }>;
 
 export function describeInspectorView(
   rawDoc: InspectorViewDocument,
@@ -238,6 +315,59 @@ export function describeHistoryView(
   };
 }
 
+export function describeDumpsListView(opts?: {
+  readonly date?: string | null | undefined;
+  readonly program?: string | null | undefined;
+  readonly user?: string | null | undefined;
+  readonly profileId?: string | null | undefined;
+}): SapDumpsListViewDescriptor {
+  const date = normalizeSapDateKey(opts?.date);
+  const rawProgram = opts?.program?.trim().toUpperCase() ?? "";
+  const program =
+    rawProgram && rawProgram !== "ALL" && isSafeObjectName(rawProgram) ? rawProgram : undefined;
+  const rawUser = opts?.user?.trim().toUpperCase() ?? "";
+  const user = rawUser && isSafeObjectName(rawUser) ? rawUser : undefined;
+  const profileId = cleanProfileId(opts?.profileId);
+  const suffix = profileSuffix(profileId);
+  const viewKey =
+    date || program ? `dumps:${date ?? "TODAY"}:${program ?? "ALL"}${suffix}` : `dumps${suffix}`;
+  return {
+    kind: "dumpsList",
+    viewKey,
+    title: program ? `Дампы ST22: ${program}` : "Дампы ST22",
+    ...(date ? { date } : {}),
+    ...(program ? { program } : {}),
+    ...(user ? { user } : {}),
+    ...(profileId ? { profileId } : {}),
+  };
+}
+
+export function describeDumpView(input: {
+  readonly date: string;
+  readonly time: string;
+  readonly user: string;
+  readonly runtimeError?: string | null | undefined;
+  readonly profileId?: string | null | undefined;
+}): SapDumpViewDescriptor | null {
+  const date = normalizeSapDateKey(input.date);
+  const time = normalizeSapTimeKey(input.time);
+  const user = input.user.trim().toUpperCase();
+  if (!date || !time || !isSafeObjectName(user)) return null;
+  const runtimeError = input.runtimeError?.trim() || undefined;
+  const profileId = cleanProfileId(input.profileId);
+  const suffix = profileSuffix(profileId);
+  return {
+    kind: "dump",
+    viewKey: `dump:${date}:${time}:${user}${suffix}`,
+    title: runtimeError ? `ST22: ${runtimeError}` : `ST22 ${formatSapTimeColon(time)}`,
+    date,
+    time,
+    user,
+    ...(runtimeError ? { runtimeError } : {}),
+    ...(profileId ? { profileId } : {}),
+  };
+}
+
 export function parseSapViewKey(rawViewKey: string): SapViewDescriptor | null {
   if (typeof rawViewKey !== "string" || !rawViewKey || CONTROL_CHAR_RE.test(rawViewKey)) {
     return null;
@@ -256,11 +386,46 @@ export function parseSapViewKey(rawViewKey: string): SapViewDescriptor | null {
     base = trimmed.slice(0, atIdx);
   }
 
+  if (base === "dumps") {
+    return describeDumpsListView(profileId ? { profileId } : undefined);
+  }
+
   const firstColon = base.indexOf(":");
   if (firstColon <= 0) return null;
   const kind = base.slice(0, firstColon);
   const rest = base.slice(firstColon + 1);
   if (!rest) return null;
+
+  if (kind === "dumps") {
+    const colonIdx = rest.indexOf(":");
+    if (colonIdx <= 0) return null;
+    const rawDate = rest.slice(0, colonIdx).trim().toUpperCase();
+    const rawProgram = rest
+      .slice(colonIdx + 1)
+      .trim()
+      .toUpperCase();
+    const date = rawDate === "TODAY" ? undefined : normalizeSapDateKey(rawDate);
+    if (rawDate !== "TODAY" && !date) return null;
+    if (rawProgram !== "ALL" && !isSafeObjectName(rawProgram)) return null;
+    return describeDumpsListView({
+      ...(date ? { date } : {}),
+      ...(rawProgram !== "ALL" ? { program: rawProgram } : {}),
+      ...(profileId ? { profileId } : {}),
+    });
+  }
+
+  if (kind === "dump") {
+    const parts = rest.split(":");
+    if (parts.length !== 3) return null;
+    const [rawDate, rawTime, rawUser] = parts;
+    if (!rawDate || !rawTime || !rawUser) return null;
+    return describeDumpView({
+      date: rawDate,
+      time: rawTime,
+      user: rawUser,
+      ...(profileId ? { profileId } : {}),
+    });
+  }
 
   if (kind === "table") {
     const tableName = rest.trim().toUpperCase();
@@ -350,6 +515,25 @@ export async function restoreSapViewFromDescriptor(
       return {
         kind: "history",
         target: { type: descriptor.objectType, name: descriptor.objectName },
+        ...(descriptor.profileId ? { profileId: descriptor.profileId } : {}),
+      };
+
+    case "dumpsList":
+      return {
+        kind: "dumpsList",
+        ...(descriptor.date ? { date: descriptor.date } : {}),
+        ...(descriptor.program ? { program: descriptor.program } : {}),
+        ...(descriptor.user ? { user: descriptor.user } : {}),
+        ...(descriptor.profileId ? { profileId: descriptor.profileId } : {}),
+      };
+
+    case "dump":
+      return {
+        kind: "dump",
+        date: descriptor.date,
+        time: descriptor.time,
+        user: descriptor.user,
+        ...(descriptor.runtimeError ? { runtimeError: descriptor.runtimeError } : {}),
         ...(descriptor.profileId ? { profileId: descriptor.profileId } : {}),
       };
 
