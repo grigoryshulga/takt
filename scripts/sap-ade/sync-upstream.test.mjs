@@ -10,6 +10,8 @@ import * as NodeProcess from "node:process";
 import * as NodeTest from "node:test";
 import * as NodeURL from "node:url";
 
+import { UPSTREAM_LINE_BUDGET } from "./seam-budget-config.mjs";
+
 const REAL_REPO_ROOT = NodePath.resolve(NodeURL.fileURLToPath(new URL("../..", import.meta.url)));
 const SCRIPT_NAMES = ["sync-upstream.mjs", "check-seam-budget.mjs", "seam-budget-config.mjs"];
 const TEMP_DIRECTORIES = [];
@@ -215,7 +217,7 @@ NodeTest.test("--no-fetch merges a simulated upstream release through the seam b
   const seamGate = report.gates.find((gate) => gate.name === "seam-budget");
   NodeAssert.ok(seamGate);
   NodeAssert.equal(seamGate.ok, true);
-  NodeAssert.match(seamGate.summary, /\/55 upstream lines/);
+  NodeAssert.match(seamGate.summary, new RegExp(`\\/${UPSTREAM_LINE_BUDGET} upstream lines`));
 });
 
 NodeTest.test("stops cleanly with a conflict list for non-generated files", () => {

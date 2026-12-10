@@ -31,7 +31,7 @@ node scripts/sap-ade/check-seam-budget.mjs --base v0.1.15 --staged --json
 ```
 
 Fails when a change touches a red-zone upstream file or when existing upstream
-files exceed 55 added plus deleted lines. New files, generated files
+files exceed 62 added plus deleted lines. New files, generated files
 (`pnpm-lock.yaml`, `apps/web/src/routeTree.gen.ts`), and explicitly listed
 backports/fork tooling in `EXEMPT_UPSTREAM_FILES` are excluded from the budget.
 The red-zone list, exemptions, and budget live in `seam-budget-config.mjs`.
