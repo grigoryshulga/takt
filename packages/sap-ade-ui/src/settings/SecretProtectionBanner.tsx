@@ -90,7 +90,7 @@ export function SecretProtectionBanner({
           }
           description={
             <div className="space-y-1 text-warning-foreground">
-              <p>Файл 0600 допустим только для DEV/QAS, но не для PRD.</p>
+              <p>Файл 0600 допустим только для DEV/TEST, но не для PRD.</p>
               {hasStoredProfiles ? (
                 <p className="text-warning-foreground/85">
                   Сохранённые профили из хранилища временно недоступны.

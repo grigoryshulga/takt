@@ -63,7 +63,8 @@ const normalizeEnvTier = (
   profile?: Record<string, unknown>,
 ): SapTransportEnvTier => {
   const upper = str(value).toUpperCase();
-  if (upper === "DEV" || upper === "QAS" || upper === "PRD") return upper;
+  if (upper === "DEV" || upper === "TEST" || upper === "PRD") return upper;
+  if (upper === "QAS") return "TEST";
   if (profile !== undefined) {
     return classifySapEnvironmentTone(profile).toUpperCase() as SapTransportEnvTier;
   }
@@ -155,9 +156,11 @@ const parseStmsSystem = (raw: unknown): SapTransportStmsSystem | null => {
   const steps = Array.isArray(raw.steps)
     ? raw.steps.map(parseStmsStep).filter((entry): entry is SapTransportStmsStep => entry !== null)
     : [];
+  const rawRole = str(raw.role) || str(raw.system);
+  const role = rawRole.toUpperCase() === "QAS" ? "TEST" : rawRole;
   return {
     system: str(raw.system),
-    role: str(raw.role) || str(raw.system),
+    role,
     status,
     maxRc,
     lastImportedAt,

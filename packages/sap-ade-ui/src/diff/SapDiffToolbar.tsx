@@ -17,7 +17,7 @@ import {
   WrapTextIcon,
   XIcon,
 } from "lucide-react";
-import { hunkCounter, type DiffApproval } from "../core/models";
+import { hunkCounter, normalizeDiffEnvironmentTone, type DiffApproval } from "../core/models";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapInput } from "../core/ui/SapInput";
@@ -80,7 +80,7 @@ const envBadgeVariant: Readonly<
   dev: "success",
   neutral: "outline",
   prd: "error",
-  qas: "warning",
+  test: "warning",
 };
 
 export function SapDiffToolbar({
@@ -128,6 +128,7 @@ export function SapDiffToolbar({
 }: SapDiffToolbarProps) {
   const showFind = findOpen || query.length > 0;
   const effectiveExpandContext = canExpandContext && expandContext;
+  const normalizedTone = normalizeDiffEnvironmentTone(environmentTone);
 
   return (
     <div
@@ -150,9 +151,9 @@ export function SapDiffToolbar({
               {title}
             </span>
           </SapTooltip>
-          {environmentTone !== "neutral" ? (
-            <SapBadge size="sm" variant={envBadgeVariant[environmentTone]}>
-              {environmentTone.toUpperCase()}
+          {normalizedTone !== "neutral" ? (
+            <SapBadge size="sm" variant={envBadgeVariant[normalizedTone]}>
+              {normalizedTone.toUpperCase()}
             </SapBadge>
           ) : null}
           {totalAdded > 0 || totalDeleted > 0 ? (

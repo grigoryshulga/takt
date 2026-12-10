@@ -1,6 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- SAP ADE uses fixed Russian domain copy outside T3Code's i18n catalog */
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import {
+  normalizeSapEnvironmentTone,
   useSapStore,
   type SapEnvironmentTone,
   type SapSidebarBindingSummary,
@@ -12,10 +13,10 @@ import { useRightPanelStore } from "../rightPanelStore";
 import { formatSapRoute } from "./sapBindingsStore";
 
 function toneDotClassName(tone: SapEnvironmentTone): string {
-  switch (tone) {
+  switch (normalizeSapEnvironmentTone(tone)) {
     case "prd":
       return "bg-error";
-    case "qas":
+    case "test":
       return "bg-warning";
     case "dev":
       return "bg-success";
@@ -48,6 +49,7 @@ export function SapSidebarThreadBadge(props: {
   readonly onThreadActivate: (threadRef: ScopedThreadRef) => void;
 }) {
   const { summary } = props;
+  const tone = normalizeSapEnvironmentTone(summary.environmentTone);
   const primary = primaryTransport(summary.transports);
   const route = formatSapRoute(summary);
   const badgeLabel = summary.profileLabel?.trim() || route;
@@ -79,7 +81,7 @@ export function SapSidebarThreadBadge(props: {
     <button
       type="button"
       data-testid="sap-sidebar-badge"
-      data-sap-tone={summary.environmentTone}
+      data-sap-tone={tone}
       aria-label={ariaLabelParts.join(" · ")}
       className={
         props.multiline
@@ -92,10 +94,7 @@ export function SapSidebarThreadBadge(props: {
         openSapFromBadge();
       }}
     >
-      <span
-        aria-hidden
-        className={`size-1.5 shrink-0 rounded-full ${toneDotClassName(summary.environmentTone)}`}
-      />
+      <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${toneDotClassName(tone)}`} />
       {props.multiline ? (
         <>
           <span className="min-w-0 truncate font-medium text-muted-foreground">{badgeLabel}</span>
@@ -156,6 +155,7 @@ export function SapSidebarThreadBadge(props: {
 
 export function SapSidebarHoverRowsContent(props: { readonly summary: SapSidebarBindingSummary }) {
   const { summary } = props;
+  const tone = normalizeSapEnvironmentTone(summary.environmentTone);
   const route = formatSapRoute(summary);
   return (
     <>
@@ -163,10 +163,7 @@ export function SapSidebarHoverRowsContent(props: { readonly summary: SapSidebar
         data-testid="sap-hover-route"
         className="flex min-w-0 items-center gap-2 text-xs text-foreground"
       >
-        <span
-          aria-hidden
-          className={`size-1.5 shrink-0 rounded-full ${toneDotClassName(summary.environmentTone)}`}
-        />
+        <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${toneDotClassName(tone)}`} />
         <span className="min-w-0 truncate font-mono">
           {summary.profileLabel} · {route}
           {summary.readOnly ? " (только чтение)" : ""}

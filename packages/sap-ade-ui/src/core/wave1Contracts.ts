@@ -1,4 +1,4 @@
-export type SapEnvironmentTone = "dev" | "qas" | "prd";
+export type SapEnvironmentTone = "dev" | "test" | "prd";
 
 export interface SapAdeThreadIssueSummary {
   readonly tracker: string;

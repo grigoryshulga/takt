@@ -129,7 +129,7 @@ describe("SapSidebarThreadBadge & SapSidebarHoverRowsContent", () => {
     useRightPanelStore.setState({ byThreadKey: {} });
   });
 
-  it("renders DEV/QAS/PRD tones, modifiable D vs released R, multi-transport +N, approvals, and collisions", () => {
+  it("renders DEV/TEST/PRD tones, modifiable D vs released R, multi-transport +N, approvals, and collisions", () => {
     const devHtml = renderToStaticMarkup(
       <SapSidebarThreadBadge
         summary={makeSummary({
@@ -192,10 +192,30 @@ describe("SapSidebarThreadBadge & SapSidebarHoverRowsContent", () => {
     expect(prdReleasedSlimHtml).toContain("S4PK900555✓");
     expect(prdReleasedSlimHtml).not.toContain(">S4P/800<");
 
-    const qasNoTransportSlimHtml = renderToStaticMarkup(
+    const testNoTransportSlimHtml = renderToStaticMarkup(
       <SapSidebarThreadBadge
         summary={makeSummary({
-          environmentTone: "qas",
+          environmentTone: "test",
+          profileLabel: "S4T",
+          systemId: "S4T",
+          client: "200",
+          transports: [],
+        })}
+        threadRef={threadRef}
+        multiline={false}
+        onThreadActivate={vi.fn()}
+      />,
+    );
+    expect(testNoTransportSlimHtml).toContain("bg-warning");
+    expect(testNoTransportSlimHtml).toContain('data-sap-tone="test"');
+    expect(testNoTransportSlimHtml).toContain("S4T");
+    expect(testNoTransportSlimHtml).not.toContain(">S4T/200<");
+
+    // Backward compatibility: legacy "qas" tone from older sidecar normalizes to "test".
+    const legacyQasHtml = renderToStaticMarkup(
+      <SapSidebarThreadBadge
+        summary={makeSummary({
+          environmentTone: "qas" as unknown as SapSidebarBindingSummary["environmentTone"],
           profileLabel: "S4Q",
           systemId: "S4Q",
           client: "200",
@@ -206,9 +226,8 @@ describe("SapSidebarThreadBadge & SapSidebarHoverRowsContent", () => {
         onThreadActivate={vi.fn()}
       />,
     );
-    expect(qasNoTransportSlimHtml).toContain("bg-warning");
-    expect(qasNoTransportSlimHtml).toContain("S4Q");
-    expect(qasNoTransportSlimHtml).not.toContain(">S4Q/200<");
+    expect(legacyQasHtml).toContain("bg-warning");
+    expect(legacyQasHtml).toContain('data-sap-tone="test"');
   });
 
   it("opens approvals tab when pendingApprovals > 0 and transports tab when 0", () => {

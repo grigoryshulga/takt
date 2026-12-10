@@ -1,8 +1,9 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import type {
-  SapBindingsSummaryMap,
-  SapConnectionConfig,
-  SapSidebarBindingSummary,
+import {
+  normalizeSapEnvironmentTone,
+  type SapBindingsSummaryMap,
+  type SapConnectionConfig,
+  type SapSidebarBindingSummary,
 } from "@sap-ade/ui";
 import { useSyncExternalStore } from "react";
 
@@ -209,8 +210,13 @@ function indexSummary(summary: SapBindingsSummaryMap): {
 } {
   const byNormalizedPath = new Map<string, SapSidebarBindingSummary>();
   const byWorkspaceId = new Map<string, SapSidebarBindingSummary>();
-  for (const [key, item] of Object.entries(summary)) {
-    if (!item || typeof item !== "object") continue;
+  for (const [key, rawItem] of Object.entries(summary)) {
+    if (!rawItem || typeof rawItem !== "object") continue;
+    const normalizedTone = normalizeSapEnvironmentTone(rawItem.environmentTone);
+    const item =
+      normalizedTone === rawItem.environmentTone
+        ? rawItem
+        : { ...rawItem, environmentTone: normalizedTone };
     byNormalizedPath.set(normalizeWorktreePath(key), item);
     if (typeof item.worktreePath === "string" && item.worktreePath.length > 0) {
       byNormalizedPath.set(normalizeWorktreePath(item.worktreePath), item);

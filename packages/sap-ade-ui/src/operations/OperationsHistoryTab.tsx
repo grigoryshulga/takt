@@ -2,12 +2,14 @@ import { RefreshCwIcon, ShieldAlertIcon, ShieldCheckIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import {
+  normalizeSapEnvironment,
   operationName,
   type AuditEvent,
   type AuditEventKind,
   type AuditEventOutcome,
   type EnvPolicyCategory,
   type EnvPolicyDecision,
+  type EnvPolicyRuleSet,
   type EnvPolicyStatus,
   type PendingPolicyRelaxation,
   type SapEnvironment,
@@ -80,9 +82,41 @@ const CATEGORY_LABELS: Readonly<Record<EnvPolicyCategory, string>> = {
 
 const ENV_BADGE_VARIANT: Readonly<Record<SapEnvironment, "success" | "warning" | "error">> = {
   DEV: "success",
-  QAS: "warning",
+  TEST: "warning",
   PRD: "error",
 };
+
+function normalizeAuditEvent(event: AuditEvent): AuditEvent {
+  if (!event.env) return event;
+  const env = normalizeSapEnvironment(event.env);
+  return env === event.env ? event : { ...event, env };
+}
+
+function normalizePolicyStatus(status: EnvPolicyStatus): EnvPolicyStatus {
+  const env = normalizeSapEnvironment(status.env);
+  const rawEnvs = status.effectivePolicy.environments as unknown as Readonly<
+    Record<string, EnvPolicyRuleSet | undefined>
+  >;
+  const testRules = rawEnvs.TEST ?? rawEnvs.QAS ?? rawEnvs.DEV!;
+  const environments: Readonly<Record<SapEnvironment, EnvPolicyRuleSet>> = {
+    DEV: rawEnvs.DEV ?? testRules,
+    TEST: testRules,
+    PRD: rawEnvs.PRD ?? testRules,
+  };
+  const pendingRelaxations = status.pendingRelaxations.map((item) => {
+    const itemEnv = normalizeSapEnvironment(item.env);
+    return itemEnv === item.env ? item : { ...item, env: itemEnv };
+  });
+  return {
+    ...status,
+    env,
+    effectivePolicy: {
+      ...status.effectivePolicy,
+      environments,
+    },
+    pendingRelaxations,
+  };
+}
 
 export function auditKindLabel(kind: AuditEventKind): string {
   return KIND_LABELS[kind] ?? kind;
@@ -130,8 +164,9 @@ export interface PolicyStatusCardProps {
 }
 
 export function PolicyStatusCard({ status, busy, onApprove, onReject }: PolicyStatusCardProps) {
+  const normalizedStatus = normalizePolicyStatus(status);
   const [confirmedIds, setConfirmedIds] = useState<ReadonlySet<string>>(() => new Set());
-  const rules = status.effectivePolicy.environments[status.env];
+  const rules = normalizedStatus.effectivePolicy.environments[normalizedStatus.env];
 
   const toggleConfirm = (id: string, checked: boolean) => {
     setConfirmedIds((current) => {
@@ -147,18 +182,18 @@ export function PolicyStatusCard({ status, busy, onApprove, onReject }: PolicySt
       <div className="flex min-w-0 flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           <div className="flex min-w-0 items-center gap-1.5">
-            {status.pendingRelaxations.length > 0 ? (
+            {normalizedStatus.pendingRelaxations.length > 0 ? (
               <ShieldAlertIcon aria-hidden className="size-3.5 shrink-0 text-warning-foreground" />
             ) : (
               <ShieldCheckIcon aria-hidden className="size-3.5 shrink-0 text-success-foreground" />
             )}
             <span className="font-medium text-foreground text-xs">Политика среды (монотонная)</span>
-            <SapBadge size="sm" variant={ENV_BADGE_VARIANT[status.env]}>
-              {status.env}
+            <SapBadge size="sm" variant={ENV_BADGE_VARIANT[normalizedStatus.env]}>
+              {normalizedStatus.env}
             </SapBadge>
           </div>
           <span className="font-mono text-3xs text-muted-foreground">
-            {status.localFilePresent ? status.sourcePath : "базовая матрица"}
+            {normalizedStatus.localFilePresent ? normalizedStatus.sourcePath : "базовая матрица"}
           </span>
         </div>
 
@@ -174,20 +209,20 @@ export function PolicyStatusCard({ status, busy, onApprove, onReject }: PolicySt
           })}
         </div>
 
-        {status.parseError ? (
-          <SapAlert title={`Ошибка чтения ${status.sourcePath}`} tone="danger">
-            {status.parseError} Сохранена строгая базовая политика.
+        {normalizedStatus.parseError ? (
+          <SapAlert title={`Ошибка чтения ${normalizedStatus.sourcePath}`} tone="danger">
+            {normalizedStatus.parseError} Сохранена строгая базовая политика.
           </SapAlert>
         ) : null}
 
-        {status.pendingRelaxations.length > 0 ? (
+        {normalizedStatus.pendingRelaxations.length > 0 ? (
           <SapAlert title="Заблокировано ослабление политики" tone="warning">
             <div className="mt-1 flex flex-col gap-2">
               <p className="text-2xs">
                 Локальный файл политик попытался расширить права. Без подтверждения человека
                 действуют более строгие ограничения.
               </p>
-              {status.pendingRelaxations.map((item) => {
+              {normalizedStatus.pendingRelaxations.map((item) => {
                 const isChecked = confirmedIds.has(item.id);
                 return (
                   <div
@@ -244,12 +279,19 @@ export interface AuditEventRowProps {
 }
 
 export function AuditEventRow({ event, onSelectThread }: AuditEventRowProps) {
-  const outcome = auditOutcomeMeta(event.outcome);
-  const decision = policyDecisionMeta(event.decision);
-  const target = formatAuditTarget(event);
-  const label = event.operation ? operationName(event.operation) : (event.tool ?? "SAP");
+  const normalizedEvent = normalizeAuditEvent(event);
+  const outcome = auditOutcomeMeta(normalizedEvent.outcome);
+  const decision = policyDecisionMeta(normalizedEvent.decision);
+  const target = formatAuditTarget(normalizedEvent);
+  const label = normalizedEvent.operation
+    ? operationName(normalizedEvent.operation)
+    : (normalizedEvent.tool ?? "SAP");
   const actorLabel =
-    event.actor === "agent" ? "Агент" : event.actor === "user" ? "Пользователь" : "Система";
+    normalizedEvent.actor === "agent"
+      ? "Агент"
+      : normalizedEvent.actor === "user"
+        ? "Пользователь"
+        : "Система";
 
   return (
     <li className="rounded-lg border border-border/60 bg-card/40 p-2">
@@ -259,11 +301,11 @@ export function AuditEventRow({ event, onSelectThread }: AuditEventRowProps) {
             {actorLabel}
           </SapBadge>
           <SapBadge size="sm" variant="secondary">
-            {auditKindLabel(event.kind)}
+            {auditKindLabel(normalizedEvent.kind)}
           </SapBadge>
-          {event.env ? (
-            <SapBadge size="sm" variant={ENV_BADGE_VARIANT[event.env]}>
-              {event.env}
+          {normalizedEvent.env ? (
+            <SapBadge size="sm" variant={ENV_BADGE_VARIANT[normalizedEvent.env]}>
+              {normalizedEvent.env}
             </SapBadge>
           ) : null}
           <SapBadge size="sm" variant={decision.variant}>
@@ -405,7 +447,7 @@ export function OperationsHistoryTab({
         { signal },
       );
       if (signal.aborted) return;
-      setEvents(auditResult.events);
+      setEvents(auditResult.events.map(normalizeAuditEvent));
       setTotal(auditResult.total);
       setHasMore(auditResult.hasMore);
       setThreads(auditResult.facets?.threads ?? []);
@@ -429,8 +471,9 @@ export function OperationsHistoryTab({
         .request("sap.policy.status", { workspaceId }, { signal })
         .catch(() => null);
       if (signal.aborted || !policyResult) return;
-      setPolicyStatus(policyResult);
-      onPolicyUpdatedRef.current?.(policyResult);
+      const normalizedPolicy = normalizePolicyStatus(policyResult);
+      setPolicyStatus(normalizedPolicy);
+      onPolicyUpdatedRef.current?.(normalizedPolicy);
     },
     [client, workspaceId],
   );
@@ -530,15 +573,17 @@ export function OperationsHistoryTab({
     setError("");
     void (async () => {
       try {
-        const next = await client.request(
-          "sap.policy.approveRelaxation",
-          {
-            workspaceId,
-            relaxationId: relaxation.id,
-            candidateDigest: relaxation.candidateDigest,
-            confirmed: true,
-          },
-          { caller: { surface: "panel", contributionId: "operations", workspaceId } },
+        const next = normalizePolicyStatus(
+          await client.request(
+            "sap.policy.approveRelaxation",
+            {
+              workspaceId,
+              relaxationId: relaxation.id,
+              candidateDigest: relaxation.candidateDigest,
+              confirmed: true,
+            },
+            { caller: { surface: "panel", contributionId: "operations", workspaceId } },
+          ),
         );
         setPolicyStatus(next);
         onPolicyUpdatedRef.current?.(next);
@@ -557,14 +602,16 @@ export function OperationsHistoryTab({
     setError("");
     void (async () => {
       try {
-        const next = await client.request(
-          "sap.policy.rejectRelaxation",
-          {
-            workspaceId,
-            relaxationId: relaxation.id,
-            candidateDigest: relaxation.candidateDigest,
-          },
-          { caller: { surface: "panel", contributionId: "operations", workspaceId } },
+        const next = normalizePolicyStatus(
+          await client.request(
+            "sap.policy.rejectRelaxation",
+            {
+              workspaceId,
+              relaxationId: relaxation.id,
+              candidateDigest: relaxation.candidateDigest,
+            },
+            { caller: { surface: "panel", contributionId: "operations", workspaceId } },
+          ),
         );
         setPolicyStatus(next);
         onPolicyUpdatedRef.current?.(next);
@@ -648,7 +695,7 @@ export function OperationsHistoryTab({
             options={[
               { value: "", label: "Все среды" },
               { value: "DEV", label: "DEV" },
-              { value: "QAS", label: "QAS" },
+              { value: "TEST", label: "TEST" },
               { value: "PRD", label: "PRD" },
             ]}
             size="compact"

@@ -31,7 +31,12 @@ export type {
 
 export type { SapApiClient, SapConnectionConfig } from "./core/sapApiClient";
 export { createSapApiClient, loadDiffSnapshotPayload, SapRpcError } from "./core/sapApiClient";
-export { normalizeInspectorDocument, normalizeTableDocument } from "./core/models";
+export {
+  normalizeInspectorDocument,
+  normalizeSapEnvironment,
+  normalizeSapEnvironmentTone,
+  normalizeTableDocument,
+} from "./core/models";
 export type {
   DiffSnapshotPayload,
   InspectorViewDocument,

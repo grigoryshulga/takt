@@ -255,7 +255,7 @@ describe("createSapTransportTrackerBridge", () => {
                   requestType: "K",
                   requestTypeLabel: "Workbench",
                   owner: "GSHULGA",
-                  targetSystem: "QAS",
+                  targetSystem: "TEST",
                   updatedAt: "2026-10-01T00:00:00Z",
                   createdAt: "2026-10-01T00:00:00Z",
                   tasks: [],
@@ -359,5 +359,90 @@ describe("createSapTransportTrackerBridge", () => {
     await expect(
       bridge.createTransport({ scope: "erp-dev-100", title: "Blocked" }),
     ).rejects.toThrow(/ENV_POLICY_DENIED/u);
+  });
+
+  it("normalizes legacy QAS env tier and STMS role to TEST", async () => {
+    const dir = makeTempDir();
+    const projectSettings = createSapAdeProjectSettingsStore({
+      filePath: NodePath.join(dir, "project-settings.json"),
+    });
+    const bridge = createSapTransportTrackerBridge({
+      goHost: {
+        rpcManifest: [
+          { method: "sap.transports.trackerScopes", access: "read-only" },
+          { method: "sap.transports.trackerGet", access: "read-only" },
+        ],
+        settingsGetAll: async () => ({}),
+        rpcCall: async (method) => {
+          if (method === "sap.transports.trackerScopes") {
+            return {
+              ok: true,
+              data: {
+                configured: true,
+                scopes: [
+                  {
+                    scope: "erp-qas-100",
+                    profileId: "prof-qas",
+                    system: "ERP-QAS",
+                    client: "100",
+                    label: "ERP QAS",
+                    user: "GSHULGA",
+                    env: "QAS",
+                    writable: true,
+                  },
+                ],
+              },
+            };
+          }
+          if (method === "sap.transports.trackerGet") {
+            return {
+              ok: true,
+              data: {
+                viewer: "GSHULGA",
+                writable: false,
+                key: "RD0K900011",
+                title: "Legacy QAS STMS",
+                status: "D",
+                requestType: "K",
+                requestTypeLabel: "Workbench",
+                owner: "GSHULGA",
+                targetSystem: "TEST",
+                updatedAt: "2026-10-01T00:00:00Z",
+                createdAt: "2026-10-01T00:00:00Z",
+                tasks: [],
+                objects: [],
+                importHistory: {
+                  transport: "RD0K900011",
+                  available: true,
+                  systems: [
+                    {
+                      system: "RQ0",
+                      role: "QAS",
+                      status: "ok",
+                      maxRc: 0,
+                      lastImportedAt: "2026-10-01T00:00:00Z",
+                      steps: [],
+                    },
+                  ],
+                },
+              },
+            };
+          }
+          return { ok: false, code: "not_found", error: "Unknown" };
+        },
+      },
+      projectSettings,
+      workspace: stubWorkspace([]),
+      host: stubHost(),
+      getRoleProfile: () => "full",
+      publish: () => undefined,
+    });
+
+    const scopesResult = await bridge.getScopes();
+    expect(scopesResult.scopes[0]?.env).toBe("TEST");
+    expect(scopesResult.scopes[0]?.writable).toBe(false);
+
+    const detail = await bridge.getTransport({ scope: "erp-qas-100", key: "RD0K900011" });
+    expect(detail?.importHistory?.systems[0]?.role).toBe("TEST");
   });
 });

@@ -19,6 +19,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { normalizeSapBindingsSummaryMap } from "./bindingsSummary.ts";
 import {
   SapAdeHostServices,
   type SapAdeAuthenticatedClient,
@@ -1489,7 +1490,12 @@ const executeCoreRpc = async (
   try {
     const response = await runtime.goHost.rpcCall(method, goParams, goCaller, signal);
     return response.ok
-      ? { data: response.data }
+      ? {
+          data:
+            method === "sap.bindings.summary"
+              ? normalizeSapBindingsSummaryMap(response.data)
+              : response.data,
+        }
       : {
           error: redactSapSecrets(response.error),
           ...(response.reviewState === undefined ? {} : { reviewState: response.reviewState }),

@@ -166,12 +166,12 @@ export interface TargetProfile {
 }
 
 const prdPattern = /(^|[-_\s])(prd|prod|production)([-_\s]|$)/i;
-const qasPattern = /(^|[-_\s])(qas|qa|test|preprod|stg)([-_\s]|$)/i;
+const testPattern = /(^|[-_\s])(qas|qa|test|preprod|stg)([-_\s]|$)/i;
 const devPattern = /(^|[-_\s])(dev|sandbox|sbx)([-_\s]|$)/i;
 
 export function targetTone(system: string): TargetTone {
   if (prdPattern.test(system)) return "danger";
-  if (qasPattern.test(system)) return "warning";
+  if (testPattern.test(system)) return "warning";
   if (devPattern.test(system)) return "success";
   return "neutral";
 }
@@ -1390,7 +1390,7 @@ export interface DiffApproval {
   readonly kind: DiffApprovalKind;
   readonly id: string;
   readonly systemLabel: string;
-  readonly environmentTone?: "dev" | "qas" | "prd" | "neutral" | undefined;
+  readonly environmentTone?: "dev" | "test" | "prd" | "neutral" | undefined;
   readonly transport?: string | undefined;
   readonly syntaxSummary?: string | undefined;
   readonly destructiveWarning?: string | undefined;
@@ -2878,7 +2878,30 @@ export function normalizeTableDocument(
   };
 }
 
-export type SapEnvironment = "DEV" | "QAS" | "PRD";
+export type SapEnvironment = "DEV" | "TEST" | "PRD";
+
+export function normalizeSapEnvironment(value: unknown): SapEnvironment {
+  if (typeof value !== "string") return "DEV";
+  const upper = value.trim().toUpperCase();
+  if (upper === "PRD" || upper === "PROD") return "PRD";
+  if (upper === "TEST" || upper === "QAS") return "TEST";
+  return "DEV";
+}
+
+export function normalizeSapEnvironmentTone(value: unknown): "dev" | "test" | "prd" {
+  if (typeof value !== "string") return "dev";
+  const lower = value.trim().toLowerCase();
+  if (lower === "prd" || lower === "prod") return "prd";
+  if (lower === "test" || lower === "qas") return "test";
+  return "dev";
+}
+
+export function normalizeDiffEnvironmentTone(value: unknown): "dev" | "test" | "prd" | "neutral" {
+  if (typeof value !== "string") return "neutral";
+  const lower = value.trim().toLowerCase();
+  if (lower === "" || lower === "neutral") return "neutral";
+  return normalizeSapEnvironmentTone(lower);
+}
 
 export type EnvPolicyDecision = "allow" | "confirm" | "deny";
 

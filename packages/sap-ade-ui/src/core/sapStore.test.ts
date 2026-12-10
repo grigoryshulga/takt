@@ -127,7 +127,7 @@ describe("sapStore generation guards", () => {
     const secondDeferred = calls.get("A")?.[1];
     expect(secondDeferred).toBeDefined();
 
-    secondDeferred?.resolve(context("A", "qas-200"));
+    secondDeferred?.resolve(context("A", "test-200"));
     await secondA;
 
     firstDeferred?.resolve(context("A", "prd-300"));
@@ -135,7 +135,7 @@ describe("sapStore generation guards", () => {
     await Promise.all([firstA, pendingB]);
 
     const sliceA = store.getState().byWorkspaceId["A"];
-    expect(sliceA?.workspace?.profile.system).toBe("qas-200");
+    expect(sliceA?.workspace?.profile.system).toBe("test-200");
     expect(sliceA?.loadingContext).toBe(false);
   });
 
@@ -315,11 +315,11 @@ describe("sapStore views and badges", () => {
     });
     const generation = store.getState().byWorkspaceId["A"]?.generation;
 
-    store.getState().applyWorkspaceMutation("A", workspace("A", "qas-200"));
+    store.getState().applyWorkspaceMutation("A", workspace("A", "test-200"));
 
     const slice = store.getState().byWorkspaceId["A"];
     expect(slice?.generation).toBe((generation ?? 0) + 1);
-    expect(slice?.workspace?.profile.system).toBe("qas-200");
+    expect(slice?.workspace?.profile.system).toBe("test-200");
     expect(slice?.navStack).toEqual([]);
     expect(slice?.activeDiff).toBeNull();
     expect(slice?.collisions).toEqual([]);
@@ -343,6 +343,8 @@ describe("sapStore views and badges", () => {
     expect(selectEnvironmentTone(store.getState(), "A")).toBeNull();
     store.getState().applyWorkspaceMutation("A", workspace("A", "prd-100"));
     expect(selectEnvironmentTone(store.getState(), "A")).toBe("danger");
+    store.getState().applyWorkspaceMutation("A", workspace("A", "test-200"));
+    expect(selectEnvironmentTone(store.getState(), "A")).toBe("warning");
     store.getState().applyWorkspaceMutation("A", workspace("A", "qas-200"));
     expect(selectEnvironmentTone(store.getState(), "A")).toBe("warning");
     store.getState().applyWorkspaceMutation("A", null);
@@ -738,17 +740,19 @@ describe("sapViews canonical descriptors, parsing, and reload hydration", () => 
       viewKind: "class",
       objectType: "CLASS",
       objectName: "/SCWM/CL_ORDER",
-      profileId: "prof-qas",
+      profileId: "prof-test",
     });
     expect(classDesc).toEqual({
       kind: "class",
-      viewKey: "class:CLAS:/SCWM/CL_ORDER@prof-qas",
+      viewKey: "class:CLAS:/SCWM/CL_ORDER@prof-test",
       title: "/SCWM/CL_ORDER",
       objectType: "CLAS",
       objectName: "/SCWM/CL_ORDER",
-      profileId: "prof-qas",
+      profileId: "prof-test",
     });
-    expect(parseSapViewSurfaceId("sap-view:class:CLAS:/SCWM/CL_ORDER@prof-qas")).toEqual(classDesc);
+    expect(parseSapViewSurfaceId("sap-view:class:CLAS:/SCWM/CL_ORDER@prof-test")).toEqual(
+      classDesc,
+    );
 
     const wuAny = describeInspectorView({
       viewKind: "whereUsed",

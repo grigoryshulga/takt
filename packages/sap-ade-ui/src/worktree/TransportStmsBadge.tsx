@@ -149,12 +149,20 @@ function unavailableResult(
   };
 }
 
+function normalizeStmsRole(role: string): string {
+  return role.trim().toUpperCase() === "QAS" ? "TEST" : role;
+}
+
 function normalizeStmsResult(raw: unknown, transport: string): SapTransportImportHistoryResult {
   if (!isRecord(raw) || typeof raw.available !== "boolean") {
     return unavailableResult(transport);
   }
   const systems = Array.isArray(raw.systems)
-    ? (raw.systems as readonly SapTransportImportSystem[])
+    ? (raw.systems as readonly SapTransportImportSystem[]).map((sys) => {
+        if (!sys || typeof sys.role !== "string") return sys;
+        const normalizedRole = normalizeStmsRole(sys.role);
+        return normalizedRole === sys.role ? sys : { ...sys, role: normalizedRole };
+      })
     : [];
   return {
     transport:

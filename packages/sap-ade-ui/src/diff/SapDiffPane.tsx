@@ -10,6 +10,7 @@ import {
 import { formatApprovalChatMessage, type ApprovalChatStatus } from "../core/chatBridge";
 import type { SapDiffPaneProps } from "../core/laneContracts";
 import {
+  normalizeDiffEnvironmentTone,
   normalizeInspectorDocument,
   normalizeUnitObjectType,
   objectTypeCode,
@@ -854,7 +855,7 @@ function DiffWorkspace({
     }
   };
 
-  const tone = parsed.approval?.environmentTone ?? "neutral";
+  const tone = normalizeDiffEnvironmentTone(parsed.approval?.environmentTone);
   const hasMultipleFiles = parsed.files.length > 1;
   const canExpandContext = useMemo(
     () => parsed.files.some((file) => !file.metadata.isPartial),

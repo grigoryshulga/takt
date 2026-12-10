@@ -3,6 +3,7 @@ import type { SapApiClient } from "../core/sapApiClient";
 import {
   buildArgumentInput,
   isReadTool,
+  normalizeSapEnvironment,
   operationName,
   paginateCode,
   splitOperationPayload,
@@ -92,14 +93,14 @@ function OperationResult({ name, data }: { readonly name: string; readonly data:
 }
 
 function DryRunResultBanner({ preview }: { readonly preview: DryRunPreviewResult }) {
+  const env = normalizeSapEnvironment(preview.env);
   const decisionVariant =
     preview.policyDecision === "allow"
       ? "success"
       : preview.policyDecision === "confirm"
         ? "warning"
         : "error";
-  const envVariant =
-    preview.env === "PRD" ? "error" : preview.env === "QAS" ? "warning" : "success";
+  const envVariant = env === "PRD" ? "error" : env === "TEST" ? "warning" : "success";
   return (
     <SapAlert
       title={`Dry-run превью · ${operationName(preview.name)}`}
@@ -108,7 +109,7 @@ function DryRunResultBanner({ preview }: { readonly preview: DryRunPreviewResult
       <div className="mt-1 flex flex-col gap-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
           <SapBadge size="sm" variant={envVariant}>
-            {preview.env}
+            {env}
           </SapBadge>
           <SapBadge size="sm" variant={decisionVariant}>
             Политика: {preview.policyDecision}
@@ -121,7 +122,7 @@ function DryRunResultBanner({ preview }: { readonly preview: DryRunPreviewResult
         </div>
         {!preview.canPropose ? (
           <p className="text-2xs">
-            Политика среды {preview.env} запрещает отправку этой записи без ослабления в UI.
+            Политика среды {env} запрещает отправку этой записи без ослабления в UI.
           </p>
         ) : (
           <p className="text-2xs">
