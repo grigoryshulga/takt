@@ -1,0 +1,529 @@
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import {
+  type IssueActor,
+  type IssueCapabilities,
+  type IssueLabel,
+  type IssueState,
+  type IssueViewerPermissions,
+  type StandaloneIssueTrackerDescriptor,
+} from "@t3tools/contracts";
+import {
+  IssueTrackerError,
+  type StandaloneIssueTrackerApi,
+  type TrackerIssueSummary,
+} from "@t3tools/source-control-core/server/IssueTracker";
+
+import {
+  SAP_TRANSPORT_TRACKER_HOST,
+  SAP_TRANSPORT_TRACKER_KIND,
+  getActiveSapTransportTrackerBridge,
+  normalizeSapTransportKey,
+  normalizeSapTransportScope,
+  parseSapTransportIssueUrl,
+  sapTransportIssueUrl,
+  type SapTransportDetail,
+  type SapTransportImportHistory,
+  type SapTransportListItem,
+  type SapTransportTrackerBridge,
+  type SapTransportTrackerScope,
+  type SapTransportTrackerScopesResult,
+} from "./bridge.ts";
+
+const UNAUTHENTICATED_DETAIL = "Подключите профиль SAP в настройках SAP ADE.";
+const CREATE_FORBIDDEN_DETAIL =
+  "Создание транспортных запросов разрешено только в DEV-системах и запрещено на QAS/PRD и в режиме read-only.";
+const FALLBACK_ISO = "1970-01-01T00:00:00.000Z";
+
+export const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
+  tracker: SAP_TRANSPORT_TRACKER_KIND,
+  displayName: "Транспортные запросы SAP",
+  host: SAP_TRANSPORT_TRACKER_HOST,
+  scopeNoun: "system",
+  credential: {
+    label: "Профили SAP ADE (подключается автоматически)",
+    helpUrl: null,
+    fields: [
+      {
+        key: "profiles",
+        label: "Настройка профилей SAP",
+        placeholder: "Подключение автоматически использует профили из настроек SAP ADE",
+        optional: true,
+      },
+    ],
+  },
+};
+
+export const CAPABILITIES: IssueCapabilities = {
+  create: true,
+  edit: false,
+  comment: false,
+  labels: false,
+  assignees: false,
+  reactions: false,
+  templates: false,
+  linkedPullRequests: false,
+  events: false,
+  search: true,
+  internalComments: false,
+};
+
+const READ_ONLY_PERMISSIONS: IssueViewerPermissions = {
+  setState: false,
+  comment: false,
+  edit: false,
+  labels: false,
+  assignees: false,
+};
+
+function fail(
+  operation: string,
+  reason: IssueTrackerError["reason"],
+  detail: string,
+  cause?: unknown,
+): IssueTrackerError {
+  return new IssueTrackerError({
+    tracker: SAP_TRANSPORT_TRACKER_KIND,
+    operation,
+    reason,
+    detail,
+    ...(cause === undefined ? {} : { cause }),
+  });
+}
+
+function normalizeIso(value: string | null | undefined, fallback = FALLBACK_ISO): string {
+  const trimmed = value?.trim();
+  if (!trimmed) return fallback;
+  return Option.match(DateTime.make(trimmed), {
+    onNone: () => {
+      const parsed = Date.parse(trimmed);
+      if (Number.isNaN(parsed)) return fallback;
+      return DateTime.formatIso(DateTime.makeUnsafe(parsed));
+    },
+    onSome: DateTime.formatIso,
+  });
+}
+
+function isReleasedStatus(status: string): boolean {
+  const upper = status.trim().toUpperCase();
+  return upper === "R" || upper === "RELEASED" || upper === "O";
+}
+
+function toIssueState(status: string): IssueState {
+  if (isReleasedStatus(status)) {
+    return { category: "closed", name: "Выпущен (R)", closeReason: "completed" };
+  }
+  const upper = status.trim().toUpperCase();
+  if (upper === "" || upper === "D" || upper === "MODIFIABLE") {
+    return { category: "open", name: "Открыт (D)" };
+  }
+  return { category: "open", name: `Открыт (${upper})` };
+}
+
+function toRequestTypeLabel(requestType: string, requestTypeLabel: string): string {
+  const upper = requestType.trim().toUpperCase();
+  if (upper === "K") return "Workbench";
+  if (upper === "W") return "Customizing";
+  const trimmed = requestTypeLabel.trim();
+  return trimmed.length > 0 ? trimmed : "Workbench";
+}
+
+function formatRequestTypeWithCode(requestType: string, requestTypeLabel: string): string {
+  const label = toRequestTypeLabel(requestType, requestTypeLabel);
+  const code = requestType.trim().toUpperCase();
+  return code.length > 0 ? `${label} (${code})` : label;
+}
+
+function toActor(owner: string | null | undefined): IssueActor | null {
+  const login = owner?.trim();
+  if (!login) return null;
+  return { login, name: login, avatarUrl: null };
+}
+
+function formatStmsLabel(
+  importHistory: SapTransportImportHistory | null | undefined,
+  explicitSummary?: string | null | undefined,
+): string | null {
+  const summary = explicitSummary?.trim();
+  if (summary && summary.length > 0) {
+    return summary.startsWith("STMS:") ? summary : `STMS: ${summary}`;
+  }
+  if (!importHistory || !importHistory.available || importHistory.systems.length === 0) {
+    return null;
+  }
+  const imported = importHistory.systems.filter((entry) => entry.maxRc !== null);
+  const picked =
+    [...imported].reverse().find((entry) => entry.role.trim().toUpperCase() !== "DEV") ??
+    imported[imported.length - 1] ??
+    importHistory.systems[importHistory.systems.length - 1];
+  if (picked === undefined) return null;
+  const labelSystem = picked.role.trim() || picked.system.trim();
+  if (labelSystem.length === 0) return null;
+  if (picked.maxRc !== null) {
+    return `STMS: ${labelSystem} RC=${picked.maxRc}`;
+  }
+  return `STMS: ${labelSystem} ${picked.status}`;
+}
+
+function toLabels(
+  scope: string,
+  requestType: string,
+  requestTypeLabel: string,
+  importHistory?: SapTransportImportHistory | null | undefined,
+  stmsSummary?: string | null | undefined,
+): Array<IssueLabel> {
+  const labels: Array<IssueLabel> = [];
+  const seen = new Set<string>();
+  const add = (name: string) => {
+    const trimmed = name.trim();
+    const key = trimmed.toLowerCase();
+    if (trimmed.length === 0 || seen.has(key)) return;
+    seen.add(key);
+    labels.push({ name: trimmed, color: null });
+  };
+  add(toRequestTypeLabel(requestType, requestTypeLabel));
+  add(normalizeSapTransportScope(scope));
+  const stmsLabel = formatStmsLabel(importHistory, stmsSummary);
+  if (stmsLabel !== null) add(stmsLabel);
+  return labels;
+}
+
+function toSummary(
+  scope: string,
+  item: Pick<
+    SapTransportListItem,
+    | "key"
+    | "title"
+    | "status"
+    | "requestType"
+    | "requestTypeLabel"
+    | "owner"
+    | "updatedAt"
+    | "createdAt"
+    | "importHistory"
+    | "stmsSummary"
+  >,
+): TrackerIssueSummary {
+  const key = normalizeSapTransportKey(item.key);
+  const title = item.title.trim() || key;
+  const state = toIssueState(item.status);
+  const actor = toActor(item.owner);
+  const updatedAt = normalizeIso(item.updatedAt, normalizeIso(item.createdAt));
+  const createdAt = normalizeIso(item.createdAt, updatedAt);
+  return {
+    key,
+    displayKey: key,
+    title,
+    url: sapTransportIssueUrl(scope, key),
+    author: actor,
+    state,
+    createdAt,
+    updatedAt,
+    closedAt: state.category === "closed" ? updatedAt : null,
+    assignees: actor === null ? [] : [actor],
+    labels: toLabels(
+      scope,
+      item.requestType,
+      item.requestTypeLabel,
+      item.importHistory,
+      item.stmsSummary,
+    ),
+    commentCount: 0,
+  };
+}
+
+function escapeMarkdownCell(value: string): string {
+  return value.replaceAll("|", "\\|").replaceAll(/\r?\n/gu, " ").trim();
+}
+
+function formatStmsStatus(status: "ok" | "warning" | "error" | "pending"): string {
+  switch (status) {
+    case "ok":
+      return "OK";
+    case "warning":
+      return "Warning";
+    case "error":
+      return "Error";
+    case "pending":
+      return "Pending";
+  }
+}
+
+export function renderSapTransportMarkdown(scope: string, detail: SapTransportDetail): string {
+  const state = toIssueState(detail.status);
+  const normalizedScope = normalizeSapTransportScope(scope);
+  const requestType = formatRequestTypeWithCode(detail.requestType, detail.requestTypeLabel);
+  const owner = detail.owner.trim() || "-";
+  const targetSystem = detail.targetSystem.trim() || "-";
+  const updatedAt = normalizeIso(detail.updatedAt, normalizeIso(detail.createdAt));
+
+  const lines: Array<string> = [
+    `- **Система:** \`${normalizedScope}\``,
+    `- **Владелец:** \`${owner}\``,
+    `- **Тип:** ${requestType}`,
+    `- **Статус:** ${state.name}`,
+    `- **Целевая система:** \`${targetSystem}\``,
+    `- **Обновлён:** ${updatedAt}`,
+    "",
+    "## Подзадачи",
+  ];
+
+  if (detail.tasks.length === 0) {
+    lines.push("_Подзадачи отсутствуют._");
+  } else {
+    for (const task of detail.tasks) {
+      const taskNumber = normalizeSapTransportKey(task.number);
+      const taskOwner = task.owner.trim() || "-";
+      const taskStatus = task.status.trim().toUpperCase() || "D";
+      const taskDesc = task.description.trim() || "Без описания";
+      lines.push(`- \`${taskNumber}\` (${taskOwner}, статус \`${taskStatus}\`): ${taskDesc}`);
+    }
+  }
+
+  lines.push("", "## Объекты (E071)");
+  if (detail.objects.length === 0) {
+    lines.push("_Объекты ещё не записаны в запрос._");
+  } else {
+    lines.push("| PGMID | Тип | Имя | Описание |");
+    lines.push("| --- | --- | --- | --- |");
+    for (const obj of detail.objects) {
+      const pgmid = escapeMarkdownCell(obj.pgmid || "-");
+      const objectType = escapeMarkdownCell(obj.object || "-");
+      const objName = escapeMarkdownCell(obj.objName || "-");
+      const description = escapeMarkdownCell(obj.description ?? "") || "-";
+      lines.push(`| \`${pgmid}\` | \`${objectType}\` | \`${objName}\` | ${description} |`);
+    }
+  }
+
+  lines.push("", "## История пролива (STMS)");
+  const history = detail.importHistory;
+  if (history === null || !history.available || history.systems.length === 0) {
+    lines.push("_Данные STMS недоступны._");
+  } else {
+    const chain = history.systems
+      .map((entry) => {
+        const label = entry.role.trim() || entry.system.trim();
+        const rc = entry.maxRc === null ? formatStmsStatus(entry.status) : `RC=${entry.maxRc}`;
+        return `${label} (${rc})`;
+      })
+      .join(" -> ");
+    lines.push(`Цепочка: \`${chain}\``, "");
+    lines.push("| Система | Роль | Статус | RC | Импорт |");
+    lines.push("| --- | --- | --- | --- | --- |");
+    for (const sys of history.systems) {
+      const systemCell = escapeMarkdownCell(sys.system || "-");
+      const roleCell = escapeMarkdownCell(sys.role || "-");
+      const statusCell = formatStmsStatus(sys.status);
+      const rcCell = sys.maxRc === null ? "-" : `RC=${sys.maxRc}`;
+      const tsCell = sys.lastImportedAt?.trim() || "-";
+      lines.push(`| \`${systemCell}\` | ${roleCell} | ${statusCell} | ${rcCell} | ${tsCell} |`);
+    }
+  }
+
+  return lines.join("\n");
+}
+
+function isPolicyDeniedError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /ENV_POLICY_DENIED|read-only|только в DEV|QAS\/PRD/iu.test(message);
+}
+
+function isNotFoundError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /not[\s_-]?found|не найден/iu.test(message);
+}
+
+const isIssueTrackerError = Schema.is(IssueTrackerError);
+
+function toTrackerError(operation: string, error: unknown): IssueTrackerError {
+  if (isIssueTrackerError(error)) return error;
+  if (operation === "create" && isPolicyDeniedError(error)) {
+    return fail(operation, "failed", CREATE_FORBIDDEN_DETAIL, error);
+  }
+  if (isNotFoundError(error)) {
+    const message = error instanceof Error ? error.message : String(error);
+    return fail(operation, "not-found", message || "Транспортный запрос не найден.", error);
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return fail(operation, "failed", message || "Не удалось выполнить запрос к SAP ADE.", error);
+}
+
+function isScopeWritable(scope: SapTransportTrackerScope): boolean {
+  return scope.writable && scope.env === "DEV";
+}
+
+export const make: Effect.Effect<StandaloneIssueTrackerApi> = Effect.sync(() => {
+  const requireBridge = (
+    operation: string,
+  ): Effect.Effect<SapTransportTrackerBridge, IssueTrackerError> => {
+    const bridge = getActiveSapTransportTrackerBridge();
+    if (bridge === null) {
+      return Effect.fail(fail(operation, "unauthenticated", UNAUTHENTICATED_DETAIL));
+    }
+    return Effect.succeed(bridge);
+  };
+
+  const requireConfiguredScopes = (
+    bridge: SapTransportTrackerBridge,
+    operation: string,
+  ): Effect.Effect<SapTransportTrackerScopesResult, IssueTrackerError> =>
+    Effect.tryPromise({
+      try: () => bridge.getScopes(),
+      catch: (error) => toTrackerError(operation, error),
+    }).pipe(
+      Effect.filterOrFail(
+        (result) => result.configured && result.scopes.length > 0,
+        () => fail(operation, "unauthenticated", UNAUTHENTICATED_DETAIL),
+      ),
+    );
+
+  const api: StandaloneIssueTrackerApi = {
+    kind: SAP_TRANSPORT_TRACKER_KIND,
+    capabilities: CAPABILITIES,
+    standalone: DESCRIPTOR,
+    parseIssueUrl: parseSapTransportIssueUrl,
+
+    probeCredential: Effect.fn("SapTransportIssueTracker.probeCredential")(function* () {
+      const bridge = yield* requireBridge("probeCredential");
+      const { scopes } = yield* requireConfiguredScopes(bridge, "probeCredential");
+      const users = [...new Set(scopes.map((entry) => entry.user.trim()).filter(Boolean))];
+      return {
+        account: users.length > 0 ? users.join(", ") : "SAP ADE",
+        workspace: SAP_TRANSPORT_TRACKER_HOST,
+        scopes: scopes.map((entry) => ({
+          key: normalizeSapTransportScope(entry.scope),
+          name: entry.label.trim() || `${entry.system} (${entry.client})`,
+        })),
+      };
+    }),
+
+    getViewer: Effect.fn("SapTransportIssueTracker.getViewer")(function* () {
+      const bridge = yield* requireBridge("getViewer");
+      const { scopes } = yield* requireConfiguredScopes(bridge, "getViewer");
+      return scopes.find((entry) => entry.user.trim().length > 0)?.user.trim() ?? "SAP";
+    }),
+
+    listIssues: Effect.fn("SapTransportIssueTracker.listIssues")(function* (input) {
+      const bridge = yield* requireBridge("listIssues");
+      yield* requireConfiguredScopes(bridge, "listIssues");
+      const scope = normalizeSapTransportScope(input.scope);
+      const page = yield* Effect.tryPromise({
+        try: () =>
+          bridge.listTransports({
+            scope,
+            state: input.state,
+            involvement: input.involvement,
+            ...(input.involvement === "all" ? {} : { viewer: input.viewer }),
+            ...(input.query === undefined ? {} : { query: input.query }),
+            sort: input.sort,
+            limit: input.limit,
+            ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+          }),
+        catch: (error) => toTrackerError("listIssues", error),
+      });
+
+      let summaries = page.items.map((item) => toSummary(scope, item));
+      if (input.labels !== undefined && input.labels.length > 0) {
+        const required = input.labels.map((label) => label.trim().toLowerCase());
+        summaries = summaries.filter((item) => {
+          const names = new Set(item.labels.map((label) => label.name.toLowerCase()));
+          return required.every((label) => names.has(label));
+        });
+      }
+      if (input.assignee !== undefined && input.assignee.trim().length > 0) {
+        const wanted = input.assignee.trim().toLowerCase();
+        summaries = summaries.filter((item) =>
+          item.assignees.some((assignee) => assignee.login.toLowerCase() === wanted),
+        );
+      }
+      const sortField = input.sort === "created" ? "createdAt" : "updatedAt";
+      summaries.sort((left, right) => {
+        const leftTime = Date.parse(left[sortField]);
+        const rightTime = Date.parse(right[sortField]);
+        if (!Number.isNaN(leftTime) && !Number.isNaN(rightTime) && leftTime !== rightTime) {
+          return rightTime - leftTime;
+        }
+        return right[sortField].localeCompare(left[sortField]);
+      });
+      return {
+        items: summaries,
+        nextCursor: page.nextCursor,
+      };
+    }),
+
+    getIssue: Effect.fn("SapTransportIssueTracker.getIssue")(function* (input) {
+      const bridge = yield* requireBridge("getIssue");
+      yield* requireConfiguredScopes(bridge, "getIssue");
+      const scope = normalizeSapTransportScope(input.scope);
+      const key = normalizeSapTransportKey(input.key);
+      if (key.length === 0) {
+        return yield* fail("getIssue", "not-found", "Не указан номер транспортного запроса.");
+      }
+      const detail = yield* Effect.tryPromise({
+        try: () => bridge.getTransport({ scope, key }),
+        catch: (error) => toTrackerError("getIssue", error),
+      });
+      if (detail === null) {
+        return yield* fail(
+          "getIssue",
+          "not-found",
+          `Транспортный запрос ${key} не найден в системе ${scope}.`,
+        );
+      }
+      const summary = toSummary(scope, detail);
+      return {
+        ...summary,
+        body: renderSapTransportMarkdown(scope, detail),
+        viewer: detail.viewer.trim() || null,
+        viewerPermissions: READ_ONLY_PERMISSIONS,
+        states: [],
+        comments: [],
+        commentsCursor: null,
+        events: [],
+        linkedPullRequests: [],
+      };
+    }),
+
+    getComments: () => Effect.succeed({ comments: [], nextCursor: null }),
+
+    create: Effect.fn("SapTransportIssueTracker.create")(function* (input) {
+      const bridge = yield* requireBridge("create");
+      if (bridge.isReadOnlyMode?.() === true) {
+        return yield* fail("create", "failed", CREATE_FORBIDDEN_DETAIL);
+      }
+      const { scopes } = yield* requireConfiguredScopes(bridge, "create");
+      const normalizedScope = normalizeSapTransportScope(input.scope);
+      const matchedScope = scopes.find(
+        (candidate) => normalizeSapTransportScope(candidate.scope) === normalizedScope,
+      );
+      if (matchedScope === undefined) {
+        return yield* fail(
+          "create",
+          "not-found",
+          `SAP-система ${normalizedScope} не найдена в настройках SAP ADE.`,
+        );
+      }
+      if (!isScopeWritable(matchedScope)) {
+        return yield* fail("create", "failed", CREATE_FORBIDDEN_DETAIL);
+      }
+      const title = input.title.trim();
+      if (title.length === 0) {
+        return yield* fail("create", "failed", "Укажите описание нового транспортного запроса.");
+      }
+      const created = yield* Effect.tryPromise({
+        try: () => bridge.createTransport({ scope: matchedScope.scope, title }),
+        catch: (error) => toTrackerError("create", error),
+      });
+      const key = normalizeSapTransportKey(created.key);
+      return {
+        key,
+        displayKey: key,
+        url: sapTransportIssueUrl(matchedScope.scope, key),
+      };
+    }),
+  };
+
+  return api;
+});

@@ -155,7 +155,21 @@ const make = Effect.gen(function* () {
       Effect.mapError(secretFailure(api.kind, "The stored credential could not be read.")),
       Effect.flatMap((stored) =>
         Option.isNone(stored)
-          ? Effect.succeed(disconnected(api, accountId))
+          ? api.kind === "sap-transport" && accountId === null
+            ? api.probeCredential({ token: "sap-ade", fields: {} }).pipe(
+                Effect.map((probe): IssueTrackerConnection => ({
+                  ...api.standalone,
+                  ...accountFields(accountId),
+                  connected: true,
+                  account: probe.account,
+                  detail: null,
+                  ...(probe.workspace === undefined ? {} : { workspace: probe.workspace }),
+                  scopes: probe.scopes,
+                  fields: {},
+                })),
+                Effect.orElseSucceed(() => disconnected(api, accountId)),
+              )
+            : Effect.succeed(disconnected(api, accountId))
           : status(api, accountId, decodeIssueTrackerCredential(stored.value)),
       ),
     );

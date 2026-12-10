@@ -15,6 +15,8 @@ import {
   IssueTrackerKind,
   ProjectId,
   ProviderInstanceId,
+  SourceControlProviderKind,
+  type OrchestrationProjectShell,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
@@ -22,10 +24,22 @@ import {
   type ServerSettings,
   ThreadId,
 } from "@t3tools/contracts";
+import * as SapTransportDriver from "@t3tools/issue-tracker-sap-transport/server/driver";
+import {
+  SAP_TRANSPORT_TRACKER_HOST,
+  SAP_TRANSPORT_TRACKER_KIND,
+  registerActiveSapTransportTrackerBridge,
+} from "@t3tools/issue-tracker-sap-transport/server/bridge";
+import type {
+  IssueTrackerApi,
+  StandaloneIssueTrackerApi,
+} from "@t3tools/source-control-core/server/IssueTracker";
+import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 import * as SapAdeHttp from "@sap-ade/t3-adapter";
 import type { SapAdeHostServicesShape, SapAdeWorkspaceDomainEvent } from "@sap-ade/t3-adapter";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -40,6 +54,9 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ServerConfig from "./config.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as IssueService from "./issue/IssueService.ts";
+import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
+import * as ProjectService from "./project/ProjectService.ts";
+import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import type * as McpInvocationContext from "./mcp/McpInvocationContext.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import { resolveAgentTools } from "./mcp/resolveAgentTools.ts";
@@ -129,7 +146,7 @@ const snapshotWith = (
   }) as unknown as OrchestrationV2ThreadShellSnapshot;
 
 const threadEvent = (
-  type: "thread.created" | "thread.deleted",
+  type: "thread.created" | "thread.deleted" | "thread.issue-synced",
   thread: OrchestrationV2AppThread,
   now: DateTime.Utc,
 ): OrchestrationV2DomainEvent =>
@@ -1466,5 +1483,657 @@ it.live(
         }),
       );
     }).pipe(Effect.ensuring(cleanupStateDir(stateDir)));
+  },
+);
+
+it.live(
+  "syncs sap-transport issues bidirectionally with SAP ADE (SAP->Issue via RPC & MCP, Issue->SAP for D only, skips R, idempotent, coexists with Jira/GitHub)",
+  () => {
+    const stateDir = tempStateDir();
+    const repoDir = NodePath.join(stateDir, "repo-sync");
+    const worktreeDir = NodePath.join(stateDir, "wt-sync");
+    NodeFS.mkdirSync(repoDir, { recursive: true });
+    NodeFS.mkdirSync(worktreeDir, { recursive: true });
+    const canonicalWt = SapAdeHttp.canonicalWorkspacePath(worktreeDir);
+    const wsId = SapAdeHttp.workspaceIdForPath(canonicalWt);
+    const now = DateTime.makeUnsafe(0);
+    const thread = makeThread(ThreadId.make("sap-sync-thread"), now, {
+      worktreePath: canonicalWt,
+    });
+    const threads: Array<OrchestrationV2AppThread> = [thread];
+
+    const scriptPath = NodePath.join(
+      stateDir,
+      `mock-transport-sync-${NodeCrypto.randomUUID().slice(0, 8)}.mjs`,
+    );
+    const scriptSource = `
+import * as readline from "node:readline";
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+const wsId = ${JSON.stringify(wsId)};
+const canonicalWt = ${JSON.stringify(canonicalWt)};
+const state = {
+  attached: false,
+  profileId: null,
+  transports: [],
+  attachCalls: [],
+  bindCalls: [],
+  getCalls: [],
+};
+const manifest = [
+  { method: "sap.context", access: "read-only", stateful: false },
+  { method: "sap.bindings.summary", access: "read-only", stateful: false },
+  { method: "sap.attach", access: "operate", stateful: false },
+  { method: "sap.bindTransport", access: "operate", stateful: false },
+  { method: "sap.createTransport", access: "operate", stateful: false },
+  { method: "sap.operations.confirm", access: "operate", stateful: true },
+  { method: "sap.publish.submit", access: "operate", stateful: true },
+  { method: "sap.transports.trackerScopes", access: "read-only", stateful: false },
+  { method: "sap.transports.trackerList", access: "read-only", stateful: false },
+  { method: "sap.transports.trackerGet", access: "read-only", stateful: false },
+  { method: "sap.transports.trackerCreate", access: "operate", stateful: false },
+  { method: "sap.test.state", access: "read-only", stateful: false },
+];
+rl.on("line", (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  const msg = JSON.parse(trimmed);
+  if (msg.method === "initialize") {
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        protocolVersion: "1.0",
+        coreVersion: "0.10.0-sync-test",
+        rpcManifest: manifest,
+        mcpTools: [{ name: "sap_bind_transport", description: "Binds a transport" }],
+      },
+    });
+    return;
+  }
+  if (msg.method === "settings.getAll") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { agentMcp: true, mcpRoleProfile: "full" } });
+    return;
+  }
+  if (msg.method === "shutdown") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { ok: true } });
+    process.exit(0);
+    return;
+  }
+  if (msg.method === "rpc.call") {
+    const method = msg.params?.method;
+    const params = msg.params?.params ?? {};
+    if (method === "sap.test.state") {
+      send({ jsonrpc: "2.0", id: msg.id, result: { ok: true, data: state } });
+      return;
+    }
+    if (method === "sap.transports.trackerScopes") {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          ok: true,
+          data: {
+            configured: true,
+            scopes: [
+              {
+                scope: "erp-dev-100",
+                profileId: "prof-erp-dev-100",
+                system: "erp-dev-100",
+                client: "100",
+                label: "ERP DEV (100)",
+                user: "GSHULGA",
+                env: "DEV",
+                writable: true,
+              },
+            ],
+          },
+        },
+      });
+      return;
+    }
+    if (method === "sap.transports.trackerList") {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          ok: true,
+          data: {
+            viewer: "GSHULGA",
+            items: [
+              {
+                key: "RD0K9A4WTT",
+                title: "Pricing order enhancement",
+                status: "D",
+                requestType: "K",
+                requestTypeLabel: "Workbench",
+                owner: "GSHULGA",
+                targetSystem: "QAS",
+                updatedAt: "2026-10-12T10:00:00Z",
+                createdAt: "2026-10-10T10:00:00Z",
+                taskCount: 1,
+                objectCount: 2,
+              },
+            ],
+            nextCursor: null,
+          },
+        },
+      });
+      return;
+    }
+    if (method === "sap.transports.trackerGet") {
+      const key = String(params.key ?? "").toUpperCase();
+      state.getCalls.push(key);
+      if (key === "RD0K9A4WTT") {
+        send({
+          jsonrpc: "2.0",
+          id: msg.id,
+          result: {
+            ok: true,
+            data: {
+              viewer: "GSHULGA",
+              writable: true,
+              key: "RD0K9A4WTT",
+              title: "Pricing order enhancement",
+              status: "D",
+              requestType: "K",
+              requestTypeLabel: "Workbench",
+              owner: "GSHULGA",
+              targetSystem: "QAS",
+              updatedAt: "2026-10-12T10:00:00Z",
+              createdAt: "2026-10-10T10:00:00Z",
+              tasks: [],
+              objects: [],
+              importHistory: null,
+            },
+          },
+        });
+        return;
+      }
+      if (key === "RD0K9A000R") {
+        send({
+          jsonrpc: "2.0",
+          id: msg.id,
+          result: {
+            ok: true,
+            data: {
+              viewer: "GSHULGA",
+              writable: false,
+              key: "RD0K9A000R",
+              title: "Released transport reference",
+              status: "R",
+              requestType: "K",
+              requestTypeLabel: "Workbench",
+              owner: "GSHULGA",
+              targetSystem: "PRD",
+              updatedAt: "2026-10-01T10:00:00Z",
+              createdAt: "2026-09-20T10:00:00Z",
+              tasks: [],
+              objects: [],
+              importHistory: null,
+            },
+          },
+        });
+        return;
+      }
+      send({ jsonrpc: "2.0", id: msg.id, result: { ok: false, code: "not_found", error: "Not found" } });
+      return;
+    }
+    if (method === "sap.bindings.summary") {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          ok: true,
+          data: state.attached
+            ? {
+                [canonicalWt]: {
+                  workspaceId: wsId,
+                  profileId: state.profileId,
+                  systemId: "erp-dev-100",
+                },
+              }
+            : {},
+        },
+      });
+      return;
+    }
+    if (method === "sap.context") {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          ok: true,
+          data: {
+            workspace: { id: wsId, kind: "worktree", path: canonicalWt, name: "Sync WT" },
+            ...(state.attached
+              ? { profile: { id: state.profileId, system: "erp-dev-100", client: "100" } }
+              : {}),
+            transports: state.transports,
+          },
+        },
+      });
+      return;
+    }
+    if (method === "sap.attach") {
+      state.attached = true;
+      state.profileId = params.profileId;
+      state.attachCalls.push(params.profileId);
+      send({ jsonrpc: "2.0", id: msg.id, result: { ok: true, data: { workspaceId: wsId, profile: { id: params.profileId, system: "erp-dev-100" } } } });
+      return;
+    }
+    if (method === "sap.bindTransport") {
+      const tr = String(params.number ?? "").toUpperCase();
+      if (!state.transports.includes(tr)) state.transports.push(tr);
+      state.bindCalls.push(tr);
+      send({ jsonrpc: "2.0", id: msg.id, result: { ok: true, data: { number: tr, text: "Bound " + tr, status: "D", profile: { system: "erp-dev-100" } } } });
+      return;
+    }
+    if (method === "sap.operations.confirm") {
+      send({ jsonrpc: "2.0", id: msg.id, result: { ok: true, data: { state: "confirmed", createdTransport: "RD0K9B0001", text: "Batch transport", profile: { system: "erp-dev-100" } } } });
+      return;
+    }
+    if (method === "sap.publish.submit") {
+      send({ jsonrpc: "2.0", id: msg.id, result: { ok: true, data: { state: "confirmed", transport: "RD0K9B0002", profile: { system: "erp-dev-100" } } } });
+      return;
+    }
+    send({ jsonrpc: "2.0", id: msg.id, result: { ok: false, code: "not_found", error: "Unknown" } });
+    return;
+  }
+  if (msg.method === "mcp.request") {
+    const inner = msg.params?.message ?? {};
+    if (inner.method === "tools/call" && inner.params?.name === "sap_bind_transport") {
+      const tr = String(inner.params?.arguments?.number ?? "RD0K9C0003").toUpperCase();
+      if (!state.transports.includes(tr)) state.transports.push(tr);
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          response: {
+            jsonrpc: "2.0",
+            id: inner.id,
+            result: {
+              structuredContent: { number: tr, text: "MCP bound transport" },
+              content: [{ type: "text", text: JSON.stringify({ number: tr, text: "MCP bound transport" }) }],
+            },
+          },
+        },
+      });
+      return;
+    }
+    send({ jsonrpc: "2.0", id: msg.id, result: { response: { jsonrpc: "2.0", id: inner.id, result: {} } } });
+  }
+});
+`;
+    NodeFS.writeFileSync(scriptPath, scriptSource, "utf8");
+    const goHost: SapAdeHttp.SapAdeGoHostLaunchOverride = {
+      executable: process.execPath,
+      args: [scriptPath],
+      initializeTimeoutMs: 5_000,
+      requestTimeoutMs: 5_000,
+      shutdownGraceMs: 1_000,
+    };
+
+    const linkedIssues: Array<{
+      readonly threadId: ThreadId;
+      readonly tracker: string;
+      readonly host: string;
+      readonly scope: string;
+      readonly key: string;
+      readonly title: string;
+      readonly url: string;
+    }> = [];
+
+    return Effect.gen(function* () {
+      const eventPubSub = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
+      const subscribed = yield* Deferred.make<void>();
+      const events = Stream.unwrap(
+        Effect.gen(function* () {
+          const subscription = yield* PubSub.subscribe(eventPubSub);
+          yield* Deferred.succeed(subscribed, undefined);
+          return Stream.fromSubscription(subscription);
+        }),
+      );
+      const threadIssueLayer = Layer.mock(ThreadIssueService.ThreadIssueService)({
+        link: (input) =>
+          Effect.sync(() => {
+            const exists = linkedIssues.some(
+              (entry) =>
+                entry.threadId === input.threadId &&
+                entry.tracker === input.ref.tracker &&
+                entry.scope === input.ref.scope &&
+                entry.key === input.ref.key,
+            );
+            if (exists) return { alreadyLinked: true };
+            linkedIssues.push({
+              threadId: input.threadId,
+              tracker: input.ref.tracker,
+              host: input.ref.host,
+              scope: input.ref.scope,
+              key: input.ref.key,
+              title: input.title,
+              url: input.url,
+            });
+            return { alreadyLinked: false };
+          }),
+        linkedThreads: (key) =>
+          Effect.succeed({
+            threads: linkedIssues
+              .filter(
+                (entry) =>
+                  entry.tracker === key.tracker &&
+                  entry.scope === key.scope &&
+                  entry.key === key.key,
+              )
+              .map((entry) => ({
+                id: entry.threadId,
+                projectId,
+                title: thread.title,
+                archivedAt: null,
+                settled: false,
+              })),
+          }),
+      });
+
+      const routes = SapAdeHttp.makeSapAdeHttpLayer({
+        goHost,
+        wsPingIntervalMs: 60_000,
+      }).pipe(
+        Layer.provide(SapAde.hostServicesLayer),
+        Layer.provide(
+          Layer.mergeAll(
+            hostDeps({
+              stateDir,
+              threads,
+              projects: [projectRow(repoDir)],
+              events,
+              tokenScopes: { "mcp-token-sync": mcpScope(thread.id) },
+            }),
+            threadIssueLayer,
+          ),
+        ),
+        Layer.provide(FeatureFlags.layerTest({ sapAde: true })),
+      );
+
+      yield* serveRoutes(routes, (baseUrl) =>
+        Effect.gen(function* () {
+          const postRpc = (method: string, body: Record<string, unknown>) =>
+            Effect.promise(async () => {
+              const res = await fetch(`${baseUrl}/api/sap-ade/rpc/${method}`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(body),
+              });
+              return {
+                status: res.status,
+                json: (await res.json()) as { ok: boolean; data?: unknown },
+              };
+            });
+
+          const fetchMockState = async () => {
+            const res = await fetch(`${baseUrl}/api/sap-ade/rpc/sap.test.state`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ params: {} }),
+            });
+            const body = (await res.json()) as {
+              ok: boolean;
+              data: {
+                attached: boolean;
+                profileId: string | null;
+                transports: Array<string>;
+                attachCalls: Array<string>;
+                bindCalls: Array<string>;
+                getCalls: Array<string>;
+              };
+            };
+            return body.data;
+          };
+
+          // 1. Issue -> SAP ADE for open transport D attaches profile & binds transport.
+          yield* Deferred.await(subscribed);
+          const openIssue = {
+            projectId,
+            tracker: SAP_TRANSPORT_TRACKER_KIND,
+            host: SAP_TRANSPORT_TRACKER_HOST,
+            scope: "erp-dev-100",
+            key: "RD0K9A4WTT",
+            displayKey: "RD0K9A4WTT",
+            title: "Pricing order enhancement",
+            url: "https://sap-transport.local/transport/erp-dev-100/RD0K9A4WTT",
+            source: "manual" as const,
+            linkedAt: DateTime.formatIso(now),
+          };
+          const updatedWithOpen = { ...thread, issues: [openIssue] };
+          threads[0] = updatedWithOpen;
+          yield* PubSub.publish(
+            eventPubSub,
+            threadEvent("thread.issue-synced", updatedWithOpen, now),
+          );
+
+          yield* Effect.promise(() =>
+            expect.poll(async () => (await fetchMockState()).bindCalls).toEqual(["RD0K9A4WTT"]),
+          );
+          let synced = yield* Effect.promise(fetchMockState);
+          expect(synced.attached).toBe(true);
+          expect(synced.profileId).toBe("prof-erp-dev-100");
+          expect(synced.attachCalls).toEqual(["prof-erp-dev-100"]);
+          expect(synced.bindCalls).toEqual(["RD0K9A4WTT"]);
+
+          // 2. Repeated thread.issue-synced for already-bound transport is strictly idempotent.
+          const getCallsBeforeRepeat = synced.getCalls.length;
+          yield* PubSub.publish(
+            eventPubSub,
+            threadEvent("thread.issue-synced", updatedWithOpen, now),
+          );
+          yield* Effect.promise(() =>
+            expect
+              .poll(async () => (await fetchMockState()).getCalls.length)
+              .toBeGreaterThan(getCallsBeforeRepeat),
+          );
+          synced = yield* Effect.promise(fetchMockState);
+          expect(synced.attachCalls).toEqual(["prof-erp-dev-100"]);
+          expect(synced.bindCalls).toEqual(["RD0K9A4WTT"]);
+
+          // 3. Issue -> SAP ADE for released transport R stays reference-only and does NOT bind.
+          const releasedIssue = {
+            projectId,
+            tracker: SAP_TRANSPORT_TRACKER_KIND,
+            host: SAP_TRANSPORT_TRACKER_HOST,
+            scope: "erp-dev-100",
+            key: "RD0K9A000R",
+            displayKey: "RD0K9A000R",
+            title: "Released transport reference",
+            url: "https://sap-transport.local/transport/erp-dev-100/RD0K9A000R",
+            source: "manual" as const,
+            linkedAt: DateTime.formatIso(now),
+          };
+          const updatedWithReleased = { ...thread, issues: [openIssue, releasedIssue] };
+          threads[0] = updatedWithReleased;
+          yield* PubSub.publish(
+            eventPubSub,
+            threadEvent("thread.issue-synced", updatedWithReleased, now),
+          );
+          yield* Effect.promise(() =>
+            expect.poll(async () => (await fetchMockState()).getCalls).toContain("RD0K9A000R"),
+          );
+          synced = yield* Effect.promise(fetchMockState);
+          expect(synced.getCalls).toContain("RD0K9A000R");
+          expect(synced.transports).toEqual(["RD0K9A4WTT"]);
+          expect(synced.bindCalls).toEqual(["RD0K9A4WTT"]);
+
+          // 4. SAP ADE -> Issue via sap.bindTransport, sap.operations.confirm, sap.publish.submit, and MCP sap_bind_transport.
+          yield* postRpc("sap.bindTransport", {
+            params: { workspaceId: wsId, number: "RD0K9B0000" },
+            caller: {
+              surface: "panel",
+              contributionId: "sap",
+              workspaceId: wsId,
+              threadId: thread.id,
+            },
+          });
+          yield* postRpc("sap.operations.confirm", {
+            params: { workspaceId: wsId, planId: "plan-1" },
+            caller: {
+              surface: "panel",
+              contributionId: "sap",
+              workspaceId: wsId,
+              threadId: thread.id,
+            },
+          });
+          yield* postRpc("sap.publish.submit", {
+            params: { workspaceId: wsId, previewId: "prev-1" },
+            caller: {
+              surface: "panel",
+              contributionId: "sap",
+              workspaceId: wsId,
+              threadId: thread.id,
+            },
+          });
+          const mcpRes = yield* Effect.promise(() =>
+            fetch(`${baseUrl}/mcp/sap-ade`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                authorization: "Bearer mcp-token-sync",
+              },
+              body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "tools/call",
+                params: { name: "sap_bind_transport", arguments: { number: "RD0K9C0003" } },
+              }),
+            }),
+          );
+          expect(mcpRes.status).toBe(200);
+
+          expect(
+            linkedIssues.map((entry) => `${entry.tracker}:${entry.scope}:${entry.key}`),
+          ).toEqual([
+            "sap-transport:erp-dev-100:RD0K9B0000",
+            "sap-transport:erp-dev-100:RD0K9B0001",
+            "sap-transport:erp-dev-100:RD0K9B0002",
+            "sap-transport:erp-dev-100:RD0K9C0003",
+          ]);
+          const linked = yield* ThreadIssueService.ThreadIssueService.pipe(
+            Effect.flatMap((svc) =>
+              svc.linkedThreads({
+                tracker: SAP_TRANSPORT_TRACKER_KIND,
+                host: SAP_TRANSPORT_TRACKER_HOST,
+                scope: "erp-dev-100",
+                key: "RD0K9C0003",
+              }),
+            ),
+            Effect.provide(threadIssueLayer),
+            Effect.orDie,
+          );
+          expect(linked.threads).toEqual([expect.objectContaining({ id: thread.id, projectId })]);
+
+          // 5. IssueService.list shows sap-transport alongside Jira and GitHub without displacing Jira.
+          const sapTrackerApi = yield* SapTransportDriver.make;
+          const jiraKind = IssueTrackerKind.make("jira");
+          const githubKind = IssueTrackerKind.make("github");
+          const fakeJira = {
+            kind: jiraKind,
+            capabilities: {
+              create: true,
+              edit: true,
+              comment: true,
+              labels: true,
+              assignees: true,
+              reactions: false,
+              templates: false,
+              linkedPullRequests: false,
+              events: false,
+              search: true,
+            },
+            standalone: {
+              tracker: jiraKind,
+              displayName: "Jira",
+              host: "atlassian.net",
+              scopeNoun: "project",
+              credential: { label: "API token", helpUrl: null },
+            },
+            parseIssueUrl: () => null,
+            probeCredential: () => Effect.succeed({ account: "jira-user", scopes: [] }),
+            getViewer: () => Effect.succeed("jira-user"),
+            listIssues: () => Effect.succeed({ items: [], nextCursor: null }),
+            getIssue: () => Effect.die("unused"),
+            getComments: () => Effect.succeed({ comments: [], nextCursor: null }),
+          } as unknown as StandaloneIssueTrackerApi;
+          const fakeGithub = {
+            kind: githubKind,
+            capabilities: fakeJira.capabilities,
+            getViewer: () => Effect.succeed("gh-user"),
+            listIssues: () => Effect.succeed({ items: [], nextCursor: null }),
+            getIssue: () => Effect.die("unused"),
+            getComments: () => Effect.succeed({ comments: [], nextCursor: null }),
+          } as unknown as IssueTrackerApi;
+          const shell: OrchestrationProjectShell = {
+            id: projectId,
+            title: "Seam project",
+            workspaceRoot: repoDir,
+            repositoryIdentity: {
+              canonicalKey: normalizeGitRemoteUrl("https://github.com/acme/sap.git"),
+              locator: {
+                source: "git-remote",
+                remoteName: "origin",
+                remoteUrl: "https://github.com/acme/sap.git",
+              },
+              provider: SourceControlProviderKind.make("github"),
+              displayName: "acme/sap",
+            },
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: "2026-07-01T00:00:00Z",
+            updatedAt: "2026-07-01T00:00:00Z",
+          };
+          const issueService = yield* IssueService.IssueService.pipe(
+            Effect.provide(
+              IssueService.layer.pipe(
+                Layer.provide(
+                  Layer.mergeAll(
+                    Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
+                      list: () =>
+                        Effect.succeed(new Map([[projectId, { tracker: jiraKind, scope: "LT" }]])),
+                    }),
+                    Layer.succeed(
+                      IssueTrackerRegistry.IssueTrackerRegistry,
+                      IssueTrackerRegistry.fromTrackers([fakeJira, fakeGithub, sapTrackerApi]),
+                    ),
+                    Layer.mock(ProjectService.ProjectService)({
+                      listShells: () => Effect.succeed([shell]),
+                      getShell: () => Effect.succeedSome(shell),
+                    }),
+                    Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+                      resolve: () => Effect.succeed(null),
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          );
+          const listed = yield* issueService.list({ state: "all" }).pipe(Effect.orDie);
+          expect(listed.trackers.map((t) => t.tracker).sort()).toEqual([
+            "github",
+            "jira",
+            "sap-transport",
+          ]);
+          expect(listed.entries).toContainEqual(
+            expect.objectContaining({
+              tracker: "sap-transport",
+              scope: "erp-dev-100",
+              key: "RD0K9A4WTT",
+            }),
+          );
+        }),
+      );
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          registerActiveSapTransportTrackerBridge(null);
+        }).pipe(Effect.andThen(cleanupStateDir(stateDir))),
+      ),
+    );
   },
 );

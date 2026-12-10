@@ -177,4 +177,85 @@ describe("IssueTrackerConnections", () => {
       expect(secrets.size).toBe(1);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect(
+    "auto-connects sap-transport from active SAP ADE profiles without a stored secret and disconnects when unconfigured",
+    () => {
+      const SAP_TRANSPORT = IssueTrackerKind.make("sap-transport");
+      let configured = true;
+      const sapTracker = {
+        kind: SAP_TRANSPORT,
+        standalone: {
+          tracker: SAP_TRANSPORT,
+          displayName: "Транспортные запросы SAP",
+          host: "sap-transport.local",
+          scopeNoun: "system",
+          credential: { label: "Профили SAP ADE", helpUrl: null },
+        },
+        probeCredential: () =>
+          configured
+            ? Effect.succeed({
+                account: "GSHULGA",
+                workspace: "sap-transport.local",
+                scopes: [{ key: "erp-dev-100", name: "ERP DEV (100)" }],
+              })
+            : Effect.fail(
+                new IssueTrackerError({
+                  tracker: SAP_TRANSPORT,
+                  operation: "probeCredential",
+                  reason: "unauthenticated",
+                  detail: "Подключите профиль SAP в настройках SAP ADE.",
+                }),
+              ),
+      } as unknown as StandaloneIssueTrackerApi;
+
+      const layer = IssueTrackerConnections.layer.pipe(
+        Layer.provideMerge(IssueTrackerBindings.layer),
+        Layer.provideMerge(
+          Layer.mergeAll(
+            SqlitePersistence.layerMemory,
+            Layer.succeed(
+              IssueTrackerRegistry.IssueTrackerRegistry,
+              IssueTrackerRegistry.fromTrackers([sapTracker]),
+            ),
+            Layer.mock(ServerSecretStore.ServerSecretStore)({
+              get: () => Effect.succeedNone,
+              set: () => Effect.void,
+              remove: () => Effect.void,
+            }),
+            Layer.succeed(
+              SecureRandom.SecureRandom,
+              SecureRandom.make((size) => new Uint8Array(size).fill(1)),
+            ),
+          ),
+        ),
+      );
+
+      return Effect.gen(function* () {
+        const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+
+        const connectedList = yield* connections.list;
+        expect(connectedList.trackers).toEqual([
+          expect.objectContaining({
+            tracker: SAP_TRANSPORT,
+            connected: true,
+            account: "GSHULGA",
+            workspace: "sap-transport.local",
+            scopes: [{ key: "erp-dev-100", name: "ERP DEV (100)" }],
+          }),
+        ]);
+
+        configured = false;
+        const disconnectedList = yield* connections.list;
+        expect(disconnectedList.trackers).toEqual([
+          expect.objectContaining({
+            tracker: SAP_TRANSPORT,
+            connected: false,
+            account: null,
+            scopes: [],
+          }),
+        ]);
+      }).pipe(Effect.provide(layer));
+    },
+  );
 });

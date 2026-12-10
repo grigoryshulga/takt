@@ -3,6 +3,7 @@ import type { SapAdeAgentToolDefinition, SapAdeMcpRoleProfile } from "@sap-ade/c
 import { resolveSapAdeSpillThresholdBytes } from "@sap-ade/core";
 import type { RpcCaller, SecretStorePort, StatusBarItemUpdate } from "@sap-ade/core/ports";
 import { AuthOrchestrationOperateScope, type ProjectId, type ThreadId } from "@t3tools/contracts";
+import { registerActiveSapTransportTrackerBridge } from "@t3tools/issue-tracker-sap-transport/server/bridge";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -92,6 +93,7 @@ import {
   type SapAdeWorkspacePort,
 } from "./ports/workspaceT3.ts";
 import type { SapAdeRpcOutcome } from "./ports/uiBridge.ts";
+import { createSapTransportTrackerBridge } from "./transportTrackerBridge.ts";
 
 export const SAP_ADE_VERSION = "0.8.0";
 
@@ -1124,9 +1126,18 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
     };
   };
   const bridge: SapAdeMcpBridgeDescriptor = buildBridge();
+  const transportTrackerBridge = createSapTransportTrackerBridge({
+    goHost,
+    projectSettings,
+    workspace,
+    host,
+    getRoleProfile: effectiveRoleProfile,
+    publish,
+  });
   yield* Effect.acquireRelease(
     Effect.sync(() => {
       registerActiveSapAdeMcpBridge(bridge);
+      registerActiveSapTransportTrackerBridge(transportTrackerBridge);
       refreshGoMcpBridge = () => {
         registerActiveSapAdeMcpBridge(buildBridge());
       };
@@ -1135,6 +1146,7 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
       Effect.sync(() => {
         refreshGoMcpBridge = undefined;
         registerActiveSapAdeMcpBridge(undefined);
+        registerActiveSapTransportTrackerBridge(null);
       }),
   );
 
@@ -1491,6 +1503,219 @@ const executeCoreRpc = async (
   }
 };
 
+const resolveScopeFromContextPayload = (data: unknown): string | undefined => {
+  if (!isPlainRecord(data)) return undefined;
+  const directProfile = isPlainRecord(data.profile) ? data.profile : null;
+  const workspaceData = isPlainRecord(data.workspace) ? data.workspace : null;
+  const nestedProfile =
+    workspaceData !== null && isPlainRecord(workspaceData.profile) ? workspaceData.profile : null;
+  const candidate =
+    nonEmptyString(directProfile?.system) ??
+    nonEmptyString(nestedProfile?.system) ??
+    nonEmptyString(data.system) ??
+    nonEmptyString(directProfile?.id) ??
+    nonEmptyString(nestedProfile?.id);
+  return candidate?.toLowerCase();
+};
+
+const resolveWorkspaceSapScope = async (
+  runtime: SapAdeRuntime,
+  workspaceId: string | undefined,
+  worktreePath: string | undefined,
+  threadId: string | undefined,
+  hintData?: unknown,
+): Promise<string | undefined> => {
+  const fromHint = resolveScopeFromContextPayload(hintData);
+  if (fromHint !== undefined) return fromHint;
+  const effectiveWsId =
+    workspaceId ??
+    (worktreePath !== undefined
+      ? workspaceIdForPath(canonicalWorkspacePath(worktreePath))
+      : undefined);
+  if (effectiveWsId !== undefined) {
+    const contextCaller: RpcCaller = {
+      surface: "panel",
+      contributionId: "sap",
+      workspaceId: effectiveWsId,
+      ...(threadId === undefined ? {} : { threadId }),
+    };
+    const ctxRes = await runWithSapAdeRpcCaller(
+      {
+        sessionId: "sap-ade-issue-link",
+        canOperate: false,
+        isMutating: false,
+        caller: {
+          workspaceId: effectiveWsId,
+          ...(threadId === undefined ? {} : { threadId }),
+        },
+      },
+      () =>
+        runtime.goHost
+          .rpcCall(
+            "sap.context",
+            {
+              workspaceId: effectiveWsId,
+              ...(worktreePath === undefined
+                ? {}
+                : { worktreePath: canonicalWorkspacePath(worktreePath) }),
+            },
+            contextCaller,
+          )
+          .catch(() => ({ ok: false as const, code: "rpc_error" as const, error: "" })),
+    );
+    if (ctxRes.ok) {
+      const fromContext = resolveScopeFromContextPayload(ctxRes.data);
+      if (fromContext !== undefined) return fromContext;
+    }
+  }
+  if (worktreePath !== undefined) {
+    const summaryRes = await runtime.goHost
+      .rpcCall("sap.bindings.summary", {}, { surface: "panel", contributionId: "sap" })
+      .catch(() => ({ ok: false as const, code: "rpc_error" as const, error: "" }));
+    if (summaryRes.ok && isPlainRecord(summaryRes.data)) {
+      const canonical = canonicalWorkspacePath(worktreePath);
+      const entry = summaryRes.data[canonical];
+      if (isPlainRecord(entry)) {
+        const fromSummary = nonEmptyString(entry.systemId) ?? nonEmptyString(entry.profileId);
+        if (fromSummary !== undefined) return fromSummary.toLowerCase();
+      }
+    }
+  }
+  return undefined;
+};
+
+const linkBoundSapTransportIssue = async (
+  runtime: SapAdeRuntime,
+  input: {
+    readonly threadId?: string | undefined;
+    readonly projectId?: string | undefined;
+    readonly worktreePath?: string | undefined;
+    readonly workspaceId?: string | undefined;
+    readonly scope?: string | undefined;
+    readonly transportNumber: string;
+    readonly transportText?: string | undefined;
+    readonly hintData?: unknown;
+  },
+): Promise<void> => {
+  if (runtime.host.linkSapTransportIssue === undefined) return;
+  const trkorr = input.transportNumber.trim().toUpperCase();
+  if (trkorr.length === 0 || trkorr.startsWith("$")) return;
+  const resolvedScope =
+    nonEmptyString(input.scope)?.toLowerCase() ??
+    (await resolveWorkspaceSapScope(
+      runtime,
+      input.workspaceId,
+      input.worktreePath,
+      input.threadId,
+      input.hintData,
+    ));
+  await Effect.runPromise(
+    runtime.host.linkSapTransportIssue({
+      ...(input.threadId === undefined ? {} : { threadId: input.threadId as ThreadId }),
+      ...(input.projectId === undefined ? {} : { projectId: input.projectId as ProjectId }),
+      ...(input.worktreePath === undefined ? {} : { worktreePath: input.worktreePath }),
+      ...(resolvedScope === undefined ? {} : { scope: resolvedScope }),
+      transportNumber: trkorr,
+      ...(input.transportText === undefined ? {} : { transportText: input.transportText }),
+      source: "manual",
+    }),
+  ).catch(() => null);
+};
+
+interface ExtractedTransportCandidate {
+  readonly number: string;
+  readonly text: string;
+}
+
+const extractOperationTransports = (
+  data: Record<string, unknown>,
+): ReadonlyArray<ExtractedTransportCandidate> => {
+  const byNumber = new Map<string, string>();
+  const add = (rawNumber: unknown, rawText?: unknown) => {
+    if (typeof rawNumber !== "string") return;
+    const normalized = rawNumber.trim().toUpperCase();
+    if (normalized.length === 0 || normalized.startsWith("$")) return;
+    if (!/^[A-Z0-9]{4,20}$/u.test(normalized)) return;
+    const text = typeof rawText === "string" ? rawText.trim() : "";
+    const existing = byNumber.get(normalized);
+    if (existing === undefined || (existing.length === 0 && text.length > 0)) {
+      byNumber.set(normalized, text);
+    }
+  };
+  const inspect = (record: Record<string, unknown>) => {
+    if (typeof record.createdTransport === "string") {
+      add(record.createdTransport, record.text ?? record.description);
+    } else if (isPlainRecord(record.createdTransport)) {
+      add(
+        record.createdTransport.number ??
+          record.createdTransport.trkorr ??
+          record.createdTransport.key,
+        record.createdTransport.text ?? record.createdTransport.description,
+      );
+    }
+    add(record.transport, record.text ?? record.description);
+    add(record.trkorr, record.text ?? record.description);
+    add(record.number, record.text ?? record.description);
+    if (isPlainRecord(record.result)) inspect(record.result);
+    if (isPlainRecord(record.summary)) inspect(record.summary);
+    if (isPlainRecord(record.params)) {
+      add(record.params.transport, record.params.text ?? record.params.description);
+    }
+    if (Array.isArray(record.steps)) {
+      for (const step of record.steps) {
+        if (!isPlainRecord(step)) continue;
+        if (
+          step.state === "error" ||
+          step.state === "failed_preflight" ||
+          step.state === "unattempted"
+        ) {
+          continue;
+        }
+        inspect(step);
+      }
+    }
+  };
+  inspect(data);
+  return [...byNumber.entries()].map(([number, text]) => ({ number, text }));
+};
+
+const extractMcpBindTransportCandidate = (
+  toolArgs: unknown,
+  mcpResult: unknown,
+): ExtractedTransportCandidate | null => {
+  const argRecord = isPlainRecord(toolArgs) ? toolArgs : {};
+  let parsedPayload: Record<string, unknown> | null = null;
+  if (isPlainRecord(mcpResult)) {
+    if (isPlainRecord(mcpResult.structuredContent)) {
+      parsedPayload = mcpResult.structuredContent;
+    } else if (Array.isArray(mcpResult.content)) {
+      const first = mcpResult.content[0];
+      if (isPlainRecord(first) && typeof first.text === "string") {
+        try {
+          const parsed: unknown = JSON.parse(first.text);
+          if (isPlainRecord(parsed)) parsedPayload = parsed;
+        } catch {
+          // Plain-text MCP response; fall back to tool arguments below.
+        }
+      }
+    }
+  }
+  const rawNumber =
+    nonEmptyString(parsedPayload?.number) ??
+    nonEmptyString(parsedPayload?.trkorr) ??
+    nonEmptyString(parsedPayload?.transport) ??
+    nonEmptyString(argRecord.number) ??
+    nonEmptyString(argRecord.trkorr) ??
+    nonEmptyString(argRecord.transport);
+  if (rawNumber === undefined) return null;
+  const text =
+    nonEmptyString(parsedPayload?.text) ??
+    nonEmptyString(parsedPayload?.description) ??
+    nonEmptyString(argRecord.text) ??
+    "";
+  return { number: rawNumber.toUpperCase(), text };
+};
+
 const invokeSapAdeRpc = async (
   runtime: SapAdeRuntime,
   method: string,
@@ -1715,6 +1940,47 @@ const invokeSapAdeRpc = async (
           transportText,
         }),
       ).catch(() => null);
+    }
+    if (trkorr.length > 0) {
+      await linkBoundSapTransportIssue(runtime, {
+        threadId: callerThreadId,
+        projectId: ws?.projectId,
+        worktreePath: ws?.path,
+        workspaceId: ws?.id ?? wsId,
+        transportNumber: trkorr,
+        transportText,
+        hintData: data,
+      });
+    }
+    return outcome;
+  }
+
+  if (
+    (method === "sap.operations.confirm" || method === "sap.publish.submit") &&
+    isPlainRecord(outcome.data)
+  ) {
+    const data = outcome.data;
+    const state = typeof data.state === "string" ? data.state.toLowerCase() : "";
+    if (state !== "error" && state !== "unknown" && state !== "stale" && state !== "dismissed") {
+      const candidates = extractOperationTransports(data);
+      if (candidates.length > 0) {
+        const wsId =
+          (typeof params.workspaceId === "string" ? params.workspaceId : undefined) ??
+          (typeof data.workspaceId === "string" ? data.workspaceId : undefined) ??
+          caller.workspaceId;
+        const ws = await resolveWorkspaceRef(runtime, wsId);
+        for (const candidate of candidates) {
+          await linkBoundSapTransportIssue(runtime, {
+            threadId: callerThreadId,
+            projectId: ws?.projectId,
+            worktreePath: ws?.path,
+            workspaceId: ws?.id ?? wsId,
+            transportNumber: candidate.number,
+            transportText: candidate.text,
+            hintData: data,
+          });
+        }
+      }
     }
     return outcome;
   }
@@ -2064,6 +2330,31 @@ const dispatchMcp = async (
         tools: filterSapAdeAgentToolsForCatalog(tools, activeProfile),
       },
     };
+  }
+  if (
+    message.method === "tools/call" &&
+    isPlainRecord(message.params) &&
+    message.params.name === "sap_bind_transport" &&
+    isPlainRecord(result.response) &&
+    result.response.error === undefined &&
+    isPlainRecord(result.response.result) &&
+    result.response.result.isError !== true
+  ) {
+    const candidate = extractMcpBindTransportCandidate(
+      message.params.arguments,
+      result.response.result,
+    );
+    if (candidate !== null) {
+      const ws = await resolveWorkspaceRef(runtime, identity.worktreeRoot);
+      await linkBoundSapTransportIssue(runtime, {
+        threadId: identity.threadId,
+        projectId: ws?.projectId,
+        worktreePath: ws?.path ?? identity.worktreeRoot,
+        workspaceId: ws?.id ?? workspaceIdForPath(identity.worktreeRoot),
+        transportNumber: candidate.number,
+        transportText: candidate.text,
+      });
+    }
   }
   return result.response;
 };
