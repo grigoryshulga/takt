@@ -121,7 +121,31 @@ variables:
             echo "Store restore failed — falling back to pnpm install"
           fi
         else
-          echo "Store miss: ${CI_CACHE_SCOPE} (${CACHE_STAMP_EXPECTED}) — will install and populate GPR bundle"
+          seeded="false"
+          if git fetch --no-tags --filter=blob:none --depth=1 origin "+refs/heads/sap-ade/main:refs/remotes/origin/sap-ade-seed-base" >/dev/null 2>&1; then
+            base_hash="$( (
+              git show refs/remotes/origin/sap-ade-seed-base:pnpm-lock.yaml | sha256sum | sed 's/  -$/  pnpm-lock.yaml/'
+              git show refs/remotes/origin/sap-ade-seed-base:pnpm-workspace.yaml | sha256sum | sed 's/  -$/  pnpm-workspace.yaml/'
+              git show refs/remotes/origin/sap-ade-seed-base:package.json | sha256sum | sed 's/  -$/  package.json/'
+            ) 2>/dev/null | sha256sum | cut -c1-16 )"
+            if [ -n "$base_hash" ] && [ "$base_hash" != "$LOCK_HASH" ]; then
+              seed_base="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ci-pnpm-cache/v2-${CI_CACHE_BUNDLE_NAME}-${base_hash}-${PNPM_VERSION}"
+              seed_parts="$(curl -fsSL --connect-timeout 5 --max-time 15 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "${seed_base}/manifest.txt" 2>/dev/null || true)"
+              if [ -n "$seed_parts" ]; then
+                if (
+                  for p in $seed_parts; do
+                    curl -fsSL --connect-timeout 5 --max-time 60 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "${seed_base}/${p}" || exit 1
+                  done
+                ) | tar -xz -C "${CI_PROJECT_DIR}/.ci-cache"; then
+                  echo "Store seeded from sap-ade/main GPR bundle: ${CI_CACHE_SCOPE} (${base_hash}-${PNPM_VERSION})"
+                  seeded="true"
+                fi
+              fi
+            fi
+          fi
+          if [ "$seeded" != "true" ]; then
+            echo "Store miss: ${CI_CACHE_SCOPE} (${CACHE_STAMP_EXPECTED}) — will install and populate GPR bundle"
+          fi
         fi
       fi
     - |
