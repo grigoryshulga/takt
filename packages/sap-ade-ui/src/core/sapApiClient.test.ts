@@ -131,6 +131,22 @@ describe("sapApiClient HTTP", () => {
     });
   });
 
+  it("dispatches sap.local.allDiff with workspaceId and returns the snapshot path", async () => {
+    const recorder = recordingFetch(() =>
+      jsonResponse({ ok: true, data: { path: ".sap-ade-diffs/all.sap-review.diff" } }),
+    );
+    const client = createSapApiClient(connection, { fetch: recorder.fetch });
+
+    const result = await client.request("sap.local.allDiff", { workspaceId: "ws-all" });
+
+    expect(result).toEqual({ path: ".sap-ade-diffs/all.sap-review.diff" });
+    expect(recorder.calls).toHaveLength(1);
+    expect(recorder.calls[0]?.url).toBe("https://t3.example/api/sap-ade/rpc/sap.local.allDiff");
+    expect(JSON.parse(String(recorder.calls[0]?.init?.body))).toMatchObject({
+      params: { workspaceId: "ws-all" },
+    });
+  });
+
   it("falls back to getFocusedThreadId and preserves explicit caller.threadId", async () => {
     const recorder = recordingFetch(() => jsonResponse({ ok: true, data: { workspace: null } }));
     const client = createSapApiClient(

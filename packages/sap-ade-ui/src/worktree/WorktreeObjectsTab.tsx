@@ -1,6 +1,8 @@
 import {
   ChevronDownIcon,
   ChevronRightIcon,
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
   Code2Icon,
   DownloadIcon,
   FileCodeIcon,
@@ -41,9 +43,17 @@ import { createObjectLaunchers } from "./objectLaunchers";
 import {
   buildUnifiedObjectTree,
   changeKindMeta,
+  collapseAllObjectsTree,
   countUnifiedObjects,
+  createEmptyObjectsTreeExpansion,
+  expandAllObjectsTree,
   filterUnifiedObjectTree,
+  isObjectFilesExpanded,
+  isPackageGroupOpen,
   syncStatusMeta,
+  toggleObjectFilesExpansion,
+  togglePackageGroupExpansion,
+  type ObjectsTreeExpansionState,
   type UnifiedDiffStats,
   type UnifiedFileItem,
   type UnifiedObjectItem,
@@ -861,10 +871,9 @@ export function WorktreeObjectsTab({
   };
 
   // Packages with local edits auto-expand unless explicitly collapsed; clean packages stay collapsed unless expanded.
-  const [expandedPackages, setExpandedPackages] = useState<ReadonlySet<string>>(new Set());
-  const [collapsedPackages, setCollapsedPackages] = useState<ReadonlySet<string>>(new Set());
-  const [expandedObjects, setExpandedObjects] = useState<ReadonlySet<string>>(new Set());
-  const [collapsedObjects, setCollapsedObjects] = useState<ReadonlySet<string>>(new Set());
+  const [treeExpansion, setTreeExpansion] = useState<ObjectsTreeExpansionState>(
+    createEmptyObjectsTreeExpansion,
+  );
   const [expandedFilePath, setExpandedFilePath] = useState("");
   const [selectedKey, setSelectedKey] = useState("");
   const [menuKey, setMenuKey] = useState("");
@@ -984,6 +993,9 @@ export function WorktreeObjectsTab({
   const openLocalDiff = (object: FooterObject) =>
     action.run(({ isCurrent, signal }) => launchers.localDiff(object, signal, isCurrent));
 
+  const openAllLocalDiff = () =>
+    action.run(({ isCurrent, signal }) => launchers.allDiff(signal, isCurrent));
+
   const openFileDiff = (change: SapLocalFileChange) =>
     action.run(async ({ isCurrent, signal }) => {
       const result = await client.request(
@@ -1052,61 +1064,38 @@ export function WorktreeObjectsTab({
   const openInspector = (object: FooterObject, kind: "class" | "where" | "unit" | "fm") =>
     action.run(({ isCurrent, signal }) => launchers.inspector(object, kind, signal, isCurrent));
 
-  const isPackageOpen = (group: UnifiedPackageGroup): boolean => {
-    if (query.length > 0 || effectiveOnlyChanged) {
-      return !collapsedPackages.has(group.id);
-    }
-    if (group.changedCount > 0 || group.isSyntheticLocal) {
-      return !collapsedPackages.has(group.id);
-    }
-    return expandedPackages.has(group.id);
-  };
+  const expansionOpts = { query, onlyChanged: effectiveOnlyChanged };
+
+  const isPackageOpen = (group: UnifiedPackageGroup): boolean =>
+    isPackageGroupOpen(group, treeExpansion, expansionOpts);
 
   const togglePackage = (group: UnifiedPackageGroup) => {
-    const currentlyOpen = isPackageOpen(group);
-    if (currentlyOpen) {
-      setExpandedPackages((current) => {
-        const next = new Set(current);
-        next.delete(group.id);
-        return next;
-      });
-      setCollapsedPackages((current) => new Set(current).add(group.id));
-    } else {
-      setCollapsedPackages((current) => {
-        const next = new Set(current);
-        next.delete(group.id);
-        return next;
-      });
-      setExpandedPackages((current) => new Set(current).add(group.id));
-    }
+    setTreeExpansion((current) => togglePackageGroupExpansion(current, group, expansionOpts));
   };
 
-  const isObjectFilesOpen = (item: UnifiedObjectItem): boolean => {
-    if (effectiveOnlyChanged && item.files.length > 0) {
-      return !collapsedObjects.has(item.key);
-    }
-    return expandedObjects.has(item.key);
-  };
+  const isObjectFilesOpen = (item: UnifiedObjectItem): boolean =>
+    isObjectFilesExpanded(item, treeExpansion, expansionOpts);
 
   const toggleObjectFiles = (key: string) => {
     const item = visibleGroups.flatMap((group) => group.objects).find((entry) => entry.key === key);
-    const currentlyOpen = item ? isObjectFilesOpen(item) : expandedObjects.has(key);
-    if (currentlyOpen) {
-      setExpandedObjects((current) => {
-        const next = new Set(current);
-        next.delete(key);
-        return next;
-      });
-      setCollapsedObjects((current) => new Set(current).add(key));
-    } else {
-      setCollapsedObjects((current) => {
-        const next = new Set(current);
-        next.delete(key);
-        return next;
-      });
-      setExpandedObjects((current) => new Set(current).add(key));
-    }
+    setTreeExpansion((current) => toggleObjectFilesExpansion(current, key, item, expansionOpts));
   };
+
+  const collapseAll = () => {
+    setTreeExpansion(collapseAllObjectsTree(allGroups));
+    setExpandedFilePath("");
+  };
+
+  const expandAll = () => {
+    setTreeExpansion((current) => expandAllObjectsTree(current, visibleGroups));
+  };
+
+  const canCollapseAll = visibleGroups.some((group) => isPackageOpen(group));
+  const canExpandAll = visibleGroups.some(
+    (group) =>
+      !isPackageOpen(group) ||
+      group.objects.some((item) => item.files.length > 0 && !isObjectFilesOpen(item)),
+  );
 
   const toggleFileSelected = (path: string, checked: boolean) => {
     setSelectedPaths((current) => {
@@ -1246,7 +1235,7 @@ export function WorktreeObjectsTab({
           className="flex shrink-0 flex-wrap items-center justify-between gap-1.5"
           data-slot="worktree-objects-toolbar"
         >
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
             {showCheckboxSlot ? (
               <SapCheckbox
                 checked={allVisibleSelected}
@@ -1276,6 +1265,29 @@ export function WorktreeObjectsTab({
                 </span>
               ) : null}
             </button>
+            {visibleGroups.length > 0 ? (
+              <div
+                className="inline-flex shrink-0 items-center gap-0.5"
+                data-slot="worktree-tree-expand-controls"
+              >
+                <SapIconButton
+                  disabled={!canExpandAll}
+                  icon={ChevronsUpDownIcon}
+                  label="Развернуть всё"
+                  onClick={expandAll}
+                  size="icon-sm"
+                  variant="ghost"
+                />
+                <SapIconButton
+                  disabled={!canCollapseAll}
+                  icon={ChevronsDownUpIcon}
+                  label="Свернуть всё"
+                  onClick={collapseAll}
+                  size="icon-sm"
+                  variant="ghost"
+                />
+              </div>
+            ) : null}
             {query ? (
               <span
                 className="shrink-0 whitespace-nowrap text-2xs text-muted-foreground tabular-nums"
@@ -1287,7 +1299,18 @@ export function WorktreeObjectsTab({
           </div>
 
           {showBulkActions ? (
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              {hasLocalChanges ? (
+                <SapButton
+                  disabled={action.busy}
+                  onClick={() => void openAllLocalDiff()}
+                  size="xs"
+                  variant="outline"
+                >
+                  <FileDiffIcon aria-hidden className="size-3" />
+                  <span>Посмотреть все изменения</span>
+                </SapButton>
+              ) : null}
               {hasLocalChanges ? (
                 <SapButton
                   disabled={action.busy}

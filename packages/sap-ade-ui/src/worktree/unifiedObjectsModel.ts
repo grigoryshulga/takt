@@ -708,3 +708,138 @@ export function countUnifiedObjects(groups: readonly UnifiedPackageGroup[]): {
   }
   return { totalObjects, changedObjects, preparableFiles };
 }
+
+export interface ObjectsTreeExpansionState {
+  readonly expandedPackages: ReadonlySet<string>;
+  readonly collapsedPackages: ReadonlySet<string>;
+  readonly expandedObjects: ReadonlySet<string>;
+  readonly collapsedObjects: ReadonlySet<string>;
+}
+
+export function createEmptyObjectsTreeExpansion(): ObjectsTreeExpansionState {
+  return {
+    expandedPackages: new Set(),
+    collapsedPackages: new Set(),
+    expandedObjects: new Set(),
+    collapsedObjects: new Set(),
+  };
+}
+
+export function isPackageGroupOpen(
+  group: UnifiedPackageGroup,
+  state: ObjectsTreeExpansionState,
+  opts: { readonly query: string; readonly onlyChanged: boolean },
+): boolean {
+  if (opts.query.length > 0 || opts.onlyChanged) {
+    return !state.collapsedPackages.has(group.id);
+  }
+  if (group.changedCount > 0 || group.isSyntheticLocal) {
+    return !state.collapsedPackages.has(group.id);
+  }
+  return state.expandedPackages.has(group.id);
+}
+
+export function isObjectFilesExpanded(
+  item: UnifiedObjectItem,
+  state: ObjectsTreeExpansionState,
+  opts: { readonly onlyChanged: boolean },
+): boolean {
+  if (opts.onlyChanged && item.files.length > 0) {
+    return !state.collapsedObjects.has(item.key);
+  }
+  return state.expandedObjects.has(item.key);
+}
+
+export function togglePackageGroupExpansion(
+  state: ObjectsTreeExpansionState,
+  group: UnifiedPackageGroup,
+  opts: { readonly query: string; readonly onlyChanged: boolean },
+): ObjectsTreeExpansionState {
+  const currentlyOpen = isPackageGroupOpen(group, state, opts);
+  const expandedPackages = new Set(state.expandedPackages);
+  const collapsedPackages = new Set(state.collapsedPackages);
+  if (currentlyOpen) {
+    expandedPackages.delete(group.id);
+    collapsedPackages.add(group.id);
+  } else {
+    collapsedPackages.delete(group.id);
+    expandedPackages.add(group.id);
+  }
+  return {
+    ...state,
+    expandedPackages,
+    collapsedPackages,
+  };
+}
+
+export function toggleObjectFilesExpansion(
+  state: ObjectsTreeExpansionState,
+  key: string,
+  item: UnifiedObjectItem | undefined,
+  opts: { readonly onlyChanged: boolean },
+): ObjectsTreeExpansionState {
+  const currentlyOpen = item
+    ? isObjectFilesExpanded(item, state, opts)
+    : state.expandedObjects.has(key);
+  const expandedObjects = new Set(state.expandedObjects);
+  const collapsedObjects = new Set(state.collapsedObjects);
+  if (currentlyOpen) {
+    expandedObjects.delete(key);
+    collapsedObjects.add(key);
+  } else {
+    collapsedObjects.delete(key);
+    expandedObjects.add(key);
+  }
+  return {
+    ...state,
+    expandedObjects,
+    collapsedObjects,
+  };
+}
+
+export function collapseAllObjectsTree(
+  groups: readonly UnifiedPackageGroup[],
+): ObjectsTreeExpansionState {
+  const collapsedPackages = new Set<string>();
+  const collapsedObjects = new Set<string>();
+  for (const group of groups) {
+    collapsedPackages.add(group.id);
+    for (const item of group.objects) {
+      if (item.files.length > 0) {
+        collapsedObjects.add(item.key);
+      }
+    }
+  }
+  return {
+    expandedPackages: new Set(),
+    collapsedPackages,
+    expandedObjects: new Set(),
+    collapsedObjects,
+  };
+}
+
+export function expandAllObjectsTree(
+  state: ObjectsTreeExpansionState,
+  visibleGroups: readonly UnifiedPackageGroup[],
+): ObjectsTreeExpansionState {
+  const expandedPackages = new Set(state.expandedPackages);
+  const collapsedPackages = new Set(state.collapsedPackages);
+  const expandedObjects = new Set(state.expandedObjects);
+  const collapsedObjects = new Set(state.collapsedObjects);
+  for (const group of visibleGroups) {
+    expandedPackages.add(group.id);
+    collapsedPackages.delete(group.id);
+    for (const item of group.objects) {
+      if (item.files.length > 0) {
+        expandedObjects.add(item.key);
+        collapsedObjects.delete(item.key);
+      }
+    }
+  }
+  return {
+    expandedPackages,
+    collapsedPackages,
+    expandedObjects,
+    collapsedObjects,
+  };
+}

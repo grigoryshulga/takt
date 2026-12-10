@@ -640,6 +640,10 @@ export interface SapLocalDiffRequest {
   readonly side: SapLocalDiffSide;
 }
 
+export interface SapLocalAllDiffRequest {
+  readonly workspaceId: string;
+}
+
 export interface SapDiffOpenedPathResult {
   readonly path: string;
 }
@@ -1579,6 +1583,10 @@ export interface SapRpcMethodMap {
     readonly input: SapLocalFormatRequest;
     readonly output: SapLocalFormatResult;
   };
+  readonly "sap.local.allDiff": {
+    readonly input: SapLocalAllDiffRequest;
+    readonly output: SapDiffOpenedPathResult;
+  };
   readonly "sap.local.diff": {
     readonly input: SapLocalDiffRequest;
     readonly output: SapDiffOpenedPathResult;
@@ -1932,6 +1940,7 @@ export const SAP_RPC_METHODS = [
   "sap.local.rollback.preview",
   "sap.local.rollback.apply",
   "sap.local.format",
+  "sap.local.allDiff",
   "sap.local.diff",
   "sap.local.uncommitted",
   "sap.local.objectChanges",

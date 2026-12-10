@@ -56,9 +56,16 @@ import {
 import {
   LOCAL_UNBOUND_PACKAGE_LABEL,
   buildUnifiedObjectTree,
+  collapseAllObjectsTree,
   countUnifiedObjects,
+  createEmptyObjectsTreeExpansion,
+  expandAllObjectsTree,
   filterUnifiedObjectTree,
   inferSapObjectFromPath,
+  isObjectFilesExpanded,
+  isPackageGroupOpen,
+  toggleObjectFilesExpansion,
+  togglePackageGroupExpansion,
 } from "./unifiedObjectsModel";
 import { attachMountRef, shouldAutoRecoverWorktreeTab } from "./useWorktreeChanges";
 import {
@@ -1130,6 +1137,7 @@ describe("round-2 regressions", () => {
         rpcCalls.push({ method, params });
         if (method === "sap.openDiff") return { path: "/tmp/zcl.sapdiff" };
         if (method === "sap.local.objectDiff") return { path: "/tmp/local.sapdiff" };
+        if (method === "sap.local.allDiff") return { path: "/tmp/all-local.sapdiff" };
         if (method === "sap.diff.readSnapshot") {
           return {
             rawText,
@@ -1186,13 +1194,18 @@ describe("round-2 regressions", () => {
     const isCurrent = () => true;
     await launchers.compare({ type: "CLAS", name: "ZCL_ORDER" }, undefined, signal, isCurrent);
     await launchers.localDiff({ type: "CLAS", name: "ZCL_ORDER" }, signal, isCurrent);
+    await launchers.allDiff(signal, isCurrent);
     await launchers.source({ type: "CLAS", name: "ZCL_ORDER" }, signal, isCurrent);
     await launchers.table({ type: "TABL", name: "MARA" }, "data", signal, isCurrent);
     await launchers.inspector({ type: "FUNC", name: "Z_ORDER" }, "fm", signal, isCurrent);
     await launchers.inspector({ type: "CLAS", name: "ZCL_ORDER" }, "unit", signal, isCurrent);
 
-    expect(openedDiffs).toHaveLength(2);
+    expect(openedDiffs).toHaveLength(3);
     expect(openedDiffs[0]?.rawText).toBe(rawText);
+    expect(openedDiffs[2]?.rawText).toBe(rawText);
+    expect(rpcCalls.find((c) => c.method === "sap.local.allDiff")?.params).toEqual({
+      workspaceId: "ws-1",
+    });
     expect(openedFiles).toEqual(["src/zcl_order.clas.abap"]);
     expect(openedTables[0]).toMatchObject({ tableName: "MARA", where: "MATNR = '1'" });
     expect(openedInspectors[0]).toMatchObject({
@@ -2039,6 +2052,307 @@ describe("unified objects tree, sync statuses, and header refresh (#19)", () => 
     expect(localCompatHtml).not.toContain("Локальные правки");
     expect(localCompatHtml).toContain('aria-pressed="true"');
     expect(localCompatHtml).toContain("Только с правками");
+  });
+
+  it("shows 'Посмотреть все изменения' only when local changes exist and renders expand/collapse-all controls (#26)", async () => {
+    const metadata: DiffDocumentMetadata = {
+      version: 1,
+      files: [],
+      warnings: [],
+      reviewDigest: "a".repeat(64),
+      token: "all-diff-tok-1",
+      workspaceId: "ws-unified",
+    };
+    const rawText = writeDiffDocument(
+      metadata,
+      "diff --git a/src/zcl_order.clas.abap b/src/zcl_order.clas.abap\n",
+    );
+    const openedDiffs: DiffSnapshotPayload[] = [];
+    const calls: { method: string; params: unknown }[] = [];
+    const diffClient: SapApiClient = {
+      environmentId: "test",
+      getHealth: () => Promise.reject(new Error("unused")),
+      subscribeEvents: () => () => {},
+      request: (async (method: string, params: unknown) => {
+        calls.push({ method, params });
+        if (method === "sap.local.allDiff") {
+          return { path: ".sap-ade-diffs/all-local.sap-review.diff" };
+        }
+        if (method === "sap.diff.readSnapshot") {
+          return {
+            rawText,
+            contentBytes: rawText.length,
+            contentDigest: "b".repeat(64),
+            document: { ...metadata, rawText },
+          };
+        }
+        throw new Error(`Unexpected RPC: ${method}`);
+      }) as SapApiClient["request"],
+    };
+
+    const launchers = createObjectLaunchers({
+      client: diffClient,
+      nav: { ...nav, openDiff: (doc) => openedDiffs.push(doc) },
+      workspaceId: "ws-unified",
+    });
+
+    const signal = new AbortController().signal;
+    const notice = await launchers.allDiff(signal, () => true);
+    expect(notice).toBe("Сводный diff открыт.");
+    expect(calls).toEqual([
+      { method: "sap.local.allDiff", params: { workspaceId: "ws-unified" } },
+      {
+        method: "sap.diff.readSnapshot",
+        params: {
+          workspaceId: "ws-unified",
+          token: ".sap-ade-diffs/all-local.sap-review.diff",
+        },
+      },
+    ]);
+    expect(openedDiffs).toHaveLength(1);
+    expect(openedDiffs[0]?.rawText).toBe(rawText);
+
+    // Aborted / non-current invocation must not open SapDiffPane.
+    await launchers.allDiff(signal, () => false);
+    expect(openedDiffs).toHaveLength(1);
+
+    const baseData = {
+      collisions: [],
+      hierarchyIncomplete: false,
+      objectChanges: {},
+      packageFailures: [],
+      packageTransport: { ZORDER: "RD0K900123", ZCLEAN: "RD0K900123" },
+      packages: [
+        {
+          name: "ZORDER",
+          type: "DEVC",
+          transport: "RD0K900123",
+          children: [{ name: "ZCL_ORDER", type: "CLAS", transport: "RD0K900123" }],
+        },
+        {
+          name: "ZCLEAN",
+          type: "DEVC",
+          transport: "RD0K900123",
+          children: [{ name: "ZCL_CLEAN", type: "CLAS", transport: "RD0K900123" }],
+        },
+      ],
+      packagesError: "",
+      packagesIncomplete: false,
+      refreshCollisions: async () => {},
+      refreshLocalList: async () => {},
+      refreshObjectChanges: async () => {},
+      refreshPackages: async () => {},
+      refreshTransports: async () => {},
+      transports: [
+        {
+          number: "RD0K900123",
+          status: "D" as const,
+          text: "All diff test",
+          objects: [{ type: "CLAS", name: "ZCL_ORDER" }],
+          offset: 0,
+          total: 1,
+          pageSize: 30,
+        },
+      ],
+      transportsError: "",
+    };
+
+    // 0 local changes: hide 'Посмотреть все изменения'; all clean packages start collapsed so 'Свернуть всё' is disabled.
+    const cleanHtml = renderToStaticMarkup(
+      <WorktreeObjectsTab
+        client={diffClient}
+        data={baseData}
+        filter=""
+        nav={nav}
+        workspace={workspace}
+        workspaceId="ws-unified"
+      />,
+    );
+    expect(cleanHtml).not.toContain("Посмотреть все изменения");
+    expect(cleanHtml).toContain('aria-label="Развернуть всё"');
+    expect(cleanHtml).toContain('aria-label="Свернуть всё"');
+    expect(cleanHtml).toMatch(/aria-label="Свернуть всё"[^>]*disabled=""/);
+    expect(cleanHtml).not.toMatch(/aria-label="Развернуть всё"[^>]*disabled=""/);
+
+    // With local changes: show 'Посмотреть все изменения', and both expand-all and collapse-all are enabled.
+    const dirtyData = {
+      ...baseData,
+      objectChanges: {
+        "CLASS:ZCL_ORDER": { state: "uncommitted" as const, kind: "modified" as const },
+      },
+      localList: {
+        files: [
+          makeLocalFile({
+            path: "src/zcl_order.clas.abap",
+            object: "CLASS:ZCL_ORDER",
+            baseTransport: "RD0K900123",
+            canPrepare: true,
+            status: "modified",
+            added: 5,
+            deleted: 1,
+          }),
+        ],
+        other: {
+          files: [
+            makeLocalFile({
+              path: "src/ztab_new.tabl.xml",
+              status: "added",
+              added: 12,
+              deleted: 0,
+            }),
+          ],
+          offset: 0,
+          pageSize: 20,
+          total: 1,
+        },
+        committed: { files: [], offset: 0, pageSize: 20, total: 0 },
+        offset: 0,
+        pageSize: 20,
+        total: 1,
+        hasUncommitted: true,
+        uncommittedCount: 2,
+        enabled: true,
+        attempts: {},
+        classes: {},
+        sourceAttempts: {},
+        sources: {},
+      },
+    };
+    const dirtyHtml = renderToStaticMarkup(
+      <WorktreeObjectsTab
+        client={diffClient}
+        data={dirtyData}
+        filter=""
+        nav={nav}
+        workspace={workspace}
+        workspaceId="ws-unified"
+      />,
+    );
+    expect(dirtyHtml).toContain("Посмотреть все изменения");
+    expect(dirtyHtml).toContain('aria-label="Развернуть всё"');
+    expect(dirtyHtml).toContain('aria-label="Свернуть всё"');
+    expect(dirtyHtml).not.toMatch(/aria-label="Свернуть всё"[^>]*disabled=""/);
+    expect(dirtyHtml).not.toMatch(/aria-label="Развернуть всё"[^>]*disabled=""/);
+
+    // Empty tree hides expand/collapse-all controls.
+    const emptyHtml = renderToStaticMarkup(
+      <WorktreeObjectsTab
+        client={diffClient}
+        data={{ ...baseData, packages: [] }}
+        filter=""
+        nav={nav}
+        workspace={workspace}
+        workspaceId="ws-unified"
+      />,
+    );
+    expect(emptyHtml).not.toContain('data-slot="worktree-tree-expand-controls"');
+  });
+
+  it("collapses and expands all package groups and nested object file lists across modes (#26)", () => {
+    const groups = buildUnifiedObjectTree({
+      packages: [
+        {
+          name: "ZORDER",
+          type: "DEVC",
+          transport: "RD0K900123",
+          children: [
+            { name: "ZCL_ORDER", type: "CLAS", transport: "RD0K900123" },
+            { name: "ZCL_HELPER", type: "CLAS", transport: "RD0K900123" },
+          ],
+        },
+        {
+          name: "ZCLEAN",
+          type: "DEVC",
+          transport: "RD0K900123",
+          children: [{ name: "ZCL_CLEAN", type: "CLAS", transport: "RD0K900123" }],
+        },
+      ],
+      objectChanges: {
+        "CLASS:ZCL_ORDER": { state: "uncommitted", kind: "modified" },
+      },
+      localList: {
+        files: [
+          makeLocalFile({
+            path: "src/zcl_order.clas.abap",
+            object: "CLASS:ZCL_ORDER",
+            baseTransport: "RD0K900123",
+            canPrepare: true,
+            status: "modified",
+            added: 4,
+            deleted: 1,
+          }),
+        ],
+        other: {
+          files: [
+            makeLocalFile({
+              path: "src/ztab_new.tabl.xml",
+              status: "added",
+              added: 10,
+              deleted: 0,
+            }),
+          ],
+          offset: 0,
+          pageSize: 20,
+          total: 1,
+        },
+        committed: { files: [], offset: 0, pageSize: 20, total: 0 },
+        offset: 0,
+        pageSize: 20,
+        total: 1,
+        hasUncommitted: true,
+        uncommittedCount: 2,
+        enabled: true,
+        attempts: {},
+        classes: {},
+        sourceAttempts: {},
+        sources: {},
+      },
+    });
+
+    const localGroup = groups.find((group) => group.isSyntheticLocal)!;
+    const orderGroup = groups.find((group) => group.name === "ZORDER")!;
+    const cleanGroup = groups.find((group) => group.name === "ZCLEAN")!;
+    const orderObject = orderGroup.objects.find((item) => item.name === "ZCL_ORDER")!;
+    const newTableObject = localGroup.objects.find((item) => item.name === "ZTAB_NEW")!;
+
+    const normalOpts = { query: "", onlyChanged: false };
+    const onlyChangedOpts = { query: "", onlyChanged: true };
+    const searchOpts = { query: "ZCL", onlyChanged: false };
+
+    // Initial state: groups with edits auto-expand; clean groups and file lists start collapsed.
+    let state = createEmptyObjectsTreeExpansion();
+    expect(isPackageGroupOpen(localGroup, state, normalOpts)).toBe(true);
+    expect(isPackageGroupOpen(orderGroup, state, normalOpts)).toBe(true);
+    expect(isPackageGroupOpen(cleanGroup, state, normalOpts)).toBe(false);
+    expect(isObjectFilesExpanded(orderObject, state, normalOpts)).toBe(false);
+    expect(isObjectFilesExpanded(orderObject, state, onlyChangedOpts)).toBe(true);
+
+    // Expand all visible groups and objects with files.
+    state = expandAllObjectsTree(state, groups);
+    expect(isPackageGroupOpen(localGroup, state, normalOpts)).toBe(true);
+    expect(isPackageGroupOpen(orderGroup, state, normalOpts)).toBe(true);
+    expect(isPackageGroupOpen(cleanGroup, state, normalOpts)).toBe(true);
+    expect(isObjectFilesExpanded(orderObject, state, normalOpts)).toBe(true);
+    expect(isObjectFilesExpanded(newTableObject, state, normalOpts)).toBe(true);
+
+    // Collapse all collapses every package (including auto-expanded edited/synthetic groups) and all file lists,
+    // even in onlyChanged and active search modes.
+    state = collapseAllObjectsTree(groups);
+    for (const opts of [normalOpts, onlyChangedOpts, searchOpts]) {
+      expect(isPackageGroupOpen(localGroup, state, opts)).toBe(false);
+      expect(isPackageGroupOpen(orderGroup, state, opts)).toBe(false);
+      expect(isPackageGroupOpen(cleanGroup, state, opts)).toBe(false);
+      expect(isObjectFilesExpanded(orderObject, state, opts)).toBe(false);
+      expect(isObjectFilesExpanded(newTableObject, state, opts)).toBe(false);
+    }
+
+    // Individual toggle after collapse-all re-opens just that package/object.
+    state = togglePackageGroupExpansion(state, orderGroup, normalOpts);
+    expect(isPackageGroupOpen(orderGroup, state, normalOpts)).toBe(true);
+    expect(isPackageGroupOpen(cleanGroup, state, normalOpts)).toBe(false);
+    state = toggleObjectFilesExpansion(state, orderObject.key, orderObject, normalOpts);
+    expect(isObjectFilesExpanded(orderObject, state, normalOpts)).toBe(true);
+    expect(isObjectFilesExpanded(newTableObject, state, normalOpts)).toBe(false);
   });
 });
 
