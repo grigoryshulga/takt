@@ -1381,7 +1381,7 @@ export interface SapPublicationHistoryStep {
   readonly objectName: string | null;
   readonly method: string | null;
   readonly blocks: readonly string[];
-  readonly status: "published" | "error" | "rejected" | "pending" | "unattempted";
+  readonly status: "published" | "error" | "rejected" | "skipped" | "pending" | "unattempted";
   readonly transport: string | null;
   readonly task: string | null;
   readonly localPath: string | null;

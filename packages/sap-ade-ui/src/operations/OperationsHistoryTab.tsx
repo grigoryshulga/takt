@@ -188,7 +188,7 @@ export function PolicyStatusCard({ status, busy, onApprove, onReject }: PolicySt
               <ShieldCheckIcon aria-hidden className="size-3.5 shrink-0 text-success-foreground" />
             )}
             <span className="font-medium text-foreground text-xs">Политика среды (монотонная)</span>
-            <SapBadge size="sm" variant={ENV_BADGE_VARIANT[normalizedStatus.env]}>
+            <SapBadge size="sm" variant={ENV_BADGE_VARIANT[normalizedStatus.env] ?? "outline"}>
               {normalizedStatus.env}
             </SapBadge>
           </div>
@@ -230,7 +230,7 @@ export function PolicyStatusCard({ status, busy, onApprove, onReject }: PolicySt
                     key={item.id}
                   >
                     <div className="flex flex-wrap items-center gap-1.5 font-mono text-2xs">
-                      <SapBadge size="sm" variant={ENV_BADGE_VARIANT[item.env]}>
+                      <SapBadge size="sm" variant={ENV_BADGE_VARIANT[item.env] ?? "outline"}>
                         {item.env}
                       </SapBadge>
                       <span className="font-medium text-foreground">{item.key}</span>
@@ -304,7 +304,7 @@ export function AuditEventRow({ event, onSelectThread }: AuditEventRowProps) {
             {auditKindLabel(normalizedEvent.kind)}
           </SapBadge>
           {normalizedEvent.env ? (
-            <SapBadge size="sm" variant={ENV_BADGE_VARIANT[normalizedEvent.env]}>
+            <SapBadge size="sm" variant={ENV_BADGE_VARIANT[normalizedEvent.env] ?? "outline"}>
               {normalizedEvent.env}
             </SapBadge>
           ) : null}

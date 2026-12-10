@@ -1225,6 +1225,10 @@ describe("inspector lane", () => {
       />,
     );
     expect(intfHtml).toContain("У метода интерфейса нет тела реализации.");
+    expect(intfHtml).toContain("w-[34%]");
+    expect(intfHtml).toContain("min-w-[290px]");
+    expect(intfHtml).toContain("max-w-[460px]");
+    expect(intfHtml).not.toContain("w-[44%]");
 
     const code = "METHOD save.\n  rv_ok = abap_true.\nENDMETHOD.";
     const readyHtml = renderToStaticMarkup(
@@ -1236,7 +1240,15 @@ describe("inspector lane", () => {
         state={{ status: "ready", methodName: "SAVE", code, truncated: true }}
       />,
     );
+    expect(readyHtml).toContain('data-slot="method-source-preview"');
     expect(readyHtml).toContain('data-slot="method-source-code"');
+    expect(readyHtml).not.toContain("max-h-[420px]");
+    expect(readyHtml).toMatch(
+      /class="[^"]*min-h-\[200px\][^"]*flex-1[^"]*" data-slot="method-source-preview"/,
+    );
+    expect(readyHtml).toMatch(
+      /class="[^"]*min-h-0[^"]*flex-1[^"]*" data-slot="method-source-code"/,
+    );
     expect(readyHtml).toContain("3 стр.");
     expect(readyHtml).toContain("Обрезано");
     expect(readyHtml).toContain("Копировать");

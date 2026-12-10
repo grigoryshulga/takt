@@ -39,29 +39,45 @@ const UNSUPPORTED_HISTORY_RPC_PATTERN =
 
 const LONG_ERROR_THRESHOLD = 140;
 
-const ENTRY_STATUS_META: Readonly<
-  Record<
-    SapPublicationHistoryEntry["status"],
-    { readonly label: string; readonly variant: "success" | "error" | "outline" }
-  >
-> = {
+export interface PublicationStatusMeta {
+  readonly label: string;
+  readonly variant: "success" | "error" | "outline" | "warning";
+}
+
+const CANONICAL_PUBLICATION_STATUS_META: Readonly<Record<string, PublicationStatusMeta>> = {
   published: { label: "Опубликовано", variant: "success" },
+  confirmed: { label: "Опубликовано", variant: "success" },
   error: { label: "Ошибка", variant: "error" },
+  failed: { label: "Ошибка", variant: "error" },
+  failed_preflight: { label: "Ошибка", variant: "error" },
+  unknown: { label: "Ошибка", variant: "error" },
+  partial_stopped: { label: "Ошибка", variant: "error" },
   rejected: { label: "Отклонено", variant: "outline" },
+  dismissed: { label: "Отклонено", variant: "outline" },
+  skipped: { label: "Пропущен", variant: "outline" },
+  unattempted: { label: "Не выполнен", variant: "outline" },
+  pending: { label: "Ожидает", variant: "warning" },
+  submitted: { label: "Ожидает", variant: "warning" },
 };
 
-const STEP_STATUS_META: Readonly<
-  Record<
-    SapPublicationHistoryStep["status"],
-    { readonly label: string; readonly variant: "success" | "error" | "outline" | "warning" }
-  >
-> = {
-  published: { label: "Опубликовано", variant: "success" },
-  error: { label: "Ошибка", variant: "error" },
-  rejected: { label: "Отклонено", variant: "outline" },
-  pending: { label: "Ожидает", variant: "warning" },
-  unattempted: { label: "Не выполнен", variant: "outline" },
-};
+function resolvePublicationStatusMeta(status: unknown): PublicationStatusMeta {
+  const rawTrimmed = typeof status === "string" ? status.trim() : "";
+  const normalized = rawTrimmed.toLowerCase();
+  return (
+    CANONICAL_PUBLICATION_STATUS_META[normalized] ?? {
+      label: rawTrimmed || "Неизвестно",
+      variant: "outline",
+    }
+  );
+}
+
+export function resolvePublicationEntryStatusMeta(status: unknown): PublicationStatusMeta {
+  return resolvePublicationStatusMeta(status);
+}
+
+export function resolvePublicationStepStatusMeta(status: unknown): PublicationStatusMeta {
+  return resolvePublicationStatusMeta(status);
+}
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -103,9 +119,10 @@ function entrySapDate(timestamp: string): string | undefined {
 
 function entryDumpProgram(entry: SapPublicationHistoryEntry): string | undefined {
   if (entry.objectName?.trim()) return entry.objectName.trim().toUpperCase();
-  const failedStep = entry.steps.find((step) => step.status === "error" && step.objectName?.trim());
+  const steps = Array.isArray(entry.steps) ? entry.steps : [];
+  const failedStep = steps.find((step) => step.status === "error" && step.objectName?.trim());
   if (failedStep?.objectName?.trim()) return failedStep.objectName.trim().toUpperCase();
-  const anyStep = entry.steps.find((step) => step.objectName?.trim());
+  const anyStep = steps.find((step) => step.objectName?.trim());
   return anyStep?.objectName?.trim().toUpperCase();
 }
 
@@ -418,6 +435,8 @@ function matchesObjectFilter(obj: SapPublishedObjectSummary, query: string): boo
 }
 
 function matchesEntryFilter(entry: SapPublicationHistoryEntry, query: string): boolean {
+  const entryBlocks = Array.isArray(entry.blocks) ? entry.blocks : [];
+  const entrySteps = Array.isArray(entry.steps) ? entry.steps : [];
   return matchesQuery(
     [
       entry.title,
@@ -430,8 +449,8 @@ function matchesEntryFilter(entry: SapPublicationHistoryEntry, query: string): b
       entry.task,
       entry.localPath,
       entry.errorMessage,
-      ...entry.blocks,
-      ...entry.steps.flatMap((step) => [
+      ...entryBlocks,
+      ...entrySteps.flatMap((step) => [
         step.title,
         step.operation,
         step.objectType,
@@ -441,7 +460,7 @@ function matchesEntryFilter(entry: SapPublicationHistoryEntry, query: string): b
         step.task,
         step.localPath,
         step.errorMessage,
-        ...step.blocks,
+        ...(Array.isArray(step.blocks) ? step.blocks : []),
       ]),
     ],
     query,
@@ -470,6 +489,7 @@ export interface PublicationsHistorySectionProps {
   readonly nav: SapLaneNavigation;
   readonly onOpenDiff: (diffPlanId: string) => void;
   readonly onRetry?: (() => void) | undefined;
+  readonly initialExpandedStepIds?: readonly string[] | undefined;
 }
 
 export function PublicationsHistorySection({
@@ -482,11 +502,14 @@ export function PublicationsHistorySection({
   nav,
   onOpenDiff,
   onRetry,
+  initialExpandedStepIds,
 }: PublicationsHistorySectionProps) {
   const [statusFilter, setStatusFilter] = useState<HistoryStatusFilter>("all");
   const [copied, setCopied] = useState(false);
   const [showMarkdownFallback, setShowMarkdownFallback] = useState(false);
-  const [expandedStepIds, setExpandedStepIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [expandedStepIds, setExpandedStepIds] = useState<ReadonlySet<string>>(
+    () => new Set(initialExpandedStepIds ?? []),
+  );
   const [expandedErrorIds, setExpandedErrorIds] = useState<ReadonlySet<string>>(() => new Set());
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -816,7 +839,9 @@ export function PublicationsHistorySection({
               </div>
             ) : (
               filteredEntries.map((entry) => {
-                const statusMeta = ENTRY_STATUS_META[entry.status];
+                const statusMeta = resolvePublicationEntryStatusMeta(entry.status);
+                const entrySteps = Array.isArray(entry.steps) ? entry.steps : [];
+                const entryBlocks = Array.isArray(entry.blocks) ? entry.blocks : [];
                 const age = formatRelativeTimestamp(entry.timestamp);
                 const objectLabel =
                   entry.objectType && entry.objectName
@@ -827,14 +852,14 @@ export function PublicationsHistorySection({
                 const transportLabel = entry.task
                   ? `${entry.transport} · ${entry.task}`
                   : (entry.transport ?? "");
-                const hasSteps = entry.steps.length > 0;
+                const hasSteps = entrySteps.length > 0;
                 const stepsExpanded = expandedStepIds.has(entry.id);
                 const errorMessage = entry.errorMessage?.trim() ?? "";
                 const isLongError =
                   errorMessage.length > LONG_ERROR_THRESHOLD || errorMessage.includes("\n");
                 const errorExpanded = expandedErrorIds.has(entry.id);
                 const diffBusy = busyDiffPlanId === entry.diffPlanId;
-                const firstStepIndexZero = entry.steps[0]?.index === 0;
+                const firstStepIndexZero = entrySteps[0]?.index === 0;
 
                 return (
                   <article
@@ -881,9 +906,9 @@ export function PublicationsHistorySection({
                             {entry.method}
                           </span>
                         ) : null}
-                        {entry.blocks.length > 0 ? (
+                        {entryBlocks.length > 0 ? (
                           <span className="font-mono text-3xs text-muted-foreground">
-                            {entry.blocks.join(", ")}
+                            {entryBlocks.join(", ")}
                           </span>
                         ) : null}
                         {hasTransport ? (
@@ -1013,15 +1038,16 @@ export function PublicationsHistorySection({
                           ) : (
                             <ChevronRightIcon aria-hidden className="size-3" />
                           )}
-                          <span>{`Шаги (${entry.steps.length})`}</span>
+                          <span>{`Шаги (${entrySteps.length})`}</span>
                         </button>
                         {stepsExpanded ? (
                           <div
                             className="divide-y divide-border/40 rounded-lg border border-border/50 bg-background/60"
                             data-slot="sap-publication-steps"
                           >
-                            {entry.steps.map((step) => {
-                              const stepMeta = STEP_STATUS_META[step.status];
+                            {entrySteps.map((step) => {
+                              const stepMeta = resolvePublicationStepStatusMeta(step.status);
+                              const stepBlocks = Array.isArray(step.blocks) ? step.blocks : [];
                               const stepNumber = firstStepIndexZero ? step.index + 1 : step.index;
                               const stepObject =
                                 step.objectType && step.objectName
@@ -1053,9 +1079,9 @@ export function PublicationsHistorySection({
                                           {step.method}
                                         </span>
                                       ) : null}
-                                      {step.blocks.length > 0 ? (
+                                      {stepBlocks.length > 0 ? (
                                         <span className="font-mono text-3xs text-muted-foreground">
-                                          {step.blocks.join(", ")}
+                                          {stepBlocks.join(", ")}
                                         </span>
                                       ) : null}
                                     </div>
