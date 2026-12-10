@@ -16,6 +16,11 @@ import {
   type SapTransportTrackerScope,
 } from "./bridge.ts";
 import { make } from "./driver.ts";
+import {
+  isSapCopyTransport,
+  isSapCopyTransportTitle,
+  queryExplicitlyAllowsCopyTransports,
+} from "./SapTransportIssueTracker.ts";
 
 const DEV_SCOPE: SapTransportTrackerScope = {
   scope: "erp-dev-100",
@@ -281,6 +286,269 @@ describe("SapTransportIssueTracker", () => {
       });
       expect(byCreated.items.map((item) => item.key)).toEqual(["RD0K9A4WAA", "RD0K9A4WTT"]);
     }),
+  );
+
+  it("detects copy transports by TRFUNCTION, label, and AS4TEXT title conventions", () => {
+    for (const copyTitle of [
+      "COPY Настройки принтеров",
+      "COPY: Настройки принтеров",
+      "LT-1197: COPY Настройки принтеров V2",
+      "LT-1212. COPY Комбо-отгрузка для ERP",
+      "LT-1496: COPY Отчёт по отгрузкам МК",
+      "LT-1496 - COPY Отчёт по отгрузкам МК",
+    ]) {
+      expect(isSapCopyTransportTitle(copyTitle)).toBe(true);
+    }
+
+    for (const regularTitle of [
+      "LT-1495: Полноразмерное фото в списке товаров",
+      "LT-1197: Настройки принтеров V2",
+      "LT-1212. Комбо-отгрузка для ERP",
+      "LT-1500: Copyright notice",
+      "LT-1501: Сделать copy буфера",
+    ]) {
+      expect(isSapCopyTransportTitle(regularTitle)).toBe(false);
+    }
+
+    expect(
+      isSapCopyTransport({
+        requestType: "T",
+        requestTypeLabel: "Workbench",
+        title: "LT-1495: Полноразмерное фото в списке товаров",
+      }),
+    ).toBe(true);
+    expect(
+      isSapCopyTransport({
+        requestType: "K",
+        requestTypeLabel: "Transport of Copies",
+        title: "LT-1495: Полноразмерное фото в списке товаров",
+      }),
+    ).toBe(true);
+    expect(
+      isSapCopyTransport({
+        requestType: "K",
+        requestTypeLabel: "Workbench",
+        title: "LT-1197: COPY Настройки принтеров V2",
+      }),
+    ).toBe(true);
+    expect(
+      isSapCopyTransport({
+        requestType: "W",
+        requestTypeLabel: "Customizing",
+        title: "LT-1212. COPY Комбо-отгрузка для ERP",
+      }),
+    ).toBe(true);
+    expect(
+      isSapCopyTransport({
+        requestType: "K",
+        requestTypeLabel: "Workbench",
+        title: "LT-1495: Полноразмерное фото в списке товаров",
+      }),
+    ).toBe(false);
+
+    expect(queryExplicitlyAllowsCopyTransports(undefined, "RD0K9A4XOY")).toBe(false);
+    expect(queryExplicitlyAllowsCopyTransports("   ", "RD0K9A4XOY")).toBe(false);
+    expect(queryExplicitlyAllowsCopyTransports("LT-1197", "RD0K9A4XOY")).toBe(false);
+    expect(queryExplicitlyAllowsCopyTransports("Copyright", "RD0K9A4XOY")).toBe(false);
+    expect(queryExplicitlyAllowsCopyTransports("rd0k9a4xoy", "RD0K9A4XOY")).toBe(true);
+    expect(queryExplicitlyAllowsCopyTransports("COPY", "RD0K9A4XOY")).toBe(true);
+    expect(queryExplicitlyAllowsCopyTransports("LT-1197 copy", "RD0K9A4XOY")).toBe(true);
+  });
+
+  it.effect(
+    "filters copy transports from listIssues by default and reveals them on explicit COPY or key query",
+    () =>
+      Effect.gen(function* () {
+        const items = [
+          {
+            key: "RD0K9A4XOY",
+            title: "LT-1496: Отчёт по отгрузкам МК",
+            status: "R",
+            requestType: "T",
+            requestTypeLabel: "Workbench",
+            owner: "GSHULGA",
+            targetSystem: "TEST",
+            createdAt: "2026-10-08T10:00:00Z",
+            updatedAt: "2026-10-08T12:00:00Z",
+            taskCount: 0,
+            objectCount: 3,
+          },
+          {
+            key: "RD0K9A4XO1",
+            title: "LT-1197: COPY Настройки принтеров V2",
+            status: "R",
+            requestType: "K",
+            requestTypeLabel: "Workbench",
+            owner: "GSHULGA",
+            targetSystem: "TEST",
+            createdAt: "2026-10-07T10:00:00Z",
+            updatedAt: "2026-10-07T12:00:00Z",
+            taskCount: 1,
+            objectCount: 2,
+          },
+          {
+            key: "RD0K9A4XO2",
+            title: "LT-1212. COPY Комбо-отгрузка для ERP",
+            status: "D",
+            requestType: "W",
+            requestTypeLabel: "Customizing",
+            owner: "GSHULGA",
+            targetSystem: "TEST",
+            createdAt: "2026-10-06T10:00:00Z",
+            updatedAt: "2026-10-06T12:00:00Z",
+            taskCount: 1,
+            objectCount: 1,
+          },
+          {
+            key: "RD0K9A4WTT",
+            title: "LT-1197: Настройки принтеров V2",
+            status: "D",
+            requestType: "K",
+            requestTypeLabel: "Workbench",
+            owner: "GSHULGA",
+            targetSystem: "TEST",
+            createdAt: "2026-10-05T10:00:00Z",
+            updatedAt: "2026-10-05T12:00:00Z",
+            taskCount: 1,
+            objectCount: 4,
+          },
+          {
+            key: "RD0K9A4WUU",
+            title: "LT-1495: Полноразмерное фото в списке товаров",
+            status: "D",
+            requestType: "K",
+            requestTypeLabel: "Workbench",
+            owner: "GSHULGA",
+            targetSystem: "TEST",
+            createdAt: "2026-10-04T10:00:00Z",
+            updatedAt: "2026-10-04T12:00:00Z",
+            taskCount: 1,
+            objectCount: 2,
+          },
+        ];
+
+        registerActiveSapTransportTrackerBridge(
+          makeFakeBridge({
+            listTransports: async () => ({
+              viewer: "GSHULGA",
+              items,
+              nextCursor: null,
+            }),
+          }),
+        );
+        const api = yield* make;
+
+        const defaultList = yield* api.listIssues({
+          cwd: "/repo",
+          host: SAP_TRANSPORT_TRACKER_HOST,
+          scope: "erp-dev-100",
+          state: "all",
+          involvement: "all",
+          sort: "updated",
+          limit: 25,
+        });
+        expect(defaultList.items.map((item) => item.key)).toEqual(["RD0K9A4WTT", "RD0K9A4WUU"]);
+
+        const byTaskQuery = yield* api.listIssues({
+          cwd: "/repo",
+          host: SAP_TRANSPORT_TRACKER_HOST,
+          scope: "erp-dev-100",
+          state: "all",
+          involvement: "all",
+          query: "LT-1197",
+          sort: "updated",
+          limit: 25,
+        });
+        expect(byTaskQuery.items.map((item) => item.key)).toEqual(["RD0K9A4WTT", "RD0K9A4WUU"]);
+
+        const byWordQuery = yield* api.listIssues({
+          cwd: "/repo",
+          host: SAP_TRANSPORT_TRACKER_HOST,
+          scope: "erp-dev-100",
+          state: "all",
+          involvement: "all",
+          query: "Настройки",
+          sort: "updated",
+          limit: 25,
+        });
+        expect(byWordQuery.items.map((item) => item.key)).toEqual(["RD0K9A4WTT", "RD0K9A4WUU"]);
+
+        const byCopyQuery = yield* api.listIssues({
+          cwd: "/repo",
+          host: SAP_TRANSPORT_TRACKER_HOST,
+          scope: "erp-dev-100",
+          state: "all",
+          involvement: "all",
+          query: "COPY",
+          sort: "updated",
+          limit: 25,
+        });
+        expect(byCopyQuery.items.map((item) => item.key)).toEqual([
+          "RD0K9A4XOY",
+          "RD0K9A4XO1",
+          "RD0K9A4XO2",
+          "RD0K9A4WTT",
+          "RD0K9A4WUU",
+        ]);
+        expect(byCopyQuery.items[0]?.labels.map((label) => label.name)).toEqual([
+          "Transport of Copies",
+          "erp-dev-100",
+        ]);
+
+        const byExactKeyQuery = yield* api.listIssues({
+          cwd: "/repo",
+          host: SAP_TRANSPORT_TRACKER_HOST,
+          scope: "erp-dev-100",
+          state: "all",
+          involvement: "all",
+          query: "rd0k9a4xoy",
+          sort: "updated",
+          limit: 25,
+        });
+        expect(byExactKeyQuery.items.map((item) => item.key)).toEqual([
+          "RD0K9A4XOY",
+          "RD0K9A4WTT",
+          "RD0K9A4WUU",
+        ]);
+        expect(byExactKeyQuery.items[0]?.labels.map((label) => label.name)).toEqual([
+          "Transport of Copies",
+          "erp-dev-100",
+        ]);
+      }),
+  );
+
+  it.effect(
+    "opens a Transport of Copies directly via getIssue with Transport of Copies label and Markdown type",
+    () =>
+      Effect.gen(function* () {
+        registerActiveSapTransportTrackerBridge(
+          makeFakeBridge({
+            getTransport: async () => ({
+              ...SAMPLE_DETAIL,
+              key: "RD0K9A4XOY",
+              title: "LT-1496: COPY Отчёт по отгрузкам МК",
+              requestType: "T",
+              requestTypeLabel: "Workbench",
+            }),
+          }),
+        );
+        const api = yield* make;
+
+        const detail = yield* api.getIssue({
+          cwd: "/repo",
+          host: SAP_TRANSPORT_TRACKER_HOST,
+          scope: "erp-dev-100",
+          key: "rd0k9a4xoy",
+        });
+
+        expect(detail.key).toBe("RD0K9A4XOY");
+        expect(detail.labels.map((label) => label.name)).toEqual([
+          "Transport of Copies",
+          "erp-dev-100",
+          "STMS: TEST RC=0",
+        ]);
+        expect(detail.body).toContain("- **Тип:** Transport of Copies (T)");
+      }),
   );
 
   it.effect(

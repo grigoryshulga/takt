@@ -122,12 +122,45 @@ function toIssueState(status: string): IssueState {
   return { category: "open", name: `Открыт (${upper})` };
 }
 
+const COPY_TRANSPORT_TITLE_PATTERN = /^(?:[A-Z][A-Z0-9]+-\d+[\s:.-]+)?COPY(?:\b|[\s:.-])/iu;
+const COPY_QUERY_WORD_PATTERN = /(?:^|[^a-z0-9_])copy(?:$|[^a-z0-9_])/iu;
+
 function toRequestTypeLabel(requestType: string, requestTypeLabel: string): string {
   const upper = requestType.trim().toUpperCase();
   if (upper === "K") return "Workbench";
   if (upper === "W") return "Customizing";
+  if (upper === "T") return "Transport of Copies";
+  if (upper === "S") return "Development/Correction";
   const trimmed = requestTypeLabel.trim();
   return trimmed.length > 0 ? trimmed : "Workbench";
+}
+
+export function isSapCopyTransportTitle(title: string): boolean {
+  return COPY_TRANSPORT_TITLE_PATTERN.test(title.trim());
+}
+
+export function isSapCopyTransport(item: {
+  readonly requestType: string;
+  readonly requestTypeLabel?: string;
+  readonly title: string;
+}): boolean {
+  return (
+    item.requestType.trim().toUpperCase() === "T" ||
+    item.requestTypeLabel?.trim().toLowerCase() === "transport of copies" ||
+    isSapCopyTransportTitle(item.title)
+  );
+}
+
+export function queryExplicitlyAllowsCopyTransports(
+  query: string | undefined,
+  itemKey: string,
+): boolean {
+  const trimmed = query?.trim();
+  if (!trimmed) return false;
+  return (
+    normalizeSapTransportKey(trimmed) === normalizeSapTransportKey(itemKey) ||
+    COPY_QUERY_WORD_PATTERN.test(trimmed)
+  );
 }
 
 function formatRequestTypeWithCode(requestType: string, requestTypeLabel: string): string {
@@ -424,7 +457,12 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi> = Effect.sync(() => 
         catch: (error) => toTrackerError("listIssues", error),
       });
 
-      let summaries = page.items.map((item) => toSummary(scope, item));
+      let summaries = page.items
+        .filter(
+          (item) =>
+            !isSapCopyTransport(item) || queryExplicitlyAllowsCopyTransports(input.query, item.key),
+        )
+        .map((item) => toSummary(scope, item));
       if (input.labels !== undefined && input.labels.length > 0) {
         const required = input.labels.map((label) => label.trim().toLowerCase());
         summaries = summaries.filter((item) => {

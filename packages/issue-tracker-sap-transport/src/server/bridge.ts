@@ -49,8 +49,13 @@ export interface SapTransportListItem {
   readonly key: string;
   readonly title: string;
   readonly status: "D" | "R" | string;
-  readonly requestType: "K" | "W" | string;
-  readonly requestTypeLabel: "Workbench" | "Customizing" | string;
+  readonly requestType: "K" | "W" | "T" | "S" | string;
+  readonly requestTypeLabel:
+    | "Workbench"
+    | "Customizing"
+    | "Transport of Copies"
+    | "Development/Correction"
+    | string;
   readonly owner: string;
   readonly targetSystem: string;
   readonly updatedAt: string;
@@ -98,8 +103,13 @@ export interface SapTransportDetail {
   readonly key: string;
   readonly title: string;
   readonly status: "D" | "R" | string;
-  readonly requestType: "K" | "W" | string;
-  readonly requestTypeLabel: "Workbench" | "Customizing" | string;
+  readonly requestType: "K" | "W" | "T" | "S" | string;
+  readonly requestTypeLabel:
+    | "Workbench"
+    | "Customizing"
+    | "Transport of Copies"
+    | "Development/Correction"
+    | string;
   readonly owner: string;
   readonly targetSystem: string;
   readonly updatedAt: string;
