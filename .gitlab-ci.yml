@@ -110,21 +110,16 @@ variables:
       else
         parts="$(curl -fsSL --connect-timeout 5 --max-time 15 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$CACHE_MANIFEST_URL" 2>/dev/null || true)"
         if [ -n "$parts" ]; then
-          dl_dir="${TMPDIR}/ci-cache-dl-${CI_JOB_ID}"
-          rm -rf "$dl_dir" && mkdir -p "$dl_dir"
-          if printf '%s\n' $parts | xargs -r -P 4 -I {} sh -c '
-               curl -fsSL --connect-timeout 5 --max-time 60 \
-                 --header "JOB-TOKEN: $1" \
-                 "$2/$3" \
-                 -o "$4/$3"
-             ' _ "${CI_JOB_TOKEN}" "${CACHE_BASE_URL}" "{}" "${dl_dir}" \
-             && (for p in $parts; do cat "${dl_dir}/${p}"; done) | tar -xz -C "${CI_PROJECT_DIR}/.ci-cache"; then
-            echo "Store hit (GitLab GPR bundle, parallel): ${CI_CACHE_SCOPE} (${CACHE_STAMP_EXPECTED})"
+          if (
+            for p in $parts; do
+              curl -fsSL --connect-timeout 5 --max-time 60 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "${CACHE_BASE_URL}/${p}" || exit 1
+            done
+          ) | tar -xz -C "${CI_PROJECT_DIR}/.ci-cache"; then
+            echo "Store hit (GitLab GPR bundle): ${CI_CACHE_SCOPE} (${CACHE_STAMP_EXPECTED})"
             printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
           else
             echo "Store restore failed — falling back to pnpm install"
           fi
-          rm -rf "$dl_dir"
         else
           echo "Store miss: ${CI_CACHE_SCOPE} (${CACHE_STAMP_EXPECTED}) — will install and populate GPR bundle"
         fi
