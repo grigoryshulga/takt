@@ -3498,10 +3498,24 @@ describe("Publications history and removal of task-close header controls (Issue 
     expect(summaryHtml).toContain("Публикация #2");
     expect(summaryHtml).toContain("Текущие правки");
     expect(summaryHtml).toContain("Не опубликовано");
-    expect(summaryHtml).toContain("CINC CCAU");
+    expect(summaryHtml).not.toContain("CINC CCAU");
+    expect(summaryHtml).not.toContain("bg-emerald-500");
+    expect(summaryHtml).not.toContain("bg-sky-500");
     expect(summaryHtml).toContain("Diff шага");
     expect(summaryHtml).toContain("С начала");
     expect(summaryHtml).toContain("Суммарный Diff");
+    expect(summaryHtml.indexOf('data-slot="sap-state-baseline-diff"')).toBeLessThan(
+      summaryHtml.indexOf(
+        'data-slot="sap-state-step-diff"',
+        summaryHtml.indexOf('data-state-id="rev:2"'),
+      ),
+    );
+    expect(summaryHtml.indexOf('data-slot="sap-state-cumulative-diff"')).toBeLessThan(
+      summaryHtml.indexOf(
+        'data-slot="sap-state-step-diff"',
+        summaryHtml.indexOf('data-state-id="current"'),
+      ),
+    );
     // Unpublished local-only SAP object is merged into Summary automatically.
     expect(summaryHtml).toContain("PROG ZREP_LOCAL_ONLY");
     expect(summaryHtml).toContain("Локально");

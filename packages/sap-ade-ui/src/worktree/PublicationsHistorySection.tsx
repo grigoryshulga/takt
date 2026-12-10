@@ -489,32 +489,6 @@ function formatDiffStatsInline(
   );
 }
 
-function stateDotClass(kind: SapPublishedObjectState["kind"]): string {
-  switch (kind) {
-    case "publication":
-      return "bg-emerald-500/80";
-    case "current":
-      return "bg-sky-500";
-    case "baseline":
-    default:
-      return "bg-muted-foreground/50";
-  }
-}
-
-function stateDetailText(state: SapPublishedObjectState): string {
-  const parts: string[] = [];
-  if (state.blocks && state.blocks.length > 0) {
-    parts.push(state.blocks.join(" "));
-  }
-  if (state.methods && state.methods.length > 0) {
-    parts.push(state.methods.join(", "));
-  }
-  if (parts.length === 0 && state.operation) {
-    parts.push(operationName(state.operation));
-  }
-  return parts.join(" · ");
-}
-
 export interface PublicationsHistorySectionProps {
   readonly view?: "all" | "confirmed" | "summary" | undefined;
   readonly history: SapPublicationsHistoryResult | null;
@@ -940,7 +914,7 @@ export function PublicationsHistorySection({
 
                       {chainExpanded && hasStates ? (
                         <div
-                          className="mb-2.5 ml-4 flex flex-col gap-2 border-border/60 border-l py-1.5 pr-3 pl-3.5"
+                          className="mb-2.5 ml-4 flex flex-col gap-2.5 border-border/50 border-l py-1.5 pr-3 pl-3.5"
                           data-slot="sap-object-state-chain"
                         >
                           {states.map((state, index) => {
@@ -948,8 +922,8 @@ export function PublicationsHistorySection({
                             const stepDiffKey = `step:${key}:${state.id}`;
                             const baselineDiffKey = `baseline:${key}:${state.id}`;
                             const currentCumulativeKey = `current-cumulative:${key}`;
-                            const detail = stateDetailText(state);
                             const age = formatRelativeTimestamp(state.timestamp);
+                            const diffStats = formatDiffStatsInline(state.diffStats);
                             const canStepDiff = Boolean(
                               onOpenObjectDiff &&
                               (state.diffAvailable ||
@@ -960,19 +934,12 @@ export function PublicationsHistorySection({
                             if (state.kind === "baseline") {
                               return (
                                 <div
-                                  className="flex min-w-0 items-center gap-2 text-2xs text-muted-foreground"
+                                  className="flex min-w-0 items-center text-2xs text-muted-foreground"
                                   data-slot="sap-object-state-node"
                                   data-state-id={state.id}
                                   data-state-kind={state.kind}
                                   key={state.id}
                                 >
-                                  <span
-                                    aria-hidden
-                                    className={cn(
-                                      "size-1.5 shrink-0 rounded-full",
-                                      stateDotClass(state.kind),
-                                    )}
-                                  />
                                   <span className="truncate">{state.label}</span>
                                 </div>
                               );
@@ -992,62 +959,57 @@ export function PublicationsHistorySection({
                                 >
                                   <div className="flex min-w-0 items-center justify-between gap-2">
                                     <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                                      <span
-                                        aria-hidden
-                                        className={cn(
-                                          "size-1.5 shrink-0 rounded-full",
-                                          stateDotClass(state.kind),
-                                        )}
-                                      />
                                       <span className="truncate font-medium text-2xs text-foreground">
                                         {state.label}
                                       </span>
-                                      <SapBadge className="shrink-0" size="sm" variant="info">
+                                      <SapBadge className="shrink-0" size="sm" variant="secondary">
                                         Не опубликовано
                                       </SapBadge>
                                     </div>
-                                    <div className="flex shrink-0 items-center gap-1.5">
-                                      {formatDiffStatsInline(state.diffStats)}
-                                    </div>
                                   </div>
-                                  {canStepDiff ? (
-                                    <div className="flex min-w-0 items-center justify-end gap-1 pl-3">
-                                      <SapButton
-                                        className="h-5 px-1.5 text-2xs"
-                                        data-slot="sap-state-step-diff"
-                                        disabled={busyObjectDiffKey === stepDiffKey}
-                                        onClick={() =>
-                                          onOpenObjectDiff?.({
-                                            object: obj,
-                                            mode: "step",
-                                            state,
-                                            previousState: prevState,
-                                            busyKey: stepDiffKey,
-                                          })
-                                        }
-                                        size="xs"
-                                        variant="outline"
-                                      >
-                                        Diff шага
-                                      </SapButton>
-                                      {hasPublishedBefore ? (
-                                        <SapButton
-                                          className="h-5 px-1.5 text-2xs"
-                                          data-slot="sap-state-cumulative-diff"
-                                          disabled={busyObjectDiffKey === currentCumulativeKey}
-                                          onClick={() =>
-                                            onOpenObjectDiff?.({
-                                              object: obj,
-                                              mode: "cumulative",
-                                              state,
-                                              busyKey: currentCumulativeKey,
-                                            })
-                                          }
-                                          size="xs"
-                                          variant="ghost"
-                                        >
-                                          Суммарный Diff
-                                        </SapButton>
+                                  {diffStats || canStepDiff ? (
+                                    <div className="flex min-w-0 items-center justify-between gap-2">
+                                      <div className="flex min-w-0 items-center">{diffStats}</div>
+                                      {canStepDiff ? (
+                                        <div className="ml-auto flex shrink-0 items-center gap-1">
+                                          {hasPublishedBefore ? (
+                                            <SapButton
+                                              className="h-5 px-1.5 text-2xs"
+                                              data-slot="sap-state-cumulative-diff"
+                                              disabled={busyObjectDiffKey === currentCumulativeKey}
+                                              onClick={() =>
+                                                onOpenObjectDiff?.({
+                                                  object: obj,
+                                                  mode: "cumulative",
+                                                  state,
+                                                  busyKey: currentCumulativeKey,
+                                                })
+                                              }
+                                              size="xs"
+                                              variant="ghost"
+                                            >
+                                              Суммарный Diff
+                                            </SapButton>
+                                          ) : null}
+                                          <SapButton
+                                            className="h-5 px-1.5 text-2xs"
+                                            data-slot="sap-state-step-diff"
+                                            disabled={busyObjectDiffKey === stepDiffKey}
+                                            onClick={() =>
+                                              onOpenObjectDiff?.({
+                                                object: obj,
+                                                mode: "step",
+                                                state,
+                                                previousState: prevState,
+                                                busyKey: stepDiffKey,
+                                              })
+                                            }
+                                            size="xs"
+                                            variant="outline"
+                                          >
+                                            Diff шага
+                                          </SapButton>
+                                        </div>
                                       ) : null}
                                     </div>
                                   ) : null}
@@ -1057,7 +1019,7 @@ export function PublicationsHistorySection({
 
                             return (
                               <div
-                                className="flex min-w-0 flex-col gap-0.5"
+                                className="flex min-w-0 flex-col gap-1"
                                 data-slot="sap-object-state-node"
                                 data-state-id={state.id}
                                 data-state-kind={state.kind}
@@ -1065,13 +1027,6 @@ export function PublicationsHistorySection({
                               >
                                 <div className="flex min-w-0 items-center justify-between gap-2">
                                   <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                                    <span
-                                      aria-hidden
-                                      className={cn(
-                                        "size-1.5 shrink-0 rounded-full",
-                                        stateDotClass(state.kind),
-                                      )}
-                                    />
                                     <span className="truncate font-medium text-2xs text-foreground">
                                       {state.label}
                                     </span>
@@ -1081,40 +1036,17 @@ export function PublicationsHistorySection({
                                       </SapBadge>
                                     ) : null}
                                   </div>
-                                  <div className="flex shrink-0 items-center gap-1.5">
-                                    {formatDiffStatsInline(state.diffStats)}
-                                    {age ? (
-                                      <span className="shrink-0 text-3xs text-muted-foreground tabular-nums">
-                                        {age}
-                                      </span>
-                                    ) : null}
-                                  </div>
-                                </div>
-                                {detail || canStepDiff ? (
-                                  <div className="flex min-w-0 items-center justify-between gap-2 pl-3">
-                                    <span className="min-w-0 flex-1 truncate font-mono text-3xs text-muted-foreground">
-                                      {detail}
+                                  {age ? (
+                                    <span className="shrink-0 text-3xs text-muted-foreground tabular-nums">
+                                      {age}
                                     </span>
+                                  ) : null}
+                                </div>
+                                {diffStats || canStepDiff ? (
+                                  <div className="flex min-w-0 items-center justify-between gap-2">
+                                    <div className="flex min-w-0 items-center">{diffStats}</div>
                                     {canStepDiff ? (
-                                      <div className="flex shrink-0 items-center gap-1">
-                                        <SapButton
-                                          className="h-5 px-1.5 text-2xs"
-                                          data-slot="sap-state-step-diff"
-                                          disabled={busyObjectDiffKey === stepDiffKey}
-                                          onClick={() =>
-                                            onOpenObjectDiff?.({
-                                              object: obj,
-                                              mode: "step",
-                                              state,
-                                              previousState: prevState,
-                                              busyKey: stepDiffKey,
-                                            })
-                                          }
-                                          size="xs"
-                                          variant="outline"
-                                        >
-                                          Diff шага
-                                        </SapButton>
+                                      <div className="ml-auto flex shrink-0 items-center gap-1">
                                         {state.stepNumber > 1 ? (
                                           <SapButton
                                             className="h-5 px-1.5 text-2xs"
@@ -1134,6 +1066,24 @@ export function PublicationsHistorySection({
                                             С начала
                                           </SapButton>
                                         ) : null}
+                                        <SapButton
+                                          className="h-5 px-1.5 text-2xs"
+                                          data-slot="sap-state-step-diff"
+                                          disabled={busyObjectDiffKey === stepDiffKey}
+                                          onClick={() =>
+                                            onOpenObjectDiff?.({
+                                              object: obj,
+                                              mode: "step",
+                                              state,
+                                              previousState: prevState,
+                                              busyKey: stepDiffKey,
+                                            })
+                                          }
+                                          size="xs"
+                                          variant="outline"
+                                        >
+                                          Diff шага
+                                        </SapButton>
                                       </div>
                                     ) : null}
                                   </div>
