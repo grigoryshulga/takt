@@ -22,7 +22,11 @@ import {
   type SapAdeThreadRecord,
 } from "./hostServices.ts";
 import { getActiveSapAdeMcpBridge, registerActiveSapAdeMcpBridge } from "./mcpSeam.ts";
-import { SAP_ADE_AGENT_TOOLS } from "./mcpToolCatalog.ts";
+import {
+  SAP_ADE_AGENT_TOOLS,
+  SAP_ADE_PASSTHROUGH_TOOLS,
+  SAP_ADE_PASSTHROUGH_TOOL_ANNOTATIONS,
+} from "./mcpToolCatalog.ts";
 import { canonicalWorkspacePath } from "./ports/workspaceT3.ts";
 import {
   SAP_ADE_VERSION,
@@ -37,6 +41,7 @@ import * as readline from "node:readline";
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 const tools = JSON.parse(process.env.MOCK_SAP_TOOLS || "[]");
+const listTools = JSON.parse(process.env.MOCK_SAP_LIST_TOOLS || "[]");
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
 
 rl.on("line", (line) => {
@@ -154,7 +159,7 @@ rl.on("line", (line) => {
       send({
         jsonrpc: "2.0",
         id: msg.id,
-        result: { response: { jsonrpc: "2.0", id: inner.id, result: { tools } } },
+        result: { response: { jsonrpc: "2.0", id: inner.id, result: { tools: listTools } } },
       });
       return;
     }
@@ -207,12 +212,17 @@ const makeRoot = (): string => {
 const writeMockDaemon = (
   directory: string,
   tools: ReadonlyArray<unknown> = SAP_ADE_AGENT_TOOLS,
+  listTools: ReadonlyArray<unknown> = tools,
 ): SapAdeGoHostLaunchOverride => {
   const scriptPath = NodePath.join(directory, "mock-http-go-host.mjs");
   const toolsJson = JSON.stringify(tools);
+  const listToolsJson = JSON.stringify(listTools);
   NodeFS.writeFileSync(
     scriptPath,
-    MOCK_HTTP_DAEMON_SOURCE.replace('JSON.parse(process.env.MOCK_SAP_TOOLS || "[]")', toolsJson),
+    MOCK_HTTP_DAEMON_SOURCE.replace(
+      'JSON.parse(process.env.MOCK_SAP_TOOLS || "[]")',
+      toolsJson,
+    ).replace('JSON.parse(process.env.MOCK_SAP_LIST_TOOLS || "[]")', listToolsJson),
     "utf8",
   );
   return {
@@ -609,6 +619,150 @@ describe("SAP ADE HTTP layer", () => {
       }),
     );
     expect(invalidProfile.status).toBe(400);
+  });
+
+  it("filters and routes the 20 dynamic passthrough tools across all role profiles even when startup mcpTools has only the 26 static tools", async () => {
+    const projectRoot = makeRoot();
+    const passthroughTools = SAP_ADE_PASSTHROUGH_TOOLS.map((name) => ({
+      name,
+      description: `Dynamic passthrough tool ${name}`,
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      annotations: SAP_ADE_PASSTHROUGH_TOOL_ANNOTATIONS[name],
+    }));
+    const goHost = writeMockDaemon(projectRoot, SAP_ADE_AGENT_TOOLS, [
+      ...SAP_ADE_AGENT_TOOLS,
+      ...passthroughTools,
+    ]);
+    const host = makeHost({ authenticated: true, canOperate: true, projectRoot });
+    const built = makeHandler({
+      enabled: true,
+      host,
+      options: { goHost },
+    });
+    await built.ready();
+    const bridge = getActiveSapAdeMcpBridge();
+    expect(bridge).toBeDefined();
+
+    const callMcp = async (body: Record<string, unknown>, profile?: string) => {
+      const response = await built.handler(
+        new Request("http://localhost/mcp/sap-ade", {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${bridge!.token}`,
+            "x-sap-ade-worktree-root": projectRoot,
+            "content-type": "application/json",
+            ...(profile === undefined ? {} : { "x-sap-ade-mcp-profile": profile }),
+          },
+          body: JSON.stringify(body),
+        }),
+      );
+      expect(response.status).toBe(200);
+      return (await response.json()) as {
+        readonly result?: {
+          readonly tools?: ReadonlyArray<{ readonly name: string }>;
+          readonly structuredContent?: { readonly tool?: string; readonly ok?: boolean };
+        };
+        readonly error?: { readonly code?: number; readonly message?: string };
+      };
+    };
+
+    // tools/list across all 4 profiles
+    const fullList = await callMcp({ jsonrpc: "2.0", id: 1, method: "tools/list" }, "full");
+    expect(fullList.result?.tools).toHaveLength(46);
+
+    const readOnlyList = await callMcp(
+      { jsonrpc: "2.0", id: 2, method: "tools/list" },
+      "read-only",
+    );
+    const readOnlyNames = new Set(readOnlyList.result?.tools?.map((entry) => entry.name) ?? []);
+    expect(readOnlyNames.size).toBe(36);
+    expect(readOnlyNames.has("sap_list_dumps")).toBe(true);
+    expect(readOnlyNames.has("sap_get_rfc_interface")).toBe(true);
+    expect(readOnlyNames.has("sap_execute_function_module")).toBe(false);
+    expect(readOnlyNames.has("sap_call_abap")).toBe(false);
+
+    const authorList = await callMcp(
+      { jsonrpc: "2.0", id: 3, method: "tools/list" },
+      "abap-author",
+    );
+    const authorNames = new Set(authorList.result?.tools?.map((entry) => entry.name) ?? []);
+    expect(authorNames.size).toBe(39);
+    for (const name of SAP_ADE_PASSTHROUGH_TOOLS) {
+      expect(authorNames.has(name)).toBe(true);
+    }
+
+    const ctsList = await callMcp({ jsonrpc: "2.0", id: 4, method: "tools/list" }, "cts-ops");
+    const ctsNames = new Set(ctsList.result?.tools?.map((entry) => entry.name) ?? []);
+    expect(ctsNames.size).toBe(16);
+    expect(ctsNames.has("sap_system_info")).toBe(true);
+    expect(ctsNames.has("sap_transport_import_history")).toBe(true);
+    expect(ctsNames.has("sap_get_object_versions")).toBe(true);
+    expect(ctsNames.has("sap_get_object_diff")).toBe(true);
+    expect(ctsNames.has("sap_list_dumps")).toBe(false);
+    expect(ctsNames.has("sap_execute_function_module")).toBe(false);
+    expect(ctsNames.has("sap_call_abap")).toBe(false);
+
+    // tools/call: allowed passthrough calls pass through despite startup catalog having only 26 static tools
+    const readOnlyDumpCall = await callMcp(
+      {
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: { name: "sap_list_dumps", arguments: {} },
+      },
+      "read-only",
+    );
+    expect(readOnlyDumpCall.result?.structuredContent).toEqual({
+      tool: "sap_list_dumps",
+      ok: true,
+    });
+
+    const authorCallAbap = await callMcp(
+      {
+        jsonrpc: "2.0",
+        id: 6,
+        method: "tools/call",
+        params: { name: "sap_call_abap", arguments: {} },
+      },
+      "abap-author",
+    );
+    expect(authorCallAbap.result?.structuredContent).toEqual({ tool: "sap_call_abap", ok: true });
+
+    const ctsImportHistory = await callMcp(
+      {
+        jsonrpc: "2.0",
+        id: 7,
+        method: "tools/call",
+        params: { name: "sap_transport_import_history", arguments: {} },
+      },
+      "cts-ops",
+    );
+    expect(ctsImportHistory.result?.structuredContent).toEqual({
+      tool: "sap_transport_import_history",
+      ok: true,
+    });
+
+    // tools/call: forbidden passthrough calls are blocked immediately by the adapter
+    for (const [profile, toolName] of [
+      ["read-only", "sap_call_abap"],
+      ["read-only", "sap_execute_function_module"],
+      ["cts-ops", "sap_call_abap"],
+      ["cts-ops", "sap_execute_function_module"],
+      ["cts-ops", "sap_list_dumps"],
+    ] as const) {
+      const blocked = await callMcp(
+        {
+          jsonrpc: "2.0",
+          id: 8,
+          method: "tools/call",
+          params: { name: toolName, arguments: {} },
+        },
+        profile,
+      );
+      expect(blocked.error, `${profile} should block ${toolName}`).toMatchObject({
+        code: -32602,
+      });
+    }
   });
 
   it("returns 403 when a provider session's thread is archived", async () => {

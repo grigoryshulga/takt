@@ -26,6 +26,11 @@ You are working inside a Git worktree bound to an SAP system through the `sap-ad
 - **Large sources:** For classes, pass `method` or `part` (`LOCALS_DEF`, `LOCALS_IMP`, `MACROS`, `TESTCLASSES`) to `sap_read_source`. When `nextLine` is returned, paginate with `startLine`.
 - **DDIC tables:** Always call `sap_table_definition` before `sap_table_data`. Pass explicit `fields`, a selective `where` clause, and a bounded `maxRows` (max 500).
 - **Catalog operations:** Call `sap_operations_catalog` before `sap_operation_read` or `sap_operation_propose` to confirm exact operation names, input schemas, and approval rules.
+- **Diagnostics & system (ST22, dynamic passthrough):** When exposed by the bound SAP system, use `sap_list_dumps`, `sap_read_dump`, and `sap_system_info` to inspect runtime dumps and system metadata.
+- **Enhancements & BAdIs (dynamic passthrough):** Use `sap_search_enhancements`, `sap_read_enhancement_spot`, `sap_read_enhancement_implementation`, and `sap_get_object_enhancements` to trace BAdIs and implicit/explicit enhancements.
+- **Change audit, long texts & authorizations (dynamic passthrough):** Use `sap_read_change_documents`, `sap_read_long_text`, `sap_search_long_texts`, `sap_read_role`, `sap_search_roles`, and `sap_list_user_roles` for CDHDR/CDPOS audit trails, SAPscript/SO10 texts, and PFCG/SU01 role analysis.
+- **Landscape & version history (dynamic passthrough):** Use `sap_transport_import_history`, `sap_get_object_versions`, and `sap_get_object_diff` to inspect transport imports and ABAP object version diffs.
+- **Dynamic sandbox (DEV/sandbox only, dynamic passthrough):** Inspect signatures with `sap_get_rfc_interface` / `sap_get_method_interface` before running `sap_execute_function_module` or `sap_call_abap` (keep `commit: false` by default; unavailable in `read-only` and `cts-ops` profiles). For deeper investigation patterns, read the MCP resource `skill://sap-ade/abap-investigation`.
 
 ## 3. Standard Edit & Verification Loop
 
