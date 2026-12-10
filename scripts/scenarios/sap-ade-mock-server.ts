@@ -377,10 +377,20 @@ function normalizeObjectTypeForLookup(rawType: string): string {
   return upper;
 }
 
-export async function startSapMockServer(): Promise<SapMockServer> {
-  const systemId = "erp-dev-100";
-  const client = "100";
-  const label = "ERP DEV 100";
+export interface SapMockServerOptions {
+  readonly label?: string;
+  readonly systemId?: string;
+  readonly client?: string;
+  readonly whereUsedDelayMs?: number;
+}
+
+export async function startSapMockServer(
+  options: SapMockServerOptions = {},
+): Promise<SapMockServer> {
+  const systemId = options.systemId ?? "erp-dev-100";
+  const client = options.client ?? "100";
+  const label = options.label ?? "ERP DEV 100";
+  const whereUsedDelayMs = Math.max(0, options.whereUsedDelayMs ?? 0);
   const primaryTransport = "RD0K900101";
   const secondaryTransport = "RD0K900102";
 
@@ -592,6 +602,77 @@ export async function startSapMockServer(): Promise<SapMockServer> {
         });
       }
 
+      // Object version history source read (`sap_read_history_source` / `sap.history.compare`)
+      const historySourceMatch = /^\/api\/ide\/history\/([^/]+)\/([^/]+)\/source$/.exec(
+        url.pathname,
+      );
+      if (method === "GET" && historySourceMatch) {
+        const reqType = decodeURIComponent(historySourceMatch[1] ?? "").toUpperCase();
+        const reqName = decodeURIComponent(historySourceMatch[2] ?? "").toUpperCase();
+        const normalized = normalizeObjectTypeForLookup(reqType);
+        const found = MOCK_OBJECTS.find(
+          (object) => object.name === reqName && object.type === normalized && object.lines,
+        );
+        if (!found || !found.lines) {
+          return send(404, { detail: `History source ${reqType} ${reqName} not found` });
+        }
+        const at = url.searchParams.get("at") ?? "20261210101500";
+        const lines =
+          at === "20261209153000"
+            ? found.lines.map((line) =>
+                line.includes("ORD-0004") ? "    rv_order_id = 'ORD-0001'." : line,
+              )
+            : found.lines.map((line) =>
+                line.includes("ORD-0004") ? "    rv_order_id = 'ORD-0003'." : line,
+              );
+        return send(200, {
+          type: found.apiType,
+          name: found.name,
+          at,
+          lines,
+          etag: etagFor(lines),
+        });
+      }
+
+      // Object version history list (`sap_list_object_history` / `sap.history.list`)
+      const historyListMatch = /^\/api\/ide\/history\/([^/]+)\/([^/]+)$/.exec(url.pathname);
+      if (method === "GET" && historyListMatch) {
+        const reqType = decodeURIComponent(historyListMatch[1] ?? "").toUpperCase();
+        const reqName = decodeURIComponent(historyListMatch[2] ?? "").toUpperCase();
+        const normalized = normalizeObjectTypeForLookup(reqType);
+        const found = MOCK_OBJECTS.find(
+          (object) => object.name === reqName && object.type === normalized,
+        );
+        if (!found) {
+          return send(404, { detail: `History ${reqType} ${reqName} not found` });
+        }
+        return send(200, {
+          type: found.apiType,
+          name: found.name,
+          offset: 0,
+          pageSize: 20,
+          total: 2,
+          moments: [
+            {
+              at: "20261210101500",
+              trkorr: primaryTransport,
+              text: "Orders service workbench v0.8.0",
+              author: "DEVUSER",
+              parts: [],
+              wholeObject: true,
+            },
+            {
+              at: "20261209153000",
+              trkorr: secondaryTransport,
+              text: "Initial orders service",
+              author: "DEVUSER",
+              parts: [],
+              wholeObject: true,
+            },
+          ],
+        });
+      }
+
       // Source read
       const sourceMatch = /^\/api\/ide\/source\/([^/]+)\/([^/]+)$/.exec(url.pathname);
       if (method === "GET" && sourceMatch) {
@@ -679,7 +760,7 @@ export async function startSapMockServer(): Promise<SapMockServer> {
         const name = decodeURIComponent(whereUsedMatch[1] ?? "").toUpperCase();
         const maxResults = Number(url.searchParams.get("max") ?? 50);
         const contextLines = Number(url.searchParams.get("context") ?? 3);
-        return send(200, {
+        const payload = {
           objectName: name,
           maxResults: Number.isFinite(maxResults) ? maxResults : 50,
           contextLines: Number.isFinite(contextLines) ? contextLines : 3,
@@ -705,7 +786,12 @@ export async function startSapMockServer(): Promise<SapMockServer> {
               ],
             },
           ],
-        });
+        };
+        if (whereUsedDelayMs > 0) {
+          setTimeout(() => send(200, payload), whereUsedDelayMs);
+          return;
+        }
+        return send(200, payload);
       }
 
       // DDIC structure read (`sap_read_ddic` for STRUCTURE / classifyTable)
@@ -936,7 +1022,11 @@ export async function startSapMockServer(): Promise<SapMockServer> {
 
       // Stateless SAP MCP passthrough endpoint (/mcp/{systemId}) introduced in v0.10.0
       if (method === "POST" && /^\/mcp\/[^/]+$/.test(url.pathname)) {
-        let rpc: { id?: unknown; method?: string; params?: { name?: string } } = {};
+        let rpc: {
+          id?: unknown;
+          method?: string;
+          params?: { name?: string; arguments?: Record<string, unknown> };
+        } = {};
         try {
           rpc = JSON.parse(bodyText) as typeof rpc;
         } catch {
@@ -960,10 +1050,95 @@ export async function startSapMockServer(): Promise<SapMockServer> {
           return send(200, {
             jsonrpc: "2.0",
             id: rpc.id ?? 1,
-            result: { tools: [] },
+            result: {
+              tools: [
+                {
+                  name: "list_dumps",
+                  description: "List ST22 short dumps",
+                  inputSchema: { type: "object", properties: {} },
+                },
+                {
+                  name: "read_dump",
+                  description: "Read ST22 short dump details",
+                  inputSchema: { type: "object", properties: {} },
+                },
+              ],
+            },
           });
         }
         if (rpc.method === "tools/call") {
+          const toolName = rpc.params?.name ?? "";
+          const toolArgs = rpc.params?.arguments ?? {};
+          const rawDate = typeof toolArgs.date === "string" ? toolArgs.date.replace(/\D/g, "") : "";
+          const dumpDate = rawDate.length === 8 ? rawDate : "20261210";
+          const rawTime = typeof toolArgs.time === "string" ? toolArgs.time.replace(/\D/g, "") : "";
+          const dumpTime = rawTime.length === 6 ? rawTime : "101500";
+          const dumpUser =
+            typeof toolArgs.user === "string" && toolArgs.user.trim().length > 0
+              ? toolArgs.user.trim().toUpperCase()
+              : "DEVUSER";
+
+          if (toolName === "list_dumps") {
+            const payload = {
+              dumps: [
+                {
+                  date: dumpDate,
+                  time: dumpTime,
+                  user: dumpUser,
+                  runtimeError: "OBJECTS_OBJREF_NOT_ASSIGNED",
+                  exception: "CX_SY_REF_IS_INITIAL",
+                  program: "ZCL_ORDER_SERVICE=============CP",
+                },
+              ],
+            };
+            return send(200, {
+              jsonrpc: "2.0",
+              id: rpc.id ?? 1,
+              result: {
+                structuredContent: payload,
+                content: [{ type: "text", text: JSON.stringify(payload) }],
+                isError: false,
+              },
+            });
+          }
+
+          if (toolName === "read_dump") {
+            const payload = {
+              date: dumpDate,
+              time: dumpTime,
+              user: dumpUser,
+              runtimeError: "OBJECTS_OBJREF_NOT_ASSIGNED",
+              exception: "CX_SY_REF_IS_INITIAL",
+              program: "ZCL_ORDER_SERVICE=============CP",
+              whatHappened: "Dereferencing of the NULL reference in order service",
+              errorAnalysis: "Check lo_item reference before calling process().",
+              sourceExtract: [
+                "   14  METHOD create_order.",
+                ">>>>>  15    rv_order_id = 'ORD-0004'.",
+              ],
+              stack: [
+                {
+                  index: 1,
+                  eventType: "METHOD",
+                  eventName: "CREATE_ORDER",
+                  program: "ZCL_ORDER_SERVICE=============CP",
+                  include: "ZCL_ORDER_SERVICE=============CM001",
+                  line: 15,
+                },
+              ],
+              variables: [{ name: "IV_CUSTOMER", value: "CUST-100", type: "KUNNR" }],
+            };
+            return send(200, {
+              jsonrpc: "2.0",
+              id: rpc.id ?? 1,
+              result: {
+                structuredContent: payload,
+                content: [{ type: "text", text: JSON.stringify(payload) }],
+                isError: false,
+              },
+            });
+          }
+
           return send(200, {
             jsonrpc: "2.0",
             id: rpc.id ?? 1,

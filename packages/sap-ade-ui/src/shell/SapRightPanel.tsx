@@ -26,6 +26,11 @@ import {
   useSapStore,
   type SapSurfaceMode,
 } from "../core/sapStore";
+import {
+  consumeHydrationViewOpenPending,
+  describeInspectorView,
+  describeTableView,
+} from "../core/sapViews";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
@@ -39,6 +44,49 @@ import { SapRepositoryPane } from "../repository/index";
 import { SapWorktreePane } from "../worktree/index";
 import { SapViewSurfacePane } from "./SapViewSurfacePane";
 import { useSapClient } from "./useSapClient";
+
+export function applySapViewOpenedEvent(
+  store: ReturnType<typeof useSapStore.getState>,
+  workspaceId: string,
+  event: {
+    readonly viewKind: "inspector" | "table";
+    readonly viewId?: string | undefined;
+    readonly document: Readonly<Record<string, unknown>>;
+  },
+): void {
+  if (event.viewKind === "inspector") {
+    const normalized = normalizeInspectorDocument(
+      event.document as Partial<InspectorViewDocument>,
+      event.viewId || undefined,
+    );
+    const descriptor = describeInspectorView(normalized);
+    if (descriptor && consumeHydrationViewOpenPending(workspaceId, descriptor.viewKey)) {
+      if (store.byWorkspaceId[workspaceId]?.openViews[descriptor.viewKey] !== undefined) {
+        store.openSapView(
+          workspaceId,
+          { kind: "inspector", document: normalized },
+          { silent: true },
+        );
+      }
+      return;
+    }
+    store.openInspector(workspaceId, normalized);
+    return;
+  }
+
+  const normalized = normalizeTableDocument(
+    event.document as Partial<TableViewDocument>,
+    event.viewId || undefined,
+  );
+  const descriptor = describeTableView(normalized);
+  if (descriptor && consumeHydrationViewOpenPending(workspaceId, descriptor.viewKey)) {
+    if (store.byWorkspaceId[workspaceId]?.openViews[descriptor.viewKey] !== undefined) {
+      store.openSapView(workspaceId, { kind: "table", document: normalized }, { silent: true });
+    }
+    return;
+  }
+  store.openTable(workspaceId, normalized);
+}
 
 interface SurfaceTab {
   readonly id: "worktree" | "repository";
@@ -260,22 +308,12 @@ export function SapRightPanel({
             }
             break;
           }
-          if (event.viewKind === "inspector") {
-            store.openInspector(
-              workspaceId,
-              normalizeInspectorDocument(
-                document as Partial<InspectorViewDocument>,
-                event.viewId || undefined,
-              ),
-            );
-          } else {
-            store.openTable(
-              workspaceId,
-              normalizeTableDocument(
-                document as Partial<TableViewDocument>,
-                event.viewId || undefined,
-              ),
-            );
+          if (event.viewKind === "inspector" || event.viewKind === "table") {
+            applySapViewOpenedEvent(store, workspaceId, {
+              viewKind: event.viewKind,
+              viewId: event.viewId,
+              document: document as Readonly<Record<string, unknown>>,
+            });
           }
           break;
         }

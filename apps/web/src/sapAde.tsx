@@ -15,17 +15,14 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
+  applySapViewOpenedEvent,
   createSapApiClient,
   loadDiffSnapshotPayload,
-  normalizeInspectorDocument,
-  normalizeTableDocument,
   SapLogoIcon,
   useSapStore,
   type DiffSnapshotPayload,
-  type InspectorViewDocument,
   type SapConnectionConfig,
   type SapUiNotification,
-  type TableViewDocument,
 } from "@sap-ade/ui";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -49,7 +46,11 @@ import { toastManager } from "./components/ui/toast";
 import { useRightPanelStore, type RightPanelSurface } from "./rightPanelStore";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { subscribeSapEnvironmentEvents, useSapBindingSummary } from "./sapAde/sapBindingsStore";
-import { bindSapWorkspaceThread, openSapViewRightPanelTab } from "./sapAde/sapViewRightPanelBridge";
+import {
+  bindSapWorkspaceThread,
+  openSapViewRightPanelTab,
+  readSapBoundWorkspaceId,
+} from "./sapAde/sapViewRightPanelBridge";
 import {
   isSapMarkdownHref as checkSapMarkdownHref,
   parseSapUri,
@@ -753,14 +754,13 @@ function useSapSurfaceAction(
       const targetWorkspaceId =
         typeof event.payload.workspaceId === "string" ? event.payload.workspaceId : undefined;
       const activeWorkspaceId = readSapActiveWorkspaceId(environmentId);
+      const boundWorkspaceId = readSapBoundWorkspaceId(scopedRef);
+      const expectedWorkspaceId = activeWorkspaceId ?? boundWorkspaceId;
       if (targetThreadId && targetThreadId !== scopedRef.threadId) return;
-      if (
-        !targetThreadId &&
-        targetWorkspaceId &&
-        activeWorkspaceId &&
-        targetWorkspaceId !== activeWorkspaceId
-      ) {
-        return;
+      if (!targetThreadId && targetWorkspaceId) {
+        if (!expectedWorkspaceId || targetWorkspaceId !== expectedWorkspaceId) {
+          return;
+        }
       }
       const resolvedWorkspaceId = targetWorkspaceId ?? activeWorkspaceId;
       if (event.topic === "sap.view.opened") {
@@ -829,18 +829,12 @@ function useSapSurfaceAction(
           }
           return;
         }
-        if (viewKind === "inspector") {
-          store.openInspector(
-            resolvedWorkspaceId,
-            normalizeInspectorDocument(document as Partial<InspectorViewDocument>, viewId),
-          );
-          return;
-        }
-        if (viewKind === "table") {
-          store.openTable(
-            resolvedWorkspaceId,
-            normalizeTableDocument(document as Partial<TableViewDocument>, viewId),
-          );
+        if (viewKind === "inspector" || viewKind === "table") {
+          applySapViewOpenedEvent(store, resolvedWorkspaceId, {
+            viewKind,
+            viewId,
+            document: document as Readonly<Record<string, unknown>>,
+          });
         }
         return;
       }
