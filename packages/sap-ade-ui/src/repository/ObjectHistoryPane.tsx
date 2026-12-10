@@ -11,7 +11,7 @@ import {
   WrapTextIcon,
   XIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ObjectHistoryPaneProps } from "../core/laneContracts";
 import {
   objectTypeCode,
@@ -33,6 +33,8 @@ import { cn } from "../core/ui/cn";
 import { SapDiffCodeView } from "../diff/SapDiffCodeView";
 import { expandContextUnavailableMessage } from "../diff/SapDiffToolbar";
 import { parseDiffPayload } from "../diff/useDiffProvenance";
+
+const useIsomorphicLayoutEffect = typeof document !== "undefined" ? useLayoutEffect : useEffect;
 
 export const ACTIVE_VERSION_ID = "ACTIVE";
 
@@ -504,20 +506,47 @@ function ObjectHistoryWorkspace({
     activeAttemptKey && diffErrorState?.key === activeAttemptKey ? diffErrorState.message : null;
   const diffLoading = Boolean(pair && !diffPayload && !diffError);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks container width to switch between side-by-side and stacked timeline layout
+  useIsomorphicLayoutEffect(() => {
+    const element = containerRef.current;
+    if (!element) return;
+    const width = element.getBoundingClientRect().width;
+    if (width > 0) {
+      const next = width < NARROW_BREAKPOINT_PX;
+      setNarrow((prev) => (prev === next ? prev : next));
+    }
+  }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defers ResizeObserver width updates to the next animation frame to prevent ResizeObserver loop notifications
   useEffect(() => {
     const element = containerRef.current;
     if (!element || typeof ResizeObserver === "undefined") return;
-    const update = (width: number) => {
-      if (width > 0) setNarrow(width < NARROW_BREAKPOINT_PX);
+    let rafId: number | null = null;
+    const scheduleUpdate = (width: number) => {
+      if (width <= 0) return;
+      const next = width < NARROW_BREAKPOINT_PX;
+      if (rafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(rafId);
+      }
+      if (typeof requestAnimationFrame === "function") {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          setNarrow((prev) => (prev === next ? prev : next));
+        });
+      } else {
+        setNarrow((prev) => (prev === next ? prev : next));
+      }
     };
-    update(element.getBoundingClientRect().width);
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
-      if (entry) update(entry.contentRect.width);
+      if (entry) scheduleUpdate(entry.contentRect.width);
     });
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      if (rafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(rafId);
+      }
+      observer.disconnect();
+    };
   }, []);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight export or pagination requests when the history pane unmounts

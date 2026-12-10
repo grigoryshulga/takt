@@ -1,3 +1,4 @@
+import { Loader2Icon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import {
@@ -364,7 +365,20 @@ function WhereUsedBody({
         <span className="text-muted-foreground text-2xs">{`${entries.length} связей`}</span>
       </div>
 
-      {pending ? <SapSkeleton className="h-3 w-48" label="Ищем использования в SAP" /> : null}
+      {pending ? (
+        <div className="flex min-w-0 flex-col gap-2.5">
+          <div
+            className="flex min-w-0 items-center gap-2 text-muted-foreground text-xs"
+            role="status"
+          >
+            <Loader2Icon aria-hidden className="size-3.5 shrink-0 animate-spin" />
+            <span className="min-w-0 truncate">
+              {objectName ? `Ищем использования ${objectName} в SAP…` : "Ищем использования в SAP…"}
+            </span>
+          </div>
+          <SapSkeleton className="h-3 w-48" />
+        </div>
+      ) : null}
 
       {error ? (
         <SapAlert

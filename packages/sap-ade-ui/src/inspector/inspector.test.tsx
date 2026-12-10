@@ -52,8 +52,10 @@ import {
 import { WhereUsedPane, whereUsedEntryLabel } from "./WhereUsedPane";
 import { useSapStore } from "../core/sapStore";
 import {
+  clearSapViewHydrationCache,
   describeDumpView,
   describeDumpsListView,
+  hydrateSapViewDescriptor,
   parseSapViewKey,
   parseSapViewSurfaceId,
   restoreSapViewFromDescriptor,
@@ -77,6 +79,7 @@ const CapturingFile: typeof File = (props) => {
 afterEach(() => {
   vi.useRealTimers();
   capturedCodeFiles.length = 0;
+  clearSapViewHydrationCache();
 });
 
 function stubClient(): SapApiClient {
@@ -1744,5 +1747,195 @@ describe("inspector lane", () => {
     expect(unitFailHtml).toContain("Проверить ST22");
 
     useSapStore.getState().disposeWorkspace("ws-st22");
+  });
+
+  it("Issue #34: restoreSapViewFromDescriptor sets timeouts, preserves whereUsed snippets, rethrows timeouts without fallback, and deduplicates in-flight hydration", async () => {
+    const calls: Array<{
+      readonly method: string;
+      readonly timeoutMs: number | undefined;
+    }> = [];
+
+    // 1. Deterministic rejection on sap.view.openInspector falls back to sap.whereUsed and preserves full WhereUsedHit snippets + legacy snippet
+    const fallbackClient: SapApiClient = {
+      environmentId: "env-34-fallback",
+      getHealth: () => Promise.reject(new Error("unused")),
+      subscribeEvents: () => () => {},
+      request: (async (method: string, _params: unknown, options?: { timeoutMs?: number }) => {
+        calls.push({ method, timeoutMs: options?.timeoutMs });
+        if (method === "sap.view.openInspector") {
+          throw new SapRpcError({
+            message: "method not found",
+            code: "unknown_method",
+            httpStatus: 404,
+            deterministicRejection: true,
+          });
+        }
+        if (method === "sap.whereUsed") {
+          return {
+            hits: [
+              {
+                objectType: "PROG",
+                objectName: "ZREP_EXCEL_EXPORT",
+                include: "ZREP_EXCEL_EXPORT",
+                evidenceStatus: "verified",
+                sourceReadError: null,
+                sourceLineCount: 120,
+                snippets: [
+                  {
+                    snippet: "DATA(lo_excel) = NEW zcl_excel( ).",
+                    snippetStartLine: 40,
+                    lineNumber: 41,
+                  },
+                ],
+              },
+              {
+                objectType: "CLAS",
+                objectName: "ZCL_LEGACY_CALLER",
+                lineNumber: 15,
+                snippet: "DATA lo_old TYPE REF TO zcl_excel.",
+                snippetStartLine: 14,
+              },
+            ],
+          };
+        }
+        throw new Error(`Unexpected RPC ${method}`);
+      }) as SapApiClient["request"],
+    };
+
+    const whereUsedDesc = parseSapViewKey("whereUsed:CLAS:ZCL_EXCEL")!;
+    const restored = await restoreSapViewFromDescriptor(fallbackClient, "ws-34", whereUsedDesc);
+    expect(calls).toEqual([
+      { method: "sap.view.openInspector", timeoutMs: 90_000 },
+      { method: "sap.whereUsed", timeoutMs: 90_000 },
+    ]);
+    expect(restored.kind).toBe("inspector");
+    if (restored.kind === "inspector") {
+      expect(restored.document.whereUsed?.hits).toEqual([
+        {
+          objectType: "PROG",
+          objectName: "ZREP_EXCEL_EXPORT",
+          name: null,
+          include: "ZREP_EXCEL_EXPORT",
+          evidenceStatus: "verified",
+          sourceReadError: null,
+          sourceLineCount: 120,
+          snippets: [
+            {
+              snippet: "DATA(lo_excel) = NEW zcl_excel( ).",
+              snippetStartLine: 40,
+              lineNumber: 41,
+            },
+          ],
+        },
+        {
+          objectType: "CLAS",
+          objectName: "ZCL_LEGACY_CALLER",
+          name: null,
+          include: null,
+          evidenceStatus: null,
+          sourceReadError: null,
+          sourceLineCount: null,
+          snippets: [
+            {
+              snippet: "DATA lo_old TYPE REF TO zcl_excel.",
+              snippetStartLine: 14,
+              lineNumber: 15,
+            },
+          ],
+        },
+      ]);
+    }
+
+    // 2. Timeout SapRpcError on sap.view.openInspector rethrows immediately without a second fallback RPC
+    const timeoutCalls: string[] = [];
+    const timeoutClient: SapApiClient = {
+      environmentId: "env-34-timeout",
+      getHealth: () => Promise.reject(new Error("unused")),
+      subscribeEvents: () => () => {},
+      request: (async (method: string) => {
+        timeoutCalls.push(method);
+        throw new SapRpcError({
+          message: "SAP request timed out after 90000ms",
+          code: "timeout",
+          httpStatus: 504,
+          deterministicRejection: false,
+        });
+      }) as SapApiClient["request"],
+    };
+
+    await expect(
+      restoreSapViewFromDescriptor(timeoutClient, "ws-34", whereUsedDesc),
+    ).rejects.toThrow("SAP request timed out");
+    expect(timeoutCalls).toEqual(["sap.view.openInspector"]);
+
+    const classDesc = parseSapViewKey("class:CLAS:ZCL_EXCEL")!;
+    timeoutCalls.length = 0;
+    await expect(restoreSapViewFromDescriptor(timeoutClient, "ws-34", classDesc)).rejects.toThrow(
+      "SAP request timed out",
+    );
+    expect(timeoutCalls).toEqual(["sap.view.openInspector"]);
+
+    // 3. hydrateSapViewDescriptor deduplicates concurrent requests and supports force retry
+    let resolveFirst!: (value: unknown) => void;
+    let resolveSecond!: (value: unknown) => void;
+    let dedupCount = 0;
+    const dedupClient: SapApiClient = {
+      environmentId: "env-34-dedup",
+      getHealth: () => Promise.reject(new Error("unused")),
+      subscribeEvents: () => () => {},
+      request: (() => {
+        dedupCount += 1;
+        return new Promise<unknown>((resolve) => {
+          if (dedupCount === 1) {
+            resolveFirst = resolve;
+          } else {
+            resolveSecond = resolve;
+          }
+        });
+      }) as SapApiClient["request"],
+    };
+
+    const p1 = hydrateSapViewDescriptor(dedupClient, "ws-34", whereUsedDesc);
+    const p2 = hydrateSapViewDescriptor(dedupClient, "ws-34", whereUsedDesc);
+    expect(p1).toBe(p2);
+    expect(dedupCount).toBe(1);
+
+    const pForce = hydrateSapViewDescriptor(dedupClient, "ws-34", whereUsedDesc, { force: true });
+    expect(pForce).not.toBe(p1);
+    expect(dedupCount).toBe(2);
+
+    resolveFirst({
+      viewId: "v-1",
+      document: {
+        viewKind: "whereUsed",
+        objectType: "CLAS",
+        objectName: "ZCL_EXCEL",
+        whereUsed: { hits: [] },
+      },
+    });
+    resolveSecond({
+      viewId: "v-2",
+      document: {
+        viewKind: "whereUsed",
+        objectType: "CLAS",
+        objectName: "ZCL_EXCEL",
+        whereUsed: { hits: [] },
+      },
+    });
+    await Promise.all([p1, pForce]);
+
+    // 4. Hydrating SapViewSurfacePane renders visible subheader, spinner status text, and skeleton
+    const hydratingWhereUsedHtml = renderToStaticMarkup(
+      <SapViewSurfacePane
+        client={stubClient()}
+        nav={stubNav()}
+        viewKey="whereUsed:CLAS:ZCL_EXCEL"
+        workspaceId="ws-34-ssr"
+      />,
+    );
+    expect(hydratingWhereUsedHtml).toContain("data-surface-subheader");
+    expect(hydratingWhereUsedHtml).toContain("CLAS");
+    expect(hydratingWhereUsedHtml).toContain("Ищем использования ZCL_EXCEL в SAP…");
+    expect(hydratingWhereUsedHtml).toContain('data-slot="sap-skeleton"');
   });
 });

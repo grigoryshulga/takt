@@ -1,6 +1,11 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { useSapStore, type DiffSnapshotPayload, type SapConnectionConfig } from "@sap-ade/ui";
+import {
+  clearSapViewHydrationCache,
+  useSapStore,
+  type DiffSnapshotPayload,
+  type SapConnectionConfig,
+} from "@sap-ade/ui";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -237,6 +242,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         useSapStore.getState().disposeWorkspace(workspaceId);
         useSapStore.getState().setAutoNotifyChat(false);
         useRightPanelStore.setState({ byThreadKey: {} });
+        clearSapViewHydrationCache();
       },
     };
   };
@@ -2716,5 +2722,304 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         dumpListCalls.some((call) => call.program === "ZCL_BROKEN" && call.date === "20261210"),
       ).toBe(true);
     });
+  });
+
+  it("Issue #34: slow whereUsed hydration survives rerenders, visibility flips, and tab unmount/remount without aborting or duplicating RPC", async () => {
+    let whereUsedRpcCount = 0;
+    let resolveWhereUsed!: (body: RpcResponseBody) => void;
+    const whereUsedDeferred = new Promise<RpcResponseBody>((resolve) => {
+      resolveWhereUsed = resolve;
+    });
+
+    using _env = createDxTestEnv((method) => {
+      if (method === "sap.context") {
+        return {
+          ok: true,
+          data: {
+            workspace: {
+              workspaceId,
+              profile: { id: "dev", label: "DEV", system: "DEV", client: "100" },
+              transports: [],
+            },
+            attachable: null,
+            canOperate: true,
+          },
+        };
+      }
+      if (method === "sap.view.openInspector") {
+        whereUsedRpcCount += 1;
+        return whereUsedDeferred;
+      }
+      return { ok: true, data: {} };
+    });
+
+    // Seed shell-only whereUsed view in store (same as clicking "Где используется" in ClassOverview)
+    useSapStore.getState().openInspector(workspaceId, {
+      viewKind: "whereUsed",
+      objectType: "CLAS",
+      objectName: "ZCL_EXCEL",
+    });
+
+    const onOpenFile = vi.fn();
+    await using screen = await render(
+      <div className="flex h-[720px] w-[640px] flex-col">
+        <SapViewPanelHost
+          environmentId={envId}
+          onOpenFile={onOpenFile}
+          projectId={projectId}
+          surfaceId="sap-view:whereUsed:CLAS:ZCL_EXCEL"
+          threadRef={threadRef}
+          visible
+          workspaceRoot="/tmp/wt-dx"
+        />
+      </div>,
+    );
+
+    // 1. Visible subheader and spinner status message are rendered while RPC is in flight
+    await vi.waitFor(
+      () => {
+        expect(whereUsedRpcCount).toBe(1);
+        expect(screen.container.querySelector("[data-surface-subheader]")).not.toBeNull();
+        expect(screen.container.textContent).toContain("Ищем использования ZCL_EXCEL в SAP…");
+      },
+      { timeout: 2000 },
+    );
+
+    // 2. Visibility flips true -> false -> true do not abort or duplicate the RPC
+    await screen.rerender(
+      <div className="flex h-[720px] w-[640px] flex-col">
+        <SapViewPanelHost
+          environmentId={envId}
+          onOpenFile={onOpenFile}
+          projectId={projectId}
+          surfaceId="sap-view:whereUsed:CLAS:ZCL_EXCEL"
+          threadRef={threadRef}
+          visible={false}
+          workspaceRoot="/tmp/wt-dx"
+        />
+      </div>,
+    );
+    await screen.rerender(
+      <div className="flex h-[720px] w-[640px] flex-col">
+        <SapViewPanelHost
+          environmentId={envId}
+          onOpenFile={onOpenFile}
+          projectId={projectId}
+          surfaceId="sap-view:whereUsed:CLAS:ZCL_EXCEL"
+          threadRef={threadRef}
+          visible
+          workspaceRoot="/tmp/wt-dx"
+        />
+      </div>,
+    );
+    expect(whereUsedRpcCount).toBe(1);
+
+    // 3. Unmounting the tab (switching to another right-panel tab) and remounting does not abort or duplicate the RPC
+    await screen.rerender(<div className="flex h-[720px] w-[640px] flex-col" />);
+    await screen.rerender(
+      <div className="flex h-[720px] w-[640px] flex-col">
+        <SapViewPanelHost
+          environmentId={envId}
+          onOpenFile={onOpenFile}
+          projectId={projectId}
+          surfaceId="sap-view:whereUsed:CLAS:ZCL_EXCEL"
+          threadRef={threadRef}
+          visible
+          workspaceRoot="/tmp/wt-dx"
+        />
+      </div>,
+    );
+    expect(whereUsedRpcCount).toBe(1);
+
+    // 4. Resolve while temporarily unmounted (switched tab), then remount -> hydrated hits are rendered immediately
+    await screen.rerender(<div className="flex h-[720px] w-[640px] flex-col" />);
+    resolveWhereUsed({
+      ok: true,
+      data: {
+        viewId: "view-wu-excel",
+        document: {
+          viewKind: "whereUsed",
+          objectType: "CLAS",
+          objectName: "ZCL_EXCEL",
+          whereUsed: {
+            hits: [
+              {
+                objectType: "PROG",
+                objectName: "ZREP_EXCEL_EXPORT",
+                include: "ZREP_EXCEL_EXPORT",
+                evidenceStatus: "verified",
+                snippets: [
+                  {
+                    snippet: "DATA(lo_excel) = NEW zcl_excel( ).",
+                    snippetStartLine: 40,
+                    lineNumber: 41,
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    });
+
+    await vi.waitFor(
+      () => {
+        const view =
+          useSapStore.getState().byWorkspaceId[workspaceId]?.openViews["whereUsed:CLAS:ZCL_EXCEL"];
+        expect(view?.kind).toBe("inspector");
+        if (view?.kind === "inspector") {
+          expect(view.document.whereUsed?.hits.length).toBe(1);
+        }
+      },
+      { timeout: 2000 },
+    );
+
+    await screen.rerender(
+      <div className="flex h-[720px] w-[640px] flex-col">
+        <SapViewPanelHost
+          environmentId={envId}
+          onOpenFile={onOpenFile}
+          projectId={projectId}
+          surfaceId="sap-view:whereUsed:CLAS:ZCL_EXCEL"
+          threadRef={threadRef}
+          visible
+          workspaceRoot="/tmp/wt-dx"
+        />
+      </div>,
+    );
+
+    await vi.waitFor(
+      () => {
+        expect(screen.container.textContent).toContain("ZREP_EXCEL_EXPORT");
+        expect(screen.container.textContent).toContain("NEW zcl_excel");
+      },
+      { timeout: 2000 },
+    );
+    expect(whereUsedRpcCount).toBe(1);
+  });
+
+  it("Issue #34: ObjectHistoryPane defers ResizeObserver width updates to requestAnimationFrame without ResizeObserver loop errors", async () => {
+    const windowErrors: string[] = [];
+    const onError = (event: ErrorEvent) => {
+      windowErrors.push(event.message);
+    };
+    window.addEventListener("error", onError);
+
+    const OriginalResizeObserver = globalThis.ResizeObserver;
+    const originalRaf = globalThis.requestAnimationFrame;
+    const originalCancelRaf = globalThis.cancelAnimationFrame;
+
+    const observedCallbacks: ResizeObserverCallback[] = [];
+    const queuedRafs = new Map<number, FrameRequestCallback>();
+    let nextRafId = 1;
+
+    class CapturingResizeObserver implements ResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        observedCallbacks.push(cb);
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+
+    globalThis.ResizeObserver = CapturingResizeObserver;
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      queuedRafs.set(id, cb);
+      return id;
+    }) as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = ((id: number) => {
+      queuedRafs.delete(id);
+    }) as typeof cancelAnimationFrame;
+
+    try {
+      using _env = createDxTestEnv((method) => {
+        if (method === "sap.context") {
+          return {
+            ok: true,
+            data: {
+              workspace: {
+                workspaceId,
+                profile: { id: "dev", label: "DEV", system: "DEV", client: "100" },
+                transports: [],
+              },
+              attachable: null,
+              canOperate: true,
+            },
+          };
+        }
+        if (method === "sap.history.list") {
+          return {
+            ok: true,
+            data: {
+              total: 1,
+              moments: [
+                {
+                  at: "20260415143000",
+                  trkorr: "DEVK900120",
+                  text: "Update excel export",
+                  author: "DEV1",
+                  wholeObject: true,
+                },
+              ],
+            },
+          };
+        }
+        return { ok: true, data: {} };
+      });
+
+      useSapStore.getState().openSapView(workspaceId, {
+        kind: "history",
+        target: { type: "CLAS", name: "ZCL_EXCEL" },
+      });
+
+      await using screen = await render(
+        <div className="flex h-[720px] w-[1000px] flex-col">
+          <SapViewPanelHost
+            environmentId={envId}
+            onOpenFile={vi.fn()}
+            projectId={projectId}
+            surfaceId="sap-view:history:CLAS:ZCL_EXCEL"
+            threadRef={threadRef}
+            visible
+            workspaceRoot="/tmp/wt-dx"
+          />
+        </div>,
+      );
+
+      await vi.waitFor(() => {
+        expect(observedCallbacks.length).toBeGreaterThan(0);
+        expect(screen.container.querySelector(".flex-row")).not.toBeNull();
+      });
+
+      const historyObserverCb = observedCallbacks[observedCallbacks.length - 1]!;
+      const beforeRafCount = queuedRafs.size;
+
+      // Deliver a narrow ResizeObserver notification: must NOT mutate layout synchronously
+      historyObserverCb(
+        [{ contentRect: { width: 520 } } as unknown as ResizeObserverEntry],
+        {} as ResizeObserver,
+      );
+
+      expect(queuedRafs.size).toBeGreaterThan(beforeRafCount);
+      expect(screen.container.querySelector(".flex-row")).not.toBeNull();
+
+      // Flush scheduled rAF callbacks -> layout switches to narrow stacked mode cleanly
+      const pending = Array.from(queuedRafs.values());
+      queuedRafs.clear();
+      for (const cb of pending) {
+        cb(16);
+      }
+
+      await vi.waitFor(() => {
+        expect(screen.container.querySelector(".flex-row")).toBeNull();
+      });
+      expect(windowErrors.filter((msg) => msg.includes("ResizeObserver"))).toEqual([]);
+    } finally {
+      globalThis.ResizeObserver = OriginalResizeObserver;
+      globalThis.requestAnimationFrame = originalRaf;
+      globalThis.cancelAnimationFrame = originalCancelRaf;
+      window.removeEventListener("error", onError);
+    }
   });
 });
