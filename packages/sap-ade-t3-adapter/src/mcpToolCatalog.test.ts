@@ -6,6 +6,8 @@ import {
   SAP_ADE_AGENT_TOOLS,
   SAP_ADE_MCP_ROLE_PROFILES,
   SAP_ADE_MCP_ROLE_PROFILE_TOOLS,
+  SAP_ADE_PASSTHROUGH_TOOLS,
+  SAP_ADE_PASSTHROUGH_TOOL_ANNOTATIONS,
   filterSapAdeAgentTools,
   filterSapAdeAgentToolsForCatalog,
   isSapAdeToolAllowedInCatalog,
@@ -187,7 +189,113 @@ describe("SAP ADE fallback MCP tool catalog", () => {
       ...SAP_ADE_MCP_ROLE_PROFILE_TOOLS["abap-author"],
       ...SAP_ADE_MCP_ROLE_PROFILE_TOOLS["cts-ops"],
     ]);
-    expect([...union].sort()).toEqual(SAP_ADE_AGENT_TOOLS.map((entry) => entry.name).sort());
+    expect([...union].sort()).toEqual(
+      [...SAP_ADE_AGENT_TOOLS.map((entry) => entry.name), ...SAP_ADE_PASSTHROUGH_TOOLS].sort(),
+    );
+    expect([...SAP_ADE_MCP_ROLE_PROFILE_TOOLS.full].sort()).toEqual([...union].sort());
+  });
+
+  it("classifies the 20 dynamic passthrough tools across all four MCP role profiles", () => {
+    expect(SAP_ADE_PASSTHROUGH_TOOLS).toHaveLength(20);
+    expect(new Set(SAP_ADE_PASSTHROUGH_TOOLS).size).toBe(20);
+
+    const passthroughDefinitions: ReadonlyArray<SapAdeAgentToolDefinition> = Object.entries(
+      SAP_ADE_PASSTHROUGH_TOOL_ANNOTATIONS,
+    ).map(([name, annotations]) => ({
+      name,
+      description: `Dynamic passthrough tool ${name}`,
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      annotations,
+    }));
+    const fullDynamicCatalog = [...SAP_ADE_AGENT_TOOLS, ...passthroughDefinitions];
+
+    // full: 26 static + 20 passthrough = 46
+    expect(filterSapAdeAgentToolsForCatalog(fullDynamicCatalog, "full")).toHaveLength(46);
+
+    // read-only: 18 static read-only + 18 passthrough read-only = 36 (no sap_call_abap / sap_execute_function_module)
+    const readOnlyList = filterSapAdeAgentToolsForCatalog(fullDynamicCatalog, "read-only");
+    expect(readOnlyList).toHaveLength(36);
+    const readOnlyNames = new Set(readOnlyList.map((entry) => entry.name));
+    expect(readOnlyNames.has("sap_list_dumps")).toBe(true);
+    expect(readOnlyNames.has("sap_get_rfc_interface")).toBe(true);
+    expect(readOnlyNames.has("sap_get_method_interface")).toBe(true);
+    expect(readOnlyNames.has("sap_execute_function_module")).toBe(false);
+    expect(readOnlyNames.has("sap_call_abap")).toBe(false);
+
+    // abap-author: 19 static + 20 passthrough = 39
+    const authorList = filterSapAdeAgentToolsForCatalog(fullDynamicCatalog, "abap-author");
+    expect(authorList).toHaveLength(39);
+    const authorNames = new Set(authorList.map((entry) => entry.name));
+    for (const name of SAP_ADE_PASSTHROUGH_TOOLS) {
+      expect(authorNames.has(name), `abap-author should include ${name}`).toBe(true);
+    }
+
+    // cts-ops: 12 static + 4 landscape/version passthrough = 16
+    const ctsList = filterSapAdeAgentToolsForCatalog(fullDynamicCatalog, "cts-ops");
+    expect(ctsList).toHaveLength(16);
+    const ctsNames = new Set(ctsList.map((entry) => entry.name));
+    for (const allowedCtsPassthrough of [
+      "sap_system_info",
+      "sap_transport_import_history",
+      "sap_get_object_versions",
+      "sap_get_object_diff",
+    ]) {
+      expect(ctsNames.has(allowedCtsPassthrough)).toBe(true);
+    }
+    expect(ctsNames.has("sap_list_dumps")).toBe(false);
+    expect(ctsNames.has("sap_execute_function_module")).toBe(false);
+    expect(ctsNames.has("sap_call_abap")).toBe(false);
+
+    // Startup initialize.mcpTools only contains the 26 static baseline tools.
+    // Passthrough tools allowed by the active profile must still pass isSapAdeToolAllowedInCatalog.
+    expect(isSapAdeToolAllowedInCatalog("sap_list_dumps", SAP_ADE_AGENT_TOOLS, "full")).toBe(true);
+    expect(isSapAdeToolAllowedInCatalog("sap_call_abap", SAP_ADE_AGENT_TOOLS, "full")).toBe(true);
+    expect(isSapAdeToolAllowedInCatalog("sap_list_dumps", SAP_ADE_AGENT_TOOLS, "read-only")).toBe(
+      true,
+    );
+    expect(
+      isSapAdeToolAllowedInCatalog("sap_get_rfc_interface", SAP_ADE_AGENT_TOOLS, "read-only"),
+    ).toBe(true);
+    expect(isSapAdeToolAllowedInCatalog("sap_call_abap", SAP_ADE_AGENT_TOOLS, "read-only")).toBe(
+      false,
+    );
+    expect(
+      isSapAdeToolAllowedInCatalog("sap_execute_function_module", SAP_ADE_AGENT_TOOLS, "read-only"),
+    ).toBe(false);
+    expect(isSapAdeToolAllowedInCatalog("sap_list_dumps", SAP_ADE_AGENT_TOOLS, "abap-author")).toBe(
+      true,
+    );
+    expect(isSapAdeToolAllowedInCatalog("sap_call_abap", SAP_ADE_AGENT_TOOLS, "abap-author")).toBe(
+      true,
+    );
+    expect(
+      isSapAdeToolAllowedInCatalog(
+        "sap_execute_function_module",
+        SAP_ADE_AGENT_TOOLS,
+        "abap-author",
+      ),
+    ).toBe(true);
+    expect(
+      isSapAdeToolAllowedInCatalog("sap_transport_import_history", SAP_ADE_AGENT_TOOLS, "cts-ops"),
+    ).toBe(true);
+    expect(isSapAdeToolAllowedInCatalog("sap_system_info", SAP_ADE_AGENT_TOOLS, "cts-ops")).toBe(
+      true,
+    );
+    expect(
+      isSapAdeToolAllowedInCatalog("sap_get_object_versions", SAP_ADE_AGENT_TOOLS, "cts-ops"),
+    ).toBe(true);
+    expect(
+      isSapAdeToolAllowedInCatalog("sap_get_object_diff", SAP_ADE_AGENT_TOOLS, "cts-ops"),
+    ).toBe(true);
+    expect(isSapAdeToolAllowedInCatalog("sap_list_dumps", SAP_ADE_AGENT_TOOLS, "cts-ops")).toBe(
+      false,
+    );
+    expect(isSapAdeToolAllowedInCatalog("sap_call_abap", SAP_ADE_AGENT_TOOLS, "cts-ops")).toBe(
+      false,
+    );
+    expect(
+      isSapAdeToolAllowedInCatalog("sap_execute_function_module", SAP_ADE_AGENT_TOOLS, "cts-ops"),
+    ).toBe(false);
   });
 
   it("parses and validates role profile names fail-closed", () => {

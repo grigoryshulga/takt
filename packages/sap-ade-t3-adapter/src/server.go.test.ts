@@ -30,6 +30,11 @@ import {
   registerActiveSapAdeMcpBridge,
   setSapAdeMcpEnabled,
 } from "./mcpSeam.ts";
+import {
+  SAP_ADE_AGENT_TOOLS,
+  SAP_ADE_PASSTHROUGH_TOOLS,
+  SAP_ADE_PASSTHROUGH_TOOL_ANNOTATIONS,
+} from "./mcpToolCatalog.ts";
 import { canonicalWorkspacePath, workspaceIdForPath } from "./ports/workspaceT3.ts";
 import {
   makeSapAdeHttpLayer,
@@ -79,6 +84,8 @@ const dynamicTools = [
     annotations: { readOnlyHint: false, destructiveHint: false },
   },
 ];
+const initMcpTools = __MOCK_GO_INIT_MCP_TOOLS__;
+const listMcpTools = __MOCK_GO_LIST_MCP_TOOLS__;
 
 const send = (obj) => {
   process.stdout.write(JSON.stringify(obj) + "\\n");
@@ -368,7 +375,7 @@ const handleMcpRequest = (params) => {
       response: {
         jsonrpc: "2.0",
         id: message.id,
-        result: { tools: dynamicTools },
+        result: { tools: listMcpTools },
       },
     };
   }
@@ -428,7 +435,7 @@ rl.on("line", (line) => {
           { method: "sap.test.oversizedResponse", access: "read-only", stateful: false },
           { method: "sap.test.getState", access: "read-only", stateful: false },
         ],
-        mcpTools: dynamicTools,
+        mcpTools: initMcpTools,
       },
     });
     return;
@@ -476,9 +483,22 @@ const makeRoot = (): string => {
   return directory;
 };
 
-const writeMockDaemon = (directory: string): SapAdeGoHostLaunchOverride => {
+const writeMockDaemon = (
+  directory: string,
+  mcpOverride?: {
+    readonly initTools?: ReadonlyArray<unknown>;
+    readonly listTools?: ReadonlyArray<unknown>;
+  },
+): SapAdeGoHostLaunchOverride => {
   const scriptPath = NodePath.join(directory, "mock-go-host.mjs");
-  NodeFS.writeFileSync(scriptPath, MOCK_GO_DAEMON_SOURCE, "utf8");
+  const source = MOCK_GO_DAEMON_SOURCE.replace(
+    "__MOCK_GO_INIT_MCP_TOOLS__",
+    mcpOverride?.initTools === undefined ? "dynamicTools" : JSON.stringify(mcpOverride.initTools),
+  ).replace(
+    "__MOCK_GO_LIST_MCP_TOOLS__",
+    mcpOverride?.listTools === undefined ? "dynamicTools" : JSON.stringify(mcpOverride.listTools),
+  );
+  NodeFS.writeFileSync(scriptPath, source, "utf8");
   return {
     executable: process.execPath,
     args: [scriptPath],
@@ -928,6 +948,147 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
       mcpRequest(token, projectRoot, { jsonrpc: "2.0", method: "notifications/initialized" }),
     );
     expect(notificationRes.status).toBe(202);
+  });
+
+  it("enforces all 4 role profiles for dynamic passthrough tools when Go initialize.mcpTools only reports the 26 static tools", async () => {
+    const projectRoot = makeRoot();
+    const passthroughTools = SAP_ADE_PASSTHROUGH_TOOLS.map((name) => ({
+      name,
+      description: `Dynamic passthrough tool ${name}`,
+      inputSchema: { type: "object", properties: {} },
+      annotations: SAP_ADE_PASSTHROUGH_TOOL_ANNOTATIONS[name],
+    }));
+    const goHost = writeMockDaemon(projectRoot, {
+      initTools: SAP_ADE_AGENT_TOOLS,
+      listTools: [...SAP_ADE_AGENT_TOOLS, ...passthroughTools],
+    });
+    const host = makeHost({ projectRoot });
+    const built = makeGoHandler({
+      host,
+      options: { goHost },
+    });
+    await built.ready();
+
+    const bridge = getActiveSapAdeMcpBridge();
+    expect(bridge).toBeDefined();
+    const token = bridge?.token ?? "";
+
+    const postMcp = async (body: Record<string, unknown>, profile?: string) => {
+      const response = await built.handler(
+        mcpRequest(
+          token,
+          projectRoot,
+          body,
+          profile === undefined ? {} : { "x-sap-ade-mcp-profile": profile },
+        ),
+      );
+      expect(response.status).toBe(200);
+      return (await response.json()) as {
+        readonly result?: {
+          readonly tools?: ReadonlyArray<{ readonly name: string }>;
+          readonly content?: ReadonlyArray<{ readonly text: string }>;
+        };
+        readonly error?: { readonly code?: number; readonly message?: string };
+      };
+    };
+
+    // tools/list filtering across full, read-only, abap-author, cts-ops
+    const fullList = await postMcp({ jsonrpc: "2.0", id: 1, method: "tools/list" }, "full");
+    expect(fullList.result?.tools).toHaveLength(46);
+
+    const readOnlyList = await postMcp(
+      { jsonrpc: "2.0", id: 2, method: "tools/list" },
+      "read-only",
+    );
+    const readOnlyNames = new Set(readOnlyList.result?.tools?.map((entry) => entry.name) ?? []);
+    expect(readOnlyNames.size).toBe(36);
+    expect(readOnlyNames.has("sap_list_dumps")).toBe(true);
+    expect(readOnlyNames.has("sap_call_abap")).toBe(false);
+    expect(readOnlyNames.has("sap_execute_function_module")).toBe(false);
+
+    const authorList = await postMcp(
+      { jsonrpc: "2.0", id: 3, method: "tools/list" },
+      "abap-author",
+    );
+    expect(authorList.result?.tools).toHaveLength(39);
+
+    const ctsList = await postMcp({ jsonrpc: "2.0", id: 4, method: "tools/list" }, "cts-ops");
+    const ctsNames = new Set(ctsList.result?.tools?.map((entry) => entry.name) ?? []);
+    expect(ctsNames.size).toBe(16);
+    expect(ctsNames.has("sap_system_info")).toBe(true);
+    expect(ctsNames.has("sap_transport_import_history")).toBe(true);
+    expect(ctsNames.has("sap_get_object_versions")).toBe(true);
+    expect(ctsNames.has("sap_get_object_diff")).toBe(true);
+    expect(ctsNames.has("sap_list_dumps")).toBe(false);
+    expect(ctsNames.has("sap_call_abap")).toBe(false);
+    expect(ctsNames.has("sap_execute_function_module")).toBe(false);
+
+    // Allowed passthrough tools/call forwards to Go sidecar with roleProfile
+    const readOnlyDumps = await postMcp(
+      {
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: { name: "sap_list_dumps", arguments: {} },
+      },
+      "read-only",
+    );
+    expect(JSON.parse(readOnlyDumps.result?.content?.[0]?.text ?? "{}")).toMatchObject({
+      ok: true,
+      tool: "sap_list_dumps",
+      identity: { roleProfile: "read-only" },
+    });
+
+    const authorCallAbap = await postMcp(
+      {
+        jsonrpc: "2.0",
+        id: 6,
+        method: "tools/call",
+        params: { name: "sap_call_abap", arguments: {} },
+      },
+      "abap-author",
+    );
+    expect(JSON.parse(authorCallAbap.result?.content?.[0]?.text ?? "{}")).toMatchObject({
+      ok: true,
+      tool: "sap_call_abap",
+      identity: { roleProfile: "abap-author" },
+    });
+
+    const ctsImportHistory = await postMcp(
+      {
+        jsonrpc: "2.0",
+        id: 7,
+        method: "tools/call",
+        params: { name: "sap_transport_import_history", arguments: {} },
+      },
+      "cts-ops",
+    );
+    expect(JSON.parse(ctsImportHistory.result?.content?.[0]?.text ?? "{}")).toMatchObject({
+      ok: true,
+      tool: "sap_transport_import_history",
+      identity: { roleProfile: "cts-ops" },
+    });
+
+    // Disallowed passthrough tools/call is rejected before reaching Go sidecar
+    for (const [profile, toolName] of [
+      ["read-only", "sap_call_abap"],
+      ["read-only", "sap_execute_function_module"],
+      ["cts-ops", "sap_call_abap"],
+      ["cts-ops", "sap_execute_function_module"],
+      ["cts-ops", "sap_list_dumps"],
+    ] as const) {
+      const denied = await postMcp(
+        {
+          jsonrpc: "2.0",
+          id: 8,
+          method: "tools/call",
+          params: { name: toolName, arguments: {} },
+        },
+        profile,
+      );
+      expect(denied.error?.code, `${profile} should block ${toolName}`).toBe(-32602);
+      expect(denied.error?.message).toContain(toolName);
+    }
   });
 
   it("forwards host workspace.changed and workspace.removed events to the Go daemon", async () => {

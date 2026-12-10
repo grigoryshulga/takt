@@ -493,11 +493,61 @@ const isReadOnlyTool = (entry: SapAdeAgentToolDefinition): boolean =>
   entry.annotations !== null &&
   (entry.annotations as { readonly readOnlyHint?: unknown }).readOnlyHint === true;
 
+/**
+ * Dynamic MCP passthrough tool annotations; kept separate from the 26 static baseline tools
+ * because startup `initialize.mcpTools` omits per-worktree passthrough tools.
+ */
+export const SAP_ADE_PASSTHROUGH_TOOL_ANNOTATIONS: Readonly<
+  Record<string, { readonly readOnlyHint: boolean; readonly destructiveHint: boolean }>
+> = Object.freeze({
+  // 1. Diagnostics & system
+  sap_list_dumps: { readOnlyHint: true, destructiveHint: false },
+  sap_read_dump: { readOnlyHint: true, destructiveHint: false },
+  sap_system_info: { readOnlyHint: true, destructiveHint: false },
+  // 2. Enhancements & BAdI
+  sap_search_enhancements: { readOnlyHint: true, destructiveHint: false },
+  sap_read_enhancement_spot: { readOnlyHint: true, destructiveHint: false },
+  sap_read_enhancement_implementation: { readOnlyHint: true, destructiveHint: false },
+  sap_get_object_enhancements: { readOnlyHint: true, destructiveHint: false },
+  // 3. Change documents, long texts & authorizations
+  sap_read_change_documents: { readOnlyHint: true, destructiveHint: false },
+  sap_read_long_text: { readOnlyHint: true, destructiveHint: false },
+  sap_search_long_texts: { readOnlyHint: true, destructiveHint: false },
+  sap_read_role: { readOnlyHint: true, destructiveHint: false },
+  sap_search_roles: { readOnlyHint: true, destructiveHint: false },
+  sap_list_user_roles: { readOnlyHint: true, destructiveHint: false },
+  // 4. Landscape & version history
+  sap_transport_import_history: { readOnlyHint: true, destructiveHint: false },
+  sap_get_object_versions: { readOnlyHint: true, destructiveHint: false },
+  sap_get_object_diff: { readOnlyHint: true, destructiveHint: false },
+  // 5. Dynamic sandbox (FunctionExecuteTools)
+  sap_get_rfc_interface: { readOnlyHint: true, destructiveHint: false },
+  sap_get_method_interface: { readOnlyHint: true, destructiveHint: false },
+  sap_execute_function_module: { readOnlyHint: false, destructiveHint: false },
+  sap_call_abap: { readOnlyHint: false, destructiveHint: false },
+});
+
+export const SAP_ADE_PASSTHROUGH_TOOLS: ReadonlyArray<string> = Object.freeze(
+  Object.keys(SAP_ADE_PASSTHROUGH_TOOL_ANNOTATIONS),
+);
+
+const getPassthroughToolAnnotations = (
+  toolName: string,
+): { readonly readOnlyHint: boolean; readonly destructiveHint: boolean } | undefined =>
+  Object.hasOwn(SAP_ADE_PASSTHROUGH_TOOL_ANNOTATIONS, toolName)
+    ? SAP_ADE_PASSTHROUGH_TOOL_ANNOTATIONS[toolName]
+    : undefined;
+
 export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
   Record<SapAdeMcpRoleProfile, ReadonlySet<string>>
 > = Object.freeze({
-  full: new Set(SAP_ADE_AGENT_TOOLS.map((entry) => entry.name)),
-  "read-only": new Set(SAP_ADE_AGENT_TOOLS.filter(isReadOnlyTool).map((entry) => entry.name)),
+  full: new Set([...SAP_ADE_AGENT_TOOLS.map((entry) => entry.name), ...SAP_ADE_PASSTHROUGH_TOOLS]),
+  "read-only": new Set([
+    ...SAP_ADE_AGENT_TOOLS.filter(isReadOnlyTool).map((entry) => entry.name),
+    ...SAP_ADE_PASSTHROUGH_TOOLS.filter(
+      (name) => SAP_ADE_PASSTHROUGH_TOOL_ANNOTATIONS[name]?.readOnlyHint === true,
+    ),
+  ]),
   "abap-author": new Set([
     "sap_task_context",
     "sap_search",
@@ -518,6 +568,7 @@ export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
     "sap_propose_local_changes",
     "sap_format",
     "sap_read_message_class",
+    ...SAP_ADE_PASSTHROUGH_TOOLS,
   ]),
   "cts-ops": new Set([
     "sap_task_context",
@@ -532,6 +583,10 @@ export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
     "sap_operation_status",
     "sap_table_definition",
     "sap_propose_publish_batch",
+    "sap_system_info",
+    "sap_transport_import_history",
+    "sap_get_object_versions",
+    "sap_get_object_diff",
   ]),
 });
 
@@ -590,18 +645,28 @@ export const isSapAdeToolAllowedInCatalog = (
   tools: ReadonlyArray<SapAdeAgentToolDefinition>,
   profile: SapAdeMcpRoleProfile = DEFAULT_SAP_ADE_MCP_ROLE_PROFILE,
 ): boolean => {
+  const passthrough = getPassthroughToolAnnotations(toolName);
   if (profile === "full") {
-    return tools.length === 0 ? true : tools.some((entry) => entry.name === toolName);
+    if (tools.length === 0) return true;
+    return tools.some((entry) => entry.name === toolName) || passthrough !== undefined;
   }
   if (profile === "read-only") {
     if (tools.length === 0) {
       return isSapAdeToolAllowedInProfile(toolName, "read-only");
     }
     const entry = tools.find((candidate) => candidate.name === toolName);
-    return entry !== undefined && isReadOnlyTool(entry);
+    if (entry !== undefined) {
+      return isReadOnlyTool(entry);
+    }
+    return (
+      passthrough !== undefined &&
+      passthrough.readOnlyHint === true &&
+      SAP_ADE_MCP_ROLE_PROFILE_TOOLS["read-only"].has(toolName)
+    );
   }
   if (!SAP_ADE_MCP_ROLE_PROFILE_TOOLS[profile].has(toolName)) {
     return false;
   }
-  return tools.length === 0 ? true : tools.some((entry) => entry.name === toolName);
+  if (tools.length === 0) return true;
+  return tools.some((entry) => entry.name === toolName) || passthrough !== undefined;
 };
