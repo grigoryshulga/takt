@@ -1,6 +1,10 @@
 import "./styles/sap-ade.css";
 
-export { SapRightPanel, type SapRightPanelProps } from "./shell/SapRightPanel";
+export {
+  applySapViewOpenedEvent,
+  SapRightPanel,
+  type SapRightPanelProps,
+} from "./shell/SapRightPanel";
 export { SapViewSurfacePane, type SapViewSurfacePaneProps } from "./shell/SapViewSurfacePane";
 
 export { SapTabButton, type SapTabButtonProps } from "./shell/SapTabButton";
