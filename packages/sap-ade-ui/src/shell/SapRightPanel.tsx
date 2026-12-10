@@ -24,16 +24,14 @@ import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
-import { SapModal } from "../core/ui/SapModal";
 import { SapTabs } from "../core/ui/SapTabs";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { SapDiffPane } from "../diff/index";
-import { SapInspectorPane } from "../inspector/index";
 import { SapOperationsPane } from "../operations/index";
-import { ObjectHistoryPane, SapRepositoryPane } from "../repository/index";
-import { SapTablePane } from "../table/index";
+import { SapRepositoryPane } from "../repository/index";
 import { SapWorktreePane } from "../worktree/index";
+import { SapViewSurfacePane } from "./SapViewSurfacePane";
 import { useSapClient } from "./useSapClient";
 
 interface SurfaceTab {
@@ -46,19 +44,6 @@ const surfaceTabs: readonly SurfaceTab[] = [
   { id: "repository", label: "Репозиторий" },
 ];
 
-function inspectorKindLabel(kind: InspectorViewDocument["viewKind"]): string {
-  switch (kind) {
-    case "class":
-      return "Класс / интерфейс";
-    case "whereUsed":
-      return "Где используется";
-    case "unit":
-      return "ABAP Unit";
-    case "fm":
-      return "Функциональный модуль";
-  }
-}
-
 export interface SapRightPanelProps {
   /** Canonical workspace id, for example `${environmentId}:${workspaceRoot}`; null when no worktree is open. */
   readonly workspaceId: string | null;
@@ -67,6 +52,8 @@ export interface SapRightPanelProps {
   readonly threadId?: string | undefined;
   readonly connection: SapConnectionConfig;
   readonly visible: boolean;
+  /** True when the host opens dedicated `sap-view:*` right-panel tabs for openViews entries. */
+  readonly hostHandlesViews?: boolean | undefined;
   readonly onOpenLocalFile?:
     | ((relativePath: string, line?: number | undefined) => void)
     | undefined;
@@ -89,6 +76,7 @@ export function SapRightPanel({
   threadId,
   connection,
   visible,
+  hostHandlesViews = false,
   onOpenLocalFile,
   onOpenFile,
   onNavigateSettings,
@@ -418,8 +406,10 @@ export function SapRightPanel({
 
   const workspace = slice?.workspace ?? null;
   const attachable = slice?.attachable ?? null;
-  const activeInspector = slice?.activeInspector ?? null;
-  const activeTable = slice?.activeTable ?? null;
+  const fallbackView =
+    !hostHandlesViews && slice?.lastOpenedViewKey
+      ? (slice.openViews[slice.lastOpenedViewKey] ?? null)
+      : null;
   const tabs = surfaceTabs.map((tab) => ({
     id: tab.id,
     label: tab.label,
@@ -428,20 +418,6 @@ export function SapRightPanel({
       : {}),
   }));
   const activeTopTab = surface === "worktree" || surface === "repository" ? surface : "";
-  const inspectorTitle =
-    activeInspector?.objectName?.trim() || activeInspector?.functionName?.trim() || "Инспектор SAP";
-  const inspectorSubtitle = activeInspector
-    ? [activeInspector.objectType, inspectorKindLabel(activeInspector.viewKind)]
-        .filter(Boolean)
-        .join(" · ") || undefined
-    : undefined;
-  const tableTitle = activeTable?.title?.trim() || activeTable?.tableName?.trim() || "Таблица SAP";
-  const tableSubtitle = activeTable
-    ? activeTable.description?.trim() ||
-      (activeTable.title && activeTable.tableName && activeTable.title !== activeTable.tableName
-        ? activeTable.tableName
-        : undefined)
-    : undefined;
 
   const activeBridgeHealth = healthKey && bridgeHealth.key === healthKey ? bridgeHealth : null;
   const effectiveHealth: "checking" | "ok" | "degraded" | "error" = slice?.contextError
@@ -603,17 +579,6 @@ export function SapRightPanel({
             visible={visible}
             workspaceId={workspaceId}
           />
-        ) : surface === "history" ? (
-          <ObjectHistoryPane
-            backLabel={backLabel ?? undefined}
-            client={client}
-            key={workspaceId}
-            nav={nav}
-            onBack={() => useSapStore.getState().goBack(workspaceId)}
-            profile={workspace?.profile}
-            target={slice?.historyTarget ?? null}
-            workspaceId={workspaceId}
-          />
         ) : surface === "operations" ? (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             <div
@@ -656,48 +621,18 @@ export function SapRightPanel({
             workspaceId={workspaceId}
           />
         ) : null}
+        {fallbackView ? (
+          <SapViewSurfacePane
+            client={client}
+            nav={nav}
+            view={fallbackView}
+            viewKey={fallbackView.viewKey}
+            visible={visible}
+            workspace={workspace}
+            workspaceId={workspaceId}
+          />
+        ) : null}
       </div>
-
-      <SapModal
-        flushBody
-        maxWidth="2xl"
-        onOpenChange={(open) => {
-          if (!open) useSapStore.getState().closeInspector(workspaceId);
-        }}
-        open={activeInspector !== null}
-        subtitle={inspectorSubtitle}
-        title={inspectorTitle}
-      >
-        <SapInspectorPane
-          client={client}
-          document={activeInspector}
-          key={workspaceId}
-          nav={nav}
-          visible={visible && activeInspector !== null}
-          workspaceId={workspaceId}
-        />
-      </SapModal>
-
-      <SapModal
-        flushBody
-        maxWidth="2xl"
-        onOpenChange={(open) => {
-          if (!open) useSapStore.getState().closeTable(workspaceId);
-        }}
-        open={activeTable !== null}
-        subtitle={tableSubtitle}
-        title={tableTitle}
-      >
-        <SapTablePane
-          client={client}
-          document={activeTable}
-          key={workspaceId}
-          nav={nav}
-          visible={visible && activeTable !== null}
-          workspace={workspace}
-          workspaceId={workspaceId}
-        />
-      </SapModal>
     </div>
   );
 }

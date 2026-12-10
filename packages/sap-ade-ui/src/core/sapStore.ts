@@ -14,8 +14,15 @@ import type {
   Workspace,
 } from "./models";
 import { readAutoNotifyChatPreference, writeAutoNotifyChatPreference } from "./chatBridge";
-import { targetTone } from "./models";
+import { normalizeInspectorDocument, normalizeTableDocument, targetTone } from "./models";
 import type { SapContextRequest, SapContextResult } from "./sapRpcTypes";
+import {
+  describeHistoryView,
+  describeInspectorView,
+  describeTableView,
+  type SapOpenViewInput,
+  type SapOpenedView,
+} from "./sapViews";
 
 export type SapSurfaceMode =
   | "worktree"
@@ -158,9 +165,8 @@ export interface WorkspaceSapSlice {
   readonly settledApprovalIds: readonly string[];
   readonly activeDiff: DiffSnapshotPayload | null;
   readonly diffFallback: SapDiffFallback | null;
-  readonly activeInspector: InspectorViewDocument | null;
-  readonly activeTable: TableViewDocument | null;
-  readonly historyTarget: { readonly type: string; readonly name: string } | null;
+  readonly openViews: Readonly<Record<string, SapOpenedView>>;
+  readonly lastOpenedViewKey: string | null;
   readonly taskCloseMode: "close" | "history" | null;
 }
 
@@ -213,15 +219,26 @@ export interface SapStoreState {
   openDiff(workspaceId: string, payload: DiffSnapshotPayload): void;
   openDiffFallback(workspaceId: string, fallback: SapDiffFallback): void;
   clearDiff(workspaceId: string): void;
-  openInspector(workspaceId: string, document: InspectorViewDocument): void;
-  closeInspector(workspaceId: string): void;
-  openTable(workspaceId: string, document: TableViewDocument): void;
-  closeTable(workspaceId: string): void;
+  openSapView(
+    workspaceId: string,
+    input: SapOpenViewInput,
+    opts?: { readonly silent?: boolean | undefined },
+  ): SapOpenedView | null;
+  closeSapView(workspaceId: string, viewKey: string): void;
+  closeAllSapViews(workspaceId: string): void;
+  subscribeViewOpen(
+    listener: (event: { readonly workspaceId: string; readonly view: SapOpenedView }) => void,
+  ): () => void;
+  openInspector(workspaceId: string, document: InspectorViewDocument): SapOpenedView | null;
+  closeInspector(workspaceId: string, viewKey?: string | undefined): void;
+  openTable(workspaceId: string, document: TableViewDocument): SapOpenedView | null;
+  closeTable(workspaceId: string, viewKey?: string | undefined): void;
   goBack(workspaceId: string): void;
   setHistoryTarget(
     workspaceId: string,
     target: { readonly type: string; readonly name: string } | null,
-  ): void;
+    profileId?: string | null | undefined,
+  ): SapOpenedView | null;
   setTaskCloseMode(workspaceId: string, mode: "close" | "history" | null): void;
   patchRepositoryState(
     workspaceId: string,
@@ -286,9 +303,8 @@ function emptySlice(workspaceId: string): WorkspaceSapSlice {
     settledApprovalIds: [],
     activeDiff: null,
     diffFallback: null,
-    activeInspector: null,
-    activeTable: null,
-    historyTarget: null,
+    openViews: {},
+    lastOpenedViewKey: null,
     taskCloseMode: null,
   };
 }
@@ -545,6 +561,9 @@ function sameWorkspaceRoute(
 
 export function createSapStore() {
   const channelControllers = new Map<string, AbortController>();
+  const viewOpenListeners = new Set<
+    (event: { readonly workspaceId: string; readonly view: SapOpenedView }) => void
+  >();
   const abortWorkspaceChannels = (workspaceId: string): void => {
     const prefix = `${workspaceId}::`;
     for (const [key, controller] of channelControllers) {
@@ -567,6 +586,44 @@ export function createSapStore() {
         if (next === slice) return state;
         return { ...state, byWorkspaceId: { ...state.byWorkspaceId, [workspaceId]: next } };
       });
+    };
+
+    const ensureAndUpdateSlice = (
+      workspaceId: string,
+      update: (slice: WorkspaceSapSlice) => WorkspaceSapSlice,
+    ): void => {
+      set((state) => {
+        const slice = state.byWorkspaceId[workspaceId] ?? emptySlice(workspaceId);
+        const next = update(slice);
+        if (next === state.byWorkspaceId[workspaceId]) return state;
+        return { ...state, byWorkspaceId: { ...state.byWorkspaceId, [workspaceId]: next } };
+      });
+    };
+
+    const removeViewsMatching = (
+      slice: WorkspaceSapSlice,
+      shouldRemove: (key: string, view: SapOpenedView) => boolean,
+    ): WorkspaceSapSlice => {
+      let changed = false;
+      const nextViews: Record<string, SapOpenedView> = {};
+      for (const [key, view] of Object.entries(slice.openViews)) {
+        if (shouldRemove(key, view)) {
+          changed = true;
+        } else {
+          nextViews[key] = view;
+        }
+      }
+      if (!changed) return slice;
+      const remainingKeys = Object.keys(nextViews);
+      const nextLastKey =
+        slice.lastOpenedViewKey && nextViews[slice.lastOpenedViewKey]
+          ? slice.lastOpenedViewKey
+          : (remainingKeys[remainingKeys.length - 1] ?? null);
+      return {
+        ...slice,
+        openViews: nextViews,
+        lastOpenedViewKey: nextLastKey,
+      };
     };
 
     return {
@@ -794,39 +851,187 @@ export function createSapStore() {
         }));
       },
 
-      openInspector(workspaceId, document) {
-        updateSlice(workspaceId, (slice) => ({
-          ...slice,
-          activeInspector: document,
-        }));
+      openSapView(workspaceId, input, opts) {
+        if (!workspaceId) return null;
+        let openedView: SapOpenedView | null = null;
+        ensureAndUpdateSlice(workspaceId, (slice) => {
+          if (input.kind === "inspector") {
+            const normalized = normalizeInspectorDocument(input.document);
+            const descriptor = describeInspectorView(normalized);
+            if (!descriptor) return slice;
+            const canonicalDoc: InspectorViewDocument = {
+              ...normalized,
+              ...(descriptor.kind === "fm"
+                ? { objectType: "FUNC", functionName: descriptor.functionName }
+                : descriptor.kind === "whereUsed"
+                  ? {
+                      ...(descriptor.objectType ? { objectType: descriptor.objectType } : {}),
+                      objectName: descriptor.objectName,
+                    }
+                  : {
+                      objectType: descriptor.objectType,
+                      objectName: descriptor.objectName,
+                    }),
+            };
+            const existing = slice.openViews[descriptor.viewKey];
+            const hasPayload =
+              canonicalDoc.overview !== undefined ||
+              canonicalDoc.whereUsed !== undefined ||
+              canonicalDoc.unit !== undefined ||
+              canonicalDoc.diagnostics !== undefined ||
+              canonicalDoc.viewId !== undefined;
+            if (existing?.kind === "inspector") {
+              if (
+                !hasPayload ||
+                JSON.stringify(existing.document) === JSON.stringify(canonicalDoc)
+              ) {
+                openedView = existing;
+                return slice.lastOpenedViewKey === existing.viewKey
+                  ? slice
+                  : { ...slice, lastOpenedViewKey: existing.viewKey };
+              }
+              openedView = {
+                kind: "inspector",
+                viewKey: descriptor.viewKey,
+                title: descriptor.title,
+                document: canonicalDoc,
+                revision: existing.revision + 1,
+              };
+            } else {
+              openedView = {
+                kind: "inspector",
+                viewKey: descriptor.viewKey,
+                title: descriptor.title,
+                document: canonicalDoc,
+                revision: 1,
+              };
+            }
+          } else if (input.kind === "table") {
+            const normalized = normalizeTableDocument(input.document);
+            const descriptor = describeTableView(normalized);
+            if (!descriptor) return slice;
+            const canonicalDoc: TableViewDocument = {
+              ...normalized,
+              tableName: descriptor.tableName,
+            };
+            const existing = slice.openViews[descriptor.viewKey];
+            const hasPayload =
+              canonicalDoc.data !== undefined ||
+              canonicalDoc.definition !== undefined ||
+              canonicalDoc.viewId !== undefined ||
+              canonicalDoc.where !== undefined ||
+              canonicalDoc.mode !== undefined ||
+              canonicalDoc.kind !== undefined;
+            if (existing?.kind === "table") {
+              if (
+                !hasPayload ||
+                JSON.stringify(existing.document) === JSON.stringify(canonicalDoc)
+              ) {
+                openedView = existing;
+                return slice.lastOpenedViewKey === existing.viewKey
+                  ? slice
+                  : { ...slice, lastOpenedViewKey: existing.viewKey };
+              }
+              openedView = {
+                kind: "table",
+                viewKey: descriptor.viewKey,
+                title: descriptor.title,
+                document: canonicalDoc,
+                revision: existing.revision + 1,
+              };
+            } else {
+              openedView = {
+                kind: "table",
+                viewKey: descriptor.viewKey,
+                title: descriptor.title,
+                document: canonicalDoc,
+                revision: 1,
+              };
+            }
+          } else {
+            const descriptor = describeHistoryView(input.target, input.profileId);
+            if (!descriptor || descriptor.kind !== "history") return slice;
+            const existing = slice.openViews[descriptor.viewKey];
+            if (existing?.kind === "history") {
+              openedView = existing;
+              return slice.lastOpenedViewKey === existing.viewKey
+                ? slice
+                : { ...slice, lastOpenedViewKey: existing.viewKey };
+            }
+            openedView = {
+              kind: "history",
+              viewKey: descriptor.viewKey,
+              title: descriptor.title,
+              target: { type: descriptor.objectType, name: descriptor.objectName },
+              ...(descriptor.profileId ? { profileId: descriptor.profileId } : {}),
+              revision: 1,
+            };
+          }
+          return {
+            ...slice,
+            openViews: { ...slice.openViews, [openedView.viewKey]: openedView },
+            lastOpenedViewKey: openedView.viewKey,
+          };
+        });
+        if (openedView && !opts?.silent) {
+          for (const listener of viewOpenListeners) {
+            listener({ workspaceId, view: openedView });
+          }
+        }
+        return openedView;
       },
 
-      closeInspector(workspaceId) {
-        updateSlice(workspaceId, (slice) => ({
-          ...slice,
-          activeInspector: null,
-          ...(slice.activeSurface === "inspector" ? { activeSurface: "worktree" } : {}),
-        }));
+      closeSapView(workspaceId, viewKey) {
+        updateSlice(workspaceId, (slice) => removeViewsMatching(slice, (key) => key === viewKey));
+      },
+
+      closeAllSapViews(workspaceId) {
+        updateSlice(workspaceId, (slice) =>
+          Object.keys(slice.openViews).length === 0 && slice.lastOpenedViewKey === null
+            ? slice
+            : { ...slice, openViews: {}, lastOpenedViewKey: null },
+        );
+      },
+
+      subscribeViewOpen(listener) {
+        viewOpenListeners.add(listener);
+        return () => {
+          viewOpenListeners.delete(listener);
+        };
+      },
+
+      openInspector(workspaceId, document) {
+        return get().openSapView(workspaceId, { kind: "inspector", document });
+      },
+
+      closeInspector(workspaceId, viewKey) {
+        updateSlice(workspaceId, (slice) => {
+          const cleaned = removeViewsMatching(slice, (key, view) =>
+            viewKey ? key === viewKey : view.kind === "inspector",
+          );
+          return cleaned.activeSurface === "inspector"
+            ? { ...cleaned, activeSurface: "worktree" }
+            : cleaned;
+        });
       },
 
       openTable(workspaceId, document) {
-        updateSlice(workspaceId, (slice) => ({
-          ...slice,
-          activeTable: document,
-        }));
+        return get().openSapView(workspaceId, { kind: "table", document });
       },
 
-      closeTable(workspaceId) {
-        updateSlice(workspaceId, (slice) => ({
-          ...slice,
-          activeTable: null,
-          ...(slice.activeSurface === "table" ? { activeSurface: "worktree" } : {}),
-        }));
+      closeTable(workspaceId, viewKey) {
+        updateSlice(workspaceId, (slice) => {
+          const cleaned = removeViewsMatching(slice, (key, view) =>
+            viewKey ? key === viewKey : view.kind === "table",
+          );
+          return cleaned.activeSurface === "table"
+            ? { ...cleaned, activeSurface: "worktree" }
+            : cleaned;
+        });
       },
 
       goBack(workspaceId) {
         updateSlice(workspaceId, (slice) => {
-          const leavingHistory = slice.activeSurface === "history";
           const leavingDiff = slice.activeSurface === "diff";
           const previous = slice.navStack[slice.navStack.length - 1];
           if (!previous) {
@@ -834,7 +1039,6 @@ export function createSapStore() {
               ...slice,
               activeSurface: "worktree",
               navStack: [],
-              historyTarget: null,
               ...(leavingDiff ? { diffFallback: null } : {}),
             };
           }
@@ -845,46 +1049,38 @@ export function createSapStore() {
             worktreeObjectFilter: previous.worktreeObjectFilter,
             worktreeOnlyChanged: previous.worktreeOnlyChanged ?? false,
             navStack: slice.navStack.slice(0, -1),
-            ...(leavingHistory ? { historyTarget: null } : {}),
             ...(leavingDiff ? { diffFallback: null } : {}),
           };
         });
       },
 
-      setHistoryTarget(workspaceId, target) {
+      setHistoryTarget(workspaceId, target, profileId) {
+        if (target !== null) {
+          return get().openSapView(workspaceId, { kind: "history", target, profileId });
+        }
         updateSlice(workspaceId, (slice) => {
-          if (target !== null) {
-            return {
-              ...slice,
-              activeSurface: "history",
-              ...(slice.activeSurface !== "history"
-                ? { navStack: pushNavEntry(slice.navStack, navEntryForSlice(slice)) }
-                : {}),
-              historyTarget: target,
-            };
-          }
-          if (slice.activeSurface === "history") {
-            const previous = slice.navStack[slice.navStack.length - 1];
+          const cleaned = removeViewsMatching(slice, (_key, view) => view.kind === "history");
+          if (cleaned.activeSurface === "history") {
+            const previous = cleaned.navStack[cleaned.navStack.length - 1];
             if (previous) {
               return {
-                ...slice,
+                ...cleaned,
                 activeSurface: previous.surface,
                 worktreeTab: previous.worktreeTab,
                 worktreeObjectFilter: previous.worktreeObjectFilter,
                 worktreeOnlyChanged: previous.worktreeOnlyChanged ?? false,
-                navStack: slice.navStack.slice(0, -1),
-                historyTarget: null,
+                navStack: cleaned.navStack.slice(0, -1),
               };
             }
             return {
-              ...slice,
+              ...cleaned,
               activeSurface: "worktree",
               navStack: [],
-              historyTarget: null,
             };
           }
-          return { ...slice, historyTarget: null };
+          return cleaned;
         });
+        return null;
       },
 
       setTaskCloseMode(workspaceId, mode) {
@@ -1026,8 +1222,8 @@ export function createSapStore() {
                   navStack: [],
                   repositoryState: emptyRepositoryState(),
                   activeDiff: null,
-                  activeInspector: null,
-                  activeTable: null,
+                  openViews: {},
+                  lastOpenedViewKey: null,
                   collisions: [],
                   unresolvedPlans: [],
                   orphanedRecoveryPlans: [],

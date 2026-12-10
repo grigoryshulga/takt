@@ -8,7 +8,7 @@ import "~/index.css";
 import { render } from "../../test/render";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useRightPanelStore } from "../rightPanelStore";
-import { SapRightPanelHost } from "../sapAdePanels";
+import { SapRightPanelHost, SapViewPanelHost } from "../sapAdePanels";
 import { SapMarkdownLinkChip, parseSapUri } from "./sapLinks";
 
 const envId = EnvironmentId.make("env-dx");
@@ -49,6 +49,7 @@ vi.mock(import("../sapAde"), async (original) => ({
   useSapAdeConnection: () => testState.connection,
   readSapWorkspaceId: async () => workspaceId,
   recordSapActiveWorkspace: () => {},
+  retainSapActiveWorkspace: () => () => {},
   notifySap: (notification: unknown) => testState.notifyMock(notification),
 }));
 
@@ -188,6 +189,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     useComposerDraftStore.getState().clearComposerContent(threadRef);
     useSapStore.getState().setAutoNotifyChat(false);
     useSapStore.getState().disposeWorkspace(workspaceId);
+    useRightPanelStore.setState({ byThreadKey: {} });
     testState.notifyMock.mockReset();
     testState.rpcHandler = handler;
     globalThis.WebSocket = SilentWebSocket as unknown as typeof WebSocket;
@@ -219,9 +221,50 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         testState.rpcHandler = null;
         useSapStore.getState().disposeWorkspace(workspaceId);
         useSapStore.getState().setAutoNotifyChat(false);
+        useRightPanelStore.setState({ byThreadKey: {} });
       },
     };
   };
+
+  function SapRightPanelWithViewTabs(props: {
+    readonly onOpenFile: (relativePath: string, line?: number | undefined) => void;
+  }) {
+    const threadState = useRightPanelStore(
+      (state) => state.byThreadKey[`${envId}:${threadRef.threadId}`],
+    );
+    const activeSurfaceId = threadState?.activeSurfaceId ?? "sap";
+    const sapViewSurfaces = (threadState?.surfaces ?? []).filter(
+      (surface): surface is Extract<typeof surface, { kind: "sap-view" }> =>
+        surface.kind === "sap-view",
+    );
+    return (
+      <div className="flex h-[720px] w-[640px] flex-col">
+        <div className="min-h-0 flex-1" hidden={activeSurfaceId !== "sap"}>
+          <SapRightPanelHost
+            environmentId={envId}
+            onOpenFile={props.onOpenFile}
+            projectId={projectId}
+            threadRef={threadRef}
+            visible={activeSurfaceId === "sap"}
+            workspaceRoot="/tmp/wt-dx"
+          />
+        </div>
+        {sapViewSurfaces.map((surface) => (
+          <div className="min-h-0 flex-1" hidden={activeSurfaceId !== surface.id} key={surface.id}>
+            <SapViewPanelHost
+              environmentId={envId}
+              onOpenFile={props.onOpenFile}
+              projectId={projectId}
+              surfaceId={surface.id}
+              threadRef={threadRef}
+              visible={activeSurfaceId === surface.id}
+              workspaceRoot="/tmp/wt-dx"
+            />
+          </div>
+        ))}
+      </div>
+    );
+  }
 
   it("supports Ctrl+F search navigation, j/k hunk stepping, and resets stale status after refresh in Diff SAP", async () => {
     const rpcCalls: string[] = [];
@@ -508,18 +551,11 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     useSapStore.getState().setAutoNotifyChat(true);
 
     await using screen = await render(
-      <div className="h-[720px] w-[640px]">
-        <SapRightPanelHost
-          environmentId={envId}
-          onOpenFile={(path) => {
-            openedFiles.push({ path, line: undefined });
-          }}
-          projectId={projectId}
-          threadRef={threadRef}
-          visible
-          workspaceRoot="/tmp/wt-dx"
-        />
-      </div>,
+      <SapRightPanelWithViewTabs
+        onOpenFile={(path) => {
+          openedFiles.push({ path, line: undefined });
+        }}
+      />,
     );
 
     await vi.waitFor(() => {
@@ -1032,18 +1068,11 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     });
 
     await using screen = await render(
-      <div className="h-[720px] w-[640px]">
-        <SapRightPanelHost
-          environmentId={envId}
-          onOpenFile={(path, line) => {
-            openedFiles.push({ path, line });
-          }}
-          projectId={projectId}
-          threadRef={threadRef}
-          visible
-          workspaceRoot="/tmp/wt-dx"
-        />
-      </div>,
+      <SapRightPanelWithViewTabs
+        onOpenFile={(path, line) => {
+          openedFiles.push({ path, line });
+        }}
+      />,
     );
 
     await vi.waitFor(() => {
@@ -1138,7 +1167,10 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         ),
       ).toBe(true);
     });
-    useSapStore.getState().closeTable(workspaceId);
+    useRightPanelStore.getState().closeSurface(threadRef, "sap-view:table:VBAK");
+    expect(
+      useSapStore.getState().byWorkspaceId[workspaceId]?.openViews["table:VBAK"],
+    ).toBeUndefined();
 
     // Block 5: Where-Used line jump calls openFile with exact line
     useSapStore.getState().openInspector(workspaceId, {
@@ -1168,7 +1200,307 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     await vi.waitFor(() => {
       expect(openedFiles).toContainEqual({ path: "src/zcl_caller.clas.abap", line: 77 });
     });
-    useSapStore.getState().closeInspector(workspaceId);
+    useRightPanelStore.getState().closeSurface(threadRef, "sap-view:whereUsed:CLAS:ZCL_TARGET");
+    expect(
+      useSapStore.getState().byWorkspaceId[workspaceId]?.openViews["whereUsed:CLAS:ZCL_TARGET"],
+    ).toBeUndefined();
+  });
+
+  it("Issue #28: opens Class Overview transitions as peer sap-view tabs, hydrates persisted tabs on reload, and drops broken keys", async () => {
+    const openedFiles: Array<{ path: string; line: number | undefined }> = [];
+    const inspectorRequests: Array<Record<string, unknown>> = [];
+    using _env = createDxTestEnv((method, params) => {
+      if (method === "sap.context") {
+        return {
+          ok: true,
+          data: {
+            workspace: {
+              workspaceId,
+              profile: { id: "dev", label: "DEV", system: "S4D", client: "100" },
+              transports: ["DEVK900123"],
+            },
+            attachable: null,
+            canOperate: true,
+          },
+        };
+      }
+      if (method === "sap.view.openInspector") {
+        const req = (params ?? {}) as Record<string, unknown>;
+        inspectorRequests.push(req);
+        const name = String(req.name ?? "ZCL_ORDER");
+        const kind = String(req.kind ?? "class");
+        const objectType = String(req.objectType ?? "CLAS");
+        if (kind === "whereUsed") {
+          return {
+            ok: true,
+            data: {
+              viewId: `wu-${name}`,
+              document: {
+                kind: "whereUsed",
+                objectType,
+                objectName: name,
+                whereUsed: {
+                  hits: [{ objectType: "PROG", objectName: "ZREP_CALLER" }],
+                },
+              },
+            },
+          };
+        }
+        return {
+          ok: true,
+          data: {
+            viewId: `cls-${name}`,
+            document: {
+              kind: "class",
+              objectType,
+              objectName: name,
+              overview: {
+                objectType,
+                objectName: name,
+                superClass: name === "ZCL_ORDER" ? "ZCL_ORDER_BASE" : undefined,
+                subClasses: name === "ZCL_ORDER" ? ["ZCL_ORDER_EXT"] : [],
+                interfaces: name === "ZCL_ORDER" ? ["ZIF_ORDER_API"] : [],
+                methods: [
+                  {
+                    name: "SAVE",
+                    exposure: "PUBLIC",
+                    description: `Save ${name}`,
+                    declaration: "METHODS save.",
+                  },
+                ],
+              },
+            },
+          },
+        };
+      }
+      if (method === "sap.repository.whereUsed") {
+        return {
+          ok: true,
+          data: { hits: [{ objectType: "PROG", objectName: "ZREP_CALLER" }] },
+        };
+      }
+      if (method === "sap.repository.source") {
+        return { ok: true, data: { code: "METHOD save.\nENDMETHOD." } };
+      }
+      if (method === "sap.repository.versions") {
+        return { ok: true, data: { versions: [] } };
+      }
+      if (
+        method === "sap.openLocal" ||
+        method === "sap.repository.openSource" ||
+        method === "sap.view.openSource"
+      ) {
+        return { ok: true, data: { path: "src/zcl_order.clas.abap" } };
+      }
+      if (method === "sap.table.data") {
+        return { ok: true, data: { data: { fields: [], rows: [] } } };
+      }
+      return defaultRpcData(method);
+    });
+
+    const { SapTabSurfaceIcon } = await import("../sapAde");
+    // Seed a valid persisted sap-view tab AND a malformed sap-view tab to test reload hydration & cleanup
+    const threadKey = `${envId}:${threadRef.threadId}`;
+    useRightPanelStore.setState({
+      byThreadKey: {
+        [threadKey]: {
+          isOpen: true,
+          activeSurfaceId: "sap-view:class:CLAS:ZCL_ORDER",
+          surfaces: [
+            { id: "sap", kind: "sap" },
+            { id: "sap-view:class:CLAS:ZCL_ORDER", kind: "sap-view", title: "ZCL_ORDER" },
+            { id: "sap-view:broken", kind: "sap-view", title: "Broken" },
+          ],
+        },
+      },
+    });
+
+    await using screen = await render(
+      <div>
+        <div data-testid="sap-tab-icons">
+          <SapTabSurfaceIcon environmentId={envId} surface={{ id: "sap", kind: "sap" }} />
+          <SapTabSurfaceIcon
+            environmentId={envId}
+            surface={{ id: "sap-view:class:CLAS:ZCL_ORDER", kind: "sap-view", title: "ZCL_ORDER" }}
+          />
+          <SapTabSurfaceIcon
+            environmentId={envId}
+            surface={{
+              id: "sap-view:class:INTF:ZIF_ORDER_API",
+              kind: "sap-view",
+              title: "ZIF_ORDER_API",
+            }}
+          />
+          <SapTabSurfaceIcon
+            environmentId={envId}
+            surface={{ id: "sap-view:table:VBAK", kind: "sap-view", title: "SE16: VBAK" }}
+          />
+          <SapTabSurfaceIcon
+            environmentId={envId}
+            surface={{
+              id: "sap-view:whereUsed:CLAS:ZCL_ORDER",
+              kind: "sap-view",
+              title: "Где используется: ZCL_ORDER",
+            }}
+          />
+          <SapTabSurfaceIcon
+            environmentId={envId}
+            surface={{
+              id: "sap-view:history:CLAS:ZCL_ORDER",
+              kind: "sap-view",
+              title: "История: ZCL_ORDER",
+            }}
+          />
+          <SapTabSurfaceIcon
+            environmentId={envId}
+            surface={{ id: "sap-view:fm:FUNC:Z_FM", kind: "sap-view", title: "FM: Z_FM" }}
+          />
+          <SapTabSurfaceIcon
+            environmentId={envId}
+            surface={{
+              id: "sap-view:unit:CLAS:ZCL_ORDER",
+              kind: "sap-view",
+              title: "Unit: ZCL_ORDER",
+            }}
+          />
+        </div>
+        <SapRightPanelWithViewTabs
+          onOpenFile={(path, line) => {
+            openedFiles.push({ path, line });
+          }}
+        />
+      </div>,
+    );
+
+    const iconSvgs = screen.container.querySelectorAll("[data-testid='sap-tab-icons'] svg");
+    expect(iconSvgs.length).toBe(8);
+
+    // Malformed sap-view:broken auto-closes while valid sap-view:class:CLAS:ZCL_ORDER hydrates via RPC
+    await vi.waitFor(() => {
+      const surfaces = useRightPanelStore.getState().byThreadKey[threadKey]?.surfaces ?? [];
+      expect(surfaces.some((s) => s.id === "sap-view:broken")).toBe(false);
+      expect(surfaces.some((s) => s.id === "sap-view:class:CLAS:ZCL_ORDER")).toBe(true);
+      expect(screen.container.textContent).toContain("ZCL_ORDER_BASE");
+      expect(screen.container.textContent).toContain("ZIF_ORDER_API");
+      expect(screen.container.textContent).toContain("Наследники");
+    });
+    expect(screen.container.querySelector("[data-slot='sap-modal']")).toBeNull();
+
+    // Transition 1: "В чат" inserts class chat reference
+    const activeClassPane = () =>
+      screen.container.querySelector<HTMLElement>("[data-sap-view-key='class:CLAS:ZCL_ORDER']")!;
+    const toChatBtn = Array.from(activeClassPane().querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "В чат",
+    );
+    expect(toChatBtn).toBeDefined();
+    await userEvent.click(toChatBtn!);
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "").toContain(
+      "sap://object/CLAS/ZCL_ORDER",
+    );
+
+    // Transition 2: "Открыть код" opens .abap file
+    const openCodeBtn = Array.from(activeClassPane().querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Открыть код"),
+    );
+    expect(openCodeBtn).toBeDefined();
+    await userEvent.click(openCodeBtn!);
+    await vi.waitFor(() => {
+      expect(openedFiles).toContainEqual({ path: "src/zcl_order.clas.abap", line: undefined });
+    });
+
+    // Transition 3: Superclass chip opens peer class tab without closing ZCL_ORDER
+    const superBtn = Array.from(activeClassPane().querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("ZCL_ORDER_BASE"),
+    );
+    expect(superBtn).toBeDefined();
+    await userEvent.click(superBtn!);
+    await vi.waitFor(() => {
+      const panel = useRightPanelStore.getState().byThreadKey[threadKey];
+      expect(panel?.activeSurfaceId).toBe("sap-view:class:CLAS:ZCL_ORDER_BASE");
+      expect(panel?.surfaces.map((s) => s.id)).toContain("sap-view:class:CLAS:ZCL_ORDER");
+      expect(screen.container.textContent).toContain("Save ZCL_ORDER_BASE");
+    });
+
+    // Switch back to ZCL_ORDER and trigger interface, subclass, Where-Used, and History transitions
+    useRightPanelStore.getState().activateSurface(threadRef, "sap-view:class:CLAS:ZCL_ORDER");
+    await vi.waitFor(() => {
+      expect(activeClassPane().hidden).toBe(false);
+    });
+
+    const intfBtn = Array.from(activeClassPane().querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("ZIF_ORDER_API"),
+    );
+    await userEvent.click(intfBtn!);
+    await vi.waitFor(() => {
+      expect(useRightPanelStore.getState().byThreadKey[threadKey]?.activeSurfaceId).toBe(
+        "sap-view:class:INTF:ZIF_ORDER_API",
+      );
+    });
+
+    useRightPanelStore.getState().activateSurface(threadRef, "sap-view:class:CLAS:ZCL_ORDER");
+    await vi.waitFor(() => {
+      expect(activeClassPane().hidden).toBe(false);
+    });
+
+    const subclassesTab = Array.from(activeClassPane().querySelectorAll("[role='tab']")).find((t) =>
+      t.textContent?.includes("Наследники"),
+    );
+    expect(subclassesTab).toBeDefined();
+    await userEvent.click(subclassesTab!);
+    const subBtn = await vi.waitFor(() => {
+      const btn = Array.from(activeClassPane().querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("ZCL_ORDER_EXT"),
+      );
+      expect(btn).toBeDefined();
+      return btn!;
+    });
+    await userEvent.click(subBtn);
+    await vi.waitFor(() => {
+      expect(useRightPanelStore.getState().byThreadKey[threadKey]?.activeSurfaceId).toBe(
+        "sap-view:class:CLAS:ZCL_ORDER_EXT",
+      );
+    });
+
+    useRightPanelStore.getState().activateSurface(threadRef, "sap-view:class:CLAS:ZCL_ORDER");
+    await vi.waitFor(() => {
+      expect(activeClassPane().hidden).toBe(false);
+    });
+
+    const whereUsedBtn = Array.from(activeClassPane().querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Где используется"),
+    );
+    await userEvent.click(whereUsedBtn!);
+    await vi.waitFor(() => {
+      expect(useRightPanelStore.getState().byThreadKey[threadKey]?.activeSurfaceId).toBe(
+        "sap-view:whereUsed:CLAS:ZCL_ORDER",
+      );
+      expect(screen.container.textContent).toContain("ZREP_CALLER");
+    });
+
+    useRightPanelStore.getState().activateSurface(threadRef, "sap-view:class:CLAS:ZCL_ORDER");
+    await vi.waitFor(() => {
+      expect(activeClassPane().hidden).toBe(false);
+    });
+
+    const historyBtn = Array.from(activeClassPane().querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("История версий"),
+    );
+    await userEvent.click(historyBtn!);
+    await vi.waitFor(() => {
+      const panel = useRightPanelStore.getState().byThreadKey[threadKey];
+      expect(panel?.activeSurfaceId).toBe("sap-view:history:CLAS:ZCL_ORDER");
+      expect(panel?.surfaces.map((s) => s.id)).toEqual(
+        expect.arrayContaining([
+          "sap",
+          "sap-view:class:CLAS:ZCL_ORDER",
+          "sap-view:class:CLAS:ZCL_ORDER_BASE",
+          "sap-view:class:INTF:ZIF_ORDER_API",
+          "sap-view:class:CLAS:ZCL_ORDER_EXT",
+          "sap-view:whereUsed:CLAS:ZCL_ORDER",
+          "sap-view:history:CLAS:ZCL_ORDER",
+        ]),
+      );
+    });
   });
 
   it("Package C Block 3: SapMarkdownLinkChip shows pending spinner while dispatching", async () => {

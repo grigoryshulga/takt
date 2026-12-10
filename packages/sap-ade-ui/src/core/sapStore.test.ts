@@ -18,6 +18,14 @@ import {
   selectPendingApprovalCount,
   type RequestChannel,
 } from "./sapStore";
+import {
+  describeHistoryView,
+  describeInspectorView,
+  describeTableView,
+  parseSapViewKey,
+  parseSapViewSurfaceId,
+  restoreSapViewFromDescriptor,
+} from "./sapViews";
 
 interface Deferred<T> {
   readonly promise: Promise<T>;
@@ -341,8 +349,12 @@ describe("sapStore views and badges", () => {
     expect(selectEnvironmentTone(store.getState(), "A")).toBeNull();
   });
 
-  it("opens diff on its surface and inspector/table as contextual popups without changing activeSurface", () => {
+  it("opens diff on its surface and stores multiple inspector/table/history entries in openViews without changing activeSurface", () => {
     const store = createSapStore();
+    const openedEvents: Array<{ workspaceId: string; viewKey: string; title: string }> = [];
+    const unsubscribe = store.getState().subscribeViewOpen(({ workspaceId, view }) => {
+      openedEvents.push({ workspaceId, viewKey: view.viewKey, title: view.title });
+    });
     store.getState().setActiveWorkspace("A");
     store.getState().navigateRepository("A", { query: "ZCL" });
 
@@ -353,19 +365,49 @@ describe("sapStore views and badges", () => {
     };
     store.getState().openInspector("A", inspector);
     expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("repository");
-    expect(store.getState().byWorkspaceId["A"]?.activeInspector?.objectName).toBe("ZCL_TEST");
+    expect(store.getState().byWorkspaceId["A"]?.openViews["class:CLAS:ZCL_TEST"]).toMatchObject({
+      kind: "inspector",
+      title: "ZCL_TEST",
+      document: { objectName: "ZCL_TEST", objectType: "CLAS", viewKind: "class" },
+    });
+
+    const secondClass: InspectorViewDocument = {
+      viewKind: "class",
+      objectType: "INTF",
+      objectName: "ZIF_ORDER",
+    };
+    store.getState().openInspector("A", secondClass);
 
     const table: TableViewDocument = { tableName: "T000", kind: "table" };
     store.getState().openTable("A", table);
     expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("repository");
-    expect(store.getState().byWorkspaceId["A"]?.activeTable?.tableName).toBe("T000");
+    expect(store.getState().byWorkspaceId["A"]?.openViews["table:T000"]).toMatchObject({
+      kind: "table",
+      title: "SE16: T000",
+      document: { tableName: "T000" },
+    });
+    expect(Object.keys(store.getState().byWorkspaceId["A"]?.openViews ?? {})).toEqual([
+      "class:CLAS:ZCL_TEST",
+      "class:INTF:ZIF_ORDER",
+      "table:T000",
+    ]);
+    expect(openedEvents).toEqual([
+      { workspaceId: "A", viewKey: "class:CLAS:ZCL_TEST", title: "ZCL_TEST" },
+      { workspaceId: "A", viewKey: "class:INTF:ZIF_ORDER", title: "ZIF_ORDER" },
+      { workspaceId: "A", viewKey: "table:T000", title: "SE16: T000" },
+    ]);
+
+    store.getState().closeSapView("A", "class:CLAS:ZCL_TEST");
+    expect(store.getState().byWorkspaceId["A"]?.openViews["class:CLAS:ZCL_TEST"]).toBeUndefined();
+    expect(store.getState().byWorkspaceId["A"]?.openViews["class:INTF:ZIF_ORDER"]).toBeDefined();
 
     store.getState().closeInspector("A");
-    expect(store.getState().byWorkspaceId["A"]?.activeInspector).toBeNull();
+    expect(store.getState().byWorkspaceId["A"]?.openViews["class:INTF:ZIF_ORDER"]).toBeUndefined();
+    expect(store.getState().byWorkspaceId["A"]?.openViews["table:T000"]).toBeDefined();
     expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("repository");
 
     store.getState().closeTable("A");
-    expect(store.getState().byWorkspaceId["A"]?.activeTable).toBeNull();
+    expect(store.getState().byWorkspaceId["A"]?.openViews["table:T000"]).toBeUndefined();
     expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("repository");
 
     store.getState().setSurface("A", "inspector");
@@ -388,6 +430,7 @@ describe("sapStore views and badges", () => {
 
     store.getState().clearDiff("A");
     expect(store.getState().byWorkspaceId["A"]?.activeDiff).toBeNull();
+    unsubscribe();
   });
 
   it("tracks drill-down navigation stack for diff, history, and operations and restores on goBack", () => {
@@ -418,18 +461,21 @@ describe("sapStore views and badges", () => {
     });
     expect(store.getState().byWorkspaceId["A"]?.navStack).toHaveLength(1);
 
-    // Drill down from diff -> history -> pop via setHistoryTarget(null)
+    // Opening history records an openViews entry without hijacking activeSurface
     store.getState().setHistoryTarget("A", { type: "CLAS", name: "ZCL_DEMO" });
-    expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("history");
-    expect(selectBackLabel(store.getState(), "A")).toBe("Diff SAP");
-    expect(store.getState().byWorkspaceId["A"]?.historyTarget).toEqual({
-      type: "CLAS",
-      name: "ZCL_DEMO",
+    expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("diff");
+    expect(store.getState().byWorkspaceId["A"]?.openViews["history:CLAS:ZCL_DEMO"]).toMatchObject({
+      kind: "history",
+      title: "История: ZCL_DEMO",
+      target: {
+        type: "CLAS",
+        name: "ZCL_DEMO",
+      },
     });
 
     store.getState().setHistoryTarget("A", null);
     expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("diff");
-    expect(store.getState().byWorkspaceId["A"]?.historyTarget).toBeNull();
+    expect(store.getState().byWorkspaceId["A"]?.openViews["history:CLAS:ZCL_DEMO"]).toBeUndefined();
     expect(selectBackLabel(store.getState(), "A")).toBe("Объекты");
 
     // Go back from diff -> worktree/objects with onlyChanged and filter preserved
@@ -683,5 +729,181 @@ describe("chatBridge and autoNotifyChat store preference", () => {
         target: { type: "PROG", name: "Z_ORDER_REPORT" },
       }),
     ).toContain("[Публикация](sap://worktree/approvals)");
+  });
+});
+
+describe("sapViews canonical descriptors, parsing, and reload hydration", () => {
+  it("builds and parses canonical viewKeys across all 6 view kinds, slash namespaces, and @profileId", () => {
+    const classDesc = describeInspectorView({
+      viewKind: "class",
+      objectType: "CLASS",
+      objectName: "/SCWM/CL_ORDER",
+      profileId: "prof-qas",
+    });
+    expect(classDesc).toEqual({
+      kind: "class",
+      viewKey: "class:CLAS:/SCWM/CL_ORDER@prof-qas",
+      title: "/SCWM/CL_ORDER",
+      objectType: "CLAS",
+      objectName: "/SCWM/CL_ORDER",
+      profileId: "prof-qas",
+    });
+    expect(parseSapViewSurfaceId("sap-view:class:CLAS:/SCWM/CL_ORDER@prof-qas")).toEqual(classDesc);
+
+    const wuAny = describeInspectorView({
+      viewKind: "whereUsed",
+      objectName: "ZCL_UTIL",
+    });
+    expect(wuAny).toEqual({
+      kind: "whereUsed",
+      viewKey: "whereUsed:ANY:ZCL_UTIL",
+      title: "Где используется: ZCL_UTIL",
+      objectType: undefined,
+      objectName: "ZCL_UTIL",
+    });
+    expect(parseSapViewKey("whereUsed:ANY:ZCL_UTIL")).toEqual(wuAny);
+
+    const historyDesc = describeHistoryView({ type: "CLAS", name: "ZCL_ORDER" });
+    expect(historyDesc).toEqual({
+      kind: "history",
+      viewKey: "history:CLAS:ZCL_ORDER",
+      title: "История: ZCL_ORDER",
+      objectType: "CLAS",
+      objectName: "ZCL_ORDER",
+    });
+    expect(parseSapViewKey("history:CLAS:ZCL_ORDER")).toEqual(historyDesc);
+
+    const tableDesc = describeTableView({
+      viewKind: "table",
+      tableName: "BUT000",
+      kind: "table",
+      maxRows: 100,
+      profileId: "prof-test",
+    });
+    expect(tableDesc).toEqual({
+      kind: "table",
+      viewKey: "table:BUT000@prof-test",
+      title: "SE16: BUT000",
+      tableName: "BUT000",
+      profileId: "prof-test",
+    });
+    expect(parseSapViewKey("table:BUT000@prof-test")).toEqual(tableDesc);
+
+    const fmDesc = describeInspectorView({
+      viewKind: "fm",
+      objectName: "BAPI_USER_GET_DETAIL",
+    });
+    expect(fmDesc).toEqual({
+      kind: "fm",
+      viewKey: "fm:FUNC:BAPI_USER_GET_DETAIL",
+      title: "FM: BAPI_USER_GET_DETAIL",
+      objectType: "FUNC",
+      functionName: "BAPI_USER_GET_DETAIL",
+    });
+    expect(parseSapViewKey("fm:FUNC:BAPI_USER_GET_DETAIL")).toEqual(fmDesc);
+
+    const unitDesc = describeInspectorView({
+      viewKind: "unit",
+      objectType: "CLASS",
+      objectName: "ZCL_ORDER",
+    });
+    expect(unitDesc).toEqual({
+      kind: "unit",
+      viewKey: "unit:CLAS:ZCL_ORDER",
+      title: "Unit: ZCL_ORDER",
+      objectType: "CLAS",
+      objectName: "ZCL_ORDER",
+    });
+    expect(parseSapViewKey("unit:CLAS:ZCL_ORDER")).toEqual(unitDesc);
+
+    expect(parseSapViewKey("")).toBeNull();
+    expect(parseSapViewKey("unknown:CLAS:ZCL_ORDER")).toBeNull();
+    expect(parseSapViewKey("class:CLAS:")).toBeNull();
+    expect(parseSapViewKey("table:../etc/passwd")).toBeNull();
+    expect(parseSapViewSurfaceId("file:src/zcl_order.clas.abap")).toBeNull();
+    expect(parseSapViewSurfaceId("sap-view:broken")).toBeNull();
+  });
+
+  it("hydrates inspector, table, and history views from descriptors after window reload", async () => {
+    const rpcCalls: Array<{ method: string; params: unknown }> = [];
+    const client: SapApiClient = {
+      environmentId: "test-env",
+      getHealth: () => Promise.reject(new Error("unused")),
+      subscribeEvents: () => () => {},
+      request: (async (method: string, params: unknown) => {
+        rpcCalls.push({ method, params });
+        if (method === "sap.view.openTable") {
+          return {
+            viewId: "v-tbl",
+            document: {
+              tableName: "BUT000",
+              kind: "table",
+              data: { fields: ["PARTNER"], rows: [{ PARTNER: "100" }] },
+            },
+          };
+        }
+        if (method === "sap.view.openInspector") {
+          return {
+            viewId: "v-cls",
+            document: {
+              kind: "class",
+              objectType: "CLAS",
+              objectName: "ZCL_ORDER",
+              overview: { name: "ZCL_ORDER", methods: [] },
+            },
+          };
+        }
+        return {};
+      }) as SapApiClient["request"],
+    };
+
+    const restoredHistory = await restoreSapViewFromDescriptor(
+      client,
+      "ws-1",
+      parseSapViewKey("history:CLAS:ZCL_ORDER")!,
+    );
+    expect(restoredHistory).toEqual({
+      kind: "history",
+      target: { type: "CLAS", name: "ZCL_ORDER" },
+    });
+
+    const restoredTable = await restoreSapViewFromDescriptor(
+      client,
+      "ws-1",
+      parseSapViewKey("table:BUT000@prof-test")!,
+    );
+    expect(restoredTable?.kind).toBe("table");
+    if (restoredTable?.kind === "table") {
+      expect(restoredTable.document.tableName).toBe("BUT000");
+      expect(restoredTable.document.profileId).toBe("prof-test");
+    }
+
+    const restoredClass = await restoreSapViewFromDescriptor(
+      client,
+      "ws-1",
+      parseSapViewKey("class:CLAS:ZCL_ORDER")!,
+    );
+    expect(restoredClass?.kind).toBe("inspector");
+    if (restoredClass?.kind === "inspector") {
+      expect(restoredClass.document.objectName).toBe("ZCL_ORDER");
+      expect(restoredClass.document.viewId).toBe("v-cls");
+    }
+
+    expect(rpcCalls).toEqual([
+      {
+        method: "sap.view.openTable",
+        params: {
+          workspaceId: "ws-1",
+          name: "BUT000",
+          mode: "data",
+          maxRows: 100,
+          profileId: "prof-test",
+        },
+      },
+      {
+        method: "sap.view.openInspector",
+        params: { workspaceId: "ws-1", kind: "class", name: "ZCL_ORDER", objectType: "CLAS" },
+      },
+    ]);
   });
 });

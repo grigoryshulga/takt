@@ -331,7 +331,8 @@ export function RightPanelSurfaceContent(props: {
         </Suspense>
       );
     }
+    case "sap-view":
     case "sap":
-      return renderSapRightPanelSurface(props, surface.id);
+      return renderSapRightPanelSurface(props, surface);
   }
 }

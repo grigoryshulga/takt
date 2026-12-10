@@ -5,8 +5,9 @@ import type { Nodes } from "hast";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { wordsHast } from "../markdown/wordsHast";
-import { useRightPanelStore } from "../rightPanelStore";
+import { migratePersistedRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { resetSapBindingsStoreForTests } from "./sapBindingsStore";
+import { bindSapWorkspaceThread } from "./sapViewRightPanelBridge";
 import { dispatchSapLink, isSapMarkdownHref, parseSapUri } from "./sapLinks";
 
 const FORBIDDEN_WRITE_RPCS = new Set([
@@ -340,9 +341,19 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
 
     const slice = useSapStore.getState().byWorkspaceId["ws-1"];
     expect(slice?.activeSurface).toBe("worktree");
-    expect(slice?.activeTable?.tableName).toBe("VBAK");
-    expect(slice?.activeTable?.viewId).toBe("view-vbak-1");
-    expect((slice?.activeTable as unknown as { where?: string })?.where).toBe("AUART = 'OR'");
+    const openedTable = slice?.openViews["table:VBAK"];
+    expect(openedTable?.kind).toBe("table");
+    expect(openedTable?.title).toBe("SE16: VBAK");
+    if (openedTable?.kind !== "table") throw new Error("Expected table view");
+    expect(openedTable.document.tableName).toBe("VBAK");
+    expect(openedTable.document.viewId).toBe("view-vbak-1");
+    expect(openedTable.document.where).toBe("AUART = 'OR'");
+
+    const panelState = useRightPanelStore.getState().byThreadKey[`${envId}:${threadId}`];
+    expect(panelState?.activeSurfaceId).toBe("sap-view:table:VBAK");
+    expect(panelState?.surfaces).toEqual([
+      { id: "sap-view:table:VBAK", kind: "sap-view", title: "SE16: VBAK" },
+    ]);
   });
 
   it("dispatches core-aligned RPCs and callers for fm, unit, object source, and object diff links", async () => {
@@ -438,7 +449,9 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
     await dispatchSapLink(parseSapUri("sap://fm//SCWM/PACK_READ")!, ctx);
     let slice = useSapStore.getState().byWorkspaceId["ws-core"];
     expect(slice?.activeSurface).toBe("worktree");
-    expect(slice?.activeInspector).toMatchObject({
+    const fmView = slice?.openViews["fm:FUNC:/SCWM/PACK_READ"];
+    expect(fmView?.kind).toBe("inspector");
+    expect(fmView?.kind === "inspector" ? fmView.document : null).toMatchObject({
       viewId: "view-fm-1",
       viewKind: "fm",
       objectName: "/SCWM/PACK_READ",
@@ -448,37 +461,57 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
         interface: { importing: [{ name: "IV_ID", type: "STRING" }] },
       },
     });
+    expect(useRightPanelStore.getState().byThreadKey[`${envId}:${threadId}`]?.activeSurfaceId).toBe(
+      "sap-view:fm:FUNC:/SCWM/PACK_READ",
+    );
 
     await dispatchSapLink(parseSapUri("sap://unit/CLAS/ZCL_ORDER")!, ctx);
     slice = useSapStore.getState().byWorkspaceId["ws-core"];
     expect(slice?.activeSurface).toBe("worktree");
-    expect(slice?.activeInspector).toMatchObject({
+    const unitView = slice?.openViews["unit:CLAS:ZCL_ORDER"];
+    expect(unitView?.kind === "inspector" ? unitView.document : null).toMatchObject({
       viewId: "view-unit-1",
       viewKind: "unit",
       objectName: "ZCL_ORDER",
       objectType: "CLAS",
       unit: { passed: true, testsFound: true, failureCount: 0, tests: [] },
     });
+    expect(useRightPanelStore.getState().byThreadKey[`${envId}:${threadId}`]?.activeSurfaceId).toBe(
+      "sap-view:unit:CLAS:ZCL_ORDER",
+    );
 
     await dispatchSapLink(parseSapUri("sap://object/CLAS/ZCL_ORDER")!, ctx);
     slice = useSapStore.getState().byWorkspaceId["ws-core"];
     expect(slice?.activeSurface).toBe("worktree");
-    expect(slice?.activeInspector).toMatchObject({
+    const classView = slice?.openViews["class:CLAS:ZCL_ORDER"];
+    expect(classView?.kind === "inspector" ? classView.document : null).toMatchObject({
       viewId: "view-class-1",
       viewKind: "class",
       objectName: "ZCL_ORDER",
       objectType: "CLAS",
     });
+    expect(useRightPanelStore.getState().byThreadKey[`${envId}:${threadId}`]?.activeSurfaceId).toBe(
+      "sap-view:class:CLAS:ZCL_ORDER",
+    );
 
     await dispatchSapLink(parseSapUri("sap://where-used/CLAS/ZCL_ORDER")!, ctx);
     slice = useSapStore.getState().byWorkspaceId["ws-core"];
     expect(slice?.activeSurface).toBe("worktree");
-    expect(slice?.activeInspector).toMatchObject({
+    const whereUsedView = slice?.openViews["whereUsed:CLAS:ZCL_ORDER"];
+    expect(whereUsedView?.kind === "inspector" ? whereUsedView.document : null).toMatchObject({
       viewId: "view-wu-1",
       viewKind: "whereUsed",
       objectName: "ZCL_ORDER",
       whereUsed: { hits: [{ objectType: "PROG", objectName: "ZREPORT_1" }] },
     });
+    const panelBeforeDiff = useRightPanelStore.getState().byThreadKey[`${envId}:${threadId}`];
+    expect(panelBeforeDiff?.activeSurfaceId).toBe("sap-view:whereUsed:CLAS:ZCL_ORDER");
+    expect(panelBeforeDiff?.surfaces.map((s) => s.id)).toEqual([
+      "sap-view:fm:FUNC:/SCWM/PACK_READ",
+      "sap-view:unit:CLAS:ZCL_ORDER",
+      "sap-view:class:CLAS:ZCL_ORDER",
+      "sap-view:whereUsed:CLAS:ZCL_ORDER",
+    ]);
 
     await dispatchSapLink(parseSapUri("sap://object/CLAS/ZCL_ORDER?view=source")!, ctx);
     await dispatchSapLink(
@@ -615,14 +648,16 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
     expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeOnlyChanged).toBe(false);
 
     await dispatchSapLink(parseSapUri("sap://object/CLAS/ZCL_ORDER?view=history")!, ctx);
-    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.activeSurface).toBe("history");
-    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.navStack.at(-1)?.surface).toBe(
-      "worktree",
-    );
-    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.historyTarget).toEqual({
+    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.activeSurface).toBe("worktree");
+    const historyView =
+      useSapStore.getState().byWorkspaceId["ws-nav"]?.openViews["history:CLAS:ZCL_ORDER"];
+    expect(historyView?.kind === "history" ? historyView.target : null).toEqual({
       type: "CLAS",
       name: "ZCL_ORDER",
     });
+    expect(useRightPanelStore.getState().byThreadKey[`${envId}:${threadId}`]?.activeSurfaceId).toBe(
+      "sap-view:history:CLAS:ZCL_ORDER",
+    );
 
     await dispatchSapLink(parseSapUri("sap://search/ZSD_*")!, ctx);
     expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.activeSurface).toBe("repository");
@@ -779,8 +814,13 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
           (c.params as { profileId?: string }).profileId === "prof-test",
       ),
     ).toBe(true);
-    expect(useSapStore.getState().byWorkspaceId["ws-prof"]?.activeTable?.profileId).toBe(
+    const profTableView =
+      useSapStore.getState().byWorkspaceId["ws-prof"]?.openViews["table:MARA@prof-test"];
+    expect(profTableView?.kind === "table" ? profTableView.document.profileId : null).toBe(
       "prof-test",
+    );
+    expect(useRightPanelStore.getState().byThreadKey[`${envId}:${threadId}`]?.activeSurfaceId).toBe(
+      "sap-view:table:MARA@prof-test",
     );
 
     await dispatchSapLink(parseSapUri("sap://search/ZSD_*?profile=TEST")!, ctx);
@@ -831,5 +871,128 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
       message: "Снимок сравнения устарел.",
       target: { type: "CLAS", name: "ZCL_EXPIRED" },
     });
+  });
+
+  it("deduplicates repeated sap-view opens, updates payloads, and cleans up useSapStore on tab close", async () => {
+    bindSapWorkspaceThread("ws-tabs", threadRef);
+    const store = useSapStore.getState();
+
+    store.openInspector("ws-tabs", {
+      viewKind: "class",
+      objectType: "CLAS",
+      objectName: "ZCL_ORDER_PROC",
+      overview: { name: "ZCL_ORDER_PROC", methods: [] },
+    });
+    store.openTable("ws-tabs", {
+      viewKind: "table",
+      tableName: "BUT000",
+      kind: "table",
+      where: "PARTNER = '100'",
+      maxRows: 100,
+    });
+    store.setHistoryTarget("ws-tabs", { type: "CLAS", name: "ZCL_ORDER_PROC" });
+
+    const threadKey = `${envId}:${threadId}`;
+    let panel = useRightPanelStore.getState().byThreadKey[threadKey];
+    expect(panel?.surfaces).toEqual([
+      { id: "sap-view:class:CLAS:ZCL_ORDER_PROC", kind: "sap-view", title: "ZCL_ORDER_PROC" },
+      { id: "sap-view:table:BUT000", kind: "sap-view", title: "SE16: BUT000" },
+      {
+        id: "sap-view:history:CLAS:ZCL_ORDER_PROC",
+        kind: "sap-view",
+        title: "История: ZCL_ORDER_PROC",
+      },
+    ]);
+    expect(panel?.activeSurfaceId).toBe("sap-view:history:CLAS:ZCL_ORDER_PROC");
+
+    // Re-opening SE16: BUT000 with a new WHERE filter focuses the existing tab and updates store payload
+    store.openTable("ws-tabs", {
+      viewKind: "table",
+      tableName: "BUT000",
+      kind: "table",
+      where: "BU_GROUP = '0001'",
+      maxRows: 50,
+    });
+    panel = useRightPanelStore.getState().byThreadKey[threadKey];
+    expect(panel?.surfaces.filter((s) => s.id === "sap-view:table:BUT000")).toHaveLength(1);
+    expect(panel?.surfaces).toHaveLength(3);
+    expect(panel?.activeSurfaceId).toBe("sap-view:table:BUT000");
+    const but000View = useSapStore.getState().byWorkspaceId["ws-tabs"]?.openViews["table:BUT000"];
+    expect(but000View?.kind === "table" ? but000View.document : null).toMatchObject({
+      tableName: "BUT000",
+      where: "BU_GROUP = '0001'",
+      maxRows: 50,
+    });
+
+    // Closing one tab via RightPanelStore removes only that view from useSapStore
+    useRightPanelStore.getState().closeSurface(threadRef, "sap-view:history:CLAS:ZCL_ORDER_PROC");
+    expect(Object.keys(useSapStore.getState().byWorkspaceId["ws-tabs"]?.openViews ?? {})).toEqual([
+      "class:CLAS:ZCL_ORDER_PROC",
+      "table:BUT000",
+    ]);
+
+    // Close Others keeps only the chosen tab in both stores
+    useRightPanelStore
+      .getState()
+      .closeOtherSurfaces(threadRef, "sap-view:class:CLAS:ZCL_ORDER_PROC");
+    expect(Object.keys(useSapStore.getState().byWorkspaceId["ws-tabs"]?.openViews ?? {})).toEqual([
+      "class:CLAS:ZCL_ORDER_PROC",
+    ]);
+
+    // Close All clears remaining sap-view entries from useSapStore
+    useRightPanelStore.getState().closeAllSurfaces(threadRef);
+    expect(useSapStore.getState().byWorkspaceId["ws-tabs"]?.openViews).toEqual({});
+  });
+
+  it("migrates valid persisted sap-view tabs across reload and drops malformed sap-view entries", () => {
+    const threadKey = `${envId}:${threadId}`;
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        [threadKey]: {
+          isOpen: true,
+          activeSurfaceId: "sap-view:class:CLAS:ZCL_ORDER_PROC",
+          surfaces: [
+            { id: "sap", kind: "sap" },
+            {
+              id: "sap-view:class:CLAS:ZCL_ORDER_PROC",
+              kind: "sap-view",
+              title: "ZCL_ORDER_PROC",
+            },
+            {
+              id: "sap-view:table:VBAK@prof-test",
+              kind: "sap-view",
+              title: "SE16: VBAK",
+            },
+            {
+              id: "wrong-prefix",
+              kind: "sap-view",
+              title: "Broken",
+            },
+            {
+              id: "sap-view:history:CLAS:ZCL_ORDER_PROC",
+              kind: "sap-view",
+              title: 123,
+            },
+          ],
+        },
+      },
+    });
+
+    expect(migrated.byThreadKey[threadKey]?.surfaces).toEqual([
+      { id: "sap", kind: "sap" },
+      {
+        id: "sap-view:class:CLAS:ZCL_ORDER_PROC",
+        kind: "sap-view",
+        title: "ZCL_ORDER_PROC",
+      },
+      {
+        id: "sap-view:table:VBAK@prof-test",
+        kind: "sap-view",
+        title: "SE16: VBAK",
+      },
+    ]);
+    expect(migrated.byThreadKey[threadKey]?.activeSurfaceId).toBe(
+      "sap-view:class:CLAS:ZCL_ORDER_PROC",
+    );
   });
 });

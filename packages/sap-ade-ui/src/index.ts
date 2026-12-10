@@ -1,6 +1,7 @@
 import "./styles/sap-ade.css";
 
 export { SapRightPanel, type SapRightPanelProps } from "./shell/SapRightPanel";
+export { SapViewSurfacePane, type SapViewSurfacePaneProps } from "./shell/SapViewSurfacePane";
 
 export { SapTabButton, type SapTabButtonProps } from "./shell/SapTabButton";
 
@@ -22,7 +23,11 @@ export {
   sapProjectSettingsDraftFrom,
   type SapProjectSettingsDraft,
 } from "./settings/projectSettingsState";
-export type { SapSettingsPageProps, SapUiNotification } from "./core/laneContracts";
+export type {
+  SapLaneNavigation,
+  SapSettingsPageProps,
+  SapUiNotification,
+} from "./core/laneContracts";
 
 export type { SapApiClient, SapConnectionConfig } from "./core/sapApiClient";
 export { createSapApiClient, loadDiffSnapshotPayload, SapRpcError } from "./core/sapApiClient";
@@ -34,11 +39,25 @@ export type {
   TableViewDocument,
 } from "./core/models";
 export {
+  createSapStore,
   useSapStore,
   type OperationsTab,
   type SapDiffFallback,
   type SapSurfaceMode,
+  type WorkspaceSapSlice,
 } from "./core/sapStore";
+export {
+  describeHistoryView,
+  describeInspectorView,
+  describeTableView,
+  parseSapViewKey,
+  parseSapViewSurfaceId,
+  restoreSapViewFromDescriptor,
+  sapViewSurfaceId,
+  type SapOpenViewInput,
+  type SapOpenedView,
+  type SapViewDescriptor,
+} from "./core/sapViews";
 export type {
   SapCallerContext,
   SapCallerSurface,

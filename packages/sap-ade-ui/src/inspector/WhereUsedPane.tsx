@@ -50,6 +50,7 @@ async function loadWhereUsed(
   workspaceId: string,
   viewId: string | undefined,
   objectName: string,
+  profileId: string | undefined,
   contextLines: number,
   maxResults: number,
   signal: AbortSignal,
@@ -63,17 +64,24 @@ async function loadWhereUsed(
       workspaceId,
     },
   };
-  const data = viewId
-    ? await client.request(
-        "sap.view.whereUsed",
-        { viewId, name: objectName, contextLines, maxResults },
-        requestOptions,
-      )
-    : await client.request(
-        "sap.whereUsed",
-        { workspaceId, name: objectName, contextLines, maxResults },
-        requestOptions,
-      );
+  const data =
+    viewId && !profileId
+      ? await client.request(
+          "sap.view.whereUsed",
+          { viewId, name: objectName, contextLines, maxResults },
+          requestOptions,
+        )
+      : await client.request(
+          "sap.whereUsed",
+          {
+            workspaceId,
+            name: objectName,
+            contextLines,
+            maxResults,
+            ...(profileId ? { profileId } : {}),
+          },
+          requestOptions,
+        );
   return {
     hits: (Array.isArray(data.hits) ? data.hits : []).map((hit) => ({
       objectType: hit.objectType ?? null,
@@ -206,6 +214,7 @@ function WhereUsedBody({
       workspaceId,
       document.viewId,
       objectName,
+      document.profileId,
       contextLines,
       maxResults,
       controller.signal,
@@ -226,6 +235,7 @@ function WhereUsedBody({
     client,
     workspaceId,
     document.viewId,
+    document.profileId,
     objectName,
     contextLines,
     maxResults,
