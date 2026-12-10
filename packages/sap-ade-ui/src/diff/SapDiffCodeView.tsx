@@ -134,6 +134,7 @@ export interface SapDiffCodeViewProps {
   readonly hunkNavNonce?: number | undefined;
   readonly onRendered: () => void;
   readonly className?: string | undefined;
+  readonly FileDiffComponent?: typeof FileDiff | undefined;
 }
 
 interface DiffRowProps {
@@ -143,6 +144,7 @@ interface DiffRowProps {
   readonly hidden: boolean;
   readonly index: number;
   readonly onRenderedPath: (path: string) => void;
+  readonly FileDiffComponent: typeof FileDiff;
 }
 
 function DiffRow({
@@ -152,6 +154,7 @@ function DiffRow({
   hidden,
   index,
   onRenderedPath,
+  FileDiffComponent,
 }: DiffRowProps) {
   const canExpandFile = canExpandDiffFile(file.fileDiff);
   const options = useMemo<FileDiffOptions<undefined, undefined>>(
@@ -171,7 +174,7 @@ function DiffRow({
       hidden={hidden}
       id={`sap-diff-file-${index}`}
     >
-      <FileDiff fileDiff={file.fileDiff} options={options} />
+      <FileDiffComponent fileDiff={file.fileDiff} options={options} />
     </section>
   );
 }
@@ -226,6 +229,7 @@ export function SapDiffCodeView({
   hunkNavNonce = 0,
   onRendered,
   className,
+  FileDiffComponent = FileDiff,
 }: SapDiffCodeViewProps) {
   const themeType = useSyncExternalStore<"dark" | "light">(
     subscribeTheme,
@@ -349,6 +353,7 @@ export function SapDiffCodeView({
       ) : (
         files.map((file, index) => (
           <DiffRow
+            FileDiffComponent={FileDiffComponent}
             baseOptions={baseOptions}
             expandContext={expandContext}
             file={file}

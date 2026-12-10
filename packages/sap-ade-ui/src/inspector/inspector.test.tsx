@@ -1,5 +1,5 @@
 import type { FileContents } from "@pierre/diffs";
-import type { FileOptions } from "@pierre/diffs/react";
+import { File, type FileOptions } from "@pierre/diffs/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
@@ -58,19 +58,13 @@ const capturedCodeFiles: Array<{
   readonly options: FileOptions<undefined, undefined> | undefined;
 }> = [];
 
-vi.mock("@pierre/diffs/react", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@pierre/diffs/react")>();
-  return {
-    ...actual,
-    File: (props: Parameters<typeof actual.File>[0]) => {
-      capturedCodeFiles.push({
-        file: props.file,
-        options: props.options as FileOptions<undefined, undefined> | undefined,
-      });
-      return actual.File(props);
-    },
-  };
-});
+const CapturingFile: typeof File = (props) => {
+  capturedCodeFiles.push({
+    file: props.file,
+    options: props.options as FileOptions<undefined, undefined> | undefined,
+  });
+  return File(props);
+};
 
 afterEach(() => {
   vi.useRealTimers();
@@ -1225,6 +1219,7 @@ describe("inspector lane", () => {
     const code = "METHOD save.\n  rv_ok = abap_true.\nENDMETHOD.";
     const readyHtml = renderToStaticMarkup(
       <MethodSourcePreview
+        FileComponent={CapturingFile}
         methodName="SAVE"
         objectName="ZCL_ORDER"
         onRetry={() => {}}

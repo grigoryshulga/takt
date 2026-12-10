@@ -61,6 +61,7 @@ export interface MethodSourcePreviewProps {
   readonly methodName: string;
   readonly state: MethodSourceState;
   readonly onRetry: () => void;
+  readonly FileComponent?: typeof File | undefined;
 }
 
 export function MethodSourcePreview({
@@ -68,6 +69,7 @@ export function MethodSourcePreview({
   methodName,
   state,
   onRetry,
+  FileComponent = File,
 }: MethodSourcePreviewProps) {
   const [copiedKey, setCopiedKey] = useState("");
   const themeType = useSyncExternalStore<"dark" | "light">(
@@ -165,7 +167,7 @@ export function MethodSourcePreview({
             className="max-h-[420px] min-w-0 overflow-auto rounded-lg border border-border/60 bg-code font-mono text-2xs tabular-nums"
             data-slot="method-source-code"
           >
-            <File
+            <FileComponent
               file={{
                 name: safeAbapFileName(objectName, methodName),
                 contents: state.code,
