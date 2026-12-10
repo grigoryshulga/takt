@@ -35,6 +35,7 @@ import { useState, type ReactNode } from "react";
 
 import { useRightPanelStore } from "../rightPanelStore";
 import { findSapBindingByWorktreePath } from "./sapBindingsStore";
+import { bindSapWorkspaceThread } from "./sapViewRightPanelBridge";
 
 export type SapObjectLinkView = "definition" | "source" | "overview" | "history";
 export type SapDiffLinkKind = "review" | "operation" | "publish" | "object";
@@ -540,9 +541,11 @@ export async function dispatchSapLink(
   parsed: SapParsedLink,
   context: SapLinkDispatchContext,
 ): Promise<void> {
-  if (context.threadRef) {
-    useRightPanelStore.getState().open(context.threadRef, "sap");
-  }
+  const openMainSapSurface = () => {
+    if (context.threadRef) {
+      useRightPanelStore.getState().open(context.threadRef, "sap");
+    }
+  };
   const environmentId = context.environmentId ?? context.threadRef?.environmentId;
   if (!environmentId) {
     context.notify({
@@ -582,6 +585,9 @@ export async function dispatchSapLink(
     return;
   }
 
+  if (context.threadRef) {
+    bindSapWorkspaceThread(workspaceId, context.threadRef);
+  }
   const store = useSapStore.getState();
   store.setActiveWorkspace(workspaceId);
   const client = (context.createClient ?? createSapApiClient)(connection);
@@ -611,14 +617,26 @@ export async function dispatchSapLink(
       return;
     }
     const profileId = resolvedProfile.profileId;
+    const profileMeta = profileId
+      ? {
+          profileId,
+          ...(resolvedProfile.system ? { system: resolvedProfile.system } : {}),
+          ...(resolvedProfile.sapClient ? { client: resolvedProfile.sapClient } : {}),
+          ...(resolvedProfile.label ? { profileLabel: resolvedProfile.label } : {}),
+        }
+      : {};
 
     switch (parsed.kind) {
       case "object": {
         if (parsed.view === "history") {
-          store.setHistoryTarget(workspaceId, {
-            type: parsed.objectType,
-            name: parsed.objectName,
-          });
+          store.setHistoryTarget(
+            workspaceId,
+            {
+              type: parsed.objectType,
+              name: parsed.objectName,
+            },
+            profileId,
+          );
           return;
         }
         const isClassLike =
@@ -649,7 +667,15 @@ export async function dispatchSapLink(
                 );
                 return;
               }
-              if (opened.viewId) return;
+              if (opened.viewId) {
+                store.openInspector(workspaceId, {
+                  viewKind: "class",
+                  viewId: opened.viewId,
+                  objectType: parsed.objectType,
+                  objectName: parsed.objectName,
+                });
+                return;
+              }
             } catch {
               // Fall back to direct class overview or repository inspector.
             }
@@ -668,6 +694,7 @@ export async function dispatchSapLink(
               viewKind: "class",
               objectType: parsed.objectType,
               objectName: parsed.objectName,
+              ...profileMeta,
               overview,
             });
             return;
@@ -677,9 +704,11 @@ export async function dispatchSapLink(
                 viewKind: "class",
                 objectType: parsed.objectType,
                 objectName: parsed.objectName,
+                ...profileMeta,
               });
               return;
             }
+            openMainSapSurface();
             store.navigateRepository(workspaceId, {
               inspectObject: { type: parsed.objectType, name: parsed.objectName },
               ...(profileId ? { readProfileId: profileId } : {}),
@@ -728,6 +757,7 @@ export async function dispatchSapLink(
             // Fall back to repository inspector.
           }
         }
+        openMainSapSurface();
         store.navigateRepository(workspaceId, {
           inspectObject: { type: parsed.objectType, name: parsed.objectName },
           ...(profileId ? { readProfileId: profileId } : {}),
@@ -754,19 +784,21 @@ export async function dispatchSapLink(
             ...normalized,
             tableName: normalized.tableName || parsed.table,
             ...(parsed.where ? { where: parsed.where } : {}),
-            ...(profileId
-              ? {
-                  profileId,
-                  ...(resolvedProfile.system ? { system: resolvedProfile.system } : {}),
-                  ...(resolvedProfile.sapClient ? { client: resolvedProfile.sapClient } : {}),
-                  ...(resolvedProfile.label ? { profileLabel: resolvedProfile.label } : {}),
-                }
-              : {}),
+            ...profileMeta,
           };
           store.openTable(workspaceId, nextDoc);
           return;
         }
-        if (opened.viewId) return;
+        if (opened.viewId) {
+          store.openTable(workspaceId, {
+            tableName: parsed.table,
+            viewId: opened.viewId,
+            ...(parsed.mode === "struct" ? { kind: "structure" } : {}),
+            ...(parsed.where ? { where: parsed.where } : {}),
+            ...profileMeta,
+          });
+          return;
+        }
         if (parsed.mode === "struct") {
           const details = await client.request(
             "sap.objectDetails",
@@ -788,13 +820,20 @@ export async function dispatchSapLink(
             tableName: parsed.table,
             kind: "structure",
             ...(details.description ? { description: details.description } : {}),
-            ...(profileId ? { profileId } : {}),
+            ...profileMeta,
             definition: { fields },
           });
+          return;
         }
+        store.openTable(workspaceId, {
+          tableName: parsed.table,
+          ...(parsed.where ? { where: parsed.where } : {}),
+          ...profileMeta,
+        });
         return;
       }
       case "diff": {
+        openMainSapSurface();
         let snapshot: DiffSnapshotPayload | null = null;
         let diffError = "";
         try {
@@ -823,6 +862,7 @@ export async function dispatchSapLink(
         return;
       }
       case "transport": {
+        openMainSapSurface();
         store.navigateWorktreeTab(workspaceId, parsed.tab, parsed.trkorr);
         return;
       }
@@ -838,16 +878,27 @@ export async function dispatchSapLink(
             { caller: makeCaller("repository", "panel") },
           );
           if (isInspectorDocument(opened.document)) {
-            store.openInspector(
-              workspaceId,
-              normalizeInspectorDocument(opened.document, opened.viewId),
-            );
+            store.openInspector(workspaceId, {
+              ...normalizeInspectorDocument(opened.document, opened.viewId),
+              ...profileMeta,
+            });
             return;
           }
-          if (opened.viewId) return;
+          if (opened.viewId) {
+            store.openInspector(workspaceId, {
+              viewKind: "fm",
+              viewId: opened.viewId,
+              objectType: "FUNC",
+              objectName: parsed.functionName,
+              functionName: parsed.functionName,
+              ...profileMeta,
+            });
+            return;
+          }
         } catch {
           // Fall back to repository inspector.
         }
+        openMainSapSurface();
         store.navigateRepository(workspaceId, {
           inspectObject: { type: "FUNC", name: parsed.functionName },
           ...(profileId ? { readProfileId: profileId } : {}),
@@ -874,7 +925,15 @@ export async function dispatchSapLink(
               );
               return;
             }
-            if (opened.viewId) return;
+            if (opened.viewId) {
+              store.openInspector(workspaceId, {
+                viewKind: "whereUsed",
+                viewId: opened.viewId,
+                ...(parsed.objectType ? { objectType: parsed.objectType } : {}),
+                objectName: parsed.objectName,
+              });
+              return;
+            }
           } catch {
             // Fall back to direct sap.whereUsed RPC.
           }
@@ -892,6 +951,7 @@ export async function dispatchSapLink(
           viewKind: "whereUsed",
           ...(parsed.objectType ? { objectType: parsed.objectType } : {}),
           objectName: parsed.objectName,
+          ...profileMeta,
           whereUsed: {
             hits: result.hits.map((hit) => ({
               objectType: hit.objectType,
@@ -926,16 +986,26 @@ export async function dispatchSapLink(
             );
             return;
           }
-          if (opened.viewId) return;
+          if (opened.viewId) {
+            store.openInspector(workspaceId, {
+              viewKind: "unit",
+              viewId: opened.viewId,
+              objectType: parsed.objectType,
+              objectName: parsed.objectName,
+            });
+            return;
+          }
         } catch {
           // Fall back to repository inspector without running mutations.
         }
+        openMainSapSurface();
         store.navigateRepository(workspaceId, {
           inspectObject: { type: parsed.objectType, name: parsed.objectName },
         });
         return;
       }
       case "worktree": {
+        openMainSapSurface();
         if (parsed.tab === "local") {
           store.navigateWorktreeTab(workspaceId, "objects", parsed.filter ?? "", {
             onlyChanged: true,
@@ -950,6 +1020,7 @@ export async function dispatchSapLink(
         return;
       }
       case "search": {
+        openMainSapSurface();
         store.navigateRepository(workspaceId, {
           query: parsed.query,
           ...(profileId ? { readProfileId: profileId } : {}),

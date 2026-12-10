@@ -134,6 +134,7 @@ export async function loadSeometarelRelations(
   objectType: string,
   objectName: string,
   signal: AbortSignal,
+  profileId?: string | undefined,
 ): Promise<ClassRelation[]> {
   if (!objectName.trim()) return [];
   const result = await client.request(
@@ -144,6 +145,7 @@ export async function loadSeometarelRelations(
       fields: ["CLSNAME"],
       where: buildSeometarelWhere(objectType, objectName),
       maxRows: 200,
+      ...(profileId ? { profileId } : {}),
     },
     {
       signal,
@@ -238,6 +240,7 @@ async function loadOverview(
   workspaceId: string,
   viewId: string | undefined,
   objectName: string,
+  profileId: string | undefined,
   signal: AbortSignal,
 ): Promise<ClassOverview | null> {
   const options = {
@@ -245,10 +248,14 @@ async function loadOverview(
     timeoutMs: 60_000,
     caller: { surface: "editor" as const, contributionId: "sap-inspect" as const, workspaceId },
   };
-  if (viewId) {
+  if (viewId && !profileId) {
     return client.request("sap.view.classOverview", { viewId, name: objectName }, options);
   }
-  return client.request("sap.classOverview", { workspaceId, name: objectName }, options);
+  return client.request(
+    "sap.classOverview",
+    { workspaceId, name: objectName, ...(profileId ? { profileId } : {}) },
+    options,
+  );
 }
 
 export function ClassOverviewPane({
@@ -329,7 +336,14 @@ function ClassOverviewBody({
   useEffect(() => {
     if (skipInitialFetch) return;
     const controller = new AbortController();
-    void loadOverview(client, workspaceId, document.viewId, objectName, controller.signal)
+    void loadOverview(
+      client,
+      workspaceId,
+      document.viewId,
+      objectName,
+      document.profileId,
+      controller.signal,
+    )
       .then((data) => {
         if (controller.signal.aborted) return;
         setOverview(data);
@@ -342,7 +356,7 @@ function ClassOverviewBody({
         setPending(false);
       });
     return () => controller.abort();
-  }, [client, workspaceId, document.viewId, objectName, skipInitialFetch]);
+  }, [client, workspaceId, document.viewId, document.profileId, objectName, skipInitialFetch]);
 
   const directRelations = overviewRelations(overview, objectType);
   const shouldFetchSeometarel = Boolean(overview && objectName && !directRelations.provided);
@@ -352,7 +366,14 @@ function ClassOverviewBody({
   useEffect(() => {
     if (!shouldFetchSeometarel) return;
     const controller = new AbortController();
-    void loadSeometarelRelations(client, workspaceId, objectType, objectName, controller.signal)
+    void loadSeometarelRelations(
+      client,
+      workspaceId,
+      objectType,
+      objectName,
+      controller.signal,
+      document.profileId,
+    )
       .then((rows) => {
         if (controller.signal.aborted) return;
         setFallbackRelations(rows);
@@ -362,7 +383,7 @@ function ClassOverviewBody({
         setFallbackRelations([]);
       });
     return () => controller.abort();
-  }, [client, workspaceId, objectType, objectName, shouldFetchSeometarel]);
+  }, [client, workspaceId, objectType, objectName, document.profileId, shouldFetchSeometarel]);
 
   const relations = directRelations.provided ? directRelations.items : (fallbackRelations ?? []);
   const orderedAll = overview ? membersInDeclarationOrder(overview) : [];

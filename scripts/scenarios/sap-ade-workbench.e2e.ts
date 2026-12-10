@@ -142,12 +142,8 @@ test(
       await menu.getByRole("button", actionLabel, { exact: true }).tap();
     };
 
-    const closeSapModal = async () => {
-      const modal = browser.locator('[data-slot="sap-modal"]');
-      await expect(modal).toBeVisible();
-      await browser.locator('[data-slot="sap-modal"] button[aria-label="Закрыть"]').tap();
-      await expect(modal).toHaveCount(0);
-    };
+    const sapViewSurface = (viewKey: string) =>
+      browser.locator(`[data-slot="sap-view-surface"][data-sap-view-key="${viewKey}"]`);
 
     const assertNoRawSapJsonTab = async () => {
       const rawJsonEntries = screen.getByText(/\.(sap-inspect|sap-table|sap-diff)\.json/i);
@@ -372,48 +368,62 @@ test(
         screen.getByText("CLASS zcl_order_service DEFINITION", { exact: false }).first(),
       ).toBeVisible();
 
-      // 7. Context actions open dedicated SAP views (SapInspectorPane, SapTablePane, SapDiffCodeView),
-      //    never raw JSON files.
+      // 7. Context actions open dedicated closeable right-panel sap-view tabs (SapInspectorPane,
+      //    SapTablePane) alongside .abap files without any modal backdrop, plus inline SapDiffCodeView.
       await switchToSapTab();
       await openObjectAction("ZCL_ORDER_SERVICE", "Обзор класса");
-      const inspectorModal = browser.locator('[data-slot="sap-modal"]');
-      await expect(inspectorModal).toBeVisible();
-      await expect(inspectorModal.getByText("CREATE_ORDER").first()).toBeVisible();
-      await expect(inspectorModal.getByText("ZIF_ORDER_API").first()).toBeVisible();
+      await expect(browser.locator('[data-slot="sap-modal"]')).toHaveCount(0);
+      const classSurface = sapViewSurface("class:CLAS:ZCL_ORDER_SERVICE");
+      await expect(classSurface).toBeVisible();
+      await expect(classSurface.getByText("CREATE_ORDER").first()).toBeVisible();
+      await expect(classSurface.getByText("ZIF_ORDER_API").first()).toBeVisible();
       await assertNoRawSapJsonTab();
       await app.screenshot("sap-inspector-class");
-      await closeSapModal();
 
+      await switchToSapTab();
       await openObjectAction("ZCL_ORDER_SERVICE", "Где используется");
-      await expect(inspectorModal).toBeVisible();
-      await expect(inspectorModal.getByText("ZREP_ORDER_LIST").first()).toBeVisible();
+      const whereUsedSurface = sapViewSurface("whereUsed:CLAS:ZCL_ORDER_SERVICE");
+      await expect(whereUsedSurface).toBeVisible();
+      await expect(whereUsedSurface.getByText("ZREP_ORDER_LIST").first()).toBeVisible();
       await expect(
-        inspectorModal
+        whereUsedSurface
           .getByText("DATA go_service TYPE REF TO zcl_order_service.", { exact: false })
           .first(),
       ).toBeVisible();
       await assertNoRawSapJsonTab();
       await app.screenshot("sap-inspector-where-used");
-      await closeSapModal();
 
+      await switchToSapTab();
       await openObjectAction("ZTAB_ORDERS", "Данные таблицы");
-      await expect(inspectorModal).toBeVisible();
-      await expect(inspectorModal.getByText("ORD-0001").first()).toBeVisible();
-      await expect(inspectorModal.getByText("CUST-100").first()).toBeVisible();
-      await expect(inspectorModal.getByText("1250.00").first()).toBeVisible();
+      const tableDataSurface = sapViewSurface("table:ZTAB_ORDERS");
+      await expect(tableDataSurface).toBeVisible();
+      await expect(tableDataSurface.getByText("ORD-0001").first()).toBeVisible();
+      await expect(tableDataSurface.getByText("CUST-100").first()).toBeVisible();
+      await expect(tableDataSurface.getByText("1250.00").first()).toBeVisible();
       await assertNoRawSapJsonTab();
       await app.screenshot("sap-table-data");
-      await closeSapModal();
 
+      await switchToSapTab();
       await openObjectAction("ZSTR_ORDER_ITEM", "Структура таблицы");
-      await expect(inspectorModal).toBeVisible();
-      await expect(inspectorModal.getByText("ITEM_NO").first()).toBeVisible();
-      await expect(inspectorModal.getByText("MATNR").first()).toBeVisible();
-      await expect(inspectorModal.getByText("Код материала").first()).toBeVisible();
+      const tableStructSurface = sapViewSurface("table:ZSTR_ORDER_ITEM");
+      await expect(tableStructSurface).toBeVisible();
+      await expect(tableStructSurface.getByText("ITEM_NO").first()).toBeVisible();
+      await expect(tableStructSurface.getByText("MATNR").first()).toBeVisible();
+      await expect(tableStructSurface.getByText("Код материала").first()).toBeVisible();
       await assertNoRawSapJsonTab();
       await app.screenshot("sap-table-structure");
-      await closeSapModal();
 
+      // Multiple sap-view tabs stay open simultaneously and close cleanly via their tab close button.
+      await expect(
+        screen.getByRole("button", "ZCL_ORDER_SERVICE", { exact: true }).first(),
+      ).toBeVisible();
+      await expect(
+        screen.getByRole("button", "SE16: ZTAB_ORDERS", { exact: true }).first(),
+      ).toBeVisible();
+      await browser.locator('button[aria-label="Close SE16: ZSTR_ORDER_ITEM"]').tap();
+      await expect(tableStructSurface).toHaveCount(0);
+
+      await switchToSapTab();
       await openObjectAction("ZCL_ORDER_SERVICE", "Diff SAP");
       const diffFile = browser.locator("#sap-diff-file-0");
       await expect(diffFile).toBeVisible();

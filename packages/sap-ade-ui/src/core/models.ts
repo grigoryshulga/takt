@@ -2812,6 +2812,10 @@ export interface InspectorViewDocument {
   readonly objectName?: string | undefined;
   readonly functionName?: string | undefined;
   readonly runMode?: "A" | "S" | "D" | "C" | undefined;
+  readonly profileId?: string | undefined;
+  readonly system?: string | undefined;
+  readonly client?: string | undefined;
+  readonly profileLabel?: string | undefined;
   readonly overview?: ClassOverview | undefined;
   readonly whereUsed?: WhereUsedResult | undefined;
   readonly unit?: AbapUnitResult | undefined;

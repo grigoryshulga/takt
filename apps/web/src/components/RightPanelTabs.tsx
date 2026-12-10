@@ -462,7 +462,7 @@ function RightPanelEmptyState(props: {
           },
         ]
       : []),
-    ...useSapSurfaceActions(...props.sapScope),
+    ...useSapSurfaceActions(props.sapScope[0], props.sapScope[1]),
   ] as const;
 
   type SurfaceAction = (typeof actions)[number];
@@ -664,8 +664,9 @@ function surfaceTitle(
       return resolve(msg("Thread"));
     case "workflow-run":
       return surface.title;
+    case "sap-view":
     case "sap":
-      return "SAP";
+      return surface.kind === "sap-view" ? surface.title : "SAP";
     case "linked-thread":
       return linkedThreadTitle(surface, resolve(msg`Thread on ${{ label: surface.label }}`));
     case "preview": {
@@ -764,8 +765,9 @@ function SurfaceIcon({
       return <MessagesSquare className="size-3 shrink-0" />;
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
+    case "sap-view":
     case "sap":
-      return <SapTabSurfaceIcon environmentId={environmentId} className="size-3 shrink-0" />;
+      return <SapTabSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />

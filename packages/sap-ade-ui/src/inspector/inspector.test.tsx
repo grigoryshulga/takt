@@ -1,5 +1,5 @@
 import type { FileContents } from "@pierre/diffs";
-import type { FileOptions } from "@pierre/diffs/react";
+import { File, type FileOptions } from "@pierre/diffs/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
@@ -50,25 +50,21 @@ import {
   requestInspectorOpenSource,
 } from "./SapInspectorPane";
 import { WhereUsedPane, whereUsedEntryLabel } from "./WhereUsedPane";
+import { useSapStore } from "../core/sapStore";
+import { SapViewSurfacePane } from "../shell/SapViewSurfacePane";
 
 const capturedCodeFiles: Array<{
   readonly file: FileContents;
   readonly options: FileOptions<undefined, undefined> | undefined;
 }> = [];
 
-vi.mock("@pierre/diffs/react", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@pierre/diffs/react")>();
-  return {
-    ...actual,
-    File: (props: Parameters<typeof actual.File>[0]) => {
-      capturedCodeFiles.push({
-        file: props.file,
-        options: props.options as FileOptions<undefined, undefined> | undefined,
-      });
-      return actual.File(props);
-    },
-  };
-});
+const CapturingFile: typeof File = (props) => {
+  capturedCodeFiles.push({
+    file: props.file,
+    options: props.options as FileOptions<undefined, undefined> | undefined,
+  });
+  return File(props);
+};
 
 afterEach(() => {
   vi.useRealTimers();
@@ -147,8 +143,9 @@ describe("inspector lane", () => {
     expect(html).toContain("ZIF_LEGACY");
     expect(html).toContain("SAVE");
     expect(html).toContain("ABAP Unit");
+    expect(html).toContain("История версий");
     expect(html).toContain("Открыть код");
-    expect(html).toContain("px-5 py-2.5");
+    expect(html).toContain("px-3.5 py-2");
     expect(overviewInterfaces(classDocument.overview)).toEqual([
       { name: "ZIF_ORDER", description: "Интерфейс заказа" },
       { name: "ZIF_LEGACY" },
@@ -1222,6 +1219,7 @@ describe("inspector lane", () => {
     const code = "METHOD save.\n  rv_ok = abap_true.\nENDMETHOD.";
     const readyHtml = renderToStaticMarkup(
       <MethodSourcePreview
+        FileComponent={CapturingFile}
         methodName="SAVE"
         objectName="ZCL_ORDER"
         onRetry={() => {}}
@@ -1449,5 +1447,97 @@ describe("inspector lane", () => {
     });
 
     controller.dispose();
+  });
+
+  it("renders SapViewSurfacePane across class, whereUsed, table, and history without duplicating tab titles", () => {
+    useSapStore.setState({ activeWorkspaceId: null, byWorkspaceId: {} });
+    useSapStore.getState().openInspector("ws-pane", classDocument);
+    useSapStore.getState().openInspector("ws-pane", {
+      viewKind: "whereUsed",
+      objectType: "CLAS",
+      objectName: "ZCL_ORDER",
+      whereUsed: { hits: [{ objectType: "PROG", objectName: "ZREP_ORDER" }] },
+    });
+    useSapStore.getState().openTable("ws-pane", {
+      viewKind: "table",
+      tableName: "BUT000",
+      kind: "table",
+      description: "Деловой партнёр: общие данные",
+      maxRows: 100,
+      data: { fields: ["PARTNER"], rows: [{ PARTNER: "0000100001" }] },
+    });
+    useSapStore.getState().setHistoryTarget("ws-pane", { type: "CLAS", name: "ZCL_ORDER" });
+
+    const classHtml = renderToStaticMarkup(
+      <SapViewSurfacePane
+        client={stubClient()}
+        nav={stubNav()}
+        viewKey="class:CLAS:ZCL_ORDER"
+        workspaceId="ws-pane"
+      />,
+    );
+    expect(classHtml).toContain('data-slot="sap-view-surface"');
+    expect(classHtml).toContain('data-sap-view-key="class:CLAS:ZCL_ORDER"');
+    expect(classHtml.startsWith('<div class="flex h-full')).toBe(true);
+    expect(classHtml.slice(0, 200)).not.toContain("hidden=");
+    expect(classHtml).toContain("ZCL_ORDER_BASE");
+    expect(classHtml).toContain("История версий");
+    expect(classHtml).toContain("Где используется");
+    expect(classHtml).not.toContain("<h2");
+
+    const whereUsedHtml = renderToStaticMarkup(
+      <SapViewSurfacePane
+        client={stubClient()}
+        nav={stubNav()}
+        viewKey="whereUsed:CLAS:ZCL_ORDER"
+        workspaceId="ws-pane"
+      />,
+    );
+    expect(whereUsedHtml).toContain("ZREP_ORDER");
+    expect(whereUsedHtml).toContain("Обзор класса");
+
+    const tableHtml = renderToStaticMarkup(
+      <SapViewSurfacePane
+        client={stubClient()}
+        nav={stubNav()}
+        viewKey="table:BUT000"
+        workspaceId="ws-pane"
+      />,
+    );
+    expect(tableHtml).toContain("Деловой партнёр: общие данные");
+    expect(tableHtml).toContain("0000100001");
+
+    const historyHtml = renderToStaticMarkup(
+      <SapViewSurfacePane
+        client={stubClient()}
+        nav={stubNav()}
+        viewKey="history:CLAS:ZCL_ORDER"
+        workspaceId="ws-pane"
+      />,
+    );
+    expect(historyHtml).toContain("Выберите две версии в ленте слева для сравнения.");
+    expect(historyHtml).not.toContain('aria-label="Назад"');
+
+    // Persisted valid viewKey before reload hydration finishes renders a skeleton without crashing
+    const hydratingHtml = renderToStaticMarkup(
+      <SapViewSurfacePane
+        client={stubClient()}
+        nav={stubNav()}
+        viewKey="class:CLAS:ZCL_COLD_RELOAD"
+        workspaceId="ws-pane"
+      />,
+    );
+    expect(hydratingHtml).toContain('data-slot="sap-skeleton"');
+
+    // Malformed viewKey renders null cleanly
+    const brokenHtml = renderToStaticMarkup(
+      <SapViewSurfacePane
+        client={stubClient()}
+        nav={stubNav()}
+        viewKey="invalid-broken-key"
+        workspaceId="ws-pane"
+      />,
+    );
+    expect(brokenHtml).toBe("");
   });
 });

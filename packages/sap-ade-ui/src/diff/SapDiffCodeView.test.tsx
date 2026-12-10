@@ -4,9 +4,9 @@ import {
   parsePatchFiles,
   type FileDiffMetadata,
 } from "@pierre/diffs";
-import type { FileDiffOptions } from "@pierre/diffs/react";
+import { FileDiff, type FileDiffOptions } from "@pierre/diffs/react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { writeDiffDocument, type DiffDocumentMetadata } from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
 import { SapDiffApprovalBar } from "./SapDiffApprovalBar";
@@ -26,19 +26,13 @@ const capturedFileDiffs: Array<{
   readonly options: FileDiffOptions<undefined, undefined> | undefined;
 }> = [];
 
-vi.mock("@pierre/diffs/react", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@pierre/diffs/react")>();
-  return {
-    ...actual,
-    FileDiff: (props: Parameters<typeof actual.FileDiff>[0]) => {
-      capturedFileDiffs.push({
-        fileDiff: props.fileDiff,
-        options: props.options as FileDiffOptions<undefined, undefined> | undefined,
-      });
-      return actual.FileDiff(props);
-    },
-  };
-});
+const CapturingFileDiff: typeof FileDiff = (props) => {
+  capturedFileDiffs.push({
+    fileDiff: props.fileDiff,
+    options: props.options as FileDiffOptions<undefined, undefined> | undefined,
+  });
+  return FileDiff(props);
+};
 
 const noop = () => {};
 
@@ -177,6 +171,7 @@ describe("partial diff expansion protection", () => {
       expect(() =>
         renderToStaticMarkup(
           <SapDiffCodeView
+            FileDiffComponent={CapturingFileDiff}
             expandContext
             files={[{ fileDiff: partial, path: "zcl_partial.abap" }]}
             hiddenPaths={new Set()}
@@ -217,6 +212,7 @@ describe("partial diff expansion protection", () => {
 
       renderToStaticMarkup(
         <SapDiffCodeView
+          FileDiffComponent={CapturingFileDiff}
           expandContext
           files={[
             { fileDiff: full, path: "zcl_full.abap" },

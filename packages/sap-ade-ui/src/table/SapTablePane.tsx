@@ -103,7 +103,14 @@ interface TableSessionProps extends SapTablePaneProps {
   readonly document: TableViewDocument;
 }
 
-function TableSession({ workspaceId, workspace, client, nav, document }: TableSessionProps) {
+function TableSession({
+  workspaceId,
+  workspace,
+  client,
+  nav,
+  document,
+  hideTitle = false,
+}: TableSessionProps) {
   const [snapshot, setSnapshot] = useState<TableViewDocument>(document);
   const [mode, setMode] = useState<TableMode>(initialMode(document));
   const [columns, setColumns] = useState<readonly string[]>(initialColumns(document));
@@ -302,7 +309,10 @@ function TableSession({ workspaceId, workspace, client, nav, document }: TableSe
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
-      <div className="flex shrink-0 flex-wrap items-center gap-2.5 border-border/60 border-b bg-muted/20 px-5 py-2.5">
+      <div
+        className="flex shrink-0 flex-wrap items-center gap-2 border-border/60 border-b bg-muted/20 px-3.5 py-2"
+        data-surface-subheader
+      >
         <div
           aria-label="Режим таблицы SAP"
           className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-input/40 p-0.5"
@@ -345,7 +355,12 @@ function TableSession({ workspaceId, workspace, client, nav, document }: TableSe
         </div>
 
         <span className="min-w-0 truncate font-mono text-muted-foreground text-xs">
-          {snapshot.title || snapshot.tableName}
+          {hideTitle
+            ? snapshot.description?.trim() ||
+              (snapshot.title && snapshot.title !== snapshot.tableName
+                ? snapshot.title
+                : describeKind(snapshot.kind ?? snapshot.mode))
+            : snapshot.title || snapshot.tableName}
         </span>
         {snapshot.kind && snapshot.kind !== "table" && snapshot.kind !== "structure" ? (
           <SapBadge size="sm" variant="outline">
@@ -396,7 +411,7 @@ function TableSession({ workspaceId, workspace, client, nav, document }: TableSe
         </div>
       </div>
 
-      <div className="flex shrink-0 flex-col gap-2 border-border/60 border-b bg-background px-5 py-2.5">
+      <div className="flex shrink-0 flex-col gap-2 border-border/60 border-b bg-background px-3.5 py-2.5">
         {effectiveMode === "data" ? (
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <SapInput
@@ -445,7 +460,7 @@ function TableSession({ workspaceId, workspace, client, nav, document }: TableSe
       </div>
 
       {tooLargeHint(snapshot) || notice || error || pending ? (
-        <div className="flex shrink-0 flex-col gap-2 px-5 pt-3">
+        <div className="flex shrink-0 flex-col gap-2 px-3.5 pt-2.5">
           {tooLargeHint(snapshot) ? (
             <SapAlert title="Выборка ограничена" tone="warning">
               Ответ SAP слишком велик. Ограничьте список столбцов или лимит строк.

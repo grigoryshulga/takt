@@ -260,8 +260,9 @@ export async function exportHistoryVersion(
 export interface ObjectHistoryHeaderProps {
   readonly target: { readonly type: string; readonly name: string } | null;
   readonly profile?: TargetProfile | undefined;
+  readonly hideTitle?: boolean | undefined;
   readonly backLabel?: string | undefined;
-  readonly onBack: () => void;
+  readonly onBack?: (() => void) | undefined;
   readonly mode?: HistoryCompareMode | undefined;
   readonly onModeChange?: ((mode: HistoryCompareMode) => void) | undefined;
   readonly loading?: boolean | undefined;
@@ -271,6 +272,7 @@ export interface ObjectHistoryHeaderProps {
 export function ObjectHistoryHeader({
   target,
   profile,
+  hideTitle = false,
   backLabel,
   onBack,
   mode = "commit",
@@ -280,21 +282,25 @@ export function ObjectHistoryHeader({
 }: ObjectHistoryHeaderProps) {
   return (
     <div
-      className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-border/60 border-b bg-background px-4 py-2.5"
+      className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-border/60 border-b bg-background px-3.5 py-2"
       data-surface-subheader
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <SapButton
-          className="shrink-0 px-2"
-          data-history-back
-          onClick={onBack}
-          size="xs"
-          variant="ghost"
-        >
-          <ArrowLeftIcon aria-hidden className="size-3.5" />
-          <span>{backLabel || "Назад"}</span>
-        </SapButton>
-        <span aria-hidden className="h-4 w-px shrink-0 bg-border/70" />
+        {onBack ? (
+          <>
+            <SapButton
+              className="shrink-0 px-2"
+              data-history-back
+              onClick={onBack}
+              size="xs"
+              variant="ghost"
+            >
+              <ArrowLeftIcon aria-hidden className="size-3.5" />
+              <span>{backLabel || "Назад"}</span>
+            </SapButton>
+            <span aria-hidden className="h-4 w-px shrink-0 bg-border/70" />
+          </>
+        ) : null}
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {target ? (
             <SapObjectIcon type={target.type} />
@@ -306,9 +312,13 @@ export function ObjectHistoryHeader({
               {target.type}
             </SapBadge>
           ) : null}
-          <span className="min-w-0 truncate font-medium font-mono text-foreground text-xs">
-            {target ? target.name : "История версий"}
-          </span>
+          {hideTitle && target ? (
+            <span className="truncate text-muted-foreground text-xs">История версий</span>
+          ) : (
+            <span className="min-w-0 truncate font-medium font-mono text-foreground text-xs">
+              {target ? target.name : "История версий"}
+            </span>
+          )}
           {profile ? <SapTargetBadge profile={profile} /> : null}
         </div>
       </div>
@@ -369,6 +379,7 @@ export function ObjectHistoryPane({
   workspaceId,
   target,
   profile,
+  hideTitle = false,
   client,
   nav,
   onBack,
@@ -376,8 +387,9 @@ export function ObjectHistoryPane({
 }: ObjectHistoryPaneProps) {
   const [reloadNonce, setReloadNonce] = useState(0);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds Escape shortcut to return from the history view when not typing in an input
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds Escape shortcut to return from inline history view when onBack is supplied
   useEffect(() => {
+    if (!onBack) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.key !== "Escape") return;
       if (isTypingTarget(event.target)) return;
@@ -393,6 +405,7 @@ export function ObjectHistoryPane({
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         <ObjectHistoryHeader
           backLabel={backLabel}
+          hideTitle={hideTitle}
           onBack={onBack}
           profile={profile}
           target={null}
@@ -413,6 +426,7 @@ export function ObjectHistoryPane({
     <ObjectHistoryWorkspace
       backLabel={backLabel}
       client={client}
+      hideTitle={hideTitle}
       key={bodyKey}
       nav={nav}
       objectType={objectType}
@@ -430,9 +444,10 @@ interface ObjectHistoryWorkspaceProps {
   readonly target: { readonly type: string; readonly name: string };
   readonly objectType: string;
   readonly profile?: TargetProfile | undefined;
+  readonly hideTitle: boolean;
   readonly client: SapApiClient;
   readonly nav: ObjectHistoryPaneProps["nav"];
-  readonly onBack: () => void;
+  readonly onBack?: (() => void) | undefined;
   readonly backLabel?: string | undefined;
   readonly onReload: () => void;
 }
@@ -442,6 +457,7 @@ function ObjectHistoryWorkspace({
   target,
   objectType,
   profile,
+  hideTitle,
   client,
   nav,
   onBack,
@@ -1084,6 +1100,7 @@ function ObjectHistoryWorkspace({
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
       <ObjectHistoryHeader
         backLabel={backLabel}
+        hideTitle={hideTitle}
         loading={listLoading}
         mode={mode}
         onBack={onBack}

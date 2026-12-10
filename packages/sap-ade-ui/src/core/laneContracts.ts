@@ -87,6 +87,8 @@ export interface SapDiffPaneProps {
 export interface SapInspectorPaneProps {
   readonly workspaceId: string;
   readonly document: InspectorViewDocument | null;
+  readonly profile?: TargetProfile | undefined;
+  readonly hideTitle?: boolean | undefined;
   readonly client: SapApiClient;
   readonly nav: SapLaneNavigation;
   readonly visible?: boolean | undefined;
@@ -96,6 +98,7 @@ export interface SapTablePaneProps {
   readonly workspaceId: string;
   readonly workspace?: Workspace | null | undefined;
   readonly document: TableViewDocument | null;
+  readonly hideTitle?: boolean | undefined;
   readonly client: SapApiClient;
   readonly nav: SapLaneNavigation;
   readonly visible?: boolean | undefined;
@@ -114,9 +117,10 @@ export interface ObjectHistoryPaneProps {
   readonly workspaceId: string;
   readonly target: { readonly type: string; readonly name: string } | null;
   readonly profile?: TargetProfile | undefined;
+  readonly hideTitle?: boolean | undefined;
   readonly client: SapApiClient;
   readonly nav: SapLaneNavigation;
-  readonly onBack: () => void;
+  readonly onBack?: (() => void) | undefined;
   readonly backLabel?: string | undefined;
 }
 

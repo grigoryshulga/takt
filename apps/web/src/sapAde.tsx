@@ -1,32 +1,54 @@
 import { useAtomValue } from "@effect/atom-react";
 import { type AnyRouter, useNavigate } from "@tanstack/react-router";
 import { RemoteEnvironmentAuthorization } from "@t3tools/client-runtime/authorization";
-import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { parseScopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import {
   resolveDeviceHubAccess,
   withDeviceHubQuery,
 } from "@t3tools/client-runtime/state/deviceHubAccess";
 import { createRuntimeCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import {
+  ThreadId,
+  type EnvironmentId,
+  type ProjectId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import {
+  createSapApiClient,
+  loadDiffSnapshotPayload,
+  normalizeInspectorDocument,
+  normalizeTableDocument,
   SapLogoIcon,
   useSapStore,
+  type DiffSnapshotPayload,
+  type InspectorViewDocument,
   type SapConnectionConfig,
   type SapUiNotification,
+  type TableViewDocument,
 } from "@sap-ade/ui";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import {
+  BlocksIcon,
+  Code2Icon,
+  FlaskConicalIcon,
+  HistoryIcon,
+  LayersIcon,
+  TableIcon,
+  WaypointsIcon,
+} from "lucide-react";
 import { lazy, Suspense, useEffect, type ComponentType, type ReactNode } from "react";
 
 import { connectionAtomRuntime } from "./connection/runtime";
 import { useOptionalSettingsScope } from "./components/settings/SettingsScopeContext";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./components/ui/sidebar";
 import { toastManager } from "./components/ui/toast";
-import { useRightPanelStore } from "./rightPanelStore";
+import { useRightPanelStore, type RightPanelSurface } from "./rightPanelStore";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { subscribeSapEnvironmentEvents, useSapBindingSummary } from "./sapAde/sapBindingsStore";
+import { bindSapWorkspaceThread, openSapViewRightPanelTab } from "./sapAde/sapViewRightPanelBridge";
 import {
   isSapMarkdownHref as checkSapMarkdownHref,
   parseSapUri,
@@ -44,6 +66,9 @@ const SapBadgeSlot = lazy(() =>
 );
 const SapRightPanel = lazy(() =>
   import("./sapAdePanels").then((module) => ({ default: module.SapRightPanelHost })),
+);
+const SapViewPanel = lazy(() =>
+  import("./sapAdePanels").then((module) => ({ default: module.SapViewPanelHost })),
 );
 
 type SapAdeAvailability = "checking" | "enabled" | "disabled";
@@ -281,6 +306,31 @@ const sapActiveThreadAtom = Atom.family((environmentId: EnvironmentId) =>
 
 const EMPTY_ACTIVE_WORKSPACE_ATOM = Atom.make<string | null>(null);
 
+const activeWorkspaceMountCounts = new Map<string, number>();
+
+export { bindSapWorkspaceThread, openSapViewRightPanelTab };
+
+export function retainSapActiveWorkspace(
+  environmentId: EnvironmentId,
+  workspaceId: string,
+  threadId: string | null = null,
+): () => void {
+  const key = `${environmentId}\n${workspaceId}`;
+  activeWorkspaceMountCounts.set(key, (activeWorkspaceMountCounts.get(key) ?? 0) + 1);
+  recordSapActiveWorkspace(environmentId, workspaceId, threadId);
+  return () => {
+    const next = (activeWorkspaceMountCounts.get(key) ?? 1) - 1;
+    if (next <= 0) {
+      activeWorkspaceMountCounts.delete(key);
+      if (readSapActiveWorkspaceId(environmentId) === workspaceId) {
+        recordSapActiveWorkspace(environmentId, null);
+      }
+    } else {
+      activeWorkspaceMountCounts.set(key, next);
+    }
+  };
+}
+
 export function recordSapActiveWorkspace(
   environmentId: EnvironmentId,
   workspaceId: string | null,
@@ -288,6 +338,9 @@ export function recordSapActiveWorkspace(
 ): void {
   appAtomRegistry.set(sapActiveWorkspaceAtom(environmentId), workspaceId);
   appAtomRegistry.set(sapActiveThreadAtom(environmentId), workspaceId === null ? null : threadId);
+  if (workspaceId !== null && threadId !== null && threadId.length > 0) {
+    bindSapWorkspaceThread(workspaceId, scopeThreadRef(environmentId, ThreadId.make(threadId)));
+  }
 }
 
 export function readSapActiveWorkspaceId(environmentId: EnvironmentId): string | null {
@@ -567,6 +620,7 @@ export function sapSurfaceProps(
     readonly threadRef: ScopedThreadRef;
     readonly visible: boolean;
     readonly activeSurfaceId: string | null;
+    readonly onCloseSurface?: ((surface: RightPanelSurface) => void) | undefined;
     readonly files: {
       readonly workspaceRoot?: string | undefined;
       readonly projectId?: ProjectId | undefined;
@@ -581,14 +635,34 @@ export function sapSurfaceProps(
     workspaceRoot: input.files.workspaceRoot,
     projectId: input.files.projectId,
     visible: input.visible && input.activeSurfaceId === surfaceId,
-    onOpenFile: input.files.onOpenFile,
+    onOpenFile: (relativePath: string) => {
+      input.files.onOpenFile(relativePath);
+    },
   };
 }
 
 export function renderSapRightPanelSurface(
   input: Parameters<typeof sapSurfaceProps>[0],
-  surfaceId: string,
+  surface: Extract<RightPanelSurface, { kind: "sap" | "sap-view" }> | string,
 ) {
+  if (typeof surface === "object" && surface.kind === "sap-view") {
+    return (
+      <Suspense fallback={null}>
+        <SapViewPanel
+          {...sapSurfaceProps(input, surface.id)}
+          onCloseSurface={() => {
+            if (input.onCloseSurface) {
+              input.onCloseSurface(surface);
+            } else {
+              useRightPanelStore.getState().closeSurface(input.threadRef, surface.id);
+            }
+          }}
+          surfaceId={surface.id}
+        />
+      </Suspense>
+    );
+  }
+  const surfaceId = typeof surface === "string" ? surface : surface.id;
   return (
     <Suspense fallback={null}>
       <SapRightPanel {...sapSurfaceProps(input, surfaceId)} />
@@ -597,13 +671,38 @@ export function renderSapRightPanelSurface(
 }
 
 export function SapTabSurfaceIcon(props: {
+  readonly surface?: RightPanelSurface | undefined;
   readonly environmentId?: EnvironmentId | null;
   readonly className?: string;
 }) {
   const workspaceId = useSapActiveWorkspaceId(props.environmentId ?? null);
+  const iconClass = props.className ?? "size-3 shrink-0";
+  const surface = props.surface;
+  if (surface?.kind === "sap-view") {
+    const id = surface.id;
+    if (id.startsWith("sap-view:table:")) {
+      return <TableIcon aria-hidden className={iconClass} />;
+    }
+    if (id.startsWith("sap-view:whereUsed:")) {
+      return <WaypointsIcon aria-hidden className={iconClass} />;
+    }
+    if (id.startsWith("sap-view:history:")) {
+      return <HistoryIcon aria-hidden className={iconClass} />;
+    }
+    if (id.startsWith("sap-view:unit:")) {
+      return <FlaskConicalIcon aria-hidden className={iconClass} />;
+    }
+    if (id.startsWith("sap-view:fm:")) {
+      return <BlocksIcon aria-hidden className={iconClass} />;
+    }
+    if (id.startsWith("sap-view:class:INTF:")) {
+      return <LayersIcon aria-hidden className={iconClass} />;
+    }
+    return <Code2Icon aria-hidden className={iconClass} />;
+  }
   return (
     <span className="relative inline-flex shrink-0 items-center justify-center">
-      <SapLogoIcon className={props.className ?? "size-3.5 shrink-0"} />
+      <SapLogoIcon className={iconClass} />
       {workspaceId === null ? null : (
         <Suspense fallback={null}>
           <SapBadgeSlot workspaceId={workspaceId} />
@@ -633,7 +732,13 @@ function useSapSurfaceAction(
       return;
     }
     return subscribeSapEnvironmentEvents(environmentId, connection, (event) => {
-      if (event.topic !== "sap.panel.open" && event.topic !== "sap.navigation") return;
+      if (
+        event.topic !== "sap.panel.open" &&
+        event.topic !== "sap.navigation" &&
+        event.topic !== "sap.view.opened"
+      ) {
+        return;
+      }
       const targetThreadId =
         typeof event.payload.threadId === "string" ? event.payload.threadId : undefined;
       const targetWorkspaceId =
@@ -648,10 +753,92 @@ function useSapSurfaceAction(
       ) {
         return;
       }
-      useRightPanelStore.getState().open(scopedRef, "sap");
       const resolvedWorkspaceId = targetWorkspaceId ?? activeWorkspaceId;
+      if (event.topic === "sap.view.opened") {
+        if (!resolvedWorkspaceId) return;
+        bindSapWorkspaceThread(resolvedWorkspaceId, scopedRef);
+        const viewKind = typeof event.payload.viewKind === "string" ? event.payload.viewKind : "";
+        const viewId =
+          typeof event.payload.viewId === "string" && event.payload.viewId.length > 0
+            ? event.payload.viewId
+            : undefined;
+        const document = event.payload.document;
+        const store = useSapStore.getState();
+        if (viewKind === "diff") {
+          useRightPanelStore.getState().open(scopedRef, "sap");
+          const token =
+            typeof event.payload.token === "string" && event.payload.token.length > 0
+              ? event.payload.token
+              : undefined;
+          if (document && typeof document === "object") {
+            const payload = document as DiffSnapshotPayload;
+            store.openDiff(resolvedWorkspaceId, {
+              ...payload,
+              ...(token ? { token } : {}),
+            });
+          } else {
+            store.clearDiff(resolvedWorkspaceId);
+            if (token) {
+              const client = createSapApiClient(connection);
+              void store.runGuarded(resolvedWorkspaceId, "diff", async ({ isCurrent, signal }) => {
+                const loaded = await loadDiffSnapshotPayload(
+                  client,
+                  resolvedWorkspaceId,
+                  { token },
+                  { signal },
+                ).catch(() => null);
+                if (!isCurrent() || !loaded) return;
+                useSapStore.getState().openDiff(resolvedWorkspaceId, {
+                  ...loaded,
+                  state: loaded.state ?? "confirmed",
+                });
+              });
+            }
+          }
+          return;
+        }
+        if (!document || typeof document !== "object") return;
+        if (viewKind === "history") {
+          const record = document as Readonly<Record<string, unknown>>;
+          const rawName =
+            typeof record.objectName === "string"
+              ? record.objectName
+              : typeof record.name === "string"
+                ? record.name
+                : "";
+          const rawType =
+            typeof record.objectType === "string"
+              ? record.objectType
+              : typeof record.type === "string"
+                ? record.type
+                : "";
+          if (rawName.trim() && rawType.trim()) {
+            store.setHistoryTarget(resolvedWorkspaceId, {
+              type: rawType.trim(),
+              name: rawName.trim(),
+            });
+          }
+          return;
+        }
+        if (viewKind === "inspector") {
+          store.openInspector(
+            resolvedWorkspaceId,
+            normalizeInspectorDocument(document as Partial<InspectorViewDocument>, viewId),
+          );
+          return;
+        }
+        if (viewKind === "table") {
+          store.openTable(
+            resolvedWorkspaceId,
+            normalizeTableDocument(document as Partial<TableViewDocument>, viewId),
+          );
+        }
+        return;
+      }
+      useRightPanelStore.getState().open(scopedRef, "sap");
       const panel = event.payload.panel;
       if (resolvedWorkspaceId) {
+        bindSapWorkspaceThread(resolvedWorkspaceId, scopedRef);
         const store = useSapStore.getState();
         if (panel === "repository") {
           store.navigateRepository(resolvedWorkspaceId);

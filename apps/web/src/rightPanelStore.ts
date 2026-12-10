@@ -35,6 +35,7 @@ const RIGHT_PANEL_KINDS = [
   "linked-thread",
   "workflow-run",
   "sap",
+  "sap-view",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -109,6 +110,8 @@ export type RightPanelSurface =
       key: string;
       url?: string;
     }
+  | { id: "sap"; kind: "sap" }
+  | { id: `sap-view:${string}`; kind: "sap-view"; title: string }
   /**
    * A thread of the panel's environment shown beside it: a side chat or a subagent. Which one is
    * the thread's own lineage, so the surface only names it.
@@ -123,8 +126,7 @@ export type RightPanelSurface =
       environmentId: string;
       runId: string;
       title: string;
-    }
-  | { id: "sap"; kind: "sap" };
+    };
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
@@ -146,6 +148,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
 const RIGHT_PANEL_STORAGE_VERSION = 17;
+const sap = (v: unknown[]) => v.every((x) => typeof x === "string") && /^sap-view:/.test(`${v[0]}`);
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -354,8 +357,9 @@ const singletonSurface = (
       return { id: "pull-requests", kind };
     case "device":
       return { id: "device", kind };
+    case "sap-view":
     case "sap":
-      return { id: "sap", kind };
+      return { id: "sap", kind: "sap" };
   }
 };
 
@@ -827,6 +831,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         }),
                       ];
                     }
+                    if (surface.kind === "sap-view" && !sap([surface.id, surface.title])) return [];
                     if (surface.kind !== "terminal") return [surface];
                     if (
                       !("resourceId" in surface) ||
