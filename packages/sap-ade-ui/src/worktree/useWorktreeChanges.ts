@@ -525,6 +525,28 @@ export function useWorktreeData({
     void refreshCollisions();
   }, [bound, refreshCollisions, refreshLocalList, refreshObjectChanges, sliceGeneration]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes local edits and transports when SAP operations settle
+  useEffect(() => {
+    if (!bound) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribe = client.subscribeEvents((event) => {
+      if (event.topic !== "sap.operations.changed") return;
+      if (event.workspaceId && event.workspaceId !== workspaceId) return;
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        if (!mounted.current) return;
+        void refreshObjectChanges();
+        void refreshLocalList({ force: true });
+        void refreshTransports();
+      }, 50);
+    });
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [bound, client, refreshLocalList, refreshObjectChanges, refreshTransports, workspaceId]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps visible worktree status in sync with SAP every 15 seconds
   useEffect(() => {
     if (!bound || !visible) return;

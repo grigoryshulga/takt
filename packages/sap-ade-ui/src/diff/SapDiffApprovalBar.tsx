@@ -183,7 +183,7 @@ export function SapDiffApprovalBar({
             </SapBadge>
           ) : null}
           <span className="min-w-0 truncate font-semibold text-foreground text-sm tracking-tight">
-            {approval?.systemLabel ?? "Подтверждение SAP"}
+            {approval?.systemLabel ?? "Публикация SAP"}
           </span>
           {approval?.transport ? (
             <SapBadge className="font-mono tabular-nums" size="sm" variant="outline">
@@ -374,8 +374,8 @@ export function SapDiffApprovalBar({
                 >
                   <span>
                     {nextApprovalCount > 1
-                      ? `Следующее подтверждение (${nextApprovalCount}) →`
-                      : "Следующее подтверждение →"}
+                      ? `Следующая публикация (${nextApprovalCount}) →`
+                      : "Следующая публикация →"}
                   </span>
                   <ArrowRightIcon aria-hidden className="size-3" />
                 </SapButton>

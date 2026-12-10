@@ -298,7 +298,7 @@ test(
           name: "sap_create_transport",
           args: { text: "E2E planned transport", packageName: "ZPKG_ORDERS" },
           title: "Создать транспорт для E2E",
-          description: "Проверка плана sap_create_transport во вкладке Подтверждения",
+          description: "Проверка плана sap_create_transport во вкладке Публикация",
         },
         {
           surface: "panel",
@@ -310,7 +310,7 @@ test(
 
       await browser
         .locator('[aria-label="Разделы SAP Worktree"]')
-        .getByRole("tab", /Подтверждения/)
+        .getByRole("tab", /Публикация/)
         .tap();
       await expect(screen.getByText("Создать транспорт для E2E").first()).toBeVisible();
       await expect(screen.getByText("Новый запрос Workbench").first()).toBeVisible();

@@ -13,6 +13,7 @@ import {
   parseDiffPayload,
   partialStoppedDiffMessage,
   requestDiffRefresh,
+  shouldAutoCloseDiffAfterDecision,
   uncertainDiffMessage,
 } from "./useDiffProvenance";
 
@@ -251,6 +252,13 @@ describe("diff provenance decisions", () => {
       status: "decided",
       tone: "warning",
     });
+    expect(partialStoppedDiffMessage).toContain("«Публикации»");
+    expect(shouldAutoCloseDiffAfterDecision("confirmed")).toBe(true);
+    expect(shouldAutoCloseDiffAfterDecision("rejected")).toBe(true);
+    expect(shouldAutoCloseDiffAfterDecision("dismissed")).toBe(true);
+    expect(shouldAutoCloseDiffAfterDecision("partial_stopped")).toBe(false);
+    expect(shouldAutoCloseDiffAfterDecision("unknown")).toBe(false);
+    expect(shouldAutoCloseDiffAfterDecision("stale")).toBe(false);
     expect(classifyDecisionState("unknown", "approve")).toMatchObject({
       message: uncertainDiffMessage,
       settled: false,

@@ -17,6 +17,7 @@ import {
   type DiffSnapshotPayload,
 } from "../core/models";
 import { computeRenderedDiffDigest } from "../core/provenance";
+import { useSapStore } from "../core/sapStore";
 import {
   clearPlanDiffTokensForWorkspace,
   clearRenderedProof,
@@ -28,7 +29,11 @@ import {
 
 export const uncertainDiffMessage = "Итог операции неизвестен. Проверьте состояние в SAP и CTS.";
 export const partialStoppedDiffMessage =
-  "Загрузка остановлена до изменения. Проверьте оставшиеся объекты в «Подтверждениях».";
+  "Загрузка остановлена до изменения. Проверьте оставшиеся объекты в «Публикации».";
+
+export function shouldAutoCloseDiffAfterDecision(state: string): boolean {
+  return state === "confirmed" || state === "rejected" || state === "dismissed";
+}
 
 export type DiffProvenanceStatus =
   | "initial"
@@ -500,7 +505,7 @@ export interface UseDiffProvenanceOptions {
   readonly client: SapApiClient;
   readonly parsed: ParsedDiffPayload;
   readonly nav: { openLocalFile(relativePath: string, line?: number | undefined): void };
-  readonly onDecisionSettled?: (() => void) | undefined;
+  readonly onDecisionSettled?: (() => void | Promise<void>) | undefined;
   readonly onDecisionOutcome?:
     | ((info: {
         readonly action: "approve" | "reject";
@@ -534,6 +539,7 @@ export function useDiffProvenance({
   const mountedRef = useRef(true);
   const [lifecycle] = useState(createDiffLifecycleController);
   const identity = parsed.identity;
+  const approvalId = parsed.approval?.id;
 
   const ensureController = useCallback((): AbortController => lifecycle.ensure(), [lifecycle]);
 
@@ -679,7 +685,11 @@ export function useDiffProvenance({
             setOutcome({ message: transition.message, tone: transition.tone ?? "success" });
             clearRenderedProof(workspaceId, identity.token);
             if (transition.settled) {
-              onDecisionSettled?.();
+              if (shouldAutoCloseDiffAfterDecision(result.state) && approvalId) {
+                useSapStore.getState().markApprovalSettled(workspaceId, approvalId);
+              }
+              await Promise.resolve(onDecisionSettled?.()).catch(() => undefined);
+              if (!mountedRef.current || controller.signal.aborted) return;
               onDecisionOutcome?.({
                 action,
                 state: result.state,
@@ -719,6 +729,7 @@ export function useDiffProvenance({
       })();
     },
     [
+      approvalId,
       client,
       ensureController,
       identity,

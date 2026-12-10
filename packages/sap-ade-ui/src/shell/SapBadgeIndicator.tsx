@@ -37,7 +37,7 @@ export function SapBadgeIndicator({
     count === undefined ? selectPendingApprovalCount(state, workspaceId ?? null) : count,
   );
   if (pending <= 0) return null;
-  const label = `Ожидают подтверждения: ${pending}`;
+  const label = `Ожидают публикации: ${pending}`;
   if (size === "dot") {
     return (
       <span

@@ -101,7 +101,7 @@ export function formatApprovalChatMessage(input: ApprovalChatMessageInput): stri
     parts.push(input.detail.trim());
   }
   if (input.status === "partial_stopped") {
-    parts.push("[Подтверждения](sap://worktree/approvals)");
+    parts.push("[Публикация](sap://worktree/approvals)");
   }
 
   const headline =

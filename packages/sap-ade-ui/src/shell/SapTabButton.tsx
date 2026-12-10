@@ -74,7 +74,7 @@ export function SapTabButton({
   }, [client, workspaceId, workspaceRoot, projectId, threadId]);
 
   return (
-    <SapTooltip label="SAP">
+    <SapTooltip label={pending > 0 ? `SAP · Ожидают публикации: ${pending}` : "SAP"}>
       <button
         aria-label="SAP"
         aria-pressed={active}

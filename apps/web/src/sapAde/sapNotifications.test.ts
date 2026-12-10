@@ -82,7 +82,7 @@ describe("createSapNotificationPresenter", () => {
     });
   });
 
-  it("shows in-app toast with 'Открыть подтверждения' action for focused background thread", () => {
+  it("shows in-app toast with 'Открыть публикацию' action for focused background thread", () => {
     Object.defineProperty(globalThis, "document", {
       value: { visibilityState: "visible", hasFocus: () => true },
       configurable: true,
@@ -93,8 +93,8 @@ describe("createSapNotificationPresenter", () => {
       environmentId: envId,
       workspaceId: "ws-bg",
       worktreePath: "/worktrees/sap-bg",
-      title: "SAP ADE · Требуется подтверждение",
-      body: "Ожидает подтверждения метод ZCL_ORDER->CHECK",
+      title: "SAP ADE · Публикация",
+      body: "Ожидает публикации метод ZCL_ORDER->CHECK",
       tone: "warning",
     });
 
@@ -104,8 +104,8 @@ describe("createSapNotificationPresenter", () => {
       description: string;
       actionProps: { children: string; onClick: () => void };
     };
-    expect(callArg.title).toContain("Требуется подтверждение");
-    expect(callArg.actionProps.children).toBe("Открыть подтверждения");
+    expect(callArg.title).toContain("Публикация");
+    expect(callArg.actionProps.children).toBe("Открыть публикацию");
 
     callArg.actionProps.onClick();
     expect(toastCloseMock).toHaveBeenCalledWith("toast-sap-1");

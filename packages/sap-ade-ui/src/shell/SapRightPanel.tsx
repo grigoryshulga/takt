@@ -150,10 +150,10 @@ export function SapRightPanel({
     useSapStore.getState().setActiveWorkspace(workspaceId);
   }, [workspaceId]);
 
-  const reload = () => {
-    if (!workspaceId) return;
+  const reload = (): Promise<void> => {
+    if (!workspaceId) return Promise.resolve();
     setHealthNonce((current) => current + 1);
-    void useSapStore.getState().loadWorkspaceContext(client, workspaceId, {
+    return useSapStore.getState().loadWorkspaceContext(client, workspaceId, {
       workspaceRoot,
       projectId: projectId ?? undefined,
       threadId,

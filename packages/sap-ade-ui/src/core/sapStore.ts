@@ -155,6 +155,7 @@ export interface WorkspaceSapSlice {
   readonly reportedPendingApprovals: number | null;
   readonly unresolvedPlans: readonly Plan[];
   readonly orphanedRecoveryPlans: readonly RecoveryPlan[];
+  readonly settledApprovalIds: readonly string[];
   readonly activeDiff: DiffSnapshotPayload | null;
   readonly diffFallback: SapDiffFallback | null;
   readonly activeInspector: InspectorViewDocument | null;
@@ -232,6 +233,7 @@ export interface SapStoreState {
     },
   ): void;
   applyStatusPatch(workspaceId: string, patch: SapStatusPatch): void;
+  markApprovalSettled(workspaceId: string, id: string): void;
   patchWorkspaceMetrics(
     workspaceId: string,
     patch: Partial<
@@ -281,6 +283,7 @@ function emptySlice(workspaceId: string): WorkspaceSapSlice {
     reportedPendingApprovals: null,
     unresolvedPlans: [],
     orphanedRecoveryPlans: [],
+    settledApprovalIds: [],
     activeDiff: null,
     diffFallback: null,
     activeInspector: null,
@@ -363,7 +366,10 @@ export function normalizeContextPayload(raw: unknown): SapContextResult {
       typeof record.unresolvedTransportCreation === "number"
         ? record.unresolvedTransportCreation
         : ws
-          ? ws.transportCreation
+          ? ws.transportCreation &&
+            !(ws.agentRequests ?? []).some(
+              (request) => request.id === ws.transportCreation?.requestId,
+            )
             ? 1
             : 0
           : undefined,
@@ -472,7 +478,7 @@ function worktreeTabLabel(tab: MainTab): string {
     case "transports":
       return "Запросы";
     case "approvals":
-      return "Подтверждения";
+      return "Публикация";
     default:
       return "Worktree";
   }
@@ -668,7 +674,12 @@ export function createSapStore() {
               activeAgentRequests: data.activeAgentRequests ?? slice.activeAgentRequests,
               unresolvedTransportCreation:
                 data.unresolvedTransportCreation ?? slice.unresolvedTransportCreation,
-              reportedPendingApprovals: data.pendingApprovals ?? slice.reportedPendingApprovals,
+              reportedPendingApprovals:
+                data.pendingApprovals !== undefined
+                  ? data.pendingApprovals
+                  : data.unresolvedPlans !== undefined
+                    ? null
+                    : slice.reportedPendingApprovals,
               unresolvedPlans: data.unresolvedPlans ?? slice.unresolvedPlans,
               orphanedRecoveryPlans: data.orphanedRecoveryPlans ?? slice.orphanedRecoveryPlans,
             }));
@@ -907,19 +918,75 @@ export function createSapStore() {
       },
 
       applyStatusPatch(workspaceId, patch) {
-        updateSlice(workspaceId, (slice) => ({
-          ...slice,
-          ...(patch.pendingApprovals !== undefined
-            ? { reportedPendingApprovals: patch.pendingApprovals }
-            : {}),
-          ...(patch.activeAgentRequests !== undefined
-            ? { activeAgentRequests: patch.activeAgentRequests }
-            : {}),
-          ...(patch.unresolvedTransportCreation !== undefined
-            ? { unresolvedTransportCreation: patch.unresolvedTransportCreation }
-            : {}),
-          ...(patch.canOperate !== undefined ? { canOperate: patch.canOperate } : {}),
-        }));
+        set((state) => {
+          const slice = state.byWorkspaceId[workspaceId] ?? emptySlice(workspaceId);
+          return {
+            ...state,
+            byWorkspaceId: {
+              ...state.byWorkspaceId,
+              [workspaceId]: {
+                ...slice,
+                ...(patch.pendingApprovals !== undefined
+                  ? { reportedPendingApprovals: patch.pendingApprovals }
+                  : {}),
+                ...(patch.activeAgentRequests !== undefined
+                  ? { activeAgentRequests: patch.activeAgentRequests }
+                  : {}),
+                ...(patch.unresolvedTransportCreation !== undefined
+                  ? { unresolvedTransportCreation: patch.unresolvedTransportCreation }
+                  : {}),
+                ...(patch.canOperate !== undefined ? { canOperate: patch.canOperate } : {}),
+              },
+            },
+          };
+        });
+      },
+
+      markApprovalSettled(workspaceId, id) {
+        if (!id) return;
+        updateSlice(workspaceId, (slice) => {
+          const alreadySettled = slice.settledApprovalIds.includes(id);
+          const nextUnresolvedPlans = slice.unresolvedPlans.filter((plan) => plan.id !== id);
+          const nextOrphaned = slice.orphanedRecoveryPlans.filter((plan) => plan.id !== id);
+          const currentRequests = slice.workspace?.agentRequests;
+          const hadAgentRequest = Boolean(currentRequests?.some((request) => request.id === id));
+          const nextAgentRequests = hadAgentRequest
+            ? currentRequests!.filter((request) => request.id !== id)
+            : currentRequests;
+          const hadTransportCreation =
+            slice.workspace?.transportCreation?.requestId === id || id === "transport-creation";
+          const nextWorkspace =
+            slice.workspace && (hadAgentRequest || hadTransportCreation)
+              ? {
+                  ...slice.workspace,
+                  ...(hadAgentRequest ? { agentRequests: nextAgentRequests } : {}),
+                  ...(hadTransportCreation ? { transportCreation: undefined } : {}),
+                }
+              : slice.workspace;
+          const nextActiveAgentRequests = hadAgentRequest
+            ? (nextAgentRequests?.length ?? 0)
+            : slice.activeAgentRequests;
+          const nextUnresolvedTransportCreation = hadTransportCreation
+            ? 0
+            : slice.unresolvedTransportCreation;
+          const nextReportedPendingApprovals =
+            !alreadySettled && slice.reportedPendingApprovals !== null
+              ? Math.max(0, slice.reportedPendingApprovals - 1)
+              : slice.reportedPendingApprovals;
+          const nextSettledApprovalIds = alreadySettled
+            ? slice.settledApprovalIds
+            : [...slice.settledApprovalIds, id].slice(-64);
+          return {
+            ...slice,
+            workspace: nextWorkspace,
+            activeAgentRequests: nextActiveAgentRequests,
+            unresolvedTransportCreation: nextUnresolvedTransportCreation,
+            unresolvedPlans: nextUnresolvedPlans,
+            orphanedRecoveryPlans: nextOrphaned,
+            reportedPendingApprovals: nextReportedPendingApprovals,
+            settledApprovalIds: nextSettledApprovalIds,
+          };
+        });
       },
 
       patchWorkspaceMetrics(workspaceId, patch) {
@@ -964,6 +1031,7 @@ export function createSapStore() {
                   collisions: [],
                   unresolvedPlans: [],
                   orphanedRecoveryPlans: [],
+                  settledApprovalIds: [],
                   reportedPendingApprovals: null,
                 }
               : {}),

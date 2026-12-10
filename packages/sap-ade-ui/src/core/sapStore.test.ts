@@ -215,6 +215,62 @@ describe("sapStore views and badges", () => {
     expect(selectPendingApprovalCount(store.getState(), "A")).toBe(0);
   });
 
+  it("initializes a missing slice on applyStatusPatch and decrements optimistically on markApprovalSettled", () => {
+    const store = createSapStore();
+    store.getState().applyStatusPatch("B", { pendingApprovals: 3 });
+    expect(selectPendingApprovalCount(store.getState(), "B")).toBe(3);
+
+    store.getState().markApprovalSettled("B", "plan-1");
+    expect(selectPendingApprovalCount(store.getState(), "B")).toBe(2);
+    expect(store.getState().byWorkspaceId["B"]?.settledApprovalIds).toEqual(["plan-1"]);
+
+    // Settling the same id twice does not double-decrement.
+    store.getState().markApprovalSettled("B", "plan-1");
+    expect(selectPendingApprovalCount(store.getState(), "B")).toBe(2);
+
+    // Removes plan from unresolvedPlans and agent request from workspace.
+    store.getState().applyWorkspaceMutation("B", {
+      ...workspace("B"),
+      agentRequests: [
+        {
+          id: "rev-1",
+          kind: "review",
+          state: "pending",
+          title: "Review ZCL_DEMO",
+        },
+      ],
+    });
+    store.getState().patchWorkspaceMetrics("B", {
+      activeAgentRequests: 1,
+      unresolvedPlans: [plan("plan-2")],
+    });
+    expect(selectPendingApprovalCount(store.getState(), "B")).toBe(2);
+
+    store.getState().markApprovalSettled("B", "plan-2");
+    expect(store.getState().byWorkspaceId["B"]?.unresolvedPlans).toEqual([]);
+    expect(selectPendingApprovalCount(store.getState(), "B")).toBe(1);
+
+    store.getState().markApprovalSettled("B", "rev-1");
+    expect(store.getState().byWorkspaceId["B"]?.workspace?.agentRequests).toEqual([]);
+    expect(selectPendingApprovalCount(store.getState(), "B")).toBe(0);
+  });
+
+  it("uses Публикация as the back label when drilling down from the approvals tab", () => {
+    const store = createSapStore();
+    store.getState().setActiveWorkspace("A");
+    store.getState().navigateWorktreeTab("A", "approvals");
+    store.getState().openDiff("A", {
+      version: 1,
+      files: [],
+      warnings: [],
+      rawText: "diff",
+    });
+    expect(selectBackLabel(store.getState(), "A")).toBe("Публикация");
+    store.getState().goBack("A");
+    expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("worktree");
+    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("approvals");
+  });
+
   it("counts only orphaned recovery plans", () => {
     const store = createSapStore();
     store.getState().setActiveWorkspace("A");
@@ -626,6 +682,6 @@ describe("chatBridge and autoNotifyChat store preference", () => {
         status: "partial_stopped",
         target: { type: "PROG", name: "Z_ORDER_REPORT" },
       }),
-    ).toContain("[Подтверждения](sap://worktree/approvals)");
+    ).toContain("[Публикация](sap://worktree/approvals)");
   });
 });

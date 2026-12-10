@@ -428,7 +428,7 @@ describe("SapDiffApprovalBar error code, in-diff reconciliation, and post-deploy
     );
     expect(approvedHtml).toContain("Запустить ABAP Unit");
     expect(approvedHtml).toContain("Открыть исходник");
-    expect(approvedHtml).toContain("Следующее подтверждение (2) →");
+    expect(approvedHtml).toContain("Следующая публикация (2) →");
     expect(approvedHtml).toContain("Сообщить агенту →");
     expect(approvedHtml).toContain("Авто-сообщать в чат");
 
@@ -454,7 +454,7 @@ describe("SapDiffApprovalBar error code, in-diff reconciliation, and post-deploy
     );
     expect(rejectedHtml).toContain("Сообщить агенту →");
     expect(rejectedHtml).not.toContain("Запустить ABAP Unit");
-    expect(rejectedHtml).not.toContain("Следующее подтверждение");
+    expect(rejectedHtml).not.toContain("Следующая публикация");
   });
 });
 
@@ -705,5 +705,6 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
     expect(html).toContain("Снимок сравнения устарел или недоступен");
     expect(html).toContain("Открыть исходник");
     expect(html).toContain("История версий");
+    expect(html).toContain("Публикация");
   });
 });

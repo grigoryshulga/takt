@@ -157,12 +157,26 @@ function defaultRpcData(method: string): RpcResponseBody {
   return { ok: true, data: {} };
 }
 
+const liveSockets = new Set<SilentWebSocket>();
+
 class SilentWebSocket {
   onopen: ((event: Event) => void) | null = null;
   onmessage: ((event: MessageEvent) => void) | null = null;
   onclose: ((event: CloseEvent) => void) | null = null;
   onerror: ((event: Event) => void) | null = null;
-  close() {}
+  constructor() {
+    liveSockets.add(this);
+  }
+  close() {
+    liveSockets.delete(this);
+  }
+}
+
+function emitWsEvent(topic: string, payload: Record<string, unknown>) {
+  const frame = JSON.stringify({ type: "event", topic, payload });
+  for (const socket of liveSockets) {
+    socket.onmessage?.(new MessageEvent("message", { data: frame }));
+  }
 }
 
 describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
@@ -201,6 +215,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       [Symbol.dispose]() {
         globalThis.fetch = originalFetch;
         globalThis.WebSocket = originalWebSocket;
+        liveSockets.clear();
         testState.rpcHandler = null;
         useSapStore.getState().disposeWorkspace(workspaceId);
         useSapStore.getState().setAutoNotifyChat(false);
@@ -436,9 +451,30 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     });
   });
 
-  it("shows post-deploy loop after approval, bridges 'Сообщить агенту →' to chat, and runs smart AbapUnitPane", async () => {
+  it("auto-closes Diff SAP after confirmed approval (after refreshing context), bridges auto-notify to chat, and runs smart AbapUnitPane", async () => {
     const openedFiles: Array<{ readonly path: string; readonly line: number | undefined }> = [];
+    const callOrder: string[] = [];
+    let pendingPlans: unknown[] = [
+      {
+        id: "plan-dx-1",
+        name: "sap_write_source",
+        state: "pending",
+        preview: { target: { type: "CLAS", name: "ZCL_ORDER" }, transport: "DEVK900123" },
+        summary: {
+          title: "CLAS ZCL_ORDER",
+          target: { type: "CLAS", name: "ZCL_ORDER" },
+          transport: "DEVK900123",
+        },
+      },
+      {
+        id: "plan-dx-2",
+        name: "sap_write_source",
+        state: "pending",
+        preview: { target: { type: "CLAS", name: "ZCL_SECOND" } },
+      },
+    ];
     using _env = createDxTestEnv((method) => {
+      callOrder.push(method);
       if (method === "sap.context") {
         return {
           ok: true,
@@ -450,58 +486,26 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
             },
             attachable: null,
             canOperate: true,
-            unresolvedPlans: [
-              {
-                id: "plan-dx-2",
-                name: "sap_write_source",
-                state: "pending",
-                preview: { target: { type: "CLAS", name: "ZCL_SECOND" } },
-              },
-            ],
+            pendingApprovals: pendingPlans.length,
+            unresolvedPlans: pendingPlans,
           },
         };
+      }
+      if (method === "sap.operations.list") {
+        return { ok: true, data: pendingPlans };
       }
       if (method === "sap.diff.rendered") return { ok: true, data: { state: "confirmed" } };
       if (method === "sap.diff.approve") {
+        pendingPlans = pendingPlans.filter((item) => (item as { id: string }).id !== "plan-dx-1");
         return { ok: true, data: { state: "confirmed", message: "Подтверждено в SAP." } };
-      }
-      if (method === "sap.view.openInspector") {
-        return {
-          ok: true,
-          data: {
-            viewId: "unit-v1",
-            document: {
-              viewKind: "unit",
-              objectType: "CLAS",
-              objectName: "ZCL_ORDER",
-              unit: {
-                passed: false,
-                testsFound: true,
-                failureCount: 1,
-                tests: [
-                  {
-                    name: "LCL_TEST=>TEST_PASS",
-                    status: "PASSED",
-                  },
-                  {
-                    name: "LCL_TEST=>TEST_FAIL",
-                    status: "FAILED",
-                    message: "Broken at line 42",
-                    assertions: [
-                      { kind: "ASSERT_EQUALS", message: "Expected: 1, Actual: 2", lineNumber: 42 },
-                    ],
-                  },
-                ],
-              },
-            },
-          },
-        };
       }
       if (method === "sap.openLocal") {
         return { ok: true, data: { path: "src/zcl_order.clas.testclasses.abap" } };
       }
       return defaultRpcData(method);
     });
+
+    useSapStore.getState().setAutoNotifyChat(true);
 
     await using screen = await render(
       <div className="h-[720px] w-[640px]">
@@ -522,7 +526,12 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       expect(useSapStore.getState().byWorkspaceId[workspaceId]?.workspace).not.toBeNull();
     });
 
+    useSapStore.getState().navigateWorktreeTab(workspaceId, "approvals");
     useSapStore.getState().openDiff(workspaceId, buildDiffPayload());
+
+    await vi.waitFor(() => {
+      expect(screen.container.textContent).toContain("Публикация");
+    });
 
     const approveBtn = await vi.waitFor(() => {
       const btn = Array.from(screen.container.querySelectorAll("button")).find(
@@ -531,20 +540,23 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       expect(btn).toBeDefined();
       return btn!;
     });
+    const contextCallsBefore = callOrder.filter((m) => m === "sap.context").length;
     await userEvent.click(approveBtn);
 
+    // Diff auto-closes after sap.context refresh and returns to the Публикация tab with plan-dx-1 gone
     await vi.waitFor(() => {
-      expect(screen.container.textContent).toContain("Запустить ABAP Unit");
-      expect(screen.container.textContent).toContain("Открыть исходник");
-      expect(screen.container.textContent).toContain("Следующее подтверждение →");
-      expect(screen.container.textContent).toContain("Сообщить агенту →");
+      expect(useSapStore.getState().byWorkspaceId[workspaceId]?.activeSurface).toBe("worktree");
+      expect(useSapStore.getState().byWorkspaceId[workspaceId]?.worktreeTab).toBe("approvals");
+      expect(callOrder.filter((m) => m === "sap.context").length).toBeGreaterThan(
+        contextCallsBefore,
+      );
+    });
+    await vi.waitFor(() => {
+      expect(screen.container.textContent).not.toContain("CLAS ZCL_ORDER");
+      expect(screen.container.textContent).toContain("ZCL_SECOND");
     });
 
-    // Block 1: click "Сообщить агенту →" -> populates active thread composer
-    const notifyBtn = Array.from(screen.container.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("Сообщить агенту →"),
-    );
-    await userEvent.click(notifyBtn!);
+    // Auto-notify bridged the confirmed status into the active thread composer
     await vi.waitFor(() => {
       const prompt = useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "";
       expect(prompt).toContain("Подтверждено в SAP");
@@ -552,11 +564,31 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       expect(prompt).toContain("sap://transport/DEVK900123");
     });
 
-    // Block 3: click "Запустить ABAP Unit" -> opens smart AbapUnitPane
-    const unitBtn = Array.from(screen.container.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("Запустить ABAP Unit"),
-    );
-    await userEvent.click(unitBtn!);
+    // Block 3: smart AbapUnitPane filtering, chat summary, and line jump
+    useSapStore.getState().openInspector(workspaceId, {
+      viewKind: "unit",
+      objectType: "CLAS",
+      objectName: "ZCL_ORDER",
+      unit: {
+        passed: false,
+        testsFound: true,
+        failureCount: 1,
+        tests: [
+          {
+            name: "LCL_TEST=>TEST_PASS",
+            status: "PASSED",
+          },
+          {
+            name: "LCL_TEST=>TEST_FAIL",
+            status: "FAILED",
+            message: "Broken at line 42",
+            assertions: [
+              { kind: "ASSERT_EQUALS", message: "Expected: 1, Actual: 2", lineNumber: 42 },
+            ],
+          },
+        ],
+      },
+    });
 
     await vi.waitFor(() => {
       expect(document.body.textContent).toContain("LCL_TEST=>TEST_PASS");
@@ -565,7 +597,6 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       expect(document.body.textContent).toContain("Все тесты (A)");
     });
 
-    // Toggle "Только упавшие" -> hides TEST_PASS
     const onlyFailedBtn = document.body.querySelector<HTMLButtonElement>(
       "[data-slot='sap-unit-only-failed']",
     );
@@ -577,7 +608,6 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       expect(document.body.textContent).toContain("Перейти к строке :42");
     });
 
-    // Click "Отправить упавшие в чат" -> appends sap://unit/... summary to composer
     useComposerDraftStore.getState().clearComposerContent(threadRef);
     const sendFailedBtn = Array.from(document.body.querySelectorAll("button")).find((btn) =>
       btn.textContent?.includes("Отправить упавшие в чат"),
@@ -591,7 +621,6 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       expect(prompt).toContain("строка 42");
     });
 
-    // Click "Перейти к строке :42" -> opens local source file
     const jumpBtn = document.body.querySelector<HTMLButtonElement>(
       "[data-slot='sap-unit-open-source']",
     );
@@ -602,6 +631,311 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         path: "src/zcl_order.clas.testclasses.abap",
         line: undefined,
       });
+    });
+  });
+
+  it("Issue #25: keeps Diff SAP open on partial_stopped and auto-closes on rejected", async () => {
+    let decisionMode: "partial_stopped" | "dismissed" = "partial_stopped";
+    using _env = createDxTestEnv((method) => {
+      if (method === "sap.context") {
+        return {
+          ok: true,
+          data: {
+            workspace: {
+              workspaceId,
+              profile: { id: "dev", label: "DEV", system: "S4D", client: "100" },
+              transports: ["DEVK900123"],
+            },
+            attachable: null,
+            canOperate: true,
+          },
+        };
+      }
+      if (method === "sap.diff.rendered") return { ok: true, data: { state: "confirmed" } };
+      if (method === "sap.diff.approve") {
+        return { ok: true, data: { state: decisionMode } };
+      }
+      if (method === "sap.diff.reject") {
+        return { ok: true, data: { state: "dismissed" } };
+      }
+      return defaultRpcData(method);
+    });
+
+    await using screen = await render(
+      <div className="h-[720px] w-[640px]">
+        <SapRightPanelHost
+          environmentId={envId}
+          onOpenFile={() => {}}
+          projectId={projectId}
+          threadRef={threadRef}
+          visible
+          workspaceRoot="/tmp/wt-dx"
+        />
+      </div>,
+    );
+
+    await vi.waitFor(() => {
+      expect(useSapStore.getState().byWorkspaceId[workspaceId]?.workspace).not.toBeNull();
+    });
+
+    // 1. partial_stopped keeps Diff open so the developer sees the failed step
+    useSapStore.getState().navigateWorktreeTab(workspaceId, "approvals");
+    useSapStore.getState().openDiff(workspaceId, buildDiffPayload());
+
+    const approveBtn = await vi.waitFor(() => {
+      const btn = Array.from(screen.container.querySelectorAll("button")).find(
+        (candidate) => candidate.textContent?.includes("Подтвердить в SAP") && !candidate.disabled,
+      );
+      expect(btn).toBeDefined();
+      return btn!;
+    });
+    await userEvent.click(approveBtn);
+
+    await vi.waitFor(() => {
+      expect(screen.container.textContent).toContain(
+        "Проверьте оставшиеся объекты в «Публикации».",
+      );
+    });
+    expect(useSapStore.getState().byWorkspaceId[workspaceId]?.activeSurface).toBe("diff");
+
+    // 2. Rejecting a fresh Diff auto-closes back to Публикация
+    decisionMode = "dismissed";
+    useSapStore.getState().openDiff(
+      workspaceId,
+      buildDiffPayload({
+        token: "tok-dx-reject",
+        contentDigest: "digest-reject",
+      }),
+    );
+
+    const rejectBtn = await vi.waitFor(() => {
+      const btn = Array.from(screen.container.querySelectorAll("button")).find(
+        (candidate) => candidate.textContent?.trim() === "Отклонить" && !candidate.disabled,
+      );
+      expect(btn).toBeDefined();
+      return btn!;
+    });
+    await userEvent.click(rejectBtn);
+
+    await vi.waitFor(() => {
+      expect(useSapStore.getState().byWorkspaceId[workspaceId]?.activeSurface).toBe("worktree");
+      expect(useSapStore.getState().byWorkspaceId[workspaceId]?.worktreeTab).toBe("approvals");
+    });
+  });
+
+  it("Issue #25: live Публикация badge before tab visit, auto-reload & optimistic dismiss, and Objects auto-refresh on sap.operations.changed", async () => {
+    const rpcCalls: Array<{ readonly method: string; readonly params: Record<string, unknown> }> =
+      [];
+    let serverPlans: Array<Record<string, unknown>> = [];
+    let hasLocalEdit = true;
+
+    using _env = createDxTestEnv((method, params) => {
+      const record = (params ?? {}) as Record<string, unknown>;
+      rpcCalls.push({ method, params: record });
+      if (method === "sap.context") {
+        return {
+          ok: true,
+          data: {
+            workspace: {
+              workspaceId,
+              profile: { id: "dev", label: "DEV", system: "S4D", client: "100" },
+              transports: ["DEVK900123"],
+            },
+            attachable: null,
+            canOperate: true,
+          },
+        };
+      }
+      if (method === "sap.operations.list") {
+        return { ok: true, data: serverPlans };
+      }
+      if (method === "sap.operations.dismiss") {
+        serverPlans = serverPlans.filter((item) => item.id !== record.id);
+        return { ok: true, data: { id: record.id, state: "dismissed" } };
+      }
+      if (method === "sap.workspacePackages") {
+        return {
+          ok: true,
+          data: {
+            total: 1,
+            incomplete: false,
+            hierarchyIncomplete: false,
+            pageSize: 50,
+            groupOffset: 0,
+            groupTotal: 1,
+            groups: [{ name: "ZORDER", total: 1 }],
+            contents:
+              record.packageName === "ZORDER"
+                ? {
+                    name: "ZORDER",
+                    offset: 0,
+                    total: 1,
+                    objects: [{ type: "CLAS", name: "ZCL_ORDER", transports: ["DEVK900123"] }],
+                  }
+                : null,
+            version: 1,
+            generation: 1,
+            failures: [],
+            stale: [],
+            summaries: [],
+          },
+        };
+      }
+      if (method === "sap.local.objectChanges") {
+        return {
+          ok: true,
+          data: {
+            objects: hasLocalEdit
+              ? { "CLASS:ZCL_ORDER": { state: "uncommitted", kind: "modified" } }
+              : {},
+            uncommittedCount: hasLocalEdit ? 1 : 0,
+          },
+        };
+      }
+      if (method === "sap.local.list") {
+        return {
+          ok: true,
+          data: {
+            files: hasLocalEdit
+              ? [
+                  {
+                    path: "src/zcl_order.clas.abap",
+                    object: "CLASS:ZCL_ORDER",
+                    baseTransport: "DEVK900123",
+                    canPrepare: true,
+                    status: "modified",
+                    added: 3,
+                    deleted: 1,
+                  },
+                ]
+              : [],
+            offset: 0,
+            pageSize: 50,
+            total: hasLocalEdit ? 1 : 0,
+            hasUncommitted: hasLocalEdit,
+            uncommittedCount: hasLocalEdit ? 1 : 0,
+            enabled: true,
+            attempts: {},
+            classes: {},
+            sourceAttempts: {},
+            sources: {},
+          },
+        };
+      }
+      return defaultRpcData(method);
+    });
+
+    await using screen = await render(
+      <div className="h-[720px] w-[640px]">
+        <SapRightPanelHost
+          environmentId={envId}
+          onOpenFile={() => {}}
+          projectId={projectId}
+          threadRef={threadRef}
+          visible
+          workspaceRoot="/tmp/wt-dx"
+        />
+      </div>,
+    );
+
+    await vi.waitFor(() => {
+      expect(screen.container.textContent).toContain("Публикация");
+      expect(screen.container.textContent).toContain("В DEV + локально");
+    });
+
+    // 1. Live badge on Публикация tab BEFORE ever visiting it, driven by sap.status.changed
+    emitWsEvent("sap.status.changed", { workspaceId, pendingApprovals: 2 });
+    await vi.waitFor(() => {
+      const pubTab = Array.from(screen.container.querySelectorAll('[role="tab"]')).find((el) =>
+        el.textContent?.includes("Публикация"),
+      );
+      expect(pubTab?.textContent).toContain("2");
+    });
+
+    // 2. Open Публикация tab -> initially empty ("Нет публикаций") and badge syncs to 0
+    const pubTabBtn = Array.from(screen.container.querySelectorAll('[role="tab"]')).find((el) =>
+      el.textContent?.includes("Публикация"),
+    ) as HTMLButtonElement;
+    await userEvent.click(pubTabBtn);
+    await vi.waitFor(() => {
+      expect(screen.container.textContent).toContain("Нет публикаций");
+    });
+
+    // 3. Direct sap.operations.changed subscription reloads list automatically without clicking Refresh
+    serverPlans = [
+      {
+        id: "plan-live-25",
+        name: "sap_write_source",
+        state: "pending",
+        preview: { target: { type: "CLAS", name: "ZCL_LIVE_25" }, transport: "DEVK900123" },
+        summary: {
+          title: "Live plan ZCL_LIVE_25",
+          target: { type: "CLAS", name: "ZCL_LIVE_25" },
+          transport: "DEVK900123",
+        },
+      },
+    ];
+    // Event for another workspace is ignored; event for current workspace triggers reload
+    emitWsEvent("sap.operations.changed", { workspaceId: "ws-other" });
+    emitWsEvent("sap.operations.changed", { workspaceId });
+
+    await vi.waitFor(() => {
+      expect(screen.container.textContent).toContain("Live plan ZCL_LIVE_25");
+      const tab = Array.from(screen.container.querySelectorAll('[role="tab"]')).find((el) =>
+        el.textContent?.includes("Публикация"),
+      );
+      expect(tab?.textContent).toContain("1");
+    });
+
+    // 4. Dismissing removes the active card immediately (only compact receipt remains) and clears badge
+    const dismissBtn = Array.from(screen.container.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "Отклонить",
+    );
+    expect(dismissBtn).toBeDefined();
+    await userEvent.click(dismissBtn!);
+
+    await vi.waitFor(() => {
+      const remainingButtons = Array.from(screen.container.querySelectorAll("button")).map((btn) =>
+        btn.textContent?.trim(),
+      );
+      expect(remainingButtons).not.toContain("Отклонить");
+      expect(remainingButtons).not.toContain("Подтвердить");
+      const receipt = screen.container.querySelector("[data-slot='sap-approval-receipt']");
+      expect(receipt?.textContent).toContain("Live plan ZCL_LIVE_25 · Отклонено");
+      const tab = Array.from(screen.container.querySelectorAll('[role="tab"]')).find((el) =>
+        el.textContent?.includes("Публикация"),
+      );
+      expect(tab?.textContent?.trim()).toBe("Публикация");
+    });
+
+    // 5. sap.operations.changed refreshes useWorktreeData (objectChanges + local.list with force: true)
+    const objTabBtn = Array.from(screen.container.querySelectorAll('[role="tab"]')).find((el) =>
+      el.textContent?.includes("Объекты"),
+    ) as HTMLButtonElement;
+    await userEvent.click(objTabBtn);
+    await vi.waitFor(() => {
+      expect(screen.container.textContent).toContain("В DEV + локально");
+    });
+
+    const forcedBefore = rpcCalls.filter(
+      (call) => call.method === "sap.local.list" && call.params.force === true,
+    ).length;
+    const objChangesBefore = rpcCalls.filter(
+      (call) => call.method === "sap.local.objectChanges",
+    ).length;
+
+    hasLocalEdit = false;
+    emitWsEvent("sap.operations.changed", { workspaceId });
+
+    await vi.waitFor(() => {
+      expect(
+        rpcCalls.filter((call) => call.method === "sap.local.list" && call.params.force === true)
+          .length,
+      ).toBeGreaterThan(forcedBefore);
+      expect(
+        rpcCalls.filter((call) => call.method === "sap.local.objectChanges").length,
+      ).toBeGreaterThan(objChangesBefore);
+      expect(screen.container.textContent).not.toContain("В DEV + локально");
     });
   });
 

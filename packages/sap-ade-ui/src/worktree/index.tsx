@@ -1,8 +1,8 @@
 import { RefreshCwIcon } from "lucide-react";
 import { useState, type ReactElement } from "react";
-import type { MainTab } from "../core/models";
+import type { MainTab, Workspace } from "../core/models";
 import type { SapWorktreePaneProps } from "../core/laneContracts";
-import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
+import { selectWorkspaceSlice, useSapStore, type WorkspaceSapSlice } from "../core/sapStore";
 import { SapButton } from "../core/ui/SapButton";
 import { SapLogoIcon } from "../core/ui/SapLogoIcon";
 import { CollisionRadarBanner } from "./CollisionRadarBanner";
@@ -14,6 +14,33 @@ import { WorktreeAttachmentCard } from "./WorktreeAttachmentCard";
 import { WorktreeHeader } from "./WorktreeHeader";
 import { WorktreeObjectsTab } from "./WorktreeObjectsTab";
 import { WorktreeTransportsTab } from "./WorktreeTransportsTab";
+
+export function resolveWorktreeApprovalsCount(
+  slice: WorkspaceSapSlice | null,
+  workspace: Workspace,
+): number {
+  if (slice && slice.reportedPendingApprovals !== null) {
+    return slice.reportedPendingApprovals;
+  }
+  const agentRequests = workspace.agentRequests ?? [];
+  const creationDeduplicated =
+    workspace.transportCreation &&
+    !agentRequests.some((request) => request.id === workspace.transportCreation?.requestId);
+  const agentCount = slice?.workspace
+    ? Math.max(slice.activeAgentRequests, agentRequests.length)
+    : agentRequests.length;
+  const creationCount = slice?.workspace
+    ? Math.max(slice.unresolvedTransportCreation, creationDeduplicated ? 1 : 0)
+    : creationDeduplicated
+      ? 1
+      : 0;
+  return (
+    agentCount +
+    creationCount +
+    (slice?.unresolvedPlans.length ?? 0) +
+    (slice?.orphanedRecoveryPlans.filter((plan) => plan.orphaned).length ?? 0)
+  );
+}
 
 function SapWorktreeContent({
   workspaceId,
@@ -100,15 +127,7 @@ function SapWorktreeContent({
     baselines: workspace.baselines,
   });
   const unifiedCounts = countUnifiedObjects(unifiedGroups);
-  const agentRequests = workspace.agentRequests ?? [];
-  const creationDeduplicated =
-    workspace.transportCreation &&
-    !agentRequests.some((request) => request.id === workspace.transportCreation?.requestId);
-  const approvals =
-    agentRequests.length +
-    (creationDeduplicated ? 1 : 0) +
-    (slice?.unresolvedPlans.length ?? 0) +
-    (slice?.orphanedRecoveryPlans.filter((plan) => plan.orphaned).length ?? 0);
+  const approvals = resolveWorktreeApprovalsCount(slice, workspace);
 
   const handleRefresh = () => {
     switch (effectiveTab) {
