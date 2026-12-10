@@ -83,9 +83,6 @@ jobs:
     name: Build ${{ matrix.label }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
-    env:
-      ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
-      ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/electron-builder-cache
     strategy:
       fail-fast: false
       matrix:
@@ -162,6 +159,8 @@ jobs:
       - name: Build desktop artifact
         shell: bash
         env:
+          ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
+          ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/electron-builder-cache
           T3CODE_DESKTOP_UPDATE_URL: ${{ vars.T3CODE_DESKTOP_UPDATE_URL || 'https://gl.sdvor.com/api/v4/projects/3991/packages/generic/t3code-sap-ade/latest' }}
           RELEASE_REF: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version }}
         run: |
@@ -218,9 +217,6 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 45
     continue-on-error: true
-    env:
-      ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
-      ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/electron-builder-cache
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -292,6 +288,8 @@ jobs:
       - name: Build desktop artifact
         shell: bash
         env:
+          ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
+          ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/electron-builder-cache
           T3CODE_DESKTOP_UPDATE_URL: ${{ vars.T3CODE_DESKTOP_UPDATE_URL || 'https://gl.sdvor.com/api/v4/projects/3991/packages/generic/t3code-sap-ade/latest' }}
           RELEASE_REF: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version }}
         run: |
@@ -348,12 +346,17 @@ jobs:
             docs/sap-ade/releases
             scripts/sap-ade
 
-      - name: Download required desktop artifacts (Windows + Linux)
+      - name: Download Linux desktop artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: sap-ade-@(linux|win)-*
+          name: sap-ade-linux-x64
           path: release-artifacts
-          merge-multiple: true
+
+      - name: Download Windows desktop artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sap-ade-win-x64
+          path: release-artifacts
 
       - name: Combine checksums
         shell: bash
