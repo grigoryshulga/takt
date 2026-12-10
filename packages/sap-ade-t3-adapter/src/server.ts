@@ -19,6 +19,10 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import {
+  cleanupAntigravitySapAdeMcpPlugins,
+  syncAntigravitySapAdeMcpPlugins,
+} from "./antigravityPluginMaterializer.ts";
 import { normalizeSapBindingsSummaryMap } from "./bindingsSummary.ts";
 import {
   SapAdeHostServices,
@@ -30,6 +34,8 @@ import {
   renderSapAdeMcpStdioBridge,
 } from "./mcpStdioBridgeSource.ts";
 import {
+  getActiveSapAdeMcpBridge,
+  isSapAdeMcpEnabled,
   registerActiveSapAdeMcpBridge,
   setSapAdeMcpEnabled,
   type SapAdeMcpBridgeDescriptor,
@@ -871,6 +877,14 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
   let goMcpRoleProfile: SapAdeMcpRoleProfile | undefined;
   let refreshGoMcpBridge: (() => void) | undefined;
 
+  const syncAntigravityPlugins = (enabled: boolean): void => {
+    syncAntigravitySapAdeMcpPlugins({
+      stateDir: host.stateDir,
+      bridge: getActiveSapAdeMcpBridge(),
+      enabled,
+    });
+  };
+
   const sidecar: SapAdeSidecarResolution =
     options.goHost !== undefined
       ? { available: true, executable: options.goHost.executable, source: "configured" }
@@ -932,6 +946,7 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
           if (topic === "sap.settings.changed") {
             if (typeof payload.agentMcp === "boolean") {
               setSapAdeMcpEnabled(payload.agentMcp);
+              syncAntigravityPlugins(payload.agentMcp);
             }
             const nextProfile = parseSapAdeMcpRoleProfile(payload.mcpRoleProfile);
             if (nextProfile !== null && nextProfile !== goMcpRoleProfile) {
@@ -1138,9 +1153,11 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
   yield* Effect.acquireRelease(
     Effect.sync(() => {
       registerActiveSapAdeMcpBridge(bridge);
+      syncAntigravityPlugins(isSapAdeMcpEnabled());
       registerActiveSapTransportTrackerBridge(transportTrackerBridge);
       refreshGoMcpBridge = () => {
         registerActiveSapAdeMcpBridge(buildBridge());
+        syncAntigravityPlugins(isSapAdeMcpEnabled());
       };
     }),
     () =>
@@ -1148,6 +1165,7 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
         refreshGoMcpBridge = undefined;
         registerActiveSapAdeMcpBridge(undefined);
         registerActiveSapTransportTrackerBridge(null);
+        cleanupAntigravitySapAdeMcpPlugins(host.stateDir);
       }),
   );
 
@@ -1753,6 +1771,11 @@ const invokeSapAdeRpc = async (
           : undefined;
     if (enabled !== undefined) {
       setSapAdeMcpEnabled(enabled);
+      syncAntigravitySapAdeMcpPlugins({
+        stateDir: runtime.host.stateDir,
+        bridge: getActiveSapAdeMcpBridge(),
+        enabled,
+      });
     }
     return outcome;
   }
