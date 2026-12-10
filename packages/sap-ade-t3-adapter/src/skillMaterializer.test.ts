@@ -51,7 +51,7 @@ describe("SAP ADE $sap-worktree skill materializer", () => {
     const sourceMarkdown = NodeFS.readFileSync(sourcePath, "utf8").replace(/\r\n/g, "\n");
     expect(SAP_WORKTREE_SKILL_CONTENT).toBe(sourceMarkdown);
     expect(sourceMarkdown).toContain(SAP_WORKTREE_SKILL_MARKER);
-    expect(SAP_WORKTREE_SKILL_MARKER).toBe("<!-- sap-ade-managed-skill: v3 -->");
+    expect(SAP_WORKTREE_SKILL_MARKER).toBe("<!-- sap-ade-managed-skill: v4 -->");
     expect(sourceMarkdown).toContain("Batch-first");
     expect(sourceMarkdown).toContain("sap_propose_publish_batch");
     expect(sourceMarkdown).toContain("createTransport");

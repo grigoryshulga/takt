@@ -3,7 +3,7 @@ name: sap-worktree
 description: SAP ADE worktree workflow: bootstrapping bound SAP context, reading ABAP/DDIC efficiently, checkout/format/check/propose lifecycle, write-tool selection, ABAP 7.02 compatibility, interactive sap:// deep links, and ADR-0003 human-confirmed SAP writes.
 ---
 
-<!-- sap-ade-managed-skill: v3 -->
+<!-- sap-ade-managed-skill: v4 -->
 
 # SAP Worktree Workflow
 
@@ -34,12 +34,13 @@ You are working inside a Git worktree bound to an SAP system through the `sap-ad
 3. **Format:** Run `sap_format` on the edited paths (`write: false` by default; pass `write: true` to format atomically in place).
 4. **Syntax-check in SAP buffer:** Run `sap_check` (`CLASS` checks the full class and its local parts; `INTERFACE`, `REPORT`, `INCLUDE`, and `FUNCTION` check their file). Fix syntax errors before proposing. For multi-file dependent edits that only compile together, propose them in one batch.
 5. **Propose for confirmation:** Pick the matching proposal tool from Section 4 and provide a concise `title` (<=80 chars) and `description` explaining what changes and why.
-6. **Hand off and wait:** Share the Diff SAP link `[Review in Diff SAP](sap://diff/<id>)` (or `[Open Approvals](sap://worktree/approvals)`) and **stop**. Never poll `sap_review_status`, `sap_operation_status`, or `sap_transport_status` in a loop while waiting for the developer.
+   - **If preflight/diff validation fails:** When `sap_propose_publish_batch` or `sap_operation_propose` returns a preflight, syntax, or incomplete-diff error, the invalid plan is **not** queued. Fix the reported steps (re-read ETags, resolve syntax/block/diff issues) and retry the call; never hand off a broken plan to the developer.
+6. **Hand off and wait:** Share the Diff SAP link `[Review in Diff SAP](sap://diff/<id>)` (or `[Публикация](sap://worktree/approvals)`) and **stop**. Never poll `sap_review_status`, `sap_operation_status`, or `sap_transport_status` in a loop while waiting for the developer.
 7. **Test after activation:** Once the developer confirms the write in SAP, check status once if needed and run `sap_run_unit_tests` (`CLASS`, `REPORT`, `PROGRAM`, `FUGR`, or `FUNCTION_GROUP`).
 
 ## 4. Choosing the Right Write Proposal Tool (ADR-0003, Batch-First Policy)
 
-Never attempt to bypass human review for SAP mutations. Every write goes through developer confirmation in SAP Worktree -> Approvals.
+Never attempt to bypass human review for SAP mutations. Every write goes through developer confirmation in SAP Worktree -> Публикация.
 
 **Batch-first rule (default):** Whenever a task requires a **new transport request**, touches **multiple objects or files**, combines **DDIC + ABAP code**, updates a class together with **class parts** (`TESTCLASSES`, `LOCALS_DEF`, `LOCALS_IMP`, `MACROS`), components, texts, or visibility, or includes **CTS recording / activation**, submit **one comprehensive batch approval** via `sap_propose_publish_batch` instead of splitting work into separate `sap_request_transport`, `sap_operation_propose`, and `sap_request_approval` calls.
 
@@ -52,7 +53,7 @@ Never attempt to bypass human review for SAP mutations. Every write goes through
 | Create a **standalone Workbench transport request** with no objects to publish yet                                                                    | `sap_request_transport`     | `sap_transport_status` | Only when no SAP object changes accompany the transport. Otherwise use `sap_propose_publish_batch` with `createTransport`. Use `sap_bind_transport` for an existing transport.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 - **Transport selection:** If creating a new transport with objects, pass `createTransport` on `sap_propose_publish_batch` (do **not** combine top-level `transport` with `createTransport`). Otherwise, if exactly one transport is linked to the worktree, it is selected automatically; if multiple transports are linked, pass `transport` explicitly (not required for `$TMP` local objects).
-- **Partial resume:** If a batch stops at a later step (`partial_stopped`) after step 1 already created a `TRKORR`, the developer can resume from the failed step in SAP Worktree -> Approvals without recreating the transport.
+- **Partial resume:** If a batch stops at a later step (`partial_stopped`) after step 1 already created a `TRKORR`, the developer can resume from the failed step in SAP Worktree -> Публикация without recreating the transport.
 - **Secrets:** Never place SAP credentials or tokens in ABAP sources, `argsFile` payloads, or proposal titles/descriptions.
 
 ## 5. ABAP 7.02 Compatibility
