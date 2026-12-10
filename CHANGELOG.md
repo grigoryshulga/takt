@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-10 (T3 Code 0.1.15)
+
+### Changed
+
+- Синхронизированы все 5 платформенных бинарей Go sidecar `sap-ade-sidecar` из `@sap-ade/core v0.8.1` (`sap-ade-core!19`).
+- Сборка `macOS arm64` в релизном пайплайне GitHub Actions переведена в необязательный неблокирующий шаг (`!46`), чтобы очереди Apple-раннеров не задерживали выход сборок Windows и Linux.
+
+### Fixed
+
+- Открытие Diff SAP для пакетных подтверждений (`kind == "batch"`, включая связки `$NEW_TRANSPORT` + `sap_write_class_blocks`) больше не падает с ошибкой `SAP operation arguments must be a JSON object.`: в Go sidecar портированы `OperationsJournal.ReviewDocument` (тёплый и холодный preflight) и `WriteOperationDiffDocument` / `writeBatchDiffDocument` с пошаговыми метаданными, редактированными ханками, `reviewDetails` и предупреждениями.
+- Восстановлены контракты подтверждения и управления в Diff SAP: `sap.diff.rendered`, `sap.diff.refresh` и `sap.diff.openSource` возвращают `state: "confirmed"`, `sap.diff.reject` возвращает `state: "dismissed"`, а `sap.diff.approve` и `sap.operations.confirm` корректно передают `reviewDigest`, проверяют provenance-токен и обновляют кэш/события `sap.operations.changed`.
+
 ## [0.8.0] - 2026-12-09 (T3 Code 0.1.15)
 
 ### Added
