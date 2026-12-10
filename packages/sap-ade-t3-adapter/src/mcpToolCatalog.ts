@@ -175,7 +175,7 @@ const tool = (
 });
 
 /**
- * Baseline 26 SAP agent tool definitions used for MCP role-profile classification.
+ * Baseline 27 SAP agent tool definitions used for MCP role-profile classification.
  * Runtime MCP `tools/list` (including per-tool `outputSchema`) comes dynamically from the Go sidecar (`sap-ade-sidecar host`).
  */
 export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
@@ -486,6 +486,24 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
     ),
     true,
   ),
+  tool(
+    "sap_context_pack",
+    "Export a bounded read-only module context snapshot (ABAP sources, class overviews, and DDIC definitions) into .sap-ade/refs/ for fast local inspection instead of many individual sap_read_source calls.",
+    objectSchema({
+      objects: {
+        type: "array",
+        items: objectSchema(objectRef, ["type", "name"]),
+        minItems: 1,
+        maxItems: 50,
+      },
+      packageName: text(30, "^(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_$]+$"),
+      transport: text(20, "^[A-Za-z0-9]+$"),
+      includeDdic: { type: "boolean" },
+      maxObjects: integer(1, 100),
+      force: { type: "boolean" },
+    }),
+    true,
+  ),
 ];
 
 const isReadOnlyTool = (entry: SapAdeAgentToolDefinition): boolean =>
@@ -494,7 +512,7 @@ const isReadOnlyTool = (entry: SapAdeAgentToolDefinition): boolean =>
   (entry.annotations as { readonly readOnlyHint?: unknown }).readOnlyHint === true;
 
 /**
- * Dynamic MCP passthrough tool annotations; kept separate from the 26 static baseline tools
+ * Dynamic MCP passthrough tool annotations; kept separate from the 27 static baseline tools
  * because startup `initialize.mcpTools` omits per-worktree passthrough tools.
  */
 export const SAP_ADE_PASSTHROUGH_TOOL_ANNOTATIONS: Readonly<
@@ -568,6 +586,7 @@ export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
     "sap_propose_local_changes",
     "sap_format",
     "sap_read_message_class",
+    "sap_context_pack",
     ...SAP_ADE_PASSTHROUGH_TOOLS,
   ]),
   "cts-ops": new Set([

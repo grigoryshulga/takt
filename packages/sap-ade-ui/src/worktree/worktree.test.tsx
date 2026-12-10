@@ -54,6 +54,16 @@ import {
   isPublicationsHistoryUnsupportedError,
   normalizePublicationsHistoryResult,
 } from "./PublicationsHistorySection";
+import {
+  STMS_CACHE_TTL_MS,
+  TransportStmsBadge,
+  clearStmsImportHistoryCache,
+  getCachedStmsImportHistory,
+  isStmsTrackableTransport,
+  isStmsUnsupportedError,
+  resolveStmsRcTone,
+  resolveStmsSystemTone,
+} from "./TransportStmsBadge";
 import { WorktreeHeader } from "./WorktreeHeader";
 import { fetchWorkspacePackageTree } from "./useWorktreeChanges";
 import { WorktreeObjectsTab } from "./WorktreeObjectsTab";
@@ -3098,5 +3108,100 @@ describe("Publications history and removal of task-close header controls (Issue 
     ]);
     expect(fallback.summary.markdown).toContain("ZCL_FALLBACK");
     expect(fallback.entries.map((entry) => entry.id)).toEqual(["p-ok", "p-rej"]);
+  });
+
+  it("Issue #31: renders TransportStmsBadge tones, hides $TMP, enforces 5-min cache & graceful 404/unavailable degradation, and shows Проверить ST22 on error cards", () => {
+    clearStmsImportHistoryCache();
+    expect(STMS_CACHE_TTL_MS).toBe(300_000);
+    expect(isStmsTrackableTransport("RD0K900123")).toBe(true);
+    expect(isStmsTrackableTransport("$TMP")).toBe(false);
+    expect(isStmsTrackableTransport(" $tmp ")).toBe(false);
+    expect(isStmsTrackableTransport("")).toBe(false);
+
+    expect(resolveStmsSystemTone({ status: "ok", maxRc: 0 })).toBe("ok");
+    expect(resolveStmsSystemTone({ status: "warning", maxRc: 4 })).toBe("warning");
+    expect(resolveStmsSystemTone({ status: "error", maxRc: 8 })).toBe("error");
+    expect(resolveStmsSystemTone({ status: "pending", maxRc: null })).toBe("pending");
+    expect(resolveStmsRcTone(0)).toBe("ok");
+    expect(resolveStmsRcTone(4)).toBe("warning");
+    expect(resolveStmsRcTone(8)).toBe("error");
+    expect(resolveStmsRcTone(12)).toBe("error");
+    expect(resolveStmsRcTone(null)).toBe("pending");
+
+    expect(
+      isStmsUnsupportedError(
+        new SapRpcError({
+          message: "Unknown SAP ADE RPC method: sap.transport.importHistory",
+          code: "not_found",
+          httpStatus: 404,
+          deterministicRejection: true,
+        }),
+      ),
+    ).toBe(true);
+    expect(isStmsUnsupportedError(new Error("404 not found"))).toBe(true);
+    expect(getCachedStmsImportHistory("ws-stms", "RD0K900123")).toBeNull();
+
+    const stubClient = {
+      environmentId: "test",
+      getHealth: () => Promise.reject(new Error("unused")),
+      request: () => Promise.reject(new Error("unused")),
+      subscribeEvents: () => () => {},
+    } as unknown as SapApiClient;
+
+    // $TMP never renders an STMS badge
+    const tmpHtml = renderToStaticMarkup(
+      <TransportStmsBadge client={stubClient} transport="$TMP" workspaceId="ws-stms" />,
+    );
+    expect(tmpHtml).toBe("");
+
+    // Transportable request renders neutral unavailable placeholder before hydration without any error alert
+    const uncachedHtml = renderToStaticMarkup(
+      <TransportStmsBadge client={stubClient} transport="RD0K900123" workspaceId="ws-stms" />,
+    );
+    expect(uncachedHtml).toContain("STMS -");
+    expect(uncachedHtml).toContain('aria-label="Обновить статус STMS для RD0K900123"');
+    expect(uncachedHtml).not.toContain('data-slot="sap-alert"');
+
+    // PublicationsHistorySection renders STMS badge for RD0K900123 (and not for $TMP) + Проверить ST22 only on error entries
+    const historyWithTmpAndError: SapPublicationsHistoryResult = {
+      ...sampleHistory,
+      summary: {
+        ...sampleHistory.summary,
+        transports: [
+          { transport: "RD0K900123", tasks: ["RD0K900124"], objectCount: 2 },
+          { transport: "$TMP", tasks: [], objectCount: 1 },
+        ],
+      },
+    };
+    const noop = () => {};
+    const sectionHtml = renderToStaticMarkup(
+      <PublicationsHistorySection
+        client={stubClient}
+        filter=""
+        history={historyWithTmpAndError}
+        nav={{
+          openDiff: noop,
+          openInspector: noop,
+          openTable: noop,
+          openHistory: noop,
+          openDumpsList: noop,
+          openObjectDefinition: noop,
+          openWorktreeTab: noop,
+          openOperations: noop,
+          openRepository: noop,
+          openLocalFile: noop,
+          openSettings: noop,
+          insertChatReference: noop,
+          requestMaximize: noop,
+          refreshShellMetrics: () => Promise.resolve(),
+        }}
+        onOpenDiff={noop}
+        workspaceId="ws-stms"
+      />,
+    );
+    expect(sectionHtml).toContain('data-transport="RD0K900123"');
+    expect(sectionHtml).not.toContain('data-transport="$TMP"');
+    expect(sectionHtml).toContain('data-slot="sap-publication-check-st22"');
+    expect(sectionHtml).toContain("Проверить ST22");
   });
 });

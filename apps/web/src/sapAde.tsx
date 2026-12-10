@@ -32,6 +32,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import {
   BlocksIcon,
+  BugIcon,
   Code2Icon,
   FlaskConicalIcon,
   HistoryIcon,
@@ -694,6 +695,14 @@ export function SapTabSurfaceIcon(props: {
     }
     if (id.startsWith("sap-view:fm:")) {
       return <BlocksIcon aria-hidden className={iconClass} />;
+    }
+    if (
+      id === "sap-view:dumps" ||
+      id.startsWith("sap-view:dumps:") ||
+      id.startsWith("sap-view:dumps@") ||
+      id.startsWith("sap-view:dump:")
+    ) {
+      return <BugIcon aria-hidden className={iconClass} />;
     }
     if (id.startsWith("sap-view:class:INTF:")) {
       return <LayersIcon aria-hidden className={iconClass} />;

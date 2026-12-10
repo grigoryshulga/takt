@@ -1,4 +1,10 @@
-import { CheckIcon, ExternalLinkIcon, FilterIcon, MessageSquareShareIcon } from "lucide-react";
+import {
+  BugIcon,
+  CheckIcon,
+  ExternalLinkIcon,
+  FilterIcon,
+  MessageSquareShareIcon,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   extractUnitTestLine,
@@ -45,6 +51,7 @@ export interface AbapUnitPaneProps {
   readonly reloadToken: number;
   readonly onSendToChat?: ((text: string) => void) | undefined;
   readonly onOpenSource?: ((target: AbapUnitOpenSourceTarget) => void) | undefined;
+  readonly onCheckSt22?: (() => void) | undefined;
 }
 
 function errorText(cause: unknown): string {
@@ -129,6 +136,7 @@ export function AbapUnitPane({
   reloadToken,
   onSendToChat,
   onOpenSource,
+  onCheckSt22,
 }: AbapUnitPaneProps) {
   const [mode, setMode] = useState<string>(document.runMode ?? "A");
   const [nonce, setNonce] = useState(0);
@@ -140,6 +148,7 @@ export function AbapUnitPane({
       document={document}
       key={`${workspaceId}:${objectType}:${objectName}:${reloadToken}:${nonce}:${mode}`}
       mode={mode}
+      onCheckSt22={onCheckSt22}
       onModeChange={(value) => {
         setMode(value);
         setNonce((current) => current + 1);
@@ -162,6 +171,7 @@ interface AbapUnitBodyProps {
   readonly onRetry: () => void;
   readonly onSendToChat?: ((text: string) => void) | undefined;
   readonly onOpenSource?: ((target: AbapUnitOpenSourceTarget) => void) | undefined;
+  readonly onCheckSt22?: (() => void) | undefined;
   readonly skipInitialFetch: boolean;
 }
 
@@ -174,6 +184,7 @@ function AbapUnitBody({
   onRetry,
   onSendToChat,
   onOpenSource,
+  onCheckSt22,
   skipInitialFetch,
 }: AbapUnitBodyProps) {
   const objectType = objectTypeCode(document.objectType ?? "CLAS");
@@ -270,6 +281,17 @@ function AbapUnitBody({
           value={mode}
         />
         <span className="min-w-0 flex-1" />
+        {onCheckSt22 && (failedTests.length > 0 || Boolean(error) || verdict.tone === "fail") ? (
+          <SapButton
+            data-slot="sap-unit-check-st22"
+            onClick={onCheckSt22}
+            size="xs"
+            variant="outline"
+          >
+            <BugIcon aria-hidden className="size-3" />
+            Проверить ST22
+          </SapButton>
+        ) : null}
         {onSendToChat && failedTests.length > 0 ? (
           <SapButton onClick={sendFailedToChat} size="xs" variant="outline">
             {sentFailedToChat ? (

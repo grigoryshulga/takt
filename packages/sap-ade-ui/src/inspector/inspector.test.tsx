@@ -51,7 +51,15 @@ import {
 } from "./SapInspectorPane";
 import { WhereUsedPane, whereUsedEntryLabel } from "./WhereUsedPane";
 import { useSapStore } from "../core/sapStore";
+import {
+  describeDumpView,
+  describeDumpsListView,
+  parseSapViewKey,
+  parseSapViewSurfaceId,
+  restoreSapViewFromDescriptor,
+} from "../core/sapViews";
 import { SapViewSurfacePane } from "../shell/SapViewSurfacePane";
+import { buildFallbackDumpMarkdown, resolveDumpFrameTarget } from "./SapDumpPane";
 
 const capturedCodeFiles: Array<{
   readonly file: FileContents;
@@ -1538,5 +1546,189 @@ describe("inspector lane", () => {
       />,
     );
     expect(brokenHtml).toBe("");
+  });
+
+  it("Issue #31: describes, parses, deduplicates, and restores ST22 dumpsList and dump sap-view descriptors and renders unit ST22 button", async () => {
+    const defaultList = describeDumpsListView();
+    expect(defaultList).toEqual({
+      kind: "dumpsList",
+      viewKey: "dumps",
+      title: "Дампы ST22",
+    });
+    expect(parseSapViewKey("dumps")).toEqual(defaultList);
+    expect(parseSapViewSurfaceId("sap-view:dumps")).toEqual(defaultList);
+
+    const filteredList = describeDumpsListView({
+      date: "2026-12-10",
+      program: "zcl_order",
+      profileId: "dev-100",
+    });
+    expect(filteredList).toEqual({
+      kind: "dumpsList",
+      viewKey: "dumps:20261210:ZCL_ORDER@dev-100",
+      title: "Дампы ST22: ZCL_ORDER",
+      date: "20261210",
+      program: "ZCL_ORDER",
+      profileId: "dev-100",
+    });
+    expect(parseSapViewKey(filteredList.viewKey)).toEqual(filteredList);
+
+    const dumpDesc = describeDumpView({
+      date: "2026-12-10",
+      time: "14:30:25",
+      user: "gshulga",
+      runtimeError: "CX_SY_ZERODIVIDE",
+    });
+    expect(dumpDesc).toEqual({
+      kind: "dump",
+      viewKey: "dump:20261210:143025:GSHULGA",
+      title: "ST22: CX_SY_ZERODIVIDE",
+      date: "20261210",
+      time: "143025",
+      user: "GSHULGA",
+      runtimeError: "CX_SY_ZERODIVIDE",
+    });
+    expect(parseSapViewKey("dump:20261210:143025:GSHULGA")).toEqual({
+      kind: "dump",
+      viewKey: "dump:20261210:143025:GSHULGA",
+      title: "ST22 14:30:25",
+      date: "20261210",
+      time: "143025",
+      user: "GSHULGA",
+    });
+    expect(parseSapViewKey("dump:bad:time:user")).toBeNull();
+    expect(parseSapViewKey("dumps:bad-date:ALL")).toBeNull();
+
+    const restoredList = await restoreSapViewFromDescriptor(stubClient(), "ws-st22", filteredList);
+    expect(restoredList).toEqual({
+      kind: "dumpsList",
+      date: "20261210",
+      program: "ZCL_ORDER",
+      profileId: "dev-100",
+    });
+    const restoredDump = await restoreSapViewFromDescriptor(stubClient(), "ws-st22", dumpDesc!);
+    expect(restoredDump).toEqual({
+      kind: "dump",
+      date: "20261210",
+      time: "143025",
+      user: "GSHULGA",
+      runtimeError: "CX_SY_ZERODIVIDE",
+    });
+
+    // Store deduplication & SapViewSurfacePane rendering
+    useSapStore.getState().disposeWorkspace("ws-st22");
+    const openedList = useSapStore.getState().openDumpsList("ws-st22");
+    const openedListAgain = useSapStore.getState().openDumpsList("ws-st22");
+    expect(openedList?.viewKey).toBe("dumps");
+    expect(openedListAgain?.revision).toBe(1);
+
+    const openedDump = useSapStore.getState().openDump("ws-st22", {
+      date: "20261210",
+      time: "143025",
+      user: "GSHULGA",
+      runtimeError: "CX_SY_ZERODIVIDE",
+    });
+    expect(openedDump?.viewKey).toBe("dump:20261210:143025:GSHULGA");
+
+    const listSurfaceHtml = renderToStaticMarkup(
+      <SapViewSurfacePane
+        client={stubClient()}
+        nav={stubNav()}
+        viewKey="dumps"
+        workspaceId="ws-st22"
+      />,
+    );
+    expect(listSurfaceHtml).toContain('data-slot="sap-dumps-list-pane"');
+    expect(listSurfaceHtml).toContain("Дампы ST22");
+
+    const dumpSurfaceHtml = renderToStaticMarkup(
+      <SapViewSurfacePane
+        client={stubClient()}
+        nav={stubNav()}
+        viewKey="dump:20261210:143025:GSHULGA"
+        workspaceId="ws-st22"
+      />,
+    );
+    expect(dumpSurfaceHtml).toContain('data-slot="sap-dump-pane"');
+    expect(dumpSurfaceHtml).toContain("CX_SY_ZERODIVIDE");
+
+    // Stack frame resolution & fallback agent Markdown
+    expect(
+      resolveDumpFrameTarget({
+        objectType: "CLAS",
+        objectName: "ZCL_ORDER",
+        include: "ZCL_ORDER=====================CM001",
+        program: "ZCL_ORDER=====================CP",
+      }),
+    ).toEqual({ type: "CLAS", name: "ZCL_ORDER" });
+    expect(
+      resolveDumpFrameTarget({
+        objectType: null,
+        objectName: null,
+        include: "LZORDERU01",
+        program: "SAPLZORDER",
+      }),
+    ).toEqual({ type: "INCL", name: "LZORDERU01" });
+
+    const fallbackMd = buildFallbackDumpMarkdown({
+      id: "d-1",
+      available: true,
+      system: "DEV",
+      client: "100",
+      date: "20261210",
+      time: "143025",
+      user: "GSHULGA",
+      runtimeError: "CX_SY_ZERODIVIDE",
+      exception: "CX_SY_ZERODIVIDE",
+      program: "ZCL_ORDER=====================CP",
+      objectType: "CLAS",
+      objectName: "ZCL_ORDER",
+      whatHappened: "Деление на ноль",
+      errorAnalysis: "Делитель равен 0",
+      sourceExtract: [],
+      stack: [
+        {
+          index: 1,
+          event: "METHOD",
+          program: "ZCL_ORDER=====================CP",
+          include: "ZCL_ORDER=====================CM001",
+          objectType: "CLAS",
+          objectName: "ZCL_ORDER",
+          method: "CALC",
+          line: 42,
+          isCustom: true,
+        },
+      ],
+      variables: [],
+      spillPath: ".sap-ade/context/dump-20261210-143025.md",
+      agentMarkdown: "",
+    });
+    expect(fallbackMd).toContain("CX_SY_ZERODIVIDE");
+    expect(fallbackMd).toContain("CLAS ZCL_ORDER=>CALC:42");
+    expect(fallbackMd).toContain(".sap-ade/context/dump-20261210-143025.md");
+
+    // AbapUnitPane displays contextual Проверить ST22 button on failures
+    const unitFailHtml = renderToStaticMarkup(
+      <SapInspectorPane
+        client={stubClient()}
+        document={{
+          viewKind: "unit",
+          objectType: "CLAS",
+          objectName: "ZCL_ORDER",
+          unit: {
+            passed: false,
+            testsFound: true,
+            failureCount: 1,
+            tests: [{ name: "LCL_TEST=>FAILS", status: "FAILED", message: "Dump occurred" }],
+          },
+        }}
+        nav={{ ...stubNav(), openDumpsList: () => {} }}
+        workspaceId="ws-st22"
+      />,
+    );
+    expect(unitFailHtml).toContain('data-slot="sap-unit-check-st22"');
+    expect(unitFailHtml).toContain("Проверить ST22");
+
+    useSapStore.getState().disposeWorkspace("ws-st22");
   });
 });

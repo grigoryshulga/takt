@@ -1,4 +1,10 @@
-import { ArrowLeftIcon, LoaderCircleIcon, RefreshCwIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  BugIcon,
+  LoaderCircleIcon,
+  RefreshCwIcon,
+  SettingsIcon,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadDiffSnapshotPayload, type SapConnectionConfig } from "../core/sapApiClient";
 import type { SapLaneNavigation, SapUiNotification } from "../core/laneContracts";
@@ -66,6 +72,7 @@ export interface SapRightPanelProps {
     | undefined;
   readonly onNotify?: ((notification: SapUiNotification) => void) | undefined;
   readonly onInsertChatText?: ((text: string) => void) | undefined;
+  readonly onSendChatMessage?: ((text: string) => Promise<boolean> | boolean) | undefined;
   readonly onRequestMaximize?: ((maximized: boolean) => void) | undefined;
 }
 
@@ -82,6 +89,7 @@ export function SapRightPanel({
   onNavigateSettings,
   onNotify,
   onInsertChatText,
+  onSendChatMessage,
   onRequestMaximize,
 }: SapRightPanelProps) {
   const client = useSapClient(connection);
@@ -352,6 +360,12 @@ export function SapRightPanel({
     openHistory(target) {
       useSapStore.getState().setHistoryTarget(workspaceId, target);
     },
+    openDumpsList(opts) {
+      useSapStore.getState().openDumpsList(workspaceId, opts);
+    },
+    openDump(target) {
+      useSapStore.getState().openDump(workspaceId, target);
+    },
     openObjectDefinition(target) {
       const code = objectTypeCode(target.type);
       if (code === "CLAS" || code === "INTF") {
@@ -384,6 +398,7 @@ export function SapRightPanel({
     insertChatReference(text) {
       onInsertChatText?.(text);
     },
+    ...(onSendChatMessage ? { sendChatMessage: onSendChatMessage } : {}),
     notify(notification) {
       onNotifyRef.current?.(notification);
     },
@@ -467,6 +482,19 @@ export function SapRightPanel({
           value={activeTopTab}
         />
         <div className="ml-auto flex shrink-0 items-center gap-1">
+          {workspace ? (
+            <SapTooltip label="Открыть свежие дампы ST22 текущего пользователя">
+              <SapButton
+                data-slot="sap-header-dumps-button"
+                onClick={() => nav.openDumpsList?.()}
+                size="xs"
+                variant="ghost"
+              >
+                <BugIcon aria-hidden className="size-3" />
+                Дампы
+              </SapButton>
+            </SapTooltip>
+          ) : null}
           {workspace ? (
             <SapTooltip label={healthTooltip}>
               <button

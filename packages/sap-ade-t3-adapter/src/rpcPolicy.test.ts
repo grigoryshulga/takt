@@ -14,15 +14,15 @@ import {
 } from "./rpcPolicy.ts";
 
 describe("SAP ADE RPC policy", () => {
-  it("covers exactly the 113 seam RPCs", () => {
-    expect(SAP_ADE_RPC_METHODS).toHaveLength(113);
-    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(113);
+  it("covers exactly the 120 seam RPCs", () => {
+    expect(SAP_ADE_RPC_METHODS).toHaveLength(120);
+    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(120);
   });
 
   it("splits the allowlist from the mutations with no overlap", () => {
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(42);
-    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(71);
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(113);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(48);
+    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(72);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(120);
     for (const method of SAP_ADE_READ_ONLY_RPC_METHODS) {
       expect(SAP_ADE_OPERATE_RPC_METHODS.has(method)).toBe(false);
       expect(isSapAdeRpcMethod(method)).toBe(true);
@@ -83,7 +83,17 @@ describe("SAP ADE RPC policy", () => {
     expect(classifySapAdeRpc("sap.policy.rejectRelaxation")).toBe("operate");
   });
 
-  it("rejects methods outside the 113 including removed sap.taskClose.*", () => {
+  it("classifies v0.10.0 STMS importHistory, ST22 dumps, and transport tracker RPCs", () => {
+    expect(classifySapAdeRpc("sap.transport.importHistory")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.dumps.list")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.dumps.read")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.transports.trackerScopes")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.transports.trackerList")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.transports.trackerGet")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.transports.trackerCreate")).toBe("operate");
+  });
+
+  it("rejects methods outside the 120 including removed sap.taskClose.*", () => {
     expect(classifySapAdeRpc("sap.deleteEverything")).toBe("unknown");
     expect(classifySapAdeRpc("sap.taskClose.prepare")).toBe("unknown");
     expect(classifySapAdeRpc("sap.taskClose.confirm")).toBe("unknown");

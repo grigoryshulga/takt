@@ -1,4 +1,5 @@
 import {
+  BugIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -14,7 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { BatchStep, JsonValue, Plan, Workspace } from "../core/models";
 import { batchTransport, operationName, proposalSummary, relativeTimeRu } from "../core/models";
-import { SapRpcError } from "../core/sapApiClient";
+import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import type {
   SapPublicationHistoryEntry,
   SapPublicationHistoryStep,
@@ -28,6 +29,7 @@ import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapTabs } from "../core/ui/SapTabs";
 import { SapTooltip } from "../core/ui/SapTooltip";
+import { TransportStmsBadge } from "./TransportStmsBadge";
 import { operationTarget, operationTransport } from "./worktreeHelpers";
 
 type HistoryStatusFilter = "all" | "published" | "issues";
@@ -86,6 +88,25 @@ function formatRelativeTimestamp(raw: string): string {
   if (!raw) return "";
   const parsed = Date.parse(raw);
   return Number.isFinite(parsed) ? relativeTimeRu(parsed) : "";
+}
+
+function entrySapDate(timestamp: string): string | undefined {
+  if (!timestamp) return undefined;
+  const parsed = Date.parse(timestamp);
+  if (!Number.isFinite(parsed)) return undefined;
+  const date = new Date(parsed);
+  const y = String(date.getFullYear());
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}${m}${d}`;
+}
+
+function entryDumpProgram(entry: SapPublicationHistoryEntry): string | undefined {
+  if (entry.objectName?.trim()) return entry.objectName.trim().toUpperCase();
+  const failedStep = entry.steps.find((step) => step.status === "error" && step.objectName?.trim());
+  if (failedStep?.objectName?.trim()) return failedStep.objectName.trim().toUpperCase();
+  const anyStep = entry.steps.find((step) => step.objectName?.trim());
+  return anyStep?.objectName?.trim().toUpperCase();
 }
 
 function isNavigableTransport(transport: string | null | undefined): transport is string {
@@ -444,6 +465,8 @@ export interface PublicationsHistorySectionProps {
   readonly error?: string | undefined;
   readonly filter: string;
   readonly busyDiffPlanId?: string | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly client?: SapApiClient | undefined;
   readonly nav: SapLaneNavigation;
   readonly onOpenDiff: (diffPlanId: string) => void;
   readonly onRetry?: (() => void) | undefined;
@@ -454,6 +477,8 @@ export function PublicationsHistorySection({
   error,
   filter,
   busyDiffPlanId = "",
+  workspaceId,
+  client,
   nav,
   onOpenDiff,
   onRetry,
@@ -599,38 +624,54 @@ export function PublicationsHistorySection({
           ) : null}
 
           {summary.transports.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1.5" data-slot="sap-summary-transports">
+            <div className="flex flex-col gap-1.5" data-slot="sap-summary-transports">
               {summary.transports.map((tr) => {
                 const label =
                   tr.tasks.length > 0 ? `${tr.transport} · ${tr.tasks.join(", ")}` : tr.transport;
                 const navigable = isNavigableTransport(tr.transport);
-                return navigable ? (
-                  <SapTooltip key={tr.transport} label={`Открыть запрос ${tr.transport}`}>
-                    <button
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-2 py-0.5 font-mono text-2xs text-foreground transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                      onClick={() => nav.openWorktreeTab("transports", tr.transport)}
-                      type="button"
-                    >
-                      <PackageIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-                      <span>{label}</span>
-                      {tr.objectCount > 0 ? (
-                        <span className="text-muted-foreground tabular-nums">
-                          ({tr.objectCount})
-                        </span>
-                      ) : null}
-                    </button>
-                  </SapTooltip>
-                ) : (
-                  <span
-                    className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-2 py-0.5 font-mono text-2xs text-muted-foreground"
+                const resolvedWorkspaceId = workspaceId ?? history?.workspaceId ?? "";
+                return (
+                  <div
+                    className="flex flex-wrap items-start gap-1.5"
+                    data-slot="sap-summary-transport-row"
                     key={tr.transport}
                   >
-                    <PackageIcon aria-hidden className="size-3 shrink-0" />
-                    <span>{label}</span>
-                    {tr.objectCount > 0 ? (
-                      <span className="tabular-nums">({tr.objectCount})</span>
+                    {navigable ? (
+                      <SapTooltip label={`Открыть запрос ${tr.transport}`}>
+                        <button
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-2 py-0.5 font-mono text-2xs text-foreground transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                          onClick={() => nav.openWorktreeTab("transports", tr.transport)}
+                          type="button"
+                        >
+                          <PackageIcon
+                            aria-hidden
+                            className="size-3 shrink-0 text-muted-foreground"
+                          />
+                          <span>{label}</span>
+                          {tr.objectCount > 0 ? (
+                            <span className="text-muted-foreground tabular-nums">
+                              ({tr.objectCount})
+                            </span>
+                          ) : null}
+                        </button>
+                      </SapTooltip>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-2 py-0.5 font-mono text-2xs text-muted-foreground">
+                        <PackageIcon aria-hidden className="size-3 shrink-0" />
+                        <span>{label}</span>
+                        {tr.objectCount > 0 ? (
+                          <span className="tabular-nums">({tr.objectCount})</span>
+                        ) : null}
+                      </span>
+                    )}
+                    {navigable && client && resolvedWorkspaceId ? (
+                      <TransportStmsBadge
+                        client={client}
+                        transport={tr.transport}
+                        workspaceId={resolvedWorkspaceId}
+                      />
                     ) : null}
-                  </span>
+                  </div>
                 );
               })}
             </div>
@@ -865,6 +906,24 @@ export function PublicationsHistorySection({
                       </div>
 
                       <div className="flex shrink-0 items-center gap-1">
+                        {entry.status === "error" && nav.openDumpsList ? (
+                          <SapButton
+                            data-slot="sap-publication-check-st22"
+                            onClick={() => {
+                              const date = entrySapDate(entry.timestamp);
+                              const program = entryDumpProgram(entry);
+                              nav.openDumpsList?.({
+                                ...(date ? { date } : {}),
+                                ...(program ? { program } : {}),
+                              });
+                            }}
+                            size="xs"
+                            variant="outline"
+                          >
+                            <BugIcon aria-hidden className="size-3" />
+                            Проверить ST22
+                          </SapButton>
+                        ) : null}
                         {entry.objectType && entry.objectName ? (
                           <SapButton
                             onClick={() =>

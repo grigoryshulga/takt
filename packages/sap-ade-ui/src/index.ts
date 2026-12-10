@@ -47,6 +47,8 @@ export {
   type WorkspaceSapSlice,
 } from "./core/sapStore";
 export {
+  describeDumpView,
+  describeDumpsListView,
   describeHistoryView,
   describeInspectorView,
   describeTableView,

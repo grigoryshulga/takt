@@ -31,6 +31,11 @@ import { SapDiffApprovalBar } from "./SapDiffApprovalBar";
 import { SapDiffCodeView } from "./SapDiffCodeView";
 import { SapDiffFileSidebar } from "./SapDiffFileSidebar";
 import { SapDiffToolbar } from "./SapDiffToolbar";
+import {
+  formatSapDiffCommentsMarkdown,
+  type SapDiffCommentAnchor,
+  type SapDiffCommentDraft,
+} from "./diffComments";
 import { buildDiffHunkTargets, collectDiffSearchMatches } from "./diffNavigation";
 import {
   extractSapErrorCode,
@@ -308,6 +313,9 @@ function DiffWorkspace({
   } | null>(null);
   const [reconciliationChecked, setReconciliationChecked] = useState(false);
   const [postActionBusy, setPostActionBusy] = useState<"unit" | "source" | "next" | null>(null);
+  const [comments, setComments] = useState<readonly SapDiffCommentDraft[]>([]);
+  const [activeDraftAnchor, setActiveDraftAnchor] = useState<SapDiffCommentAnchor | null>(null);
+  const [sendingComments, setSendingComments] = useState(false);
   const narrow = useSyncExternalStore(subscribeNarrow, getNarrowSnapshot, () => false);
   const effectiveLayout = narrow ? "unified" : layout;
   const slice = useSapStore((state) => selectWorkspaceSlice(state, workspaceId));
@@ -429,7 +437,13 @@ function DiffWorkspace({
     );
   }, [parsed.files, renderedFiles]);
   const codeViewFiles = useMemo(
-    () => parsed.files.map((file) => ({ fileDiff: file.metadata, path: file.entry.path })),
+    () =>
+      parsed.files.map((file) => ({
+        fileDiff: file.metadata,
+        path: file.entry.path,
+        ...(file.entry.object ? { object: file.entry.object } : {}),
+        ...(file.entry.block ? { block: file.entry.block } : {}),
+      })),
     [parsed.files],
   );
   const hunkTargets = useMemo(
@@ -543,6 +557,85 @@ function DiffWorkspace({
     [approvalId, slice?.workspace?.agentRequests],
   );
   const nextApprovalCount = remainingPendingPlans.length + remainingAgentRequests.length;
+
+  const handleSaveComment = useCallback((anchor: SapDiffCommentAnchor, text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const id = `comment-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    setComments((current) => [...current, { ...anchor, id, text: trimmed }]);
+    setActiveDraftAnchor(null);
+  }, []);
+
+  const handleUpdateComment = useCallback((id: string, text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    setComments((current) =>
+      current.map((comment) => (comment.id === id ? { ...comment, text: trimmed } : comment)),
+    );
+  }, []);
+
+  const handleDeleteComment = useCallback((id: string) => {
+    setComments((current) => current.filter((comment) => comment.id !== id));
+  }, []);
+
+  const buildCommentsMarkdown = useCallback(
+    () =>
+      formatSapDiffCommentsMarkdown({
+        title,
+        target: primaryTarget,
+        transport: parsed.approval?.transport,
+        comments,
+      }),
+    [comments, parsed.approval?.transport, primaryTarget, title],
+  );
+
+  const handleSendCommentsToAgent = async () => {
+    if (sendingComments || comments.length === 0) return;
+    const markdown = buildCommentsMarkdown();
+    if (!markdown) return;
+    const count = comments.length;
+    if (!nav.sendChatMessage) {
+      nav.insertChatReference(markdown);
+      setComments([]);
+      setActiveDraftAnchor(null);
+      nav.notify?.({
+        title: "Замечания вставлены в поле ввода",
+        body: `Комментариев: ${count}`,
+        tone: "info",
+      });
+      return;
+    }
+    setSendingComments(true);
+    try {
+      const sent = await Promise.resolve(nav.sendChatMessage(markdown));
+      if (sent) {
+        setComments([]);
+        setActiveDraftAnchor(null);
+        nav.notify?.({
+          title: "Замечания отправлены агенту",
+          body: `Комментариев: ${count}`,
+          tone: "success",
+        });
+      }
+    } finally {
+      setSendingComments(false);
+    }
+  };
+
+  const handleInsertCommentsToComposer = () => {
+    if (sendingComments || comments.length === 0) return;
+    const markdown = buildCommentsMarkdown();
+    if (!markdown) return;
+    const count = comments.length;
+    nav.insertChatReference(markdown);
+    setComments([]);
+    setActiveDraftAnchor(null);
+    nav.notify?.({
+      title: "Замечания вставлены в поле ввода",
+      body: `Комментариев: ${count}`,
+      tone: "info",
+    });
+  };
 
   const handleNotifyAgent = () => {
     const status: ApprovalChatStatus =
@@ -803,6 +896,7 @@ function DiffWorkspace({
         canOpenSource={Boolean(parsed.identity && parsed.document.path)}
         canRefresh={canRefresh}
         canToggleSidebar={hasMultipleFiles}
+        commentCount={comments.length}
         environmentTone={tone}
         expandContext={effectiveExpandContext}
         fileCount={matchingFiles.length}
@@ -822,6 +916,7 @@ function DiffWorkspace({
           });
         }}
         onFindOpenChange={setFindOpen}
+        onInsertCommentsToComposer={handleInsertCommentsToComposer}
         onLayoutChange={setLayout}
         onLineNumbersChange={setLineNumbers}
         onNextHunk={() => goToBlock(Math.min(activeBlock + 1, hunkTargets.length - 1))}
@@ -834,9 +929,11 @@ function DiffWorkspace({
           setActiveMatch(0);
         }}
         onRefresh={provenance.refresh}
+        onSendCommentsToAgent={() => void handleSendCommentsToAgent()}
         onSidebarOpenChange={setSidebarOpen}
         onWrapChange={setWrap}
         query={query}
+        sendingComments={sendingComments}
         sidebarOpen={sidebarOpen}
         title={title}
         totalAdded={totals.added}
@@ -909,15 +1006,23 @@ function DiffWorkspace({
           />
         ) : null}
         <SapDiffCodeView
+          activeDraftAnchor={activeDraftAnchor}
           activeHunkTarget={activeHunkTarget}
           activeMatchIndex={boundedActiveMatch}
+          comments={comments}
+          enableComments={requiredPaths.length > 0}
           expandContext={effectiveExpandContext}
           files={codeViewFiles}
           hiddenPaths={hiddenPaths}
           hunkNavNonce={hunkNavNonce}
           layout={effectiveLayout}
           lineNumbers={lineNumbers}
+          onCancelDraft={() => setActiveDraftAnchor(null)}
+          onDeleteComment={handleDeleteComment}
           onRendered={provenance.markRendered}
+          onSaveComment={handleSaveComment}
+          onStartComment={setActiveDraftAnchor}
+          onUpdateComment={handleUpdateComment}
           query={query}
           requiredPaths={requiredPaths}
           reviewDetails={parsed.document.reviewDetails}

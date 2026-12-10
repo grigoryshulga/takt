@@ -8,8 +8,11 @@ import {
   ExternalLinkIcon,
   FolderTreeIcon,
   HashIcon,
+  MessageSquareShareIcon,
+  MessageSquareTextIcon,
   RefreshCwIcon,
   SearchIcon,
+  SendIcon,
   UnfoldVerticalIcon,
   WrapTextIcon,
   XIcon,
@@ -64,6 +67,10 @@ export interface SapDiffToolbarProps {
   readonly sidebarOpen: boolean;
   readonly onSidebarOpenChange: (open: boolean) => void;
   readonly onExportPatch: () => void;
+  readonly commentCount?: number | undefined;
+  readonly sendingComments?: boolean | undefined;
+  readonly onSendCommentsToAgent?: (() => void) | undefined;
+  readonly onInsertCommentsToComposer?: (() => void) | undefined;
   readonly className?: string | undefined;
 }
 
@@ -113,6 +120,10 @@ export function SapDiffToolbar({
   sidebarOpen,
   onSidebarOpenChange,
   onExportPatch,
+  commentCount = 0,
+  sendingComments = false,
+  onSendCommentsToAgent,
+  onInsertCommentsToComposer,
   className,
 }: SapDiffToolbarProps) {
   const showFind = findOpen || query.length > 0;
@@ -300,6 +311,42 @@ export function SapDiffToolbar({
           ) : null}
         </div>
       </div>
+
+      {commentCount > 0 ? (
+        <div
+          className="mt-1.5 flex min-w-0 flex-wrap items-center justify-between gap-2 border-border/50 border-t pt-1.5"
+          data-slot="sap-diff-comments-bar"
+        >
+          <span className="inline-flex items-center gap-1.5 font-medium text-foreground text-xs tabular-nums">
+            <MessageSquareTextIcon aria-hidden className="size-3.5 text-muted-foreground" />
+            <span>{`Комментариев: ${commentCount}`}</span>
+          </span>
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            {onSendCommentsToAgent ? (
+              <SapButton
+                disabled={sendingComments}
+                onClick={onSendCommentsToAgent}
+                size="xs"
+                variant="default"
+              >
+                <SendIcon aria-hidden className="size-3" />
+                {sendingComments ? "Отправка…" : "На доработку агенту"}
+              </SapButton>
+            ) : null}
+            {onInsertCommentsToComposer ? (
+              <SapButton
+                disabled={sendingComments}
+                onClick={onInsertCommentsToComposer}
+                size="xs"
+                variant="outline"
+              >
+                <MessageSquareShareIcon aria-hidden className="size-3" />
+                Вставить в поле ввода
+              </SapButton>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
 
       {showFind ? (
         <div className="mt-1.5 flex min-w-0 items-center gap-1.5 border-border/50 border-t pt-1.5">

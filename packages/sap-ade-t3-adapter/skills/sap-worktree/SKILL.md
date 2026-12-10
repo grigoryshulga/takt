@@ -3,7 +3,7 @@ name: sap-worktree
 description: SAP ADE worktree workflow: bootstrapping bound SAP context, reading ABAP/DDIC efficiently, checkout/format/check/propose lifecycle, write-tool selection, ABAP 7.02 compatibility, interactive sap:// deep links, and ADR-0003 human-confirmed SAP writes.
 ---
 
-<!-- sap-ade-managed-skill: v5 -->
+<!-- sap-ade-managed-skill: v6 -->
 
 # SAP Worktree Workflow
 
@@ -22,6 +22,7 @@ You are working inside a Git worktree bound to an SAP system through the `sap-ad
 ## 2. Reading & Exploring Efficiently
 
 - **Discovery:** Use `sap_search` (4-character repository type codes such as `CLAS`, `INTF`, `PROG`, `FUGR`, `TABL`), `sap_source_search` (scoped to up to 10 packages), `sap_where_used`, and `sap_definition`.
+- **Module context pack:** When you need to read several related classes, function modules, reports, or DDIC tables, call `sap_context_pack` once to export a read-only reference snapshot into `.sap-ade/refs/` and read/grep locally instead of making 10–15 individual `sap_read_source` calls.
 - **Classes & interfaces:** Start with `sap_outline` (lightweight) or `sap_class_overview` (includes parameter descriptions) before calling `sap_read_source`.
 - **Large sources:** For classes, pass `method` or `part` (`LOCALS_DEF`, `LOCALS_IMP`, `MACROS`, `TESTCLASSES`) to `sap_read_source`. When `nextLine` is returned, paginate with `startLine`.
 - **DDIC tables:** Always call `sap_table_definition` before `sap_table_data`. Pass explicit `fields`, a selective `where` clause, and a bounded `maxRows` (max 500).
@@ -42,7 +43,8 @@ You are working inside a Git worktree bound to an SAP system through the `sap-ad
    - **If preflight/diff validation fails:** When `sap_propose_publish_batch` or `sap_operation_propose` returns a preflight, syntax, or incomplete-diff error, the invalid plan is **not** queued. Fix the reported steps (re-read ETags, resolve syntax/block/diff issues) and retry the call; never hand off a broken plan to the developer.
 6. **Hand off and wait:** Share the Diff SAP link `[Review in Diff SAP](sap://diff/<id>)` (or `[Публикация](sap://worktree/approvals)`) and **stop**. Never poll `sap_review_status`, `sap_operation_status`, or `sap_transport_status` in a loop while waiting for the developer.
 7. **Test after activation:** Once the developer confirms the write in SAP, check status once if needed and run `sap_run_unit_tests` (`CLASS`, `REPORT`, `PROGRAM`, `FUGR`, or `FUNCTION_GROUP`).
-8. **Publication history & task summary:** Every confirmed, failed, or rejected publication is recorded automatically in `SAP Worktree -> Публикация` ([Публикация](sap://worktree/approvals)) under **История публикаций**, including the aggregated task summary (affected SAP objects, CTS transports, and one-click «Скопировать итог» Markdown). No separate task-close step is required.
+8. **Sandbox self-verification loop (DEV/sandbox only):** After activation, you may run a bounded verification loop: `publish -> sap_call_abap / sap_execute_function_module with commit: false -> verify return payload or inspect ST22 (sap_list_dumps / sap_read_dump) -> fix locally -> propose again`. Never pass `commit: true` unless strictly required and explicitly approved by the developer (and every SAP code/DDIC publish still requires human confirmation in `SAP Worktree -> Публикация`).
+9. **Publication history & task summary:** Every confirmed, failed, or rejected publication is recorded automatically in `SAP Worktree -> Публикация` ([Публикация](sap://worktree/approvals)) under **История публикаций**, including the aggregated task summary (affected SAP objects, CTS transports, and one-click «Скопировать итог» Markdown). No separate task-close step is required.
 
 ## 4. Choosing the Right Write Proposal Tool (ADR-0003, Batch-First Policy)
 
