@@ -253,7 +253,7 @@ describe("SapSidebarThreadBadge & SapSidebarHoverRowsContent", () => {
     expect(html).toContain("S4DK900142");
     expect(html).toContain("изменяемый");
     expect(html).toContain("4 об.");
-    expect(html).toContain("Ожидают подтверждения: 1");
+    expect(html).toContain("Ожидают публикации: 1");
     expect(html).toContain("Коллизии (2): CLAS ZCL_A, CLAS ZCL_B");
   });
 });

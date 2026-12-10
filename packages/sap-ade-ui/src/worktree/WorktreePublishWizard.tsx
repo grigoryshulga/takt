@@ -323,7 +323,7 @@ export function WorktreePublishWizard({
     action.run(async ({ isCurrent, signal }) => {
       if (kind === "batch") {
         nav.openWorktreeTab("approvals");
-        return "Откройте шаги пакета на вкладке «Подтверждения».";
+        return "Откройте шаги пакета на вкладке «Публикация».";
       }
       if (!prepared) return "Загрузка не подготовлена.";
       const next =

@@ -35,6 +35,7 @@ import { buildDiffHunkTargets, collectDiffSearchMatches } from "./diffNavigation
 import {
   extractSapErrorCode,
   parseDiffPayload,
+  shouldAutoCloseDiffAfterDecision,
   useDiffProvenance,
   type ParsedDiffPayload,
 } from "./useDiffProvenance";
@@ -211,7 +212,7 @@ export function SapDiffPane(props: SapDiffPaneProps) {
                 size="xs"
                 variant="ghost"
               >
-                Подтверждения
+                Публикация
               </SapButton>
             </div>
           </div>
@@ -271,7 +272,7 @@ interface DiffWorkspaceProps {
   readonly client: SapDiffPaneProps["client"];
   readonly nav: SapDiffPaneProps["nav"];
   readonly parsed: ParsedDiffPayload;
-  readonly onDecisionSettled?: (() => void) | undefined;
+  readonly onDecisionSettled?: (() => void | Promise<void>) | undefined;
   readonly onBack?: (() => void) | undefined;
   readonly backLabel?: string | undefined;
 }
@@ -359,20 +360,39 @@ function DiffWorkspace({
     [parsed.approval, primaryTarget, title],
   );
 
+  const handleDecisionSettled = useCallback(async () => {
+    if (onDecisionSettled) {
+      await Promise.resolve(onDecisionSettled());
+      return;
+    }
+    await nav.refreshShellMetrics();
+  }, [nav, onDecisionSettled]);
+
   const provenance = useDiffProvenance({
     client,
     nav,
-    onDecisionSettled,
-    onDecisionOutcome: ({ action, state }) => {
-      if (!useSapStore.getState().autoNotifyChat) return;
-      const chatStatus: ApprovalChatStatus =
-        state === "partial_stopped"
-          ? "partial_stopped"
-          : action === "reject" || state === "dismissed" || state === "rejected"
-            ? "rejected"
-            : "confirmed";
-      nav.insertChatReference(buildChatStatusMessage(chatStatus));
-      setAgentNotified(true);
+    onDecisionSettled: handleDecisionSettled,
+    onDecisionOutcome: ({ action, state, message }) => {
+      if (useSapStore.getState().autoNotifyChat) {
+        const chatStatus: ApprovalChatStatus =
+          state === "partial_stopped"
+            ? "partial_stopped"
+            : action === "reject" || state === "dismissed" || state === "rejected"
+              ? "rejected"
+              : "confirmed";
+        nav.insertChatReference(buildChatStatusMessage(chatStatus));
+        setAgentNotified(true);
+      }
+      if (shouldAutoCloseDiffAfterDecision(state)) {
+        if (message) {
+          nav.notify?.({ title: "Публикация SAP", body: message, tone: "success" });
+        }
+        if (onBack) {
+          onBack();
+        } else {
+          nav.goBack?.();
+        }
+      }
     },
     parsed,
     workspaceId,

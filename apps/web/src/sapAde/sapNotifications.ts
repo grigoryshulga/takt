@@ -79,7 +79,7 @@ function resolveThreadIdForWorkspace(
 function isApprovalNotification(input: SapNotificationPayload): boolean {
   if (input.kind === "approval") return true;
   if (input.kind === "general") return false;
-  return /подтверждени|approval/i.test(`${input.title} ${input.body}`);
+  return /подтверждени|публикаци|approval/i.test(`${input.title} ${input.body}`);
 }
 
 function isSapPanelOpenOnActiveRoute(
@@ -169,7 +169,7 @@ export function createSapNotificationPresenter(
         ...(threadId !== null || input.workspaceId
           ? {
               actionProps: {
-                children: "Открыть подтверждения",
+                children: "Открыть публикацию",
                 onClick: () => {
                   toastManager.close(toastId);
                   openApprovalsForTarget(router, input.environmentId, threadId, input.workspaceId);
@@ -243,8 +243,8 @@ export function startSapNotificationsWithAdapter(
           environmentId,
           workspaceId: item.workspaceId,
           worktreePath: item.worktreePath,
-          title: "SAP ADE · Требуется подтверждение",
-          body: `${item.profileLabel} (${formatSapRoute(item)}): ожидает подтверждений: ${item.pendingApprovals}`,
+          title: "SAP ADE · Публикация",
+          body: `${item.profileLabel} (${formatSapRoute(item)}): ожидает публикаций: ${item.pendingApprovals}`,
           tone: "warning",
           kind: "approval",
         });
@@ -282,8 +282,8 @@ export function startSapNotificationsWithAdapter(
           environmentId,
           workspaceId,
           worktreePath: binding?.worktreePath,
-          title: "SAP ADE · Требуется подтверждение",
-          body: `${label}: ожидает подтверждений: ${nextCount}`,
+          title: "SAP ADE · Публикация",
+          body: `${label}: ожидает публикаций: ${nextCount}`,
           tone: "warning",
           kind: "approval",
         });

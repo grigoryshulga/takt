@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import { createSapStore } from "../core/sapStore";
+import { SapTabButton } from "../shell/SapTabButton";
 import {
   batchStepStatus,
   batchTransport,
@@ -24,7 +25,7 @@ import type {
   SapRollbackPreviewResult,
 } from "../core/sapRpcTypes";
 import { AgentReviewCard } from "./AgentReviewCard";
-import { SapWorktreePane } from "./index";
+import { SapWorktreePane, resolveWorktreeApprovalsCount } from "./index";
 import {
   AttachmentPicker,
   LAST_WORKTREE_PROFILE_STORAGE_KEY,
@@ -41,7 +42,11 @@ import { MrApprovalCard } from "./MrApprovalCard";
 import { ObjectFooterCard } from "./ObjectFooterCard";
 import { createObjectLaunchers } from "./objectLaunchers";
 import { PublishSafetyAlerts } from "./WorktreePublishWizard";
-import { openWorkspaceApprovalDiff } from "./WorktreeApprovalsTab";
+import {
+  WorktreeApprovalsTab,
+  isSettledApprovalState,
+  openWorkspaceApprovalDiff,
+} from "./WorktreeApprovalsTab";
 import { WorktreeHeader } from "./WorktreeHeader";
 import { fetchWorkspacePackageTree } from "./useWorktreeChanges";
 import { WorktreeObjectsTab } from "./WorktreeObjectsTab";
@@ -2018,9 +2023,26 @@ describe("unified objects tree, sync statuses, and header refresh (#19)", () => 
     );
     expect(headerHtml).toContain("Объекты");
     expect(headerHtml).toContain("Запросы");
-    expect(headerHtml).toContain("Подтверждения");
+    expect(headerHtml).toContain("Публикация");
+    expect(headerHtml).not.toContain("Подтверждения");
     expect(headerHtml).toContain("Обновить объекты и локальные правки");
     expect(headerHtml).not.toContain("Локальные правки");
+
+    const approvalsHeaderHtml = renderToStaticMarkup(
+      <WorktreeHeader
+        activeTab="approvals"
+        counts={{ objects: 5, transports: 1, local: 2, approvals: 3 }}
+        filter=""
+        onCloseTask={() => {}}
+        onFilterChange={() => {}}
+        onOpenHistory={() => {}}
+        onRefresh={() => {}}
+        onTabChange={() => {}}
+      />,
+    );
+    expect(approvalsHeaderHtml).toContain("Обновить публикации");
+    expect(approvalsHeaderHtml).toContain("Публикация");
+    expect(approvalsHeaderHtml).toContain(">3<");
 
     const localCompatHtml = renderToStaticMarkup(
       <SapWorktreePane
@@ -2359,5 +2381,133 @@ describe("fetchWorkspacePackageTree recursive subpackages and pagination", () =>
     expect(byName.get("ZTDG_RUN")).toEqual(["ZCL_TDTG_ACTOR"]);
     expect(byName.get("Без пакета")).toEqual(["TDDAT"]);
     expect(calls.length).toBe(5);
+  });
+});
+
+describe("Publication tab live badge, optimistic settlement helpers, and Russian copy", () => {
+  const noop = () => {};
+  const stubClient: SapApiClient = {
+    environmentId: "test",
+    getHealth: (() => Promise.reject(new Error("unused"))) as SapApiClient["getHealth"],
+    request: (() => Promise.reject(new Error("unused"))) as SapApiClient["request"],
+    subscribeEvents: () => () => {},
+  };
+  const stubNav = {
+    openDiff: noop,
+    openInspector: noop,
+    openTable: noop,
+    openHistory: noop,
+    openObjectDefinition: noop,
+    openWorktreeTab: noop,
+    openOperations: noop,
+    openRepository: noop,
+    openLocalFile: noop,
+    openSettings: noop,
+    insertChatReference: noop,
+    requestMaximize: noop,
+    setTaskCloseMode: noop,
+    refreshShellMetrics: () => Promise.resolve(),
+  };
+  const baseWorkspace: Workspace = {
+    workspaceId: "ws-pub-badge",
+    profile: { id: "dev", system: "S4D", client: "100", label: "DEV" },
+    transports: ["DEVK900123"],
+  };
+
+  it("shows live reportedPendingApprovals on Публикация tab and SapTabButton before opening the tab", () => {
+    const store = createSapStore();
+    store.getState().applyStatusPatch("ws-pub-badge", { pendingApprovals: 2 });
+    const slice = store.getState().byWorkspaceId["ws-pub-badge"] ?? null;
+    expect(resolveWorktreeApprovalsCount(slice, baseWorkspace)).toBe(2);
+
+    // Syncing loaded unresolvedPlans clears reportedPendingApprovals and reflects exact list count.
+    store.getState().patchWorkspaceMetrics("ws-pub-badge", {
+      unresolvedPlans: [{ id: "p-1", name: "sap_write_source", state: "pending", preview: null }],
+      orphanedRecoveryPlans: [],
+    });
+    expect(
+      resolveWorktreeApprovalsCount(
+        store.getState().byWorkspaceId["ws-pub-badge"] ?? null,
+        baseWorkspace,
+      ),
+    ).toBe(1);
+
+    // Optimistic settlement updates count immediately before server refresh.
+    store.getState().markApprovalSettled("ws-pub-badge", "p-1");
+    expect(
+      resolveWorktreeApprovalsCount(
+        store.getState().byWorkspaceId["ws-pub-badge"] ?? null,
+        baseWorkspace,
+      ),
+    ).toBe(0);
+
+    // Rendering SapWorktreePane on the Objects tab renders the Публикация tab and badge.
+    const paneHtml = renderToStaticMarkup(
+      <SapWorktreePane
+        activeTab="objects"
+        attachable={null}
+        client={stubClient}
+        nav={stubNav}
+        objectFilter=""
+        taskCloseMode={null}
+        visible
+        workspace={{
+          ...baseWorkspace,
+          agentRequests: [{ id: "req-1", kind: "review", state: "pending", title: "Review" }],
+        }}
+        workspaceId="ws-pub-badge"
+      />,
+    );
+    expect(paneHtml).toContain("Публикация");
+    expect(paneHtml).not.toContain("Подтверждения");
+    expect(paneHtml).toContain(">1<");
+
+    const tabBtnHtml = renderToStaticMarkup(
+      <SapTabButton
+        connection={{ environmentId: "test", httpBaseUrl: "http://localhost" }}
+        pendingCount={4}
+        workspaceId="ws-pub-badge"
+      />,
+    );
+    expect(tabBtnHtml).toContain("Ожидают публикации: 4");
+    expect(tabBtnHtml).toContain(">4<");
+  });
+
+  it("classifies settled approval states and renders Публикация skeleton copy", () => {
+    expect(isSettledApprovalState("confirmed")).toBe(true);
+    expect(isSettledApprovalState("dismissed")).toBe(true);
+    expect(isSettledApprovalState("rejected")).toBe(true);
+    expect(isSettledApprovalState("partial_stopped")).toBe(false);
+    expect(isSettledApprovalState("unknown")).toBe(false);
+    expect(isSettledApprovalState("pending")).toBe(false);
+
+    const html = renderToStaticMarkup(
+      <WorktreeApprovalsTab
+        client={stubClient}
+        data={{
+          collisions: [],
+          hierarchyIncomplete: false,
+          objectChanges: {},
+          packageFailures: [],
+          packageTransport: {},
+          packages: [],
+          packagesError: "",
+          packagesIncomplete: false,
+          refreshCollisions: async () => {},
+          refreshLocalList: async () => {},
+          refreshObjectChanges: async () => {},
+          refreshPackages: async () => {},
+          refreshTransports: async () => {},
+          transports: [],
+          transportsError: "",
+        }}
+        filter=""
+        nav={stubNav}
+        workspace={baseWorkspace}
+        workspaceId="ws-pub-skeleton"
+      />,
+    );
+    expect(html).toContain("Загружаем публикации");
+    expect(html).not.toContain("Загружаем подтверждения");
   });
 });

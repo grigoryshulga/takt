@@ -222,7 +222,7 @@ export function AdapterSettingsCard({
       <SapConfirmDialog
         busy={busy === "detach"}
         confirmLabel="Отвязать"
-        description="Worktree потеряет маршрут SAP, планы и подтверждения этого профиля."
+        description="Worktree потеряет маршрут SAP, планы и публикации этого профиля."
         onConfirm={detach}
         onOpenChange={setDetachOpen}
         open={detachOpen}

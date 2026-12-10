@@ -71,7 +71,7 @@ export function SapSidebarThreadBadge(props: {
   const ariaLabelParts = [`SAP ${route}`];
   if (primary) ariaLabelParts.push(`CTS ${primary.trkorr}`);
   if (summary.pendingApprovals > 0) {
-    ariaLabelParts.push(`подтверждений: ${summary.pendingApprovals}`);
+    ariaLabelParts.push(`публикаций: ${summary.pendingApprovals}`);
   }
   if (summary.collisionCount > 0) {
     ariaLabelParts.push(`коллизий: ${summary.collisionCount}`);
@@ -200,7 +200,7 @@ export function SapSidebarHoverRowsContent(props: { readonly summary: SapSidebar
           <AlertTriangleIcon aria-hidden className="mt-0.5 size-3 shrink-0 stroke-current" />
           <div className="min-w-0 flex-1 wrap-break-word">
             {summary.pendingApprovals > 0 ? (
-              <span>Ожидают подтверждения: {summary.pendingApprovals}</span>
+              <span>Ожидают публикации: {summary.pendingApprovals}</span>
             ) : null}
             {summary.pendingApprovals > 0 && summary.collisionCount > 0 ? <span> · </span> : null}
             {summary.collisionCount > 0 ? (

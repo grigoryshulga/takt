@@ -38,7 +38,7 @@ const defaultRefreshLabels: Readonly<Record<MainTab, string>> = {
   objects: "Обновить объекты и локальные правки",
   transports: "Обновить запросы SAP",
   local: "Обновить объекты и локальные правки",
-  approvals: "Обновить подтверждения",
+  approvals: "Обновить публикации",
 };
 
 export function WorktreeHeader({
@@ -75,7 +75,7 @@ export function WorktreeHeader({
             },
             {
               id: "approvals",
-              label: "Подтверждения",
+              label: "Публикация",
               ...(counts.approvals > 0
                 ? { badge: counts.approvals, badgeTone: "warning" as const }
                 : {}),

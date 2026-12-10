@@ -90,6 +90,9 @@ const receiptLabels: Readonly<Record<ApprovalChatStatus, string>> = {
 
 const isRecoveryPlan = (plan: Plan): plan is RecoveryPlan => "routeProven" in plan;
 
+export const isSettledApprovalState = (state: string | undefined): boolean =>
+  state === "confirmed" || state === "dismissed" || state === "rejected";
+
 const unresolved = (plan: Plan): boolean =>
   plan.state === "pending" ||
   plan.state === "submitted" ||
@@ -181,15 +184,41 @@ export function WorktreeApprovalsTab({
   const [receipts, setReceipts] = useState<readonly ConfirmedReceipt[]>([]);
   const [sentReceiptIds, setSentReceiptIds] = useState<ReadonlySet<string>>(() => new Set());
   const autoNotifyChat = useSapStore((state) => state.autoNotifyChat);
+  const settledApprovalIds = useSapStore(
+    (state) => selectWorkspaceSlice(state, workspaceId)?.settledApprovalIds,
+  );
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [uncertain, setUncertain] = useState("");
   const [uncertainPlans, setUncertainPlans] = useState<ReadonlySet<string>>(new Set());
   const plansRef = useRef<readonly Plan[]>([]);
   const orphansRef = useRef<ReadonlySet<string>>(new Set());
+  const closedRef = useRef<ReadonlySet<string>>(new Set());
+  const loadSeqRef = useRef(0);
+  const suppressStoreReloadRef = useRef(false);
   const mounted = useRef(true);
   const controllerRef = useRef<AbortController | null>(null);
   const loadAbort = useRef<AbortController | null>(null);
+
+  const optimisticallyRemoveApproval = useCallback(
+    (id: string) => {
+      if (!id) return;
+      const nextClosed = new Set(closedRef.current);
+      nextClosed.add(id);
+      closedRef.current = nextClosed;
+      setClosed(nextClosed);
+      const filtered = plansRef.current.filter((plan) => plan.id !== id);
+      plansRef.current = filtered;
+      setPlans((current) => (current ? current.filter((plan) => plan.id !== id) : current));
+      suppressStoreReloadRef.current = true;
+      try {
+        useSapStore.getState().markApprovalSettled(workspaceId, id);
+      } finally {
+        suppressStoreReloadRef.current = false;
+      }
+    },
+    [workspaceId],
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount lifecycle across StrictMode/Activity re-mounts and aborts in-flight SAP writes
   useEffect(() => {
@@ -202,6 +231,7 @@ export function WorktreeApprovalsTab({
   }, []);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     loadAbort.current?.abort();
     const controller = new AbortController();
     loadAbort.current = controller;
@@ -213,19 +243,26 @@ export function WorktreeApprovalsTab({
         { signal: controller.signal },
       ),
     ]);
-    if (controller.signal.aborted) return;
+    if (controller.signal.aborted || !mounted.current || loadSeqRef.current !== seq) return;
+    const settledInStore = new Set(
+      useSapStore.getState().byWorkspaceId[workspaceId]?.settledApprovalIds ?? [],
+    );
+    const isActive = (plan: Plan): boolean =>
+      unresolved(plan) && !closedRef.current.has(plan.id) && !settledInStore.has(plan.id);
     const previous = plansRef.current;
     const previousOrphans = orphansRef.current;
     const localPlans =
       local.status === "fulfilled"
-        ? (Array.isArray(local.value) ? local.value : []).filter(unresolved)
-        : previous.filter((plan) => !previousOrphans.has(plan.id));
+        ? (Array.isArray(local.value) ? local.value : []).filter(isActive)
+        : previous.filter((plan) => !previousOrphans.has(plan.id) && isActive(plan));
     const orphanPlans: readonly RecoveryPlan[] =
       recovery.status === "fulfilled"
         ? (Array.isArray(recovery.value) ? recovery.value : []).filter(
-            (plan) => plan.orphaned && unresolved(plan),
+            (plan) => plan.orphaned && isActive(plan),
           )
-        : previous.filter((plan) => previousOrphans.has(plan.id)).filter(isRecoveryPlan);
+        : previous
+            .filter((plan) => previousOrphans.has(plan.id) && isActive(plan))
+            .filter(isRecoveryPlan);
     if (local.status === "rejected") {
       setError(errorText(local.reason, "Не удалось прочитать планы операций."));
     } else if (recovery.status === "rejected") {
@@ -239,6 +276,17 @@ export function WorktreeApprovalsTab({
     setPlans(plansRef.current);
     setOrphans(orphanIds);
     setRouteProven(proven);
+    if (local.status === "fulfilled" || recovery.status === "fulfilled") {
+      suppressStoreReloadRef.current = true;
+      try {
+        useSapStore.getState().patchWorkspaceMetrics(workspaceId, {
+          ...(local.status === "fulfilled" ? { unresolvedPlans: localPlans } : {}),
+          ...(recovery.status === "fulfilled" ? { orphanedRecoveryPlans: orphanPlans } : {}),
+        });
+      } finally {
+        suppressStoreReloadRef.current = false;
+      }
+    }
   }, [client, workspaceId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps operation plans in step with the shell store updated by SAP events
@@ -252,8 +300,10 @@ export function WorktreeApprovalsTab({
   useEffect(
     () =>
       useSapStore.subscribe((state, previous) => {
+        if (suppressStoreReloadRef.current) return;
         const before = selectWorkspaceSlice(previous, workspaceId);
         const after = selectWorkspaceSlice(state, workspaceId);
+        const settledChanged = before?.settledApprovalIds !== after?.settledApprovalIds;
         const plansChanged =
           before?.unresolvedPlans !== after?.unresolvedPlans ||
           before?.orphanedRecoveryPlans !== after?.orphanedRecoveryPlans;
@@ -261,8 +311,16 @@ export function WorktreeApprovalsTab({
           before?.activeAgentRequests !== after?.activeAgentRequests ||
           before?.unresolvedTransportCreation !== after?.unresolvedTransportCreation ||
           before?.reportedPendingApprovals !== after?.reportedPendingApprovals;
-        if (!plansChanged && !agentRequestsChanged) {
+        if (!plansChanged && !agentRequestsChanged && !settledChanged) {
           return;
+        }
+        if (settledChanged && after?.settledApprovalIds.length) {
+          const settled = new Set(after.settledApprovalIds);
+          const filtered = plansRef.current.filter((plan) => !settled.has(plan.id));
+          if (filtered.length !== plansRef.current.length) {
+            plansRef.current = filtered;
+            setPlans(filtered);
+          }
         }
         void load();
         if (agentRequestsChanged) {
@@ -279,25 +337,50 @@ export function WorktreeApprovalsTab({
     [load, nav, workspaceId],
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- streams live SAP operation step progress into active approval cards
-  useEffect(
-    () =>
-      client.subscribeEvents((event) => {
-        if (event.topic !== "sap.operations.progress" || event.workspaceId !== workspaceId) {
-          return;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- streams live SAP operation step progress and reloads approvals on SAP operations/agent change events
+  useEffect(() => {
+    let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+    let needsAgentContextRefresh = false;
+    const scheduleReload = (refreshAgentContext: boolean) => {
+      if (refreshAgentContext) needsAgentContextRefresh = true;
+      if (reloadTimer !== null) clearTimeout(reloadTimer);
+      reloadTimer = setTimeout(() => {
+        reloadTimer = null;
+        if (!mounted.current) return;
+        const refreshMetrics = needsAgentContextRefresh;
+        needsAgentContextRefresh = false;
+        void load();
+        if (refreshMetrics) {
+          void nav.refreshShellMetrics();
         }
-        setProgressById((current) => {
-          if (event.phase === "settled" && event.state !== "submitting") {
-            if (!(event.planId in current)) return current;
-            const next = { ...current };
-            delete next[event.planId];
-            return next;
-          }
-          return { ...current, [event.planId]: event };
-        });
-      }),
-    [client, workspaceId],
-  );
+      }, 60);
+    };
+    const unsubscribe = client.subscribeEvents((event) => {
+      if (event.workspaceId && event.workspaceId !== workspaceId) {
+        return;
+      }
+      if (event.topic === "sap.operations.changed" || event.topic === "sap.agent.changed") {
+        scheduleReload(event.topic === "sap.agent.changed");
+        return;
+      }
+      if (event.topic !== "sap.operations.progress") {
+        return;
+      }
+      setProgressById((current) => {
+        if (event.phase === "settled" && event.state !== "submitting") {
+          if (!(event.planId in current)) return current;
+          const next = { ...current };
+          delete next[event.planId];
+          return next;
+        }
+        return { ...current, [event.planId]: event };
+      });
+    });
+    return () => {
+      if (reloadTimer !== null) clearTimeout(reloadTimer);
+      unsubscribe();
+    };
+  }, [client, load, nav, workspaceId]);
 
   const clearEvidence = (id: string) => {
     setProofs((current) => {
@@ -365,7 +448,7 @@ export function WorktreeApprovalsTab({
       const message = await task(controller.signal, isCurrent);
       if (isCurrent() && message) {
         if (nav.notify) {
-          nav.notify({ title: "Подтверждения SAP", body: message, tone: "success" });
+          nav.notify({ title: "Публикация SAP", body: message, tone: "success" });
         } else {
           setNotice(message);
         }
@@ -436,6 +519,13 @@ export function WorktreeApprovalsTab({
         );
         if (!isCurrent()) return;
         clearEvidence(plan.id);
+        if (isSettledApprovalState(result.state)) {
+          optimisticallyRemoveApproval(plan.id);
+        }
+        if (result.state === "confirmed") {
+          void data.refreshObjectChanges();
+          void data.refreshLocalList?.({ force: true });
+        }
         await nav.refreshShellMetrics();
         if (result.createdTransport) {
           await data.refreshTransports();
@@ -509,7 +599,8 @@ export function WorktreeApprovalsTab({
         await client.request("sap.operations.dismiss", { workspaceId, id: plan.id }, { signal });
       }
       if (!isCurrent()) return;
-      setClosed((current) => new Set([...current, plan.id]));
+      optimisticallyRemoveApproval(plan.id);
+      await nav.refreshShellMetrics();
       await load();
       const summary = proposalSummary(plan);
       const target = operationTarget(plan);
@@ -540,7 +631,7 @@ export function WorktreeApprovalsTab({
         { signal },
       );
       if (!isCurrent()) return;
-      setClosed((current) => new Set([...current, plan.id]));
+      optimisticallyRemoveApproval(plan.id);
       await load();
       const resumedTransport = batchTransport(result) ?? batchTransport(plan);
       return `Подготовлен повтор с упавшего шага (${(result.steps ?? []).length})${resumedTransport ? ` в запросе ${resumedTransport}` : ""}.`;
@@ -599,7 +690,8 @@ export function WorktreeApprovalsTab({
         return next;
       });
       setReconciliationPlanId((current) => (current === plan.id ? null : current));
-      setClosed((current) => new Set([...current, plan.id]));
+      optimisticallyRemoveApproval(plan.id);
+      await nav.refreshShellMetrics();
       await load();
       const summary = proposalSummary(plan);
       const target = operationTarget(plan);
@@ -635,6 +727,7 @@ export function WorktreeApprovalsTab({
         delete next[id];
         return next;
       });
+      optimisticallyRemoveApproval(id);
       await nav.refreshShellMetrics();
       await load();
       const title =
@@ -673,6 +766,7 @@ export function WorktreeApprovalsTab({
             { signal },
           );
           if (!isCurrent()) return;
+          optimisticallyRemoveApproval(id);
           await nav.refreshShellMetrics();
           await data.refreshTransports();
           await load();
@@ -835,6 +929,13 @@ export function WorktreeApprovalsTab({
             delete next[id];
             return next;
           });
+          if (isSettledApprovalState(result.state)) {
+            optimisticallyRemoveApproval(id);
+          }
+          if (result.state === "confirmed") {
+            void data.refreshObjectChanges();
+            void data.refreshLocalList?.({ force: true });
+          }
           await nav.refreshShellMetrics();
           await load();
           if (isUncertainState(result.state) && result.state !== "confirmed") {
@@ -889,6 +990,9 @@ export function WorktreeApprovalsTab({
         delete next[id];
         return next;
       });
+      if (isSettledApprovalState(result.state)) {
+        optimisticallyRemoveApproval(id);
+      }
       await nav.refreshShellMetrics();
       await load();
       return result.diagnostic ?? "Результат сверен с SAP и CTS.";
@@ -912,12 +1016,15 @@ export function WorktreeApprovalsTab({
   const query = filter.trim().toLocaleLowerCase();
   const profile: TargetProfile = workspace.profile;
   const prd = isPrdProfile(profile);
-  const requests = workspace.agentRequests ?? [];
+  const settledSet = new Set(settledApprovalIds ?? []);
+  const requests = (workspace.agentRequests ?? []).filter(
+    (request) => !closed.has(request.id) && !settledSet.has(request.id),
+  );
   const transports = data.transports ?? [];
   const attempt = workspace.transportCreation;
   const visible = (plans ?? [])
     .filter((plan) => {
-      if (closed.has(plan.id)) return false;
+      if (closed.has(plan.id) || settledSet.has(plan.id)) return false;
       if (!query) return true;
       const { title, description } = proposalSummary(plan);
       const target = operationTarget(plan);
@@ -970,12 +1077,12 @@ export function WorktreeApprovalsTab({
           action={
             <SapIconButton
               icon={RefreshCwIcon}
-              label="Обновить подтверждения"
+              label="Обновить публикации"
               onClick={() => void load()}
               size="icon-sm"
             />
           }
-          title="Подтверждения SAP"
+          title="Публикация SAP"
           tone="danger"
         >
           {error}
@@ -1172,14 +1279,14 @@ export function WorktreeApprovalsTab({
       ) : null}
 
       {plans === null ? (
-        <SapSkeleton className="h-12" label="Загружаем подтверждения" />
+        <SapSkeleton className="h-12" label="Загружаем публикации" />
       ) : visible.length === 0 &&
         !transportProposal &&
         !reviewProposal &&
         !attempt &&
         receipts.length === 0 &&
         !error ? (
-        <SapEmptyState compact title="Нет подтверждений" />
+        <SapEmptyState compact title="Нет публикаций" />
       ) : (
         visible.map((plan) => {
           const orphaned = orphans.has(plan.id);

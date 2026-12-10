@@ -79,7 +79,7 @@ export interface SapDiffPaneProps {
   readonly client: SapApiClient;
   readonly nav: SapLaneNavigation;
   readonly visible: boolean;
-  readonly onDecisionSettled?: (() => void) | undefined;
+  readonly onDecisionSettled?: (() => void | Promise<void>) | undefined;
   readonly onBack?: (() => void) | undefined;
   readonly backLabel?: string | undefined;
 }
