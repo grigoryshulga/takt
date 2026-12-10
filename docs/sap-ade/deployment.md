@@ -269,7 +269,7 @@ staged-каталог, повторно валидирует payload upstream-ф
 | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `.gitlab-ci.yml`                        | Корпоративный пайплайн: `gates` → `test` → `package` → `release`, Generic Package Registry через `CI_JOB_TOKEN`. |
 | `.github/workflows/sap-ade-ci.yml`      | Изолированный GitHub CI для веток `sap-ade/**`: seam-budget, packaging, тесты, typecheck, lint/fmt, knip.        |
-| `.github/workflows/sap-ade-release.yml` | Матрица Linux/macOS/Windows, `SHA256SUMS-*`, GitHub Release.                                                     |
+| `.github/workflows/sap-ade-release.yml` | Обязательная матрица Linux/Windows + опциональный best-effort macOS arm64, `SHA256SUMS-*`, GitHub Release.       |
 
 ### Регулярный sync upstream
 

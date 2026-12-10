@@ -1,8 +1,9 @@
 name: SAP ADE Release
 
-# Builds the SAP ADE desktop artifacts for Linux, macOS, and Windows and
-# publishes them as an unofficial internal fork release. Auto-updates point to
-# the internal GitLab Generic Package Registry feed, and sap_ade is enabled by default.
+# Builds the SAP ADE desktop artifacts for Linux and Windows (required) plus
+# optional best-effort macOS arm64, and publishes them as an unofficial internal
+# fork release. Auto-updates point to the internal GitLab Generic Package
+# Registry feed, and sap_ade is enabled by default.
 on:
   push:
     tags:
@@ -15,6 +16,11 @@ on:
         default: ""
       publish_release:
         description: "Create a GitHub Release for the built artifacts"
+        required: false
+        type: boolean
+        default: false
+      include_macos:
+        description: "Also attempt optional macOS arm64 build (non-blocking)"
         required: false
         type: boolean
         default: false
@@ -87,12 +93,6 @@ jobs:
             target: AppImage
             arch: x64
             rust_target: x86_64-unknown-linux-gnu
-          - label: macOS arm64
-            os: macos-26
-            platform: mac
-            target: dmg
-            arch: arm64
-            rust_target: aarch64-apple-darwin
           - label: Windows x64
             os: windows-2022
             platform: win
@@ -129,35 +129,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libsecret-1-dev pkg-config imagemagick
-
-      - name: Select Xcode 26+
-        if: matrix.platform == 'mac'
-        shell: bash
-        run: |
-          set -euo pipefail
-          xcode_output="$(xcodebuild -version)"
-          xcode_version="$(awk '/^Xcode / { print $2; exit }' <<< "$xcode_output")"
-          xcode_major="${xcode_version%%.*}"
-          if [[ -z "$xcode_major" || "$xcode_major" -lt 26 ]]; then
-            candidate="$(node -e '
-              const fs = require("node:fs");
-              const matches = fs.readdirSync("/Applications")
-                .map((name) => {
-                  const m = /^Xcode_(\d+)(?:\.(\d+))?(?:\.(\d+))?\.app$/.exec(name);
-                  return m ? { path: `/Applications/${name}`, v: [Number(m[1]), Number(m[2] ?? 0), Number(m[3] ?? 0)] } : null;
-                })
-                .filter((x) => x && x.v[0] >= 26)
-                .sort((a, b) => a.v[0] - b.v[0] || a.v[1] - b.v[1] || a.v[2] - b.v[2]);
-              if (matches.length > 0) console.log(matches[matches.length - 1].path);
-            ')"
-            if [[ -z "$candidate" ]]; then
-              echo "::error::Xcode 26 or later is required to build the Apple Speech helper (active: ${xcode_version:-unknown})."
-              ls -d /Applications/Xcode*.app || true
-              exit 1
-            fi
-            sudo xcode-select -s "$candidate/Contents/Developer"
-          fi
-          xcodebuild -version
 
       # Embed the corporate GitLab Generic Package Registry rolling feed so
       # Linux (AppImage/.deb) and Windows (NSIS) auto-update from gl.sdvor.com.
@@ -214,10 +185,106 @@ jobs:
           path: release-artifacts/*
           if-no-files-found: error
 
+  build-macos:
+    name: Build macOS arm64 (optional)
+    needs: gates
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.include_macos }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup CI dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin
+
+      - name: Select Xcode 26+
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcode_output="$(xcodebuild -version)"
+          xcode_version="$(awk '/^Xcode / { print $2; exit }' <<< "$xcode_output")"
+          xcode_major="${xcode_version%%.*}"
+          if [[ -z "$xcode_major" || "$xcode_major" -lt 26 ]]; then
+            candidate="$(node -e '
+              const fs = require("node:fs");
+              const matches = fs.readdirSync("/Applications")
+                .map((name) => {
+                  const m = /^Xcode_(\d+)(?:\.(\d+))?(?:\.(\d+))?\.app$/.exec(name);
+                  return m ? { path: `/Applications/${name}`, v: [Number(m[1]), Number(m[2] ?? 0), Number(m[3] ?? 0)] } : null;
+                })
+                .filter((x) => x && x.v[0] >= 26)
+                .sort((a, b) => a.v[0] - b.v[0] || a.v[1] - b.v[1] || a.v[2] - b.v[2]);
+              if (matches.length > 0) console.log(matches[matches.length - 1].path);
+            ')"
+            if [[ -z "$candidate" ]]; then
+              echo "::error::Xcode 26 or later is required to build the Apple Speech helper (active: ${xcode_version:-unknown})."
+              ls -d /Applications/Xcode*.app || true
+              exit 1
+            fi
+            sudo xcode-select -s "$candidate/Contents/Developer"
+          fi
+          xcodebuild -version
+
+      - name: Build desktop artifact
+        shell: bash
+        env:
+          T3CODE_DESKTOP_UPDATE_URL: ${{ vars.T3CODE_DESKTOP_UPDATE_URL || 'https://gl.sdvor.com/api/v4/projects/3991/packages/generic/t3code-sap-ade/latest' }}
+          RELEASE_REF: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version }}
+        run: |
+          build_version=""
+          if [ -n "$RELEASE_REF" ]; then
+            build_version="$(node scripts/sap-ade/publish-gitlab-updates.mjs --print-build-version "$RELEASE_REF" || true)"
+          fi
+          args=(
+            scripts/build-desktop-artifact.ts
+            --platform mac
+            --target dmg
+            --arch arm64
+            --output-dir release-artifacts
+          )
+          if [ -n "$build_version" ]; then
+            args+=(--build-version "$build_version")
+          fi
+          node "${args[@]}"
+
+      - name: Generate checksums (macOS)
+        shell: bash
+        run: |
+          out="SHA256SUMS-mac-arm64.txt"
+          (
+            cd release-artifacts
+            hash_cmd=(shasum -a 256)
+            if command -v sha256sum >/dev/null 2>&1; then
+              hash_cmd=(sha256sum)
+            fi
+            find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' -exec basename {} \; | sort | tr '\n' '\0' | xargs -0 "${hash_cmd[@]}" > "../$out"
+          )
+          mv "$out" "release-artifacts/$out"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sap-ade-mac-arm64
+          path: release-artifacts/*
+          if-no-files-found: error
+
   publish-release:
     name: Publish GitHub release
-    needs: build-desktop
-    if: startsWith(github.ref, 'refs/tags/sap-ade-v') || inputs.publish_release
+    needs: [build-desktop, build-macos]
+    if: ${{ always() && needs.build-desktop.result == 'success' && (startsWith(github.ref, 'refs/tags/sap-ade-v') || inputs.publish_release) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
