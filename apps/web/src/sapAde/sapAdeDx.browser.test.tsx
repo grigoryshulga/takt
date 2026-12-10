@@ -2730,8 +2730,13 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     const whereUsedDeferred = new Promise<RpcResponseBody>((resolve) => {
       resolveWhereUsed = resolve;
     });
+    let closedWhereUsedRpcCount = 0;
+    let resolveClosedWhereUsed!: (body: RpcResponseBody) => void;
+    const closedWhereUsedDeferred = new Promise<RpcResponseBody>((resolve) => {
+      resolveClosedWhereUsed = resolve;
+    });
 
-    using _env = createDxTestEnv((method) => {
+    using _env = createDxTestEnv((method, params) => {
       if (method === "sap.context") {
         return {
           ok: true,
@@ -2747,6 +2752,11 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         };
       }
       if (method === "sap.view.openInspector") {
+        const name = (params as { readonly name?: string }).name;
+        if (name === "ZCL_CLOSED") {
+          closedWhereUsedRpcCount += 1;
+          return closedWhereUsedDeferred;
+        }
         whereUsedRpcCount += 1;
         return whereUsedDeferred;
       }
@@ -2896,6 +2906,51 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       { timeout: 2000 },
     );
     expect(whereUsedRpcCount).toBe(1);
+
+    // 5. Closing a tab (closeSapView + unmount) while its deferred RPC is in flight does not resurrect it in openViews
+    useSapStore.getState().openInspector(workspaceId, {
+      viewKind: "whereUsed",
+      objectType: "CLAS",
+      objectName: "ZCL_CLOSED",
+    });
+    await screen.rerender(
+      <div className="flex h-[720px] w-[640px] flex-col">
+        <SapViewPanelHost
+          environmentId={envId}
+          onOpenFile={onOpenFile}
+          projectId={projectId}
+          surfaceId="sap-view:whereUsed:CLAS:ZCL_CLOSED"
+          threadRef={threadRef}
+          visible
+          workspaceRoot="/tmp/wt-dx"
+        />
+      </div>,
+    );
+    await vi.waitFor(
+      () => {
+        expect(closedWhereUsedRpcCount).toBe(1);
+      },
+      { timeout: 2000 },
+    );
+    useSapStore.getState().closeSapView(workspaceId, "whereUsed:CLAS:ZCL_CLOSED");
+    await screen.rerender(<div className="flex h-[720px] w-[640px] flex-col" />);
+    resolveClosedWhereUsed({
+      ok: true,
+      data: {
+        viewId: "view-wu-closed",
+        document: {
+          viewKind: "whereUsed",
+          objectType: "CLAS",
+          objectName: "ZCL_CLOSED",
+          whereUsed: { hits: [] },
+        },
+      },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(
+      useSapStore.getState().byWorkspaceId[workspaceId]?.openViews["whereUsed:CLAS:ZCL_CLOSED"],
+    ).toBeUndefined();
   });
 
   it("Issue #34: ObjectHistoryPane defers ResizeObserver width updates to requestAnimationFrame without ResizeObserver loop errors", async () => {

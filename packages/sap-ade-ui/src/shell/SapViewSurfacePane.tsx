@@ -106,7 +106,10 @@ export function SapViewSurfacePane({
     readonly message: string;
   } | null>(null);
   const [hydratedKey, setHydratedKey] = useState("");
-  const [retryNonce, setRetryNonce] = useState(0);
+  const [retryState, setRetryState] = useState<{
+    readonly key: string;
+    readonly nonce: number;
+  }>({ key: "", nonce: 0 });
 
   const isInvalidKey = descriptor === null;
 
@@ -117,8 +120,9 @@ export function SapViewSurfacePane({
     }
   }, [isInvalidKey, onInvalidViewKey, viewKey]);
 
-  const attemptKey =
-    canonicalKey && workspaceId ? `${workspaceId}:${canonicalKey}:${retryNonce}` : "";
+  const viewScopeKey = canonicalKey && workspaceId ? `${workspaceId}:${canonicalKey}` : "";
+  const retryNonce = viewScopeKey && retryState.key === viewScopeKey ? retryState.nonce : 0;
+  const attemptKey = viewScopeKey ? `${viewScopeKey}:${retryNonce}` : "";
   const restoreError =
     attemptKey && restoreErrorState?.key === attemptKey ? restoreErrorState.message : null;
   const needsHydration = viewNeedsHydration(resolvedView) && hydratedKey !== attemptKey;
@@ -130,9 +134,12 @@ export function SapViewSurfacePane({
     if (!parsed) return;
     let active = true;
     const currentAttemptKey = `${workspaceId}:${canonicalKey}:${retryNonce}`;
-    void hydrateSapViewDescriptor(client, workspaceId, parsed, { force: retryNonce > 0 })
+    void hydrateSapViewDescriptor(client, workspaceId, parsed)
       .then((input) => {
-        if (active || useSapStore.getState().byWorkspaceId[workspaceId] !== undefined) {
+        if (
+          active ||
+          useSapStore.getState().byWorkspaceId[workspaceId]?.openViews[canonicalKey] !== undefined
+        ) {
           useSapStore.getState().openSapView(workspaceId, input, { silent: true });
         }
         if (!active) return;
@@ -203,7 +210,12 @@ export function SapViewSurfacePane({
             <SapAlert
               action={
                 <SapButton
-                  onClick={() => setRetryNonce((value) => value + 1)}
+                  onClick={() =>
+                    setRetryState((prev) => ({
+                      key: viewScopeKey,
+                      nonce: prev.key === viewScopeKey ? prev.nonce + 1 : 1,
+                    }))
+                  }
                   size="xs"
                   variant="outline"
                 >
