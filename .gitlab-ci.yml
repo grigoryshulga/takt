@@ -161,7 +161,7 @@ sap-ade:gates:
         else
           target_ref="${CI_COMMIT_SHA}"
         fi
-        depth=64
+        depth=128
         while ! git merge-base "${SAP_ADE_BASE_TAG}" HEAD >/dev/null 2>&1; do
           if [ "$depth" -gt 4096 ]; then
             git fetch --no-tags --filter=blob:none --unshallow origin "$target_ref" \
@@ -275,6 +275,23 @@ sap-ade:e2e:
   extends: .pnpm-setup
   stage: test
   needs: []
+  rules:
+    - if: $CI_COMMIT_BRANCH == "sap-ade/main"
+    - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
+    - changes:
+        - apps/server/**/*
+        - apps/web/**/*
+        - packages/sap-ade-core/**/*
+        - packages/sap-ade-t3-adapter/**/*
+        - packages/sap-ade-ui/**/*
+        - packages/shared/**/*
+        - packages/contracts/**/*
+        - packages/client-runtime/**/*
+        - scripts/scenarios/**/*
+        - scripts/sap-ade/run-e2e.mjs
+        - package.json
+        - pnpm-lock.yaml
+        - .gitlab-ci.yml
   variables:
     CI_CACHE_SCOPE: "e2e-v1"
     CI_CACHE_BUNDLE_NAME: "sap-ade-e2e"
@@ -298,10 +315,15 @@ sap-ade:e2e:
         printf '%s' "$NODE_MODULES_STAMP" > node_modules/.sap-ade-lock-hash
       fi
     - scripts/node_modules/.bin/playwright-core install-deps chromium
-    - scripts/node_modules/.bin/playwright-core install --only-shell chromium
+    - |
+      if ! find "$PLAYWRIGHT_BROWSERS_PATH" -maxdepth 2 -name 'chromium_headless_shell*' -print -quit | grep -q .; then
+        scripts/node_modules/.bin/playwright-core install --only-shell chromium
+      else
+        echo "Playwright chromium_headless_shell hit in cache — skipping install"
+      fi
     - git config --global user.name "SAP ADE CI"
     - git config --global user.email "sap-ade-ci@example.invalid"
-    - pnpm run sap-ade:e2e -- --assertion-timeout 30000 --trace retain-on-failure --video retain-on-failure
+    - pnpm run sap-ade:e2e -- --assertion-timeout 30000 --trace retain-on-failure
     - |
       if [ -d "$pnpm_config_store_dir" ] && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ]; then
         if ! curl -fsI --connect-timeout 5 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$CACHE_MANIFEST_URL" >/dev/null 2>&1; then
