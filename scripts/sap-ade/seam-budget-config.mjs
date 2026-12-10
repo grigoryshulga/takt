@@ -1,7 +1,8 @@
 // Shared seam-budget rules for the SAP ADE fork. Kept in one module so the
 // budget gate and the upstream sync script cannot drift apart.
 
-export const UPSTREAM_LINE_BUDGET = 55;
+// Includes registration of @t3tools/issue-tracker-sap-transport (driver, IssueService hook, web label).
+export const UPSTREAM_LINE_BUDGET = 62;
 
 export const GENERATED_FILES = new Set(["pnpm-lock.yaml", "apps/web/src/routeTree.gen.ts"]);
 

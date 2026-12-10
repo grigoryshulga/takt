@@ -90,6 +90,15 @@ export interface SapAdeHostServicesShape {
     readonly transportNumber: string;
     readonly transportText: string;
   }) => Effect.Effect<SapAdeThreadIssueSummary | null>;
+  readonly linkSapTransportIssue?: (input: {
+    readonly threadId?: ThreadId | undefined;
+    readonly projectId?: ProjectId | undefined;
+    readonly worktreePath?: string | undefined;
+    readonly scope?: string | undefined;
+    readonly transportNumber: string;
+    readonly transportText?: string | undefined;
+    readonly source?: "manual" | "agent" | undefined;
+  }) => Effect.Effect<SapAdeThreadIssueSummary | null>;
 }
 
 export class SapAdeHostServices extends Context.Service<

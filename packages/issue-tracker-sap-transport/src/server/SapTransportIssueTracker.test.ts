@@ -1,0 +1,531 @@
+import { afterEach, describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { IssueTrackerKind } from "@t3tools/contracts";
+
+import {
+  SAP_TRANSPORT_TRACKER_HOST,
+  SAP_TRANSPORT_TRACKER_KIND,
+  appendSapTransportProjectBindings,
+  parseSapTransportIssueUrl,
+  registerActiveSapTransportTrackerBridge,
+  sapTransportIssueUrl,
+  type SapTransportCreateInput,
+  type SapTransportDetail,
+  type SapTransportListInput,
+  type SapTransportTrackerBridge,
+  type SapTransportTrackerScope,
+} from "./bridge.ts";
+import { make } from "./driver.ts";
+
+const DEV_SCOPE: SapTransportTrackerScope = {
+  scope: "erp-dev-100",
+  profileId: "prof-erp-dev-100",
+  system: "ERP-DEV-100",
+  client: "100",
+  label: "ERP DEV (100)",
+  user: "GSHULGA",
+  env: "DEV",
+  writable: true,
+};
+
+const QAS_SCOPE: SapTransportTrackerScope = {
+  scope: "erp-qas-100",
+  profileId: "prof-erp-qas-100",
+  system: "ERP-QAS-100",
+  client: "100",
+  label: "ERP QAS (100)",
+  user: "GSHULGA",
+  env: "QAS",
+  writable: false,
+};
+
+const PRD_SCOPE: SapTransportTrackerScope = {
+  scope: "erp-prd-100",
+  profileId: "prof-erp-prd-100",
+  system: "ERP-PRD-100",
+  client: "100",
+  label: "ERP PRD (100)",
+  user: "GSHULGA",
+  env: "PRD",
+  writable: false,
+};
+
+function makeFakeBridge(
+  overrides: Partial<SapTransportTrackerBridge> = {},
+): SapTransportTrackerBridge {
+  return {
+    getScopes: async () => ({
+      configured: true,
+      scopes: [DEV_SCOPE, QAS_SCOPE, PRD_SCOPE],
+    }),
+    isReadOnlyMode: () => false,
+    listTransports: async () => ({
+      viewer: "GSHULGA",
+      items: [],
+      nextCursor: null,
+    }),
+    getTransport: async () => null,
+    createTransport: async (input) => ({
+      key: "RD0K9A9999",
+      title: input.title,
+      status: "D",
+      owner: "GSHULGA",
+      task: "RD0K9A999A",
+    }),
+    ...overrides,
+  };
+}
+
+const SAMPLE_DETAIL: SapTransportDetail = {
+  viewer: "GSHULGA",
+  writable: true,
+  key: "RD0K9A4WTT",
+  title: "LT-4210 Pricing hotfix for orders",
+  status: "D",
+  requestType: "K",
+  requestTypeLabel: "Workbench",
+  owner: "GSHULGA",
+  targetSystem: "QAS",
+  updatedAt: "2026-10-12T10:30:00.000Z",
+  createdAt: "2026-10-10T08:00:00.000Z",
+  tasks: [
+    {
+      number: "RD0K9A4WTU",
+      owner: "GSHULGA",
+      status: "D",
+      description: "Development/Correction",
+    },
+  ],
+  objects: [
+    {
+      pgmid: "R3TR",
+      object: "CLAS",
+      objName: "ZCL_ORDER_PRICING",
+      description: "Order pricing | calculator",
+    },
+  ],
+  importHistory: {
+    transport: "RD0K9A4WTT",
+    available: true,
+    systems: [
+      {
+        system: "RD0",
+        role: "DEV",
+        status: "ok",
+        maxRc: 0,
+        lastImportedAt: "2026-10-11T09:00:00Z",
+        steps: [],
+      },
+      {
+        system: "RQ0",
+        role: "QAS",
+        status: "ok",
+        maxRc: 0,
+        lastImportedAt: "2026-10-12T10:15:00Z",
+        steps: [],
+      },
+      {
+        system: "RP0",
+        role: "PRD",
+        status: "pending",
+        maxRc: null,
+        lastImportedAt: null,
+        steps: [],
+      },
+    ],
+  },
+};
+
+afterEach(() => {
+  registerActiveSapTransportTrackerBridge(null);
+});
+
+describe("SapTransportIssueTracker", () => {
+  it("parses and builds canonical sap-transport URLs", () => {
+    const url = sapTransportIssueUrl("ERP-DEV-100", "rd0k9a4wtt");
+    expect(url).toBe("https://sap-transport.local/transport/erp-dev-100/RD0K9A4WTT");
+
+    const parsed = parseSapTransportIssueUrl(new URL(url));
+    expect(parsed).toEqual({
+      host: SAP_TRANSPORT_TRACKER_HOST,
+      workspace: SAP_TRANSPORT_TRACKER_HOST,
+      scope: "erp-dev-100",
+      key: "RD0K9A4WTT",
+    });
+
+    expect(
+      parseSapTransportIssueUrl(new URL("https://example.com/transport/erp-dev-100/RD0K9A4WTT")),
+    ).toBeNull();
+    expect(parseSapTransportIssueUrl(new URL("https://sap-transport.local/issues/123"))).toBeNull();
+  });
+
+  it.effect("probes credentials and resolves viewer from SAP ADE bridge", () =>
+    Effect.gen(function* () {
+      registerActiveSapTransportTrackerBridge(makeFakeBridge());
+      const api = yield* make;
+
+      const probe = yield* api.probeCredential({ token: "sap-ade", fields: {} });
+      expect(probe).toEqual({
+        account: "GSHULGA",
+        workspace: SAP_TRANSPORT_TRACKER_HOST,
+        scopes: [
+          { key: "erp-dev-100", name: "ERP DEV (100)" },
+          { key: "erp-qas-100", name: "ERP QAS (100)" },
+          { key: "erp-prd-100", name: "ERP PRD (100)" },
+        ],
+      });
+
+      const viewer = yield* api.getViewer({ cwd: "/repo", host: SAP_TRANSPORT_TRACKER_HOST });
+      expect(viewer).toBe("GSHULGA");
+    }),
+  );
+
+  it.effect("lists transports with state, involvement, query, sort, and labels", () =>
+    Effect.gen(function* () {
+      const receivedInputs: Array<SapTransportListInput> = [];
+      registerActiveSapTransportTrackerBridge(
+        makeFakeBridge({
+          listTransports: async (input) => {
+            receivedInputs.push(input);
+            return {
+              viewer: "GSHULGA",
+              items: [
+                {
+                  key: "rd0k9a4wtt",
+                  title: "Pricing fix",
+                  status: "D",
+                  requestType: "K",
+                  requestTypeLabel: "Workbench",
+                  owner: "GSHULGA",
+                  targetSystem: "QAS",
+                  createdAt: "2026-10-01T10:00:00Z",
+                  updatedAt: "2026-10-05T12:00:00Z",
+                  taskCount: 1,
+                  objectCount: 2,
+                  stmsSummary: "QAS RC=0",
+                },
+                {
+                  key: "RD0K9A4WAA",
+                  title: "Tax customizing",
+                  status: "R",
+                  requestType: "W",
+                  requestTypeLabel: "Customizing",
+                  owner: "IVANOV",
+                  targetSystem: "PRD",
+                  createdAt: "2026-10-06T09:00:00Z",
+                  updatedAt: "2026-10-04T09:00:00Z",
+                  taskCount: 1,
+                  objectCount: 5,
+                },
+              ],
+              nextCursor: "20",
+            };
+          },
+        }),
+      );
+
+      const api = yield* make;
+
+      const byUpdated = yield* api.listIssues({
+        cwd: "/repo",
+        host: SAP_TRANSPORT_TRACKER_HOST,
+        scope: "ERP-DEV-100",
+        state: "all",
+        involvement: "assigned",
+        viewer: "GSHULGA",
+        query: "Pricing",
+        sort: "updated",
+        limit: 25,
+      });
+
+      expect(receivedInputs[0]).toMatchObject({
+        scope: "erp-dev-100",
+        state: "all",
+        involvement: "assigned",
+        viewer: "GSHULGA",
+        query: "Pricing",
+        sort: "updated",
+        limit: 25,
+      });
+      expect(byUpdated.nextCursor).toBe("20");
+      expect(byUpdated.items.map((item) => item.key)).toEqual(["RD0K9A4WTT", "RD0K9A4WAA"]);
+      expect(byUpdated.items[0]).toMatchObject({
+        key: "RD0K9A4WTT",
+        displayKey: "RD0K9A4WTT",
+        title: "Pricing fix",
+        url: "https://sap-transport.local/transport/erp-dev-100/RD0K9A4WTT",
+        state: { category: "open", name: "Открыт (D)" },
+        labels: [
+          { name: "Workbench", color: null },
+          { name: "erp-dev-100", color: null },
+          { name: "STMS: QAS RC=0", color: null },
+        ],
+      });
+      expect(byUpdated.items[1]).toMatchObject({
+        key: "RD0K9A4WAA",
+        state: { category: "closed", name: "Выпущен (R)", closeReason: "completed" },
+        labels: [
+          { name: "Customizing", color: null },
+          { name: "erp-dev-100", color: null },
+        ],
+      });
+
+      const byCreated = yield* api.listIssues({
+        cwd: "/repo",
+        host: SAP_TRANSPORT_TRACKER_HOST,
+        scope: "erp-dev-100",
+        state: "open",
+        involvement: "all",
+        sort: "created",
+        limit: 25,
+      });
+      expect(byCreated.items.map((item) => item.key)).toEqual(["RD0K9A4WAA", "RD0K9A4WTT"]);
+    }),
+  );
+
+  it.effect(
+    "renders full Markdown card with tasks, E071 objects, STMS history and graceful fallback",
+    () =>
+      Effect.gen(function* () {
+        let currentDetail: SapTransportDetail | null = SAMPLE_DETAIL;
+        registerActiveSapTransportTrackerBridge(
+          makeFakeBridge({
+            getTransport: async () => currentDetail,
+          }),
+        );
+        const api = yield* make;
+
+        const detail = yield* api.getIssue({
+          cwd: "/repo",
+          host: SAP_TRANSPORT_TRACKER_HOST,
+          scope: "erp-dev-100",
+          key: "rd0k9a4wtt",
+        });
+
+        expect(detail.key).toBe("RD0K9A4WTT");
+        expect(detail.state).toEqual({ category: "open", name: "Открыт (D)" });
+        expect(detail.labels.map((label) => label.name)).toEqual([
+          "Workbench",
+          "erp-dev-100",
+          "STMS: QAS RC=0",
+        ]);
+        expect(detail.body).toContain("- **Система:** `erp-dev-100`");
+        expect(detail.body).toContain("- **Тип:** Workbench (K)");
+        expect(detail.body).toContain("## Подзадачи");
+        expect(detail.body).toContain("`RD0K9A4WTU`");
+        expect(detail.body).toContain("## Объекты (E071)");
+        expect(detail.body).toContain(
+          "| `R3TR` | `CLAS` | `ZCL_ORDER_PRICING` | Order pricing \\| calculator |",
+        );
+        expect(detail.body).toContain("## История пролива (STMS)");
+        expect(detail.body).toContain("DEV (RC=0) -> QAS (RC=0) -> PRD (Pending)");
+
+        currentDetail = {
+          ...SAMPLE_DETAIL,
+          status: "R",
+          tasks: [],
+          objects: [],
+          importHistory: null,
+        };
+        const noStms = yield* api.getIssue({
+          cwd: "/repo",
+          host: SAP_TRANSPORT_TRACKER_HOST,
+          scope: "erp-dev-100",
+          key: "RD0K9A4WTT",
+        });
+        expect(noStms.state).toEqual({
+          category: "closed",
+          name: "Выпущен (R)",
+          closeReason: "completed",
+        });
+        expect(noStms.body).toContain("_Подзадачи отсутствуют._");
+        expect(noStms.body).toContain("_Объекты ещё не записаны в запрос._");
+        expect(noStms.body).toContain("_Данные STMS недоступны._");
+      }),
+  );
+
+  it.effect("creates transport in DEV and denies create on QAS, PRD, and read-only mode", () =>
+    Effect.gen(function* () {
+      let readOnly = false;
+      const createdInputs: Array<SapTransportCreateInput> = [];
+      registerActiveSapTransportTrackerBridge(
+        makeFakeBridge({
+          isReadOnlyMode: () => readOnly,
+          createTransport: async (input) => {
+            createdInputs.push(input);
+            return {
+              key: "RD0K9A9999",
+              title: input.title,
+              status: "D",
+              owner: "GSHULGA",
+              task: "RD0K9A999A",
+            };
+          },
+        }),
+      );
+      const api = yield* make;
+
+      const created = yield* api.create!({
+        cwd: "/repo",
+        host: SAP_TRANSPORT_TRACKER_HOST,
+        scope: "erp-dev-100",
+        title: "  New pricing calculation  ",
+        body: "",
+        labels: [],
+        assignees: [],
+      });
+      expect(created).toEqual({
+        key: "RD0K9A9999",
+        displayKey: "RD0K9A9999",
+        url: "https://sap-transport.local/transport/erp-dev-100/RD0K9A9999",
+      });
+      expect(createdInputs).toEqual([{ scope: "erp-dev-100", title: "New pricing calculation" }]);
+
+      const qasErr = yield* Effect.flip(
+        api.create!({
+          cwd: "/repo",
+          host: SAP_TRANSPORT_TRACKER_HOST,
+          scope: "erp-qas-100",
+          title: "Should fail on QAS",
+          body: "",
+          labels: [],
+          assignees: [],
+        }),
+      );
+      expect(qasErr).toMatchObject({
+        tracker: SAP_TRANSPORT_TRACKER_KIND,
+        operation: "create",
+        reason: "failed",
+      });
+      expect(qasErr.detail).toContain("DEV");
+
+      const prdErr = yield* Effect.flip(
+        api.create!({
+          cwd: "/repo",
+          host: SAP_TRANSPORT_TRACKER_HOST,
+          scope: "erp-prd-100",
+          title: "Should fail on PRD",
+          body: "",
+          labels: [],
+          assignees: [],
+        }),
+      );
+      expect(prdErr).toMatchObject({
+        tracker: SAP_TRANSPORT_TRACKER_KIND,
+        operation: "create",
+        reason: "failed",
+      });
+
+      readOnly = true;
+      const roErr = yield* Effect.flip(
+        api.create!({
+          cwd: "/repo",
+          host: SAP_TRANSPORT_TRACKER_HOST,
+          scope: "erp-dev-100",
+          title: "Should fail in read-only",
+          body: "",
+          labels: [],
+          assignees: [],
+        }),
+      );
+      expect(roErr).toMatchObject({
+        tracker: SAP_TRANSPORT_TRACKER_KIND,
+        operation: "create",
+        reason: "failed",
+      });
+      expect(createdInputs).toHaveLength(1);
+    }),
+  );
+
+  it.effect(
+    "degrades gracefully with unauthenticated error when SAP ADE is absent or has 0 profiles",
+    () =>
+      Effect.gen(function* () {
+        const api = yield* make;
+
+        const noBridgeErr = yield* Effect.flip(
+          api.getViewer({ cwd: "/repo", host: SAP_TRANSPORT_TRACKER_HOST }),
+        );
+        expect(noBridgeErr).toMatchObject({
+          tracker: SAP_TRANSPORT_TRACKER_KIND,
+          reason: "unauthenticated",
+          detail: "Подключите профиль SAP в настройках SAP ADE.",
+        });
+
+        registerActiveSapTransportTrackerBridge(
+          makeFakeBridge({
+            getScopes: async () => ({ configured: false, scopes: [] }),
+          }),
+        );
+
+        const noProfilesListErr = yield* Effect.flip(
+          api.listIssues({
+            cwd: "/repo",
+            host: SAP_TRANSPORT_TRACKER_HOST,
+            scope: "erp-dev-100",
+            state: "open",
+            involvement: "all",
+            sort: "updated",
+            limit: 20,
+          }),
+        );
+        expect(noProfilesListErr).toMatchObject({
+          tracker: SAP_TRANSPORT_TRACKER_KIND,
+          reason: "unauthenticated",
+        });
+
+        const noProfilesGetErr = yield* Effect.flip(
+          api.getIssue({
+            cwd: "/repo",
+            host: SAP_TRANSPORT_TRACKER_HOST,
+            scope: "erp-dev-100",
+            key: "RD0K9A4WTT",
+          }),
+        );
+        expect(noProfilesGetErr).toMatchObject({
+          tracker: SAP_TRANSPORT_TRACKER_KIND,
+          reason: "unauthenticated",
+        });
+      }),
+  );
+
+  it.effect(
+    "appends SAP transport project scopes beside Jira without duplicating explicit bindings",
+    () =>
+      Effect.gen(function* () {
+        registerActiveSapTransportTrackerBridge(
+          makeFakeBridge({
+            getProjectScopes: async () => ["erp-dev-100", "ewm-dev-100"],
+          }),
+        );
+        const existing = [
+          {
+            tracker: IssueTrackerKind.make("jira"),
+            host: "atlassian.net",
+            scope: "LT",
+            accountId: null,
+          },
+          {
+            tracker: SAP_TRANSPORT_TRACKER_KIND,
+            host: SAP_TRANSPORT_TRACKER_HOST,
+            scope: "erp-dev-100",
+            accountId: null,
+          },
+        ];
+        const merged = yield* appendSapTransportProjectBindings(
+          { id: "proj-1", workspaceRoot: "/repo" },
+          existing,
+        );
+        expect(merged).toEqual([
+          existing[0],
+          existing[1],
+          {
+            tracker: SAP_TRANSPORT_TRACKER_KIND,
+            host: SAP_TRANSPORT_TRACKER_HOST,
+            scope: "ewm-dev-100",
+            accountId: null,
+          },
+        ]);
+      }),
+  );
+});

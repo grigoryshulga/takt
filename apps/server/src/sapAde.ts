@@ -7,6 +7,14 @@ import type {
 } from "@t3tools/contracts";
 import { SecretReference as SecretReferenceSchema } from "@t3tools/contracts";
 import * as SapAdeHttp from "@sap-ade/t3-adapter";
+import {
+  SAP_TRANSPORT_TRACKER_HOST,
+  SAP_TRANSPORT_TRACKER_KIND,
+  getActiveSapTransportTrackerBridge,
+  normalizeSapTransportKey,
+  normalizeSapTransportScope,
+  sapTransportIssueUrl,
+} from "@t3tools/issue-tracker-sap-transport/server/bridge";
 import type {
   SapAdeAuthenticatedClient,
   SapAdeHostServicesShape,
@@ -375,6 +383,150 @@ export const hostServicesLayer = Layer.effect(
       input,
     ) => linkTransportJiraIssueImpl(input).pipe(Effect.orElseSucceed((): null => null));
 
+    const linkSapTransportIssueImpl = Effect.fn("SapAdeHostServices.linkSapTransportIssue")(
+      function* (input: {
+        readonly threadId?: ThreadId | undefined;
+        readonly projectId?: ProjectId | undefined;
+        readonly worktreePath?: string | undefined;
+        readonly scope?: string | undefined;
+        readonly transportNumber: string;
+        readonly transportText?: string | undefined;
+        readonly source?: "manual" | "agent" | undefined;
+      }) {
+        if (Option.isNone(threadIssueService)) return null;
+        const upperTrkorr = normalizeSapTransportKey(input.transportNumber);
+        if (upperTrkorr.length === 0) return null;
+        const target = yield* resolveTargetThread({
+          threadId: input.threadId,
+          worktreePath: input.worktreePath,
+        });
+        if (target === null) return null;
+
+        let scope = input.scope === undefined ? "" : normalizeSapTransportScope(input.scope);
+        if (scope.length === 0) {
+          const bridge = getActiveSapTransportTrackerBridge();
+          if (bridge !== null) {
+            if (bridge.getProjectScopes !== undefined) {
+              const project = yield* projects.list().pipe(
+                Effect.map(
+                  (rows) => rows.find((row) => row.projectId === target.projectId) ?? null,
+                ),
+                Effect.orElseSucceed(() => null),
+              );
+              if (project !== null) {
+                const projectScopes = yield* Effect.promise(() =>
+                  bridge.getProjectScopes!({
+                    id: project.projectId,
+                    workspaceRoot: project.workspaceRoot,
+                  }).catch(() => [] as ReadonlyArray<string>),
+                );
+                scope = projectScopes[0] ? normalizeSapTransportScope(projectScopes[0]) : "";
+              }
+            }
+            if (scope.length === 0) {
+              const allScopes = yield* Effect.promise(() =>
+                bridge.getScopes().catch(() => ({ configured: false, scopes: [] })),
+              );
+              scope = allScopes.scopes[0]
+                ? normalizeSapTransportScope(allScopes.scopes[0].scope)
+                : "";
+            }
+          }
+        }
+        if (scope.length === 0) return null;
+
+        const title = input.transportText?.trim() || upperTrkorr;
+        const url = sapTransportIssueUrl(scope, upperTrkorr);
+        yield* threadIssueService.value.link({
+          threadId: target.id,
+          ref: {
+            projectId: target.projectId,
+            tracker: SAP_TRANSPORT_TRACKER_KIND,
+            host: SAP_TRANSPORT_TRACKER_HOST,
+            scope,
+            key: upperTrkorr,
+          },
+          url,
+          displayKey: upperTrkorr,
+          title,
+          source: input.source ?? "manual",
+        });
+
+        return {
+          tracker: SAP_TRANSPORT_TRACKER_KIND,
+          displayKey: upperTrkorr,
+          title,
+          url,
+          scope,
+          host: SAP_TRANSPORT_TRACKER_HOST,
+        } satisfies SapAdeThreadIssueSummary;
+      },
+    );
+
+    const linkSapTransportIssue: NonNullable<SapAdeHostServicesShape["linkSapTransportIssue"]> = (
+      input,
+    ) => linkSapTransportIssueImpl(input).pipe(Effect.orElseSucceed((): null => null));
+
+    const inFlightTransportIssueSyncs = new Set<string>();
+    const syncedTransportIssueWorktrees = new Set<string>();
+
+    const syncSapTransportIssuesFromEvent = (event: OrchestrationV2DomainEvent) =>
+      Effect.sync(() => {
+        const payload = event.payload;
+        if (!isThreadPayload(payload)) return;
+        if (event.type === "thread.deleted") {
+          const prefix = `${payload.id}:`;
+          for (const key of syncedTransportIssueWorktrees) {
+            if (key.startsWith(prefix)) syncedTransportIssueWorktrees.delete(key);
+          }
+          return;
+        }
+        if (
+          payload.deletedAt !== null ||
+          payload.archivedAt !== null ||
+          payload.worktreePath === null ||
+          payload.worktreePath.length === 0 ||
+          payload.issues === undefined ||
+          payload.issues.length === 0
+        ) {
+          return;
+        }
+        const bridge = getActiveSapTransportTrackerBridge();
+        const syncTransport = bridge?.syncIssueTransportToSapWorkspace;
+        if (syncTransport === undefined) return;
+
+        const canonicalWorktree = SapAdeHttp.canonicalWorkspacePath(payload.worktreePath);
+        const isDirectTrigger =
+          event.type === "thread.created" || event.type === "thread.issue-synced";
+
+        for (const issue of payload.issues) {
+          if (issue.tracker !== SAP_TRANSPORT_TRACKER_KIND) continue;
+          const scope = normalizeSapTransportScope(issue.scope);
+          const transportNumber = normalizeSapTransportKey(issue.key);
+          if (scope.length === 0 || transportNumber.length === 0) continue;
+          const guardKey = `${payload.id}:${scope}:${transportNumber}`;
+          const worktreeKey = `${guardKey}:${canonicalWorktree}`;
+          if (inFlightTransportIssueSyncs.has(guardKey)) continue;
+          if (!isDirectTrigger && syncedTransportIssueWorktrees.has(worktreeKey)) continue;
+
+          inFlightTransportIssueSyncs.add(guardKey);
+          void syncTransport({
+            threadId: payload.id,
+            projectId: payload.projectId,
+            worktreePath: canonicalWorktree,
+            scope,
+            transportNumber,
+          })
+            .then(() => {
+              syncedTransportIssueWorktrees.add(worktreeKey);
+            })
+            .catch(() => undefined)
+            .finally(() => {
+              inFlightTransportIssueSyncs.delete(guardKey);
+            });
+        }
+      });
+
     const services: SapAdeHostServicesShape = {
       mode: config.mode,
       stateDir: config.stateDir,
@@ -483,8 +635,11 @@ export const hostServicesLayer = Layer.effect(
       subscribeWorkspaceEvents: (listener) =>
         orchestrator.streamDomainEvents.pipe(
           Stream.runForEach((event) =>
-            Effect.flatMap(toThreadEvent(event), (workspaceEvent) =>
-              workspaceEvent === null ? Effect.void : Effect.sync(() => listener(workspaceEvent)),
+            syncSapTransportIssuesFromEvent(event).pipe(
+              Effect.andThen(toThreadEvent(event)),
+              Effect.flatMap((workspaceEvent) =>
+                workspaceEvent === null ? Effect.void : Effect.sync(() => listener(workspaceEvent)),
+              ),
             ),
           ),
           Effect.orDie,
@@ -492,6 +647,7 @@ export const hostServicesLayer = Layer.effect(
           Effect.asVoid,
         ),
       linkTransportJiraIssue,
+      linkSapTransportIssue,
     };
 
     return services;
