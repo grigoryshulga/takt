@@ -491,8 +491,8 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       expect(screen.container.textContent).toContain("Сверить с SAP и CTS");
     });
 
-    const reconcileBtn = Array.from(screen.container.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("Сверить с SAP и CTS"),
+    const reconcileBtn = Array.from(screen.container.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.includes("Сверить с SAP и CTS") && btn.offsetParent !== null,
     );
     expect(reconcileBtn).toBeDefined();
     await userEvent.click(reconcileBtn!);
@@ -587,7 +587,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     useSapStore.getState().openDiff(workspaceId, buildDiffPayload());
 
     await vi.waitFor(() => {
-      expect(screen.container.textContent).toContain("Публикация");
+      expect(screen.container.textContent).toContain("Ожидающие");
     });
 
     const approveBtn = await vi.waitFor(() => {
@@ -600,10 +600,10 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     const contextCallsBefore = callOrder.filter((m) => m === "sap.context").length;
     await userEvent.click(approveBtn);
 
-    // Diff auto-closes after sap.context refresh and returns to the Публикация tab with plan-dx-1 gone
+    // Diff auto-closes after sap.context refresh and returns to the Ожидающие tab with plan-dx-1 gone
     await vi.waitFor(() => {
       expect(useSapStore.getState().byWorkspaceId[workspaceId]?.activeSurface).toBe("worktree");
-      expect(useSapStore.getState().byWorkspaceId[workspaceId]?.worktreeTab).toBe("approvals");
+      expect(useSapStore.getState().byWorkspaceId[workspaceId]?.worktreeTab).toBe("pending");
       expect(callOrder.filter((m) => m === "sap.context").length).toBeGreaterThan(
         contextCallsBefore,
       );
@@ -776,7 +776,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
 
     await vi.waitFor(() => {
       expect(useSapStore.getState().byWorkspaceId[workspaceId]?.activeSurface).toBe("worktree");
-      expect(useSapStore.getState().byWorkspaceId[workspaceId]?.worktreeTab).toBe("approvals");
+      expect(useSapStore.getState().byWorkspaceId[workspaceId]?.worktreeTab).toBe("pending");
     });
   });
 
@@ -896,26 +896,34 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     );
 
     await vi.waitFor(() => {
-      expect(screen.container.textContent).toContain("Публикация");
-      expect(screen.container.textContent).toContain("В DEV + локально");
+      expect(screen.container.textContent).toContain("Ожидающие");
+      expect(screen.container.textContent).toContain("Подтверждённые");
+      expect(screen.container.textContent).toContain("Сводка");
     });
 
-    // 1. Live badge on Публикация tab BEFORE ever visiting it, driven by sap.status.changed
+    // 1. Live badge on Ожидающие tab driven by sap.status.changed while viewing another tab (Сводка)
+    useSapStore.getState().navigateWorktreeTab(workspaceId, "summary");
+    serverPlans = [
+      { id: "plan-badge-1", name: "sap_write_source", state: "pending", preview: null },
+      { id: "plan-badge-2", name: "sap_write_source", state: "pending", preview: null },
+    ];
     emitWsEvent("sap.status.changed", { workspaceId, pendingApprovals: 2 });
     await vi.waitFor(() => {
       const pubTab = Array.from(screen.container.querySelectorAll('[role="tab"]')).find((el) =>
-        el.textContent?.includes("Публикация"),
+        el.textContent?.includes("Ожидающие"),
       );
       expect(pubTab?.textContent).toContain("2");
     });
 
-    // 2. Open Публикация tab -> initially empty ("Нет публикаций") and badge syncs to 0
+    // 2. When server clears plans and user opens Ожидающие tab -> empty ("Нет ожидающих публикаций") and badge clears
+    serverPlans = [];
+    emitWsEvent("sap.operations.changed", { workspaceId });
     const pubTabBtn = Array.from(screen.container.querySelectorAll('[role="tab"]')).find((el) =>
-      el.textContent?.includes("Публикация"),
+      el.textContent?.includes("Ожидающие"),
     ) as HTMLButtonElement;
     await userEvent.click(pubTabBtn);
     await vi.waitFor(() => {
-      expect(screen.container.textContent).toContain("Нет публикаций");
+      expect(screen.container.textContent).toContain("Нет ожидающих публикаций");
     });
 
     // 3. Direct sap.operations.changed subscription reloads list automatically without clicking Refresh
@@ -939,7 +947,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     await vi.waitFor(() => {
       expect(screen.container.textContent).toContain("Live plan ZCL_LIVE_25");
       const tab = Array.from(screen.container.querySelectorAll('[role="tab"]')).find((el) =>
-        el.textContent?.includes("Публикация"),
+        el.textContent?.includes("Ожидающие"),
       );
       expect(tab?.textContent).toContain("1");
     });
@@ -960,18 +968,19 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       const receipt = screen.container.querySelector("[data-slot='sap-approval-receipt']");
       expect(receipt?.textContent).toContain("Live plan ZCL_LIVE_25 · Отклонено");
       const tab = Array.from(screen.container.querySelectorAll('[role="tab"]')).find((el) =>
-        el.textContent?.includes("Публикация"),
+        el.textContent?.includes("Ожидающие"),
       );
-      expect(tab?.textContent?.trim()).toBe("Публикация");
+      expect(tab?.textContent?.trim()).toBe("Ожидающие");
     });
 
-    // 5. sap.operations.changed refreshes useWorktreeData (objectChanges + local.list with force: true)
-    const objTabBtn = Array.from(screen.container.querySelectorAll('[role="tab"]')).find((el) =>
-      el.textContent?.includes("Объекты"),
+    // 5. sap.operations.changed refreshes useWorktreeData (objectChanges + local.list with force: true) and updates Сводка
+    const summaryTabBtn = Array.from(screen.container.querySelectorAll('[role="tab"]')).find((el) =>
+      el.textContent?.includes("Сводка"),
     ) as HTMLButtonElement;
-    await userEvent.click(objTabBtn);
+    await userEvent.click(summaryTabBtn);
     await vi.waitFor(() => {
-      expect(screen.container.textContent).toContain("В DEV + локально");
+      expect(screen.container.textContent).toContain("CLAS ZCL_ORDER");
+      expect(screen.container.textContent).toContain("Локально");
     });
 
     const forcedBefore = rpcCalls.filter(
@@ -992,7 +1001,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       expect(
         rpcCalls.filter((call) => call.method === "sap.local.objectChanges").length,
       ).toBeGreaterThan(objChangesBefore);
-      expect(screen.container.textContent).not.toContain("В DEV + локально");
+      expect(screen.container.textContent).not.toContain("CLAS ZCL_ORDER");
     });
   });
 
@@ -1757,22 +1766,26 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         expect(useSapStore.getState().byWorkspaceId[workspaceId]?.workspace).not.toBeNull();
       });
 
-      useSapStore.getState().navigateWorktreeTab(workspaceId, "approvals");
+      useSapStore.getState().navigateWorktreeTab(workspaceId, "pending");
 
       await vi.waitFor(() => {
-        expect(screen.container.textContent).toContain("Нет ожидающих подтверждения публикаций");
-        expect(screen.container.textContent).toContain("Сводка по задаче");
-        expect(screen.container.textContent).toContain("Публикаций: 2 · Объектов: 1 · Ошибок: 1");
+        expect(screen.container.textContent).toContain("Нет ожидающих публикаций");
+      });
+
+      // Switch to Сводка -> verify summary counts and Copy Markdown.
+      useSapStore.getState().navigateWorktreeTab(workspaceId, "summary");
+      await vi.waitFor(() => {
+        expect(screen.container.textContent).toContain("Объектов: 1 · Публикаций: 2");
+        expect(screen.container.textContent).toContain("DEVK900123 · DEVK900124");
       });
 
       // Removed task-close controls must not exist.
       expect(screen.container.querySelector('[aria-label="Закрыть SAP-задачу"]')).toBeNull();
       expect(screen.container.querySelector('[aria-label="Итоги SAP-задач"]')).toBeNull();
-      expect(screen.container.textContent).not.toContain("Нет публикаций");
 
       // Copy summary Markdown to clipboard.
       const copyBtn = Array.from(screen.container.querySelectorAll("button")).find((btn) =>
-        btn.textContent?.includes("Скопировать итог"),
+        btn.textContent?.includes("Скопировать сводку"),
       );
       expect(copyBtn).toBeDefined();
       await userEvent.click(copyBtn!);
@@ -1783,15 +1796,28 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         expect(screen.container.textContent).toContain("Скопировано");
       });
 
+      // Switch to Подтверждённые -> verify compact cards without transport numbers, steps expansion, error expansion, error toggle, file & Diff.
+      useSapStore.getState().navigateWorktreeTab(workspaceId, "confirmed");
+      await vi.waitFor(() => {
+        expect(
+          screen.container.querySelectorAll('[data-slot="sap-publication-entry"]').length,
+        ).toBe(2);
+      });
+      const feedText =
+        screen.container.querySelector('[data-slot="sap-publications-feed"]')?.textContent ?? "";
+      expect(feedText).not.toContain("DEVK900123");
+
       // Expand batch steps and long error message.
-      const stepsBtn = Array.from(screen.container.querySelectorAll("button")).find((btn) =>
-        btn.textContent?.includes("Шаги (2)"),
+      const stepsBtn = screen.container.querySelector<HTMLButtonElement>(
+        '[data-slot="sap-publication-steps-trigger"]',
       );
-      expect(stepsBtn).toBeDefined();
+      expect(stepsBtn).not.toBeNull();
       await userEvent.click(stepsBtn!);
       await vi.waitFor(() => {
-        expect(screen.container.textContent).toContain("Запись блока IMPL");
-        expect(screen.container.textContent).toContain("Активация класса");
+        expect(
+          screen.container.querySelector('[data-slot="sap-publication-steps"]'),
+        ).not.toBeNull();
+        expect(screen.container.textContent).toContain("CLAS ZCL_ORDER");
       });
 
       const moreErrorBtn = Array.from(screen.container.querySelectorAll("button")).find((btn) =>
@@ -1803,23 +1829,20 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         expect(screen.container.textContent).toContain("DETAIL: Activation failed in ZCL_ORDER");
       });
 
-      // Filter feed to "Ошибки и отклонённые".
-      const issuesTab = Array.from(screen.container.querySelectorAll('[role="tab"]')).find((el) =>
-        el.textContent?.includes("Ошибки и отклонённые"),
+      // Filter feed to "Ошибки (1)".
+      const errorsToggle = screen.container.querySelector<HTMLButtonElement>(
+        '[data-slot="sap-publications-errors-toggle"]',
       );
-      expect(issuesTab).toBeDefined();
-      await userEvent.click(issuesTab!);
+      expect(errorsToggle).not.toBeNull();
+      await userEvent.click(errorsToggle!);
       await vi.waitFor(() => {
         const entries = screen.container.querySelectorAll('[data-slot="sap-publication-entry"]');
         expect(entries.length).toBe(1);
         expect(entries[0]?.textContent).toContain("Проверка активации ZTAB_FAIL");
       });
 
-      // Switch back to "Все" and test local file + Diff + transport quick links.
-      const allTab = Array.from(screen.container.querySelectorAll('[role="tab"]')).find((el) =>
-        el.textContent?.startsWith("Все"),
-      );
-      await userEvent.click(allTab!);
+      // Toggle back to all confirmed entries and test local file + Diff.
+      await userEvent.click(errorsToggle!);
       await vi.waitFor(() => {
         expect(
           screen.container.querySelectorAll('[data-slot="sap-publication-entry"]').length,
@@ -1827,7 +1850,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       });
 
       const fileBtn = Array.from(screen.container.querySelectorAll("button")).find(
-        (btn) => btn.textContent?.trim() === "Файл",
+        (btn) => btn.textContent?.trim() === "Код",
       );
       await userEvent.click(fileBtn!);
       expect(openedFiles).toContain("src/zcl_order.clas.abap");
@@ -1836,32 +1859,26 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       emitWsEvent("sap.operations.changed", { workspaceId });
       await vi.waitFor(() => {
         expect(historyFetches).toBeGreaterThanOrEqual(2);
-        expect(screen.container.textContent).toContain("Публикаций: 3 · Объектов: 1 · Ошибок: 1");
+      });
+      useSapStore.getState().navigateWorktreeTab(workspaceId, "summary");
+      await vi.waitFor(() => {
+        expect(screen.container.textContent).toContain("Объектов: 1 · Публикаций: 3");
       });
 
-      // Open Diff from history entry.
-      const diffBtn = Array.from(screen.container.querySelectorAll("button")).find(
-        (btn) => btn.textContent?.trim() === "Diff",
-      );
-      await userEvent.click(diffBtn!);
+      // Open Diff from confirmed history entry.
+      useSapStore.getState().navigateWorktreeTab(workspaceId, "confirmed");
+      const diffBtn = await vi.waitFor(() => {
+        const feed = screen.container.querySelector('[data-slot="sap-publications-feed"]');
+        expect(feed).not.toBeNull();
+        const btn = Array.from(feed!.querySelectorAll("button")).find(
+          (candidate) => candidate.textContent?.trim() === "Diff",
+        );
+        expect(btn).toBeDefined();
+        return btn!;
+      });
+      await userEvent.click(diffBtn);
       await vi.waitFor(() => {
         expect(useSapStore.getState().byWorkspaceId[workspaceId]?.activeSurface).toBe("diff");
-      });
-
-      // Return to Публикация and click CTS transport chip in summary -> navigates to Запросы with filter.
-      useSapStore.getState().navigateWorktreeTab(workspaceId, "approvals");
-      await vi.waitFor(() => {
-        expect(screen.container.textContent).toContain("DEVK900123 · DEVK900124");
-      });
-      const trChip = screen.container.querySelector<HTMLButtonElement>(
-        '[data-slot="sap-summary-transports"] button',
-      );
-      expect(trChip).not.toBeNull();
-      await userEvent.click(trChip!);
-      await vi.waitFor(() => {
-        const slice = useSapStore.getState().byWorkspaceId[workspaceId];
-        expect(slice?.worktreeTab).toBe("transports");
-        expect(slice?.worktreeObjectFilter).toBe("DEVK900123");
       });
     } finally {
       if (originalClipboardDescriptor) {
@@ -1925,10 +1942,9 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       expect(useSapStore.getState().byWorkspaceId[workspaceId]?.workspace).not.toBeNull();
     });
 
-    useSapStore.getState().navigateWorktreeTab(workspaceId, "approvals");
+    useSapStore.getState().navigateWorktreeTab(workspaceId, "summary");
 
     await vi.waitFor(() => {
-      expect(screen.container.textContent).toContain("Нет ожидающих подтверждения публикаций");
       expect(screen.container.textContent).toContain("CLAS ZCL_V09_FALLBACK");
       expect(screen.container.textContent).toContain("DEVK900909");
     });
@@ -2093,7 +2109,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       expect(useSapStore.getState().byWorkspaceId[workspaceId]?.workspace).not.toBeNull();
     });
 
-    useSapStore.getState().navigateWorktreeTab(workspaceId, "approvals");
+    useSapStore.getState().navigateWorktreeTab(workspaceId, "summary");
 
     await vi.waitFor(() => {
       const badge = screen.container.querySelector<HTMLButtonElement>(
@@ -2148,8 +2164,8 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
 
     // Switching away and back hits 5-minute client cache (no extra RPC for RD0K931001)
     const callsBeforeSwitch = stmsCalls.filter((c) => c.transport === "RD0K931001").length;
-    useSapStore.getState().navigateWorktreeTab(workspaceId, "transports");
-    useSapStore.getState().navigateWorktreeTab(workspaceId, "approvals");
+    useSapStore.getState().navigateWorktreeTab(workspaceId, "pending");
+    useSapStore.getState().navigateWorktreeTab(workspaceId, "summary");
     await vi.waitFor(() => {
       expect(
         screen.container.querySelector('[data-transport="RD0K931001"] [data-stms-system="DEV"]'),
@@ -2706,9 +2722,9 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       expect(dumpListCalls.some((call) => call.program === "ZCL_ORDER")).toBe(true);
     });
 
-    // 6. Entry point: Publications History error card -> "Проверить ST22" pre-filters by date & program ZCL_BROKEN
+    // 6. Entry point: Publications History error card -> "ST22" pre-filters by date & program ZCL_BROKEN
     useRightPanelStore.getState().open(threadRef, "sap");
-    useSapStore.getState().navigateWorktreeTab(workspaceId, "approvals");
+    useSapStore.getState().navigateWorktreeTab(workspaceId, "confirmed");
     const pubSt22Btn = await vi.waitFor(() => {
       const btn = screen.container.querySelector<HTMLButtonElement>(
         '[data-slot="sap-publication-check-st22"]',
@@ -3076,5 +3092,352 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       globalThis.cancelAnimationFrame = originalCancelRaf;
       window.removeEventListener("error", onError);
     }
+  });
+
+  it("Issue #38: renders 3-tab SAP panel with Поиск header button, compact cards without transport numbers, and Summary intermediate state chain with sap.publications.objectDiff & 404 fallback", async () => {
+    const objectDiffCalls: Array<Record<string, unknown>> = [];
+    const fallbackOpsDiffCalls: Array<Record<string, unknown>> = [];
+    const fallbackLocalDiffCalls: Array<Record<string, unknown>> = [];
+    let simulateOldSidecar404 = false;
+
+    const fakeSnapshot = {
+      version: 1,
+      workspaceId,
+      title: "CLAS ZCL_MOB_PICK_MATERIAL_SERVICE",
+      canApprove: false,
+      files: [
+        {
+          path: "src/zcl_mob_pick_material_service.clas.abap",
+          patch:
+            '--- a/src/zcl_mob_pick_material_service.clas.abap\n+++ b/src/zcl_mob_pick_material_service.clas.abap\n@@ -1,1 +1,2 @@\n CLASS zcl_mob_pick_material_service IMPLEMENTATION.\n+  " updated\n',
+        },
+      ],
+      warnings: [],
+      rawText: "diff",
+    };
+
+    using _env = createDxTestEnv((method, params) => {
+      const record = (params ?? {}) as Record<string, unknown>;
+      if (method === "sap.context") {
+        return {
+          ok: true,
+          data: {
+            workspace: {
+              workspaceId,
+              profile: { id: "dev", label: "RD0 100", system: "RD0", client: "100" },
+              transports: ["RD0K9A4XPT"],
+            },
+            attachable: null,
+            canOperate: true,
+            pendingApprovals: 0,
+            unresolvedPlans: [],
+          },
+        };
+      }
+      if (method === "sap.publications.history") {
+        return {
+          ok: true,
+          data: {
+            workspaceId,
+            worktreeName: "wt-dx",
+            branch: "feat/lt-1495",
+            system: "RD0",
+            client: "100",
+            summary: {
+              publishedCount: 2,
+              errorCount: 1,
+              rejectedCount: 0,
+              objectCount: 1,
+              objects: [
+                {
+                  objectType: "CLAS",
+                  objectName: "ZCL_MOB_PICK_MATERIAL_SERVICE",
+                  label: "CLAS ZCL_MOB_PICK_MATERIAL_SERVICE",
+                  lastOperation: "sap_write_class_blocks",
+                  actionLabel: "Обновление класса",
+                  sourceState: "ACTIVE",
+                  activationIssues: false,
+                  methods: ["GET_MATERIALS"],
+                  blocks: ["CINC", "CCAU"],
+                  transport: "RD0K9A4XPT",
+                  task: "RD0K9A4XPU",
+                  localPath: "src/zcl_mob_pick_material_service.clas.abap",
+                  updatedAt: "2026-12-10T10:00:00.000Z",
+                  publishCount: 2,
+                  hasLocalChanges: true,
+                  diffStats: { added: 224, deleted: 204, fileCount: 2 },
+                  cumulativeDiffAvailable: true,
+                  states: [
+                    {
+                      id: "baseline",
+                      kind: "baseline",
+                      stepNumber: 0,
+                      label: "Исходная версия",
+                      diffAvailable: false,
+                    },
+                    {
+                      id: "rev:1",
+                      kind: "publication",
+                      stepNumber: 1,
+                      label: "Публикация #1",
+                      operation: "sap_write_class_blocks",
+                      entryId: "entry-pub-1",
+                      timestamp: "2026-12-10T09:30:00.000Z",
+                      blocks: ["CINC"],
+                      diffAvailable: true,
+                      diffStats: { added: 120, deleted: 90 },
+                    },
+                    {
+                      id: "rev:2",
+                      kind: "publication",
+                      stepNumber: 2,
+                      label: "Публикация #2",
+                      operation: "sap_write_class_blocks",
+                      entryId: "entry-pub-2",
+                      timestamp: "2026-12-10T09:50:00.000Z",
+                      blocks: ["CINC", "CCAU"],
+                      diffAvailable: true,
+                      diffStats: { added: 94, deleted: 110 },
+                    },
+                    {
+                      id: "current",
+                      kind: "current",
+                      stepNumber: 3,
+                      label: "Текущие правки",
+                      isCurrent: true,
+                      diffAvailable: true,
+                      diffStats: { added: 10, deleted: 4 },
+                    },
+                  ],
+                },
+              ],
+              transports: [{ transport: "RD0K9A4XPT", tasks: ["RD0K9A4XPU"], objectCount: 1 }],
+              markdown: "## Сводка\n- CLAS ZCL_MOB_PICK_MATERIAL_SERVICE",
+            },
+            entries: [
+              {
+                id: "entry-pub-2",
+                kind: "batch",
+                status: "published",
+                timestamp: "2026-12-10T09:50:00.000Z",
+                title: "LT-1495: Опубликовать ZCL_MOB_PICK_MATERIAL_SERVICE и тесты",
+                description: "Обновление реализации и unit-тестов подбора материалов",
+                operation: "sap_propose_publish_batch",
+                objectType: "CLAS",
+                objectName: "ZCL_MOB_PICK_MATERIAL_SERVICE",
+                method: null,
+                blocks: ["CINC", "CCAU"],
+                transport: "RD0K9A4XPT",
+                task: "RD0K9A4XPU",
+                localPath: "src/zcl_mob_pick_material_service.clas.abap",
+                diffPlanId: "entry-pub-2",
+                diffAvailable: true,
+                diffStats: { added: 224, deleted: 204, fileCount: 2 },
+                errorMessage: null,
+                steps: [],
+              },
+              {
+                id: "entry-err-1",
+                kind: "batch",
+                status: "error",
+                timestamp: "2026-12-10T09:40:00.000Z",
+                title: "LT-1495: Добавить image_url (1600x1600) в список товаров",
+                description: "",
+                operation: "sap_propose_publish_batch",
+                objectType: "CLAS",
+                objectName: "ZCL_MOB_PICK_MATERIAL_SERVICE",
+                method: null,
+                blocks: [],
+                transport: "RD0K9A4XPT",
+                task: "RD0K9A4XPU",
+                localPath: null,
+                diffPlanId: null,
+                diffAvailable: false,
+                diffStats: { added: 208, deleted: 187, fileCount: 4 },
+                errorMessage: "The previous SAP submission could not be verified.",
+                steps: [],
+              },
+            ],
+          },
+        };
+      }
+      if (method === "sap.publications.objectDiff") {
+        objectDiffCalls.push(record);
+        if (simulateOldSidecar404) {
+          return {
+            ok: false,
+            status: 404,
+            code: "not_found",
+            error: "Unknown SAP ADE RPC method: sap.publications.objectDiff",
+          };
+        }
+        return {
+          ok: true,
+          data: {
+            path: "/tmp/obj-diff.json",
+            token: "tok-obj-diff",
+            reviewDigest: "digest-obj",
+            canApprove: false,
+          },
+        };
+      }
+      if (method === "sap.operations.diff") {
+        fallbackOpsDiffCalls.push(record);
+        return {
+          ok: true,
+          data: {
+            path: "/tmp/ops-diff.json",
+            token: "tok-ops-diff",
+            reviewDigest: "digest-ops",
+            canApprove: false,
+          },
+        };
+      }
+      if (method === "sap.local.objectDiff") {
+        fallbackLocalDiffCalls.push(record);
+        return { ok: true, data: { path: "/tmp/local-diff.json" } };
+      }
+      if (method === "sap.diff.readSnapshot") {
+        return { ok: true, data: fakeSnapshot };
+      }
+      return defaultRpcData(method);
+    });
+
+    await using screen = await render(<SapRightPanelWithViewTabs onOpenFile={() => {}} />);
+
+    await vi.waitFor(() => {
+      const topTablist = screen.container.querySelector('[aria-label="Разделы SAP"]');
+      expect(topTablist).not.toBeNull();
+      const tabLabels = Array.from(topTablist!.querySelectorAll('[role="tab"]')).map((el) =>
+        el.textContent?.replace(/\d+$/, "").trim(),
+      );
+      expect(tabLabels).toEqual(["Ожидающие", "Подтверждённые", "Сводка"]);
+    });
+
+    // Deleted tabs & second-floor WorktreeHeader must not exist.
+    expect(screen.container.querySelector('[aria-label="Разделы SAP Worktree"]')).toBeNull();
+    expect(screen.container.textContent).not.toContain("Запросы");
+
+    // Compact Поиск button next to Дампы opens repository surface, and clicking a main tab returns to worktree.
+    const repoBtn = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="sap-header-repository-button"]',
+    );
+    expect(repoBtn).not.toBeNull();
+    await userEvent.click(repoBtn!);
+    await vi.waitFor(() => {
+      expect(useSapStore.getState().byWorkspaceId[workspaceId]?.activeSurface).toBe("repository");
+      expect(
+        screen.container.querySelector('[data-slot="sap-repository-back-button"]'),
+      ).not.toBeNull();
+    });
+
+    // Click Подтверждённые tab -> returns immediately to worktree/confirmed; no transport numbers on cards.
+    const confirmedTab = Array.from(
+      screen.container.querySelectorAll('[aria-label="Разделы SAP"] [role="tab"]'),
+    ).find((el) => el.textContent?.includes("Подтверждённые")) as HTMLButtonElement;
+    await userEvent.click(confirmedTab);
+    await vi.waitFor(() => {
+      expect(useSapStore.getState().byWorkspaceId[workspaceId]?.activeSurface).toBe("worktree");
+      expect(screen.container.querySelectorAll('[data-slot="sap-publication-entry"]').length).toBe(
+        2,
+      );
+    });
+    const confirmedFeed = screen.container.querySelector('[data-slot="sap-publications-feed"]')!;
+    expect(confirmedFeed.textContent).not.toContain("RD0K9A4XPT");
+    expect(confirmedFeed.textContent).not.toContain("RD0K9A4XPU");
+
+    // Switch to Сводка, expand state chain, and invoke sap.publications.objectDiff for step #2 and baseline->#2.
+    const summaryTab = Array.from(
+      screen.container.querySelectorAll('[aria-label="Разделы SAP"] [role="tab"]'),
+    ).find((el) => el.textContent?.includes("Сводка")) as HTMLButtonElement;
+    await userEvent.click(summaryTab);
+    const chainToggle = await vi.waitFor(() => {
+      const btn = screen.container.querySelector<HTMLButtonElement>(
+        '[data-slot="sap-object-chain-toggle"]',
+      );
+      expect(btn).not.toBeNull();
+      return btn!;
+    });
+    await userEvent.click(chainToggle);
+
+    await vi.waitFor(() => {
+      const chain = screen.container.querySelector('[data-slot="sap-object-state-chain"]');
+      expect(chain).not.toBeNull();
+      expect(chain!.textContent).toContain("Исходная версия");
+      expect(chain!.textContent).toContain("Публикация #1");
+      expect(chain!.textContent).toContain("Публикация #2");
+      expect(chain!.textContent).toContain("Текущие правки");
+    });
+
+    // Click "Diff шага" on Публикация #2 -> calls sap.publications.objectDiff with toStateId="rev:2" & entryId="entry-pub-2".
+    const rev2Node = screen.container.querySelector('[data-state-id="rev:2"]')!;
+    const rev2StepBtn = rev2Node.querySelector<HTMLButtonElement>(
+      '[data-slot="sap-state-step-diff"]',
+    )!;
+    await userEvent.click(rev2StepBtn);
+    await vi.waitFor(() => {
+      expect(objectDiffCalls.length).toBe(1);
+      expect(objectDiffCalls[0]).toMatchObject({
+        workspaceId,
+        objectType: "CLAS",
+        objectName: "ZCL_MOB_PICK_MATERIAL_SERVICE",
+        toStateId: "rev:2",
+        entryId: "entry-pub-2",
+      });
+      expect(useSapStore.getState().byWorkspaceId[workspaceId]?.activeSurface).toBe("diff");
+    });
+
+    // Return to Сводка and test "С начала" (fromStateId="baseline", toStateId="rev:2").
+    useSapStore.getState().goBack(workspaceId);
+    const rev2BaselineBtn = await vi.waitFor(() => {
+      const btn = screen.container
+        .querySelector('[data-state-id="rev:2"]')
+        ?.querySelector<HTMLButtonElement>('[data-slot="sap-state-baseline-diff"]');
+      expect(btn).not.toBeNull();
+      expect(btn!.offsetParent).not.toBeNull();
+      return btn!;
+    });
+    await userEvent.click(rev2BaselineBtn);
+    await vi.waitFor(() => {
+      expect(objectDiffCalls.length).toBe(2);
+      expect(objectDiffCalls[1]).toMatchObject({
+        fromStateId: "baseline",
+        toStateId: "rev:2",
+      });
+      expect(useSapStore.getState().byWorkspaceId[workspaceId]?.activeSurface).toBe("diff");
+    });
+
+    // Simulate old v0.10.x sidecar returning 404 for sap.publications.objectDiff -> graceful fallback to sap.operations.diff & sap.local.objectDiff.
+    simulateOldSidecar404 = true;
+    useSapStore.getState().goBack(workspaceId);
+    const rev1StepBtn = await vi.waitFor(() => {
+      const btn = screen.container
+        .querySelector('[data-state-id="rev:1"]')
+        ?.querySelector<HTMLButtonElement>('[data-slot="sap-state-step-diff"]');
+      expect(btn).not.toBeNull();
+      expect(btn!.offsetParent).not.toBeNull();
+      return btn!;
+    });
+    await userEvent.click(rev1StepBtn);
+    await vi.waitFor(() => {
+      expect(fallbackOpsDiffCalls.some((call) => call.id === "entry-pub-1")).toBe(true);
+      expect(useSapStore.getState().byWorkspaceId[workspaceId]?.activeSurface).toBe("diff");
+    });
+
+    useSapStore.getState().goBack(workspaceId);
+    const currentStepBtn = await vi.waitFor(() => {
+      const btn = screen.container
+        .querySelector('[data-state-id="current"]')
+        ?.querySelector<HTMLButtonElement>('[data-slot="sap-state-step-diff"]');
+      expect(btn).not.toBeNull();
+      expect(btn!.offsetParent).not.toBeNull();
+      return btn!;
+    });
+    await userEvent.click(currentStepBtn);
+    await vi.waitFor(() => {
+      expect(
+        fallbackLocalDiffCalls.some((call) => call.object === "CLAS:ZCL_MOB_PICK_MATERIAL_SERVICE"),
+      ).toBe(true);
+    });
   });
 });

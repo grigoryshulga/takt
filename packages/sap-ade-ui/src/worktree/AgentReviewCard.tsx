@@ -39,7 +39,6 @@ export function AgentReviewCard({
   rejecting,
   prepared,
   canSubmit,
-  reason,
   onChooseTransport,
   onPrepare,
   onOpenDiff,
@@ -47,7 +46,6 @@ export function AgentReviewCard({
   onReconcile,
   onDismiss,
   onCancelReject,
-  onOpenTransport,
 }: AgentReviewCardProps) {
   const gate = agentPrepareGate(chosenTransport, transports);
   const prd = isPrdProfile(profile);
@@ -57,7 +55,6 @@ export function AgentReviewCard({
       ? review.profile
       : null;
   const showTarget = prd || Boolean(mismatched);
-  const activeTransport = review.transport ?? (prepared ? chosenTransport : "");
   const targetLabel = review.target ? `${review.target.type} ${review.target.name}` : "";
 
   return (
@@ -85,7 +82,7 @@ export function AgentReviewCard({
                 Отклонить
               </SapButton>
               {review.state === "pending" ? (
-                prepared ? (
+                prepared && canSubmit ? (
                   <div className="flex items-center gap-2">
                     <SapButton disabled={pending} onClick={onReconcile} size="sm" variant="ghost">
                       Сверить
@@ -94,7 +91,7 @@ export function AgentReviewCard({
                       Diff
                     </SapButton>
                     <SapButton
-                      disabled={pending || !canSubmit}
+                      disabled={pending}
                       onClick={onSubmit}
                       size="sm"
                       variant={prd ? "destructive" : "default"}
@@ -104,12 +101,12 @@ export function AgentReviewCard({
                   </div>
                 ) : (
                   <SapButton
-                    disabled={pending || !gate.canPrepare}
-                    onClick={onPrepare}
+                    disabled={pending || (!prepared && !gate.canPrepare)}
+                    onClick={prepared ? onOpenDiff : onPrepare}
                     size="sm"
-                    variant="outline"
+                    variant={prd ? "destructive" : "default"}
                   >
-                    Открыть Diff SAP
+                    Проверить
                   </SapButton>
                 )
               ) : (
@@ -139,16 +136,6 @@ export function AgentReviewCard({
           : undefined
       }
       title={review.title?.trim() || "Предложение агента"}
-      transportChip={
-        activeTransport
-          ? {
-              number: activeTransport,
-              ...(onOpenTransport && activeTransport !== "$TMP"
-                ? { onOpen: () => onOpenTransport(activeTransport) }
-                : {}),
-            }
-          : undefined
-      }
     >
       {!prepared && review.state === "pending" ? (
         transports.length ? (
@@ -172,7 +159,6 @@ export function AgentReviewCard({
           <SapAlert tone="warning">{gate.reason}</SapAlert>
         )
       ) : null}
-      {prepared && !canSubmit ? <SapAlert tone="warning">{reason}</SapAlert> : null}
     </MrApprovalCard>
   );
 }

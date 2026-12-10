@@ -7,20 +7,10 @@ import {
 import { Fragment } from "react";
 import type { Plan, RecoveryReview, TargetProfile } from "../core/models";
 import type { SapOperationProgressEvent } from "../core/sapRpcTypes";
-import {
-  asJsonObject,
-  batchStepStatus,
-  batchTransport,
-  isNewTransportSentinel,
-  operationName,
-  proposalSummary,
-  relativeTimeRu,
-} from "../core/models";
+import { asJsonObject, operationName, proposalSummary, relativeTimeRu } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
-import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCheckbox } from "../core/ui/SapCheckbox";
-import { SapCollapsible } from "../core/ui/SapCollapsible";
 import { SapInput } from "../core/ui/SapInput";
 import { cn } from "../core/ui/cn";
 import { MrApprovalCard } from "./MrApprovalCard";
@@ -29,10 +19,8 @@ import {
   argsFileMissing,
   batchPipelineStages,
   batchRecovery,
-  formatBatchStepLabel,
   isPrdProfile,
   operationConfirmGate,
-  operationTransport,
   type ApprovalProof,
   type BatchPipelineStage,
 } from "./worktreeHelpers";
@@ -70,15 +58,11 @@ function mismatchedTarget(plan: Plan, profile: TargetProfile): TargetProfile | n
   return { system: scope.system, client: scope.client };
 }
 
-function primaryTransportNumber(label: string): string {
-  return label.trim().split(/\s+/)[0] ?? "";
-}
-
 function BatchPipelineChain({ stages }: { readonly stages: readonly BatchPipelineStage[] }) {
   return (
     <div
       aria-label="Этапы пакетной загрузки"
-      className="flex flex-wrap items-center gap-1 rounded-xl border border-border/50 bg-muted/25 px-2.5 py-2"
+      className="flex flex-wrap items-center gap-1 py-0.5"
       data-slot="sap-batch-pipeline"
     >
       {stages.map((stage, index) => (
@@ -146,7 +130,6 @@ export function BatchApprovalCard({
   onCheckedChange,
   onResolve,
   onArgsFileChange,
-  onOpenTransport,
   onOpenReconciliation,
 }: BatchApprovalCardProps) {
   const steps = plan.steps ?? [];
@@ -154,26 +137,9 @@ export function BatchApprovalCard({
   const stages = batchPipelineStages(plan, progress?.stepStates);
   const showPipeline = stages.length >= 2 || stages.some((stage) => stage.id === "transport");
   const gate = operationConfirmGate(plan, proof);
-  const transport = operationTransport(plan);
-  const batch = batchTransport(plan);
   const { title, description } = proposalSummary(plan);
   const createdAt = plan.createdAt ? Date.parse(plan.createdAt) : Number.NaN;
   const age = Number.isFinite(createdAt) ? relativeTimeRu(createdAt) : undefined;
-  const resolvedTransport =
-    recovery.createdTransport ??
-    batch ??
-    (transport && transport !== "Новый запрос Workbench" ? transport : undefined);
-  const pendingNewTransport =
-    !resolvedTransport &&
-    (plan.deferredTransport === true ||
-      plan.transportPending === true ||
-      steps.some((step) => step.name === "sap_create_transport"));
-  const transportLabel = recovery.createdTransport
-    ? recovery.createdTask
-      ? `${recovery.createdTransport} · ${recovery.createdTask}`
-      : recovery.createdTransport
-    : (resolvedTransport ?? (pendingNewTransport ? "Новый запрос (шаг 1)" : undefined));
-  const transportCode = resolvedTransport ? primaryTransportNumber(resolvedTransport) : "";
   const mismatched = mismatchedTarget(plan, profile);
   const prd = isPrdProfile(profile);
   const showTarget = prd || Boolean(mismatched);
@@ -239,19 +205,30 @@ export function BatchApprovalCard({
             >
               Отклонить
             </SapButton>
-            <div className="flex items-center gap-2">
-              <SapButton disabled={busy} onClick={onDiff} size="sm" variant="outline">
-                Diff
-              </SapButton>
+            {gate.canConfirm ? (
+              <div className="flex items-center gap-2">
+                <SapButton disabled={busy} onClick={onDiff} size="sm" variant="outline">
+                  Diff
+                </SapButton>
+                <SapButton
+                  disabled={busy}
+                  onClick={onConfirm}
+                  size="sm"
+                  variant={isDangerPrimary ? "destructive" : "default"}
+                >
+                  Подтвердить
+                </SapButton>
+              </div>
+            ) : (
               <SapButton
-                disabled={busy || !gate.canConfirm}
-                onClick={onConfirm}
+                disabled={busy}
+                onClick={onDiff}
                 size="sm"
                 variant={isDangerPrimary ? "destructive" : "default"}
               >
-                Подтвердить
+                Проверить
               </SapButton>
-            </div>
+            )}
           </>
         ) : plan.state === "partial_stopped" ? (
           <>
@@ -293,16 +270,6 @@ export function BatchApprovalCard({
           : undefined
       }
       title={title ?? `Пакетная загрузка (${steps.length})`}
-      transportChip={
-        transportLabel
-          ? {
-              number: transportLabel,
-              ...(onOpenTransport && transportCode && transportCode !== "$TMP"
-                ? { onOpen: () => onOpenTransport(transportCode) }
-                : {}),
-            }
-          : undefined
-      }
     >
       {plan.destructiveWarning ? (
         <SapAlert title="Удаление столбцов может привести к потере данных" tone="danger">
@@ -311,92 +278,6 @@ export function BatchApprovalCard({
       ) : null}
 
       {showPipeline ? <BatchPipelineChain stages={stages} /> : null}
-
-      {steps.length > 0 ? (
-        <SapCollapsible
-          defaultOpen={steps.length <= 5 || plan.state === "partial_stopped" || isSubmitting}
-          title={`Состав (${steps.length})`}
-        >
-          <div className="rounded-xl border border-border/50 bg-muted/20 p-2">
-            <ul className="divide-y divide-border/40">
-              {steps.slice(0, 25).map((step) => {
-                const liveState = progress?.stepStates?.[step.index];
-                const effectiveStep =
-                  liveState && liveState !== "running" ? { ...step, state: liveState } : step;
-                const running = liveState === "running";
-                const failed = effectiveStep.state === "failed_preflight";
-                const uncertainStep =
-                  effectiveStep.state === "unknown" || effectiveStep.state === "submitted";
-                const confirmed = effectiveStep.state === "confirmed";
-                const label = formatBatchStepLabel(step, plan);
-                const stepTransport =
-                  step.resolvedTransport ??
-                  (step.transport && !isNewTransportSentinel(step.transport)
-                    ? step.transport
-                    : null);
-                return (
-                  <li
-                    className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-2xs"
-                    key={step.index}
-                  >
-                    <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
-                      {step.index + 1}.
-                    </span>
-                    <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
-                      <span
-                        className={cn(
-                          "min-w-0 truncate text-foreground",
-                          step.name === "sap_create_transport" ? "font-medium" : "font-mono",
-                        )}
-                      >
-                        {label.primary}
-                      </span>
-                      {label.secondary ? (
-                        <span
-                          className={cn(
-                            "shrink-0 truncate text-3xs text-muted-foreground",
-                            step.name === "sap_create_transport" && recovery.createdTransport
-                              ? "font-mono"
-                              : "",
-                          )}
-                        >
-                          · {label.secondary}
-                        </span>
-                      ) : null}
-                    </div>
-                    {!resolvedTransport && stepTransport ? (
-                      <span className="shrink-0 font-mono text-muted-foreground">
-                        {stepTransport}
-                      </span>
-                    ) : null}
-                    <SapBadge
-                      size="sm"
-                      variant={
-                        running
-                          ? "info"
-                          : failed
-                            ? "error"
-                            : uncertainStep
-                              ? "warning"
-                              : confirmed
-                                ? "success"
-                                : "outline"
-                      }
-                    >
-                      {running ? "Выполняется" : batchStepStatus(effectiveStep, steps)}
-                    </SapBadge>
-                  </li>
-                );
-              })}
-            </ul>
-            {steps.length > 25 ? (
-              <p className="mt-1.5 px-2 text-2xs text-muted-foreground">
-                Показаны первые 25 шагов из {steps.length}.
-              </p>
-            ) : null}
-          </div>
-        </SapCollapsible>
-      ) : null}
 
       {plan.state === "partial_stopped" && recovery.failed ? (
         <SapAlert
@@ -476,10 +357,6 @@ export function BatchApprovalCard({
             </SapButton>
           )}
         </>
-      ) : null}
-
-      {plan.state === "pending" && !uncertain && !gate.canConfirm ? (
-        <p className="text-2xs text-warning-foreground">{gate.reason}</p>
       ) : null}
     </MrApprovalCard>
   );

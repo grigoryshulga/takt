@@ -63,7 +63,7 @@ export function SapSidebarThreadBadge(props: {
     store.setActiveWorkspace(summary.workspaceId);
     store.navigateWorktreeTab(
       summary.workspaceId,
-      summary.pendingApprovals > 0 ? "approvals" : "transports",
+      summary.pendingApprovals > 0 ? "pending" : "summary",
       "",
     );
   };

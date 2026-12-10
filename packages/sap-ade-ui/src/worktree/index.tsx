@@ -1,18 +1,14 @@
 import { RefreshCwIcon } from "lucide-react";
-import { useState, type ReactElement } from "react";
-import type { MainTab, Workspace } from "../core/models";
+import type { ReactElement } from "react";
 import type { SapWorktreePaneProps } from "../core/laneContracts";
-import { selectWorkspaceSlice, useSapStore, type WorkspaceSapSlice } from "../core/sapStore";
+import { normalizeWorktreeTab, type SapPanelTab, type Workspace } from "../core/models";
+import type { WorkspaceSapSlice } from "../core/sapStore";
 import { SapButton } from "../core/ui/SapButton";
 import { SapLogoIcon } from "../core/ui/SapLogoIcon";
 import { CollisionRadarBanner } from "./CollisionRadarBanner";
-import { buildUnifiedObjectTree, countUnifiedObjects } from "./unifiedObjectsModel";
 import { useWorktreeData } from "./useWorktreeChanges";
 import { WorktreeApprovalsTab } from "./WorktreeApprovalsTab";
 import { WorktreeAttachmentCard } from "./WorktreeAttachmentCard";
-import { WorktreeHeader } from "./WorktreeHeader";
-import { WorktreeObjectsTab } from "./WorktreeObjectsTab";
-import { WorktreeTransportsTab } from "./WorktreeTransportsTab";
 
 export function resolveWorktreeApprovalsCount(
   slice: WorkspaceSapSlice | null,
@@ -50,23 +46,9 @@ function SapWorktreeContent({
   visible,
   activeTab,
   objectFilter,
-  onlyChanged,
-  onOnlyChangedChange,
+  refreshNonce = 0,
 }: SapWorktreePaneProps): ReactElement {
-  const slice = useSapStore((state) => selectWorkspaceSlice(state, workspaceId));
-  const [approvalsRefreshNonce, setApprovalsRefreshNonce] = useState(0);
-  const [localOnlyChanged, setLocalOnlyChanged] = useState(activeTab === "local");
-  const effectiveTab: MainTab = activeTab === "local" ? "objects" : activeTab;
-  const effectiveOnlyChanged = activeTab === "local" ? true : (onlyChanged ?? localOnlyChanged);
-
-  const handleOnlyChangedChange = (value: boolean) => {
-    if (activeTab === "local") {
-      nav.openWorktreeTab("objects", objectFilter, { onlyChanged: value });
-      return;
-    }
-    if (onOnlyChangedChange) onOnlyChangedChange(value);
-    else setLocalOnlyChanged(value);
-  };
+  const effectiveTab: SapPanelTab = normalizeWorktreeTab(activeTab);
 
   const data = useWorktreeData({
     activeTab: effectiveTab,
@@ -117,98 +99,21 @@ function SapWorktreeContent({
     );
   }
 
-  const unifiedGroups = buildUnifiedObjectTree({
-    packages: data.packages,
-    packageTransport: data.packageTransport,
-    objectChanges: data.objectChanges,
-    localList: data.localList,
-    baselines: workspace.baselines,
-  });
-  const unifiedCounts = countUnifiedObjects(unifiedGroups);
-  const approvals = resolveWorktreeApprovalsCount(slice, workspace);
-
-  const handleRefresh = () => {
-    switch (effectiveTab) {
-      case "transports":
-        void data.refreshTransports();
-        void data.refreshPackages();
-        void data.refreshObjectChanges();
-        break;
-      case "approvals":
-        setApprovalsRefreshNonce((current) => current + 1);
-        void nav.refreshShellMetrics();
-        break;
-      case "objects":
-      default:
-        void data.refreshPackages();
-        void data.refreshObjectChanges();
-        void data.refreshLocalList?.({ force: true });
-        void data.refreshCollisions();
-        break;
-    }
-  };
-
-  const renderTab = (tab: MainTab): ReactElement => {
-    switch (tab) {
-      case "transports":
-        return (
-          <WorktreeTransportsTab
-            client={client}
-            data={data}
-            filter={objectFilter}
-            nav={nav}
-            workspace={workspace}
-            workspaceId={workspaceId}
-          />
-        );
-      case "approvals":
-        return (
-          <WorktreeApprovalsTab
-            client={client}
-            data={data}
-            filter={objectFilter}
-            nav={nav}
-            refreshNonce={approvalsRefreshNonce}
-            workspace={workspace}
-            workspaceId={workspaceId}
-          />
-        );
-      case "objects":
-      case "local":
-      default:
-        return (
-          <WorktreeObjectsTab
-            client={client}
-            data={data}
-            filter={objectFilter}
-            nav={nav}
-            onOnlyChangedChange={handleOnlyChangedChange}
-            onlyChanged={effectiveOnlyChanged}
-            workspace={workspace}
-            workspaceId={workspaceId}
-          />
-        );
-    }
-  };
-
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col bg-background text-foreground">
-      <WorktreeHeader
-        activeTab={effectiveTab}
-        counts={{
-          objects: unifiedCounts.totalObjects,
-          transports: workspace.transports.length,
-          local: unifiedCounts.changedObjects,
-          approvals,
-        }}
-        filter={objectFilter}
-        onFilterChange={(value) => nav.openWorktreeTab(effectiveTab, value)}
-        onRefresh={handleRefresh}
-        onTabChange={(tab) => nav.openWorktreeTab(tab, "")}
-      />
       <CollisionRadarBanner collisions={data.collisions} />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {renderTab(effectiveTab)}
+        <WorktreeApprovalsTab
+          activeView={effectiveTab}
+          client={client}
+          data={data}
+          filter={objectFilter}
+          nav={nav}
+          onFilterChange={(value) => nav.openWorktreeTab(effectiveTab, value)}
+          refreshNonce={refreshNonce}
+          workspace={workspace}
+          workspaceId={workspaceId}
+        />
       </div>
     </div>
   );

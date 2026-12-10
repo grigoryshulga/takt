@@ -73,6 +73,7 @@ export interface SapWorktreePaneProps extends SapLaneCommonProps {
   readonly objectFilter: string;
   readonly onlyChanged?: boolean | undefined;
   readonly onOnlyChangedChange?: ((value: boolean) => void) | undefined;
+  readonly refreshNonce?: number | undefined;
 }
 
 export interface SapOperationsPaneProps extends SapLaneCommonProps {

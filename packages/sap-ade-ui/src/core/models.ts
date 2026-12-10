@@ -78,7 +78,24 @@ export interface TransportDraft {
   readonly text: string;
   readonly packageName: string;
 }
-export type MainTab = "objects" | "transports" | "local" | "approvals";
+export type SapPanelTab = "pending" | "confirmed" | "summary";
+export type MainTab = SapPanelTab | "objects" | "transports" | "local" | "approvals";
+
+export function normalizeWorktreeTab(tab: MainTab | string | null | undefined): SapPanelTab {
+  switch (tab) {
+    case "confirmed":
+      return "confirmed";
+    case "summary":
+    case "objects":
+    case "local":
+    case "transports":
+      return "summary";
+    case "pending":
+    case "approvals":
+    default:
+      return "pending";
+  }
+}
 export interface ExportPlan {
   readonly id: string;
   readonly total: number;

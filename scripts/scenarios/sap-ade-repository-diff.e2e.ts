@@ -42,7 +42,7 @@ test(
       savedProfileLabel = attached.profileLabel;
 
       await openSapPanel();
-      await browser.locator('[aria-label="Разделы SAP"]').getByRole("tab", "Репозиторий").tap();
+      await browser.locator('[data-slot="sap-header-repository-button"]').tap();
 
       // 1. Verify compact type chevron stays on the same row as chips.
       const allChip = screen.getByRole("button", "Все", { exact: true });
@@ -99,6 +99,14 @@ test(
       await expect(browser.locator("#sap-diff-file-0")).toBeVisible();
       await assertNoRawSapJsonTab();
       await app.screenshot("sap-repository-diff");
+
+      // 5. Return from Repository / Diff by clicking a main tab in the SAP header.
+      await browser
+        .locator('[aria-label="Разделы SAP"]')
+        .getByRole("tab", /Сводка/)
+        .tap();
+      await expect(browser.locator('[aria-label="Репозиторий SAP"]')).toHaveCount(0);
+      await expect(browser.locator('[data-slot="sap-publications-summary"]')).toBeVisible();
 
       expect(sapMock.unhandledRequests).toEqual([]);
       expect(sapMock.requests.some((entry) => entry.userAgent.includes("Go-http-client"))).toBe(

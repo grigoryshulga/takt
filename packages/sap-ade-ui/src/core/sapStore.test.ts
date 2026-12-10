@@ -263,20 +263,21 @@ describe("sapStore views and badges", () => {
     expect(selectPendingApprovalCount(store.getState(), "B")).toBe(0);
   });
 
-  it("uses Публикация as the back label when drilling down from the approvals tab", () => {
+  it("uses Ожидающие as the back label when drilling down from the approvals/pending tab", () => {
     const store = createSapStore();
     store.getState().setActiveWorkspace("A");
     store.getState().navigateWorktreeTab("A", "approvals");
+    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("pending");
     store.getState().openDiff("A", {
       version: 1,
       files: [],
       warnings: [],
       rawText: "diff",
     });
-    expect(selectBackLabel(store.getState(), "A")).toBe("Публикация");
+    expect(selectBackLabel(store.getState(), "A")).toBe("Ожидающие");
     store.getState().goBack("A");
     expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("worktree");
-    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("approvals");
+    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("pending");
   });
 
   it("counts only orphaned recovery plans", () => {
@@ -442,7 +443,7 @@ describe("sapStore views and badges", () => {
     expect(selectBackLabel(store.getState(), "A")).toBeNull();
 
     store.getState().navigateWorktreeTab("A", "local", "ZCL_DEMO");
-    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("objects");
+    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("summary");
     expect(store.getState().byWorkspaceId["A"]?.worktreeOnlyChanged).toBe(true);
     store.getState().openDiff("A", {
       version: 1,
@@ -452,7 +453,7 @@ describe("sapStore views and badges", () => {
     });
     expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("diff");
     expect(selectCanGoBack(store.getState(), "A")).toBe(true);
-    expect(selectBackLabel(store.getState(), "A")).toBe("Объекты");
+    expect(selectBackLabel(store.getState(), "A")).toBe("Сводка");
 
     // Opening another diff while already on diff does not duplicate stack entry
     store.getState().openDiff("A", {
@@ -478,12 +479,12 @@ describe("sapStore views and badges", () => {
     store.getState().setHistoryTarget("A", null);
     expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("diff");
     expect(store.getState().byWorkspaceId["A"]?.openViews["history:CLAS:ZCL_DEMO"]).toBeUndefined();
-    expect(selectBackLabel(store.getState(), "A")).toBe("Объекты");
+    expect(selectBackLabel(store.getState(), "A")).toBe("Сводка");
 
-    // Go back from diff -> worktree/objects with onlyChanged and filter preserved
+    // Go back from diff -> worktree/summary with onlyChanged and filter preserved
     store.getState().goBack("A");
     expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("worktree");
-    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("objects");
+    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("summary");
     expect(store.getState().byWorkspaceId["A"]?.worktreeOnlyChanged).toBe(true);
     expect(store.getState().byWorkspaceId["A"]?.worktreeObjectFilter).toBe("ZCL_DEMO");
     expect(selectCanGoBack(store.getState(), "A")).toBe(false);
@@ -512,8 +513,11 @@ describe("sapStore views and badges", () => {
     const store = createSapStore();
     store.getState().setActiveWorkspace("A");
     store.getState().navigateWorktreeTab("A", "transports", "ZCL_TEST");
-    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("transports");
+    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("summary");
     expect(store.getState().byWorkspaceId["A"]?.worktreeObjectFilter).toBe("ZCL_TEST");
+
+    store.getState().navigateWorktreeTab("A", "confirmed");
+    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("confirmed");
 
     store.getState().navigateOperations("A", "recovery");
     expect(store.getState().byWorkspaceId["A"]?.operationsInitialTab).toBe("recovery");

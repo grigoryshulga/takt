@@ -474,13 +474,15 @@ export function useWorktreeData({
     }
   }, [bound, client, guarded, workspaceId]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads bound SAP transports and the package tree from the RPC service (and restarts after store generation bumps)
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads bound SAP transports from the RPC service (and restarts after store generation bumps)
   useEffect(() => {
     if (!bound || sliceGeneration < 0) return;
     // oxlint-disable-next-line react/set-state-in-effect -- the effect starts the RPC read that owns this state
     void refreshTransports();
-    void refreshPackages();
-  }, [bound, refreshPackages, refreshTransports, sliceGeneration]);
+    if (activeTab === "objects" || activeTab === "local") {
+      void refreshPackages();
+    }
+  }, [activeTab, bound, refreshPackages, refreshTransports, sliceGeneration]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- recovers if an initial Objects or Transports load was aborted before populating data
   useEffect(() => {
@@ -553,7 +555,9 @@ export function useWorktreeData({
     const timer = setInterval(() => {
       void refreshObjectChanges();
       void refreshCollisions();
-      if (activeTab === "objects" || activeTab === "local") {
+      if (activeTab === "summary") {
+        void refreshLocalList();
+      } else if (activeTab === "objects" || activeTab === "local") {
         void refreshPackages();
         void refreshLocalList();
       }

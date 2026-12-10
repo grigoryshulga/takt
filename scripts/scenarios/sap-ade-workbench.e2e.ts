@@ -1,4 +1,6 @@
 // @effect-diagnostics globalFetch:off -- Browser-side fetch inside browser.evaluate runs in Chromium with session cookies.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import { expect, type JsonValue } from "e2e";
 
 import {
@@ -111,38 +113,16 @@ test(
       });
       await openSapPanel();
 
-      // Worktree must be auto-attached without manual attach UI.
-      const worktreeTabs = browser.locator('[aria-label="Разделы SAP Worktree"]');
-      await expect(worktreeTabs).toBeVisible({ timeout: 30_000 });
+      // Worktree must be auto-attached without manual attach UI and show the 3-tab SAP header.
+      const sapTabs = browser.locator('[aria-label="Разделы SAP"]');
+      await expect(sapTabs).toBeVisible({ timeout: 30_000 });
+      await expect(sapTabs.getByRole("tab", /Ожидающие/)).toBeVisible();
+      await expect(sapTabs.getByRole("tab", /Подтверждённые/)).toBeVisible();
+      await expect(sapTabs.getByRole("tab", /Сводка/)).toBeVisible();
+      await expect(browser.locator('[aria-label="Разделы SAP Worktree"]')).toHaveCount(0);
       await expect(screen.getByText("Привязать к SAP")).toHaveCount(0);
 
-      // Bind primary transport RD0K900101 in Transports tab, then reload to verify persistence.
-      await worktreeTabs.getByRole("tab", /Запросы/).tap();
-      await expect(browser.locator('[data-slot="sap-skeleton"]')).toHaveCount(0);
-
-      await screen.getByRole("button", "Добавить запрос").first().tap();
-      await screen.getByRole("tab", "По номеру", { exact: true }).tap();
-      await browser.locator('input[placeholder="DEVK900123"]').fill(sapMock.primaryTransport);
-      await screen.getByRole("button", "Привязать", { exact: true }).tap();
-      await expect(screen.getByText(sapMock.primaryTransport).first()).toBeVisible();
-
-      // Reload thread (SAP panel stays persisted open): Objects & Transports must load immediately
-      // without stuck skeletons and without clicking "Обновить".
-      await t3.open(thread);
-      await expect(browser.locator('[aria-label="Разделы SAP"]')).toBeVisible({ timeout: 45_000 });
-
-      await expect(screen.getByText("ZPKG_ORDERS").first()).toBeVisible({ timeout: 30_000 });
-      await expect(browser.locator('[data-slot="sap-skeleton"]')).toHaveCount(0);
-
-      await browser
-        .locator('[aria-label="Разделы SAP Worktree"]')
-        .getByRole("tab", /Запросы/)
-        .tap();
-      await expect(screen.getByText(sapMock.primaryTransport).first()).toBeVisible();
-      await expect(screen.getByText("Orders service workbench v0.8.0").first()).toBeVisible();
-      await expect(browser.locator('[data-slot="sap-skeleton"]')).toHaveCount(0);
-
-      // 4. Propose a sap_create_transport plan and verify Approvals tab loads without SAP_JOURNAL_INVALID.
+      // Resolve workspaceId and bind primary transport RD0K900101 via RPC.
       const bindingsSummary =
         await sapRpc<
           Readonly<Record<string, { readonly workspaceId: string; readonly worktreePath: string }>>
@@ -158,13 +138,58 @@ test(
       }
 
       await sapRpc(
+        "sap.bindTransport",
+        { workspaceId, number: sapMock.primaryTransport },
+        {
+          surface: "panel",
+          contributionId: "sap",
+          workspaceId,
+          threadId: thread.threadId,
+        },
+      );
+
+      // Modify src/zcl_order_service.clas.abap in the thread worktree so Сводка surfaces it as a changed object.
+      NodeFS.writeFileSync(
+        NodePath.join(thread.worktreePath, "src/zcl_order_service.clas.abap"),
+        `${LOCAL_MODIFIED_CLASS_SOURCE}\n" E2E local change in worktree\n`,
+        "utf8",
+      );
+
+      // Reload thread (SAP panel stays persisted open): Summary and Confirmed tabs must load
+      // cleanly without stuck skeletons and reflect bound transport + changed class ZCL_ORDER_SERVICE.
+      await t3.open(thread);
+      const reloadedTabs = browser.locator('[aria-label="Разделы SAP"]');
+      await expect(reloadedTabs).toBeVisible({ timeout: 45_000 });
+      await expect(browser.locator('[data-slot="sap-skeleton"]')).toHaveCount(0);
+
+      await reloadedTabs.getByRole("tab", /Сводка/).tap();
+      await expect(browser.locator('[data-slot="sap-publications-summary"]')).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(screen.getByText(sapMock.primaryTransport).first()).toBeVisible();
+      await expect(screen.getByText(/ZCL_ORDER_SERVICE/).first()).toBeVisible();
+      await browser.locator('[data-slot="sap-object-chain-toggle"]').first().tap();
+      await expect(browser.locator('[data-slot="sap-object-state-chain"]').first()).toContainText(
+        "Исходная версия",
+      );
+      await expect(browser.locator('[data-slot="sap-object-state-chain"]').first()).toContainText(
+        "Текущие правки",
+      );
+      await expect(browser.locator('[data-slot="sap-skeleton"]')).toHaveCount(0);
+
+      await reloadedTabs.getByRole("tab", /Подтверждённые/).tap();
+      await expect(browser.locator('[data-slot="sap-skeleton"]')).toHaveCount(0);
+      await expect(screen.getByText("Нет подтверждённых публикаций").first()).toBeVisible();
+
+      // 4. Propose a sap_create_transport plan and verify Ожидающие tab shows badge and plan without SAP_JOURNAL_INVALID.
+      await sapRpc(
         "sap.operations.prepare",
         {
           workspaceId,
           name: "sap_create_transport",
           args: { text: "E2E planned transport", packageName: "ZPKG_ORDERS" },
           title: "Создать транспорт для E2E",
-          description: "Проверка плана sap_create_transport во вкладке Публикация",
+          description: "Проверка плана sap_create_transport во вкладке Ожидающие",
         },
         {
           surface: "panel",
@@ -174,12 +199,10 @@ test(
         },
       );
 
-      await browser
-        .locator('[aria-label="Разделы SAP Worktree"]')
-        .getByRole("tab", /Публикация/)
-        .tap();
+      const pendingTab = reloadedTabs.getByRole("tab", /Ожидающие/);
+      await pendingTab.tap();
       await expect(screen.getByText("Создать транспорт для E2E").first()).toBeVisible();
-      await expect(screen.getByText("Новый запрос Workbench").first()).toBeVisible();
+      await expect(pendingTab).toContainText("1");
       await expect(screen.getByText(/SAP_JOURNAL_INVALID/i)).toHaveCount(0);
       await app.screenshot("sap-workbench-approvals");
 

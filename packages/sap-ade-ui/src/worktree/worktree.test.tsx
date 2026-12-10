@@ -322,7 +322,7 @@ describe("ADR-0003 confirmation gating", () => {
     expect(operationConfirmGate(batchPlan({ state: "confirmed" }), proof).canConfirm).toBe(false);
   });
 
-  it("renders a disabled confirm action until the proof exists", () => {
+  it("renders a single Проверить action without yellow diff warning or Состав list until proof exists", () => {
     const html = renderToStaticMarkup(
       <BatchApprovalCard
         busy={false}
@@ -341,9 +341,31 @@ describe("ADR-0003 confirmation gating", () => {
         proof={null}
       />,
     );
-    const confirmButton = html.match(/<button[^>]*>Подтвердить<\/button>/);
-    expect(confirmButton?.[0]).toContain('disabled=""');
-    expect(html).toContain("Откройте Diff SAP");
+    expect(html).toContain(">Проверить<");
+    expect(html).not.toContain(">Подтвердить<");
+    expect(html).not.toContain("Откройте Diff SAP");
+    expect(html).not.toContain("Состав (");
+
+    const withProofHtml = renderToStaticMarkup(
+      <BatchApprovalCard
+        busy={false}
+        checked={false}
+        inspection={null}
+        onStartReject={() => {}}
+        onCheckedChange={() => {}}
+        onCloseBatch={() => {}}
+        onConfirm={() => {}}
+        onDiff={() => {}}
+        onInspect={() => {}}
+        onPrepareRemaining={() => {}}
+        onResolve={() => {}}
+        plan={batchPlan({ canPrepareRemaining: false, failedStepIndex: null, state: "pending" })}
+        profile={devProfile}
+        proof={proof}
+      />,
+    );
+    expect(withProofHtml).toContain(">Подтвердить<");
+    expect(withProofHtml).toContain(">Diff<");
   });
 
   it("keeps generic MR cards readable for agent proposals", () => {
@@ -512,11 +534,8 @@ describe("batch partial_stopped recovery", () => {
     expect(html).toContain("Пакеты / DDIC");
     expect(html).toContain("Классы / части / ФМ");
     expect(html).toContain("Активация");
-    expect(html).toContain("Новый запрос (шаг 1)");
-    expect(html).toContain("DDIC Таблица");
-    expect(html).toContain("Часть пула класса");
-    expect(html).toContain("Ждёт TRKORR");
     expect(html).not.toContain("$NEW_TRANSPORT");
+    expect(html).not.toContain("Состав (");
   });
 
   it("displays created TRKORR and task after step 1 and offers partial resume without recreating transport", () => {
@@ -2077,10 +2096,9 @@ describe("unified objects tree, sync statuses, and header refresh (#19)", () => 
         workspaceId="ws-compat"
       />,
     );
-    expect(localCompatHtml).not.toContain("Все объекты");
-    expect(localCompatHtml).not.toContain("Локальные правки");
-    expect(localCompatHtml).toContain('aria-pressed="true"');
-    expect(localCompatHtml).toContain("Только с правками");
+    expect(localCompatHtml).not.toContain("Запросы");
+    expect(localCompatHtml).not.toContain("Разделы SAP Worktree");
+    expect(localCompatHtml).toContain("Загружаем сводку");
   });
 
   it("shows 'Посмотреть все изменения' only when local changes exist and renders expand/collapse-all controls (#26)", async () => {
@@ -2760,10 +2778,10 @@ describe("Publication tab live badge, optimistic settlement helpers, and Russian
       ),
     ).toBe(0);
 
-    // Rendering SapWorktreePane on the Objects tab renders the Публикация tab and badge.
+    // Rendering SapWorktreePane on pending tab renders the pending agent review without second-floor WorktreeHeader tabs.
     const paneHtml = renderToStaticMarkup(
       <SapWorktreePane
-        activeTab="objects"
+        activeTab="pending"
         attachable={null}
         client={stubClient}
         nav={stubNav}
@@ -2776,9 +2794,9 @@ describe("Publication tab live badge, optimistic settlement helpers, and Russian
         workspaceId="ws-pub-badge"
       />,
     );
-    expect(paneHtml).toContain("Публикация");
+    expect(paneHtml).toContain("Review");
+    expect(paneHtml).not.toContain("Разделы SAP Worktree");
     expect(paneHtml).not.toContain("Подтверждения");
-    expect(paneHtml).toContain(">1<");
 
     const tabBtnHtml = renderToStaticMarkup(
       <SapTabButton
@@ -2996,7 +3014,7 @@ describe("Publications history and removal of task-close header controls (Issue 
     expect(html).not.toContain("Итоги SAP-задач");
   });
 
-  it("renders Сводка по задаче, affected objects with state badges, and Лента публикаций respecting search filter", () => {
+  it("renders Сводка objects, compact confirmed cards without transport numbers, and respects search filter", () => {
     const html = renderToStaticMarkup(
       <PublicationsHistorySection
         filter=""
@@ -3005,25 +3023,41 @@ describe("Publications history and removal of task-close header controls (Issue 
         onOpenDiff={noop}
       />,
     );
-    expect(html).toContain("Сводка по задаче");
-    expect(html).toContain("Публикаций: 2 · Объектов: 2 · Ошибок: 1 · Отклонено: 1");
-    expect(html).toContain("Скопировать итог");
+    expect(html).toContain("Объектов: 2 · Публикаций: 2");
+    expect(html).toContain("Скопировать сводку");
     expect(html).toContain("S4DK900321 · S4DK900322");
     expect(html).toContain("CLAS ZCL_ORDER_PRICING");
     expect(html).toContain("×2");
     expect(html).toContain("Черновик");
     expect(html).toContain("Ошибки активации");
-    expect(html).toContain("CALC_PRICE, VALIDATE");
     expect(html).toContain("TABL ZORDER_CFG");
     expect(html).toContain("Сброшен");
-    expect(html).toContain("История публикаций");
     expect(html).toContain("Опубликовано");
     expect(html).toContain("Ошибка");
-    expect(html).toContain("Отклонено");
+    // Rejected entries are hidden behind the quiet toggle by default.
+    expect(html).toContain("Отклонённые (1)");
     expect(html).toContain("Шаги (1)");
     expect(html).toContain("+18");
     expect(html).toContain("−4");
     expect(html).toContain("Syntax error in ZORDER_CFG field NETWR");
+
+    // Confirmed feed cards must NOT render transport numbers or nested error boxes.
+    const confirmedOnlyHtml = renderToStaticMarkup(
+      <PublicationsHistorySection
+        filter=""
+        history={sampleHistory}
+        initialExpandedStepIds={["hist-1"]}
+        nav={stubNav}
+        onOpenDiff={noop}
+        view="confirmed"
+      />,
+    );
+    expect(confirmedOnlyHtml).not.toContain("S4DK900321");
+    expect(confirmedOnlyHtml).not.toContain("S4DK900322");
+    expect(confirmedOnlyHtml).toContain("line-clamp-1");
+    expect(confirmedOnlyHtml).toContain("border-error/75 border-l-2");
+    expect(confirmedOnlyHtml).not.toContain("bg-error-surface");
+    expect(confirmedOnlyHtml).toContain('data-slot="sap-publication-steps-trigger"');
 
     const filteredHtml = renderToStaticMarkup(
       <PublicationsHistorySection
@@ -3204,7 +3238,7 @@ describe("Publications history and removal of task-close header controls (Issue 
     expect(sectionHtml).toContain('data-transport="RD0K900123"');
     expect(sectionHtml).not.toContain('data-transport="$TMP"');
     expect(sectionHtml).toContain('data-slot="sap-publication-check-st22"');
-    expect(sectionHtml).toContain("Проверить ST22");
+    expect(sectionHtml).toContain(">ST22<");
   });
 
   it("Issue #36: resolves canonical, skipped, and unknown publication statuses without crashing when expanding batch steps", () => {
@@ -3382,5 +3416,128 @@ describe("Publications history and removal of task-close header controls (Issue 
     expect(html).toContain("Ошибка");
     expect(html).toContain("Пропущен");
     expect(html).toContain("custom_unknown_status");
+  });
+
+  it("Issue #38: renders intermediate state chain in Summary (backend states and v0.10 client fallback + local edits)", () => {
+    const historyWithStates: SapPublicationsHistoryResult = {
+      ...sampleHistory,
+      summary: {
+        ...sampleHistory.summary,
+        objects: [
+          {
+            ...sampleHistory.summary.objects[0]!,
+            hasLocalChanges: true,
+            diffStats: { added: 30, deleted: 6, fileCount: 2 },
+            cumulativeDiffAvailable: true,
+            states: [
+              {
+                id: "baseline",
+                kind: "baseline",
+                stepNumber: 0,
+                label: "Исходная версия",
+                diffAvailable: false,
+              },
+              {
+                id: "rev:1",
+                kind: "publication",
+                stepNumber: 1,
+                label: "Публикация #1",
+                operation: "sap_write_class_blocks",
+                entryId: "hist-1",
+                timestamp: "2026-12-10T07:30:00.000Z",
+                blocks: ["CINC", "CCAU"],
+                diffAvailable: true,
+                diffStats: { added: 18, deleted: 4 },
+              },
+              {
+                id: "rev:2",
+                kind: "publication",
+                stepNumber: 2,
+                label: "Публикация #2",
+                operation: "sap_write_class_blocks",
+                entryId: "hist-2",
+                timestamp: "2026-12-10T08:00:00.000Z",
+                methods: ["CALC_PRICE"],
+                diffAvailable: true,
+                diffStats: { added: 8, deleted: 2 },
+              },
+              {
+                id: "current",
+                kind: "current",
+                stepNumber: 3,
+                label: "Текущие правки",
+                isCurrent: true,
+                diffAvailable: true,
+                diffStats: { added: 4, deleted: 0 },
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const summaryHtml = renderToStaticMarkup(
+      <PublicationsHistorySection
+        filter=""
+        history={historyWithStates}
+        initialExpandedObjectKeys={["CLAS:ZCL_ORDER_PRICING"]}
+        nav={stubNav}
+        objectChanges={{
+          "PROG:ZREP_LOCAL_ONLY": { state: "uncommitted", kind: "modified" },
+        }}
+        onOpenDiff={noop}
+        onOpenObjectDiff={noop}
+        onOpenObjectSource={noop}
+        view="summary"
+      />,
+    );
+
+    expect(summaryHtml).toContain('data-slot="sap-object-state-chain"');
+    expect(summaryHtml).toContain("Исходная версия");
+    expect(summaryHtml).toContain("Публикация #1");
+    expect(summaryHtml).toContain("Публикация #2");
+    expect(summaryHtml).toContain("Текущие правки");
+    expect(summaryHtml).toContain("Не опубликовано");
+    expect(summaryHtml).not.toContain("CINC CCAU");
+    expect(summaryHtml).not.toContain("bg-emerald-500");
+    expect(summaryHtml).not.toContain("bg-sky-500");
+    expect(summaryHtml).toContain("Diff шага");
+    expect(summaryHtml).toContain("С начала");
+    expect(summaryHtml).toContain("Суммарный Diff");
+    expect(summaryHtml.indexOf('data-slot="sap-state-baseline-diff"')).toBeLessThan(
+      summaryHtml.indexOf(
+        'data-slot="sap-state-step-diff"',
+        summaryHtml.indexOf('data-state-id="rev:2"'),
+      ),
+    );
+    expect(summaryHtml.indexOf('data-slot="sap-state-cumulative-diff"')).toBeLessThan(
+      summaryHtml.indexOf(
+        'data-slot="sap-state-step-diff"',
+        summaryHtml.indexOf('data-state-id="current"'),
+      ),
+    );
+    // Unpublished local-only SAP object is merged into Summary automatically.
+    expect(summaryHtml).toContain("PROG ZREP_LOCAL_ONLY");
+    expect(summaryHtml).toContain("Локально");
+
+    // Client fallback synthesis when sidecar v0.10.x does not send `states`.
+    const fallbackHtml = renderToStaticMarkup(
+      <PublicationsHistorySection
+        filter=""
+        history={sampleHistory}
+        initialExpandedObjectKeys={["CLAS:ZCL_ORDER_PRICING"]}
+        nav={stubNav}
+        objectChanges={{
+          "CLAS:ZCL_ORDER_PRICING": { state: "uncommitted", kind: "modified" },
+        }}
+        onOpenDiff={noop}
+        onOpenObjectDiff={noop}
+        view="summary"
+      />,
+    );
+    expect(fallbackHtml).toContain('data-slot="sap-object-state-chain"');
+    expect(fallbackHtml).toContain("Исходная версия");
+    expect(fallbackHtml).toContain("Публикация #1");
+    expect(fallbackHtml).toContain("Текущие правки");
   });
 });
