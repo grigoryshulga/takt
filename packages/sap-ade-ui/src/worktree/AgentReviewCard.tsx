@@ -39,7 +39,6 @@ export function AgentReviewCard({
   rejecting,
   prepared,
   canSubmit,
-  reason,
   onChooseTransport,
   onPrepare,
   onOpenDiff,
@@ -83,7 +82,7 @@ export function AgentReviewCard({
                 Отклонить
               </SapButton>
               {review.state === "pending" ? (
-                prepared ? (
+                prepared && canSubmit ? (
                   <div className="flex items-center gap-2">
                     <SapButton disabled={pending} onClick={onReconcile} size="sm" variant="ghost">
                       Сверить
@@ -92,7 +91,7 @@ export function AgentReviewCard({
                       Diff
                     </SapButton>
                     <SapButton
-                      disabled={pending || !canSubmit}
+                      disabled={pending}
                       onClick={onSubmit}
                       size="sm"
                       variant={prd ? "destructive" : "default"}
@@ -102,12 +101,12 @@ export function AgentReviewCard({
                   </div>
                 ) : (
                   <SapButton
-                    disabled={pending || !gate.canPrepare}
-                    onClick={onPrepare}
+                    disabled={pending || (!prepared && !gate.canPrepare)}
+                    onClick={prepared ? onOpenDiff : onPrepare}
                     size="sm"
-                    variant="outline"
+                    variant={prd ? "destructive" : "default"}
                   >
-                    Открыть Diff SAP
+                    Проверить
                   </SapButton>
                 )
               ) : (
@@ -160,7 +159,6 @@ export function AgentReviewCard({
           <SapAlert tone="warning">{gate.reason}</SapAlert>
         )
       ) : null}
-      {prepared && !canSubmit ? <SapAlert tone="warning">{reason}</SapAlert> : null}
     </MrApprovalCard>
   );
 }

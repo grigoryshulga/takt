@@ -1660,24 +1660,35 @@ export function WorktreeApprovalsTab({
                     >
                       Отклонить
                     </SapButton>
-                    <div className="flex items-center gap-2">
+                    {gate.canConfirm ? (
+                      <div className="flex items-center gap-2">
+                        <SapButton
+                          disabled={busyId === plan.id}
+                          onClick={() => void openPlanDiff(plan)}
+                          size="sm"
+                          variant="outline"
+                        >
+                          Diff
+                        </SapButton>
+                        <SapButton
+                          disabled={busyId === plan.id}
+                          onClick={() => void confirmPlan(plan)}
+                          size="sm"
+                          variant={isDangerPrimary ? "destructive" : "default"}
+                        >
+                          Подтвердить
+                        </SapButton>
+                      </div>
+                    ) : (
                       <SapButton
                         disabled={busyId === plan.id}
                         onClick={() => void openPlanDiff(plan)}
                         size="sm"
-                        variant="outline"
-                      >
-                        Diff
-                      </SapButton>
-                      <SapButton
-                        disabled={busyId === plan.id || !gate.canConfirm}
-                        onClick={() => void confirmPlan(plan)}
-                        size="sm"
                         variant={isDangerPrimary ? "destructive" : "default"}
                       >
-                        Подтвердить
+                        Проверить
                       </SapButton>
-                    </div>
+                    )}
                   </>
                 ) : plan.state === "unknown" || uncertainPlans.has(plan.id) ? null : (
                   <SapBadgeState label={planOutcomes[plan.state].label} />
@@ -1758,9 +1769,6 @@ export function WorktreeApprovalsTab({
                     </SapButton>
                   )}
                 </>
-              ) : null}
-              {plan.state === "pending" && !uncertainPlans.has(plan.id) && !gate.canConfirm ? (
-                <p className="text-2xs text-warning-foreground">{gate.reason}</p>
               ) : null}
             </MrApprovalCard>
           );

@@ -20,8 +20,8 @@ describe("SAP ADE RPC policy", () => {
   });
 
   it("splits the allowlist from the mutations with no overlap", () => {
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(49);
-    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(72);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(48);
+    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(73);
     expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(121);
     for (const method of SAP_ADE_READ_ONLY_RPC_METHODS) {
       expect(SAP_ADE_OPERATE_RPC_METHODS.has(method)).toBe(false);
@@ -61,17 +61,18 @@ describe("SAP ADE RPC policy", () => {
       "sap.local.allDiff",
       "sap.local.diff",
       "sap.local.objectDiff",
+      "sap.publications.objectDiff",
     ]) {
       expect(classifySapAdeRpc(method)).toBe("operate");
     }
     expect(classifySapAdeRpc("sap.objectDetails")).toBe("read-only");
   });
 
-  it("treats readSnapshot, bindings.summary, publications.{history,objectDiff}, and projectSettings.get as reads and projectSettings.set as operate", () => {
+  it("treats readSnapshot, bindings.summary, publications.history, and projectSettings.get as reads and publications.objectDiff / projectSettings.set as operate", () => {
     expect(classifySapAdeRpc("sap.diff.readSnapshot")).toBe("read-only");
     expect(classifySapAdeRpc("sap.bindings.summary")).toBe("read-only");
     expect(classifySapAdeRpc("sap.publications.history")).toBe("read-only");
-    expect(classifySapAdeRpc("sap.publications.objectDiff")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.publications.objectDiff")).toBe("operate");
     expect(classifySapAdeRpc("sap.projectSettings.get")).toBe("read-only");
     expect(classifySapAdeRpc("sap.projectSettings.set")).toBe("operate");
   });

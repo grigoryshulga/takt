@@ -162,7 +162,6 @@ export const SAP_ADE_READ_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
   "sap.view.fmDiagnostics",
   "sap.history.list",
   "sap.publications.history",
-  "sap.publications.objectDiff",
   "sap.local.list",
   "sap.local.uncommitted",
   "sap.local.objectChanges",

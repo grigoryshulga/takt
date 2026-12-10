@@ -7,18 +7,10 @@ import {
 import { Fragment } from "react";
 import type { Plan, RecoveryReview, TargetProfile } from "../core/models";
 import type { SapOperationProgressEvent } from "../core/sapRpcTypes";
-import {
-  asJsonObject,
-  batchStepStatus,
-  operationName,
-  proposalSummary,
-  relativeTimeRu,
-} from "../core/models";
+import { asJsonObject, operationName, proposalSummary, relativeTimeRu } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
-import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCheckbox } from "../core/ui/SapCheckbox";
-import { SapCollapsible } from "../core/ui/SapCollapsible";
 import { SapInput } from "../core/ui/SapInput";
 import { cn } from "../core/ui/cn";
 import { MrApprovalCard } from "./MrApprovalCard";
@@ -27,7 +19,6 @@ import {
   argsFileMissing,
   batchPipelineStages,
   batchRecovery,
-  formatBatchStepLabel,
   isPrdProfile,
   operationConfirmGate,
   type ApprovalProof,
@@ -214,19 +205,30 @@ export function BatchApprovalCard({
             >
               Отклонить
             </SapButton>
-            <div className="flex items-center gap-2">
-              <SapButton disabled={busy} onClick={onDiff} size="sm" variant="outline">
-                Diff
-              </SapButton>
+            {gate.canConfirm ? (
+              <div className="flex items-center gap-2">
+                <SapButton disabled={busy} onClick={onDiff} size="sm" variant="outline">
+                  Diff
+                </SapButton>
+                <SapButton
+                  disabled={busy}
+                  onClick={onConfirm}
+                  size="sm"
+                  variant={isDangerPrimary ? "destructive" : "default"}
+                >
+                  Подтвердить
+                </SapButton>
+              </div>
+            ) : (
               <SapButton
-                disabled={busy || !gate.canConfirm}
-                onClick={onConfirm}
+                disabled={busy}
+                onClick={onDiff}
                 size="sm"
                 variant={isDangerPrimary ? "destructive" : "default"}
               >
-                Подтвердить
+                Проверить
               </SapButton>
-            </div>
+            )}
           </>
         ) : plan.state === "partial_stopped" ? (
           <>
@@ -276,79 +278,6 @@ export function BatchApprovalCard({
       ) : null}
 
       {showPipeline ? <BatchPipelineChain stages={stages} /> : null}
-
-      {steps.length > 0 ? (
-        <SapCollapsible
-          defaultOpen={steps.length <= 5 || plan.state === "partial_stopped" || isSubmitting}
-          title={`Состав (${steps.length})`}
-        >
-          <div className="border-border/40 border-t pt-1">
-            <ul className="divide-y divide-border/30">
-              {steps.slice(0, 25).map((step) => {
-                const liveState = progress?.stepStates?.[step.index];
-                const effectiveStep =
-                  liveState && liveState !== "running" ? { ...step, state: liveState } : step;
-                const running = liveState === "running";
-                const failed = effectiveStep.state === "failed_preflight";
-                const uncertainStep =
-                  effectiveStep.state === "unknown" || effectiveStep.state === "submitted";
-                const confirmed = effectiveStep.state === "confirmed";
-                const label = formatBatchStepLabel(step, plan);
-                return (
-                  <li className="flex min-w-0 items-center gap-2 py-1 text-2xs" key={step.index}>
-                    <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
-                      {step.index + 1}.
-                    </span>
-                    <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
-                      <span
-                        className={cn(
-                          "min-w-0 truncate text-foreground",
-                          step.name === "sap_create_transport" ? "font-medium" : "font-mono",
-                        )}
-                      >
-                        {label.primary}
-                      </span>
-                      {label.secondary ? (
-                        <span
-                          className={cn(
-                            "shrink-0 truncate text-3xs text-muted-foreground",
-                            step.name === "sap_create_transport" && recovery.createdTransport
-                              ? "font-mono"
-                              : "",
-                          )}
-                        >
-                          · {label.secondary}
-                        </span>
-                      ) : null}
-                    </div>
-                    <SapBadge
-                      size="sm"
-                      variant={
-                        running
-                          ? "info"
-                          : failed
-                            ? "error"
-                            : uncertainStep
-                              ? "warning"
-                              : confirmed
-                                ? "success"
-                                : "outline"
-                      }
-                    >
-                      {running ? "Выполняется" : batchStepStatus(effectiveStep, steps)}
-                    </SapBadge>
-                  </li>
-                );
-              })}
-            </ul>
-            {steps.length > 25 ? (
-              <p className="mt-1.5 px-2 text-2xs text-muted-foreground">
-                Показаны первые 25 шагов из {steps.length}.
-              </p>
-            ) : null}
-          </div>
-        </SapCollapsible>
-      ) : null}
 
       {plan.state === "partial_stopped" && recovery.failed ? (
         <SapAlert
@@ -428,10 +357,6 @@ export function BatchApprovalCard({
             </SapButton>
           )}
         </>
-      ) : null}
-
-      {plan.state === "pending" && !uncertain && !gate.canConfirm ? (
-        <p className="text-2xs text-warning-foreground">{gate.reason}</p>
       ) : null}
     </MrApprovalCard>
   );

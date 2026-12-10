@@ -322,7 +322,7 @@ describe("ADR-0003 confirmation gating", () => {
     expect(operationConfirmGate(batchPlan({ state: "confirmed" }), proof).canConfirm).toBe(false);
   });
 
-  it("renders a disabled confirm action until the proof exists", () => {
+  it("renders a single Проверить action without yellow diff warning or Состав list until proof exists", () => {
     const html = renderToStaticMarkup(
       <BatchApprovalCard
         busy={false}
@@ -341,9 +341,31 @@ describe("ADR-0003 confirmation gating", () => {
         proof={null}
       />,
     );
-    const confirmButton = html.match(/<button[^>]*>Подтвердить<\/button>/);
-    expect(confirmButton?.[0]).toContain('disabled=""');
-    expect(html).toContain("Откройте Diff SAP");
+    expect(html).toContain(">Проверить<");
+    expect(html).not.toContain(">Подтвердить<");
+    expect(html).not.toContain("Откройте Diff SAP");
+    expect(html).not.toContain("Состав (");
+
+    const withProofHtml = renderToStaticMarkup(
+      <BatchApprovalCard
+        busy={false}
+        checked={false}
+        inspection={null}
+        onStartReject={() => {}}
+        onCheckedChange={() => {}}
+        onCloseBatch={() => {}}
+        onConfirm={() => {}}
+        onDiff={() => {}}
+        onInspect={() => {}}
+        onPrepareRemaining={() => {}}
+        onResolve={() => {}}
+        plan={batchPlan({ canPrepareRemaining: false, failedStepIndex: null, state: "pending" })}
+        profile={devProfile}
+        proof={proof}
+      />,
+    );
+    expect(withProofHtml).toContain(">Подтвердить<");
+    expect(withProofHtml).toContain(">Diff<");
   });
 
   it("keeps generic MR cards readable for agent proposals", () => {
@@ -513,10 +535,7 @@ describe("batch partial_stopped recovery", () => {
     expect(html).toContain("Классы / части / ФМ");
     expect(html).toContain("Активация");
     expect(html).not.toContain("$NEW_TRANSPORT");
-    expect(html).toContain("DDIC Таблица");
-    expect(html).toContain("Часть пула класса");
-    expect(html).toContain("Ждёт TRKORR");
-    expect(html).not.toContain("$NEW_TRANSPORT");
+    expect(html).not.toContain("Состав (");
   });
 
   it("displays created TRKORR and task after step 1 and offers partial resume without recreating transport", () => {

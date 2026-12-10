@@ -809,7 +809,7 @@ export function PublicationsHistorySection({
                   return (
                     <div className="flex min-w-0 flex-col" key={key}>
                       <div
-                        className="flex min-w-0 flex-col gap-1 px-2.5 py-2 transition-colors hover:bg-accent/35"
+                        className="flex min-w-0 flex-col gap-1.5 px-3 py-2.5 transition-colors hover:bg-accent/35"
                         data-slot="sap-published-object-row"
                       >
                         <div className="flex min-w-0 items-center justify-between gap-2">
@@ -940,7 +940,7 @@ export function PublicationsHistorySection({
 
                       {chainExpanded && hasStates ? (
                         <div
-                          className="mb-2 ml-4 flex flex-col gap-1.5 border-border/60 border-l py-1 pr-2.5 pl-3"
+                          className="mb-2.5 ml-4 flex flex-col gap-2 border-border/60 border-l py-1.5 pr-3 pl-3.5"
                           data-slot="sap-object-state-chain"
                         >
                           {states.map((state, index) => {
@@ -1203,7 +1203,7 @@ export function PublicationsHistorySection({
               </div>
             )
           ) : (
-            <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-card/50">
+            <div className="flex flex-col gap-2.5">
               {filteredEntries.map((entry) => {
                 const statusMeta = resolvePublicationEntryStatusMeta(entry.status);
                 const entrySteps = Array.isArray(entry.steps) ? entry.steps : [];
@@ -1222,25 +1222,26 @@ export function PublicationsHistorySection({
                 const descExpanded = expandedDescIds.has(entry.id);
                 const diffBusy = busyDiffPlanId === entry.diffPlanId;
                 const firstStepIndexZero = entrySteps[0]?.index === 0;
-                const showFooterRow = Boolean(
-                  objectLabel ||
-                  entry.method ||
-                  entryBlocks.length > 0 ||
+                const hasObjectMeta = Boolean(
+                  objectLabel || entry.method || entryBlocks.length > 0,
+                );
+                const hasActionRow = Boolean(
                   hasSteps ||
                   (entry.status === "error" && nav.openDumpsList) ||
                   entry.localPath ||
+                  (entry.objectType && entry.objectName) ||
                   (entry.diffAvailable && entry.diffPlanId),
                 );
 
                 return (
                   <article
-                    className="flex min-w-0 flex-col gap-1 px-2.5 py-2"
+                    className="flex min-w-0 flex-col gap-2 rounded-xl border border-border/60 bg-card/55 px-3.5 py-3"
                     data-slot="sap-publication-entry"
                     data-status={entry.status}
                     key={entry.id}
                   >
-                    <div className="flex min-w-0 items-center justify-between gap-2">
-                      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                    <div className="flex min-w-0 items-center justify-between gap-2.5">
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
                         <SapBadge className="shrink-0" size="sm" variant={statusMeta.variant}>
                           {statusMeta.label}
                         </SapBadge>
@@ -1248,7 +1249,7 @@ export function PublicationsHistorySection({
                           {entry.title}
                         </span>
                       </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
+                      <div className="flex shrink-0 items-center gap-2">
                         {formatDiffStatsInline(entry.diffStats)}
                         {age ? (
                           <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
@@ -1261,7 +1262,7 @@ export function PublicationsHistorySection({
                     {entry.description && entry.description !== entry.title ? (
                       <button
                         className={cn(
-                          "min-w-0 cursor-pointer text-left text-2xs text-muted-foreground leading-snug transition-colors hover:text-foreground/80",
+                          "min-w-0 cursor-pointer text-left text-2xs text-muted-foreground leading-relaxed transition-colors hover:text-foreground/80",
                           descExpanded ? "whitespace-normal break-words" : "line-clamp-1",
                         )}
                         data-slot="sap-publication-description"
@@ -1274,7 +1275,7 @@ export function PublicationsHistorySection({
 
                     {errorMessage ? (
                       <div
-                        className="border-error/75 border-l-2 py-0.5 pl-2 font-mono text-2xs text-destructive-foreground"
+                        className="my-0.5 border-error/75 border-l-2 py-1 pl-2.5 font-mono text-2xs text-destructive-foreground leading-relaxed"
                         data-slot="sap-publication-error"
                       >
                         <p
@@ -1287,7 +1288,7 @@ export function PublicationsHistorySection({
                         </p>
                         {isLongError ? (
                           <button
-                            className="mt-0.5 cursor-pointer font-sans font-medium text-2xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                            className="mt-1 cursor-pointer font-sans font-medium text-2xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
                             onClick={() => toggleId(setExpandedErrorIds, entry.id)}
                             type="button"
                           >
@@ -1297,47 +1298,52 @@ export function PublicationsHistorySection({
                       </div>
                     ) : null}
 
-                    {showFooterRow ? (
-                      <div className="flex min-w-0 items-center justify-between gap-2 text-2xs">
-                        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-                          {objectLabel ? (
-                            <span className="inline-flex min-w-0 items-center gap-1 font-mono text-2xs text-foreground/90">
-                              <SapObjectIcon className="size-3 shrink-0" type={entry.objectType!} />
-                              <span className="truncate">{objectLabel}</span>
-                            </span>
-                          ) : null}
-                          {entry.method ? (
-                            <span className="shrink-0 font-mono text-3xs text-muted-foreground">
-                              {entry.method}
-                            </span>
-                          ) : null}
-                          {entryBlocks.length > 0 ? (
-                            <span className="shrink-0 font-mono text-3xs text-muted-foreground">
-                              {entryBlocks.join(" ")}
-                            </span>
-                          ) : null}
+                    {hasObjectMeta ? (
+                      <div className="flex min-w-0 items-center gap-2 text-2xs">
+                        {objectLabel ? (
+                          <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-2xs text-foreground/90">
+                            <SapObjectIcon className="size-3.5 shrink-0" type={entry.objectType!} />
+                            <span className="truncate">{objectLabel}</span>
+                          </span>
+                        ) : null}
+                        {entry.method ? (
+                          <span className="shrink-0 font-mono text-3xs text-muted-foreground">
+                            {entry.method}
+                          </span>
+                        ) : null}
+                        {entryBlocks.length > 0 ? (
+                          <span className="shrink-0 font-mono text-3xs text-muted-foreground">
+                            {entryBlocks.join(" ")}
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {hasActionRow ? (
+                      <div className="flex min-w-0 items-center justify-between gap-2 border-border/40 border-t pt-2">
+                        <div className="flex min-w-0 items-center gap-1">
                           {hasSteps ? (
                             <button
                               aria-expanded={stepsExpanded}
-                              className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-sm px-1 py-0.5 font-medium text-2xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+                              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-2xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
                               data-slot="sap-publication-steps-trigger"
                               onClick={() => toggleId(setExpandedStepIds, entry.id)}
                               type="button"
                             >
                               {stepsExpanded ? (
-                                <ChevronDownIcon aria-hidden className="size-3" />
+                                <ChevronDownIcon aria-hidden className="size-3.5" />
                               ) : (
-                                <ChevronRightIcon aria-hidden className="size-3" />
+                                <ChevronRightIcon aria-hidden className="size-3.5" />
                               )}
                               <span>{`Шаги (${entrySteps.length})`}</span>
                             </button>
                           ) : null}
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-0.5">
+                        <div className="flex shrink-0 items-center gap-1">
                           {entry.status === "error" && nav.openDumpsList ? (
                             <SapButton
-                              className="h-5 px-1.5 text-2xs"
+                              className="h-6 px-2 text-2xs"
                               data-slot="sap-publication-check-st22"
                               onClick={() => {
                                 const date = entrySapDate(entry.timestamp);
@@ -1356,7 +1362,7 @@ export function PublicationsHistorySection({
                           ) : null}
                           {entry.localPath ? (
                             <SapButton
-                              className="h-5 px-1.5 text-2xs"
+                              className="h-6 px-2 text-2xs"
                               onClick={() => nav.openLocalFile(entry.localPath!)}
                               size="xs"
                               variant="ghost"
@@ -1367,7 +1373,7 @@ export function PublicationsHistorySection({
                           ) : null}
                           {entry.objectType && entry.objectName ? (
                             <SapButton
-                              className="h-5 px-1.5 text-2xs"
+                              className="h-6 px-2 text-2xs"
                               onClick={() =>
                                 nav.openObjectDefinition({
                                   type: entry.objectType!,
@@ -1383,7 +1389,7 @@ export function PublicationsHistorySection({
                           ) : null}
                           {entry.diffAvailable && entry.diffPlanId ? (
                             <SapButton
-                              className="h-5 px-1.5 text-2xs"
+                              className="h-6 px-2 text-2xs"
                               disabled={diffBusy}
                               onClick={() => onOpenDiff(entry.diffPlanId!)}
                               size="xs"
@@ -1399,7 +1405,7 @@ export function PublicationsHistorySection({
 
                     {hasSteps && stepsExpanded ? (
                       <div
-                        className="mt-0.5 flex flex-col divide-y divide-border/30 border-border/40 border-t pt-1.5"
+                        className="flex flex-col divide-y divide-border/30 border-border/40 border-t pt-1.5"
                         data-slot="sap-publication-steps"
                       >
                         {entrySteps.map((step) => {
@@ -1412,7 +1418,7 @@ export function PublicationsHistorySection({
                               : "";
                           return (
                             <div
-                              className="flex flex-col gap-0.5 py-1 text-2xs"
+                              className="flex flex-col gap-1 py-1.5 text-2xs"
                               key={`${entry.id}:step:${step.index}`}
                             >
                               <div className="flex min-w-0 items-center justify-between gap-2">
