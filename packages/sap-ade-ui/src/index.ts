@@ -13,6 +13,11 @@ export { SapBadgeIndicator, type SapBadgeIndicatorProps } from "./shell/SapBadge
 
 export { loadVerifiedProfiles, matchSapProfileQuery } from "./core/ui/SapReadProfileSwitcher";
 export { SapLogoIcon } from "./core/ui/SapLogoIcon";
+export {
+  DEFAULT_SAP_CODE_THEMES,
+  SapCodeThemeProvider,
+  useSapCodeThemes,
+} from "./core/SapCodeThemeContext";
 
 export { SapSettingsPage } from "./settings/index";
 export {

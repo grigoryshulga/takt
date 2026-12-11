@@ -5,6 +5,7 @@ import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contrac
 import {
   parseSapViewSurfaceId,
   SapBadgeIndicator,
+  SapCodeThemeProvider,
   SapRightPanel,
   SapSettingsPage,
   SapTransportThreadDialog,
@@ -22,6 +23,8 @@ import { useEffect, useState } from "react";
 import { newMessageId } from "~/lib/utils";
 import { SidebarInset } from "./components/ui/sidebar";
 import { useNewThreadHandler } from "./hooks/useHandleNewThread";
+import { useRenderedAppearance } from "./hooks/useTheme";
+import { DIFF_THEME_NAMES, useDiffThemeName } from "./lib/diffRendering";
 import { useRightPanelStore } from "./rightPanelStore";
 import {
   bindSapWorkspaceThread,
@@ -146,6 +149,15 @@ function useSapSendChatMessage(threadRef: ScopedThreadRef): (text: string) => Pr
   };
 }
 
+function useSapCodeThemesValue() {
+  const resolvedAppearance = useRenderedAppearance();
+  const activeDiffThemeName = useDiffThemeName(resolvedAppearance);
+  return {
+    light: resolvedAppearance === "light" ? activeDiffThemeName : DIFF_THEME_NAMES.light,
+    dark: resolvedAppearance === "dark" ? activeDiffThemeName : DIFF_THEME_NAMES.dark,
+  };
+}
+
 export function SapRightPanelHost(props: {
   readonly environmentId: EnvironmentId;
   readonly threadRef: ScopedThreadRef;
@@ -155,6 +167,7 @@ export function SapRightPanelHost(props: {
   readonly onOpenFile: (relativePath: string, line?: number | undefined) => void;
 }) {
   const navigate = useNavigate();
+  const codeThemes = useSapCodeThemesValue();
   const sendChatMessage = useSapSendChatMessage(props.threadRef);
   const { connection, workspaceId } = useResolvedSapPanelWorkspace(
     props.environmentId,
@@ -165,30 +178,32 @@ export function SapRightPanelHost(props: {
 
   if (connection === null || workspaceRoot === undefined) return null;
   return (
-    <SapRightPanel
-      workspaceId={workspaceId}
-      workspaceRoot={workspaceRoot}
-      projectId={props.projectId ?? null}
-      threadId={props.threadRef.threadId}
-      connection={connection}
-      hostHandlesViews
-      visible={props.visible}
-      onOpenLocalFile={(relativePath, line) => {
-        props.onOpenFile(relativePath, line);
-        if (line !== undefined) {
-          useRightPanelStore.getState().openFile(props.threadRef, relativePath, line);
-        }
-      }}
-      onNavigateSettings={() => void navigate({ to: "/settings/sap" })}
-      onInsertChatText={(text) => {
-        appendSapTextToComposer(props.threadRef, text);
-      }}
-      onSendChatMessage={sendChatMessage}
-      onRequestMaximize={(maximized) => {
-        useRightPanelStore.getState().setMaximized(props.threadRef, maximized);
-      }}
-      onNotify={notifySap}
-    />
+    <SapCodeThemeProvider value={codeThemes}>
+      <SapRightPanel
+        workspaceId={workspaceId}
+        workspaceRoot={workspaceRoot}
+        projectId={props.projectId ?? null}
+        threadId={props.threadRef.threadId}
+        connection={connection}
+        hostHandlesViews
+        visible={props.visible}
+        onOpenLocalFile={(relativePath, line) => {
+          props.onOpenFile(relativePath, line);
+          if (line !== undefined) {
+            useRightPanelStore.getState().openFile(props.threadRef, relativePath, line);
+          }
+        }}
+        onNavigateSettings={() => void navigate({ to: "/settings/sap" })}
+        onInsertChatText={(text) => {
+          appendSapTextToComposer(props.threadRef, text);
+        }}
+        onSendChatMessage={sendChatMessage}
+        onRequestMaximize={(maximized) => {
+          useRightPanelStore.getState().setMaximized(props.threadRef, maximized);
+        }}
+        onNotify={notifySap}
+      />
+    </SapCodeThemeProvider>
   );
 }
 
@@ -230,22 +245,26 @@ export function SapViewPanelHost(props: {
     }
   }, [isInvalid, onCloseSurface, surfaceId, threadRef]);
 
+  const codeThemes = useSapCodeThemesValue();
+
   if (descriptor === null || connection === null || props.workspaceRoot === undefined) {
     return null;
   }
 
   return (
-    <SapViewPanelBody
-      connection={connection}
-      descriptor={descriptor}
-      onCloseSurface={closeBrokenSurface}
-      onOpenFile={props.onOpenFile}
-      projectId={props.projectId}
-      threadRef={props.threadRef}
-      visible={props.visible}
-      workspaceId={workspaceId}
-      workspaceRoot={props.workspaceRoot}
-    />
+    <SapCodeThemeProvider value={codeThemes}>
+      <SapViewPanelBody
+        connection={connection}
+        descriptor={descriptor}
+        onCloseSurface={closeBrokenSurface}
+        onOpenFile={props.onOpenFile}
+        projectId={props.projectId}
+        threadRef={props.threadRef}
+        visible={props.visible}
+        workspaceId={workspaceId}
+        workspaceRoot={props.workspaceRoot}
+      />
+    </SapCodeThemeProvider>
   );
 }
 

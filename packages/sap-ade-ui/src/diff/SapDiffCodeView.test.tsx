@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { writeDiffDocument, type DiffDocumentMetadata } from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
 import { SapDiffApprovalBar } from "./SapDiffApprovalBar";
+import { SapCodeThemeProvider } from "../core/SapCodeThemeContext";
 import { SapDiffCodeView, createDiffRenderTracker } from "./SapDiffCodeView";
 import { SapDiffFileSidebar } from "./SapDiffFileSidebar";
 import { SapDiffPane } from "./SapDiffPane";
@@ -1199,5 +1200,34 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
     expect(plainNewParsed.files).toHaveLength(1);
     expect(plainNewParsed.files[0]?.metadata.isPartial).toBe(false);
     expect(plainNewParsed.files[0]?.metadata.type).toBe("new");
+  });
+
+  it("forwards custom syntax themes from SapCodeThemeProvider to FileDiff", () => {
+    const fileDiff = partialFileDiff("zcl_takt.clas.abap");
+    const observedThemes: Array<unknown> = [];
+    const SpyFileDiff = ((props: { options?: { theme?: unknown } }) => {
+      observedThemes.push(props.options?.theme);
+      return <div data-testid="spy-diff" />;
+    }) as unknown as typeof FileDiff;
+
+    renderToStaticMarkup(
+      <SapCodeThemeProvider value={{ light: "t3-syntax-light-takt", dark: "t3-syntax-dark-takt" }}>
+        <SapDiffCodeView
+          FileDiffComponent={SpyFileDiff}
+          expandContext={false}
+          files={[{ fileDiff, path: "zcl_takt.clas.abap" }]}
+          hiddenPaths={new Set()}
+          layout="unified"
+          lineNumbers
+          onRendered={() => {}}
+          requiredPaths={["zcl_takt.clas.abap"]}
+          wrap={false}
+        />
+      </SapCodeThemeProvider>,
+    );
+
+    expect(observedThemes).toEqual([
+      { light: "t3-syntax-light-takt", dark: "t3-syntax-dark-takt" },
+    ]);
   });
 });

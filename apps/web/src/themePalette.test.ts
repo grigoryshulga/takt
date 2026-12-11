@@ -1,12 +1,16 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  getAppliedThemeSyntax,
   getThemeColorsForMode,
+  getThemeDefinition,
   getThemeModes,
   getCustomThemes,
   getStoredCustomThemeCollection,
   invalidateCustomThemes,
   installCustomTheme,
+  isKnownThemePreference,
+  isReservedThemeId,
   parseThemeFile,
   removeCustomTheme,
   replaceCustomThemeCollection,
@@ -14,6 +18,8 @@ import {
   resolveThemeAppearance,
   serializeThemeFile,
   T3_CHAT_THEME,
+  TAKT_CLASSIC_THEME,
+  THEME_COLOR_ROLES,
   updateCustomTheme,
   CUSTOM_THEMES_STORAGE_KEY,
   createVividThemeColors,
@@ -334,5 +340,92 @@ describe("theme files", () => {
 
     vi.unstubAllGlobals();
     invalidateCustomThemes();
+  });
+
+  it("registers Takt Classic with complete WCAG-compliant light/dark palettes and syntax", () => {
+    expect(isReservedThemeId("takt-classic")).toBe(true);
+    expect(isKnownThemePreference("takt-classic")).toBe(true);
+    expect(getThemeDefinition("takt-classic")).toBe(TAKT_CLASSIC_THEME);
+    expect(getThemeModes(TAKT_CLASSIC_THEME)).toEqual(["light", "dark"]);
+    expect(resolveThemeAppearance("takt-classic", true, true)).toBe("dark");
+    expect(resolveThemeAppearance("takt-classic", false, true)).toBe("light");
+    expect(resolveDesktopTheme("takt-classic", true)).toBe("system");
+
+    for (const mode of ["light", "dark"] as const) {
+      const colors = getThemeColorsForMode(TAKT_CLASSIC_THEME, mode);
+      expect(colors).not.toBeNull();
+      expect(Object.keys(colors!).toSorted()).toEqual([...THEME_COLOR_ROLES].toSorted());
+
+      for (const role of THEME_COLOR_ROLES) {
+        expect(toCanonicalThemeColor(colors![role]), `${mode}.${role}`).not.toBeNull();
+      }
+
+      expect(contrastRatio(colors!.text, colors!.canvas)).toBeGreaterThanOrEqual(7);
+      expect(contrastRatio(colors!.textMuted, colors!.canvas)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(colors!.mutedForeground, colors!.muted)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(colors!.placeholder, colors!.surfaceRaised)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(colors!.accentForeground, colors!.accent)).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(colors!.accentSurfaceForeground, colors!.accentSurface),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(colors!.messageActionForeground, colors!.messageAction),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(colors!.messageActionForeground, colors!.messageActionHover),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(colors!.messageForeground, colors!.messageSurface),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(colors!.secondaryForeground, colors!.secondary)).toBeGreaterThanOrEqual(
+        4.5,
+      );
+      expect(contrastRatio(colors!.errorForeground, colors!.errorSurface)).toBeGreaterThanOrEqual(
+        4.5,
+      );
+      expect(
+        contrastRatio(colors!.warningForeground, colors!.warningSurface),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(colors!.updateForeground, colors!.updateSurface)).toBeGreaterThanOrEqual(
+        4.5,
+      );
+      expect(contrastRatio(colors!.sidebarForeground, colors!.sidebar)).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(colors!.sidebarMutedForeground, colors!.sidebarRowActive),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(colors!.searchMatchForeground, colors!.searchMatchBackground),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(colors!.searchMatchActiveForeground, colors!.searchMatchActiveBackground),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(colors!.codeForeground, colors!.codeBackground)).toBeGreaterThanOrEqual(
+        7,
+      );
+      expect(
+        contrastRatio(colors!.terminalForeground, colors!.terminalBackground),
+      ).toBeGreaterThanOrEqual(7);
+      expect(
+        contrastRatio(colors!.terminalCursor, colors!.terminalBackground),
+      ).toBeGreaterThanOrEqual(4.5);
+
+      const syntax = TAKT_CLASSIC_THEME.syntax?.[mode];
+      expect(syntax).toBeDefined();
+      for (const [token, style] of Object.entries(syntax!)) {
+        if (!style.color) continue;
+        expect(
+          contrastRatio(style.color, colors!.codeBackground),
+          `${mode} syntax.${token} on codeBackground`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+
+    expect(asHex(TAKT_CLASSIC_THEME.colors.canvas)).toBe("#ecebe7");
+    expect(asHex(TAKT_CLASSIC_THEME.colors.accent)).toBe("#ad7600");
+    expect(asHex(TAKT_CLASSIC_THEME.colors.terminalBackground)).toBe("#161614");
+    expect(asHex(TAKT_CLASSIC_THEME.variants!.dark!.canvas)).toBe("#101313");
+    expect(asHex(TAKT_CLASSIC_THEME.variants!.dark!.accent)).toBe("#238f83");
+    expect(asHex(TAKT_CLASSIC_THEME.variants!.dark!.terminalBackground)).toBe("#0b0e0e");
+    expect(getAppliedThemeSyntax("light")).toBeUndefined();
   });
 });
