@@ -11832,7 +11832,7 @@
   "8b883c038d6b98a6": "Det gick inte att avvisa datorn",
   "d87189f4efe88d9a": "Försök igen om en stund.",
   "cd54512f1e4f9f95": "Datorer som väntar på att ansluta",
-  "9a136a0c0e7a7550": [
+  "9cc5f7fb0e3291f0": [
     "Rapporterat: ",
     {
       "i": 1,
@@ -16131,14 +16131,13 @@
   "e1fcc4b74faaae02": "Ta bort kortkommando…",
   "efa55bbb1d3aa45e": "Granska ändringar",
   "3e02b74615e20d82": "Manuell konfiguration",
-  "976027f26917fb26": [
+  "c504571942dd839a": [
     "Stäng av inspelning i Takt för att stoppa den. Ta bort kortkommandot från ",
     {
       "i": 1,
       "v": "v"
     },
-    " ",
-    "för att frigöra tangenterna."
+    " för att frigöra tangenterna."
   ],
   "4bf700ad94c0c486": "Jag har lagt till kortkommandot",
   "cfbbe439fd61d6dd": "ChatGPT-konto att ansluta",

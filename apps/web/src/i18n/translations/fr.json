@@ -11960,7 +11960,7 @@
   "8b883c038d6b98a6": "Impossible de refuser la machine",
   "d87189f4efe88d9a": "Réessayez dans un instant.",
   "cd54512f1e4f9f95": "Machines en attente d'ajout",
-  "9a136a0c0e7a7550": [
+  "9cc5f7fb0e3291f0": [
     "Indiqué : ",
     {
       "i": 1,
@@ -16294,14 +16294,13 @@
   "e1fcc4b74faaae02": "Supprimer le raccourci…",
   "efa55bbb1d3aa45e": "Vérifier les modifications",
   "3e02b74615e20d82": "Configuration manuelle",
-  "976027f26917fb26": [
+  "c504571942dd839a": [
     "Désactivez la capture dans Takt pour l’arrêter. Supprimez le raccourci de ",
     {
       "i": 1,
       "v": "v"
     },
-    " ",
-    "pour libérer les touches."
+    " pour libérer les touches."
   ],
   "4bf700ad94c0c486": "J’ai ajouté le raccourci",
   "cfbbe439fd61d6dd": "Compte ChatGPT à connecter",

@@ -11916,7 +11916,7 @@
   "8b883c038d6b98a6": "Não foi possível rejeitar a máquina",
   "d87189f4efe88d9a": "Tente novamente em instantes.",
   "cd54512f1e4f9f95": "Máquinas aguardando entrada",
-  "9a136a0c0e7a7550": [
+  "9cc5f7fb0e3291f0": [
     "Informado: ",
     {
       "i": 1,
@@ -16249,14 +16249,13 @@
   "e1fcc4b74faaae02": "Remover atalho…",
   "efa55bbb1d3aa45e": "Revisar alterações",
   "3e02b74615e20d82": "Configuração manual",
-  "976027f26917fb26": [
+  "c504571942dd839a": [
     "Desative a captura no Takt para pará-la. Remova o atalho de ",
     {
       "i": 1,
       "v": "v"
     },
-    " ",
-    "para liberar as teclas."
+    " para liberar as teclas."
   ],
   "4bf700ad94c0c486": "Já adicionei o atalho",
   "cfbbe439fd61d6dd": "Conta do ChatGPT a conectar",

@@ -11694,7 +11694,7 @@
   "8b883c038d6b98a6": "Could not reject machine",
   "d87189f4efe88d9a": "Try again in a moment.",
   "cd54512f1e4f9f95": "Machines waiting to join",
-  "9a136a0c0e7a7550": [
+  "9cc5f7fb0e3291f0": [
     "Reported: ",
     {
       "i": 1,
@@ -11705,8 +11705,7 @@
       "i": 2,
       "v": "v"
     },
-    ", Takt",
-    " ",
+    ", Takt ",
     {
       "i": 3,
       "v": "v"
@@ -16021,14 +16020,13 @@
   "e1fcc4b74faaae02": "Remove shortcut…",
   "efa55bbb1d3aa45e": "Review changes",
   "3e02b74615e20d82": "Manual setup",
-  "976027f26917fb26": [
+  "c504571942dd839a": [
     "Turn capture off in Takt to stop it. Remove the shortcut from ",
     {
       "i": 1,
       "v": "v"
     },
-    " ",
-    "to free up the keys."
+    " to free up the keys."
   ],
   "4bf700ad94c0c486": "I've added the shortcut",
   "cfbbe439fd61d6dd": "ChatGPT account to connect",

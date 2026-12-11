@@ -12933,7 +12933,7 @@
   "8b883c038d6b98a6": "Nie udało się odrzucić komputera",
   "d87189f4efe88d9a": "Spróbuj ponownie za chwilę.",
   "cd54512f1e4f9f95": "Komputery czekające na dołączenie",
-  "9a136a0c0e7a7550": [
+  "9cc5f7fb0e3291f0": [
     "Zgłoszone: ",
     {
       "i": 1,
@@ -17590,14 +17590,13 @@
   "e1fcc4b74faaae02": "Usuń skrót…",
   "efa55bbb1d3aa45e": "Przejrzyj zmiany",
   "3e02b74615e20d82": "Konfiguracja ręczna",
-  "976027f26917fb26": [
+  "c504571942dd839a": [
     "Wyłącz przechwytywanie w Takt, aby to zatrzymać. Usuń skrót z ",
     {
       "i": 1,
       "v": "v"
     },
-    " ",
-    "aby zwolnić klawisze."
+    " aby zwolnić klawisze."
   ],
   "4bf700ad94c0c486": "Dodałem skrót",
   "cfbbe439fd61d6dd": "Konto ChatGPT do połączenia",
