@@ -1,20 +1,16 @@
 {
-  "eb8939d7f18bd058": "O T3 Code não conseguiu iniciar",
+  "1bfa9072b50ddaf0": "O Takt não conseguiu iniciar",
   "eb7a98801da6a8d7": "Este T3 home não está disponível",
   "0d4569fb5cff90e0": "Verificando se há uma versão mais recente…",
   "be924a534cb8ecc5": ["A versão ", ["version"], " está disponível. Ela pode conter uma correção."],
   "72dea87608e4858d": ["Atualizar para ", ["version"]],
-  "f5d6ce2d99bfd656": [
-    "Baixando ",
-    ["version"],
-    ". O T3 Code reinicia quando o download terminar."
-  ],
-  "0bd4046617777107": [
+  "5049962605634180": ["Baixando ", ["version"], ". O Takt reinicia quando o download terminar."],
+  "77112a7f2699dcc7": [
     "Baixando ",
     ["version"],
     " (",
     ["percent"],
-    "%). O T3 Code reinicia quando o download terminar."
+    "%). O Takt reinicia quando o download terminar."
   ],
   "bf2b26aeee1552f1": [
     "A versão ",
@@ -24,60 +20,60 @@
   "518893f91e445430": ["Baixar ", ["version"]],
   "60372d4553a730fd": "Obtenha outra versão na página de versões.",
   "c53bda742e62e95f": "Abrir versões",
-  "d9798df2bfdb7606": "A política gerenciada da sua organização impediu o T3 Code de iniciar. Envie os detalhes abaixo para o administrador de TI.",
-  "c92718b6fe31d19d": "O T3 Code não pôde iniciar",
+  "ae2b3e1f8dbd4c18": "A política gerenciada da sua organização impediu o Takt de iniciar. Envie os detalhes abaixo para o administrador de TI.",
+  "8ea6fad43b2497f9": "O Takt não pôde iniciar",
   "2a1bb6d6e945a5e9": "Copiar detalhes",
   "36376190a4b2e0fa": "Sair",
   "8ac85f6f6b935f15": "O servidor não gerou saída.",
-  "c7854618856ecd2f": [
+  "f5b8298460e21dbb": [
     "Versão ",
     ["version"],
-    ". O T3 Code tenta novamente em segundo plano. Logs: ",
+    ". O Takt tenta novamente em segundo plano. Logs: ",
     ["logDir"]
   ],
   "4f12f349194f1c68": "O backend do WSL continua indisponível",
   "1f0546c43b56fda7": "O T3 Code vai usar o backend do Windows nesta execução e tentar o WSL de novo na próxima vez que o app iniciar.",
   "1d2cdba7f33a334f": "O backend do WSL não pôde iniciar",
   "c3833e8fb4e7d79b": "Usando o backend do Windows para que o T3 Code possa abrir. Reative o backend do WSL em Configurações > Compartilhamento e acesso quando a distro do WSL for corrigida.",
-  "f2fcf18e12c0e62e": "Outro servidor do T3 Code, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare esse servidor ou tente `t3 update`. Se o inicializador mais antigo não conseguir atualizar, execute `t3 service uninstall` e, se quiser, reinstale com `t3 service install` a partir de uma CLI atual. Use `npx t3@latest` se o `t3` estiver ausente ou desatualizado e passe `--base-dir` com o T3 home do serviço em cada comando. Depois, reabra o T3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução.",
-  "f8a451b31416092a": [
-    "O serviço em segundo plano do T3 Code está usando este T3 home (PID ",
+  "1f9d03aee6bcf51c": "Outro servidor do Takt, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare esse servidor ou tente `t3 update`. Se o inicializador mais antigo não conseguir atualizar, execute `t3 service uninstall` e, se quiser, reinstale com `t3 service install` a partir de uma CLI atual. Use `npx t3@latest` se o `t3` estiver ausente ou desatualizado e passe `--base-dir` com o T3 home do serviço em cada comando. Depois, reabra o Takt. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução.",
+  "203db6f30a99e89b": [
+    "O serviço em segundo plano do Takt está usando este T3 home (PID ",
     ["pid"],
     ", porta ",
     ["port"],
     ", versão ",
     ["version"],
-    "). Pare-o com `t3 service uninstall`, passando `--base-dir` com este T3 home, e reabra o T3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+    "). Pare-o com `t3 service uninstall`, passando `--base-dir` com este T3 home, e reabra o Takt. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
   ],
-  "d330689bf4d09b3c": [
-    "O serviço em segundo plano do T3 Code está usando este T3 home (PID ",
+  "99f10d6eb31b7961": [
+    "O serviço em segundo plano do Takt está usando este T3 home (PID ",
     ["pid"],
     ", porta ",
     ["port"],
-    "). Pare-o com `t3 service uninstall`, passando `--base-dir` com este T3 home, e reabra o T3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+    "). Pare-o com `t3 service uninstall`, passando `--base-dir` com este T3 home, e reabra o Takt. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
   ],
-  "57a607f86f2e172e": [
-    "Outro servidor do T3 Code (por exemplo, `t3 serve` ou um iniciado por SSH) está usando este T3 home (PID ",
+  "3ffe09738551ac53": [
+    "Outro servidor do Takt (por exemplo, `t3 serve` ou um iniciado por SSH) está usando este T3 home (PID ",
     ["pid"],
     ", porta ",
     ["port"],
     ", versão ",
     ["version"],
-    "). Se um app do T3 Code em outra máquina o iniciou por SSH, esse app o reinicia: remova ou desconecte esse ambiente SSH lá ou feche esse app. Depois, pare o servidor e reabra o T3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+    "). Se um app do Takt em outra máquina o iniciou por SSH, esse app o reinicia: remova ou desconecte esse ambiente SSH lá ou feche esse app. Depois, pare o servidor e reabra o Takt. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
   ],
-  "ced465c680b76749": [
-    "Outro servidor do T3 Code (por exemplo, `t3 serve` ou um iniciado por SSH) está usando este T3 home (PID ",
+  "72c1edb8e1a96699": [
+    "Outro servidor do Takt (por exemplo, `t3 serve` ou um iniciado por SSH) está usando este T3 home (PID ",
     ["pid"],
     ", porta ",
     ["port"],
-    "). Se um app do T3 Code em outra máquina o iniciou por SSH, esse app o reinicia: remova ou desconecte esse ambiente SSH lá ou feche esse app. Depois, pare o servidor e reabra o T3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+    "). Se um app do Takt em outra máquina o iniciou por SSH, esse app o reinicia: remova ou desconecte esse ambiente SSH lá ou feche esse app. Depois, pare o servidor e reabra o Takt. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
   ],
   "90ccaf218f2b1927": "Configurar Gravação de Tela",
   "bec9cd92b8557fb9": "Configurar Acessibilidade",
   "b4083a48aa3b4572": "Configurar Acesso Total ao Disco",
   "399c67c8d01fcfa7": "Fechar o assistente de permissões",
-  "66f4021184b218f3": "↑ Arraste o T3 Code para a lista acima",
-  "0ba0dfc92fae4ea6": "Arraste o T3 Code para os Ajustes do Sistema ou clique para mostrar no Finder",
+  "039a9c665f479958": "↑ Arraste o Takt para a lista acima",
+  "47cac2a583406e1b": "Arraste o Takt para os Ajustes do Sistema ou clique para mostrar no Finder",
   "8930286b4c6e67d8": "Nenhuma autoridade confiável emitiu este certificado.",
   "fafa28a9a0c86ad8": "Este certificado não é para este endereço.",
   "534feb3050ddeb82": "Este certificado expirou ou ainda não é válido.",
@@ -116,20 +112,20 @@
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Estável",
   "401d077e95c45668": "Você está atualizado!",
-  "8fad8b3d58041567": ["O T3 Code ", ["version"], " é a versão mais recente disponível."],
+  "5f263d47cffe507a": ["O Takt ", ["version"], " é a versão mais recente disponível."],
   "bc180ba81f137d59": "Atualização disponível",
-  "a26766a65f6111e3": "Há uma nova versão do T3 Code disponível.",
-  "e63b9fa18a099b0c": ["O T3 Code ", ["version"], " está disponível."],
-  "ea99dc48faea2f7d": ["Você está usando o T3 Code ", ["version"], "."],
+  "ff25217e707f4a91": "Há uma nova versão do Takt disponível.",
+  "48bc7118ea161bb8": ["O Takt ", ["version"], " está disponível."],
+  "2c235df6293a552b": ["Você está usando o Takt ", ["version"], "."],
   "716c7a6c7bba40ad": "Baixar",
   "e821adbeb7085e2f": "Depois",
   "6b1b0f96f8c91702": "Baixando atualização",
-  "c9d7dc5db1cde9e3": "Uma nova versão do T3 Code já está sendo baixada.",
-  "5145d26d268fab9c": ["O T3 Code ", ["version"], " já está sendo baixado."],
+  "daec905033027948": "Uma nova versão do Takt já está sendo baixada.",
+  "958256924c771aab": ["O Takt ", ["version"], " já está sendo baixado."],
   "e53efea34895f488": "Atualização pronta",
-  "5565c71b971fc3dd": "Uma nova versão do T3 Code está pronta para instalar.",
-  "302750b9666e25e9": ["O T3 Code ", ["version"], " está pronto para instalar."],
-  "20e91b9d22c2f46f": "O T3 Code será reiniciado para instalá-la. As tarefas em execução serão interrompidas.",
+  "3809cb742cf1aab4": "Uma nova versão do Takt está pronta para instalar.",
+  "bcd36210cae26c84": ["O Takt ", ["version"], " está pronto para instalar."],
+  "bf8a8257e57a5ec6": "O Takt será reiniciado para instalá-la. As tarefas em execução serão interrompidas.",
   "2a756fa33474e953": "Reiniciar",
   "ff98238d55935e08": "Falha ao verificar atualizações",
   "fd5639b545281ae6": "Não foi possível verificar atualizações.",

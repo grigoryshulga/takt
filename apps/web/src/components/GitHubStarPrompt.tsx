@@ -39,6 +39,8 @@ const DISMISSED_KEY = "t3code:github-star-prompt:dismissed";
 const REPOSITORY = "pingdotgg/t3code";
 const PROMPTS_BEFORE_ASKING = 5;
 const IDLE_MS = 30_000;
+// Upstream T3 Code GitHub star prompts are disabled in the Takt fork.
+const isGitHubStarPromptEnabled = () => false;
 // User-driven actions (send, navigate, type, scroll) start with one of these; touch fires pointerdown.
 const ACTIVITY_EVENTS = ["pointerdown", "keydown", "wheel", "focus"] as const;
 
@@ -149,6 +151,7 @@ function dismiss(): void {
 
 /** Keeps a dismissal from any tab, client, or server in sync with the others while the app runs. */
 export function startGitHubStarPromptSync(): () => void {
+  if (!isGitHubStarPromptEnabled()) return () => {};
   const unsubscribes = [
     appAtomRegistry.subscribe(starPromptServersAtom, syncDismissal),
     subscribeClientSettings(syncDismissal),
@@ -181,7 +184,7 @@ function showStarPrompt(environmentId: EnvironmentId) {
       toastManager.update(id, {
         type: "success",
         title: m(msg("Thanks for the star!")),
-        description: m(msg("It really helps T3 Code grow.")),
+        description: m(msg("It really helps Takt grow.")),
         timeout: 5_000,
         actionProps: undefined,
         data: {},
@@ -198,7 +201,7 @@ function showStarPrompt(environmentId: EnvironmentId) {
     });
   };
   const id = toastManager.add({
-    title: m(msg("Enjoying T3 Code?")),
+    title: m(msg("Enjoying Takt?")),
     description: m(msg("Give us a star on GitHub to let us know!")),
     timeout: 0,
     onClose: () => {
@@ -290,6 +293,7 @@ async function starRepository(environmentId: EnvironmentId) {
  * or once the environment's GitHub account starred the repo.
  */
 export async function recordPromptSent(environmentId: EnvironmentId): Promise<void> {
+  if (!isGitHubStarPromptEnabled()) return;
   if (shownThisSession || promptCheckInFlight || isDismissedAnywhere()) return;
   try {
     const sent = (getLocalStorageItem(SENT_KEY, Schema.Number) ?? 0) + 1;
