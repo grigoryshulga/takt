@@ -480,3 +480,49 @@ NodeTest.test("check-seam-budget.mjs excludes files in EXEMPT_UPSTREAM_FILES wit
   NodeAssert.equal(report.exemptFiles[0].path, "t3.json");
   NodeAssert.ok(report.exemptFiles[0].reason.length > 0);
 });
+
+NodeTest.test("check-seam-budget.mjs enforces RED_ZONE_LINE_ALLOWANCE upper bound", () => {
+  const root = temporaryDirectory();
+  initRepo(root);
+  write(root, "apps/web/vite.config.ts", 'const baseName = "T3 Code";\nexport default baseName;\n');
+  commitAll(root, "add vite.config.ts at base");
+  git(root, ["tag", "-f", "v0.1.14"]);
+  git(root, ["checkout", "-b", "feat/red-zone-allowance"]);
+  write(root, "apps/web/vite.config.ts", 'const baseName = "Takt";\nexport default baseName;\n');
+  commitAll(root, "single-line brand replacement within allowance");
+
+  const allowed = run(root, NodeProcess.execPath, [
+    NodePath.join(root, "scripts", "sap-ade", "check-seam-budget.mjs"),
+    "--base",
+    "v0.1.14",
+    "--json",
+  ]);
+  NodeAssert.equal(allowed.status, 0, allowed.stderr);
+  const allowedReport = parseJson(allowed.stdout);
+  NodeAssert.equal(allowedReport.ok, true);
+  NodeAssert.equal(allowedReport.redZoneViolations.length, 0);
+
+  write(
+    root,
+    "apps/web/vite.config.ts",
+    'const baseName = "Takt";\nconst extra = 1;\nexport default baseName;\n',
+  );
+  commitAll(root, "exceed red-zone line allowance");
+
+  const exceeded = run(
+    root,
+    NodeProcess.execPath,
+    [
+      NodePath.join(root, "scripts", "sap-ade", "check-seam-budget.mjs"),
+      "--base",
+      "v0.1.14",
+      "--json",
+    ],
+    { expectFailure: true },
+  );
+  NodeAssert.equal(exceeded.status, 1);
+  const exceededReport = parseJson(exceeded.stdout);
+  NodeAssert.equal(exceededReport.ok, false);
+  NodeAssert.equal(exceededReport.redZoneViolations.length, 1);
+  NodeAssert.equal(exceededReport.redZoneViolations[0].path, "apps/web/vite.config.ts");
+});

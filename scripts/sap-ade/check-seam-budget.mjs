@@ -4,8 +4,10 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeProcess from "node:process";
 import {
   EXEMPT_UPSTREAM_FILES,
+  EXEMPT_UPSTREAM_PREFIXES,
   GENERATED_FILES,
   RED_ZONE,
+  RED_ZONE_LINE_ALLOWANCE,
   UPSTREAM_LINE_BUDGET,
 } from "./seam-budget-config.mjs";
 
@@ -67,16 +69,33 @@ const generatedFiles = [];
 const exemptFiles = [];
 const redZoneViolations = [];
 
+const resolveExemptReason = (filePath) => {
+  const exact = EXEMPT_UPSTREAM_FILES.get(filePath);
+  if (exact !== undefined) return exact;
+  for (const [prefix, reason] of EXEMPT_UPSTREAM_PREFIXES) {
+    if (filePath.startsWith(prefix)) return reason;
+  }
+  return undefined;
+};
+
 for (const file of files) {
   if (GENERATED_FILES.has(file.path)) {
     generatedFiles.push(file);
     continue;
   }
   if (RED_ZONE.has(file.path)) {
-    redZoneViolations.push(file);
+    const allowance = RED_ZONE_LINE_ALLOWANCE.get(file.path);
+    if (allowance !== undefined && file.added + file.deleted <= allowance.maxLines) {
+      exemptFiles.push({
+        ...file,
+        reason: `${allowance.reason} (red-zone allowance <= ${allowance.maxLines} lines)`,
+      });
+    } else {
+      redZoneViolations.push(file);
+    }
     continue;
   }
-  const exemptReason = EXEMPT_UPSTREAM_FILES.get(file.path);
+  const exemptReason = resolveExemptReason(file.path);
   if (exemptReason !== undefined) {
     exemptFiles.push({ ...file, reason: exemptReason });
     continue;

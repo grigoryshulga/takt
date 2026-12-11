@@ -1,6 +1,6 @@
-# Порядок работы с репозиторием (`t3code-sap-ade`)
+# Порядок работы с репозиторием (`takt`)
 
-Единые правила разработки, ревью и интеграции изменений в форке `gl.sdvor.com/sap-agent-tools/t3code-sap-ade`.
+Единые правила разработки, ревью и интеграции изменений в форке `gl.sdvor.com/sap-agent-tools/takt`.
 
 См. также:
 
@@ -11,7 +11,7 @@
 ## 1. Главные принципы
 
 1. **Рабочий язык — русский.** Задачи в GitLab Issues, заголовки и описания MR, релизные ноты (`docs/sap-ade/releases/<X.Y.Z>.md`), `CHANGELOG.md` и документация форка (`docs/sap-ade/`) ведутся **на русском языке**. Префиксы Conventional Commits (`feat(sap-ade):`, `fix(sap-ade-ui):`), идентификаторы кода, команды и технические маркеры парсеров (`<summary>Full changelog</summary>`) остаются на английском.
-2. **Трекер задач — GitLab Issues.** Все задачи, баги, фичи и планы ведутся в [GitLab Issues проекта](https://gl.sdvor.com/sap-agent-tools/t3code-sap-ade/-/issues) (не в GitHub Issues и не в сторонних документах).
+2. **Трекер задач — GitLab Issues.** Все задачи, баги, фичи и планы ведутся в [GitLab Issues проекта](https://gl.sdvor.com/sap-agent-tools/takt/-/issues) (не в GitHub Issues и не в сторонних документах).
 3. **Только через Merge Request.** Ветка `sap-ade/main` защищена — прямые push в неё запрещены. Любые изменения (фичи, фиксы, документация, релизные коммиты, синхронизация ядра/upstream) попадают в `sap-ade/main` исключительно через MR в корпоративном GitLab.
 4. **Один MR — одна задача.** Не смешивайте функциональные изменения с релизным коммитом, обновлением upstream или вендорингом `@sap-ade/core`.
 5. **Релиз — отдельный коммит и отдельный MR.** Подготовка релиза (`CHANGELOG.md` + `docs/sap-ade/releases/<X.Y.Z>.md`) оформляется отдельным MR `release/sap-ade-v<X.Y.Z>-t3.<upstream>` с коммитом `chore(release): ...`, после слияния которого ставится тег на `sap-ade/main`.
@@ -19,7 +19,7 @@
 
 ## 2. Ведение задач (GitLab Issues)
 
-- **Источник задач:** `gl.sdvor.com/sap-agent-tools/t3code-sap-ade/-/issues` (`glab issue list`, `glab issue create`, `glab issue view <id>`).
+- **Источник задач:** `gl.sdvor.com/sap-agent-tools/takt/-/issues` (`glab issue list`, `glab issue create`, `glab issue view <id>`).
 - **Шаблоны задач:** [`.gitlab/issue_templates/Bug.md`](../../.gitlab/issue_templates/Bug.md) и [`.gitlab/issue_templates/Feature.md`](../../.gitlab/issue_templates/Feature.md).
 - **Связь с ветками и MR:**
   - Для задачи `#<id>` желательно указывать номер в ветке (`feat/12-short-slug`, `fix/15-scroll-bug`).

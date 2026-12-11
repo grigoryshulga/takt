@@ -29,14 +29,14 @@ flowchart LR
 
 ### Ключевые параметры контура
 
-| Параметр               | Значение                                                                                   |
-| ---------------------- | ------------------------------------------------------------------------------------------ |
-| GitLab-проект          | `gl.sdvor.com/sap-agent-tools/t3code-sap-ade` (`project_id = 3991`)                        |
-| Видимость проекта      | `visibility: internal`, `package_registry_access_level: public` (только чтение GPR в VPN)  |
-| Rolling URL фида       | `https://gl.sdvor.com/api/v4/projects/3991/packages/generic/t3code-sap-ade/latest`         |
-| Архив релизов в GPR    | `https://gl.sdvor.com/api/v4/projects/3991/packages/generic/t3code-sap-ade/<release-tag>/` |
-| Поддерживаемые форматы | Linux: `T3-Code-x64.AppImage`, `T3-Code-<ver>-x64.deb`; Windows: `T3-Code-<ver>-x64.exe`   |
-| Флаг `sap_ade`         | Включён по умолчанию (`packages/shared/src/FeatureFlags.ts`), отключается `sap_ade=0`      |
+| Параметр               | Значение                                                                                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GitLab-проект          | `gl.sdvor.com/sap-agent-tools/takt` (`project_id = 3991`)                                                                                               |
+| Видимость проекта      | `visibility: internal`, `package_registry_access_level: public` (только чтение GPR в VPN)                                                               |
+| Rolling URL фида       | `https://gl.sdvor.com/api/v4/projects/3991/packages/generic/t3code-sap-ade/latest` (имя пакета сохранено для совместимости автообновления `<= v0.12.1`) |
+| Архив релизов в GPR    | `https://gl.sdvor.com/api/v4/projects/3991/packages/generic/t3code-sap-ade/<release-tag>/`                                                              |
+| Поддерживаемые форматы | Linux: `T3-Code-x64.AppImage`, `T3-Code-<ver>-x64.deb`; Windows: `T3-Code-<ver>-x64.exe`                                                                |
+| Флаг `sap_ade`         | Включён по умолчанию (`packages/shared/src/FeatureFlags.ts`), отключается `sap_ade=0`                                                                   |
 
 > Почему GitLab Generic Package Registry, а не GitLab Pages: на `gl.sdvor.com` домен `*.glp.sdvor.com` не прописан в корпоративном DNS, тогда как `gl.sdvor.com` с `package_registry_access_level: public` отдаёт файлы по HTTPS внутри VPN без статических токенов на машинах пользователей (при закрытом `internal`-репозитории).
 
@@ -158,7 +158,7 @@ node scripts/sap-ade/release.mjs tag --version 0.5.0
 node scripts/sap-ade/release.mjs sync --tag sap-ade-v0.5.0-t3.0.1.14 --wait
 ```
 
-Альтернатива без локальной машины: если в GitLab CI/CD Variables задан masked `GH_TOKEN` (read-only к `grigoryshulga/t3code-sap-ade`), достаточно нажать Play на ручной джобе `sap-ade:sync-github-release` в пайплайне тега.
+Альтернатива без локальной машины: если в GitLab CI/CD Variables задан masked `GH_TOKEN` (read-only к `grigoryshulga/takt`), достаточно нажать Play на ручной джобе `sap-ade:sync-github-release` в пайплайне тега.
 
 Что делает синк:
 
@@ -173,7 +173,7 @@ node scripts/sap-ade/release.mjs sync --tag sap-ade-v0.5.0-t3.0.1.14 --wait
 Запустите экшен **`SAP ADE: Release Status`** (`node scripts/sap-ade/release.mjs status`) и убедитесь, что:
 
 - `latest-linux.yml` и `latest.yml` отдают нужную версию `v0.5.0` и `releaseNotes=yes`;
-- на странице `https://gl.sdvor.com/sap-agent-tools/t3code-sap-ade/-/releases` отображается новый релиз с патчнотами и ссылками.
+- на странице `https://gl.sdvor.com/sap-agent-tools/takt/-/releases` отображается новый релиз с патчнотами и ссылками.
 
 ## 6. Откат проблемного релиза
 

@@ -13,9 +13,10 @@ const REPO_ROOT = NodePath.resolve(NodeURL.fileURLToPath(new URL("../..", import
 
 export const DEFAULT_GITLAB_API_URL = "https://gl.sdvor.com/api/v4";
 export const DEFAULT_GITLAB_PROJECT_ID = "3991";
+// Keep the generic package name `t3code-sap-ade` so installed <= v0.12.1 clients auto-update seamlessly to Takt v0.13.0+.
 export const DEFAULT_PACKAGE_NAME = "t3code-sap-ade";
 export const DEFAULT_FEED_CHANNEL = "latest";
-export const DEFAULT_GITHUB_REPO = "grigoryshulga/t3code-sap-ade";
+export const DEFAULT_GITHUB_REPO = "grigoryshulga/takt";
 
 const FEED_MANIFEST_FILES = new Set([
   "latest.yml",

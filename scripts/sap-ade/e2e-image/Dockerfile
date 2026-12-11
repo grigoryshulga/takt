@@ -1,4 +1,4 @@
-# Prebaked CI image for `sap-ade:e2e` in t3code-sap-ade.
+# Prebaked CI image for `sap-ade:e2e` in takt (formerly t3code-sap-ade).
 # Eliminates per-job `apt-get` (`playwright-core install-deps chromium`),
 # Chromium headless shell download, and `npm install pnpm` on GitLab fleeting runners.
 #
@@ -30,7 +30,7 @@ RUN set -eux; \
 
 LABEL org.opencontainers.image.title="t3code-sap-ade-e2e" \
       org.opencontainers.image.description="Prebaked Node 26 + pnpm + Playwright Chromium headless shell image for SAP ADE E2E CI" \
-      org.opencontainers.image.source="https://github.com/grigoryshulga/t3code-sap-ade" \
+      org.opencontainers.image.source="https://github.com/grigoryshulga/takt" \
       sap.ade.node_image="${NODE_IMAGE}" \
       sap.ade.pnpm_version="${PNPM_VERSION}" \
       sap.ade.playwright_version="${PLAYWRIGHT_VERSION}"

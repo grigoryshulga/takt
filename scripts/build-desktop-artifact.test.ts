@@ -434,7 +434,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ConfigProvider.layer(
           ConfigProvider.fromEnv({
             env: {
-              GITHUB_REPOSITORY: "grigoryshulga/t3code-sap-ade",
+              GITHUB_REPOSITORY: "grigoryshulga/takt",
               T3CODE_DESKTOP_UPDATE_URL:
                 "https://gl.sdvor.com/api/v4/projects/3991/packages/generic/t3code-sap-ade/latest/",
             },

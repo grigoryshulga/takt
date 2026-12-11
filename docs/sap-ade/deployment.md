@@ -21,14 +21,14 @@ flowchart LR
   end
 
   subgraph Corporate["Корпоративный GitLab gl.sdvor.com/sap-agent-tools"]
-    Core["sap-ade-core<br/>@sap-ade/core + embedded Go sidecar + bin/"]
-    Fork["t3code-sap-ade<br/>origin / sap-ade/main"]
-    Plugin["sap-ade-orca-plugin<br/>Orca host adapter"]
-    Toolkit["sap-workflow-toolkit<br/>13 skills + ABAP 7.02 formatter + abaplint"]
+    Core["takt-core<br/>@sap-ade/core + embedded Go sidecar + bin/"]
+    Fork["takt<br/>origin / sap-ade/main"]
+    Plugin["takt-orca-plugin<br/>Orca host adapter"]
+    Toolkit["takt-skills<br/>ABAP skills + ABAP 7.02 formatter + abaplint"]
   end
 
   subgraph MirrorGroup["GitHub (multi-OS CI)"]
-    Mirror["github.com/grigoryshulga/t3code-sap-ade<br/>PRIVATE mirror"]
+    Mirror["github.com/grigoryshulga/takt<br/>PRIVATE mirror"]
   end
 
   subgraph Machine["Рабочая машина"]
@@ -44,18 +44,18 @@ flowchart LR
 
 ## 1. Карта размещения репозиториев и артефактов
 
-| Роль                         | URL                                                                    | Remote                    | Ветка / теги                                                          |
-| ---------------------------- | ---------------------------------------------------------------------- | ------------------------- | --------------------------------------------------------------------- |
-| Основной форк T3 Code        | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/t3code-sap-ade.git`       | `origin`                  | `sap-ade/main`, теги `sap-ade-v*` + базовый upstream-тег `v0.1.14`    |
-| Upstream T3 Code             | `https://github.com/pingdotgg/t3code.git`                              | `upstream` (только fetch) | релизные теги `v0.1.X` (`push` отключён: `DISABLED`)                  |
-| Ядро + встроенный Go-sidecar | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/sap-ade-core.git`         | отдельный checkout        | `main`, теги `v*` (`src/`, `sidecar/`, `bin/`)                        |
-| Orca-плагин                  | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/sap-ade-orca-plugin.git`  | отдельный checkout        | `master`, адаптер для Orca                                            |
-| Скиллы, форматтер и линтер   | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/sap-workflow-toolkit.git` | отдельный checkout        | `main`, теги `v*` (13 skills, `abap_formatter`, `abaplint` v702)      |
-| Приватное зеркало GitHub     | `git@github.com:grigoryshulga/t3code-sap-ade.git` (PRIVATE)            | `github`                  | `sap-ade/main`, `v0.1.14` (только ради Linux/macOS/Windows CI-сборок) |
+| Роль                         | URL                                                                | Remote                    | Ветка / теги                                                          |
+| ---------------------------- | ------------------------------------------------------------------ | ------------------------- | --------------------------------------------------------------------- |
+| Основной форк T3 Code (Takt) | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/takt.git`             | `origin`                  | `sap-ade/main`, теги `sap-ade-v*` + базовый upstream-тег `v0.1.15`    |
+| Upstream T3 Code             | `https://github.com/pingdotgg/t3code.git`                          | `upstream` (только fetch) | релизные теги `v0.1.X` (`push` отключён: `DISABLED`)                  |
+| Ядро + встроенный Go-sidecar | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/takt-core.git`        | отдельный checkout        | `main`, теги `v*` (`src/`, `sidecar/`, `bin/`)                        |
+| Orca-плагин                  | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/takt-orca-plugin.git` | отдельный checkout        | `master`, адаптер для Orca                                            |
+| Скиллы, форматтер и линтер   | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/takt-skills.git`      | отдельный checkout        | `main`, теги `v*` (MCP-скиллы, `abap_formatter`, `abaplint` v702)     |
+| Приватное зеркало GitHub     | `git@github.com:grigoryshulga/takt.git` (PRIVATE)                  | `github`                  | `sap-ade/main`, `v0.1.15` (только ради Linux/macOS/Windows CI-сборок) |
 
 Ключевые факты:
 
-- `origin` указывает на `gl.sdvor.com/sap-agent-tools/t3code-sap-ade`, `github` — на приватное зеркало `github.com/grigoryshulga/t3code-sap-ade`, а push в `upstream` отключён (`git remote set-url --push upstream DISABLED`).
+- `origin` указывает на `gl.sdvor.com/sap-agent-tools/takt`, `github` — на приватное зеркало `github.com/grigoryshulga/takt`, а push в `upstream` отключён (`git remote set-url --push upstream DISABLED`).
 - Базовый upstream-тег для seam-budget — `v0.1.14` (он же `SAP_ADE_BASE_TAG`).
   CI обязан иметь этот тег в истории, иначе `check-seam-budget.mjs` падает.
 - Схема релизных тегов: `sap-ade-v<sap>-t3-<upstream>`, например
@@ -98,7 +98,7 @@ node scripts/sap-ade/sync-core.mjs --source ../sap-ade-core --check
   - собственные иконка (`T3 + SAP`) и имена лаунчеров — не официальный брендинг
     T3 Code;
   - при любой публикации — полный ребрендинг и заметная пометка «unofficial».
-- `repository.url` в `packages/sap-ade-{core,t3-adapter,ui}/package.json` указывает на `https://gl.sdvor.com/sap-agent-tools/t3code-sap-ade`.
+- `repository.url` в `packages/sap-ade-{core,t3-adapter,ui}/package.json` указывает на `https://gl.sdvor.com/sap-agent-tools/takt`.
 
 ## 3. Сборка Go-sidecar в `sap-ade-core` и синхронизация ядра
 
@@ -137,8 +137,8 @@ ssh -T -p 1251 git@gl.sdvor.com
 ### Шаг 1. Создать репозиторий и настроить remotes
 
 ```sh
-# создать проект sap-agent-tools/t3code-sap-ade в gl.sdvor.com (UI или glab)
-git remote add origin ssh://git@gl.sdvor.com:1251/sap-agent-tools/t3code-sap-ade.git
+# создать проект sap-agent-tools/takt в gl.sdvor.com (UI или glab)
+git remote add origin ssh://git@gl.sdvor.com:1251/sap-agent-tools/takt.git
 git remote set-url --push upstream DISABLED
 
 git push -u origin sap-ade/main
@@ -166,8 +166,8 @@ git push origin v0.1.14   # обязателен для seam-budget gate
 Нужно только для matrix-сборок GitHub Actions под macOS/Windows.
 
 ```sh
-gh repo create grigoryshulga/t3code-sap-ade --private
-git remote add github git@github.com:grigoryshulga/t3code-sap-ade.git
+gh repo create grigoryshulga/takt --private
+git remote add github git@github.com:grigoryshulga/takt.git
 git push github sap-ade/main
 git push github v0.1.14
 ```
