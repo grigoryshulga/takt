@@ -14,6 +14,7 @@ import { SapDiffCodeView, createDiffRenderTracker } from "./SapDiffCodeView";
 import { SapDiffFileSidebar } from "./SapDiffFileSidebar";
 import { SapDiffPane } from "./SapDiffPane";
 import { SapDiffToolbar, expandContextUnavailableMessage } from "./SapDiffToolbar";
+import { parseDiffPayload } from "./useDiffProvenance";
 import {
   buildDiffCommentAnchor,
   extractDiffLineQuote,
@@ -1059,5 +1060,144 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
     // Ensure the outer wrapper itself does not carry data-surface-subheader.
     expect(toolbarHtml.startsWith("<div class=")).toBe(true);
     expect(toolbarHtml.slice(0, toolbarHtml.indexOf(">"))).not.toContain("data-surface-subheader");
+  });
+
+  it("Issue #41 Item 5: parseDiffPayload hydrates modified/added/deleted/renamed files with sources (including a/b prefix & case normalization) and reconstructs single-hunk new/deleted files without sources", () => {
+    const modOld =
+      Array.from({ length: 20 }, (_, i) =>
+        i === 11 ? "  lv_old = 1." : `  lv_line_${i + 1} = ${i + 1}.`,
+      ).join("\n") + "\n";
+    const modNew =
+      Array.from({ length: 20 }, (_, i) =>
+        i === 11 ? "  lv_new = 2." : `  lv_line_${i + 1} = ${i + 1}.`,
+      ).join("\n") + "\n";
+
+    const multiStatusPatch = [
+      "diff --git a/src/zcl_mod.clas.abap b/src/zcl_mod.clas.abap",
+      "--- a/src/zcl_mod.clas.abap",
+      "+++ b/src/zcl_mod.clas.abap",
+      "@@ -11,3 +11,3 @@",
+      "   lv_line_11 = 11.",
+      "-  lv_old = 1.",
+      "+  lv_new = 2.",
+      "   lv_line_13 = 13.",
+      "diff --git a/src/zcl_added.clas.abap b/src/zcl_added.clas.abap",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/src/zcl_added.clas.abap",
+      "@@ -0,0 +1,2 @@",
+      "+CLASS zcl_added DEFINITION PUBLIC.",
+      "+ENDCLASS.",
+      "diff --git a/src/zcl_deleted.clas.abap b/src/zcl_deleted.clas.abap",
+      "deleted file mode 100644",
+      "--- a/src/zcl_deleted.clas.abap",
+      "+++ /dev/null",
+      "@@ -1,2 +0,0 @@",
+      "-CLASS zcl_deleted DEFINITION PUBLIC.",
+      "-ENDCLASS.",
+      "diff --git a/src/zcl_old_name.clas.abap b/src/zcl_new_name.clas.abap",
+      "similarity index 100%",
+      "rename from src/zcl_old_name.clas.abap",
+      "rename to src/zcl_new_name.clas.abap",
+      "",
+    ].join("\n");
+
+    const docMeta: DiffDocumentMetadata = {
+      files: [
+        { added: 1, deleted: 1, path: "a/src\\zcl_mod.clas.abap", status: "modified" },
+        { added: 2, deleted: 0, path: "b/src/zcl_added.clas.abap", status: "added" },
+        { added: 0, deleted: 2, path: "./src/zcl_deleted.clas.abap", status: "deleted" },
+        { added: 0, deleted: 0, path: "src/zcl_new_name.clas.abap", status: "renamed" },
+      ],
+      version: 1,
+      warnings: [],
+    };
+
+    const hydrated = parseDiffPayload({
+      ...docMeta,
+      rawText: writeDiffDocument(docMeta, multiStatusPatch, [
+        ["b/SRC\\ZCL_MOD.CLAS.ABAP", modOld, modNew],
+        ["a/src/zcl_added.clas.abap", "", "CLASS zcl_added DEFINITION PUBLIC.\nENDCLASS.\n"],
+        ["./src/zcl_deleted.clas.abap", "CLASS zcl_deleted DEFINITION PUBLIC.\nENDCLASS.\n", ""],
+        ["a/src/zcl_old_name.clas.abap", "SAME\n", "SAME\n"],
+      ]),
+    });
+
+    expect(hydrated.files).toHaveLength(4);
+    expect(hydrated.files.every((file) => file.metadata.isPartial === false)).toBe(true);
+    expect(hydrated.files[0]?.metadata.additionLines).toHaveLength(20);
+    expect(hydrated.files[0]?.metadata.deletionLines).toHaveLength(20);
+
+    // Belt-and-suspenders fallback: single-hunk new & deleted files without sources still become isPartial: false.
+    const noSourcesNewDelPatch = [
+      "diff --git a/src/zcl_brand_new.clas.abap b/src/zcl_brand_new.clas.abap",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/src/zcl_brand_new.clas.abap",
+      "@@ -0,0 +1,3 @@",
+      "+CLASS zcl_brand_new DEFINITION PUBLIC.",
+      "+  PUBLIC SECTION.",
+      "+ENDCLASS.",
+      "diff --git a/src/zcl_removed.clas.abap b/src/zcl_removed.clas.abap",
+      "deleted file mode 100644",
+      "--- a/src/zcl_removed.clas.abap",
+      "+++ /dev/null",
+      "@@ -1,2 +0,0 @@",
+      "-REPORT zcl_removed.",
+      "-WRITE / 'BYE'.",
+      "diff --git a/src/zcl_partial_mod.clas.abap b/src/zcl_partial_mod.clas.abap",
+      "--- a/src/zcl_partial_mod.clas.abap",
+      "+++ b/src/zcl_partial_mod.clas.abap",
+      "@@ -10,2 +10,2 @@",
+      "-  lv_old = 1.",
+      "+  lv_new = 2.",
+      "   RETURN.",
+      "",
+    ].join("\n");
+
+    const noSourcesMeta: DiffDocumentMetadata = {
+      files: [
+        { added: 3, deleted: 0, path: "src/zcl_brand_new.clas.abap", status: "added" },
+        { added: 0, deleted: 2, path: "src/zcl_removed.clas.abap", status: "deleted" },
+        { added: 1, deleted: 1, path: "src/zcl_partial_mod.clas.abap", status: "modified" },
+      ],
+      version: 1,
+      warnings: [],
+    };
+
+    const reconstructed = parseDiffPayload({
+      ...noSourcesMeta,
+      rawText: writeDiffDocument(noSourcesMeta, noSourcesNewDelPatch),
+    });
+
+    expect(reconstructed.files).toHaveLength(3);
+    expect(reconstructed.files[0]?.metadata.isPartial).toBe(false);
+    expect(reconstructed.files[0]?.metadata.type).toBe("new");
+    expect(reconstructed.files[1]?.metadata.isPartial).toBe(false);
+    expect(reconstructed.files[1]?.metadata.type).toBe("deleted");
+    // Partial modified file without sources stays partial to avoid falsely claiming full context.
+    expect(reconstructed.files[2]?.metadata.isPartial).toBe(true);
+
+    // Also handles a plain unified new-file patch without `diff --git` or `new file mode`.
+    const plainNewPatch = [
+      "--- /dev/null",
+      "+++ b/src/zcl_new_nomode.clas.abap",
+      "@@ -0,0 +1,2 @@",
+      "+REPORT zcl_new_nomode.",
+      "+WRITE / 'OK'.",
+      "",
+    ].join("\n");
+    const plainNewMeta: DiffDocumentMetadata = {
+      files: [{ added: 2, deleted: 0, path: "src/zcl_new_nomode.clas.abap", status: "added" }],
+      version: 1,
+      warnings: [],
+    };
+    const plainNewParsed = parseDiffPayload({
+      ...plainNewMeta,
+      rawText: writeDiffDocument(plainNewMeta, plainNewPatch),
+    });
+    expect(plainNewParsed.files).toHaveLength(1);
+    expect(plainNewParsed.files[0]?.metadata.isPartial).toBe(false);
+    expect(plainNewParsed.files[0]?.metadata.type).toBe("new");
   });
 });
