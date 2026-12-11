@@ -138,7 +138,7 @@ function useSapSendChatMessage(threadRef: ScopedThreadRef): (text: string) => Pr
       notifySap({
         title: "Не удалось отправить сообщение в тред",
         body: "Текст сохранён в поле ввода чата.",
-        tone: "warning",
+        tone: "error",
       });
       return false;
     }
@@ -466,7 +466,7 @@ export function SapNewThreadRoutePage(props: { readonly search?: SapNewThreadRou
       notifySap({
         title: "SAP ADE",
         body: "Не найден проект для создания треда.",
-        tone: "warning",
+        tone: "error",
       });
       return;
     }

@@ -38,6 +38,7 @@ vi.mock("../threadNotifications", () => ({
 }));
 
 import { useRightPanelStore } from "../rightPanelStore";
+import { notifySap } from "../sapAde";
 import { createSapNotificationPresenter } from "./sapNotifications";
 
 describe("createSapNotificationPresenter", () => {
@@ -258,5 +259,81 @@ describe("createSapNotificationPresenter", () => {
       params: { environmentId: envId, threadId },
     });
     expect(useSapStore.getState().byWorkspaceId["ws-bg"]?.worktreeTab).toBe("pending");
+  });
+
+  it("Issue #41: suppresses focused info, success, and non-approval warning toasts while keeping error and approval warning toasts", () => {
+    Object.defineProperty(globalThis, "document", {
+      value: { visibilityState: "visible", hasFocus: () => true },
+      configurable: true,
+    });
+
+    const presenter = createSapNotificationPresenter(registry, router);
+    presenter.present({
+      environmentId: envId,
+      workspaceId: "ws-bg",
+      worktreePath: "/worktrees/sap-bg",
+      title: "SAP ADE",
+      body: "Информационное событие",
+      tone: "info",
+    });
+    presenter.present({
+      environmentId: envId,
+      workspaceId: "ws-bg",
+      worktreePath: "/worktrees/sap-bg",
+      title: "SAP ADE · Публикация",
+      body: "Публикация завершена",
+      tone: "success",
+      kind: "approval",
+    });
+    presenter.present({
+      environmentId: envId,
+      workspaceId: "ws-bg",
+      worktreePath: "/worktrees/sap-bg",
+      title: "SAP ADE",
+      body: "Общее предупреждение",
+      tone: "warning",
+      kind: "general",
+    });
+    expect(toastAddMock).not.toHaveBeenCalled();
+
+    presenter.present({
+      environmentId: envId,
+      workspaceId: "ws-bg",
+      worktreePath: "/worktrees/sap-bg",
+      title: "SAP ADE",
+      body: "Ошибка активации в SAP",
+      tone: "error",
+      kind: "general",
+    });
+    expect(toastAddMock).toHaveBeenCalledTimes(1);
+    expect(toastAddMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "SAP ADE",
+        description: "Ошибка активации в SAP",
+        type: "error",
+      }),
+    );
+  });
+});
+
+describe("notifySap", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("suppresses info, success, warning, and omitted tones and emits toast ONLY for error", () => {
+    notifySap({ title: "Info", body: "ignored", tone: "info" });
+    notifySap({ title: "Success", body: "ignored", tone: "success" });
+    notifySap({ title: "Warning", body: "ignored", tone: "warning" });
+    notifySap({ title: "Default", body: "ignored" });
+    expect(toastAddMock).not.toHaveBeenCalled();
+
+    notifySap({ title: "Действие не выполнено", body: "SAP 500", tone: "error" });
+    expect(toastAddMock).toHaveBeenCalledTimes(1);
+    expect(toastAddMock).toHaveBeenCalledWith({
+      title: "Действие не выполнено",
+      description: "SAP 500",
+      type: "error",
+    });
   });
 });

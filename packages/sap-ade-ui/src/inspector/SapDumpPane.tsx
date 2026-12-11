@@ -280,15 +280,11 @@ export function SapDumpPane({
     if (!agentMarkdown || sendingToAgent) return;
     if (!nav.sendChatMessage) {
       nav.insertChatReference(agentMarkdown);
-      nav.notify?.({ title: "Дамп ST22 вставлен в поле ввода", tone: "info" });
       return;
     }
     setSendingToAgent(true);
     try {
-      const sent = await Promise.resolve(nav.sendChatMessage(agentMarkdown));
-      if (sent) {
-        nav.notify?.({ title: "Дамп ST22 отправлен агенту", tone: "success" });
-      }
+      await Promise.resolve(nav.sendChatMessage(agentMarkdown));
     } finally {
       setSendingToAgent(false);
     }
@@ -297,7 +293,6 @@ export function SapDumpPane({
   const handleInsertToComposer = () => {
     if (!agentMarkdown) return;
     nav.insertChatReference(agentMarkdown);
-    nav.notify?.({ title: "Дамп ST22 вставлен в поле ввода", tone: "info" });
   };
 
   const handleCopyMarkdown = async () => {

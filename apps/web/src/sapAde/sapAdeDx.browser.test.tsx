@@ -2451,9 +2451,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       expect(arg.input.message.text).toContain("Исправь расчёт немедленно");
       expect(arg.input.message.text).toContain("zcl_order.clas.abap:3");
       expect(screen.container.querySelector('[data-slot="sap-diff-comments-bar"]')).toBeNull();
-      expect(testState.notifyMock).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "Замечания отправлены агенту", tone: "success" }),
-      );
+      expect(testState.notifyMock).not.toHaveBeenCalled();
     });
   });
 
@@ -2652,6 +2650,53 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     });
     expect(dumpRow.textContent).toContain("CX_SY_ZERODIVIDE");
     expect(dumpRow.textContent).toContain("ZCL_ORDER");
+
+    // 1b. Issue #41: defaults to all users ("Все пользователи"), omits user param, and toggles "Все" / "Мои"
+    expect(dumpListCalls[0]?.user).toBeUndefined();
+    const userFilterInput = screen.container.querySelector<HTMLInputElement>(
+      'input[aria-label="Фильтр по пользователю"]',
+    )!;
+    expect(userFilterInput.placeholder).toBe("Все пользователи");
+    expect(userFilterInput.value).toBe("");
+    const toggleButtons = Array.from(
+      screen.container.querySelectorAll<HTMLButtonElement>(
+        '[data-slot="sap-dumps-user-toggle"] button',
+      ),
+    );
+    const allUsersBtn = toggleButtons.find((btn) => btn.textContent?.trim() === "Все")!;
+    const myUsersBtn = toggleButtons.find((btn) => btn.textContent?.trim() === "Мои")!;
+    expect(allUsersBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(myUsersBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(myUsersBtn.getAttribute("aria-label")).toContain("GSHULGA");
+
+    await userEvent.click(myUsersBtn);
+    await vi.waitFor(() => {
+      expect(userFilterInput.value).toBe("GSHULGA");
+      expect(myUsersBtn.getAttribute("aria-pressed")).toBe("true");
+      expect(allUsersBtn.getAttribute("aria-pressed")).toBe("false");
+      expect(dumpListCalls.at(-1)?.user).toBe("GSHULGA");
+    });
+
+    await userEvent.click(allUsersBtn);
+    await vi.waitFor(() => {
+      expect(userFilterInput.value).toBe("");
+      expect(allUsersBtn.getAttribute("aria-pressed")).toBe("true");
+      expect(myUsersBtn.getAttribute("aria-pressed")).toBe("false");
+      expect(dumpListCalls.at(-1)?.user).toBeUndefined();
+    });
+
+    // Entering "*" normalizes to empty (omits user param) on submit.
+    await userEvent.fill(userFilterInput, "*");
+    const searchDumpsBtn = Array.from(
+      screen.container.querySelectorAll<HTMLButtonElement>(
+        '[data-slot="sap-dumps-list-pane"] form button[type="submit"]',
+      ),
+    )[0]!;
+    await userEvent.click(searchDumpsBtn);
+    await vi.waitFor(() => {
+      expect(userFilterInput.value).toBe("");
+      expect(dumpListCalls.at(-1)?.user).toBeUndefined();
+    });
 
     // 2. Open detailed ST22 dump tab
     await userEvent.click(dumpRow);
@@ -3638,7 +3683,8 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         };
       }
       if (method === "sap.operations.diff") {
-        const planId = String(params?.id ?? "plan-deferred-39");
+        const record = (params ?? {}) as Record<string, unknown>;
+        const planId = String(record.id ?? "plan-deferred-39");
         return {
           ok: true,
           data: {
@@ -3650,7 +3696,8 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         };
       }
       if (method === "sap.diff.readSnapshot") {
-        const tok = String(params?.token ?? "tok-plan-deferred-39");
+        const record = (params ?? {}) as Record<string, unknown>;
+        const tok = String(record.token ?? "tok-plan-deferred-39");
         const planId = tok.startsWith("tok-") ? tok.slice(4) : "plan-deferred-39";
         return {
           ok: true,
@@ -3685,7 +3732,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         };
       }
       if (method === "sap.operations.prepareRemaining") {
-        prepareRemainingCalls.push(params ?? {});
+        prepareRemainingCalls.push((params ?? {}) as Record<string, unknown>);
         resumedCreated = true;
         return { ok: true, data: resumedBatchPlan };
       }
@@ -3736,7 +3783,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         expect(globalThis.localStorage.getItem("sap-ade:auto-notify-chat")).toBe("1");
       });
 
-      // Open Diff SAP for the deferred-upstream batch and verify banner + sidebar badge.
+      // Open Diff SAP for the deferred-upstream batch and verify bottom banner, unified default, collapsed sidebar, and sidebar badge.
       const reviewBtn = Array.from(screen.container.querySelectorAll("button")).find(
         (btn) => btn.textContent?.trim() === "Проверить",
       );
@@ -3744,12 +3791,28 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       await userEvent.click(reviewBtn!);
 
       await vi.waitFor(() => {
-        const banner = screen.container.querySelector('[data-slot="sap-diff-deferred-banner"]');
+        const approvalBar = screen.container.querySelector('[data-slot="sap-diff-approval-bar"]');
+        expect(approvalBar).not.toBeNull();
+        const banner = approvalBar!.querySelector('[data-slot="sap-diff-deferred-banner"]');
         expect(banner).not.toBeNull();
         expect(banner!.textContent).toContain("проверку синтаксиса и активацию последовательно");
-        const sidebarBadges = screen.container.querySelectorAll(
-          '[data-slot="sap-deferred-syntax-badge"]',
+        const unifiedBtn = Array.from(screen.container.querySelectorAll("button")).find(
+          (btn) => btn.textContent?.trim() === "Строкой",
         );
+        expect(unifiedBtn?.getAttribute("aria-pressed")).toBe("true");
+        expect(screen.container.querySelector('[data-slot="sap-diff-file-sidebar"]')).toBeNull();
+      });
+
+      const toggleSidebarBtn = screen.container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Показать дерево файлов"]',
+      );
+      expect(toggleSidebarBtn).not.toBeNull();
+      await userEvent.click(toggleSidebarBtn!);
+
+      await vi.waitFor(() => {
+        const sidebar = screen.container.querySelector('[data-slot="sap-diff-file-sidebar"]');
+        expect(sidebar).not.toBeNull();
+        const sidebarBadges = sidebar!.querySelectorAll('[data-slot="sap-deferred-syntax-badge"]');
         expect(sidebarBadges.length).toBeGreaterThan(0);
       });
 
@@ -3805,5 +3868,328 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       document.documentElement.classList.remove("dark");
       consoleErrorSpy.mockRestore();
     }
+  });
+
+  it("Issue #41 Item 5: enables 'Раскрыть контекст' and expands unchanged lines in Pending Diff, Confirmed publication Diff, and Summary object Diff", async () => {
+    const build30LineSource = (changedLine: string) =>
+      [
+        "CLASS zcl_context_demo DEFINITION PUBLIC.",
+        "  DATA lv_hidden_header TYPE string.",
+        "  DATA lv_line_03 TYPE i.",
+        "  DATA lv_line_04 TYPE i.",
+        "  DATA lv_line_05 TYPE i.",
+        "  DATA lv_line_06 TYPE i.",
+        "  DATA lv_line_07 TYPE i.",
+        "  DATA lv_line_08 TYPE i.",
+        "  DATA lv_line_09 TYPE i.",
+        "  DATA lv_line_10 TYPE i.",
+        "  DATA lv_line_11 TYPE i.",
+        "  DATA lv_line_12 TYPE i.",
+        "  DATA lv_line_13 TYPE i.",
+        "  DATA lv_line_14 TYPE i.",
+        changedLine,
+        "  DATA lv_line_16 TYPE i.",
+        "  DATA lv_line_17 TYPE i.",
+        "  DATA lv_line_18 TYPE i.",
+        "  DATA lv_line_19 TYPE i.",
+        "  DATA lv_line_20 TYPE i.",
+        "  DATA lv_line_21 TYPE i.",
+        "  DATA lv_line_22 TYPE i.",
+        "  DATA lv_line_23 TYPE i.",
+        "  DATA lv_line_24 TYPE i.",
+        "  DATA lv_line_25 TYPE i.",
+        "  DATA lv_line_26 TYPE i.",
+        "  DATA lv_line_27 TYPE i.",
+        "  DATA lv_line_28 TYPE i.",
+        "  DATA lv_hidden_footer TYPE string.",
+        "ENDCLASS.",
+      ].join("\n") + "\n";
+
+    const beforeSrc = build30LineSource("  DATA lv_amount TYPE i VALUE 10.");
+    const afterSrc = build30LineSource("  DATA lv_amount TYPE i VALUE 20.");
+    const contextPatch = [
+      "diff --git a/src/zcl_context_demo.clas.abap b/src/zcl_context_demo.clas.abap",
+      "--- a/src/zcl_context_demo.clas.abap",
+      "+++ b/src/zcl_context_demo.clas.abap",
+      "@@ -13,5 +13,5 @@",
+      "   DATA lv_line_13 TYPE i.",
+      "   DATA lv_line_14 TYPE i.",
+      "-  DATA lv_amount TYPE i VALUE 10.",
+      "+  DATA lv_amount TYPE i VALUE 20.",
+      "   DATA lv_line_16 TYPE i.",
+      "   DATA lv_line_17 TYPE i.",
+      "",
+    ].join("\n");
+
+    const buildHydratedRawText = (mode: "pending" | "confirmed" | "summary") => {
+      const header: Record<string, unknown> = {
+        version: 1,
+        workspaceId,
+        token: `tok-ctx-${mode}`,
+        reviewDigest,
+        target: { type: "CLAS", name: "ZCL_CONTEXT_DEMO" },
+        title: `CLAS ZCL_CONTEXT_DEMO (${mode})`,
+        files: [
+          {
+            added: 1,
+            deleted: 1,
+            object: { type: "CLAS", name: "ZCL_CONTEXT_DEMO" },
+            path: "src/zcl_context_demo.clas.abap",
+            status: "modified",
+          },
+        ],
+        warnings: [],
+        sources: [["b/src/zcl_context_demo.clas.abap", beforeSrc, afterSrc]],
+      };
+      if (mode !== "summary") {
+        header.approval = {
+          kind: "operation",
+          id: `plan-ctx-${mode}`,
+          systemLabel: "RD0/100",
+          transport: "RD0K900141",
+          canApprove: mode === "pending",
+          environmentTone: "dev",
+        };
+      }
+      return `${JSON.stringify(header, null, 2)}\n\n${contextPatch}`;
+    };
+
+    using _env = createDxTestEnv((method, params) => {
+      const record = (params ?? {}) as Record<string, unknown>;
+      if (method === "sap.context") {
+        return {
+          ok: true,
+          data: {
+            workspace: {
+              workspaceId,
+              profile: { id: "dev", label: "DEV", system: "RD0", client: "100" },
+              transports: ["RD0K900141"],
+            },
+            attachable: null,
+            canOperate: true,
+          },
+        };
+      }
+      if (method === "sap.operations.list") {
+        return {
+          ok: true,
+          data: [
+            {
+              id: "plan-ctx-pending",
+              name: "sap_write_source",
+              state: "pending",
+              summary: {
+                title: "CLAS ZCL_CONTEXT_DEMO",
+                target: { type: "CLAS", name: "ZCL_CONTEXT_DEMO" },
+                transport: "RD0K900141",
+              },
+            },
+          ],
+        };
+      }
+      if (method === "sap.publications.history") {
+        return {
+          ok: true,
+          data: {
+            workspaceId,
+            summary: {
+              objects: [
+                {
+                  objectType: "CLAS",
+                  objectName: "ZCL_CONTEXT_DEMO",
+                  methods: [],
+                  blocks: [],
+                  transports: ["RD0K900141"],
+                  lastOperation: "sap_write_source",
+                  localPath: "src/zcl_context_demo.clas.abap",
+                  updatedAt: "2026-12-11T08:01:00.000Z",
+                  publishCount: 1,
+                  hasLocalChanges: false,
+                  diffStats: { added: 1, deleted: 1, fileCount: 1 },
+                  cumulativeDiffAvailable: true,
+                  states: [
+                    {
+                      id: "baseline",
+                      kind: "baseline",
+                      stepNumber: 0,
+                      label: "Исходная версия",
+                      diffAvailable: false,
+                    },
+                    {
+                      id: "rev:1",
+                      kind: "publication",
+                      stepNumber: 1,
+                      label: "Публикация #1",
+                      operation: "sap_write_source",
+                      entryId: "plan-ctx-confirmed",
+                      timestamp: "2026-12-11T08:01:00.000Z",
+                      diffAvailable: true,
+                      diffStats: { added: 1, deleted: 1 },
+                    },
+                  ],
+                },
+              ],
+              transports: [{ transport: "RD0K900141", tasks: [], objectCount: 1 }],
+              markdown: "## Сводка\n- CLAS ZCL_CONTEXT_DEMO",
+            },
+            entries: [
+              {
+                id: "plan-ctx-confirmed",
+                kind: "single",
+                status: "published",
+                timestamp: "2026-12-11T08:01:00.000Z",
+                title: "CLAS ZCL_CONTEXT_DEMO",
+                description: "Публикация ZCL_CONTEXT_DEMO",
+                operation: "sap_write_source",
+                objectType: "CLAS",
+                objectName: "ZCL_CONTEXT_DEMO",
+                method: null,
+                blocks: [],
+                transport: "RD0K900141",
+                task: null,
+                localPath: "src/zcl_context_demo.clas.abap",
+                diffPlanId: "plan-ctx-confirmed",
+                diffAvailable: true,
+                diffStats: { added: 1, deleted: 1, fileCount: 1 },
+                errorCode: null,
+                errorMessage: null,
+                steps: [],
+              },
+            ],
+          },
+        };
+      }
+      if (method === "sap.operations.diff") {
+        const planId = String(record.id ?? "plan-ctx-pending");
+        const mode = planId.includes("confirmed") ? "confirmed" : "pending";
+        return {
+          ok: true,
+          data: {
+            canApprove: mode === "pending",
+            path: `${planId}.sap-review.diff`,
+            reviewDigest,
+            token: `tok-ctx-${mode}`,
+          },
+        };
+      }
+      if (method === "sap.publications.objectDiff") {
+        return {
+          ok: true,
+          data: {
+            path: "summary.sap-review.diff",
+            reviewDigest,
+            token: "tok-ctx-summary",
+          },
+        };
+      }
+      if (method === "sap.diff.readSnapshot") {
+        const tok = String(record.token ?? "tok-ctx-pending");
+        const mode = tok.includes("summary")
+          ? "summary"
+          : tok.includes("confirmed")
+            ? "confirmed"
+            : "pending";
+        return { ok: true, data: { rawText: buildHydratedRawText(mode) } };
+      }
+      if (method === "sap.diff.rendered") return { ok: true, data: { state: "confirmed" } };
+      return defaultRpcData(method);
+    });
+
+    await using screen = await render(
+      <SapRightPanelHost
+        environmentId={envId}
+        onOpenFile={() => {}}
+        projectId={projectId}
+        threadRef={threadRef}
+        visible
+        workspaceRoot="/repo/wt-sap"
+      />,
+    );
+
+    const assertExpandContextWorks = async () => {
+      const expandBtn = await vi.waitFor(() => {
+        const btn = screen.container.querySelector<HTMLButtonElement>(
+          'button[aria-label="Раскрыть контекст"]',
+        );
+        expect(btn).not.toBeNull();
+        expect(btn!.disabled).toBe(false);
+        return btn!;
+      });
+
+      await vi.waitFor(() => {
+        const root = screen.container.querySelector("#sap-diff-file-0 diffs-container")?.shadowRoot;
+        expect(root).toBeTruthy();
+        const text = root!.textContent ?? "";
+        expect(text).toContain("lv_amount");
+        expect(text).not.toContain("lv_hidden_header");
+        expect(text).not.toContain("lv_hidden_footer");
+      });
+
+      await userEvent.click(expandBtn);
+
+      await vi.waitFor(() => {
+        const collapseBtn = screen.container.querySelector<HTMLButtonElement>(
+          'button[aria-label="Свернуть неизменённые строки"]',
+        );
+        expect(collapseBtn).not.toBeNull();
+        expect(collapseBtn!.getAttribute("aria-pressed")).toBe("true");
+        const root = screen.container.querySelector("#sap-diff-file-0 diffs-container")?.shadowRoot;
+        const text = root?.textContent ?? "";
+        expect(text).toContain("lv_hidden_header");
+        expect(text).toContain("lv_hidden_footer");
+      });
+    };
+
+    // 1. Pending Diff (canApprove: true + sources)
+    const pendingReviewBtn = await vi.waitFor(() => {
+      const btn = Array.from(screen.container.querySelectorAll("button")).find(
+        (candidate) => candidate.textContent?.trim() === "Проверить",
+      );
+      expect(btn).toBeDefined();
+      return btn!;
+    });
+    await userEvent.click(pendingReviewBtn);
+    await assertExpandContextWorks();
+
+    // 2. Confirmed publication Diff (canApprove: false + sources)
+    useSapStore.getState().goBack(workspaceId);
+    const confirmedTab = Array.from(
+      screen.container.querySelectorAll('[aria-label="Разделы SAP"] [role="tab"]'),
+    ).find((el) => el.textContent?.includes("Подтверждённые")) as HTMLButtonElement;
+    await userEvent.click(confirmedTab);
+    const confirmedDiffBtn = await vi.waitFor(() => {
+      const entry = screen.container.querySelector('[data-slot="sap-publication-entry"]');
+      const btn = Array.from(entry?.querySelectorAll("button") ?? []).find(
+        (candidate) => candidate.textContent?.trim() === "Diff",
+      );
+      expect(btn).toBeDefined();
+      return btn!;
+    });
+    await userEvent.click(confirmedDiffBtn);
+    await assertExpandContextWorks();
+
+    // 3. Summary ("Сводка") object Diff (sources, no approval)
+    useSapStore.getState().goBack(workspaceId);
+    const summaryTab = Array.from(
+      screen.container.querySelectorAll('[aria-label="Разделы SAP"] [role="tab"]'),
+    ).find((el) => el.textContent?.includes("Сводка")) as HTMLButtonElement;
+    await userEvent.click(summaryTab);
+    const chainToggle = await vi.waitFor(() => {
+      const btn = screen.container.querySelector<HTMLButtonElement>(
+        '[data-slot="sap-object-chain-toggle"]',
+      );
+      expect(btn).not.toBeNull();
+      return btn!;
+    });
+    await userEvent.click(chainToggle);
+    const rev1StepBtn = await vi.waitFor(() => {
+      const btn = screen.container
+        .querySelector('[data-state-id="rev:1"]')
+        ?.querySelector<HTMLButtonElement>('[data-slot="sap-state-step-diff"]');
+      expect(btn).not.toBeNull();
+      return btn!;
+    });
+    await userEvent.click(rev1StepBtn);
+    await assertExpandContextWorks();
   });
 });

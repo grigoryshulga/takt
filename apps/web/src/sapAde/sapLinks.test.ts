@@ -830,8 +830,21 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
     await dispatchSapLink(parseSapUri("sap://table/MARA?profile=NONEXISTENT")!, ctx);
     expect(notify).toHaveBeenCalledWith(
       expect.objectContaining({
-        tone: "warning",
+        tone: "error",
         body: expect.stringContaining("NONEXISTENT"),
+      }),
+    );
+
+    const unavailableNotify = vi.fn();
+    await dispatchSapLink(parseSapUri("sap://table/MARA")!, {
+      ...ctx,
+      readConnection: () => null,
+      notify: unavailableNotify,
+    });
+    expect(unavailableNotify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tone: "error",
+        body: "Подключение к серверу SAP ADE недоступно.",
       }),
     );
   });

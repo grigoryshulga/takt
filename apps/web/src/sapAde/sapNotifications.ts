@@ -160,7 +160,10 @@ export function createSapNotificationPresenter(
     const focused = document.visibilityState === "visible" && document.hasFocus();
 
     if (focused) {
-      const suppressed = isApprovalNotification(input)
+      if (input.tone === "info" || input.tone === "success") return;
+      const approvalNotification = isApprovalNotification(input);
+      if (input.tone !== "error" && !approvalNotification) return;
+      const suppressed = approvalNotification
         ? isSapApprovalsOpenOnActiveRoute(router, input.environmentId, threadId, input.workspaceId)
         : isSapPanelOpenOnActiveRoute(router, input.environmentId, threadId);
       if (suppressed) return;

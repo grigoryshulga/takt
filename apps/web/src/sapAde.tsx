@@ -530,10 +530,11 @@ export function useResolvedSapDefaultEnvironment(): SapEnvironmentSelection {
 }
 
 export function notifySap(notification: SapUiNotification): void {
+  if (notification.tone !== "error") return;
   toastManager.add({
     title: notification.title,
     ...(notification.body === undefined ? {} : { description: notification.body }),
-    ...(notification.tone === undefined ? {} : { type: notification.tone }),
+    type: "error",
   });
 }
 

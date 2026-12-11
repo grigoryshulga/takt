@@ -107,7 +107,6 @@ function TableSession({
   workspaceId,
   workspace,
   client,
-  nav,
   document,
   hideTitle = false,
 }: TableSessionProps) {
@@ -209,14 +208,6 @@ function TableSession({
       setColumns(merged.columns);
       setLimit(requestedLimit);
       setSelected(null);
-      if (tooLargeHint(merged.snapshot)) {
-        const message = "Ответ SAP слишком велик. Ограничьте поля или строки выборки.";
-        if (nav.notify) {
-          nav.notify({ title: "Выборка ограничена", body: message, tone: "warning" });
-        } else {
-          setNotice(message);
-        }
-      }
     } catch (cause) {
       if (current.signal.aborted) return;
       setError(errorText(cause));
@@ -256,11 +247,7 @@ function TableSession({
   function keysOnly() {
     const keys = keyFieldNames(snapshot).slice(0, 8);
     if (keys.length === 0) {
-      if (nav.notify) {
-        nav.notify({ title: "Таблица SAP", body: "У таблицы нет ключевых полей.", tone: "info" });
-      } else {
-        setNotice("У таблицы нет ключевых полей.");
-      }
+      setNotice("У таблицы нет ключевых полей.");
       return;
     }
     setColumns(keys);

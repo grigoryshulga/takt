@@ -482,7 +482,7 @@ function ObjectHistoryWorkspace({
     readonly message: string;
   } | null>(null);
 
-  const [layout, setLayout] = useState<"split" | "unified">("split");
+  const [layout, setLayout] = useState<"split" | "unified">("unified");
   const [expandContext, setExpandContext] = useState(false);
   const [wrap, setWrap] = useState(false);
 
@@ -767,11 +767,7 @@ function ObjectHistoryWorkspace({
           const message = result.path
             ? `Версия сохранена в ${result.path}`
             : "Версия успешно выгружена.";
-          if (nav.notify) {
-            nav.notify({ title: "Выгрузка версии", body: message, tone: "success" });
-          } else {
-            setExportNotice({ tone: "success", message });
-          }
+          setExportNotice({ tone: "success", message });
         })
         .catch((cause: unknown) => {
           if (controller.signal.aborted) return;

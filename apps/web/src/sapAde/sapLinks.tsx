@@ -560,7 +560,7 @@ export async function dispatchSapLink(
     context.notify({
       title: "SAP ADE",
       body: "Подключение к серверу SAP ADE недоступно.",
-      tone: "warning",
+      tone: "error",
     });
     return;
   }
@@ -612,7 +612,7 @@ export async function dispatchSapLink(
       context.notify({
         title: "SAP ADE",
         body: resolvedProfile.message,
-        tone: "warning",
+        tone: "error",
       });
       return;
     }

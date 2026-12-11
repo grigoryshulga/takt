@@ -134,12 +134,96 @@ const doneMessages: Readonly<Record<"approve" | "reject", string>> = {
 
 export function normalizeDiffPath(path: string): string {
   return path
+    .trim()
     .replaceAll("\\", "/")
     .replace(/^(?:\.\/)+/u, "")
     .replace(/^\/+/u, "")
     .replace(/^[ab]\//u, "")
     .replace(/^(?:\.\/)+/u, "")
     .replace(/^\/+/u, "");
+}
+
+interface NormalizedDiffSourcePair {
+  readonly oldFile: { readonly contents: string; readonly name: string };
+  readonly newFile: { readonly contents: string; readonly name: string };
+}
+
+function hydrateDiffWithSource(
+  parsed: FileDiffMetadata,
+  source: NormalizedDiffSourcePair,
+): FileDiffMetadata {
+  if (!parsed.isPartial) return parsed;
+  try {
+    if (parsed.type === "change" || parsed.type === "rename-changed") {
+      const hydrated = hydratePartialDiff("merge", parsed, source);
+      if (!hydrated.isPartial) return hydrated;
+    } else if (parsed.type === "rename-pure") {
+      const hydrated = hydratePartialDiff("merge", parsed, {
+        oldFile: null,
+        newFile: source.newFile,
+      });
+      if (!hydrated.isPartial) return hydrated;
+    }
+  } catch {
+    // Fall through to full re-diff from the complete before/after sources.
+  }
+  return parseDiffFromFile(source.oldFile, source.newFile);
+}
+
+function collectHunkSideContents(
+  hunk: FileDiffMetadata["hunks"][number],
+  lines: readonly string[],
+  side: "addition" | "deletion",
+): string | null {
+  const parts: string[] = [];
+  for (const content of hunk.hunkContent) {
+    if (content.type === "context") {
+      const start = side === "addition" ? content.additionLineIndex : content.deletionLineIndex;
+      const end = start + content.lines;
+      if (start < 0 || end > lines.length) return null;
+      for (let i = start; i < end; i += 1) {
+        parts.push(lines[i]!);
+      }
+      continue;
+    }
+    const count = side === "addition" ? content.additions : content.deletions;
+    const oppositeCount = side === "addition" ? content.deletions : content.additions;
+    if (oppositeCount > 0) return null;
+    if (count === 0) continue;
+    const start = side === "addition" ? content.additionLineIndex : content.deletionLineIndex;
+    const end = start + count;
+    if (start < 0 || end > lines.length) return null;
+    for (let i = start; i < end; i += 1) {
+      parts.push(lines[i]!);
+    }
+  }
+  return parts.join("");
+}
+
+function reconstructWholeFileFromPartial(parsed: FileDiffMetadata): FileDiffMetadata | null {
+  if (!parsed.isPartial || parsed.hunks.length !== 1) return null;
+  const hunk = parsed.hunks[0]!;
+  const isWholeNew =
+    (parsed.type === "new" || (parsed.prevName === undefined && hunk.deletionCount === 0)) &&
+    hunk.deletionCount === 0 &&
+    hunk.deletionStart === 0 &&
+    hunk.additionStart === 1;
+  if (isWholeNew) {
+    const contents = collectHunkSideContents(hunk, parsed.additionLines, "addition");
+    if (contents === null) return null;
+    return parseDiffFromFile({ name: parsed.name, contents: "" }, { name: parsed.name, contents });
+  }
+  const isWholeDeleted =
+    (parsed.type === "deleted" || (parsed.prevName === undefined && hunk.additionCount === 0)) &&
+    hunk.additionCount === 0 &&
+    hunk.additionStart === 0 &&
+    hunk.deletionStart === 1;
+  if (isWholeDeleted) {
+    const contents = collectHunkSideContents(hunk, parsed.deletionLines, "deletion");
+    if (contents === null) return null;
+    return parseDiffFromFile({ name: parsed.name, contents }, { name: parsed.name, contents: "" });
+  }
+  return null;
 }
 
 function countHunkLines(metadata: FileDiffMetadata): { added: number; deleted: number } {
@@ -184,9 +268,20 @@ export function parseDiffPayload(payload: DiffSnapshotPayload): ParsedDiffPayloa
   const parsedFiles = parsePatchFiles(document.patch, { throwOnError: true }).flatMap(
     (patch) => patch.files,
   );
-  const normalizedFiles = parsedFiles.map((file) => {
+  const normalizedFiles: FileDiffMetadata[] = parsedFiles.map((file) => {
     const name = normalizeDiffPath(file.name);
-    return name === file.name ? file : { ...file, name };
+    const prevName = file.prevName ? normalizeDiffPath(file.prevName) : undefined;
+    if (name === file.name && prevName === file.prevName) return file;
+    const normalizedPrevName = prevName && prevName !== name ? prevName : undefined;
+    const normalizedType =
+      file.type === "rename-changed" && !normalizedPrevName ? "change" : file.type;
+    const { prevName: _droppedPrevName, ...rest } = file;
+    return {
+      ...rest,
+      name,
+      type: normalizedType,
+      ...(normalizedPrevName ? { prevName: normalizedPrevName } : {}),
+    };
   });
   const headerFiles =
     document.files.length > 0
@@ -199,37 +294,35 @@ export function parseDiffPayload(payload: DiffSnapshotPayload): ParsedDiffPayloa
   if (ordered.length !== normalizedFiles.length) {
     throw new Error("Имена файлов в файле .patch и в сводке различаются.");
   }
-  const sourcesByPath = new Map(
-    (document.sources ?? []).map(([path, before, after]) => {
-      const normalized = normalizeDiffPath(path);
-      return [
-        normalized,
-        {
-          newFile: { contents: after, name: normalized },
-          oldFile: { contents: before, name: normalized },
-        },
-      ];
-    }),
-  );
+  const rawSources = document.sources ?? payload.sources ?? [];
+  const sourcesByPath = new Map<string, NormalizedDiffSourcePair>();
+  const sourcesByLowerPath = new Map<string, NormalizedDiffSourcePair>();
+  for (const [path, before, after] of rawSources) {
+    const normalized = normalizeDiffPath(path);
+    const pair: NormalizedDiffSourcePair = {
+      newFile: { contents: after, name: normalized },
+      oldFile: { contents: before, name: normalized },
+    };
+    sourcesByPath.set(normalized, pair);
+    const lower = normalized.toLowerCase();
+    if (!sourcesByLowerPath.has(lower)) {
+      sourcesByLowerPath.set(lower, pair);
+    }
+  }
   const files = ordered.flatMap((entry) => {
-    const source = sourcesByPath.get(entry.path);
     const parsed = byPath.get(entry.path);
+    const prevPath = parsed?.prevName ? normalizeDiffPath(parsed.prevName) : undefined;
+    const source =
+      sourcesByPath.get(entry.path) ??
+      (prevPath ? sourcesByPath.get(prevPath) : undefined) ??
+      sourcesByLowerPath.get(entry.path.toLowerCase()) ??
+      (prevPath ? sourcesByLowerPath.get(prevPath.toLowerCase()) : undefined);
     if (parsed?.isPartial && source) {
-      if (parsed.type === "change" || parsed.type === "rename-changed") {
-        return [{ entry, metadata: hydratePartialDiff("merge", parsed, source) }];
-      }
-      if (parsed.type === "rename-pure") {
-        return [
-          {
-            entry,
-            metadata: hydratePartialDiff("merge", parsed, {
-              oldFile: null,
-              newFile: source.newFile,
-            }),
-          },
-        ];
-      }
-      return [{ entry, metadata: parseDiffFromFile(source.oldFile, source.newFile) }];
+      return [{ entry, metadata: hydrateDiffWithSource(parsed, source) }];
+    }
+    if (parsed?.isPartial) {
+      const reconstructed = reconstructWholeFileFromPartial(parsed);
+      if (reconstructed) return [{ entry, metadata: reconstructed }];
     }
     if (parsed) return [{ entry, metadata: parsed }];
     if (!source) return [];

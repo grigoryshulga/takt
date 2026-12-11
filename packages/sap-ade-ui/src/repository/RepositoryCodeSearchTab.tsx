@@ -285,20 +285,7 @@ export function RepositoryCodeSearchTab({
         },
       );
       if (controller.signal.aborted) return;
-      if (nav?.notify) {
-        const warnings = (outcome.warnings ?? []).join(" · ");
-        const body = [checkoutSummary(outcome), warnings].filter(Boolean).join(" ");
-        nav.notify({
-          title:
-            outcome.status === "ready"
-              ? `Выгрузка в worktree · ${group.objectName}`
-              : `Выгрузка недоступна · ${group.objectName}`,
-          body,
-          tone: outcome.status === "ready" ? "success" : "warning",
-        });
-      } else {
-        setCheckout({ objectName: group.objectName, outcome });
-      }
+      setCheckout({ objectName: group.objectName, outcome });
     } catch (cause) {
       if (controller.signal.aborted) return;
       const message = errorText(cause);

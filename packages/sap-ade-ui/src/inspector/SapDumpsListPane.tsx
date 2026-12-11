@@ -12,6 +12,8 @@ import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapInput } from "../core/ui/SapInput";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
+import { SapTooltip } from "../core/ui/SapTooltip";
+import { cn } from "../core/ui/cn";
 
 const UNSUPPORTED_DUMPS_RPC_PATTERN =
   /unknown sap ade rpc method|method not found|not_found|\b404\b/i;
@@ -33,6 +35,29 @@ export function sapDateToIso(raw: string | null | undefined): string {
 export function isoDateToSap(raw: string | null | undefined): string {
   const digits = normalizeSapDateKey(raw);
   return digits ?? normalizeSapDateKey(todayIsoDate()) ?? "";
+}
+
+export function normalizeDumpUserFilter(raw: string | null | undefined): string {
+  const normalized = (raw ?? "").trim().toUpperCase();
+  return normalized === "*" ? "" : normalized;
+}
+
+function formatDumpsEmptyDescription(filter: {
+  readonly date: string;
+  readonly program: string;
+  readonly user: string;
+}): string {
+  const dateLabel = formatDumpDateDisplay(filter.date);
+  if (filter.program && filter.user) {
+    return `За ${dateLabel} для ${filter.program} (пользователь ${filter.user}) дампов не найдено.`;
+  }
+  if (filter.program) {
+    return `За ${dateLabel} для ${filter.program} дампов не найдено.`;
+  }
+  if (filter.user) {
+    return `За ${dateLabel} для пользователя ${filter.user} дампов не найдено.`;
+  }
+  return `За ${dateLabel} дампов не найдено.`;
 }
 
 function isUnsupportedDumpsError(cause: unknown): boolean {
@@ -72,11 +97,11 @@ export function SapDumpsListPane({
 }: SapDumpsListPaneProps) {
   const [dateInput, setDateInput] = useState(() => sapDateToIso(initialDate));
   const [programInput, setProgramInput] = useState(initialProgram);
-  const [userInput, setUserInput] = useState(initialUser);
+  const [userInput, setUserInput] = useState(() => normalizeDumpUserFilter(initialUser));
   const [appliedFilter, setAppliedFilter] = useState(() => ({
     date: isoDateToSap(initialDate),
     program: initialProgram.trim().toUpperCase(),
-    user: initialUser.trim().toUpperCase(),
+    user: normalizeDumpUserFilter(initialUser),
   }));
   const [result, setResult] = useState<SapDumpsListResult | null>(null);
   const [loading, setLoading] = useState(true);
@@ -92,13 +117,14 @@ export function SapDumpsListPane({
       setLoading(true);
       setError("");
       try {
+        const normalizedUser = normalizeDumpUserFilter(filter.user);
         const response = await client.request(
           "sap.dumps.list",
           {
             workspaceId,
             ...(profileId ? { profileId } : {}),
             ...(filter.date ? { date: filter.date } : {}),
-            ...(filter.user ? { user: filter.user } : {}),
+            ...(normalizedUser ? { user: normalizedUser } : {}),
             ...(filter.program ? { program: filter.program } : {}),
             maxRows: 50,
           },
@@ -139,12 +165,27 @@ export function SapDumpsListPane({
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
+    const normalizedUser = normalizeDumpUserFilter(userInput);
+    if (normalizedUser !== userInput) {
+      setUserInput(normalizedUser);
+    }
     const nextFilter = {
       date: isoDateToSap(dateInput),
       program: programInput.trim().toUpperCase(),
-      user: userInput.trim().toUpperCase(),
+      user: normalizedUser,
     };
     setAppliedFilter(nextFilter);
+    setReloadNonce((n) => n + 1);
+  };
+
+  const applyUserFilter = (rawUser: string) => {
+    const normalizedUser = normalizeDumpUserFilter(rawUser);
+    setUserInput(normalizedUser);
+    setAppliedFilter({
+      date: isoDateToSap(dateInput),
+      program: programInput.trim().toUpperCase(),
+      user: normalizedUser,
+    });
     setReloadNonce((n) => n + 1);
   };
 
@@ -161,6 +202,9 @@ export function SapDumpsListPane({
   const effectiveProfile =
     result?.system && result?.client ? { system: result.system, client: result.client } : profile;
   const items = result?.available ? result.items : [];
+  const defaultUser = normalizeDumpUserFilter(result?.defaultUser);
+  const isAllUsers = appliedFilter.user === "";
+  const isMyUsers = Boolean(defaultUser) && appliedFilter.user === defaultUser;
   const unavailableMessage =
     result && !result.available
       ? result.error?.trim() || "Список дампов ST22 недоступен в текущей системе."
@@ -217,11 +261,49 @@ export function SapDumpsListPane({
           aria-label="Фильтр по пользователю"
           className="h-7 w-36 rounded-md font-mono text-xs sm:h-7"
           onChange={(event) => setUserInput(event.currentTarget.value)}
-          placeholder={
-            result?.defaultUser ? `Пользователь (${result.defaultUser})` : "Пользователь"
-          }
+          placeholder="Все пользователи"
           value={userInput}
         />
+        {defaultUser ? (
+          <div
+            aria-label="Быстрый фильтр по пользователю"
+            className="inline-flex h-7 shrink-0 items-center gap-0.5 rounded-md bg-input/40 p-0.5"
+            data-slot="sap-dumps-user-toggle"
+            role="group"
+          >
+            <button
+              aria-pressed={isAllUsers}
+              className={cn(
+                "inline-flex h-6 cursor-pointer items-center rounded-sm px-2 font-medium text-2xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                isAllUsers
+                  ? "bg-background text-foreground shadow-xs/10 dark:bg-input/72"
+                  : "text-muted-foreground hover:bg-background/55 hover:text-foreground dark:hover:bg-input/32",
+              )}
+              disabled={loading}
+              onClick={() => applyUserFilter("")}
+              type="button"
+            >
+              Все
+            </button>
+            <SapTooltip label={`Только мои дампы (${defaultUser})`}>
+              <button
+                aria-label={`Мои (${defaultUser})`}
+                aria-pressed={isMyUsers}
+                className={cn(
+                  "inline-flex h-6 cursor-pointer items-center rounded-sm px-2 font-medium text-2xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  isMyUsers
+                    ? "bg-background text-foreground shadow-xs/10 dark:bg-input/72"
+                    : "text-muted-foreground hover:bg-background/55 hover:text-foreground dark:hover:bg-input/32",
+                )}
+                disabled={loading}
+                onClick={() => applyUserFilter(defaultUser)}
+                type="button"
+              >
+                Мои
+              </button>
+            </SapTooltip>
+          </div>
+        ) : null}
         <SapButton disabled={loading} size="xs" type="submit" variant="outline">
           <SearchIcon aria-hidden className="size-3" />
           Найти
@@ -264,11 +346,7 @@ export function SapDumpsListPane({
         {!loading && !error && !unavailableMessage && items.length === 0 ? (
           <SapEmptyState
             compact
-            description={
-              appliedFilter.program
-                ? `За ${formatDumpDateDisplay(appliedFilter.date)} для ${appliedFilter.program} дампов не найдено.`
-                : `За ${formatDumpDateDisplay(appliedFilter.date)} дампов не найдено.`
-            }
+            description={formatDumpsEmptyDescription(appliedFilter)}
             title="Дампов ST22 нет"
           />
         ) : null}

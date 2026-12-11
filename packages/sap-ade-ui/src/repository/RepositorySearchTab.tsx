@@ -1102,20 +1102,7 @@ export function RepositorySearchTab({
         },
       );
       if (signal.aborted) return;
-      if (nav.notify) {
-        const warnings = (outcome.warnings ?? []).join(" · ");
-        const body = [checkoutSummary(outcome), warnings].filter(Boolean).join(" ");
-        nav.notify({
-          title:
-            outcome.status === "ready"
-              ? `Выгрузка в worktree · ${entry.name}`
-              : `Выгрузка недоступна · ${entry.name}`,
-          body,
-          tone: outcome.status === "ready" ? "success" : "warning",
-        });
-      } else {
-        setCheckoutResult({ objectName: entry.name, outcome });
-      }
+      setCheckoutResult({ objectName: entry.name, outcome });
     });
   };
 

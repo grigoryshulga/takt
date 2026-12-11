@@ -1073,23 +1073,32 @@ export async function startSapMockServer(
           const dumpDate = rawDate.length === 8 ? rawDate : "20261210";
           const rawTime = typeof toolArgs.time === "string" ? toolArgs.time.replace(/\D/g, "") : "";
           const dumpTime = rawTime.length === 6 ? rawTime : "101500";
-          const dumpUser =
-            typeof toolArgs.user === "string" && toolArgs.user.trim().length > 0
-              ? toolArgs.user.trim().toUpperCase()
-              : "DEVUSER";
+          const requestedUser =
+            typeof toolArgs.user === "string" ? toolArgs.user.trim().toUpperCase() : "";
+          const filterUser = requestedUser === "*" ? "" : requestedUser;
+          const dumpUser = filterUser || "DEVUSER";
 
           if (toolName === "list_dumps") {
+            const allDumps = [
+              {
+                date: dumpDate,
+                time: dumpTime,
+                user: "DEVUSER",
+                runtimeError: "OBJECTS_OBJREF_NOT_ASSIGNED",
+                exception: "CX_SY_REF_IS_INITIAL",
+                program: "ZCL_ORDER_SERVICE=============CP",
+              },
+              {
+                date: dumpDate,
+                time: "094512",
+                user: "BATCHUSER",
+                runtimeError: "TIME_OUT",
+                exception: "",
+                program: "ZREP_ORDER_LIST",
+              },
+            ];
             const payload = {
-              dumps: [
-                {
-                  date: dumpDate,
-                  time: dumpTime,
-                  user: dumpUser,
-                  runtimeError: "OBJECTS_OBJREF_NOT_ASSIGNED",
-                  exception: "CX_SY_REF_IS_INITIAL",
-                  program: "ZCL_ORDER_SERVICE=============CP",
-                },
-              ],
+              dumps: filterUser ? allDumps.filter((item) => item.user === filterUser) : allDumps,
             };
             return send(200, {
               jsonrpc: "2.0",
