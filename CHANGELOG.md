@@ -6,6 +6,24 @@
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-11 (T3 Code 0.1.15)
+
+### Added
+
+- **Встроенная тема `Takt Classic` (`!74`):** палитры `Sichtbeton Light` и `Basalt Dark` в общей теме, boot-скрипт и `ThemeSettings`, адаптивная ANSI-палитра терминала по яркости и единая подсветка ABAP/Diff через `SapCodeThemeProvider`.
+- **Фирменный знак `#6 Takt Miter` (`!74`):** новые иконки, wordmark, favicon, `manifest.webmanifest` и метаданные установщиков; переведены пользовательские строки на 11 языках.
+- **Единая линейка репозиториев Takt (`!74`, `takt-core!34`, `takt-skills!14`, `takt-orca-plugin!15`):** обновлены URL в README, `package.json`, Dockerfile, релизных скриптах и документации; `sync-core.mjs` находит и новые (`takt-core`, `takt-orca-plugin`), и прежние локальные каталоги.
+
+### Changed
+
+- **Бренд продукта — Takt:** `productName` теперь `Takt (Beta)` / `Takt (Nightly)`, обновлены README и ссылка на документацию [grigoryshulga.github.io/takt-docs](https://grigoryshulga.github.io/takt-docs/).
+- **Совместимость сохранена:** `appId com.t3tools.t3code`, исполняемый файл `t3code`, схема `t3code://`, профили `~/.config/t3code-sap-ade`, формат тегов `sap-ade-v*` и GPR-пакет `t3code-sap-ade` (project `3991`) не менялись, поэтому автообновление клиентов `<= 0.12.1` продолжает работать.
+- **`DEFAULT_GITHUB_REPO`** переключён на `grigoryshulga/takt`; upstream-приглашение поставить звезду GitHub в форке отключено.
+
+### Fixed
+
+- **Seam budget и упаковка (`!74`):** runtime-шов удержан на `67/67` строк, `RED_ZONE` сохранена с лимитом `<= 2` строк на три однострочные бренд-правки, добавлен регрессионный тест; `verify-desktop-packaging` проходит.
+
 ## [0.12.1] - 2026-12-11 (T3 Code 0.1.15)
 
 ### Added
