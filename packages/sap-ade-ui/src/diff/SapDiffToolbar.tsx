@@ -131,11 +131,11 @@ export function SapDiffToolbar({
   const normalizedTone = normalizeDiffEnvironmentTone(environmentTone);
 
   return (
-    <div
-      className={cn("shrink-0 border-border/60 border-b bg-background px-2.5 py-1.5", className)}
-      data-surface-subheader
-    >
-      <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
+    <div className={cn("flex shrink-0 flex-col bg-background", className)}>
+      <div
+        className="flex min-h-7 flex-wrap items-center justify-between gap-2 border-border/60 border-b bg-background px-2.5 py-1.5"
+        data-surface-subheader
+      >
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {onBack ? (
             <>
@@ -315,7 +315,7 @@ export function SapDiffToolbar({
 
       {commentCount > 0 ? (
         <div
-          className="mt-1.5 flex min-w-0 flex-wrap items-center justify-between gap-2 border-border/50 border-t pt-1.5"
+          className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-2 border-border/60 border-b bg-background px-2.5 py-1.5"
           data-slot="sap-diff-comments-bar"
         >
           <span className="inline-flex items-center gap-1.5 font-medium text-foreground text-xs tabular-nums">
@@ -350,7 +350,7 @@ export function SapDiffToolbar({
       ) : null}
 
       {showFind ? (
-        <div className="mt-1.5 flex min-w-0 items-center gap-1.5 border-border/50 border-t pt-1.5">
+        <div className="flex min-w-0 shrink-0 items-center gap-1.5 border-border/60 border-b bg-background px-2.5 py-1.5">
           <span className="relative inline-flex min-w-0 flex-1 items-center">
             <SearchIcon
               aria-hidden

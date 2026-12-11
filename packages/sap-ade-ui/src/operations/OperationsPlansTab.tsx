@@ -447,7 +447,6 @@ export function OperationsPlansTab({
           nextPlan.steps?.length ?? fallbackStepCount,
         );
         setMessage(statusMessage);
-        nav.notify?.({ title: "Публикация SAP", body: statusMessage, tone: "success" });
         onRefresh();
       } catch (failure) {
         if (isActive(targetPlanId, signal)) {

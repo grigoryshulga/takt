@@ -918,4 +918,146 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
     expect(toolbarHtml).toContain("На доработку агенту");
     expect(toolbarHtml).toContain("Вставить в поле ввода");
   });
+
+  it("Issue #41: defaults SapDiffPane to unified + collapsed sidebar, keeps data-surface-subheader on the top row only, and places deferred banner in bottom panel", () => {
+    const patch = [
+      "diff --git a/zcl_one.abap b/zcl_one.abap",
+      "--- a/zcl_one.abap",
+      "+++ b/zcl_one.abap",
+      "@@ -1,1 +1,1 @@",
+      "-old one",
+      "+new one",
+      "diff --git a/zcl_two.abap b/zcl_two.abap",
+      "--- a/zcl_two.abap",
+      "+++ b/zcl_two.abap",
+      "@@ -1,1 +1,1 @@",
+      "-old two",
+      "+new two",
+      "",
+    ].join("\n");
+    const docMeta: DiffDocumentMetadata = {
+      approval: {
+        canApprove: true,
+        environmentTone: "dev",
+        id: "plan-41",
+        kind: "operation",
+        systemLabel: "RD0/100",
+        transport: "RD0K900141",
+      },
+      files: [
+        { added: 1, deleted: 1, path: "zcl_one.abap", status: "modified" },
+        {
+          added: 1,
+          deleted: 1,
+          dependsOn: ["STRUCTURE:ZSTR_ITEM"],
+          path: "zcl_two.abap",
+          status: "modified",
+          syntaxMode: "deferred_upstream",
+        },
+      ],
+      title: "ZCL_DEFERRED_41",
+      reviewDigest: "a".repeat(64),
+      target: { type: "CLAS", name: "ZCL_DEFERRED_41" },
+      token: "tok-plan-41",
+      version: 1,
+      warnings: [],
+      workspaceId: "ws-41",
+    };
+    const client = {
+      request: async () => ({ state: "pending" }),
+      subscribeEvents: () => noop,
+    } as unknown as SapApiClient;
+    const nav = { openLocalFile: noop } as unknown as Parameters<typeof SapDiffPane>[0]["nav"];
+
+    const html = renderToStaticMarkup(
+      <SapDiffPane
+        client={client}
+        nav={nav}
+        payload={{ ...docMeta, rawText: writeDiffDocument(docMeta, patch) }}
+        visible
+        workspaceId="ws-41"
+      />,
+    );
+
+    // Defaults: unified layout ("Строкой" pressed) and collapsed file sidebar.
+    expect(html).toMatch(/aria-pressed="true"[^>]*>Строкой<\/button>/u);
+    expect(html).toMatch(/aria-pressed="false"[^>]*>Сплит<\/button>/u);
+    expect(html).toContain('aria-label="Показать дерево файлов"');
+    expect(html).not.toContain('data-slot="sap-diff-file-sidebar"');
+
+    // Deferred banner renders inside the bottom approval bar, not at the top.
+    const approvalIdx = html.indexOf('data-slot="sap-diff-approval-bar"');
+    const bannerIdx = html.indexOf('data-slot="sap-diff-deferred-banner"');
+    expect(approvalIdx).toBeGreaterThan(0);
+    expect(bannerIdx).toBeGreaterThan(approvalIdx);
+
+    // Read-only diff without approval still places deferred banner below the code view.
+    const readOnlyMeta: DiffDocumentMetadata = {
+      ...docMeta,
+      approval: undefined,
+    };
+    const readOnlyHtml = renderToStaticMarkup(
+      <SapDiffPane
+        client={client}
+        nav={nav}
+        payload={{ ...readOnlyMeta, rawText: writeDiffDocument(readOnlyMeta, patch) }}
+        visible
+        workspaceId="ws-41"
+      />,
+    );
+    const codeViewIdx = readOnlyHtml.indexOf('id="sap-diff-file-0"');
+    const readOnlyBannerIdx = readOnlyHtml.indexOf('data-slot="sap-diff-deferred-banner"');
+    expect(codeViewIdx).toBeGreaterThan(0);
+    expect(readOnlyBannerIdx).toBeGreaterThan(codeViewIdx);
+
+    // SapDiffToolbar keeps data-surface-subheader on the single top header row, outside comments/find rows.
+    const toolbarHtml = renderToStaticMarkup(
+      <SapDiffToolbar
+        activeHunk={0}
+        busy={false}
+        canExpandContext={false}
+        canOpenSource={false}
+        canRefresh={false}
+        canToggleSidebar
+        commentCount={1}
+        environmentTone="dev"
+        expandContext={false}
+        fileCount={2}
+        findOpen
+        hunkCount={2}
+        layout="unified"
+        lineNumbers
+        matchCount={0}
+        onExpandContextChange={noop}
+        onExportPatch={noop}
+        onFindOpenChange={noop}
+        onInsertCommentsToComposer={noop}
+        onLayoutChange={noop}
+        onLineNumbersChange={noop}
+        onNextHunk={noop}
+        onOpenSource={noop}
+        onPreviousHunk={noop}
+        onQueryChange={noop}
+        onRefresh={noop}
+        onSendCommentsToAgent={noop}
+        onSidebarOpenChange={noop}
+        onWrapChange={noop}
+        query=""
+        sidebarOpen={false}
+        title="ZCL_DEFERRED_41"
+        totalAdded={2}
+        totalDeleted={2}
+        wrap={false}
+      />,
+    );
+    const subheaderIdx = toolbarHtml.indexOf("data-surface-subheader");
+    const commentsIdx = toolbarHtml.indexOf('data-slot="sap-diff-comments-bar"');
+    const findIdx = toolbarHtml.indexOf('id="sap-diff-find"');
+    expect(subheaderIdx).toBeGreaterThan(0);
+    expect(commentsIdx).toBeGreaterThan(subheaderIdx);
+    expect(findIdx).toBeGreaterThan(commentsIdx);
+    // Ensure the outer wrapper itself does not carry data-surface-subheader.
+    expect(toolbarHtml.startsWith("<div class=")).toBe(true);
+    expect(toolbarHtml.slice(0, toolbarHtml.indexOf(">"))).not.toContain("data-surface-subheader");
+  });
 });

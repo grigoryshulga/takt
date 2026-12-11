@@ -65,6 +65,7 @@ import {
 import { applySapViewOpenedEvent } from "../shell/SapRightPanel";
 import { SapViewSurfacePane } from "../shell/SapViewSurfacePane";
 import { buildFallbackDumpMarkdown, resolveDumpFrameTarget } from "./SapDumpPane";
+import { SapDumpsListPane, normalizeDumpUserFilter } from "./SapDumpsListPane";
 
 const capturedCodeFiles: Array<{
   readonly file: FileContents;
@@ -2062,5 +2063,19 @@ describe("inspector lane", () => {
       unsubscribe();
       clearSapViewHydrationCache();
     }
+  });
+
+  it("Issue #41: defaults ST22 dumps filter to all users and normalizes wildcard '*' to empty", () => {
+    expect(normalizeDumpUserFilter("")).toBe("");
+    expect(normalizeDumpUserFilter("   ")).toBe("");
+    expect(normalizeDumpUserFilter("*")).toBe("");
+    expect(normalizeDumpUserFilter(" * ")).toBe("");
+    expect(normalizeDumpUserFilter(" gshulga ")).toBe("GSHULGA");
+
+    const html = renderToStaticMarkup(
+      <SapDumpsListPane client={stubClient()} nav={stubNav()} workspaceId="test" />,
+    );
+    expect(html).toContain('placeholder="Все пользователи"');
+    expect(html).not.toContain('placeholder="Пользователь');
   });
 });

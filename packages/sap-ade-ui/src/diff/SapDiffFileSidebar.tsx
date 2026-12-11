@@ -53,6 +53,7 @@ export function SapDiffFileSidebar({
         "flex min-h-0 w-56 shrink-0 flex-col border-border/60 border-r bg-background",
         className,
       )}
+      data-slot="sap-diff-file-sidebar"
     >
       <div className="flex shrink-0 items-center gap-1 border-border/60 border-b px-2.5 py-1.5">
         <span className="min-w-0 flex-1 truncate font-medium text-xs text-foreground">

@@ -505,12 +505,8 @@ export function WorktreeApprovalsTab({
     setUncertain("");
     try {
       const message = await task(controller.signal, isCurrent);
-      if (isCurrent() && message) {
-        if (nav.notify) {
-          nav.notify({ title: "Публикация SAP", body: message, tone: "success" });
-        } else {
-          setNotice(message);
-        }
+      if (isCurrent() && message && message !== "Diff SAP открыт.") {
+        setNotice(message);
       }
     } catch (cause) {
       if (!isCurrent()) return;
@@ -915,11 +911,7 @@ export function WorktreeApprovalsTab({
         nextPlan.steps?.length ?? review.resumeStepCount,
       );
       if (nextPlan.id) {
-        if (nav.notify) {
-          nav.notify({ title: "Публикация SAP", body: statusMessage, tone: "success" });
-        } else {
-          setNotice(statusMessage);
-        }
+        setNotice(statusMessage);
         try {
           const opened = await openWorkspaceApprovalDiff(client, workspaceId, (options) =>
             client.request("sap.operations.diff", { workspaceId, id: nextPlan.id }, options),

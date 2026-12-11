@@ -297,7 +297,7 @@ function DiffWorkspace({
   onBack,
   backLabel,
 }: DiffWorkspaceProps) {
-  const [layout, setLayout] = useState<"split" | "unified">("split");
+  const [layout, setLayout] = useState<"split" | "unified">("unified");
   const [wrap, setWrap] = useState(false);
   const [lineNumbers, setLineNumbers] = useState(true);
   const [expandContext, setExpandContext] = useState(false);
@@ -305,7 +305,7 @@ function DiffWorkspace({
   const [query, setQuery] = useState("");
   const [activeMatch, setActiveMatch] = useState(0);
   const [fileFilter, setFileFilter] = useState("");
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [collapsedPaths, setCollapsedPaths] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [activeHunk, setActiveHunk] = useState(0);
@@ -386,7 +386,7 @@ function DiffWorkspace({
     client,
     nav,
     onDecisionSettled: handleDecisionSettled,
-    onDecisionOutcome: ({ action, state, message }) => {
+    onDecisionOutcome: ({ action, state }) => {
       if (useSapStore.getState().autoNotifyChat) {
         const chatStatus: ApprovalChatStatus =
           state === "partial_stopped"
@@ -398,9 +398,6 @@ function DiffWorkspace({
         setAgentNotified(true);
       }
       if (shouldAutoCloseDiffAfterDecision(state)) {
-        if (message) {
-          nav.notify?.({ title: "Публикация SAP", body: message, tone: "success" });
-        }
         if (onBack) {
           onBack();
         } else {
@@ -667,16 +664,10 @@ function DiffWorkspace({
     if (sendingComments || comments.length === 0) return;
     const markdown = buildCommentsMarkdown();
     if (!markdown) return;
-    const count = comments.length;
     if (!nav.sendChatMessage) {
       nav.insertChatReference(markdown);
       setComments([]);
       setActiveDraftAnchor(null);
-      nav.notify?.({
-        title: "Замечания вставлены в поле ввода",
-        body: `Комментариев: ${count}`,
-        tone: "info",
-      });
       return;
     }
     setSendingComments(true);
@@ -685,11 +676,6 @@ function DiffWorkspace({
       if (sent) {
         setComments([]);
         setActiveDraftAnchor(null);
-        nav.notify?.({
-          title: "Замечания отправлены агенту",
-          body: `Комментариев: ${count}`,
-          tone: "success",
-        });
       }
     } finally {
       setSendingComments(false);
@@ -700,15 +686,9 @@ function DiffWorkspace({
     if (sendingComments || comments.length === 0) return;
     const markdown = buildCommentsMarkdown();
     if (!markdown) return;
-    const count = comments.length;
     nav.insertChatReference(markdown);
     setComments([]);
     setActiveDraftAnchor(null);
-    nav.notify?.({
-      title: "Замечания вставлены в поле ввода",
-      body: `Комментариев: ${count}`,
-      tone: "info",
-    });
   };
 
   const handleNotifyAgent = () => {
@@ -862,7 +842,6 @@ function DiffWorkspace({
         resumeFromStepIndex,
         nextPlan.steps?.length ?? modal.inspection.resumeStepCount,
       );
-      nav.notify?.({ title: "Публикация SAP", body: statusMessage, tone: "success" });
       if (nextPlan.id) {
         try {
           const review = await client.request(
@@ -1090,19 +1069,6 @@ function DiffWorkspace({
         </div>
       ) : null}
 
-      {deferredBanner ? (
-        <div
-          className="flex shrink-0 items-center gap-1.5 border-info/25 border-b bg-info/8 px-3 py-1 text-2xs text-info-foreground dark:bg-info/14"
-          data-slot="sap-diff-deferred-banner"
-          role="status"
-        >
-          <ClockIcon aria-hidden className="size-3 shrink-0" />
-          <SapTooltip label={deferredBanner}>
-            <span className="min-w-0 truncate">{deferredBanner}</span>
-          </SapTooltip>
-        </div>
-      ) : null}
-
       {parsed.document.warnings.length > 0 ? (
         <div
           className="shrink-0 border-warning/25 border-b bg-warning-surface px-3 py-1.5 text-2xs text-warning-foreground"
@@ -1191,6 +1157,7 @@ function DiffWorkspace({
           autoNotifyChat={autoNotifyChat}
           busy={provenance.busy}
           decisionAction={provenance.decisionAction}
+          deferredBanner={deferredBanner}
           errorCode={provenance.errorCode}
           gate={provenance.gate}
           message={provenance.message}
@@ -1220,6 +1187,17 @@ function DiffWorkspace({
           uncertain={provenance.uncertain}
           unitBusy={postActionBusy === "unit"}
         />
+      ) : deferredBanner ? (
+        <div
+          className="flex shrink-0 items-center gap-1.5 border-info/25 border-t bg-info/8 px-3 py-1.5 text-2xs text-info-foreground dark:bg-info/14"
+          data-slot="sap-diff-deferred-banner"
+          role="status"
+        >
+          <ClockIcon aria-hidden className="size-3 shrink-0" />
+          <SapTooltip label={deferredBanner} side="top">
+            <span className="min-w-0 truncate">{deferredBanner}</span>
+          </SapTooltip>
+        </div>
       ) : null}
 
       <ReconciliationModal

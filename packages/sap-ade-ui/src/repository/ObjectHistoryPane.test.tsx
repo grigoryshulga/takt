@@ -334,6 +334,8 @@ describe("ObjectHistoryPane", () => {
     expect(html).toContain("Изменения в версии");
     expect(html).toContain("С активным SAP");
     expect(html).toContain("Открыть в Diff SAP");
+    expect(html).toMatch(/aria-pressed="true"[^>]*>Строкой<\/button>/u);
+    expect(html).toMatch(/aria-pressed="false"[^>]*>Сплит<\/button>/u);
 
     const emptyHtml = renderToStaticMarkup(
       <ObjectHistoryPane

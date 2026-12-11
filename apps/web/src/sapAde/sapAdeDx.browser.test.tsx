@@ -2451,9 +2451,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       expect(arg.input.message.text).toContain("Исправь расчёт немедленно");
       expect(arg.input.message.text).toContain("zcl_order.clas.abap:3");
       expect(screen.container.querySelector('[data-slot="sap-diff-comments-bar"]')).toBeNull();
-      expect(testState.notifyMock).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "Замечания отправлены агенту", tone: "success" }),
-      );
+      expect(testState.notifyMock).not.toHaveBeenCalled();
     });
   });
 
@@ -2652,6 +2650,53 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     });
     expect(dumpRow.textContent).toContain("CX_SY_ZERODIVIDE");
     expect(dumpRow.textContent).toContain("ZCL_ORDER");
+
+    // 1b. Issue #41: defaults to all users ("Все пользователи"), omits user param, and toggles "Все" / "Мои"
+    expect(dumpListCalls[0]?.user).toBeUndefined();
+    const userFilterInput = screen.container.querySelector<HTMLInputElement>(
+      'input[aria-label="Фильтр по пользователю"]',
+    )!;
+    expect(userFilterInput.placeholder).toBe("Все пользователи");
+    expect(userFilterInput.value).toBe("");
+    const toggleButtons = Array.from(
+      screen.container.querySelectorAll<HTMLButtonElement>(
+        '[data-slot="sap-dumps-user-toggle"] button',
+      ),
+    );
+    const allUsersBtn = toggleButtons.find((btn) => btn.textContent?.trim() === "Все")!;
+    const myUsersBtn = toggleButtons.find((btn) => btn.textContent?.trim() === "Мои")!;
+    expect(allUsersBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(myUsersBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(myUsersBtn.getAttribute("aria-label")).toContain("GSHULGA");
+
+    await userEvent.click(myUsersBtn);
+    await vi.waitFor(() => {
+      expect(userFilterInput.value).toBe("GSHULGA");
+      expect(myUsersBtn.getAttribute("aria-pressed")).toBe("true");
+      expect(allUsersBtn.getAttribute("aria-pressed")).toBe("false");
+      expect(dumpListCalls.at(-1)?.user).toBe("GSHULGA");
+    });
+
+    await userEvent.click(allUsersBtn);
+    await vi.waitFor(() => {
+      expect(userFilterInput.value).toBe("");
+      expect(allUsersBtn.getAttribute("aria-pressed")).toBe("true");
+      expect(myUsersBtn.getAttribute("aria-pressed")).toBe("false");
+      expect(dumpListCalls.at(-1)?.user).toBeUndefined();
+    });
+
+    // Entering "*" normalizes to empty (omits user param) on submit.
+    await userEvent.fill(userFilterInput, "*");
+    const searchDumpsBtn = Array.from(
+      screen.container.querySelectorAll<HTMLButtonElement>(
+        '[data-slot="sap-dumps-list-pane"] form button[type="submit"]',
+      ),
+    )[0]!;
+    await userEvent.click(searchDumpsBtn);
+    await vi.waitFor(() => {
+      expect(userFilterInput.value).toBe("");
+      expect(dumpListCalls.at(-1)?.user).toBeUndefined();
+    });
 
     // 2. Open detailed ST22 dump tab
     await userEvent.click(dumpRow);
@@ -3638,7 +3683,8 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         };
       }
       if (method === "sap.operations.diff") {
-        const planId = String(params?.id ?? "plan-deferred-39");
+        const record = (params ?? {}) as Record<string, unknown>;
+        const planId = String(record.id ?? "plan-deferred-39");
         return {
           ok: true,
           data: {
@@ -3650,7 +3696,8 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         };
       }
       if (method === "sap.diff.readSnapshot") {
-        const tok = String(params?.token ?? "tok-plan-deferred-39");
+        const record = (params ?? {}) as Record<string, unknown>;
+        const tok = String(record.token ?? "tok-plan-deferred-39");
         const planId = tok.startsWith("tok-") ? tok.slice(4) : "plan-deferred-39";
         return {
           ok: true,
@@ -3685,7 +3732,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         };
       }
       if (method === "sap.operations.prepareRemaining") {
-        prepareRemainingCalls.push(params ?? {});
+        prepareRemainingCalls.push((params ?? {}) as Record<string, unknown>);
         resumedCreated = true;
         return { ok: true, data: resumedBatchPlan };
       }
@@ -3736,7 +3783,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         expect(globalThis.localStorage.getItem("sap-ade:auto-notify-chat")).toBe("1");
       });
 
-      // Open Diff SAP for the deferred-upstream batch and verify banner + sidebar badge.
+      // Open Diff SAP for the deferred-upstream batch and verify bottom banner, unified default, collapsed sidebar, and sidebar badge.
       const reviewBtn = Array.from(screen.container.querySelectorAll("button")).find(
         (btn) => btn.textContent?.trim() === "Проверить",
       );
@@ -3744,12 +3791,28 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       await userEvent.click(reviewBtn!);
 
       await vi.waitFor(() => {
-        const banner = screen.container.querySelector('[data-slot="sap-diff-deferred-banner"]');
+        const approvalBar = screen.container.querySelector('[data-slot="sap-diff-approval-bar"]');
+        expect(approvalBar).not.toBeNull();
+        const banner = approvalBar!.querySelector('[data-slot="sap-diff-deferred-banner"]');
         expect(banner).not.toBeNull();
         expect(banner!.textContent).toContain("проверку синтаксиса и активацию последовательно");
-        const sidebarBadges = screen.container.querySelectorAll(
-          '[data-slot="sap-deferred-syntax-badge"]',
+        const unifiedBtn = Array.from(screen.container.querySelectorAll("button")).find(
+          (btn) => btn.textContent?.trim() === "Строкой",
         );
+        expect(unifiedBtn?.getAttribute("aria-pressed")).toBe("true");
+        expect(screen.container.querySelector('[data-slot="sap-diff-file-sidebar"]')).toBeNull();
+      });
+
+      const toggleSidebarBtn = screen.container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Показать дерево файлов"]',
+      );
+      expect(toggleSidebarBtn).not.toBeNull();
+      await userEvent.click(toggleSidebarBtn!);
+
+      await vi.waitFor(() => {
+        const sidebar = screen.container.querySelector('[data-slot="sap-diff-file-sidebar"]');
+        expect(sidebar).not.toBeNull();
+        const sidebarBadges = sidebar!.querySelectorAll('[data-slot="sap-deferred-syntax-badge"]');
         expect(sidebarBadges.length).toBeGreaterThan(0);
       });
 

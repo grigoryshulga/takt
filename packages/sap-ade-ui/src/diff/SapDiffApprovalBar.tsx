@@ -1,6 +1,7 @@
 import {
   ArrowRightIcon,
   CheckIcon,
+  ClockIcon,
   FileCode2Icon,
   FlaskConicalIcon,
   MessageSquareShareIcon,
@@ -15,6 +16,7 @@ import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCheckbox } from "../core/ui/SapCheckbox";
+import { SapTooltip } from "../core/ui/SapTooltip";
 import { cn } from "../core/ui/cn";
 import type {
   DiffGateDecision,
@@ -35,6 +37,7 @@ export interface SapDiffApprovalBarProps {
   readonly message: string;
   readonly errorCode?: string | null | undefined;
   readonly decisionAction?: "approve" | "reject" | null | undefined;
+  readonly deferredBanner?: string | null | undefined;
   readonly outcome: DiffProvenanceOutcome | null;
   readonly status?: DiffProvenanceStatus | undefined;
   readonly busy: boolean;
@@ -67,6 +70,7 @@ export function SapDiffApprovalBar({
   message,
   errorCode,
   decisionAction,
+  deferredBanner,
   outcome,
   status,
   busy,
@@ -219,6 +223,19 @@ export function SapDiffApprovalBar({
             ) : null}
           </span>
         </div>
+
+        {deferredBanner ? (
+          <div
+            className="flex min-w-0 items-center gap-1.5 rounded-md border border-info/25 bg-info/8 px-2.5 py-1 text-2xs text-info-foreground dark:bg-info/14"
+            data-slot="sap-diff-deferred-banner"
+            role="status"
+          >
+            <ClockIcon aria-hidden className="size-3 shrink-0" />
+            <SapTooltip label={deferredBanner} side="top">
+              <span className="min-w-0 truncate">{deferredBanner}</span>
+            </SapTooltip>
+          </div>
+        ) : null}
 
         {prd ? (
           <SapAlert className="px-2.5 py-1.5 text-xs" title="Целевая система PRD" tone="danger">

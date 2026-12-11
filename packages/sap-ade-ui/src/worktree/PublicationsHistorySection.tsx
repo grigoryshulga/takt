@@ -613,7 +613,6 @@ export function PublicationsHistorySection({
         copiedTimerRef.current = null;
         setCopied(false);
       }, 2000);
-      nav.notify?.({ title: "Сводка скопирована", tone: "success" });
     } catch {
       setShowMarkdownFallback(true);
     }
