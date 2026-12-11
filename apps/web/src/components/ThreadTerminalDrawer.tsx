@@ -388,20 +388,24 @@ export function terminalThemeFromApp(mountElement?: HTMLElement | null): Ghostty
     "--terminal-selection-background",
     isDark ? "rgba(180, 203, 255, 0.25)" : "rgba(37, 63, 99, 0.2)",
   );
+  const parsedBackground = parseTerminalColor(
+    terminalBackground,
+    isDark ? { r: 14, g: 18, b: 24 } : { r: 255, g: 255, b: 255 },
+  );
+  // Light UI themes can use an inverted dark terminal (e.g. Takt Classic); match ANSI palette to terminal luminance.
+  const isDarkTerminal =
+    0.2126 * parsedBackground.r + 0.7152 * parsedBackground.g + 0.0722 * parsedBackground.b < 128;
   return {
-    background: parseTerminalColor(
-      terminalBackground,
-      isDark ? { r: 14, g: 18, b: 24 } : { r: 255, g: 255, b: 255 },
-    ),
+    background: parsedBackground,
     foreground: parseTerminalColor(
       terminalForeground,
-      isDark ? { r: 237, g: 241, b: 247 } : { r: 28, g: 33, b: 41 },
+      isDarkTerminal ? { r: 237, g: 241, b: 247 } : { r: 28, g: 33, b: 41 },
     ),
     cursor: parseTerminalColor(
       terminalCursor,
-      isDark ? { r: 180, g: 203, b: 255 } : { r: 38, g: 56, b: 78 },
+      isDarkTerminal ? { r: 180, g: 203, b: 255 } : { r: 38, g: 56, b: 78 },
     ),
-    palette: TERMINAL_PALETTES[isDark ? "dark" : "light"],
+    palette: TERMINAL_PALETTES[isDarkTerminal ? "dark" : "light"],
     selectionBackground: terminalSelection,
   };
 }

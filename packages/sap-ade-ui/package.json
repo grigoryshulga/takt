@@ -5,7 +5,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://gl.sdvor.com/sap-agent-tools/t3code-sap-ade",
+    "url": "https://gl.sdvor.com/sap-agent-tools/takt",
     "directory": "packages/sap-ade-ui"
   },
   "type": "module",

@@ -1,4 +1,4 @@
-# SAP ADE pipeline for the corporate GitLab (gl.sdvor.com/sap-agent-tools/t3code-sap-ade).
+# SAP ADE / Takt pipeline for the corporate GitLab (gl.sdvor.com/sap-agent-tools/takt).
 # Isolated from the upstream GitHub workflows: it only runs for SAP ADE
 # branches, merge requests, and tags, and it needs no static credentials.
 workflow:
@@ -28,6 +28,8 @@ variables:
   # Upstream base tag used by the seam-budget gate. Bump it when syncing upstream.
   SAP_ADE_BASE_TAG: "v0.1.15"
   # Rolling electron-updater generic feed served from GitLab Generic Package Registry.
+  # Keep the generic package name `t3code-sap-ade` (project_id 3991 is unchanged after repo rename)
+  # so installed <= v0.12.1 clients auto-update seamlessly to Takt v0.13.0+.
   T3CODE_DESKTOP_UPDATE_URL: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/t3code-sap-ade/latest"
   # Exported as TMPDIR inside job scripts only (never globally, so the separate
   # gitlab-runner-helper container keeps /tmp).

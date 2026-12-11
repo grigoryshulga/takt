@@ -1,7 +1,7 @@
-import type { ThemesType } from "@pierre/diffs";
 import { File } from "@pierre/diffs/react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
+import { useSapCodeThemes } from "../core/SapCodeThemeContext";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
@@ -9,11 +9,6 @@ import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { copyToClipboard } from "../core/ui/fileActions";
 import type { MethodSourceState } from "./methodSourceLoader";
-
-const abapThemes: ThemesType = {
-  dark: "pierre-dark",
-  light: "pierre-light",
-};
 
 const abapCodeUnsafeCss = `
 :host {
@@ -72,6 +67,7 @@ export function MethodSourcePreview({
   FileComponent = File,
 }: MethodSourcePreviewProps) {
   const [copiedKey, setCopiedKey] = useState("");
+  const abapThemes = useSapCodeThemes();
   const themeType = useSyncExternalStore<"dark" | "light">(
     subscribeTheme,
     getThemeSnapshot,

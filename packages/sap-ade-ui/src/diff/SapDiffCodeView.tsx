@@ -1,12 +1,8 @@
-import type {
-  DiffLineAnnotation,
-  FileDiffMetadata,
-  SelectedLineRange,
-  ThemesType,
-} from "@pierre/diffs";
+import type { DiffLineAnnotation, FileDiffMetadata, SelectedLineRange } from "@pierre/diffs";
 import { FileDiff, type FileDiffOptions, type FileDiffProps } from "@pierre/diffs/react";
 import { CheckIcon, PencilIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useSapCodeThemes } from "../core/SapCodeThemeContext";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { cn } from "../core/ui/cn";
 import {
@@ -23,11 +19,6 @@ import {
   type DiffSearchMatch,
 } from "./diffNavigation";
 
-const diffThemes: ThemesType = {
-  dark: "pierre-dark",
-  light: "pierre-light",
-};
-
 const diffUnsafeCss = `
 :host {
   --diffs-bg: var(--code-background, var(--background));
@@ -42,19 +33,19 @@ const diffUnsafeCss = `
   outline-offset: -2px;
 }
 ::highlight(sap-diff-find) {
-  background-color: color-mix(in srgb, #facc15 45%, transparent);
-  color: inherit;
+  background-color: var(--app-theme-search-match-background, color-mix(in srgb, #facc15 45%, transparent));
+  color: var(--app-theme-search-match-foreground, inherit);
 }
 ::highlight(sap-diff-find-current) {
-  background-color: #f59e0b;
-  color: #111827;
+  background-color: var(--app-theme-search-match-active-background, #f59e0b);
+  color: var(--app-theme-search-match-active-foreground, #111827);
 }
 [data-sap-find-match] {
-  box-shadow: inset 2px 0 0 #eab308;
+  box-shadow: inset 2px 0 0 var(--app-theme-search-match-active-background, #eab308);
 }
 [data-sap-find-current] {
-  box-shadow: inset 3px 0 0 #f59e0b;
-  background-color: color-mix(in srgb, #f59e0b 18%, transparent);
+  box-shadow: inset 3px 0 0 var(--app-theme-search-match-active-background, #f59e0b);
+  background-color: color-mix(in srgb, var(--app-theme-search-match-active-background, #f59e0b) 18%, transparent);
 }
 [data-sap-active-hunk] {
   box-shadow: inset 3px 0 0 var(--ring, #69b1ff);
@@ -563,6 +554,7 @@ export function SapDiffCodeView({
   className,
   FileDiffComponent = FileDiff,
 }: SapDiffCodeViewProps) {
+  const diffThemes = useSapCodeThemes();
   const themeType = useSyncExternalStore<"dark" | "light">(
     subscribeTheme,
     getThemeSnapshot,
@@ -663,7 +655,7 @@ export function SapDiffCodeView({
       diffIndicators: "classic",
       unsafeCSS: diffUnsafeCss,
     }),
-    [layout, lineNumbers, themeType, wrap],
+    [diffThemes, layout, lineNumbers, themeType, wrap],
   );
 
   return (

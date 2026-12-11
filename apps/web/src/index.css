@@ -151,6 +151,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --workspace-gutter: 0.75rem;
   --workspace-gutter-start: calc(env(safe-area-inset-left) + var(--workspace-gutter));
   --workspace-gutter-end: calc(env(safe-area-inset-right) + var(--workspace-gutter));
+  --brand-accent: #ad7600;
+  --brand-accent-inverted: #e6a800;
 
   @variant sm {
     --workspace-gutter: 1.25rem;
@@ -164,6 +166,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --app-scrollbar-thumb-hover: rgb(255 255 255 / 45%);
     --glass-blur: 16px;
     --glass-saturation: 1.08;
+    --brand-accent: #238f83;
   }
 }
 
@@ -213,6 +216,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
      by the composer, its context strip and attached banners. */
   --shadow-composer: 0 1px 2px rgb(0 0 0 / 5%);
   --shadow-composer-dark: 0 14px 32px -18px rgb(0 0 0 / 75%);
+  --color-brand-accent: var(--brand-accent);
+  --color-brand-accent-inverted: var(--brand-accent-inverted);
   /* Overlap the lower toolbar backdrop by one pixel to cover the composer seam. */
   --spacing-composer-seam: calc(var(--spacing) * 4 - 1px);
   /* Dark-mode shade where an attached surface meets the composer: 10px of
@@ -840,6 +845,40 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
      vellum, forest drafting paper, marine cyanotype, copper, and violet ink.
      These colors stay deliberately deep at the top edge so the white stage
      wordmark and controls retain contrast in both appearance modes. */
+  html[data-theme-id="takt-classic"] {
+    --stage-art-top: #c8c5bc;
+    --stage-art-mid: #805500;
+    --stage-art-bottom: #161614;
+    --stage-art-highlight: #f4f3ef;
+    --stage-art-secondary: #ad7600;
+    --stage-art-tertiary: #2b536e;
+    --stage-art-line: #ecebe7;
+    --stage-night-top: #52514b;
+    --stage-night-mid: #2b2923;
+    --stage-night-bottom: #141412;
+    --stage-night-highlight: #ecebe7;
+    --stage-night-secondary: #e6a800;
+    --stage-night-tertiary: #9cb4c4;
+    --stage-night-line: #ecebe7;
+
+    @variant dark {
+      --stage-art-top: #295c56;
+      --stage-art-mid: #1a3f3b;
+      --stage-art-bottom: #101313;
+      --stage-art-highlight: #edf0ee;
+      --stage-art-secondary: #238f83;
+      --stage-art-tertiary: #55bdb1;
+      --stage-art-line: #98a3a1;
+      --stage-night-top: #1d3533;
+      --stage-night-mid: #152524;
+      --stage-night-bottom: #0b0e0e;
+      --stage-night-highlight: #edf0ee;
+      --stage-night-secondary: #55bdb1;
+      --stage-night-tertiary: #d2a348;
+      --stage-night-line: #98a3a1;
+    }
+  }
+
   html[data-theme-id="t3-chat"] {
     --stage-art-top: oklch(0.760675 0.141361 348.019);
     --stage-art-mid: oklch(0.588093 0.188832 353.138);
@@ -991,6 +1030,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 
   :is(
+    html[data-theme-id="takt-classic"],
     html[data-theme-id="t3-chat"],
     html[data-theme-id="grove"],
     html[data-theme-id="ocean"],
@@ -1483,6 +1523,24 @@ html[data-theme-id]:not([data-theme-id=""]) {
   --terminal-foreground: var(--app-theme-terminal-foreground);
   --terminal-cursor: var(--app-theme-terminal-cursor);
   --terminal-selection-background: var(--app-theme-terminal-selection-background);
+}
+
+/* Harmonize industrial mineral status and SAP landscape tokens (DEV/TEST/PRD) with Takt Classic. */
+html[data-theme-id="takt-classic"] {
+  --success: #236451;
+  --success-foreground: #1c5343;
+  --info: #2b536e;
+  --info-foreground: #2b536e;
+  --sap-env-dev: var(--app-theme-update);
+  --sap-env-dev-fg: var(--app-theme-update-foreground);
+  --sap-env-dev-surface: var(--app-theme-update-surface);
+
+  @variant dark {
+    --success: #238f83;
+    --success-foreground: #55bdb1;
+    --info: #55bdb1;
+    --info-foreground: #55bdb1;
+  }
 }
 
 /* Theme-token dependency probes are restored synchronously, before paint. Keep
