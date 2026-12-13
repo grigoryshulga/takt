@@ -555,7 +555,7 @@ function ObjectRow({
           ? [
               {
                 id: "atc-check",
-                label: "Проверить АТС",
+                label: "Проверить ATC",
                 icon: ShieldCheckIcon,
                 disabled: busy,
                 onSelect: () => onAtc(object),

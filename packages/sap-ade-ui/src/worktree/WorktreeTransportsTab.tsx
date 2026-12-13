@@ -1207,7 +1207,7 @@ export function WorktreeTransportsTab({
         ? [
             {
               id: "atc-check",
-              label: "Проверить АТС",
+              label: "Проверить ATC",
               icon: ShieldCheckIcon,
               disabled: action.busy,
               onSelect: () =>

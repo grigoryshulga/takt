@@ -215,7 +215,7 @@ describe("Canonical STMS route badges and TransportInspectorCard (#48)", () => {
 
     expect(html).toContain("E01K900142");
     expect(html).toContain("Открыт");
-    expect(html).toContain("Проверить АТС");
+    expect(html).toContain("Проверить ATC");
     expect(html).toContain("Сравнить с TEST");
     expect(html).toContain("Задачи · 2");
     expect(html).toContain("Клик фильтрует объекты");
@@ -262,5 +262,65 @@ describe("Canonical STMS route badges and TransportInspectorCard (#48)", () => {
     expect(html).toContain(">TEST<");
     expect(html).toContain(">PROD<");
     expect(html).not.toMatch(/border-l-[234]/);
+  });
+
+  it("deduplicates typeless and duplicate E071 object rows keeping the enriched CLAS row", () => {
+    const inspectWithDuplicates: SapTransportsInspectResult = {
+      ...SAMPLE_INSPECT,
+      trkorr: "D01K900100",
+      objectCount: 1,
+      tasks: [
+        {
+          trkorr: "D01K900101",
+          owner: "DEVUSER",
+          status: "Modifiable",
+          statusCode: "D",
+          description: "Main task",
+          isOwn: true,
+          objectCount: 1,
+          objects: [],
+        },
+      ],
+      objects: [
+        {
+          pgmid: "R3TR",
+          objectType: "-",
+          objectName: "ZCL_DEMO_ORDER",
+          lockFlag: false,
+          sapUri: "",
+          taskTrkorr: "",
+          description: "",
+          navigable: false,
+        },
+        {
+          pgmid: "R3TR",
+          objectType: "CLAS",
+          objectName: "ZCL_DEMO_ORDER",
+          lockFlag: true,
+          sapUri: "sap://object/CLAS/ZCL_DEMO_ORDER",
+          taskTrkorr: "D01K900101",
+          description: "Demo order class",
+          navigable: true,
+        },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      <TransportInspectorCard
+        bound
+        expanded
+        inspectData={inspectWithDuplicates}
+        onOpenObject={noop}
+        onRunAtc={noop}
+        onToggleExpand={noop}
+        trkorr="D01K900100"
+      />,
+    );
+
+    expect(html).toContain("Объекты запроса · 1");
+    expect(html.match(/data-slot="transport-object-row"/gu)).toHaveLength(1);
+    expect(html).toContain('data-object-type="CLAS"');
+    expect(html).toContain("ZCL_DEMO_ORDER");
+    expect(html).not.toContain('data-object-type="-"');
   });
 });

@@ -702,7 +702,7 @@ function ClassOverviewBody({
 
   return (
     <div
-      className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 outline-none"
+      className="@container flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 outline-none"
       data-slot="class-overview-hub"
       onKeyDown={handleKeyDown}
       ref={containerRef}
@@ -953,8 +953,8 @@ function ClassOverviewBody({
       </div>
 
       {isMasterDetailTab ? (
-        <div className="flex min-h-0 min-w-0 flex-1 gap-3.5">
-          <div className="flex min-h-0 w-[34%] min-w-[290px] max-w-[460px] shrink-0 flex-col gap-2 rounded-lg border border-border/50 bg-sidebar/55 p-2.5">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 @[680px]:flex-row @[680px]:gap-3.5">
+          <div className="flex h-[44%] min-h-[180px] max-h-[260px] w-full shrink-0 flex-col gap-2 rounded-lg border border-border/50 bg-sidebar/55 p-2.5 @[680px]:h-auto @[680px]:min-h-0 @[680px]:max-h-none @[680px]:w-[34%] @[680px]:min-w-[260px] @[680px]:max-w-[420px]">
             <SapSearchInput
               aria-label="Поиск участников класса"
               className="h-7 rounded-md text-xs"
@@ -1080,7 +1080,7 @@ function ClassOverviewBody({
                           </div>
                         ) : null}
                       </div>
-                      <div className="flex shrink-0 items-center gap-1">
+                      <div className="flex shrink-0 flex-wrap items-center gap-1">
                         {expShort ? (
                           <SapBadge size="sm" variant={exposureVariant(member.exposure)}>
                             {expShort}
@@ -1132,8 +1132,8 @@ function ClassOverviewBody({
           <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-y-auto scrollbar-gutter-both pr-0.5">
             {selectedMember ? (
               <>
-                <div className="flex min-w-0 shrink-0 items-start justify-between gap-2">
-                  <div className="min-w-0">
+                <div className="flex min-w-0 shrink-0 flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1 basis-44">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="min-w-0 truncate font-mono font-semibold text-xs">
                         {selectedMember.name}
@@ -1175,7 +1175,7 @@ function ClassOverviewBody({
                       </p>
                     ) : null}
                   </div>
-                  <div className="flex shrink-0 items-center gap-1">
+                  <div className="flex shrink-0 flex-wrap items-center gap-1">
                     {canOpenMethodSource(objectType, selectedMember) ? (
                       <SapButton
                         onClick={() => onOpenSource(selectedMember.name)}

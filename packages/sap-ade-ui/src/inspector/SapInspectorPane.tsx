@@ -294,7 +294,7 @@ function InspectorSession({
 
   return (
     <div
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
+      className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
       data-slot="sap-inspector-pane"
     >
       <div
@@ -304,17 +304,17 @@ function InspectorSession({
         )}
         data-surface-subheader
       >
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           <SapObjectIcon type={objectType} />
           <SapBadge size="sm" variant="outline">
             {objectType}
           </SapBadge>
           {hideTitle ? null : (
-            <span className="min-w-0 truncate font-mono font-medium text-foreground text-xs">
+            <span className="max-w-40 truncate font-mono font-medium text-foreground text-xs">
               {objectName}
             </span>
           )}
-          <span className="truncate text-muted-foreground text-xs">
+          <span className="hidden truncate text-muted-foreground text-xs @[560px]:inline">
             {viewKindLabels[document.viewKind] ?? document.viewKind}
           </span>
           {effectiveProfile ? <SapTargetBadge profile={effectiveProfile} /> : null}

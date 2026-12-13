@@ -85,6 +85,7 @@ export interface SapTransportListInput {
   readonly state: "open" | "closed" | "all";
   readonly involvement: "all" | "assigned" | "authored" | "mentioned";
   readonly viewer?: string | undefined;
+  readonly owner?: string | undefined;
   readonly query?: string | undefined;
   readonly sort: "updated" | "created";
   readonly limit: number;
@@ -216,6 +217,107 @@ export function normalizeSapTransportKey(key: string): string {
 export function isValidSapTransportKey(key: string): boolean {
   const normalized = normalizeSapTransportKey(key);
   return normalized.length > 0 && !normalized.startsWith("$");
+}
+
+function isBlankTransportObjectType(raw: string | undefined): boolean {
+  const trimmed = (raw ?? "").trim();
+  return trimmed.length === 0 || trimmed === "-";
+}
+
+function transportObjectRichness(obj: SapTransportObjectRecord): number {
+  let score = 0;
+  if (!isBlankTransportObjectType(obj.object)) score += 8;
+  if ((obj.taskTrkorr ?? "").trim().length > 0) score += 4;
+  if (obj.navigable === true) score += 2;
+  if ((obj.sapUri ?? "").trim().length > 0) score += 1;
+  if ((obj.description ?? "").trim().length > 0) score += 1;
+  if (obj.lockFlag === true) score += 1;
+  return score;
+}
+
+function mergeTransportObjects(
+  primary: SapTransportObjectRecord,
+  secondary: SapTransportObjectRecord,
+): SapTransportObjectRecord {
+  const pgmid = primary.pgmid.trim() || secondary.pgmid.trim() || "R3TR";
+  const object = !isBlankTransportObjectType(primary.object)
+    ? primary.object.trim()
+    : !isBlankTransportObjectType(secondary.object)
+      ? secondary.object.trim()
+      : "";
+  const objName = primary.objName.trim() || secondary.objName.trim();
+  const description = (primary.description ?? "").trim() || (secondary.description ?? "").trim();
+  const sapUri = (primary.sapUri ?? "").trim() || (secondary.sapUri ?? "").trim();
+  const taskTrkorr = (primary.taskTrkorr ?? "").trim() || (secondary.taskTrkorr ?? "").trim();
+  const lockFlag =
+    primary.lockFlag === true || secondary.lockFlag === true
+      ? true
+      : (primary.lockFlag ?? secondary.lockFlag);
+  const navigable =
+    primary.navigable === true || secondary.navigable === true
+      ? true
+      : (primary.navigable ?? secondary.navigable);
+
+  return {
+    pgmid,
+    object,
+    objName,
+    ...(description.length > 0 ? { description } : {}),
+    ...(typeof lockFlag === "boolean" ? { lockFlag } : {}),
+    ...(sapUri.length > 0 ? { sapUri } : {}),
+    ...(taskTrkorr.length > 0 ? { taskTrkorr: normalizeSapTransportKey(taskTrkorr) } : {}),
+    ...(typeof navigable === "boolean" ? { navigable } : {}),
+  };
+}
+
+export function deduplicateSapTransportObjects(
+  objects: ReadonlyArray<SapTransportObjectRecord>,
+): ReadonlyArray<SapTransportObjectRecord> {
+  if (objects.length <= 1) return objects;
+
+  const typedNames = new Set<string>();
+  for (const obj of objects) {
+    const nameKey = obj.objName.trim().toUpperCase();
+    if (nameKey.length > 0 && !isBlankTransportObjectType(obj.object)) {
+      typedNames.add(nameKey);
+    }
+  }
+
+  const typelessFallbackByName = new Map<string, SapTransportObjectRecord>();
+  const deduped = new Map<string, SapTransportObjectRecord>();
+
+  for (const obj of objects) {
+    const nameKey = obj.objName.trim().toUpperCase();
+    const blankType = isBlankTransportObjectType(obj.object);
+    if (blankType && nameKey.length > 0 && typedNames.has(nameKey)) {
+      const existingFallback = typelessFallbackByName.get(nameKey);
+      typelessFallbackByName.set(
+        nameKey,
+        existingFallback === undefined ? obj : mergeTransportObjects(existingFallback, obj),
+      );
+      continue;
+    }
+
+    const typeKey = blankType ? "-" : obj.object.trim().toUpperCase();
+    const key = `${typeKey}\0${nameKey}`;
+    const existing = deduped.get(key);
+    if (existing === undefined) {
+      deduped.set(key, obj);
+      continue;
+    }
+
+    const merged =
+      transportObjectRichness(obj) > transportObjectRichness(existing)
+        ? mergeTransportObjects(obj, existing)
+        : mergeTransportObjects(existing, obj);
+    deduped.set(key, merged);
+  }
+
+  return [...deduped.values()].map((obj) => {
+    const nameKey = obj.objName.trim().toUpperCase();
+    const fallback = typelessFallbackByName.get(nameKey);
+    return fallback === undefined ? obj : mergeTransportObjects(obj, fallback);
+  });
 }
 
 export function sapTransportIssueUrl(scope: string, key: string): string {

@@ -13,6 +13,7 @@ import { BatchApprovalCard } from "../worktree/BatchApprovalCard";
 import {
   AtcChecksPane,
   AtcSummaryCard,
+  buildAtcCheckRpcPayload,
   buildAtcFixActionEvent,
   extractAtcCheckId,
   extractBatchAtcGateResult,
@@ -23,6 +24,7 @@ import {
   isAtcUnavailableError,
   normalizeAtcCheckResult,
   normalizeAtcVariantsResult,
+  requestAtcCheck,
   summarizeAtcFindings,
 } from "./index";
 
@@ -260,6 +262,118 @@ describe("ATC model and view routing (#48)", () => {
     expect(modelCtx?.activeSurface).toBe("view");
     expect(modelCtx?.transport).toBe("E01K900142");
   });
+
+  it("builds strictly mutually exclusive sap.atc.check payloads for object, transport, and package", async () => {
+    const objWithStrayTransport = buildAtcCheckRpcPayload({
+      workspaceId: " ws-1 ",
+      scopeKind: "object",
+      objectType: " clas ",
+      objectName: " zcl_demo_order ",
+      trkorr: "D01K900100",
+      packageName: "ZDEMO_PKG",
+      checkVariant: "  DEFAULT  ",
+      profileId: "   ",
+    });
+    expect(objWithStrayTransport).toEqual({
+      workspaceId: "ws-1",
+      objectType: "CLAS",
+      objectName: "ZCL_DEMO_ORDER",
+      checkVariant: "DEFAULT",
+    });
+    expect("trkorr" in objWithStrayTransport).toBe(false);
+    expect("package" in objWithStrayTransport).toBe(false);
+    expect("profileId" in objWithStrayTransport).toBe(false);
+
+    const objWithEmptyTrkorr = buildAtcCheckRpcPayload({
+      workspaceId: "ws-1",
+      scopeKind: "object",
+      objectType: "CLAS",
+      objectName: "ZCL_DEMO_ORDER",
+      trkorr: "",
+      checkVariant: "",
+    });
+    expect(objWithEmptyTrkorr).toEqual({
+      workspaceId: "ws-1",
+      objectType: "CLAS",
+      objectName: "ZCL_DEMO_ORDER",
+    });
+    expect("trkorr" in objWithEmptyTrkorr).toBe(false);
+    expect("checkVariant" in objWithEmptyTrkorr).toBe(false);
+
+    const transportPayload = buildAtcCheckRpcPayload({
+      workspaceId: "ws-1",
+      scopeKind: "transport",
+      trkorr: " d01k900100 ",
+      objectType: "CLAS",
+      objectName: "ZCL_DEMO_ORDER",
+      packageName: "ZDEMO_PKG",
+      profileId: " dev-100 ",
+    });
+    expect(transportPayload).toEqual({
+      workspaceId: "ws-1",
+      trkorr: "D01K900100",
+      profileId: "dev-100",
+    });
+    expect("objectType" in transportPayload).toBe(false);
+    expect("objectName" in transportPayload).toBe(false);
+    expect("package" in transportPayload).toBe(false);
+
+    const packagePayload = buildAtcCheckRpcPayload({
+      workspaceId: "ws-1",
+      scopeKind: "package",
+      packageName: " zdemo_pkg ",
+      trkorr: "D01K900100",
+      objectType: "CLAS",
+      objectName: "ZCL_DEMO_ORDER",
+    });
+    expect(packagePayload).toEqual({
+      workspaceId: "ws-1",
+      package: "ZDEMO_PKG",
+    });
+    expect("trkorr" in packagePayload).toBe(false);
+    expect("objectType" in packagePayload).toBe(false);
+    expect("objectName" in packagePayload).toBe(false);
+
+    const calls: Array<{ readonly method: string; readonly params: unknown }> = [];
+    const client: Pick<SapApiClient, "request"> = {
+      request: (async (method: string, params: unknown) => {
+        calls.push({ method, params });
+        return {
+          summary: { p1: 0, p2: 0, p3: 0, total: 0 },
+          variant: "DEFAULT",
+          scope: { kind: "object", objectType: "CLAS", objectName: "ZCL_DEMO_ORDER" },
+          env: "DEV",
+          findings: [],
+        };
+      }) as SapApiClient["request"],
+    };
+
+    const result = await requestAtcCheck(client, {
+      workspaceId: "ws-1",
+      scopeKind: "object",
+      objectType: "CLAS",
+      objectName: "ZCL_DEMO_ORDER",
+      trkorr: "D01K900100",
+      packageName: "ZDEMO_PKG",
+      checkVariant: "DEFAULT",
+    });
+    expect(calls).toEqual([
+      {
+        method: "sap.atc.check",
+        params: {
+          workspaceId: "ws-1",
+          objectType: "CLAS",
+          objectName: "ZCL_DEMO_ORDER",
+          checkVariant: "DEFAULT",
+        },
+      },
+    ]);
+    expect(result.scope).toEqual({
+      kind: "object",
+      objectType: "CLAS",
+      objectName: "ZCL_DEMO_ORDER",
+    });
+  });
 });
 
 describe("AtcChecksPane, AtcSummaryCard, SapViewSurfacePane, and BatchApprovalCard ATC rendering", () => {
@@ -282,7 +396,8 @@ describe("AtcChecksPane, AtcSummaryCard, SapViewSurfacePane, and BatchApprovalCa
       />,
     );
 
-    expect(html).toContain("АТС проверки");
+    expect(html).toContain("ATC проверки");
+    expect(html).not.toContain("\u0410\u0422\u0421");
     expect(html).toContain("Z_TAKT_STRICT");
     expect(html).toContain("Запустить");
     expect(html).toContain("E01K900142");
@@ -348,7 +463,7 @@ describe("AtcChecksPane, AtcSummaryCard, SapViewSurfacePane, and BatchApprovalCa
         view={{
           kind: "atc",
           viewKey: "atc:TR:E01K900142",
-          title: "АТС: E01K900142",
+          title: "ATC: E01K900142",
           scopeKind: "transport",
           trkorr: "E01K900142",
           variant: "Z_TAKT_STRICT",

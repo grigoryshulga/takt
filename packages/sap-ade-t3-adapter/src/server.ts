@@ -1447,6 +1447,38 @@ const resolveLinkedIssues = async (
   return [];
 };
 
+const sanitizeAtcCheckParams = (rawParams: Record<string, unknown>): Record<string, unknown> => {
+  const {
+    trkorr: rawTrkorr,
+    package: rawPackage,
+    objectType: rawObjectType,
+    objectName: rawObjectName,
+    checkVariant: rawCheckVariant,
+    profileId: rawProfileId,
+    ...rest
+  } = rawParams;
+  const cleaned: Record<string, unknown> = { ...rest };
+  const profileId = nonEmptyString(rawProfileId);
+  if (profileId !== undefined) cleaned.profileId = profileId;
+  const checkVariant = nonEmptyString(rawCheckVariant);
+  if (checkVariant !== undefined) cleaned.checkVariant = checkVariant;
+
+  const objectName = nonEmptyString(rawObjectName);
+  const objectType = nonEmptyString(rawObjectType);
+  const trkorr = nonEmptyString(rawTrkorr);
+  const pkg = nonEmptyString(rawPackage);
+
+  if (objectName !== undefined) {
+    if (objectType !== undefined) cleaned.objectType = objectType;
+    cleaned.objectName = objectName;
+  } else if (trkorr !== undefined) {
+    cleaned.trkorr = trkorr;
+  } else if (pkg !== undefined) {
+    cleaned.package = pkg;
+  }
+  return cleaned;
+};
+
 const normalizeGoRpcInput = async (
   runtime: SapAdeRuntime,
   method: string,
@@ -1571,7 +1603,9 @@ const normalizeGoRpcInput = async (
     return { caller: normalizedCaller, params: rawParams };
   }
 
-  const rawWorkspaceId = nonEmptyString(rawParams.workspaceId);
+  const params = method === "sap.atc.check" ? sanitizeAtcCheckParams(rawParams) : rawParams;
+
+  const rawWorkspaceId = nonEmptyString(params.workspaceId);
   if (rawWorkspaceId !== undefined && !rawWorkspaceId.startsWith("wt:")) {
     if (
       focused !== null &&
@@ -1579,19 +1613,19 @@ const normalizeGoRpcInput = async (
     ) {
       return {
         caller: normalizedCaller,
-        params: { ...rawParams, workspaceId: focused.workspaceId },
+        params: { ...params, workspaceId: focused.workspaceId },
       };
     }
     const ws = await resolveWorkspaceRef(runtime, rawWorkspaceId);
     if (ws !== null && ws.id !== rawWorkspaceId) {
       return {
         caller: normalizedCaller,
-        params: { ...rawParams, workspaceId: ws.id },
+        params: { ...params, workspaceId: ws.id },
       };
     }
   }
 
-  return { caller: normalizedCaller, params: rawParams };
+  return { caller: normalizedCaller, params };
 };
 
 const executeCoreRpc = async (

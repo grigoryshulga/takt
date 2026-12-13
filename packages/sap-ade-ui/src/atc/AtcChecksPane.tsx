@@ -36,6 +36,7 @@ import {
   formatAtcTargetLabel,
   normalizeAtcCheckResult,
   normalizeAtcVariantsResult,
+  requestAtcCheck,
   summarizeAtcFindings,
   type AtcPriorityFilter,
 } from "./atcModel";
@@ -74,12 +75,20 @@ function buildScope(props: {
   readonly packageName?: string | undefined;
   readonly trkorr?: string | undefined;
 }): SapAtcScope {
+  if (props.scopeKind === "transport") {
+    const trkorr = props.trkorr?.trim();
+    return { kind: "transport", ...(trkorr ? { trkorr } : {}) };
+  }
+  if (props.scopeKind === "package") {
+    const pkg = props.packageName?.trim();
+    return { kind: "package", ...(pkg ? { package: pkg } : {}) };
+  }
+  const objectType = props.objectType?.trim();
+  const objectName = props.objectName?.trim();
   return {
-    kind: props.scopeKind,
-    ...(props.objectType ? { objectType: props.objectType } : {}),
-    ...(props.objectName ? { objectName: props.objectName } : {}),
-    ...(props.packageName ? { package: props.packageName } : {}),
-    ...(props.trkorr ? { trkorr: props.trkorr } : {}),
+    kind: "object",
+    ...(objectType ? { objectType } : {}),
+    ...(objectName ? { objectName } : {}),
   };
 }
 
@@ -145,29 +154,21 @@ export function AtcChecksPane({
       setErrorState(null);
       const effectiveVariant = (variantOverride ?? selectedVariant).trim();
       try {
-        const raw = await client.request(
-          "sap.atc.check",
+        const normalized = await requestAtcCheck(
+          client,
           {
             workspaceId,
-            ...(profileId ? { profileId } : {}),
-            ...(scopeKind === "transport" && trkorr ? { trkorr } : {}),
-            ...(scopeKind === "package" && packageName ? { package: packageName } : {}),
-            ...(scopeKind === "object"
-              ? {
-                  ...(objectType ? { objectType } : {}),
-                  ...(objectName ? { objectName } : {}),
-                }
-              : {}),
-            ...(effectiveVariant ? { checkVariant: effectiveVariant } : {}),
+            scopeKind,
+            objectType,
+            objectName,
+            packageName,
+            trkorr,
+            checkVariant: effectiveVariant,
+            profileId,
           },
-          {
-            signal: controller.signal,
-            timeoutMs: 120_000,
-            caller: { surface: "panel", contributionId: "sap", workspaceId },
-          },
+          { signal: controller.signal, timeoutMs: 120_000 },
         );
         if (controller.signal.aborted) return;
-        const normalized = normalizeAtcCheckResult(raw, scope);
         setResult(normalized);
         if (normalized.variant && !selectedVariant) {
           setSelectedVariant(normalized.variant);
@@ -185,7 +186,6 @@ export function AtcChecksPane({
       objectType,
       packageName,
       profileId,
-      scope,
       scopeKind,
       selectedVariant,
       trkorr,
@@ -411,7 +411,7 @@ export function AtcChecksPane({
       >
         <div className="flex min-w-0 items-center gap-2">
           <ShieldCheckIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-          <h2 className="truncate font-semibold text-foreground text-sm">АТС проверки</h2>
+          <h2 className="truncate font-semibold text-foreground text-sm">ATC проверки</h2>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
@@ -545,7 +545,7 @@ export function AtcChecksPane({
                 variant="default"
               >
                 <PlayIcon aria-hidden className="size-3.5" />
-                Запустить АТС проверку
+                Запустить ATC проверку
               </SapButton>
             }
             compact

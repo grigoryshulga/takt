@@ -435,7 +435,7 @@ export function describeAtcView(input: SapAtcOpenTarget): SapAtcViewDescriptor |
     return {
       kind: "atc",
       viewKey: `atc:TR:${trkorr}${suffix}`,
-      title: `АТС: ${trkorr}`,
+      title: `ATC: ${trkorr}`,
       scopeKind: "transport",
       trkorr,
       ...(variant ? { variant } : {}),
@@ -449,7 +449,7 @@ export function describeAtcView(input: SapAtcOpenTarget): SapAtcViewDescriptor |
     return {
       kind: "atc",
       viewKey: `atc:DEVC:${pkg}${suffix}`,
-      title: `АТС: ${pkg}`,
+      title: `ATC: ${pkg}`,
       scopeKind: "package",
       objectType: "DEVC",
       packageName: pkg,
@@ -465,7 +465,7 @@ export function describeAtcView(input: SapAtcOpenTarget): SapAtcViewDescriptor |
   return {
     kind: "atc",
     viewKey: `atc:${objectType}:${objectName}${suffix}`,
-    title: `АТС: ${objectName}`,
+    title: `ATC: ${objectName}`,
     scopeKind: "object",
     objectType,
     objectName,

@@ -2,6 +2,7 @@ export { AtcChecksPane, type AtcChecksPaneProps } from "./AtcChecksPane";
 export { AtcSummaryCard, type AtcSummaryCardProps } from "./AtcSummaryCard";
 export {
   ATC_SUPPORTED_OBJECT_TYPES,
+  buildAtcCheckRpcPayload,
   buildAtcFixActionEvent,
   extractAtcCheckId,
   extractBatchAtcGateResult,
@@ -17,9 +18,11 @@ export {
   normalizeAtcPriority,
   normalizeAtcVariantsResult,
   openAtcView,
+  requestAtcCheck,
   sortAtcFindings,
   summarizeAtcFindings,
   type AtcPriorityFilter,
   type BatchAtcGateSnapshot,
+  type BuildAtcCheckRpcPayloadInput,
   type ComputedAtcSummary,
 } from "./atcModel";

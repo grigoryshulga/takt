@@ -19,6 +19,7 @@ import {
 import {
   SAP_TRANSPORT_TRACKER_HOST,
   SAP_TRANSPORT_TRACKER_KIND,
+  deduplicateSapTransportObjects,
   getActiveSapTransportTrackerBridge,
   normalizeSapTransportKey,
   normalizeSapTransportScope,
@@ -460,12 +461,13 @@ export function renderSapTransportMarkdown(scope: string, detail: SapTransportDe
   }
 
   lines.push("", "## Объекты (E071)");
-  if (detail.objects.length === 0) {
+  const objects = deduplicateSapTransportObjects(detail.objects);
+  if (objects.length === 0) {
     lines.push("_Объекты ещё не записаны в запрос._");
   } else {
     lines.push("| Тип | Объект | Задача | Описание | Ссылка |");
     lines.push("| --- | --- | --- | --- | --- |");
-    for (const obj of detail.objects) {
+    for (const obj of objects) {
       const objectType = escapeMarkdownCell(obj.object || "-");
       const objName = escapeMarkdownCell(obj.objName || "-");
       const taskCell = escapeMarkdownCell(obj.taskTrkorr ?? "") || "-";
@@ -586,6 +588,12 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi> = Effect.sync(() => 
       const bridge = yield* requireBridge("listIssues");
       yield* requireConfiguredScopes(bridge, "listIssues");
       const scope = normalizeSapTransportScope(input.scope);
+      const explicitOwner =
+        input.involvement === "all" &&
+        input.assignee !== undefined &&
+        input.assignee.trim().length > 0
+          ? input.assignee.trim()
+          : undefined;
       const page = yield* Effect.tryPromise({
         try: () =>
           bridge.listTransports({
@@ -593,6 +601,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi> = Effect.sync(() => 
             state: input.state,
             involvement: input.involvement,
             ...(input.involvement === "all" ? {} : { viewer: input.viewer }),
+            ...(explicitOwner === undefined ? {} : { owner: explicitOwner }),
             ...(input.query === undefined ? {} : { query: input.query }),
             sort: input.sort,
             limit: input.limit,
@@ -618,6 +627,22 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi> = Effect.sync(() => 
         const wanted = input.assignee.trim().toLowerCase();
         summaries = summaries.filter((item) =>
           item.assignees.some((assignee) => assignee.login.toLowerCase() === wanted),
+        );
+      }
+      if (input.query !== undefined && input.query.trim().length > 0) {
+        const needle = input.query.trim().toLowerCase();
+        const isCopyWordQuery = COPY_QUERY_WORD_PATTERN.test(needle);
+        summaries = summaries.filter(
+          (item) =>
+            item.key.toLowerCase().includes(needle) ||
+            item.title.toLowerCase().includes(needle) ||
+            (item.author?.login.toLowerCase().includes(needle) ?? false) ||
+            item.assignees.some((assignee) => assignee.login.toLowerCase().includes(needle)) ||
+            item.labels.some(
+              (label) =>
+                label.name.toLowerCase().includes(needle) ||
+                (isCopyWordQuery && label.name.toLowerCase() === "transport of copies"),
+            ),
         );
       }
       const sortField = input.sort === "created" ? "createdAt" : "updatedAt";

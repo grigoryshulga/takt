@@ -460,7 +460,7 @@ export function buildRepositoryMenuGroups(
   if (handlers.openAtc && isAtcCheckableObjectType(objectType)) {
     inspectorItems.push({
       id: "atc-check",
-      label: "Проверить АТС",
+      label: "Проверить ATC",
       icon: ShieldCheckIcon,
       disabled,
       onSelect: () => handlers.openAtc?.(entry),
