@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Build-script path helper for electron-builder extraResources.
+// oxlint-disable effecttsgo/node-builtin-import -- Build-script path helper for electron-builder extraResources.
 import * as NodePath from "node:path";
 
 export function sapAdeExtraResource(

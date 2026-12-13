@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalErrorInEffectFailure:off globalFetch:off globalFetchInEffect:off -- Real Go sidecar integration tests for MCP 2025-11-25 resources/* and tasks/* over HTTP and mcp-stdio-bridge.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-error-in-effect-failure, effecttsgo/global-fetch -- Real Go sidecar integration tests for MCP 2025-11-25 resources/* and tasks/* over HTTP and mcp-stdio-bridge.
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import {
   AuthOrchestrationOperateScope,

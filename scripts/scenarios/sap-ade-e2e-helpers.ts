@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetch:off nodeBuiltinImport:off -- Browser-side fetch inside browser.evaluate runs in Chromium with session cookies; node:crypto generates unique profile labels per attempt.
+// oxlint-disable effecttsgo/global-fetch, effecttsgo/node-builtin-import -- Browser-side fetch inside browser.evaluate runs in Chromium with session cookies; node:crypto generates unique profile labels per attempt.
 import * as NodeCrypto from "node:crypto";
 import type { Browser } from "@e2e-dev/web";
 import { CommandId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
@@ -268,7 +268,7 @@ export async function seedSapProfileAndAttachThread(
 
 export async function cleanupSapProfile(
   sapRpc: SapRpcFn,
-  profileIdOrLabel: { readonly id?: string; readonly label?: string },
+  profileIdOrLabel: { readonly id?: string | undefined; readonly label?: string | undefined },
 ): Promise<void> {
   const caller: JsonObject = { surface: "settings", contributionId: "sap" };
   for (let attempt = 0; attempt < 10; attempt += 1) {

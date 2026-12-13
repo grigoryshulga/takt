@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalErrorInEffectFailure:off globalFetchInEffect:off -- Integration tests spawn a mock NDJSON Go host daemon and test HTTP/WS/MCP routes.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-error-in-effect-failure, effecttsgo/global-fetch-in-effect -- Integration tests spawn a mock NDJSON Go host daemon and test HTTP/WS/MCP routes.
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import {
   AuthOrchestrationOperateScope,

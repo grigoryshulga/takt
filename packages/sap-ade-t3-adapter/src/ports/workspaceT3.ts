@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Host ports are plain Node boundaries; Effect services wrap them at the HTTP seam.
+// oxlint-disable effecttsgo/node-builtin-import -- Host ports are plain Node boundaries; Effect services wrap them at the HTTP seam.
 import * as NodeAsyncHooks from "node:async_hooks";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalFetchInEffect:off - real HTTP, WebSocket, and temp filesystem boundary test.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch, effecttsgo/global-fetch-in-effect -- real HTTP, WebSocket, and temp filesystem boundary test.
+// oxlint-disable t3code/no-mock-soup-in-tests -- SAP ADE seam test fakes orchestration services that have no in-memory layer in this repo.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

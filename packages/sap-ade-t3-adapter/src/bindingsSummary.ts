@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Adapter storage aggregation uses Node crypto for SHA-256 storage key lookup.
+// oxlint-disable effecttsgo/node-builtin-import -- Adapter storage aggregation uses Node crypto for SHA-256 storage key lookup.
 import * as NodeCrypto from "node:crypto";
 
 import type { SettingsPort, StoragePort, WorkspaceRef } from "@sap-ade/core/ports";

@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/global-timers -- SAP ADE UI owns debounce and polling timers in the browser renderer, outside the Effect runtime.
 import { File } from "@pierre/diffs/react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";

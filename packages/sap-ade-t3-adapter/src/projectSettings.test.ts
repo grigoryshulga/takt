@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Unit tests inspect persisted JSON files in temp directories.
+// oxlint-disable effecttsgo/node-builtin-import -- Unit tests inspect persisted JSON files in temp directories.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";

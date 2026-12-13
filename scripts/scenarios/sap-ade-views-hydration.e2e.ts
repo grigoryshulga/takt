@@ -87,7 +87,7 @@ test(
         const items = [...(win.__sapAdeE2eErrors ?? [])];
         win.__sapAdeE2eErrors = [];
         return { errors: items } as JsonValue;
-      })) as CapturedPageErrors;
+      })) as unknown as CapturedPageErrors;
       for (const entry of raw?.errors ?? []) {
         collectedErrors.push(`[${phase}] ${entry}`);
       }

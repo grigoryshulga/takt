@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Host ports are plain Node boundaries; Effect services wrap them at the HTTP seam.
+// oxlint-disable effecttsgo/node-builtin-import -- Host ports are plain Node boundaries; Effect services wrap them at the HTTP seam.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -72,7 +72,7 @@ const normalizeRawResolvedRoot = (value: unknown): string | null => {
 };
 
 const nowIso = (): string => {
-  // @effect-diagnostics-next-line globalDate:off -- Project settings record wall-clock update timestamps outside Effect services.
+  // oxlint-disable-next-line effecttsgo/global-date -- Project settings record wall-clock update timestamps outside Effect services.
   return new Date().toISOString();
 };
 

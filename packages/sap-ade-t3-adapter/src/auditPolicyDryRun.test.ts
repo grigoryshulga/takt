@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalErrorInEffectFailure:off -- Adapter tests inspect local audit.jsonl and monotonic PRD policy enforcement against the real Go sidecar.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-error-in-effect-failure -- Adapter tests inspect local audit.jsonl and monotonic PRD policy enforcement against the real Go sidecar.
 import type { AuditEvent } from "@sap-ade/core/ports";
 import {
   AuthOrchestrationOperateScope,

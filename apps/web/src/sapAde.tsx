@@ -392,7 +392,7 @@ const sapAdeHealthAtom = Atom.family((environmentId: EnvironmentId) =>
           prepared.httpAuthorization === null ? "include" : "omit";
         let headers = yield* declaredAuthHeaders({ prepared, method: "GET", url });
         let response = yield* Effect.promise(() =>
-          // @effect-diagnostics-next-line globalFetchInEffect:off -- the availability probe targets the SAP endpoint, not the T3 HTTP API.
+          // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- the availability probe targets the SAP endpoint, not the T3 HTTP API.
           fetch(url, {
             credentials,
             headers: { accept: "application/json", ...headers },
@@ -411,7 +411,7 @@ const sapAdeHealthAtom = Atom.family((environmentId: EnvironmentId) =>
             if (refreshedToken !== undefined && refreshedToken !== rejectedAccessToken) {
               headers = refreshed;
               response = yield* Effect.promise(() =>
-                // @effect-diagnostics-next-line globalFetchInEffect:off -- retry once after refreshing an expired DPoP access token.
+                // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- retry once after refreshing an expired DPoP access token.
                 fetch(url, {
                   credentials,
                   headers: { accept: "application/json", ...headers },
@@ -907,7 +907,7 @@ export function renderSapLink(
 export function useSapBadge(
   threadRef: ScopedThreadRef,
   worktreePath: string | null | undefined,
-  variant: "card" | "slim" | "folder" | "folder-multiline",
+  variant: "card" | "slim" | "folder" | "folder-multiline" | "outline",
   onThreadActivate: (threadRef: ScopedThreadRef) => void,
 ): ReactNode {
   const availability = useSapAdeAvailability(threadRef.environmentId);

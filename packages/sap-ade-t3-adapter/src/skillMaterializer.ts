@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Materializes the local $sap-worktree skill and updates .git/info/exclude.
+// oxlint-disable effecttsgo/node-builtin-import -- Materializes the local $sap-worktree skill and updates .git/info/exclude.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

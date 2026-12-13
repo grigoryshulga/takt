@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Host ports are plain Node boundaries; Effect services wrap them at the HTTP seam.
+// oxlint-disable effecttsgo/node-builtin-import -- Host ports are plain Node boundaries; Effect services wrap them at the HTTP seam.
 import type { SapAdeAgentToolDefinition, SapAdeMcpRoleProfile } from "@sap-ade/core";
 import { resolveSapAdeSpillThresholdBytes } from "@sap-ade/core";
 import type { RpcCaller, SecretStorePort, StatusBarItemUpdate } from "@sap-ade/core/ports";
@@ -182,7 +182,7 @@ export interface SapAdeRuntime {
 const isSapAdeEnabled = (flags: FeatureFlags.FeatureFlagValues): boolean =>
   (flags as FeatureFlags.FeatureFlagValues & { readonly sapAde?: boolean }).sapAde === true;
 
-// @effect-diagnostics-next-line globalDate:off -- WebSocket event and ping frames carry wall-clock timestamps by contract.
+// oxlint-disable-next-line effecttsgo/global-date -- WebSocket event and ping frames carry wall-clock timestamps by contract.
 const nowMs = (): number => Date.now();
 
 const chmodQuietly = (path: string, mode: number): void => {
@@ -444,7 +444,7 @@ const AUTO_ATTACH_PROJECTION_RETRY_DELAYS_MS = [25, 50, 100, 200] as const;
 
 const sleepMs = (ms: number): Promise<void> =>
   new Promise((resolve) => {
-    // @effect-diagnostics-next-line globalTimers:off -- Bounded backoff waits for ProjectionStore catch-up outside Effect services.
+    // oxlint-disable-next-line effecttsgo/global-timers -- Bounded backoff waits for ProjectionStore catch-up outside Effect services.
     setTimeout(resolve, ms);
   });
 

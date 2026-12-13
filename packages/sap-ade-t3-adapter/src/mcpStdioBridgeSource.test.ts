@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- The bridge is a standalone Node process that speaks stdio and HTTP with bounded mock timeouts.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- The bridge is a standalone Node process that speaks stdio and HTTP with bounded mock timeouts.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";

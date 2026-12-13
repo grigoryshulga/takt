@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests use real files to verify modes, worktree paths, and SQLite WAL behavior.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests use real files to verify modes, worktree paths, and SQLite WAL behavior.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";

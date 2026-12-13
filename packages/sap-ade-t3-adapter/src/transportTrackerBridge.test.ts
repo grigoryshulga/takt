@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses temporary directory for project settings fixture.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses temporary directory for project settings fixture.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

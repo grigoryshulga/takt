@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Host ports are plain Node boundaries; Effect services wrap them at the HTTP seam.
+// oxlint-disable effecttsgo/node-builtin-import -- Host ports are plain Node boundaries; Effect services wrap them at the HTTP seam.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -80,7 +80,7 @@ export function createSapAdeEditorHostPort(options: SapAdeEditorHostOptions): Sa
   const now =
     options.now ??
     (() => {
-      // @effect-diagnostics-next-line globalDate:off -- Editor host port is a plain Node boundary managing TTL eviction.
+      // oxlint-disable-next-line effecttsgo/global-date -- Editor host port is a plain Node boundary managing TTL eviction.
       return Date.now();
     });
   const readFile =

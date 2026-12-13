@@ -40,7 +40,7 @@ jobs:
 
       - name: Fetch seam budget base tag
         run: |
-          base_tag="v0.1.15"
+          base_tag="v0.1.16"
           if ! git merge-base "$base_tag" HEAD >/dev/null 2>&1; then
             git fetch --no-tags --filter=blob:none --depth=1 origin "+refs/tags/${base_tag}:refs/tags/${base_tag}"
             depth=64
@@ -60,7 +60,7 @@ jobs:
       - name: Setup CI dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: "--ignore-scripts --filter @t3tools/monorepo --filter t3... --filter !@t3tools/web --filter @t3tools/shared... --filter @sap-ade/core... --filter @sap-ade/t3-adapter... --filter @sap-ade/ui... --filter @t3tools/oxlint-plugin-t3code..."
+          install-args: "--ignore-scripts --filter @t3tools/monorepo --filter t3... --filter !@t3tools/web --filter @t3tools/shared... --filter @sap-ade/core... --filter @sap-ade/t3-adapter... --filter @sap-ade/ui... --filter @t3tools/oxlint-plugin-t3code... --filter @t3tools/scripts..."
 
       - name: Seam budget
         run: node scripts/sap-ade/check-seam-budget.mjs --json
@@ -94,8 +94,9 @@ jobs:
 
       - name: Lint SAP ADE files
         run: >-
-          pnpm exec vp lint --report-unused-disable-directives
+          pnpm exec effect-tsgo vp lint --report-unused-disable-directives
           scripts/sap-ade
+          scripts/scenarios/sap-ade-*.ts
           packages/sap-ade-core
           packages/sap-ade-t3-adapter
           packages/sap-ade-ui

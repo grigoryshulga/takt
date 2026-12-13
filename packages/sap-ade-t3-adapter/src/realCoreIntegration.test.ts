@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalErrorInEffectFailure:off globalFetch:off globalFetchInEffect:off -- End-to-end integration test against the real bundled Go sap-ade-sidecar binary.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-error-in-effect-failure, effecttsgo/global-fetch-in-effect -- End-to-end integration test against the real bundled Go sap-ade-sidecar binary.
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import {
   AuthOrchestrationOperateScope,
