@@ -334,7 +334,7 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
             return (await response.json()) as Record<string, unknown>;
           };
 
-          // 1. tools/list in full profile returns the Go sidecar's baseline tools (26 in v0.9.0, 27 in v0.10.0+) with outputSchema
+          // 1. tools/list in full profile returns the Go sidecar's baseline tools (33 in v1.1.0) with outputSchema
           const fullList = (await postMcp({
             jsonrpc: "2.0",
             id: 1,

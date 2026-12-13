@@ -994,7 +994,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
 
     // tools/list filtering across full, read-only, abap-author, cts-ops
     const fullList = await postMcp({ jsonrpc: "2.0", id: 1, method: "tools/list" }, "full");
-    expect(fullList.result?.tools).toHaveLength(51);
+    expect(fullList.result?.tools).toHaveLength(53);
 
     const readOnlyList = await postMcp(
       { jsonrpc: "2.0", id: 2, method: "tools/list" },
@@ -1015,7 +1015,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
 
     const ctsList = await postMcp({ jsonrpc: "2.0", id: 4, method: "tools/list" }, "cts-ops");
     const ctsNames = new Set(ctsList.result?.tools?.map((entry) => entry.name) ?? []);
-    expect(ctsNames.size).toBe(20);
+    expect(ctsNames.size).toBe(22);
     expect(ctsNames.has("sap_system_info")).toBe(true);
     expect(ctsNames.has("sap_transport_import_history")).toBe(true);
     expect(ctsNames.has("sap_get_object_versions")).toBe(true);

@@ -214,7 +214,12 @@ describe("SAP ADE audit.jsonl and monotonic envPolicy over HTTP/MCP (Go sidecar)
             params: Record<string, unknown>,
             workspaceId: string,
             contributionId: "sap" | "operations" = "operations",
-          ): Promise<{ readonly ok: boolean; readonly data?: T; readonly error?: string }> => {
+          ): Promise<{
+            readonly ok: boolean;
+            readonly code?: string;
+            readonly data?: T;
+            readonly error?: string;
+          }> => {
             const res = await built.handler(
               new Request(`http://localhost/api/sap-ade/rpc/${method}`, {
                 method: "POST",
@@ -232,6 +237,7 @@ describe("SAP ADE audit.jsonl and monotonic envPolicy over HTTP/MCP (Go sidecar)
             );
             return (await res.json()) as {
               readonly ok: boolean;
+              readonly code?: string;
               readonly data?: T;
               readonly error?: string;
             };
@@ -362,7 +368,7 @@ describe("SAP ADE audit.jsonl and monotonic envPolicy over HTTP/MCP (Go sidecar)
           );
           expect(approved.ok).toBe(true);
 
-          // 5. After explicit relaxation approval, preparing sap_create_transport is allowed and recorded in audit.jsonl
+          // 5. Even after explicit relaxation approval, v1.1.0 hard landscape guard physically forbids PRD mutations
           const prepared = await callRpc<{ readonly id?: string }>(
             "sap.operations.prepare",
             {
@@ -374,9 +380,8 @@ describe("SAP ADE audit.jsonl and monotonic envPolicy over HTTP/MCP (Go sidecar)
             },
             workspaceId,
           );
-          expect(prepared.ok, JSON.stringify(prepared)).toBe(true);
-          const proposalId = prepared.data?.id;
-          expect(typeof proposalId).toBe("string");
+          expect(prepared.ok, JSON.stringify(prepared)).toBe(false);
+          expect(prepared.code).toBe("LANDSCAPE_WRITE_FORBIDDEN");
 
           // 6. Query sap.audit.list & inspect on-disk audit.jsonl
           const auditRes = await callRpc<{

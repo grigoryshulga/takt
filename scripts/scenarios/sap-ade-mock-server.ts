@@ -1021,6 +1021,28 @@ export async function startSapMockServer(
         });
       }
 
+      // ATC REST endpoints introduced in v1.1.0
+      if (method === "GET" && url.pathname === "/api/ide/atc/variants") {
+        return send(200, {
+          defaultVariant: "DEFAULT",
+          variants: [
+            {
+              name: "DEFAULT",
+              description: "Default ATC",
+              isDefault: true,
+              owner: "SAP",
+              global: true,
+            },
+          ],
+        });
+      }
+      if (method === "POST" && url.pathname === "/api/ide/atc/check") {
+        return send(200, {
+          variant: "DEFAULT",
+          findings: [],
+        });
+      }
+
       // Stateless SAP MCP passthrough endpoint (/mcp/{systemId}) introduced in v0.10.0
       if (method === "POST" && /^\/mcp\/[^/]+$/.test(url.pathname)) {
         let rpc: {
