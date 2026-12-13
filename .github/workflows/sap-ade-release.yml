@@ -57,6 +57,8 @@ jobs:
 
       - name: Setup CI dependencies
         uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: "--filter @t3tools/monorepo --filter @t3tools/desktop... --filter t3... --filter @t3tools/web... --filter @sap-ade/core... --filter @sap-ade/t3-adapter... --filter @sap-ade/ui..."
 
       - name: Seam budget
         run: node scripts/sap-ade/check-seam-budget.mjs --json
@@ -107,12 +109,15 @@ jobs:
             fi
           done < <(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" --jq ".artifacts[] | select(.created_at < \"${cutoff}\") | .id")
           echo "Deleted ${deleted} old artifact(s); cutoff ${cutoff}."
-          gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/caches?per_page=100" --jq '.actions_caches[].id' |
-            while IFS= read -r id; do
-              [ -z "$id" ] && continue
-              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/caches/${id}" >/dev/null 2>&1 || true
-            done
-          echo "Deleted old caches."
+          cutoff_caches="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+          deleted_caches=0
+          while IFS= read -r id; do
+            [ -z "$id" ] && continue
+            if gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/caches/${id}" >/dev/null 2>&1; then
+              deleted_caches=$((deleted_caches+1))
+            fi
+          done < <(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/caches?per_page=100" --jq ".actions_caches[] | select(.last_accessed_at < \"${cutoff_caches}\") | .id")
+          echo "Deleted ${deleted_caches} stale cache(s); cutoff ${cutoff_caches}."
 
       - name: Create or reuse draft release
         shell: bash
@@ -183,6 +188,8 @@ jobs:
 
       - name: Setup CI dependencies
         uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: "--filter @t3tools/monorepo --filter @t3tools/desktop... --filter t3... --filter @t3tools/web... --filter @sap-ade/core... --filter @sap-ade/t3-adapter... --filter @sap-ade/ui..."
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
@@ -304,6 +311,8 @@ jobs:
 
       - name: Setup CI dependencies
         uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: "--filter @t3tools/monorepo --filter @t3tools/desktop... --filter t3... --filter @t3tools/web... --filter @sap-ade/core... --filter @sap-ade/t3-adapter... --filter @sap-ade/ui..."
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
