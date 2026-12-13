@@ -14,15 +14,15 @@ import {
 } from "./rpcPolicy.ts";
 
 describe("SAP ADE RPC policy", () => {
-  it("covers exactly the 129 seam RPCs", () => {
-    expect(SAP_ADE_RPC_METHODS).toHaveLength(129);
-    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(129);
+  it("covers exactly the 132 seam RPCs", () => {
+    expect(SAP_ADE_RPC_METHODS).toHaveLength(132);
+    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(132);
   });
 
   it("splits the allowlist from the mutations with no overlap", () => {
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(53);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(56);
     expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(76);
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(129);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(132);
     for (const method of SAP_ADE_READ_ONLY_RPC_METHODS) {
       expect(SAP_ADE_OPERATE_RPC_METHODS.has(method)).toBe(false);
       expect(isSapAdeRpcMethod(method)).toBe(true);
@@ -118,7 +118,21 @@ describe("SAP ADE RPC policy", () => {
     }
   });
 
-  it("rejects methods outside the 129 including removed sap.taskClose.*", () => {
+  it("classifies v1.2.0 navigation and lock status RPCs as read-only and non-stateful", () => {
+    const policy = createStaticSapAdeRpcPolicy();
+    for (const method of [
+      "sap.navigation.resolve",
+      "sap.navigation.typeMetadata",
+      "sap.locks.status",
+    ]) {
+      expect(isSapAdeRpcMethod(method)).toBe(true);
+      expect(classifySapAdeRpc(method)).toBe("read-only");
+      expect(policy.classify(method)).toBe("read-only");
+      expect(policy.isStateful(method)).toBe(false);
+    }
+  });
+
+  it("rejects methods outside the 132 including removed sap.taskClose.*", () => {
     expect(classifySapAdeRpc("sap.deleteEverything")).toBe("unknown");
     expect(classifySapAdeRpc("sap.taskClose.prepare")).toBe("unknown");
     expect(classifySapAdeRpc("sap.taskClose.confirm")).toBe("unknown");

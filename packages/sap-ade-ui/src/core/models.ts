@@ -2928,6 +2928,9 @@ export interface InspectorViewDocument {
   readonly objectType?: string | undefined;
   readonly objectName?: string | undefined;
   readonly functionName?: string | undefined;
+  readonly initialMethod?: string | undefined;
+  readonly highlightLine?: number | undefined;
+  readonly scrollTop?: number | undefined;
   readonly runMode?: "A" | "S" | "D" | "C" | undefined;
   readonly profileId?: string | undefined;
   readonly system?: string | undefined;

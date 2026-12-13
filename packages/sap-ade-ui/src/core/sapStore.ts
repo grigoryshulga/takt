@@ -43,6 +43,20 @@ import {
   type SapOpenViewInput,
   type SapOpenedView,
 } from "./sapViews";
+import {
+  canNavigateBack as canNavigateHistoryBack,
+  canNavigateForward as canNavigateHistoryForward,
+  createEmptyNavigationHistory,
+  navigateHistoryBack as stepNavigationHistoryBack,
+  navigateHistoryForward as stepNavigationHistoryForward,
+  nextNavigationEntry,
+  previousNavigationEntry,
+  pushNavigationEntry,
+  updateCurrentNavigationScroll,
+  type SapNavigationEntry,
+  type SapNavigationEntryInput,
+  type SapNavigationHistoryState,
+} from "../navigation/navigationHistory";
 
 export type SapSurfaceMode =
   | "worktree"
@@ -168,6 +182,11 @@ export interface WorkspaceSapSlice {
   readonly canOperate: boolean;
   readonly activeSurface: SapSurfaceMode;
   readonly navStack: readonly SapNavEntry[];
+  readonly navigationHistory: SapNavigationHistoryState;
+  readonly pendingNavigationScroll: {
+    readonly entryId: string;
+    readonly scrollTop: number;
+  } | null;
   readonly worktreeTab: MainTab;
   readonly worktreeObjectFilter: string;
   readonly worktreeOnlyChanged: boolean;
@@ -421,6 +440,11 @@ export interface SapStoreState {
   ): SapOpenedView | null;
   openAtc(workspaceId: string, target: SapAtcOpenTarget): SapOpenedView | null;
   goBack(workspaceId: string): void;
+  pushNavigationHistory(workspaceId: string, entry: SapNavigationEntryInput): void;
+  navigateHistoryBack(workspaceId: string): SapNavigationEntry | null;
+  navigateHistoryForward(workspaceId: string): SapNavigationEntry | null;
+  updateNavigationScroll(workspaceId: string, scrollTop: number): void;
+  consumePendingNavigationScroll(workspaceId: string, entryId?: string | undefined): number | null;
   setHistoryTarget(
     workspaceId: string,
     target: { readonly type: string; readonly name: string } | null,
@@ -473,6 +497,8 @@ function emptySlice(workspaceId: string): WorkspaceSapSlice {
     canOperate: false,
     activeSurface: "worktree",
     navStack: [],
+    navigationHistory: createEmptyNavigationHistory(),
+    pendingNavigationScroll: null,
     worktreeTab: "pending",
     worktreeObjectFilter: "",
     worktreeOnlyChanged: false,
@@ -1130,12 +1156,30 @@ export function createSapStore() {
               canonicalDoc.whereUsed !== undefined ||
               canonicalDoc.unit !== undefined ||
               canonicalDoc.diagnostics !== undefined ||
-              canonicalDoc.viewId !== undefined;
+              canonicalDoc.viewId !== undefined ||
+              canonicalDoc.initialMethod !== undefined ||
+              canonicalDoc.highlightLine !== undefined ||
+              canonicalDoc.scrollTop !== undefined;
             if (existing?.kind === "inspector") {
-              if (
-                !hasPayload ||
-                JSON.stringify(existing.document) === JSON.stringify(canonicalDoc)
-              ) {
+              const mergedDoc: InspectorViewDocument = {
+                ...existing.document,
+                ...canonicalDoc,
+                ...(canonicalDoc.overview === undefined && existing.document.overview !== undefined
+                  ? { overview: existing.document.overview }
+                  : {}),
+                ...(canonicalDoc.whereUsed === undefined &&
+                existing.document.whereUsed !== undefined
+                  ? { whereUsed: existing.document.whereUsed }
+                  : {}),
+                ...(canonicalDoc.unit === undefined && existing.document.unit !== undefined
+                  ? { unit: existing.document.unit }
+                  : {}),
+                ...(canonicalDoc.diagnostics === undefined &&
+                existing.document.diagnostics !== undefined
+                  ? { diagnostics: existing.document.diagnostics }
+                  : {}),
+              };
+              if (!hasPayload || JSON.stringify(existing.document) === JSON.stringify(mergedDoc)) {
                 openedView = existing;
                 return slice.lastOpenedViewKey === existing.viewKey
                   ? slice
@@ -1145,7 +1189,7 @@ export function createSapStore() {
                 kind: "inspector",
                 viewKey: descriptor.viewKey,
                 title: descriptor.title,
-                document: canonicalDoc,
+                document: mergedDoc,
                 revision: existing.revision + 1,
               };
             } else {
@@ -1440,6 +1484,79 @@ export function createSapStore() {
         });
       },
 
+      pushNavigationHistory(workspaceId, entry) {
+        if (!workspaceId) return;
+        ensureAndUpdateSlice(workspaceId, (slice) => {
+          const nextHistory = pushNavigationEntry(slice.navigationHistory, entry);
+          if (nextHistory === slice.navigationHistory) return slice;
+          return {
+            ...slice,
+            navigationHistory: nextHistory,
+            pendingNavigationScroll: null,
+          };
+        });
+      },
+
+      navigateHistoryBack(workspaceId) {
+        if (!workspaceId) return null;
+        let target: SapNavigationEntry | null = null;
+        updateSlice(workspaceId, (slice) => {
+          const stepped = stepNavigationHistoryBack(slice.navigationHistory);
+          if (!stepped.entry) return slice;
+          target = stepped.entry;
+          return {
+            ...slice,
+            navigationHistory: stepped.state,
+            pendingNavigationScroll:
+              stepped.entry.scrollTop !== undefined
+                ? { entryId: stepped.entry.id, scrollTop: stepped.entry.scrollTop }
+                : null,
+          };
+        });
+        return target;
+      },
+
+      navigateHistoryForward(workspaceId) {
+        if (!workspaceId) return null;
+        let target: SapNavigationEntry | null = null;
+        updateSlice(workspaceId, (slice) => {
+          const stepped = stepNavigationHistoryForward(slice.navigationHistory);
+          if (!stepped.entry) return slice;
+          target = stepped.entry;
+          return {
+            ...slice,
+            navigationHistory: stepped.state,
+            pendingNavigationScroll:
+              stepped.entry.scrollTop !== undefined
+                ? { entryId: stepped.entry.id, scrollTop: stepped.entry.scrollTop }
+                : null,
+          };
+        });
+        return target;
+      },
+
+      updateNavigationScroll(workspaceId, scrollTop) {
+        if (!workspaceId) return;
+        updateSlice(workspaceId, (slice) => {
+          const nextHistory = updateCurrentNavigationScroll(slice.navigationHistory, scrollTop);
+          if (nextHistory === slice.navigationHistory) return slice;
+          return { ...slice, navigationHistory: nextHistory };
+        });
+      },
+
+      consumePendingNavigationScroll(workspaceId, entryId) {
+        if (!workspaceId) return null;
+        let scrollTop: number | null = null;
+        updateSlice(workspaceId, (slice) => {
+          const pending = slice.pendingNavigationScroll;
+          if (!pending) return slice;
+          if (entryId && pending.entryId !== entryId) return slice;
+          scrollTop = pending.scrollTop;
+          return { ...slice, pendingNavigationScroll: null };
+        });
+        return scrollTop;
+      },
+
       setHistoryTarget(workspaceId, target, profileId) {
         if (target !== null) {
           return get().openSapView(workspaceId, { kind: "history", target, profileId });
@@ -1602,6 +1719,8 @@ export function createSapStore() {
                   generation: slice.generation + 1,
                   loadingContext: false,
                   navStack: [],
+                  navigationHistory: createEmptyNavigationHistory(),
+                  pendingNavigationScroll: null,
                   repositoryState: emptyRepositoryState(),
                   activeDiff: null,
                   openViews: {},
@@ -1695,4 +1814,43 @@ export function selectBackLabel(state: SapStoreState, workspaceId: string | null
   const stack = selectWorkspaceSlice(state, workspaceId)?.navStack;
   if (!stack || stack.length === 0) return null;
   return stack[stack.length - 1]?.label ?? null;
+}
+
+export function selectNavigationHistory(
+  state: SapStoreState,
+  workspaceId: string | null,
+): SapNavigationHistoryState {
+  return (
+    selectWorkspaceSlice(state, workspaceId)?.navigationHistory ?? createEmptyNavigationHistory()
+  );
+}
+
+export function selectCanNavigateBack(state: SapStoreState, workspaceId: string | null): boolean {
+  return canNavigateHistoryBack(selectWorkspaceSlice(state, workspaceId)?.navigationHistory);
+}
+
+export function selectCanNavigateForward(
+  state: SapStoreState,
+  workspaceId: string | null,
+): boolean {
+  return canNavigateHistoryForward(selectWorkspaceSlice(state, workspaceId)?.navigationHistory);
+}
+
+export function selectPreviousNavigationLabel(
+  state: SapStoreState,
+  workspaceId: string | null,
+): string | null {
+  return (
+    previousNavigationEntry(selectWorkspaceSlice(state, workspaceId)?.navigationHistory)?.label ??
+    null
+  );
+}
+
+export function selectNextNavigationLabel(
+  state: SapStoreState,
+  workspaceId: string | null,
+): string | null {
+  return (
+    nextNavigationEntry(selectWorkspaceSlice(state, workspaceId)?.navigationHistory)?.label ?? null
+  );
 }

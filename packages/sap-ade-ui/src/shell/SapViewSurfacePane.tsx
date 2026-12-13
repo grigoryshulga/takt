@@ -18,6 +18,7 @@ import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
+import { SapNavigationHistoryControls } from "../navigation/SapNavigationHistoryControls";
 import { AtcChecksPane } from "../atc/index";
 import { SapDumpPane, SapDumpsListPane, SapInspectorPane } from "../inspector/index";
 import { ObjectHistoryPane } from "../repository/index";
@@ -191,6 +192,7 @@ export function SapViewSurfacePane({
   if (resolvedView === null || needsHydration) {
     const objectType = descriptorObjectType(descriptor);
     const statusMessage = hydrationStatusMessage(descriptor);
+    const showHistoryControls = Boolean(nav.navigateHistoryBack && nav.navigateHistoryForward);
     return (
       <div
         className="flex h-full min-h-0 min-w-0 flex-col bg-background text-foreground"
@@ -199,6 +201,19 @@ export function SapViewSurfacePane({
         hidden={!visible}
       >
         <div className={cn(SAP_SURFACE_SUBHEADER_CLASS, "min-w-0")} data-surface-subheader>
+          {showHistoryControls ? (
+            <>
+              <SapNavigationHistoryControls
+                backLabel={nav.backHistoryLabel}
+                canBack={Boolean(nav.canNavigateBack)}
+                canForward={Boolean(nav.canNavigateForward)}
+                forwardLabel={nav.forwardHistoryLabel}
+                onBack={() => nav.navigateHistoryBack?.()}
+                onForward={() => nav.navigateHistoryForward?.()}
+              />
+              <span aria-hidden className="h-4 w-px shrink-0 bg-border/70" />
+            </>
+          ) : null}
           <SapObjectIcon type={objectType ?? ""} />
           {objectType ? (
             <SapBadge size="sm" variant="outline">

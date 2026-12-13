@@ -12,7 +12,9 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { formatSapObjectUri } from "../core/chatBridge";
+import type { SapLaneNavigation } from "../core/laneContracts";
 import type { SapApiClient } from "../core/sapApiClient";
+import { useAbaplintClient } from "../abaplint/abaplintClient";
 import {
   buildSeometarelWhere,
   canOpenMethodSource,
@@ -108,6 +110,8 @@ const kindShortLabels: Readonly<Record<string, string>> = {
 export interface ClassOverviewPaneProps {
   readonly workspaceId: string;
   readonly client: SapApiClient;
+  readonly nav?: SapLaneNavigation | undefined;
+  readonly viewKey?: string | undefined;
   readonly document: InspectorViewDocument;
   readonly reloadToken: number;
   readonly targetEnv?: SapEnvironment | undefined;
@@ -270,6 +274,8 @@ async function loadOverview(
 export function ClassOverviewPane({
   workspaceId,
   client,
+  nav,
+  viewKey,
   document,
   reloadToken,
   targetEnv = "DEV",
@@ -288,6 +294,7 @@ export function ClassOverviewPane({
       document={document}
       initialTab={initialTab}
       key={`${workspaceId}:${objectType}:${objectName}:${targetEnv}:${reloadToken}:${nonce}`}
+      nav={nav}
       onNavigateObject={onNavigateObject}
       onOpenSource={onOpenSource}
       onOpenUnit={onOpenUnit}
@@ -297,6 +304,7 @@ export function ClassOverviewPane({
         document.overview !== undefined && targetEnv === "DEV" && reloadToken === 0 && nonce === 0
       }
       targetEnv={targetEnv}
+      viewKey={viewKey}
       workspaceId={workspaceId}
     />
   );
@@ -310,6 +318,8 @@ interface ClassOverviewBodyProps extends Omit<ClassOverviewPaneProps, "reloadTok
 function ClassOverviewBody({
   workspaceId,
   client,
+  nav,
+  viewKey,
   document,
   targetEnv = "DEV",
   onNavigateObject,
@@ -323,6 +333,7 @@ function ClassOverviewBody({
   const objectType = objectTypeCode(document.objectType ?? "CLAS");
   const objectName = document.objectName ?? "";
   const isInterface = objectType === "INTF";
+  const abaplintClient = useAbaplintClient();
 
   const [overview, setOverview] = useState<ClassOverview | null>(document.overview ?? null);
   const [pending, setPending] = useState(!skipInitialFetch);
@@ -330,7 +341,9 @@ function ClassOverviewBody({
 
   const [fallbackRelations, setFallbackRelations] = useState<readonly ClassRelation[] | null>(null);
 
-  const [userTab, setUserTab] = useState<ClassOverviewTabId | null>(initialTab ?? null);
+  const [userTab, setUserTab] = useState<ClassOverviewTabId | null>(
+    document.initialMethod ? "methods" : (initialTab ?? null),
+  );
   const [query, setQuery] = useState("");
   const [relationQuery, setRelationQuery] = useState("");
   const [exposure, setExposure] = useState("all");
@@ -338,7 +351,7 @@ function ClassOverviewBody({
   const [tableSpecialFilter, setTableSpecialFilter] = useState("all");
   const [sortBy, setSortBy] = useState<ClassMemberSort>("default");
   const [interfaceFilter, setInterfaceFilter] = useState("");
-  const [selectedName, setSelectedName] = useState("");
+  const [selectedName, setSelectedName] = useState(document.initialMethod ?? "");
   const [selectedRelationName, setSelectedRelationName] = useState("");
   const [copiedSignature, setCopiedSignature] = useState(false);
   const [methodSource, setMethodSource] = useState<MethodSourceState>({ status: "idle" });
@@ -473,7 +486,10 @@ function ClassOverviewBody({
         )
       : [];
 
-  const selectedMemberIndex = filteredMembers.findIndex((member) => member.name === selectedName);
+  const normalizedSelectedName = selectedName.trim().toUpperCase();
+  const selectedMemberIndex = normalizedSelectedName
+    ? filteredMembers.findIndex((member) => member.name.toUpperCase() === normalizedSelectedName)
+    : -1;
   const effectiveMemberIndex =
     filteredMembers.length === 0 ? -1 : selectedMemberIndex >= 0 ? selectedMemberIndex : 0;
   const selectedMember: ClassMember | undefined =
@@ -1285,8 +1301,19 @@ function ClassOverviewBody({
 
                 {selectedMethodName ? (
                   <MethodSourcePreview
+                    abaplintClient={abaplintClient}
+                    client={client}
+                    highlightLine={
+                      document.initialMethod &&
+                      selectedMethodName.toUpperCase() ===
+                        document.initialMethod.trim().toUpperCase()
+                        ? document.highlightLine
+                        : undefined
+                    }
                     methodName={selectedMethodName}
+                    nav={nav}
                     objectName={objectName}
+                    objectType={objectType}
                     onRetry={() => {
                       methodSourceControllerRef.current?.retry({
                         methodName: selectedMethodName,
@@ -1294,7 +1321,12 @@ function ClassOverviewBody({
                         isAbstract: selectedMethodIsAbstract,
                       });
                     }}
+                    profileId={document.profileId}
                     state={displayedMethodSource}
+                    superClass={superClass || undefined}
+                    targetEnv={targetEnv}
+                    viewKey={viewKey}
+                    workspaceId={workspaceId}
                   />
                 ) : null}
 

@@ -2,6 +2,7 @@ import type { SapAgentActionEvent, SapAgentDispatchResult } from "./sapAgentBrid
 import type { SapApiClient, SapConnectionConfig } from "./sapApiClient";
 import type { OperationsTab, SapDiffFallback } from "./sapStore";
 import type { SapAtcOpenTarget } from "./sapViews";
+import type { SapNavigationEntryInput } from "../navigation/navigationHistory";
 import type {
   AttachableWorktree,
   Collision,
@@ -33,6 +34,14 @@ export interface SapLaneNavigation {
   goBack?(): void;
   readonly canGoBack?: boolean | undefined;
   readonly backLabel?: string | undefined;
+  navigateHistoryBack?(): void;
+  navigateHistoryForward?(): void;
+  readonly canNavigateBack?: boolean | undefined;
+  readonly canNavigateForward?: boolean | undefined;
+  readonly backHistoryLabel?: string | undefined;
+  readonly forwardHistoryLabel?: string | undefined;
+  recordNavigationEntry?(entry: SapNavigationEntryInput): void;
+  updateNavigationScroll?(scrollTop: number): void;
   openHistory(target: { readonly type: string; readonly name: string }): void;
   openDumpsList?(opts?: {
     readonly date?: string | undefined;

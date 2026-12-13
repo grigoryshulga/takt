@@ -31,8 +31,12 @@ import {
 import {
   selectBackLabel,
   selectCanGoBack,
+  selectCanNavigateBack,
+  selectCanNavigateForward,
   selectConfirmedPublicationCount,
+  selectNextNavigationLabel,
   selectPendingApprovalCount,
+  selectPreviousNavigationLabel,
   selectWorkspaceSlice,
   useSapStore,
 } from "../core/sapStore";
@@ -40,7 +44,13 @@ import {
   consumeHydrationViewOpenPending,
   describeInspectorView,
   describeTableView,
+  parseSapViewKey,
 } from "../core/sapViews";
+import {
+  restoreSapNavigationEntry,
+  useNavigationHistoryShortcuts,
+  type SapNavigationEntry,
+} from "../navigation/navigationHistory";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
@@ -170,6 +180,12 @@ export function SapRightPanel({
   );
   const canGoBack = useSapStore((state) => selectCanGoBack(state, workspaceId));
   const backLabel = useSapStore((state) => selectBackLabel(state, workspaceId));
+  const canNavigateBack = useSapStore((state) => selectCanNavigateBack(state, workspaceId));
+  const canNavigateForward = useSapStore((state) => selectCanNavigateForward(state, workspaceId));
+  const backHistoryLabel = useSapStore((state) =>
+    selectPreviousNavigationLabel(state, workspaceId),
+  );
+  const forwardHistoryLabel = useSapStore((state) => selectNextNavigationLabel(state, workspaceId));
   const [bridgeHealth, setBridgeHealth] = useState<{
     readonly key: string;
     readonly status: "checking" | "ok" | "degraded" | "error";
@@ -390,6 +406,96 @@ export function SapRightPanel({
     });
   }, [client, openLocalFileDeduplicated, workspaceId, workspaceRoot, projectId, threadId]);
 
+  const restoreEntry = useCallback(
+    (entry: SapNavigationEntry | null) => {
+      if (!entry || !workspaceId) return;
+      const store = useSapStore.getState();
+      restoreSapNavigationEntry(entry, {
+        openLocalFile: (relativePath, line) => openLocalFileDeduplicated(relativePath, line),
+        openDiffSurface: () => {
+          store.setSurface(workspaceId, "diff");
+        },
+        openViewByKey: (viewKey, opts) => {
+          const parsed = parseSapViewKey(viewKey);
+          if (parsed?.kind === "class") {
+            store.openInspector(workspaceId, {
+              viewKind: "class",
+              objectType: parsed.objectType,
+              objectName: parsed.objectName,
+              ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+              ...(opts?.method ? { initialMethod: opts.method } : {}),
+              ...(opts?.line !== undefined ? { highlightLine: opts.line } : {}),
+              ...(opts?.scrollTop !== undefined ? { scrollTop: opts.scrollTop } : {}),
+            });
+            return;
+          }
+          if (parsed?.kind === "fm") {
+            store.openInspector(workspaceId, {
+              viewKind: "fm",
+              objectType: "FUNC",
+              objectName: parsed.functionName,
+              functionName: parsed.functionName,
+              ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+              ...(opts?.line !== undefined ? { highlightLine: opts.line } : {}),
+              ...(opts?.scrollTop !== undefined ? { scrollTop: opts.scrollTop } : {}),
+            });
+            return;
+          }
+          if (parsed?.kind === "table") {
+            store.openTable(workspaceId, {
+              tableName: parsed.tableName,
+              ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+            });
+            return;
+          }
+          if (parsed?.kind === "history") {
+            store.setHistoryTarget(
+              workspaceId,
+              { type: parsed.objectType, name: parsed.objectName },
+              parsed.profileId,
+            );
+          }
+        },
+        openObjectDefinition: (target) => {
+          const code = objectTypeCode(target.type);
+          if (code === "CLAS" || code === "INTF") {
+            store.openInspector(workspaceId, {
+              viewKind: "class",
+              objectType: code,
+              objectName: target.name,
+              ...(target.method ? { initialMethod: target.method } : {}),
+              ...(target.line !== undefined ? { highlightLine: target.line } : {}),
+              ...(target.scrollTop !== undefined ? { scrollTop: target.scrollTop } : {}),
+            });
+            return;
+          }
+          store.navigateRepository(workspaceId, {
+            inspectObject: { type: code, name: target.name },
+          });
+        },
+      });
+    },
+    [openLocalFileDeduplicated, workspaceId],
+  );
+
+  const handleHistoryBack = useCallback(() => {
+    if (!workspaceId) return;
+    restoreEntry(useSapStore.getState().navigateHistoryBack(workspaceId));
+  }, [restoreEntry, workspaceId]);
+
+  const handleHistoryForward = useCallback(() => {
+    if (!workspaceId) return;
+    restoreEntry(useSapStore.getState().navigateHistoryForward(workspaceId));
+  }, [restoreEntry, workspaceId]);
+
+  useNavigationHistoryShortcuts({
+    enabled: Boolean(visible && workspaceId),
+    canBack: canNavigateBack,
+    canForward: canNavigateForward,
+    onBack: handleHistoryBack,
+    onForward: handleHistoryForward,
+  });
+
   if (!workspaceId) {
     return (
       <div className="flex h-full min-h-0 flex-col bg-background text-foreground" hidden={!visible}>
@@ -420,6 +526,18 @@ export function SapRightPanel({
     },
     canGoBack,
     backLabel: backLabel ?? undefined,
+    navigateHistoryBack: handleHistoryBack,
+    navigateHistoryForward: handleHistoryForward,
+    canNavigateBack,
+    canNavigateForward,
+    backHistoryLabel: backHistoryLabel ?? undefined,
+    forwardHistoryLabel: forwardHistoryLabel ?? undefined,
+    recordNavigationEntry(entry) {
+      useSapStore.getState().pushNavigationHistory(workspaceId, entry);
+    },
+    updateNavigationScroll(scrollTop) {
+      useSapStore.getState().updateNavigationScroll(workspaceId, scrollTop);
+    },
     openHistory(target) {
       useSapStore.getState().setHistoryTarget(workspaceId, target);
     },

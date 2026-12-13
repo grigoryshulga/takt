@@ -1,7 +1,13 @@
 // oxlint-disable effecttsgo/global-timers -- SAP ADE UI owns debounce and polling timers in the browser renderer, outside the Effect runtime.
 import { File } from "@pierre/diffs/react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { AbaplintClient } from "../abaplint/abaplintClient";
+import type { AbaplintVirtualFile } from "../abaplint/abaplintTypes";
+import type { SapLaneNavigation } from "../core/laneContracts";
+import type { SapEnvironment } from "../core/models";
+import type { SapApiClient } from "../core/sapApiClient";
+import { useSapStore } from "../core/sapStore";
 import { useSapCodeThemes } from "../core/SapCodeThemeContext";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
@@ -9,6 +15,12 @@ import { SapButton } from "../core/ui/SapButton";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { copyToClipboard } from "../core/ui/fileActions";
+import { SapCodeNavigationTooltip } from "../navigation/SapCodeNavigationTooltip";
+import {
+  PIERRE_CODE_NAV_UNSAFE_CSS,
+  usePierreCodeNavigation,
+  type PierreNavigableFileContext,
+} from "../navigation/usePierreCodeNavigation";
 import type { MethodSourceState } from "./methodSourceLoader";
 
 const abapCodeUnsafeCss = `
@@ -24,6 +36,7 @@ const abapCodeUnsafeCss = `
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
+${PIERRE_CODE_NAV_UNSAFE_CSS}
 `;
 
 function subscribeTheme(onStoreChange: () => void): () => void {
@@ -52,22 +65,69 @@ function emptyImplementationLabel(reason: "interface" | "abstract" | "empty"): s
   return "Реализация метода отсутствует.";
 }
 
+function wrapMethodSnippetForAbaplint(
+  objectName: string,
+  methodName: string,
+  code: string,
+  superClass?: string | undefined,
+): string {
+  const trimmed = code.trimStart();
+  if (/^(?:CLASS|INTERFACE|REPORT|PROGRAM)\b/i.test(trimmed)) {
+    return code;
+  }
+  const cleanClass = objectName.trim().toLowerCase() || "zcl_preview";
+  const cleanMethod = methodName.trim().toLowerCase() || "execute";
+  const superClause = superClass?.trim()
+    ? ` INHERITING FROM ${superClass.trim().toLowerCase()}`
+    : "";
+  const methodDecl = cleanMethod.includes("~")
+    ? `INTERFACES ${cleanMethod.slice(0, cleanMethod.indexOf("~"))}.`
+    : `METHODS ${cleanMethod}.`;
+  // Keeping the synthetic shell on line 1 preserves exact 1-based line numbers for all body lines.
+  const hasMethodHeader = /^METHOD\b/i.test(trimmed);
+  if (hasMethodHeader) {
+    return `CLASS ${cleanClass} DEFINITION PUBLIC${superClause}. PUBLIC SECTION. ${methodDecl} ENDCLASS. CLASS ${cleanClass} IMPLEMENTATION. ${code}\nENDCLASS.`;
+  }
+  return `CLASS ${cleanClass} DEFINITION PUBLIC${superClause}. PUBLIC SECTION. ${methodDecl} ENDCLASS. CLASS ${cleanClass} IMPLEMENTATION. METHOD ${cleanMethod}. ${code}\nENDMETHOD.\nENDCLASS.`;
+}
+
 export interface MethodSourcePreviewProps {
   readonly objectName: string;
+  readonly objectType?: string | undefined;
   readonly methodName: string;
+  readonly superClass?: string | undefined;
   readonly state: MethodSourceState;
   readonly onRetry: () => void;
+  readonly workspaceId?: string | undefined;
+  readonly client?: SapApiClient | undefined;
+  readonly nav?: SapLaneNavigation | undefined;
+  readonly abaplintClient?: AbaplintClient | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
+  readonly profileId?: string | undefined;
+  readonly viewKey?: string | undefined;
+  readonly highlightLine?: number | undefined;
   readonly FileComponent?: typeof File | undefined;
 }
 
 export function MethodSourcePreview({
   objectName,
+  objectType = "CLAS",
   methodName,
+  superClass,
   state,
   onRetry,
+  workspaceId,
+  client,
+  nav,
+  abaplintClient,
+  targetEnv = "DEV",
+  profileId,
+  viewKey,
+  highlightLine,
   FileComponent = File,
 }: MethodSourcePreviewProps) {
   const [copiedKey, setCopiedKey] = useState("");
+  const codeContainerRef = useRef<HTMLDivElement | null>(null);
   const abapThemes = useSapCodeThemes();
   const themeType = useSyncExternalStore<"dark" | "light">(
     subscribeTheme,
@@ -75,14 +135,83 @@ export function MethodSourcePreview({
     () => "dark",
   );
 
+  const readyCode = state.status === "ready" ? state.code : "";
+  const fileName = safeAbapFileName(objectName, methodName);
+  const readyLines = useMemo(() => (readyCode ? readyCode.split(/\r?\n/) : []), [readyCode]);
+
+  const virtualFiles = useMemo<readonly AbaplintVirtualFile[]>(() => {
+    if (!readyCode) return [];
+    return [
+      {
+        filename: fileName,
+        content: wrapMethodSnippetForAbaplint(objectName, methodName, readyCode, superClass),
+        objectType,
+        objectName,
+      },
+    ];
+  }, [fileName, methodName, objectName, objectType, readyCode, superClass]);
+
+  const fileContext = useMemo<PierreNavigableFileContext>(
+    () => ({
+      filename: fileName,
+      objectType,
+      objectName,
+      method: methodName,
+      lines: readyLines,
+    }),
+    [fileName, methodName, objectName, objectType, readyLines],
+  );
+
+  const resolveFileForNode = useCallback(
+    (): PierreNavigableFileContext => fileContext,
+    [fileContext],
+  );
+
+  const originEntry = useMemo(
+    () => ({
+      kind: "view" as const,
+      ...(viewKey ? { viewKey } : {}),
+      objectType,
+      objectName,
+      method: methodName,
+      targetEnv,
+      label: methodName ? `${objectName}=>${methodName}` : objectName,
+    }),
+    [methodName, objectName, objectType, targetEnv, viewKey],
+  );
+
+  const codeNav = usePierreCodeNavigation({
+    enabled: Boolean(readyCode && workspaceId && client && nav),
+    workspaceId,
+    apiClient: client,
+    nav,
+    abaplintClient,
+    files: virtualFiles,
+    targetEnv,
+    profileId,
+    inDiff: false,
+    originEntry,
+    highlightLine,
+    containerRef: codeContainerRef,
+    resolveFileForNode,
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores saved scroll offset when stepping Back/Forward into a method preview
+  useEffect(() => {
+    if (state.status !== "ready" || !workspaceId || !codeContainerRef.current) return;
+    const scrollTop = useSapStore.getState().consumePendingNavigationScroll(workspaceId);
+    if (scrollTop !== null) {
+      codeContainerRef.current.scrollTop = scrollTop;
+    }
+  }, [state.status, workspaceId]);
+
   if (state.status === "idle") {
     return null;
   }
 
-  const readyCode = state.status === "ready" ? state.code : "";
   const copyKey = `${objectName}:${methodName}:${readyCode.length}`;
   const copied = copiedKey === copyKey;
-  const lineCount = state.status === "ready" ? readyCode.split(/\r?\n/).length : 0;
+  const lineCount = readyLines.length;
 
   const handleCopy = () => {
     if (!readyCode) return;
@@ -169,10 +298,15 @@ export function MethodSourcePreview({
           <div
             className="min-h-0 min-w-0 flex-1 overflow-auto rounded-lg border border-border/60 bg-code font-mono text-2xs tabular-nums"
             data-slot="method-source-code"
+            onScroll={(event) => {
+              nav?.updateNavigationScroll?.(event.currentTarget.scrollTop);
+            }}
+            ref={codeContainerRef}
+            tabIndex={0}
           >
             <FileComponent
               file={{
-                name: safeAbapFileName(objectName, methodName),
+                name: fileName,
                 contents: state.code,
                 lang: "abap",
                 cacheKey: `${objectName}:${methodName}:${state.code.length}`,
@@ -185,15 +319,33 @@ export function MethodSourcePreview({
                 themeType,
                 preferredHighlighter: "highlights",
                 unsafeCSS: abapCodeUnsafeCss,
+                onPostRender: (node, _instance, phase) => {
+                  if (phase !== "unmount") {
+                    codeNav.attachShadowRoot(node as HTMLElement | null);
+                  }
+                },
               }}
             />
           </div>
+          {codeNav.statusMessage ? (
+            <p
+              className="shrink-0 text-3xs text-muted-foreground"
+              data-slot="sap-code-nav-status"
+              role="status"
+            >
+              {codeNav.statusMessage}
+            </p>
+          ) : null}
           {state.truncated ? (
             <p className="shrink-0 text-3xs text-muted-foreground">
               Показана часть кода. Нажмите «Код метода», чтобы открыть полную реализацию в
               редакторе.
             </p>
           ) : null}
+          <SapCodeNavigationTooltip
+            anchorRect={codeNav.hoverTarget?.anchorRect ?? null}
+            preview={codeNav.hoverTarget?.preview ?? null}
+          />
         </div>
       ) : null}
     </div>
