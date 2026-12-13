@@ -1702,6 +1702,227 @@ export interface SapTransportsTrackerCreateResult {
   readonly task: string;
 }
 
+export type SapAtcPriority = "P1" | "P2" | "P3";
+
+export type SapAtcScopeKind = "object" | "package" | "transport";
+
+export type SapAtcGateMode = "off" | "warn" | "block";
+
+export interface SapAtcVariant {
+  readonly name: string;
+  readonly description?: string | undefined;
+  readonly isDefault: boolean;
+  readonly owner?: string | undefined;
+  readonly global?: boolean | undefined;
+}
+
+export interface SapAtcVariantsRequest {
+  readonly workspaceId?: string | undefined;
+  readonly profileId?: string | undefined;
+  readonly system?: string | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
+}
+
+export interface SapAtcVariantsResult {
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly defaultVariant: string;
+  readonly variants: readonly SapAtcVariant[];
+  readonly count: number;
+}
+
+export interface SapAtcScope {
+  readonly kind: SapAtcScopeKind;
+  readonly objectType?: string | undefined;
+  readonly objectName?: string | undefined;
+  readonly package?: string | undefined;
+  readonly trkorr?: string | undefined;
+}
+
+export interface SapAtcSummary {
+  readonly p1: number;
+  readonly p2: number;
+  readonly p3: number;
+  readonly total: number;
+}
+
+export interface SapAtcFinding {
+  readonly priority: SapAtcPriority;
+  readonly checkTitle: string;
+  readonly checkId?: string | undefined;
+  readonly message: string;
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly include?: string | undefined;
+  readonly line: number;
+  readonly column: number;
+  readonly sapUri: string;
+  readonly snippet?: string | undefined;
+  readonly pragma?: string | undefined;
+  readonly pseudoComment?: string | undefined;
+  readonly suppressible: boolean;
+}
+
+export interface SapAtcCheckRequest {
+  readonly workspaceId?: string | undefined;
+  readonly profileId?: string | undefined;
+  readonly system?: string | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
+  readonly objectType?: string | undefined;
+  readonly objectName?: string | undefined;
+  readonly package?: string | undefined;
+  readonly trkorr?: string | undefined;
+  readonly checkVariant?: string | undefined;
+  readonly priorities?: readonly SapAtcPriority[] | undefined;
+  readonly maxPriority?: 1 | 2 | 3 | SapAtcPriority | undefined;
+}
+
+export interface SapAtcCheckResult {
+  readonly summary: SapAtcSummary;
+  readonly variant: string;
+  readonly scope: SapAtcScope;
+  readonly env: SapEnvironment;
+  readonly system?: string | undefined;
+  readonly client?: string | undefined;
+  readonly findings: readonly SapAtcFinding[];
+}
+
+export type SapTransportStmsState = "ok" | "warning" | "error" | "pending";
+
+export interface SapTransportStmsStage {
+  readonly env: SapEnvironment;
+  readonly state: SapTransportStmsState;
+  readonly rc: number | null;
+  readonly importedAt: string | null;
+  readonly system: string;
+  readonly available: boolean;
+  readonly capabilityBlocked: boolean;
+  readonly note?: string | undefined;
+}
+
+export interface SapTransportsSearchRequest {
+  readonly scope?: string | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly profileId?: string | undefined;
+  readonly system?: string | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
+  readonly trkorr?: string | undefined;
+  readonly trkorrs?: readonly string[] | undefined;
+  readonly owner?: string | undefined;
+  readonly status?: "modifiable" | "released" | "all" | "D" | "R" | "open" | "closed" | undefined;
+  readonly type?:
+    | "workbench"
+    | "customizing"
+    | "transport_of_copies"
+    | "all"
+    | "K"
+    | "W"
+    | "T"
+    | undefined;
+  readonly query?: string | undefined;
+  readonly jiraKey?: string | undefined;
+  readonly includeCopyTransports?: boolean | undefined;
+  readonly limit?: number | undefined;
+  readonly cursor?: string | undefined;
+  readonly sort?: "asc" | "desc" | undefined;
+}
+
+export interface SapTransportsSearchItem {
+  readonly trkorr: string;
+  readonly description: string;
+  readonly owner: string;
+  readonly status: "Modifiable" | "Released" | string;
+  readonly statusCode: "D" | "R" | string;
+  readonly type: "workbench" | "customizing" | "transport_of_copies" | string;
+  readonly requestType: string;
+  readonly requestTypeLabel: string;
+  readonly targetSystem: string;
+  readonly createdAt: string;
+  readonly changedAt: string;
+  readonly isOwn: boolean;
+  readonly hasOwnTask: boolean;
+  readonly taskCount: number;
+  readonly objectCount: number;
+  readonly route?: readonly SapTransportStmsStage[] | undefined;
+}
+
+export interface SapTransportsSearchResult {
+  readonly viewer: string;
+  readonly env: SapEnvironment;
+  readonly items: readonly SapTransportsSearchItem[];
+  readonly total: number;
+  readonly nextCursor: string | null;
+  readonly truncated: boolean;
+  readonly degraded?: boolean | undefined;
+  readonly warnings?: readonly string[] | undefined;
+}
+
+export interface SapTransportsInspectRequest {
+  readonly scope?: string | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly profileId?: string | undefined;
+  readonly system?: string | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
+  readonly trkorr?: string | undefined;
+  readonly key?: string | undefined;
+  readonly transport?: string | undefined;
+  readonly refresh?: boolean | undefined;
+  readonly maxObjects?: number | undefined;
+}
+
+export interface SapTransportsInspectObject {
+  readonly pgmid: string;
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly lockFlag: boolean;
+  readonly sapUri: string;
+  readonly taskTrkorr: string;
+  readonly description: string;
+  readonly navigable: boolean;
+}
+
+export interface SapTransportsInspectTask {
+  readonly trkorr: string;
+  readonly owner: string;
+  readonly status: "Modifiable" | "Released" | string;
+  readonly statusCode: "D" | "R" | string;
+  readonly description: string;
+  readonly isOwn: boolean;
+  readonly objectCount: number;
+  readonly objects: readonly SapTransportsInspectObject[];
+}
+
+export interface SapTransportsInspectResult {
+  readonly viewer: string;
+  readonly env: SapEnvironment;
+  readonly writable: boolean;
+  readonly trkorr: string;
+  readonly description: string;
+  readonly owner: string;
+  readonly status: "Modifiable" | "Released" | string;
+  readonly statusCode: "D" | "R" | string;
+  readonly type: "workbench" | "customizing" | "transport_of_copies" | string;
+  readonly requestType: string;
+  readonly requestTypeLabel: string;
+  readonly targetSystem: string;
+  readonly createdAt: string;
+  readonly changedAt: string;
+  readonly isOwn: boolean;
+  readonly tasks: readonly SapTransportsInspectTask[];
+  readonly objects: readonly SapTransportsInspectObject[];
+  readonly objectCount: number;
+  readonly objectsTruncated: boolean;
+  readonly route: readonly SapTransportStmsStage[];
+  readonly importHistory?:
+    | SapTransportImportHistoryResult
+    | Record<string, unknown>
+    | null
+    | undefined;
+  readonly degraded?: boolean | undefined;
+  readonly warnings?: readonly string[] | undefined;
+}
+
 export interface SapRpcMethodMap {
   readonly "sap.context": {
     readonly input: SapContextRequest;
@@ -2264,6 +2485,22 @@ export interface SapRpcMethodMap {
     readonly input: SapTransportsTrackerCreateRequest;
     readonly output: SapTransportsTrackerCreateResult;
   };
+  readonly "sap.atc.variants": {
+    readonly input: SapAtcVariantsRequest;
+    readonly output: SapAtcVariantsResult;
+  };
+  readonly "sap.atc.check": {
+    readonly input: SapAtcCheckRequest;
+    readonly output: SapAtcCheckResult;
+  };
+  readonly "sap.transports.search": {
+    readonly input: SapTransportsSearchRequest;
+    readonly output: SapTransportsSearchResult;
+  };
+  readonly "sap.transports.inspect": {
+    readonly input: SapTransportsInspectRequest;
+    readonly output: SapTransportsInspectResult;
+  };
 }
 
 export const SAP_RPC_METHODS = [
@@ -2389,6 +2626,10 @@ export const SAP_RPC_METHODS = [
   "sap.transports.trackerList",
   "sap.transports.trackerGet",
   "sap.transports.trackerCreate",
+  "sap.atc.variants",
+  "sap.atc.check",
+  "sap.transports.search",
+  "sap.transports.inspect",
 ] as const satisfies readonly (keyof SapRpcMethodMap)[];
 
 export type SapRpcMethod = (typeof SAP_RPC_METHODS)[number];

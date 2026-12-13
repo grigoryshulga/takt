@@ -8,6 +8,7 @@ import {
   type TableViewDocument,
 } from "./models";
 import { SapRpcError, type SapApiClient } from "./sapApiClient";
+import type { SapAtcCheckResult, SapAtcScopeKind } from "./sapRpcTypes";
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const OBJECT_TYPE_RE = /^[A-Z0-9_]{2,10}$/;
@@ -98,7 +99,31 @@ export type SapViewDescriptor =
       readonly user: string;
       readonly runtimeError?: string | undefined;
       readonly profileId?: string | undefined;
+    }
+  | {
+      readonly kind: "atc";
+      readonly viewKey: string;
+      readonly title: string;
+      readonly scopeKind: SapAtcScopeKind;
+      readonly objectType?: string | undefined;
+      readonly objectName?: string | undefined;
+      readonly packageName?: string | undefined;
+      readonly trkorr?: string | undefined;
+      readonly variant?: string | undefined;
+      readonly profileId?: string | undefined;
     };
+
+export interface SapAtcOpenTarget {
+  readonly scopeKind?: SapAtcScopeKind | undefined;
+  readonly objectType?: string | undefined;
+  readonly objectName?: string | undefined;
+  readonly packageName?: string | undefined;
+  readonly trkorr?: string | undefined;
+  readonly variant?: string | undefined;
+  readonly profileId?: string | null | undefined;
+  readonly autoRun?: boolean | undefined;
+  readonly initialResult?: SapAtcCheckResult | null | undefined;
+}
 
 export type SapOpenedView =
   | {
@@ -143,6 +168,21 @@ export type SapOpenedView =
       readonly runtimeError?: string | undefined;
       readonly profileId?: string | undefined;
       readonly revision: number;
+    }
+  | {
+      readonly kind: "atc";
+      readonly viewKey: string;
+      readonly title: string;
+      readonly scopeKind: SapAtcScopeKind;
+      readonly objectType?: string | undefined;
+      readonly objectName?: string | undefined;
+      readonly packageName?: string | undefined;
+      readonly trkorr?: string | undefined;
+      readonly variant?: string | undefined;
+      readonly profileId?: string | undefined;
+      readonly autoRun?: boolean | undefined;
+      readonly initialResult?: SapAtcCheckResult | null | undefined;
+      readonly revision: number;
     };
 
 export type SapOpenViewInput =
@@ -173,7 +213,10 @@ export type SapOpenViewInput =
       readonly user: string;
       readonly runtimeError?: string | undefined;
       readonly profileId?: string | null | undefined;
-    };
+    }
+  | ({
+      readonly kind: "atc";
+    } & SapAtcOpenTarget);
 
 function cleanProfileId(profileId: string | null | undefined): string | undefined {
   const trimmed = typeof profileId === "string" ? profileId.trim() : "";
@@ -217,6 +260,7 @@ export type SapTableViewDescriptor = Extract<SapViewDescriptor, { readonly kind:
 export type SapHistoryViewDescriptor = Extract<SapViewDescriptor, { readonly kind: "history" }>;
 export type SapDumpsListViewDescriptor = Extract<SapViewDescriptor, { readonly kind: "dumpsList" }>;
 export type SapDumpViewDescriptor = Extract<SapViewDescriptor, { readonly kind: "dump" }>;
+export type SapAtcViewDescriptor = Extract<SapViewDescriptor, { readonly kind: "atc" }>;
 
 export function describeInspectorView(
   rawDoc: InspectorViewDocument,
@@ -369,6 +413,67 @@ export function describeDumpView(input: {
   };
 }
 
+export function describeAtcView(input: SapAtcOpenTarget): SapAtcViewDescriptor | null {
+  const profileId = cleanProfileId(input.profileId);
+  const suffix = profileSuffix(profileId);
+  const variant = input.variant?.trim() || undefined;
+  const trkorr = input.trkorr?.trim().toUpperCase() || undefined;
+  const packageName = input.packageName?.trim().toUpperCase() || undefined;
+  const rawType = input.objectType?.trim() ? objectTypeCode(input.objectType) : undefined;
+  const objectName = input.objectName?.trim().toUpperCase() || undefined;
+
+  const inferredKind: SapAtcScopeKind =
+    input.scopeKind ??
+    (trkorr
+      ? "transport"
+      : rawType === "DEVC" || (packageName && !objectName)
+        ? "package"
+        : "object");
+
+  if (inferredKind === "transport") {
+    if (!trkorr || !isSafeObjectName(trkorr)) return null;
+    return {
+      kind: "atc",
+      viewKey: `atc:TR:${trkorr}${suffix}`,
+      title: `АТС: ${trkorr}`,
+      scopeKind: "transport",
+      trkorr,
+      ...(variant ? { variant } : {}),
+      ...(profileId ? { profileId } : {}),
+    };
+  }
+
+  if (inferredKind === "package") {
+    const pkg = packageName || objectName;
+    if (!pkg || !isSafeObjectName(pkg)) return null;
+    return {
+      kind: "atc",
+      viewKey: `atc:DEVC:${pkg}${suffix}`,
+      title: `АТС: ${pkg}`,
+      scopeKind: "package",
+      objectType: "DEVC",
+      packageName: pkg,
+      ...(variant ? { variant } : {}),
+      ...(profileId ? { profileId } : {}),
+    };
+  }
+
+  const objectType = rawType ?? "CLAS";
+  if (!OBJECT_TYPE_RE.test(objectType) || !objectName || !isSafeObjectName(objectName)) {
+    return null;
+  }
+  return {
+    kind: "atc",
+    viewKey: `atc:${objectType}:${objectName}${suffix}`,
+    title: `АТС: ${objectName}`,
+    scopeKind: "object",
+    objectType,
+    objectName,
+    ...(variant ? { variant } : {}),
+    ...(profileId ? { profileId } : {}),
+  };
+}
+
 export function parseSapViewKey(rawViewKey: string): SapViewDescriptor | null {
   if (typeof rawViewKey !== "string" || !rawViewKey || CONTROL_CHAR_RE.test(rawViewKey)) {
     return null;
@@ -479,6 +584,28 @@ export function parseSapViewKey(rawViewKey: string): SapViewDescriptor | null {
       if (!OBJECT_TYPE_RE.test(rawType)) return null;
       return describeInspectorView({
         viewKind: "unit",
+        objectType: objectTypeCode(rawType),
+        objectName: rawName,
+        ...(profileId ? { profileId } : {}),
+      });
+    case "atc":
+      if (rawType === "TR") {
+        return describeAtcView({
+          scopeKind: "transport",
+          trkorr: rawName,
+          ...(profileId ? { profileId } : {}),
+        });
+      }
+      if (rawType === "DEVC") {
+        return describeAtcView({
+          scopeKind: "package",
+          packageName: rawName,
+          ...(profileId ? { profileId } : {}),
+        });
+      }
+      if (!OBJECT_TYPE_RE.test(rawType)) return null;
+      return describeAtcView({
+        scopeKind: "object",
         objectType: objectTypeCode(rawType),
         objectName: rawName,
         ...(profileId ? { profileId } : {}),
@@ -673,6 +800,18 @@ export async function restoreSapViewFromDescriptor(
         time: descriptor.time,
         user: descriptor.user,
         ...(descriptor.runtimeError ? { runtimeError: descriptor.runtimeError } : {}),
+        ...(descriptor.profileId ? { profileId: descriptor.profileId } : {}),
+      };
+
+    case "atc":
+      return {
+        kind: "atc",
+        scopeKind: descriptor.scopeKind,
+        ...(descriptor.objectType ? { objectType: descriptor.objectType } : {}),
+        ...(descriptor.objectName ? { objectName: descriptor.objectName } : {}),
+        ...(descriptor.packageName ? { packageName: descriptor.packageName } : {}),
+        ...(descriptor.trkorr ? { trkorr: descriptor.trkorr } : {}),
+        ...(descriptor.variant ? { variant: descriptor.variant } : {}),
         ...(descriptor.profileId ? { profileId: descriptor.profileId } : {}),
       };
 

@@ -12,11 +12,13 @@ import {
   HistoryIcon,
   LayersIcon,
   PlayIcon,
+  ShieldCheckIcon,
   TableIcon,
   WaypointsIcon,
   WrenchIcon,
 } from "lucide-react";
 import { useState } from "react";
+import { isAtcCheckableObjectType, openAtcView } from "../atc/atcModel";
 import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { Workspace } from "../core/models";
@@ -331,6 +333,7 @@ interface ObjectRowProps {
   onHistory(object: FooterObject): void;
   onCheckout(object: FooterObject, transport: string): void;
   onInspector(object: FooterObject, kind: "class" | "where" | "unit" | "fm"): void;
+  onAtc(object: FooterObject): void;
   onTable(object: FooterObject, mode: "data" | "struct"): void;
   onDefinition(object: FooterObject): void;
   onOpenLocalFile(path: string): void;
@@ -367,6 +370,7 @@ function ObjectRow({
   onHistory,
   onCheckout,
   onInspector,
+  onAtc,
   onTable,
   onDefinition,
   onOpenLocalFile,
@@ -544,6 +548,17 @@ function ObjectRow({
                 icon: PlayIcon,
                 disabled: busy,
                 onSelect: () => onInspector(object, "unit"),
+              },
+            ]
+          : []),
+        ...(isAtcCheckableObjectType(code) && item.inDev
+          ? [
+              {
+                id: "atc-check",
+                label: "Проверить АТС",
+                icon: ShieldCheckIcon,
+                disabled: busy,
+                onSelect: () => onAtc(object),
               },
             ]
           : []),
@@ -1069,6 +1084,20 @@ export function WorktreeObjectsTab({
   const openInspector = (object: FooterObject, kind: "class" | "where" | "unit" | "fm") =>
     action.run(({ isCurrent, signal }) => launchers.inspector(object, kind, signal, isCurrent));
 
+  const openAtc = (object: FooterObject) => {
+    const code = objectTypeCode(object.type);
+    if (!isAtcCheckableObjectType(code)) return;
+    if (code === "DEVC") {
+      openAtcView(workspaceId, nav, { scopeKind: "package", packageName: object.name });
+      return;
+    }
+    openAtcView(workspaceId, nav, {
+      scopeKind: "object",
+      objectType: code,
+      objectName: object.name,
+    });
+  };
+
   const expansionOpts = { query, onlyChanged: effectiveOnlyChanged };
 
   const isPackageOpen = (group: UnifiedPackageGroup): boolean =>
@@ -1456,6 +1485,7 @@ export function WorktreeObjectsTab({
                               nav.openHistory({ name: object.name, type: object.type })
                             }
                             onInspector={(object, kind) => void openInspector(object, kind)}
+                            onAtc={openAtc}
                             onLocalDiff={(object) => void openLocalDiff(object)}
                             onMenuOpenChange={handleMenuOpenChange}
                             onMergeFile={(change) => void mergeFile(change)}

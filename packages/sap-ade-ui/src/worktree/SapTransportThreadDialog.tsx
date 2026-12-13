@@ -8,9 +8,10 @@ import type {
   Workspace,
 } from "../core/models";
 import { defaultLocalBranch, targetTitle, targetTone } from "../core/models";
-import type { SapApiClient, SapRequestOptions } from "../core/sapApiClient";
-import type { SapTransportOptionsResult } from "../core/sapRpcTypes";
+import { SapRpcError, type SapApiClient, type SapRequestOptions } from "../core/sapApiClient";
+import type { SapTransportOptionsResult, SapTransportsSearchResult } from "../core/sapRpcTypes";
 import { SapAlert } from "../core/ui/SapAlert";
+import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapCheckbox } from "../core/ui/SapCheckbox";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
@@ -35,6 +36,18 @@ export type TransportThreadMode = "list" | "manual" | "create";
 export interface TransportOptionItem {
   readonly number: string;
   readonly text: string;
+  readonly owner?: string | undefined;
+  readonly isOwn?: boolean | undefined;
+}
+
+export type TransportDialogOwnerScope = "own" | "all";
+
+function isSearchRpcUnsupported(cause: unknown): boolean {
+  if (cause instanceof SapRpcError && (cause.code === "not_found" || cause.httpStatus === 404)) {
+    return true;
+  }
+  const message = cause instanceof Error ? cause.message : String(cause ?? "");
+  return /unknown sap ade rpc method|method not found|not_found|\b404\b/i.test(message);
 }
 
 interface ExtendedAvailableProfile extends AvailableProfile {
@@ -118,11 +131,16 @@ const modeItems = [
 export function filterModifiableTransports(
   transports: readonly TransportOptionItem[],
   query: string,
+  ownerScope: TransportDialogOwnerScope = "all",
 ): readonly TransportOptionItem[] {
+  const scoped =
+    ownerScope === "own" ? transports.filter((item) => item.isOwn !== false) : transports;
   const term = query.trim().toLocaleLowerCase();
-  if (!term) return transports.slice(0, 500);
-  return transports
-    .filter((item) => `${item.number} ${item.text}`.toLocaleLowerCase().includes(term))
+  if (!term) return scoped.slice(0, 500);
+  return scoped
+    .filter((item) =>
+      `${item.number} ${item.text} ${item.owner ?? ""}`.toLocaleLowerCase().includes(term),
+    )
     .slice(0, 500);
 }
 
@@ -358,6 +376,7 @@ function SapTransportThreadDialogInner({
   const [loadingTransports, setLoadingTransports] = useState(false);
   const [transportsError, setTransportsError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [ownerScope, setOwnerScope] = useState<TransportDialogOwnerScope>("all");
   const [selectedTrkorr, setSelectedTrkorr] = useState("");
   const [manualTrkorr, setManualTrkorr] = useState(normalizedInitialTrkorr);
   const [draftText, setDraftText] = useState(() => formatJiraTransportDescription(linkedIssue));
@@ -455,30 +474,62 @@ function SapTransportThreadDialogInner({
   }, [client, projectId]);
 
   const fetchTransports = useCallback(
-    (targetProfileId: string) => {
+    (targetProfileId: string, queryText = "") => {
       const controller = new AbortController();
       transportsAbortRef.current?.abort();
       transportsAbortRef.current = controller;
       setLoadingTransports(true);
       setTransportsError("");
-      void requestRaw<SapTransportOptionsResult>(
-        client,
-        "sap.transportOptions",
-        { profileId: targetProfileId, status: "D" },
-        { signal: controller.signal },
-      )
-        .then((result) => {
+      const run = async () => {
+        try {
+          const searchResult = await requestRaw<SapTransportsSearchResult>(
+            client,
+            "sap.transports.search",
+            {
+              profileId: targetProfileId,
+              status: "modifiable",
+              ...(queryText.trim() ? { query: queryText.trim() } : {}),
+              limit: 100,
+            },
+            { signal: controller.signal },
+          );
+          if (controller.signal.aborted) return;
+          const items: TransportOptionItem[] = (searchResult.items ?? []).map((entry) => ({
+            number: entry.trkorr,
+            text: entry.description,
+            owner: entry.owner,
+            isOwn: entry.isOwn,
+          }));
+          setTransports(items);
+          return;
+        } catch (cause) {
+          if (controller.signal.aborted) return;
+          if (!isSearchRpcUnsupported(cause)) {
+            setTransports([]);
+            setTransportsError(errorText(cause, "Не удалось получить список запросов из SAP."));
+            return;
+          }
+        }
+
+        try {
+          const result = await requestRaw<SapTransportOptionsResult>(
+            client,
+            "sap.transportOptions",
+            { profileId: targetProfileId, status: "D" },
+            { signal: controller.signal },
+          );
           if (controller.signal.aborted) return;
           setTransports(result.transports ?? []);
-        })
-        .catch((cause: unknown) => {
+        } catch (cause) {
           if (controller.signal.aborted) return;
           setTransports([]);
           setTransportsError(errorText(cause, "Не удалось получить список запросов из SAP."));
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setLoadingTransports(false);
-        });
+        }
+      };
+
+      void run().finally(() => {
+        if (!controller.signal.aborted) setLoadingTransports(false);
+      });
       return controller;
     },
     [client],
@@ -498,7 +549,7 @@ function SapTransportThreadDialogInner({
     : false;
   const isReadOnlyProfile = Boolean(selectedProfile?.readOnly) || isPrdProfile;
 
-  const filteredTransports = filterModifiableTransports(transports, searchQuery);
+  const filteredTransports = filterModifiableTransports(transports, searchQuery, ownerScope);
   const selectedTransportItem = transports.find((item) => item.number === selectedTrkorr) ?? null;
 
   const effectiveMode: TransportThreadMode = mode === "create" && isReadOnlyProfile ? "list" : mode;
@@ -629,7 +680,7 @@ function SapTransportThreadDialogInner({
       ) : null}
 
       {isReadOnlyProfile ? (
-        <SapAlert title="Профиль только для чтения (PRD)" tone="danger">
+        <SapAlert title="Профиль только для чтения (PROD)" tone="danger">
           Создание новых CTS-запросов и запись в эту систему заблокированы. Доступна только привязка
           существующего запроса для чтения.
         </SapAlert>
@@ -697,19 +748,49 @@ function SapTransportThreadDialogInner({
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-1.5">
               <SapSearchInput
-                aria-label="Поиск по номеру или описанию"
+                aria-label="Поиск по номеру, описанию или владельцу"
                 className="h-7 rounded-md text-xs sm:h-7"
                 disabled={submitting}
                 onChange={(event) => setSearchQuery(event.currentTarget.value)}
-                placeholder="Поиск по номеру или описанию…"
+                placeholder="Поиск CTS, Jira или владельца…"
                 value={searchQuery}
               />
+              <div
+                aria-label="Фильтр владельца запросов"
+                className="inline-flex shrink-0 items-center rounded-md border border-border/70 bg-muted/35 p-0.5"
+                role="group"
+              >
+                <button
+                  aria-pressed={ownerScope === "own"}
+                  className={`h-5.5 cursor-pointer rounded-sm px-2 text-2xs font-medium transition-colors outline-none ${
+                    ownerScope === "own"
+                      ? "bg-background text-foreground shadow-2xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                  onClick={() => setOwnerScope("own")}
+                  type="button"
+                >
+                  Мои
+                </button>
+                <button
+                  aria-pressed={ownerScope === "all"}
+                  className={`h-5.5 cursor-pointer rounded-sm px-2 text-2xs font-medium transition-colors outline-none ${
+                    ownerScope === "all"
+                      ? "bg-background text-foreground shadow-2xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                  onClick={() => setOwnerScope("all")}
+                  type="button"
+                >
+                  Все
+                </button>
+              </div>
               <SapIconButton
                 disabled={submitting || loadingTransports}
                 icon={RefreshCwIcon}
                 label="Обновить список запросов SAP"
                 onClick={() => {
-                  if (profileId) fetchTransports(profileId);
+                  if (profileId) fetchTransports(profileId, searchQuery);
                 }}
                 size="icon-sm"
               />
@@ -748,6 +829,15 @@ function SapTransportThreadDialogInner({
                         <span className="min-w-0 flex-1 truncate text-muted-foreground">
                           {item.text || "Без описания"}
                         </span>
+                        {item.isOwn === false ? (
+                          <SapBadge className="shrink-0" size="sm" variant="outline">
+                            {item.owner ? `Чужой · ${item.owner}` : "Чужой"}
+                          </SapBadge>
+                        ) : item.owner ? (
+                          <span className="shrink-0 font-mono text-3xs text-muted-foreground">
+                            {item.owner}
+                          </span>
+                        ) : null}
                       </button>
                     </li>
                   );

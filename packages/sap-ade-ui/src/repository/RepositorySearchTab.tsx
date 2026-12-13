@@ -17,10 +17,12 @@ import {
   HistoryIcon,
   RefreshCwIcon,
   SearchCodeIcon,
+  ShieldCheckIcon,
   TableIcon,
   XIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { isAtcCheckableObjectType, openAtcView } from "../atc/atcModel";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import {
   chipQuery,
@@ -356,6 +358,7 @@ export interface MenuActionHandlers {
   readonly checkoutObject: (entry: RepoEntry) => void;
   readonly openInspector: (entry: RepoEntry, viewKind: InspectorViewDocument["viewKind"]) => void;
   readonly openTable: (entry: RepoEntry) => void;
+  readonly openAtc?: ((entry: RepoEntry) => void) | undefined;
   readonly onOpen: (entry: RepoEntry) => void;
 }
 
@@ -454,6 +457,15 @@ export function buildRepositoryMenuGroups(
       onSelect: () => handlers.openInspector(entry, "unit"),
     });
   }
+  if (handlers.openAtc && isAtcCheckableObjectType(objectType)) {
+    inspectorItems.push({
+      id: "atc-check",
+      label: "Проверить АТС",
+      icon: ShieldCheckIcon,
+      disabled,
+      onSelect: () => handlers.openAtc?.(entry),
+    });
+  }
   if (isCustomerFunction(entry)) {
     inspectorItems.push({
       id: "fm-draft",
@@ -509,6 +521,7 @@ interface SearchResultRowProps {
   readonly onCheckout: (entry: RepoEntry) => void;
   readonly onOpenInspector: (entry: RepoEntry, viewKind: InspectorViewDocument["viewKind"]) => void;
   readonly onOpenTable: (entry: RepoEntry) => void;
+  readonly onOpenAtc: (entry: RepoEntry) => void;
   readonly onOpenDefinition: (entry: RepoEntry) => void;
 }
 
@@ -532,6 +545,7 @@ function SearchResultRow({
   onCheckout,
   onOpenInspector,
   onOpenTable,
+  onOpenAtc,
   onOpenDefinition,
 }: SearchResultRowProps) {
   const objectType = objectTypeCode(entry.type);
@@ -555,6 +569,7 @@ function SearchResultRow({
       checkoutObject: onCheckout,
       openInspector: onOpenInspector,
       openTable: onOpenTable,
+      openAtc: onOpenAtc,
       onOpen: onOpenDefinition,
     },
     { readOnlyOverride },
@@ -749,6 +764,7 @@ export interface PackageContentsViewProps {
   readonly onCheckout: (entry: RepoEntry) => void;
   readonly onOpenInspector: (entry: RepoEntry, viewKind: InspectorViewDocument["viewKind"]) => void;
   readonly onOpenTable: (entry: RepoEntry) => void;
+  readonly onOpenAtc?: ((entry: RepoEntry) => void) | undefined;
   readonly onOpenDefinition: (entry: RepoEntry) => void;
 }
 
@@ -780,6 +796,7 @@ export function PackageContentsView({
   onCheckout,
   onOpenInspector,
   onOpenTable,
+  onOpenAtc,
   onOpenDefinition,
 }: PackageContentsViewProps) {
   const currentCrumb = state.path[state.path.length - 1];
@@ -954,6 +971,7 @@ export function PackageContentsView({
                     onOpenPackage={onOpenPackage}
                     onOpenSource={onOpenSource}
                     onOpenTable={onOpenTable}
+                    onOpenAtc={(targetEntry) => onOpenAtc?.(targetEntry)}
                     onSelect={onSelect}
                     pendingAction={pendingAction}
                     {...(profile ? { profile } : {})}
@@ -1184,6 +1202,25 @@ export function RepositorySearchTab({
         objectName: entry.name,
         ...(viewKind === "fm" ? { functionName: entry.name } : {}),
       });
+    });
+  };
+
+  const openAtc = (entry: RepoEntry) => {
+    const objectType = objectTypeCode(entry.type);
+    if (!isAtcCheckableObjectType(objectType)) return;
+    if (objectType === "DEVC") {
+      openAtcView(workspaceId, nav, {
+        scopeKind: "package",
+        packageName: entry.name,
+        ...(readProfileId ? { profileId: readProfileId } : {}),
+      });
+      return;
+    }
+    openAtcView(workspaceId, nav, {
+      scopeKind: "object",
+      objectType,
+      objectName: entry.name,
+      ...(readProfileId ? { profileId: readProfileId } : {}),
     });
   };
 
@@ -1586,6 +1623,7 @@ export function RepositorySearchTab({
           onOpenPackage={openPackage}
           onOpenSource={openSource}
           onOpenTable={openTable}
+          onOpenAtc={openAtc}
           onRefresh={() => void loadPackagePath(packageView.path, { force: true })}
           onSelect={onSelect}
           openMenuKey={openMenuKey}
@@ -1643,6 +1681,7 @@ export function RepositorySearchTab({
                       onOpenPackage={openPackage}
                       onOpenSource={openSource}
                       onOpenTable={openTable}
+                      onOpenAtc={openAtc}
                       onSelect={onSelect}
                       pendingAction={pendingAction}
                       {...(profile ? { profile } : {})}

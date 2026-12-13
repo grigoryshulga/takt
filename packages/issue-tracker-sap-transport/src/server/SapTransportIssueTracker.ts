@@ -27,6 +27,8 @@ import {
   type SapTransportDetail,
   type SapTransportImportHistory,
   type SapTransportListItem,
+  type SapTransportObjectRecord,
+  type SapTransportStmsRouteStage,
   type SapTransportTrackerBridge,
   type SapTransportTrackerScope,
   type SapTransportTrackerScopesResult,
@@ -175,29 +177,77 @@ function toActor(owner: string | null | undefined): IssueActor | null {
   return { login, name: login, avatarUrl: null };
 }
 
+function normalizeDisplayEnvLabel(raw: string): "DEV" | "TEST" | "PROD" | string {
+  const upper = raw.trim().toUpperCase();
+  if (upper === "PRD" || upper === "PROD") return "PROD";
+  if (upper === "QAS" || upper === "QA" || upper === "TST" || upper === "TEST") return "TEST";
+  if (upper === "DEV") return "DEV";
+  return raw
+    .trim()
+    .replace(/\bQAS\b/giu, "TEST")
+    .replace(/\bPRD\b/giu, "PROD");
+}
+
+function formatScopeDisplayName(entry: SapTransportTrackerScope): string {
+  const raw = entry.label.trim() || entry.system.trim() || entry.scope.trim();
+  return raw
+    .replace(/\s*\(\s*\d{3}\s*\)/gu, "")
+    .replace(/\s*\/\s*\d{3}\b/gu, "")
+    .replace(/\bQAS\b/giu, "TEST")
+    .replace(/\bPRD\b/giu, "PROD")
+    .trim();
+}
+
 function formatStmsLabel(
   importHistory: SapTransportImportHistory | null | undefined,
   explicitSummary?: string | null | undefined,
+  route?: ReadonlyArray<SapTransportStmsRouteStage> | null | undefined,
 ): string | null {
   const summary = explicitSummary?.trim();
   if (summary && summary.length > 0) {
-    return summary.startsWith("STMS:") ? summary : `STMS: ${summary}`;
+    const cleaned = summary
+      .replace(/^STMS:\s*/iu, "")
+      .replace(/\s*RC\s*=?\s*\d+/giu, "")
+      .replace(/\bQAS\b/giu, "TEST")
+      .replace(/\bPRD\b/giu, "PROD")
+      .replace(/\s{2,}/gu, " ")
+      .trim();
+    return cleaned.length > 0 ? `STMS: ${cleaned}` : null;
+  }
+  if (Array.isArray(route) && route.length > 0) {
+    const reached = route.filter((stage) => !stage.capabilityBlocked && stage.state !== "pending");
+    const picked =
+      [...reached].reverse().find((stage) => stage.env !== "DEV") ?? reached[reached.length - 1];
+    if (picked) {
+      const envLabel = normalizeDisplayEnvLabel(picked.env);
+      if (picked.state === "error") return `STMS: ${envLabel} (Error)`;
+      if (picked.state === "warning") return `STMS: ${envLabel} (Warning)`;
+      return `STMS: ${envLabel}`;
+    }
   }
   if (!importHistory || !importHistory.available || importHistory.systems.length === 0) {
     return null;
   }
   const imported = importHistory.systems.filter((entry) => entry.maxRc !== null);
   const picked =
-    [...imported].reverse().find((entry) => entry.role.trim().toUpperCase() !== "DEV") ??
+    [...imported]
+      .reverse()
+      .find((entry) => normalizeDisplayEnvLabel(entry.role || entry.system) !== "DEV") ??
     imported[imported.length - 1] ??
     importHistory.systems[importHistory.systems.length - 1];
   if (picked === undefined) return null;
-  const labelSystem = picked.role.trim() || picked.system.trim();
+  const labelSystem = normalizeDisplayEnvLabel(picked.role.trim() || picked.system.trim());
   if (labelSystem.length === 0) return null;
-  if (picked.maxRc !== null) {
-    return `STMS: ${labelSystem} RC=${picked.maxRc}`;
+  if (picked.status === "error" || (picked.maxRc !== null && picked.maxRc >= 8)) {
+    return `STMS: ${labelSystem} (Error)`;
   }
-  return `STMS: ${labelSystem} ${picked.status}`;
+  if (picked.status === "warning" || (picked.maxRc !== null && picked.maxRc >= 4)) {
+    return `STMS: ${labelSystem} (Warning)`;
+  }
+  if (picked.maxRc !== null || picked.status === "ok") {
+    return `STMS: ${labelSystem}`;
+  }
+  return `STMS: ${labelSystem} (Pending)`;
 }
 
 function toLabels(
@@ -206,6 +256,10 @@ function toLabels(
   requestTypeLabel: string,
   importHistory?: SapTransportImportHistory | null | undefined,
   stmsSummary?: string | null | undefined,
+  opts?: {
+    readonly isOwn?: boolean | undefined;
+    readonly route?: ReadonlyArray<SapTransportStmsRouteStage> | null | undefined;
+  },
 ): Array<IssueLabel> {
   const labels: Array<IssueLabel> = [];
   const seen = new Set<string>();
@@ -218,7 +272,10 @@ function toLabels(
   };
   add(toRequestTypeLabel(requestType, requestTypeLabel));
   add(normalizeSapTransportScope(scope));
-  const stmsLabel = formatStmsLabel(importHistory, stmsSummary);
+  if (opts?.isOwn === false) {
+    add("Чужой");
+  }
+  const stmsLabel = formatStmsLabel(importHistory, stmsSummary, opts?.route);
   if (stmsLabel !== null) add(stmsLabel);
   return labels;
 }
@@ -235,7 +292,9 @@ function toSummary(
     | "owner"
     | "updatedAt"
     | "createdAt"
+    | "isOwn"
     | "importHistory"
+    | "route"
     | "stmsSummary"
   >,
 ): TrackerIssueSummary {
@@ -262,6 +321,7 @@ function toSummary(
       item.requestTypeLabel,
       item.importHistory,
       item.stmsSummary,
+      { isOwn: item.isOwn, route: item.route },
     ),
     commentCount: 0,
   };
@@ -284,17 +344,92 @@ function formatStmsStatus(status: "ok" | "warning" | "error" | "pending"): strin
   }
 }
 
+function formatObjectLink(obj: SapTransportObjectRecord): string {
+  if (!obj.navigable) return "-";
+  const rawUri = obj.sapUri?.trim() ?? "";
+  if (rawUri.startsWith("sap://")) {
+    return `[Открыть](${rawUri})`;
+  }
+  const type = obj.object.trim().toUpperCase();
+  const name = obj.objName.trim().toUpperCase();
+  if (type && name) {
+    return `[Открыть](sap://object/${encodeURIComponent(type)}/${encodeURIComponent(name)})`;
+  }
+  return "-";
+}
+
+function buildCanonicalRouteRows(detail: SapTransportDetail): ReadonlyArray<{
+  readonly env: "DEV" | "TEST" | "PROD";
+  readonly system: string;
+  readonly state: "ok" | "warning" | "error" | "pending";
+  readonly rc: number | null;
+  readonly importedAt: string | null;
+  readonly note?: string | undefined;
+}> | null {
+  const canonicalEnvs = ["DEV", "TEST", "PROD"] as const;
+  if (Array.isArray(detail.route) && detail.route.length > 0) {
+    const byEnv = new Map<string, SapTransportStmsRouteStage>();
+    for (const stage of detail.route) {
+      const env = normalizeDisplayEnvLabel(stage.env);
+      if (!byEnv.has(env)) byEnv.set(env, stage);
+    }
+    return canonicalEnvs.map((env) => {
+      const stage = byEnv.get(env);
+      const note = stage?.capabilityBlocked
+        ? stage.note?.trim() || "STMS недоступен по настройкам профиля"
+        : stage?.note?.trim();
+      return {
+        env,
+        system: stage?.system.trim() || "-",
+        state: stage?.capabilityBlocked ? "pending" : (stage?.state ?? "pending"),
+        rc: stage?.rc ?? null,
+        importedAt: stage?.importedAt ?? null,
+        ...(note ? { note } : {}),
+      };
+    });
+  }
+
+  const history = detail.importHistory;
+  if (history === null || !history.available || history.systems.length === 0) {
+    return null;
+  }
+
+  const byEnv = new Map<string, (typeof history.systems)[number]>();
+  for (const sys of history.systems) {
+    const env = normalizeDisplayEnvLabel(sys.role || sys.system);
+    if (!byEnv.has(env)) byEnv.set(env, sys);
+  }
+  return canonicalEnvs.map((env) => {
+    const sys = byEnv.get(env);
+    return {
+      env,
+      system: sys?.system.trim() || "-",
+      state: sys?.status ?? "pending",
+      rc: sys?.maxRc ?? null,
+      importedAt: sys?.lastImportedAt ?? null,
+    };
+  });
+}
+
 export function renderSapTransportMarkdown(scope: string, detail: SapTransportDetail): string {
   const state = toIssueState(detail.status);
   const normalizedScope = normalizeSapTransportScope(scope);
   const requestType = formatRequestTypeWithCode(detail.requestType, detail.requestTypeLabel);
   const owner = detail.owner.trim() || "-";
-  const targetSystem = detail.targetSystem.trim() || "-";
+  const viewer = detail.viewer.trim().toUpperCase();
+  const isOwn =
+    typeof detail.isOwn === "boolean"
+      ? detail.isOwn
+      : Boolean(owner !== "-" && viewer && owner.toUpperCase() === viewer);
+  const ownershipSuffix =
+    detail.isOwn !== undefined || viewer ? (isOwn ? " (Мой запрос)" : " (Чужой запрос)") : "";
+  const rawTarget = detail.targetSystem.trim();
+  const targetSystem = rawTarget ? normalizeDisplayEnvLabel(rawTarget) : "-";
   const updatedAt = normalizeIso(detail.updatedAt, normalizeIso(detail.createdAt));
 
   const lines: Array<string> = [
     `- **Система:** \`${normalizedScope}\``,
-    `- **Владелец:** \`${owner}\``,
+    `- **Владелец:** \`${owner}\`${ownershipSuffix}`,
     `- **Тип:** ${requestType}`,
     `- **Статус:** ${state.name}`,
     `- **Целевая система:** \`${targetSystem}\``,
@@ -311,7 +446,16 @@ export function renderSapTransportMarkdown(scope: string, detail: SapTransportDe
       const taskOwner = task.owner.trim() || "-";
       const taskStatus = task.status.trim().toUpperCase() || "D";
       const taskDesc = task.description.trim() || "Без описания";
-      lines.push(`- \`${taskNumber}\` (${taskOwner}, статус \`${taskStatus}\`): ${taskDesc}`);
+      const objCount =
+        typeof task.objectCount === "number"
+          ? task.objectCount
+          : Array.isArray(task.objects)
+            ? task.objects.length
+            : undefined;
+      const countPart = objCount !== undefined ? `, ${objCount} об.` : "";
+      lines.push(
+        `- \`${taskNumber}\` (${taskOwner}, статус \`${taskStatus}\`${countPart}): ${taskDesc}`,
+      );
     }
   }
 
@@ -319,39 +463,39 @@ export function renderSapTransportMarkdown(scope: string, detail: SapTransportDe
   if (detail.objects.length === 0) {
     lines.push("_Объекты ещё не записаны в запрос._");
   } else {
-    lines.push("| PGMID | Тип | Имя | Описание |");
-    lines.push("| --- | --- | --- | --- |");
+    lines.push("| Тип | Объект | Задача | Описание | Ссылка |");
+    lines.push("| --- | --- | --- | --- | --- |");
     for (const obj of detail.objects) {
-      const pgmid = escapeMarkdownCell(obj.pgmid || "-");
       const objectType = escapeMarkdownCell(obj.object || "-");
       const objName = escapeMarkdownCell(obj.objName || "-");
+      const taskCell = escapeMarkdownCell(obj.taskTrkorr ?? "") || "-";
       const description = escapeMarkdownCell(obj.description ?? "") || "-";
-      lines.push(`| \`${pgmid}\` | \`${objectType}\` | \`${objName}\` | ${description} |`);
+      const linkCell = formatObjectLink(obj);
+      lines.push(
+        `| \`${objectType}\` | \`${objName}\` | \`${taskCell}\` | ${description} | ${linkCell} |`,
+      );
+    }
+    if (detail.objectsTruncated) {
+      lines.push("", "_Список объектов сокращён (показана часть записей)._");
     }
   }
 
   lines.push("", "## История пролива (STMS)");
-  const history = detail.importHistory;
-  if (history === null || !history.available || history.systems.length === 0) {
+  const routeRows = buildCanonicalRouteRows(detail);
+  if (routeRows === null) {
     lines.push("_Данные STMS недоступны._");
   } else {
-    const chain = history.systems
-      .map((entry) => {
-        const label = entry.role.trim() || entry.system.trim();
-        const rc = entry.maxRc === null ? formatStmsStatus(entry.status) : `RC=${entry.maxRc}`;
-        return `${label} (${rc})`;
-      })
-      .join(" -> ");
-    lines.push(`Цепочка: \`${chain}\``, "");
-    lines.push("| Система | Роль | Статус | RC | Импорт |");
+    lines.push("Маршрут: `DEV -> TEST -> PROD`", "");
+    lines.push("| Контур | Система | Статус | RC | Импорт |");
     lines.push("| --- | --- | --- | --- | --- |");
-    for (const sys of history.systems) {
-      const systemCell = escapeMarkdownCell(sys.system || "-");
-      const roleCell = escapeMarkdownCell(sys.role || "-");
-      const statusCell = formatStmsStatus(sys.status);
-      const rcCell = sys.maxRc === null ? "-" : `RC=${sys.maxRc}`;
-      const tsCell = sys.lastImportedAt?.trim() || "-";
-      lines.push(`| \`${systemCell}\` | ${roleCell} | ${statusCell} | ${rcCell} | ${tsCell} |`);
+    for (const row of routeRows) {
+      const systemCell = escapeMarkdownCell(row.system || "-");
+      const statusCell = row.note
+        ? `${formatStmsStatus(row.state)} (${escapeMarkdownCell(row.note)})`
+        : formatStmsStatus(row.state);
+      const rcCell = row.rc === null ? "-" : `RC=${row.rc}`;
+      const tsCell = row.importedAt?.trim() || "-";
+      lines.push(`| ${row.env} | \`${systemCell}\` | ${statusCell} | ${rcCell} | ${tsCell} |`);
     }
   }
 
@@ -427,7 +571,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi> = Effect.sync(() => 
         workspace: SAP_TRANSPORT_TRACKER_HOST,
         scopes: scopes.map((entry) => ({
           key: normalizeSapTransportScope(entry.scope),
-          name: entry.label.trim() || `${entry.system} (${entry.client})`,
+          name: formatScopeDisplayName(entry),
         })),
       };
     }),

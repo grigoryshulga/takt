@@ -9,11 +9,15 @@ import {
   LoaderCircleIcon,
   PackageIcon,
   RefreshCwIcon,
+  ShieldCheckIcon,
   XCircleIcon,
 } from "lucide-react";
 import { Fragment, useState } from "react";
+import { AtcSummaryCard, extractBatchAtcGateResult, isAtcCheckableObjectType } from "../atc/index";
 import type { BatchStep, Plan, RecoveryReview, TargetProfile } from "../core/models";
-import type { SapOperationProgressEvent } from "../core/sapRpcTypes";
+import type { SapAtcFinding, SapOperationProgressEvent } from "../core/sapRpcTypes";
+import { useSapStore } from "../core/sapStore";
+import type { SapAtcOpenTarget } from "../core/sapViews";
 import {
   asJsonObject,
   batchStepAfter,
@@ -197,6 +201,8 @@ export interface BatchApprovalCardProps {
   onArgsFileChange?(value: string): void;
   onOpenTransport?(number: string): void;
   onOpenReconciliation?(): void;
+  onOpenAtc?(target: SapAtcOpenTarget): void;
+  onFixAtcP1?(findings: readonly SapAtcFinding[]): void;
 }
 
 function mismatchedTarget(plan: Plan, profile: TargetProfile): TargetProfile | null {
@@ -494,6 +500,8 @@ export function BatchApprovalCard({
   onArgsFileChange,
   onOpenTransport,
   onOpenReconciliation,
+  onOpenAtc,
+  onFixAtcP1,
 }: BatchApprovalCardProps) {
   const steps = plan.steps ?? [];
   const deferredSteps = steps.filter((step) => step.syntaxMode === "deferred_upstream");
@@ -501,7 +509,45 @@ export function BatchApprovalCard({
   const stages = batchPipelineStages(plan, progress?.stepStates);
   const showPipeline = stages.length >= 2 || stages.some((stage) => stage.id === "transport");
   const archDiagnostics = extractArchitectureDiagnostics(plan);
+  const atcGate = extractBatchAtcGateResult(plan);
   const transportCode = batchTransport(plan);
+  const firstAtcStep = steps.find(
+    (step) =>
+      step.target?.type &&
+      step.target?.name &&
+      !isNewTransportSentinel(step.target.name) &&
+      isAtcCheckableObjectType(step.target.type),
+  );
+  const batchAtcTarget: SapAtcOpenTarget | null = transportCode
+    ? {
+        scopeKind: "transport",
+        trkorr: transportCode,
+        ...(atcGate?.result
+          ? { initialResult: atcGate.result, variant: atcGate.result.variant }
+          : {}),
+      }
+    : firstAtcStep?.target
+      ? {
+          scopeKind: objectTypeCode(firstAtcStep.target.type) === "DEVC" ? "package" : "object",
+          objectType: objectTypeCode(firstAtcStep.target.type),
+          ...(objectTypeCode(firstAtcStep.target.type) === "DEVC"
+            ? { packageName: firstAtcStep.target.name }
+            : { objectName: firstAtcStep.target.name }),
+          ...(atcGate?.result
+            ? { initialResult: atcGate.result, variant: atcGate.result.variant }
+            : {}),
+        }
+      : null;
+  const triggerOpenAtc = (target: SapAtcOpenTarget) => {
+    if (onOpenAtc) {
+      onOpenAtc(target);
+      return;
+    }
+    const wsId = plan.scope?.workspaceId || useSapStore.getState().activeWorkspaceId || "";
+    if (wsId) {
+      useSapStore.getState().openAtc(wsId, target);
+    }
+  };
   const gate = operationConfirmGate(plan, proof);
   const { title, description } = proposalSummary(plan);
   const createdAt = plan.createdAt ? Date.parse(plan.createdAt) : Number.NaN;
@@ -596,6 +642,18 @@ export function BatchApprovalCard({
             </SapButton>
             {gate.canConfirm ? (
               <div className="flex items-center gap-2">
+                {batchAtcTarget ? (
+                  <SapButton
+                    data-slot="sap-batch-open-atc"
+                    disabled={busy}
+                    onClick={() => triggerOpenAtc(batchAtcTarget)}
+                    size="sm"
+                    variant="outline"
+                  >
+                    <ShieldCheckIcon aria-hidden className="size-3.5" />
+                    АТС
+                  </SapButton>
+                ) : null}
                 <SapButton disabled={busy} onClick={onDiff} size="sm" variant="outline">
                   Diff
                 </SapButton>
@@ -610,14 +668,28 @@ export function BatchApprovalCard({
                 </SapButton>
               </div>
             ) : (
-              <SapButton
-                disabled={busy}
-                onClick={onDiff}
-                size="sm"
-                variant={isDangerPrimary ? "destructive" : "accent"}
-              >
-                Проверить
-              </SapButton>
+              <div className="flex items-center gap-2">
+                {batchAtcTarget ? (
+                  <SapButton
+                    data-slot="sap-batch-open-atc"
+                    disabled={busy}
+                    onClick={() => triggerOpenAtc(batchAtcTarget)}
+                    size="sm"
+                    variant="outline"
+                  >
+                    <ShieldCheckIcon aria-hidden className="size-3.5" />
+                    АТС
+                  </SapButton>
+                ) : null}
+                <SapButton
+                  disabled={busy}
+                  onClick={onDiff}
+                  size="sm"
+                  variant={isDangerPrimary ? "destructive" : "accent"}
+                >
+                  Проверить
+                </SapButton>
+              </div>
             )}
           </>
         ) : plan.state === "partial_stopped" ? (
@@ -700,6 +772,17 @@ export function BatchApprovalCard({
             ))}
           </div>
         </div>
+      ) : null}
+
+      {atcGate ? (
+        <AtcSummaryCard
+          busy={busy}
+          onFixP1={onFixAtcP1}
+          onOpenAll={batchAtcTarget ? () => triggerOpenAtc(batchAtcTarget) : undefined}
+          profile={mismatched ?? profile}
+          result={atcGate.result}
+          targetLabel={transportCode ?? undefined}
+        />
       ) : null}
 
       {steps.length > 0 ? (

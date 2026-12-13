@@ -45,6 +45,17 @@ export interface SapTransportImportHistory {
   readonly systems: ReadonlyArray<SapTransportStmsSystem>;
 }
 
+export interface SapTransportStmsRouteStage {
+  readonly env: SapTransportEnvTier;
+  readonly state: "ok" | "warning" | "error" | "pending";
+  readonly rc: number | null;
+  readonly importedAt: string | null;
+  readonly system: string;
+  readonly available: boolean;
+  readonly capabilityBlocked: boolean;
+  readonly note?: string | undefined;
+}
+
 export interface SapTransportListItem {
   readonly key: string;
   readonly title: string;
@@ -62,7 +73,10 @@ export interface SapTransportListItem {
   readonly createdAt: string;
   readonly taskCount: number;
   readonly objectCount: number;
+  readonly isOwn?: boolean | undefined;
+  readonly hasOwnTask?: boolean | undefined;
   readonly importHistory?: SapTransportImportHistory | null | undefined;
+  readonly route?: ReadonlyArray<SapTransportStmsRouteStage> | undefined;
   readonly stmsSummary?: string | null | undefined;
 }
 
@@ -88,6 +102,9 @@ export interface SapTransportTaskRecord {
   readonly owner: string;
   readonly status: string;
   readonly description: string;
+  readonly isOwn?: boolean | undefined;
+  readonly objectCount?: number | undefined;
+  readonly objects?: ReadonlyArray<SapTransportObjectRecord> | undefined;
 }
 
 export interface SapTransportObjectRecord {
@@ -95,6 +112,10 @@ export interface SapTransportObjectRecord {
   readonly object: string;
   readonly objName: string;
   readonly description?: string | undefined;
+  readonly lockFlag?: boolean | undefined;
+  readonly sapUri?: string | undefined;
+  readonly taskTrkorr?: string | undefined;
+  readonly navigable?: boolean | undefined;
 }
 
 export interface SapTransportDetail {
@@ -114,8 +135,11 @@ export interface SapTransportDetail {
   readonly targetSystem: string;
   readonly updatedAt: string;
   readonly createdAt: string;
+  readonly isOwn?: boolean | undefined;
+  readonly objectsTruncated?: boolean | undefined;
   readonly tasks: ReadonlyArray<SapTransportTaskRecord>;
   readonly objects: ReadonlyArray<SapTransportObjectRecord>;
+  readonly route?: ReadonlyArray<SapTransportStmsRouteStage> | undefined;
   readonly importHistory: SapTransportImportHistory | null;
 }
 

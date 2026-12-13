@@ -174,9 +174,9 @@ describe("SapTransportIssueTracker", () => {
         account: "GSHULGA",
         workspace: SAP_TRANSPORT_TRACKER_HOST,
         scopes: [
-          { key: "erp-dev-100", name: "ERP DEV (100)" },
-          { key: "erp-test-100", name: "ERP TEST (100)" },
-          { key: "erp-prd-100", name: "ERP PRD (100)" },
+          { key: "erp-dev-100", name: "ERP DEV" },
+          { key: "erp-test-100", name: "ERP TEST" },
+          { key: "erp-prd-100", name: "ERP PROD" },
         ],
       });
 
@@ -263,7 +263,7 @@ describe("SapTransportIssueTracker", () => {
         labels: [
           { name: "Workbench", color: null },
           { name: "erp-dev-100", color: null },
-          { name: "STMS: TEST RC=0", color: null },
+          { name: "STMS: TEST", color: null },
         ],
       });
       expect(byUpdated.items[1]).toMatchObject({
@@ -545,7 +545,7 @@ describe("SapTransportIssueTracker", () => {
         expect(detail.labels.map((label) => label.name)).toEqual([
           "Transport of Copies",
           "erp-dev-100",
-          "STMS: TEST RC=0",
+          "STMS: TEST",
         ]);
         expect(detail.body).toContain("- **Тип:** Transport of Copies (T)");
       }),
@@ -575,7 +575,7 @@ describe("SapTransportIssueTracker", () => {
         expect(detail.labels.map((label) => label.name)).toEqual([
           "Workbench",
           "erp-dev-100",
-          "STMS: TEST RC=0",
+          "STMS: TEST",
         ]);
         expect(detail.body).toContain("- **Система:** `erp-dev-100`");
         expect(detail.body).toContain("- **Тип:** Workbench (K)");
@@ -583,10 +583,13 @@ describe("SapTransportIssueTracker", () => {
         expect(detail.body).toContain("`RD0K9A4WTU`");
         expect(detail.body).toContain("## Объекты (E071)");
         expect(detail.body).toContain(
-          "| `R3TR` | `CLAS` | `ZCL_ORDER_PRICING` | Order pricing \\| calculator |",
+          "| `CLAS` | `ZCL_ORDER_PRICING` | `-` | Order pricing \\| calculator | - |",
         );
         expect(detail.body).toContain("## История пролива (STMS)");
-        expect(detail.body).toContain("DEV (RC=0) -> TEST (RC=0) -> PRD (Pending)");
+        expect(detail.body).toContain("Маршрут: `DEV -> TEST -> PROD`");
+        expect(detail.body).toContain("| DEV | `RD0` | OK | RC=0 | 2026-10-11T09:00:00Z |");
+        expect(detail.body).toContain("| TEST | `RQ0` | OK | RC=0 | 2026-10-12T10:15:00Z |");
+        expect(detail.body).toContain("| PROD | `RP0` | Pending | - | - |");
 
         currentDetail = {
           ...SAMPLE_DETAIL,
@@ -795,6 +798,175 @@ describe("SapTransportIssueTracker", () => {
             accountId: null,
           },
         ]);
+      }),
+  );
+
+  it.effect(
+    "renders foreign transport ownership, task object counts, navigable sap:// links, and canonical STMS route without QAS/RC digits in labels",
+    () =>
+      Effect.gen(function* () {
+        registerActiveSapTransportTrackerBridge(
+          makeFakeBridge({
+            listTransports: async () => ({
+              viewer: "DEVUSER",
+              items: [
+                {
+                  key: "E01K900189",
+                  title: "LT-4812 Invoice tax rounding fix",
+                  status: "D",
+                  requestType: "K",
+                  requestTypeLabel: "Workbench",
+                  owner: "TEAMDEV",
+                  targetSystem: "TEST",
+                  createdAt: "2026-10-10T08:00:00Z",
+                  updatedAt: "2026-10-12T10:30:00Z",
+                  taskCount: 1,
+                  objectCount: 3,
+                  isOwn: false,
+                  hasOwnTask: false,
+                  route: [
+                    {
+                      env: "DEV",
+                      state: "ok",
+                      rc: 0,
+                      importedAt: "2026-10-11T09:00:00Z",
+                      system: "E01",
+                      available: true,
+                      capabilityBlocked: false,
+                    },
+                    {
+                      env: "TEST",
+                      state: "warning",
+                      rc: 4,
+                      importedAt: "2026-10-12T10:00:00Z",
+                      system: "T01",
+                      available: true,
+                      capabilityBlocked: false,
+                    },
+                    {
+                      env: "PRD",
+                      state: "pending",
+                      rc: null,
+                      importedAt: null,
+                      system: "P01",
+                      available: false,
+                      capabilityBlocked: true,
+                      note: "STMS в PROD отключён",
+                    },
+                  ],
+                },
+              ],
+              nextCursor: null,
+            }),
+            getTransport: async () => ({
+              viewer: "DEVUSER",
+              writable: false,
+              key: "E01K900189",
+              title: "LT-4812 Invoice tax rounding fix",
+              status: "D",
+              requestType: "K",
+              requestTypeLabel: "Workbench",
+              owner: "TEAMDEV",
+              targetSystem: "QAS",
+              createdAt: "2026-10-10T08:00:00Z",
+              updatedAt: "2026-10-12T10:30:00Z",
+              isOwn: false,
+              objectsTruncated: true,
+              tasks: [
+                {
+                  number: "E01K900190",
+                  owner: "TEAMDEV",
+                  status: "D",
+                  description: "Tax calculation task",
+                  isOwn: false,
+                  objectCount: 3,
+                },
+              ],
+              objects: [
+                {
+                  pgmid: "R3TR",
+                  object: "CLAS",
+                  objName: "ZCL_ORDER_SERVICE",
+                  description: "Order pricing service",
+                  lockFlag: true,
+                  taskTrkorr: "E01K900190",
+                  navigable: true,
+                  sapUri: "sap://object/CLAS/ZCL_ORDER_SERVICE",
+                },
+              ],
+              route: [
+                {
+                  env: "DEV",
+                  state: "ok",
+                  rc: 0,
+                  importedAt: "2026-10-11T09:00:00Z",
+                  system: "E01",
+                  available: true,
+                  capabilityBlocked: false,
+                },
+                {
+                  env: "TEST",
+                  state: "warning",
+                  rc: 4,
+                  importedAt: "2026-10-12T10:00:00Z",
+                  system: "T01",
+                  available: true,
+                  capabilityBlocked: false,
+                },
+                {
+                  env: "PRD",
+                  state: "pending",
+                  rc: null,
+                  importedAt: null,
+                  system: "P01",
+                  available: false,
+                  capabilityBlocked: true,
+                  note: "STMS в PROD отключён",
+                },
+              ],
+              importHistory: null,
+            }),
+          }),
+        );
+        const api = yield* make;
+
+        const listed = yield* api.listIssues({
+          cwd: "/repo",
+          host: SAP_TRANSPORT_TRACKER_HOST,
+          scope: "erp-dev",
+          state: "all",
+          involvement: "all",
+          sort: "updated",
+          limit: 20,
+        });
+        expect(listed.items[0]?.labels.map((l) => l.name)).toEqual([
+          "Workbench",
+          "erp-dev",
+          "Чужой",
+          "STMS: TEST (Warning)",
+        ]);
+        expect(listed.items[0]?.labels.some((l) => /RC=|QAS/.test(l.name))).toBe(false);
+
+        const issue = yield* api.getIssue({
+          cwd: "/repo",
+          host: SAP_TRANSPORT_TRACKER_HOST,
+          scope: "erp-dev",
+          key: "E01K900189",
+        });
+        expect(issue.labels.map((l) => l.name)).toContain("Чужой");
+        expect(issue.labels.map((l) => l.name)).toContain("STMS: TEST (Warning)");
+        expect(issue.body).toContain("- **Владелец:** `TEAMDEV` (Чужой запрос)");
+        expect(issue.body).toContain("- **Целевая система:** `TEST`");
+        expect(issue.body).toContain(
+          "`E01K900190` (TEAMDEV, статус `D`, 3 об.): Tax calculation task",
+        );
+        expect(issue.body).toContain(
+          "| `CLAS` | `ZCL_ORDER_SERVICE` | `E01K900190` | Order pricing service | [Открыть](sap://object/CLAS/ZCL_ORDER_SERVICE) |",
+        );
+        expect(issue.body).toContain("_Список объектов сокращён (показана часть записей)._");
+        expect(issue.body).toContain("Маршрут: `DEV -> TEST -> PROD`");
+        expect(issue.body).toContain("| PROD | `P01` | Pending (STMS в PROD отключён) | - | - |");
+        expect(issue.body).not.toContain("QAS");
       }),
   );
 });

@@ -1,9 +1,23 @@
 import { Popover } from "@base-ui/react/popover";
-import { MoreHorizontalIcon, type LucideIcon } from "lucide-react";
+import { MoreHorizontalIcon, ShieldCheckIcon, type LucideIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { objectTypeCode } from "../models";
 import { SapBadge } from "./SapBadge";
 import { SapObjectIcon } from "./SapObjectIcon";
 import { cn } from "./cn";
+
+const ATC_MENU_OBJECT_TYPES: ReadonlySet<string> = new Set([
+  "CLAS",
+  "PROG",
+  "FUGR",
+  "INTF",
+  "DEVC",
+]);
+
+export function supportsAtcObjectAction(objectType: string | undefined): boolean {
+  if (!objectType) return false;
+  return ATC_MENU_OBJECT_TYPES.has(objectTypeCode(objectType));
+}
 
 export interface SapObjectActionItem {
   readonly id: string;
@@ -38,6 +52,7 @@ export interface SapObjectActionMenuProps {
   readonly disabled?: boolean | undefined;
   readonly open?: boolean | undefined;
   readonly onOpenChange?: ((open: boolean) => void) | undefined;
+  readonly onRunAtc?: (() => void) | undefined;
   readonly className?: string | undefined;
 }
 
@@ -52,6 +67,7 @@ export function SapObjectActionMenu({
   disabled = false,
   open,
   onOpenChange,
+  onRunAtc,
   className,
 }: SapObjectActionMenuProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
@@ -65,7 +81,31 @@ export function SapObjectActionMenu({
     onOpenChange?.(nextOpen);
   };
 
-  const visibleGroups = groups.filter((group) => group.items.length > 0);
+  const hasExistingAtcItem = groups.some((group) =>
+    group.items.some((item) => item.id === "atc-check" || item.id === "atc"),
+  );
+  const canShowAtcItem =
+    Boolean(onRunAtc) && !hasExistingAtcItem && supportsAtcObjectAction(objectType);
+  const effectiveGroups: readonly SapObjectActionGroup[] = canShowAtcItem
+    ? (() => {
+        const atcItem: SapObjectActionItem = {
+          id: "atc-check",
+          label: "Проверить АТС",
+          icon: ShieldCheckIcon,
+          disabled,
+          onSelect: () => onRunAtc?.(),
+        };
+        const inspectorIndex = groups.findIndex((group) => group.id === "inspector");
+        if (inspectorIndex >= 0) {
+          return groups.map((group, idx) =>
+            idx === inspectorIndex ? { ...group, items: [...group.items, atcItem] } : group,
+          );
+        }
+        return [...groups, { id: "quality", label: "Проверки", items: [atcItem] }];
+      })()
+    : groups;
+
+  const visibleGroups = effectiveGroups.filter((group) => group.items.length > 0);
   const visibleMetadata = metadata?.filter((entry) => entry.value.trim().length > 0) ?? [];
 
   return (

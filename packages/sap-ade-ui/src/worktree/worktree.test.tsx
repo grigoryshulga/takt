@@ -2610,14 +2610,12 @@ describe("CTS subtasks visibility and missing own open task warning", () => {
     );
     expect(html).toContain("Нет вашей задачи");
     expect(html).toContain("OWN_TASK_REQUIRED");
-    expect(html).toContain("Подзадачи");
+    expect(html).toContain("Задачи · 2");
     expect(html).toContain("DEVK900124");
     expect(html).toContain("DEVK900125");
     expect(html).toContain("COLLEAGUE");
-    expect(html).toContain(">S<");
-    expect(html).toContain(">X<");
-    expect(html).toContain(">D<");
-    expect(html).toContain(">R<");
+    expect(html).toContain("Открыта");
+    expect(html).toContain("Деблокирована");
   });
 });
 

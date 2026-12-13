@@ -15,6 +15,7 @@ import {
   type SapTransportListItem,
   type SapTransportListResult,
   type SapTransportObjectRecord,
+  type SapTransportStmsRouteStage,
   type SapTransportStmsStep,
   type SapTransportStmsSystem,
   type SapTransportSyncIssueInput,
@@ -65,7 +66,8 @@ const normalizeEnvTier = (
 ): SapTransportEnvTier => {
   const upper = str(value).toUpperCase();
   if (upper === "DEV" || upper === "TEST" || upper === "PRD") return upper;
-  if (upper === "QAS") return "TEST";
+  if (upper === "PROD") return "PRD";
+  if (upper === "QAS" || upper === "QA" || upper === "TST") return "TEST";
   if (profile !== undefined) {
     return classifySapEnvironmentTone(profile).toUpperCase() as SapTransportEnvTier;
   }
@@ -85,10 +87,11 @@ const normalizeScopeEntry = (raw: unknown): SapTransportTrackerScope | null => {
   if (scope.length === 0) return null;
   const env = normalizeEnvTier(raw.env ?? raw.tier, raw);
   const client = str(raw.client);
-  const label =
-    str(raw.label) ||
-    str(raw.name) ||
-    (client ? `${system || scope} (${client})` : system || scope);
+  const label = (str(raw.label) || str(raw.name) || system || scope)
+    .replace(/\s*\(\s*\d{3}\s*\)/gu, "")
+    .replace(/\s*\/\s*\d{3}\b/gu, "")
+    .replace(/\bQAS\b/giu, "TEST")
+    .trim();
   const user = str(raw.user) || str(raw.username);
   const writable =
     typeof raw.writable === "boolean"
@@ -183,18 +186,58 @@ const parseImportHistory = (raw: unknown): SapTransportImportHistory | null => {
   };
 };
 
+const parseRouteStage = (raw: unknown): SapTransportStmsRouteStage | null => {
+  if (!isPlainRecord(raw)) return null;
+  const rawState = str(raw.state).toLowerCase();
+  const state: SapTransportStmsRouteStage["state"] =
+    rawState === "ok" || rawState === "warning" || rawState === "error" || rawState === "pending"
+      ? rawState
+      : "pending";
+  const rc = typeof raw.rc === "number" && Number.isFinite(raw.rc) ? raw.rc : null;
+  const importedAt = str(raw.importedAt) || null;
+  const note = str(raw.note);
+  return {
+    env: normalizeEnvTier(raw.env),
+    state,
+    rc,
+    importedAt,
+    system: str(raw.system),
+    available: raw.available === true,
+    capabilityBlocked: raw.capabilityBlocked === true,
+    ...(note.length > 0 ? { note } : {}),
+  };
+};
+
+const parseRoute = (raw: unknown): ReadonlyArray<SapTransportStmsRouteStage> | undefined => {
+  if (!Array.isArray(raw)) return undefined;
+  const stages = raw
+    .map(parseRouteStage)
+    .filter((entry): entry is SapTransportStmsRouteStage => entry !== null);
+  return stages.length > 0 ? stages : undefined;
+};
+
+const normalizeStatusCode = (raw: Record<string, unknown>, defaultStatus = "D"): string => {
+  const code = str(raw.statusCode);
+  if (code.length > 0) return code.toUpperCase();
+  const status = str(raw.status);
+  if (status.toUpperCase() === "RELEASED") return "R";
+  if (status.toUpperCase() === "MODIFIABLE") return "D";
+  return status || defaultStatus;
+};
+
 const parseListItem = (raw: unknown, defaultStatus = "D"): SapTransportListItem | null => {
   if (!isPlainRecord(raw)) return null;
   const key = normalizeSapTransportKey(str(raw.key) || str(raw.number) || str(raw.trkorr));
   if (key.length === 0) return null;
   const title = str(raw.title) || str(raw.text) || str(raw.description) || key;
-  const status = str(raw.status) || defaultStatus;
+  const status = normalizeStatusCode(raw, defaultStatus);
   const requestType = str(raw.requestType) || str(raw.type) || "K";
   const requestTypeLabel =
     str(raw.requestTypeLabel) || (requestType.toUpperCase() === "W" ? "Customizing" : "Workbench");
-  const updatedAt = str(raw.updatedAt) || str(raw.createdAt) || FALLBACK_ISO;
+  const updatedAt = str(raw.updatedAt) || str(raw.changedAt) || str(raw.createdAt) || FALLBACK_ISO;
   const createdAt = str(raw.createdAt) || updatedAt;
   const importHistory = parseImportHistory(raw.importHistory);
+  const route = parseRoute(raw.route);
   const stmsSummary = str(raw.stmsSummary) || null;
   return {
     key,
@@ -208,8 +251,31 @@ const parseListItem = (raw: unknown, defaultStatus = "D"): SapTransportListItem 
     createdAt,
     taskCount: num(raw.taskCount),
     objectCount: num(raw.objectCount ?? raw.total),
+    ...(typeof raw.isOwn === "boolean" ? { isOwn: raw.isOwn } : {}),
+    ...(typeof raw.hasOwnTask === "boolean" ? { hasOwnTask: raw.hasOwnTask } : {}),
     ...(importHistory === null ? {} : { importHistory }),
+    ...(route === undefined ? {} : { route }),
     ...(stmsSummary === null ? {} : { stmsSummary }),
+  };
+};
+
+const parseObjectRecord = (raw: unknown): SapTransportObjectRecord | null => {
+  if (!isPlainRecord(raw)) return null;
+  const objName = str(raw.objName) || str(raw.objectName) || str(raw.name);
+  const object = str(raw.object) || str(raw.objectType) || str(raw.type);
+  if (objName.length === 0 && object.length === 0) return null;
+  const description = str(raw.description);
+  const sapUri = str(raw.sapUri);
+  const taskTrkorr = str(raw.taskTrkorr) || str(raw.task);
+  return {
+    pgmid: str(raw.pgmid) || "R3TR",
+    object,
+    objName,
+    ...(description.length > 0 ? { description } : {}),
+    ...(typeof raw.lockFlag === "boolean" ? { lockFlag: raw.lockFlag } : {}),
+    ...(sapUri.length > 0 ? { sapUri } : {}),
+    ...(taskTrkorr.length > 0 ? { taskTrkorr: normalizeSapTransportKey(taskTrkorr) } : {}),
+    ...(typeof raw.navigable === "boolean" ? { navigable: raw.navigable } : {}),
   };
 };
 
@@ -217,25 +283,19 @@ const parseTaskRecord = (raw: unknown): SapTransportTaskRecord | null => {
   if (!isPlainRecord(raw)) return null;
   const number = normalizeSapTransportKey(str(raw.number) || str(raw.trkorr));
   if (number.length === 0) return null;
+  const objects = Array.isArray(raw.objects)
+    ? raw.objects
+        .map(parseObjectRecord)
+        .filter((entry): entry is SapTransportObjectRecord => entry !== null)
+    : undefined;
   return {
     number,
     owner: str(raw.owner) || str(raw.user),
-    status: str(raw.status) || "D",
+    status: normalizeStatusCode(raw, "D"),
     description: str(raw.description) || str(raw.text),
-  };
-};
-
-const parseObjectRecord = (raw: unknown): SapTransportObjectRecord | null => {
-  if (!isPlainRecord(raw)) return null;
-  const objName = str(raw.objName) || str(raw.name);
-  const object = str(raw.object) || str(raw.type);
-  if (objName.length === 0 && object.length === 0) return null;
-  const description = str(raw.description);
-  return {
-    pgmid: str(raw.pgmid) || "R3TR",
-    object,
-    objName,
-    ...(description.length > 0 ? { description } : {}),
+    ...(typeof raw.isOwn === "boolean" ? { isOwn: raw.isOwn } : {}),
+    ...(typeof raw.objectCount === "number" ? { objectCount: raw.objectCount } : {}),
+    ...(objects !== undefined ? { objects } : {}),
   };
 };
 
@@ -243,13 +303,15 @@ const parseDetail = (
   raw: Record<string, unknown>,
   fallback: { readonly key: string; readonly viewer: string; readonly writable: boolean },
 ): SapTransportDetail => {
-  const key = normalizeSapTransportKey(str(raw.key) || str(raw.number) || fallback.key);
+  const key = normalizeSapTransportKey(
+    str(raw.key) || str(raw.trkorr) || str(raw.number) || fallback.key,
+  );
   const title = str(raw.title) || str(raw.text) || str(raw.description) || key;
-  const status = str(raw.status) || "D";
+  const status = normalizeStatusCode(raw, "D");
   const requestType = str(raw.requestType) || str(raw.type) || "K";
   const requestTypeLabel =
     str(raw.requestTypeLabel) || (requestType.toUpperCase() === "W" ? "Customizing" : "Workbench");
-  const updatedAt = str(raw.updatedAt) || str(raw.createdAt) || FALLBACK_ISO;
+  const updatedAt = str(raw.updatedAt) || str(raw.changedAt) || str(raw.createdAt) || FALLBACK_ISO;
   const createdAt = str(raw.createdAt) || updatedAt;
   const tasks = Array.isArray(raw.tasks)
     ? raw.tasks
@@ -261,6 +323,7 @@ const parseDetail = (
         .map(parseObjectRecord)
         .filter((entry): entry is SapTransportObjectRecord => entry !== null)
     : [];
+  const route = parseRoute(raw.route);
   return {
     viewer: str(raw.viewer) || fallback.viewer,
     writable: typeof raw.writable === "boolean" ? raw.writable : fallback.writable,
@@ -273,10 +336,32 @@ const parseDetail = (
     targetSystem: str(raw.targetSystem) || str(raw.target),
     updatedAt,
     createdAt,
+    ...(typeof raw.isOwn === "boolean" ? { isOwn: raw.isOwn } : {}),
+    ...(typeof raw.objectsTruncated === "boolean"
+      ? { objectsTruncated: raw.objectsTruncated }
+      : {}),
     tasks,
     objects,
+    ...(route === undefined ? {} : { route }),
     importHistory: parseImportHistory(raw.importHistory),
   };
+};
+
+const isUnknownMethodResponse = (
+  response: { readonly ok: false; readonly code?: string; readonly error: string },
+  method: string,
+  hasMethod: (name: string) => boolean,
+): boolean =>
+  response.code === "not_found" &&
+  (!hasMethod(method) || /unknown.*rpc|method not found/iu.test(response.error));
+
+const queryRequestsCopyTransports = (query: string | undefined): boolean => {
+  const trimmed = query?.trim();
+  if (!trimmed) return false;
+  return (
+    /(?:^|[^a-z0-9_])copy(?:$|[^a-z0-9_])/iu.test(trimmed) ||
+    /^[A-Z][A-Z0-9]{2}K[A-Z0-9]{6,}$/iu.test(trimmed)
+  );
 };
 
 const extractTransportsFromContext = (data: unknown): Set<string> => {
@@ -438,6 +523,48 @@ export function createSapTransportTrackerBridge(
 
   const listTransports = async (input: SapTransportListInput): Promise<SapTransportListResult> => {
     const scope = normalizeSapTransportScope(input.scope);
+    const searchStatus =
+      input.state === "open" ? "modifiable" : input.state === "closed" ? "released" : "all";
+    const includeCopyTransports = queryRequestsCopyTransports(input.query);
+    const searchResponse = await deps.goHost.rpcCall(
+      "sap.transports.search",
+      {
+        scope,
+        status: searchStatus,
+        ...(input.involvement !== "all" && input.viewer ? { owner: input.viewer } : {}),
+        ...(input.query === undefined ? {} : { query: input.query }),
+        ...(includeCopyTransports ? { includeCopyTransports: true } : {}),
+        limit: input.limit,
+        ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+      },
+      PANEL_CALLER,
+    );
+
+    if (searchResponse.ok && isPlainRecord(searchResponse.data)) {
+      const items = Array.isArray(searchResponse.data.items)
+        ? searchResponse.data.items
+            .map((entry) => parseListItem(entry))
+            .filter((entry): entry is SapTransportListItem => entry !== null)
+        : [];
+      const nextCursor =
+        typeof searchResponse.data.nextCursor === "string" &&
+        searchResponse.data.nextCursor.trim().length > 0
+          ? searchResponse.data.nextCursor.trim()
+          : null;
+      return {
+        viewer: str(searchResponse.data.viewer) || (input.viewer ?? ""),
+        items,
+        nextCursor,
+      };
+    }
+
+    if (
+      !searchResponse.ok &&
+      !isUnknownMethodResponse(searchResponse, "sap.transports.search", hasGoMethod)
+    ) {
+      throw new Error(searchResponse.error);
+    }
+
     const response = await deps.goHost.rpcCall(
       "sap.transports.trackerList",
       {
@@ -556,6 +683,35 @@ export function createSapTransportTrackerBridge(
   }): Promise<SapTransportDetail | null> => {
     const scope = normalizeSapTransportScope(input.scope);
     const key = normalizeSapTransportKey(input.key);
+    const inspectResponse = await deps.goHost.rpcCall(
+      "sap.transports.inspect",
+      { scope, trkorr: key, key },
+      PANEL_CALLER,
+    );
+
+    if (inspectResponse.ok && isPlainRecord(inspectResponse.data)) {
+      const scopeInfo = await findScopeInfo(scope);
+      const writable = (scopeInfo?.writable ?? true) && deps.getRoleProfile() !== "read-only";
+      return parseDetail(inspectResponse.data, {
+        key,
+        viewer: scopeInfo?.user ?? "",
+        writable,
+      });
+    }
+
+    if (
+      !inspectResponse.ok &&
+      !isUnknownMethodResponse(inspectResponse, "sap.transports.inspect", hasGoMethod)
+    ) {
+      if (
+        inspectResponse.code === "not_found" ||
+        /not[\s_-]?found|не найден/iu.test(inspectResponse.error)
+      ) {
+        return null;
+      }
+      throw new Error(inspectResponse.error);
+    }
+
     const response = await deps.goHost.rpcCall(
       "sap.transports.trackerGet",
       { scope, key },

@@ -1,8 +1,6 @@
 // oxlint-disable effecttsgo/global-timers -- SAP ADE UI owns debounce and polling timers in the browser renderer, outside the Effect runtime.
 import {
   CheckIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
   Code2Icon,
   DownloadIcon,
   FileCodeIcon,
@@ -10,49 +8,54 @@ import {
   GitCompareIcon,
   HistoryIcon,
   LayersIcon,
-  Link2Icon,
   MessageSquareShareIcon,
+  PackageIcon,
   PlayIcon,
   PlusIcon,
-  RefreshCwIcon,
   SearchIcon,
+  ShieldCheckIcon,
   TableIcon,
-  UnlinkIcon,
   WaypointsIcon,
   WrenchIcon,
   XIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { isAtcCheckableObjectType, openAtcView } from "../atc/atcModel";
 import { formatApprovalChatMessage } from "../core/chatBridge";
 import { dispatchSapAgentActionViaNav, normalizeSapLandscapeEnv } from "../core/sapAgentBridge";
-import type { SapApiClient } from "../core/sapApiClient";
+import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { ExportReport, TransportStatus, Workspace } from "../core/models";
 import { objectTypeCode, relativeTimeRu } from "../core/models";
 import { useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
-import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
+import { SapSearchInput } from "../core/ui/SapInput";
 import {
   SapObjectActionMenu,
   type SapObjectActionGroup,
   type SapObjectActionMetadataItem,
 } from "../core/ui/SapObjectActionMenu";
-import { SapObjectIcon } from "../core/ui/SapObjectIcon";
-import { SapPagination } from "../core/ui/SapPagination";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
-import { SapTooltip } from "../core/ui/SapTooltip";
 import type {
   SapTransportDetails,
-  SapTransportObject,
+  SapTransportImportHistoryResult,
+  SapTransportStmsStage,
   SapTransportTask,
+  SapTransportsInspectResult,
 } from "../core/sapRpcTypes";
 import type { FooterObject } from "./ObjectFooterCard";
 import { createObjectLaunchers } from "./objectLaunchers";
 import { TransportAddView } from "./TransportAddView";
 import { TransportExportProgress } from "./TransportExportProgress";
+import {
+  TransportInspectorCard,
+  type TransportInspectorObjectDiffStats,
+  type TransportInspectorObjectView,
+} from "./TransportInspectorCard";
+import { isStmsUnsupportedError } from "./TransportStmsBadge";
 import { useWorktreeAction } from "./useWorktreeAction";
 import type { WorktreeData } from "./useWorktreeChanges";
 import {
@@ -63,7 +66,6 @@ import {
   isTableObject,
   isUnitObject,
   objectKeyOf,
-  transportStatusLabel,
 } from "./worktreeHelpers";
 
 export interface WorktreeTransportsTabProps {
@@ -86,6 +88,20 @@ interface SapSearchCandidate {
   readonly number: string;
   readonly text: string;
   readonly status: TransportStatus;
+  readonly owner?: string | undefined;
+  readonly isOwn?: boolean | undefined;
+  readonly objectCount?: number | undefined;
+  readonly route?: readonly SapTransportStmsStage[] | undefined;
+}
+
+export type TransportOwnerFilter = "own" | "all";
+
+function isRpcUnsupportedError(cause: unknown): boolean {
+  if (isStmsUnsupportedError(cause)) return true;
+  if (cause instanceof SapRpcError && (cause.code === "not_found" || cause.httpStatus === 404)) {
+    return true;
+  }
+  return false;
 }
 
 interface TransportTaskSnapshot {
@@ -255,11 +271,18 @@ export function WorktreeTransportsTab({
   const launchers = createObjectLaunchers({ client, nav, workspaceId });
   const [expanded, setExpanded] = useState("");
   const [collapsedExact, setCollapsedExact] = useState("");
+  const [localQuery, setLocalQuery] = useState("");
+  const [ownerFilter, setOwnerFilter] = useState<TransportOwnerFilter>("all");
   const [addMode, setAddMode] = useState<"list" | "manual" | "create" | null>(null);
   const [overrides, setOverrides] = useState<Record<string, SapTransportDetails>>({});
+  const [inspectByTransport, setInspectByTransport] = useState<
+    Readonly<Record<string, SapTransportsInspectResult>>
+  >({});
+  const [inspectLoadingNumber, setInspectLoadingNumber] = useState("");
+  const [importHistoryByTransport, setImportHistoryByTransport] = useState<
+    Readonly<Record<string, SapTransportImportHistoryResult>>
+  >({});
   const [exportState, setExportState] = useState<ExportState | null>(null);
-  const [objectPages, setObjectPages] = useState<Record<string, number>>({});
-  const [selectedRowKey, setSelectedRowKey] = useState("");
   const [menuRowKey, setMenuRowKey] = useState("");
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
   const [boundReceipt, setBoundReceipt] = useState<{
@@ -292,15 +315,15 @@ export function WorktreeTransportsTab({
   const [taskInfoByTransport, setTaskInfoByTransport] = useState<
     Readonly<Record<string, TransportTaskSnapshot>>
   >({});
-  const [tasksCollapsed, setTasksCollapsed] = useState<Readonly<Record<string, boolean>>>({});
 
-  const initialFilterRef = useRef(filter.trim());
-  const unboundAbortRef = useRef<AbortController | null>(null);
+  const effectiveFilter = (localQuery.trim() ? localQuery : filter).trim();
+  const [initialFilter] = useState(effectiveFilter);
   const searchAbortRef = useRef<AbortController | null>(null);
+  const inspectAbortRef = useRef(new Map<string, AbortController>());
   const taskAbortControllersRef = useRef(new Map<string, AbortController>());
   const taskFetchedRef = useRef(new Set<string>());
 
-  const normalizedFilter = filter.trim().toUpperCase();
+  const normalizedFilter = effectiveFilter.toUpperCase();
   const exactBoundMatch =
     normalizedFilter && workspace.transports.includes(normalizedFilter) ? normalizedFilter : "";
   const isUnboundNumberQuery =
@@ -308,6 +331,74 @@ export function WorktreeTransportsTab({
 
   const detailsFor = (number: string): SapTransportDetails | undefined =>
     overrides[number] ?? data.transports?.find((transport) => transport.number === number);
+
+  const diffStatsByObject: Readonly<Record<string, TransportInspectorObjectDiffStats>> = (() => {
+    const result: Record<string, { added: number; deleted: number }> = {};
+    const files = [...(data.localList?.files ?? []), ...(data.localList?.other?.files ?? [])];
+    for (const file of files) {
+      if (!file.object) continue;
+      const key = file.object.trim().toUpperCase();
+      const entry = result[key] ?? { added: 0, deleted: 0 };
+      entry.added += typeof file.added === "number" ? file.added : 0;
+      entry.deleted += typeof file.deleted === "number" ? file.deleted : 0;
+      result[key] = entry;
+    }
+    return result;
+  })();
+
+  const loadTransportInspect = useCallback(
+    async (number: string, refresh = false) => {
+      const normalized = number.trim().toUpperCase();
+      if (!normalized) return;
+      inspectAbortRef.current.get(normalized)?.abort();
+      const controller = new AbortController();
+      inspectAbortRef.current.set(normalized, controller);
+      setInspectLoadingNumber(normalized);
+      try {
+        const result = await client.request(
+          "sap.transports.inspect",
+          {
+            workspaceId,
+            trkorr: normalized,
+            ...(refresh ? { refresh: true } : {}),
+          },
+          {
+            signal: controller.signal,
+            timeoutMs: 60_000,
+            caller: { surface: "panel", contributionId: "sap", workspaceId },
+          },
+        );
+        if (controller.signal.aborted) return;
+        setInspectByTransport((current) => ({ ...current, [normalized]: result }));
+      } catch (cause) {
+        if (controller.signal.aborted) return;
+        if (isRpcUnsupportedError(cause)) {
+          // Graceful fallback to sap.transport.importHistory when sidecar lacks sap.transports.inspect.
+          try {
+            const history = await client.request(
+              "sap.transport.importHistory",
+              { workspaceId, transport: normalized, ...(refresh ? { refresh: true } : {}) },
+              {
+                signal: controller.signal,
+                caller: { surface: "panel", contributionId: "sap", workspaceId },
+              },
+            );
+            if (!controller.signal.aborted) {
+              setImportHistoryByTransport((current) => ({ ...current, [normalized]: history }));
+            }
+          } catch {
+            // Ignore optional STMS fallback errors.
+          }
+        }
+      } finally {
+        if (inspectAbortRef.current.get(normalized) === controller) {
+          inspectAbortRef.current.delete(normalized);
+        }
+        setInspectLoadingNumber((current) => (current === normalized ? "" : current));
+      }
+    },
+    [client, workspaceId],
+  );
 
   const loadTransportTasks = useCallback(
     async (number: string, force = false) => {
@@ -413,7 +504,6 @@ export function WorktreeTransportsTab({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queries SAP for an unbound transport matching the filter number
   useEffect(() => {
-    unboundAbortRef.current?.abort();
     if (!isUnboundNumberQuery) {
       // oxlint-disable-next-line react/set-state-in-effect -- clears stale lookup when filter no longer targets an unbound transport
       setUnboundLookup(null);
@@ -421,8 +511,7 @@ export function WorktreeTransportsTab({
     }
 
     const controller = new AbortController();
-    unboundAbortRef.current = controller;
-    const immediate = initialFilterRef.current.toUpperCase() === normalizedFilter;
+    const immediate = initialFilter.toUpperCase() === normalizedFilter;
     setUnboundLookup({
       query: normalizedFilter,
       loading: true,
@@ -468,16 +557,69 @@ export function WorktreeTransportsTab({
       if (timer !== null) clearTimeout(timer);
       controller.abort();
     };
-  }, [client, isUnboundNumberQuery, normalizedFilter, workspaceId]);
+  }, [client, initialFilter, isUnboundNumberQuery, normalizedFilter, workspaceId]);
 
   const runSapTextSearch = useCallback(
-    async (rawQuery: string) => {
+    async (rawQuery: string, ownerMode: TransportOwnerFilter = ownerFilter) => {
       const trimmed = rawQuery.trim();
       if (trimmed.length < 2) return;
       searchAbortRef.current?.abort();
       const controller = new AbortController();
       searchAbortRef.current = controller;
       setSapSearch({ query: trimmed, loading: true, results: [], error: "" });
+      const boundSet = new Set(workspace.transports.map((item) => item.trim().toUpperCase()));
+      try {
+        const searchRes = await client.request(
+          "sap.transports.search",
+          {
+            workspaceId,
+            query: trimmed,
+            status: "all",
+            limit: 30,
+          },
+          {
+            signal: controller.signal,
+            timeoutMs: 45_000,
+            caller: { surface: "panel", contributionId: "sap", workspaceId },
+          },
+        );
+        if (controller.signal.aborted) return;
+        const candidates: SapSearchCandidate[] = [];
+        for (const item of searchRes.items ?? []) {
+          const code = item.trkorr.trim().toUpperCase();
+          if (!code || boundSet.has(code)) continue;
+          if (ownerMode === "own" && !item.isOwn && !item.hasOwnTask) continue;
+          const status: TransportStatus =
+            item.statusCode.trim().toUpperCase() === "R" ||
+            item.status.trim().toUpperCase() === "RELEASED"
+              ? "R"
+              : "D";
+          candidates.push({
+            number: code,
+            text: item.description,
+            status,
+            owner: item.owner,
+            isOwn: item.isOwn,
+            objectCount: item.objectCount,
+            ...(item.route ? { route: item.route } : {}),
+          });
+        }
+        setSapSearch({ query: trimmed, loading: false, results: candidates, error: "" });
+        return;
+      } catch (cause) {
+        if (controller.signal.aborted) return;
+        if (!isRpcUnsupportedError(cause)) {
+          setSapSearch({
+            query: trimmed,
+            loading: false,
+            results: [],
+            error: errorText(cause, "Не удалось выполнить поиск запросов в SAP."),
+          });
+          return;
+        }
+      }
+
+      // Graceful fallback for older sidecars without sap.transports.search.
       try {
         const [modifiable, released] = await Promise.all([
           client.request(
@@ -493,7 +635,6 @@ export function WorktreeTransportsTab({
         ]);
         if (controller.signal.aborted) return;
         const lower = trimmed.toLocaleLowerCase();
-        const boundSet = new Set(workspace.transports);
         const seen = new Set<string>();
         const combined: SapSearchCandidate[] = [];
         for (const [status, list] of [
@@ -501,13 +642,14 @@ export function WorktreeTransportsTab({
           ["R", released.transports],
         ] as const) {
           for (const item of list) {
-            if (seen.has(item.number) || boundSet.has(item.number)) continue;
+            const code = item.number.trim().toUpperCase();
+            if (seen.has(code) || boundSet.has(code)) continue;
             if (
-              item.number.toLocaleLowerCase().includes(lower) ||
+              code.toLocaleLowerCase().includes(lower) ||
               item.text.toLocaleLowerCase().includes(lower)
             ) {
-              seen.add(item.number);
-              combined.push({ number: item.number, text: item.text, status });
+              seen.add(code);
+              combined.push({ number: code, text: item.text, status, isOwn: true });
             }
           }
         }
@@ -522,17 +664,19 @@ export function WorktreeTransportsTab({
         });
       }
     },
-    [client, workspace.transports, workspaceId],
+    [client, ownerFilter, workspace.transports, workspaceId],
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight SAP searches on unmount
   useEffect(() => {
     const taskControllers = taskAbortControllersRef.current;
+    const inspectControllers = inspectAbortRef.current;
     return () => {
-      unboundAbortRef.current?.abort();
       searchAbortRef.current?.abort();
       for (const controller of taskControllers.values()) controller.abort();
       taskControllers.clear();
+      for (const controller of inspectControllers.values()) controller.abort();
+      inspectControllers.clear();
     };
   }, []);
 
@@ -549,34 +693,40 @@ export function WorktreeTransportsTab({
     }
   }, [data.transports, loadTransportTasks, overrides, workspace.transports]);
 
-  const query = filter.trim().toLocaleLowerCase();
+  const query = effectiveFilter.toLocaleLowerCase();
   const numbers = workspace.transports.filter((number) => {
-    if (!query) return true;
     const details = detailsFor(number);
+    const inspected = inspectByTransport[number.toUpperCase()];
+    if (ownerFilter === "own" && inspected && !inspected.isOwn) {
+      return false;
+    }
+    if (!query) return true;
     return (
       number.toLocaleLowerCase().includes(query) ||
-      (details?.text ?? "").toLocaleLowerCase().includes(query)
+      (details?.text ?? "").toLocaleLowerCase().includes(query) ||
+      (inspected?.description ?? "").toLocaleLowerCase().includes(query) ||
+      (inspected?.owner ?? "").toLocaleLowerCase().includes(query)
     );
   });
 
   // Auto-trigger text search when query >= 2 chars, not a direct transport number, and no bound matches
   const shouldAutoTextSearch =
-    filter.trim().length >= 2 && !isUnboundNumberQuery && numbers.length === 0;
+    effectiveFilter.length >= 2 && !isUnboundNumberQuery && numbers.length === 0;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-queries SAP transports by text when no bound transports match
   useEffect(() => {
     if (!shouldAutoTextSearch) {
-      if (filter.trim().length < 2) {
+      if (effectiveFilter.length < 2) {
         // oxlint-disable-next-line react/set-state-in-effect -- clears search results when filter is cleared
         setSapSearch(null);
       }
       return;
     }
     const timer = setTimeout(() => {
-      void runSapTextSearch(filter);
+      void runSapTextSearch(effectiveFilter, ownerFilter);
     }, 300);
     return () => clearTimeout(timer);
-  }, [filter, runSapTextSearch, shouldAutoTextSearch]);
+  }, [effectiveFilter, ownerFilter, runSapTextSearch, shouldAutoTextSearch]);
 
   const reload = () => {
     void nav.refreshShellMetrics().then(() => {
@@ -594,6 +744,7 @@ export function WorktreeTransportsTab({
       if (!isCurrent()) return;
       setOverrides((current) => ({ ...current, [number]: result }));
       void loadTransportTasks(number, true);
+      void loadTransportInspect(number, true);
       return `Состав ${number} обновлён.`;
     });
 
@@ -650,19 +801,23 @@ export function WorktreeTransportsTab({
     });
 
   const loadUnboundDetails = async (number: string) => {
-    if (unboundDetailsByNumber[number]) return;
-    setUnboundLoadingNumber(number);
+    const normalized = number.trim().toUpperCase();
+    void loadTransportInspect(normalized);
+    if (unboundDetailsByNumber[normalized]) return;
+    setUnboundLoadingNumber(normalized);
     try {
       const result = await client.request("sap.transport", {
         workspaceId,
-        number,
+        number: normalized,
         allowUnbound: true,
       });
-      setUnboundDetailsByNumber((current) => ({ ...current, [number]: result }));
+      setUnboundDetailsByNumber((current) => ({ ...current, [normalized]: result }));
     } catch (cause) {
-      action.setError(errorText(cause, `Не удалось прочитать состав ${number}.`));
+      if (!inspectByTransport[normalized]) {
+        action.setError(errorText(cause, `Не удалось прочитать состав ${normalized}.`));
+      }
     } finally {
-      setUnboundLoadingNumber((current) => (current === number ? "" : current));
+      setUnboundLoadingNumber((current) => (current === normalized ? "" : current));
     }
   };
 
@@ -821,24 +976,83 @@ export function WorktreeTransportsTab({
       return result.created ? "Объект выгружен в worktree." : "Объект уже совпадает с SAP.";
     });
 
-  const renderObjectRow = (transportNumber: string, item: SapTransportObject, bound: boolean) => {
-    const code = objectTypeCode(item.type);
-    const objKey = objectKeyOf(item.type, item.name);
+  const openInspectorObject = (obj: TransportInspectorObjectView) => {
+    const code = objectTypeCode(obj.objectType);
+    const footerObject: FooterObject = {
+      comparable: sourceTypes.has(code),
+      name: obj.objectName,
+      type: code,
+      ...(obj.packageName ? { packageName: obj.packageName } : {}),
+    };
+    if (isTableObject(code)) {
+      void action.run(({ isCurrent, signal }) =>
+        launchers.table(
+          footerObject,
+          code === "STRU" || code === "STRUCTURE" ? "struct" : "data",
+          signal,
+          isCurrent,
+        ),
+      );
+      return;
+    }
+    if (sourceTypes.has(code)) {
+      void action.run(({ isCurrent, signal }) => launchers.source(footerObject, signal, isCurrent));
+      return;
+    }
+    nav.openObjectDefinition({ type: code, name: obj.objectName });
+  };
+
+  const openTransportAtc = (number: string) => {
+    openAtcView(workspaceId, nav, {
+      scopeKind: "transport",
+      trkorr: number.trim().toUpperCase(),
+    });
+  };
+
+  const compareTransportWithTest = (
+    number: string,
+    objects: readonly TransportInspectorObjectView[],
+  ) => {
+    const firstComparable = objects.find(
+      (item) =>
+        sourceTypes.has(objectTypeCode(item.objectType)) &&
+        !isTableObject(objectTypeCode(item.objectType)),
+    );
+    if (firstComparable) {
+      const code = objectTypeCode(firstComparable.objectType);
+      void action.run(({ isCurrent, signal }) =>
+        launchers.compare(
+          { type: code, name: firstComparable.objectName, comparable: true },
+          number,
+          signal,
+          isCurrent,
+        ),
+      );
+      return;
+    }
+    void action.run(({ isCurrent, signal }) => launchers.allDiff(signal, isCurrent));
+  };
+
+  const renderObjectMenu = (
+    transportNumber: string,
+    item: TransportInspectorObjectView,
+    bound: boolean,
+  ) => {
+    const code = objectTypeCode(item.objectType);
+    const objKey = objectKeyOf(code, item.objectName);
     const rowKey = `${transportNumber}:${objKey}`;
     const comparable = sourceTypes.has(code);
     const footerObject: FooterObject = {
       comparable,
-      name: item.name,
-      type: item.type,
+      name: item.objectName,
+      type: code,
       ...(item.packageName ? { packageName: item.packageName } : {}),
     };
     const change = data.objectChanges[objKey];
     const baseline = workspace.baselines?.[objKey];
     const deleted = change?.kind === "deleted";
-    const active = selectedRowKey === rowKey;
     const menuOpen = menuRowKey === rowKey;
     const isTable = isTableObject(code);
-    const canSource = comparable && !isTable;
     const canCheckout = comparable && checkoutTypes.has(code);
 
     const codeItems = bound
@@ -888,7 +1102,7 @@ export function WorktreeTransportsTab({
                   label: "История версий",
                   icon: HistoryIcon,
                   disabled: action.busy,
-                  onSelect: () => nav.openHistory({ name: item.name, type: item.type }),
+                  onSelect: () => nav.openHistory({ name: item.objectName, type: code }),
                 },
               ]
             : []),
@@ -933,7 +1147,7 @@ export function WorktreeTransportsTab({
                   label: "История версий",
                   icon: HistoryIcon,
                   disabled: action.busy,
-                  onSelect: () => nav.openHistory({ name: item.name, type: item.type }),
+                  onSelect: () => nav.openHistory({ name: item.objectName, type: code }),
                 },
               ]
             : []),
@@ -989,7 +1203,25 @@ export function WorktreeTransportsTab({
             },
           ]
         : []),
-      ...(isCustomerFunction(code, item.name)
+      ...(isAtcCheckableObjectType(code)
+        ? [
+            {
+              id: "atc-check",
+              label: "Проверить АТС",
+              icon: ShieldCheckIcon,
+              disabled: action.busy,
+              onSelect: () =>
+                openAtcView(
+                  workspaceId,
+                  nav,
+                  code === "DEVC"
+                    ? { scopeKind: "package", packageName: item.objectName }
+                    : { scopeKind: "object", objectType: code, objectName: item.objectName },
+                ),
+            },
+          ]
+        : []),
+      ...(isCustomerFunction(code, item.objectName)
         ? [
             {
               id: "fm",
@@ -1030,7 +1262,7 @@ export function WorktreeTransportsTab({
               label: "Определение",
               icon: FileCodeIcon,
               disabled: action.busy,
-              onSelect: () => nav.openObjectDefinition({ name: item.name, type: item.type }),
+              onSelect: () => nav.openObjectDefinition({ name: item.objectName, type: code }),
             },
           ]
         : []),
@@ -1043,7 +1275,7 @@ export function WorktreeTransportsTab({
 
     const metadata: SapObjectActionMetadataItem[] = [
       { label: "Запрос", value: transportNumber, mono: true },
-      ...(item.task ? [{ label: "Задача", value: item.task, mono: true }] : []),
+      ...(item.taskTrkorr ? [{ label: "Задача", value: item.taskTrkorr, mono: true }] : []),
       ...(item.packageName ? [{ label: "Пакет", value: item.packageName, mono: true }] : []),
       ...(bound && baseline?.sha
         ? [
@@ -1060,114 +1292,15 @@ export function WorktreeTransportsTab({
     ];
 
     return (
-      <div
-        aria-current={active ? "true" : undefined}
-        className={`group flex min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${
-          active ? "bg-accent text-accent-foreground" : "hover:bg-accent/55"
-        }`}
-        data-slot="transport-object-row"
-        key={rowKey}
-        onClick={() => setSelectedRowKey(rowKey)}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          setSelectedRowKey(rowKey);
-          setMenuRowKey(rowKey);
-        }}
-        onDoubleClick={() => {
-          if (action.busy) return;
-          setSelectedRowKey(rowKey);
-          void action.run(({ isCurrent, signal }) =>
-            launchers.defaultOpen(footerObject, signal, isCurrent),
-          );
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            setSelectedRowKey(rowKey);
-            if (!action.busy) {
-              void action.run(({ isCurrent, signal }) =>
-                launchers.defaultOpen(footerObject, signal, isCurrent),
-              );
-            }
-          }
-        }}
-        role="button"
-        tabIndex={0}
-      >
-        <SapObjectIcon className="size-4" type={item.type} />
-        <span className="min-w-0 flex-1 truncate font-medium font-mono text-foreground text-xs leading-snug">
-          {item.name}
-        </span>
-        {item.task ? (
-          <span className="hidden shrink-0 font-mono text-2xs text-muted-foreground sm:inline">
-            {item.task}
-          </span>
-        ) : null}
-        <div
-          className={`flex shrink-0 items-center gap-0.5 transition-opacity ${
-            active || menuOpen
-              ? "opacity-100"
-              : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
-          }`}
-          onClick={(event) => event.stopPropagation()}
-          onDoubleClick={(event) => event.stopPropagation()}
-        >
-          {isTable || comparable ? (
-            <SapIconButton
-              className="size-6"
-              disabled={action.busy || (!isTable && bound && deleted)}
-              icon={isTable ? TableIcon : Code2Icon}
-              label={
-                isTable
-                  ? code === "STRU" || code === "STRUCTURE"
-                    ? "Структура таблицы"
-                    : "Данные таблицы"
-                  : "Открыть исходник"
-              }
-              onClick={() => {
-                setSelectedRowKey(rowKey);
-                if (isTable) {
-                  void action.run(({ isCurrent, signal }) =>
-                    launchers.table(
-                      footerObject,
-                      code === "STRU" || code === "STRUCTURE" ? "struct" : "data",
-                      signal,
-                      isCurrent,
-                    ),
-                  );
-                } else {
-                  void action.run(({ isCurrent, signal }) =>
-                    launchers.source(footerObject, signal, isCurrent),
-                  );
-                }
-              }}
-              size="icon-sm"
-            />
-          ) : null}
-          {canSource ? (
-            <SapIconButton
-              className="size-6"
-              disabled={action.busy}
-              icon={HistoryIcon}
-              label="История версий"
-              onClick={() => {
-                setSelectedRowKey(rowKey);
-                nav.openHistory({ name: item.name, type: item.type });
-              }}
-              size="icon-sm"
-            />
-          ) : null}
-          <SapObjectActionMenu
-            disabled={action.busy}
-            groups={groups}
-            metadata={metadata}
-            objectType={code}
-            onOpenChange={(nextOpen) => setMenuRowKey(nextOpen ? rowKey : "")}
-            open={menuOpen}
-            title={item.name}
-          />
-        </div>
-      </div>
+      <SapObjectActionMenu
+        disabled={action.busy}
+        groups={groups}
+        metadata={metadata}
+        objectType={code}
+        onOpenChange={(nextOpen) => setMenuRowKey(nextOpen ? rowKey : "")}
+        open={menuOpen}
+        title={item.objectName}
+      />
     );
   };
 
@@ -1194,209 +1327,52 @@ export function WorktreeTransportsTab({
     };
   };
 
-  const renderTasksSection = (
-    number: string,
-    details: SapTransportDetails | undefined,
-    status: string | undefined,
-  ) => {
-    const normalized = number.trim().toUpperCase();
-    const { loading, tasks, evaluation } = resolveTransportTaskInfo(number, details, status);
-    const released = (status ?? details?.status) === "R";
-    const missingOwnTask = !released && evaluation.checked && !evaluation.hasOwnOpenTask;
-    const collapsed = tasksCollapsed[normalized] === true;
-    const ownTaskSet = new Set(evaluation.ownOpenTasks.map((t) => t.toUpperCase()));
-
-    if (!loading && tasks.length === 0 && !missingOwnTask) return null;
-
-    return (
-      <div className="flex flex-col gap-1.5" data-slot="sap-transport-tasks">
-        {missingOwnTask ? (
-          <div data-slot="sap-missing-own-task-alert">
-            <SapAlert tone="warning">
-              {evaluation.currentUser
-                ? `Нет вашей открытой задачи (D) для ${evaluation.currentUser} в запросе ${number}. Создайте подзадачу в SE09/SE10 до публикации (OWN_TASK_REQUIRED).`
-                : `Нет вашей открытой задачи (D) в запросе ${number}. Создайте подзадачу в SE09/SE10 до публикации (OWN_TASK_REQUIRED).`}
-            </SapAlert>
-          </div>
-        ) : null}
-        {loading ? (
-          <SapSkeleton className="h-6" label={`Читаем подзадачи ${number}`} />
-        ) : tasks.length > 0 ? (
-          <div className="rounded-lg border border-border/50 bg-muted/20">
-            <button
-              aria-expanded={!collapsed}
-              className="flex min-h-7 w-full cursor-pointer items-center gap-1.5 px-2 py-1 text-left text-2xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
-              onClick={() =>
-                setTasksCollapsed((current) => ({ ...current, [normalized]: !collapsed }))
-              }
-              type="button"
-            >
-              {collapsed ? (
-                <ChevronRightIcon aria-hidden className="size-3 shrink-0" />
-              ) : (
-                <ChevronDownIcon aria-hidden className="size-3 shrink-0" />
-              )}
-              <span className="font-medium">Подзадачи</span>
-              <span className="tabular-nums">{tasks.length}</span>
-            </button>
-            {!collapsed ? (
-              <div className="flex flex-col divide-y divide-border/35 border-border/40 border-t px-2 py-1">
-                {tasks.map((task) => {
-                  const taskReleased = task.status.toUpperCase() === "R";
-                  const taskOpen = task.status.toUpperCase() === "D";
-                  const isOwn =
-                    ownTaskSet.has(task.number.toUpperCase()) ||
-                    (Boolean(evaluation.currentUser) &&
-                      task.owner.toUpperCase() === evaluation.currentUser);
-                  return (
-                    <div
-                      className="flex min-w-0 items-center gap-1.5 py-1 text-2xs"
-                      data-slot="sap-transport-task-row"
-                      key={task.number}
-                    >
-                      <span className="shrink-0 font-medium font-mono text-foreground">
-                        {task.number}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">
-                        {task.owner || "-"}
-                        {isOwn ? " · вы" : ""}
-                      </span>
-                      {task.type ? (
-                        <SapTooltip label={`Тип задачи: ${ctsTaskTypeLabel(task.type)}`}>
-                          <span className="inline-flex shrink-0">
-                            <SapBadge className="font-mono" size="sm" variant="outline">
-                              {task.type}
-                            </SapBadge>
-                          </span>
-                        </SapTooltip>
-                      ) : null}
-                      {task.status ? (
-                        <SapTooltip label={`Статус: ${ctsTaskStatusLabel(task.status)}`}>
-                          <span className="inline-flex shrink-0">
-                            <SapBadge
-                              className="font-mono"
-                              size="sm"
-                              variant={taskOpen ? "success" : taskReleased ? "warning" : "outline"}
-                            >
-                              {task.status}
-                            </SapBadge>
-                          </span>
-                        </SapTooltip>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-    );
-  };
-
   const renderUnboundCard = (
-    number: string,
-    summaryText: string,
-    status: TransportStatus,
+    candidate: SapSearchCandidate,
     details: SapTransportDetails | undefined,
     loadingDetails: boolean,
   ) => {
+    const number = candidate.number.trim().toUpperCase();
     const open = Boolean(unboundExpanded[number]);
-    const released = status === "R";
-    const objects = details?.objects ?? [];
-    const offset = objectPages[number] ?? 0;
-    const page = objects.slice(offset, offset + objectPageSize);
+    const inspected = inspectByTransport[number] ?? null;
+    const taskInfo = resolveTransportTaskInfo(number, details, candidate.status);
 
     return (
-      <div
-        className="min-w-0 rounded-[var(--control-radius)] border border-primary/30 bg-card/40"
-        data-slot="unbound-transport-card"
+      <TransportInspectorCard
+        bound={false}
+        busy={action.busy}
+        description={candidate.text}
+        diffStatsByObject={diffStatsByObject}
+        expanded={open}
+        fallbackDetails={details ?? null}
+        fallbackTasks={taskInfo.tasks}
+        importHistory={importHistoryByTransport[number] ?? null}
+        incomplete={Boolean(details?.incomplete)}
+        inspectData={inspected}
+        isOwn={candidate.isOwn ?? inspected?.isOwn ?? true}
         key={`unbound:${number}`}
-      >
-        <div className="flex min-w-0 items-center gap-1 p-1 pr-1.5">
-          <button
-            aria-expanded={open}
-            className="flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-accent/60"
-            onClick={() => {
-              const nextOpen = !open;
-              setUnboundExpanded((current) => ({ ...current, [number]: nextOpen }));
-              if (nextOpen) {
-                if (!details) void loadUnboundDetails(number);
-                if (details?.tasks === undefined) void loadTransportTasks(number);
-              }
-            }}
-            type="button"
-          >
-            {open ? (
-              <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-            ) : (
-              <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-            )}
-            <span
-              className={`shrink-0 font-medium font-mono text-xs ${released ? "text-muted-foreground" : "text-foreground"}`}
-            >
-              {number}
-            </span>
-            {summaryText ? (
-              <span className="min-w-0 flex-1 truncate text-muted-foreground text-xs">
-                {summaryText}
-              </span>
-            ) : (
-              <span className="min-w-0 flex-1" />
-            )}
-            <SapBadge size="sm" variant="outline">
-              Не привязан
-            </SapBadge>
-            <SapBadge size="sm" variant={released ? "warning" : "success"}>
-              {transportStatusLabel(status)}
-            </SapBadge>
-          </button>
-          <SapButton
-            disabled={action.busy}
-            onClick={() => void bindTransport(number)}
-            size="xs"
-            variant="default"
-          >
-            <Link2Icon aria-hidden />
-            Привязать
-          </SapButton>
-        </div>
-
-        {open ? (
-          <div className="flex flex-col gap-2 border-border/50 border-t px-2.5 py-2">
-            {loadingDetails ? (
-              <SapSkeleton className="h-10" label={`Читаем состав ${number}`} />
-            ) : details ? (
-              <>
-                {renderTasksSection(number, details, status)}
-                {objects.length ? (
-                  <div className="flex flex-col gap-0.5">
-                    {page.map((object) => renderObjectRow(number, object, false))}
-                    <SapPagination
-                      onPageChange={(nextPage) =>
-                        setObjectPages((current) => ({
-                          ...current,
-                          [number]: nextPage * objectPageSize,
-                        }))
-                      }
-                      page={Math.floor(offset / objectPageSize)}
-                      pageCount={Math.max(1, Math.ceil(objects.length / objectPageSize))}
-                      total={objects.length}
-                    />
-                  </div>
-                ) : (
-                  <p className="text-2xs text-muted-foreground">В запросе нет объектов.</p>
-                )}
-                {details.incomplete ? (
-                  <SapAlert tone="warning">SAP вернул неполный состав запроса.</SapAlert>
-                ) : null}
-              </>
-            ) : (
-              <p className="text-2xs text-muted-foreground">Состав запроса не прочитан.</p>
-            )}
-          </div>
-        ) : null}
-      </div>
+        loading={loadingDetails || (inspectLoadingNumber === number && !inspected && !details)}
+        objectChanges={data.objectChanges}
+        objectCountHint={candidate.objectCount}
+        onBind={() => void bindTransport(number)}
+        onOpenObject={openInspectorObject}
+        onRunAtc={() => openTransportAtc(number)}
+        onToggleExpand={() => {
+          const nextOpen = !open;
+          setUnboundExpanded((current) => ({ ...current, [number]: nextOpen }));
+          if (nextOpen) {
+            if (!inspected) void loadTransportInspect(number);
+            if (!details) void loadUnboundDetails(number);
+            if (details?.tasks === undefined) void loadTransportTasks(number);
+          }
+        }}
+        owner={candidate.owner}
+        pageSize={objectPageSize}
+        renderObjectActions={(obj) => renderObjectMenu(number, obj, false)}
+        route={candidate.route}
+        status={candidate.status}
+        trkorr={number}
+      />
     );
   };
 
@@ -1567,27 +1543,85 @@ export function WorktreeTransportsTab({
           />
         ) : null}
 
-        <div className="flex shrink-0 items-center justify-end gap-1.5">
-          {filter.trim().length >= 2 && !isUnboundNumberQuery ? (
-            <SapButton
-              disabled={action.busy || sapSearch?.loading}
-              onClick={() => void runSapTextSearch(filter)}
-              size="xs"
-              variant="outline"
+        <div
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2"
+          data-slot="sap-cts-header"
+        >
+          <div className="flex min-w-0 items-center gap-1.5">
+            <PackageIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <h2 className="truncate font-semibold text-foreground text-sm">Транспорты (CTS)</h2>
+          </div>
+
+          <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
+            <SapSearchInput
+              aria-label="Поиск CTS / Jira"
+              className="h-7 max-w-44 min-w-28 flex-1 rounded-md text-xs sm:h-7"
+              onChange={(event) => setLocalQuery(event.currentTarget.value)}
+              placeholder="Поиск CTS / Jira"
+              value={localQuery}
+            />
+            <div
+              aria-label="Фильтр владельца CTS"
+              className="inline-flex shrink-0 items-center rounded-md border border-border/70 bg-muted/35 p-0.5"
+              role="group"
             >
-              <SearchIcon aria-hidden />
-              Найти в SAP
-            </SapButton>
-          ) : null}
-          <SapButton
-            disabled={action.busy}
-            onClick={() => setAddMode("list")}
-            size="xs"
-            variant="outline"
-          >
-            <PlusIcon aria-hidden />
-            Добавить
-          </SapButton>
+              <button
+                aria-pressed={ownerFilter === "own"}
+                className={`h-5.5 cursor-pointer rounded-sm px-2 text-2xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  ownerFilter === "own"
+                    ? "bg-background text-foreground shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+                data-cts-owner-filter="own"
+                onClick={() => {
+                  setOwnerFilter("own");
+                  if (effectiveFilter.length >= 2 && !isUnboundNumberQuery) {
+                    void runSapTextSearch(effectiveFilter, "own");
+                  }
+                }}
+                type="button"
+              >
+                Мои
+              </button>
+              <button
+                aria-pressed={ownerFilter === "all"}
+                className={`h-5.5 cursor-pointer rounded-sm px-2 text-2xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  ownerFilter === "all"
+                    ? "bg-background text-foreground shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+                data-cts-owner-filter="all"
+                onClick={() => {
+                  setOwnerFilter("all");
+                  if (effectiveFilter.length >= 2 && !isUnboundNumberQuery) {
+                    void runSapTextSearch(effectiveFilter, "all");
+                  }
+                }}
+                type="button"
+              >
+                Все
+              </button>
+            </div>
+            {effectiveFilter.length >= 2 && !isUnboundNumberQuery ? (
+              <SapButton
+                disabled={action.busy || sapSearch?.loading}
+                onClick={() => void runSapTextSearch(effectiveFilter, ownerFilter)}
+                size="xs"
+                variant="outline"
+              >
+                <SearchIcon aria-hidden />
+                Найти в SAP
+              </SapButton>
+            ) : null}
+            <SapIconButton
+              disabled={action.busy}
+              icon={PlusIcon}
+              label="Добавить запрос CTS"
+              onClick={() => setAddMode("list")}
+              size="icon-sm"
+              variant="outline"
+            />
+          </div>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-0.5">
@@ -1605,9 +1639,12 @@ export function WorktreeTransportsTab({
                   />
                 ) : unboundLookup.details ? (
                   renderUnboundCard(
-                    unboundLookup.details.number,
-                    unboundLookup.details.text,
-                    unboundLookup.details.status,
+                    {
+                      number: unboundLookup.details.number,
+                      text: unboundLookup.details.text,
+                      status: unboundLookup.details.status,
+                      objectCount: unboundLookup.details.total,
+                    },
                     unboundLookup.details,
                     false,
                   )
@@ -1633,12 +1670,10 @@ export function WorktreeTransportsTab({
                 ) : sapSearch.error ? (
                   <SapAlert tone="warning">{sapSearch.error}</SapAlert>
                 ) : (
-                  <div className="flex flex-col gap-1.5">
+                  <div className="flex flex-col gap-2">
                     {sapSearch.results.map((candidate) =>
                       renderUnboundCard(
-                        candidate.number,
-                        candidate.text,
-                        candidate.status,
+                        candidate,
                         unboundDetailsByNumber[candidate.number],
                         unboundLoadingNumber === candidate.number,
                       ),
@@ -1686,153 +1721,85 @@ export function WorktreeTransportsTab({
             ) : (
               <div className="flex flex-col gap-2">
                 {numbers.map((number) => {
+                  const normalized = number.trim().toUpperCase();
                   const details = detailsFor(number);
+                  const inspected = inspectByTransport[normalized] ?? null;
                   const autoOpen = exactBoundMatch === number && collapsedExact !== number;
                   const open = expanded === number || autoOpen;
-                  const released = details?.status === "R";
-                  const objects = details?.objects ?? [];
-                  const offset = objectPages[number] ?? 0;
-                  const page = objects.slice(offset, offset + objectPageSize);
+                  const released = (inspected?.statusCode || details?.status) === "R";
                   const taskInfo = resolveTransportTaskInfo(number, details, details?.status);
                   const missingOwnTask =
                     !released && taskInfo.evaluation.checked && !taskInfo.evaluation.hasOwnOpenTask;
-                  return (
-                    <div
-                      className="min-w-0 rounded-[var(--control-radius)] border border-border/60 bg-card/40"
-                      key={number}
-                    >
-                      <div className="flex min-w-0 items-center gap-1 p-1 pr-1.5">
-                        <button
-                          aria-expanded={open}
-                          className="flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-accent/60"
-                          onClick={() => {
-                            if (open) {
-                              setExpanded("");
-                              if (exactBoundMatch === number) setCollapsedExact(number);
-                            } else {
-                              setExpanded(number);
-                              if (collapsedExact === number) setCollapsedExact("");
-                              if (details?.tasks === undefined) void loadTransportTasks(number);
-                            }
-                          }}
-                          type="button"
-                        >
-                          {open ? (
-                            <ChevronDownIcon
-                              aria-hidden
-                              className="size-3.5 shrink-0 text-muted-foreground"
-                            />
-                          ) : (
-                            <ChevronRightIcon
-                              aria-hidden
-                              className="size-3.5 shrink-0 text-muted-foreground"
-                            />
-                          )}
-                          <span
-                            className={`shrink-0 font-medium font-mono text-xs ${released ? "text-muted-foreground" : "text-foreground"}`}
-                          >
-                            {number}
-                          </span>
-                          {details?.text ? (
-                            <span className="min-w-0 flex-1 truncate text-muted-foreground text-xs">
-                              {details.text}
-                            </span>
-                          ) : (
-                            <span className="min-w-0 flex-1" />
-                          )}
-                          {missingOwnTask ? (
-                            <SapTooltip
-                              label={
-                                taskInfo.evaluation.currentUser
-                                  ? `Нет открытой (D) задачи для ${taskInfo.evaluation.currentUser} в ${number} (OWN_TASK_REQUIRED)`
-                                  : `Нет вашей открытой (D) задачи в ${number} (OWN_TASK_REQUIRED)`
-                              }
-                            >
-                              <span
-                                className="inline-flex shrink-0"
-                                data-slot="sap-missing-own-task-badge"
-                              >
-                                <SapBadge size="sm" variant="warning">
-                                  Нет вашей задачи
-                                </SapBadge>
-                              </span>
-                            </SapTooltip>
-                          ) : null}
-                          <SapBadge size="sm" variant={released ? "warning" : "success"}>
-                            {details ? transportStatusLabel(details.status) : "Запрос"}
-                          </SapBadge>
-                        </button>
-                        <SapIconButton
-                          disabled={action.busy}
-                          icon={RefreshCwIcon}
-                          label={`Обновить состав ${number}`}
-                          onClick={() => void refreshOne(number)}
-                          size="icon-sm"
-                        />
-                      </div>
+                  const missingOwnTaskMessage = taskInfo.evaluation.currentUser
+                    ? `Нет вашей открытой задачи (D) для ${taskInfo.evaluation.currentUser} в запросе ${number}. Создайте подзадачу в SE09/SE10 до публикации (OWN_TASK_REQUIRED).`
+                    : `Нет вашей открытой задачи (D) в запросе ${number}. Создайте подзадачу в SE09/SE10 до публикации (OWN_TASK_REQUIRED).`;
+                  const inspectorObjects: readonly TransportInspectorObjectView[] = inspected
+                    ?.objects?.length
+                    ? inspected.objects.map((o) => ({
+                        pgmid: o.pgmid,
+                        objectType: o.objectType,
+                        objectName: o.objectName,
+                        lockFlag: o.lockFlag,
+                        sapUri: o.sapUri,
+                        taskTrkorr: o.taskTrkorr,
+                        description: o.description,
+                        navigable: o.navigable,
+                      }))
+                    : (details?.objects ?? []).map((o) => ({
+                        pgmid: "R3TR",
+                        objectType: o.type,
+                        objectName: o.name,
+                        lockFlag: false,
+                        sapUri: "",
+                        taskTrkorr: o.task ?? "",
+                        description: "",
+                        navigable: true,
+                        packageName: o.packageName,
+                        comparable: o.comparable,
+                      }));
 
-                      {open ? (
-                        <div className="flex flex-col gap-2 border-border/50 border-t px-2.5 py-2">
-                          {details ? (
-                            <>
-                              {renderTasksSection(number, details, details.status)}
-                              {objects.length ? (
-                                <div className="flex flex-col gap-0.5">
-                                  {page.map((object) => renderObjectRow(number, object, true))}
-                                  <SapPagination
-                                    onPageChange={(nextPage) =>
-                                      setObjectPages((current) => ({
-                                        ...current,
-                                        [number]: nextPage * objectPageSize,
-                                      }))
-                                    }
-                                    page={Math.floor(offset / objectPageSize)}
-                                    pageCount={Math.max(
-                                      1,
-                                      Math.ceil(objects.length / objectPageSize),
-                                    )}
-                                    total={objects.length}
-                                  />
-                                </div>
-                              ) : (
-                                <p className="text-2xs text-muted-foreground">
-                                  В запросе нет объектов.
-                                </p>
-                              )}
-                              {details.incomplete ? (
-                                <SapAlert tone="warning">
-                                  SAP вернул неполный состав запроса.
-                                </SapAlert>
-                              ) : null}
-                            </>
-                          ) : (
-                            <p className="text-2xs text-muted-foreground">
-                              Состав запроса не прочитан.
-                            </p>
-                          )}
-                          <div className="flex flex-wrap items-center justify-end gap-1.5 border-border/50 border-t pt-2">
-                            <SapButton
-                              disabled={action.busy}
-                              onClick={() => void exportTransport(number)}
-                              size="xs"
-                              variant="outline"
-                            >
-                              <DownloadIcon aria-hidden />
-                              Выгрузить исходники
-                            </SapButton>
-                            <SapButton
-                              disabled={action.busy}
-                              onClick={() => setConfirmAction({ kind: "unbind", number })}
-                              size="xs"
-                              variant="destructive-outline"
-                            >
-                              <UnlinkIcon aria-hidden />
-                              Отвязать запрос…
-                            </SapButton>
-                          </div>
-                        </div>
-                      ) : null}
-                    </div>
+                  return (
+                    <TransportInspectorCard
+                      bound
+                      busy={action.busy}
+                      description={details?.text}
+                      diffStatsByObject={diffStatsByObject}
+                      expanded={open}
+                      fallbackDetails={details ?? null}
+                      fallbackTasks={taskInfo.tasks}
+                      importHistory={importHistoryByTransport[normalized] ?? null}
+                      incomplete={Boolean(details?.incomplete)}
+                      inspectData={inspected}
+                      isOwn={inspected ? inspected.isOwn : true}
+                      key={number}
+                      loading={inspectLoadingNumber === normalized && !inspected && !details}
+                      missingOwnTask={missingOwnTask}
+                      missingOwnTaskMessage={missingOwnTaskMessage}
+                      objectChanges={data.objectChanges}
+                      objectCountHint={details?.total}
+                      onCompareTest={() => compareTransportWithTest(number, inspectorObjects)}
+                      onExport={() => void exportTransport(number)}
+                      onOpenObject={openInspectorObject}
+                      onRefresh={() => void refreshOne(number)}
+                      onRunAtc={() => openTransportAtc(number)}
+                      onToggleExpand={() => {
+                        if (open) {
+                          setExpanded("");
+                          if (exactBoundMatch === number) setCollapsedExact(number);
+                        } else {
+                          setExpanded(number);
+                          if (collapsedExact === number) setCollapsedExact("");
+                          if (!inspected) void loadTransportInspect(number);
+                          if (details?.tasks === undefined) void loadTransportTasks(number);
+                        }
+                      }}
+                      onUnbind={() => setConfirmAction({ kind: "unbind", number })}
+                      owner={inspected?.owner || details?.currentUser}
+                      pageSize={objectPageSize}
+                      renderObjectActions={(obj) => renderObjectMenu(number, obj, true)}
+                      status={details?.status ?? "D"}
+                      trkorr={number}
+                    />
                   );
                 })}
               </div>

@@ -1,6 +1,7 @@
 import type { SapAgentActionEvent, SapAgentDispatchResult } from "./sapAgentBridge";
 import type { SapApiClient, SapConnectionConfig } from "./sapApiClient";
 import type { OperationsTab, SapDiffFallback } from "./sapStore";
+import type { SapAtcOpenTarget } from "./sapViews";
 import type {
   AttachableWorktree,
   Collision,
@@ -46,6 +47,7 @@ export interface SapLaneNavigation {
     readonly runtimeError?: string | undefined;
     readonly profileId?: string | undefined;
   }): void;
+  openAtc?(target: SapAtcOpenTarget): void;
   openObjectDefinition(target: { readonly type: string; readonly name: string }): void;
   openWorktreeTab(
     tab: MainTab,
