@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Hashing test verifies compatibility with existing sap-ade.<sha256> keys.
+// oxlint-disable effecttsgo/node-builtin-import -- Hashing test verifies compatibility with existing sap-ade.<sha256> keys.
 import * as NodeCrypto from "node:crypto";
 import { describe, expect, it } from "@effect/vitest";
 

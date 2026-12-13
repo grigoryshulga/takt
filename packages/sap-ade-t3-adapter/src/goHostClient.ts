@@ -1,6 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Host ports are plain Node boundaries; Effect services wrap them at the HTTP seam.
-// @effect-diagnostics extendsNativeError:off -- Plain Node JSON-RPC transport error surfaced at the host boundary.
-// @effect-diagnostics globalTimers:off -- Plain Node child-process grace and timeout timers outside Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- Host ports are plain Node boundaries; Effect services wrap them at the HTTP seam.
+// oxlint-disable effecttsgo/extends-native-error -- Plain Node JSON-RPC transport error surfaced at the host boundary.
+// oxlint-disable effecttsgo/global-timers -- Plain Node child-process grace and timeout timers outside Effect runtime.
 import * as NodeAsyncHooks from "node:async_hooks";
 import * as NodeChildProcess from "node:child_process";
 

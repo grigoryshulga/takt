@@ -281,15 +281,11 @@ const make = Effect.gen(function* () {
       ? Effect.succeed(project.repositoryIdentity)
       : repositoryIdentities.resolve(project.workspaceRoot)
     ).pipe(
-      Effect.flatMap((repositoryIdentity) =>
-        resolveStandaloneBindings(binding).pipe(
-          Effect.map((standalone) => [
-            ...standalone,
-            ...resolveGitHostBindings({ ...project, repositoryIdentity }),
-          ]),
-          Effect.flatMap((resolved) => appendSapTransportProjectBindings(project, resolved)),
-        ),
-      ),
+      Effect.zipWith(resolveStandaloneBindings(binding), (repositoryIdentity, standalone) => [
+        ...standalone,
+        ...resolveGitHostBindings({ ...project, repositoryIdentity }),
+      ]),
+      Effect.flatMap((resolved) => appendSapTransportProjectBindings(project, resolved)),
     );
 
   const listProjects = (filter: {

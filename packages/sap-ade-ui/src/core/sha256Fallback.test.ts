@@ -1,5 +1,4 @@
 /// <reference types="node" />
-// @effect-diagnostics nodeBuiltinImport:off -- Parity test compares pure-TS SHA-256 against node:crypto.
 import * as NodeCrypto from "node:crypto";
 import { describe, expect, it } from "vite-plus/test";
 import { sha256Hex, sha256HexFromBytes } from "./sha256Fallback";

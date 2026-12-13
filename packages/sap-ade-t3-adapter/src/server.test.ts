@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalErrorInEffectFailure:off globalFetchInEffect:off -- Adapter tests drive HTTP/WS/MCP routes against a mock Go host daemon.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch-in-effect -- Adapter tests drive HTTP/WS/MCP routes against a mock Go host daemon.
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import {
   AuthOrchestrationOperateScope,

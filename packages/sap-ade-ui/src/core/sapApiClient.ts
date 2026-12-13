@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/global-timers -- SAP ADE UI owns debounce and polling timers in the browser renderer, outside the Effect runtime.
 import type { DiffSnapshotPayload, InspectorViewDocument, TableViewDocument } from "./models";
 import type {
   SapAdeHealthResponse,
@@ -77,7 +78,7 @@ export interface SapApiClient {
   subscribeEvents(listener: (event: SapServerEvent) => void): () => void;
 }
 
-// @effect-diagnostics-next-line extendsNativeError:off - the UI client is plain TypeScript without an Effect failure channel.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- the UI client is plain TypeScript without an Effect failure channel.
 export class SapRpcError extends Error {
   readonly code: string;
   readonly httpStatus: number;

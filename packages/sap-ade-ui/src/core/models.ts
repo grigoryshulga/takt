@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/global-date -- SAP ADE UI shows wall-clock times in the browser renderer, outside the Effect runtime.
 export type JsonValue =
   | string
   | number

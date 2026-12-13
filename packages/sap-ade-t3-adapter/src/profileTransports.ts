@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Spawns the local read-only SAP sidecar over stdio JSON-RPC.
+// oxlint-disable effecttsgo/node-builtin-import -- Spawns the local read-only SAP sidecar over stdio JSON-RPC.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";

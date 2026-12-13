@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The test computes the same SHA-256 the port does.
+// oxlint-disable effecttsgo/node-builtin-import -- The test computes the same SHA-256 the port does.
 import * as NodeCrypto from "node:crypto";
 import { describe, expect, it } from "@effect/vitest";
 

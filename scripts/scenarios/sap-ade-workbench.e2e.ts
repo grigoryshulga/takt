@@ -1,4 +1,5 @@
-// @effect-diagnostics globalFetch:off -- Browser-side fetch inside browser.evaluate runs in Chromium with session cookies.
+// oxlint-disable effecttsgo/node-builtin-import -- This Node.js boundary script runs outside the Effect platform layer.
+// oxlint-disable effecttsgo/global-fetch -- Browser-side fetch inside browser.evaluate runs in Chromium with session cookies.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { expect, type JsonValue } from "e2e";

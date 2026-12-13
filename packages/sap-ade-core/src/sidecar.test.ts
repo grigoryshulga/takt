@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Framework-free @sap-ade/core test drives Node http and the bundled Go sidecar directly.
+// oxlint-disable effecttsgo/node-builtin-import -- Framework-free @sap-ade/core test drives Node http and the bundled Go sidecar directly.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

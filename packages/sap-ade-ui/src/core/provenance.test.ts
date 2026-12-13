@@ -1,5 +1,4 @@
 /// <reference types="node" />
-// @effect-diagnostics nodeBuiltinImport:off -- Fallback parity test compares against node:crypto.
 import * as NodeCrypto from "node:crypto";
 import { describe, expect, it } from "vite-plus/test";
 import { readDiffDocument, type DiffDocumentMetadata } from "./models";

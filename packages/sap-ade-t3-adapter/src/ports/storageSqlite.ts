@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Host ports are plain Node boundaries; Effect services wrap them at the HTTP seam.
+// oxlint-disable effecttsgo/node-builtin-import -- Host ports are plain Node boundaries; Effect services wrap them at the HTTP seam.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -95,7 +95,7 @@ export function createSapAdeSqliteStorage(
       }
     },
     set<T = unknown>(key: string, value: T): Promise<void> {
-      // @effect-diagnostics-next-line globalDate:off -- SQLite rows record wall-clock write time for recovery ordering.
+      // oxlint-disable-next-line effecttsgo/global-date -- SQLite rows record wall-clock write time for recovery ordering.
       upsert.run(key, JSON.stringify(value) ?? "null", Date.now());
       tightenFile(dbPath);
       return Promise.resolve();

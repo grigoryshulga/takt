@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses Node crypto/fs/path to seed a real SQLite storage file.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses Node crypto/fs/path to seed a real SQLite storage file.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

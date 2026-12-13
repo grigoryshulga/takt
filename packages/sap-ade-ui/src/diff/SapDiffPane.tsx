@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-random -- SAP ADE UI shows wall-clock times in the browser renderer, outside the Effect runtime.
 import { ArrowLeftIcon, ClockIcon, Code2Icon, HistoryIcon } from "lucide-react";
 import {
   useCallback,

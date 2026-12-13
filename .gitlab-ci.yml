@@ -26,7 +26,7 @@ variables:
   # Runner tag matching gl.sdvor.com fleeting Linux Docker runners.
   LINUX_RUNNER_TAG: "common"
   # Upstream base tag used by the seam-budget gate. Bump it when syncing upstream.
-  SAP_ADE_BASE_TAG: "v0.1.15"
+  SAP_ADE_BASE_TAG: "v0.1.16"
   # Rolling electron-updater generic feed served from GitLab Generic Package Registry.
   # Keep the generic package name `t3code-sap-ade` (project_id 3991 is unchanged after repo rename)
   # so installed <= v0.12.1 clients auto-update seamlessly to Takt v0.13.0+.

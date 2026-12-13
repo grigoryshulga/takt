@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Local mock SAP REST HTTP server for E2E scenarios against the real Go sidecar.
+// oxlint-disable effecttsgo/global-timers -- Local mock SAP REST server bounds request timings outside the Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- Local mock SAP REST HTTP server for E2E scenarios against the real Go sidecar.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 

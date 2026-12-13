@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Materializes the managed plugin inside T3's private Antigravity GEMINI_HOME.
+// oxlint-disable effecttsgo/node-builtin-import -- Materializes the managed plugin inside T3's private Antigravity GEMINI_HOME.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

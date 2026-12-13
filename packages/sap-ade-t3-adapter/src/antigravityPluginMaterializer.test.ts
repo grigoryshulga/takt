@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests own real directories and symlinks.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests own real directories and symlinks.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";

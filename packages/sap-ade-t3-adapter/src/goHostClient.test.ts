@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests spawn a real mock Node daemon in a temp directory.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests spawn a real mock Node daemon in a temp directory.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";

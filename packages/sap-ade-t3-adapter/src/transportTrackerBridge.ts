@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Bridge coordinates workspace paths with Node fs when registering pending worktrees.
+// oxlint-disable effecttsgo/node-builtin-import -- Bridge coordinates workspace paths with Node fs when registering pending worktrees.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import type { RpcCaller, SapAdeMcpRoleProfile } from "@sap-ade/core/ports";
