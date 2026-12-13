@@ -23,9 +23,9 @@ import { useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
+import { SapCardProgressOverlay } from "../core/ui/SapCardProgressOverlay";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapSelect } from "../core/ui/SapSelect";
-import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { cn } from "../core/ui/cn";
 import {
   buildAtcFixActionEvent,
@@ -509,172 +509,186 @@ export function AtcChecksPane({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-        {errorState ? (
-          <div className="p-3.5">
-            <SapAlert
+      <div className="relative min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
+        <div
+          className={cn(
+            "min-h-full",
+            !result && running && "min-h-[200px]",
+            running && "pointer-events-none select-none opacity-45",
+          )}
+        >
+          {errorState ? (
+            <div className="p-3.5">
+              <SapAlert
+                action={
+                  <SapButton
+                    disabled={running}
+                    onClick={() => void runCheck()}
+                    size="xs"
+                    variant="outline"
+                  >
+                    Повторить
+                  </SapButton>
+                }
+                title={errorState.title}
+                tone={errorState.unavailable ? "warning" : "danger"}
+              >
+                {errorState.message}
+              </SapAlert>
+            </div>
+          ) : !result && running ? (
+            <div aria-hidden className="min-h-[200px]" />
+          ) : !result ? (
+            <SapEmptyState
               action={
                 <SapButton
                   disabled={running}
                   onClick={() => void runCheck()}
-                  size="xs"
-                  variant="outline"
+                  size="sm"
+                  variant="default"
                 >
-                  Повторить
+                  <PlayIcon aria-hidden className="size-3.5" />
+                  Запустить ATC проверку
                 </SapButton>
               }
-              title={errorState.title}
-              tone={errorState.unavailable ? "warning" : "danger"}
+              compact
+              description={`Выберите вариант проверки и запустите анализ для ${targetLabel}.`}
+              icon={ShieldCheckIcon}
+              title="Проверка не запускалась"
+            />
+          ) : findings.length === 0 ? (
+            <SapEmptyState
+              compact
+              description={`Вариант ${result.variant} не обнаружил замечаний для ${targetLabel}.`}
+              icon={ShieldCheckIcon}
+              title="Замечаний ATC не найдено"
+            />
+          ) : filteredFindings.length === 0 ? (
+            <SapEmptyState
+              action={
+                <SapButton onClick={() => setPriorityFilter("all")} size="xs" variant="outline">
+                  Показать все ({summary.total})
+                </SapButton>
+              }
+              compact
+              title={`Нет замечаний с приоритетом ${priorityFilter}`}
+            />
+          ) : (
+            <ul
+              className="flex flex-col divide-y divide-border/50"
+              data-slot="sap-atc-findings-list"
             >
-              {errorState.message}
-            </SapAlert>
-          </div>
-        ) : running && !result ? (
-          <div className="flex flex-col gap-2.5 p-3.5">
-            <SapSkeleton className="h-16 w-full" label="Выполняем ATC проверку" shape="card" />
-            <SapSkeleton className="h-16 w-full" shape="card" />
-            <SapSkeleton className="h-16 w-full" shape="card" />
-          </div>
-        ) : !result ? (
-          <SapEmptyState
-            action={
-              <SapButton
-                disabled={running}
-                onClick={() => void runCheck()}
-                size="sm"
-                variant="default"
-              >
-                <PlayIcon aria-hidden className="size-3.5" />
-                Запустить ATC проверку
-              </SapButton>
-            }
-            compact
-            description={`Выберите вариант проверки и запустите анализ для ${targetLabel}.`}
-            icon={ShieldCheckIcon}
-            title="Проверка не запускалась"
-          />
-        ) : findings.length === 0 ? (
-          <SapEmptyState
-            compact
-            description={`Вариант ${result.variant} не обнаружил замечаний для ${targetLabel}.`}
-            icon={ShieldCheckIcon}
-            title="Замечаний ATC не найдено"
-          />
-        ) : filteredFindings.length === 0 ? (
-          <SapEmptyState
-            action={
-              <SapButton onClick={() => setPriorityFilter("all")} size="xs" variant="outline">
-                Показать все ({summary.total})
-              </SapButton>
-            }
-            compact
-            title={`Нет замечаний с приоритетом ${priorityFilter}`}
-          />
-        ) : (
-          <ul className="flex flex-col divide-y divide-border/50" data-slot="sap-atc-findings-list">
-            {visibleFindings.map((finding, index) => {
-              const rowKey = `${finding.priority}:${finding.objectName}:${finding.line}:${index}`;
-              const location = formatAtcFindingLocation(finding);
-              const checkId = extractAtcCheckId(finding);
-              const showBulkAgentCta = index === 0 && bulkFixFindings.length > 0;
-              const isP3 = finding.priority === "P3";
-              const headline =
-                checkId && !finding.message.includes(checkId)
-                  ? `${finding.message} (${checkId})`
-                  : finding.message;
+              {visibleFindings.map((finding, index) => {
+                const rowKey = `${finding.priority}:${finding.objectName}:${finding.line}:${index}`;
+                const location = formatAtcFindingLocation(finding);
+                const checkId = extractAtcCheckId(finding);
+                const showBulkAgentCta = index === 0 && bulkFixFindings.length > 0;
+                const isP3 = finding.priority === "P3";
+                const headline =
+                  checkId && !finding.message.includes(checkId)
+                    ? `${finding.message} (${checkId})`
+                    : finding.message;
 
-              return (
-                <li
-                  className="group flex min-w-0 flex-col gap-1.5 px-3.5 py-2.5 transition-colors hover:bg-accent/25"
-                  data-atc-priority={finding.priority}
-                  data-slot="sap-atc-finding-row"
-                  key={rowKey}
-                >
-                  <div className="flex min-w-0 items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <SapBadge
-                        className="shrink-0 font-mono"
-                        size="sm"
-                        variant={priorityBadgeVariant(finding.priority)}
-                      >
-                        {finding.priority}
-                      </SapBadge>
-                      <button
-                        className="group/loc inline-flex min-w-0 cursor-pointer items-center gap-1 truncate font-mono font-medium text-foreground text-xs outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                        data-slot="sap-atc-finding-location"
-                        disabled={openingKey === rowKey}
-                        onClick={() => void openFindingSource(finding, rowKey)}
-                        type="button"
-                      >
-                        <span className="truncate">{location}</span>
-                        <ArrowUpRightIcon
-                          aria-hidden
-                          className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/loc:opacity-100"
-                        />
-                      </button>
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      {showBulkAgentCta ? (
-                        <SapButton
-                          data-slot="sap-atc-fix-with-agent"
-                          disabled={fixingKey !== ""}
-                          loading={fixingKey === "bulk"}
-                          onClick={() => void dispatchFix(bulkFixFindings, "bulk")}
-                          size="xs"
-                          variant="outline"
+                return (
+                  <li
+                    className="group flex min-w-0 flex-col gap-1.5 px-3.5 py-2.5 transition-colors hover:bg-accent/25"
+                    data-atc-priority={finding.priority}
+                    data-slot="sap-atc-finding-row"
+                    key={rowKey}
+                  >
+                    <div className="flex min-w-0 items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <SapBadge
+                          className="shrink-0 font-mono"
+                          size="sm"
+                          variant={priorityBadgeVariant(finding.priority)}
                         >
-                          <SparklesIcon aria-hidden className="size-3" />
-                          <span>Исправить с агентом</span>
-                        </SapButton>
-                      ) : !isP3 ? (
-                        <SapButton
-                          data-slot="sap-atc-fix-single"
-                          disabled={fixingKey !== ""}
-                          loading={fixingKey === rowKey}
-                          onClick={() => void dispatchFix([finding], rowKey)}
-                          size="xs"
-                          variant="ghost-muted"
-                        >
-                          Исправить
-                        </SapButton>
-                      ) : (
-                        <SapButton
-                          data-slot="sap-atc-open-code"
+                          {finding.priority}
+                        </SapBadge>
+                        <button
+                          className="group/loc inline-flex min-w-0 cursor-pointer items-center gap-1 truncate font-mono font-medium text-foreground text-xs outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                          data-slot="sap-atc-finding-location"
                           disabled={openingKey === rowKey}
                           onClick={() => void openFindingSource(finding, rowKey)}
-                          size="xs"
-                          variant="ghost-muted"
+                          type="button"
                         >
-                          <span>Код</span>
-                          <ArrowUpRightIcon aria-hidden className="size-3" />
-                        </SapButton>
-                      )}
-                    </div>
-                  </div>
+                          <span className="truncate">{location}</span>
+                          <ArrowUpRightIcon
+                            aria-hidden
+                            className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/loc:opacity-100"
+                          />
+                        </button>
+                      </div>
 
-                  <p className="break-words text-foreground text-xs leading-snug">{headline}</p>
-
-                  {finding.snippet ? (
-                    <div
-                      className="flex min-w-0 items-start gap-2.5 rounded-md border border-border/50 bg-[var(--code-background,var(--muted))] px-2.5 py-1.5 font-mono text-2xs leading-relaxed"
-                      data-slot="sap-atc-finding-snippet"
-                    >
-                      {finding.line > 0 ? (
-                        <span className="shrink-0 select-none text-muted-foreground tabular-nums">
-                          {finding.line}
-                        </span>
-                      ) : null}
-                      <code className="min-w-0 flex-1 whitespace-pre-wrap break-all text-foreground/90">
-                        {finding.snippet}
-                      </code>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {showBulkAgentCta ? (
+                          <SapButton
+                            data-slot="sap-atc-fix-with-agent"
+                            disabled={fixingKey !== ""}
+                            loading={fixingKey === "bulk"}
+                            onClick={() => void dispatchFix(bulkFixFindings, "bulk")}
+                            size="xs"
+                            variant="outline"
+                          >
+                            <SparklesIcon aria-hidden className="size-3" />
+                            <span>Исправить с агентом</span>
+                          </SapButton>
+                        ) : !isP3 ? (
+                          <SapButton
+                            data-slot="sap-atc-fix-single"
+                            disabled={fixingKey !== ""}
+                            loading={fixingKey === rowKey}
+                            onClick={() => void dispatchFix([finding], rowKey)}
+                            size="xs"
+                            variant="ghost-muted"
+                          >
+                            Исправить
+                          </SapButton>
+                        ) : (
+                          <SapButton
+                            data-slot="sap-atc-open-code"
+                            disabled={openingKey === rowKey}
+                            onClick={() => void openFindingSource(finding, rowKey)}
+                            size="xs"
+                            variant="ghost-muted"
+                          >
+                            <span>Код</span>
+                            <ArrowUpRightIcon aria-hidden className="size-3" />
+                          </SapButton>
+                        )}
+                      </div>
                     </div>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
-        )}
+
+                    <p className="break-words text-foreground text-xs leading-snug">{headline}</p>
+
+                    {finding.snippet ? (
+                      <div
+                        className="flex min-w-0 items-start gap-2.5 rounded-md border border-border/50 bg-[var(--code-background,var(--muted))] px-2.5 py-1.5 font-mono text-2xs leading-relaxed"
+                        data-slot="sap-atc-finding-snippet"
+                      >
+                        {finding.line > 0 ? (
+                          <span className="shrink-0 select-none text-muted-foreground tabular-nums">
+                            {finding.line}
+                          </span>
+                        ) : null}
+                        <code className="min-w-0 flex-1 whitespace-pre-wrap break-all text-foreground/90">
+                          {finding.snippet}
+                        </code>
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+        {running ? (
+          <SapCardProgressOverlay
+            status="Проверка синтаксиса и правил..."
+            subtitle={`Проверка синтаксиса и правил · ${targetLabel}`}
+            title={`Запуск ATC (${selectedVariant || "DEFAULT"})...`}
+          />
+        ) : null}
       </div>
 
       {result && filteredFindings.length > 0 ? (

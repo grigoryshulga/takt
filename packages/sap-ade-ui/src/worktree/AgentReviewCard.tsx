@@ -12,6 +12,7 @@ export interface AgentReviewCardProps {
   readonly transports: readonly SapTransportDetails[];
   readonly chosenTransport: string;
   readonly pending: boolean;
+  readonly checking?: boolean | undefined;
   readonly submitting?: boolean | undefined;
   readonly progress?: SapOperationProgressEvent | undefined;
   readonly rejecting: boolean;
@@ -34,6 +35,7 @@ export function AgentReviewCard({
   transports,
   chosenTransport,
   pending,
+  checking = false,
   submitting = false,
   progress,
   rejecting,
@@ -56,6 +58,27 @@ export function AgentReviewCard({
       : null;
   const showTarget = prd || Boolean(mismatched);
   const targetLabel = review.target ? `${review.target.type} ${review.target.name}` : "";
+  const isSubmitting = submitting || progress?.state === "submitting";
+  const isChecking = checking && !isSubmitting;
+  const progressObject = [progress?.objectType, progress?.objectName].filter(Boolean).join(" ");
+  const progressOverlay = isSubmitting
+    ? {
+        title: "Отправляем изменение метода в SAP…",
+        subtitle: progressObject || targetLabel || undefined,
+        monoSubtitle: Boolean(progressObject || targetLabel),
+        status: "Сохранение и активация в SAP…",
+        percent: progress?.pct,
+      }
+    : isChecking
+      ? {
+          title: "Проверка предложения агента...",
+          subtitle: targetLabel
+            ? `Проверка синтаксиса и diff · ${targetLabel}`
+            : "Подготовка diff и проверка в SAP",
+          status: "Проверка синтаксиса и зависимостей...",
+          percent: progress?.pct,
+        }
+      : undefined;
 
   return (
     <MrApprovalCard
@@ -101,7 +124,8 @@ export function AgentReviewCard({
                   </div>
                 ) : (
                   <SapButton
-                    disabled={pending || (!prepared && !gate.canPrepare)}
+                    disabled={pending || isChecking || (!prepared && !gate.canPrepare)}
+                    loading={isChecking}
                     onClick={prepared ? onOpenDiff : onPrepare}
                     size="sm"
                     variant={prd ? "destructive" : "default"}
@@ -122,19 +146,9 @@ export function AgentReviewCard({
       description={review.description || undefined}
       meta={targetLabel ? [{ label: "Объект", mono: true, value: targetLabel }] : undefined}
       profile={mismatched ?? profile}
+      progressOverlay={progressOverlay}
       showTarget={showTarget}
       state={review.state}
-      submitting={
-        submitting || progress?.state === "submitting"
-          ? {
-              label: "Отправляем изменение метода в SAP…",
-              ...(progress?.objectName
-                ? { detail: [progress.objectType, progress.objectName].filter(Boolean).join(" ") }
-                : {}),
-              ...(progress ? { pct: progress.pct } : {}),
-            }
-          : undefined
-      }
       title={review.title?.trim() || "Предложение агента"}
     >
       {!prepared && review.state === "pending" ? (

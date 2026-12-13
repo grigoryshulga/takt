@@ -1464,6 +1464,12 @@ export function WorktreeApprovalsTab({
     : null;
   const hasPendingItems =
     visible.length > 0 || Boolean(transportProposal) || Boolean(reviewProposal) || Boolean(attempt);
+  const hasCardOverlayBusy = Boolean(
+    busyId &&
+    ((transportProposal && busyId === transportProposal.id) ||
+      (reviewProposal && busyId === reviewProposal.id) ||
+      visible.some((plan) => plan.id === busyId)),
+  );
   const busyHistoryDiffPlanId = busyId.startsWith("history-diff:")
     ? busyId.slice("history-diff:".length)
     : "";
@@ -1478,7 +1484,7 @@ export function WorktreeApprovalsTab({
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto scrollbar-gutter-both p-3">
         {notice ? <SapAlert tone="success">{notice}</SapAlert> : null}
-        {busyId && !submittingId ? (
+        {busyId && !submittingId && !hasCardOverlayBusy ? (
           <SapSkeleton className="h-6" label="Выполняем действие SAP" />
         ) : null}
         {!historyLoaded ? (
@@ -1509,7 +1515,7 @@ export function WorktreeApprovalsTab({
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto scrollbar-gutter-both p-3">
         {notice ? <SapAlert tone="success">{notice}</SapAlert> : null}
-        {busyId && !submittingId ? (
+        {busyId && !submittingId && !hasCardOverlayBusy ? (
           <SapSkeleton className="h-6" label="Выполняем действие SAP" />
         ) : null}
         {!historyLoaded && !hasLocalFallbackData ? (
@@ -1627,7 +1633,7 @@ export function WorktreeApprovalsTab({
           );
         })}
         {notice ? <SapAlert tone="success">{notice}</SapAlert> : null}
-        {busyId && !submittingId ? (
+        {busyId && !submittingId && !hasCardOverlayBusy ? (
           <SapSkeleton className="h-6" label="Выполняем действие SAP" />
         ) : null}
 
@@ -1701,12 +1707,18 @@ export function WorktreeApprovalsTab({
                 : transportProposal.text
             }
             profile={profile}
-            showTarget={prd}
-            submitting={
-              submittingId === transportProposal.id
-                ? { label: "Создаём запрос Workbench в SAP…" }
+            progressOverlay={
+              submittingId === transportProposal.id || busyId === transportProposal.id
+                ? {
+                    title: "Создаём запрос Workbench в SAP…",
+                    subtitle: transportProposal.packageName
+                      ? `Пакет ${transportProposal.packageName} · ${transportProposal.text}`
+                      : transportProposal.text,
+                    status: "Выполняем действие в SAP...",
+                  }
                 : undefined
             }
+            showTarget={prd}
             title="Создать запрос Workbench"
           />
         ) : null}
@@ -1714,6 +1726,7 @@ export function WorktreeApprovalsTab({
         {reviewProposal ? (
           <AgentReviewCard
             canSubmit={reviewGate.canSubmit}
+            checking={busyId === reviewProposal.id && submittingId !== reviewProposal.id}
             chosenTransport={
               agentTransport[reviewProposal.id] ?? defaultAgentTransport(reviewProposal.transport)
             }
@@ -1757,6 +1770,7 @@ export function WorktreeApprovalsTab({
                   argsFile={argsFiles[plan.id] ?? ""}
                   busy={busyId === plan.id}
                   checked={checkedId === plan.id}
+                  checking={busyId === plan.id && submittingId !== plan.id}
                   inspection={inspections[plan.id] ?? null}
                   key={plan.id}
                   onArgsFileChange={(value) =>
@@ -1811,9 +1825,28 @@ export function WorktreeApprovalsTab({
             const planProgress = progressById[plan.id];
             const isPlanSubmitting =
               submittingId === plan.id || planProgress?.state === "submitting";
+            const isPlanChecking = busyId === plan.id && !isPlanSubmitting;
             const planProgressObject = [planProgress?.objectType, planProgress?.objectName]
               .filter(Boolean)
               .join(" ");
+            const planTargetLabel = [target.type, target.name].filter(Boolean).join(" ");
+            const planOverlay = isPlanSubmitting
+              ? {
+                  title: "Выполняется загрузка в SAP…",
+                  subtitle: planProgressObject || planTargetLabel || subtitle,
+                  monoSubtitle: Boolean(planProgressObject || planTargetLabel),
+                  status: "Активация и запись в SAP…",
+                  percent: planProgress?.pct,
+                }
+              : isPlanChecking
+                ? {
+                    title: "Проверка объекта в SAP...",
+                    subtitle: planTargetLabel || subtitle,
+                    monoSubtitle: Boolean(planTargetLabel),
+                    status: "Подготовка diff и проверка синтаксиса...",
+                    percent: planProgress?.pct,
+                  }
+                : undefined;
             return (
               <MrApprovalCard
                 key={plan.id}
@@ -1865,6 +1898,7 @@ export function WorktreeApprovalsTab({
                       ) : (
                         <SapButton
                           disabled={busyId === plan.id}
+                          loading={isPlanChecking}
                           onClick={() => void openPlanDiff(plan)}
                           size="sm"
                           variant={isDangerPrimary ? "destructive" : "default"}
@@ -1884,19 +1918,11 @@ export function WorktreeApprovalsTab({
                 orphanedWorkspaceId={plan.scope?.workspaceId}
                 planName={plan.name}
                 profile={mismatched ?? profile}
+                progressOverlay={planOverlay}
                 routeProven={proven}
                 showTarget={prd || Boolean(mismatched)}
                 state={plan.state}
                 stats={plan.diffStats}
-                submitting={
-                  isPlanSubmitting
-                    ? {
-                        label: "Выполняется загрузка в SAP…",
-                        ...(planProgressObject ? { detail: planProgressObject } : {}),
-                        ...(planProgress ? { pct: planProgress.pct } : {}),
-                      }
-                    : undefined
-                }
                 title={summary.title ?? plan.name}
               >
                 {removed.length ? (

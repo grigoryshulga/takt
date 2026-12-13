@@ -2336,4 +2336,27 @@ describe("inspector lane", () => {
       useSapStore.getState().disposeWorkspace(wsId);
     }
   });
+
+  it("renders SapCardProgressOverlay in AbapUnitPane while pending without layout-shifting skeleton", () => {
+    const pendingHtml = renderToStaticMarkup(
+      <SapInspectorPane
+        client={stubClient()}
+        document={{
+          viewKind: "unit",
+          objectType: "CLAS",
+          objectName: "ZCL_ORDER_PROCESSOR",
+          runMode: "A",
+        }}
+        nav={stubNav()}
+        workspaceId="ws-unit-overlay"
+      />,
+    );
+
+    expect(pendingHtml).toContain('data-slot="sap-card-progress-overlay"');
+    expect(pendingHtml).toContain("Запуск ABAP Unit...");
+    expect(pendingHtml).toContain("CLAS ZCL_ORDER_PROCESSOR · режим A");
+    expect(pendingHtml).toContain("Выполнение модульных тестов...");
+    expect(pendingHtml).toContain('data-mode="indeterminate"');
+    expect(pendingHtml).not.toContain('data-slot="sap-skeleton"');
+  });
 });
