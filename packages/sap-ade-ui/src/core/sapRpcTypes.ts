@@ -2006,6 +2006,94 @@ export interface SapTransportsInspectResult {
   readonly warnings?: readonly string[] | undefined;
 }
 
+export type SapNavigationResolveSource = "definition" | "ddic" | "none";
+
+export interface SapNavigationResolveParams {
+  readonly workspaceId?: string | undefined;
+  readonly profileId?: string | undefined;
+  readonly system?: string | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
+  readonly objectType?: string | undefined;
+  readonly objectName?: string | undefined;
+  readonly symbol?: string | undefined;
+  readonly lineText?: string | undefined;
+  readonly preferDdic?: boolean | undefined;
+}
+
+export interface SapNavigationResolveResult {
+  readonly found: boolean;
+  readonly source: SapNavigationResolveSource;
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly targetType?: string | undefined;
+  readonly targetName?: string | undefined;
+  readonly method?: string | undefined;
+  readonly line?: number | undefined;
+  readonly field?: string | undefined;
+  readonly description?: string | undefined;
+  readonly reason?: string | undefined;
+}
+
+export interface SapNavigationTypeMetadataTarget {
+  readonly objectType: "CLASS" | "INTERFACE" | "CLAS" | "INTF" | string;
+  readonly objectName: string;
+}
+
+export interface SapNavigationTypeMetadataParams {
+  readonly workspaceId?: string | undefined;
+  readonly profileId?: string | undefined;
+  readonly system?: string | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
+  readonly targets: readonly SapNavigationTypeMetadataTarget[];
+  readonly includeSource?: boolean | undefined;
+}
+
+export interface SapNavigationTypeMetadataItem {
+  readonly objectType: "CLASS" | "INTERFACE" | string;
+  readonly objectName: string;
+  readonly found: boolean;
+  readonly superclass?: string | undefined;
+  readonly interfaces: readonly string[];
+  readonly source?: string | undefined;
+  readonly error?: string | undefined;
+}
+
+export interface SapNavigationTypeMetadataResult {
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly items: readonly SapNavigationTypeMetadataItem[];
+}
+
+export type SapLockOwnership = "none" | "own_sap_gui" | "foreign";
+
+export interface SapLocksStatusParams {
+  readonly workspaceId?: string | undefined;
+  readonly profileId?: string | undefined;
+  readonly system?: string | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
+  readonly objectType: string;
+  readonly objectName: string;
+}
+
+export interface SapLocksStatusResult {
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly supported: boolean;
+  readonly locked: boolean;
+  readonly ownership: SapLockOwnership;
+  readonly ownLock: boolean;
+  readonly foreignLock: boolean;
+  readonly owner: string | null;
+  readonly transaction?: string | undefined;
+  readonly since?: string | undefined;
+  readonly lockObject?: string | undefined;
+}
+
 export interface SapRpcMethodMap {
   readonly "sap.context": {
     readonly input: SapContextRequest;
@@ -2031,9 +2119,21 @@ export interface SapRpcMethodMap {
     readonly input: SapCreateWorkspaceRequest;
     readonly output: SapCreateWorkspaceResult;
   };
+  readonly "sap.navigation.resolve": {
+    readonly input: SapNavigationResolveParams;
+    readonly output: SapNavigationResolveResult;
+  };
   readonly "sap.navigation.take": {
     readonly input: { readonly workspaceId?: string | undefined };
     readonly output: SapNavigationTakeResult;
+  };
+  readonly "sap.navigation.typeMetadata": {
+    readonly input: SapNavigationTypeMetadataParams;
+    readonly output: SapNavigationTypeMetadataResult;
+  };
+  readonly "sap.locks.status": {
+    readonly input: SapLocksStatusParams;
+    readonly output: SapLocksStatusResult;
   };
 
   readonly "sap.settings": {
@@ -2601,7 +2701,10 @@ export const SAP_RPC_METHODS = [
   "sap.attach",
   "sap.settingsDetach",
   "sap.create",
+  "sap.locks.status",
+  "sap.navigation.resolve",
   "sap.navigation.take",
+  "sap.navigation.typeMetadata",
   "sap.settings",
   "sap.settingsSetAgentMcp",
   "sap.settingsCatalog",

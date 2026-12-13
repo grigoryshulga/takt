@@ -32,6 +32,7 @@ import { SapEnvSwitcher, type SapLandscapeEnvironmentsMap } from "../core/ui/Sap
 import { SapInput } from "../core/ui/SapInput";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
+import { SapNavigationHistoryControls } from "../navigation/SapNavigationHistoryControls";
 
 export const expandContextUnavailableMessage =
   "Полный контекст недоступен: снимок содержит только изменённые фрагменты";
@@ -56,6 +57,12 @@ export type SapDiffCompareBase = "GIT" | "TEST" | "PRD";
 export interface SapDiffToolbarProps {
   readonly onBack?: (() => void) | undefined;
   readonly backLabel?: string | undefined;
+  readonly canNavigateBack?: boolean | undefined;
+  readonly canNavigateForward?: boolean | undefined;
+  readonly onNavigateBack?: (() => void) | undefined;
+  readonly onNavigateForward?: (() => void) | undefined;
+  readonly backHistoryLabel?: string | undefined;
+  readonly forwardHistoryLabel?: string | undefined;
   readonly title: string;
   readonly transport?: string | null | undefined;
   readonly environmentTone: EnvironmentTone;
@@ -198,6 +205,12 @@ export function buildDiffToolbarOverflowItems(input: {
 export function SapDiffToolbar({
   onBack,
   backLabel,
+  canNavigateBack = false,
+  canNavigateForward = false,
+  onNavigateBack,
+  onNavigateForward,
+  backHistoryLabel,
+  forwardHistoryLabel,
   title,
   transport,
   compareBase = "GIT",
@@ -287,6 +300,19 @@ export function SapDiffToolbar({
           className="flex min-w-0 flex-1 items-center gap-1.5"
           data-slot="sap-diff-toolbar-identity"
         >
+          {onNavigateBack && onNavigateForward ? (
+            <>
+              <SapNavigationHistoryControls
+                backLabel={backHistoryLabel}
+                canBack={canNavigateBack}
+                canForward={canNavigateForward}
+                forwardLabel={forwardHistoryLabel}
+                onBack={onNavigateBack}
+                onForward={onNavigateForward}
+              />
+              <span aria-hidden className="h-4 w-px shrink-0 bg-border/70" />
+            </>
+          ) : null}
           {onBack ? (
             <>
               <SapButton className="shrink-0 px-1.5" onClick={onBack} size="xs" variant="ghost">

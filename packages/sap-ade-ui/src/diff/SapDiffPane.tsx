@@ -1156,9 +1156,12 @@ function DiffWorkspace({
       <SapDiffToolbar
         activeHunk={activeBlock}
         activeMatch={boundedActiveMatch}
+        backHistoryLabel={nav.backHistoryLabel}
         backLabel={backLabel}
         busy={provenance.busy || provenance.sourceBusy !== null}
         canExpandContext={canExpandContext}
+        canNavigateBack={Boolean(nav.canNavigateBack)}
+        canNavigateForward={Boolean(nav.canNavigateForward)}
         canOpenSource={Boolean(parsed.identity && parsed.document.path)}
         canRefresh={canRefresh}
         canToggleSidebar={hasMultipleFiles}
@@ -1170,6 +1173,7 @@ function DiffWorkspace({
         expandContext={effectiveExpandContext}
         fileCount={matchingFiles.length}
         findOpen={findOpen}
+        forwardHistoryLabel={nav.forwardHistoryLabel}
         hunkCount={hunkTargets.length}
         layout={effectiveLayout}
         lineNumbers={lineNumbers}
@@ -1189,6 +1193,8 @@ function DiffWorkspace({
         onInsertCommentsToComposer={handleInsertCommentsToComposer}
         onLayoutChange={setLayout}
         onLineNumbersChange={setLineNumbers}
+        onNavigateBack={nav.navigateHistoryBack}
+        onNavigateForward={nav.navigateHistoryForward}
         onNextHunk={() => goToBlock(Math.min(activeBlock + 1, hunkTargets.length - 1))}
         onNextMatch={goToNextMatch}
         onOpenSource={provenance.openSource}
@@ -1313,6 +1319,7 @@ function DiffWorkspace({
           activeDraftAnchor={activeDraftAnchor}
           activeHunkTarget={activeHunkTarget}
           activeMatchIndex={boundedActiveMatch}
+          client={client}
           comments={comments}
           enableComments={requiredPaths.length > 0}
           expandContext={effectiveExpandContext}
@@ -1321,16 +1328,20 @@ function DiffWorkspace({
           hunkNavNonce={hunkNavNonce}
           layout={effectiveLayout}
           lineNumbers={lineNumbers}
+          nav={nav}
           onCancelDraft={() => setActiveDraftAnchor(null)}
           onDeleteComment={handleDeleteComment}
           onRendered={provenance.markRendered}
           onSaveComment={handleSaveComment}
           onStartComment={setActiveDraftAnchor}
           onUpdateComment={handleUpdateComment}
+          originTitle={title}
           query={query}
           requiredPaths={requiredPaths}
           reviewDetails={parsed.document.reviewDetails}
           searchMatches={searchMatches}
+          targetEnv={compareBase === "GIT" ? "DEV" : compareBase}
+          workspaceId={workspaceId}
           wrap={wrap}
         />
       </div>

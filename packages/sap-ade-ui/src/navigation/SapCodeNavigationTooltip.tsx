@@ -1,0 +1,71 @@
+import { SapBadge } from "../core/ui/SapBadge";
+import type { SapCodeNavigationPreview } from "./codeNavigation";
+
+export interface SapCodeNavigationAnchorRect {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface SapCodeNavigationTooltipProps {
+  readonly preview: SapCodeNavigationPreview | null;
+  readonly anchorRect: SapCodeNavigationAnchorRect | null;
+  readonly showHighlightBox?: boolean | undefined;
+}
+
+export function SapCodeNavigationTooltip({
+  preview,
+  anchorRect,
+  showHighlightBox = true,
+}: SapCodeNavigationTooltipProps) {
+  if (!preview || !anchorRect) return null;
+
+  const viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1280;
+  const viewportHeight = typeof window !== "undefined" ? window.innerHeight : 800;
+  const estimatedWidth = 300;
+  const left = Math.max(8, Math.min(anchorRect.left, viewportWidth - estimatedWidth - 8));
+  const preferBelowTop = anchorRect.top + anchorRect.height + 6;
+  const top =
+    preferBelowTop + 62 > viewportHeight ? Math.max(8, anchorRect.top - 58) : preferBelowTop;
+
+  return (
+    <>
+      {showHighlightBox ? (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none fixed z-40 rounded-[3px] border border-[var(--sap-obj-clas)] bg-[var(--sap-obj-clas-surface)]/55"
+          data-slot="sap-code-nav-token-pill"
+          style={{
+            left: `${Math.max(0, anchorRect.left - 3)}px`,
+            top: `${Math.max(0, anchorRect.top - 1)}px`,
+            width: `${Math.max(8, anchorRect.width + 6)}px`,
+            height: `${Math.max(14, anchorRect.height + 2)}px`,
+          }}
+        />
+      ) : null}
+      <div
+        className="pointer-events-none fixed z-50 max-w-[340px] rounded-lg border border-border bg-popover px-2.5 py-1.5 text-popover-foreground shadow-md"
+        data-slot="sap-code-nav-tooltip"
+        role="tooltip"
+        style={{ left: `${left}px`, top: `${top}px` }}
+      >
+        <div className="flex min-w-0 items-center gap-1.5">
+          <SapBadge
+            className="shrink-0 font-mono text-3xs uppercase tracking-tight"
+            size="sm"
+            variant="outline"
+          >
+            {preview.badge}
+          </SapBadge>
+          <span className="min-w-0 truncate font-medium font-mono text-2xs text-foreground">
+            {preview.title}
+          </span>
+        </div>
+        <div className="mt-0.5 truncate font-sans text-3xs text-muted-foreground">
+          {preview.subtitle}
+        </div>
+      </div>
+    </>
+  );
+}

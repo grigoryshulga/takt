@@ -21,6 +21,7 @@
     "test": "vp test run --config ./vitest.config.ts"
   },
   "dependencies": {
+    "@abaplint/core": "^2.120.145",
     "@base-ui/react": "^1.9.0",
     "@pierre/diffs": "catalog:",
     "class-variance-authority": "^0.7.1",

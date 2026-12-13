@@ -21,6 +21,8 @@ import { SapEnvSwitcher, useLandscapeEnvironments } from "../core/ui/SapEnvSwitc
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
+import { describeInspectorView } from "../core/sapViews";
+import { SapNavigationHistoryControls } from "../navigation/SapNavigationHistoryControls";
 import { AbapUnitPane } from "./AbapUnitPane";
 import { ClassOverviewPane } from "./ClassOverviewPane";
 import { FmDiagnosticsPane } from "./FmDiagnosticsPane";
@@ -291,6 +293,8 @@ function InspectorSession({
 
   const classView = document.viewKind === "class";
   const isClassLike = objectType === "CLAS" || objectType === "INTF";
+  const viewKey = describeInspectorView(document)?.viewKey;
+  const showHistoryControls = Boolean(nav.navigateHistoryBack && nav.navigateHistoryForward);
 
   return (
     <div
@@ -305,6 +309,20 @@ function InspectorSession({
         data-surface-subheader
       >
         <div className="flex shrink-0 items-center gap-1.5">
+          {showHistoryControls ? (
+            <>
+              <SapNavigationHistoryControls
+                backLabel={nav.backHistoryLabel}
+                canBack={Boolean(nav.canNavigateBack)}
+                canForward={Boolean(nav.canNavigateForward)}
+                forwardLabel={nav.forwardHistoryLabel}
+                onBack={() => nav.navigateHistoryBack?.()}
+                onForward={() => nav.navigateHistoryForward?.()}
+                showShortcutHint
+              />
+              <span aria-hidden className="h-4 w-px shrink-0 bg-border/70" />
+            </>
+          ) : null}
           <SapObjectIcon type={objectType} />
           <SapBadge size="sm" variant="outline">
             {objectType}
@@ -406,13 +424,15 @@ function InspectorSession({
           <ClassOverviewPane
             client={client}
             document={document}
-            key={`${workspaceId}:${objectType}:${objectName}:${document.profileId ?? ""}:${targetEnv}`}
+            key={`${workspaceId}:${objectType}:${objectName}:${document.profileId ?? ""}:${targetEnv}:${document.initialMethod ?? ""}:${document.highlightLine ?? ""}`}
+            nav={nav}
             onNavigateObject={navigateObject}
             onOpenSource={(target) => void openSource(target)}
             onOpenUnit={openUnit}
             onSendToChat={(text) => nav.insertChatReference(text)}
             reloadToken={reloadToken}
             targetEnv={targetEnv}
+            viewKey={viewKey}
             workspaceId={workspaceId}
           />
         ) : document.viewKind === "whereUsed" ? (

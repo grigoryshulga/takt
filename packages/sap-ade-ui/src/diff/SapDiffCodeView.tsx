@@ -2,9 +2,21 @@ import type { DiffLineAnnotation, FileDiffMetadata, SelectedLineRange } from "@p
 import { FileDiff, type FileDiffOptions, type FileDiffProps } from "@pierre/diffs/react";
 import { CheckIcon, PencilIcon, Trash2Icon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { AbaplintClient } from "../abaplint/abaplintClient";
+import type { AbaplintVirtualFile } from "../abaplint/abaplintTypes";
+import type { SapLaneNavigation } from "../core/laneContracts";
+import type { SapEnvironment } from "../core/models";
+import type { SapApiClient } from "../core/sapApiClient";
+import { useSapStore } from "../core/sapStore";
 import { useSapCodeThemes } from "../core/SapCodeThemeContext";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { cn } from "../core/ui/cn";
+import { SapCodeNavigationTooltip } from "../navigation/SapCodeNavigationTooltip";
+import {
+  PIERRE_CODE_NAV_UNSAFE_CSS,
+  usePierreCodeNavigation,
+  type PierreNavigableFileContext,
+} from "../navigation/usePierreCodeNavigation";
 import {
   buildDiffCommentAnchor,
   formatDiffCommentLineLabel,
@@ -50,6 +62,7 @@ const diffUnsafeCss = `
 [data-sap-active-hunk] {
   box-shadow: inset 3px 0 0 var(--ring, #69b1ff);
 }
+${PIERRE_CODE_NAV_UNSAFE_CSS}
 `;
 
 export interface SapDiffAnnotationMetadata {
@@ -77,7 +90,7 @@ export function buildDiffFileOptions(input: {
   readonly canExpandFile: boolean;
   readonly expandContext: boolean;
   readonly path: string;
-  readonly onRenderedPath: (path: string) => void;
+  readonly onRenderedPath: (path: string, node?: HTMLElement | null) => void;
   readonly enableComments?: boolean | undefined;
   readonly onSelectRange?: ((range: SelectedLineRange | null) => void) | undefined;
 }): FileDiffOptions<SapDiffAnnotationMetadata, undefined> {
@@ -94,8 +107,8 @@ export function buildDiffFileOptions(input: {
           onLineSelectionEnd: onSelectRange,
         }
       : {}),
-    onPostRender: (_node, _instance, phase) => {
-      if (phase !== "unmount") input.onRenderedPath(input.path);
+    onPostRender: (node, _instance, phase) => {
+      if (phase !== "unmount") input.onRenderedPath(input.path, node as HTMLElement | null);
     },
   };
 }
@@ -171,6 +184,12 @@ export interface SapDiffCodeViewProps {
   readonly onUpdateComment?: ((id: string, text: string) => void) | undefined;
   readonly onDeleteComment?: ((id: string) => void) | undefined;
   readonly onRendered: () => void;
+  readonly workspaceId?: string | undefined;
+  readonly client?: SapApiClient | undefined;
+  readonly nav?: SapLaneNavigation | undefined;
+  readonly abaplintClient?: AbaplintClient | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
+  readonly originTitle?: string | undefined;
   readonly className?: string | undefined;
   readonly FileDiffComponent?: typeof FileDiff | undefined;
 }
@@ -333,7 +352,7 @@ interface DiffRowProps {
   readonly onSaveComment?: ((anchor: SapDiffCommentAnchor, text: string) => void) | undefined;
   readonly onUpdateComment?: ((id: string, text: string) => void) | undefined;
   readonly onDeleteComment?: ((id: string) => void) | undefined;
-  readonly onRenderedPath: (path: string) => void;
+  readonly onRenderedPath: (path: string, node?: HTMLElement | null) => void;
   readonly FileDiffComponent: typeof FileDiff;
 }
 
@@ -540,6 +559,12 @@ export function SapDiffCodeView({
   onUpdateComment,
   onDeleteComment,
   onRendered,
+  workspaceId,
+  client,
+  nav,
+  abaplintClient,
+  targetEnv = "DEV",
+  originTitle,
   className,
   FileDiffComponent = FileDiff,
 }: SapDiffCodeViewProps) {
@@ -590,16 +615,94 @@ export function SapDiffCodeView({
     };
   }, [onRendered, requiredPaths, tracker]);
 
+  const virtualFiles = useMemo<readonly AbaplintVirtualFile[]>(() => {
+    const out: AbaplintVirtualFile[] = [];
+    for (const entry of files) {
+      const lines =
+        entry.fileDiff.additionLines.length > 0
+          ? entry.fileDiff.additionLines
+          : entry.fileDiff.deletionLines;
+      if (lines.length === 0) continue;
+      out.push({
+        filename: entry.path,
+        content: lines.join("\n"),
+        objectType: entry.object?.type,
+        objectName: entry.object?.name,
+        relativePath: entry.path,
+      });
+    }
+    return out;
+  }, [files]);
+
+  const resolveFileForNode = useCallback(
+    (node: Node | null): PierreNavigableFileContext | null => {
+      const element =
+        node instanceof Element ? node : node instanceof Node ? node.parentElement : null;
+      const section = element?.closest?.("section[id^='sap-diff-file-']") ?? null;
+      const rawIndex = section ? Number(section.id.replace("sap-diff-file-", "")) : 0;
+      const entry =
+        (Number.isInteger(rawIndex) && rawIndex >= 0 ? files[rawIndex] : undefined) ?? files[0];
+      if (!entry) return null;
+      return {
+        filename: entry.path,
+        objectType: entry.object?.type,
+        objectName: entry.object?.name,
+        method: entry.block,
+        relativePath: entry.path,
+        lines: entry.fileDiff.additionLines,
+        deletionLines: entry.fileDiff.deletionLines,
+      };
+    },
+    [files],
+  );
+
+  const diffOriginEntry = useMemo(
+    () => ({
+      kind: "diff" as const,
+      objectType: files[0]?.object?.type,
+      objectName: files[0]?.object?.name,
+      targetEnv,
+      label: originTitle || files[0]?.object?.name || "Diff SAP",
+    }),
+    [files, originTitle, targetEnv],
+  );
+
+  const codeNav = usePierreCodeNavigation({
+    enabled: Boolean(workspaceId && client && nav && files.length > 0),
+    workspaceId,
+    apiClient: client,
+    nav,
+    abaplintClient,
+    files: virtualFiles,
+    targetEnv,
+    inDiff: true,
+    originEntry: diffOriginEntry,
+    containerRef,
+    resolveFileForNode,
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores saved scroll offset when stepping Back/Forward into the diff viewer
+  useEffect(() => {
+    if (!workspaceId || !containerRef.current || files.length === 0) return;
+    const scrollTop = useSapStore.getState().consumePendingNavigationScroll(workspaceId);
+    if (scrollTop !== null) {
+      containerRef.current.scrollTop = scrollTop;
+    }
+  }, [files.length, workspaceId]);
+
   const handleRenderedPath = useCallback(
-    (path: string) => {
+    (path: string, node?: HTMLElement | null) => {
+      if (node) {
+        codeNav.attachShadowRoot(node);
+      }
       const container = containerRef.current;
       if (container) {
-        const nav = navStateRef.current;
-        if (nav.query.trim() && nav.searchMatches.length > 0) {
-          applyDiffSearchHighlights(container, nav.searchMatches, nav.activeMatchIndex);
+        const navState = navStateRef.current;
+        if (navState.query.trim() && navState.searchMatches.length > 0) {
+          applyDiffSearchHighlights(container, navState.searchMatches, navState.activeMatchIndex);
         }
-        if (nav.hunkNavNonce > 0 && nav.activeHunkTarget) {
-          scrollToDiffHunk(container, nav.activeHunkTarget);
+        if (navState.hunkNavNonce > 0 && navState.activeHunkTarget) {
+          scrollToDiffHunk(container, navState.activeHunkTarget);
         }
       }
       if (notifiedRef.current) return;
@@ -608,7 +711,7 @@ export function SapDiffCodeView({
         onRendered();
       }
     },
-    [onRendered],
+    [codeNav, onRendered],
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronizes imperative CSS highlights and scroll position inside @pierre/diffs shadow roots
@@ -651,8 +754,20 @@ export function SapDiffCodeView({
     <div
       className={cn("flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-2", className)}
       data-slot="sap-diff-code-view"
+      onScroll={(event) => {
+        nav?.updateNavigationScroll?.(event.currentTarget.scrollTop);
+      }}
       ref={containerRef}
     >
+      {codeNav.statusMessage ? (
+        <div
+          className="shrink-0 rounded-md border border-border/60 bg-muted/40 px-2.5 py-1 text-2xs text-muted-foreground"
+          data-slot="sap-code-nav-status"
+          role="status"
+        >
+          {codeNav.statusMessage}
+        </div>
+      ) : null}
       {requiredPaths.length === 0 ? (
         <div className="min-w-0 shrink-0 rounded-lg border border-border/60 bg-code p-3">
           {reviewDetails ? (
@@ -685,6 +800,10 @@ export function SapDiffCodeView({
           />
         ))
       )}
+      <SapCodeNavigationTooltip
+        anchorRect={codeNav.hoverTarget?.anchorRect ?? null}
+        preview={codeNav.hoverTarget?.preview ?? null}
+      />
     </div>
   );
 }

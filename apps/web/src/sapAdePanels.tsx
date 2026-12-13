@@ -9,13 +9,20 @@ import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contrac
 import {
   createSapContextSynchronizer,
   deriveSapUiModelContext,
+  parseSapViewKey,
   parseSapViewSurfaceId,
+  restoreSapNavigationEntry,
   SapBadgeIndicator,
   SapCodeThemeProvider,
   SapRightPanel,
   SapSettingsPage,
   SapTransportThreadDialog,
   SapViewSurfacePane,
+  selectCanNavigateBack,
+  selectCanNavigateForward,
+  selectNextNavigationLabel,
+  selectPreviousNavigationLabel,
+  useNavigationHistoryShortcuts,
   useSapClient,
   useSapStore,
   type Collision,
@@ -26,6 +33,7 @@ import {
   type SapCollisionThreadTarget,
   type SapConnectionConfig,
   type SapLaneNavigation,
+  type SapNavigationEntry,
   type SapTransportThreadCreatedResult,
   type SapViewDescriptor,
 } from "@sap-ade/ui";
@@ -318,7 +326,7 @@ function collisionPathBasename(value: string): string {
   return slash >= 0 ? normalized.slice(slash + 1) : normalized;
 }
 
-export function resolveCollisionThreadFromShells(
+function resolveCollisionThreadFromShells(
   collision: Collision,
   environmentId: EnvironmentId,
   currentThreadId: string,
@@ -557,6 +565,109 @@ function SapViewPanelBody(props: {
       slice?.workspace || slice?.attachable || slice?.loadingContext || slice?.contextError,
     );
   });
+  const canNavigateBack = useSapStore((state) => selectCanNavigateBack(state, workspaceId));
+  const canNavigateForward = useSapStore((state) => selectCanNavigateForward(state, workspaceId));
+  const backHistoryLabel = useSapStore((state) =>
+    selectPreviousNavigationLabel(state, workspaceId),
+  );
+  const forwardHistoryLabel = useSapStore((state) => selectNextNavigationLabel(state, workspaceId));
+
+  const openFileWithLine = props.onOpenFile;
+
+  const restoreHistoryEntry = (entry: SapNavigationEntry | null) => {
+    if (!entry || !workspaceId) return;
+    const store = useSapStore.getState();
+    bindSapWorkspaceThread(workspaceId, threadRef);
+    restoreSapNavigationEntry(entry, {
+      openLocalFile: (relativePath, line) => {
+        openFileWithLine(relativePath, line);
+        if (line !== undefined) {
+          useRightPanelStore.getState().openFile(threadRef, relativePath, line);
+        }
+      },
+      openDiffSurface: () => {
+        store.setSurface(workspaceId, "diff");
+        useRightPanelStore.getState().open(threadRef, "sap");
+      },
+      openViewByKey: (viewKey, opts) => {
+        const parsed = parseSapViewKey(viewKey);
+        if (parsed?.kind === "class") {
+          store.openInspector(workspaceId, {
+            viewKind: "class",
+            objectType: parsed.objectType,
+            objectName: parsed.objectName,
+            ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+            ...(opts?.method ? { initialMethod: opts.method } : {}),
+            ...(opts?.line !== undefined ? { highlightLine: opts.line } : {}),
+            ...(opts?.scrollTop !== undefined ? { scrollTop: opts.scrollTop } : {}),
+          });
+          return;
+        }
+        if (parsed?.kind === "fm") {
+          store.openInspector(workspaceId, {
+            viewKind: "fm",
+            objectType: "FUNC",
+            objectName: parsed.functionName,
+            functionName: parsed.functionName,
+            ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+            ...(opts?.line !== undefined ? { highlightLine: opts.line } : {}),
+            ...(opts?.scrollTop !== undefined ? { scrollTop: opts.scrollTop } : {}),
+          });
+          return;
+        }
+        if (parsed?.kind === "table") {
+          store.openTable(workspaceId, {
+            tableName: parsed.tableName,
+            ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+          });
+          return;
+        }
+        if (parsed?.kind === "history") {
+          store.setHistoryTarget(
+            workspaceId,
+            { type: parsed.objectType, name: parsed.objectName },
+            parsed.profileId,
+          );
+        }
+      },
+      openObjectDefinition: (target) => {
+        const upper = target.type.trim().toUpperCase();
+        if (upper === "CLAS" || upper === "CLASS" || upper === "INTF" || upper === "INTERFACE") {
+          store.openInspector(workspaceId, {
+            viewKind: "class",
+            objectType: upper === "INTERFACE" ? "INTF" : upper === "CLASS" ? "CLAS" : upper,
+            objectName: target.name,
+            ...(target.method ? { initialMethod: target.method } : {}),
+            ...(target.line !== undefined ? { highlightLine: target.line } : {}),
+            ...(target.scrollTop !== undefined ? { scrollTop: target.scrollTop } : {}),
+          });
+          return;
+        }
+        store.navigateRepository(workspaceId, {
+          inspectObject: { type: upper, name: target.name },
+        });
+        useRightPanelStore.getState().open(threadRef, "sap");
+      },
+    });
+  };
+
+  const handleHistoryBack = () => {
+    if (!workspaceId) return;
+    restoreHistoryEntry(useSapStore.getState().navigateHistoryBack(workspaceId));
+  };
+
+  const handleHistoryForward = () => {
+    if (!workspaceId) return;
+    restoreHistoryEntry(useSapStore.getState().navigateHistoryForward(workspaceId));
+  };
+
+  useNavigationHistoryShortcuts({
+    enabled: Boolean(props.visible && workspaceId),
+    canBack: canNavigateBack,
+    canForward: canNavigateForward,
+    onBack: handleHistoryBack,
+    onForward: handleHistoryForward,
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hydrates workspace profile context when a sap-view tab mounts without the main SAP tab
   useEffect(() => {
@@ -593,6 +704,20 @@ function SapViewPanelBody(props: {
       if (props.descriptor.kind === "table") {
         props.onCloseSurface();
       }
+    },
+    navigateHistoryBack: handleHistoryBack,
+    navigateHistoryForward: handleHistoryForward,
+    canNavigateBack,
+    canNavigateForward,
+    backHistoryLabel: backHistoryLabel ?? undefined,
+    forwardHistoryLabel: forwardHistoryLabel ?? undefined,
+    recordNavigationEntry(entry) {
+      if (!workspaceId) return;
+      useSapStore.getState().pushNavigationHistory(workspaceId, entry);
+    },
+    updateNavigationScroll(scrollTop) {
+      if (!workspaceId) return;
+      useSapStore.getState().updateNavigationScroll(workspaceId, scrollTop);
     },
     openHistory(target) {
       if (!workspaceId) return;
