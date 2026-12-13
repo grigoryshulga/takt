@@ -343,6 +343,11 @@ export function usePierreCodeNavigation({
   const navAbortRef = useRef<AbortController | null>(null);
   const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const modActiveRef = useRef(false);
+  const syncedFilesRef = useRef<readonly AbaplintVirtualFile[] | null>(null);
+  const syncInFlightRef = useRef<{
+    readonly files: readonly AbaplintVirtualFile[];
+    readonly promise: Promise<void>;
+  } | null>(null);
 
   const latestPropsRef = useRef({
     enabled,
@@ -350,6 +355,7 @@ export function usePierreCodeNavigation({
     apiClient,
     nav,
     abaplintClient,
+    files,
     targetEnv,
     profileId,
     inDiff,
@@ -366,6 +372,7 @@ export function usePierreCodeNavigation({
       apiClient,
       nav,
       abaplintClient,
+      files,
       targetEnv,
       profileId,
       inDiff,
@@ -377,6 +384,7 @@ export function usePierreCodeNavigation({
     abaplintClient,
     apiClient,
     enabled,
+    files,
     inDiff,
     nav,
     onJumpToLine,
@@ -387,13 +395,31 @@ export function usePierreCodeNavigation({
     workspaceId,
   ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- incrementally syncs active ABAP files into the abaplint Web Worker by contentHash
-  useEffect(() => {
-    if (!enabled || files.length === 0) return;
-    void abaplintClient.syncFiles(files, { replaceAll: false }).catch(() => {
-      // Non-fatal: server-side sap.navigation.resolve remains available.
-    });
-  }, [abaplintClient, enabled, files]);
+  const ensureFilesSynced = useCallback(async (signal?: AbortSignal): Promise<void> => {
+    const current = latestPropsRef.current;
+    if (!current.enabled || current.files.length === 0) return;
+    if (syncedFilesRef.current === current.files) return;
+    if (syncInFlightRef.current && syncInFlightRef.current.files === current.files) {
+      await syncInFlightRef.current.promise;
+      return;
+    }
+    const targetFiles = current.files;
+    const promise = current.abaplintClient
+      .syncFiles(targetFiles, { replaceAll: false, signal })
+      .then(() => {
+        syncedFilesRef.current = targetFiles;
+      })
+      .catch(() => {
+        // Non-fatal: server-side sap.navigation.resolve remains available.
+      })
+      .finally(() => {
+        if (syncInFlightRef.current?.promise === promise) {
+          syncInFlightRef.current = null;
+        }
+      });
+    syncInFlightRef.current = { files: targetFiles, promise };
+    await promise;
+  }, []);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- highlights and scrolls to requested target line inside @pierre/diffs shadow roots
   useEffect(() => {
@@ -453,6 +479,8 @@ export function usePierreCodeNavigation({
       navAbortRef.current = controller;
       setResolving(true);
       try {
+        await ensureFilesSynced(controller.signal);
+        if (controller.signal.aborted) return false;
         const action = await resolveHybridCodeNavigation({
           filename: target.file.filename,
           line: target.line,
@@ -513,7 +541,7 @@ export function usePierreCodeNavigation({
         }
       }
     },
-    [containerRef, showTransientStatus],
+    [containerRef, ensureFilesSynced, showTransientStatus],
   );
 
   const navigateActiveToken = useCallback(async (): Promise<boolean> => {
@@ -617,24 +645,30 @@ export function usePierreCodeNavigation({
           previewAbortRef.current?.abort();
           const controller = new AbortController();
           previewAbortRef.current = controller;
-          void resolveHybridCodeNavigation({
-            filename: file.filename,
-            line: lineNumber,
-            lineText,
-            token,
-            abaplintClient: current.abaplintClient,
-            apiClient: current.apiClient,
-            workspaceId: current.workspaceId,
-            profileId: current.profileId,
-            targetEnv: current.targetEnv,
-            objectType: file.objectType,
-            objectName: file.objectName,
-            inDiff: current.inDiff,
-            signal: controller.signal,
-            previewOnly: true,
-          })
+          void ensureFilesSynced(controller.signal)
+            .then(() => {
+              if (controller.signal.aborted || hoverKeyRef.current !== key) {
+                return null;
+              }
+              return resolveHybridCodeNavigation({
+                filename: file.filename,
+                line: lineNumber,
+                lineText,
+                token,
+                abaplintClient: current.abaplintClient,
+                apiClient: current.apiClient,
+                workspaceId: current.workspaceId,
+                profileId: current.profileId,
+                targetEnv: current.targetEnv,
+                objectType: file.objectType,
+                objectName: file.objectName,
+                inDiff: current.inDiff,
+                signal: controller.signal,
+                previewOnly: true,
+              });
+            })
             .then((resolved) => {
-              if (controller.signal.aborted || hoverKeyRef.current !== key) return;
+              if (!resolved || controller.signal.aborted || hoverKeyRef.current !== key) return;
               if (resolved.kind !== "notFound") {
                 setHoverTarget((prev) =>
                   prev &&
@@ -654,7 +688,7 @@ export function usePierreCodeNavigation({
 
       return candidate;
     },
-    [],
+    [ensureFilesSynced],
   );
 
   const attachRoot = useCallback(
