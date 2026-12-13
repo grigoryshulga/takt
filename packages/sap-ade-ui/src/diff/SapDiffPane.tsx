@@ -28,6 +28,7 @@ import {
   type DiffSnapshotPayload,
   type Plan,
   type RecoveryReview,
+  type SapEnvironment,
   type TargetProfile,
 } from "../core/models";
 import { loadDiffSnapshotPayload } from "../core/sapApiClient";
@@ -42,6 +43,11 @@ import { downloadTextFile } from "../core/ui/fileActions";
 import { ReconciliationModal } from "../worktree/ReconciliationModal";
 import { formatResumeBatchStatus } from "../worktree/reconciliationModel";
 import { isUnitObject } from "../worktree/worktreeHelpers";
+import {
+  CrossEnvCompareButton,
+  CrossEnvDiffModal,
+  isCrossEnvComparableObjectType,
+} from "./CrossEnvDiffPane";
 import { SapDiffApprovalBar } from "./SapDiffApprovalBar";
 import { SapDiffCodeView } from "./SapDiffCodeView";
 import { SapDiffFileSidebar } from "./SapDiffFileSidebar";
@@ -306,6 +312,7 @@ function DiffWorkspace({
   const [compareParsed, setCompareParsed] = useState<ParsedDiffPayload | null>(null);
   const [compareBusy, setCompareBusy] = useState(false);
   const [compareError, setCompareError] = useState("");
+  const [crossEnvTarget, setCrossEnvTarget] = useState<SapEnvironment | null>(null);
   const [wrap, setWrap] = useState(false);
   const [lineNumbers, setLineNumbers] = useState(true);
   const [expandContext, setExpandContext] = useState(false);
@@ -1230,16 +1237,40 @@ function DiffWorkspace({
             <span className="text-diff-deletion-foreground">{`-${totals.deleted}`}</span>
             <span className="text-muted-foreground">{`· ${formatEnvLabel(compareBase)} / + DEV`}</span>
           </span>
-          <span className="text-muted-foreground">
-            {compareBusy ? "Загружаем сравнение…" : "Только просмотр"}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-muted-foreground">
+              {compareBusy ? "Загружаем сравнение…" : "Только просмотр"}
+            </span>
+            {primaryTarget && isCrossEnvComparableObjectType(primaryTarget.type) ? (
+              <CrossEnvCompareButton
+                environments={landscapeEnvs}
+                onSelectTargetEnv={setCrossEnvTarget}
+                sourceEnv="DEV"
+              />
+            ) : null}
+          </div>
         </div>
       ) : !parsed.approval ? (
         <div
-          className="shrink-0 border-border/60 border-b bg-muted/30 px-3 py-1 text-2xs text-muted-foreground"
+          className="flex shrink-0 items-center justify-between gap-2 border-border/60 border-b bg-muted/30 px-3 py-1 text-2xs text-muted-foreground"
           role="status"
         >
-          Только просмотр
+          <span>Только просмотр</span>
+          {primaryTarget && isCrossEnvComparableObjectType(primaryTarget.type) ? (
+            <CrossEnvCompareButton
+              environments={landscapeEnvs}
+              onSelectTargetEnv={setCrossEnvTarget}
+              sourceEnv="DEV"
+            />
+          ) : null}
+        </div>
+      ) : primaryTarget && isCrossEnvComparableObjectType(primaryTarget.type) ? (
+        <div className="flex shrink-0 items-center justify-end border-border/60 border-b bg-muted/20 px-3 py-1">
+          <CrossEnvCompareButton
+            environments={landscapeEnvs}
+            onSelectTargetEnv={setCrossEnvTarget}
+            sourceEnv="DEV"
+          />
         </div>
       ) : null}
 
@@ -1379,6 +1410,23 @@ function DiffWorkspace({
           status={provenance.status}
           uncertain={provenance.uncertain}
           unitBusy={postActionBusy === "unit"}
+        />
+      ) : null}
+
+      {primaryTarget && isCrossEnvComparableObjectType(primaryTarget.type) ? (
+        <CrossEnvDiffModal
+          client={client}
+          environments={landscapeEnvs}
+          initialSourceEnv="DEV"
+          initialTargetEnv={crossEnvTarget ?? "TEST"}
+          nav={nav}
+          objectName={primaryTarget.name}
+          objectType={primaryTarget.type}
+          onOpenChange={(open) => {
+            if (!open) setCrossEnvTarget(null);
+          }}
+          open={crossEnvTarget !== null}
+          workspaceId={workspaceId}
         />
       ) : null}
 

@@ -56,8 +56,31 @@ export {
   type UseNavigationHistoryShortcutsOptions,
 } from "./navigationHistory";
 export {
+  buildHoverDecodeCacheKey,
+  buildRichHoverCard,
+  createHoverDecodeCache,
+  decodeAbapHoverTarget,
+  defaultHoverDecodeCache,
+  detectHoverDecodeTarget,
+  findLocalDeclarationFallback,
+  formatHoverLanguageLabel,
+  formatMessageTypeLabel,
+  hoverDecodeResultToCard,
+  parseAbapSignatureParameters,
+  type AbapSignatureDirection,
+  type AbapSignatureParameter,
+  type BuildRichHoverCardInput,
+  type DecodeAbapHoverInput,
+  type HoverDecodeCache,
+  type HoverDecodeFileContext,
+  type HoverDecodeTarget,
+  type LocalDeclarationFallback,
+  type SapRichHoverCard,
+} from "./hoverDecode";
+export {
   SapCodeNavigationTooltip,
   type SapCodeNavigationAnchorRect,
+  type SapCodeNavigationTooltipPreview,
   type SapCodeNavigationTooltipProps,
 } from "./SapCodeNavigationTooltip";
 export {

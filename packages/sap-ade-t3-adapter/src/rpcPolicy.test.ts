@@ -14,15 +14,15 @@ import {
 } from "./rpcPolicy.ts";
 
 describe("SAP ADE RPC policy", () => {
-  it("covers exactly the 134 seam RPCs", () => {
-    expect(SAP_ADE_RPC_METHODS).toHaveLength(134);
-    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(134);
+  it("covers exactly the 136 seam RPCs", () => {
+    expect(SAP_ADE_RPC_METHODS).toHaveLength(136);
+    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(136);
   });
 
   it("splits the allowlist from the mutations with no overlap", () => {
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(57);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(59);
     expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(77);
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(134);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(136);
     for (const method of SAP_ADE_READ_ONLY_RPC_METHODS) {
       expect(SAP_ADE_OPERATE_RPC_METHODS.has(method)).toBe(false);
       expect(isSapAdeRpcMethod(method)).toBe(true);
@@ -118,12 +118,14 @@ describe("SAP ADE RPC policy", () => {
     }
   });
 
-  it("classifies v1.2.0 navigation and lock status RPCs as read-only and non-stateful", () => {
+  it("classifies v1.2.0 navigation, lock status, cross-env diff, and hover decode RPCs as read-only and non-stateful", () => {
     const policy = createStaticSapAdeRpcPolicy();
     for (const method of [
       "sap.navigation.resolve",
       "sap.navigation.typeMetadata",
       "sap.locks.status",
+      "sap.compare.envs",
+      "sap.hover.decode",
     ]) {
       expect(isSapAdeRpcMethod(method)).toBe(true);
       expect(classifySapAdeRpc(method)).toBe("read-only");
@@ -145,7 +147,7 @@ describe("SAP ADE RPC policy", () => {
     expect(policy.isStateful("sap.package.change")).toBe(false);
   });
 
-  it("rejects methods outside the 134 including removed sap.taskClose.*", () => {
+  it("rejects methods outside the 136 including removed sap.taskClose.*", () => {
     expect(classifySapAdeRpc("sap.deleteEverything")).toBe("unknown");
     expect(classifySapAdeRpc("sap.taskClose.prepare")).toBe("unknown");
     expect(classifySapAdeRpc("sap.taskClose.confirm")).toBe("unknown");

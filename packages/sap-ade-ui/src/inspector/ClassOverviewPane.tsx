@@ -54,6 +54,7 @@ import { SapTabs, type SapTabItem } from "../core/ui/SapTabs";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { cn } from "../core/ui/cn";
 import { copyToClipboard } from "../core/ui/fileActions";
+import { CrossEnvCompareButton, CrossEnvDiffModal } from "../diff/CrossEnvDiffPane";
 import { normalizeAbapUnitResult } from "./AbapUnitPane";
 import { ClassMemberTable } from "./ClassMemberTable";
 import { MethodSourcePreview } from "./MethodSourcePreview";
@@ -356,6 +357,7 @@ function ClassOverviewBody({
   const [selectedRelationName, setSelectedRelationName] = useState("");
   const [copiedSignature, setCopiedSignature] = useState(false);
   const [methodSource, setMethodSource] = useState<MethodSourceState>({ status: "idle" });
+  const [crossEnvTarget, setCrossEnvTarget] = useState<SapEnvironment | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const methodSourceControllerRef = useRef<MethodSourceController | null>(null);
@@ -822,6 +824,7 @@ function ClassOverviewBody({
                 ) : null}
               </SapButton>
             ) : null}
+            <CrossEnvCompareButton onSelectTargetEnv={setCrossEnvTarget} sourceEnv={targetEnv} />
             {onSendToChat ? (
               <SapTooltip label="Вставить ссылку на объект в чат">
                 <SapButton
@@ -1531,6 +1534,21 @@ function ClassOverviewBody({
           </div>
         </div>
       )}
+
+      <CrossEnvDiffModal
+        client={client}
+        initialSourceEnv={targetEnv}
+        initialTargetEnv={crossEnvTarget ?? (targetEnv === "DEV" ? "TEST" : "DEV")}
+        nav={nav}
+        objectName={objectName}
+        objectType={objectType}
+        onOpenChange={(open) => {
+          if (!open) setCrossEnvTarget(null);
+        }}
+        open={crossEnvTarget !== null}
+        profileId={document.profileId}
+        workspaceId={workspaceId}
+      />
     </div>
   );
 }
