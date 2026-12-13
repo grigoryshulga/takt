@@ -56,13 +56,13 @@ export function SapTargetBadge({
   return (
     <SapTooltip label={targetTitle(profile)}>
       <span
-        className={cn("inline-flex max-w-full min-w-0", className)}
+        className={cn("inline-flex max-w-full min-w-0 shrink-0", className)}
         data-sap-env={envAttr}
         data-slot="sap-target-badge"
       >
         <SapBadge
           className={cn(
-            "h-5 gap-1.5 rounded-sm px-1.5 font-mono font-medium text-3xs leading-none tabular-nums",
+            "h-5 gap-1.5 whitespace-nowrap rounded-sm px-1.5 font-sans font-medium text-3xs leading-none tabular-nums tracking-tight",
             envBadgeClasses[tone],
             prd && emphasizePrd && "border-[var(--sap-env-prd)]",
           )}
@@ -71,7 +71,7 @@ export function SapTargetBadge({
           {showDot ? (
             <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", dotClass)} />
           ) : null}
-          <span className="truncate">
+          <span className="leading-none">
             {fullRoute ? targetTitle(profile) : targetLabel(profile)}
           </span>
         </SapBadge>

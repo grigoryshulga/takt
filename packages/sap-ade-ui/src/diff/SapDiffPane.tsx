@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-random -- SAP ADE UI shows wall-clock times in the browser renderer, outside the Effect runtime.
-import { ArrowLeftIcon, ClockIcon, Code2Icon, HistoryIcon } from "lucide-react";
+import { ArrowLeftIcon, Code2Icon, HistoryIcon } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -28,9 +28,7 @@ import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
-import { SapTooltip } from "../core/ui/SapTooltip";
 import { downloadTextFile } from "../core/ui/fileActions";
-import { formatDeferredDiffBanner } from "../worktree/DeferredSyntaxBadge";
 import { ReconciliationModal } from "../worktree/ReconciliationModal";
 import { formatResumeBatchStatus } from "../worktree/reconciliationModel";
 import { isUnitObject } from "../worktree/worktreeHelpers";
@@ -476,22 +474,6 @@ function DiffWorkspace({
       };
     });
   }, [matchedBatchPlan?.steps, parsed.files]);
-
-  const deferredBanner = useMemo(() => {
-    const deferredEntries = enrichedFiles.filter(
-      (file) => file.entry.syntaxMode === "deferred_upstream",
-    );
-    const deferredPlanSteps = (matchedBatchPlan?.steps ?? []).filter(
-      (step) => step.syntaxMode === "deferred_upstream",
-    );
-    const count = Math.max(deferredEntries.length, deferredPlanSteps.length);
-    if (count === 0) return null;
-    const singleDeps =
-      count === 1
-        ? (deferredEntries[0]?.entry.dependsOn ?? deferredPlanSteps[0]?.dependsOn)
-        : undefined;
-    return formatDeferredDiffBanner(count, singleDeps);
-  }, [enrichedFiles, matchedBatchPlan?.steps]);
 
   const matchingFiles = useMemo(
     () => enrichedFiles.filter((file) => fileMatchesQuery(file.entry, fileFilter)),
@@ -1058,6 +1040,7 @@ function DiffWorkspace({
         title={title}
         totalAdded={totals.added}
         totalDeleted={totals.deleted}
+        transport={parsed.approval?.transport}
         wrap={wrap}
       />
 
@@ -1158,7 +1141,6 @@ function DiffWorkspace({
           autoNotifyChat={autoNotifyChat}
           busy={provenance.busy}
           decisionAction={provenance.decisionAction}
-          deferredBanner={deferredBanner}
           errorCode={provenance.errorCode}
           gate={provenance.gate}
           message={provenance.message}
@@ -1188,17 +1170,6 @@ function DiffWorkspace({
           uncertain={provenance.uncertain}
           unitBusy={postActionBusy === "unit"}
         />
-      ) : deferredBanner ? (
-        <div
-          className="flex shrink-0 items-center gap-1.5 border-info/25 border-t bg-info/8 px-3 py-1.5 text-2xs text-info-foreground dark:bg-info/14"
-          data-slot="sap-diff-deferred-banner"
-          role="status"
-        >
-          <ClockIcon aria-hidden className="size-3 shrink-0" />
-          <SapTooltip label={deferredBanner} side="top">
-            <span className="min-w-0 truncate">{deferredBanner}</span>
-          </SapTooltip>
-        </div>
       ) : null}
 
       <ReconciliationModal

@@ -448,14 +448,15 @@ function WhereUsedBody({
                         {typeCode ? (
                           <span
                             className={cn(
-                              "inline-flex shrink-0 items-center rounded-sm bg-muted px-1.5 py-0.5 font-medium font-mono text-3xs leading-none",
+                              "inline-flex h-4.5 shrink-0 items-center rounded-sm px-1.5 font-semibold font-mono text-3xs leading-none",
+                              typeCode === "CLAS" ? "bg-[var(--sap-obj-clas-surface)]" : "bg-muted",
                               sapObjectToneClass(typeCode),
                             )}
                           >
-                            {typeCode}
+                            <span className="sap-cap-trim">{typeCode}</span>
                           </span>
                         ) : null}
-                        <span className="min-w-0 flex-1 truncate font-mono text-2xs">
+                        <span className="sap-cap-trim min-w-0 flex-1 truncate font-mono text-2xs leading-none">
                           {whereUsedEntryLabel(entry)}
                         </span>
                       </span>

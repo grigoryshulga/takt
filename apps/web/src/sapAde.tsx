@@ -712,9 +712,10 @@ export function SapTabSurfaceIcon(props: {
     }
     return <Code2Icon aria-hidden className={iconClass} />;
   }
+  const logoClass = props.className ?? "size-3.5 shrink-0";
   return (
     <span className="relative inline-flex shrink-0 items-center justify-center">
-      <SapLogoIcon className={iconClass} />
+      <SapLogoIcon className={logoClass} />
       {workspaceId === null ? null : (
         <Suspense fallback={null}>
           <SapBadgeSlot workspaceId={workspaceId} />

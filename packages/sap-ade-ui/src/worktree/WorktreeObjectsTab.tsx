@@ -728,13 +728,13 @@ function ObjectRow({
           <span className="flex min-w-0 items-center gap-1.5">
             {!item.isNonSapFile && code ? (
               <span
-                className={`inline-flex shrink-0 items-center rounded-sm bg-muted/85 px-1 py-0.5 font-mono font-medium text-3xs leading-none ${sapObjectToneClass(code)}`}
+                className={`inline-flex h-4.5 shrink-0 items-center rounded-sm px-1 font-mono font-semibold text-3xs leading-none ${code === "CLAS" ? "bg-[var(--sap-obj-clas-surface)]" : "bg-muted/85"} ${sapObjectToneClass(code)}`}
                 data-slot="sap-object-type-code"
               >
-                {code}
+                <span className="sap-cap-trim">{code}</span>
               </span>
             ) : null}
-            <span className="min-w-0 truncate font-medium font-mono text-foreground text-xs leading-snug">
+            <span className="sap-cap-trim min-w-0 truncate font-medium font-mono text-foreground text-xs leading-none">
               {item.name}
             </span>
             {hasFiles && item.files.length > 1 ? (

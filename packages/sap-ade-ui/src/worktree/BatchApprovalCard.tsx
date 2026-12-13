@@ -3,13 +3,15 @@ import {
   ArrowRightIcon,
   CheckCircle2Icon,
   CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
   ClockIcon,
   LoaderCircleIcon,
   PackageIcon,
   RefreshCwIcon,
   XCircleIcon,
 } from "lucide-react";
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import type { BatchStep, Plan, RecoveryReview, TargetProfile } from "../core/models";
 import type { SapOperationProgressEvent } from "../core/sapRpcTypes";
 import {
@@ -182,6 +184,7 @@ export interface BatchApprovalCardProps {
   readonly routeProven?: boolean | undefined;
   readonly inspection?: RecoveryReview | null | undefined;
   readonly argsFile?: string | undefined;
+  readonly initialStepsExpanded?: boolean | undefined;
   onDiff(): void;
   onConfirm(): void;
   onStartReject(): void;
@@ -216,7 +219,7 @@ function BatchPipelineChain({ stages }: { readonly stages: readonly BatchPipelin
           ) : null}
           <span
             className={cn(
-              "inline-flex min-w-0 items-center gap-1 rounded-sm px-1.5 py-0.5 font-medium font-mono text-3xs leading-tight",
+              "inline-flex h-5 min-w-0 items-center gap-1 rounded-sm px-1.5 font-sans font-medium text-3xs leading-tight tracking-tight",
               stage.status === "confirmed" &&
                 "bg-success/12 text-success-foreground dark:bg-success/20",
               stage.status === "running" && "bg-accent text-accent-foreground",
@@ -236,12 +239,16 @@ function BatchPipelineChain({ stages }: { readonly stages: readonly BatchPipelin
             ) : (
               <ClockIcon aria-hidden className="size-2.5 shrink-0 opacity-75" />
             )}
-            <span className="truncate">{stage.label}</span>
+            <span className="truncate leading-tight">{stage.label}</span>
             {stage.count > 1 ? (
-              <span className="shrink-0 tabular-nums opacity-80">({stage.count})</span>
+              <span className="shrink-0 leading-tight tabular-nums opacity-80">
+                ({stage.count})
+              </span>
             ) : null}
             {stage.detail ? (
-              <span className="shrink-0 font-mono text-3xs opacity-90">{stage.detail}</span>
+              <span className="shrink-0 font-mono text-3xs leading-tight opacity-90">
+                {stage.detail}
+              </span>
             ) : null}
           </span>
         </Fragment>
@@ -364,6 +371,118 @@ function stepDetailLine(
   return labelSecondary ? `sap_check OK · ${labelSecondary}` : "sap_check OK";
 }
 
+function BatchStepsDisclosure({
+  steps,
+  deferredCount,
+  plan,
+  progress,
+  initialExpanded = false,
+}: {
+  readonly steps: readonly BatchStep[];
+  readonly deferredCount: number;
+  readonly plan: Plan;
+  readonly progress?: SapOperationProgressEvent | undefined;
+  readonly initialExpanded?: boolean | undefined;
+}) {
+  const [expanded, setExpanded] = useState(initialExpanded);
+
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5" data-slot="sap-batch-steps-section">
+      <button
+        aria-expanded={expanded}
+        className="-ml-1 inline-flex h-6 w-fit cursor-pointer items-center gap-1 rounded-md px-1.5 font-medium text-2xs text-muted-foreground leading-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        data-slot="sap-batch-steps-trigger"
+        onClick={() => setExpanded((current) => !current)}
+        type="button"
+      >
+        {expanded ? (
+          <ChevronDownIcon aria-hidden className="size-3 shrink-0" />
+        ) : (
+          <ChevronRightIcon aria-hidden className="size-3 shrink-0" />
+        )}
+        <span>{`Шаги (${steps.length})`}</span>
+      </button>
+      {expanded ? (
+        <ol
+          aria-label="Шаги пакета"
+          className="flex flex-col divide-y divide-border/45 border-border/45 border-t pt-1"
+          data-has-deferred={deferredCount > 0 ? "true" : undefined}
+          data-slot={deferredCount > 0 ? "sap-batch-deferred-steps" : "sap-batch-steps"}
+        >
+          {steps.map((step) => {
+            const label = formatBatchStepLabel(step, plan);
+            const afterLabel = batchStepAfter(step, steps);
+            const deps = (step.dependsOn ?? []).map((item) => item.trim()).filter(Boolean);
+            const status = resolveBatchStepStatus(step, plan, progress?.stepStates?.[step.index]);
+            const rawType =
+              step.name === "sap_create_transport"
+                ? "CTS"
+                : step.target?.type
+                  ? objectTypeCode(step.target.type)
+                  : "";
+            const displayName =
+              step.name === "sap_create_transport"
+                ? label.primary
+                : step.target?.name && !isNewTransportSentinel(step.target.name)
+                  ? step.target.name
+                  : label.primary;
+            const detail = stepDetailLine(step, plan, status, label.secondary, afterLabel, deps);
+            const hasStepStats = Boolean(
+              step.diffStats && (step.diffStats.added > 0 || step.diffStats.deleted > 0),
+            );
+            return (
+              <li
+                className="flex min-w-0 flex-col gap-1 py-2 first:pt-1 last:pb-0.5"
+                data-slot="sap-batch-step-card"
+                data-step-status={status}
+                key={step.id ?? `${step.index}:${step.name}`}
+              >
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="shrink-0 font-medium font-mono text-3xs text-muted-foreground leading-none tabular-nums">
+                      #{step.index + 1}
+                    </span>
+                    {rawType ? (
+                      <span
+                        className={cn(
+                          "inline-flex h-4.5 shrink-0 items-center rounded-sm px-1.5 font-semibold font-mono text-3xs leading-none",
+                          rawType === "CLAS" ? "bg-[var(--sap-obj-clas-surface)]" : "bg-muted",
+                          rawType === "CTS" ? "text-brand-accent" : sapObjectToneClass(rawType),
+                        )}
+                      >
+                        <span className="sap-cap-trim">{rawType}</span>
+                      </span>
+                    ) : null}
+                    <span className="sap-cap-trim min-w-0 truncate font-medium font-mono text-2xs text-foreground leading-none">
+                      {displayName}
+                    </span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    {hasStepStats && step.diffStats ? (
+                      <span className="font-mono text-3xs text-muted-foreground leading-none tabular-nums">
+                        {`+${step.diffStats.added} -${step.diffStats.deleted}`}
+                      </span>
+                    ) : null}
+                    <BatchStepStatusPill afterLabel={afterLabel} deps={deps} status={status} />
+                  </span>
+                </div>
+                <span
+                  className={cn(
+                    "truncate text-2xs leading-snug",
+                    status === "failed" ? "text-error-foreground" : "text-muted-foreground",
+                  )}
+                >
+                  {detail}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      ) : null}
+    </div>
+  );
+}
+
 export function BatchApprovalCard({
   plan,
   profile,
@@ -377,6 +496,7 @@ export function BatchApprovalCard({
   routeProven = false,
   inspection,
   argsFile = "",
+  initialStepsExpanded = false,
   onDiff,
   onConfirm,
   onStartReject,
@@ -442,21 +562,21 @@ export function BatchApprovalCard({
     onOpenTransport ? (
       <button
         aria-label={`Открыть запрос ${transportCode}`}
-        className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-sm border border-input bg-popover px-1.5 font-medium font-mono text-3xs text-foreground tabular-nums transition-colors hover:bg-accent dark:bg-input/32"
+        className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-sm border border-input bg-popover px-1.5 font-sans font-medium text-3xs text-foreground leading-none tracking-tight tabular-nums transition-colors hover:bg-accent dark:bg-input/32"
         data-slot="sap-batch-transport-chip"
         onClick={() => onOpenTransport(transportCode)}
         type="button"
       >
         <PackageIcon aria-hidden className="size-2.5 shrink-0 text-muted-foreground" />
-        {transportCode}
+        <span className="sap-cap-trim leading-none">{transportCode}</span>
       </button>
     ) : (
       <span
-        className="inline-flex h-5 items-center gap-1 rounded-sm border border-input bg-popover px-1.5 font-medium font-mono text-3xs text-foreground tabular-nums dark:bg-input/32"
+        className="inline-flex h-5 items-center gap-1 rounded-sm border border-input bg-popover px-1.5 font-sans font-medium text-3xs text-foreground leading-none tracking-tight tabular-nums dark:bg-input/32"
         data-slot="sap-batch-transport-chip"
       >
         <PackageIcon aria-hidden className="size-2.5 shrink-0 text-muted-foreground" />
-        {transportCode}
+        <span className="sap-cap-trim leading-none">{transportCode}</span>
       </span>
     )
   ) : undefined;
@@ -597,87 +717,13 @@ export function BatchApprovalCard({
       ) : null}
 
       {steps.length > 0 ? (
-        <ol
-          aria-label="Шаги пакета"
-          className="flex flex-col gap-1.5"
-          data-has-deferred={deferredSteps.length > 0 ? "true" : undefined}
-          data-slot={deferredSteps.length > 0 ? "sap-batch-deferred-steps" : "sap-batch-steps"}
-        >
-          {steps.map((step) => {
-            const label = formatBatchStepLabel(step, plan);
-            const afterLabel = batchStepAfter(step, steps);
-            const deps = (step.dependsOn ?? []).map((item) => item.trim()).filter(Boolean);
-            const status = resolveBatchStepStatus(step, plan, progress?.stepStates?.[step.index]);
-            const rawType =
-              step.name === "sap_create_transport"
-                ? "CTS"
-                : step.target?.type
-                  ? objectTypeCode(step.target.type)
-                  : "";
-            const displayName =
-              step.name === "sap_create_transport"
-                ? label.primary
-                : step.target?.name && !isNewTransportSentinel(step.target.name)
-                  ? step.target.name
-                  : label.primary;
-            const detail = stepDetailLine(step, plan, status, label.secondary, afterLabel, deps);
-            const hasStepStats = Boolean(
-              step.diffStats && (step.diffStats.added > 0 || step.diffStats.deleted > 0),
-            );
-            return (
-              <li
-                className={cn(
-                  "flex min-w-0 flex-col gap-1 rounded-[var(--control-radius)] border bg-background px-2.5 py-2 transition-colors",
-                  status === "failed" && "border-error/70",
-                  (status === "deferred_upstream" || status === "unknown") && "border-warning/70",
-                  status === "approved" && "border-success/55",
-                  status === "running" && "border-primary/60",
-                  status === "ready" && "border-border/55",
-                )}
-                data-slot="sap-batch-step-card"
-                data-step-status={status}
-                key={step.id ?? `${step.index}:${step.name}`}
-              >
-                <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <span className="shrink-0 font-medium font-mono text-3xs text-muted-foreground tabular-nums">
-                      #{step.index + 1}
-                    </span>
-                    {rawType ? (
-                      <span
-                        className={cn(
-                          "inline-flex shrink-0 items-center rounded-sm bg-muted px-1.5 py-0.5 font-medium font-mono text-3xs leading-none",
-                          rawType === "CTS" ? "text-brand-accent" : sapObjectToneClass(rawType),
-                        )}
-                      >
-                        {rawType}
-                      </span>
-                    ) : null}
-                    <span className="min-w-0 truncate font-medium font-mono text-2xs text-foreground">
-                      {displayName}
-                    </span>
-                  </span>
-                  <span className="flex shrink-0 items-center gap-1.5">
-                    {hasStepStats && step.diffStats ? (
-                      <span className="font-mono text-3xs text-muted-foreground tabular-nums">
-                        {`+${step.diffStats.added} -${step.diffStats.deleted}`}
-                      </span>
-                    ) : null}
-                    <BatchStepStatusPill afterLabel={afterLabel} deps={deps} status={status} />
-                  </span>
-                </div>
-                <span
-                  className={cn(
-                    "truncate text-2xs leading-snug",
-                    status === "failed" ? "text-error-foreground" : "text-muted-foreground",
-                  )}
-                >
-                  {detail}
-                </span>
-              </li>
-            );
-          })}
-        </ol>
+        <BatchStepsDisclosure
+          deferredCount={deferredSteps.length}
+          initialExpanded={initialStepsExpanded}
+          plan={plan}
+          progress={progress}
+          steps={steps}
+        />
       ) : null}
 
       {plan.state === "partial_stopped" && recovery.failed ? (

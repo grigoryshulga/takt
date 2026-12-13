@@ -1,6 +1,6 @@
 import type { DiffLineAnnotation, FileDiffMetadata, SelectedLineRange } from "@pierre/diffs";
 import { FileDiff, type FileDiffOptions, type FileDiffProps } from "@pierre/diffs/react";
-import { CheckIcon, PencilIcon, Trash2Icon, XIcon } from "lucide-react";
+import { CheckIcon, PencilIcon, Trash2Icon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useSapCodeThemes } from "../core/SapCodeThemeContext";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
@@ -85,7 +85,7 @@ export function buildDiffFileOptions(input: {
   return {
     ...input.baseOptions,
     expandUnchanged: input.canExpandFile && input.expandContext,
-    hunkSeparators: input.canExpandFile ? "line-info" : "metadata",
+    hunkSeparators: input.canExpandFile ? "line-info-basic" : "simple",
     ...(onSelectRange
       ? {
           enableLineSelection: true,
@@ -280,31 +280,20 @@ function InlineDiffCommentComposer(props: {
     setText("");
   };
 
+  const linePlaceholder =
+    props.anchor.endLineNumber !== undefined && props.anchor.endLineNumber > props.anchor.lineNumber
+      ? `Комментарий к строкам ${props.anchor.lineNumber}–${props.anchor.endLineNumber}…`
+      : `Комментарий к строке ${props.anchor.lineNumber}…`;
+
   return (
     <div
-      className="my-1 flex flex-col gap-1.5 rounded-md border border-primary/40 bg-background px-2.5 py-2 font-sans text-xs text-foreground shadow-sm"
+      className="my-1 flex flex-col gap-1.5 rounded-md border border-primary/35 bg-background px-2.5 py-2 font-sans text-xs text-foreground shadow-sm"
       data-slot="sap-diff-comment-form"
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate font-mono text-3xs text-muted-foreground">
-          {`Замечание к ${props.anchor.path}:${formatDiffCommentLineLabel(props.anchor)}`}
-        </span>
-        <SapIconButton
-          icon={XIcon}
-          label="Отменить комментарий"
-          onClick={props.onCancel}
-          size="icon-sm"
-        />
-      </div>
-      {props.anchor.codeQuote ? (
-        <code className="truncate rounded-xs bg-muted/60 px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
-          {props.anchor.codeQuote}
-        </code>
-      ) : null}
       <textarea
         aria-label="Текст замечания по строке"
         autoFocus
-        className="min-h-16 w-full resize-y rounded-md border border-input bg-card px-2 py-1.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="min-h-14 w-full resize-y rounded-md border border-input bg-card px-2 py-1.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
         onChange={(event) => setText(event.currentTarget.value)}
         onKeyDown={(event) => {
           if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
@@ -315,7 +304,7 @@ function InlineDiffCommentComposer(props: {
             props.onCancel();
           }
         }}
-        placeholder="Что нужно поправить агенту… (Ctrl+Enter: сохранить)"
+        placeholder={linePlaceholder}
         value={text}
       />
       <div className="flex items-center justify-end gap-1.5">

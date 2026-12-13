@@ -46,11 +46,17 @@ export function SapInput({
 
 export interface SapSearchInputProps extends SapInputProps {
   readonly className?: string | undefined;
+  readonly wrapperClassName?: string | undefined;
 }
 
-export function SapSearchInput({ className, value, ...props }: SapSearchInputProps) {
+export function SapSearchInput({
+  className,
+  wrapperClassName,
+  value,
+  ...props
+}: SapSearchInputProps) {
   return (
-    <span className="relative inline-flex w-full min-w-0 items-center">
+    <span className={cn("relative inline-flex w-full min-w-0 items-center", wrapperClassName)}>
       <SearchIcon
         aria-hidden
         className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground"

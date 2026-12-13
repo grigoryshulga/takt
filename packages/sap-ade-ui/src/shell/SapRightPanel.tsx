@@ -9,7 +9,11 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadDiffSnapshotPayload, type SapConnectionConfig } from "../core/sapApiClient";
-import type { SapLaneNavigation, SapUiNotification } from "../core/laneContracts";
+import type {
+  SapCollisionThreadTarget,
+  SapLaneNavigation,
+  SapUiNotification,
+} from "../core/laneContracts";
 import {
   bridgeStatusView,
   normalizeInspectorDocument,
@@ -17,6 +21,7 @@ import {
   normalizeWorktreeTab,
   objectTypeCode,
   targetTitle,
+  type Collision,
   type DiffSnapshotPayload,
   type InspectorViewDocument,
   type SapPanelTab,
@@ -126,6 +131,10 @@ export interface SapRightPanelProps {
   readonly onNotify?: ((notification: SapUiNotification) => void) | undefined;
   readonly onInsertChatText?: ((text: string) => void) | undefined;
   readonly onSendChatMessage?: ((text: string) => Promise<boolean> | boolean) | undefined;
+  readonly resolveCollisionThread?:
+    | ((collision: Collision) => SapCollisionThreadTarget | null)
+    | undefined;
+  readonly onOpenThread?: ((threadId: string) => void) | undefined;
   readonly onRequestMaximize?: ((maximized: boolean) => void) | undefined;
 }
 
@@ -143,6 +152,8 @@ export function SapRightPanel({
   onNotify,
   onInsertChatText,
   onSendChatMessage,
+  resolveCollisionThread,
+  onOpenThread,
   onRequestMaximize,
 }: SapRightPanelProps) {
   const client = useSapClient(connection);
@@ -445,6 +456,8 @@ export function SapRightPanel({
       onInsertChatText?.(text);
     },
     ...(onSendChatMessage ? { sendChatMessage: onSendChatMessage } : {}),
+    ...(resolveCollisionThread ? { resolveCollisionThread } : {}),
+    ...(onOpenThread ? { openThread: onOpenThread } : {}),
     notify(notification) {
       onNotifyRef.current?.(notification);
     },
@@ -563,7 +576,7 @@ export function SapRightPanel({
             <SapTooltip label={healthTooltip}>
               <button
                 aria-label={healthTooltip}
-                className="inline-flex max-w-[116px] shrink-0 cursor-pointer items-center overflow-hidden rounded-sm transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring @min-[580px]/sap-header:max-w-[168px]"
+                className="inline-flex shrink-0 cursor-pointer items-center rounded-sm transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 data-health={effectiveHealth}
                 data-slot="sap-health-indicator"
                 onClick={openHealthDiagnostics}

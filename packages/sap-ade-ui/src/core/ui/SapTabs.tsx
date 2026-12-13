@@ -64,7 +64,7 @@ export function SapTabs({
           <button
             aria-selected={selected}
             className={cn(
-              "relative inline-flex shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-md border border-transparent font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              "relative inline-flex shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-md border border-transparent font-medium leading-none outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               size === "sm" ? "h-6 px-2 text-2xs" : "h-7 px-2.5 text-xs",
               selected
                 ? "bg-popover text-foreground shadow-xs/10 dark:bg-input/72"
@@ -78,15 +78,15 @@ export function SapTabs({
             role="tab"
             type="button"
           >
-            {item.label}
+            <span>{item.label}</span>
             {item.badge !== undefined && item.badge > 0 ? (
               <span
                 className={cn(
-                  "inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1.5 font-medium font-mono text-3xs leading-none tabular-nums",
+                  "inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-sans font-semibold text-3xs leading-none tabular-nums",
                   tabBadgeClass(badgeTone, selected),
                 )}
               >
-                {item.badge > 99 ? "99+" : item.badge}
+                <span className="sap-cap-trim">{item.badge > 99 ? "99+" : item.badge}</span>
               </span>
             ) : null}
           </button>

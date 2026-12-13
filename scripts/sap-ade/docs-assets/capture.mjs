@@ -191,12 +191,23 @@ async function openTaktContext({
   }
 
   if (collapseSidebar) {
-    const toggleSidebar = page
-      .locator('button[aria-label="Показать/скрыть основную боковую панель"]')
-      .first();
-    if (await toggleSidebar.isVisible()) {
-      await toggleSidebar.click();
-      await page.waitForTimeout(260);
+    const sidebarState = await page
+      .locator('[data-slot="sidebar-wrapper"]')
+      .first()
+      .getAttribute("data-sidebar-state");
+    if (sidebarState === "expanded") {
+      const toggleSidebar = page.locator("[data-sidebar-control] button").first();
+      if (await toggleSidebar.isVisible()) {
+        await toggleSidebar.click();
+        await page.waitForFunction(
+          () =>
+            document
+              .querySelector('[data-slot="sidebar-wrapper"]')
+              ?.getAttribute("data-sidebar-state") === "collapsed",
+          { timeout: 5_000 },
+        );
+        await page.waitForTimeout(260);
+      }
     }
   }
 
@@ -234,7 +245,8 @@ async function isolateRightPanelFullFrame(page, zoom = 1) {
     style.id = "takt-docs-isolate-right-panel";
     style.textContent = `
       [data-slot="sidebar"],
-      [data-slot="sidebar-wrapper"] > [data-slot="sidebar-gap"] {
+      [data-slot="sidebar-wrapper"] > [data-slot="sidebar-gap"],
+      [data-sidebar-control] {
         display: none !important;
       }
       html {
@@ -523,6 +535,11 @@ async function captureSapVideoSection({ browser, mockServer, outDir, tempRoot })
       maximizeRightPanel: true,
     });
     await isolateRightPanelFullFrame(page, 1);
+    const stepsTrigger = page.locator('[data-slot="sap-batch-steps-trigger"]').first();
+    if (await stepsTrigger.isVisible()) {
+      await stepsTrigger.click();
+      await page.waitForTimeout(200);
+    }
     await installCursorOverlay(page);
     const recorder = createFrameRecorder({ framesDir, page });
     await setCursorPos(page, 240, 210, false);
@@ -629,12 +646,19 @@ async function captureSapVideoSection({ browser, mockServer, outDir, tempRoot })
     await setCursorPos(page, 260, 220, false);
     await recorder.capture(32);
 
-    const expandBtn = page
-      .locator('button[aria-label*="контекст" i], button[title*="контекст" i]')
-      .first();
-    if (await expandBtn.isVisible()) {
-      await glideAndClickLocator(page, recorder, expandBtn, 14);
-      await page.waitForTimeout(450);
+    const overflowBtn = page.locator('[data-slot="sap-diff-toolbar-overflow-trigger"]').first();
+    if (await overflowBtn.isVisible()) {
+      await glideAndClickLocator(page, recorder, overflowBtn, 10);
+      await page.waitForTimeout(220);
+      const expandItem = page
+        .locator('[data-slot="sap-diff-toolbar-overflow-menu"] button', {
+          hasText: /Раскрыть контекст/i,
+        })
+        .first();
+      if (await expandItem.isVisible()) {
+        await glideAndClickLocator(page, recorder, expandItem, 10);
+        await page.waitForTimeout(450);
+      }
     } else {
       await glideCursor(page, recorder, 540, 96, 14);
     }
