@@ -541,18 +541,38 @@ export function notifySap(notification: SapUiNotification): void {
 
 const workspaceIdRequests = new Map<string, Promise<string | null>>();
 
+export function invalidateSapWorkspaceIdCache(
+  environmentId?: EnvironmentId | undefined,
+  workspaceRoot?: string | undefined,
+): void {
+  if (environmentId === undefined) {
+    workspaceIdRequests.clear();
+    return;
+  }
+  const prefix =
+    workspaceRoot !== undefined ? `${environmentId}\n${workspaceRoot}\n` : `${environmentId}\n`;
+  for (const key of workspaceIdRequests.keys()) {
+    if (key.startsWith(prefix)) {
+      workspaceIdRequests.delete(key);
+    }
+  }
+}
+
 export function readSapWorkspaceId(
   connection: SapConnectionConfig,
   workspaceRoot: string,
   threadId: string | undefined,
+  projectId?: string | undefined,
 ): Promise<string | null> {
-  const key = `${connection.environmentId}\n${workspaceRoot}\n${threadId ?? ""}`;
+  const key = `${connection.environmentId}\n${workspaceRoot}\n${threadId ?? ""}\n${projectId ?? ""}`;
   const cached = workspaceIdRequests.get(key);
   if (cached !== undefined) return cached;
-  const pending = resolveSapWorkspaceId(connection, workspaceRoot, threadId).then((workspaceId) => {
-    if (workspaceId === null) workspaceIdRequests.delete(key);
-    return workspaceId;
-  });
+  const pending = resolveSapWorkspaceId(connection, workspaceRoot, threadId, projectId).then(
+    (workspaceId) => {
+      if (workspaceId === null) workspaceIdRequests.delete(key);
+      return workspaceId;
+    },
+  );
   workspaceIdRequests.set(key, pending);
   return pending;
 }
@@ -561,15 +581,20 @@ async function resolveSapWorkspaceId(
   connection: SapConnectionConfig,
   workspaceRoot: string,
   threadId: string | undefined,
+  projectId?: string | undefined,
 ): Promise<string | null> {
   const url = `${connection.httpBaseUrl}/api/sap-ade/rpc/sap.context`;
   const body = JSON.stringify({
-    params: { workspaceRoot, threadId },
+    params: {
+      workspaceRoot,
+      ...(threadId ? { threadId } : {}),
+      ...(projectId ? { projectId } : {}),
+    },
     caller: {
       surface: "panel",
       contributionId: "sap",
       workspaceId: workspaceRoot,
-      threadId,
+      ...(threadId ? { threadId } : {}),
     },
   });
   let headers = (await connection.getAuthHeaders?.({ method: "POST", url })) ?? {};
@@ -622,6 +647,7 @@ export function sapSurfaceProps(
   input: {
     readonly environmentId: EnvironmentId;
     readonly threadRef: ScopedThreadRef;
+    readonly serverThreadRef?: ScopedThreadRef | null | undefined;
     readonly visible: boolean;
     readonly activeSurfaceId: string | null;
     readonly onCloseSurface?: ((surface: RightPanelSurface) => void) | undefined;
@@ -636,6 +662,7 @@ export function sapSurfaceProps(
   return {
     environmentId: input.environmentId,
     threadRef: input.threadRef,
+    serverThreadId: input.serverThreadRef?.threadId ?? null,
     workspaceRoot: input.files.workspaceRoot,
     projectId: input.files.projectId,
     visible: input.visible && input.activeSurfaceId === surfaceId,

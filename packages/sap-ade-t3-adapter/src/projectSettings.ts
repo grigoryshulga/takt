@@ -4,13 +4,43 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import type {
+  SapAbapUnitGateModeSetting,
+  SapAtcGateModeSetting,
+  SapAutoGroupModeSetting,
+  SapAutoSettleActionSetting,
+  SapAutoSettleTriggerSetting,
+  SapConcurrentEditModeSetting,
+  SapDiffDefaultLayoutSetting,
   SapProjectSettings,
   SapProjectSettingsGetParams,
   SapProjectSettingsSetParams,
+  SapSe16DefaultRowLimitSetting,
+  SapUiPreferences,
+  SapWorkflowSettings,
 } from "./protocol.ts";
 import { canonicalWorkspacePath } from "./ports/workspaceT3.ts";
 
 const PROJECT_SETTINGS_SCHEMA_VERSION = 1 as const;
+
+export const DEFAULT_SAP_WORKFLOW_SETTINGS: SapWorkflowSettings = {
+  atcGateMode: "block",
+  atcCheckVariant: "",
+  architectureRulesEnabled: true,
+  architectureRulesPath: "sap-architecture.json",
+  abapUnitGateMode: "warn",
+  autoGroupEnabled: true,
+  autoGroupMode: "jira_cts",
+  autoSettleTrigger: "off",
+  autoSettleAction: "settle_archive",
+  agentSyncEnabled: true,
+  concurrentEditMode: "pause_warn",
+};
+
+export const DEFAULT_SAP_UI_PREFERENCES: SapUiPreferences = {
+  diffLayout: "unified",
+  se16RowLimit: 50,
+  collapsePublicationSteps: true,
+};
 
 interface StoredProjectEntry {
   readonly projectId: string | null;
@@ -18,6 +48,8 @@ interface StoredProjectEntry {
   readonly isSapRepository: boolean;
   readonly defaultProfileId: string | null;
   readonly autoAttachWorktrees: boolean;
+  readonly workflow?: SapWorkflowSettings | undefined;
+  readonly ui?: SapUiPreferences | undefined;
   readonly updatedAt: string;
 }
 
@@ -83,17 +115,121 @@ const emptyDocument = (): ProjectSettingsFileDocument => ({
   detachedWorkspaces: {},
 });
 
+const normalizeAtcGateMode = (
+  value: unknown,
+  fallback: SapAtcGateModeSetting,
+): SapAtcGateModeSetting =>
+  value === "off" || value === "warn" || value === "block" ? value : fallback;
+
+const normalizeAbapUnitGateMode = (
+  value: unknown,
+  fallback: SapAbapUnitGateModeSetting,
+): SapAbapUnitGateModeSetting =>
+  value === "off" || value === "warn" || value === "block" ? value : fallback;
+
+const normalizeAutoGroupMode = (
+  value: unknown,
+  fallback: SapAutoGroupModeSetting,
+): SapAutoGroupModeSetting =>
+  value === "jira_cts" || value === "jira" || value === "cts" || value === "off" ? value : fallback;
+
+const normalizeAutoSettleTrigger = (
+  value: unknown,
+  fallback: SapAutoSettleTriggerSetting,
+): SapAutoSettleTriggerSetting =>
+  value === "off" || value === "after_test" || value === "after_prod" ? value : fallback;
+
+const normalizeAutoSettleAction = (
+  value: unknown,
+  fallback: SapAutoSettleActionSetting,
+): SapAutoSettleActionSetting =>
+  value === "settle" || value === "settle_archive" ? value : fallback;
+
+const normalizeConcurrentEditMode = (
+  value: unknown,
+  fallback: SapConcurrentEditModeSetting,
+): SapConcurrentEditModeSetting =>
+  value === "pause_warn" || value === "warn_only" || value === "off" ? value : fallback;
+
+const normalizeDiffLayout = (
+  value: unknown,
+  fallback: SapDiffDefaultLayoutSetting,
+): SapDiffDefaultLayoutSetting => (value === "unified" || value === "split" ? value : fallback);
+
+const normalizeSe16RowLimit = (
+  value: unknown,
+  fallback: SapSe16DefaultRowLimitSetting,
+): SapSe16DefaultRowLimitSetting =>
+  value === 50 || value === 100 || value === 200 || value === 500 ? value : fallback;
+
+export const normalizeSapWorkflowSettings = (
+  raw: unknown,
+  base: SapWorkflowSettings = DEFAULT_SAP_WORKFLOW_SETTINGS,
+): SapWorkflowSettings => {
+  if (!isPlainRecord(raw)) return base;
+  const atcCheckVariant =
+    typeof raw.atcCheckVariant === "string"
+      ? raw.atcCheckVariant.trim().slice(0, 60)
+      : base.atcCheckVariant;
+  const architectureRulesPath =
+    typeof raw.architectureRulesPath === "string" && raw.architectureRulesPath.trim().length > 0
+      ? raw.architectureRulesPath.trim().slice(0, 256)
+      : base.architectureRulesPath;
+  return {
+    atcGateMode: normalizeAtcGateMode(raw.atcGateMode, base.atcGateMode),
+    atcCheckVariant,
+    architectureRulesEnabled:
+      typeof raw.architectureRulesEnabled === "boolean"
+        ? raw.architectureRulesEnabled
+        : base.architectureRulesEnabled,
+    architectureRulesPath,
+    abapUnitGateMode: normalizeAbapUnitGateMode(raw.abapUnitGateMode, base.abapUnitGateMode),
+    autoGroupEnabled:
+      typeof raw.autoGroupEnabled === "boolean" ? raw.autoGroupEnabled : base.autoGroupEnabled,
+    autoGroupMode: normalizeAutoGroupMode(raw.autoGroupMode, base.autoGroupMode),
+    autoSettleTrigger: normalizeAutoSettleTrigger(raw.autoSettleTrigger, base.autoSettleTrigger),
+    autoSettleAction: normalizeAutoSettleAction(raw.autoSettleAction, base.autoSettleAction),
+    agentSyncEnabled:
+      typeof raw.agentSyncEnabled === "boolean" ? raw.agentSyncEnabled : base.agentSyncEnabled,
+    concurrentEditMode: normalizeConcurrentEditMode(
+      raw.concurrentEditMode,
+      base.concurrentEditMode,
+    ),
+  };
+};
+
+export const normalizeSapUiPreferences = (
+  raw: unknown,
+  base: SapUiPreferences = DEFAULT_SAP_UI_PREFERENCES,
+): SapUiPreferences => {
+  if (!isPlainRecord(raw)) return base;
+  return {
+    diffLayout: normalizeDiffLayout(raw.diffLayout, base.diffLayout),
+    se16RowLimit: normalizeSe16RowLimit(raw.se16RowLimit, base.se16RowLimit),
+    collapsePublicationSteps:
+      typeof raw.collapsePublicationSteps === "boolean"
+        ? raw.collapsePublicationSteps
+        : base.collapsePublicationSteps,
+  };
+};
+
 const parseProjectEntry = (raw: unknown): StoredProjectEntry | null => {
   if (!isPlainRecord(raw)) return null;
   const projectId = normalizeOptionalId(raw.projectId);
   const workspaceRoot = normalizeOptionalRoot(raw.workspaceRoot);
   if (projectId === null && workspaceRoot === null) return null;
+  const workflow = isPlainRecord(raw.workflow)
+    ? normalizeSapWorkflowSettings(raw.workflow)
+    : undefined;
+  const ui = isPlainRecord(raw.ui) ? normalizeSapUiPreferences(raw.ui) : undefined;
   return {
     projectId,
     workspaceRoot,
     isSapRepository: raw.isSapRepository === true,
     defaultProfileId: normalizeOptionalId(raw.defaultProfileId),
     autoAttachWorktrees: raw.autoAttachWorktrees === true,
+    ...(workflow === undefined ? {} : { workflow }),
+    ...(ui === undefined ? {} : { ui }),
     updatedAt: typeof raw.updatedAt === "string" && raw.updatedAt.length > 0 ? raw.updatedAt : "",
   };
 };
@@ -274,6 +410,8 @@ export function createSapAdeProjectSettingsStore(
         isSapRepository: matched.isSapRepository,
         defaultProfileId: matched.defaultProfileId,
         autoAttachWorktrees: matched.autoAttachWorktrees,
+        ...(matched.workflow === undefined ? {} : { workflow: matched.workflow }),
+        ...(matched.ui === undefined ? {} : { ui: matched.ui }),
         updatedAt: matched.updatedAt || null,
       };
     },
@@ -291,12 +429,25 @@ export function createSapAdeProjectSettingsStore(
         (workspaceRoot !== null ? doc.projectsByRoot[workspaceRoot] : undefined);
       const resolvedProjectId = projectId ?? existing?.projectId ?? null;
       const resolvedWorkspaceRoot = workspaceRoot ?? existing?.workspaceRoot ?? null;
+      const mergedWorkflow =
+        input.workflow !== undefined
+          ? normalizeSapWorkflowSettings(
+              input.workflow,
+              existing?.workflow ?? DEFAULT_SAP_WORKFLOW_SETTINGS,
+            )
+          : existing?.workflow;
+      const mergedUi =
+        input.ui !== undefined
+          ? normalizeSapUiPreferences(input.ui, existing?.ui ?? DEFAULT_SAP_UI_PREFERENCES)
+          : existing?.ui;
       const entry: StoredProjectEntry = {
         projectId: resolvedProjectId,
         workspaceRoot: resolvedWorkspaceRoot,
         isSapRepository: input.isSapRepository === true,
         defaultProfileId: normalizeOptionalId(input.defaultProfileId),
         autoAttachWorktrees: input.autoAttachWorktrees === true,
+        ...(mergedWorkflow === undefined ? {} : { workflow: mergedWorkflow }),
+        ...(mergedUi === undefined ? {} : { ui: mergedUi }),
         updatedAt: nowIso(),
       };
       if (resolvedProjectId !== null) {
@@ -312,6 +463,8 @@ export function createSapAdeProjectSettingsStore(
         isSapRepository: entry.isSapRepository,
         defaultProfileId: entry.defaultProfileId,
         autoAttachWorktrees: entry.autoAttachWorktrees,
+        ...(entry.workflow === undefined ? {} : { workflow: entry.workflow }),
+        ...(entry.ui === undefined ? {} : { ui: entry.ui }),
         updatedAt: entry.updatedAt,
       };
     },

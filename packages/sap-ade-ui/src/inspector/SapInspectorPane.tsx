@@ -3,18 +3,21 @@ import { useEffect, useRef, useState } from "react";
 import type { SapInspectorPaneProps } from "../core/laneContracts";
 import { dispatchSapAgentActionViaNav, normalizeSapLandscapeEnv } from "../core/sapAgentBridge";
 import type { SapApiClient } from "../core/sapApiClient";
-import { useSapStore } from "../core/sapStore";
+import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
 import type { SapRepositoryOpenSourceRequest, SapViewOpenSourceRequest } from "../core/sapRpcTypes";
 import {
+  formatSapLandscapeError,
   normalizeInspectorDocument,
   objectTypeCode,
   type ClassPoolPart,
   type InspectorViewDocument,
+  type SapEnvironment,
 } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
+import { SapEnvSwitcher, useLandscapeEnvironments } from "../core/ui/SapEnvSwitcher";
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
@@ -37,6 +40,7 @@ export async function requestInspectorOpenSource(
     readonly workspaceId: string;
     readonly viewId?: string | undefined;
     readonly profileId?: string | undefined;
+    readonly targetEnv?: SapEnvironment | undefined;
     readonly object: { readonly type: string; readonly name: string };
     readonly method?: string | undefined;
     readonly part?: ClassPoolPart | undefined;
@@ -45,7 +49,9 @@ export async function requestInspectorOpenSource(
 ): Promise<{ readonly path?: string | undefined } | null> {
   const send = async (includePart: boolean) => {
     const partField = includePart && input.part ? { part: input.part } : {};
-    if (input.viewId && !input.profileId) {
+    const targetEnvField =
+      input.targetEnv && input.targetEnv !== "DEV" ? { targetEnv: input.targetEnv } : {};
+    if (input.viewId && !input.profileId && !targetEnvField.targetEnv) {
       const payload: SapViewOpenSourceRequest & { readonly part?: ClassPoolPart } = {
         viewId: input.viewId,
         object: input.object,
@@ -67,6 +73,7 @@ export async function requestInspectorOpenSource(
       object: input.object,
       ...(input.method ? { method: input.method } : {}),
       ...(input.profileId ? { profileId: input.profileId } : {}),
+      ...targetEnvField,
       ...partField,
     };
     return (await client.request("sap.repository.openSource", payload, {
@@ -131,6 +138,9 @@ function InspectorSession({
   client,
   nav,
 }: SapInspectorPaneProps & { readonly document: InspectorViewDocument }) {
+  const slice = useSapStore((state) => selectWorkspaceSlice(state, workspaceId));
+  const landscapeEnvs = useLandscapeEnvironments(client, slice?.workspace?.profile ?? null);
+  const [targetEnv, setTargetEnv] = useState<SapEnvironment>("DEV");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [reloadToken, setReloadToken] = useState(0);
@@ -183,7 +193,7 @@ function InspectorSession({
     setError("");
     try {
       const object = { type: objectType, name: objectName };
-      if (line !== undefined && !document.profileId) {
+      if (line !== undefined && !document.profileId && targetEnv === "DEV") {
         try {
           const local = await client.request(
             "sap.openLocal",
@@ -207,6 +217,7 @@ function InspectorSession({
         workspaceId,
         viewId: document.viewId,
         profileId: document.profileId,
+        targetEnv,
         object,
         method,
         part,
@@ -218,10 +229,7 @@ function InspectorSession({
       }
     } catch (cause) {
       if (controller.signal.aborted) return;
-      const message =
-        cause instanceof Error && cause.message
-          ? cause.message
-          : "Не удалось открыть исходник SAP.";
+      const message = formatSapLandscapeError(cause, targetEnv, "Не удалось открыть исходник SAP.");
       if (nav.notify) {
         nav.notify({ title: "Действие не выполнено", body: message, tone: "error" });
       } else {
@@ -313,6 +321,20 @@ function InspectorSession({
         </div>
 
         <div className="ml-auto flex shrink-0 items-center gap-1">
+          {document.viewKind === "class" || document.viewKind === "whereUsed" ? (
+            <SapEnvSwitcher
+              ariaLabel="Контур чтения кода в инспекторе"
+              capability="readSource"
+              disabled={busy}
+              environments={landscapeEnvs}
+              onChange={(nextEnv) => {
+                setError("");
+                setTargetEnv(nextEnv);
+                setReloadToken((token) => token + 1);
+              }}
+              value={targetEnv}
+            />
+          ) : null}
           {!classView && isClassLike ? (
             <SapButton onClick={openClassOverview} size="xs" variant="ghost">
               Обзор класса
@@ -355,6 +377,24 @@ function InspectorSession({
         </div>
       </div>
 
+      {targetEnv !== "DEV" &&
+      (document.viewKind === "class" || document.viewKind === "whereUsed") ? (
+        <div
+          className={cn(
+            "flex shrink-0 items-center gap-2 border-border/50 border-b px-3.5 py-1.5 text-2xs",
+            targetEnv === "PRD"
+              ? "bg-[var(--sap-env-prd-surface)]/55 text-[var(--sap-env-prd-fg)]"
+              : "bg-[var(--sap-env-test-surface)]/55 text-[var(--sap-env-test-fg)]",
+          )}
+          data-sap-env-status={targetEnv}
+          data-slot="sap-inspector-env-status"
+        >
+          {targetEnv === "PRD"
+            ? "PROD · Ограниченный доступ · только чтение"
+            : "TEST · Только чтение · просмотр кода и структуры"}
+        </div>
+      ) : null}
+
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden px-3.5 py-3">
         {error ? (
           <SapAlert size="compact" title="Действие не выполнено" tone="danger">
@@ -366,21 +406,23 @@ function InspectorSession({
           <ClassOverviewPane
             client={client}
             document={document}
-            key={`${workspaceId}:${objectType}:${objectName}:${document.profileId ?? ""}`}
+            key={`${workspaceId}:${objectType}:${objectName}:${document.profileId ?? ""}:${targetEnv}`}
             onNavigateObject={navigateObject}
             onOpenSource={(target) => void openSource(target)}
             onOpenUnit={openUnit}
             onSendToChat={(text) => nav.insertChatReference(text)}
             reloadToken={reloadToken}
+            targetEnv={targetEnv}
             workspaceId={workspaceId}
           />
         ) : document.viewKind === "whereUsed" ? (
           <WhereUsedPane
             client={client}
             document={document}
-            key={`${workspaceId}:${objectType}:${objectName}:${document.profileId ?? ""}`}
+            key={`${workspaceId}:${objectType}:${objectName}:${document.profileId ?? ""}:${targetEnv}`}
             onOpenLocalFile={(relativePath, line) => nav.openLocalFile(relativePath, line)}
             reloadToken={reloadToken}
+            targetEnv={targetEnv}
             workspaceId={workspaceId}
           />
         ) : document.viewKind === "unit" ? (

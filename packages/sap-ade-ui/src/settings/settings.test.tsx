@@ -19,6 +19,11 @@ import {
   storedCredentialsAllowed,
 } from "./SecretProtectionBanner";
 import { ProfileEditorForm } from "./ProfileEditorForm";
+import { LandscapeProfileCard } from "./LandscapeProfileCard";
+import { EnvironmentEditorForm } from "./EnvironmentEditorForm";
+import { SapWorkflowSettingsSections } from "./SapWorkflowSettingsSections";
+import { defaultEnvCapabilities } from "../core/models";
+import { DEFAULT_SAP_UI_PREFERENCES, DEFAULT_SAP_WORKFLOW_SETTINGS } from "../core/sapStore";
 
 const noop = () => {};
 
@@ -430,5 +435,214 @@ describe("project SAP settings state helpers", () => {
     expect(isMissingDefaultSapProfile(profiles, null)).toBe(false);
     expect(formatSapProfileOptionLabel(profiles[0]!)).toBe("ERP DEV (DEV/100)");
     expect(formatSapProfileOptionLabel(profiles[1]!)).toBe("ERP TEST (TEST/200) · не проверен");
+  });
+});
+
+describe("takt #47 landscape settings & workflow sections", () => {
+  const landscapeProfile = {
+    id: "prof-erp",
+    label: "ERP",
+    system: "DEV",
+    client: "110",
+    baseUrl: "https://sap-dev.local",
+    git: null,
+    verification: "verified" as const,
+    credentialMode: "stored" as const,
+    environments: {
+      DEV: {
+        env: "DEV" as const,
+        system: "DEV",
+        client: "110",
+        baseUrl: "https://sap-dev.local",
+        user: "DEVUSER",
+        enabled: true,
+        accessMode: "read-write" as const,
+        writable: true,
+        credentialMode: "stored" as const,
+        capabilities: defaultEnvCapabilities("DEV"),
+      },
+      TEST: {
+        env: "TEST" as const,
+        system: "TEST",
+        client: "220",
+        baseUrl: "https://sap-test.local",
+        user: "TESTUSER",
+        enabled: true,
+        accessMode: "read-only" as const,
+        writable: false,
+        credentialMode: "stored" as const,
+        capabilities: defaultEnvCapabilities("TEST"),
+      },
+      PRD: {
+        env: "PRD" as const,
+        system: "PRD",
+        client: "330",
+        baseUrl: "https://sap-prd.local",
+        user: "PRDREAD",
+        enabled: true,
+        accessMode: "restricted" as const,
+        writable: false,
+        credentialMode: "stored" as const,
+        capabilities: {
+          st22Dumps: true,
+          stmsStatus: true,
+          se16Read: false,
+          readSource: false,
+        },
+      },
+    },
+  };
+
+  it("renders LandscapeProfileCard with DEV → TEST → PROD, 4 PROD checkboxes, zero mandants, zero QAS, zero thick left borders", () => {
+    const html = renderToStaticMarkup(
+      <LandscapeProfileCard
+        disabled={false}
+        onConfigureEnv={noop}
+        onToggleProdCapability={noop}
+        profile={landscapeProfile}
+      />,
+    );
+    const visibleText = html.replace(/<[^>]+>/g, " ");
+    const inlineText = html.replace(/<[^>]+>/g, "");
+    expect(html).toContain("<span>Ландшафт (<span>ERP</span>)</span>");
+    expect(inlineText).toContain("Ландшафт (ERP)");
+    expect(visibleText).toContain("DEV → TEST → PROD");
+    expect(visibleText).toContain("Чтение и запись");
+    expect(visibleText).toContain("Только чтение");
+    expect(visibleText).toContain("Ограничено");
+    expect(visibleText).toContain("ST22 дампы");
+    expect(visibleText).toContain("STMS статусы");
+    expect(visibleText).toContain("SE16 таблицы");
+    expect(visibleText).toContain("Исходный код");
+    // Hard design invariants
+    expect(visibleText).not.toContain("110");
+    expect(visibleText).not.toContain("220");
+    expect(visibleText).not.toContain("330");
+    expect(html).not.toContain("QAS");
+    expect(html).not.toMatch(/border-l-[234]/u);
+    expect(html).not.toMatch(/\b(emerald|amber|rose)-/u);
+  });
+
+  it("renders EnvironmentEditorForm with mandant field and delete button for TEST/PROD", () => {
+    const html = renderToStaticMarkup(
+      <EnvironmentEditorForm
+        credentialPolicy="allowed"
+        disabled={false}
+        editor={{
+          profileId: landscapeProfile.id,
+          profileLabel: landscapeProfile.label,
+          env: "PRD",
+          existing: landscapeProfile.environments.PRD,
+          system: "PRD",
+          client: "330",
+          baseUrl: "https://sap-prd.local",
+          credentialMode: "stored",
+          files: { userFile: "", passwordFile: "" },
+          login: { user: "PRDREAD", password: "" },
+          capabilities: landscapeProfile.environments.PRD.capabilities,
+          tested: false,
+        }}
+        fieldErrors={{}}
+        onBack={noop}
+        onCancelTest={noop}
+        onChange={noop}
+        onDelete={noop}
+        onSave={noop}
+        onTest={noop}
+        storedAllowed
+        testBusy={false}
+      />,
+    );
+    expect(html).toContain("Контур PROD");
+    expect(html).toContain("Клиент");
+    expect(html).toContain("330");
+    expect(html).toContain("Удалить контур PROD");
+    expect(html).not.toContain("QAS");
+  });
+
+  it("renders Quality Gates, Automation & Agent, and Interface sections", () => {
+    const html = renderToStaticMarkup(
+      <SapWorkflowSettingsSections
+        atcDefaultVariant="DEFAULT"
+        atcVariants={[
+          { name: "DEFAULT", isDefault: true },
+          { name: "Z_ATC_CORE", isDefault: false },
+        ]}
+        disabled={false}
+        onUiChange={noop}
+        onWorkflowChange={noop}
+        ui={DEFAULT_SAP_UI_PREFERENCES}
+        workflow={DEFAULT_SAP_WORKFLOW_SETTINGS}
+      />,
+    );
+    expect(html).toContain("Проверки публикации");
+    expect(html).toContain("ATC проверка");
+    expect(html).toContain("Z_ATC_CORE");
+    expect(html).toContain("Архитектурные правила");
+    expect(html).toContain("ABAP Unit");
+    expect(html).toContain("Автоматизация и агент");
+    expect(html).toContain("Автогруппировка чатов");
+    expect(html).toContain("Автозавершение ветки");
+    expect(html).toContain("После TEST (RC ≤ 4)");
+    expect(html).toContain("После PROD (RC ≤ 4)");
+    expect(html).toContain("Синхронизация с агентом");
+    expect(html).toContain("Параллельная правка объекта");
+    expect(html).toContain("Интерфейс");
+    expect(html).toContain("Сравнение кода и SE16");
+    expect(html).toContain("Сворачивать шаги публикации");
+    expect(html).not.toMatch(/border-l-[234]/u);
+    expect(html).not.toMatch(/\b(emerald|amber|rose)-/u);
+  });
+
+  it("supports sap.settingsSaveEnvironment, sap.settingsDeleteEnvironment, and sap.atc.variants RPCs", async () => {
+    const calls: Array<{ method: string; params: unknown }> = [];
+    const client = createSapApiClient(
+      { environmentId: "env-test", httpBaseUrl: "https://t3.example" },
+      {
+        fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const method = url.split("/").at(-1) ?? "";
+          const body = JSON.parse(String(init?.body ?? "{}")) as { params?: unknown };
+          calls.push({ method, params: body.params });
+          const data =
+            method === "sap.atc.variants"
+              ? { variants: ["DEFAULT", "Z_SECURITY"], defaultCheckVariant: "DEFAULT" }
+              : snapshot;
+          return new Response(JSON.stringify({ ok: true, data }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }) as typeof fetch,
+      },
+    );
+
+    const savedEnv = await client.request("sap.settingsSaveEnvironment", {
+      revision: 1,
+      profileId: "prof-erp",
+      env: "PRD",
+      environment: {
+        system: "PRD",
+        client: "330",
+        baseUrl: "https://sap-prd.local",
+        capabilities: { st22Dumps: true, stmsStatus: true, se16Read: false, readSource: false },
+      },
+    });
+    expect(savedEnv.revision).toBe(1);
+
+    const deletedEnv = await client.request("sap.settingsDeleteEnvironment", {
+      revision: 1,
+      profileId: "prof-erp",
+      env: "TEST",
+      confirmed: true,
+    });
+    expect(deletedEnv.revision).toBe(1);
+
+    const variants = await client.request("sap.atc.variants", { workspaceId: "ws-1" });
+    expect(variants.variants).toEqual(["DEFAULT", "Z_SECURITY"]);
+    expect(calls.map((c) => c.method)).toEqual([
+      "sap.settingsSaveEnvironment",
+      "sap.settingsDeleteEnvironment",
+      "sap.atc.variants",
+    ]);
   });
 });

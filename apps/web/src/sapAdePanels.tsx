@@ -29,7 +29,7 @@ import {
   type SapTransportThreadCreatedResult,
   type SapViewDescriptor,
 } from "@sap-ade/ui";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { SidebarInset } from "./components/ui/sidebar";
 import { useNewThreadHandler } from "./hooks/useHandleNewThread";
@@ -38,6 +38,7 @@ import { DIFF_THEME_NAMES, useDiffThemeName } from "./lib/diffRendering";
 import { rightPanelHostRef, useRightPanelStore } from "./rightPanelStore";
 import {
   bindSapWorkspaceThread,
+  invalidateSapWorkspaceIdCache,
   notifySap,
   readSapWorkspaceId,
   recordSapActiveWorkspace,
@@ -47,7 +48,10 @@ import {
   useSapActiveWorkspaceId,
   useSapAdeConnection,
 } from "./sapAde";
-import { refreshSapBindingsSummary } from "./sapAde/sapBindingsStore";
+import {
+  refreshSapBindingsSummary,
+  subscribeSapEnvironmentEvents,
+} from "./sapAde/sapBindingsStore";
 import { appendSapTextToComposer, dispatchSapActionToAgent } from "./sapAde/sapChatBridge";
 import { readProjects, useThreadShell, useThreadShells } from "./state/entities";
 import { threadEnvironment } from "./state/threads";
@@ -63,52 +67,143 @@ export function SapBadgeSlot(props: { readonly workspaceId: string }) {
   );
 }
 
+const WORKSPACE_RESOLVE_RETRY_DELAYS_MS = [250, 500, 1_000, 2_000, 4_000] as const;
+
 function useResolvedSapPanelWorkspace(
   environmentId: EnvironmentId,
   threadRef: ScopedThreadRef,
   workspaceRoot: string | undefined,
+  options?: {
+    readonly projectId?: ProjectId | undefined;
+    readonly serverThreadId?: string | null | undefined;
+    readonly visible?: boolean | undefined;
+  },
 ): {
   readonly connection: SapConnectionConfig | null;
   readonly workspaceId: string | null;
+  readonly resolving: boolean;
 } {
   const connection = useSapAdeConnection(environmentId);
   const [resolved, setResolved] = useState<{
     readonly key: string;
     readonly workspaceId: string | null;
   }>({ key: "", workspaceId: null });
+  const [retryNonce, setRetryNonce] = useState(0);
+  const prevVisibleRef = useRef(options?.visible ?? true);
   const threadId = threadRef.threadId;
-  const requestKey = `${connection?.environmentId ?? ""}\n${workspaceRoot ?? ""}\n${threadId ?? ""}`;
+  const effectiveThreadId =
+    options?.serverThreadId === undefined ? threadId : (options.serverThreadId ?? undefined);
+  const projectId = options?.projectId;
+  const visible = options?.visible ?? true;
+  const requestKey = `${connection?.environmentId ?? ""}\n${workspaceRoot ?? ""}\n${effectiveThreadId ?? ""}\n${projectId ?? ""}`;
   const workspaceId = resolved.key === requestKey ? resolved.workspaceId : null;
+  const resolving =
+    connection !== null && workspaceRoot !== undefined && resolved.key !== requestKey;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resolves the canonical workspace id from the SAP RPC service and binds the host thread ref
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resolves the canonical workspace id from the SAP RPC service, retrying boundedly and on WS binding events until a newly created first thread/worktree settles
   useEffect(() => {
     if (connection === null || workspaceRoot === undefined) {
       recordSapActiveWorkspace(environmentId, null);
       return;
     }
     let active = true;
+    let resolvedId: string | null = null;
     let releaseWorkspace: (() => void) | null = null;
-    void readSapWorkspaceId(connection, workspaceRoot, threadId).then((nextWorkspaceId) => {
-      if (!active) return;
-      if (nextWorkspaceId !== null) {
-        bindSapWorkspaceThread(nextWorkspaceId, threadRef);
-        releaseWorkspace = retainSapActiveWorkspace(environmentId, nextWorkspaceId, threadId);
-      } else {
-        recordSapActiveWorkspace(environmentId, null);
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryAttempt = 0;
+
+    const clearRetryTimer = () => {
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
       }
-      setResolved({ key: requestKey, workspaceId: nextWorkspaceId });
+    };
+
+    const attemptResolve = (forceRefresh = false) => {
+      if (!active) return;
+      if (forceRefresh) {
+        invalidateSapWorkspaceIdCache(environmentId, workspaceRoot);
+      }
+      void readSapWorkspaceId(connection, workspaceRoot, effectiveThreadId, projectId).then(
+        (nextWorkspaceId) => {
+          if (!active) return;
+          if (nextWorkspaceId !== null) {
+            resolvedId = nextWorkspaceId;
+            clearRetryTimer();
+            bindSapWorkspaceThread(nextWorkspaceId, threadRef);
+            releaseWorkspace?.();
+            releaseWorkspace = retainSapActiveWorkspace(environmentId, nextWorkspaceId, threadId);
+            setResolved({ key: requestKey, workspaceId: nextWorkspaceId });
+            return;
+          }
+          resolvedId = null;
+          recordSapActiveWorkspace(environmentId, null);
+          setResolved({ key: requestKey, workspaceId: null });
+          const nextDelay = WORKSPACE_RESOLVE_RETRY_DELAYS_MS[retryAttempt];
+          if (nextDelay !== undefined) {
+            retryAttempt += 1;
+            clearRetryTimer();
+            retryTimer = setTimeout(() => {
+              retryTimer = null;
+              attemptResolve(true);
+            }, nextDelay);
+          }
+        },
+      );
+    };
+
+    attemptResolve(retryNonce > 0);
+
+    const unsubscribe = subscribeSapEnvironmentEvents(environmentId, connection, (event) => {
+      if (!active || resolvedId !== null) return;
+      if (
+        event.topic === "sap.binding.changed" ||
+        event.topic === "sap.settings.changed" ||
+        event.topic === "sap.status.changed"
+      ) {
+        retryAttempt = 0;
+        attemptResolve(true);
+      }
     });
+
     return () => {
       active = false;
+      clearRetryTimer();
+      unsubscribe();
       releaseWorkspace?.();
     };
-  }, [connection, workspaceRoot, threadId, threadRef, environmentId, requestKey]);
+  }, [
+    connection,
+    workspaceRoot,
+    effectiveThreadId,
+    projectId,
+    threadId,
+    threadRef,
+    environmentId,
+    requestKey,
+    retryNonce,
+  ]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- triggers a fresh workspace resolve when the SAP panel becomes visible while workspaceId is still unresolved
+  useEffect(() => {
+    const wasVisible = prevVisibleRef.current;
+    prevVisibleRef.current = visible;
+    if (
+      !wasVisible &&
+      visible &&
+      connection !== null &&
+      workspaceRoot !== undefined &&
+      workspaceId === null
+    ) {
+      setRetryNonce((value) => value + 1);
+    }
+  }, [visible, connection, workspaceRoot, workspaceId]);
 
   if (workspaceId !== null) {
     bindSapWorkspaceThread(workspaceId, threadRef);
   }
 
-  return { connection, workspaceId };
+  return { connection, workspaceId, resolving };
 }
 
 function useSapAgentDispatcher(
@@ -282,6 +377,7 @@ export function resolveCollisionThreadFromShells(
 export function SapRightPanelHost(props: {
   readonly environmentId: EnvironmentId;
   readonly threadRef: ScopedThreadRef;
+  readonly serverThreadId?: string | null | undefined;
   readonly workspaceRoot: string | undefined;
   readonly projectId: ProjectId | undefined;
   readonly visible: boolean;
@@ -294,6 +390,11 @@ export function SapRightPanelHost(props: {
     props.environmentId,
     props.threadRef,
     props.workspaceRoot,
+    {
+      projectId: props.projectId,
+      serverThreadId: props.serverThreadId,
+      visible: props.visible,
+    },
   );
   const { dispatchAgentAction, sendChatMessage } = useSapAgentDispatcher(
     props.threadRef,
@@ -356,6 +457,7 @@ export function SapRightPanelHost(props: {
 export function SapViewPanelHost(props: {
   readonly environmentId: EnvironmentId;
   readonly threadRef: ScopedThreadRef;
+  readonly serverThreadId?: string | null | undefined;
   readonly surfaceId: string;
   readonly workspaceRoot: string | undefined;
   readonly projectId: ProjectId | undefined;
@@ -368,6 +470,11 @@ export function SapViewPanelHost(props: {
     props.environmentId,
     props.threadRef,
     props.workspaceRoot,
+    {
+      projectId: props.projectId,
+      serverThreadId: props.serverThreadId,
+      visible: props.visible,
+    },
   );
   const closeBrokenSurface = () => {
     if (props.onCloseSurface) {

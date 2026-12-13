@@ -20,6 +20,7 @@ import {
   classPoolParts,
   defaultOverviewTab,
   filterMembers,
+  formatSapLandscapeError,
   memberDeclaration,
   memberExposureShort,
   membersInDeclarationOrder,
@@ -38,6 +39,7 @@ import {
   type ClassRelation,
   type InspectorViewDocument,
   type MethodParameterDirection,
+  type SapEnvironment,
 } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
@@ -108,6 +110,7 @@ export interface ClassOverviewPaneProps {
   readonly client: SapApiClient;
   readonly document: InspectorViewDocument;
   readonly reloadToken: number;
+  readonly targetEnv?: SapEnvironment | undefined;
   readonly onNavigateObject: (type: "CLAS" | "INTF", name: string) => void;
   readonly onOpenSource: (target?: InspectorOpenSourceTarget) => void;
   readonly onOpenUnit: () => void;
@@ -201,10 +204,8 @@ export function resolveOverviewKeyAction(input: {
   return null;
 }
 
-function errorText(cause: unknown): string {
-  return cause instanceof Error && cause.message
-    ? cause.message
-    : "Не удалось прочитать класс SAP.";
+function errorText(cause: unknown, targetEnv?: SapEnvironment | undefined): string {
+  return formatSapLandscapeError(cause, targetEnv, "Не удалось прочитать класс SAP.");
 }
 
 function exposureVariant(exposure: string | null | undefined) {
@@ -242,6 +243,7 @@ async function loadOverview(
   viewId: string | undefined,
   objectName: string,
   profileId: string | undefined,
+  targetEnv: SapEnvironment | undefined,
   signal: AbortSignal,
 ): Promise<ClassOverview | null> {
   const options = {
@@ -249,12 +251,18 @@ async function loadOverview(
     timeoutMs: 60_000,
     caller: { surface: "editor" as const, contributionId: "sap-inspect" as const, workspaceId },
   };
-  if (viewId && !profileId) {
+  const nonDevEnv = targetEnv && targetEnv !== "DEV" ? targetEnv : undefined;
+  if (viewId && !profileId && !nonDevEnv) {
     return client.request("sap.view.classOverview", { viewId, name: objectName }, options);
   }
   return client.request(
     "sap.classOverview",
-    { workspaceId, name: objectName, ...(profileId ? { profileId } : {}) },
+    {
+      workspaceId,
+      name: objectName,
+      ...(profileId ? { profileId } : {}),
+      ...(nonDevEnv ? { targetEnv: nonDevEnv } : {}),
+    },
     options,
   );
 }
@@ -264,6 +272,7 @@ export function ClassOverviewPane({
   client,
   document,
   reloadToken,
+  targetEnv = "DEV",
   onNavigateObject,
   onOpenSource,
   onOpenUnit,
@@ -278,13 +287,16 @@ export function ClassOverviewPane({
       client={client}
       document={document}
       initialTab={initialTab}
-      key={`${workspaceId}:${objectType}:${objectName}:${reloadToken}:${nonce}`}
+      key={`${workspaceId}:${objectType}:${objectName}:${targetEnv}:${reloadToken}:${nonce}`}
       onNavigateObject={onNavigateObject}
       onOpenSource={onOpenSource}
       onOpenUnit={onOpenUnit}
       onRetry={() => setNonce((value) => value + 1)}
       onSendToChat={onSendToChat}
-      skipInitialFetch={document.overview !== undefined && reloadToken === 0 && nonce === 0}
+      skipInitialFetch={
+        document.overview !== undefined && targetEnv === "DEV" && reloadToken === 0 && nonce === 0
+      }
+      targetEnv={targetEnv}
       workspaceId={workspaceId}
     />
   );
@@ -299,6 +311,7 @@ function ClassOverviewBody({
   workspaceId,
   client,
   document,
+  targetEnv = "DEV",
   onNavigateObject,
   onOpenSource,
   onOpenUnit,
@@ -343,6 +356,7 @@ function ClassOverviewBody({
       document.viewId,
       objectName,
       document.profileId,
+      targetEnv,
       controller.signal,
     )
       .then((data) => {
@@ -353,11 +367,19 @@ function ClassOverviewBody({
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;
-        setError(errorText(cause));
+        setError(errorText(cause, targetEnv));
         setPending(false);
       });
     return () => controller.abort();
-  }, [client, workspaceId, document.viewId, document.profileId, objectName, skipInitialFetch]);
+  }, [
+    client,
+    workspaceId,
+    document.viewId,
+    document.profileId,
+    objectName,
+    skipInitialFetch,
+    targetEnv,
+  ]);
 
   const directRelations = overviewRelations(overview, objectType);
   const shouldFetchSeometarel = Boolean(overview && objectName && !directRelations.provided);

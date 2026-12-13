@@ -1,20 +1,29 @@
 // oxlint-disable effecttsgo/global-date -- SAP ADE UI shows wall-clock times in the browser renderer, outside the Effect runtime.
-import { BugIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
+import { BugIcon, RefreshCwIcon, SearchIcon, SendIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { SapLaneNavigation } from "../core/laneContracts";
-import type { TargetProfile } from "../core/models";
+import {
+  formatEnvLabel,
+  formatSapLandscapeError,
+  type SapEnvironment,
+  type TargetProfile,
+} from "../core/models";
+import { dispatchSapAgentActionViaNav } from "../core/sapAgentBridge";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import type { SapDumpListItem, SapDumpsListResult } from "../core/sapRpcTypes";
+import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
 import { formatSapTimeColon, normalizeSapDateKey } from "../core/sapViews";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
+import { SapEnvSwitcher, useLandscapeEnvironments } from "../core/ui/SapEnvSwitcher";
 import { SapInput } from "../core/ui/SapInput";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { SapTabs } from "../core/ui/SapTabs";
 import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
+import { buildFallbackDumpMarkdown } from "./SapDumpPane";
 
 const UNSUPPORTED_DUMPS_RPC_PATTERN =
   /unknown sap ade rpc method|method not found|not_found|\b404\b/i;
@@ -82,6 +91,8 @@ export interface SapDumpsListPaneProps {
   readonly initialDate?: string | undefined;
   readonly initialProgram?: string | undefined;
   readonly initialUser?: string | undefined;
+  readonly initialTargetEnv?: SapEnvironment | undefined;
+  readonly initialResult?: SapDumpsListResult | undefined;
   readonly profileId?: string | undefined;
   readonly profile?: TargetProfile | undefined;
 }
@@ -93,9 +104,15 @@ export function SapDumpsListPane({
   initialDate,
   initialProgram = "",
   initialUser = "",
+  initialTargetEnv = "DEV",
+  initialResult,
   profileId,
   profile,
 }: SapDumpsListPaneProps) {
+  const slice = useSapStore((state) => selectWorkspaceSlice(state, workspaceId));
+  const landscapeEnvs = useLandscapeEnvironments(client, slice?.workspace?.profile ?? null);
+  const [targetEnv, setTargetEnv] = useState<SapEnvironment>(initialTargetEnv);
+  const [sendingDumpKey, setSendingDumpKey] = useState<string | null>(null);
   const [dateInput, setDateInput] = useState(() => sapDateToIso(initialDate));
   const [programInput, setProgramInput] = useState(initialProgram);
   const [userInput, setUserInput] = useState(() => normalizeDumpUserFilter(initialUser));
@@ -104,8 +121,8 @@ export function SapDumpsListPane({
     program: initialProgram.trim().toUpperCase(),
     user: normalizeDumpUserFilter(initialUser),
   }));
-  const [result, setResult] = useState<SapDumpsListResult | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [result, setResult] = useState<SapDumpsListResult | null>(initialResult ?? null);
+  const [loading, setLoading] = useState(initialResult === undefined);
   const [error, setError] = useState("");
   const [reloadNonce, setReloadNonce] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -124,6 +141,7 @@ export function SapDumpsListPane({
           {
             workspaceId,
             ...(profileId ? { profileId } : {}),
+            ...(targetEnv !== "DEV" ? { targetEnv } : {}),
             ...(filter.date ? { date: filter.date } : {}),
             ...(normalizedUser ? { user: normalizedUser } : {}),
             ...(filter.program ? { program: filter.program } : {}),
@@ -144,14 +162,12 @@ export function SapDumpsListPane({
         setError(
           isUnsupportedDumpsError(cause)
             ? "Просмотр дампов ST22 недоступен на текущем сервере SAP ADE."
-            : cause instanceof Error && cause.message
-              ? cause.message
-              : "Не удалось загрузить список дампов ST22.",
+            : formatSapLandscapeError(cause, targetEnv, "Не удалось загрузить список дампов ST22."),
         );
         setLoading(false);
       }
     },
-    [client, profileId, workspaceId],
+    [client, profileId, targetEnv, workspaceId],
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads ST22 dumps from SAP when filters or refresh change
@@ -200,6 +216,60 @@ export function SapDumpsListPane({
     });
   };
 
+  const sendDumpToChat = async (item: SapDumpListItem) => {
+    const dumpKey = `${item.id}:${item.date}:${item.time}:${item.user}`;
+    if (sendingDumpKey !== null) return;
+    setSendingDumpKey(dumpKey);
+    try {
+      let markdown = `## ST22 Dump [${formatEnvLabel(targetEnv)}]: ${item.runtimeError}${item.exception ? ` (${item.exception})` : ""}\n- Объект / программа: ${item.objectType && item.objectName ? `${item.objectType} ${item.objectName}` : item.program}\n- Пользователь: ${item.user} · ${formatDumpDateDisplay(item.date)} ${formatSapTimeColon(item.time)}${item.summary || item.title ? `\n\n${item.summary || item.title}` : ""}`;
+      try {
+        const detail = await client.request(
+          "sap.dumps.read",
+          {
+            workspaceId,
+            ...(profileId ? { profileId } : {}),
+            ...(targetEnv !== "DEV" ? { targetEnv } : {}),
+            date: item.date,
+            time: item.time,
+            user: item.user,
+            includeSnap: true,
+          },
+          {
+            timeoutMs: 30_000,
+            caller: { surface: "editor", contributionId: "sap-inspect", workspaceId },
+          },
+        );
+        if (detail.available) {
+          markdown = detail.agentMarkdown.trim() || buildFallbackDumpMarkdown(detail);
+        }
+      } catch {
+        // Fall back to summary markdown when detailed read is unavailable.
+      }
+      await dispatchSapAgentActionViaNav(
+        nav,
+        {
+          kind: "st22_analyze",
+          dump: {
+            date: item.date,
+            time: item.time,
+            user: item.user,
+            runtimeError: item.runtimeError,
+            exception: item.exception,
+            program: item.program,
+            objectType: item.objectType,
+            objectName: item.objectName,
+          },
+          markdown,
+          environment: formatEnvLabel(targetEnv),
+          explicit: true,
+        },
+        useSapStore.getState().agentDeliveryMode,
+      );
+    } finally {
+      setSendingDumpKey(null);
+    }
+  };
+
   const effectiveProfile =
     result?.system && result?.client ? { system: result.system, client: result.client } : profile;
   const items = result?.available ? result.items : [];
@@ -216,7 +286,10 @@ export function SapDumpsListPane({
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
       data-slot="sap-dumps-list-pane"
     >
-      <div className={cn(SAP_SURFACE_SUBHEADER_CLASS, "justify-between")} data-surface-subheader>
+      <div
+        className={cn(SAP_SURFACE_SUBHEADER_CLASS, "justify-between gap-2")}
+        data-surface-subheader
+      >
         <div className="flex min-w-0 items-center gap-1.5">
           <BugIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="font-semibold text-foreground text-xs">Дампы ST22</span>
@@ -227,15 +300,45 @@ export function SapDumpsListPane({
             </SapBadge>
           ) : null}
         </div>
-        <SapIconButton
-          className={loading ? "[&_svg]:animate-spin" : undefined}
-          disabled={loading}
-          icon={RefreshCwIcon}
-          label="Обновить список дампов ST22"
-          onClick={() => setReloadNonce((n) => n + 1)}
-          size="icon-xs"
-        />
+        <div className="flex shrink-0 items-center gap-1.5">
+          <SapEnvSwitcher
+            ariaLabel="Контур чтения дампов ST22"
+            capability="st22Dumps"
+            disabled={loading}
+            environments={landscapeEnvs}
+            onChange={(nextEnv) => {
+              setTargetEnv(nextEnv);
+              setReloadNonce((n) => n + 1);
+            }}
+            value={targetEnv}
+          />
+          <SapIconButton
+            className={loading ? "[&_svg]:animate-spin" : undefined}
+            disabled={loading}
+            icon={RefreshCwIcon}
+            label="Обновить список дампов ST22"
+            onClick={() => setReloadNonce((n) => n + 1)}
+            size="icon-xs"
+          />
+        </div>
       </div>
+
+      {targetEnv !== "DEV" ? (
+        <div
+          className={cn(
+            "flex shrink-0 items-center gap-2 border-border/50 border-b px-3.5 py-1.5 text-2xs",
+            targetEnv === "PRD"
+              ? "bg-[var(--sap-env-prd-surface)]/55 text-[var(--sap-env-prd-fg)]"
+              : "bg-[var(--sap-env-test-surface)]/55 text-[var(--sap-env-test-fg)]",
+          )}
+          data-sap-env-status={targetEnv}
+          data-slot="sap-dumps-env-status"
+        >
+          {targetEnv === "PRD"
+            ? "PROD · Ограниченный доступ · отправка в чат вручную"
+            : "TEST · Только чтение · дампы ST22"}
+        </div>
+      ) : null}
 
       <form
         className="flex shrink-0 flex-wrap items-center gap-1.5 border-border/50 border-b bg-background px-3.5 py-2"
@@ -337,55 +440,72 @@ export function SapDumpsListPane({
             data-slot="sap-dumps-list"
           >
             {items.map((item) => {
+              const dumpKey = `${item.id}:${item.date}:${item.time}:${item.user}`;
               const targetLabel =
                 item.objectType && item.objectName
                   ? `${item.objectType} ${item.objectName}`
                   : item.program;
               return (
-                <button
-                  className="flex w-full min-w-0 cursor-pointer flex-col gap-1 px-3 py-2 text-left transition-colors outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                <div
+                  className="flex w-full min-w-0 items-start justify-between gap-2 px-3 py-2 transition-colors hover:bg-accent/50"
                   data-dump-id={item.id}
                   data-slot="sap-dump-row"
-                  key={`${item.id}:${item.date}:${item.time}:${item.user}`}
-                  onClick={() => openDumpItem(item)}
-                  type="button"
+                  key={dumpKey}
                 >
-                  <div className="flex min-w-0 items-center justify-between gap-2">
-                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                      <SapBadge size="sm" variant="error">
-                        {item.runtimeError}
-                      </SapBadge>
-                      {item.exception ? (
-                        <span className="truncate font-mono text-2xs text-muted-foreground">
-                          {item.exception}
+                  <button
+                    className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    onClick={() => openDumpItem(item)}
+                    type="button"
+                  >
+                    <div className="flex min-w-0 items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <SapBadge size="sm" variant="error">
+                          {item.runtimeError}
+                        </SapBadge>
+                        {item.exception ? (
+                          <span className="truncate font-mono text-2xs text-muted-foreground">
+                            {item.exception}
+                          </span>
+                        ) : null}
+                      </div>
+                      <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
+                        {`${formatDumpDateDisplay(item.date)} ${formatSapTimeColon(item.time)}`}
+                      </span>
+                    </div>
+
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs">
+                      {targetLabel ? (
+                        <span className="truncate font-medium font-mono text-foreground">
+                          {targetLabel}
                         </span>
                       ) : null}
+                      {item.program && item.objectName && item.program !== item.objectName ? (
+                        <span className="truncate font-mono text-muted-foreground">
+                          {item.program}
+                        </span>
+                      ) : null}
+                      <span className="font-mono text-muted-foreground">{item.user}</span>
                     </div>
-                    <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
-                      {`${formatDumpDateDisplay(item.date)} ${formatSapTimeColon(item.time)}`}
-                    </span>
-                  </div>
 
-                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs">
-                    {targetLabel ? (
-                      <span className="truncate font-medium font-mono text-foreground">
-                        {targetLabel}
-                      </span>
+                    {item.summary || item.title ? (
+                      <p className="line-clamp-2 break-words text-2xs text-muted-foreground leading-snug">
+                        {item.summary || item.title}
+                      </p>
                     ) : null}
-                    {item.program && item.objectName && item.program !== item.objectName ? (
-                      <span className="truncate font-mono text-muted-foreground">
-                        {item.program}
-                      </span>
-                    ) : null}
-                    <span className="font-mono text-muted-foreground">{item.user}</span>
-                  </div>
-
-                  {item.summary || item.title ? (
-                    <p className="line-clamp-2 break-words text-2xs text-muted-foreground leading-snug">
-                      {item.summary || item.title}
-                    </p>
-                  ) : null}
-                </button>
+                  </button>
+                  <SapButton
+                    className="mt-0.5 shrink-0"
+                    data-slot="sap-dump-send-chat"
+                    disabled={sendingDumpKey !== null}
+                    loading={sendingDumpKey === dumpKey}
+                    onClick={() => void sendDumpToChat(item)}
+                    size="xs"
+                    variant="outline"
+                  >
+                    <SendIcon aria-hidden className="size-3" />
+                    В чат
+                  </SapButton>
+                </div>
               );
             })}
           </div>

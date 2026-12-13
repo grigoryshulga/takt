@@ -12,6 +12,16 @@ export { SapTabButton, type SapTabButtonProps } from "./shell/SapTabButton";
 export { SapBadgeIndicator, type SapBadgeIndicatorProps } from "./shell/SapBadgeIndicator";
 
 export { loadVerifiedProfiles, matchSapProfileQuery } from "./core/ui/SapReadProfileSwitcher";
+export {
+  SapEnvSwitcher,
+  evaluateSapEnvAvailability,
+  extractProfileLandscapeEnvironments,
+  useLandscapeEnvironments,
+  type SapEnvOptionAvailability,
+  type SapEnvSwitcherOptionId,
+  type SapEnvSwitcherProps,
+  type SapLandscapeEnvironmentsMap,
+} from "./core/ui/SapEnvSwitcher";
 export { SapLogoIcon } from "./core/ui/SapLogoIcon";
 export {
   DEFAULT_SAP_CODE_THEMES,
@@ -19,8 +29,35 @@ export {
   useSapCodeThemes,
 } from "./core/SapCodeThemeContext";
 
-export { SapSettingsPage } from "./settings/index";
 export {
+  LandscapeProfileCard,
+  MAX_AUTO_SETTLE_RC,
+  SapSettingsPage,
+  SapWorkflowSettingsSections,
+  createAutoSettleCoordinator,
+  evaluateAutoSettleForGroup,
+  evaluateAutoSettleForThread,
+  evaluateAutoSettleStmsTrigger,
+  isAgentActiveForAutoSettle,
+  type AutoSettleAgentState,
+  type AutoSettleBlockReason,
+  type AutoSettleCoordinator,
+  type AutoSettleDecision,
+  type AutoSettlePolicyConfig,
+  type AutoSettleStmsStage,
+  type AutoSettleThreadSnapshot,
+  type AutoSettleThreadStatus,
+  type AutoSettleTriggerCheck,
+  type AutoSettleUndoEntry,
+  type AutoSettleUndoRecord,
+  type AutoSettleUndoResult,
+  type LandscapeProfileCardProps,
+  type SapAutoSettleAction,
+  type SapAutoSettleTrigger,
+  type SapWorkflowSettingsSectionsProps,
+} from "./settings/index";
+export {
+  SAP_GLOBAL_SETTINGS_PROJECT_ID,
   SAP_PROJECT_PROFILE_NONE,
   buildSapProjectSettingsPayload,
   findSelectedSapProfile,
@@ -29,6 +66,8 @@ export {
   nextSettingsForAutoAttachToggle,
   nextSettingsForProfileChange,
   nextSettingsForRepositoryToggle,
+  resolveSapUiPreferences,
+  resolveSapWorkflowSettings,
   sapProjectSettingsDraftFrom,
   type SapProjectSettingsDraft,
 } from "./settings/projectSettingsState";
@@ -42,17 +81,28 @@ export type {
 export type { SapApiClient, SapConnectionConfig } from "./core/sapApiClient";
 export { createSapApiClient, loadDiffSnapshotPayload, SapRpcError } from "./core/sapApiClient";
 export {
+  defaultEnvAccessMode,
+  defaultEnvCapabilities,
+  formatEnvLabel,
+  formatSapLandscapeError,
   normalizeInspectorDocument,
   normalizeSapEnvironment,
   normalizeSapEnvironmentTone,
   normalizeTableDocument,
   normalizeWorktreeTab,
+  resolveProfileEnvironment,
 } from "./core/models";
 export type {
   Collision,
   DiffSnapshotPayload,
   InspectorViewDocument,
   MainTab,
+  PublicLandscapeEnvironment,
+  SapEnvCapabilities,
+  SapEnvironment,
+  SapLandscapeAccessMode,
+  SapLandscapeCapabilityKey,
+  SapLandscapeErrorCode,
   SapPanelTab,
   TableViewDocument,
 } from "./core/models";
@@ -111,6 +161,7 @@ export {
   type SapViewDescriptor,
 } from "./core/sapViews";
 export type {
+  SapAbapUnitGateMode,
   SapAtcCheckRequest,
   SapAtcCheckResult,
   SapAtcFinding,
@@ -122,15 +173,24 @@ export type {
   SapAtcVariant,
   SapAtcVariantsRequest,
   SapAtcVariantsResult,
+  SapAutoGroupMode,
+  SapAutoSettleActionSetting,
+  SapAutoSettleTriggerSetting,
   SapCallerContext,
   SapCallerSurface,
+  SapConcurrentEditMode,
   SapContributionId,
+  SapDiffDefaultLayout,
   SapProjectSettings,
   SapProjectSettingsGetRequest,
   SapProjectSettingsSetRequest,
   SapPublicationsObjectDiffInput,
   SapPublishedObjectState,
+  SapSe16DefaultRowLimit,
   SapServerEvent,
+  SapSettingsDeleteEnvironmentRequest,
+  SapSettingsEnvironmentInput,
+  SapSettingsSaveEnvironmentRequest,
   SapSettingsSnapshot,
   SapTransportStmsStage,
   SapTransportStmsState,
@@ -141,6 +201,8 @@ export type {
   SapTransportsSearchItem,
   SapTransportsSearchRequest,
   SapTransportsSearchResult,
+  SapUiPreferences,
+  SapWorkflowSettings,
 } from "./core/sapRpcTypes";
 export type { SettingsProfile } from "./core/models";
 export { useSapClient } from "./shell/useSapClient";

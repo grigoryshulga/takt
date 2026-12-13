@@ -24,12 +24,25 @@ export interface SapAdeRpcRequest<P = Record<string, unknown>> {
   readonly caller?: SapAdeCallerContext | undefined;
 }
 
+export type SapAdeRpcErrorCode =
+  | "auth_invalid"
+  | "insufficient_scope"
+  | "not_found"
+  | "rpc_error"
+  | "ENV_POLICY_DENIED"
+  | "LANDSCAPE_WRITE_FORBIDDEN"
+  | "LANDSCAPE_CAPABILITY_DENIED"
+  | "LANDSCAPE_ENV_NOT_CONFIGURED"
+  | "ATC_GATE_BLOCKED"
+  | "SAP_ATC_UNAVAILABLE"
+  | (string & {});
+
 /** POST /api/sap-ade/rpc/:method response body (mirrors worker/main.mjs handle() envelope). */
 export type SapAdeRpcResponse<T = unknown> =
   | { readonly ok: true; readonly data: T }
   | {
       readonly ok: false;
-      readonly code: "auth_invalid" | "insufficient_scope" | "not_found" | "rpc_error";
+      readonly code: SapAdeRpcErrorCode;
       readonly error: string;
       readonly requiredScope?: string | undefined;
       /** Set when a stateful diff/review RPC could not prove the SAP outcome. */
@@ -106,12 +119,43 @@ export interface SapSidebarBindingSummary {
 
 export type SapBindingsSummaryMap = Readonly<Record<string, SapSidebarBindingSummary>>;
 
+export type SapAtcGateModeSetting = "off" | "warn" | "block";
+export type SapAbapUnitGateModeSetting = "off" | "warn" | "block";
+export type SapAutoGroupModeSetting = "jira_cts" | "jira" | "cts" | "off";
+export type SapAutoSettleTriggerSetting = "off" | "after_test" | "after_prod";
+export type SapAutoSettleActionSetting = "settle" | "settle_archive";
+export type SapConcurrentEditModeSetting = "pause_warn" | "warn_only" | "off";
+export type SapDiffDefaultLayoutSetting = "unified" | "split";
+export type SapSe16DefaultRowLimitSetting = 50 | 100 | 200 | 500;
+
+export interface SapWorkflowSettings {
+  readonly atcGateMode: SapAtcGateModeSetting;
+  readonly atcCheckVariant: string;
+  readonly architectureRulesEnabled: boolean;
+  readonly architectureRulesPath: string;
+  readonly abapUnitGateMode: SapAbapUnitGateModeSetting;
+  readonly autoGroupEnabled: boolean;
+  readonly autoGroupMode: SapAutoGroupModeSetting;
+  readonly autoSettleTrigger: SapAutoSettleTriggerSetting;
+  readonly autoSettleAction: SapAutoSettleActionSetting;
+  readonly agentSyncEnabled: boolean;
+  readonly concurrentEditMode: SapConcurrentEditModeSetting;
+}
+
+export interface SapUiPreferences {
+  readonly diffLayout: SapDiffDefaultLayoutSetting;
+  readonly se16RowLimit: SapSe16DefaultRowLimitSetting;
+  readonly collapsePublicationSteps: boolean;
+}
+
 export interface SapProjectSettings {
   readonly projectId: string | null;
   readonly workspaceRoot: string | null;
   readonly isSapRepository: boolean;
   readonly defaultProfileId: string | null;
   readonly autoAttachWorktrees: boolean;
+  readonly workflow?: SapWorkflowSettings | undefined;
+  readonly ui?: SapUiPreferences | undefined;
   readonly updatedAt: string | null;
 }
 
@@ -126,6 +170,8 @@ export interface SapProjectSettingsSetParams {
   readonly isSapRepository: boolean;
   readonly defaultProfileId?: string | null | undefined;
   readonly autoAttachWorktrees: boolean;
+  readonly workflow?: Partial<SapWorkflowSettings> | undefined;
+  readonly ui?: Partial<SapUiPreferences> | undefined;
 }
 
 export type SapAdeEventTopic = SapAdePushTopic;

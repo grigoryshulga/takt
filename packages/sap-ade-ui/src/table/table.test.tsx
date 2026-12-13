@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 import type { SapApiClient } from "../core/sapApiClient";
+import { useSapStore } from "../core/sapStore";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import {
   csvCell,
@@ -307,5 +308,97 @@ describe("table lane", () => {
       />,
     );
     expect(drawerHtml).toContain('data-slot="sap-table-row-drawer"');
+  });
+
+  it("takt #47: renders DEV | TEST | PROD SapEnvSwitcher in SE16 with locked PROD SE16 and respects UI row limit", () => {
+    const wsId = "ws-se16-landscape";
+    useSapStore.getState().setActiveWorkspace(wsId);
+    useSapStore.setState((state) => ({
+      byWorkspaceId: {
+        ...state.byWorkspaceId,
+        [wsId]: {
+          ...state.byWorkspaceId[wsId]!,
+          workspace: {
+            workspaceId: wsId,
+            profile: {
+              id: "prof-erp",
+              label: "ERP",
+              system: "DEV",
+              client: "110",
+              environments: {
+                DEV: {
+                  env: "DEV",
+                  system: "DEV",
+                  client: "110",
+                  baseUrl: "https://sap-dev.local",
+                  enabled: true,
+                  accessMode: "read-write",
+                  writable: true,
+                  credentialMode: "stored",
+                  capabilities: {
+                    st22Dumps: true,
+                    stmsStatus: true,
+                    se16Read: true,
+                    readSource: true,
+                  },
+                },
+                TEST: {
+                  env: "TEST",
+                  system: "TEST",
+                  client: "220",
+                  baseUrl: "https://sap-test.local",
+                  enabled: true,
+                  accessMode: "read-only",
+                  writable: false,
+                  credentialMode: "stored",
+                  capabilities: {
+                    st22Dumps: true,
+                    stmsStatus: true,
+                    se16Read: true,
+                    readSource: true,
+                  },
+                },
+                PRD: {
+                  env: "PRD",
+                  system: "PRD",
+                  client: "330",
+                  baseUrl: "https://sap-prd.local",
+                  enabled: true,
+                  accessMode: "restricted",
+                  writable: false,
+                  credentialMode: "stored",
+                  capabilities: {
+                    st22Dumps: true,
+                    stmsStatus: true,
+                    se16Read: false,
+                    readSource: false,
+                  },
+                },
+              },
+            },
+            transports: [],
+          },
+        },
+      },
+    }));
+    try {
+      const paneHtml = renderToStaticMarkup(
+        <SapTablePane
+          client={stubClient()}
+          document={tableDocument}
+          nav={stubNav()}
+          workspaceId={wsId}
+        />,
+      );
+      const visibleText = paneHtml.replace(/<[^>]+>/g, " ");
+      expect(paneHtml).toContain('data-slot="sap-env-switcher"');
+      expect(paneHtml).toContain('data-env-option="PRD" data-locked="true" disabled=""');
+      expect(visibleText).not.toContain("110");
+      expect(visibleText).not.toContain("220");
+      expect(visibleText).not.toContain("330");
+      expect(paneHtml).not.toContain("QAS");
+    } finally {
+      useSapStore.getState().disposeWorkspace(wsId);
+    }
   });
 });

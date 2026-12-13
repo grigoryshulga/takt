@@ -2219,4 +2219,119 @@ describe("inspector lane", () => {
     expect(dumpsListHtml).not.toContain("bg-input/40");
     expect(dumpsListHtml).not.toContain("/100");
   });
+
+  it("takt #47: renders SapEnvSwitcher in ST22 (with PROD manual chat strip & В чат) and Inspector without mandants or QAS", () => {
+    const wsId = "ws-inspector-landscape";
+    const profileWithLandscape = {
+      id: "prof-erp",
+      label: "ERP",
+      system: "DEV",
+      client: "110",
+      environments: {
+        DEV: {
+          env: "DEV" as const,
+          system: "DEV",
+          client: "110",
+          baseUrl: "https://sap-dev.local",
+          enabled: true,
+          accessMode: "read-write" as const,
+          writable: true,
+          credentialMode: "stored" as const,
+          capabilities: { st22Dumps: true, stmsStatus: true, se16Read: true, readSource: true },
+        },
+        TEST: {
+          env: "TEST" as const,
+          system: "TEST",
+          client: "220",
+          baseUrl: "https://sap-test.local",
+          enabled: true,
+          accessMode: "read-only" as const,
+          writable: false,
+          credentialMode: "stored" as const,
+          capabilities: { st22Dumps: true, stmsStatus: true, se16Read: true, readSource: true },
+        },
+        PRD: {
+          env: "PRD" as const,
+          system: "PRD",
+          client: "330",
+          baseUrl: "https://sap-prd.local",
+          enabled: true,
+          accessMode: "restricted" as const,
+          writable: false,
+          credentialMode: "stored" as const,
+          capabilities: { st22Dumps: true, stmsStatus: true, se16Read: false, readSource: false },
+        },
+      },
+    };
+    useSapStore.getState().setActiveWorkspace(wsId);
+    useSapStore.setState((state) => ({
+      byWorkspaceId: {
+        ...state.byWorkspaceId,
+        [wsId]: {
+          ...state.byWorkspaceId[wsId]!,
+          workspace: {
+            workspaceId: wsId,
+            profile: profileWithLandscape,
+            transports: [],
+          },
+        },
+      },
+    }));
+    try {
+      const dumpsHtml = renderToStaticMarkup(
+        <SapDumpsListPane
+          client={stubClient()}
+          initialResult={{
+            available: true,
+            system: "PRD",
+            client: "330",
+            defaultUser: "",
+            date: "20261213",
+            items: [
+              {
+                id: "dump-prd-1",
+                date: "20261213",
+                time: "143022",
+                user: "PRDREAD",
+                runtimeError: "OBJECTS_OBJREF_NOT_ASSIGNED",
+                exception: "CX_SY_REF_IS_INITIAL",
+                program: "ZCL_ORDER_SERVICE",
+                objectType: "CLAS",
+                objectName: "ZCL_ORDER_SERVICE",
+                title: "OBJECTS_OBJREF_NOT_ASSIGNED",
+                summary: "Dereferencing of the NULL reference",
+              },
+            ],
+          }}
+          initialTargetEnv="PRD"
+          nav={stubNav()}
+          profile={profileWithLandscape}
+          workspaceId={wsId}
+        />,
+      );
+      const dumpsText = dumpsHtml.replace(/<[^>]+>/g, " ");
+      expect(dumpsHtml).toContain('data-slot="sap-env-switcher"');
+      expect(dumpsHtml).toContain('data-slot="sap-dumps-env-status"');
+      expect(dumpsText).toContain("PROD · Ограниченный доступ · отправка в чат вручную");
+      expect(dumpsText).toContain("В чат");
+      expect(dumpsText).not.toContain("110");
+      expect(dumpsText).not.toContain("220");
+      expect(dumpsText).not.toContain("330");
+      expect(dumpsHtml).not.toContain("QAS");
+
+      const inspectorHtml = renderToStaticMarkup(
+        <SapInspectorPane
+          client={stubClient()}
+          document={classDocument}
+          nav={stubNav()}
+          workspaceId={wsId}
+        />,
+      );
+      expect(inspectorHtml).toContain('data-slot="sap-env-switcher"');
+      expect(inspectorHtml).toContain('data-env-option="PRD" data-locked="true" disabled=""');
+      expect(inspectorHtml).not.toContain("QAS");
+    } finally {
+      useSapStore.getState().disposeWorkspace(wsId);
+    }
+  });
 });

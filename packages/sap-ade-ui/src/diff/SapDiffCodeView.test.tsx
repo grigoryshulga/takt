@@ -7,7 +7,11 @@ import {
 import { FileDiff, type FileDiffOptions } from "@pierre/diffs/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
-import { writeDiffDocument, type DiffDocumentMetadata } from "../core/models";
+import {
+  formatSapLandscapeError,
+  writeDiffDocument,
+  type DiffDocumentMetadata,
+} from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
 import { SapDiffApprovalBar } from "./SapDiffApprovalBar";
 import { SapCodeThemeProvider } from "../core/SapCodeThemeContext";
@@ -1354,6 +1358,108 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
     expect(toolbarHtml).toContain('data-slot="sap-diff-toolbar-overflow-trigger"');
     expect(toolbarHtml.indexOf('data-slot="sap-diff-toolbar-stats"')).toBeLessThan(
       toolbarHtml.indexOf('data-slot="sap-diff-hunk-stepper"'),
+    );
+  });
+
+  it("takt #47: renders comparison base switcher (база: Git | TEST | PROD) in SapDiffToolbar and formats landscape errors in Russian", () => {
+    const html = renderToStaticMarkup(
+      <SapDiffToolbar
+        activeHunk={0}
+        activeMatch={0}
+        busy={false}
+        canExpandContext={false}
+        canOpenSource
+        canRefresh
+        canToggleSidebar={false}
+        compareBase="TEST"
+        compareEnvironments={{
+          DEV: {
+            env: "DEV",
+            system: "DEV",
+            client: "110",
+            baseUrl: "https://sap-dev.local",
+            enabled: true,
+            accessMode: "read-write",
+            writable: true,
+            credentialMode: "stored",
+            capabilities: { st22Dumps: true, stmsStatus: true, se16Read: true, readSource: true },
+          },
+          TEST: {
+            env: "TEST",
+            system: "TEST",
+            client: "220",
+            baseUrl: "https://sap-test.local",
+            enabled: true,
+            accessMode: "read-only",
+            writable: false,
+            credentialMode: "stored",
+            capabilities: { st22Dumps: true, stmsStatus: true, se16Read: true, readSource: true },
+          },
+          PRD: {
+            env: "PRD",
+            system: "PRD",
+            client: "330",
+            baseUrl: "https://sap-prd.local",
+            enabled: true,
+            accessMode: "restricted",
+            writable: false,
+            credentialMode: "stored",
+            capabilities: {
+              st22Dumps: true,
+              stmsStatus: true,
+              se16Read: false,
+              readSource: false,
+            },
+          },
+        }}
+        environmentTone="dev"
+        expandContext={false}
+        fileCount={1}
+        findOpen={false}
+        hunkCount={2}
+        layout="unified"
+        lineNumbers
+        matchCount={0}
+        onCompareBaseChange={noop}
+        onExpandContextChange={noop}
+        onExportPatch={noop}
+        onFindOpenChange={noop}
+        onLayoutChange={noop}
+        onLineNumbersChange={noop}
+        onNextHunk={noop}
+        onNextMatch={noop}
+        onOpenSource={noop}
+        onPreviousHunk={noop}
+        onPreviousMatch={noop}
+        onQueryChange={noop}
+        onRefresh={noop}
+        onSidebarOpenChange={noop}
+        onWrapChange={noop}
+        query=""
+        sidebarOpen={false}
+        title="CLAS ZCL_ORDER_SERVICE"
+        totalAdded={12}
+        totalDeleted={3}
+        wrap={false}
+      />,
+    );
+    const visibleText = html.replace(/<[^>]+>/g, " ");
+    expect(html).toContain('data-slot="sap-env-switcher"');
+    expect(visibleText).toContain("база:");
+    expect(visibleText).toContain("Git");
+    expect(visibleText).toContain("TEST");
+    expect(visibleText).toContain("PROD");
+    expect(html).toContain('data-env-option="PRD" data-locked="true" disabled=""');
+    expect(visibleText).not.toContain("110");
+    expect(visibleText).not.toContain("220");
+    expect(visibleText).not.toContain("330");
+    expect(html).not.toContain("QAS");
+
+    expect(formatSapLandscapeError({ code: "LANDSCAPE_CAPABILITY_DENIED" }, "PRD")).toContain(
+      "Операция в контуре PROD отключена",
+    );
+    expect(formatSapLandscapeError({ code: "LANDSCAPE_ENV_NOT_CONFIGURED" }, "TEST")).toContain(
+      "Контур TEST не настроен",
     );
   });
 });

@@ -26,7 +26,12 @@ import {
   targetTone,
   type SapPanelTab,
 } from "./models";
-import type { SapContextRequest, SapContextResult } from "./sapRpcTypes";
+import type {
+  SapContextRequest,
+  SapContextResult,
+  SapUiPreferences,
+  SapWorkflowSettings,
+} from "./sapRpcTypes";
 import {
   describeAtcView,
   describeDumpView,
@@ -198,13 +203,153 @@ export interface SapStatusPatch {
   readonly canOperate?: boolean | undefined;
 }
 
+export const SAP_UI_PREFERENCES_STORAGE_KEY = "sap-ade:ui-preferences";
+export const SAP_WORKFLOW_SETTINGS_STORAGE_KEY = "sap-ade:workflow-settings";
+
+export const DEFAULT_SAP_UI_PREFERENCES: SapUiPreferences = {
+  diffLayout: "unified",
+  se16RowLimit: 50,
+  collapsePublicationSteps: true,
+};
+
+export const DEFAULT_SAP_WORKFLOW_SETTINGS: SapWorkflowSettings = {
+  atcGateMode: "block",
+  atcCheckVariant: "",
+  architectureRulesEnabled: true,
+  architectureRulesPath: "sap-architecture.json",
+  abapUnitGateMode: "warn",
+  autoGroupEnabled: true,
+  autoGroupMode: "jira_cts",
+  autoSettleTrigger: "off",
+  autoSettleAction: "settle_archive",
+  agentSyncEnabled: true,
+  concurrentEditMode: "pause_warn",
+};
+
+function normalizeUiPreferences(raw: unknown): SapUiPreferences {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return DEFAULT_SAP_UI_PREFERENCES;
+  const record = raw as Readonly<Record<string, unknown>>;
+  const diffLayout = record.diffLayout === "split" ? "split" : "unified";
+  const limit = Number(record.se16RowLimit);
+  const se16RowLimit = limit === 50 || limit === 100 || limit === 200 || limit === 500 ? limit : 50;
+  const collapsePublicationSteps =
+    typeof record.collapsePublicationSteps === "boolean"
+      ? record.collapsePublicationSteps
+      : DEFAULT_SAP_UI_PREFERENCES.collapsePublicationSteps;
+  return { diffLayout, se16RowLimit, collapsePublicationSteps };
+}
+
+function normalizeWorkflowSettings(raw: unknown): SapWorkflowSettings {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return DEFAULT_SAP_WORKFLOW_SETTINGS;
+  const record = raw as Readonly<Record<string, unknown>>;
+  return {
+    atcGateMode:
+      record.atcGateMode === "off" ||
+      record.atcGateMode === "warn" ||
+      record.atcGateMode === "block"
+        ? record.atcGateMode
+        : DEFAULT_SAP_WORKFLOW_SETTINGS.atcGateMode,
+    atcCheckVariant:
+      typeof record.atcCheckVariant === "string"
+        ? record.atcCheckVariant.trim()
+        : DEFAULT_SAP_WORKFLOW_SETTINGS.atcCheckVariant,
+    architectureRulesEnabled:
+      typeof record.architectureRulesEnabled === "boolean"
+        ? record.architectureRulesEnabled
+        : DEFAULT_SAP_WORKFLOW_SETTINGS.architectureRulesEnabled,
+    architectureRulesPath:
+      typeof record.architectureRulesPath === "string" && record.architectureRulesPath.trim()
+        ? record.architectureRulesPath.trim()
+        : DEFAULT_SAP_WORKFLOW_SETTINGS.architectureRulesPath,
+    abapUnitGateMode:
+      record.abapUnitGateMode === "off" ||
+      record.abapUnitGateMode === "warn" ||
+      record.abapUnitGateMode === "block"
+        ? record.abapUnitGateMode
+        : DEFAULT_SAP_WORKFLOW_SETTINGS.abapUnitGateMode,
+    autoGroupEnabled:
+      typeof record.autoGroupEnabled === "boolean"
+        ? record.autoGroupEnabled
+        : DEFAULT_SAP_WORKFLOW_SETTINGS.autoGroupEnabled,
+    autoGroupMode:
+      record.autoGroupMode === "jira_cts" ||
+      record.autoGroupMode === "jira" ||
+      record.autoGroupMode === "cts" ||
+      record.autoGroupMode === "off"
+        ? record.autoGroupMode
+        : DEFAULT_SAP_WORKFLOW_SETTINGS.autoGroupMode,
+    autoSettleTrigger:
+      record.autoSettleTrigger === "off" ||
+      record.autoSettleTrigger === "after_test" ||
+      record.autoSettleTrigger === "after_prod"
+        ? record.autoSettleTrigger
+        : DEFAULT_SAP_WORKFLOW_SETTINGS.autoSettleTrigger,
+    autoSettleAction:
+      record.autoSettleAction === "settle" || record.autoSettleAction === "settle_archive"
+        ? record.autoSettleAction
+        : DEFAULT_SAP_WORKFLOW_SETTINGS.autoSettleAction,
+    agentSyncEnabled:
+      typeof record.agentSyncEnabled === "boolean"
+        ? record.agentSyncEnabled
+        : DEFAULT_SAP_WORKFLOW_SETTINGS.agentSyncEnabled,
+    concurrentEditMode:
+      record.concurrentEditMode === "pause_warn" ||
+      record.concurrentEditMode === "warn_only" ||
+      record.concurrentEditMode === "off"
+        ? record.concurrentEditMode
+        : DEFAULT_SAP_WORKFLOW_SETTINGS.concurrentEditMode,
+  };
+}
+
+function readStoredUiPreferences(): SapUiPreferences {
+  if (typeof globalThis.localStorage === "undefined") return DEFAULT_SAP_UI_PREFERENCES;
+  try {
+    const raw = globalThis.localStorage.getItem(SAP_UI_PREFERENCES_STORAGE_KEY);
+    return raw ? normalizeUiPreferences(JSON.parse(raw)) : DEFAULT_SAP_UI_PREFERENCES;
+  } catch {
+    return DEFAULT_SAP_UI_PREFERENCES;
+  }
+}
+
+function writeStoredUiPreferences(preferences: SapUiPreferences): void {
+  if (typeof globalThis.localStorage === "undefined") return;
+  try {
+    globalThis.localStorage.setItem(SAP_UI_PREFERENCES_STORAGE_KEY, JSON.stringify(preferences));
+  } catch {
+    // Ignore storage quota / privacy mode failures.
+  }
+}
+
+function readStoredWorkflowSettings(): SapWorkflowSettings {
+  if (typeof globalThis.localStorage === "undefined") return DEFAULT_SAP_WORKFLOW_SETTINGS;
+  try {
+    const raw = globalThis.localStorage.getItem(SAP_WORKFLOW_SETTINGS_STORAGE_KEY);
+    return raw ? normalizeWorkflowSettings(JSON.parse(raw)) : DEFAULT_SAP_WORKFLOW_SETTINGS;
+  } catch {
+    return DEFAULT_SAP_WORKFLOW_SETTINGS;
+  }
+}
+
+function writeStoredWorkflowSettings(settings: SapWorkflowSettings): void {
+  if (typeof globalThis.localStorage === "undefined") return;
+  try {
+    globalThis.localStorage.setItem(SAP_WORKFLOW_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage quota / privacy mode failures.
+  }
+}
+
 export interface SapStoreState {
   readonly activeWorkspaceId: string | null;
   readonly byWorkspaceId: Readonly<Record<string, WorkspaceSapSlice>>;
   readonly agentDeliveryMode: SapAgentDeliveryMode;
   readonly autoNotifyChat: boolean;
+  readonly uiPreferences: SapUiPreferences;
+  readonly workflowSettings: SapWorkflowSettings;
   setAgentDeliveryMode(mode: SapAgentDeliveryMode): void;
   setAutoNotifyChat(enabled: boolean): void;
+  setUiPreferences(patch: Partial<SapUiPreferences>): void;
+  setWorkflowSettings(patch: Partial<SapWorkflowSettings>): void;
   recordLastAgentAction(
     workspaceId: string,
     action: NonNullable<SapUiModelContext["lastAction"]>,
@@ -667,12 +812,16 @@ export function createSapStore() {
     };
 
     const initialDeliveryMode = readAgentDeliveryModePreference();
+    const initialUiPreferences = readStoredUiPreferences();
+    const initialWorkflowSettings = readStoredWorkflowSettings();
 
     return {
       activeWorkspaceId: null,
       byWorkspaceId: {},
       agentDeliveryMode: initialDeliveryMode,
       autoNotifyChat: initialDeliveryMode !== "draft",
+      uiPreferences: initialUiPreferences,
+      workflowSettings: initialWorkflowSettings,
 
       setAgentDeliveryMode(mode) {
         writeAgentDeliveryModePreference(mode);
@@ -692,6 +841,36 @@ export function createSapStore() {
             ? state
             : { ...state, autoNotifyChat: enabled, agentDeliveryMode: nextMode },
         );
+      },
+
+      setUiPreferences(patch) {
+        set((state) => {
+          const next = normalizeUiPreferences({ ...state.uiPreferences, ...patch });
+          writeStoredUiPreferences(next);
+          return { ...state, uiPreferences: next };
+        });
+      },
+
+      setWorkflowSettings(patch) {
+        set((state) => {
+          const next = normalizeWorkflowSettings({ ...state.workflowSettings, ...patch });
+          writeStoredWorkflowSettings(next);
+          const nextDeliveryMode: SapAgentDeliveryMode =
+            patch.agentSyncEnabled === undefined
+              ? state.agentDeliveryMode
+              : next.agentSyncEnabled
+                ? "immediate"
+                : "draft";
+          if (patch.agentSyncEnabled !== undefined) {
+            writeAgentDeliveryModePreference(nextDeliveryMode);
+          }
+          return {
+            ...state,
+            workflowSettings: next,
+            agentDeliveryMode: nextDeliveryMode,
+            autoNotifyChat: nextDeliveryMode !== "draft",
+          };
+        });
       },
 
       recordLastAgentAction(workspaceId, action) {

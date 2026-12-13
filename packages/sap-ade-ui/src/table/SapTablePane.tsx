@@ -6,6 +6,7 @@ import {
   definitionFields,
   describeKind,
   filterTableRows,
+  formatSapLandscapeError,
   initialColumns,
   initialLimit,
   initialMode,
@@ -17,13 +18,20 @@ import {
   structureFields,
   tooLargeHint,
   typedField,
+  type SapEnvironment,
   type TableViewDocument,
 } from "../core/models";
 import type { SapTableQueryResult } from "../core/sapRpcTypes";
+import { useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
+import {
+  SapEnvSwitcher,
+  evaluateSapEnvAvailability,
+  useLandscapeEnvironments,
+} from "../core/ui/SapEnvSwitcher";
 import { SapInput, SapSearchInput } from "../core/ui/SapInput";
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import {
@@ -75,10 +83,22 @@ function limitOptions() {
   return rowLimits.map((value) => ({ value: String(value), label: `${value} строк` }));
 }
 
-function errorText(cause: unknown): string {
-  return cause instanceof Error && cause.message
-    ? cause.message
-    : "Не удалось загрузить таблицу SAP.";
+function rowCountRu(count: number): string {
+  const mod100 = Math.abs(count) % 100;
+  const mod10 = mod100 % 10;
+  const word =
+    mod100 >= 11 && mod100 <= 14
+      ? "строк"
+      : mod10 === 1
+        ? "строка"
+        : mod10 >= 2 && mod10 <= 4
+          ? "строки"
+          : "строк";
+  return `${count} ${word}`;
+}
+
+function errorText(cause: unknown, env?: SapEnvironment | undefined): string {
+  return formatSapLandscapeError(cause, env, "Не удалось загрузить таблицу SAP.");
 }
 
 function sortToggle(current: TableSort | null, column: string): TableSort {
@@ -113,11 +133,13 @@ function TableSession({
   document,
   hideTitle = false,
 }: TableSessionProps) {
+  const defaultSe16Limit = useSapStore((state) => state.uiPreferences.se16RowLimit);
   const [snapshot, setSnapshot] = useState<TableViewDocument>(document);
   const [mode, setMode] = useState<TableMode>(initialMode(document));
   const [columns, setColumns] = useState<readonly string[]>(initialColumns(document));
   const [where, setWhere] = useState(() => initialWhere(document));
-  const [limit, setLimit] = useState(initialLimit(document));
+  const [limit, setLimit] = useState(() => initialLimit(document, defaultSe16Limit));
+  const [targetEnv, setTargetEnv] = useState<SapEnvironment>("DEV");
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState<TableSort | null>(null);
   const [selected, setSelected] = useState<Readonly<Record<string, unknown>> | null>(null);
@@ -126,6 +148,7 @@ function TableSession({
   const [columnsOpen, setColumnsOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const boundProfile = workspace?.profile ?? null;
+  const landscapeEnvs = useLandscapeEnvironments(client, boundProfile);
   const [readProfileId, setReadProfileId] = useState<string | null>(() => {
     const docProfileId = document.profileId?.trim();
     if (docProfileId && docProfileId !== boundProfile?.id) return docProfileId;
@@ -162,6 +185,7 @@ function TableSession({
     readonly maxRows?: number;
     readonly where?: string;
     readonly profileId?: string | null;
+    readonly targetEnv?: SapEnvironment;
   }) {
     controller.current?.abort();
     const current = new AbortController();
@@ -171,6 +195,7 @@ function TableSession({
     const requestedWhere = (overrides?.where ?? where).trim();
     const effectiveProfileId =
       overrides && "profileId" in overrides ? (overrides.profileId ?? null) : readProfileId;
+    const requestedEnv = overrides?.targetEnv ?? targetEnv;
     const requestedFields = queryFields(requestedColumns, keyFieldNames(snapshot));
     setPending(true);
     setError(null);
@@ -182,7 +207,7 @@ function TableSession({
         caller: { surface: "editor" as const, contributionId: "sap-table" as const, workspaceId },
       };
       const result =
-        snapshot.viewId && !effectiveProfileId
+        snapshot.viewId && !effectiveProfileId && requestedEnv === "DEV"
           ? await client.request(
               "sap.view.queryTable",
               {
@@ -202,6 +227,7 @@ function TableSession({
                 ...(requestedFields.length > 0 ? { fields: requestedFields } : {}),
                 maxRows: requestedLimit,
                 ...(effectiveProfileId ? { profileId: effectiveProfileId } : {}),
+                ...(requestedEnv !== "DEV" ? { targetEnv: requestedEnv } : {}),
               },
               requestOptions,
             );
@@ -213,7 +239,7 @@ function TableSession({
       setSelected(null);
     } catch (cause) {
       if (current.signal.aborted) return;
-      setError(errorText(cause));
+      setError(errorText(cause, requestedEnv));
     } finally {
       if (controller.current === current) {
         controller.current = null;
@@ -310,12 +336,86 @@ function TableSession({
       data-slot="sap-table-pane"
     >
       <div
-        className={cn(
-          SAP_SURFACE_SUBHEADER_CLASS,
-          "h-auto flex-wrap gap-x-1.5 gap-y-1.5 py-1.5 @min-[600px]/table-toolbar:h-10 @min-[600px]/table-toolbar:flex-nowrap @min-[600px]/table-toolbar:py-0",
-        )}
-        data-slot="sap-table-query-toolbar"
+        className={cn(SAP_SURFACE_SUBHEADER_CLASS, "justify-between gap-2")}
+        data-slot="sap-table-header"
         data-surface-subheader
+      >
+        <div className="flex min-w-0 items-center gap-1.5">
+          <SapObjectIcon type={structureOnly ? "STRU" : "TABL"} />
+          <span className="min-w-0 truncate font-semibold font-mono text-foreground text-xs">
+            {hideTitle
+              ? snapshot.description?.trim() ||
+                (snapshot.title && snapshot.title !== snapshot.tableName
+                  ? snapshot.title
+                  : snapshot.tableName)
+              : snapshot.title || snapshot.tableName}
+          </span>
+          {snapshot.kind && snapshot.kind !== "table" && snapshot.kind !== "structure" ? (
+            <SapBadge
+              className="hidden @min-[640px]/table-toolbar:inline-flex"
+              size="sm"
+              variant="outline"
+            >
+              {describeKind(snapshot.kind ?? snapshot.mode)}
+            </SapBadge>
+          ) : null}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <SapEnvSwitcher
+            ariaLabel="Контур чтения таблицы SE16"
+            capability="se16Read"
+            disabled={pending}
+            environments={landscapeEnvs}
+            onChange={(nextEnv) => {
+              setTargetEnv(nextEnv);
+              setReadProfileId(null);
+              void runQuery({ targetEnv: nextEnv, profileId: null });
+            }}
+            value={targetEnv}
+          />
+          <SapReadProfileSwitcher
+            boundProfile={boundProfile}
+            disabled={pending}
+            onChange={(nextProfileId) => {
+              setReadProfileId(nextProfileId);
+              void runQuery({ profileId: nextProfileId });
+            }}
+            profiles={availableProfiles}
+            readProfileId={readProfileId}
+          />
+        </div>
+      </div>
+
+      {targetEnv !== "DEV" ? (
+        <div
+          className={cn(
+            "flex shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-border/50 border-b px-3 py-1 text-2xs",
+            targetEnv === "PRD"
+              ? "bg-[var(--sap-env-prd-surface)]/55 text-[var(--sap-env-prd-fg)]"
+              : "bg-[var(--sap-env-test-surface)]/55 text-[var(--sap-env-test-fg)]",
+          )}
+          data-sap-env-status={targetEnv}
+          data-slot="sap-table-env-status"
+        >
+          <span>
+            {targetEnv === "PRD"
+              ? `PROD · Ограниченный доступ · ${rowCountRu(sortedRows.length)}`
+              : `TEST · Только чтение · ${rowCountRu(sortedRows.length)}`}
+          </span>
+          {targetEnv === "TEST" &&
+          !evaluateSapEnvAvailability({
+            env: "PRD",
+            environments: landscapeEnvs,
+            capability: "se16Read",
+          }).available ? (
+            <span className="text-muted-foreground">· SE16 в PROD отключён</span>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div
+        className="flex h-auto shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1.5 border-b border-border/50 bg-background px-3 py-1.5 @min-[600px]/table-toolbar:h-9 @min-[600px]/table-toolbar:flex-nowrap @min-[600px]/table-toolbar:py-0"
+        data-slot="sap-table-query-toolbar"
       >
         <SapTabs
           ariaLabel="Режим таблицы SAP"
@@ -327,42 +427,6 @@ function TableSession({
           }}
           size="sm"
           value={effectiveMode}
-        />
-
-        <span
-          className={cn(
-            "inline-flex min-w-0 shrink items-center gap-1.5",
-            hideTitle && "hidden @min-[1100px]/table-toolbar:inline-flex",
-          )}
-        >
-          <SapObjectIcon type={structureOnly ? "STRU" : "TABL"} />
-          <span className="min-w-0 max-w-32 truncate font-medium font-mono text-foreground text-xs">
-            {hideTitle
-              ? snapshot.description?.trim() ||
-                (snapshot.title && snapshot.title !== snapshot.tableName
-                  ? snapshot.title
-                  : describeKind(snapshot.kind ?? snapshot.mode))
-              : snapshot.title || snapshot.tableName}
-          </span>
-        </span>
-        {snapshot.kind && snapshot.kind !== "table" && snapshot.kind !== "structure" ? (
-          <SapBadge
-            className="hidden @min-[1040px]/table-toolbar:inline-flex"
-            size="sm"
-            variant="outline"
-          >
-            {describeKind(snapshot.kind ?? snapshot.mode)}
-          </SapBadge>
-        ) : null}
-        <SapReadProfileSwitcher
-          boundProfile={boundProfile}
-          disabled={pending}
-          onChange={(nextProfileId) => {
-            setReadProfileId(nextProfileId);
-            void runQuery({ profileId: nextProfileId });
-          }}
-          profiles={availableProfiles}
-          readProfileId={readProfileId}
         />
 
         {effectiveMode === "data" ? (
