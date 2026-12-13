@@ -90,6 +90,148 @@ const targetEnv: Record<string, unknown> = {
     "Optional target SAP landscape environment: DEV (default), TEST (read-only), or PRD (capability-gated).",
 };
 
+const PLAN_STATES = [
+  "pending",
+  "submitted",
+  "confirmed",
+  "failed",
+  "unknown",
+  "dismissed",
+  "partial_stopped",
+  "partial",
+  "conflict",
+  "completed",
+] as const;
+
+const BATCH_STEP_STATES = [
+  "pending",
+  "submitted",
+  "confirmed",
+  "failed",
+  "failed_preflight",
+  "unknown",
+  "dismissed",
+  "partial_stopped",
+  "partial",
+  "conflict",
+  "completed",
+  "unattempted",
+] as const;
+
+const PLAN_SCOPE_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  properties: {
+    workspaceId: { type: "string" },
+    profileId: { type: "string" },
+    system: { type: "string" },
+    client: { type: "string" },
+  },
+};
+
+const DIFF_STATS_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  properties: {
+    added: { type: "integer", minimum: 0 },
+    deleted: { type: "integer", minimum: 0 },
+    fileCount: { type: "integer", minimum: 0 },
+  },
+};
+
+const RECONCILE_READ_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  properties: {
+    name: { type: "string" },
+    args: { type: "object", additionalProperties: true },
+  },
+  required: ["name"],
+};
+
+const OPERATION_ERROR_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  properties: {
+    code: { type: "string" },
+    message: { type: "string" },
+    detail: { type: "string" },
+    nextAction: { type: "string" },
+    mutationMayHaveOccurred: { type: ["boolean", "null"] },
+    details: { type: ["object", "null"], additionalProperties: true },
+  },
+};
+
+const BATCH_PLAN_STEP_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  properties: {
+    index: { type: "integer", minimum: 0 },
+    id: { type: ["string", "null"] },
+    name: { type: "string" },
+    state: { type: "string", enum: [...BATCH_STEP_STATES] },
+    tier: { type: "integer", minimum: 0 },
+    subTier: { type: ["string", "integer"] },
+    tierLabel: { type: "string" },
+    target: { type: ["object", "null"], additionalProperties: true },
+    transport: { type: ["string", "null"] },
+    expectedEtag: { type: ["string", "null"] },
+    packageName: { type: ["string", "null"] },
+    syntaxMode: { type: "string" },
+    dependsOn: { type: ["array", "null"], items: { type: ["string", "integer"] } },
+    deferredSyntax: { type: ["object", "boolean", "null"], additionalProperties: true },
+    deferredTransport: { type: "boolean" },
+    transportPending: { type: "boolean" },
+    resolvedTransport: { type: ["string", "null"] },
+    receiptId: { type: ["string", "null"] },
+    sentAt: { type: ["string", "null"] },
+    updatedAt: { type: ["string", "null"] },
+    diffStats: DIFF_STATS_SCHEMA,
+    result: { type: "object", additionalProperties: true },
+    error: OPERATION_ERROR_SCHEMA,
+  },
+  required: ["index", "id", "name", "state"],
+};
+
+const BATCH_PLAN_OUTPUT_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  properties: {
+    id: { type: "string" },
+    kind: { type: "string", const: "batch" },
+    name: { type: "string" },
+    state: { type: "string", enum: [...PLAN_STATES] },
+    batchSchemaVersion: { type: "integer" },
+    summary: { type: "object", additionalProperties: true },
+    scope: PLAN_SCOPE_SCHEMA,
+    preflightDigest: { type: "string" },
+    argsDigest: { type: "string" },
+    cycleWarnings: { type: ["array", "null"], items: { type: ["array", "string"] } },
+    activeStepIndex: { type: ["integer", "null"] },
+    failedStepIndex: { type: ["integer", "null"] },
+    uncertainStepIndex: { type: ["integer", "null"] },
+    createdTransport: { type: ["string", "null"] },
+    createdTask: { type: ["string", "null"] },
+    deferredTransport: { type: "boolean" },
+    transportPending: { type: "boolean" },
+    createdAt: { type: "string" },
+    updatedAt: { type: "string" },
+    canPrepareRemaining: { type: "boolean" },
+    steps: { type: "array", items: BATCH_PLAN_STEP_SCHEMA },
+    diffStats: DIFF_STATS_SCHEMA,
+    reconciliation: { type: "array", items: RECONCILE_READ_SCHEMA },
+    recoveryArgsFileRequired: { type: "boolean" },
+    destructiveWarning: { type: "string" },
+  },
+  required: [
+    "id",
+    "kind",
+    "name",
+    "state",
+    "summary",
+    "scope",
+    "argsDigest",
+    "createdAt",
+    "updatedAt",
+    "canPrepareRemaining",
+    "steps",
+  ],
+};
+
 const TRANSPORT_INSPECT_OBJECT_SCHEMA: Record<string, unknown> = {
   type: "object",
   properties: {
@@ -188,16 +330,25 @@ const tool = (
   inputSchema: Record<string, unknown> = objectSchema({}),
   readOnlyHint = true,
   outputSchema: Record<string, unknown> = wrapSapAdeToolOutputSchema(),
+  extra: {
+    readonly title?: string;
+    readonly _meta?: Record<string, unknown>;
+  } = {},
 ): SapAdeAgentToolDefinition => ({
   name,
   description,
   inputSchema,
   outputSchema,
-  annotations: { readOnlyHint, destructiveHint: false },
+  annotations: {
+    readOnlyHint,
+    destructiveHint: false,
+    ...(extra.title === undefined ? {} : { title: extra.title }),
+  },
+  ...(extra._meta === undefined ? {} : { _meta: extra._meta }),
 });
 
 /**
- * Baseline 31 SAP agent tool definitions used for MCP role-profile classification.
+ * Baseline 33 SAP agent tool definitions used for MCP role-profile classification.
  * Runtime MCP `tools/list` (including per-tool `outputSchema`) comes dynamically from the Go sidecar (`sap-ade-sidecar host`).
  */
 export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
@@ -536,6 +687,53 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
     true,
   ),
   tool(
+    "sap_ui_confirm_publish_batch",
+    "Confirm and execute a pending SAP publish batch from the interactive MCP App widget (ADR-0003 human-in-the-loop gate).",
+    objectSchema(
+      {
+        id: text(64, "^[a-f0-9]{64}$"),
+        reviewDigest: text(64, "^[a-f0-9]{64}$", {
+          description: "Canonical 64-hex reviewDigest bound to the pending batch plan.",
+        }),
+        confirmationToken: text(64, "^[a-f0-9]{64}$", {
+          description:
+            "One-time 64-hex approval token issued exclusively to the MCP App widget via _meta.ui.",
+        }),
+        confirmed: {
+          type: "boolean",
+          description: "Must be true to confirm execution of the pending SAP publish batch.",
+        },
+      },
+      ["id", "reviewDigest", "confirmationToken", "confirmed"],
+    ),
+    false,
+    wrapSapAdeToolOutputSchema(BATCH_PLAN_OUTPUT_SCHEMA),
+    {
+      title: "Подтвердить публикацию батча SAP",
+      _meta: { ui: { visibility: ["app"] } },
+    },
+  ),
+  tool(
+    "sap_ui_dismiss_publish_batch",
+    "Dismiss a pending SAP publish batch from the interactive MCP App widget.",
+    objectSchema(
+      {
+        id: text(64, "^[a-f0-9]{64}$"),
+        confirmationToken: text(64, "^[a-f0-9]{64}$", {
+          description:
+            "One-time 64-hex approval token issued exclusively to the MCP App widget via _meta.ui.",
+        }),
+      },
+      ["id", "confirmationToken"],
+    ),
+    false,
+    wrapSapAdeToolOutputSchema(BATCH_PLAN_OUTPUT_SCHEMA),
+    {
+      title: "Отклонить батч публикации SAP",
+      _meta: { ui: { visibility: ["app"] } },
+    },
+  ),
+  tool(
     "sap_search_transports",
     "Search own and foreign SAP CTS transport requests by number, owner, status, type, description query, or Jira key.",
     objectSchema({
@@ -870,7 +1068,7 @@ const isReadOnlyTool = (entry: SapAdeAgentToolDefinition): boolean =>
   (entry.annotations as { readonly readOnlyHint?: unknown }).readOnlyHint === true;
 
 /**
- * Dynamic MCP passthrough tool annotations; kept separate from the 31 static baseline tools
+ * Dynamic MCP passthrough tool annotations; kept separate from the 33 static baseline tools
  * because startup `initialize.mcpTools` omits per-worktree passthrough tools.
  */
 export const SAP_ADE_PASSTHROUGH_TOOL_ANNOTATIONS: Readonly<
@@ -966,6 +1164,8 @@ export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
     "sap_operation_status",
     "sap_table_definition",
     "sap_propose_publish_batch",
+    "sap_ui_confirm_publish_batch",
+    "sap_ui_dismiss_publish_batch",
     "sap_atc_variants",
     "sap_atc_check",
     "sap_system_info",
