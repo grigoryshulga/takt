@@ -26,6 +26,7 @@ import { SapNavigationHistoryControls } from "../navigation/SapNavigationHistory
 import { AbapUnitPane } from "./AbapUnitPane";
 import { ClassOverviewPane } from "./ClassOverviewPane";
 import { FmDiagnosticsPane } from "./FmDiagnosticsPane";
+import { Sm12LockBadge } from "./Sm12LockBadge";
 import { WhereUsedPane } from "./WhereUsedPane";
 
 export type InspectorOpenSourceTarget =
@@ -336,6 +337,17 @@ function InspectorSession({
             {viewKindLabels[document.viewKind] ?? document.viewKind}
           </span>
           {effectiveProfile ? <SapTargetBadge profile={effectiveProfile} /> : null}
+          {workspaceId && objectType && objectName ? (
+            <Sm12LockBadge
+              client={client}
+              objectName={objectName}
+              objectType={objectType}
+              profileId={document.profileId}
+              refreshToken={reloadToken}
+              targetEnv={targetEnv}
+              workspaceId={workspaceId}
+            />
+          ) : null}
         </div>
 
         <div className="ml-auto flex shrink-0 items-center gap-1">

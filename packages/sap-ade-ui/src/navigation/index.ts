@@ -1,3 +1,21 @@
+export { AbapBreadcrumbsBar, type AbapBreadcrumbsBarProps } from "./AbapBreadcrumbsBar";
+export { AbapOutlinePopover, type AbapOutlinePopoverProps } from "./AbapOutlinePopover";
+export {
+  filterOutlineEntries,
+  flattenOutlineEntries,
+  getOutlineKindBadge,
+  groupOutlineEntries,
+  hasMergedDefAndImpl,
+  isOutlineShortcutEvent,
+  resolveOutlineBreadcrumbs,
+  type AbapBreadcrumbSegment,
+  type AbapOutlineEntry,
+  type AbapOutlineGroup,
+  type AbapOutlineKindBadge,
+  type AbapOutlineRootMeta,
+  type AbapOutlineSectionId,
+  type OutlineShortcutEventLike,
+} from "./abapOutline";
 export {
   DDIC_OBJECT_TYPES,
   buildOptimisticNavigationPreview,

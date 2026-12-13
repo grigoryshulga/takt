@@ -1,9 +1,9 @@
 // oxlint-disable effecttsgo/global-timers -- SAP ADE UI owns debounce and polling timers in the browser renderer, outside the Effect runtime.
 import { File } from "@pierre/diffs/react";
-import { CheckIcon, CopyIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, ListTreeIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { AbaplintClient } from "../abaplint/abaplintClient";
-import type { AbaplintVirtualFile } from "../abaplint/abaplintTypes";
+import { loadAbaplintEngine, type AbaplintClient } from "../abaplint/abaplintClient";
+import type { AbaplintOutlineNode, AbaplintVirtualFile } from "../abaplint/abaplintTypes";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { SapEnvironment } from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
@@ -15,9 +15,18 @@ import { SapButton } from "../core/ui/SapButton";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { copyToClipboard } from "../core/ui/fileActions";
+import { AbapBreadcrumbsBar } from "../navigation/AbapBreadcrumbsBar";
+import { AbapOutlinePopover } from "../navigation/AbapOutlinePopover";
+import {
+  isOutlineShortcutEvent,
+  resolveOutlineBreadcrumbs,
+  type AbapBreadcrumbSegment,
+  type AbapOutlineEntry,
+} from "../navigation/abapOutline";
 import { SapCodeNavigationTooltip } from "../navigation/SapCodeNavigationTooltip";
 import {
   PIERRE_CODE_NAV_UNSAFE_CSS,
+  highlightLineInPierreContainer,
   usePierreCodeNavigation,
   type PierreNavigableFileContext,
 } from "../navigation/usePierreCodeNavigation";
@@ -127,6 +136,12 @@ export function MethodSourcePreview({
   FileComponent = File,
 }: MethodSourcePreviewProps) {
   const [copiedKey, setCopiedKey] = useState("");
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [outlineState, setOutlineState] = useState<{
+    readonly key: string;
+    readonly nodes: readonly AbaplintOutlineNode[];
+  }>({ key: "", nodes: [] });
+  const [activeLine, setActiveLine] = useState<number>(highlightLine ?? 1);
   const codeContainerRef = useRef<HTMLDivElement | null>(null);
   const abapThemes = useSapCodeThemes();
   const themeType = useSyncExternalStore<"dark" | "light">(
@@ -205,6 +220,116 @@ export function MethodSourcePreview({
     }
   }, [state.status, workspaceId]);
 
+  const outlineCacheKey = `${fileName}:${readyCode.length}`;
+  const outlineNodes = outlineState.key === outlineCacheKey ? outlineState.nodes : [];
+  const outlineLoading =
+    outlineOpen &&
+    state.status === "ready" &&
+    virtualFiles.length > 0 &&
+    outlineState.key !== outlineCacheKey;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for Cmd+Shift+O / Ctrl+Shift+O to toggle the ABAP outline popover
+  useEffect(() => {
+    if (state.status !== "ready" || !readyCode) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isOutlineShortcutEvent(event, { allowInEditable: outlineOpen })) return;
+      event.preventDefault();
+      setOutlineOpen((prev) => !prev);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [outlineOpen, readyCode, state.status]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lazily computes ABAP outline nodes when the user opens the Outline popover
+  useEffect(() => {
+    if (!outlineOpen || state.status !== "ready" || virtualFiles.length === 0) return;
+    if (outlineState.key === outlineCacheKey) return;
+
+    let cancelled = false;
+
+    const load = async () => {
+      try {
+        let nodes: readonly AbaplintOutlineNode[];
+        if (abaplintClient) {
+          await abaplintClient.syncFiles(virtualFiles, { replaceAll: false });
+          nodes = await abaplintClient.getOutline(fileName);
+        } else {
+          const engine = await loadAbaplintEngine();
+          engine.syncFiles(virtualFiles, { replaceAll: true });
+          nodes = engine.getOutline(fileName);
+          engine.reset();
+        }
+        if (!cancelled) {
+          setOutlineState({ key: outlineCacheKey, nodes });
+        }
+      } catch {
+        if (!cancelled) {
+          setOutlineState({ key: outlineCacheKey, nodes: [] });
+        }
+      }
+    };
+
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    abaplintClient,
+    fileName,
+    outlineCacheKey,
+    outlineOpen,
+    outlineState.key,
+    state.status,
+    virtualFiles,
+  ]);
+
+  const effectiveActiveLine = highlightLine ?? activeLine;
+  const breadcrumbSegments = useMemo<readonly AbapBreadcrumbSegment[]>(() => {
+    if (outlineNodes.length > 0) {
+      return resolveOutlineBreadcrumbs(outlineNodes, effectiveActiveLine, {
+        objectType,
+        objectName,
+      });
+    }
+    const segments: AbapBreadcrumbSegment[] = [];
+    if (objectName) {
+      segments.push({
+        id: `object:${objectType}:${objectName}`,
+        label: objectName.toUpperCase(),
+        kind: "object",
+        objectType,
+        line: 1,
+      });
+    }
+    if (methodName) {
+      segments.push({
+        id: `symbol:${methodName}`,
+        label: methodName.toUpperCase(),
+        kind: "symbol",
+        line: effectiveActiveLine,
+      });
+    }
+    return segments;
+  }, [effectiveActiveLine, methodName, objectName, objectType, outlineNodes]);
+
+  const jumpToOutlineLine = useCallback(
+    (targetLine: number) => {
+      if (targetLine < 1) return;
+      setActiveLine(targetLine);
+      if (!codeNav.scrollToLine(targetLine)) {
+        highlightLineInPierreContainer(codeContainerRef.current, targetLine);
+      }
+    },
+    [codeNav],
+  );
+
+  const handleSelectOutlineSymbol = useCallback(
+    (entry: AbapOutlineEntry) => {
+      jumpToOutlineLine(entry.implementationLine ?? entry.line);
+    },
+    [jumpToOutlineLine],
+  );
+
   if (state.status === "idle") {
     return null;
   }
@@ -246,18 +371,35 @@ export function MethodSourcePreview({
           ) : null}
         </div>
         {state.status === "ready" ? (
-          <SapTooltip label="Копировать исходный код метода">
-            <SapButton
-              aria-label="Копировать исходный код метода"
-              className="shrink-0"
-              onClick={handleCopy}
-              size="xs"
-              variant="ghost"
-            >
-              {copied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
-              {copied ? "Скопировано" : "Копировать"}
-            </SapButton>
-          </SapTooltip>
+          <div className="flex shrink-0 items-center gap-1">
+            <SapTooltip label="Структура символов (Cmd+Shift+O / Ctrl+Shift+O)">
+              <SapButton
+                aria-expanded={outlineOpen}
+                aria-haspopup="dialog"
+                aria-label="Открыть Outline символов"
+                className="shrink-0"
+                data-slot="method-source-outline-button"
+                onClick={() => setOutlineOpen((prev) => !prev)}
+                size="xs"
+                variant="ghost"
+              >
+                <ListTreeIcon aria-hidden />
+                Outline
+              </SapButton>
+            </SapTooltip>
+            <SapTooltip label="Копировать исходный код метода">
+              <SapButton
+                aria-label="Копировать исходный код метода"
+                className="shrink-0"
+                onClick={handleCopy}
+                size="xs"
+                variant="ghost"
+              >
+                {copied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
+                {copied ? "Скопировано" : "Копировать"}
+              </SapButton>
+            </SapTooltip>
+          </div>
         ) : null}
       </div>
 
@@ -294,7 +436,33 @@ export function MethodSourcePreview({
       ) : null}
 
       {state.status === "ready" ? (
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1">
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col gap-1">
+          <AbapBreadcrumbsBar
+            env={targetEnv}
+            objectType={objectType}
+            onSelectSegment={(segment) => {
+              if (segment.line !== undefined) {
+                jumpToOutlineLine(segment.line);
+              } else {
+                setOutlineOpen(true);
+              }
+            }}
+            onToggleOutline={() => setOutlineOpen((prev) => !prev)}
+            outlineOpen={outlineOpen}
+            segments={breadcrumbSegments}
+          />
+          {outlineOpen ? (
+            <div className="absolute top-9 right-2 z-50">
+              <AbapOutlinePopover
+                activeLine={effectiveActiveLine}
+                loading={outlineLoading}
+                nodes={outlineNodes}
+                onClose={() => setOutlineOpen(false)}
+                onSelectSymbol={handleSelectOutlineSymbol}
+                open={outlineOpen}
+              />
+            </div>
+          ) : null}
           <div
             className="min-h-0 min-w-0 flex-1 overflow-auto rounded-lg border border-border/60 bg-code font-mono text-2xs tabular-nums"
             data-slot="method-source-code"

@@ -1,15 +1,20 @@
 import {
   ABAPObject,
   Config,
+  Expressions,
   LanguageServer,
   MemoryFile,
   Registry,
+  Statements,
+  Structures,
   Version,
   Visibility,
   type ABAPFile,
   type IConfig,
   type IFile,
 } from "@abaplint/core";
+
+type AbapStructureNode = NonNullable<ReturnType<ABAPFile["getStructure"]>>;
 import {
   computeAbapContentHash,
   type AbaplintHoverInfo,
@@ -427,30 +432,227 @@ function findMethodImplementationLine(
   return undefined;
 }
 
+interface OutlineRange {
+  readonly line: number;
+  readonly col: number;
+  readonly endLine?: number | undefined;
+}
+
+function structureLineBounds(node: AbapStructureNode): OutlineRange | undefined {
+  const first = node.getFirstToken();
+  const last = node.getLastToken();
+  if (!first) return undefined;
+  const line = first.getStart().getRow();
+  const col = first.getStart().getCol();
+  const endLine = last ? last.getEnd().getRow() : line;
+  return { line, col, endLine };
+}
+
+function extractTypesAndEventsFromContainer(
+  container: AbapStructureNode,
+  visibility: AbaplintVisibility | undefined,
+): readonly AbaplintOutlineNode[] {
+  const items: AbaplintOutlineNode[] = [];
+  const seenTypeKeys = new Set<string>();
+  const typeBlockLines = new Set<number>();
+
+  for (const typeBlock of container.findAllStructures(Structures.Types)) {
+    const nameExpr =
+      typeBlock.findFirstExpression(Expressions.NamespaceSimpleName) ??
+      typeBlock.findFirstExpression(Expressions.DefinitionName);
+    const bounds = structureLineBounds(typeBlock);
+    if (!nameExpr || !bounds) continue;
+    for (let row = bounds.line; row <= (bounds.endLine ?? bounds.line); row += 1) {
+      typeBlockLines.add(row);
+    }
+    const name = nameExpr.concatTokens().trim();
+    if (!name) continue;
+    const key = `${name.toUpperCase()}:${bounds.line}`;
+    if (seenTypeKeys.has(key)) continue;
+    seenTypeKeys.add(key);
+    items.push({
+      name,
+      kind: "type",
+      ...(visibility ? { visibility } : {}),
+      line: bounds.line,
+      col: nameExpr.getFirstToken().getStart().getCol(),
+      ...(bounds.endLine ? { endLine: bounds.endLine, definitionEndLine: bounds.endLine } : {}),
+      definitionLine: bounds.line,
+      children: [],
+    });
+  }
+
+  for (const typeStmt of container.findAllStatements(Statements.Type)) {
+    const row = typeStmt.getStart().getRow();
+    if (typeBlockLines.has(row)) continue;
+    const nameExpr =
+      typeStmt.findFirstExpression(Expressions.NamespaceSimpleName) ??
+      typeStmt.findFirstExpression(Expressions.DefinitionName);
+    if (!nameExpr) continue;
+    const name = nameExpr.concatTokens().trim();
+    if (!name) continue;
+    const key = `${name.toUpperCase()}:${row}`;
+    if (seenTypeKeys.has(key)) continue;
+    seenTypeKeys.add(key);
+    const endRow = typeStmt.getEnd().getRow();
+    items.push({
+      name,
+      kind: "type",
+      ...(visibility ? { visibility } : {}),
+      line: row,
+      col: nameExpr.getFirstToken().getStart().getCol(),
+      endLine: endRow,
+      definitionLine: row,
+      definitionEndLine: endRow,
+      children: [],
+    });
+  }
+
+  for (const eventStmt of container.findAllStatements(Statements.Events)) {
+    const nameExpr = eventStmt.findFirstExpression(Expressions.EventName);
+    if (!nameExpr) continue;
+    const name = nameExpr.concatTokens().trim();
+    if (!name) continue;
+    const row = eventStmt.getStart().getRow();
+    const endRow = eventStmt.getEnd().getRow();
+    items.push({
+      name,
+      kind: "event",
+      ...(visibility ? { visibility } : {}),
+      line: row,
+      col: nameExpr.getFirstToken().getStart().getCol(),
+      endLine: endRow,
+      definitionLine: row,
+      definitionEndLine: endRow,
+      children: [],
+    });
+  }
+
+  return items;
+}
+
+function extractProgramEvents(abapFile: ABAPFile): readonly AbaplintOutlineNode[] {
+  const events: AbaplintOutlineNode[] = [];
+  for (const stmt of abapFile.getStatements()) {
+    const kind = stmt.get();
+    let label: string | undefined;
+    if (kind instanceof Statements.Initialization) label = "INITIALIZATION";
+    else if (kind instanceof Statements.StartOfSelection) label = "START-OF-SELECTION";
+    else if (kind instanceof Statements.EndOfSelection) label = "END-OF-SELECTION";
+    else if (kind instanceof Statements.AtSelectionScreen) label = "AT SELECTION-SCREEN";
+    else if (kind instanceof Statements.TopOfPage) label = "TOP-OF-PAGE";
+    else if (kind instanceof Statements.EndOfPage) label = "END-OF-PAGE";
+    else if (kind instanceof Statements.LoadOfProgram) label = "LOAD-OF-PROGRAM";
+    else if (kind instanceof Statements.AtLineSelection) label = "AT LINE-SELECTION";
+    else if (kind instanceof Statements.AtUserCommand) label = "AT USER-COMMAND";
+    if (!label) continue;
+    const start = stmt.getStart();
+    const endRow = stmt.getEnd().getRow();
+    events.push({
+      name: label,
+      kind: "event",
+      line: start.getRow(),
+      col: start.getCol(),
+      endLine: endRow,
+      definitionLine: start.getRow(),
+      implementationLine: start.getRow(),
+      children: [],
+    });
+  }
+  return events;
+}
+
 function buildOutlineForAbapFile(abapFile: ABAPFile): readonly AbaplintOutlineNode[] {
   const info = abapFile.getInfo();
+  const rootStructure = abapFile.getStructure();
   const nodes: AbaplintOutlineNode[] = [];
+
+  const classDefStructureByName = new Map<string, AbapStructureNode>();
+  const classImplStructureByName = new Map<string, AbapStructureNode>();
+  const intfStructureByName = new Map<string, AbapStructureNode>();
+  const formEndLineByName = new Map<string, number>();
+
+  if (rootStructure) {
+    for (const clsDef of rootStructure.findAllStructures(Structures.ClassDefinition)) {
+      const name = clsDef.findFirstExpression(Expressions.ClassName)?.concatTokens().trim();
+      if (name) classDefStructureByName.set(name.toUpperCase(), clsDef);
+    }
+    for (const clsImpl of rootStructure.findAllStructures(Structures.ClassImplementation)) {
+      const name = clsImpl.findFirstExpression(Expressions.ClassName)?.concatTokens().trim();
+      if (name) classImplStructureByName.set(name.toUpperCase(), clsImpl);
+    }
+    for (const intfDef of rootStructure.findAllStructures(Structures.Interface)) {
+      const name = intfDef.findFirstExpression(Expressions.InterfaceName)?.concatTokens().trim();
+      if (name) intfStructureByName.set(name.toUpperCase(), intfDef);
+    }
+    for (const formStruct of rootStructure.findAllStructures(Structures.Form)) {
+      const name = formStruct.findFirstExpression(Expressions.FormName)?.concatTokens().trim();
+      const bounds = structureLineBounds(formStruct);
+      if (name && bounds?.endLine) {
+        formEndLineByName.set(name.toUpperCase(), bounds.endLine);
+      }
+    }
+  }
 
   const implByClass = new Map<
     string,
     {
       readonly line: number;
       readonly col: number;
-      readonly methods: ReadonlyMap<string, { readonly line: number; readonly col: number }>;
+      readonly endLine?: number | undefined;
+      readonly methods: ReadonlyMap<
+        string,
+        {
+          readonly name: string;
+          readonly line: number;
+          readonly col: number;
+          readonly endLine?: number | undefined;
+        }
+      >;
     }
   >();
 
   for (const impl of info.listClassImplementations()) {
-    const methodMap = new Map<string, { readonly line: number; readonly col: number }>();
+    const upperClass = impl.name.toUpperCase();
+    const implStruct = classImplStructureByName.get(upperClass);
+    const implBounds = implStruct ? structureLineBounds(implStruct) : undefined;
+    const methodEndByName = new Map<string, number>();
+    if (implStruct) {
+      for (const methodStruct of implStruct.findAllStructures(Structures.Method)) {
+        const methodName = methodStruct
+          .findFirstExpression(Expressions.MethodName)
+          ?.concatTokens()
+          .trim();
+        const bounds = structureLineBounds(methodStruct);
+        if (methodName && bounds?.endLine) {
+          methodEndByName.set(methodName.toUpperCase(), bounds.endLine);
+        }
+      }
+    }
+
+    const methodMap = new Map<
+      string,
+      {
+        readonly name: string;
+        readonly line: number;
+        readonly col: number;
+        readonly endLine?: number | undefined;
+      }
+    >();
     for (const method of impl.methods) {
-      methodMap.set(method.getName().toUpperCase(), {
+      const upperMethod = method.getName().toUpperCase();
+      const endLine = methodEndByName.get(upperMethod);
+      methodMap.set(upperMethod, {
+        name: method.getName(),
         line: method.getStart().getRow(),
         col: method.getStart().getCol(),
+        ...(endLine ? { endLine } : {}),
       });
     }
-    implByClass.set(impl.name.toUpperCase(), {
+    implByClass.set(upperClass, {
       line: impl.identifier.getStart().getRow(),
       col: impl.identifier.getStart().getCol(),
+      ...(implBounds?.endLine ? { endLine: implBounds.endLine } : {}),
       methods: methodMap,
     });
   }
@@ -461,6 +663,8 @@ function buildOutlineForAbapFile(abapFile: ABAPFile): readonly AbaplintOutlineNo
     const upperName = cls.name.toUpperCase();
     const impl = implByClass.get(upperName);
     if (impl) matchedImplClasses.add(upperName);
+    const clsDefStruct = classDefStructureByName.get(upperName);
+    const clsDefBounds = clsDefStruct ? structureLineBounds(clsDefStruct) : undefined;
 
     const children: AbaplintOutlineNode[] = [];
     const seenMethods = new Set<string>();
@@ -478,6 +682,9 @@ function buildOutlineForAbapFile(abapFile: ABAPFile): readonly AbaplintOutlineNo
         ...(vis ? { visibility: vis } : {}),
         line: implLoc?.line ?? defLine,
         col: implLoc?.col ?? defCol,
+        ...(implLoc?.endLine
+          ? { endLine: implLoc.endLine, implementationEndLine: implLoc.endLine }
+          : {}),
         definitionLine: defLine,
         ...(implLoc ? { implementationLine: implLoc.line } : {}),
         children: [],
@@ -494,6 +701,9 @@ function buildOutlineForAbapFile(abapFile: ABAPFile): readonly AbaplintOutlineNo
           visibility: "PUBLIC",
           line: implLoc.line,
           col: implLoc.col,
+          ...(implLoc.endLine
+            ? { endLine: implLoc.endLine, implementationEndLine: implLoc.endLine }
+            : {}),
           implementationLine: implLoc.line,
           children: [],
         });
@@ -503,13 +713,15 @@ function buildOutlineForAbapFile(abapFile: ABAPFile): readonly AbaplintOutlineNo
     const constantNames = new Set(cls.constants.map((c) => c.name.toUpperCase()));
     for (const constant of cls.constants) {
       const vis = visibilityToString(constant.visibility);
+      const row = constant.identifier.getStart().getRow();
       children.push({
         name: constant.name,
         kind: "constant",
         ...(vis ? { visibility: vis } : {}),
-        line: constant.identifier.getStart().getRow(),
+        line: row,
         col: constant.identifier.getStart().getCol(),
-        definitionLine: constant.identifier.getStart().getRow(),
+        endLine: row,
+        definitionLine: row,
         children: [],
       });
     }
@@ -517,40 +729,68 @@ function buildOutlineForAbapFile(abapFile: ABAPFile): readonly AbaplintOutlineNo
     for (const attr of cls.attributes) {
       if (constantNames.has(attr.name.toUpperCase())) continue;
       const vis = visibilityToString(attr.visibility);
+      const row = attr.identifier.getStart().getRow();
       children.push({
         name: attr.name,
         kind: "attribute",
         ...(vis ? { visibility: vis } : {}),
-        line: attr.identifier.getStart().getRow(),
+        line: row,
         col: attr.identifier.getStart().getCol(),
-        definitionLine: attr.identifier.getStart().getRow(),
+        endLine: row,
+        definitionLine: row,
         children: [],
       });
     }
 
     for (const alias of cls.aliases) {
       const vis = visibilityToString(alias.visibility);
+      const row = alias.identifier.getStart().getRow();
       children.push({
         name: alias.name,
         kind: "alias",
         ...(vis ? { visibility: vis } : {}),
-        line: alias.identifier.getStart().getRow(),
+        line: row,
         col: alias.identifier.getStart().getCol(),
-        definitionLine: alias.identifier.getStart().getRow(),
+        endLine: row,
+        definitionLine: row,
         children: [],
       });
+    }
+
+    if (clsDefStruct) {
+      const sections: readonly (readonly [
+        AbaplintVisibility,
+        (
+          | typeof Structures.PublicSection
+          | typeof Structures.ProtectedSection
+          | typeof Structures.PrivateSection
+        ),
+      ])[] = [
+        ["PUBLIC", Structures.PublicSection],
+        ["PROTECTED", Structures.ProtectedSection],
+        ["PRIVATE", Structures.PrivateSection],
+      ];
+      for (const [vis, secStructure] of sections) {
+        const sec = clsDefStruct.findDirectStructure(secStructure);
+        if (!sec) continue;
+        children.push(...extractTypesAndEventsFromContainer(sec, vis));
+      }
     }
 
     children.sort((left, right) => left.line - right.line || left.name.localeCompare(right.name));
 
     const defLine = cls.identifier.getStart().getRow();
+    const combinedEndLine = impl?.endLine ?? clsDefBounds?.endLine;
     nodes.push({
       name: cls.name,
       kind: "class",
       line: defLine,
       col: cls.identifier.getStart().getCol(),
+      ...(combinedEndLine ? { endLine: combinedEndLine } : {}),
       definitionLine: defLine,
+      ...(clsDefBounds?.endLine ? { definitionEndLine: clsDefBounds.endLine } : {}),
       ...(impl ? { implementationLine: impl.line } : {}),
+      ...(impl?.endLine ? { implementationEndLine: impl.endLine } : {}),
       isLocal: cls.isLocal,
       children,
     });
@@ -560,84 +800,157 @@ function buildOutlineForAbapFile(abapFile: ABAPFile): readonly AbaplintOutlineNo
   for (const impl of info.listClassImplementations()) {
     const upperName = impl.name.toUpperCase();
     if (matchedImplClasses.has(upperName)) continue;
-    const children: AbaplintOutlineNode[] = impl.methods.map((method) => ({
-      name: method.getName(),
-      kind: "method",
-      line: method.getStart().getRow(),
-      col: method.getStart().getCol(),
-      implementationLine: method.getStart().getRow(),
-      children: [],
-    }));
+    const implData = implByClass.get(upperName);
+    const children: AbaplintOutlineNode[] = impl.methods.map((method) => {
+      const implLoc = implData?.methods.get(method.getName().toUpperCase());
+      return {
+        name: method.getName(),
+        kind: "method",
+        line: method.getStart().getRow(),
+        col: method.getStart().getCol(),
+        ...(implLoc?.endLine
+          ? { endLine: implLoc.endLine, implementationEndLine: implLoc.endLine }
+          : {}),
+        implementationLine: method.getStart().getRow(),
+        children: [],
+      };
+    });
     nodes.push({
       name: impl.name,
       kind: "class",
       line: impl.identifier.getStart().getRow(),
       col: impl.identifier.getStart().getCol(),
+      ...(implData?.endLine
+        ? { endLine: implData.endLine, implementationEndLine: implData.endLine }
+        : {}),
       implementationLine: impl.identifier.getStart().getRow(),
       children,
     });
   }
 
   for (const intf of info.listInterfaceDefinitions()) {
+    const intfStruct = intfStructureByName.get(intf.name.toUpperCase());
+    const intfBounds = intfStruct ? structureLineBounds(intfStruct) : undefined;
     const children: AbaplintOutlineNode[] = [];
     for (const method of intf.methods) {
+      const row = method.identifier.getStart().getRow();
       children.push({
         name: method.name,
         kind: "method",
         visibility: "PUBLIC",
-        line: method.identifier.getStart().getRow(),
+        line: row,
         col: method.identifier.getStart().getCol(),
-        definitionLine: method.identifier.getStart().getRow(),
+        endLine: row,
+        definitionLine: row,
         children: [],
       });
     }
     const constantNames = new Set(intf.constants.map((c) => c.name.toUpperCase()));
     for (const constant of intf.constants) {
+      const row = constant.identifier.getStart().getRow();
       children.push({
         name: constant.name,
         kind: "constant",
         visibility: "PUBLIC",
-        line: constant.identifier.getStart().getRow(),
+        line: row,
         col: constant.identifier.getStart().getCol(),
-        definitionLine: constant.identifier.getStart().getRow(),
+        endLine: row,
+        definitionLine: row,
         children: [],
       });
     }
     for (const attr of intf.attributes) {
       if (constantNames.has(attr.name.toUpperCase())) continue;
+      const row = attr.identifier.getStart().getRow();
       children.push({
         name: attr.name,
         kind: "attribute",
         visibility: "PUBLIC",
-        line: attr.identifier.getStart().getRow(),
+        line: row,
         col: attr.identifier.getStart().getCol(),
-        definitionLine: attr.identifier.getStart().getRow(),
+        endLine: row,
+        definitionLine: row,
         children: [],
       });
     }
+    if (intfStruct) {
+      children.push(...extractTypesAndEventsFromContainer(intfStruct, "PUBLIC"));
+    }
     children.sort((left, right) => left.line - right.line || left.name.localeCompare(right.name));
+    const defLine = intf.identifier.getStart().getRow();
     nodes.push({
       name: intf.name,
       kind: "interface",
-      line: intf.identifier.getStart().getRow(),
+      line: defLine,
       col: intf.identifier.getStart().getCol(),
-      definitionLine: intf.identifier.getStart().getRow(),
+      ...(intfBounds?.endLine
+        ? { endLine: intfBounds.endLine, definitionEndLine: intfBounds.endLine }
+        : {}),
+      definitionLine: defLine,
       isLocal: intf.isLocal,
       children,
     });
   }
 
   for (const form of info.listFormDefinitions()) {
+    const row = form.identifier.getStart().getRow();
+    const endLine = formEndLineByName.get(form.name.toUpperCase());
     nodes.push({
       name: form.name,
       kind: "form",
-      line: form.identifier.getStart().getRow(),
+      line: row,
       col: form.identifier.getStart().getCol(),
-      definitionLine: form.identifier.getStart().getRow(),
-      implementationLine: form.identifier.getStart().getRow(),
+      ...(endLine ? { endLine, implementationEndLine: endLine } : {}),
+      definitionLine: row,
+      implementationLine: row,
       children: [],
     });
   }
+
+  if (rootStructure) {
+    for (const moduleStruct of rootStructure.findAllStructures(Structures.Module)) {
+      const nameExpr = moduleStruct.findFirstExpression(Expressions.FormName);
+      const bounds = structureLineBounds(moduleStruct);
+      if (!nameExpr || !bounds) continue;
+      const name = nameExpr.concatTokens().trim();
+      if (!name) continue;
+      nodes.push({
+        name: `MODULE ${name}`,
+        kind: "event",
+        line: bounds.line,
+        col: nameExpr.getFirstToken().getStart().getCol(),
+        ...(bounds.endLine
+          ? { endLine: bounds.endLine, implementationEndLine: bounds.endLine }
+          : {}),
+        definitionLine: bounds.line,
+        implementationLine: bounds.line,
+        children: [],
+      });
+    }
+
+    // Top-level TYPES outside classes/interfaces/forms/modules.
+    const occupiedRanges: Array<readonly [number, number]> = [];
+    for (const struct of [
+      ...classDefStructureByName.values(),
+      ...classImplStructureByName.values(),
+      ...intfStructureByName.values(),
+      ...rootStructure.findAllStructures(Structures.Form),
+      ...rootStructure.findAllStructures(Structures.Module),
+    ]) {
+      const bounds = structureLineBounds(struct);
+      if (bounds) occupiedRanges.push([bounds.line, bounds.endLine ?? bounds.line]);
+    }
+    const isInsideOccupied = (line: number): boolean =>
+      occupiedRanges.some(([start, end]) => line >= start && line <= end);
+
+    for (const topItem of extractTypesAndEventsFromContainer(rootStructure, undefined)) {
+      if (!isInsideOccupied(topItem.line)) {
+        nodes.push(topItem);
+      }
+    }
+  }
+
+  nodes.push(...extractProgramEvents(abapFile));
 
   nodes.sort((left, right) => left.line - right.line || left.name.localeCompare(right.name));
   return nodes;
