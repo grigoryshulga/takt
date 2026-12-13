@@ -213,10 +213,22 @@ function indexSummary(summary: SapBindingsSummaryMap): {
   for (const [key, rawItem] of Object.entries(summary)) {
     if (!rawItem || typeof rawItem !== "object") continue;
     const normalizedTone = normalizeSapEnvironmentTone(rawItem.environmentTone);
-    const item =
-      normalizedTone === rawItem.environmentTone
-        ? rawItem
-        : { ...rawItem, environmentTone: normalizedTone };
+    const heldLocks = Array.isArray(rawItem.heldLocks)
+      ? rawItem.heldLocks
+          .filter((value): value is string => typeof value === "string")
+          .map((value) => value.trim())
+          .filter((value) => value.length > 0)
+      : undefined;
+    const lockCount =
+      typeof rawItem.lockCount === "number" && Number.isFinite(rawItem.lockCount)
+        ? Math.max(0, Math.trunc(rawItem.lockCount), heldLocks?.length ?? 0)
+        : heldLocks?.length;
+    const item: SapSidebarBindingSummary = {
+      ...rawItem,
+      environmentTone: normalizedTone,
+      ...(lockCount === undefined ? {} : { lockCount }),
+      ...(heldLocks === undefined ? {} : { heldLocks }),
+    };
     byNormalizedPath.set(normalizeWorktreePath(key), item);
     if (typeof item.worktreePath === "string" && item.worktreePath.length > 0) {
       byNormalizedPath.set(normalizeWorktreePath(item.worktreePath), item);

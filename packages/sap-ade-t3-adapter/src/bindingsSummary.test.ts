@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 import {
   classifySapEnvironmentTone,
   collectSapBindingsSummary,
+  enrichSapBindingsSummaryFromLocalDb,
+  enrichSapBindingsSummaryWithStorage,
   normalizeSapBindingsSummaryMap,
   normalizeSapEnvironmentTone,
   transportMetaKey,
@@ -251,6 +253,133 @@ describe("SAP ADE batch bindings summary", () => {
       expect(serialized).not.toContain("SECRET_TOKEN_XYZ");
       expect(serialized).not.toContain("baseUrl");
       expect(serialized).not.toContain("credentialKey");
+    } finally {
+      storage.close();
+    }
+  });
+
+  it("extracts heldLocks/lockCount from local KV, preserves sidecar locks, and never creates state.sqlite", async () => {
+    const stateDir = makeDir("sap-ade-locks-state-");
+    const wt = canonicalWorkspacePath(makeDir("sap-ade-locks-wt-"));
+    const wsId = workspaceIdForPath(wt);
+
+    // 1. When state.sqlite does not exist, enrichSapBindingsSummaryFromLocalDb is a read-only no-op and never creates it.
+    const emptyDir = makeDir("sap-ade-no-sqlite-");
+    const passthrough = await enrichSapBindingsSummaryFromLocalDb(
+      {
+        [wt]: {
+          workspaceId: wsId,
+          worktreePath: wt,
+          environmentTone: "qas",
+          lockCount: 2,
+          heldLocks: ["CLAS ZCL_SIDECAR", "TABL ZORDER"],
+        },
+      },
+      emptyDir,
+    );
+    expect(NodeFS.existsSync(NodePath.join(emptyDir, "state.sqlite"))).toBe(false);
+    expect(passthrough).toEqual({
+      [wt]: {
+        workspaceId: wsId,
+        worktreePath: wt,
+        environmentTone: "test",
+        lockCount: 2,
+        heldLocks: ["CLAS ZCL_SIDECAR", "TABL ZORDER"],
+      },
+    });
+
+    // 2. When local KV has locks in workspace record and unresolved operation plans, extract & distinguish from collisions.
+    const storage = createSapAdeSqliteStorage({ dbPath: NodePath.join(stateDir, "state.sqlite") });
+    const settings = createSapAdeSettingsPort({
+      settingsPath: NodePath.join(stateDir, "settings.json"),
+    });
+    try {
+      await storage.set("sap-settings", {
+        profiles: [{ id: "dev-100", label: "S4D Dev", system: "S4D", client: "100" }],
+      });
+      await storage.set(`workspace-${sha256(wsId)}`, {
+        profile: { id: "dev-100", system: "S4D", client: "100" },
+        transports: ["S4DK900301"],
+        locks: {
+          "CLAS:ZCL_LOCKED_A": { active: true, handle: "LOCK-1" },
+          "CLAS:ZCL_RELEASED": { active: false, released: true },
+        },
+        activeLocks: [{ type: "PROG", name: "ZREP_LOCKED_B", locked: true }],
+        agentRequests: [
+          { id: "req-lock", state: "pending", name: "TABL:ZTAB_LOCKED_C", lockHandle: "LH-9" },
+          { id: "req-done", state: "confirmed", name: "TABL:ZTAB_DONE", lockHandle: "LH-OLD" },
+        ],
+      });
+      await storage.set(`sap-operations-v1-${sha256(wsId)}`, {
+        plans: [
+          {
+            id: "plan-pending",
+            state: "pending",
+            scope: { workspaceId: wsId },
+            preview: { locks: ["INTF:ZIF_PREVIEW_LOCK"] },
+            reconciliation: { locks: [{ object: "FUGR:ZFG_RECON_LOCK", state: "held" }] },
+          },
+          {
+            id: "plan-confirmed",
+            state: "confirmed",
+            scope: { workspaceId: wsId },
+            locks: ["CLAS:ZCL_IGNORED_CONFIRMED"],
+          },
+        ],
+      });
+
+      const collected = await collectSapBindingsSummary({
+        workspace: {
+          listWorkspaces: async () => ({
+            truncated: false,
+            workspaces: [{ id: wsId, kind: "worktree", path: wt, hostId: "local", name: "WT" }],
+          }),
+        },
+        settings,
+        storage,
+      });
+
+      const entry = collected[wt]!;
+      expect(entry.collisionCount).toBe(0);
+      expect(entry.lockCount).toBe(5);
+      expect(entry.heldLocks).toEqual([
+        "CLAS ZCL_LOCKED_A",
+        "FUGR ZFG_RECON_LOCK",
+        "INTF ZIF_PREVIEW_LOCK",
+        "PROG ZREP_LOCKED_B",
+        "TABL ZTAB_LOCKED_C",
+      ]);
+
+      // 3. enrichSapBindingsSummaryWithStorage & enrichSapBindingsSummaryFromLocalDb enrich sidecar summary missing lock fields.
+      const baseSummary = {
+        [wt]: {
+          workspaceId: wsId,
+          worktreePath: wt,
+          profileId: "dev-100",
+          profileLabel: "S4D Dev",
+          systemId: "S4D",
+          client: "100",
+          environmentTone: "dev",
+          readOnly: false,
+          transports: [],
+          pendingApprovals: 1,
+          collisionCount: 0,
+          collisionTargets: [],
+        },
+      };
+      const enrichedFromStorage = (await enrichSapBindingsSummaryWithStorage(
+        baseSummary,
+        storage,
+      )) as Record<string, { lockCount?: number; heldLocks?: string[] }>;
+      expect(enrichedFromStorage[wt]?.lockCount).toBe(5);
+      expect(enrichedFromStorage[wt]?.heldLocks).toEqual(entry.heldLocks);
+
+      const enrichedFromDb = (await enrichSapBindingsSummaryFromLocalDb(
+        baseSummary,
+        stateDir,
+      )) as Record<string, { lockCount?: number; heldLocks?: string[] }>;
+      expect(enrichedFromDb[wt]?.lockCount).toBe(5);
+      expect(enrichedFromDb[wt]?.heldLocks).toEqual(entry.heldLocks);
     } finally {
       storage.close();
     }

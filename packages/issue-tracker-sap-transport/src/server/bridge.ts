@@ -189,6 +189,11 @@ export function normalizeSapTransportKey(key: string): string {
   return key.trim().toUpperCase();
 }
 
+export function isValidSapTransportKey(key: string): boolean {
+  const normalized = normalizeSapTransportKey(key);
+  return normalized.length > 0 && !normalized.startsWith("$");
+}
+
 export function sapTransportIssueUrl(scope: string, key: string): string {
   const normalizedScope = normalizeSapTransportScope(scope);
   const normalizedKey = normalizeSapTransportKey(key);

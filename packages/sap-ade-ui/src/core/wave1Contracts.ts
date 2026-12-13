@@ -30,6 +30,8 @@ export interface SapSidebarBindingSummary {
   readonly pendingApprovals: number;
   readonly collisionCount: number;
   readonly collisionTargets: readonly string[];
+  readonly lockCount?: number | undefined;
+  readonly heldLocks?: readonly string[] | undefined;
 }
 
 export type SapBindingsSummaryMap = Readonly<Record<string, SapSidebarBindingSummary>>;

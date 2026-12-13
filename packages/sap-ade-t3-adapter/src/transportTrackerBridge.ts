@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import type { RpcCaller, SapAdeMcpRoleProfile } from "@sap-ade/core/ports";
+import type { ThreadId } from "@t3tools/contracts";
 import {
   normalizeSapTransportKey,
   normalizeSapTransportScope,
@@ -740,6 +741,16 @@ export function createSapTransportTrackerBridge(
 
       const existingTransports = extractTransportsFromContext(contextResponse.data);
       if (existingTransports.has(transportNumber)) {
+        if (deps.host.syncSapThreadAutoGroup !== undefined) {
+          await Effect.runPromise(
+            deps.host.syncSapThreadAutoGroup({
+              threadId: input.threadId as ThreadId,
+              worktreePath: canonicalPath,
+              transportId: transportNumber,
+              transportTitle: detail.title,
+            }),
+          ).catch(() => false);
+        }
         return {
           status: "already_bound",
           ...(attachedProfileId === undefined ? {} : { attachedProfileId }),
@@ -751,6 +762,17 @@ export function createSapTransportTrackerBridge(
       );
       if (!bindRes.ok) {
         return { status: "skipped_error" };
+      }
+
+      if (deps.host.syncSapThreadAutoGroup !== undefined) {
+        await Effect.runPromise(
+          deps.host.syncSapThreadAutoGroup({
+            threadId: input.threadId as ThreadId,
+            worktreePath: canonicalPath,
+            transportId: transportNumber,
+            transportTitle: detail.title,
+          }),
+        ).catch(() => false);
       }
 
       deps.publish("sap.binding.changed", {

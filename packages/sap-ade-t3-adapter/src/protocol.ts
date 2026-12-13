@@ -71,6 +71,7 @@ export type SapEnvironmentTone = "dev" | "test" | "prd";
 
 export interface SapAdeThreadIssueSummary {
   readonly tracker: string;
+  readonly key?: string | undefined;
   readonly displayKey: string;
   readonly title: string;
   readonly url?: string | null | undefined;
@@ -99,6 +100,8 @@ export interface SapSidebarBindingSummary {
   readonly pendingApprovals: number;
   readonly collisionCount: number;
   readonly collisionTargets: readonly string[];
+  readonly lockCount?: number | undefined;
+  readonly heldLocks?: readonly string[] | undefined;
 }
 
 export type SapBindingsSummaryMap = Readonly<Record<string, SapSidebarBindingSummary>>;

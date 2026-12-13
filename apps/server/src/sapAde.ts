@@ -5,7 +5,11 @@ import type {
   ThreadId,
   ThreadIssueLink,
 } from "@t3tools/contracts";
-import { SecretReference as SecretReferenceSchema } from "@t3tools/contracts";
+import {
+  CommandId,
+  SecretReference as SecretReferenceSchema,
+  isListedThreadLineage,
+} from "@t3tools/contracts";
 import * as SapAdeHttp from "@sap-ade/t3-adapter";
 import {
   SAP_TRANSPORT_TRACKER_HOST,
@@ -87,6 +91,7 @@ const mapThreadIssues = (
     ? undefined
     : issues.map((link) => ({
         tracker: link.tracker,
+        key: link.key,
         displayKey: link.displayKey,
         title: link.title,
         url: link.url,
@@ -306,6 +311,104 @@ export const hostServicesLayer = Layer.effect(
       },
     );
 
+    const autoGroupSerializer = SapAdeHttp.createSapThreadAutoGroupSerializer();
+
+    const syncSapThreadAutoGroupOnce = Effect.fn("SapAdeHostServices.syncSapThreadAutoGroupOnce")(
+      function* (
+        threadId: ThreadId,
+        hint: SapAdeHttp.SapThreadAutoGroupHint | undefined,
+      ): Effect.fn.Return<boolean> {
+        const currentSettings = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+        if (currentSettings?.threadGroupsEnabled !== true) return false;
+
+        const thread = yield* projections
+          .findThread(threadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (thread === null) return false;
+
+        const isListedTopLevel =
+          isListedThreadLineage(thread.lineage) &&
+          thread.delegatedFrom == null &&
+          thread.workflowRun == null;
+        if (!isListedTopLevel || thread.archivedAt !== null || thread.deletedAt !== null) {
+          return false;
+        }
+
+        const snapshot = yield* projections
+          .getShellSnapshot()
+          .pipe(Effect.orElseSucceed(() => null));
+
+        const plan = SapAdeHttp.computeSapThreadAutoGroupPlan({
+          thread: {
+            id: thread.id,
+            isListedTopLevel,
+            archivedAt: thread.archivedAt,
+            deletedAt: thread.deletedAt,
+            group: thread.group ?? null,
+            issues: mapThreadIssues(thread.issues),
+          },
+          activeThreads: snapshot?.threads,
+          hint,
+        });
+        if (plan === null) return false;
+
+        return yield* orchestrator
+          .dispatch({
+            type: "thread.group.set",
+            commandId: CommandId.make(plan.commandId),
+            threadId: thread.id,
+            group: plan.group,
+            expectedGroup: plan.expectedGroup,
+          })
+          .pipe(Effect.isSuccess);
+      },
+    );
+
+    const syncSapThreadAutoGroupImpl = Effect.fn("SapAdeHostServices.syncSapThreadAutoGroup")(
+      function* (input: {
+        readonly threadId?: ThreadId | undefined;
+        readonly worktreePath?: string | undefined;
+        readonly jiraKey?: string | undefined;
+        readonly jiraTitle?: string | undefined;
+        readonly transportId?: string | undefined;
+        readonly transportTitle?: string | undefined;
+      }): Effect.fn.Return<boolean> {
+        const target = yield* resolveTargetThread({
+          threadId: input.threadId,
+          worktreePath: input.worktreePath,
+        });
+        if (target === null) return false;
+
+        const hint: SapAdeHttp.SapThreadAutoGroupHint | undefined =
+          input.jiraKey !== undefined ||
+          input.jiraTitle !== undefined ||
+          input.transportId !== undefined ||
+          input.transportTitle !== undefined
+            ? {
+                ...(input.jiraKey === undefined ? {} : { jiraKey: input.jiraKey }),
+                ...(input.jiraTitle === undefined ? {} : { jiraTitle: input.jiraTitle }),
+                ...(input.transportId === undefined ? {} : { transportId: input.transportId }),
+                ...(input.transportTitle === undefined
+                  ? {}
+                  : { transportTitle: input.transportTitle }),
+              }
+            : undefined;
+
+        const effectContext = yield* Effect.context<never>();
+        return yield* Effect.promise(() =>
+          autoGroupSerializer.run(target.id, hint, (effectiveHint) =>
+            Effect.runPromiseWith(effectContext)(
+              syncSapThreadAutoGroupOnce(target.id, effectiveHint),
+            ),
+          ),
+        ).pipe(Effect.orElseSucceed(() => false));
+      },
+    );
+
+    const syncSapThreadAutoGroup: NonNullable<SapAdeHostServicesShape["syncSapThreadAutoGroup"]> = (
+      input,
+    ) => syncSapThreadAutoGroupImpl(input).pipe(Effect.orElseSucceed(() => false));
+
     const linkTransportJiraIssueImpl = Effect.fn("SapAdeHostServices.linkTransportJiraIssue")(
       function* (input: {
         readonly threadId?: ThreadId | undefined;
@@ -366,8 +469,15 @@ export const hostServicesLayer = Layer.effect(
             source: "manual",
           });
 
+          yield* syncSapThreadAutoGroup({
+            threadId: target.id,
+            jiraKey: meta.displayKey || key,
+            jiraTitle: meta.title,
+          });
+
           return {
             tracker: scopeRef.tracker,
+            key,
             displayKey: meta.displayKey,
             title: meta.title,
             url: meta.url,
@@ -452,8 +562,15 @@ export const hostServicesLayer = Layer.effect(
           source: input.source ?? "manual",
         });
 
+        yield* syncSapThreadAutoGroup({
+          threadId: target.id,
+          transportId: upperTrkorr,
+          transportTitle: title,
+        });
+
         return {
           tracker: SAP_TRANSPORT_TRACKER_KIND,
+          key: upperTrkorr,
           displayKey: upperTrkorr,
           title,
           url,
@@ -526,6 +643,29 @@ export const hostServicesLayer = Layer.effect(
             });
         }
       });
+
+    const syncSapThreadAutoGroupFromEvent = Effect.fn(
+      "SapAdeHostServices.syncSapThreadAutoGroupFromEvent",
+    )((event: OrchestrationV2DomainEvent) => {
+      const payload = event.payload;
+      if (!isThreadPayload(payload) || event.type === "thread.deleted") return Effect.void;
+      if (
+        payload.deletedAt !== null ||
+        payload.archivedAt !== null ||
+        !isListedThreadLineage(payload.lineage) ||
+        payload.delegatedFrom != null ||
+        payload.workflowRun != null ||
+        payload.issues === undefined ||
+        payload.issues.length === 0
+      ) {
+        return Effect.void;
+      }
+      const hasGroupingIssue = payload.issues.some(
+        (issue) => issue.tracker === "jira" || issue.tracker === SAP_TRANSPORT_TRACKER_KIND,
+      );
+      if (!hasGroupingIssue) return Effect.void;
+      return syncSapThreadAutoGroup({ threadId: payload.id }).pipe(Effect.asVoid);
+    });
 
     const services: SapAdeHostServicesShape = {
       mode: config.mode,
@@ -636,6 +776,7 @@ export const hostServicesLayer = Layer.effect(
         orchestrator.streamDomainEvents.pipe(
           Stream.runForEach((event) =>
             syncSapTransportIssuesFromEvent(event).pipe(
+              Effect.andThen(syncSapThreadAutoGroupFromEvent(event)),
               Effect.andThen(toThreadEvent(event)),
               Effect.flatMap((workspaceEvent) =>
                 workspaceEvent === null ? Effect.void : Effect.sync(() => listener(workspaceEvent)),
@@ -648,6 +789,7 @@ export const hostServicesLayer = Layer.effect(
         ),
       linkTransportJiraIssue,
       linkSapTransportIssue,
+      syncSapThreadAutoGroup,
     };
 
     return services;

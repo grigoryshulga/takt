@@ -99,6 +99,14 @@ export interface SapAdeHostServicesShape {
     readonly transportText?: string | undefined;
     readonly source?: "manual" | "agent" | undefined;
   }) => Effect.Effect<SapAdeThreadIssueSummary | null>;
+  readonly syncSapThreadAutoGroup?: (input: {
+    readonly threadId?: ThreadId | undefined;
+    readonly worktreePath?: string | undefined;
+    readonly jiraKey?: string | undefined;
+    readonly jiraTitle?: string | undefined;
+    readonly transportId?: string | undefined;
+    readonly transportTitle?: string | undefined;
+  }) => Effect.Effect<boolean>;
 }
 
 export class SapAdeHostServices extends Context.Service<

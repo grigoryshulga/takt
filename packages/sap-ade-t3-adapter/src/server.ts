@@ -23,7 +23,7 @@ import {
   cleanupAntigravitySapAdeMcpPlugins,
   syncAntigravitySapAdeMcpPlugins,
 } from "./antigravityPluginMaterializer.ts";
-import { normalizeSapBindingsSummaryMap } from "./bindingsSummary.ts";
+import { enrichSapBindingsSummaryFromLocalDb } from "./bindingsSummary.ts";
 import {
   SapAdeHostServices,
   type SapAdeAuthenticatedClient,
@@ -1511,7 +1511,10 @@ const executeCoreRpc = async (
       ? {
           data:
             method === "sap.bindings.summary"
-              ? normalizeSapBindingsSummaryMap(response.data)
+              ? await enrichSapBindingsSummaryFromLocalDb(
+                  response.data,
+                  NodePath.join(runtime.host.stateDir, "sap-ade"),
+                )
               : response.data,
         }
       : {
@@ -1980,6 +1983,16 @@ const invokeSapAdeRpc = async (
         transportText,
         hintData: data,
       });
+      if (runtime.host.syncSapThreadAutoGroup !== undefined && !trkorr.startsWith("$")) {
+        await Effect.runPromise(
+          runtime.host.syncSapThreadAutoGroup({
+            ...(callerThreadId === undefined ? {} : { threadId: callerThreadId as ThreadId }),
+            ...(ws?.path === undefined ? {} : { worktreePath: ws.path }),
+            transportId: trkorr,
+            ...(transportText.trim().length === 0 ? {} : { transportTitle: transportText }),
+          }),
+        ).catch(() => false);
+      }
     }
     return outcome;
   }
@@ -2008,6 +2021,19 @@ const invokeSapAdeRpc = async (
             transportText: candidate.text,
             hintData: data,
           });
+          if (
+            runtime.host.syncSapThreadAutoGroup !== undefined &&
+            !candidate.number.startsWith("$")
+          ) {
+            await Effect.runPromise(
+              runtime.host.syncSapThreadAutoGroup({
+                ...(callerThreadId === undefined ? {} : { threadId: callerThreadId as ThreadId }),
+                ...(ws?.path === undefined ? {} : { worktreePath: ws.path }),
+                transportId: candidate.number,
+                ...(candidate.text.trim().length === 0 ? {} : { transportTitle: candidate.text }),
+              }),
+            ).catch(() => false);
+          }
         }
       }
     }
@@ -2383,6 +2409,16 @@ const dispatchMcp = async (
         transportNumber: candidate.number,
         transportText: candidate.text,
       });
+      if (runtime.host.syncSapThreadAutoGroup !== undefined && !candidate.number.startsWith("$")) {
+        await Effect.runPromise(
+          runtime.host.syncSapThreadAutoGroup({
+            ...(identity.threadId === undefined ? {} : { threadId: identity.threadId as ThreadId }),
+            worktreePath: ws?.path ?? identity.worktreeRoot,
+            transportId: candidate.number,
+            ...(candidate.text.trim().length === 0 ? {} : { transportTitle: candidate.text }),
+          }),
+        ).catch(() => false);
+      }
     }
   }
   return result.response;
