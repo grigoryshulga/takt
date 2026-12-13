@@ -1784,6 +1784,69 @@ export interface SapRpcMethodMap {
     readonly input: SapProjectSettingsSetRequest;
     readonly output: SapProjectSettings;
   };
+  readonly "sap.uiContext.set": {
+    readonly input: {
+      readonly workspaceId: string;
+      readonly threadId?: string | undefined;
+      readonly environment?: "DEV" | "TEST" | "PROD" | undefined;
+      readonly profileId?: string | undefined;
+      readonly profileLabel?: string | undefined;
+      readonly transport?: string | undefined;
+      readonly activeSurface: "worktree" | "diff" | "repository" | "operations" | "view";
+      readonly worktreeTab?: string | undefined;
+      readonly activeObject?:
+        | {
+            readonly type: string;
+            readonly name: string;
+            readonly method?: string | undefined;
+          }
+        | undefined;
+      readonly activeTable?:
+        | {
+            readonly tableName: string;
+            readonly mode?: "data" | "struct" | undefined;
+            readonly where?: string | undefined;
+          }
+        | undefined;
+      readonly activeDump?:
+        | {
+            readonly date: string;
+            readonly time: string;
+            readonly user: string;
+            readonly runtimeError?: string | undefined;
+            readonly program?: string | undefined;
+          }
+        | undefined;
+      readonly activeDiff?:
+        | {
+            readonly proposalId?: string | undefined;
+            readonly title?: string | undefined;
+            readonly transport?: string | undefined;
+          }
+        | undefined;
+      readonly lastAction?:
+        | {
+            readonly kind: string;
+            readonly summary: string;
+            readonly at: string;
+          }
+        | undefined;
+      readonly updatedAt?: string | undefined;
+    };
+    readonly output: {
+      readonly ok: boolean;
+      readonly updatedAt: string;
+    };
+  };
+  readonly "sap.uiContext.get": {
+    readonly input: {
+      readonly workspaceId?: string | undefined;
+      readonly threadId?: string | undefined;
+    };
+    readonly output: {
+      readonly uiContext: Record<string, unknown> | null;
+    };
+  };
 
   readonly "sap.transport": {
     readonly input: {
@@ -2224,6 +2287,8 @@ export const SAP_RPC_METHODS = [
   "sap.settingsSetAdapter",
   "sap.projectSettings.get",
   "sap.projectSettings.set",
+  "sap.uiContext.get",
+  "sap.uiContext.set",
   "sap.transport",
   "sap.transportPackages",
   "sap.refreshPackageTransport",

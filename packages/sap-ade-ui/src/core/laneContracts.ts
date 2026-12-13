@@ -1,3 +1,4 @@
+import type { SapAgentActionEvent, SapAgentDispatchResult } from "./sapAgentBridge";
 import type { SapApiClient, SapConnectionConfig } from "./sapApiClient";
 import type { OperationsTab, SapDiffFallback } from "./sapStore";
 import type {
@@ -60,6 +61,9 @@ export interface SapLaneNavigation {
   }): void;
   insertChatReference(text: string): void;
   sendChatMessage?(text: string): Promise<boolean> | boolean;
+  dispatchAgentAction?(
+    event: SapAgentActionEvent,
+  ): Promise<SapAgentDispatchResult> | SapAgentDispatchResult;
   resolveCollisionThread?(collision: Collision): SapCollisionThreadTarget | null;
   openThread?(threadId: string): void;
   notify?(notification: SapUiNotification): void;

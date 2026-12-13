@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatApprovalChatMessage } from "../core/chatBridge";
+import { dispatchSapAgentActionViaNav, normalizeSapLandscapeEnv } from "../core/sapAgentBridge";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { ExportReport, TransportStatus, Workspace } from "../core/models";
@@ -604,11 +605,31 @@ export function WorktreeTransportsTab({
         transport: number,
         detail,
       });
-      const auto = useSapStore.getState().autoNotifyChat;
-      if (auto) nav.insertChatReference(chatMessage);
-      setBoundReceipt({ number, chatMessage, sent: auto });
+      const deliveryMode = useSapStore.getState().agentDeliveryMode;
+      setBoundReceipt({ number, chatMessage, sent: false });
+      void dispatchSapAgentActionViaNav(
+        nav,
+        {
+          kind: "transport_bound",
+          transport: number,
+          title: `Запрос ${number}`,
+          detail,
+          environment: normalizeSapLandscapeEnv(workspace.profile),
+        },
+        deliveryMode,
+      ).then((outcome) => {
+        if (
+          outcome.status === "sent" ||
+          outcome.status === "drafted" ||
+          outcome.status === "fallback_draft"
+        ) {
+          setBoundReceipt((current) =>
+            current && current.number === number ? { ...current, sent: true } : current,
+          );
+        }
+      });
     },
-    [nav],
+    [nav, workspace.profile],
   );
 
   const bindTransport = (number: string) =>
@@ -1453,8 +1474,21 @@ export function WorktreeTransportsTab({
             <div className="flex shrink-0 items-center gap-1">
               <SapButton
                 onClick={() => {
-                  nav.insertChatReference(boundReceipt.chatMessage);
-                  setBoundReceipt((current) => (current ? { ...current, sent: true } : null));
+                  void dispatchSapAgentActionViaNav(
+                    nav,
+                    {
+                      kind: "transport_bound",
+                      transport: boundReceipt.number,
+                      title: `Запрос ${boundReceipt.number}`,
+                      environment: normalizeSapLandscapeEnv(workspace.profile),
+                      explicit: true,
+                    },
+                    useSapStore.getState().agentDeliveryMode,
+                  ).then((outcome) => {
+                    if (outcome.status !== "empty") {
+                      setBoundReceipt((current) => (current ? { ...current, sent: true } : null));
+                    }
+                  });
                 }}
                 size="xs"
                 variant="outline"

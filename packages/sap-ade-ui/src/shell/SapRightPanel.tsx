@@ -14,6 +14,7 @@ import type {
   SapLaneNavigation,
   SapUiNotification,
 } from "../core/laneContracts";
+import type { SapAgentActionEvent, SapAgentDispatchResult } from "../core/sapAgentBridge";
 import {
   bridgeStatusView,
   normalizeInspectorDocument,
@@ -131,6 +132,9 @@ export interface SapRightPanelProps {
   readonly onNotify?: ((notification: SapUiNotification) => void) | undefined;
   readonly onInsertChatText?: ((text: string) => void) | undefined;
   readonly onSendChatMessage?: ((text: string) => Promise<boolean> | boolean) | undefined;
+  readonly onDispatchAgentAction?:
+    | ((event: SapAgentActionEvent) => Promise<SapAgentDispatchResult> | SapAgentDispatchResult)
+    | undefined;
   readonly resolveCollisionThread?:
     | ((collision: Collision) => SapCollisionThreadTarget | null)
     | undefined;
@@ -152,6 +156,7 @@ export function SapRightPanel({
   onNotify,
   onInsertChatText,
   onSendChatMessage,
+  onDispatchAgentAction,
   resolveCollisionThread,
   onOpenThread,
   onRequestMaximize,
@@ -456,6 +461,7 @@ export function SapRightPanel({
       onInsertChatText?.(text);
     },
     ...(onSendChatMessage ? { sendChatMessage: onSendChatMessage } : {}),
+    ...(onDispatchAgentAction ? { dispatchAgentAction: onDispatchAgentAction } : {}),
     ...(resolveCollisionThread ? { resolveCollisionThread } : {}),
     ...(onOpenThread ? { openThread: onOpenThread } : {}),
     notify(notification) {

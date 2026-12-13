@@ -17,6 +17,7 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { useRightPanelStore } from "../rightPanelStore";
 import { SapRightPanelHost, SapViewPanelHost } from "../sapAdePanels";
 import { SapMarkdownLinkChip, parseSapUri } from "./sapLinks";
+import { resetSapAgentDeduplicator } from "./sapChatBridge";
 
 const envId = EnvironmentId.make("env-dx");
 const projectId = ProjectId.make("proj-dx");
@@ -206,6 +207,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     const originalFetch = globalThis.fetch;
     const originalWebSocket = globalThis.WebSocket;
     useComposerDraftStore.getState().clearComposerContent(threadRef);
+    resetSapAgentDeduplicator();
     useSapStore.getState().setAutoNotifyChat(false);
     useSapStore.getState().disposeWorkspace(workspaceId);
     useRightPanelStore.setState({ byThreadKey: {} });
@@ -3752,9 +3754,15 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     });
 
     try {
-      // Simulate fresh localStorage after createDxTestEnv setup and verify fresh store defaults to true.
+      // Simulate fresh localStorage after createDxTestEnv setup and verify Zero Human Proxying defaults to immediate.
       globalThis.localStorage.removeItem("sap-ade:auto-notify-chat");
-      useSapStore.setState({ autoNotifyChat: createSapStore().getState().autoNotifyChat });
+      globalThis.localStorage.removeItem("sap-ade:agent-delivery-mode");
+      const freshStore = createSapStore().getState();
+      useSapStore.setState({
+        agentDeliveryMode: freshStore.agentDeliveryMode,
+        autoNotifyChat: freshStore.autoNotifyChat,
+      });
+      expect(useSapStore.getState().agentDeliveryMode).toBe("immediate");
       expect(useSapStore.getState().autoNotifyChat).toBe(true);
 
       await using screen = await render(
@@ -3792,24 +3800,14 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         expect(screen.container.textContent).toContain("STRUCTURE:ZTASK_DOCUMENT_ITEM_S");
       });
 
-      // Verify auto-notify checkbox is checked by default and persists to localStorage.
-      const autoNotifyCheckbox = Array.from(
-        screen.container.querySelectorAll<HTMLInputElement>(
-          '[data-slot="sap-checkbox"] input[type="checkbox"]',
-        ),
-      ).find((el) => el.closest("label")?.textContent?.includes("Авто-сообщать агенту в чат"));
-      expect(autoNotifyCheckbox).toBeDefined();
-      expect(autoNotifyCheckbox!.checked).toBe(true);
-      await userEvent.click(autoNotifyCheckbox!);
-      await vi.waitFor(() => {
-        expect(autoNotifyCheckbox!.checked).toBe(false);
-        expect(globalThis.localStorage.getItem("sap-ade:auto-notify-chat")).toBe("0");
-      });
-      await userEvent.click(autoNotifyCheckbox!);
-      await vi.waitFor(() => {
-        expect(autoNotifyCheckbox!.checked).toBe(true);
-        expect(globalThis.localStorage.getItem("sap-ade:auto-notify-chat")).toBe("1");
-      });
+      // Verify legacy "Авто-сообщать агенту в чат" footer checkbox was removed (moved to #47 workflow settings)
+      // while agentDeliveryMode still persists across store recreation.
+      expect(screen.container.textContent).not.toContain("Авто-сообщать агенту в чат");
+      useSapStore.getState().setAgentDeliveryMode("errors_only");
+      expect(globalThis.localStorage.getItem("sap-ade:agent-delivery-mode")).toBe("errors_only");
+      expect(createSapStore().getState().agentDeliveryMode).toBe("errors_only");
+      useSapStore.getState().setAgentDeliveryMode("immediate");
+      expect(globalThis.localStorage.getItem("sap-ade:agent-delivery-mode")).toBe("immediate");
 
       // Open Diff SAP for the deferred-upstream batch and verify bottom banner, unified default, collapsed sidebar, and sidebar badge.
       const reviewBtn = Array.from(screen.container.querySelectorAll("button")).find(
@@ -4230,5 +4228,112 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     });
     await userEvent.click(rev1StepBtn);
     await assertExpandContextWorks();
+  });
+
+  it("Issue #46: dispatches collision radar warnings directly to agent via startTurn and syncs silent sap.uiContext.set without auto-notify checkboxes", async () => {
+    const uiContextPayloads: Array<Record<string, unknown>> = [];
+    using _env = createDxTestEnv((method, params) => {
+      if (method === "sap.context") {
+        return {
+          ok: true,
+          data: {
+            workspace: {
+              workspaceId,
+              profile: { id: "dev", label: "DEV", system: "DEV", client: "100" },
+              transports: ["DEVK900123"],
+            },
+            attachable: null,
+            canOperate: true,
+          },
+        };
+      }
+      if (method === "sap.uiContext.set") {
+        uiContextPayloads.push((params ?? {}) as Record<string, unknown>);
+        return { ok: true, data: { ok: true, updatedAt: "2026-12-13T12:00:00.000Z" } };
+      }
+      if (method === "sap.collisions") {
+        return {
+          ok: true,
+          data: {
+            collisions: [
+              {
+                objectType: "CLAS",
+                objectName: "ZCL_ORDER",
+                methods: ["CHECK_STOCK"],
+                paths: ["src/zcl_order.clas.abap"],
+                siblingWorkspaceId: "ws-other-1",
+                siblingName: "wt-other",
+                siblingBranch: "feat/other-branch",
+              },
+            ],
+          },
+        };
+      }
+      return defaultRpcData(method);
+    });
+
+    testState.threadShell = {
+      id: threadRef.threadId,
+      environmentId: envId,
+      status: "idle",
+      runtimeMode: "full-access",
+      interactionMode: "default",
+    };
+    useSapStore.getState().setAgentDeliveryMode("immediate");
+
+    await using screen = await render(
+      <div className="h-[760px] w-[720px]">
+        <SapRightPanelHost
+          environmentId={envId}
+          onOpenFile={() => {}}
+          projectId={projectId}
+          threadRef={threadRef}
+          visible
+          workspaceRoot="/tmp/wt-dx"
+        />
+      </div>,
+    );
+
+    const warnBtn = await vi.waitFor(() => {
+      const btn = screen.container.querySelector<HTMLButtonElement>(
+        '[data-slot="sap-collision-warn-agent"]',
+      );
+      expect(btn).not.toBeNull();
+      expect(btn?.textContent).toContain("Предупредить агента");
+      return btn!;
+    });
+
+    expect(screen.container.textContent).not.toContain("Авто-сообщать агенту в чат");
+    expect(screen.container.innerHTML).not.toMatch(/border-l-[234]/);
+
+    await userEvent.click(warnBtn);
+
+    await vi.waitFor(() => {
+      expect(testState.startTurnMock).toHaveBeenCalledTimes(1);
+    });
+    const callArg = testState.startTurnMock.mock.calls[0]?.[0] as {
+      readonly input: {
+        readonly message: { readonly text: string };
+        readonly dispatchMode: string;
+      };
+    };
+    expect(callArg.input.dispatchMode).toBe("auto");
+    expect(callArg.input.message.text).toContain("ZCL_ORDER");
+    expect(callArg.input.message.text).toContain("feat/other-branch");
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "").toBe("");
+
+    // Silent debounced UI context sync fires without triggering an extra agent turn
+    await vi.waitFor(
+      () => {
+        expect(uiContextPayloads.length).toBeGreaterThanOrEqual(1);
+      },
+      { timeout: 2_000 },
+    );
+    const lastCtx = uiContextPayloads.at(-1)!;
+    expect(lastCtx.workspaceId).toBe(workspaceId);
+    expect(lastCtx.threadId).toBe(threadRef.threadId);
+    expect(lastCtx.environment).toBe("DEV");
+    expect(JSON.stringify(lastCtx)).not.toContain("QAS");
+    expect(testState.startTurnMock).toHaveBeenCalledTimes(1);
   });
 });

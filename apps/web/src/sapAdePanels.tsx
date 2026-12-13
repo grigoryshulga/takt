@@ -1,8 +1,14 @@
 /* oxlint-disable t3code/no-untranslated-copy -- SAP ADE uses fixed Russian domain copy outside T3Code's i18n catalog */
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopeProjectRef,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@t3tools/client-runtime/environment";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import {
+  createSapContextSynchronizer,
+  deriveSapUiModelContext,
   parseSapViewSurfaceId,
   SapBadgeIndicator,
   SapCodeThemeProvider,
@@ -14,6 +20,9 @@ import {
   useSapStore,
   type Collision,
   type SapAdeThreadIssueSummary,
+  type SapAgentActionEvent,
+  type SapAgentDispatchResult,
+  type SapApiClient,
   type SapCollisionThreadTarget,
   type SapConnectionConfig,
   type SapLaneNavigation,
@@ -22,12 +31,11 @@ import {
 } from "@sap-ade/ui";
 import { useEffect, useState } from "react";
 
-import { newMessageId } from "~/lib/utils";
 import { SidebarInset } from "./components/ui/sidebar";
 import { useNewThreadHandler } from "./hooks/useHandleNewThread";
 import { useRenderedAppearance } from "./hooks/useTheme";
 import { DIFF_THEME_NAMES, useDiffThemeName } from "./lib/diffRendering";
-import { useRightPanelStore } from "./rightPanelStore";
+import { rightPanelHostRef, useRightPanelStore } from "./rightPanelStore";
 import {
   bindSapWorkspaceThread,
   notifySap,
@@ -40,7 +48,7 @@ import {
   useSapAdeConnection,
 } from "./sapAde";
 import { refreshSapBindingsSummary } from "./sapAde/sapBindingsStore";
-import { appendSapTextToComposer } from "./sapAde/sapChatBridge";
+import { appendSapTextToComposer, dispatchSapActionToAgent } from "./sapAde/sapChatBridge";
 import { readProjects, useThreadShell, useThreadShells } from "./state/entities";
 import { threadEnvironment } from "./state/threads";
 import { useOrchestrationCommand } from "./state/use-orchestration-command";
@@ -103,52 +111,97 @@ function useResolvedSapPanelWorkspace(
   return { connection, workspaceId };
 }
 
-function useSapSendChatMessage(threadRef: ScopedThreadRef): (text: string) => Promise<boolean> {
+function useSapAgentDispatcher(
+  threadRef: ScopedThreadRef,
+  workspaceId: string | null,
+): {
+  readonly dispatchAgentAction: (event: SapAgentActionEvent) => Promise<SapAgentDispatchResult>;
+  readonly sendChatMessage: (text: string) => Promise<boolean>;
+} {
   const threadShell = useThreadShell(threadRef);
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
-  return async (rawText: string): Promise<boolean> => {
+  const dispatchAgentAction = async (event: SapAgentActionEvent): Promise<SapAgentDispatchResult> =>
+    dispatchSapActionToAgent(threadRef, event, {
+      workspaceId,
+      threadShell,
+      sendTurn: (input) => startTurn({ environmentId: threadRef.environmentId, input }),
+    });
+
+  const sendChatMessage = async (rawText: string): Promise<boolean> => {
     const text = rawText.trim();
     if (!text) return false;
-    if (threadShell === null) {
-      const inserted = appendSapTextToComposer(threadRef, text);
-      if (inserted) {
-        notifySap({
-          title: "Тред ещё не создан",
-          body: "Текст вставлен в поле ввода чата. Отправьте его вручную.",
-          tone: "info",
-        });
-      }
-      return false;
-    }
-    const result = await startTurn({
-      environmentId: threadRef.environmentId,
-      input: {
-        threadId: threadRef.threadId,
-        message: {
-          messageId: newMessageId(),
-          role: "user",
-          text,
-          attachments: [],
-        },
-        ...(threadShell.modelSelection === undefined
-          ? {}
-          : { modelSelection: threadShell.modelSelection }),
-        runtimeMode: threadShell.runtimeMode,
-        interactionMode: threadShell.interactionMode,
-        createdAt: new Date().toISOString(),
+    const outcome = await dispatchAgentAction({
+      kind: "custom",
+      markdown: text,
+      explicit: true,
+    });
+    return outcome.status === "sent";
+  };
+
+  return { dispatchAgentAction, sendChatMessage };
+}
+
+function useSapUiContextSync(input: {
+  readonly sapClient: SapApiClient;
+  readonly workspaceId: string | null;
+  readonly threadRef: ScopedThreadRef;
+  readonly visible: boolean;
+  readonly activeViewDescriptor?: SapViewDescriptor | null | undefined;
+}): void {
+  const { sapClient, workspaceId, threadRef, visible, activeViewDescriptor } = input;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- silently syncs debounced SAP panel focus context to the host adapter without starting an agent turn
+  useEffect(() => {
+    if (!visible || !workspaceId) return;
+    const threadKey = scopedThreadKey(rightPanelHostRef(threadRef));
+    const sync = createSapContextSynchronizer({
+      debounceMs: 350,
+      sync: async (context) => {
+        await sapClient.request("sap.uiContext.set", context);
       },
     });
-    if (result._tag === "Failure") {
-      appendSapTextToComposer(threadRef, text);
-      notifySap({
-        title: "Не удалось отправить сообщение в тред",
-        body: "Текст сохранён в поле ввода чата.",
-        tone: "error",
+
+    const scheduleCurrent = () => {
+      const slice = useSapStore.getState().byWorkspaceId[workspaceId];
+      const activeSurfaceId = useRightPanelStore.getState().byThreadKey[threadKey]?.activeSurfaceId;
+      const viewDescriptor =
+        activeViewDescriptor ??
+        (activeSurfaceId?.startsWith("sap-view:") ? parseSapViewSurfaceId(activeSurfaceId) : null);
+      const context = deriveSapUiModelContext({
+        workspaceId,
+        threadId: threadRef.threadId,
+        slice,
+        activeViewDescriptor: viewDescriptor,
+        lastAction: slice?.lastAgentAction,
       });
-      return false;
-    }
-    return true;
-  };
+      sync.schedule(context);
+    };
+
+    scheduleCurrent();
+    const unsubSap = useSapStore.subscribe(scheduleCurrent);
+    const unsubPanel = useRightPanelStore.subscribe(scheduleCurrent);
+    return () => {
+      unsubSap();
+      unsubPanel();
+      sync.dispose();
+    };
+  }, [activeViewDescriptor, sapClient, threadRef, visible, workspaceId]);
+}
+
+function SapUiContextSyncer(props: {
+  readonly connection: SapConnectionConfig;
+  readonly workspaceId: string | null;
+  readonly threadRef: ScopedThreadRef;
+  readonly visible: boolean;
+}) {
+  const sapClient = useSapClient(props.connection);
+  useSapUiContextSync({
+    sapClient,
+    workspaceId: props.workspaceId,
+    threadRef: props.threadRef,
+    visible: props.visible,
+  });
+  return null;
 }
 
 function useSapCodeThemesValue() {
@@ -237,17 +290,26 @@ export function SapRightPanelHost(props: {
   const navigate = useNavigate();
   const threadShells = useThreadShells();
   const codeThemes = useSapCodeThemesValue();
-  const sendChatMessage = useSapSendChatMessage(props.threadRef);
   const { connection, workspaceId } = useResolvedSapPanelWorkspace(
     props.environmentId,
     props.threadRef,
     props.workspaceRoot,
+  );
+  const { dispatchAgentAction, sendChatMessage } = useSapAgentDispatcher(
+    props.threadRef,
+    workspaceId,
   );
   const workspaceRoot = props.workspaceRoot;
 
   if (connection === null || workspaceRoot === undefined) return null;
   return (
     <SapCodeThemeProvider value={codeThemes}>
+      <SapUiContextSyncer
+        connection={connection}
+        threadRef={props.threadRef}
+        visible={props.visible}
+        workspaceId={workspaceId}
+      />
       <SapRightPanel
         workspaceId={workspaceId}
         workspaceRoot={workspaceRoot}
@@ -267,6 +329,7 @@ export function SapRightPanelHost(props: {
           appendSapTextToComposer(props.threadRef, text);
         }}
         onSendChatMessage={sendChatMessage}
+        onDispatchAgentAction={dispatchAgentAction}
         resolveCollisionThread={(collision) =>
           resolveCollisionThreadFromShells(
             collision,
@@ -363,8 +426,18 @@ function SapViewPanelBody(props: {
   readonly onCloseSurface: () => void;
 }) {
   const navigate = useNavigate();
-  const sendChatMessage = useSapSendChatMessage(props.threadRef);
-  const client = useSapClient(props.connection);
+  const { dispatchAgentAction, sendChatMessage } = useSapAgentDispatcher(
+    props.threadRef,
+    props.workspaceId,
+  );
+  const sapClient = useSapClient(props.connection);
+  useSapUiContextSync({
+    sapClient,
+    workspaceId: props.workspaceId,
+    threadRef: props.threadRef,
+    visible: props.visible,
+    activeViewDescriptor: props.descriptor,
+  });
   const workspaceId = props.workspaceId;
   const threadRef = props.threadRef;
   const threadId = threadRef.threadId;
@@ -381,12 +454,12 @@ function SapViewPanelBody(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hydrates workspace profile context when a sap-view tab mounts without the main SAP tab
   useEffect(() => {
     if (!workspaceId || hasContext) return;
-    void useSapStore.getState().loadWorkspaceContext(client, workspaceId, {
+    void useSapStore.getState().loadWorkspaceContext(sapClient, workspaceId, {
       workspaceRoot,
       projectId: projectId ?? undefined,
       threadId,
     });
-  }, [client, hasContext, projectId, threadId, workspaceId, workspaceRoot]);
+  }, [sapClient, hasContext, projectId, threadId, workspaceId, workspaceRoot]);
 
   const nav: SapLaneNavigation = {
     openDiff(payload) {
@@ -474,13 +547,14 @@ function SapViewPanelBody(props: {
       appendSapTextToComposer(threadRef, text);
     },
     sendChatMessage,
+    dispatchAgentAction,
     notify: notifySap,
     requestMaximize(maximized) {
       useRightPanelStore.getState().setMaximized(threadRef, maximized);
     },
     async refreshShellMetrics() {
       if (!workspaceId) return;
-      await useSapStore.getState().loadWorkspaceContext(client, workspaceId, {
+      await useSapStore.getState().loadWorkspaceContext(sapClient, workspaceId, {
         workspaceRoot,
         projectId: projectId ?? undefined,
         threadId,
@@ -490,7 +564,7 @@ function SapViewPanelBody(props: {
 
   return (
     <SapViewSurfacePane
-      client={client}
+      client={sapClient}
       nav={nav}
       onInvalidViewKey={() => props.onCloseSurface()}
       viewKey={props.descriptor.viewKey}

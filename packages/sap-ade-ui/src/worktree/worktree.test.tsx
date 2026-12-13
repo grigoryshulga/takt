@@ -304,6 +304,7 @@ describe("Collision Radar", () => {
       <CollisionRadarBanner
         collisions={collisions}
         onOpenThread={() => {}}
+        onWarnAgent={() => true}
         resolveCollisionThread={() => ({
           threadId: "thread-other",
           title: "LT-4835 · Другой тред",
@@ -312,6 +313,12 @@ describe("Collision Radar", () => {
     );
     expect(htmlWithLink).toContain('data-slot="sap-collision-open-thread"');
     expect(htmlWithLink).toContain("Открыть тред");
+    expect(htmlWithLink).toContain('data-slot="sap-collision-warn-agent"');
+    expect(htmlWithLink).toContain("Предупредить агента");
+    expect(htmlWithLink).not.toContain("border-l-2");
+    expect(htmlWithLink).not.toContain("border-l-3");
+    expect(htmlWithLink).not.toContain("border-l-4");
+    expect(htmlWithLink).not.toContain("Авто-сообщать агенту в чат");
 
     const htmlWithMultiple = renderToStaticMarkup(
       <CollisionRadarBanner

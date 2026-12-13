@@ -18,4 +18,5 @@ export * from "./ports/editorHost.ts";
 export * from "./ports/eventBus.ts";
 export * from "./transportTrackerBridge.ts";
 export * from "./threadAutoGrouping.ts";
+export * from "./uiContextStore.ts";
 export * from "./server.ts";

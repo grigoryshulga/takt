@@ -13,7 +13,12 @@ import type {
   TargetTone,
   Workspace,
 } from "./models";
-import { readAutoNotifyChatPreference, writeAutoNotifyChatPreference } from "./chatBridge";
+import {
+  readAgentDeliveryModePreference,
+  writeAgentDeliveryModePreference,
+  type SapAgentDeliveryMode,
+  type SapUiModelContext,
+} from "./sapAgentBridge";
 import {
   normalizeInspectorDocument,
   normalizeTableDocument,
@@ -176,6 +181,7 @@ export interface WorkspaceSapSlice {
   readonly diffFallback: SapDiffFallback | null;
   readonly openViews: Readonly<Record<string, SapOpenedView>>;
   readonly lastOpenedViewKey: string | null;
+  readonly lastAgentAction?: SapUiModelContext["lastAction"];
 }
 
 export interface GuardedRunContext {
@@ -193,8 +199,14 @@ export interface SapStatusPatch {
 export interface SapStoreState {
   readonly activeWorkspaceId: string | null;
   readonly byWorkspaceId: Readonly<Record<string, WorkspaceSapSlice>>;
+  readonly agentDeliveryMode: SapAgentDeliveryMode;
   readonly autoNotifyChat: boolean;
+  setAgentDeliveryMode(mode: SapAgentDeliveryMode): void;
   setAutoNotifyChat(enabled: boolean): void;
+  recordLastAgentAction(
+    workspaceId: string,
+    action: NonNullable<SapUiModelContext["lastAction"]>,
+  ): void;
   setActiveWorkspace(workspaceId: string | null): void;
   runGuarded<T>(
     workspaceId: string,
@@ -651,16 +663,46 @@ export function createSapStore() {
       };
     };
 
+    const initialDeliveryMode = readAgentDeliveryModePreference();
+
     return {
       activeWorkspaceId: null,
       byWorkspaceId: {},
-      autoNotifyChat: readAutoNotifyChatPreference(),
+      agentDeliveryMode: initialDeliveryMode,
+      autoNotifyChat: initialDeliveryMode !== "draft",
+
+      setAgentDeliveryMode(mode) {
+        writeAgentDeliveryModePreference(mode);
+        const autoNotifyChat = mode !== "draft";
+        set((state) =>
+          state.agentDeliveryMode === mode && state.autoNotifyChat === autoNotifyChat
+            ? state
+            : { ...state, agentDeliveryMode: mode, autoNotifyChat },
+        );
+      },
 
       setAutoNotifyChat(enabled) {
-        writeAutoNotifyChatPreference(enabled);
+        const nextMode: SapAgentDeliveryMode = enabled ? "immediate" : "draft";
+        writeAgentDeliveryModePreference(nextMode);
         set((state) =>
-          state.autoNotifyChat === enabled ? state : { ...state, autoNotifyChat: enabled },
+          state.autoNotifyChat === enabled && state.agentDeliveryMode === nextMode
+            ? state
+            : { ...state, autoNotifyChat: enabled, agentDeliveryMode: nextMode },
         );
+      },
+
+      recordLastAgentAction(workspaceId, action) {
+        if (!workspaceId) return;
+        set((state) => {
+          const slice = state.byWorkspaceId[workspaceId] ?? emptySlice(workspaceId);
+          return {
+            ...state,
+            byWorkspaceId: {
+              ...state.byWorkspaceId,
+              [workspaceId]: { ...slice, lastAgentAction: action },
+            },
+          };
+        });
       },
 
       setActiveWorkspace(workspaceId) {

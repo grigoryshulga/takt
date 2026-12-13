@@ -112,6 +112,8 @@ export const SAP_ADE_RPC_METHODS = [
   "sap.transports.trackerGet",
   "sap.transports.trackerList",
   "sap.transports.trackerScopes",
+  "sap.uiContext.get",
+  "sap.uiContext.set",
   "sap.unbindTransport",
   "sap.unit.run",
   "sap.view.classOverview",
@@ -180,6 +182,7 @@ export const SAP_ADE_READ_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
   "sap.diff.readSnapshot",
   "sap.bindings.summary",
   "sap.projectSettings.get",
+  "sap.uiContext.get",
 ]);
 
 /**
@@ -224,6 +227,8 @@ export interface SapAdeRpcPolicyResolver {
 export const SAP_ADE_HOST_OWNED_RPC_MANIFEST: readonly SapAdeRpcManifestEntry[] = [
   { method: "sap.projectSettings.get", access: "read-only", stateful: false },
   { method: "sap.projectSettings.set", access: "operate", stateful: false },
+  { method: "sap.uiContext.get", access: "read-only", stateful: false },
+  { method: "sap.uiContext.set", access: "operate", stateful: false },
 ];
 
 export function isStaticStatefulReviewRpc(method: string): boolean {

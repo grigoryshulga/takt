@@ -480,14 +480,12 @@ describe("SapDiffApprovalBar error code, in-diff reconciliation, and post-deploy
     const approvedHtml = renderToStaticMarkup(
       <SapDiffApprovalBar
         approval={approval}
-        autoNotifyChat={false}
         busy={false}
         decisionAction="approve"
         gate={{ canApprove: false, canReject: false, reason: "" }}
         message="Подтверждено в SAP."
         nextApprovalCount={2}
         onApprove={noop}
-        onAutoNotifyChatChange={noop}
         onNextApproval={noop}
         onNotifyAgent={noop}
         onOpenPostDeploySource={noop}
@@ -503,7 +501,7 @@ describe("SapDiffApprovalBar error code, in-diff reconciliation, and post-deploy
     expect(approvedHtml).toContain("Открыть исходник");
     expect(approvedHtml).toContain("Следующая публикация (2) →");
     expect(approvedHtml).toContain("Сообщить агенту →");
-    expect(approvedHtml).toContain("Авто-сообщать в чат");
+    expect(approvedHtml).not.toContain("Авто-сообщать в чат");
 
     const rejectedHtml = renderToStaticMarkup(
       <SapDiffApprovalBar
@@ -530,16 +528,16 @@ describe("SapDiffApprovalBar error code, in-diff reconciliation, and post-deploy
     expect(rejectedHtml).not.toContain("Следующая публикация");
   });
 
-  it("defaults autoNotifyChat checkbox to checked when prop is omitted", () => {
+  it("shows notified indicator in approval bar once agent has been notified via Zero Human Proxying", () => {
     const html = renderToStaticMarkup(
       <SapDiffApprovalBar
+        agentNotified
         approval={approval}
         busy={false}
         decisionAction="approve"
         gate={{ canApprove: false, canReject: false, reason: "" }}
         message="Подтверждено в SAP."
         onApprove={noop}
-        onAutoNotifyChatChange={noop}
         onNotifyAgent={noop}
         onReject={noop}
         outcome={{ message: "Подтверждено в SAP.", tone: "success" }}
@@ -548,8 +546,8 @@ describe("SapDiffApprovalBar error code, in-diff reconciliation, and post-deploy
         uncertain={false}
       />,
     );
-    expect(html).toContain("Авто-сообщать в чат");
-    expect(html).toContain('type="checkbox" checked=""');
+    expect(html).toContain("В чате");
+    expect(html).not.toContain("Авто-сообщать в чат");
   });
 
   it("renders deferred-upstream syntax badge and dependencies in SapDiffFileSidebar", () => {

@@ -13,7 +13,6 @@ import { normalizeDiffEnvironmentTone, type DiffApproval } from "../core/models"
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
-import { SapCheckbox } from "../core/ui/SapCheckbox";
 import { cn } from "../core/ui/cn";
 import type {
   DiffGateDecision,
@@ -42,8 +41,6 @@ export interface SapDiffApprovalBarProps {
   readonly reconcileBusy?: boolean | undefined;
   readonly onNotifyAgent?: (() => void) | undefined;
   readonly agentNotified?: boolean | undefined;
-  readonly autoNotifyChat?: boolean | undefined;
-  readonly onAutoNotifyChatChange?: ((enabled: boolean) => void) | undefined;
   readonly onRunUnit?: (() => void) | undefined;
   readonly unitBusy?: boolean | undefined;
   readonly onOpenPostDeploySource?: (() => void) | undefined;
@@ -74,8 +71,6 @@ export function SapDiffApprovalBar({
   reconcileBusy = false,
   onNotifyAgent,
   agentNotified = false,
-  autoNotifyChat = true,
-  onAutoNotifyChatChange,
   onRunUnit,
   unitBusy = false,
   onOpenPostDeploySource,
@@ -382,14 +377,6 @@ export function SapDiffApprovalBar({
                 </SapButton>
               ) : null}
             </div>
-            {onAutoNotifyChatChange ? (
-              <SapCheckbox
-                checked={autoNotifyChat}
-                className="text-2xs text-muted-foreground"
-                label="Авто-сообщать в чат"
-                onCheckedChange={onAutoNotifyChatChange}
-              />
-            ) : null}
           </div>
         ) : null}
 
