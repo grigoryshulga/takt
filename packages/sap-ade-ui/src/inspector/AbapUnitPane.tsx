@@ -26,10 +26,10 @@ import {
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
+import { SapCardProgressOverlay } from "../core/ui/SapCardProgressOverlay";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapSearchInput } from "../core/ui/SapInput";
 import { SapSelect } from "../core/ui/SapSelect";
-import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { cn } from "../core/ui/cn";
 import { copyToClipboard, downloadTextFile } from "../core/ui/fileActions";
 
@@ -314,182 +314,205 @@ function AbapUnitBody({
         <SapButton onClick={exportText} size="xs" variant="ghost">
           Экспорт .txt
         </SapButton>
-        <SapButton onClick={onRetry} size="xs" variant="default">
+        <SapButton
+          disabled={pending}
+          loading={pending}
+          onClick={onRetry}
+          size="xs"
+          variant="default"
+        >
           Повторить
         </SapButton>
       </div>
 
-      {pending ? <SapSkeleton className="h-3 w-48" label="Запускаем ABAP Unit" /> : null}
-
-      {error ? (
-        <SapAlert
-          action={
-            <SapButton onClick={onRetry} size="xs" variant="outline">
-              Повторить
-            </SapButton>
-          }
-          title="ABAP Unit не выполнен"
-          tone="danger"
+      <div className="relative flex min-h-[200px] min-w-0 flex-1 flex-col">
+        <div
+          className={cn(
+            "flex min-h-0 min-w-0 flex-1 flex-col gap-2",
+            pending && "pointer-events-none select-none opacity-45",
+          )}
         >
-          {error}
-        </SapAlert>
-      ) : null}
+          {error ? (
+            <SapAlert
+              action={
+                <SapButton disabled={pending} onClick={onRetry} size="xs" variant="outline">
+                  Повторить
+                </SapButton>
+              }
+              title="ABAP Unit не выполнен"
+              tone="danger"
+            >
+              {error}
+            </SapAlert>
+          ) : null}
 
-      {!pending && !error && tests.length === 0 ? (
-        <SapEmptyState compact title={verdict.text} />
-      ) : null}
+          {!pending && !error && tests.length === 0 ? (
+            <SapEmptyState compact title={verdict.text} />
+          ) : null}
 
-      {tests.length > 0 ? (
-        <div className="flex min-h-0 min-w-0 flex-1 gap-2.5">
-          <div className="flex min-h-0 w-[38%] min-w-0 flex-col gap-1.5 border-border/50 border-r pr-2.5">
-            <div className="flex min-w-0 items-center gap-1">
-              <SapSearchInput
-                aria-label="Фильтр результатов ABAP Unit"
-                className="h-7 min-w-0 flex-1 rounded-md text-xs sm:h-7"
-                onChange={(event) => {
-                  setFilter(event.currentTarget.value);
-                  setSelectedIndex(0);
-                }}
-                placeholder="Фильтр результатов"
-                value={filter}
-              />
-              <button
-                aria-pressed={onlyFailed}
-                className={cn(
-                  "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 font-medium text-2xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                  onlyFailed
-                    ? "border-error/45 bg-error-surface text-error-foreground"
-                    : "border-border/70 bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
-                )}
-                data-slot="sap-unit-only-failed"
-                onClick={() => {
-                  setOnlyFailed((current) => !current);
-                  setSelectedIndex(0);
-                }}
-                type="button"
-              >
-                <FilterIcon aria-hidden className="size-3 shrink-0" />
-                <span>
-                  {failedTests.length > 0
-                    ? `Только упавшие (${failedTests.length})`
-                    : "Только упавшие"}
-                </span>
-              </button>
-            </div>
-            <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-0.5">
-              <div className="flex min-w-0 flex-col gap-0.5">
-                {visible.map((test) => {
-                  const active = selected !== undefined && selected.name === test.name;
-                  const baseKey = `${test.name}:${testStatus(test)}`;
-                  const occurrence = testKeys.get(baseKey) ?? 0;
-                  testKeys.set(baseKey, occurrence + 1);
-                  const line = extractUnitTestLine(test);
-                  return (
-                    <button
-                      className={[
-                        "flex min-h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                        active ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
-                      ].join(" ")}
-                      key={`${baseKey}:${occurrence}`}
-                      onClick={() => setSelectedIndex(visible.indexOf(test))}
-                      type="button"
-                    >
-                      <span
-                        aria-hidden
-                        className={[
-                          "size-1.5 shrink-0 rounded-full",
-                          isFailedUnitTest(test)
-                            ? "bg-error"
-                            : testStatus(test) === "PASSED"
-                              ? "bg-success"
-                              : "bg-muted-foreground",
-                        ].join(" ")}
-                      />
-                      <span className="min-w-0 flex-1 truncate font-mono text-xs">{test.name}</span>
-                      {line ? (
-                        <span className="shrink-0 font-mono text-3xs text-muted-foreground tabular-nums">
-                          :{line}
-                        </span>
-                      ) : null}
-                      <span className="shrink-0 font-mono text-muted-foreground text-2xs">
-                        {testStatus(test) || "-"}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-              {visible.length === 0 ? (
-                <p className="px-2 py-2 text-muted-foreground text-xs">
-                  {onlyFailed ? "Упавших тестов нет." : "Нет совпадений с фильтром."}
-                </p>
-              ) : null}
-            </div>
-          </div>
-
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto scrollbar-gutter-both pr-0.5">
-            {selected ? (
-              <>
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  <span className="min-w-0 truncate font-mono font-semibold text-xs">
-                    {selected.name}
-                  </span>
-                  {isFailedUnitTest(selected) ? (
-                    <SapBadge size="sm" variant="error">
-                      {testStatus(selected)}
-                    </SapBadge>
-                  ) : null}
-                  {onOpenSource ? (
-                    <SapButton
-                      className="ml-auto"
-                      data-slot="sap-unit-open-source"
-                      onClick={() =>
-                        onOpenSource({
-                          ...(selectedMethod ? { method: selectedMethod } : {}),
-                          ...(selectedLine !== undefined ? { line: selectedLine } : {}),
-                        })
-                      }
-                      size="xs"
-                      variant="outline"
-                    >
-                      <ExternalLinkIcon aria-hidden className="size-3" />
-                      {selectedLine !== undefined
-                        ? `Перейти к строке :${selectedLine}`
-                        : "Перейти к коду"}
-                    </SapButton>
+          {tests.length > 0 ? (
+            <div className="flex min-h-0 min-w-0 flex-1 gap-2.5">
+              <div className="flex min-h-0 w-[38%] min-w-0 flex-col gap-1.5 border-border/50 border-r pr-2.5">
+                <div className="flex min-w-0 items-center gap-1">
+                  <SapSearchInput
+                    aria-label="Фильтр результатов ABAP Unit"
+                    className="h-7 min-w-0 flex-1 rounded-md text-xs sm:h-7"
+                    onChange={(event) => {
+                      setFilter(event.currentTarget.value);
+                      setSelectedIndex(0);
+                    }}
+                    placeholder="Фильтр результатов"
+                    value={filter}
+                  />
+                  <button
+                    aria-pressed={onlyFailed}
+                    className={cn(
+                      "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 font-medium text-2xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      onlyFailed
+                        ? "border-error/45 bg-error-surface text-error-foreground"
+                        : "border-border/70 bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
+                    )}
+                    data-slot="sap-unit-only-failed"
+                    onClick={() => {
+                      setOnlyFailed((current) => !current);
+                      setSelectedIndex(0);
+                    }}
+                    type="button"
+                  >
+                    <FilterIcon aria-hidden className="size-3 shrink-0" />
+                    <span>
+                      {failedTests.length > 0
+                        ? `Только упавшие (${failedTests.length})`
+                        : "Только упавшие"}
+                    </span>
+                  </button>
+                </div>
+                <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-0.5">
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    {visible.map((test) => {
+                      const active = selected !== undefined && selected.name === test.name;
+                      const baseKey = `${test.name}:${testStatus(test)}`;
+                      const occurrence = testKeys.get(baseKey) ?? 0;
+                      testKeys.set(baseKey, occurrence + 1);
+                      const line = extractUnitTestLine(test);
+                      return (
+                        <button
+                          className={[
+                            "flex min-h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                            active ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
+                          ].join(" ")}
+                          key={`${baseKey}:${occurrence}`}
+                          onClick={() => setSelectedIndex(visible.indexOf(test))}
+                          type="button"
+                        >
+                          <span
+                            aria-hidden
+                            className={[
+                              "size-1.5 shrink-0 rounded-full",
+                              isFailedUnitTest(test)
+                                ? "bg-error"
+                                : testStatus(test) === "PASSED"
+                                  ? "bg-success"
+                                  : "bg-muted-foreground",
+                            ].join(" ")}
+                          />
+                          <span className="min-w-0 flex-1 truncate font-mono text-xs">
+                            {test.name}
+                          </span>
+                          {line ? (
+                            <span className="shrink-0 font-mono text-3xs text-muted-foreground tabular-nums">
+                              :{line}
+                            </span>
+                          ) : null}
+                          <span className="shrink-0 font-mono text-muted-foreground text-2xs">
+                            {testStatus(test) || "-"}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {visible.length === 0 ? (
+                    <p className="px-2 py-2 text-muted-foreground text-xs">
+                      {onlyFailed ? "Упавших тестов нет." : "Нет совпадений с фильтром."}
+                    </p>
                   ) : null}
                 </div>
-                {selected.message ? <p className="text-xs">{selected.message}</p> : null}
-                {(selected.assertions ?? []).map((assertion) => {
-                  const baseKey = `${assertion.kind ?? "assertion"}:${assertion.message ?? ""}:${String(assertion.expected ?? "")}`;
-                  const occurrence = assertionKeys.get(baseKey) ?? 0;
-                  assertionKeys.set(baseKey, occurrence + 1);
-                  const assertionLine = assertion.lineNumber ?? assertion.line;
-                  return (
-                    <AssertionCard
-                      assertion={assertion}
-                      key={`${baseKey}:${occurrence}`}
-                      onOpenLine={
-                        onOpenSource && assertionLine !== undefined && assertionLine > 0
-                          ? () =>
-                              onOpenSource({
-                                ...(selectedMethod ? { method: selectedMethod } : {}),
-                                line: assertionLine,
-                              })
-                          : undefined
-                      }
-                    />
-                  );
-                })}
-                {(selected.assertions ?? []).length === 0 ? (
-                  <p className="text-muted-foreground text-xs">Проверок в тесте нет.</p>
-                ) : null}
-              </>
-            ) : (
-              <p className="text-muted-foreground text-xs">Выберите результат теста.</p>
-            )}
-          </div>
+              </div>
+
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto scrollbar-gutter-both pr-0.5">
+                {selected ? (
+                  <>
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <span className="min-w-0 truncate font-mono font-semibold text-xs">
+                        {selected.name}
+                      </span>
+                      {isFailedUnitTest(selected) ? (
+                        <SapBadge size="sm" variant="error">
+                          {testStatus(selected)}
+                        </SapBadge>
+                      ) : null}
+                      {onOpenSource ? (
+                        <SapButton
+                          className="ml-auto"
+                          data-slot="sap-unit-open-source"
+                          onClick={() =>
+                            onOpenSource({
+                              ...(selectedMethod ? { method: selectedMethod } : {}),
+                              ...(selectedLine !== undefined ? { line: selectedLine } : {}),
+                            })
+                          }
+                          size="xs"
+                          variant="outline"
+                        >
+                          <ExternalLinkIcon aria-hidden className="size-3" />
+                          {selectedLine !== undefined
+                            ? `Перейти к строке :${selectedLine}`
+                            : "Перейти к коду"}
+                        </SapButton>
+                      ) : null}
+                    </div>
+                    {selected.message ? <p className="text-xs">{selected.message}</p> : null}
+                    {(selected.assertions ?? []).map((assertion) => {
+                      const baseKey = `${assertion.kind ?? "assertion"}:${assertion.message ?? ""}:${String(assertion.expected ?? "")}`;
+                      const occurrence = assertionKeys.get(baseKey) ?? 0;
+                      assertionKeys.set(baseKey, occurrence + 1);
+                      const assertionLine = assertion.lineNumber ?? assertion.line;
+                      return (
+                        <AssertionCard
+                          assertion={assertion}
+                          key={`${baseKey}:${occurrence}`}
+                          onOpenLine={
+                            onOpenSource && assertionLine !== undefined && assertionLine > 0
+                              ? () =>
+                                  onOpenSource({
+                                    ...(selectedMethod ? { method: selectedMethod } : {}),
+                                    line: assertionLine,
+                                  })
+                              : undefined
+                          }
+                        />
+                      );
+                    })}
+                    {(selected.assertions ?? []).length === 0 ? (
+                      <p className="text-muted-foreground text-xs">Проверок в тесте нет.</p>
+                    ) : null}
+                  </>
+                ) : (
+                  <p className="text-muted-foreground text-xs">Выберите результат теста.</p>
+                )}
+              </div>
+            </div>
+          ) : null}
         </div>
-      ) : null}
+        {pending ? (
+          <SapCardProgressOverlay
+            monoSubtitle
+            status="Выполнение модульных тестов..."
+            subtitle={`${objectType} ${objectName} · режим ${mode}`}
+            title="Запуск ABAP Unit..."
+          />
+        ) : null}
+      </div>
     </div>
   );
 }

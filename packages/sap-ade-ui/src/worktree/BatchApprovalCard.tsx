@@ -181,6 +181,7 @@ export interface BatchApprovalCardProps {
   readonly profile: TargetProfile;
   readonly proof: ApprovalProof | null;
   readonly busy: boolean;
+  readonly checking?: boolean | undefined;
   readonly submitting?: boolean | undefined;
   readonly progress?: SapOperationProgressEvent | undefined;
   readonly checked: boolean;
@@ -480,6 +481,7 @@ export function BatchApprovalCard({
   profile,
   proof,
   busy,
+  checking = false,
   submitting = false,
   progress,
   checked,
@@ -576,7 +578,17 @@ export function BatchApprovalCard({
   const recoverable = !orphaned || routeProven;
   const argsMissing = argsFileMissing(plan, argsFile);
   const isSubmitting = submitting || progress?.state === "submitting";
+  const isChecking = checking && !isSubmitting;
   const progressObject = [progress?.objectType, progress?.objectName].filter(Boolean).join(" ");
+  const currentStep =
+    progress && progress.totalSteps > 0
+      ? {
+          current: Math.min(progress.totalSteps, progress.stepIndex + 1),
+          total: progress.totalSteps,
+        }
+      : steps.length > 1
+        ? { current: 1, total: steps.length }
+        : undefined;
   const submittingDetail = progress
     ? [
         progress.totalSteps > 1
@@ -589,6 +601,58 @@ export function BatchApprovalCard({
     : steps.length > 0
       ? `Шагов: ${steps.length}`
       : undefined;
+  const firstStepTarget = steps.find(
+    (step) => step.target?.name && !isNewTransportSentinel(step.target.name),
+  )?.target;
+  const checkObjectLabel =
+    progressObject ||
+    (firstStepTarget
+      ? [firstStepTarget.type ? objectTypeCode(firstStepTarget.type) : "", firstStepTarget.name]
+          .filter(Boolean)
+          .join(" ")
+      : "");
+  const progressOverlay = isSubmitting
+    ? {
+        title: "Выполняется пакетная загрузка в SAP…",
+        subtitle: submittingDetail,
+        monoSubtitle: Boolean(progressObject),
+        status: "Активация и запись в транспорт...",
+        percent: progress?.pct,
+        step: progress && progress.totalSteps > 1 ? currentStep : undefined,
+      }
+    : isChecking
+      ? {
+          title: currentStep
+            ? `Проверка зависимостей ${currentStep.current}/${currentStep.total}...`
+            : "Preflight-проверка пакета...",
+          subtitle: checkObjectLabel
+            ? `${checkObjectLabel} · preflight`
+            : "Подготовка diff и проверка зависимостей",
+          monoSubtitle: Boolean(checkObjectLabel),
+          status: "Preflight-проверка перед публикацией",
+          percent: progress?.pct,
+          step: currentStep,
+        }
+      : undefined;
+  const checkButtonLabel =
+    isChecking && currentStep
+      ? `Проверка ${currentStep.current}/${currentStep.total}...`
+      : "Проверить";
+
+  const preflightBadge = isChecking ? (
+    <SapBadge
+      className="border-primary/20 bg-accent text-accent-foreground dark:bg-accent"
+      data-slot="sap-batch-preflight-badge"
+      size="sm"
+      variant="outline"
+    >
+      <span
+        aria-hidden
+        className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-border/80 border-t-primary motion-reduce:animate-none"
+      />
+      <span>Preflight</span>
+    </SapBadge>
+  ) : null;
 
   const headerTransportChip = transportCode ? (
     onOpenTransport ? (
@@ -612,6 +676,13 @@ export function BatchApprovalCard({
       </span>
     )
   ) : undefined;
+  const headerBadge =
+    headerTransportChip || preflightBadge ? (
+      <span className="inline-flex items-center gap-1.5">
+        {headerTransportChip}
+        {preflightBadge}
+      </span>
+    ) : undefined;
 
   return (
     <MrApprovalCard
@@ -682,12 +753,13 @@ export function BatchApprovalCard({
                   </SapButton>
                 ) : null}
                 <SapButton
-                  disabled={busy}
+                  disabled={busy || isChecking}
+                  loading={isChecking}
                   onClick={onDiff}
                   size="sm"
                   variant={isDangerPrimary ? "destructive" : "accent"}
                 >
-                  Проверить
+                  {checkButtonLabel}
                 </SapButton>
               </div>
             )}
@@ -715,24 +787,16 @@ export function BatchApprovalCard({
       age={age}
       danger={plan.state === "pending" && !orphaned && isDangerPrimary}
       description={description}
-      headerBadge={headerTransportChip}
+      headerBadge={headerBadge}
       orphaned={orphaned}
       orphanedWorkspaceId={plan.scope?.workspaceId}
       planName={plan.name}
       profile={mismatched ?? profile}
+      progressOverlay={progressOverlay}
       routeProven={routeProven}
       showTarget={showTarget}
       state={plan.state}
       stats={plan.diffStats}
-      submitting={
-        isSubmitting
-          ? {
-              label: "Выполняется пакетная загрузка в SAP…",
-              ...(submittingDetail ? { detail: submittingDetail } : {}),
-              ...(progress ? { pct: progress.pct } : {}),
-            }
-          : undefined
-      }
       title={title ?? `Пакетная загрузка (${steps.length})`}
     >
       {plan.destructiveWarning ? (

@@ -1173,6 +1173,104 @@ describe("round-2 regressions", () => {
     expect(html).toContain("Шаг 2 из 3 · CLAS ZCL_A1");
     expect(html).toContain("52%");
     expect(html).toContain("Выполняется");
+    expect(html).toContain('data-slot="sap-card-progress-overlay"');
+    expect(html).toContain("2 / 3");
+  });
+
+  it("renders SapCardProgressOverlay over batch body during preflight checking without shifting footer", () => {
+    const html = renderToStaticMarkup(
+      <BatchApprovalCard
+        busy={true}
+        checked={false}
+        checking={true}
+        initialStepsExpanded={true}
+        onCheckedChange={() => {}}
+        onCloseBatch={() => {}}
+        onConfirm={() => {}}
+        onDiff={() => {}}
+        onInspect={() => {}}
+        onPrepareRemaining={() => {}}
+        onResolve={() => {}}
+        onStartReject={() => {}}
+        plan={batchPlan({
+          state: "pending",
+          steps: [step(0, "pending"), step(1, "pending"), step(2, "pending"), step(3, "pending")],
+        })}
+        profile={devProfile}
+        progress={{
+          topic: "sap.operations.progress",
+          workspaceId: "ws-1",
+          planId: "plan-batch",
+          kind: "batch",
+          phase: "step_running",
+          state: "unknown",
+          stepIndex: 1,
+          totalSteps: 4,
+          objectType: "TABL",
+          objectName: "ZTAKT_ORD_HDR",
+          stepStates: ["confirmed", "running", "pending", "pending"],
+          pct: 50,
+        }}
+        proof={null}
+      />,
+    );
+    expect(html).toContain('data-slot="sap-card-progress-overlay"');
+    expect(html).toContain('data-slot="sap-batch-preflight-badge"');
+    expect(html).toContain("Preflight");
+    expect(html).toContain("Проверка зависимостей 2/4...");
+    expect(html).toContain("2 / 4");
+    expect(html).toContain("TABL ZTAKT_ORD_HDR · preflight");
+    expect(html).toContain("50%");
+    expect(html).toContain("Проверка 2/4...");
+    expect(html).toContain("opacity-45");
+    expect(html).not.toMatch(/border-l-[234]/);
+  });
+
+  it("renders SapCardProgressOverlay on AgentReviewCard while checking", () => {
+    const html = renderToStaticMarkup(
+      <AgentReviewCard
+        canSubmit={false}
+        checking={true}
+        chosenTransport="DEVK900123"
+        onCancelReject={() => {}}
+        onChooseTransport={() => {}}
+        onDismiss={() => {}}
+        onOpenDiff={() => {}}
+        onPrepare={() => {}}
+        onReconcile={() => {}}
+        onSubmit={() => {}}
+        pending={true}
+        prepared={false}
+        profile={devProfile}
+        reason=""
+        rejecting={false}
+        review={{
+          description: "Изменить метод RUN.",
+          id: "review-check-1",
+          kind: "review",
+          state: "pending",
+          target: { name: "ZCL_ORDER_PROCESSOR", type: "CLAS" },
+          title: "Метод RUN",
+          transport: "DEVK900123",
+        }}
+        transports={[
+          {
+            number: "DEVK900123",
+            status: "D",
+            text: "SAP ADE task",
+            objects: [],
+            offset: 0,
+            total: 0,
+            pageSize: 50,
+          },
+        ]}
+      />,
+    );
+    expect(html).toContain('data-slot="sap-card-progress-overlay"');
+    expect(html).toContain("Проверка предложения агента...");
+    expect(html).toContain("CLAS ZCL_ORDER_PROCESSOR");
+    expect(html).toContain("opacity-45");
+    expect(html).toContain("disabled");
   });
 
   it("maps core workspacePackages, objectChanges, merge, format, and object launcher contracts", async () => {

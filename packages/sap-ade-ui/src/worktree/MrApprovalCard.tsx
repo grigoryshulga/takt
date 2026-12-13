@@ -1,9 +1,13 @@
-import { LoaderCircleIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { DiffStats, PlanState, TargetProfile } from "../core/models";
 import { operationName, planOutcomes } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
+import {
+  SapCardProgressOverlay,
+  type SapCardProgressOverlayProps,
+  type SapCardProgressStep,
+} from "../core/ui/SapCardProgressOverlay";
 import { SapKeyValue } from "../core/ui/SapKeyValue";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { cn } from "../core/ui/cn";
@@ -34,7 +38,10 @@ export interface ApprovalMetaItem {
 export interface ApprovalSubmittingState {
   readonly label: string;
   readonly detail?: string | undefined;
+  readonly monoDetail?: boolean | undefined;
+  readonly status?: string | undefined;
   readonly pct?: number | undefined;
+  readonly step?: SapCardProgressStep | undefined;
 }
 
 export interface MrApprovalCardProps {
@@ -48,6 +55,7 @@ export interface MrApprovalCardProps {
   readonly danger?: boolean | undefined;
   readonly age?: string | undefined;
   readonly submitting?: ApprovalSubmittingState | undefined;
+  readonly progressOverlay?: SapCardProgressOverlayProps | undefined;
   readonly orphaned?: boolean | undefined;
   readonly routeProven?: boolean | undefined;
   readonly orphanedWorkspaceId?: string | undefined;
@@ -79,6 +87,7 @@ export function MrApprovalCard({
   danger = false,
   age,
   submitting,
+  progressOverlay,
   orphaned = false,
   routeProven = false,
   orphanedWorkspaceId,
@@ -106,6 +115,21 @@ export function MrApprovalCard({
   const subtitleText = description || (planName ? operationName(planName) : "");
   const compactMetaPill = meta?.length === 1 ? meta[0] : undefined;
   const multiRowMeta = meta && meta.length > 1 ? meta : undefined;
+  const activeOverlay: SapCardProgressOverlayProps | undefined =
+    progressOverlay ??
+    (submitting
+      ? {
+          title: submitting.label,
+          subtitle: submitting.detail,
+          monoSubtitle: submitting.monoDetail,
+          status: submitting.status,
+          percent: submitting.pct,
+          step: submitting.step,
+        }
+      : undefined);
+  const hasBodyContent = Boolean(
+    subtitleText || compactMetaPill || orphaned || multiRowMeta || children || footer,
+  );
 
   return (
     <div
@@ -113,22 +137,11 @@ export function MrApprovalCard({
         "relative min-w-0 overflow-hidden rounded-[var(--control-radius)] border border-border/60 bg-card/40 p-3 text-card-foreground transition-colors hover:border-border/80",
         cardTone === "danger" && "border-error/45",
         cardTone === "warning" && "border-warning/45",
-        submitting && "border-primary/40",
+        activeOverlay && "border-primary/40",
       )}
       data-slot="sap-card"
       data-tone={cardTone}
     >
-      {submitting ? (
-        <div className="sap-progress-track absolute top-0 right-0 left-0 h-0.5 bg-muted/60">
-          <div
-            className="sap-progress-fill h-full bg-primary transition-[width] duration-150"
-            style={{
-              width: `${Math.max(8, Math.min(100, Math.round(submitting.pct ?? 35)))}%`,
-            }}
-          />
-        </div>
-      ) : null}
-
       <div className="flex min-w-0 items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {showStateBadge && state ? (
@@ -154,57 +167,57 @@ export function MrApprovalCard({
         ) : null}
       </div>
 
-      {subtitleText ? (
-        <p className="mt-1 line-clamp-2 break-words text-2xs text-muted-foreground leading-relaxed">
-          {subtitleText}
-        </p>
-      ) : null}
-
-      {compactMetaPill ? (
-        <div className="mt-1.5 flex min-w-0 items-center gap-1.5 text-2xs">
-          <span className="shrink-0 text-muted-foreground">{compactMetaPill.label}:</span>
-          <span
-            className={cn(
-              "min-w-0 truncate text-foreground/90",
-              compactMetaPill.mono ? "font-mono" : "font-medium",
-            )}
+      {hasBodyContent || activeOverlay ? (
+        <div
+          className={cn(
+            "relative min-w-0",
+            !hasBodyContent && activeOverlay && "mt-2 min-h-[116px]",
+          )}
+          data-slot="sap-card-body"
+        >
+          <div
+            className={cn("min-w-0", activeOverlay && "pointer-events-none select-none opacity-45")}
           >
-            {compactMetaPill.value}
-          </span>
-        </div>
-      ) : null}
-
-      {submitting ? (
-        <div className="mt-2 flex items-center gap-2 rounded-md border border-primary/35 bg-primary/5 px-2.5 py-1.5 text-xs">
-          <LoaderCircleIcon aria-hidden className="size-3.5 shrink-0 animate-spin text-primary" />
-          <div className="min-w-0 flex-1">
-            <div className="truncate font-medium text-foreground text-2xs">{submitting.label}</div>
-            {submitting.detail ? (
-              <div className="truncate text-3xs text-muted-foreground">{submitting.detail}</div>
+            {subtitleText ? (
+              <p className="mt-1 line-clamp-2 break-words text-2xs text-muted-foreground leading-relaxed">
+                {subtitleText}
+              </p>
             ) : null}
+
+            {compactMetaPill ? (
+              <div className="mt-1.5 flex min-w-0 items-center gap-1.5 text-2xs">
+                <span className="shrink-0 text-muted-foreground">{compactMetaPill.label}:</span>
+                <span
+                  className={cn(
+                    "min-w-0 truncate text-foreground/90",
+                    compactMetaPill.mono ? "font-mono" : "font-medium",
+                  )}
+                >
+                  {compactMetaPill.value}
+                </span>
+              </div>
+            ) : null}
+
+            {orphaned ? (
+              <p className="mt-2 text-2xs text-warning-foreground">
+                Исходное worktree удалено
+                {orphanedWorkspaceId ? `: ${orphanedWorkspaceId}` : ""}
+              </p>
+            ) : null}
+            {orphaned && !routeProven ? (
+              <SapAlert className="mt-2" tone="warning">
+                Выберите исходный профиль SAP для подтверждения шлюза.
+              </SapAlert>
+            ) : null}
+            {multiRowMeta ? <SapKeyValue className="mt-2" items={multiRowMeta} /> : null}
+            {children ? <div className="mt-2 flex flex-col gap-1.5">{children}</div> : null}
+            {footer ? <div className="mt-2">{footer}</div> : null}
           </div>
-          {submitting.pct !== undefined ? (
-            <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
-              {Math.round(submitting.pct)}%
-            </span>
-          ) : null}
+
+          {activeOverlay ? <SapCardProgressOverlay {...activeOverlay} /> : null}
         </div>
       ) : null}
 
-      {orphaned ? (
-        <p className="mt-2 text-2xs text-warning-foreground">
-          Исходное worktree удалено
-          {orphanedWorkspaceId ? `: ${orphanedWorkspaceId}` : ""}
-        </p>
-      ) : null}
-      {orphaned && !routeProven ? (
-        <SapAlert className="mt-2" tone="warning">
-          Выберите исходный профиль SAP для подтверждения шлюза.
-        </SapAlert>
-      ) : null}
-      {multiRowMeta ? <SapKeyValue className="mt-2" items={multiRowMeta} /> : null}
-      {children ? <div className="mt-2 flex flex-col gap-1.5">{children}</div> : null}
-      {footer ? <div className="mt-2">{footer}</div> : null}
       {actions ? (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-1.5">{actions}</div>
       ) : null}

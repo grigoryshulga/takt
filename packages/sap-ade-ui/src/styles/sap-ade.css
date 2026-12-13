@@ -157,9 +157,32 @@ html[data-theme-id="takt-classic"] {
   animation: sap-wiggle 360ms ease-out;
 }
 
+@keyframes sap-card-progress-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  50% {
+    transform: translateX(65%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
+.sap-card-progress-indeterminate {
+  width: 40%;
+  animation: sap-card-progress-indeterminate 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .sap-progress-fill {
     transition: none;
+  }
+
+  .sap-card-progress-indeterminate {
+    animation: none;
+    width: 100%;
+    opacity: 0.65;
   }
 
   .sap-approval-swoosh {

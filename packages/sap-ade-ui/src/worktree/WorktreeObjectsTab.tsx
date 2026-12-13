@@ -27,7 +27,9 @@ import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapCard } from "../core/ui/SapCard";
+import { SapCardProgressOverlay } from "../core/ui/SapCardProgressOverlay";
 import { SapCheckbox } from "../core/ui/SapCheckbox";
+import { cn } from "../core/ui/cn";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import {
   SapObjectActionMenu,
@@ -899,6 +901,13 @@ export function WorktreeObjectsTab({
   const [menuKey, setMenuKey] = useState("");
   const [checkoutTransport, setCheckoutTransport] = useState("");
   const [checkoutWarnings, setCheckoutWarnings] = useState<readonly string[]>([]);
+  const [busyTask, setBusyTask] = useState<{
+    readonly kind: string;
+    readonly title: string;
+    readonly subtitle?: string | undefined;
+    readonly monoSubtitle?: boolean | undefined;
+    readonly status?: string | undefined;
+  } | null>(null);
 
   // Local bulk actions state (merged from WorktreeLocalTab).
   const [selectedPaths, setSelectedPaths] = useState<ReadonlySet<string>>(new Set());
@@ -967,86 +976,154 @@ export function WorktreeObjectsTab({
     ]);
   };
 
-  const checkout = (object: FooterObject, transport: string) =>
-    action.run(async ({ isCurrent, signal }) => {
-      const result = await client.request(
-        "sap.checkoutClass",
-        {
-          workspaceId,
-          number: transport,
-          object: {
-            type: object.type,
-            name: object.name,
-            ...(object.comparable !== undefined ? { comparable: object.comparable } : {}),
-          },
-          openDiff: true,
-        },
-        { signal },
-      );
-      if (!isCurrent()) return;
-      setCheckoutWarnings(Array.isArray(result.warnings) ? result.warnings : []);
-      if (result.status === "blocked") {
-        return result.diffOpenError
-          ? `${result.message} Не удалось открыть diff. ${result.diffOpenError}`
-          : result.message;
-      }
-      if (!isCurrent()) return;
-      await nav.refreshShellMetrics();
-      if (!isCurrent()) return;
-      await refreshAfterMutation();
-      if (!isCurrent()) return;
-      return result.created
-        ? "Объект выгружен. Git-база зафиксирована."
-        : "Объект совпадает с SAP. Git-база зафиксирована.";
+  const runObjectTask = (
+    taskMeta: {
+      readonly kind: string;
+      readonly title: string;
+      readonly subtitle?: string | undefined;
+      readonly monoSubtitle?: boolean | undefined;
+      readonly status?: string | undefined;
+    },
+    fn: Parameters<typeof action.run>[0],
+  ) => {
+    setBusyTask(taskMeta);
+    return action.run(fn).finally(() => {
+      setBusyTask((current) => (current === taskMeta ? null : current));
     });
+  };
+
+  const checkout = (object: FooterObject, transport: string) =>
+    runObjectTask(
+      {
+        kind: "checkout",
+        title: "Выгрузка объекта из SAP...",
+        subtitle: `${objectTypeCode(object.type)} ${object.name}`,
+        monoSubtitle: true,
+        status: "Синхронизация с SAP и фиксация git-базы...",
+      },
+      async ({ isCurrent, signal }) => {
+        const result = await client.request(
+          "sap.checkoutClass",
+          {
+            workspaceId,
+            number: transport,
+            object: {
+              type: object.type,
+              name: object.name,
+              ...(object.comparable !== undefined ? { comparable: object.comparable } : {}),
+            },
+            openDiff: true,
+          },
+          { signal },
+        );
+        if (!isCurrent()) return;
+        setCheckoutWarnings(Array.isArray(result.warnings) ? result.warnings : []);
+        if (result.status === "blocked") {
+          return result.diffOpenError
+            ? `${result.message} Не удалось открыть diff. ${result.diffOpenError}`
+            : result.message;
+        }
+        if (!isCurrent()) return;
+        await nav.refreshShellMetrics();
+        if (!isCurrent()) return;
+        await refreshAfterMutation();
+        if (!isCurrent()) return;
+        return result.created
+          ? "Объект выгружен. Git-база зафиксирована."
+          : "Объект совпадает с SAP. Git-база зафиксирована.";
+      },
+    );
 
   const compare = (object: FooterObject) =>
-    action.run(({ isCurrent, signal }) =>
-      launchers.compare(
-        object,
-        checkoutTransport || transportFor(object) || undefined,
-        signal,
-        isCurrent,
-      ),
+    runObjectTask(
+      {
+        kind: "compare",
+        title: "Сравнение объекта с SAP...",
+        subtitle: `${objectTypeCode(object.type)} ${object.name}`,
+        monoSubtitle: true,
+        status: "Загрузка актуальной версии из SAP...",
+      },
+      ({ isCurrent, signal }) =>
+        launchers.compare(
+          object,
+          checkoutTransport || transportFor(object) || undefined,
+          signal,
+          isCurrent,
+        ),
     );
 
   const openLocalDiff = (object: FooterObject) =>
-    action.run(({ isCurrent, signal }) => launchers.localDiff(object, signal, isCurrent));
+    runObjectTask(
+      {
+        kind: "local-diff",
+        title: "Проверка локальных изменений...",
+        subtitle: `${objectTypeCode(object.type)} ${object.name}`,
+        monoSubtitle: true,
+        status: "Подготовка diff...",
+      },
+      ({ isCurrent, signal }) => launchers.localDiff(object, signal, isCurrent),
+    );
 
   const openAllLocalDiff = () =>
-    action.run(({ isCurrent, signal }) => launchers.allDiff(signal, isCurrent));
+    runObjectTask(
+      {
+        kind: "all-diff",
+        title: "Проверка локальных изменений...",
+        subtitle: "Все изменённые файлы worktree",
+        status: "Подготовка сводного diff...",
+      },
+      ({ isCurrent, signal }) => launchers.allDiff(signal, isCurrent),
+    );
 
   const openFileDiff = (change: SapLocalFileChange) =>
-    action.run(async ({ isCurrent, signal }) => {
-      const result = await client.request(
-        "sap.local.diff",
-        { workspaceId, path: change.path, side: change.side },
-        { signal },
-      );
-      if (!isCurrent()) return;
-      const payload = await loadDiffSnapshotPayload(
-        client,
-        workspaceId,
-        { path: result.path },
-        { signal },
-      ).catch(() => null);
-      if (!isCurrent()) return;
-      if (payload) nav.openDiff(payload);
-      return "Локальный diff открыт.";
-    });
+    runObjectTask(
+      {
+        kind: "file-diff",
+        title: "Проверка изменений файла...",
+        subtitle: localFileName(change.path),
+        monoSubtitle: true,
+        status: "Подготовка локального diff...",
+      },
+      async ({ isCurrent, signal }) => {
+        const result = await client.request(
+          "sap.local.diff",
+          { workspaceId, path: change.path, side: change.side },
+          { signal },
+        );
+        if (!isCurrent()) return;
+        const payload = await loadDiffSnapshotPayload(
+          client,
+          workspaceId,
+          { path: result.path },
+          { signal },
+        ).catch(() => null);
+        if (!isCurrent()) return;
+        if (payload) nav.openDiff(payload);
+        return "Локальный diff открыт.";
+      },
+    );
 
   const mergeFile = (change: SapLocalFileChange) =>
-    action.run(async ({ isCurrent, signal }) => {
-      const result = await client.request(
-        "sap.local.merge",
-        { workspaceId, path: change.path },
-        { signal },
-      );
-      if (!isCurrent()) return;
-      setMerge({ path: change.path, result });
-      await refreshAfterMutation();
-      return mergeSummary(result).text;
-    });
+    runObjectTask(
+      {
+        kind: "merge",
+        title: "Слияние с версией SAP...",
+        subtitle: localFileName(change.path),
+        monoSubtitle: true,
+        status: "Проверка конфликтов и обновление файла...",
+      },
+      async ({ isCurrent, signal }) => {
+        const result = await client.request(
+          "sap.local.merge",
+          { workspaceId, path: change.path },
+          { signal },
+        );
+        if (!isCurrent()) return;
+        setMerge({ path: change.path, result });
+        await refreshAfterMutation();
+        return mergeSummary(result).text;
+      },
+    );
 
   const selectAllPreparable = () =>
     action.run(async ({ isCurrent, signal }) => {
@@ -1337,6 +1414,7 @@ export function WorktreeObjectsTab({
               {hasLocalChanges ? (
                 <SapButton
                   disabled={action.busy}
+                  loading={action.busy && busyTask?.kind === "all-diff"}
                   onClick={() => void openAllLocalDiff()}
                   size="xs"
                   variant="outline"
@@ -1368,161 +1446,181 @@ export function WorktreeObjectsTab({
           ) : null}
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-0.5">
-          {showInitialSkeleton ? (
-            <SapSkeleton className="h-10" label="Загружаем пакеты SAP" />
-          ) : showInitialError ? (
-            <SapEmptyState
-              action={
-                <SapButton
-                  onClick={() => {
-                    void refreshAfterMutation();
-                  }}
-                  size="sm"
-                  variant="outline"
-                >
-                  Повторить
-                </SapButton>
-              }
-              compact
-              title="Не удалось загрузить объекты SAP"
-            />
-          ) : visibleGroups.length === 0 ? (
-            effectiveOnlyChanged && totalCounts.totalObjects > 0 && !query ? (
+        <div className="relative min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-0.5">
+          <div
+            className={cn(action.busy && busyTask && "pointer-events-none select-none opacity-45")}
+          >
+            {showInitialSkeleton ? (
+              <SapSkeleton className="h-10" label="Загружаем пакеты SAP" />
+            ) : showInitialError ? (
               <SapEmptyState
                 action={
-                  <SapButton onClick={() => setOnlyChanged(false)} size="sm" variant="outline">
-                    Показать все объекты
+                  <SapButton
+                    loading={Boolean(data.packagesLoading)}
+                    onClick={() => {
+                      void refreshAfterMutation();
+                    }}
+                    size="sm"
+                    variant="outline"
+                  >
+                    Повторить
                   </SapButton>
                 }
                 compact
-                title="Локальных правок нет"
+                title="Не удалось загрузить объекты SAP"
               />
-            ) : (
-              <SapEmptyState
-                action={
-                  allGroups.length === 0 ? (
-                    <SapButton
-                      onClick={() => {
-                        void refreshAfterMutation();
-                      }}
-                      size="sm"
-                      variant="outline"
-                    >
-                      Обновить
+            ) : visibleGroups.length === 0 ? (
+              effectiveOnlyChanged && totalCounts.totalObjects > 0 && !query ? (
+                <SapEmptyState
+                  action={
+                    <SapButton onClick={() => setOnlyChanged(false)} size="sm" variant="outline">
+                      Показать все объекты
                     </SapButton>
-                  ) : undefined
-                }
-                compact
-                title={query ? "Ничего не найдено" : "Объектов пока нет"}
-              />
-            )
-          ) : (
-            <div className="flex flex-col gap-1">
-              {visibleGroups.map((group) => {
-                const open = isPackageOpen(group);
-                return (
-                  <div className="flex flex-col" data-slot="worktree-package-group" key={group.id}>
-                    <button
-                      aria-expanded={open}
-                      className="flex min-h-7.5 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-accent/60"
-                      onClick={() => togglePackage(group)}
-                      type="button"
-                    >
-                      {open ? (
-                        <ChevronDownIcon
-                          aria-hidden
-                          className="size-3.5 shrink-0 text-muted-foreground"
-                        />
-                      ) : (
-                        <ChevronRightIcon
-                          aria-hidden
-                          className="size-3.5 shrink-0 text-muted-foreground"
-                        />
-                      )}
-                      <FolderIcon
-                        aria-hidden
-                        className={`size-3.5 shrink-0 ${
-                          group.isSyntheticLocal ? "text-info-foreground" : "text-muted-foreground"
-                        }`}
-                      />
-                      <span
-                        className={`min-w-0 flex-1 truncate font-medium text-xs ${
-                          group.isSyntheticLocal ? "" : "font-mono"
-                        }`}
+                  }
+                  compact
+                  title="Локальных правок нет"
+                />
+              ) : (
+                <SapEmptyState
+                  action={
+                    allGroups.length === 0 ? (
+                      <SapButton
+                        loading={Boolean(data.packagesLoading)}
+                        onClick={() => {
+                          void refreshAfterMutation();
+                        }}
+                        size="sm"
+                        variant="outline"
                       >
-                        {group.name}
-                      </span>
-                      {group.changedCount > 0 ? (
-                        <SapBadge size="sm" variant="warning">
-                          {group.changedCount}
-                        </SapBadge>
-                      ) : null}
-                      <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
-                        {group.objects.length}
-                      </span>
-                    </button>
-
-                    {open ? (
-                      <div className="ml-3 flex flex-col border-border/50 border-l pl-1.5">
-                        {group.objects.map((item) => (
-                          <ObjectRow
-                            busy={action.busy}
-                            canPublish={transports.length > 0}
-                            expandedFilePath={expandedFilePath}
-                            filesExpanded={isObjectFilesOpen(item)}
-                            item={item}
-                            key={item.key}
-                            menuKey={menuKey}
-                            onCheckout={(object, tr) => void checkout(object, tr)}
-                            onCompare={(object) => void compare(object)}
-                            onDefaultOpen={(object) => void openDefault(object)}
-                            onDefinition={(object) =>
-                              nav.openObjectDefinition({ name: object.name, type: object.type })
-                            }
-                            onFormatFile={(path) => setFormatPath(path)}
-                            onHistory={(object) =>
-                              nav.openHistory({ name: object.name, type: object.type })
-                            }
-                            onInspector={(object, kind) => void openInspector(object, kind)}
-                            onAtc={openAtc}
-                            onLocalDiff={(object) => void openLocalDiff(object)}
-                            onMenuOpenChange={handleMenuOpenChange}
-                            onMergeFile={(change) => void mergeFile(change)}
-                            onOpenFileDiff={(change) => void openFileDiff(change)}
-                            onOpenLocalFile={(path) => nav.openLocalFile(path)}
-                            onOpenSource={(object) => void openSource(object)}
-                            onOpenTransport={(tr) => nav.openWorktreeTab("transports", tr)}
-                            onPublishFile={(change) => setPublishFiles([change])}
-                            onSelect={select}
-                            onSelectTransport={setCheckoutTransport}
-                            onTable={(object, mode) => void openTable(object, mode)}
-                            onToggleFileActions={(path) =>
-                              setExpandedFilePath((current) => (current === path ? "" : path))
-                            }
-                            onToggleFileSelected={toggleFileSelected}
-                            onToggleFiles={toggleObjectFiles}
-                            onToggleObjectSelected={toggleObjectSelected}
-                            selectedKey={selectedKey}
-                            selectedPaths={selectedPaths}
-                            selectedTransport={checkoutTransport}
-                            showCheckboxSlot={showCheckboxSlot}
-                            workspace={workspace}
+                        Обновить
+                      </SapButton>
+                    ) : undefined
+                  }
+                  compact
+                  title={query ? "Ничего не найдено" : "Объектов пока нет"}
+                />
+              )
+            ) : (
+              <div className="flex flex-col gap-1">
+                {visibleGroups.map((group) => {
+                  const open = isPackageOpen(group);
+                  return (
+                    <div
+                      className="flex flex-col"
+                      data-slot="worktree-package-group"
+                      key={group.id}
+                    >
+                      <button
+                        aria-expanded={open}
+                        className="flex min-h-7.5 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-accent/60"
+                        onClick={() => togglePackage(group)}
+                        type="button"
+                      >
+                        {open ? (
+                          <ChevronDownIcon
+                            aria-hidden
+                            className="size-3.5 shrink-0 text-muted-foreground"
                           />
-                        ))}
-                      </div>
-                    ) : null}
-                  </div>
-                );
-              })}
+                        ) : (
+                          <ChevronRightIcon
+                            aria-hidden
+                            className="size-3.5 shrink-0 text-muted-foreground"
+                          />
+                        )}
+                        <FolderIcon
+                          aria-hidden
+                          className={`size-3.5 shrink-0 ${
+                            group.isSyntheticLocal
+                              ? "text-info-foreground"
+                              : "text-muted-foreground"
+                          }`}
+                        />
+                        <span
+                          className={`min-w-0 flex-1 truncate font-medium text-xs ${
+                            group.isSyntheticLocal ? "" : "font-mono"
+                          }`}
+                        >
+                          {group.name}
+                        </span>
+                        {group.changedCount > 0 ? (
+                          <SapBadge size="sm" variant="warning">
+                            {group.changedCount}
+                          </SapBadge>
+                        ) : null}
+                        <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
+                          {group.objects.length}
+                        </span>
+                      </button>
 
-              {remainingFiles > 0 ? (
-                <p className="px-2 py-1 text-3xs text-muted-foreground tabular-nums">
-                  {`Показана первая страница локальных файлов (ещё ${remainingFiles}). Уточните фильтр для поиска нужного файла.`}
-                </p>
-              ) : null}
-            </div>
-          )}
+                      {open ? (
+                        <div className="ml-3 flex flex-col border-border/50 border-l pl-1.5">
+                          {group.objects.map((item) => (
+                            <ObjectRow
+                              busy={action.busy}
+                              canPublish={transports.length > 0}
+                              expandedFilePath={expandedFilePath}
+                              filesExpanded={isObjectFilesOpen(item)}
+                              item={item}
+                              key={item.key}
+                              menuKey={menuKey}
+                              onCheckout={(object, tr) => void checkout(object, tr)}
+                              onCompare={(object) => void compare(object)}
+                              onDefaultOpen={(object) => void openDefault(object)}
+                              onDefinition={(object) =>
+                                nav.openObjectDefinition({ name: object.name, type: object.type })
+                              }
+                              onFormatFile={(path) => setFormatPath(path)}
+                              onHistory={(object) =>
+                                nav.openHistory({ name: object.name, type: object.type })
+                              }
+                              onInspector={(object, kind) => void openInspector(object, kind)}
+                              onAtc={openAtc}
+                              onLocalDiff={(object) => void openLocalDiff(object)}
+                              onMenuOpenChange={handleMenuOpenChange}
+                              onMergeFile={(change) => void mergeFile(change)}
+                              onOpenFileDiff={(change) => void openFileDiff(change)}
+                              onOpenLocalFile={(path) => nav.openLocalFile(path)}
+                              onOpenSource={(object) => void openSource(object)}
+                              onOpenTransport={(tr) => nav.openWorktreeTab("transports", tr)}
+                              onPublishFile={(change) => setPublishFiles([change])}
+                              onSelect={select}
+                              onSelectTransport={setCheckoutTransport}
+                              onTable={(object, mode) => void openTable(object, mode)}
+                              onToggleFileActions={(path) =>
+                                setExpandedFilePath((current) => (current === path ? "" : path))
+                              }
+                              onToggleFileSelected={toggleFileSelected}
+                              onToggleFiles={toggleObjectFiles}
+                              onToggleObjectSelected={toggleObjectSelected}
+                              selectedKey={selectedKey}
+                              selectedPaths={selectedPaths}
+                              selectedTransport={checkoutTransport}
+                              showCheckboxSlot={showCheckboxSlot}
+                              workspace={workspace}
+                            />
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+
+                {remainingFiles > 0 ? (
+                  <p className="px-2 py-1 text-3xs text-muted-foreground tabular-nums">
+                    {`Показана первая страница локальных файлов (ещё ${remainingFiles}). Уточните фильтр для поиска нужного файла.`}
+                  </p>
+                ) : null}
+              </div>
+            )}
+          </div>
+          {action.busy && busyTask ? (
+            <SapCardProgressOverlay
+              monoSubtitle={busyTask.monoSubtitle}
+              status={busyTask.status}
+              subtitle={busyTask.subtitle}
+              title={busyTask.title}
+            />
+          ) : null}
         </div>
       </div>
     </div>

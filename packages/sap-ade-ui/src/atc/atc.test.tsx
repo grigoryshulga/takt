@@ -564,4 +564,24 @@ describe("AtcChecksPane, AtcSummaryCard, SapViewSurfacePane, and BatchApprovalCa
     );
     expect(html).toContain('data-slot="sap-object-action-menu-trigger"');
   });
+
+  it("renders AtcChecksPane body with relative overlay container and without skeleton fallback", () => {
+    const html = renderToStaticMarkup(
+      <AtcChecksPane
+        autoRun={false}
+        client={stubClient()}
+        initialResult={SAMPLE_RESULT}
+        initialVariant="Z_TAKT_STRICT"
+        nav={stubNav()}
+        profile={DEV_PROFILE}
+        scopeKind="transport"
+        trkorr="E01K900142"
+        workspaceId="ws-1"
+      />,
+    );
+    expect(html).toContain("relative min-h-0 flex-1 overflow-y-auto");
+    expect(html).toContain('data-slot="sap-atc-run-button"');
+    expect(html).toContain('data-slot="sap-atc-findings-list"');
+    expect(html).not.toContain('data-slot="sap-skeleton"');
+  });
 });
