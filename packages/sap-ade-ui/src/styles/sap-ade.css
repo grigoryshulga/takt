@@ -16,6 +16,7 @@
   --sap-env-prd-surface: var(--error-surface);
 
   --sap-obj-clas: var(--info-foreground, var(--info));
+  --sap-obj-clas-surface: color-mix(in srgb, var(--sap-obj-clas) 11%, var(--muted));
   --sap-obj-intf: var(--success-foreground, var(--success));
   --sap-obj-prog: var(--primary);
   --sap-obj-tabl: var(--success-foreground, var(--success));
@@ -38,7 +39,8 @@ html[data-theme-id="takt-classic"] {
   --sap-env-prd-fg: #9b2e20;
   --sap-env-prd-surface: #eedad6;
 
-  --sap-obj-clas: #2b536e;
+  --sap-obj-clas: #173f5c;
+  --sap-obj-clas-surface: #d7e4ee;
   --sap-obj-intf: #185552;
   --sap-obj-prog: #5e4278;
   --sap-obj-tabl: #236451;
@@ -60,7 +62,8 @@ html[data-theme-id="takt-classic"] {
     --sap-env-prd-fg: #dc6b5c;
     --sap-env-prd-surface: #2a1816;
 
-    --sap-obj-clas: #7ec0ce;
+    --sap-obj-clas: #86c7d6;
+    --sap-obj-clas-surface: color-mix(in srgb, #86c7d6 14%, transparent);
     --sap-obj-intf: #55bdb1;
     --sap-obj-prog: #b794dc;
     --sap-obj-tabl: #6cc09c;
@@ -87,6 +90,17 @@ html[data-theme-id="takt-classic"] {
   --sap-env-tone: var(--sap-env-prd);
   --sap-env-tone-fg: var(--sap-env-prd-fg);
   --sap-env-tone-surface: var(--sap-env-prd-surface);
+}
+
+/* Trim cap/alphabetic em-box on label spans so uppercase/numeric pills center optically. */
+.sap-cap-trim,
+[data-slot="sap-badge"] > span {
+  text-box: trim-both cap alphabetic;
+}
+
+/* Keep descenders and underscores inside the padding box when trimmed text truncates. */
+.sap-cap-trim.truncate {
+  padding-block: 3px;
 }
 
 .sap-panel-surface {

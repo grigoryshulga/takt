@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- SAP ADE browser DX suite stubs host router/store/connection hooks to isolate right-panel flows without booting a backend.
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import {
@@ -350,12 +351,23 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       expect(screen.container.textContent).toContain("1/2");
     });
 
-    // Block 4: Ctrl+F opens search bar, finds 4 matches for lv_total, navigates 1/4 -> 2/4
-    const findBtn = screen.container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Найти в сравнении"]',
+    // Block 4: Overflow menu opens search bar, finds 4 matches for lv_total, navigates 1/4 -> 2/4
+    const overflowBtn = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="sap-diff-toolbar-overflow-trigger"]',
     );
-    expect(findBtn).not.toBeNull();
-    await userEvent.click(findBtn!);
+    expect(overflowBtn).not.toBeNull();
+    await userEvent.click(overflowBtn!);
+
+    const findBtn = await vi.waitFor(() => {
+      const el = Array.from(
+        document.querySelectorAll<HTMLButtonElement>(
+          '[data-slot="sap-diff-toolbar-overflow-menu"] button',
+        ),
+      ).find((button) => button.textContent?.includes("Найти в сравнении"));
+      expect(el).toBeDefined();
+      return el!;
+    });
+    await userEvent.click(findBtn);
 
     const findInput = await vi.waitFor(() => {
       const el = screen.container.querySelector<HTMLInputElement>("#sap-diff-find");
@@ -3758,8 +3770,24 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         </div>,
       );
 
-      await vi.waitFor(() => {
+      const ddicStepsTrigger = await vi.waitFor(() => {
         expect(screen.container.textContent).toContain("DDIC + Интерфейс задачи");
+        const triggers = Array.from(
+          screen.container.querySelectorAll<HTMLButtonElement>(
+            '[data-slot="sap-batch-steps-trigger"]',
+          ),
+        );
+        const match = triggers.find((el) => el.textContent?.includes("Шаги (2)"));
+        expect(match).toBeDefined();
+        expect(match?.getAttribute("aria-expanded")).toBe("false");
+        expect(screen.container.querySelector('[data-slot="sap-batch-step-card"]')).toBeNull();
+        return match!;
+      });
+
+      await userEvent.click(ddicStepsTrigger);
+
+      await vi.waitFor(() => {
+        expect(ddicStepsTrigger.getAttribute("aria-expanded")).toBe("true");
         expect(screen.container.textContent).toContain("Отложенная проверка");
         expect(screen.container.textContent).toContain("STRUCTURE:ZTASK_DOCUMENT_ITEM_S");
       });
@@ -3793,11 +3821,9 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       await vi.waitFor(() => {
         const approvalBar = screen.container.querySelector('[data-slot="sap-diff-approval-bar"]');
         expect(approvalBar).not.toBeNull();
-        const banner = approvalBar!.querySelector('[data-slot="sap-diff-deferred-banner"]');
-        expect(banner).not.toBeNull();
-        expect(banner!.textContent).toContain("проверку синтаксиса и активацию последовательно");
-        const unifiedBtn = Array.from(screen.container.querySelectorAll("button")).find(
-          (btn) => btn.textContent?.trim() === "Строкой",
+        expect(approvalBar!.querySelector('[data-slot="sap-diff-deferred-banner"]')).toBeNull();
+        const unifiedBtn = screen.container.querySelector<HTMLButtonElement>(
+          'button[aria-label="Строкой"]',
         );
         expect(unifiedBtn?.getAttribute("aria-pressed")).toBe("true");
         expect(screen.container.querySelector('[data-slot="sap-diff-file-sidebar"]')).toBeNull();
@@ -4107,15 +4133,6 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     );
 
     const assertExpandContextWorks = async () => {
-      const expandBtn = await vi.waitFor(() => {
-        const btn = screen.container.querySelector<HTMLButtonElement>(
-          'button[aria-label="Раскрыть контекст"]',
-        );
-        expect(btn).not.toBeNull();
-        expect(btn!.disabled).toBe(false);
-        return btn!;
-      });
-
       await vi.waitFor(() => {
         const root = screen.container.querySelector("#sap-diff-file-0 diffs-container")?.shadowRoot;
         expect(root).toBeTruthy();
@@ -4125,19 +4142,41 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         expect(text).not.toContain("lv_hidden_footer");
       });
 
+      const overflowBtn = await vi.waitFor(() => {
+        const btn = screen.container.querySelector<HTMLButtonElement>(
+          '[data-slot="sap-diff-toolbar-overflow-trigger"]',
+        );
+        expect(btn).not.toBeNull();
+        return btn!;
+      });
+      await userEvent.click(overflowBtn);
+
+      const expandBtn = await vi.waitFor(() => {
+        const btn = document.querySelector<HTMLButtonElement>(
+          '[data-slot="sap-diff-toolbar-overflow-menu"] button[aria-label="Раскрыть контекст"]',
+        );
+        expect(btn).not.toBeNull();
+        expect(btn!.disabled).toBe(false);
+        return btn!;
+      });
       await userEvent.click(expandBtn);
 
       await vi.waitFor(() => {
-        const collapseBtn = screen.container.querySelector<HTMLButtonElement>(
-          'button[aria-label="Свернуть неизменённые строки"]',
-        );
-        expect(collapseBtn).not.toBeNull();
-        expect(collapseBtn!.getAttribute("aria-pressed")).toBe("true");
         const root = screen.container.querySelector("#sap-diff-file-0 diffs-container")?.shadowRoot;
         const text = root?.textContent ?? "";
         expect(text).toContain("lv_hidden_header");
         expect(text).toContain("lv_hidden_footer");
       });
+
+      await userEvent.click(overflowBtn);
+      await vi.waitFor(() => {
+        const collapseBtn = document.querySelector<HTMLButtonElement>(
+          '[data-slot="sap-diff-toolbar-overflow-menu"] button[aria-label="Свернуть контекст"]',
+        );
+        expect(collapseBtn).not.toBeNull();
+        expect(collapseBtn!.getAttribute("aria-checked")).toBe("true");
+      });
+      await userEvent.keyboard("{Escape}");
     };
 
     // 1. Pending Diff (canApprove: true + sources)

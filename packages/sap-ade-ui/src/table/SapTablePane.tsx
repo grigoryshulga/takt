@@ -405,13 +405,16 @@ function TableSession({
         </div>
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-border/60 border-b bg-card/60 px-3.5 py-2">
+      <div
+        className="@container/table-toolbar flex shrink-0 flex-wrap items-center gap-2 border-border/60 border-b bg-card/60 px-3.5 py-2 @min-[600px]/table-toolbar:flex-nowrap"
+        data-slot="sap-table-query-toolbar"
+      >
         {effectiveMode === "data" ? (
           <>
-            <div className="flex h-7 min-w-48 flex-1 items-center gap-1.5 rounded-md border border-input bg-popover px-2 shadow-xs/5 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/24 dark:bg-input/32">
+            <div className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md border border-input bg-popover px-2 shadow-xs/5 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/24 dark:bg-input/32 @min-[600px]/table-toolbar:w-auto @min-[600px]/table-toolbar:min-w-[200px] @min-[600px]/table-toolbar:flex-1">
               <span
                 aria-hidden
-                className="shrink-0 font-medium font-mono text-3xs text-brand-accent select-none"
+                className="sap-cap-trim shrink-0 font-medium font-mono text-3xs leading-none text-brand-accent select-none"
               >
                 WHERE
               </span>
@@ -431,11 +434,12 @@ function TableSession({
             </div>
             <SapSearchInput
               aria-label="Фильтр строк"
-              className="h-7 w-40 shrink-0 rounded-md text-xs"
+              className="h-7 rounded-md text-xs"
               onChange={(event) => setFilter(event.currentTarget.value)}
               placeholder="Фильтр строк…"
               size="compact"
               value={filter}
+              wrapperClassName="min-w-0 flex-1 @min-[600px]/table-toolbar:w-40 @min-[600px]/table-toolbar:flex-none @min-[760px]/table-toolbar:w-44 shrink-0"
             />
             <SapSelect
               ariaLabel="Лимит строк"
@@ -450,6 +454,7 @@ function TableSession({
               value={String(limit)}
             />
             <SapButton
+              className="h-7 shrink-0"
               disabled={pending}
               onClick={() => void runQuery()}
               size="sm"
@@ -461,11 +466,12 @@ function TableSession({
         ) : (
           <SapSearchInput
             aria-label="Фильтр полей"
-            className="h-7 flex-1 rounded-md text-xs"
+            className="h-7 rounded-md text-xs"
             onChange={(event) => setFilter(event.currentTarget.value)}
             placeholder="Фильтр полей…"
             size="compact"
             value={filter}
+            wrapperClassName="flex-1"
           />
         )}
       </div>

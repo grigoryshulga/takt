@@ -1225,7 +1225,7 @@ export function PublicationsHistorySection({
 
                     {errorMessage ? (
                       <div
-                        className="my-0.5 border-error/75 border-l-2 py-1 pl-2.5 font-mono text-2xs text-destructive-foreground leading-relaxed"
+                        className="my-0.5 rounded-md border border-error/40 px-2.5 py-1.5 font-mono text-2xs text-destructive-foreground leading-relaxed"
                         data-slot="sap-publication-error"
                       >
                         <p
@@ -1423,7 +1423,7 @@ export function PublicationsHistorySection({
                                 </div>
                               </div>
                               {step.errorMessage ? (
-                                <p className="ml-4 break-words border-error/70 border-l-2 pl-1.5 font-mono text-3xs text-destructive-foreground">
+                                <p className="ml-4 break-words rounded-sm border border-error/40 px-2 py-1 font-mono text-3xs text-destructive-foreground">
                                   {step.errorMessage}
                                 </p>
                               ) : null}

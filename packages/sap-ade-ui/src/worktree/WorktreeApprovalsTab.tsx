@@ -1417,94 +1417,498 @@ export function WorktreeApprovalsTab({
     );
   }
 
+  const showAutoNotifyFooter =
+    receipts.length > 0 ||
+    visible.length > 0 ||
+    Boolean(transportProposal) ||
+    Boolean(reviewProposal);
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto scrollbar-gutter-both p-3">
-      {showPendingSearch && onFilterChange ? (
-        <SapSearchInput
-          aria-label="Фильтр ожидающих публикаций"
-          className="h-7 rounded-md text-xs sm:h-7"
-          onChange={(event) => onFilterChange(event.currentTarget.value)}
-          placeholder="Фильтр по объекту или названию…"
-          value={filter}
-        />
-      ) : null}
-      {error ? (
-        <SapAlert
-          action={
-            <SapIconButton
-              icon={RefreshCwIcon}
-              label="Обновить публикации"
-              onClick={() => void load()}
-              size="icon-sm"
-            />
-          }
-          title="Публикация SAP"
-          tone="danger"
-        >
-          {error}
-        </SapAlert>
-      ) : null}
-      {uncertain ? (
-        <SapAlert
-          action={
-            <SapButton disabled={Boolean(busyId)} onClick={reconcileUncertain} size="xs">
-              Сверить
-            </SapButton>
-          }
-          title="Требуется сверка"
-          tone="danger"
-        >
-          {uncertain}
-        </SapAlert>
-      ) : null}
-      {receipts.map((receipt) => {
-        const sent = sentReceiptIds.has(receipt.id);
-        const isRejected = receipt.status === "rejected";
-        return (
-          <div
-            className={
-              isRejected
-                ? "flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/40 px-3 py-2 text-foreground text-xs"
-                : "flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-success/32 bg-success/8 px-3 py-2 text-success-foreground text-xs dark:bg-success/16"
-            }
-            data-slot="sap-approval-receipt"
-            key={`receipt:${receipt.id}`}
-            role="status"
-          >
-            <div className="flex min-w-0 flex-1 items-center gap-1.5">
-              <span className="min-w-0 truncate font-medium">
-                {`${isRejected ? "×" : "✓"} ${receipt.title} · ${receiptLabels[receipt.status]}`}
-              </span>
-              {receipt.detail ? (
-                <span className="shrink-0 font-mono text-2xs opacity-85">{receipt.detail}</span>
-              ) : null}
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
-              <SapButton onClick={() => notifyReceiptToChat(receipt)} size="xs" variant="outline">
-                {sent ? (
-                  <>
-                    <CheckIcon aria-hidden className="size-3" />
-                    В чате
-                  </>
-                ) : (
-                  <>
-                    <MessageSquareShareIcon aria-hidden className="size-3" />
-                    Сообщить агенту →
-                  </>
-                )}
-              </SapButton>
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto scrollbar-gutter-both p-3">
+        {showPendingSearch && onFilterChange ? (
+          <SapSearchInput
+            aria-label="Фильтр ожидающих публикаций"
+            className="h-7 rounded-md text-xs sm:h-7"
+            onChange={(event) => onFilterChange(event.currentTarget.value)}
+            placeholder="Фильтр по объекту или названию…"
+            value={filter}
+          />
+        ) : null}
+        {error ? (
+          <SapAlert
+            action={
               <SapIconButton
-                icon={XIcon}
-                label="Скрыть уведомление"
-                onClick={() => dismissReceipt(receipt.id)}
+                icon={RefreshCwIcon}
+                label="Обновить публикации"
+                onClick={() => void load()}
                 size="icon-sm"
               />
+            }
+            title="Публикация SAP"
+            tone="danger"
+          >
+            {error}
+          </SapAlert>
+        ) : null}
+        {uncertain ? (
+          <SapAlert
+            action={
+              <SapButton disabled={Boolean(busyId)} onClick={reconcileUncertain} size="xs">
+                Сверить
+              </SapButton>
+            }
+            title="Требуется сверка"
+            tone="danger"
+          >
+            {uncertain}
+          </SapAlert>
+        ) : null}
+        {receipts.map((receipt) => {
+          const sent = sentReceiptIds.has(receipt.id);
+          const isRejected = receipt.status === "rejected";
+          return (
+            <div
+              className={
+                isRejected
+                  ? "flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/40 px-3 py-2 text-foreground text-xs"
+                  : "flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-success/32 bg-success/8 px-3 py-2 text-success-foreground text-xs dark:bg-success/16"
+              }
+              data-slot="sap-approval-receipt"
+              key={`receipt:${receipt.id}`}
+              role="status"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <span className="min-w-0 truncate font-medium">
+                  {`${isRejected ? "×" : "✓"} ${receipt.title} · ${receiptLabels[receipt.status]}`}
+                </span>
+                {receipt.detail ? (
+                  <span className="shrink-0 font-mono text-2xs opacity-85">{receipt.detail}</span>
+                ) : null}
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <SapButton onClick={() => notifyReceiptToChat(receipt)} size="xs" variant="outline">
+                  {sent ? (
+                    <>
+                      <CheckIcon aria-hidden className="size-3" />
+                      В чате
+                    </>
+                  ) : (
+                    <>
+                      <MessageSquareShareIcon aria-hidden className="size-3" />
+                      Сообщить агенту →
+                    </>
+                  )}
+                </SapButton>
+                <SapIconButton
+                  icon={XIcon}
+                  label="Скрыть уведомление"
+                  onClick={() => dismissReceipt(receipt.id)}
+                  size="icon-sm"
+                />
+              </div>
             </div>
-          </div>
-        );
-      })}
-      {receipts.length > 0 || visible.length > 0 || transportProposal || reviewProposal ? (
-        <div className="flex items-center justify-end px-0.5">
+          );
+        })}
+        {notice ? <SapAlert tone="success">{notice}</SapAlert> : null}
+        {busyId && !submittingId ? (
+          <SapSkeleton className="h-6" label="Выполняем действие SAP" />
+        ) : null}
+
+        {attempt ? (
+          <SapAlert title="Создание приостановлено до проверки SAP" tone="warning">
+            <div className="flex flex-col gap-1.5">
+              <span>
+                {attempt.number
+                  ? `Проверьте запрос ${attempt.number} в SAP.`
+                  : `Найдите в SAP запрос с описанием «${attempt.text}». Если он появился, привяжите его по номеру.`}
+              </span>
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                <SapButton
+                  className="mr-auto"
+                  disabled={Boolean(busyId)}
+                  onClick={() =>
+                    setConfirmTarget({ id: "transport-creation", kind: "transport-creation" })
+                  }
+                  size="xs"
+                  variant="ghost"
+                >
+                  Запрос не найден…
+                </SapButton>
+                {attempt.number ? (
+                  <SapButton
+                    disabled={Boolean(busyId)}
+                    onClick={() => void bindTransportCreation()}
+                    size="xs"
+                  >
+                    Сверить с SAP и CTS
+                  </SapButton>
+                ) : null}
+              </div>
+            </div>
+          </SapAlert>
+        ) : null}
+
+        {transportProposal ? (
+          <MrApprovalCard
+            actions={
+              <>
+                <SapButton
+                  className="mr-auto"
+                  disabled={Boolean(busyId)}
+                  onClick={() => void dismissAgent("transport", transportProposal.id)}
+                  size="sm"
+                  variant="ghost"
+                >
+                  Отклонить
+                </SapButton>
+                <SapButton
+                  disabled={Boolean(busyId)}
+                  onClick={() =>
+                    void createAgentTransport(
+                      transportProposal.id,
+                      transportProposal.text,
+                      transportProposal.packageName,
+                    )
+                  }
+                  size="sm"
+                  variant={prd ? "destructive" : "default"}
+                >
+                  Создать и привязать
+                </SapButton>
+              </>
+            }
+            danger={prd}
+            description={
+              transportProposal.packageName
+                ? `${transportProposal.text} · Пакет ${transportProposal.packageName}`
+                : transportProposal.text
+            }
+            profile={profile}
+            showTarget={prd}
+            submitting={
+              submittingId === transportProposal.id
+                ? { label: "Создаём запрос Workbench в SAP…" }
+                : undefined
+            }
+            title="Создать запрос Workbench"
+          />
+        ) : null}
+
+        {reviewProposal ? (
+          <AgentReviewCard
+            canSubmit={reviewGate.canSubmit}
+            chosenTransport={
+              agentTransport[reviewProposal.id] ?? defaultAgentTransport(reviewProposal.transport)
+            }
+            onCancelReject={() => setConfirmTarget(null)}
+            onChooseTransport={(number) =>
+              setAgentTransport((current) => ({ ...current, [reviewProposal.id]: number }))
+            }
+            onDismiss={() => void dismissAgent("review", reviewProposal.id)}
+            onOpenDiff={() => void openAgentDiff(reviewProposal.id)}
+            onPrepare={() => void prepareAgentReview(reviewProposal.id)}
+            onReconcile={() => void reconcileAgentReview(reviewProposal.id)}
+            onSubmit={() => void submitAgentReview(reviewProposal.id)}
+            pending={Boolean(busyId)}
+            prepared={Boolean(prepared)}
+            profile={profile}
+            progress={progressById[reviewProposal.id]}
+            reason={reviewGate.reason}
+            rejecting={false}
+            review={reviewProposal}
+            submitting={submittingId === reviewProposal.id}
+            transports={transports.filter((transport) => transport.status === "D")}
+          />
+        ) : null}
+
+        {plans === null ? (
+          <SapSkeleton className="h-12" label="Загружаем публикации" />
+        ) : !hasPendingItems && receipts.length === 0 && !error ? (
+          <SapEmptyState compact title="Нет ожидающих публикаций" />
+        ) : (
+          visible.map((plan) => {
+            const orphaned = orphans.has(plan.id);
+            const proven = orphaned ? routeProven[plan.id] === true : true;
+            if (plan.kind === "batch") {
+              const directReject =
+                !orphaned &&
+                plan.state === "pending" &&
+                !uncertainPlans.has(plan.id) &&
+                !plan.destructiveWarning;
+              return (
+                <BatchApprovalCard
+                  argsFile={argsFiles[plan.id] ?? ""}
+                  busy={busyId === plan.id}
+                  checked={checkedId === plan.id}
+                  inspection={inspections[plan.id] ?? null}
+                  key={plan.id}
+                  onArgsFileChange={(value) =>
+                    setArgsFiles((current) => ({ ...current, [plan.id]: value }))
+                  }
+                  onCheckedChange={(checked) => setCheckedId(checked ? plan.id : "")}
+                  onCloseBatch={() => setConfirmTarget({ id: plan.id, kind: "plan" })}
+                  onConfirm={() => void confirmPlan(plan)}
+                  onDiff={() => void openPlanDiff(plan)}
+                  onInspect={() => void inspectPlan(plan)}
+                  onOpenReconciliation={() => setReconciliationPlanId(plan.id)}
+                  onPrepareRemaining={() => void prepareRemaining(plan)}
+                  onResolve={() => void resolvePlan(plan)}
+                  onStartReject={() => {
+                    if (directReject) void dismissPlan(plan);
+                    else setConfirmTarget({ id: plan.id, kind: "plan" });
+                  }}
+                  orphaned={orphaned}
+                  plan={plan}
+                  profile={profile}
+                  progress={progressById[plan.id]}
+                  proof={proofs[plan.id] ?? null}
+                  routeProven={proven}
+                  submitting={submittingId === plan.id}
+                  uncertain={uncertainPlans.has(plan.id)}
+                />
+              );
+            }
+            const proof = proofs[plan.id] ?? null;
+            const gate = operationConfirmGate(plan, proof);
+            const removed = splitOperationPayload(plan.preview).removedColumns;
+            const impact = destructiveImpact(plan);
+            const target = operationTarget(plan);
+            const summary = proposalSummary(plan);
+            const createdAt = plan.createdAt ? Date.parse(plan.createdAt) : Number.NaN;
+            const age = Number.isFinite(createdAt) ? relativeTimeRu(createdAt) : undefined;
+            const mismatched = mismatchedTarget(plan, profile);
+            const isDestructive = impact.destructive || removed.length > 0;
+            const isDangerPrimary = isDestructive || prd;
+            const directReject =
+              !orphaned &&
+              plan.state === "pending" &&
+              !uncertainPlans.has(plan.id) &&
+              !isDestructive;
+            const inspection = inspections[plan.id];
+            const argsFile = argsFiles[plan.id] ?? "";
+            const argsMissing = argsFileMissing(plan, argsFile);
+            const subtitle =
+              summary.description ||
+              [target.type, target.name].filter(Boolean).join(" ") ||
+              undefined;
+            const planProgress = progressById[plan.id];
+            const isPlanSubmitting =
+              submittingId === plan.id || planProgress?.state === "submitting";
+            const planProgressObject = [planProgress?.objectType, planProgress?.objectName]
+              .filter(Boolean)
+              .join(" ");
+            return (
+              <MrApprovalCard
+                key={plan.id}
+                actions={
+                  orphaned ? (
+                    proven ? (
+                      <SapButton
+                        disabled={busyId === plan.id}
+                        onClick={() => setConfirmTarget({ id: plan.id, kind: "plan" })}
+                        size="sm"
+                        variant="destructive-outline"
+                      >
+                        Отклонить план
+                      </SapButton>
+                    ) : null
+                  ) : plan.state === "pending" && !uncertainPlans.has(plan.id) ? (
+                    <>
+                      <SapButton
+                        className="mr-auto"
+                        disabled={busyId === plan.id}
+                        onClick={() => {
+                          if (directReject) void dismissPlan(plan);
+                          else setConfirmTarget({ id: plan.id, kind: "plan" });
+                        }}
+                        size="sm"
+                        variant="ghost"
+                      >
+                        Отклонить
+                      </SapButton>
+                      {gate.canConfirm ? (
+                        <div className="flex items-center gap-2">
+                          <SapButton
+                            disabled={busyId === plan.id}
+                            onClick={() => void openPlanDiff(plan)}
+                            size="sm"
+                            variant="outline"
+                          >
+                            Diff
+                          </SapButton>
+                          <SapButton
+                            disabled={busyId === plan.id}
+                            onClick={() => void confirmPlan(plan)}
+                            size="sm"
+                            variant={isDangerPrimary ? "destructive" : "default"}
+                          >
+                            Подтвердить
+                          </SapButton>
+                        </div>
+                      ) : (
+                        <SapButton
+                          disabled={busyId === plan.id}
+                          onClick={() => void openPlanDiff(plan)}
+                          size="sm"
+                          variant={isDangerPrimary ? "destructive" : "default"}
+                        >
+                          Проверить
+                        </SapButton>
+                      )}
+                    </>
+                  ) : plan.state === "unknown" || uncertainPlans.has(plan.id) ? null : (
+                    <SapBadgeState label={planOutcomes[plan.state].label} />
+                  )
+                }
+                age={age}
+                danger={plan.state === "pending" && !orphaned && isDangerPrimary}
+                description={subtitle}
+                orphaned={orphaned}
+                orphanedWorkspaceId={plan.scope?.workspaceId}
+                planName={plan.name}
+                profile={mismatched ?? profile}
+                routeProven={proven}
+                showTarget={prd || Boolean(mismatched)}
+                state={plan.state}
+                stats={plan.diffStats}
+                submitting={
+                  isPlanSubmitting
+                    ? {
+                        label: "Выполняется загрузка в SAP…",
+                        ...(planProgressObject ? { detail: planProgressObject } : {}),
+                        ...(planProgress ? { pct: planProgress.pct } : {}),
+                      }
+                    : undefined
+                }
+                title={summary.title ?? plan.name}
+              >
+                {removed.length ? (
+                  <SapAlert title="Удаление столбцов может привести к потере данных" tone="danger">
+                    {removed.join(", ")}
+                  </SapAlert>
+                ) : null}
+                {impact.destructive ? (
+                  <SapAlert title="Удаление объекта SAP" tone="danger">
+                    <div className="flex flex-col gap-0.5">
+                      {impact.whereUsed ? (
+                        <span>Использование в SAP: {impact.whereUsed}</span>
+                      ) : null}
+                      {impact.tableHasRows ? <span>В таблице есть данные.</span> : null}
+                      {impact.tableUnverified ? (
+                        <span>Данные таблицы не удалось проверить.</span>
+                      ) : null}
+                    </div>
+                  </SapAlert>
+                ) : null}
+                {(plan.state === "unknown" || uncertainPlans.has(plan.id)) &&
+                (!orphaned || proven) ? (
+                  <>
+                    {plan.recoveryArgsFileRequired ? (
+                      <SapInput
+                        aria-label="Путь к копии аргументов JSON"
+                        className="h-7 rounded-md font-mono text-xs sm:h-7"
+                        disabled={busyId === plan.id}
+                        onChange={(event) =>
+                          setArgsFiles((current) => ({
+                            ...current,
+                            [plan.id]: event.currentTarget.value,
+                          }))
+                        }
+                        placeholder="Путь к JSON внутри worktree"
+                        value={argsFile}
+                      />
+                    ) : null}
+                    {inspection ? (
+                      <ReconciliationCardSummary
+                        busy={busyId === plan.id || argsMissing}
+                        inspection={inspection}
+                        onOpenModal={() => setReconciliationPlanId(plan.id)}
+                        onRetry={() => void inspectPlan(plan)}
+                        plan={plan}
+                      />
+                    ) : (
+                      <SapButton
+                        disabled={busyId === plan.id || argsMissing}
+                        onClick={() => void inspectPlan(plan)}
+                        size="sm"
+                        variant="outline"
+                      >
+                        Сверить с SAP и CTS
+                      </SapButton>
+                    )}
+                  </>
+                ) : null}
+              </MrApprovalCard>
+            );
+          })
+        )}
+
+        <ReconciliationModal
+          busy={Boolean(reconciliationPlan && busyId === reconciliationPlan.id)}
+          checked={Boolean(reconciliationPlan && checkedId === reconciliationPlan.id)}
+          inspection={reconciliationInspection}
+          onCheckedChange={(checked) =>
+            setCheckedId(checked && reconciliationPlan ? reconciliationPlan.id : "")
+          }
+          onOpenChange={(next) => {
+            if (!next) setReconciliationPlanId(null);
+          }}
+          onResolve={() => {
+            if (reconciliationPlan) void resolvePlan(reconciliationPlan);
+          }}
+          onResumeBatch={() => {
+            if (reconciliationPlan) void resumePlanFromReconciliation(reconciliationPlan);
+          }}
+          onRetry={() => {
+            if (reconciliationPlan) void inspectPlan(reconciliationPlan);
+          }}
+          onSendToChat={(text) => nav.insertChatReference(text)}
+          open={Boolean(reconciliationPlan && reconciliationInspection)}
+          plan={reconciliationPlan}
+          profile={
+            (reconciliationPlan ? mismatchedTarget(reconciliationPlan, profile) : null) ?? profile
+          }
+        />
+
+        <SapConfirmDialog
+          busy={Boolean(busyId)}
+          confirmLabel={
+            confirmTarget?.id === "transport-creation" ? "Подтвердить отсутствие" : "Отклонить"
+          }
+          description={
+            confirmTarget?.id === "transport-creation"
+              ? "Незавершённое создание запроса будет сброшено. Убедитесь, что запрос отсутствует в SAP."
+              : confirmTarget?.kind === "agent"
+                ? "Предложение агента будет снято из inbox. Изменения в SAP не отправляются."
+                : "План будет отклонён без изменений в SAP."
+          }
+          onConfirm={() => {
+            if (!confirmTarget) return;
+            if (confirmTarget.kind === "transport-creation") {
+              void resetTransportCreation();
+              return;
+            }
+            if (confirmTarget.kind === "agent") {
+              void dismissAgent(confirmTarget.agentKind, confirmTarget.id);
+              return;
+            }
+            const plan = confirmPlanTarget;
+            if (plan) void dismissPlan(plan);
+          }}
+          onOpenChange={(next) => {
+            if (!next) setConfirmTarget(null);
+          }}
+          open={confirmTarget !== null}
+          title="Отклонить без изменений?"
+          tone="danger"
+        />
+      </div>
+      {showAutoNotifyFooter ? (
+        <div
+          className="flex shrink-0 items-center justify-between gap-2 border-border/60 border-t bg-muted/20 px-3 py-2"
+          data-slot="sap-approvals-footer"
+        >
           <SapCheckbox
             checked={autoNotifyChat}
             className="text-2xs text-muted-foreground"
@@ -1513,393 +1917,6 @@ export function WorktreeApprovalsTab({
           />
         </div>
       ) : null}
-      {notice ? <SapAlert tone="success">{notice}</SapAlert> : null}
-      {busyId && !submittingId ? (
-        <SapSkeleton className="h-6" label="Выполняем действие SAP" />
-      ) : null}
-
-      {attempt ? (
-        <SapAlert title="Создание приостановлено до проверки SAP" tone="warning">
-          <div className="flex flex-col gap-1.5">
-            <span>
-              {attempt.number
-                ? `Проверьте запрос ${attempt.number} в SAP.`
-                : `Найдите в SAP запрос с описанием «${attempt.text}». Если он появился, привяжите его по номеру.`}
-            </span>
-            <div className="flex flex-wrap items-center justify-end gap-1.5">
-              <SapButton
-                className="mr-auto"
-                disabled={Boolean(busyId)}
-                onClick={() =>
-                  setConfirmTarget({ id: "transport-creation", kind: "transport-creation" })
-                }
-                size="xs"
-                variant="ghost"
-              >
-                Запрос не найден…
-              </SapButton>
-              {attempt.number ? (
-                <SapButton
-                  disabled={Boolean(busyId)}
-                  onClick={() => void bindTransportCreation()}
-                  size="xs"
-                >
-                  Сверить с SAP и CTS
-                </SapButton>
-              ) : null}
-            </div>
-          </div>
-        </SapAlert>
-      ) : null}
-
-      {transportProposal ? (
-        <MrApprovalCard
-          actions={
-            <>
-              <SapButton
-                className="mr-auto"
-                disabled={Boolean(busyId)}
-                onClick={() => void dismissAgent("transport", transportProposal.id)}
-                size="sm"
-                variant="ghost"
-              >
-                Отклонить
-              </SapButton>
-              <SapButton
-                disabled={Boolean(busyId)}
-                onClick={() =>
-                  void createAgentTransport(
-                    transportProposal.id,
-                    transportProposal.text,
-                    transportProposal.packageName,
-                  )
-                }
-                size="sm"
-                variant={prd ? "destructive" : "default"}
-              >
-                Создать и привязать
-              </SapButton>
-            </>
-          }
-          danger={prd}
-          description={
-            transportProposal.packageName
-              ? `${transportProposal.text} · Пакет ${transportProposal.packageName}`
-              : transportProposal.text
-          }
-          profile={profile}
-          showTarget={prd}
-          submitting={
-            submittingId === transportProposal.id
-              ? { label: "Создаём запрос Workbench в SAP…" }
-              : undefined
-          }
-          title="Создать запрос Workbench"
-        />
-      ) : null}
-
-      {reviewProposal ? (
-        <AgentReviewCard
-          canSubmit={reviewGate.canSubmit}
-          chosenTransport={
-            agentTransport[reviewProposal.id] ?? defaultAgentTransport(reviewProposal.transport)
-          }
-          onCancelReject={() => setConfirmTarget(null)}
-          onChooseTransport={(number) =>
-            setAgentTransport((current) => ({ ...current, [reviewProposal.id]: number }))
-          }
-          onDismiss={() => void dismissAgent("review", reviewProposal.id)}
-          onOpenDiff={() => void openAgentDiff(reviewProposal.id)}
-          onPrepare={() => void prepareAgentReview(reviewProposal.id)}
-          onReconcile={() => void reconcileAgentReview(reviewProposal.id)}
-          onSubmit={() => void submitAgentReview(reviewProposal.id)}
-          pending={Boolean(busyId)}
-          prepared={Boolean(prepared)}
-          profile={profile}
-          progress={progressById[reviewProposal.id]}
-          reason={reviewGate.reason}
-          rejecting={false}
-          review={reviewProposal}
-          submitting={submittingId === reviewProposal.id}
-          transports={transports.filter((transport) => transport.status === "D")}
-        />
-      ) : null}
-
-      {plans === null ? (
-        <SapSkeleton className="h-12" label="Загружаем публикации" />
-      ) : !hasPendingItems && receipts.length === 0 && !error ? (
-        <SapEmptyState compact title="Нет ожидающих публикаций" />
-      ) : (
-        visible.map((plan) => {
-          const orphaned = orphans.has(plan.id);
-          const proven = orphaned ? routeProven[plan.id] === true : true;
-          if (plan.kind === "batch") {
-            const directReject =
-              !orphaned &&
-              plan.state === "pending" &&
-              !uncertainPlans.has(plan.id) &&
-              !plan.destructiveWarning;
-            return (
-              <BatchApprovalCard
-                argsFile={argsFiles[plan.id] ?? ""}
-                busy={busyId === plan.id}
-                checked={checkedId === plan.id}
-                inspection={inspections[plan.id] ?? null}
-                key={plan.id}
-                onArgsFileChange={(value) =>
-                  setArgsFiles((current) => ({ ...current, [plan.id]: value }))
-                }
-                onCheckedChange={(checked) => setCheckedId(checked ? plan.id : "")}
-                onCloseBatch={() => setConfirmTarget({ id: plan.id, kind: "plan" })}
-                onConfirm={() => void confirmPlan(plan)}
-                onDiff={() => void openPlanDiff(plan)}
-                onInspect={() => void inspectPlan(plan)}
-                onOpenReconciliation={() => setReconciliationPlanId(plan.id)}
-                onPrepareRemaining={() => void prepareRemaining(plan)}
-                onResolve={() => void resolvePlan(plan)}
-                onStartReject={() => {
-                  if (directReject) void dismissPlan(plan);
-                  else setConfirmTarget({ id: plan.id, kind: "plan" });
-                }}
-                orphaned={orphaned}
-                plan={plan}
-                profile={profile}
-                progress={progressById[plan.id]}
-                proof={proofs[plan.id] ?? null}
-                routeProven={proven}
-                submitting={submittingId === plan.id}
-                uncertain={uncertainPlans.has(plan.id)}
-              />
-            );
-          }
-          const proof = proofs[plan.id] ?? null;
-          const gate = operationConfirmGate(plan, proof);
-          const removed = splitOperationPayload(plan.preview).removedColumns;
-          const impact = destructiveImpact(plan);
-          const target = operationTarget(plan);
-          const summary = proposalSummary(plan);
-          const createdAt = plan.createdAt ? Date.parse(plan.createdAt) : Number.NaN;
-          const age = Number.isFinite(createdAt) ? relativeTimeRu(createdAt) : undefined;
-          const mismatched = mismatchedTarget(plan, profile);
-          const isDestructive = impact.destructive || removed.length > 0;
-          const isDangerPrimary = isDestructive || prd;
-          const directReject =
-            !orphaned && plan.state === "pending" && !uncertainPlans.has(plan.id) && !isDestructive;
-          const inspection = inspections[plan.id];
-          const argsFile = argsFiles[plan.id] ?? "";
-          const argsMissing = argsFileMissing(plan, argsFile);
-          const subtitle =
-            summary.description ||
-            [target.type, target.name].filter(Boolean).join(" ") ||
-            undefined;
-          const planProgress = progressById[plan.id];
-          const isPlanSubmitting = submittingId === plan.id || planProgress?.state === "submitting";
-          const planProgressObject = [planProgress?.objectType, planProgress?.objectName]
-            .filter(Boolean)
-            .join(" ");
-          return (
-            <MrApprovalCard
-              key={plan.id}
-              actions={
-                orphaned ? (
-                  proven ? (
-                    <SapButton
-                      disabled={busyId === plan.id}
-                      onClick={() => setConfirmTarget({ id: plan.id, kind: "plan" })}
-                      size="sm"
-                      variant="destructive-outline"
-                    >
-                      Отклонить план
-                    </SapButton>
-                  ) : null
-                ) : plan.state === "pending" && !uncertainPlans.has(plan.id) ? (
-                  <>
-                    <SapButton
-                      className="mr-auto"
-                      disabled={busyId === plan.id}
-                      onClick={() => {
-                        if (directReject) void dismissPlan(plan);
-                        else setConfirmTarget({ id: plan.id, kind: "plan" });
-                      }}
-                      size="sm"
-                      variant="ghost"
-                    >
-                      Отклонить
-                    </SapButton>
-                    {gate.canConfirm ? (
-                      <div className="flex items-center gap-2">
-                        <SapButton
-                          disabled={busyId === plan.id}
-                          onClick={() => void openPlanDiff(plan)}
-                          size="sm"
-                          variant="outline"
-                        >
-                          Diff
-                        </SapButton>
-                        <SapButton
-                          disabled={busyId === plan.id}
-                          onClick={() => void confirmPlan(plan)}
-                          size="sm"
-                          variant={isDangerPrimary ? "destructive" : "default"}
-                        >
-                          Подтвердить
-                        </SapButton>
-                      </div>
-                    ) : (
-                      <SapButton
-                        disabled={busyId === plan.id}
-                        onClick={() => void openPlanDiff(plan)}
-                        size="sm"
-                        variant={isDangerPrimary ? "destructive" : "default"}
-                      >
-                        Проверить
-                      </SapButton>
-                    )}
-                  </>
-                ) : plan.state === "unknown" || uncertainPlans.has(plan.id) ? null : (
-                  <SapBadgeState label={planOutcomes[plan.state].label} />
-                )
-              }
-              age={age}
-              danger={plan.state === "pending" && !orphaned && isDangerPrimary}
-              description={subtitle}
-              orphaned={orphaned}
-              orphanedWorkspaceId={plan.scope?.workspaceId}
-              planName={plan.name}
-              profile={mismatched ?? profile}
-              routeProven={proven}
-              showTarget={prd || Boolean(mismatched)}
-              state={plan.state}
-              stats={plan.diffStats}
-              submitting={
-                isPlanSubmitting
-                  ? {
-                      label: "Выполняется загрузка в SAP…",
-                      ...(planProgressObject ? { detail: planProgressObject } : {}),
-                      ...(planProgress ? { pct: planProgress.pct } : {}),
-                    }
-                  : undefined
-              }
-              title={summary.title ?? plan.name}
-            >
-              {removed.length ? (
-                <SapAlert title="Удаление столбцов может привести к потере данных" tone="danger">
-                  {removed.join(", ")}
-                </SapAlert>
-              ) : null}
-              {impact.destructive ? (
-                <SapAlert title="Удаление объекта SAP" tone="danger">
-                  <div className="flex flex-col gap-0.5">
-                    {impact.whereUsed ? <span>Использование в SAP: {impact.whereUsed}</span> : null}
-                    {impact.tableHasRows ? <span>В таблице есть данные.</span> : null}
-                    {impact.tableUnverified ? (
-                      <span>Данные таблицы не удалось проверить.</span>
-                    ) : null}
-                  </div>
-                </SapAlert>
-              ) : null}
-              {(plan.state === "unknown" || uncertainPlans.has(plan.id)) &&
-              (!orphaned || proven) ? (
-                <>
-                  {plan.recoveryArgsFileRequired ? (
-                    <SapInput
-                      aria-label="Путь к копии аргументов JSON"
-                      className="h-7 rounded-md font-mono text-xs sm:h-7"
-                      disabled={busyId === plan.id}
-                      onChange={(event) =>
-                        setArgsFiles((current) => ({
-                          ...current,
-                          [plan.id]: event.currentTarget.value,
-                        }))
-                      }
-                      placeholder="Путь к JSON внутри worktree"
-                      value={argsFile}
-                    />
-                  ) : null}
-                  {inspection ? (
-                    <ReconciliationCardSummary
-                      busy={busyId === plan.id || argsMissing}
-                      inspection={inspection}
-                      onOpenModal={() => setReconciliationPlanId(plan.id)}
-                      onRetry={() => void inspectPlan(plan)}
-                      plan={plan}
-                    />
-                  ) : (
-                    <SapButton
-                      disabled={busyId === plan.id || argsMissing}
-                      onClick={() => void inspectPlan(plan)}
-                      size="sm"
-                      variant="outline"
-                    >
-                      Сверить с SAP и CTS
-                    </SapButton>
-                  )}
-                </>
-              ) : null}
-            </MrApprovalCard>
-          );
-        })
-      )}
-
-      <ReconciliationModal
-        busy={Boolean(reconciliationPlan && busyId === reconciliationPlan.id)}
-        checked={Boolean(reconciliationPlan && checkedId === reconciliationPlan.id)}
-        inspection={reconciliationInspection}
-        onCheckedChange={(checked) =>
-          setCheckedId(checked && reconciliationPlan ? reconciliationPlan.id : "")
-        }
-        onOpenChange={(next) => {
-          if (!next) setReconciliationPlanId(null);
-        }}
-        onResolve={() => {
-          if (reconciliationPlan) void resolvePlan(reconciliationPlan);
-        }}
-        onResumeBatch={() => {
-          if (reconciliationPlan) void resumePlanFromReconciliation(reconciliationPlan);
-        }}
-        onRetry={() => {
-          if (reconciliationPlan) void inspectPlan(reconciliationPlan);
-        }}
-        onSendToChat={(text) => nav.insertChatReference(text)}
-        open={Boolean(reconciliationPlan && reconciliationInspection)}
-        plan={reconciliationPlan}
-        profile={
-          (reconciliationPlan ? mismatchedTarget(reconciliationPlan, profile) : null) ?? profile
-        }
-      />
-
-      <SapConfirmDialog
-        busy={Boolean(busyId)}
-        confirmLabel={
-          confirmTarget?.id === "transport-creation" ? "Подтвердить отсутствие" : "Отклонить"
-        }
-        description={
-          confirmTarget?.id === "transport-creation"
-            ? "Незавершённое создание запроса будет сброшено. Убедитесь, что запрос отсутствует в SAP."
-            : confirmTarget?.kind === "agent"
-              ? "Предложение агента будет снято из inbox. Изменения в SAP не отправляются."
-              : "План будет отклонён без изменений в SAP."
-        }
-        onConfirm={() => {
-          if (!confirmTarget) return;
-          if (confirmTarget.kind === "transport-creation") {
-            void resetTransportCreation();
-            return;
-          }
-          if (confirmTarget.kind === "agent") {
-            void dismissAgent(confirmTarget.agentKind, confirmTarget.id);
-            return;
-          }
-          const plan = confirmPlanTarget;
-          if (plan) void dismissPlan(plan);
-        }}
-        onOpenChange={(next) => {
-          if (!next) setConfirmTarget(null);
-        }}
-        open={confirmTarget !== null}
-        title="Отклонить без изменений?"
-        tone="danger"
-      />
     </div>
   );
 }

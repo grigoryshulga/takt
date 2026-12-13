@@ -61,7 +61,7 @@ export interface MrApprovalCardProps {
 export function DiffStatsInline({ stats }: { readonly stats?: DiffStats | undefined }) {
   if (!stats || (stats.added === 0 && stats.deleted === 0)) return null;
   return (
-    <span className="inline-flex shrink-0 items-center gap-1 font-mono font-medium text-2xs tabular-nums">
+    <span className="inline-flex shrink-0 items-baseline gap-1 font-sans font-medium text-2xs leading-none tabular-nums">
       <span className="text-diff-addition-foreground">+{stats.added}</span>
       <span className="text-diff-deletion-foreground">−{stats.deleted}</span>
     </span>
@@ -111,8 +111,8 @@ export function MrApprovalCard({
     <div
       className={cn(
         "relative min-w-0 overflow-hidden rounded-xl border border-border/60 bg-card/85 p-3 text-card-foreground transition-colors hover:border-border/80 dark:bg-card",
-        cardTone === "danger" && "border-error/36 border-l-2 border-l-error/70",
-        cardTone === "warning" && "border-warning/36 border-l-2 border-l-warning/70",
+        cardTone === "danger" && "border-error/45",
+        cardTone === "warning" && "border-warning/45",
         submitting && "border-primary/40",
       )}
       data-slot="sap-card"
@@ -142,11 +142,11 @@ export function MrApprovalCard({
           {headerBadge ? <span className="shrink-0">{headerBadge}</span> : null}
         </div>
         {showTarget || hasStats || age ? (
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-baseline gap-1.5">
             {showTarget && profile ? <SapTargetBadge emphasizePrd profile={profile} /> : null}
             <DiffStatsInline stats={stats} />
             {age ? (
-              <span className="shrink-0 font-mono text-3xs text-muted-foreground tabular-nums">
+              <span className="shrink-0 font-sans text-2xs text-muted-foreground leading-none tabular-nums">
                 {age}
               </span>
             ) : null}
@@ -175,7 +175,7 @@ export function MrApprovalCard({
       ) : null}
 
       {submitting ? (
-        <div className="mt-2 flex items-center gap-2 border-primary/60 border-l-2 pl-2 text-xs">
+        <div className="mt-2 flex items-center gap-2 rounded-md border border-primary/35 bg-primary/5 px-2.5 py-1.5 text-xs">
           <LoaderCircleIcon aria-hidden className="size-3.5 shrink-0 animate-spin text-primary" />
           <div className="min-w-0 flex-1">
             <div className="truncate font-medium text-foreground text-2xs">{submitting.label}</div>
@@ -206,9 +206,7 @@ export function MrApprovalCard({
       {children ? <div className="mt-2 flex flex-col gap-1.5">{children}</div> : null}
       {footer ? <div className="mt-2">{footer}</div> : null}
       {actions ? (
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 border-border/50 border-t pt-2.5">
-          {actions}
-        </div>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-1.5">{actions}</div>
       ) : null}
     </div>
   );

@@ -33,6 +33,7 @@ export {
   type SapProjectSettingsDraft,
 } from "./settings/projectSettingsState";
 export type {
+  SapCollisionThreadTarget,
   SapLaneNavigation,
   SapSettingsPageProps,
   SapUiNotification,
@@ -48,6 +49,7 @@ export {
   normalizeWorktreeTab,
 } from "./core/models";
 export type {
+  Collision,
   DiffSnapshotPayload,
   InspectorViewDocument,
   MainTab,

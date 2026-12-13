@@ -2,6 +2,7 @@ import type { SapApiClient, SapConnectionConfig } from "./sapApiClient";
 import type { OperationsTab, SapDiffFallback } from "./sapStore";
 import type {
   AttachableWorktree,
+  Collision,
   DiffSnapshotPayload,
   InspectorViewDocument,
   MainTab,
@@ -9,6 +10,11 @@ import type {
   TargetProfile,
   Workspace,
 } from "./models";
+
+export interface SapCollisionThreadTarget {
+  readonly threadId: string;
+  readonly title?: string | undefined;
+}
 
 export interface SapUiNotification {
   readonly title: string;
@@ -54,6 +60,8 @@ export interface SapLaneNavigation {
   }): void;
   insertChatReference(text: string): void;
   sendChatMessage?(text: string): Promise<boolean> | boolean;
+  resolveCollisionThread?(collision: Collision): SapCollisionThreadTarget | null;
+  openThread?(threadId: string): void;
   notify?(notification: SapUiNotification): void;
   requestMaximize(maximized: boolean): void;
   refreshShellMetrics(): Promise<void>;

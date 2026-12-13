@@ -1,11 +1,9 @@
 import {
   ArrowRightIcon,
   CheckIcon,
-  ClockIcon,
   FileCode2Icon,
   FlaskConicalIcon,
   MessageSquareShareIcon,
-  PackageIcon,
   RefreshCwIcon,
   ScaleIcon,
   ShieldAlertIcon,
@@ -16,7 +14,6 @@ import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCheckbox } from "../core/ui/SapCheckbox";
-import { SapTooltip } from "../core/ui/SapTooltip";
 import { cn } from "../core/ui/cn";
 import type {
   DiffGateDecision,
@@ -24,20 +21,12 @@ import type {
   DiffProvenanceStatus,
 } from "./useDiffProvenance";
 
-const toneLabels: Readonly<Record<NonNullable<DiffApproval["environmentTone"]>, string>> = {
-  dev: "DEV",
-  test: "TEST",
-  prd: "PRD",
-  neutral: "SAP",
-};
-
 export interface SapDiffApprovalBarProps {
   readonly approval: DiffApproval | null | undefined;
   readonly gate: DiffGateDecision;
   readonly message: string;
   readonly errorCode?: string | null | undefined;
   readonly decisionAction?: "approve" | "reject" | null | undefined;
-  readonly deferredBanner?: string | null | undefined;
   readonly outcome: DiffProvenanceOutcome | null;
   readonly status?: DiffProvenanceStatus | undefined;
   readonly busy: boolean;
@@ -70,7 +59,6 @@ export function SapDiffApprovalBar({
   message,
   errorCode,
   decisionAction,
-  deferredBanner,
   outcome,
   status,
   busy,
@@ -138,11 +126,14 @@ export function SapDiffApprovalBar({
       (isApprovedSuccess &&
         (onRunUnit || onOpenPostDeploySource || (onNextApproval && nextApprovalCount > 0))),
     );
+  const showErrorCodeBadge = Boolean(errorCode && (uncertain || status === "error"));
+  const showStatusBadges =
+    stale || uncertain || showErrorCodeBadge || Boolean(approval?.syntaxSummary);
 
   return (
     <div
       className={cn(
-        "surface-glass relative shrink-0 border-border/60 border-t bg-card/90 px-4 py-3 text-card-foreground",
+        "surface-glass relative shrink-0 border-border/60 border-t bg-card/90 px-3.5 py-2.5 text-card-foreground",
         destructive && "border-t-2 border-t-error/70",
         wiggling && "sap-approval-wiggle motion-reduce:animate-none",
       )}
@@ -179,28 +170,17 @@ export function SapDiffApprovalBar({
         </div>
       ) : null}
 
-      <div className="flex min-w-0 flex-col gap-2.5">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {tone !== "neutral" ? (
-            <SapBadge size="sm" variant={prd ? "error" : tone === "test" ? "warning" : "success"}>
-              {toneLabels[tone]}
-            </SapBadge>
-          ) : null}
-          <span className="min-w-0 truncate font-semibold text-foreground text-sm tracking-tight">
-            {approval?.systemLabel ?? "Публикация SAP"}
-          </span>
-          {approval?.transport ? (
-            <SapBadge className="font-mono tabular-nums" size="sm" variant="outline">
-              <PackageIcon aria-hidden />
-              {approval.transport}
-            </SapBadge>
-          ) : null}
-          {approval?.syntaxSummary ? (
-            <span className="min-w-0 truncate text-2xs text-muted-foreground">
-              {approval.syntaxSummary}
-            </span>
-          ) : null}
-          <span className="ml-auto flex shrink-0 flex-wrap items-center gap-1">
+      <div className="flex min-w-0 flex-col gap-2">
+        {showStatusBadges ? (
+          <div
+            className="flex min-w-0 flex-wrap items-center gap-1.5"
+            data-slot="sap-diff-approval-status"
+          >
+            {approval?.syntaxSummary ? (
+              <span className="min-w-0 truncate text-2xs text-muted-foreground">
+                {approval.syntaxSummary}
+              </span>
+            ) : null}
             {stale ? (
               <SapBadge size="sm" variant="warning">
                 Устарело
@@ -211,7 +191,7 @@ export function SapDiffApprovalBar({
                 Требуется сверка
               </SapBadge>
             ) : null}
-            {errorCode && (uncertain || status === "error") ? (
+            {showErrorCodeBadge ? (
               <SapBadge
                 className="font-mono"
                 data-slot="sap-diff-error-code"
@@ -221,19 +201,6 @@ export function SapDiffApprovalBar({
                 {errorCode}
               </SapBadge>
             ) : null}
-          </span>
-        </div>
-
-        {deferredBanner ? (
-          <div
-            className="flex min-w-0 items-center gap-1.5 rounded-md border border-info/25 bg-info/8 px-2.5 py-1 text-2xs text-info-foreground dark:bg-info/14"
-            data-slot="sap-diff-deferred-banner"
-            role="status"
-          >
-            <ClockIcon aria-hidden className="size-3 shrink-0" />
-            <SapTooltip label={deferredBanner} side="top">
-              <span className="min-w-0 truncate">{deferredBanner}</span>
-            </SapTooltip>
           </div>
         ) : null}
 

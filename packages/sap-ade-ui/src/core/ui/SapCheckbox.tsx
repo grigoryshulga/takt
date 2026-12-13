@@ -21,17 +21,24 @@ export function SapCheckbox({
   id,
   className,
 }: SapCheckboxProps) {
+  const hasDescription = Boolean(description);
   return (
     <label
       className={cn(
-        "flex min-w-0 cursor-pointer items-start gap-2 text-sm",
+        "flex min-w-0 cursor-pointer gap-2 text-sm",
+        hasDescription ? "items-start" : "items-center",
         disabled && "cursor-not-allowed opacity-64",
         className,
       )}
       data-slot="sap-checkbox"
       htmlFor={id}
     >
-      <span className="relative mt-0.5 inline-flex size-4 shrink-0 items-center justify-center">
+      <span
+        className={cn(
+          "relative inline-flex size-4 shrink-0 items-center justify-center",
+          hasDescription && "mt-0.5",
+        )}
+      >
         <input
           checked={checked}
           className="peer absolute inset-0 m-0 size-full cursor-pointer appearance-none rounded-[.25rem] border border-input bg-background not-dark:bg-clip-padding shadow-xs/5 outline-none transition-[box-shadow,background-color,border-color] checked:border-primary checked:bg-primary checked:shadow-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:cursor-not-allowed dark:bg-input/32 dark:checked:border-primary dark:checked:bg-primary"

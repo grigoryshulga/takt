@@ -101,7 +101,11 @@ function SapWorktreeContent({
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col bg-background text-foreground">
-      <CollisionRadarBanner collisions={data.collisions} />
+      <CollisionRadarBanner
+        collisions={data.collisions}
+        onOpenThread={nav.openThread}
+        resolveCollisionThread={nav.resolveCollisionThread}
+      />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <WorktreeApprovalsTab
           activeView={effectiveTab}

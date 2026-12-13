@@ -1,23 +1,31 @@
+import { Popover } from "@base-ui/react/popover";
 import {
   ArrowLeftIcon,
+  CheckIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   ChevronUpIcon,
+  Columns2Icon,
   DownloadIcon,
   ExternalLinkIcon,
   FolderTreeIcon,
   HashIcon,
   MessageSquareShareIcon,
   MessageSquareTextIcon,
+  MoreHorizontalIcon,
+  PackageIcon,
   RefreshCwIcon,
+  Rows2Icon,
   SearchIcon,
   SendIcon,
   UnfoldVerticalIcon,
   WrapTextIcon,
   XIcon,
+  type LucideIcon,
 } from "lucide-react";
-import { hunkCounter, normalizeDiffEnvironmentTone, type DiffApproval } from "../core/models";
+import { useState } from "react";
+import { hunkCounter, type DiffApproval } from "../core/models";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapInput } from "../core/ui/SapInput";
@@ -29,10 +37,24 @@ export const expandContextUnavailableMessage =
 
 type EnvironmentTone = NonNullable<DiffApproval["environmentTone"]>;
 
+export interface SapDiffToolbarOverflowItem {
+  readonly id: string;
+  readonly label: string;
+  readonly icon: LucideIcon;
+  readonly checked?: boolean | undefined;
+  readonly disabled?: boolean | undefined;
+  readonly disabledReason?: string | undefined;
+  readonly shortcut?: string | undefined;
+  readonly spinning?: boolean | undefined;
+  readonly group: "view" | "actions";
+  readonly onSelect: () => void;
+}
+
 export interface SapDiffToolbarProps {
   readonly onBack?: (() => void) | undefined;
   readonly backLabel?: string | undefined;
   readonly title: string;
+  readonly transport?: string | null | undefined;
   readonly environmentTone: EnvironmentTone;
   readonly totalAdded: number;
   readonly totalDeleted: number;
@@ -74,18 +96,103 @@ export interface SapDiffToolbarProps {
   readonly className?: string | undefined;
 }
 
-const envBadgeToneClasses: Readonly<Record<EnvironmentTone, string>> = {
-  dev: "bg-[var(--sap-env-dev-surface)] text-[var(--sap-env-dev-fg)] border-transparent",
-  neutral: "border-input bg-popover text-foreground dark:bg-input/32",
-  prd: "bg-[var(--sap-env-prd-surface)] text-[var(--sap-env-prd-fg)] border-[var(--sap-env-prd)]/70",
-  test: "bg-[var(--sap-env-test-surface)] text-[var(--sap-env-test-fg)] border-transparent",
-};
+export function buildDiffToolbarOverflowItems(input: {
+  readonly wrap: boolean;
+  readonly onWrapChange: (wrap: boolean) => void;
+  readonly lineNumbers: boolean;
+  readonly onLineNumbersChange: (lineNumbers: boolean) => void;
+  readonly canExpandContext: boolean;
+  readonly expandContext: boolean;
+  readonly onExpandContextChange: (expandContext: boolean) => void;
+  readonly showFind: boolean;
+  readonly onToggleFind: () => void;
+  readonly canOpenSource: boolean;
+  readonly onOpenSource: () => void;
+  readonly canRefresh: boolean;
+  readonly onRefresh: () => void;
+  readonly busy: boolean;
+  readonly onExportPatch: () => void;
+}): readonly SapDiffToolbarOverflowItem[] {
+  const effectiveExpandContext = input.canExpandContext && input.expandContext;
+  const items: SapDiffToolbarOverflowItem[] = [
+    {
+      id: "wrap",
+      label: "Перенос строк",
+      icon: WrapTextIcon,
+      checked: input.wrap,
+      group: "view",
+      onSelect: () => input.onWrapChange(!input.wrap),
+    },
+    {
+      id: "line-numbers",
+      label: "Номера строк",
+      icon: HashIcon,
+      checked: input.lineNumbers,
+      group: "view",
+      onSelect: () => input.onLineNumbersChange(!input.lineNumbers),
+    },
+    {
+      id: "expand-context",
+      label: effectiveExpandContext ? "Свернуть контекст" : "Раскрыть контекст",
+      icon: UnfoldVerticalIcon,
+      checked: effectiveExpandContext,
+      disabled: !input.canExpandContext,
+      disabledReason: input.canExpandContext ? undefined : expandContextUnavailableMessage,
+      group: "view",
+      onSelect: () => {
+        if (!input.canExpandContext) return;
+        input.onExpandContextChange(!effectiveExpandContext);
+      },
+    },
+    {
+      id: "find",
+      label: input.showFind ? "Скрыть поиск в сравнении" : "Найти в сравнении",
+      icon: SearchIcon,
+      checked: input.showFind,
+      shortcut: "Ctrl+F",
+      group: "actions",
+      onSelect: input.onToggleFind,
+    },
+  ];
+
+  if (input.canOpenSource) {
+    items.push({
+      id: "open-source",
+      label: "Открыть исходник",
+      icon: ExternalLinkIcon,
+      disabled: input.busy,
+      group: "actions",
+      onSelect: input.onOpenSource,
+    });
+  }
+
+  items.push(
+    {
+      id: "refresh",
+      label: "Обновить из SAP",
+      icon: RefreshCwIcon,
+      disabled: !input.canRefresh || input.busy,
+      spinning: input.busy,
+      group: "actions",
+      onSelect: input.onRefresh,
+    },
+    {
+      id: "export-patch",
+      label: "Скачать .patch",
+      icon: DownloadIcon,
+      group: "actions",
+      onSelect: input.onExportPatch,
+    },
+  );
+
+  return items;
+}
 
 export function SapDiffToolbar({
   onBack,
   backLabel,
   title,
-  environmentTone,
+  transport,
   totalAdded,
   totalDeleted,
   layout,
@@ -125,9 +232,39 @@ export function SapDiffToolbar({
   onInsertCommentsToComposer,
   className,
 }: SapDiffToolbarProps) {
+  const [overflowOpen, setOverflowOpen] = useState(false);
   const showFind = findOpen || query.length > 0;
-  const effectiveExpandContext = canExpandContext && expandContext;
-  const normalizedTone = normalizeDiffEnvironmentTone(environmentTone);
+  const trimmedTransport = transport?.trim() ?? "";
+
+  const toggleFind = () => {
+    if (showFind) {
+      onQueryChange("");
+      onFindOpenChange(false);
+    } else {
+      onFindOpenChange(true);
+      requestAnimationFrame(() => document.getElementById("sap-diff-find")?.focus());
+    }
+  };
+
+  const overflowItems = buildDiffToolbarOverflowItems({
+    wrap,
+    onWrapChange,
+    lineNumbers,
+    onLineNumbersChange,
+    canExpandContext,
+    expandContext,
+    onExpandContextChange,
+    showFind,
+    onToggleFind: toggleFind,
+    canOpenSource,
+    onOpenSource,
+    canRefresh,
+    onRefresh,
+    busy,
+    onExportPatch,
+  });
+  const viewOverflowItems = overflowItems.filter((item) => item.group === "view");
+  const actionOverflowItems = overflowItems.filter((item) => item.group === "actions");
 
   return (
     <div
@@ -135,18 +272,18 @@ export function SapDiffToolbar({
       data-slot="sap-diff-toolbar"
     >
       <div
-        className="grid grid-cols-[minmax(0,1fr)_auto] items-center border-border/60 border-b bg-background @min-[580px]/diff-toolbar:flex @min-[580px]/diff-toolbar:min-h-10 @min-[580px]/diff-toolbar:flex-nowrap @min-[580px]/diff-toolbar:items-center @min-[580px]/diff-toolbar:gap-2 @min-[580px]/diff-toolbar:px-2.5 @min-[580px]/diff-toolbar:py-1.5"
+        className="flex flex-col border-border/60 border-b bg-background @min-[640px]/diff-toolbar:min-h-10 @min-[640px]/diff-toolbar:flex-row @min-[640px]/diff-toolbar:flex-nowrap @min-[640px]/diff-toolbar:items-center @min-[640px]/diff-toolbar:gap-2 @min-[640px]/diff-toolbar:px-2.5 @min-[640px]/diff-toolbar:py-1.5"
         data-surface-subheader
       >
         <div
-          className="col-start-1 row-start-1 flex min-w-0 items-center gap-1.5 py-1.5 pr-1.5 pl-2.5 @min-[580px]/diff-toolbar:order-1 @min-[580px]/diff-toolbar:p-0"
+          className="flex min-w-0 items-center gap-1.5 px-2.5 py-1.5 @min-[640px]/diff-toolbar:min-w-0 @min-[640px]/diff-toolbar:flex-1 @min-[640px]/diff-toolbar:p-0"
           data-slot="sap-diff-toolbar-identity"
         >
           {onBack ? (
             <>
               <SapButton className="shrink-0 px-1.5" onClick={onBack} size="xs" variant="ghost">
                 <ArrowLeftIcon aria-hidden className="size-3.5" />
-                <span className="hidden @min-[440px]/diff-toolbar:inline">
+                <span className="hidden @min-[400px]/diff-toolbar:inline">
                   {backLabel ?? "Назад"}
                 </span>
               </SapButton>
@@ -154,61 +291,32 @@ export function SapDiffToolbar({
             </>
           ) : null}
           <SapTooltip label={title}>
-            <span className="min-w-0 truncate font-medium font-mono text-foreground text-xs">
+            <span className="min-w-0 truncate font-medium text-foreground text-xs leading-snug">
               {title}
             </span>
           </SapTooltip>
-          {normalizedTone !== "neutral" ? (
-            <SapBadge
-              className={cn("font-mono", envBadgeToneClasses[normalizedTone])}
-              size="sm"
-              variant="outline"
-            >
-              {normalizedTone.toUpperCase()}
-            </SapBadge>
+          {trimmedTransport ? (
+            <span className="inline-flex shrink-0" data-slot="sap-diff-toolbar-transport">
+              <SapBadge
+                className="shrink-0 gap-1 font-sans font-medium tracking-tight tabular-nums"
+                size="sm"
+                variant="outline"
+              >
+                <PackageIcon aria-hidden className="size-2.5 opacity-75" />
+                <span className="leading-none">{trimmedTransport}</span>
+              </SapBadge>
+            </span>
           ) : null}
         </div>
 
-        <span
-          className="col-start-2 row-start-1 inline-flex shrink-0 items-center gap-0.5 justify-self-end py-1.5 pr-2.5 @min-[580px]/diff-toolbar:order-3 @min-[580px]/diff-toolbar:ml-auto @min-[580px]/diff-toolbar:p-0"
-          data-slot="sap-diff-hunk-stepper"
-        >
-          <span className="inline-flex items-center gap-0.5 rounded-md border border-border/70 bg-card px-1 py-0.5">
-            <SapIconButton
-              className="size-5"
-              disabled={activeHunk <= 0}
-              icon={ChevronLeftIcon}
-              label="Предыдущий блок"
-              onClick={onPreviousHunk}
-              size="icon-sm"
-            />
-            {hunkCount > 0 ? (
-              <span className="px-1 font-medium font-mono text-3xs text-foreground tabular-nums">
-                {hunkCounter(activeHunk, hunkCount)}
-              </span>
-            ) : null}
-            <SapIconButton
-              className="size-5"
-              disabled={hunkCount === 0 || activeHunk >= hunkCount - 1}
-              icon={ChevronRightIcon}
-              label="Следующий блок"
-              onClick={onNextHunk}
-              size="icon-sm"
-            />
-          </span>
-          <span aria-live="polite" className="sr-only">
-            {hunkCount > 0 ? `Блок ${Math.min(activeHunk + 1, hunkCount)} из ${hunkCount}` : ""}
-          </span>
-        </span>
-
         <div
-          className="col-span-2 row-start-2 flex min-w-0 items-center justify-between gap-1.5 border-border/50 border-t bg-card/60 px-2.5 py-1 @min-[580px]/diff-toolbar:contents"
+          className="flex min-w-0 items-center justify-between gap-1.5 border-border/50 border-t bg-card/60 px-2.5 py-1 @min-[640px]/diff-toolbar:w-auto @min-[640px]/diff-toolbar:shrink-0 @min-[640px]/diff-toolbar:border-t-0 @min-[640px]/diff-toolbar:bg-transparent @min-[640px]/diff-toolbar:p-0"
           data-slot="sap-diff-toolbar-secondary"
         >
-          <div className="flex min-w-0 shrink-0 items-center gap-1.5 @min-[580px]/diff-toolbar:order-2">
+          <div className="flex min-w-0 shrink-0 items-center gap-1.5">
             {totalAdded > 0 || totalDeleted > 0 ? (
               <span
-                className="inline-flex shrink-0 items-center gap-1 rounded-sm border border-border/60 bg-background px-1.5 py-0.5 font-medium font-mono text-3xs leading-none tabular-nums @min-[580px]/diff-toolbar:border-transparent @min-[580px]/diff-toolbar:bg-transparent @min-[580px]/diff-toolbar:p-0 @min-[580px]/diff-toolbar:text-2xs"
+                className="inline-flex shrink-0 items-center gap-1 rounded-sm border border-border/60 bg-background px-1.5 py-0.5 font-medium font-sans text-3xs leading-none tabular-nums @min-[640px]/diff-toolbar:border-transparent @min-[640px]/diff-toolbar:bg-transparent @min-[640px]/diff-toolbar:p-0 @min-[640px]/diff-toolbar:text-2xs"
                 data-slot="sap-diff-toolbar-stats"
               >
                 <span className="text-diff-addition-foreground">+{totalAdded}</span>
@@ -220,7 +328,7 @@ export function SapDiffToolbar({
                 aria-label={sidebarOpen ? "Скрыть дерево файлов" : "Показать дерево файлов"}
                 aria-pressed={sidebarOpen}
                 className={cn(
-                  "h-5.5 px-1.5 text-3xs @min-[580px]/diff-toolbar:h-6 @min-[580px]/diff-toolbar:px-2 @min-[580px]/diff-toolbar:text-2xs",
+                  "h-5.5 px-1.5 text-3xs leading-none @min-[640px]/diff-toolbar:h-6 @min-[640px]/diff-toolbar:px-2 @min-[640px]/diff-toolbar:text-2xs",
                   sidebarOpen && "bg-accent text-foreground",
                 )}
                 onClick={() => onSidebarOpenChange(!sidebarOpen)}
@@ -234,121 +342,167 @@ export function SapDiffToolbar({
           </div>
 
           <div
-            className="flex shrink-0 flex-wrap items-center justify-end gap-1 @min-[580px]/diff-toolbar:order-4"
+            className="flex shrink-0 items-center justify-end gap-1"
             data-slot="sap-diff-toolbar-tools"
           >
+            <span className="inline-flex shrink-0 items-center" data-slot="sap-diff-hunk-stepper">
+              <span className="inline-flex h-6 items-center gap-0.5 rounded-md border border-border/70 bg-card px-0.5">
+                <SapIconButton
+                  className="size-5"
+                  disabled={activeHunk <= 0}
+                  icon={ChevronLeftIcon}
+                  label="Предыдущий блок"
+                  onClick={onPreviousHunk}
+                  size="icon-sm"
+                />
+                {hunkCount > 0 ? (
+                  <span className="inline-flex h-5 items-center justify-center px-1 font-sans font-medium text-3xs leading-none text-foreground tabular-nums">
+                    <span className="sap-cap-trim">{hunkCounter(activeHunk, hunkCount)}</span>
+                  </span>
+                ) : null}
+                <SapIconButton
+                  className="size-5"
+                  disabled={hunkCount === 0 || activeHunk >= hunkCount - 1}
+                  icon={ChevronRightIcon}
+                  label="Следующий блок"
+                  onClick={onNextHunk}
+                  size="icon-sm"
+                />
+              </span>
+              <span aria-live="polite" className="sr-only">
+                {hunkCount > 0 ? `Блок ${Math.min(activeHunk + 1, hunkCount)} из ${hunkCount}` : ""}
+              </span>
+            </span>
+
             <div
               aria-label="Режим сравнения"
-              className="inline-flex items-center gap-0.5 rounded-[var(--control-radius)] bg-muted/85 p-0.5"
+              className="inline-flex h-6 items-center gap-0.5 rounded-[var(--control-radius)] bg-muted/85 p-0.5"
               role="group"
             >
-              <button
-                aria-pressed={layout === "unified"}
-                className={cn(
-                  "inline-flex h-5.5 cursor-pointer items-center rounded-sm px-2 font-medium text-3xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[580px]/diff-toolbar:h-6 @min-[580px]/diff-toolbar:rounded-md @min-[580px]/diff-toolbar:text-2xs",
-                  layout === "unified"
-                    ? "bg-popover text-foreground shadow-xs/10 dark:bg-input/72"
-                    : "text-muted-foreground hover:bg-popover/55 hover:text-foreground dark:hover:bg-input/32",
-                )}
-                onClick={() => onLayoutChange("unified")}
-                type="button"
-              >
-                Строкой
-              </button>
-              <button
-                aria-pressed={layout === "split"}
-                className={cn(
-                  "inline-flex h-5.5 cursor-pointer items-center rounded-sm px-2 font-medium text-3xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[580px]/diff-toolbar:h-6 @min-[580px]/diff-toolbar:rounded-md @min-[580px]/diff-toolbar:text-2xs",
-                  layout === "split"
-                    ? "bg-popover text-foreground shadow-xs/10 dark:bg-input/72"
-                    : "text-muted-foreground hover:bg-popover/55 hover:text-foreground dark:hover:bg-input/32",
-                )}
-                onClick={() => onLayoutChange("split")}
-                type="button"
-              >
-                Сплит
-              </button>
+              <SapTooltip label="Строкой">
+                <button
+                  aria-label="Строкой"
+                  aria-pressed={layout === "unified"}
+                  className={cn(
+                    "inline-flex size-5 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                    layout === "unified"
+                      ? "bg-popover text-foreground shadow-xs/10 dark:bg-input/72"
+                      : "text-muted-foreground hover:bg-popover/55 hover:text-foreground dark:hover:bg-input/32",
+                  )}
+                  onClick={() => onLayoutChange("unified")}
+                  type="button"
+                >
+                  <Rows2Icon aria-hidden className="size-3" />
+                </button>
+              </SapTooltip>
+              <SapTooltip label="Сплит">
+                <button
+                  aria-label="Сплит"
+                  aria-pressed={layout === "split"}
+                  className={cn(
+                    "inline-flex size-5 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                    layout === "split"
+                      ? "bg-popover text-foreground shadow-xs/10 dark:bg-input/72"
+                      : "text-muted-foreground hover:bg-popover/55 hover:text-foreground dark:hover:bg-input/32",
+                  )}
+                  onClick={() => onLayoutChange("split")}
+                  type="button"
+                >
+                  <Columns2Icon aria-hidden className="size-3" />
+                </button>
+              </SapTooltip>
             </div>
 
-            <SapIconButton
-              aria-pressed={wrap}
-              className={wrap ? "bg-accent text-foreground" : undefined}
-              icon={WrapTextIcon}
-              label={wrap ? "Отключить перенос строк" : "Включить перенос строк"}
-              onClick={() => onWrapChange(!wrap)}
-              size="icon-sm"
-            />
-            <SapIconButton
-              aria-pressed={lineNumbers}
-              className={lineNumbers ? "bg-accent text-foreground" : undefined}
-              icon={HashIcon}
-              label={lineNumbers ? "Скрыть номера строк" : "Показать номера строк"}
-              onClick={() => onLineNumbersChange(!lineNumbers)}
-              size="icon-sm"
-            />
-            {canExpandContext ? (
-              <SapIconButton
-                aria-pressed={effectiveExpandContext}
-                className={effectiveExpandContext ? "bg-accent text-foreground" : undefined}
-                icon={UnfoldVerticalIcon}
-                label={
-                  effectiveExpandContext ? "Свернуть неизменённые строки" : "Раскрыть контекст"
-                }
-                onClick={() => onExpandContextChange(!effectiveExpandContext)}
-                size="icon-sm"
-              />
-            ) : (
-              <SapTooltip label={expandContextUnavailableMessage}>
-                <span className="inline-flex">
-                  <SapIconButton
-                    aria-pressed={false}
-                    disabled
-                    icon={UnfoldVerticalIcon}
-                    label={expandContextUnavailableMessage}
-                    size="icon-sm"
-                  />
-                </span>
+            <Popover.Root onOpenChange={setOverflowOpen} open={overflowOpen}>
+              <SapTooltip label="Дополнительные действия">
+                <Popover.Trigger
+                  aria-label="Дополнительные действия"
+                  className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-accent data-popup-open:text-foreground"
+                  data-slot="sap-diff-toolbar-overflow-trigger"
+                  type="button"
+                >
+                  <MoreHorizontalIcon aria-hidden className="size-3.5" />
+                </Popover.Trigger>
               </SapTooltip>
-            )}
-            <SapIconButton
-              aria-pressed={showFind}
-              className={showFind ? "bg-accent text-foreground" : undefined}
-              icon={SearchIcon}
-              label={showFind ? "Скрыть поиск в сравнении" : "Найти в сравнении"}
-              onClick={() => {
-                if (showFind) {
-                  onQueryChange("");
-                  onFindOpenChange(false);
-                } else {
-                  onFindOpenChange(true);
-                  requestAnimationFrame(() => document.getElementById("sap-diff-find")?.focus());
-                }
-              }}
-              size="icon-sm"
-            />
-            {canOpenSource ? (
-              <SapIconButton
-                disabled={busy}
-                icon={ExternalLinkIcon}
-                label="Открыть исходник"
-                onClick={onOpenSource}
-                size="icon-sm"
-              />
-            ) : null}
-            <SapIconButton
-              className={busy ? "[&_svg]:animate-spin" : undefined}
-              disabled={!canRefresh || busy}
-              icon={RefreshCwIcon}
-              label="Обновить из SAP"
-              onClick={onRefresh}
-              size="icon-sm"
-            />
-            <SapIconButton
-              icon={DownloadIcon}
-              label="Скачать .patch"
-              onClick={onExportPatch}
-              size="icon-sm"
-            />
+              <Popover.Portal>
+                <Popover.Positioner align="end" className="z-50" side="bottom" sideOffset={4}>
+                  <Popover.Popup
+                    className="w-60 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border/70 bg-popover p-1 text-popover-foreground shadow-lg outline-none transition-[transform,opacity] duration-120 data-ending-style:scale-97 data-starting-style:scale-97 data-ending-style:opacity-0 data-starting-style:opacity-0 [-webkit-app-region:no-drag]"
+                    data-slot="sap-diff-toolbar-overflow-menu"
+                    role="menu"
+                  >
+                    <div className="flex flex-col gap-0.5">
+                      {viewOverflowItems.map((item) => {
+                        const Icon = item.icon;
+                        const button = (
+                          <button
+                            aria-checked={item.checked}
+                            aria-label={item.disabledReason ?? item.label}
+                            className="flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-popover-foreground outline-none transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                            disabled={item.disabled}
+                            key={item.id}
+                            onClick={() => {
+                              setOverflowOpen(false);
+                              item.onSelect();
+                            }}
+                            role="menuitemcheckbox"
+                            type="button"
+                          >
+                            <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                            <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                            {item.checked ? (
+                              <CheckIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
+                            ) : null}
+                          </button>
+                        );
+                        return item.disabled && item.disabledReason ? (
+                          <SapTooltip key={item.id} label={item.disabledReason} side="left">
+                            <span className="block w-full">{button}</span>
+                          </SapTooltip>
+                        ) : (
+                          button
+                        );
+                      })}
+                    </div>
+                    <div className="my-1 border-border/50 border-t" />
+                    <div className="flex flex-col gap-0.5">
+                      {actionOverflowItems.map((item) => {
+                        const Icon = item.icon;
+                        return (
+                          <button
+                            className="flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-popover-foreground outline-none transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                            disabled={item.disabled}
+                            key={item.id}
+                            onClick={() => {
+                              setOverflowOpen(false);
+                              item.onSelect();
+                            }}
+                            role="menuitem"
+                            type="button"
+                          >
+                            <Icon
+                              aria-hidden
+                              className={cn(
+                                "size-3.5 shrink-0 text-muted-foreground",
+                                item.spinning && "animate-spin",
+                              )}
+                            />
+                            <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                            {item.shortcut ? (
+                              <span className="shrink-0 font-mono text-3xs text-muted-foreground">
+                                {item.shortcut}
+                              </span>
+                            ) : item.checked ? (
+                              <CheckIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </Popover.Popup>
+                </Popover.Positioner>
+              </Popover.Portal>
+            </Popover.Root>
           </div>
         </div>
       </div>

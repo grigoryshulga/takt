@@ -14,7 +14,11 @@ import { SapCodeThemeProvider } from "../core/SapCodeThemeContext";
 import { SapDiffCodeView, createDiffRenderTracker } from "./SapDiffCodeView";
 import { SapDiffFileSidebar } from "./SapDiffFileSidebar";
 import { SapDiffPane } from "./SapDiffPane";
-import { SapDiffToolbar, expandContextUnavailableMessage } from "./SapDiffToolbar";
+import {
+  SapDiffToolbar,
+  buildDiffToolbarOverflowItems,
+  expandContextUnavailableMessage,
+} from "./SapDiffToolbar";
 import { parseDiffPayload } from "./useDiffProvenance";
 import {
   buildDiffCommentAnchor,
@@ -200,7 +204,7 @@ describe("partial diff expansion protection", () => {
       const rendered = capturedFileDiffs[0]!;
       expect(rendered.options?.diffStyle).toBe(layout);
       expect(rendered.options?.expandUnchanged).toBe(false);
-      expect(rendered.options?.hunkSeparators).toBe("metadata");
+      expect(rendered.options?.hunkSeparators).toBe("simple");
 
       // Prove the options never trip @pierre/diffs's partial-diff loadDiffFiles guard.
       const instance = new CoreFileDiff(rendered.options);
@@ -245,11 +249,11 @@ describe("partial diff expansion protection", () => {
 
       expect(fullOptions?.diffStyle).toBe(layout);
       expect(fullOptions?.expandUnchanged).toBe(true);
-      expect(fullOptions?.hunkSeparators).toBe("line-info");
+      expect(fullOptions?.hunkSeparators).toBe("line-info-basic");
 
       expect(partialOptions?.diffStyle).toBe(layout);
       expect(partialOptions?.expandUnchanged).toBe(false);
-      expect(partialOptions?.hunkSeparators).toBe("metadata");
+      expect(partialOptions?.hunkSeparators).toBe("simple");
     },
   );
 });
@@ -288,36 +292,97 @@ describe("SapDiffToolbar and SapDiffPane expand context UX", () => {
     wrap: false,
   };
 
-  it("disables expand context button with explanation when canExpandContext is false", () => {
+  it("exposes expand context disabled with explanation in overflow items when canExpandContext is false", () => {
     const html = renderToStaticMarkup(
-      <SapDiffToolbar {...baseToolbarProps} canExpandContext={false} expandContext />,
+      <SapDiffToolbar
+        {...baseToolbarProps}
+        canExpandContext={false}
+        expandContext
+        transport="E01K900142"
+      />,
     );
-    expect(html).toContain(expandContextUnavailableMessage);
-    expect(html).toMatch(
-      new RegExp(
-        `<button[^>]*aria-label="${expandContextUnavailableMessage}"[^>]*disabled=""`,
-        "u",
-      ),
-    );
-    expect(html).not.toContain('aria-label="Свернуть неизменённые строки"');
-    expect(html).not.toContain('aria-label="Раскрыть контекст"');
+    expect(html).toContain('data-slot="sap-diff-toolbar-overflow-trigger"');
+    expect(html).toContain('data-slot="sap-diff-toolbar-transport"');
+    expect(html).toContain("E01K900142");
+    expect(html).toContain('aria-label="Строкой"');
+    expect(html).toContain('aria-label="Сплит"');
+
+    const items = buildDiffToolbarOverflowItems({
+      busy: false,
+      canExpandContext: false,
+      canOpenSource: false,
+      canRefresh: false,
+      expandContext: true,
+      lineNumbers: true,
+      onExpandContextChange: noop,
+      onExportPatch: noop,
+      onLineNumbersChange: noop,
+      onOpenSource: noop,
+      onRefresh: noop,
+      onToggleFind: noop,
+      onWrapChange: noop,
+      showFind: false,
+      wrap: false,
+    });
+    const expandItem = items.find((item) => item.id === "expand-context");
+    expect(expandItem).toMatchObject({
+      checked: false,
+      disabled: true,
+      disabledReason: expandContextUnavailableMessage,
+      label: "Раскрыть контекст",
+    });
   });
 
-  it("enables expand context button when canExpandContext is true", () => {
-    const collapsedHtml = renderToStaticMarkup(
-      <SapDiffToolbar {...baseToolbarProps} canExpandContext expandContext={false} />,
-    );
-    expect(collapsedHtml).toContain('aria-label="Раскрыть контекст"');
-    expect(collapsedHtml).not.toContain(expandContextUnavailableMessage);
+  it("enables expand context overflow item when canExpandContext is true", () => {
+    const collapsedItems = buildDiffToolbarOverflowItems({
+      busy: false,
+      canExpandContext: true,
+      canOpenSource: true,
+      canRefresh: true,
+      expandContext: false,
+      lineNumbers: true,
+      onExpandContextChange: noop,
+      onExportPatch: noop,
+      onLineNumbersChange: noop,
+      onOpenSource: noop,
+      onRefresh: noop,
+      onToggleFind: noop,
+      onWrapChange: noop,
+      showFind: false,
+      wrap: false,
+    });
+    expect(collapsedItems.find((item) => item.id === "expand-context")).toMatchObject({
+      checked: false,
+      disabled: false,
+      disabledReason: undefined,
+      label: "Раскрыть контекст",
+    });
 
-    const expandedHtml = renderToStaticMarkup(
-      <SapDiffToolbar {...baseToolbarProps} canExpandContext expandContext />,
-    );
-    expect(expandedHtml).toContain('aria-label="Свернуть неизменённые строки"');
-    expect(expandedHtml).toContain('aria-pressed="true"');
+    const expandedItems = buildDiffToolbarOverflowItems({
+      busy: false,
+      canExpandContext: true,
+      canOpenSource: true,
+      canRefresh: true,
+      expandContext: true,
+      lineNumbers: true,
+      onExpandContextChange: noop,
+      onExportPatch: noop,
+      onLineNumbersChange: noop,
+      onOpenSource: noop,
+      onRefresh: noop,
+      onToggleFind: noop,
+      onWrapChange: noop,
+      showFind: false,
+      wrap: false,
+    });
+    expect(expandedItems.find((item) => item.id === "expand-context")).toMatchObject({
+      checked: true,
+      disabled: false,
+      label: "Свернуть контекст",
+    });
   });
 
-  it("disables expand button in SapDiffPane for all-partial snapshot and enables it for mixed snapshot", () => {
+  it("renders clean SapDiffPane toolbar with overflow menu and simple/line-info-basic separators", () => {
     const patch = [
       "diff --git a/zcl_one.abap b/zcl_one.abap",
       "--- a/zcl_one.abap",
@@ -357,8 +422,8 @@ describe("SapDiffToolbar and SapDiffPane expand context UX", () => {
         workspaceId="ws-1"
       />,
     );
-    expect(partialHtml).toContain(expandContextUnavailableMessage);
-    expect(partialHtml).not.toContain('aria-label="Раскрыть контекст"');
+    expect(partialHtml).toContain('data-slot="sap-diff-toolbar-overflow-trigger"');
+    expect(partialHtml).not.toContain("@@ -1,1 +1,1 @@");
 
     const mixedHtml = renderToStaticMarkup(
       <SapDiffPane
@@ -372,8 +437,8 @@ describe("SapDiffToolbar and SapDiffPane expand context UX", () => {
         workspaceId="ws-1"
       />,
     );
-    expect(mixedHtml).toContain('aria-label="Раскрыть контекст"');
-    expect(mixedHtml).not.toContain(expandContextUnavailableMessage);
+    expect(mixedHtml).toContain('data-slot="sap-diff-toolbar-overflow-trigger"');
+    expect(mixedHtml).not.toContain("@@ -1,1 +1,1 @@");
   });
 });
 
@@ -876,6 +941,9 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
     expect(annotationHtml).toContain("Уточни условие");
     expect(annotationHtml).toContain('data-slot="sap-diff-comment-form"');
     expect(annotationHtml).toContain("zcl_order.clas.abap:3 (new)");
+    expect(annotationHtml).toContain('placeholder="Комментарий к строке 3…"');
+    expect(annotationHtml).not.toContain("Замечание к zcl_order.clas.abap:3");
+    expect(annotationHtml).not.toContain("lv_total = 2.");
 
     const toolbarHtml = renderToStaticMarkup(
       <SapDiffToolbar
@@ -921,7 +989,7 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
     expect(toolbarHtml).toContain("Вставить в поле ввода");
   });
 
-  it("Issue #41: defaults SapDiffPane to unified + collapsed sidebar, keeps data-surface-subheader on the top row only, and places deferred banner in bottom panel", () => {
+  it("Issue #41/#45: defaults SapDiffPane to unified icon toggle + collapsed sidebar, moves CTS pill to toolbar, omits deferred banner and duplicate env row from approval footer", () => {
     const patch = [
       "diff --git a/zcl_one.abap b/zcl_one.abap",
       "--- a/zcl_one.abap",
@@ -943,8 +1011,8 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
         environmentTone: "dev",
         id: "plan-41",
         kind: "operation",
-        systemLabel: "RD0/100",
-        transport: "RD0K900141",
+        systemLabel: "DEV/100",
+        transport: "E01K900141",
       },
       files: [
         { added: 1, deleted: 1, path: "zcl_one.abap", status: "modified" },
@@ -981,19 +1049,25 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
       />,
     );
 
-    // Defaults: unified layout ("Строкой" pressed) and collapsed file sidebar.
-    expect(html).toMatch(/aria-pressed="true"[^>]*>Строкой<\/button>/u);
-    expect(html).toMatch(/aria-pressed="false"[^>]*>Сплит<\/button>/u);
+    // Defaults: unified layout icon toggle pressed and collapsed file sidebar.
+    expect(html).toMatch(/aria-label="Строкой"[^>]*aria-pressed="true"/u);
+    expect(html).toMatch(/aria-label="Сплит"[^>]*aria-pressed="false"/u);
     expect(html).toContain('aria-label="Показать дерево файлов"');
     expect(html).not.toContain('data-slot="sap-diff-file-sidebar"');
 
-    // Deferred banner renders inside the bottom approval bar, not at the top.
+    // CTS transport pill is shown in toolbar, not duplicated in approval footer, and deferred banner is removed.
     const approvalIdx = html.indexOf('data-slot="sap-diff-approval-bar"');
-    const bannerIdx = html.indexOf('data-slot="sap-diff-deferred-banner"');
+    const transportIdx = html.indexOf('data-slot="sap-diff-toolbar-transport"');
     expect(approvalIdx).toBeGreaterThan(0);
-    expect(bannerIdx).toBeGreaterThan(approvalIdx);
+    expect(transportIdx).toBeGreaterThan(0);
+    expect(transportIdx).toBeLessThan(approvalIdx);
+    expect(html).toContain("E01K900141");
+    expect(html).not.toContain('data-slot="sap-diff-deferred-banner"');
+    const approvalSection = html.slice(approvalIdx);
+    expect(approvalSection).not.toContain("DEV/100");
+    expect(approvalSection).not.toContain("E01K900141");
 
-    // Read-only diff without approval still places deferred banner below the code view.
+    // Read-only diff without approval also omits the deferred banner.
     const readOnlyMeta: DiffDocumentMetadata = {
       ...docMeta,
       approval: undefined,
@@ -1007,10 +1081,7 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
         workspaceId="ws-41"
       />,
     );
-    const codeViewIdx = readOnlyHtml.indexOf('id="sap-diff-file-0"');
-    const readOnlyBannerIdx = readOnlyHtml.indexOf('data-slot="sap-diff-deferred-banner"');
-    expect(codeViewIdx).toBeGreaterThan(0);
-    expect(readOnlyBannerIdx).toBeGreaterThan(codeViewIdx);
+    expect(readOnlyHtml).not.toContain('data-slot="sap-diff-deferred-banner"');
 
     // SapDiffToolbar keeps data-surface-subheader on the single top header row, outside comments/find rows.
     const toolbarHtml = renderToStaticMarkup(
@@ -1282,8 +1353,9 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
     expect(toolbarHtml).toContain("+30");
     expect(toolbarHtml).toContain("-22");
     expect(toolbarHtml).toContain("Файлы (3)");
-    expect(toolbarHtml.indexOf('data-slot="sap-diff-hunk-stepper"')).toBeLessThan(
-      toolbarHtml.indexOf('data-slot="sap-diff-toolbar-stats"'),
+    expect(toolbarHtml).toContain('data-slot="sap-diff-toolbar-overflow-trigger"');
+    expect(toolbarHtml.indexOf('data-slot="sap-diff-toolbar-stats"')).toBeLessThan(
+      toolbarHtml.indexOf('data-slot="sap-diff-hunk-stepper"'),
     );
   });
 });

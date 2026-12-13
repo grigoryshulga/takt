@@ -12,7 +12,9 @@ import {
   SapViewSurfacePane,
   useSapClient,
   useSapStore,
+  type Collision,
   type SapAdeThreadIssueSummary,
+  type SapCollisionThreadTarget,
   type SapConnectionConfig,
   type SapLaneNavigation,
   type SapTransportThreadCreatedResult,
@@ -39,14 +41,14 @@ import {
 } from "./sapAde";
 import { refreshSapBindingsSummary } from "./sapAde/sapBindingsStore";
 import { appendSapTextToComposer } from "./sapAde/sapChatBridge";
-import { readProjects, useThreadShell } from "./state/entities";
+import { readProjects, useThreadShell, useThreadShells } from "./state/entities";
 import { threadEnvironment } from "./state/threads";
 import { useOrchestrationCommand } from "./state/use-orchestration-command";
 
 export function SapBadgeSlot(props: { readonly workspaceId: string }) {
   return (
     <SapBadgeIndicator
-      className="pointer-events-none absolute -top-0.5 -right-0.5 ring-1 ring-background"
+      className="pointer-events-none absolute -top-0.5 -right-1 size-[5px] ring-1 ring-background"
       size="dot"
       workspaceId={props.workspaceId}
     />
@@ -158,6 +160,72 @@ function useSapCodeThemesValue() {
   };
 }
 
+function normalizeCollisionPath(value: string): string {
+  return value.trim().replaceAll("\\", "/").replace(/\/+$/, "");
+}
+
+function collisionPathBasename(value: string): string {
+  const normalized = normalizeCollisionPath(value);
+  const slash = normalized.lastIndexOf("/");
+  return slash >= 0 ? normalized.slice(slash + 1) : normalized;
+}
+
+export function resolveCollisionThreadFromShells(
+  collision: Collision,
+  environmentId: EnvironmentId,
+  currentThreadId: string,
+  shells: ReadonlyArray<{
+    readonly id: string;
+    readonly environmentId: EnvironmentId;
+    readonly title: string;
+    readonly branch: string | null;
+    readonly worktreePath: string | null;
+  }>,
+): SapCollisionThreadTarget | null {
+  const candidates = shells.filter(
+    (shell) => shell.environmentId === environmentId && shell.id !== currentThreadId,
+  );
+  if (candidates.length === 0) return null;
+
+  const prefix = `${environmentId}:`;
+  const rawSiblingPath = collision.siblingWorkspaceId.startsWith(prefix)
+    ? collision.siblingWorkspaceId.slice(prefix.length)
+    : collision.siblingWorkspaceId;
+  const siblingPath = normalizeCollisionPath(rawSiblingPath);
+  if (siblingPath) {
+    const byWorktreePath = candidates.find(
+      (shell) =>
+        shell.worktreePath !== null && normalizeCollisionPath(shell.worktreePath) === siblingPath,
+    );
+    if (byWorktreePath) {
+      return { threadId: byWorktreePath.id, title: byWorktreePath.title };
+    }
+  }
+
+  const siblingBranch = collision.siblingBranch?.trim();
+  if (siblingBranch) {
+    const byBranch = candidates.find((shell) => shell.branch?.trim() === siblingBranch);
+    if (byBranch) {
+      return { threadId: byBranch.id, title: byBranch.title };
+    }
+  }
+
+  const siblingName = collision.siblingName.trim();
+  if (siblingName) {
+    const byName = candidates.find(
+      (shell) =>
+        (shell.worktreePath !== null &&
+          collisionPathBasename(shell.worktreePath) === siblingName) ||
+        shell.branch?.trim() === siblingName,
+    );
+    if (byName) {
+      return { threadId: byName.id, title: byName.title };
+    }
+  }
+
+  return null;
+}
+
 export function SapRightPanelHost(props: {
   readonly environmentId: EnvironmentId;
   readonly threadRef: ScopedThreadRef;
@@ -167,6 +235,7 @@ export function SapRightPanelHost(props: {
   readonly onOpenFile: (relativePath: string, line?: number | undefined) => void;
 }) {
   const navigate = useNavigate();
+  const threadShells = useThreadShells();
   const codeThemes = useSapCodeThemesValue();
   const sendChatMessage = useSapSendChatMessage(props.threadRef);
   const { connection, workspaceId } = useResolvedSapPanelWorkspace(
@@ -198,6 +267,20 @@ export function SapRightPanelHost(props: {
           appendSapTextToComposer(props.threadRef, text);
         }}
         onSendChatMessage={sendChatMessage}
+        resolveCollisionThread={(collision) =>
+          resolveCollisionThreadFromShells(
+            collision,
+            props.environmentId,
+            props.threadRef.threadId,
+            threadShells,
+          )
+        }
+        onOpenThread={(targetThreadId) => {
+          void navigate({
+            to: "/$environmentId/$threadId",
+            params: { environmentId: props.environmentId, threadId: targetThreadId },
+          });
+        }}
         onRequestMaximize={(maximized) => {
           useRightPanelStore.getState().setMaximized(props.threadRef, maximized);
         }}

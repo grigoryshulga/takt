@@ -289,10 +289,50 @@ describe("Collision Radar", () => {
     },
   ];
 
-  it("renders one warning line per colliding sibling object", () => {
-    const html = renderToStaticMarkup(<CollisionRadarBanner collisions={collisions} />);
-    expect(html).toContain("Пересечение с другим worktree");
-    expect(html).toContain("CLAS · ZCL_A · RUN, SAVE · feature-other");
+  it("renders a structured warning card with object badge, methods, branch chip, and optional thread link", () => {
+    const htmlWithoutLink = renderToStaticMarkup(<CollisionRadarBanner collisions={collisions} />);
+    expect(htmlWithoutLink).toContain('data-slot="sap-collision-radar"');
+    expect(htmlWithoutLink).toContain("Пересечение с другой веткой");
+    expect(htmlWithoutLink).toContain("CLAS");
+    expect(htmlWithoutLink).toContain("ZCL_A");
+    expect(htmlWithoutLink).toContain("RUN, SAVE");
+    expect(htmlWithoutLink).toContain('data-slot="sap-collision-branch-chip"');
+    expect(htmlWithoutLink).toContain("feat/other");
+    expect(htmlWithoutLink).not.toContain('data-slot="sap-collision-open-thread"');
+
+    const htmlWithLink = renderToStaticMarkup(
+      <CollisionRadarBanner
+        collisions={collisions}
+        onOpenThread={() => {}}
+        resolveCollisionThread={() => ({
+          threadId: "thread-other",
+          title: "LT-4835 · Другой тред",
+        })}
+      />,
+    );
+    expect(htmlWithLink).toContain('data-slot="sap-collision-open-thread"');
+    expect(htmlWithLink).toContain("Открыть тред");
+
+    const htmlWithMultiple = renderToStaticMarkup(
+      <CollisionRadarBanner
+        collisions={[
+          ...collisions,
+          {
+            objectName: "ZIF_B",
+            objectType: "INTF",
+            paths: ["src/zif_b.intf.abap"],
+            siblingBranch: null,
+            siblingName: "wt-b",
+            siblingWorkspaceId: "ws-3",
+          },
+        ]}
+        onOpenThread={() => {}}
+        resolveCollisionThread={() => null}
+      />,
+    );
+    expect(htmlWithMultiple).toContain(">2<");
+    expect(htmlWithMultiple).toContain("wt-b");
+    expect(htmlWithMultiple).not.toContain('data-slot="sap-collision-open-thread"');
   });
 
   it("stays empty when the radar has no collisions", () => {
@@ -510,10 +550,35 @@ describe("batch partial_stopped recovery", () => {
       "Ждёт TRKORR",
     );
 
+    const collapsedHtml = renderToStaticMarkup(
+      <BatchApprovalCard
+        busy={false}
+        checked={false}
+        inspection={null}
+        onCheckedChange={() => {}}
+        onCloseBatch={() => {}}
+        onConfirm={() => {}}
+        onDiff={() => {}}
+        onInspect={() => {}}
+        onOpenTransport={() => {}}
+        onPrepareRemaining={() => {}}
+        onResolve={() => {}}
+        onStartReject={() => {}}
+        plan={comprehensivePlan}
+        profile={devProfile}
+        proof={null}
+      />,
+    );
+    expect(collapsedHtml).toContain('data-slot="sap-batch-steps-trigger"');
+    expect(collapsedHtml).toContain('aria-expanded="false"');
+    expect(collapsedHtml).toContain("Шаги (5)");
+    expect(collapsedHtml).not.toContain('data-slot="sap-batch-deferred-steps"');
+
     const html = renderToStaticMarkup(
       <BatchApprovalCard
         busy={false}
         checked={false}
+        initialStepsExpanded
         inspection={null}
         onCheckedChange={() => {}}
         onCloseBatch={() => {}}
@@ -534,6 +599,7 @@ describe("batch partial_stopped recovery", () => {
     expect(html).toContain("Шаг 1: Запрос (+ задача)");
     expect(html).toContain("Пакеты / DDIC");
     expect(html).toContain("Классы / части / ФМ");
+    expect(html).toContain('aria-expanded="true"');
     expect(html).toContain('data-slot="sap-batch-deferred-steps"');
     expect(html).toContain('data-slot="sap-deferred-syntax-badge"');
     expect(html).toContain("Отложенная проверка");
@@ -3061,7 +3127,8 @@ describe("Publications history and removal of task-close header controls (Issue 
     expect(confirmedOnlyHtml).not.toContain("S4DK900321");
     expect(confirmedOnlyHtml).not.toContain("S4DK900322");
     expect(confirmedOnlyHtml).toContain("line-clamp-1");
-    expect(confirmedOnlyHtml).toContain("border-error/75 border-l-2");
+    expect(confirmedOnlyHtml).toContain("border-error/40");
+    expect(confirmedOnlyHtml).not.toContain("border-l-2");
     expect(confirmedOnlyHtml).not.toContain("bg-error-surface");
     expect(confirmedOnlyHtml).toContain('data-slot="sap-publication-steps-trigger"');
 
@@ -3613,10 +3680,35 @@ describe("Publications history and removal of task-close header controls (Issue 
     const arch = extractArchitectureDiagnostics(plan44);
     expect(arch).toMatchObject({ errors: 1, warnings: 1 });
 
+    const collapsedCardHtml = renderToStaticMarkup(
+      <BatchApprovalCard
+        busy={false}
+        checked={false}
+        inspection={null}
+        onCheckedChange={noop}
+        onCloseBatch={noop}
+        onConfirm={noop}
+        onDiff={noop}
+        onInspect={noop}
+        onOpenTransport={noop}
+        onPrepareRemaining={noop}
+        onResolve={noop}
+        onStartReject={noop}
+        plan={plan44}
+        profile={{ system: "DEV", client: "100" }}
+        proof={null}
+      />,
+    );
+    expect(collapsedCardHtml).toContain('data-slot="sap-batch-steps-trigger"');
+    expect(collapsedCardHtml).toContain('aria-expanded="false"');
+    expect(collapsedCardHtml).toContain("Шаги (4)");
+    expect(collapsedCardHtml).not.toContain('data-slot="sap-batch-step-card"');
+
     const cardHtml = renderToStaticMarkup(
       <BatchApprovalCard
         busy={false}
         checked={false}
+        initialStepsExpanded
         inspection={null}
         onCheckedChange={noop}
         onCloseBatch={noop}
