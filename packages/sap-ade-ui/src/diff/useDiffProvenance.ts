@@ -606,6 +606,13 @@ export interface UseDiffProvenanceOptions {
         readonly message: string;
       }) => void)
     | undefined;
+  readonly onDecisionError?:
+    | ((info: {
+        readonly action: "approve" | "reject";
+        readonly message: string;
+        readonly errorCode?: string | undefined;
+      }) => void)
+    | undefined;
 }
 
 export function useDiffProvenance({
@@ -615,6 +622,7 @@ export function useDiffProvenance({
   nav,
   onDecisionSettled,
   onDecisionOutcome,
+  onDecisionError,
 }: UseDiffProvenanceOptions): DiffProvenanceController {
   const [status, setStatus] = useState<DiffProvenanceStatus>("initial");
   const [renderedDigest, setRenderedDigest] = useState<string | null>(null);
@@ -820,6 +828,11 @@ export function useDiffProvenance({
             setStatus("stale");
           } else if (failure.retryAllowed) {
             setStatus("error");
+            onDecisionError?.({
+              action,
+              message: failure.message,
+              ...(failure.errorCode ? { errorCode: failure.errorCode } : {}),
+            });
           } else {
             setStatus("uncertain");
             clearRenderedProof(workspaceId, identity.token);
@@ -835,6 +848,7 @@ export function useDiffProvenance({
       client,
       ensureController,
       identity,
+      onDecisionError,
       onDecisionOutcome,
       onDecisionSettled,
       renderedDigest,

@@ -2,7 +2,8 @@ import { RefreshCwIcon } from "lucide-react";
 import type { ReactElement } from "react";
 import type { SapWorktreePaneProps } from "../core/laneContracts";
 import { normalizeWorktreeTab, type SapPanelTab, type Workspace } from "../core/models";
-import type { WorkspaceSapSlice } from "../core/sapStore";
+import { dispatchSapAgentActionViaNav, normalizeSapLandscapeEnv } from "../core/sapAgentBridge";
+import { useSapStore, type WorkspaceSapSlice } from "../core/sapStore";
 import { SapButton } from "../core/ui/SapButton";
 import { SapLogoIcon } from "../core/ui/SapLogoIcon";
 import { CollisionRadarBanner } from "./CollisionRadarBanner";
@@ -104,6 +105,19 @@ function SapWorktreeContent({
       <CollisionRadarBanner
         collisions={data.collisions}
         onOpenThread={nav.openThread}
+        onWarnAgent={async (collisions) => {
+          const outcome = await dispatchSapAgentActionViaNav(
+            nav,
+            {
+              kind: "worktree_collision",
+              collisions,
+              environment: normalizeSapLandscapeEnv(workspace.profile),
+              explicit: true,
+            },
+            useSapStore.getState().agentDeliveryMode,
+          );
+          return outcome.status !== "empty";
+        }}
         resolveCollisionThread={nav.resolveCollisionThread}
       />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">

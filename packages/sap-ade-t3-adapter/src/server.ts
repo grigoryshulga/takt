@@ -82,6 +82,12 @@ import {
   type SapAdeRpcPolicyResolver,
 } from "./rpcPolicy.ts";
 import { resolveSapAdeSidecar, type SapAdeSidecarResolution } from "./sidecarPath.ts";
+import {
+  createSapAdeUiContextStore,
+  enrichSapTaskContextMcpResponse,
+  sanitizeSapUiContextInput,
+  type SapAdeUiContextStore,
+} from "./uiContextStore.ts";
 import { createSapAdeEditorHostPort, type SapAdeEditorHost } from "./ports/editorHost.ts";
 import {
   createSapAdeEventBus,
@@ -169,6 +175,7 @@ export interface SapAdeRuntime {
   readonly events: SapAdeEventBus;
   readonly secrets: SecretStorePort;
   readonly projectSettings: SapAdeProjectSettingsStore;
+  readonly uiContext: SapAdeUiContextStore;
   readonly workspace: SapAdeWorkspacePort;
   readonly sidecar: SapAdeSidecarResolution;
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -1060,6 +1067,7 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
   );
   const mcpTools = goHost.mcpTools;
 
+  const uiContext = createSapAdeUiContextStore();
   const autoAttachInFlight = new Map<string, Promise<AutoAttachOutcome>>();
   const logAutoAttachWarning = (message: string, meta?: Record<string, unknown>): void => {
     events.log(message, { level: "warn", ...meta });
@@ -1104,6 +1112,7 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
       }
       if (workspaceId !== undefined) {
         editor.clearWorkspace(workspaceId);
+        uiContext.clearWorkspace(workspaceId);
       }
       const removed: { workspaceId?: string; workspaceListId?: string } = {};
       if (workspaceId !== undefined) removed.workspaceId = workspaceId;
@@ -1182,6 +1191,7 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
     events,
     secrets,
     projectSettings,
+    uiContext,
     workspace,
     sidecar,
     env,
@@ -1758,6 +1768,31 @@ const invokeSapAdeRpc = async (
   }
   if (method === "sap.projectSettings.set") {
     return await handleProjectSettingsSet(runtime, rawParams);
+  }
+  if (method === "sap.uiContext.set") {
+    const rawWorkspaceId = nonEmptyString(params.workspaceId) ?? nonEmptyString(caller.workspaceId);
+    const resolvedWs = rawWorkspaceId ? await resolveWorkspaceRef(runtime, rawWorkspaceId) : null;
+    const normalized = sanitizeSapUiContextInput(rawParams, {
+      workspaceId: resolvedWs?.id ?? rawWorkspaceId,
+      threadId: callerThreadId ?? caller.threadId,
+    });
+    if (normalized === null) {
+      return { error: "workspaceId is required for sap.uiContext.set" };
+    }
+    const stored = runtime.uiContext.set(
+      resolvedWs?.id ? { ...normalized, workspaceId: resolvedWs.id } : normalized,
+    );
+    return { data: { ok: true, updatedAt: stored.updatedAt } };
+  }
+  if (method === "sap.uiContext.get") {
+    const rawWorkspaceId = nonEmptyString(params.workspaceId) ?? nonEmptyString(caller.workspaceId);
+    const resolvedWs = rawWorkspaceId ? await resolveWorkspaceRef(runtime, rawWorkspaceId) : null;
+    const threadId = nonEmptyString(params.threadId) ?? callerThreadId ?? caller.threadId;
+    const record = runtime.uiContext.get({
+      workspaceId: resolvedWs?.id ?? rawWorkspaceId,
+      threadId,
+    });
+    return { data: { uiContext: record } };
   }
 
   let outcome = await executeCoreRpc(runtime, method, rawParams, caller, signal);
@@ -2385,6 +2420,24 @@ const dispatchMcp = async (
         tools: filterSapAdeAgentToolsForCatalog(tools, activeProfile),
       },
     };
+  }
+  if (
+    message.method === "tools/call" &&
+    isPlainRecord(message.params) &&
+    message.params.name === "sap_task_context" &&
+    isPlainRecord(result.response) &&
+    result.response.error === undefined &&
+    isPlainRecord(result.response.result) &&
+    result.response.result.isError !== true
+  ) {
+    const ws = await resolveWorkspaceRef(runtime, identity.worktreeRoot);
+    const uiContext = runtime.uiContext.get({
+      threadId: identity.threadId,
+      workspaceId: ws?.id ?? workspaceIdForPath(identity.worktreeRoot),
+    });
+    if (uiContext !== null) {
+      return enrichSapTaskContextMcpResponse(result.response, uiContext);
+    }
   }
   if (
     message.method === "tools/call" &&

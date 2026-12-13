@@ -14,15 +14,15 @@ import {
 } from "./rpcPolicy.ts";
 
 describe("SAP ADE RPC policy", () => {
-  it("covers exactly the 121 seam RPCs", () => {
-    expect(SAP_ADE_RPC_METHODS).toHaveLength(121);
-    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(121);
+  it("covers exactly the 123 seam RPCs", () => {
+    expect(SAP_ADE_RPC_METHODS).toHaveLength(123);
+    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(123);
   });
 
   it("splits the allowlist from the mutations with no overlap", () => {
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(48);
-    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(73);
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(121);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(49);
+    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(74);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(123);
     for (const method of SAP_ADE_READ_ONLY_RPC_METHODS) {
       expect(SAP_ADE_OPERATE_RPC_METHODS.has(method)).toBe(false);
       expect(isSapAdeRpcMethod(method)).toBe(true);
@@ -75,6 +75,8 @@ describe("SAP ADE RPC policy", () => {
     expect(classifySapAdeRpc("sap.publications.objectDiff")).toBe("operate");
     expect(classifySapAdeRpc("sap.projectSettings.get")).toBe("read-only");
     expect(classifySapAdeRpc("sap.projectSettings.set")).toBe("operate");
+    expect(classifySapAdeRpc("sap.uiContext.get")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.uiContext.set")).toBe("operate");
   });
 
   it("classifies audit, dry-run, and envPolicy RPCs cleanly", () => {
@@ -157,6 +159,8 @@ describe("SAP ADE RPC policy", () => {
         "sap.custom.mutate",
         "sap.projectSettings.get",
         "sap.projectSettings.set",
+        "sap.uiContext.get",
+        "sap.uiContext.set",
       ]),
     );
   });
@@ -165,6 +169,8 @@ describe("SAP ADE RPC policy", () => {
     expect(SAP_ADE_HOST_OWNED_RPC_MANIFEST).toEqual([
       { method: "sap.projectSettings.get", access: "read-only", stateful: false },
       { method: "sap.projectSettings.set", access: "operate", stateful: false },
+      { method: "sap.uiContext.get", access: "read-only", stateful: false },
+      { method: "sap.uiContext.set", access: "operate", stateful: false },
     ]);
 
     const withDefaults = createDynamicSapAdeRpcPolicy([

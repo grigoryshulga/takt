@@ -8,8 +8,13 @@ import {
   useSyncExternalStore,
   type KeyboardEvent,
 } from "react";
-import { formatApprovalChatMessage, type ApprovalChatStatus } from "../core/chatBridge";
+import type { ApprovalChatStatus } from "../core/chatBridge";
 import type { SapDiffPaneProps } from "../core/laneContracts";
+import {
+  dispatchSapAgentActionViaNav,
+  normalizeSapLandscapeEnv,
+  type SapAgentActionEvent,
+} from "../core/sapAgentBridge";
 import {
   batchStepAfter,
   normalizeDiffEnvironmentTone,
@@ -324,7 +329,6 @@ function DiffWorkspace({
   const narrow = useSyncExternalStore(subscribeNarrow, getNarrowSnapshot, () => false);
   const effectiveLayout = narrow ? "unified" : layout;
   const slice = useSapStore((state) => selectWorkspaceSlice(state, workspaceId));
-  const autoNotifyChat = useSapStore((state) => state.autoNotifyChat);
   const approvalId = parsed.approval?.id;
 
   const title =
@@ -350,8 +354,20 @@ function DiffWorkspace({
     return match?.entry.object ?? null;
   }, [parsed.files, primaryTarget]);
 
-  const buildChatStatusMessage = useCallback(
-    (status: ApprovalChatStatus): string => {
+  const diffEnvironment = useMemo(
+    () => normalizeSapLandscapeEnv(parsed.approval?.environmentTone, slice?.workspace?.profile),
+    [parsed.approval?.environmentTone, slice?.workspace?.profile],
+  );
+
+  const buildDecisionActionEvent = useCallback(
+    (
+      status: ApprovalChatStatus,
+      opts?: {
+        readonly explicit?: boolean | undefined;
+        readonly detail?: string | undefined;
+        readonly attachedComments?: readonly SapDiffCommentDraft[] | undefined;
+      },
+    ): SapAgentActionEvent => {
       const approval = parsed.approval;
       const diffKind =
         approval?.kind === "operation"
@@ -361,16 +377,34 @@ function DiffWorkspace({
             : approval?.kind === "source"
               ? "publish"
               : undefined;
-      return formatApprovalChatMessage({
-        status,
+      if (status === "rejected") {
+        return {
+          kind: "batch_rejected",
+          proposalId: approval?.id,
+          title,
+          target: primaryTarget,
+          transport: approval?.transport,
+          diffKind,
+          ...(opts?.detail ? { reason: opts.detail } : {}),
+          ...(opts?.attachedComments?.length ? { comments: opts.attachedComments } : {}),
+          environment: diffEnvironment,
+          ...(opts?.explicit ? { explicit: true } : {}),
+        };
+      }
+      return {
+        kind: "batch_confirmed",
+        state: status === "partial_stopped" ? "partial_stopped" : "confirmed",
+        proposalId: approval?.id,
         title,
         target: primaryTarget,
         transport: approval?.transport,
-        proposalId: approval?.id,
         diffKind,
-      });
+        ...(opts?.detail ? { detail: opts.detail } : {}),
+        environment: diffEnvironment,
+        ...(opts?.explicit ? { explicit: true } : {}),
+      };
     },
-    [parsed.approval, primaryTarget, title],
+    [diffEnvironment, parsed.approval, primaryTarget, title],
   );
 
   const handleDecisionSettled = useCallback(async () => {
@@ -385,17 +419,63 @@ function DiffWorkspace({
     client,
     nav,
     onDecisionSettled: handleDecisionSettled,
-    onDecisionOutcome: ({ action, state }) => {
-      if (useSapStore.getState().autoNotifyChat) {
-        const chatStatus: ApprovalChatStatus =
-          state === "partial_stopped"
-            ? "partial_stopped"
-            : action === "reject" || state === "dismissed" || state === "rejected"
-              ? "rejected"
-              : "confirmed";
-        nav.insertChatReference(buildChatStatusMessage(chatStatus));
-        setAgentNotified(true);
+    onDecisionError: ({ action, message: errorMessage, errorCode }) => {
+      if (action !== "approve") return;
+      const detailLine = errorCode ? `[${errorCode}] ${errorMessage}` : errorMessage;
+      const isSyntax = errorCode?.includes("SYNTAX") || /синтаксис|syntax/i.test(errorMessage);
+      const approval = parsed.approval;
+      const diffKind =
+        approval?.kind === "operation"
+          ? "operation"
+          : approval?.kind === "method"
+            ? "review"
+            : approval?.kind === "source"
+              ? "publish"
+              : undefined;
+      void dispatchSapAgentActionViaNav(
+        nav,
+        {
+          kind: "batch_confirmed",
+          state: "partial_stopped",
+          proposalId: approval?.id,
+          title,
+          target: primaryTarget,
+          transport: approval?.transport,
+          diffKind,
+          ...(isSyntax ? { syntaxErrors: [detailLine] } : { activationErrors: [detailLine] }),
+          environment: diffEnvironment,
+        },
+        useSapStore.getState().agentDeliveryMode,
+      );
+    },
+    onDecisionOutcome: ({ action, state, message: outcomeMessage }) => {
+      const chatStatus: ApprovalChatStatus =
+        state === "partial_stopped"
+          ? "partial_stopped"
+          : action === "reject" || state === "dismissed" || state === "rejected"
+            ? "rejected"
+            : "confirmed";
+      const attachedComments =
+        chatStatus === "rejected" && comments.length > 0 ? comments : undefined;
+      const event = buildDecisionActionEvent(chatStatus, {
+        detail: chatStatus === "partial_stopped" ? outcomeMessage : undefined,
+        attachedComments,
+      });
+      if (attachedComments) {
+        setComments([]);
+        setActiveDraftAnchor(null);
       }
+      void dispatchSapAgentActionViaNav(nav, event, useSapStore.getState().agentDeliveryMode).then(
+        (outcome) => {
+          if (
+            outcome.status === "sent" ||
+            outcome.status === "drafted" ||
+            outcome.status === "fallback_draft"
+          ) {
+            setAgentNotified(true);
+          }
+        },
+      );
       if (shouldAutoCloseDiffAfterDecision(state)) {
         if (onBack) {
           onBack();
@@ -647,16 +727,28 @@ function DiffWorkspace({
     if (sendingComments || comments.length === 0) return;
     const markdown = buildCommentsMarkdown();
     if (!markdown) return;
-    if (!nav.sendChatMessage) {
-      nav.insertChatReference(markdown);
-      setComments([]);
-      setActiveDraftAnchor(null);
-      return;
-    }
     setSendingComments(true);
     try {
-      const sent = await Promise.resolve(nav.sendChatMessage(markdown));
-      if (sent) {
+      const outcome = await dispatchSapAgentActionViaNav(
+        nav,
+        {
+          kind: "diff_comments",
+          proposalId: parsed.approval?.id,
+          title,
+          target: primaryTarget,
+          transport: parsed.approval?.transport,
+          comments,
+          markdown,
+          environment: diffEnvironment,
+          explicit: true,
+        },
+        useSapStore.getState().agentDeliveryMode,
+      );
+      if (
+        outcome.status === "sent" ||
+        outcome.status === "drafted" ||
+        outcome.status === "fallback_draft"
+      ) {
         setComments([]);
         setActiveDraftAnchor(null);
       }
@@ -681,8 +773,15 @@ function DiffWorkspace({
         : provenance.decisionAction === "reject"
           ? "rejected"
           : "confirmed";
-    nav.insertChatReference(buildChatStatusMessage(status));
-    setAgentNotified(true);
+    void dispatchSapAgentActionViaNav(
+      nav,
+      buildDecisionActionEvent(status, { explicit: true }),
+      useSapStore.getState().agentDeliveryMode,
+    ).then((outcome) => {
+      if (outcome.status !== "empty") {
+        setAgentNotified(true);
+      }
+    });
   };
 
   const handleReconcile = async () => {
@@ -1138,7 +1237,6 @@ function DiffWorkspace({
         <SapDiffApprovalBar
           agentNotified={agentNotified}
           approval={parsed.approval}
-          autoNotifyChat={autoNotifyChat}
           busy={provenance.busy}
           decisionAction={provenance.decisionAction}
           errorCode={provenance.errorCode}
@@ -1147,7 +1245,6 @@ function DiffWorkspace({
           nextApprovalBusy={postActionBusy === "next"}
           nextApprovalCount={nextApprovalCount}
           onApprove={provenance.approve}
-          onAutoNotifyChatChange={(enabled) => useSapStore.getState().setAutoNotifyChat(enabled)}
           onNextApproval={nextApprovalCount > 0 ? () => void handleNextApproval() : undefined}
           onNotifyAgent={handleNotifyAgent}
           onOpenPostDeploySource={
@@ -1183,7 +1280,19 @@ function DiffWorkspace({
         onResolve={() => void handleResolveReconciliation()}
         onResumeBatch={() => void handleResumeReconciliation()}
         onRetry={() => void handleReconcile()}
-        onSendToChat={(text) => nav.insertChatReference(text)}
+        onSendToChat={(text) => {
+          void dispatchSapAgentActionViaNav(
+            nav,
+            {
+              kind: "reconcile_report",
+              planId: reconciliationModal?.plan.id,
+              markdown: text,
+              environment: diffEnvironment,
+              explicit: true,
+            },
+            useSapStore.getState().agentDeliveryMode,
+          );
+        }}
         open={reconciliationModal !== null}
         plan={reconciliationModal?.plan ?? null}
         profile={modalProfile}

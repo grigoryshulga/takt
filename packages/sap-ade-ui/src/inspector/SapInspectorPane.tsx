@@ -1,7 +1,9 @@
 import { RefreshCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SapInspectorPaneProps } from "../core/laneContracts";
+import { dispatchSapAgentActionViaNav, normalizeSapLandscapeEnv } from "../core/sapAgentBridge";
 import type { SapApiClient } from "../core/sapApiClient";
+import { useSapStore } from "../core/sapStore";
 import type { SapRepositoryOpenSourceRequest, SapViewOpenSourceRequest } from "../core/sapRpcTypes";
 import {
   normalizeInspectorDocument,
@@ -392,7 +394,20 @@ function InspectorSession({
                 : undefined
             }
             onOpenSource={(target) => void openSource(target)}
-            onSendToChat={(text) => nav.insertChatReference(text)}
+            onSendToChat={(text) => {
+              void dispatchSapAgentActionViaNav(
+                nav,
+                {
+                  kind: "unit_fix",
+                  objectType,
+                  objectName,
+                  markdown: text,
+                  environment: normalizeSapLandscapeEnv(profile),
+                  explicit: true,
+                },
+                useSapStore.getState().agentDeliveryMode,
+              );
+            }}
             reloadToken={reloadToken}
             workspaceId={workspaceId}
           />

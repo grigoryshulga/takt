@@ -1,6 +1,8 @@
 import { RefreshCwIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SapLaneNavigation } from "../core/laneContracts";
+import { dispatchSapAgentActionViaNav, normalizeSapLandscapeEnv } from "../core/sapAgentBridge";
+import { useSapStore } from "../core/sapStore";
 import {
   confirmOperationTimeoutMs,
   loadDiffSnapshotPayload,
@@ -779,7 +781,19 @@ export function OperationsPlansTab({
         onResolve={dismissUnknown}
         onResumeBatch={resumeFromReconciliation}
         onRetry={inspectUnknown}
-        onSendToChat={(text) => nav.insertChatReference(text)}
+        onSendToChat={(text) => {
+          void dispatchSapAgentActionViaNav(
+            nav,
+            {
+              kind: "reconcile_report",
+              planId: selected?.id,
+              markdown: text,
+              environment: normalizeSapLandscapeEnv(profile),
+              explicit: true,
+            },
+            useSapStore.getState().agentDeliveryMode,
+          );
+        }}
         open={Boolean(reconciliationModalOpen && selected && boundReview)}
         plan={selected}
         profile={profile}

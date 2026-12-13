@@ -3,6 +3,11 @@ import { CheckIcon, MessageSquareShareIcon, RefreshCwIcon, XIcon } from "lucide-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatApprovalChatMessage, type ApprovalChatStatus } from "../core/chatBridge";
 import {
+  dispatchSapAgentActionViaNav,
+  normalizeSapLandscapeEnv,
+  type SapAgentActionEvent,
+} from "../core/sapAgentBridge";
+import {
   confirmOperationTimeoutMs,
   loadDiffSnapshotPayload,
   type SapApiClient,
@@ -29,7 +34,6 @@ import {
 import { selectWorkspaceSlice, useSapStore, type SapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
-import { SapCheckbox } from "../core/ui/SapCheckbox";
 import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapInput, SapSearchInput } from "../core/ui/SapInput";
@@ -99,6 +103,7 @@ interface ConfirmedReceipt {
   readonly title: string;
   readonly detail?: string | undefined;
   readonly chatMessage: string;
+  readonly actionEvent: SapAgentActionEvent;
   readonly notified?: boolean | undefined;
 }
 
@@ -206,7 +211,6 @@ export function WorktreeApprovalsTab({
   const [confirmTarget, setConfirmTarget] = useState<ConfirmTarget>(null);
   const [receipts, setReceipts] = useState<readonly ConfirmedReceipt[]>([]);
   const [sentReceiptIds, setSentReceiptIds] = useState<ReadonlySet<string>>(() => new Set());
-  const autoNotifyChat = useSapStore((state) => state.autoNotifyChat);
   const settledApprovalIds = useSapStore(
     (state) => selectWorkspaceSlice(state, workspaceId)?.settledApprovalIds,
   );
@@ -458,22 +462,33 @@ export function WorktreeApprovalsTab({
   };
 
   const pushReceipt = (receipt: ConfirmedReceipt) => {
-    const shouldAutoNotify = useSapStore.getState().autoNotifyChat;
-    if (shouldAutoNotify && receipt.chatMessage) {
-      nav.insertChatReference(receipt.chatMessage);
-    }
-    const entry: ConfirmedReceipt = shouldAutoNotify ? { ...receipt, notified: true } : receipt;
+    const deliveryMode = useSapStore.getState().agentDeliveryMode;
     setReceipts((current) =>
-      [entry, ...current.filter((item) => item.id !== entry.id)].slice(0, 4),
+      [receipt, ...current.filter((item) => item.id !== receipt.id)].slice(0, 4),
     );
-    if (shouldAutoNotify) {
-      setSentReceiptIds((current) => new Set([...current, entry.id]));
-    }
+    void dispatchSapAgentActionViaNav(nav, receipt.actionEvent, deliveryMode).then((outcome) => {
+      if (
+        !mounted.current ||
+        (outcome.status !== "sent" &&
+          outcome.status !== "drafted" &&
+          outcome.status !== "fallback_draft")
+      ) {
+        return;
+      }
+      setSentReceiptIds((current) => new Set([...current, receipt.id]));
+    });
   };
 
   const notifyReceiptToChat = (receipt: ConfirmedReceipt) => {
-    nav.insertChatReference(receipt.chatMessage);
-    setSentReceiptIds((current) => new Set([...current, receipt.id]));
+    const deliveryMode = useSapStore.getState().agentDeliveryMode;
+    void dispatchSapAgentActionViaNav(
+      nav,
+      { ...receipt.actionEvent, eventKey: undefined, explicit: true },
+      deliveryMode,
+    ).then((outcome) => {
+      if (!mounted.current || outcome.status === "empty") return;
+      setSentReceiptIds((current) => new Set([...current, receipt.id]));
+    });
   };
 
   const dismissReceipt = (id: string) => {
@@ -750,6 +765,18 @@ export function WorktreeApprovalsTab({
             (result.kind === "batch"
               ? `Пакетная загрузка (${plan.steps?.length ?? 0})`
               : plan.name);
+          const environment = normalizeSapLandscapeEnv(workspace.profile);
+          const actionEvent: SapAgentActionEvent = {
+            kind: "batch_confirmed",
+            state: "confirmed",
+            proposalId: plan.id,
+            title,
+            target: target.type && target.name ? target : undefined,
+            transport,
+            createdTransport: result.createdTransport,
+            diffKind: "operation",
+            environment,
+          };
           pushReceipt({
             id: plan.id,
             status: "confirmed",
@@ -763,10 +790,49 @@ export function WorktreeApprovalsTab({
               proposalId: plan.id,
               diffKind: "operation",
             }),
+            actionEvent,
           });
           return undefined;
         }
         if (result.state === "partial_stopped") {
+          const summary = proposalSummary(plan);
+          const transport =
+            result.createdTransport ??
+            batchTransport(result) ??
+            (operationTransport(result) || batchTransport(plan) || operationTransport(plan));
+          const target = operationTarget(plan);
+          const title = summary.title ?? plan.name;
+          const environment = normalizeSapLandscapeEnv(workspace.profile);
+          const stopDetail = result.createdTransport
+            ? `Загрузка остановлена перед ошибкой. Запрос ${result.createdTransport} уже создан.`
+            : "Загрузка остановлена перед ошибкой.";
+          pushReceipt({
+            id: `partial:${plan.id}`,
+            status: "partial_stopped",
+            title,
+            ...(transport ? { detail: transport } : {}),
+            chatMessage: formatApprovalChatMessage({
+              status: "partial_stopped",
+              title,
+              target: target.type && target.name ? target : undefined,
+              transport,
+              proposalId: plan.id,
+              diffKind: "operation",
+              detail: stopDetail,
+            }),
+            actionEvent: {
+              kind: "batch_confirmed",
+              state: "partial_stopped",
+              proposalId: plan.id,
+              title,
+              target: target.type && target.name ? target : undefined,
+              transport,
+              createdTransport: result.createdTransport,
+              diffKind: "operation",
+              detail: stopDetail,
+              environment,
+            },
+          });
           return result.createdTransport
             ? `Загрузка остановлена перед ошибкой. Запрос ${result.createdTransport} уже создан. Повторите с упавшего шага.`
             : "Загрузка остановлена перед ошибкой. Повторите с упавшего шага.";
@@ -814,6 +880,7 @@ export function WorktreeApprovalsTab({
       const target = operationTarget(plan);
       const transport = operationTransport(plan);
       const title = summary.title ?? plan.name;
+      const environment = normalizeSapLandscapeEnv(workspace.profile);
       pushReceipt({
         id: `dismiss:${plan.id}`,
         status: "rejected",
@@ -827,6 +894,15 @@ export function WorktreeApprovalsTab({
           proposalId: plan.id,
           diffKind: "operation",
         }),
+        actionEvent: {
+          kind: "batch_rejected",
+          proposalId: plan.id,
+          title,
+          target: target.type && target.name ? target : undefined,
+          transport,
+          diffKind: "operation",
+          environment,
+        },
       });
       return "План отклонён.";
     });
@@ -969,6 +1045,7 @@ export function WorktreeApprovalsTab({
       const target = operationTarget(plan);
       const transport = operationTransport(plan);
       const title = summary.title ?? plan.name;
+      const environment = normalizeSapLandscapeEnv(workspace.profile);
       pushReceipt({
         id: `reconciled:${plan.id}`,
         status: "reconciled",
@@ -982,6 +1059,14 @@ export function WorktreeApprovalsTab({
           proposalId: plan.id,
           diffKind: "operation",
         }),
+        actionEvent: {
+          kind: "reconcile_report",
+          planId: plan.id,
+          title,
+          target: target.type && target.name ? target : undefined,
+          transport,
+          environment,
+        },
       });
       return "Сверка завершена.";
     });
@@ -1010,6 +1095,7 @@ export function WorktreeApprovalsTab({
             : "Предложение агента";
       const target = matched?.kind === "review" ? matched.target : undefined;
       const transport = matched?.kind === "review" ? matched.transport : undefined;
+      const environment = normalizeSapLandscapeEnv(workspace.profile);
       pushReceipt({
         id: `dismiss:${id}`,
         status: "rejected",
@@ -1023,6 +1109,15 @@ export function WorktreeApprovalsTab({
           proposalId: kind === "review" ? id : undefined,
           diffKind: kind === "review" ? "review" : undefined,
         }),
+        actionEvent: {
+          kind: "batch_rejected",
+          proposalId: kind === "review" ? id : undefined,
+          title,
+          target,
+          transport,
+          diffKind: kind === "review" ? "review" : undefined,
+          environment,
+        },
       });
       return "Предложение агента отклонено.";
     });
@@ -1042,6 +1137,7 @@ export function WorktreeApprovalsTab({
           await nav.refreshShellMetrics();
           await data.refreshTransports();
           await load();
+          const environment = normalizeSapLandscapeEnv(workspace.profile);
           pushReceipt({
             id,
             status: "transport_bound",
@@ -1053,6 +1149,13 @@ export function WorktreeApprovalsTab({
               transport: result.number,
               detail: text,
             }),
+            actionEvent: {
+              kind: "transport_bound",
+              transport: result.number ?? "",
+              title: result.number ? `Запрос ${result.number}` : "Запрос Workbench",
+              detail: text,
+              environment,
+            },
           });
           return undefined;
         } finally {
@@ -1070,6 +1173,7 @@ export function WorktreeApprovalsTab({
       if (!isCurrent()) return;
       await nav.refreshShellMetrics();
       await data.refreshTransports();
+      const environment = normalizeSapLandscapeEnv(workspace.profile);
       pushReceipt({
         id: `bind:${number}`,
         status: "transport_bound",
@@ -1081,6 +1185,13 @@ export function WorktreeApprovalsTab({
           transport: number,
           detail: workspace.transportCreation?.text,
         }),
+        actionEvent: {
+          kind: "transport_bound",
+          transport: number,
+          title: `Запрос ${number}`,
+          detail: workspace.transportCreation?.text,
+          environment,
+        },
       });
       return `Запрос ${number} привязан.`;
     });
@@ -1218,6 +1329,7 @@ export function WorktreeApprovalsTab({
             (request): request is AgentReview => request.id === id && request.kind === "review",
           );
           const title = review?.title?.trim() || "Изменение метода";
+          const environment = normalizeSapLandscapeEnv(workspace.profile);
           pushReceipt({
             id,
             status: "confirmed",
@@ -1231,6 +1343,16 @@ export function WorktreeApprovalsTab({
               proposalId: id,
               diffKind: "review",
             }),
+            actionEvent: {
+              kind: "batch_confirmed",
+              state: "confirmed",
+              proposalId: id,
+              title,
+              target: review?.target,
+              transport: review?.transport,
+              diffKind: "review",
+              environment,
+            },
           });
           return undefined;
         } finally {
@@ -1416,12 +1538,6 @@ export function WorktreeApprovalsTab({
       </div>
     );
   }
-
-  const showAutoNotifyFooter =
-    receipts.length > 0 ||
-    visible.length > 0 ||
-    Boolean(transportProposal) ||
-    Boolean(reviewProposal);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -1863,7 +1979,18 @@ export function WorktreeApprovalsTab({
           onRetry={() => {
             if (reconciliationPlan) void inspectPlan(reconciliationPlan);
           }}
-          onSendToChat={(text) => nav.insertChatReference(text)}
+          onSendToChat={(text) => {
+            void dispatchSapAgentActionViaNav(
+              nav,
+              {
+                kind: "reconcile_report",
+                planId: reconciliationPlan?.id,
+                markdown: text,
+                explicit: true,
+              },
+              useSapStore.getState().agentDeliveryMode,
+            );
+          }}
           open={Boolean(reconciliationPlan && reconciliationInspection)}
           plan={reconciliationPlan}
           profile={
@@ -1904,19 +2031,6 @@ export function WorktreeApprovalsTab({
           tone="danger"
         />
       </div>
-      {showAutoNotifyFooter ? (
-        <div
-          className="flex shrink-0 items-center justify-between gap-2 border-border/60 border-t bg-muted/20 px-3 py-2"
-          data-slot="sap-approvals-footer"
-        >
-          <SapCheckbox
-            checked={autoNotifyChat}
-            className="text-2xs text-muted-foreground"
-            label="Авто-сообщать агенту в чат"
-            onCheckedChange={(checked) => useSapStore.getState().setAutoNotifyChat(checked)}
-          />
-        </div>
-      ) : null}
     </div>
   );
 }

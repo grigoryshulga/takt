@@ -1077,4 +1077,82 @@ describe("SAP ADE RPC envelopes & projectSettings", () => {
       },
     });
   });
+
+  it("syncs silent sap.uiContext.{set,get} and enriches sap_task_context MCP responses", async () => {
+    const projectRoot = makeRoot();
+    const operateHost = makeHost({ authenticated: true, canOperate: true, projectRoot });
+    const built = makeHandler({ enabled: true, host: operateHost });
+    await built.ready();
+    const bridge = getActiveSapAdeMcpBridge();
+    expect(bridge).toBeDefined();
+
+    const setRes = await built.handler(
+      rpcRequest("sap.uiContext.set", {
+        params: {
+          workspaceId: projectRoot,
+          threadId: "thread-ctx-1",
+          environment: "QAS",
+          transport: "DEVK900321",
+          activeSurface: "view",
+          activeTable: { tableName: "MARA", mode: "data", where: "MTART = 'FERT'" },
+        },
+      }),
+    );
+    expect(setRes.status).toBe(200);
+    expect(await setRes.json()).toMatchObject({
+      ok: true,
+      data: { ok: true },
+    });
+
+    const getRes = await built.handler(
+      rpcRequest("sap.uiContext.get", {
+        params: { workspaceId: projectRoot, threadId: "thread-ctx-1" },
+      }),
+    );
+    expect(getRes.status).toBe(200);
+    const getBody = (await getRes.json()) as {
+      readonly ok: boolean;
+      readonly data: { readonly uiContext: Record<string, unknown> | null };
+    };
+    expect(getBody.ok).toBe(true);
+    expect(getBody.data.uiContext).toMatchObject({
+      threadId: "thread-ctx-1",
+      environment: "TEST",
+      transport: "DEVK900321",
+      activeSurface: "view",
+      activeTable: { tableName: "MARA", mode: "data", where: "MTART = 'FERT'" },
+    });
+
+    const mcpRes = await built.handler(
+      new Request("http://localhost/mcp/sap-ade", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${bridge!.token}`,
+          "x-sap-ade-worktree-root": projectRoot,
+          "x-sap-ade-thread-id": "thread-ctx-1",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 9,
+          method: "tools/call",
+          params: { name: "sap_task_context", arguments: {} },
+        }),
+      }),
+    );
+    expect(mcpRes.status).toBe(200);
+    const mcpBody = (await mcpRes.json()) as {
+      readonly result: {
+        readonly content: ReadonlyArray<{ readonly type: string; readonly text: string }>;
+        readonly structuredContent?: Record<string, unknown>;
+      };
+    };
+    const parsedText = JSON.parse(mcpBody.result.content[0]!.text) as Record<string, unknown>;
+    expect(parsedText.uiContext).toMatchObject({
+      threadId: "thread-ctx-1",
+      environment: "TEST",
+      transport: "DEVK900321",
+      activeTable: { tableName: "MARA" },
+    });
+  });
 });

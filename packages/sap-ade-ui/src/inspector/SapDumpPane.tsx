@@ -12,8 +12,10 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import { objectTypeCode, type TargetProfile } from "../core/models";
+import { dispatchSapAgentActionViaNav, normalizeSapLandscapeEnv } from "../core/sapAgentBridge";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import type { SapDumpDetailResult, SapDumpStackFrame } from "../core/sapRpcTypes";
+import { useSapStore } from "../core/sapStore";
 import { formatSapTimeColon, normalizeSapDateKey } from "../core/sapViews";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
@@ -281,13 +283,32 @@ export function SapDumpPane({
 
   const handleSendToAgent = async () => {
     if (!agentMarkdown || sendingToAgent) return;
-    if (!nav.sendChatMessage) {
-      nav.insertChatReference(agentMarkdown);
-      return;
-    }
     setSendingToAgent(true);
     try {
-      await Promise.resolve(nav.sendChatMessage(agentMarkdown));
+      await dispatchSapAgentActionViaNav(
+        nav,
+        {
+          kind: "st22_analyze",
+          ...(detail
+            ? {
+                dump: {
+                  date: detail.date,
+                  time: detail.time,
+                  user: detail.user,
+                  runtimeError: detail.runtimeError,
+                  exception: detail.exception,
+                  program: detail.program,
+                  objectType: detail.objectType,
+                  objectName: detail.objectName,
+                },
+              }
+            : {}),
+          markdown: agentMarkdown,
+          environment: normalizeSapLandscapeEnv(effectiveProfile),
+          explicit: true,
+        },
+        useSapStore.getState().agentDeliveryMode,
+      );
     } finally {
       setSendingToAgent(false);
     }
