@@ -79,8 +79,30 @@ jobs:
           pnpm --filter @sap-ade/t3-adapter test
           pnpm --filter @sap-ade/ui test
 
+  free-artifact-storage:
+    name: Free artifact storage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+    steps:
+      - name: Delete release artifacts older than 24 hours
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cutoff="$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+          deleted=0
+          while IFS= read -r id; do
+            [ -z "$id" ] && continue
+            if gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}" >/dev/null 2>&1; then
+              deleted=$((deleted+1))
+            fi
+          done < <(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" --jq ".artifacts[] | select(.created_at < \"${cutoff}\") | .id")
+          echo "Deleted ${deleted} old artifact(s); cutoff ${cutoff}."
+
   build-desktop:
     name: Build ${{ matrix.label }}
+    needs: [free-artifact-storage]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
@@ -213,6 +235,7 @@ jobs:
 
   build-macos:
     name: Build macOS arm64 (optional)
+    needs: [free-artifact-storage]
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.include_macos }}
     runs-on: macos-26
     timeout-minutes: 45
