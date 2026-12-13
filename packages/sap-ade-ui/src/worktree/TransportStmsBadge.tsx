@@ -11,6 +11,8 @@ import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import type {
   SapTransportImportHistoryResult,
   SapTransportImportSystem,
+  SapTransportStmsStage,
+  SapTransportStmsState,
 } from "../core/sapRpcTypes";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
@@ -84,6 +86,247 @@ export function isStmsUnsupportedError(cause: unknown): boolean {
 }
 
 export type StmsVisualTone = "ok" | "warning" | "error" | "pending";
+
+export type CanonicalStmsDisplayEnv = "DEV" | "TEST" | "PROD";
+
+export const CANONICAL_STMS_ROUTE_ENVS: readonly CanonicalStmsDisplayEnv[] = [
+  "DEV",
+  "TEST",
+  "PROD",
+];
+
+export interface CanonicalStmsRouteBadge {
+  readonly env: CanonicalStmsDisplayEnv;
+  readonly label: CanonicalStmsDisplayEnv;
+  readonly state: SapTransportStmsState;
+  readonly tone: StmsVisualTone;
+  readonly rc: number | null;
+  readonly importedAt: string | null;
+  readonly system: string;
+  readonly available: boolean;
+  readonly capabilityBlocked: boolean;
+  readonly note?: string | undefined;
+  readonly tooltip: string;
+}
+
+export function normalizeStmsDisplayEnv(raw: string | null | undefined): CanonicalStmsDisplayEnv {
+  const upper = String(raw ?? "")
+    .trim()
+    .toUpperCase();
+  if (upper === "PRD" || upper === "PROD" || upper.includes("PROD") || /\bPRD\b/.test(upper)) {
+    return "PROD";
+  }
+  if (
+    upper === "TEST" ||
+    upper === "TST" ||
+    upper === "QA" ||
+    upper === "QAS" ||
+    upper.includes("TEST") ||
+    /\b(?:QAS|TST|QA)\b/.test(upper)
+  ) {
+    return "TEST";
+  }
+  return "DEV";
+}
+
+export function formatCanonicalStmsStageTooltip(stage: {
+  readonly env: CanonicalStmsDisplayEnv;
+  readonly state: SapTransportStmsState;
+  readonly rc: number | null;
+  readonly importedAt: string | null;
+  readonly system: string;
+  readonly capabilityBlocked: boolean;
+  readonly note?: string | undefined;
+}): string {
+  const parts: string[] = [stage.env];
+  const sys = stage.system.trim().toUpperCase();
+  if (sys && sys !== stage.env && sys !== "QAS") {
+    parts.push(sys);
+  }
+  if (stage.capabilityBlocked) {
+    parts.push(stage.note?.trim() || "STMS недоступен по настройкам профиля");
+    return parts.join(" · ");
+  }
+  if (typeof stage.rc === "number" && Number.isFinite(stage.rc)) {
+    parts.push(`RC ${stage.rc}`);
+  } else if (stage.state === "ok") {
+    parts.push("Выполнен");
+  } else if (stage.state === "warning") {
+    parts.push("Предупреждение");
+  } else if (stage.state === "error") {
+    parts.push("Ошибка импорта");
+  } else {
+    parts.push("Ожидает импорта");
+  }
+  const formattedTime = formatStmsTimestamp(stage.importedAt);
+  if (formattedTime) {
+    parts.push(formattedTime);
+  }
+  if (stage.note?.trim()) {
+    parts.push(stage.note.trim());
+  }
+  return parts.join(" · ");
+}
+
+export function buildCanonicalStmsRoute(input: {
+  readonly route?: readonly SapTransportStmsStage[] | null | undefined;
+  readonly importHistory?: SapTransportImportHistoryResult | null | undefined;
+  readonly status?: string | undefined;
+}): readonly CanonicalStmsRouteBadge[] {
+  const byEnv = new Map<
+    CanonicalStmsDisplayEnv,
+    {
+      readonly state: SapTransportStmsState;
+      readonly rc: number | null;
+      readonly importedAt: string | null;
+      readonly system: string;
+      readonly available: boolean;
+      readonly capabilityBlocked: boolean;
+      readonly note?: string | undefined;
+    }
+  >();
+
+  if (Array.isArray(input.route) && input.route.length > 0) {
+    for (const raw of input.route) {
+      if (!raw || typeof raw !== "object") continue;
+      const env = normalizeStmsDisplayEnv(raw.env);
+      if (byEnv.has(env)) continue;
+      const state: SapTransportStmsState = raw.capabilityBlocked
+        ? "pending"
+        : raw.state === "ok" ||
+            raw.state === "warning" ||
+            raw.state === "error" ||
+            raw.state === "pending"
+          ? raw.state
+          : "pending";
+      const note = typeof raw.note === "string" && raw.note.trim() ? raw.note.trim() : undefined;
+      byEnv.set(env, {
+        state,
+        rc: typeof raw.rc === "number" && Number.isFinite(raw.rc) ? raw.rc : null,
+        importedAt:
+          typeof raw.importedAt === "string" && raw.importedAt.trim()
+            ? raw.importedAt.trim()
+            : null,
+        system: typeof raw.system === "string" ? raw.system.trim().toUpperCase() : "",
+        available: Boolean(raw.available),
+        capabilityBlocked: Boolean(raw.capabilityBlocked),
+        ...(note ? { note } : {}),
+      });
+    }
+  } else if (
+    input.importHistory?.available &&
+    !input.importHistory.local &&
+    Array.isArray(input.importHistory.systems)
+  ) {
+    for (const sys of input.importHistory.systems) {
+      if (!sys) continue;
+      const env = normalizeStmsDisplayEnv(sys.role || sys.system);
+      if (byEnv.has(env)) continue;
+      const tone = resolveStmsSystemTone(sys);
+      byEnv.set(env, {
+        state: tone,
+        rc: typeof sys.maxRc === "number" && Number.isFinite(sys.maxRc) ? sys.maxRc : null,
+        importedAt: sys.lastImportedAt ?? null,
+        system: sys.system.trim().toUpperCase(),
+        available: true,
+        capabilityBlocked: false,
+      });
+    }
+  }
+
+  // In DEV, an existing CTS request has at least DEV present even before STMS export if route is absent.
+  if (!byEnv.has("DEV") && input.status) {
+    const released =
+      input.status.trim().toUpperCase() === "R" || input.status.trim().toUpperCase() === "RELEASED";
+    byEnv.set("DEV", {
+      state: "ok",
+      rc: released ? 0 : null,
+      importedAt: null,
+      system: "DEV",
+      available: true,
+      capabilityBlocked: false,
+    });
+  }
+
+  return CANONICAL_STMS_ROUTE_ENVS.map((env) => {
+    const matched = byEnv.get(env);
+    const state: SapTransportStmsState = matched?.state ?? "pending";
+    const stage = {
+      env,
+      state,
+      rc: matched?.rc ?? null,
+      importedAt: matched?.importedAt ?? null,
+      system: matched?.system ?? "",
+      available: matched?.available ?? false,
+      capabilityBlocked: matched?.capabilityBlocked ?? false,
+      ...(matched?.note ? { note: matched.note } : {}),
+    };
+    return {
+      env,
+      label: env,
+      state,
+      tone: state,
+      rc: stage.rc,
+      importedAt: stage.importedAt,
+      system: stage.system,
+      available: stage.available,
+      capabilityBlocked: stage.capabilityBlocked,
+      ...(stage.note ? { note: stage.note } : {}),
+      tooltip: formatCanonicalStmsStageTooltip(stage),
+    };
+  });
+}
+
+export interface TransportStmsRouteBadgesProps {
+  readonly route?: readonly SapTransportStmsStage[] | null | undefined;
+  readonly importHistory?: SapTransportImportHistoryResult | null | undefined;
+  readonly status?: string | undefined;
+  readonly className?: string | undefined;
+}
+
+/**
+ * Canonical DEV -> TEST -> PROD route indicator.
+ * STRICT INVARIANT: pills render ONLY pure env labels (`DEV`, `TEST`, `PROD`) — status is encoded
+ * strictly via semantic color tokens, while RC / timestamps / capability notes stay in tooltips.
+ */
+export function TransportStmsRouteBadges({
+  route,
+  importHistory,
+  status,
+  className,
+}: TransportStmsRouteBadgesProps) {
+  const badges = buildCanonicalStmsRoute({ route, importHistory, status });
+
+  return (
+    <div
+      aria-label="Маршрут STMS: DEV → TEST → PROD"
+      className={cn("inline-flex shrink-0 items-center gap-1 font-mono text-3xs", className)}
+      data-slot="sap-stms-route"
+    >
+      {badges.map((badge, idx) => (
+        <Fragment key={badge.env}>
+          {idx > 0 ? (
+            <ArrowRightIcon aria-hidden className="size-2.5 shrink-0 text-muted-foreground/60" />
+          ) : null}
+          <SapTooltip label={badge.tooltip}>
+            <span
+              className={cn(
+                "inline-flex h-4.5 items-center rounded-sm border px-1.5 font-medium leading-none tracking-tight",
+                SYSTEM_PILL_CLASSES[badge.tone],
+              )}
+              data-slot="sap-stms-route-pill"
+              data-stms-blocked={badge.capabilityBlocked ? "true" : undefined}
+              data-stms-env={badge.env}
+              data-stms-tone={badge.tone}
+            >
+              <span className="sap-cap-trim">{badge.label}</span>
+            </span>
+          </SapTooltip>
+        </Fragment>
+      ))}
+    </div>
+  );
+}
 
 export function resolveStmsSystemTone(
   system: Pick<SapTransportImportSystem, "status" | "maxRc">,

@@ -110,10 +110,14 @@ export function normalizeSapLandscapeEnv(
 }
 
 export interface SapAtcFindingSummary {
+  readonly priority?: "P1" | "P2" | "P3" | undefined;
   readonly rule?: string | undefined;
   readonly message: string;
+  readonly objectType?: string | undefined;
+  readonly objectName?: string | undefined;
   readonly line?: number | undefined;
   readonly severity?: "error" | "warning" | "info" | undefined;
+  readonly sapUri?: string | undefined;
 }
 
 export interface SapDumpActionSummary {
@@ -201,6 +205,9 @@ export type SapAgentActionEvent =
       readonly kind: "atc_fix";
       readonly objectType: string;
       readonly objectName: string;
+      readonly trkorr?: string | undefined;
+      readonly packageName?: string | undefined;
+      readonly variant?: string | undefined;
       readonly findings: readonly SapAtcFindingSummary[];
       readonly markdown?: string | undefined;
     })
@@ -314,22 +321,40 @@ export function formatWorktreeCollisionMessage(
 export function formatAtcFindingsChatMessage(input: {
   readonly objectType: string;
   readonly objectName: string;
+  readonly trkorr?: string | undefined;
+  readonly packageName?: string | undefined;
+  readonly variant?: string | undefined;
   readonly findings: readonly SapAtcFindingSummary[];
   readonly environment?: SapLandscapeEnv | undefined;
 }): string {
+  const trkorr = primaryTrkorr(input.trkorr);
+  const pkg = input.packageName?.trim().toUpperCase() ?? "";
   const code = objectTypeCode(input.objectType);
   const name = input.objectName.trim();
-  const objectLink = `[${code} ${name}](${formatSapObjectUri(code, name)})`;
+  const scopeLabel = trkorr
+    ? `[CTS ${trkorr}](${formatSapTransportUri(trkorr)})`
+    : pkg && !name
+      ? `[DEVC ${pkg}](${formatSapObjectUri("DEVC", pkg)})`
+      : `[${code} ${name}](${formatSapObjectUri(code, name)})`;
+  const variantSuffix = input.variant?.trim() ? ` (вариант ${input.variant.trim()})` : "";
   if (input.findings.length === 0) {
-    return `${envTag(input.environment)}ATC ${objectLink}: замечаний нет.`;
+    return `${envTag(input.environment)}ATC ${scopeLabel}${variantSuffix}: замечаний нет.`;
   }
   const lines: string[] = [
-    `${envTag(input.environment)}ATC ${objectLink}: найдено замечаний: ${input.findings.length}. Исправь:`,
+    `${envTag(input.environment)}ATC ${scopeLabel}${variantSuffix}: найдено замечаний: ${input.findings.length}. Исправь:`,
   ];
   for (const finding of input.findings.slice(0, 12)) {
-    const location = finding.line ? ` (строка ${finding.line})` : "";
+    const locationParts: string[] = [];
+    if (finding.objectName?.trim()) {
+      const fName = finding.objectName.trim().toUpperCase();
+      locationParts.push(finding.line ? `${fName}:${finding.line}` : fName);
+    } else if (finding.line) {
+      locationParts.push(`строка ${finding.line}`);
+    }
+    const location = locationParts.length > 0 ? ` (${locationParts.join(", ")})` : "";
+    const priorityPrefix = finding.priority ? `${finding.priority} ` : "";
     const rulePrefix = finding.rule?.trim() ? `[${finding.rule.trim()}] ` : "";
-    lines.push(`- ${rulePrefix}${finding.message.trim()}${location}`);
+    lines.push(`- ${priorityPrefix}${rulePrefix}${finding.message.trim()}${location}`);
   }
   if (input.findings.length > 12) {
     lines.push(`- …и ещё ${input.findings.length - 12}`);
@@ -442,6 +467,9 @@ export function formatSapAgentActionMessage(event: SapAgentActionEvent): string 
       return formatAtcFindingsChatMessage({
         objectType: event.objectType,
         objectName: event.objectName,
+        ...(event.trkorr ? { trkorr: event.trkorr } : {}),
+        ...(event.packageName ? { packageName: event.packageName } : {}),
+        ...(event.variant ? { variant: event.variant } : {}),
         findings: event.findings,
         environment: event.environment,
       });
@@ -602,7 +630,10 @@ export function deriveSapUiModelContext(input: {
   const workspace = slice?.workspace ?? null;
   const profile = workspace?.profile;
   const environment = normalizeSapLandscapeEnv(profile);
-  const primaryTransport = primaryTrkorr(workspace?.transports?.[0]);
+  const primaryTransport =
+    (activeViewDescriptor?.kind === "atc" && activeViewDescriptor.trkorr
+      ? primaryTrkorr(activeViewDescriptor.trkorr)
+      : "") || primaryTrkorr(workspace?.transports?.[0]);
 
   let activeSurface: SapUiModelContext["activeSurface"] = "worktree";
   let activeObject: SapUiModelContext["activeObject"];
@@ -650,6 +681,18 @@ export function deriveSapUiModelContext(input: {
         type: "FUNC",
         name: activeViewDescriptor.functionName.trim().toUpperCase(),
       };
+    } else if (activeViewDescriptor.kind === "atc") {
+      if (activeViewDescriptor.scopeKind === "object" && activeViewDescriptor.objectName) {
+        activeObject = {
+          type: objectTypeCode(activeViewDescriptor.objectType || "CLAS"),
+          name: activeViewDescriptor.objectName.trim().toUpperCase(),
+        };
+      } else if (activeViewDescriptor.scopeKind === "package" && activeViewDescriptor.packageName) {
+        activeObject = {
+          type: "DEVC",
+          name: activeViewDescriptor.packageName.trim().toUpperCase(),
+        };
+      }
     } else if (
       (activeViewDescriptor.kind === "class" ||
         activeViewDescriptor.kind === "whereUsed" ||

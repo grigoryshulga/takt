@@ -445,4 +445,218 @@ describe("createSapTransportTrackerBridge", () => {
     const detail = await bridge.getTransport({ scope: "erp-qas-100", key: "RD0K900011" });
     expect(detail?.importHistory?.systems[0]?.role).toBe("TEST");
   });
+
+  it("prefers sap.transports.search and sap.transports.inspect for foreign + own transports, preserving tasks, navigable objects, and STMS route", async () => {
+    const dir = makeTempDir();
+    const projectSettings = createSapAdeProjectSettingsStore({
+      filePath: NodePath.join(dir, "project-settings.json"),
+    });
+    const calls: Array<{ readonly method: string; readonly params: unknown }> = [];
+
+    const bridge = createSapTransportTrackerBridge({
+      goHost: {
+        rpcManifest: [
+          { method: "sap.transports.trackerScopes", access: "read-only" },
+          { method: "sap.transports.search", access: "read-only" },
+          { method: "sap.transports.inspect", access: "read-only" },
+        ],
+        settingsGetAll: async () => ({}),
+        rpcCall: async (method, params) => {
+          calls.push({ method, params });
+          if (method === "sap.transports.trackerScopes") {
+            return {
+              ok: true,
+              data: {
+                configured: true,
+                scopes: [
+                  {
+                    scope: "erp-dev",
+                    profileId: "prof-dev",
+                    system: "E01",
+                    client: "100",
+                    label: "ERP DEV",
+                    user: "DEVUSER",
+                    env: "DEV",
+                    writable: true,
+                  },
+                ],
+              },
+            };
+          }
+          if (method === "sap.transports.search") {
+            return {
+              ok: true,
+              data: {
+                viewer: "DEVUSER",
+                env: "DEV",
+                items: [
+                  {
+                    trkorr: "E01K900189",
+                    description: "LT-4812 Invoice tax rounding fix",
+                    owner: "TEAMDEV",
+                    status: "Modifiable",
+                    statusCode: "D",
+                    type: "workbench",
+                    requestType: "K",
+                    requestTypeLabel: "Workbench",
+                    targetSystem: "TEST",
+                    createdAt: "2026-10-10T08:00:00Z",
+                    changedAt: "2026-10-12T10:30:00Z",
+                    isOwn: false,
+                    hasOwnTask: false,
+                    taskCount: 1,
+                    objectCount: 3,
+                  },
+                ],
+                total: 1,
+                nextCursor: null,
+                truncated: false,
+              },
+            };
+          }
+          if (method === "sap.transports.inspect") {
+            return {
+              ok: true,
+              data: {
+                viewer: "DEVUSER",
+                env: "DEV",
+                writable: false,
+                trkorr: "E01K900189",
+                description: "LT-4812 Invoice tax rounding fix",
+                owner: "TEAMDEV",
+                status: "Modifiable",
+                statusCode: "D",
+                type: "workbench",
+                requestType: "K",
+                requestTypeLabel: "Workbench",
+                targetSystem: "TEST",
+                createdAt: "2026-10-10T08:00:00Z",
+                changedAt: "2026-10-12T10:30:00Z",
+                isOwn: false,
+                tasks: [
+                  {
+                    trkorr: "E01K900190",
+                    owner: "TEAMDEV",
+                    status: "Modifiable",
+                    statusCode: "D",
+                    description: "Tax rounding task",
+                    isOwn: false,
+                    objectCount: 1,
+                    objects: [
+                      {
+                        pgmid: "R3TR",
+                        objectType: "CLAS",
+                        objectName: "ZCL_ORDER_SERVICE",
+                        lockFlag: true,
+                        sapUri: "sap://object/CLAS/ZCL_ORDER_SERVICE",
+                        taskTrkorr: "E01K900190",
+                        description: "Order service",
+                        navigable: true,
+                      },
+                    ],
+                  },
+                ],
+                objects: [
+                  {
+                    pgmid: "R3TR",
+                    objectType: "CLAS",
+                    objectName: "ZCL_ORDER_SERVICE",
+                    lockFlag: true,
+                    sapUri: "sap://object/CLAS/ZCL_ORDER_SERVICE",
+                    taskTrkorr: "E01K900190",
+                    description: "Order service",
+                    navigable: true,
+                  },
+                ],
+                objectCount: 1,
+                objectsTruncated: false,
+                route: [
+                  {
+                    env: "DEV",
+                    state: "ok",
+                    rc: 0,
+                    importedAt: "2026-10-11T09:00:00Z",
+                    system: "E01",
+                    available: true,
+                    capabilityBlocked: false,
+                  },
+                  {
+                    env: "TEST",
+                    state: "warning",
+                    rc: 4,
+                    importedAt: "2026-10-12T10:15:00Z",
+                    system: "T01",
+                    available: true,
+                    capabilityBlocked: false,
+                  },
+                  {
+                    env: "PRD",
+                    state: "pending",
+                    rc: null,
+                    importedAt: null,
+                    system: "P01",
+                    available: false,
+                    capabilityBlocked: true,
+                    note: "STMS отключён в PROD",
+                  },
+                ],
+              },
+            };
+          }
+          return { ok: false, code: "not_found", error: `Unknown RPC: ${method}` };
+        },
+      },
+      projectSettings,
+      workspace: stubWorkspace([]),
+      host: stubHost(),
+      getRoleProfile: () => "full",
+      publish: () => undefined,
+    });
+
+    const list = await bridge.listTransports({
+      scope: "erp-dev",
+      state: "open",
+      involvement: "all",
+      query: "TEAMDEV",
+      sort: "updated",
+      limit: 20,
+    });
+    expect(list.items).toHaveLength(1);
+    expect(list.items[0]).toMatchObject({
+      key: "E01K900189",
+      owner: "TEAMDEV",
+      isOwn: false,
+      hasOwnTask: false,
+      status: "D",
+    });
+
+    const detail = await bridge.getTransport({ scope: "erp-dev", key: "E01K900189" });
+    expect(detail).toMatchObject({
+      key: "E01K900189",
+      owner: "TEAMDEV",
+      isOwn: false,
+      objectsTruncated: false,
+      tasks: [
+        expect.objectContaining({
+          number: "E01K900190",
+          owner: "TEAMDEV",
+          isOwn: false,
+          objectCount: 1,
+        }),
+      ],
+      objects: [
+        expect.objectContaining({
+          object: "CLAS",
+          objName: "ZCL_ORDER_SERVICE",
+          lockFlag: true,
+          taskTrkorr: "E01K900190",
+          navigable: true,
+          sapUri: "sap://object/CLAS/ZCL_ORDER_SERVICE",
+        }),
+      ],
+    });
+    expect(detail?.route?.map((stage) => stage.env)).toEqual(["DEV", "TEST", "PRD"]);
+    expect(calls.map((c) => c.method)).toContain("sap.transports.search");
+    expect(calls.map((c) => c.method)).toContain("sap.transports.inspect");
+  });
 });

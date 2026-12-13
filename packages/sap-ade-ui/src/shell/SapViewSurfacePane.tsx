@@ -18,6 +18,7 @@ import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
+import { AtcChecksPane } from "../atc/index";
 import { SapDumpPane, SapDumpsListPane, SapInspectorPane } from "../inspector/index";
 import { ObjectHistoryPane } from "../repository/index";
 import { SapTablePane } from "../table/index";
@@ -58,6 +59,12 @@ function descriptorObjectType(descriptor: SapViewDescriptor): string | null {
     case "dumpsList":
     case "dump":
       return null;
+    case "atc":
+      return descriptor.scopeKind === "package"
+        ? "DEVC"
+        : descriptor.scopeKind === "object"
+          ? (descriptor.objectType ?? "CLAS")
+          : null;
   }
 }
 
@@ -69,6 +76,8 @@ function hydrationStatusMessage(descriptor: SapViewDescriptor): string {
       return `Загружаем структуру ${descriptor.objectName} из SAP…`;
     case "table":
       return `Загружаем таблицу ${descriptor.tableName} из SAP…`;
+    case "atc":
+      return `Загружаем АТС проверки для ${descriptor.trkorr ?? descriptor.packageName ?? descriptor.objectName ?? "SAP"}…`;
     default:
       return "Загружаем представление SAP…";
   }
@@ -298,6 +307,23 @@ export function SapViewSurfacePane({
           runtimeError={resolvedView.runtimeError}
           time={resolvedView.time}
           user={resolvedView.user}
+          workspaceId={workspaceId}
+        />
+      ) : resolvedView.kind === "atc" ? (
+        <AtcChecksPane
+          autoRun={resolvedView.autoRun ?? true}
+          client={client}
+          initialResult={resolvedView.initialResult}
+          initialVariant={resolvedView.variant}
+          key={`${workspaceId}|${resolvedView.viewKey}|${resolvedView.revision}`}
+          nav={nav}
+          objectName={resolvedView.objectName}
+          objectType={resolvedView.objectType}
+          packageName={resolvedView.packageName}
+          profile={resolvedWorkspace?.profile}
+          profileId={resolvedView.profileId}
+          scopeKind={resolvedView.scopeKind}
+          trkorr={resolvedView.trkorr}
           workspaceId={workspaceId}
         />
       ) : (

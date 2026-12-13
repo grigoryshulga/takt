@@ -28,11 +28,13 @@ import {
 } from "./models";
 import type { SapContextRequest, SapContextResult } from "./sapRpcTypes";
 import {
+  describeAtcView,
   describeDumpView,
   describeDumpsListView,
   describeHistoryView,
   describeInspectorView,
   describeTableView,
+  type SapAtcOpenTarget,
   type SapOpenViewInput,
   type SapOpenedView,
 } from "./sapViews";
@@ -272,6 +274,7 @@ export interface SapStoreState {
       readonly profileId?: string | null | undefined;
     },
   ): SapOpenedView | null;
+  openAtc(workspaceId: string, target: SapAtcOpenTarget): SapOpenedView | null;
   goBack(workspaceId: string): void;
   setHistoryTarget(
     workspaceId: string,
@@ -1084,6 +1087,46 @@ export function createSapStore() {
                 revision: 1,
               };
             }
+          } else if (input.kind === "atc") {
+            const descriptor = describeAtcView(input);
+            if (!descriptor) return slice;
+            const existing = slice.openViews[descriptor.viewKey];
+            const nextVariant =
+              descriptor.variant ?? (existing?.kind === "atc" ? existing.variant : undefined);
+            const nextAutoRun =
+              input.autoRun ?? (existing?.kind === "atc" ? existing.autoRun : undefined);
+            const nextInitialResult =
+              input.initialResult !== undefined
+                ? input.initialResult
+                : existing?.kind === "atc"
+                  ? existing.initialResult
+                  : undefined;
+            if (
+              existing?.kind === "atc" &&
+              existing.variant === nextVariant &&
+              existing.autoRun === nextAutoRun &&
+              existing.initialResult === nextInitialResult
+            ) {
+              openedView = existing;
+              return slice.lastOpenedViewKey === existing.viewKey
+                ? slice
+                : { ...slice, lastOpenedViewKey: existing.viewKey };
+            }
+            openedView = {
+              kind: "atc",
+              viewKey: descriptor.viewKey,
+              title: descriptor.title,
+              scopeKind: descriptor.scopeKind,
+              ...(descriptor.objectType ? { objectType: descriptor.objectType } : {}),
+              ...(descriptor.objectName ? { objectName: descriptor.objectName } : {}),
+              ...(descriptor.packageName ? { packageName: descriptor.packageName } : {}),
+              ...(descriptor.trkorr ? { trkorr: descriptor.trkorr } : {}),
+              ...(nextVariant ? { variant: nextVariant } : {}),
+              ...(descriptor.profileId ? { profileId: descriptor.profileId } : {}),
+              ...(nextAutoRun !== undefined ? { autoRun: nextAutoRun } : {}),
+              ...(nextInitialResult !== undefined ? { initialResult: nextInitialResult } : {}),
+              revision: existing?.kind === "atc" ? existing.revision + 1 : 1,
+            };
           } else {
             const descriptor = describeHistoryView(input.target, input.profileId);
             if (!descriptor || descriptor.kind !== "history") return slice;
@@ -1184,6 +1227,13 @@ export function createSapStore() {
           user: target.user,
           ...(target.runtimeError ? { runtimeError: target.runtimeError } : {}),
           ...(target.profileId !== undefined ? { profileId: target.profileId } : {}),
+        });
+      },
+
+      openAtc(workspaceId, target) {
+        return get().openSapView(workspaceId, {
+          kind: "atc",
+          ...target,
         });
       },
 
