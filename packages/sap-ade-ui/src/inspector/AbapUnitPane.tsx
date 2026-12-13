@@ -669,6 +669,12 @@ function AbapUnitBody({
 
   const durationText = formatUnitDurationMs(summary.durationMs);
   const hasFailures = failedMethods.length > 0 || summary.failed > 0 || verdict.tone === "fail";
+  const detailCounts = new Map<string, number>();
+  const detailRows = normalized.details.map((line) => {
+    const occurrence = detailCounts.get(line) ?? 0;
+    detailCounts.set(line, occurrence + 1);
+    return { key: `${line}:${occurrence}`, line };
+  });
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2" data-slot="sap-unit-pane">
@@ -859,10 +865,10 @@ function AbapUnitBody({
             </SapAlert>
           ) : null}
 
-          {normalized.details.length > 0 && allMethods.length === 0 ? (
+          {detailRows.length > 0 && allMethods.length === 0 ? (
             <div className="rounded-[var(--control-radius)] border border-border/60 bg-card/50 p-2.5 font-mono text-2xs text-muted-foreground">
-              {normalized.details.map((line, index) => (
-                <div key={`${index}:${line.slice(0, 32)}`}>{line}</div>
+              {detailRows.map((row) => (
+                <div key={row.key}>{row.line}</div>
               ))}
             </div>
           ) : null}
