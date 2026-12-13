@@ -45,6 +45,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServer } from "effect/http";
 import type * as NetAddress from "effect/net/NetAddress";
@@ -133,6 +134,7 @@ const makeShell = (thread: OrchestrationV2AppThread): OrchestrationV2ThreadShell
     worktreePath: thread.worktreePath,
     archivedAt: thread.archivedAt,
     deletedAt: thread.deletedAt,
+    ...(thread.group === undefined ? {} : { group: thread.group }),
     ...(thread.issues === undefined ? {} : { issues: thread.issues }),
   }) as unknown as OrchestrationV2ThreadShell;
 
@@ -210,6 +212,10 @@ interface HostDepsOptions {
   readonly events?: Stream.Stream<OrchestrationV2DomainEvent> | undefined;
   readonly secretReadError?: boolean | undefined;
   readonly secretProviders?: ServerSettings["secretProviders"] | undefined;
+  readonly threadGroupsEnabled?: boolean | undefined;
+  readonly onDispatch?:
+    | ((command: Parameters<Orchestrator.OrchestratorV2["Service"]["dispatch"]>[0]) => void)
+    | undefined;
   readonly gitFailure?: boolean | undefined;
 }
 
@@ -269,6 +275,9 @@ const hostDeps = (options: HostDepsOptions) => {
     Layer.mock(ServerSettingsModule.ServerSettingsService)({
       getSettings: Effect.succeed({
         ...DEFAULT_SERVER_SETTINGS,
+        ...(options.threadGroupsEnabled === undefined
+          ? {}
+          : { threadGroupsEnabled: options.threadGroupsEnabled }),
         secretProviders: options.secretProviders ?? {
           "one-password": { kind: "onepassword", config: {} },
         },
@@ -309,6 +318,11 @@ const hostDeps = (options: HostDepsOptions) => {
     }),
     Layer.mock(Orchestrator.OrchestratorV2)({
       streamDomainEvents: options.events ?? Stream.empty,
+      dispatch: (command) =>
+        Effect.sync(() => {
+          options.onDispatch?.(command);
+          return { sequence: 1 };
+        }) as unknown as ReturnType<Orchestrator.OrchestratorV2["Service"]["dispatch"]>,
     }),
   );
 };
@@ -2138,3 +2152,295 @@ rl.on("line", (line) => {
     );
   },
 );
+
+it.effect(
+  "auto-groups threads on thread.issue-synced (CTS fallback -> Jira upgrade, cross-project reuse, manual group preservation, and disabled no-op)",
+  () => {
+    const stateDir = tempStateDir();
+    return Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const erpThreadId = ThreadId.make("thread-erp-auto");
+      const ewmThreadId = ThreadId.make("thread-ewm-auto");
+      const manualThreadId = ThreadId.make("thread-manual-auto");
+      const ewmProjectId = ProjectId.make("sap-ade-ewm");
+
+      const ctsIssue = {
+        projectId,
+        tracker: SAP_TRANSPORT_TRACKER_KIND,
+        host: SAP_TRANSPORT_TRACKER_HOST,
+        scope: "erp-dev-100",
+        key: "ED1K900123",
+        displayKey: "ED1K900123",
+        title: "Pricing hotfix",
+        url: "https://sap-transport.local/transport/erp-dev-100/ED1K900123",
+        source: "manual" as const,
+        linkedAt: DateTime.formatIso(now),
+      };
+      const jiraIssue = {
+        projectId,
+        tracker: IssueTrackerKind.make("jira"),
+        host: "jira.local",
+        scope: "LT",
+        key: "LT-1234",
+        displayKey: "LT-1234",
+        title: "Order Pricing Engine",
+        url: "https://jira.local/browse/LT-1234",
+        source: "manual" as const,
+        linkedAt: DateTime.formatIso(now),
+      };
+
+      // 1. Disabled setting -> quiet no-op.
+      const disabledDispatches: Array<unknown> = [];
+      const threadWithCts = makeThread(erpThreadId, now, { issues: [ctsIssue] });
+      const disabledDone = Promise.withResolvers<void>();
+      yield* readHost(
+        {
+          stateDir,
+          threadGroupsEnabled: false,
+          threads: [threadWithCts],
+          events: Stream.make(threadEvent("thread.issue-synced", threadWithCts, now)),
+          onDispatch: (command) => {
+            disabledDispatches.push(command);
+          },
+        },
+        (host) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              yield* host.subscribeWorkspaceEvents(() => {
+                disabledDone.resolve();
+              });
+              yield* Effect.promise(() => disabledDone.promise);
+            }),
+          ),
+      );
+      expect(disabledDispatches).toEqual([]);
+
+      // 2. Enabled: CTS fallback -> Jira upgrade -> EWM cross-project reuse -> manual group untouched.
+      const dispatched: Array<Record<string, unknown>> = [];
+      const liveThreads = new Map<ThreadId, OrchestrationV2AppThread>([
+        [erpThreadId, makeThread(erpThreadId, now, { issues: [ctsIssue] })],
+        [
+          ewmThreadId,
+          makeThread(ewmThreadId, now, { projectId: ewmProjectId, issues: [jiraIssue] }),
+        ],
+        [
+          manualThreadId,
+          makeThread(manualThreadId, now, {
+            group: { id: "user-manual-group", name: "User Group" },
+            issues: [jiraIssue],
+          }),
+        ],
+      ]);
+
+      const queue = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const deps = Layer.mergeAll(
+        hostDeps({ stateDir, threadGroupsEnabled: true }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          findThread: (id) => Effect.succeed(liveThreads.get(id) ?? null),
+          getShellSnapshot: () => Effect.succeed(snapshotWith([...liveThreads.values()])),
+          listActiveThreads: () => Effect.succeed([]),
+        }),
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          streamDomainEvents: Stream.fromQueue(queue),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command as unknown as Record<string, unknown>);
+              if (command.type === "thread.group.set") {
+                const current = liveThreads.get(command.threadId);
+                if (current !== undefined) {
+                  liveThreads.set(command.threadId, {
+                    ...current,
+                    group: command.group,
+                  });
+                }
+              }
+              return { sequence: dispatched.length };
+            }) as unknown as ReturnType<Orchestrator.OrchestratorV2["Service"]["dispatch"]>,
+        }),
+      );
+
+      yield* Effect.gen(function* () {
+        const host = yield* SapAdeHttp.SapAdeHostServices;
+        let seenEvents = 0;
+        const waitForCount = (target: number) => {
+          const waiter = Promise.withResolvers<void>();
+          return { waiter, target };
+        };
+        let activeWaiter: { waiter: PromiseWithResolvers<void>; target: number } | null = null;
+        yield* host.subscribeWorkspaceEvents(() => {
+          seenEvents += 1;
+          if (activeWaiter !== null && seenEvents >= activeWaiter.target) {
+            activeWaiter.waiter.resolve();
+            activeWaiter = null;
+          }
+        });
+
+        // Step A: CTS only -> sap-ade_cts_ED1K900123
+        activeWaiter = waitForCount(1);
+        yield* Queue.offer(
+          queue,
+          threadEvent("thread.issue-synced", liveThreads.get(erpThreadId)!, now),
+        );
+        yield* Effect.promise(() => activeWaiter!.waiter.promise);
+
+        // Step B: Jira linked to ERP thread -> upgrades cts -> jira with expectedGroup
+        liveThreads.set(erpThreadId, {
+          ...liveThreads.get(erpThreadId)!,
+          issues: [ctsIssue, jiraIssue],
+        });
+        activeWaiter = waitForCount(2);
+        yield* Queue.offer(
+          queue,
+          threadEvent("thread.issue-synced", liveThreads.get(erpThreadId)!, now),
+        );
+        yield* Effect.promise(() => activeWaiter!.waiter.promise);
+
+        // Step C: EWM thread (different project) with same LT-1234 joins same group id & name
+        activeWaiter = waitForCount(3);
+        yield* Queue.offer(
+          queue,
+          threadEvent("thread.issue-synced", liveThreads.get(ewmThreadId)!, now),
+        );
+        yield* Effect.promise(() => activeWaiter!.waiter.promise);
+
+        // Step D: Manual group thread with LT-1234 is never overwritten
+        activeWaiter = waitForCount(4);
+        yield* Queue.offer(
+          queue,
+          threadEvent("thread.issue-synced", liveThreads.get(manualThreadId)!, now),
+        );
+        yield* Effect.promise(() => activeWaiter!.waiter.promise);
+      }).pipe(Effect.scoped, Effect.provide(SapAde.hostServicesLayer.pipe(Layer.provide(deps))));
+
+      expect(dispatched).toEqual([
+        {
+          type: "thread.group.set",
+          commandId: `sap-ade-auto-group:${erpThreadId}:sap-ade_cts_ED1K900123`,
+          threadId: erpThreadId,
+          group: { id: "sap-ade_cts_ED1K900123", name: "ED1K900123 · Pricing hotfix" },
+          expectedGroup: null,
+        },
+        {
+          type: "thread.group.set",
+          commandId: `sap-ade-auto-group:${erpThreadId}:sap-ade_jira_LT-1234`,
+          threadId: erpThreadId,
+          group: { id: "sap-ade_jira_LT-1234", name: "LT-1234 · Order Pricing Engine" },
+          expectedGroup: { id: "sap-ade_cts_ED1K900123", name: "ED1K900123 · Pricing hotfix" },
+        },
+        {
+          type: "thread.group.set",
+          commandId: `sap-ade-auto-group:${ewmThreadId}:sap-ade_jira_LT-1234`,
+          threadId: ewmThreadId,
+          group: { id: "sap-ade_jira_LT-1234", name: "LT-1234 · Order Pricing Engine" },
+          expectedGroup: null,
+        },
+      ]);
+    }).pipe(Effect.ensuring(cleanupStateDir(stateDir)));
+  },
+);
+
+it.effect("triggers auto-grouping from linkSapTransportIssue and linkTransportJiraIssue", () => {
+  const stateDir = tempStateDir();
+  return Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread-link-auto");
+    const liveThread: { current: OrchestrationV2AppThread } = {
+      current: makeThread(threadId, now, { issues: [] }),
+    };
+    const dispatched: Array<Record<string, unknown>> = [];
+
+    const deps = Layer.mergeAll(
+      hostDeps({ stateDir, threadGroupsEnabled: true }),
+      Layer.mock(ProjectionStore.ProjectionStoreV2)({
+        findThread: (id) => Effect.succeed(id === threadId ? liveThread.current : null),
+        getShellSnapshot: () => Effect.succeed(snapshotWith([liveThread.current])),
+        listActiveThreads: () => Effect.succeed([]),
+      }),
+      Layer.mock(Orchestrator.OrchestratorV2)({
+        streamDomainEvents: Stream.empty,
+        dispatch: (command) =>
+          Effect.sync(() => {
+            dispatched.push(command as unknown as Record<string, unknown>);
+            if (command.type === "thread.group.set") {
+              liveThread.current = { ...liveThread.current, group: command.group };
+            }
+            return { sequence: dispatched.length };
+          }) as unknown as ReturnType<Orchestrator.OrchestratorV2["Service"]["dispatch"]>,
+      }),
+      Layer.mock(IssueService.IssueService)({
+        projectScope: () =>
+          Effect.succeed({
+            projectId,
+            tracker: IssueTrackerKind.make("jira"),
+            host: "jira.local",
+            scope: "LT",
+          }),
+        linkMetadata: () =>
+          Effect.succeed({
+            url: "https://jira.local/browse/LT-5678",
+            displayKey: "LT-5678",
+            title: "Pricing hotfix",
+          }),
+      }),
+      Layer.mock(ThreadIssueService.ThreadIssueService)({
+        link: (input) =>
+          Effect.sync(() => {
+            liveThread.current = {
+              ...liveThread.current,
+              issues: [
+                ...(liveThread.current.issues ?? []),
+                {
+                  projectId: input.ref.projectId,
+                  tracker: input.ref.tracker,
+                  host: input.ref.host,
+                  scope: input.ref.scope,
+                  key: input.ref.key,
+                  displayKey: input.displayKey,
+                  title: input.title,
+                  url: input.url,
+                  source: input.source,
+                  linkedAt: DateTime.formatIso(now),
+                },
+              ],
+            };
+            return { linked: true };
+          }) as unknown as ReturnType<ThreadIssueService.ThreadIssueService["Service"]["link"]>,
+      }),
+    );
+
+    yield* Effect.gen(function* () {
+      const host = yield* SapAdeHttp.SapAdeHostServices;
+      yield* host.linkSapTransportIssue!({
+        threadId,
+        scope: "s4d",
+        transportNumber: "S4DK900555",
+        transportText: "LT-5678 Pricing hotfix",
+      });
+      yield* host.linkTransportJiraIssue!({
+        threadId,
+        transportNumber: "S4DK900555",
+        transportText: "LT-5678 Pricing hotfix",
+      });
+    }).pipe(Effect.provide(SapAde.hostServicesLayer.pipe(Layer.provide(deps))));
+
+    expect(dispatched).toEqual([
+      {
+        type: "thread.group.set",
+        commandId: `sap-ade-auto-group:${threadId}:sap-ade_cts_S4DK900555`,
+        threadId,
+        group: { id: "sap-ade_cts_S4DK900555", name: "S4DK900555 · LT-5678 Pricing hotfix" },
+        expectedGroup: null,
+      },
+      {
+        type: "thread.group.set",
+        commandId: `sap-ade-auto-group:${threadId}:sap-ade_jira_LT-5678`,
+        threadId,
+        group: { id: "sap-ade_jira_LT-5678", name: "LT-5678 · Pricing hotfix" },
+        expectedGroup: {
+          id: "sap-ade_cts_S4DK900555",
+          name: "S4DK900555 · LT-5678 Pricing hotfix",
+        },
+      },
+    ]);
+  }).pipe(Effect.ensuring(cleanupStateDir(stateDir)));
+});
