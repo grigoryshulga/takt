@@ -28,6 +28,7 @@ import { useState } from "react";
 import { hunkCounter, type DiffApproval } from "../core/models";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
+import { SapEnvSwitcher, type SapLandscapeEnvironmentsMap } from "../core/ui/SapEnvSwitcher";
 import { SapInput } from "../core/ui/SapInput";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
@@ -50,12 +51,18 @@ export interface SapDiffToolbarOverflowItem {
   readonly onSelect: () => void;
 }
 
+export type SapDiffCompareBase = "GIT" | "TEST" | "PRD";
+
 export interface SapDiffToolbarProps {
   readonly onBack?: (() => void) | undefined;
   readonly backLabel?: string | undefined;
   readonly title: string;
   readonly transport?: string | null | undefined;
   readonly environmentTone: EnvironmentTone;
+  readonly compareBase?: SapDiffCompareBase | undefined;
+  readonly onCompareBaseChange?: ((next: SapDiffCompareBase) => void) | undefined;
+  readonly compareEnvironments?: SapLandscapeEnvironmentsMap | null | undefined;
+  readonly compareBusy?: boolean | undefined;
   readonly totalAdded: number;
   readonly totalDeleted: number;
   readonly layout: "split" | "unified";
@@ -193,6 +200,10 @@ export function SapDiffToolbar({
   backLabel,
   title,
   transport,
+  compareBase = "GIT",
+  onCompareBaseChange,
+  compareEnvironments,
+  compareBusy = false,
   totalAdded,
   totalDeleted,
   layout,
@@ -310,6 +321,18 @@ export function SapDiffToolbar({
           className="flex shrink-0 items-center justify-end gap-1.5"
           data-slot="sap-diff-toolbar-secondary"
         >
+          {onCompareBaseChange ? (
+            <SapEnvSwitcher
+              ariaLabel="База сравнения кода"
+              capability="readSource"
+              disabled={busy || compareBusy}
+              environments={compareEnvironments}
+              includeGitBase
+              onChange={onCompareBaseChange}
+              prefixLabel="база:"
+              value={compareBase}
+            />
+          ) : null}
           <div className="flex min-w-0 shrink-0 items-center gap-1.5">
             {totalAdded > 0 || totalDeleted > 0 ? (
               <span

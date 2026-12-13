@@ -2,10 +2,12 @@ import { CopyIcon, ExternalLinkIcon, Loader2Icon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import {
+  formatSapLandscapeError,
   objectTypeCode,
   snippetLines,
   whereUsedEntries,
   type InspectorViewDocument,
+  type SapEnvironment,
   type WhereUsedEntry,
   type WhereUsedResult,
 } from "../core/models";
@@ -37,15 +39,14 @@ export interface WhereUsedPaneProps {
   readonly client: SapApiClient;
   readonly document: InspectorViewDocument;
   readonly reloadToken: number;
+  readonly targetEnv?: SapEnvironment | undefined;
   readonly onOpenLocalFile?:
     | ((relativePath: string, line?: number | undefined) => void)
     | undefined;
 }
 
-function errorText(cause: unknown): string {
-  return cause instanceof Error && cause.message
-    ? cause.message
-    : "Не удалось найти использования объекта SAP.";
+function errorText(cause: unknown, targetEnv?: SapEnvironment | undefined): string {
+  return formatSapLandscapeError(cause, targetEnv, "Не удалось найти использования объекта SAP.");
 }
 
 async function loadWhereUsed(
@@ -54,6 +55,7 @@ async function loadWhereUsed(
   viewId: string | undefined,
   objectName: string,
   profileId: string | undefined,
+  targetEnv: SapEnvironment | undefined,
   contextLines: number,
   maxResults: number,
   signal: AbortSignal,
@@ -67,8 +69,9 @@ async function loadWhereUsed(
       workspaceId,
     },
   };
+  const nonDevEnv = targetEnv && targetEnv !== "DEV" ? targetEnv : undefined;
   const data =
-    viewId && !profileId
+    viewId && !profileId && !nonDevEnv
       ? await client.request(
           "sap.view.whereUsed",
           { viewId, name: objectName, contextLines, maxResults },
@@ -82,6 +85,7 @@ async function loadWhereUsed(
             contextLines,
             maxResults,
             ...(profileId ? { profileId } : {}),
+            ...(nonDevEnv ? { targetEnv: nonDevEnv } : {}),
           },
           requestOptions,
         );
@@ -131,6 +135,7 @@ export function WhereUsedPane({
   client,
   document,
   reloadToken,
+  targetEnv = "DEV",
   onOpenLocalFile,
 }: WhereUsedPaneProps) {
   const [contextLines, setContextLines] = useState(1);
@@ -143,7 +148,7 @@ export function WhereUsedPane({
       client={client}
       contextLines={contextLines}
       document={document}
-      key={`${workspaceId}:${objectType}:${objectName}:${reloadToken}:${nonce}:${contextLines}:${maxResults}`}
+      key={`${workspaceId}:${objectType}:${objectName}:${targetEnv}:${reloadToken}:${nonce}:${contextLines}:${maxResults}`}
       maxResults={maxResults}
       onContextChange={(value) => {
         setContextLines(value);
@@ -155,7 +160,10 @@ export function WhereUsedPane({
       }}
       onOpenLocalFile={onOpenLocalFile}
       onRetry={() => setNonce((value) => value + 1)}
-      skipInitialFetch={document.whereUsed !== undefined && reloadToken === 0 && nonce === 0}
+      skipInitialFetch={
+        document.whereUsed !== undefined && targetEnv === "DEV" && reloadToken === 0 && nonce === 0
+      }
+      targetEnv={targetEnv}
       workspaceId={workspaceId}
     />
   );
@@ -165,6 +173,7 @@ interface WhereUsedBodyProps {
   readonly workspaceId: string;
   readonly client: SapApiClient;
   readonly document: InspectorViewDocument;
+  readonly targetEnv: SapEnvironment;
   readonly contextLines: number;
   readonly maxResults: number;
   readonly onContextChange: (value: number) => void;
@@ -180,6 +189,7 @@ function WhereUsedBody({
   workspaceId,
   client,
   document,
+  targetEnv,
   contextLines,
   maxResults,
   onContextChange,
@@ -218,6 +228,7 @@ function WhereUsedBody({
       document.viewId,
       objectName,
       document.profileId,
+      targetEnv,
       contextLines,
       maxResults,
       controller.signal,
@@ -230,7 +241,7 @@ function WhereUsedBody({
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;
-        setError(errorText(cause));
+        setError(errorText(cause, targetEnv));
         setPending(false);
       });
     return () => controller.abort();
@@ -240,6 +251,7 @@ function WhereUsedBody({
     document.viewId,
     document.profileId,
     objectName,
+    targetEnv,
     contextLines,
     maxResults,
     skipInitialFetch,

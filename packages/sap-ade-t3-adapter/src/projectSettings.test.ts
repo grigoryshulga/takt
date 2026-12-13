@@ -146,6 +146,73 @@ describe("createSapAdeProjectSettingsStore", () => {
       autoAttachWorktrees: true,
     });
   });
+
+  it("persists workflow and ui preferences backwards-compatibly with safe defaults and merges", () => {
+    const root = makeDir();
+    const filePath = NodePath.join(root, "sap-ade", "project-settings.json");
+    const store = createSapAdeProjectSettingsStore({ filePath });
+
+    const saved = store.set({
+      projectId: "proj-workflow",
+      workspaceRoot: root,
+      isSapRepository: true,
+      defaultProfileId: "prof-erp",
+      autoAttachWorktrees: true,
+      workflow: {
+        atcGateMode: "block",
+        atcCheckVariant: "Z_TAKT_STRICT",
+        abapUnitGateMode: "warn",
+        autoGroupEnabled: true,
+        autoGroupMode: "jira_cts",
+        autoSettleTrigger: "after_test",
+        autoSettleAction: "settle_archive",
+        agentSyncEnabled: true,
+        concurrentEditMode: "pause_warn",
+      },
+      ui: {
+        diffLayout: "split",
+        se16RowLimit: 200,
+        collapsePublicationSteps: false,
+      },
+    });
+
+    expect(saved.workflow).toEqual({
+      atcGateMode: "block",
+      atcCheckVariant: "Z_TAKT_STRICT",
+      architectureRulesEnabled: true,
+      architectureRulesPath: "sap-architecture.json",
+      abapUnitGateMode: "warn",
+      autoGroupEnabled: true,
+      autoGroupMode: "jira_cts",
+      autoSettleTrigger: "after_test",
+      autoSettleAction: "settle_archive",
+      agentSyncEnabled: true,
+      concurrentEditMode: "pause_warn",
+    });
+    expect(saved.ui).toEqual({
+      diffLayout: "split",
+      se16RowLimit: 200,
+      collapsePublicationSteps: false,
+    });
+
+    // Updating base settings without workflow/ui preserves previously saved workflow/ui.
+    const updatedBase = store.set({
+      projectId: "proj-workflow",
+      workspaceRoot: root,
+      isSapRepository: true,
+      defaultProfileId: "prof-erp",
+      autoAttachWorktrees: false,
+    });
+    expect(updatedBase.workflow?.atcCheckVariant).toBe("Z_TAKT_STRICT");
+    expect(updatedBase.ui?.se16RowLimit).toBe(200);
+
+    // Reloading from disk preserves workflow & ui and sanitizes invalid values on update.
+    const reloaded = createSapAdeProjectSettingsStore({ filePath });
+    expect(reloaded.get({ projectId: "proj-workflow" }).workflow?.autoSettleTrigger).toBe(
+      "after_test",
+    );
+    expect(reloaded.get({ projectId: "proj-workflow" }).ui?.diffLayout).toBe("split");
+  });
 });
 
 describe("classifySapContextBinding", () => {

@@ -27,51 +27,27 @@
 }
 
 html[data-theme-id="takt-classic"] {
-  --sap-env-dev: #2b536e;
-  --sap-env-dev-fg: #2b536e;
-  --sap-env-dev-surface: #dde6ec;
+  --sap-env-dev: light-dark(#2b536e, #55bdb1);
+  --sap-env-dev-fg: light-dark(#2b536e, #55bdb1);
+  --sap-env-dev-surface: light-dark(#dde6ec, #122624);
 
-  --sap-env-test: #805500;
-  --sap-env-test-fg: #805500;
-  --sap-env-test-surface: #ede2c8;
+  --sap-env-test: light-dark(#805500, #d2a348);
+  --sap-env-test-fg: light-dark(#805500, #d2a348);
+  --sap-env-test-surface: light-dark(#ede2c8, #262014);
 
-  --sap-env-prd: #9b2e20;
-  --sap-env-prd-fg: #9b2e20;
-  --sap-env-prd-surface: #eedad6;
+  --sap-env-prd: light-dark(#9b2e20, #dc6b5c);
+  --sap-env-prd-fg: light-dark(#9b2e20, #dc6b5c);
+  --sap-env-prd-surface: light-dark(#eedad6, #2a1816);
 
-  --sap-obj-clas: #173f5c;
-  --sap-obj-clas-surface: #d7e4ee;
-  --sap-obj-intf: #185552;
-  --sap-obj-prog: #5e4278;
-  --sap-obj-tabl: #236451;
-  --sap-obj-fugr: #805500;
+  --sap-obj-clas: light-dark(#173f5c, #86c7d6);
+  --sap-obj-clas-surface: light-dark(#d7e4ee, color-mix(in srgb, #86c7d6 14%, transparent));
+  --sap-obj-intf: light-dark(#185552, #55bdb1);
+  --sap-obj-prog: light-dark(#5e4278, #b794dc);
+  --sap-obj-tabl: light-dark(#236451, #6cc09c);
+  --sap-obj-fugr: light-dark(#805500, #d2a348);
 
-  --sap-cta-batch: #ad7600;
-  --sap-cta-batch-fg: #141412;
-
-  @variant dark {
-    --sap-env-dev: #55bdb1;
-    --sap-env-dev-fg: #55bdb1;
-    --sap-env-dev-surface: #122624;
-
-    --sap-env-test: #d2a348;
-    --sap-env-test-fg: #d2a348;
-    --sap-env-test-surface: #262014;
-
-    --sap-env-prd: #dc6b5c;
-    --sap-env-prd-fg: #dc6b5c;
-    --sap-env-prd-surface: #2a1816;
-
-    --sap-obj-clas: #86c7d6;
-    --sap-obj-clas-surface: color-mix(in srgb, #86c7d6 14%, transparent);
-    --sap-obj-intf: #55bdb1;
-    --sap-obj-prog: #b794dc;
-    --sap-obj-tabl: #6cc09c;
-    --sap-obj-fugr: #d2a348;
-
-    --sap-cta-batch: #d2a348;
-    --sap-cta-batch-fg: #0b0e0e;
-  }
+  --sap-cta-batch: light-dark(#ad7600, #d2a348);
+  --sap-cta-batch-fg: light-dark(#141412, #0b0e0e);
 }
 
 [data-sap-env="dev"] {

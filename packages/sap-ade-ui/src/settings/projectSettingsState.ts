@@ -1,12 +1,37 @@
 import type { SettingsProfile } from "../core/models";
-import type { SapProjectSettings, SapProjectSettingsSetRequest } from "../core/sapRpcTypes";
+import type {
+  SapProjectSettings,
+  SapProjectSettingsSetRequest,
+  SapUiPreferences,
+  SapWorkflowSettings,
+} from "../core/sapRpcTypes";
+import { DEFAULT_SAP_UI_PREFERENCES, DEFAULT_SAP_WORKFLOW_SETTINGS } from "../core/sapStore";
 
 export const SAP_PROJECT_PROFILE_NONE = "__none__" as const;
+export const SAP_GLOBAL_SETTINGS_PROJECT_ID = "__global__" as const;
 
 export interface SapProjectSettingsDraft {
   readonly isSapRepository: boolean;
   readonly defaultProfileId: string | null;
   readonly autoAttachWorktrees: boolean;
+}
+
+export function resolveSapWorkflowSettings(
+  settings: SapProjectSettings | null | undefined,
+): SapWorkflowSettings {
+  return {
+    ...DEFAULT_SAP_WORKFLOW_SETTINGS,
+    ...settings?.workflow,
+  };
+}
+
+export function resolveSapUiPreferences(
+  settings: SapProjectSettings | null | undefined,
+): SapUiPreferences {
+  return {
+    ...DEFAULT_SAP_UI_PREFERENCES,
+    ...settings?.ui,
+  };
 }
 
 export function sapProjectSettingsDraftFrom(

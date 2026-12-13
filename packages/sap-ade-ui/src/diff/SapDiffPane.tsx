@@ -17,12 +17,15 @@ import {
 } from "../core/sapAgentBridge";
 import {
   batchStepAfter,
+  formatEnvLabel,
+  formatSapLandscapeError,
   normalizeDiffEnvironmentTone,
   normalizeInspectorDocument,
   normalizeUnitObjectType,
   objectTypeCode,
   type BatchStep,
   type DiffFileEntry,
+  type DiffSnapshotPayload,
   type Plan,
   type RecoveryReview,
   type TargetProfile,
@@ -33,6 +36,7 @@ import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
+import { useLandscapeEnvironments } from "../core/ui/SapEnvSwitcher";
 import { SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 import { downloadTextFile } from "../core/ui/fileActions";
 import { ReconciliationModal } from "../worktree/ReconciliationModal";
@@ -41,7 +45,7 @@ import { isUnitObject } from "../worktree/worktreeHelpers";
 import { SapDiffApprovalBar } from "./SapDiffApprovalBar";
 import { SapDiffCodeView } from "./SapDiffCodeView";
 import { SapDiffFileSidebar } from "./SapDiffFileSidebar";
-import { SapDiffToolbar } from "./SapDiffToolbar";
+import { SapDiffToolbar, type SapDiffCompareBase } from "./SapDiffToolbar";
 import {
   formatSapDiffCommentsMarkdown,
   type SapDiffCommentAnchor,
@@ -296,7 +300,12 @@ function DiffWorkspace({
   onBack,
   backLabel,
 }: DiffWorkspaceProps) {
-  const [layout, setLayout] = useState<"split" | "unified">("unified");
+  const defaultDiffLayout = useSapStore((state) => state.uiPreferences.diffLayout);
+  const [layout, setLayout] = useState<"split" | "unified">(defaultDiffLayout);
+  const [compareBase, setCompareBase] = useState<SapDiffCompareBase>("GIT");
+  const [compareParsed, setCompareParsed] = useState<ParsedDiffPayload | null>(null);
+  const [compareBusy, setCompareBusy] = useState(false);
+  const [compareError, setCompareError] = useState("");
   const [wrap, setWrap] = useState(false);
   const [lineNumbers, setLineNumbers] = useState(true);
   const [expandContext, setExpandContext] = useState(false);
@@ -324,7 +333,9 @@ function DiffWorkspace({
   const narrow = useSyncExternalStore(subscribeNarrow, getNarrowSnapshot, () => false);
   const effectiveLayout = narrow ? "unified" : layout;
   const slice = useSapStore((state) => selectWorkspaceSlice(state, workspaceId));
+  const landscapeEnvs = useLandscapeEnvironments(client, slice?.workspace?.profile ?? null);
   const approvalId = parsed.approval?.id;
+  const activeParsed = compareBase !== "GIT" && compareParsed ? compareParsed : parsed;
 
   const title =
     parsed.document.title ||
@@ -335,11 +346,66 @@ function DiffWorkspace({
     if (parsed.document.target?.type && parsed.document.target?.name) {
       return parsed.document.target;
     }
-    const firstWithObject = parsed.files.find(
-      (file) => file.entry.object?.type && file.entry.object?.name,
+    return (
+      parsed.files.find((file) => file.entry.object?.type && file.entry.object?.name)?.entry
+        .object ?? null
     );
-    return firstWithObject?.entry.object ?? null;
   }, [parsed.document.target, parsed.files]);
+
+  const handleCompareBaseChange = useCallback(
+    (nextBase: SapDiffCompareBase) => {
+      setCompareBase(nextBase);
+      setCompareError("");
+      if (nextBase === "GIT") {
+        setCompareParsed(null);
+        setCompareBusy(false);
+        return;
+      }
+      if (!primaryTarget?.type || !primaryTarget?.name) {
+        setCompareParsed(null);
+        setCompareError("Не удалось определить ABAP-объект для сравнения с контуром.");
+        return;
+      }
+      setCompareBusy(true);
+      void client
+        .request(
+          "sap.compare",
+          {
+            workspaceId,
+            object: { type: objectTypeCode(primaryTarget.type), name: primaryTarget.name },
+            targetEnv: nextBase,
+          },
+          {
+            timeoutMs: 60_000,
+            caller: { surface: "editor", contributionId: "sap-diff", workspaceId },
+          },
+        )
+        .then((result) => {
+          const payload: DiffSnapshotPayload = {
+            version: 1,
+            title,
+            target: primaryTarget,
+            files: result.files,
+            warnings: result.warnings,
+            rawText: result.patch,
+          };
+          setCompareParsed(parseDiffPayload(payload));
+          setCompareBusy(false);
+        })
+        .catch((cause: unknown) => {
+          setCompareParsed(null);
+          setCompareBusy(false);
+          setCompareError(
+            formatSapLandscapeError(
+              cause,
+              nextBase,
+              `Не удалось сравнить объект с контуром ${formatEnvLabel(nextBase)}.`,
+            ),
+          );
+        });
+    },
+    [client, primaryTarget, title, workspaceId],
+  );
 
   const unitTarget = useMemo(() => {
     if (primaryTarget && isUnitObject(primaryTarget.type)) return primaryTarget;
@@ -523,7 +589,7 @@ function DiffWorkspace({
       }
       return undefined;
     };
-    return parsed.files.map((file) => {
+    return activeParsed.files.map((file) => {
       const step = findStep(file.entry);
       if (!step) return file;
       const syntaxMode = file.entry.syntaxMode ?? step.syntaxMode;
@@ -548,7 +614,7 @@ function DiffWorkspace({
         },
       };
     });
-  }, [matchedBatchPlan?.steps, parsed.files]);
+  }, [activeParsed.files, matchedBatchPlan?.steps]);
 
   const matchingFiles = useMemo(
     () => enrichedFiles.filter((file) => fileMatchesQuery(file.entry, fileFilter)),
@@ -558,22 +624,25 @@ function DiffWorkspace({
     () => matchingFiles.filter((file) => !collapsedPaths.has(file.entry.path)),
     [collapsedPaths, matchingFiles],
   );
-  const requiredPaths = useMemo(() => parsed.files.map((file) => file.entry.path), [parsed.files]);
+  const requiredPaths = useMemo(
+    () => activeParsed.files.map((file) => file.entry.path),
+    [activeParsed.files],
+  );
   const hiddenPaths = useMemo(() => {
     const visible = new Set(renderedFiles.map((file) => file.entry.path));
     return new Set(
-      parsed.files.map((file) => file.entry.path).filter((path) => !visible.has(path)),
+      activeParsed.files.map((file) => file.entry.path).filter((path) => !visible.has(path)),
     );
-  }, [parsed.files, renderedFiles]);
+  }, [activeParsed.files, renderedFiles]);
   const codeViewFiles = useMemo(
     () =>
-      parsed.files.map((file) => ({
+      activeParsed.files.map((file) => ({
         fileDiff: file.metadata,
         path: file.entry.path,
         ...(file.entry.object ? { object: file.entry.object } : {}),
         ...(file.entry.block ? { block: file.entry.block } : {}),
       })),
-    [parsed.files],
+    [activeParsed.files],
   );
   const hunkTargets = useMemo(
     () => buildDiffHunkTargets(codeViewFiles, hiddenPaths),
@@ -588,27 +657,28 @@ function DiffWorkspace({
   }, [codeViewFiles, hiddenPaths, query, requiredPaths.length]);
 
   const reviewDetailsMatchCount = useMemo(() => {
-    if (requiredPaths.length > 0 || !parsed.document.reviewDetails) return 0;
+    if (requiredPaths.length > 0 || !activeParsed.document.reviewDetails) return 0;
     const term = query.trim();
     if (!term) return 0;
     return (
-      parsed.document.reviewDetails.toLocaleLowerCase().split(term.toLocaleLowerCase()).length - 1
+      activeParsed.document.reviewDetails.toLocaleLowerCase().split(term.toLocaleLowerCase())
+        .length - 1
     );
-  }, [parsed.document.reviewDetails, query, requiredPaths.length]);
+  }, [activeParsed.document.reviewDetails, query, requiredPaths.length]);
 
   const matchCount = requiredPaths.length > 0 ? searchMatches.length : reviewDetailsMatchCount;
   const boundedActiveMatch = matchCount === 0 ? 0 : Math.min(activeMatch, matchCount - 1);
 
   const totals = useMemo(
     () =>
-      parsed.files.reduce(
+      activeParsed.files.reduce(
         (acc, file) => ({
           added: acc.added + file.entry.added,
           deleted: acc.deleted + file.entry.deleted,
         }),
         { added: 0, deleted: 0 },
       ),
-    [parsed.files],
+    [activeParsed.files],
   );
   const selected =
     selectedPath && matchingFiles.some((file) => file.entry.path === selectedPath)
@@ -1093,6 +1163,9 @@ function DiffWorkspace({
         canRefresh={canRefresh}
         canToggleSidebar={hasMultipleFiles}
         commentCount={comments.length}
+        compareBase={compareBase}
+        compareBusy={compareBusy}
+        compareEnvironments={landscapeEnvs}
         environmentTone={tone}
         expandContext={effectiveExpandContext}
         fileCount={matchingFiles.length}
@@ -1102,6 +1175,7 @@ function DiffWorkspace({
         lineNumbers={lineNumbers}
         matchCount={matchCount}
         onBack={onBack}
+        onCompareBaseChange={primaryTarget ? handleCompareBaseChange : undefined}
         onExpandContextChange={(next) => setExpandContext(canExpandContext && next)}
         onExportPatch={() => {
           const name = parsed.document.target?.name?.trim() || "sap-diff";
@@ -1138,12 +1212,45 @@ function DiffWorkspace({
         wrap={wrap}
       />
 
-      {!parsed.approval ? (
+      {compareBase !== "GIT" ? (
+        <div
+          className="flex shrink-0 items-center justify-between gap-2 border-border/60 border-b bg-muted/35 px-3 py-1 text-2xs"
+          data-sap-diff-base={compareBase}
+          data-slot="sap-diff-env-status"
+          role="status"
+        >
+          <span className="flex items-center gap-1.5 font-mono tabular-nums">
+            <span className="text-diff-addition-foreground">{`+${totals.added}`}</span>
+            <span className="text-diff-deletion-foreground">{`-${totals.deleted}`}</span>
+            <span className="text-muted-foreground">{`· ${formatEnvLabel(compareBase)} / + DEV`}</span>
+          </span>
+          <span className="text-muted-foreground">
+            {compareBusy ? "Загружаем сравнение…" : "Только просмотр"}
+          </span>
+        </div>
+      ) : !parsed.approval ? (
         <div
           className="shrink-0 border-border/60 border-b bg-muted/30 px-3 py-1 text-2xs text-muted-foreground"
           role="status"
         >
           Только просмотр
+        </div>
+      ) : null}
+
+      {compareError ? (
+        <div className="shrink-0 px-3 py-2" data-slot="sap-diff-compare-error">
+          <SapAlert
+            action={
+              <SapButton onClick={() => handleCompareBaseChange("GIT")} size="xs" variant="outline">
+                Вернуться к Git
+              </SapButton>
+            }
+            size="compact"
+            title="Сравнение с контуром недоступно"
+            tone="warning"
+          >
+            {compareError}
+          </SapAlert>
         </div>
       ) : null}
 

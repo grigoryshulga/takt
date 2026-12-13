@@ -12,6 +12,7 @@ import type {
   ClassOverview,
   Collision,
   CollisionReport,
+  CredentialMode,
   DiffFileEntry,
   DiffSnapshotPayload,
   DryRunPreviewResult,
@@ -24,11 +25,14 @@ import type {
   InspectorViewDocument,
   JsonObject,
   JsonValue,
+  Login,
   Plan,
   PlanState,
   RecoveryPlan,
   RecoveryReview,
+  SapEnvCapabilities,
   SapEnvironment,
+  SapLandscapeErrorCode,
   SettingsProject,
   SettingsSystem,
   Snapshot,
@@ -64,7 +68,15 @@ export interface SapAdeRpcRequest<P = Readonly<Record<string, unknown>>> {
   readonly caller?: SapCallerContext | undefined;
 }
 
-export type SapAdeRpcErrorCode = "auth_invalid" | "insufficient_scope" | "not_found" | "rpc_error";
+export type SapAdeRpcErrorCode =
+  | "auth_invalid"
+  | "insufficient_scope"
+  | "not_found"
+  | "rpc_error"
+  | SapLandscapeErrorCode
+  | "ATC_GATE_BLOCKED"
+  | "SAP_ATC_UNAVAILABLE"
+  | (string & {});
 
 export type SapAdeRpcResponse<T> =
   | { readonly ok: true; readonly data: T }
@@ -311,6 +323,33 @@ export interface SapSettingsSaveProfileRequest {
   readonly revision: number;
   readonly profile: Readonly<Record<string, unknown>>;
   readonly verify?: boolean | undefined;
+}
+
+export interface SapSettingsEnvironmentInput {
+  readonly system?: string | undefined;
+  readonly client?: string | undefined;
+  readonly baseUrl?: string | undefined;
+  readonly enabled?: boolean | undefined;
+  readonly credentialMode?: CredentialMode | undefined;
+  readonly userFile?: string | undefined;
+  readonly passwordFile?: string | undefined;
+  readonly credentials?: Login | undefined;
+  readonly capabilities?: Partial<SapEnvCapabilities> | undefined;
+}
+
+export interface SapSettingsSaveEnvironmentRequest {
+  readonly revision: number;
+  readonly profileId: string;
+  readonly env: SapEnvironment;
+  readonly environment: SapSettingsEnvironmentInput;
+  readonly verify?: boolean | undefined;
+}
+
+export interface SapSettingsDeleteEnvironmentRequest {
+  readonly revision: number;
+  readonly profileId: string;
+  readonly env: Exclude<SapEnvironment, "DEV">;
+  readonly confirmed: true;
 }
 
 export interface SapSettingsDuplicateProfileRequest {
@@ -938,6 +977,7 @@ export interface SapOpenLocalResult {
 export interface SapCompareRequest {
   readonly workspaceId: string;
   readonly object: SapObjectRef;
+  readonly targetEnv?: SapEnvironment | undefined;
 }
 
 export interface SapCompareResult {
@@ -1039,6 +1079,7 @@ export interface SapRepositorySourceRequest {
   readonly object: SapObjectRef;
   readonly method?: string | undefined;
   readonly profileId?: string | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
 }
 
 export interface SapRepositorySourceResult {
@@ -1051,6 +1092,7 @@ export interface SapRepositoryOpenSourceRequest {
   readonly object: SapObjectRef;
   readonly method?: string | undefined;
   readonly profileId?: string | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
 }
 
 export interface SapRepositoryCheckoutRequest {
@@ -1175,6 +1217,7 @@ export interface SapTableDataRequest {
   readonly where?: string | undefined;
   readonly maxRows?: number | undefined;
   readonly profileId?: string | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
 }
 
 export interface SapTableQueryResult {
@@ -1189,6 +1232,7 @@ export interface SapWhereUsedRequest {
   readonly contextLines?: number | undefined;
   readonly maxResults?: number | undefined;
   readonly profileId?: string | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
 }
 
 export interface SapWhereUsedResult {
@@ -1216,6 +1260,7 @@ export interface SapClassOverviewRequest {
   readonly workspaceId: string;
   readonly name: string;
   readonly profileId?: string | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
 }
 
 export interface SapEditorBufferRequest {
@@ -1271,11 +1316,13 @@ export interface SapViewQueryTableRequest {
   readonly where?: string | undefined;
   readonly fields?: readonly string[] | undefined;
   readonly maxRows?: number | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
 }
 
 export interface SapViewClassOverviewRequest {
   readonly viewId: string;
   readonly name: string;
+  readonly targetEnv?: SapEnvironment | undefined;
 }
 
 export interface SapViewWhereUsedRequest {
@@ -1283,6 +1330,7 @@ export interface SapViewWhereUsedRequest {
   readonly name: string;
   readonly maxResults?: number | undefined;
   readonly contextLines?: number | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
 }
 
 export interface SapViewUnitRunRequest {
@@ -1312,6 +1360,7 @@ export interface SapViewOpenSourceRequest {
   readonly viewId: string;
   readonly object: SapObjectRef;
   readonly method?: string | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
 }
 
 export interface SapViewOpenSourceResult {
@@ -1455,12 +1504,42 @@ export interface SapPublicationHistoryEntry {
   readonly steps: readonly SapPublicationHistoryStep[];
 }
 
+export type SapAbapUnitGateMode = "off" | "warn" | "block";
+export type SapAutoGroupMode = "jira_cts" | "jira" | "cts" | "off";
+export type SapAutoSettleTriggerSetting = "off" | "after_test" | "after_prod";
+export type SapAutoSettleActionSetting = "settle" | "settle_archive";
+export type SapConcurrentEditMode = "pause_warn" | "warn_only" | "off";
+export type SapDiffDefaultLayout = "unified" | "split";
+export type SapSe16DefaultRowLimit = 50 | 100 | 200 | 500;
+
+export interface SapWorkflowSettings {
+  readonly atcGateMode: SapAtcGateMode;
+  readonly atcCheckVariant: string;
+  readonly architectureRulesEnabled: boolean;
+  readonly architectureRulesPath: string;
+  readonly abapUnitGateMode: SapAbapUnitGateMode;
+  readonly autoGroupEnabled: boolean;
+  readonly autoGroupMode: SapAutoGroupMode;
+  readonly autoSettleTrigger: SapAutoSettleTriggerSetting;
+  readonly autoSettleAction: SapAutoSettleActionSetting;
+  readonly agentSyncEnabled: boolean;
+  readonly concurrentEditMode: SapConcurrentEditMode;
+}
+
+export interface SapUiPreferences {
+  readonly diffLayout: SapDiffDefaultLayout;
+  readonly se16RowLimit: SapSe16DefaultRowLimit;
+  readonly collapsePublicationSteps: boolean;
+}
+
 export interface SapProjectSettings {
   readonly projectId: string | null;
   readonly workspaceRoot: string | null;
   readonly isSapRepository: boolean;
   readonly defaultProfileId: string | null;
   readonly autoAttachWorktrees: boolean;
+  readonly workflow?: SapWorkflowSettings | undefined;
+  readonly ui?: SapUiPreferences | undefined;
   readonly updatedAt: string | null;
 }
 
@@ -1475,6 +1554,8 @@ export interface SapProjectSettingsSetRequest {
   readonly isSapRepository: boolean;
   readonly defaultProfileId?: string | null | undefined;
   readonly autoAttachWorktrees: boolean;
+  readonly workflow?: Partial<SapWorkflowSettings> | undefined;
+  readonly ui?: Partial<SapUiPreferences> | undefined;
 }
 
 export interface SapTransportImportStep {
@@ -1514,6 +1595,7 @@ export interface SapDumpsListRequest {
   readonly workspaceId?: string | undefined;
   readonly profileId?: string | undefined;
   readonly system?: string | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
   readonly date?: string | undefined;
   readonly user?: string | undefined;
   readonly program?: string | undefined;
@@ -1548,6 +1630,7 @@ export interface SapDumpsReadRequest {
   readonly workspaceId?: string | undefined;
   readonly profileId?: string | undefined;
   readonly system?: string | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
   readonly date?: string | undefined;
   readonly time: string;
   readonly user?: string | undefined;
@@ -1975,6 +2058,14 @@ export interface SapRpcMethodMap {
   };
   readonly "sap.settingsSaveProfile": {
     readonly input: SapSettingsSaveProfileRequest;
+    readonly output: SapSettingsSnapshot;
+  };
+  readonly "sap.settingsSaveEnvironment": {
+    readonly input: SapSettingsSaveEnvironmentRequest;
+    readonly output: SapSettingsSnapshot;
+  };
+  readonly "sap.settingsDeleteEnvironment": {
+    readonly input: SapSettingsDeleteEnvironmentRequest;
     readonly output: SapSettingsSnapshot;
   };
   readonly "sap.settingsDuplicateProfile": {
@@ -2517,6 +2608,8 @@ export const SAP_RPC_METHODS = [
   "sap.settingsBranches",
   "sap.settingsTest",
   "sap.settingsSaveProfile",
+  "sap.settingsSaveEnvironment",
+  "sap.settingsDeleteEnvironment",
   "sap.settingsDuplicateProfile",
   "sap.settingsDeleteProfile",
   "sap.settingsImport",

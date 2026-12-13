@@ -14,6 +14,12 @@ export interface Profile {
   readonly label: string;
   readonly system: string;
   readonly client: string;
+  readonly baseUrl?: string | undefined;
+  readonly defaultEnv?: SapEnvironment | undefined;
+  readonly availableEnvs?: readonly SapEnvironment[] | undefined;
+  readonly environments?:
+    | Readonly<Partial<Record<SapEnvironment, PublicLandscapeEnvironment>>>
+    | undefined;
 }
 
 export interface Baseline {
@@ -826,6 +832,38 @@ export interface CredentialFiles {
 export type ProfileVerification = "legacy" | "verified" | "unverified";
 export type CredentialMode = "files" | "stored";
 
+export type SapLandscapeAccessMode = "read-write" | "read-only" | "restricted";
+export type SapLandscapeCapabilityKey = "st22Dumps" | "stmsStatus" | "se16Read" | "readSource";
+export type SapLandscapeErrorCode =
+  | "ENV_POLICY_DENIED"
+  | "LANDSCAPE_WRITE_FORBIDDEN"
+  | "LANDSCAPE_CAPABILITY_DENIED"
+  | "LANDSCAPE_ENV_NOT_CONFIGURED";
+export type SapAtcGateMode = "off" | "warn" | "block";
+
+export interface SapEnvCapabilities {
+  readonly st22Dumps: boolean;
+  readonly stmsStatus: boolean;
+  readonly se16Read: boolean;
+  readonly readSource: boolean;
+}
+
+export interface PublicLandscapeEnvironment {
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly baseUrl: string;
+  readonly enabled: boolean;
+  readonly accessMode: SapLandscapeAccessMode;
+  readonly writable: boolean;
+  readonly user?: string | undefined;
+  readonly userFile?: string | undefined;
+  readonly passwordFile?: string | undefined;
+  readonly verification?: ProfileVerification | string | undefined;
+  readonly credentialMode: CredentialMode;
+  readonly capabilities: SapEnvCapabilities;
+}
+
 export interface SettingsProfile extends SettingsDraft {
   readonly id: string;
   readonly allowedNamespaces?: readonly string[] | undefined;
@@ -833,6 +871,14 @@ export interface SettingsProfile extends SettingsDraft {
   readonly credentialMode: CredentialMode;
   readonly userFile?: string | undefined;
   readonly passwordFile?: string | undefined;
+  readonly architecturePath?: string | undefined;
+  readonly atcGateMode?: SapAtcGateMode | undefined;
+  readonly defaultCheckVariant?: string | undefined;
+  readonly defaultEnv?: SapEnvironment | undefined;
+  readonly availableEnvs?: readonly SapEnvironment[] | undefined;
+  readonly environments?:
+    | Readonly<Partial<Record<SapEnvironment, PublicLandscapeEnvironment>>>
+    | undefined;
 }
 
 export interface SettingsProject {
@@ -2577,7 +2623,7 @@ export function canDeleteBuffer(diagnostics: FmDiagnostics | null | undefined): 
   );
 }
 
-export const rowLimits = [50, 100, 250, 500] as const;
+export const rowLimits = [50, 100, 200, 500] as const;
 
 export interface TableField {
   readonly fieldname: string;
@@ -2664,9 +2710,15 @@ export function initialMode(snapshot: TableSnapshot | null | undefined): "data" 
   return snapshot?.mode === "struct" || snapshot?.kind === "structure" ? "struct" : "data";
 }
 
-export function initialLimit(snapshot: TableSnapshot | null | undefined): number {
+export function initialLimit(
+  snapshot: TableSnapshot | null | undefined,
+  preferredDefault = 100,
+): number {
   const value = Number(snapshot?.maxRows);
-  return rowLimits.includes(value as (typeof rowLimits)[number]) ? value : 100;
+  if (rowLimits.includes(value as (typeof rowLimits)[number])) return value;
+  return rowLimits.includes(preferredDefault as (typeof rowLimits)[number])
+    ? preferredDefault
+    : 100;
 }
 
 export function filterTableRows(
@@ -2944,6 +2996,84 @@ export function normalizeTableDocument(
 }
 
 export type SapEnvironment = "DEV" | "TEST" | "PRD";
+
+export function formatEnvLabel(env: SapEnvironment): "DEV" | "TEST" | "PROD" {
+  return env === "PRD" ? "PROD" : env;
+}
+
+export function defaultEnvCapabilities(env: SapEnvironment): SapEnvCapabilities {
+  if (env === "PRD") {
+    return {
+      st22Dumps: true,
+      stmsStatus: true,
+      se16Read: false,
+      readSource: false,
+    };
+  }
+  return {
+    st22Dumps: true,
+    stmsStatus: true,
+    se16Read: true,
+    readSource: true,
+  };
+}
+
+export function defaultEnvAccessMode(env: SapEnvironment): SapLandscapeAccessMode {
+  if (env === "DEV") return "read-write";
+  if (env === "TEST") return "read-only";
+  return "restricted";
+}
+
+export function resolveProfileEnvironment(
+  profile:
+    | Pick<SettingsProfile, "system" | "client" | "baseUrl" | "credentialMode" | "environments">
+    | Pick<Profile, "system" | "client" | "baseUrl" | "environments">
+    | null
+    | undefined,
+  env: SapEnvironment,
+): PublicLandscapeEnvironment | null {
+  if (!profile) return null;
+  const configured = profile.environments?.[env];
+  if (configured) return configured;
+  if (env === "DEV") {
+    return {
+      env: "DEV",
+      system: profile.system,
+      client: profile.client,
+      baseUrl: profile.baseUrl ?? "",
+      enabled: true,
+      accessMode: "read-write",
+      writable: true,
+      credentialMode:
+        "credentialMode" in profile && profile.credentialMode ? profile.credentialMode : "stored",
+      capabilities: defaultEnvCapabilities("DEV"),
+    };
+  }
+  return null;
+}
+
+export function formatSapLandscapeError(
+  cause: unknown,
+  env?: SapEnvironment | undefined,
+  fallback = "Не удалось выполнить запрос к контуру SAP.",
+): string {
+  const envLabel = env ? formatEnvLabel(env) : "выбранный контур";
+  const code =
+    typeof cause === "object" && cause !== null && "code" in cause
+      ? String((cause as { readonly code?: unknown }).code ?? "")
+      : "";
+  const message = cause instanceof Error && cause.message ? cause.message : "";
+  if (code === "LANDSCAPE_CAPABILITY_DENIED" || /LANDSCAPE_CAPABILITY_DENIED/i.test(message)) {
+    return `Операция в контуре ${envLabel} отключена в настройках ландшафта.`;
+  }
+  if (code === "LANDSCAPE_ENV_NOT_CONFIGURED" || /LANDSCAPE_ENV_NOT_CONFIGURED/i.test(message)) {
+    return `Контур ${envLabel} не настроен в профиле ландшафта.`;
+  }
+  if (code === "LANDSCAPE_WRITE_FORBIDDEN" || /LANDSCAPE_WRITE_FORBIDDEN/i.test(message)) {
+    return `Запись в контур ${envLabel} заблокирована на сервере.`;
+  }
+  return message || fallback;
+}
 
 export function normalizeSapEnvironment(value: unknown): SapEnvironment {
   if (typeof value !== "string") return "DEV";

@@ -25,6 +25,7 @@ import {
   subscribeSapEnvironmentEvents,
   type SapRawWsEvent,
 } from "./sapBindingsStore";
+import { handleSapStmsAutoSettleEvent, undoSapAutoSettle } from "./sapAutoSettleHost";
 
 export interface SapNotificationAdapter {
   readonly readConnection: (environmentId: EnvironmentId) => SapConnectionConfig | null;
@@ -271,6 +272,97 @@ export function startSapNotificationsWithAdapter(
           ? rawTone
           : "info";
       presenter.present({ environmentId, workspaceId, worktreePath, title, body, tone });
+      return;
+    }
+
+    if (event.topic === "sap.stms.updated") {
+      const workspaceId = asString(event.payload.workspaceId);
+      const rawRoute = Array.isArray(event.payload.route) ? event.payload.route : null;
+      if (!workspaceId || !rawRoute) return;
+      const binding = findSapBindingByWorkspaceId(environmentId, workspaceId);
+      const targetPath = binding?.worktreePath;
+      if (!targetPath) return;
+      const normalizedTarget = normalizeWorktreePath(targetPath);
+      const threads = registry.get(environmentThreadShells.environmentThreadsAtom(environmentId));
+      const matchingThreads = threads.filter(
+        (thread) =>
+          thread.worktreePath !== null &&
+          normalizeWorktreePath(thread.worktreePath) === normalizedTarget,
+      );
+      if (matchingThreads.length === 0) return;
+      const slice = useSapStore.getState().byWorkspaceId[workspaceId];
+      const pendingApprovals = Math.max(
+        binding.pendingApprovals ?? 0,
+        slice?.reportedPendingApprovals ?? 0,
+        slice?.unresolvedPlans.length ?? 0,
+      );
+      const dirtyWorktree = (slice?.newFileCount ?? 0) > 0 || event.payload.dirtyWorktree === true;
+      const route = rawRoute
+        .map((item) => {
+          if (!item || typeof item !== "object") return null;
+          const record = item as Record<string, unknown>;
+          const rawEnv = typeof record.env === "string" ? record.env.toUpperCase() : "";
+          const env =
+            rawEnv === "DEV" || rawEnv === "TEST" || rawEnv === "PRD"
+              ? (rawEnv as "DEV" | "TEST" | "PRD")
+              : rawEnv === "PROD"
+                ? ("PRD" as const)
+                : null;
+          if (!env) return null;
+          const rc = typeof record.rc === "number" && Number.isFinite(record.rc) ? record.rc : null;
+          const importedAt = typeof record.importedAt === "string" ? record.importedAt : null;
+          const rawState = typeof record.state === "string" ? record.state : "";
+          const state: "ok" | "warning" | "error" | "pending" =
+            rawState === "ok" ||
+            rawState === "warning" ||
+            rawState === "error" ||
+            rawState === "pending"
+              ? rawState
+              : rc === null
+                ? "pending"
+                : rc === 0
+                  ? "ok"
+                  : rc <= 4
+                    ? "warning"
+                    : "error";
+          return { env, state, rc, importedAt };
+        })
+        .filter((stage): stage is NonNullable<typeof stage> => stage !== null);
+      if (route.length === 0) return;
+      void handleSapStmsAutoSettleEvent({
+        threads: matchingThreads.map((thread) => ({
+          threadId: thread.id,
+          agentState:
+            thread.status === "running"
+              ? "running"
+              : thread.status === "starting" ||
+                  thread.status === "preparing" ||
+                  thread.status === "queued"
+                ? "starting"
+                : "idle",
+          pendingApprovals,
+          dirtyWorktree,
+          worktreePath: thread.worktreePath,
+          status: thread.archivedAt !== null ? "archived" : "open",
+        })),
+        route,
+        apply: () => {},
+      }).then((result) => {
+        if (!result.executed) return;
+        const undoToken = result.record.token;
+        const toastId = toastManager.add({
+          type: "info",
+          title: "SAP ADE · Автозавершение ветки",
+          description: `CTS перенесён в ${result.record.targetEnv === "PRD" ? "PROD" : result.record.targetEnv} (RC ${result.record.rc}).`,
+          actionProps: {
+            children: "Отменить",
+            onClick: () => {
+              toastManager.close(toastId);
+              void undoSapAutoSettle(undoToken, () => {});
+            },
+          },
+        });
+      });
       return;
     }
 

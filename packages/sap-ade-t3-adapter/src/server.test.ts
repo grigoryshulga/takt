@@ -81,6 +81,21 @@ rl.on("line", (line) => {
     const method = msg.params?.method;
     const rpcParams = msg.params?.params ?? {};
     if (method === "sap.context") {
+      if (rpcParams.threadId === "draft-first-thread-1") {
+        send({
+          jsonrpc: "2.0",
+          id: msg.id,
+          result: {
+            ok: true,
+            data: {
+              bound: false,
+              receivedWorkspaceId: rpcParams.workspaceId ?? null,
+              receivedWorkspaceRoot: rpcParams.workspaceRoot ?? null,
+            },
+          },
+        });
+        return;
+      }
       send({ jsonrpc: "2.0", id: msg.id, result: { ok: true, data: { bound: false } } });
       return;
     }
@@ -1154,5 +1169,108 @@ describe("SAP ADE RPC envelopes & projectSettings", () => {
       transport: "DEVK900321",
       activeTable: { tableName: "MARA" },
     });
+  });
+
+  it("persists workflow and ui preferences in sap.projectSettings across reloads", async () => {
+    const projectRoot = makeRoot();
+    const operateHost = makeHost({ authenticated: true, canOperate: true, projectRoot });
+    const built = makeHandler({ enabled: true, host: operateHost });
+    await built.ready();
+
+    const saveRes = await built.handler(
+      rpcRequest("sap.projectSettings.set", {
+        params: {
+          projectId: "project-1",
+          workflow: {
+            atcGateMode: "block",
+            atcCheckVariant: "Z_CUSTOM_ATC",
+            architectureRulesEnabled: false,
+            architectureRulesPath: "sap-architecture.json",
+            abapUnitGateMode: "warn",
+            autoGroupMode: "jira",
+            autoGroupEnabled: true,
+            autoSettleTrigger: "after_test",
+            autoSettleAction: "settle_archive",
+            agentSyncEnabled: false,
+            concurrentEditMode: "warn_only",
+          },
+          ui: {
+            diffLayout: "split",
+            se16RowLimit: 200,
+            collapsePublicationSteps: false,
+          },
+        },
+      }),
+    );
+    expect(saveRes.status).toBe(200);
+    const savedBody = (await saveRes.json()) as { ok: boolean; data: Record<string, unknown> };
+    expect(savedBody.ok).toBe(true);
+    expect(savedBody.data.workflow).toEqual({
+      atcGateMode: "block",
+      atcCheckVariant: "Z_CUSTOM_ATC",
+      architectureRulesEnabled: false,
+      architectureRulesPath: "sap-architecture.json",
+      abapUnitGateMode: "warn",
+      autoGroupMode: "jira",
+      autoGroupEnabled: true,
+      autoSettleTrigger: "after_test",
+      autoSettleAction: "settle_archive",
+      agentSyncEnabled: false,
+      concurrentEditMode: "warn_only",
+    });
+    expect(savedBody.data.ui).toEqual({
+      diffLayout: "split",
+      se16RowLimit: 200,
+      collapsePublicationSteps: false,
+    });
+
+    const reloaded = makeHandler({ enabled: true, host: operateHost });
+    await reloaded.ready();
+    const getRes = await reloaded.handler(
+      rpcRequest("sap.projectSettings.get", { params: { projectId: "project-1" } }),
+    );
+    expect(getRes.status).toBe(200);
+    expect(await getRes.json()).toMatchObject({
+      ok: true,
+      data: {
+        workflow: {
+          atcGateMode: "block",
+          atcCheckVariant: "Z_CUSTOM_ATC",
+          autoSettleTrigger: "after_test",
+          autoSettleAction: "settle_archive",
+        },
+        ui: {
+          diffLayout: "split",
+          se16RowLimit: 200,
+          collapsePublicationSteps: false,
+        },
+      },
+    });
+  });
+
+  it("resolves sap.context for an unpersisted first/draft threadId when workspaceRoot is valid", async () => {
+    const projectRoot = makeRoot();
+    const operateHost = makeHost({ authenticated: true, canOperate: true, projectRoot });
+    const built = makeHandler({ enabled: true, host: operateHost });
+    await built.ready();
+
+    // Draft threadId is not yet in ProjectionStore, so sap.context falls back to workspaceRoot
+    const draftContextRes = await built.handler(
+      rpcRequest("sap.context", {
+        params: {
+          workspaceRoot: projectRoot,
+          threadId: "draft-first-thread-1",
+          projectId: "project-1",
+        },
+      }),
+    );
+    expect(draftContextRes.status).toBe(200);
+    const draftBody = (await draftContextRes.json()) as {
+      ok: boolean;
+      data: { receivedWorkspaceId?: string | null; receivedWorkspaceRoot?: string | null };
+    };
+    expect(draftBody.ok).toBe(true);
+    expect(draftBody.data.receivedWorkspaceId).toMatch(/^wt:/u);
+    expect(draftBody.data.receivedWorkspaceRoot).toBe(canonicalWorkspacePath(projectRoot));
   });
 });
