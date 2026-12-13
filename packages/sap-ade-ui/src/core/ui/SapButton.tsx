@@ -18,10 +18,12 @@ const buttonVariants = cva(
         icon: "size-7 rounded-md p-0",
         "icon-sm": "size-6 rounded-md p-0 [&_svg:not([class*='size-'])]:size-3.5",
         lg: "h-9 px-3.5 text-sm",
-        sm: "h-7 gap-1.5 rounded-md px-2.5 text-xs",
+        sm: "h-7 gap-1.5 rounded-[var(--control-radius)] px-2.5 text-xs",
         xs: "h-6 gap-1 rounded-md px-2 text-xs",
       },
       variant: {
+        accent:
+          "not-disabled:inset-shadow-[0_1px_--theme(--color-white/16%)] border-[var(--sap-cta-batch)] bg-[var(--sap-cta-batch)] text-[var(--sap-cta-batch-fg)] shadow-xs hover:brightness-95 active:inset-shadow-[0_1px_--theme(--color-black/8%)] disabled:shadow-none active:shadow-none",
         default:
           "not-disabled:inset-shadow-[0_1px_--theme(--color-white/16%)] border-primary bg-primary text-primary-foreground shadow-primary/24 shadow-xs hover:bg-primary/90 active:inset-shadow-[0_1px_--theme(--color-black/8%)] disabled:shadow-none active:shadow-none",
         destructive:
@@ -34,7 +36,7 @@ const buttonVariants = cva(
         outline:
           "border-input bg-popover not-dark:bg-clip-padding text-foreground shadow-xs/5 hover:bg-accent/50 dark:bg-input/32 dark:hover:bg-input/64 disabled:shadow-none active:shadow-none",
         secondary:
-          "border-transparent bg-secondary text-secondary-foreground hover:bg-secondary/90 active:bg-secondary/80",
+          "border-border/70 bg-secondary text-secondary-foreground hover:bg-secondary/90 active:bg-secondary/80",
         warning:
           "border-warning/32 bg-warning-surface text-warning-foreground shadow-xs/5 hover:border-warning/40 hover:bg-warning/16 dark:hover:bg-warning/24 disabled:shadow-none active:shadow-none",
       },

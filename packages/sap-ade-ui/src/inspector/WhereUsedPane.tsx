@@ -1,4 +1,4 @@
-import { Loader2Icon } from "lucide-react";
+import { CopyIcon, ExternalLinkIcon, Loader2Icon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import {
@@ -13,8 +13,10 @@ import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapSearchInput } from "../core/ui/SapInput";
+import { sapObjectToneClass } from "../core/ui/SapObjectIcon";
 import { SapSelect } from "../core/ui/SapSelect";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
+import { cn } from "../core/ui/cn";
 import { copyToClipboard } from "../core/ui/fileActions";
 
 const contextOptions = [
@@ -346,23 +348,27 @@ function WhereUsedBody({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-[var(--control-radius)] border border-border/50 bg-muted/25 px-2.5 py-1.5">
         <SapSelect
           ariaLabel="Строк контекста"
-          className="w-32"
+          className="w-28"
           onValueChange={(value) => onContextChange(Number(value))}
           options={contextOptions}
+          size="compact"
           value={String(contextLines)}
         />
         <SapSelect
           ariaLabel="Лимит связей"
-          className="w-32"
+          className="w-28"
           onValueChange={(value) => onMaxResultsChange(Number(value))}
           options={connectionOptions}
+          size="compact"
           value={String(maxResults)}
         />
         <span className="min-w-0 flex-1" />
-        <span className="text-muted-foreground text-2xs">{`${entries.length} связей`}</span>
+        <span className="font-mono text-3xs text-muted-foreground tabular-nums">
+          {`${entries.length} связей`}
+        </span>
       </div>
 
       {pending ? (
@@ -405,13 +411,14 @@ function WhereUsedBody({
       ) : null}
 
       {entries.length > 0 ? (
-        <div className="flex min-h-0 min-w-0 flex-1 gap-4">
-          <div className="flex min-h-0 w-[38%] min-w-0 flex-col gap-2.5 border-border/50 border-r pr-4">
+        <div className="flex min-h-0 min-w-0 flex-1 gap-3.5">
+          <div className="flex min-h-0 w-[38%] min-w-0 flex-col gap-2 rounded-lg border border-border/50 bg-sidebar/55 p-2.5">
             <SapSearchInput
               aria-label="Фильтр вызывающих объектов"
-              className="h-8 rounded-md text-xs sm:h-8"
+              className="h-7 rounded-md text-xs"
               onChange={(event) => setFilter(event.currentTarget.value)}
               placeholder="Фильтр вызывающих"
+              size="compact"
               value={filter}
             />
             <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both pr-0.5">
@@ -419,12 +426,16 @@ function WhereUsedBody({
                 {visible.map((entry) => {
                   const key = entryKey(entry);
                   const active = selected !== undefined && entryKey(selected) === key;
+                  const typeCode = entry.objectType ? objectTypeCode(entry.objectType) : "";
                   return (
                     <button
-                      className={[
-                        "flex min-h-8.5 min-w-0 cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                        active ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
-                      ].join(" ")}
+                      className={cn(
+                        "flex min-h-8 min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        active
+                          ? "bg-sidebar-row-selected font-medium text-foreground"
+                          : "text-muted-foreground hover:bg-sidebar-row-hover hover:text-foreground",
+                      )}
+                      data-slot="where-used-caller-row"
                       key={key}
                       onClick={() => {
                         setSelectedKey(key);
@@ -433,11 +444,23 @@ function WhereUsedBody({
                       onDoubleClick={() => void openInEditor(entry)}
                       type="button"
                     >
-                      <span className="min-w-0 flex-1 truncate font-mono text-xs">
-                        {whereUsedEntryLabel(entry)}
+                      <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                        {typeCode ? (
+                          <span
+                            className={cn(
+                              "inline-flex shrink-0 items-center rounded-sm bg-muted px-1.5 py-0.5 font-medium font-mono text-3xs leading-none",
+                              sapObjectToneClass(typeCode),
+                            )}
+                          >
+                            {typeCode}
+                          </span>
+                        ) : null}
+                        <span className="min-w-0 flex-1 truncate font-mono text-2xs">
+                          {whereUsedEntryLabel(entry)}
+                        </span>
                       </span>
-                      <span className="shrink-0 font-mono text-muted-foreground text-2xs tabular-nums">
-                        {entry.line !== null ? `:${entry.line}` : entry.objectType}
+                      <span className="shrink-0 font-mono text-3xs text-placeholder tabular-nums">
+                        {entry.line !== null ? `:${entry.line}` : typeCode}
                       </span>
                     </button>
                   );
@@ -451,29 +474,27 @@ function WhereUsedBody({
             </div>
           </div>
 
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto scrollbar-gutter-both pr-0.5">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-y-auto scrollbar-gutter-both pr-0.5">
             {selected ? (
               <>
-                <div className="flex min-w-0 items-start justify-between gap-2.5">
-                  <div className="min-w-0">
-                    <span className="font-mono font-semibold text-xs">
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-[160px] flex-1 flex-col gap-0.5">
+                    <span className="truncate font-mono font-semibold text-foreground text-xs">
                       {whereUsedEntryLabel(selected)}
                     </span>
-                    {selected.line !== null ? (
-                      <span className="ml-1.5 text-muted-foreground text-2xs tabular-nums">
-                        {`строка ${selected.line}`}
-                      </span>
-                    ) : null}
-                    <span className="ml-1.5 font-mono text-muted-foreground text-2xs">
-                      {selected.objectType}
+                    <span className="truncate font-mono text-3xs text-muted-foreground tabular-nums">
+                      {selected.line !== null
+                        ? `строка ${selected.line} · ${selected.objectType}`
+                        : selected.objectType}
                     </span>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                     <SapButton
                       onClick={() => void copyForAgent(selected)}
                       size="xs"
                       variant="ghost"
                     >
+                      <CopyIcon aria-hidden className="size-3" />
                       {copied ? "Скопировано" : "Для агента"}
                     </SapButton>
                     <SapButton
@@ -482,29 +503,34 @@ function WhereUsedBody({
                       size="xs"
                       variant="outline"
                     >
+                      <ExternalLinkIcon aria-hidden className="size-3" />
                       Открыть в редакторе
                     </SapButton>
                   </div>
                 </div>
 
                 {selected.snippet ? (
-                  <pre className="min-w-0 overflow-x-auto rounded-lg border border-border/60 bg-code p-3 font-mono text-2xs tabular-nums">
+                  <pre className="min-w-0 overflow-x-auto rounded-[var(--control-radius)] border border-border/60 bg-code p-2.5 font-mono text-2xs tabular-nums">
                     {lines.map((line) => (
                       <button
-                        className={[
-                          "block w-full cursor-pointer text-left transition-colors hover:bg-accent/50",
-                          line.highlight
-                            ? "-mx-1 rounded-xs bg-primary/10 px-1 text-foreground"
-                            : "",
-                        ].join(" ")}
+                        className={cn(
+                          "flex w-full cursor-pointer items-baseline gap-2.5 rounded-sm px-1.5 py-0.5 text-left transition-colors hover:bg-accent/50",
+                          line.highlight && "bg-accent font-medium text-foreground",
+                        )}
+                        data-highlighted={line.highlight ? "true" : undefined}
                         key={line.number}
                         onClick={() => void openInEditor(selected, line.number)}
                         type="button"
                       >
-                        <span className="mr-2 inline-block w-8 text-right text-muted-foreground tabular-nums">
+                        <span
+                          className={cn(
+                            "inline-block w-7 shrink-0 select-none text-right tabular-nums",
+                            line.highlight ? "text-accent-foreground" : "text-placeholder",
+                          )}
+                        >
                           {line.number}
                         </span>
-                        {line.text}
+                        <span className="min-w-0 whitespace-pre">{line.text}</span>
                       </button>
                     ))}
                   </pre>
@@ -515,7 +541,7 @@ function WhereUsedBody({
                 )}
 
                 {selected.evidenceStatus ? (
-                  <p className="text-muted-foreground text-2xs">
+                  <p className="font-mono text-3xs text-muted-foreground">
                     {`Доказательство: ${selected.evidenceStatus}`}
                   </p>
                 ) : null}

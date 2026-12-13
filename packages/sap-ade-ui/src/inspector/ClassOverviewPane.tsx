@@ -667,6 +667,17 @@ function ClassOverviewBody({
     superClass || interfaces.length > 0 || relations.length > 0 || relationsLoading,
   );
 
+  const exposureCounts = {
+    all: activeSectionSource.length,
+    PUBLIC: activeSectionSource.filter((m) => String(m.exposure ?? "").toUpperCase() === "PUBLIC")
+      .length,
+    PROTECTED: activeSectionSource.filter(
+      (m) => String(m.exposure ?? "").toUpperCase() === "PROTECTED",
+    ).length,
+    PRIVATE: activeSectionSource.filter((m) => String(m.exposure ?? "").toUpperCase() === "PRIVATE")
+      .length,
+  };
+
   return (
     <div
       className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 outline-none"
@@ -920,8 +931,8 @@ function ClassOverviewBody({
       </div>
 
       {isMasterDetailTab ? (
-        <div className="flex min-h-0 min-w-0 flex-1 gap-4">
-          <div className="flex min-h-0 w-[34%] min-w-[290px] max-w-[460px] shrink-0 flex-col gap-2 border-border/50 border-r pr-3.5">
+        <div className="flex min-h-0 min-w-0 flex-1 gap-3.5">
+          <div className="flex min-h-0 w-[34%] min-w-[290px] max-w-[460px] shrink-0 flex-col gap-2 rounded-lg border border-border/50 bg-sidebar/55 p-2.5">
             <SapSearchInput
               aria-label="Поиск участников класса"
               className="h-7 rounded-md text-xs"
@@ -934,17 +945,58 @@ function ClassOverviewBody({
               value={query}
               {...{ "data-overview-search": "true" }}
             />
-            <div className="grid min-w-0 grid-cols-3 gap-1.5">
-              <SapSelect
-                ariaLabel="Область видимости"
-                onValueChange={(value) => {
-                  setExposure(value);
-                  setSelectedName("");
-                }}
-                options={exposureOptions}
-                size="compact"
-                value={exposure}
-              />
+            <div
+              aria-label="Фильтр области видимости"
+              className="flex flex-wrap items-center gap-1"
+              data-slot="class-visibility-filters"
+              role="group"
+            >
+              {(
+                [
+                  { id: "all", label: "Все", count: exposureCounts.all, tone: "all" },
+                  { id: "PUBLIC", label: "PUB", count: exposureCounts.PUBLIC, tone: "pub" },
+                  { id: "PROTECTED", label: "PRO", count: exposureCounts.PROTECTED, tone: "pro" },
+                  { id: "PRIVATE", label: "PRI", count: exposureCounts.PRIVATE, tone: "pri" },
+                ] as const
+              ).map((pill) => {
+                const active = exposure === pill.id;
+                return (
+                  <button
+                    aria-pressed={active}
+                    className={cn(
+                      "inline-flex h-5 cursor-pointer items-center gap-1 rounded-sm border px-1.5 font-medium font-mono text-3xs leading-none tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      pill.tone === "all" &&
+                        (active
+                          ? "border-border bg-popover text-foreground shadow-xs/5"
+                          : "border-transparent bg-muted/60 text-muted-foreground hover:text-foreground"),
+                      pill.tone === "pub" &&
+                        (active
+                          ? "border-success/60 bg-success/16 text-success-foreground"
+                          : "border-transparent bg-success/10 text-success-foreground/85 hover:bg-success/16"),
+                      pill.tone === "pro" &&
+                        (active
+                          ? "border-warning/60 bg-warning-surface text-warning-foreground"
+                          : "border-transparent bg-warning-surface/75 text-warning-foreground/85 hover:bg-warning-surface"),
+                      pill.tone === "pri" &&
+                        (active
+                          ? "border-border bg-muted text-foreground"
+                          : "border-transparent bg-muted/70 text-muted-foreground hover:text-foreground"),
+                    )}
+                    data-visibility={pill.id}
+                    key={pill.id}
+                    onClick={() => {
+                      setExposure(pill.id);
+                      setSelectedName("");
+                    }}
+                    type="button"
+                  >
+                    <span>{pill.label}</span>
+                    <span className="opacity-80">{pill.count}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="grid min-w-0 grid-cols-2 gap-1.5">
               <SapSelect
                 ariaLabel="Модификатор"
                 onValueChange={(value) => {
@@ -981,7 +1033,9 @@ function ClassOverviewBody({
                       aria-selected={active}
                       className={cn(
                         "group flex min-h-7.5 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 transition-colors",
-                        active ? "bg-accent text-accent-foreground" : "hover:bg-accent/55",
+                        active
+                          ? "bg-sidebar-row-selected font-medium text-foreground"
+                          : "text-muted-foreground hover:bg-sidebar-row-hover hover:text-foreground",
                       )}
                       data-selected={active || undefined}
                       key={key}
@@ -1143,12 +1197,12 @@ function ClassOverviewBody({
                 </pre>
 
                 {parsedParameters.length > 0 ? (
-                  <div className="max-h-48 shrink-0 overflow-y-auto rounded-lg border border-border/60 bg-card/30">
+                  <div className="max-h-48 shrink-0 overflow-y-auto rounded-[var(--control-radius)] border border-border/60 bg-card/70">
                     <table
                       className="w-full caption-bottom border-collapse text-2xs"
                       data-slot="method-parameters-table"
                     >
-                      <thead className="border-border/60 border-b bg-muted/40 text-left text-muted-foreground">
+                      <thead className="border-border/60 border-b bg-muted/50 text-left text-3xs text-muted-foreground">
                         <tr>
                           {hasParameterDetails ? (
                             <th className="h-7 w-24 px-2.5 font-medium">Направление</th>
@@ -1163,13 +1217,14 @@ function ClassOverviewBody({
                       <tbody className="[&_tr:last-child]:border-0">
                         {parsedParameters.map((parameter) => (
                           <tr
-                            className="border-border/40 border-b"
+                            className="border-border/45 border-b"
                             key={`${parameter.direction ?? ""}:${parameter.name}:${parameter.description}`}
                           >
                             {hasParameterDetails ? (
                               <td className="px-2.5 py-1.5 align-top">
                                 {parameter.direction ? (
                                   <SapBadge
+                                    className="font-mono"
                                     size="sm"
                                     variant={directionVariant(parameter.direction)}
                                   >
@@ -1190,11 +1245,11 @@ function ClassOverviewBody({
                               ) : null}
                             </td>
                             {hasParameterDetails ? (
-                              <td className="px-2.5 py-1.5 align-top font-mono text-muted-foreground">
+                              <td className="px-2.5 py-1.5 align-top font-mono text-[var(--sap-obj-intf)]">
                                 {parameter.typeSpec || "-"}
                               </td>
                             ) : null}
-                            <td className="px-2.5 py-1.5 align-top">
+                            <td className="px-2.5 py-1.5 align-top text-muted-foreground">
                               {parameter.description || (
                                 <span className="text-muted-foreground/60">-</span>
                               )}

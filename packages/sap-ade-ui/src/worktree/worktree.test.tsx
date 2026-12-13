@@ -36,7 +36,8 @@ import {
   resolveSelectedProfileId,
   writeLastWorktreeProfileId,
 } from "./WorktreeAttachmentCard";
-import { BatchApprovalCard } from "./BatchApprovalCard";
+import { BatchApprovalCard, extractArchitectureDiagnostics } from "./BatchApprovalCard";
+import { SapRightPanel } from "../shell/SapRightPanel";
 import { CollisionRadarBanner } from "./CollisionRadarBanner";
 import { RollbackReview } from "./LocalRollbackView";
 import { MrApprovalCard } from "./MrApprovalCard";
@@ -3544,5 +3545,122 @@ describe("Publications history and removal of task-close header controls (Issue 
     expect(fallbackHtml).toContain("Исходная версия");
     expect(fallbackHtml).toContain("Публикация #1");
     expect(fallbackHtml).toContain("Текущие правки");
+  });
+
+  it("Issue #44: renders architecture diagnostics banner, ordered batch step statuses, CTS header pill, and compact SapRightPanel header", () => {
+    const plan44: Plan = {
+      id: "batch-44",
+      name: "sap_publish_batch",
+      state: "pending",
+      preview: {},
+      summary: {
+        title: "Пакетная загрузка",
+        transports: ["RD0K901122"],
+        architecture: {
+          warnings: [
+            {
+              rule: "layer-boundary",
+              severity: "warning",
+              message: "ZCL_ORDER_UI вызывает таблицу напрямую в обход DAO.",
+            },
+          ],
+          errors: [
+            {
+              rule: "no-forbidden-call",
+              severity: "error",
+              message: "Прямой вызов SY-SUBRC без проверки.",
+            },
+          ],
+        },
+      },
+      steps: [
+        {
+          index: 0,
+          name: "sap_create_transport",
+          target: { type: "TR", name: "RD0K901122" },
+          transport: "RD0K901122",
+          state: "confirmed",
+          syntaxMode: "backend_post_write",
+        },
+        {
+          index: 1,
+          name: "sap_write_ddic",
+          target: { type: "TABL", name: "ZORDER_CFG" },
+          transport: "RD0K901122",
+          state: "pending",
+          syntaxMode: "verified_at_preflight",
+        },
+        {
+          index: 2,
+          name: "sap_write_source",
+          target: { type: "CLAS", name: "ZCL_ORDER_PRICING" },
+          transport: "RD0K901122",
+          state: "pending",
+          syntaxMode: "deferred_upstream",
+        },
+        {
+          index: 3,
+          name: "sap_write_source",
+          target: { type: "PROG", name: "ZREP_ORDER_RUN" },
+          transport: "RD0K901122",
+          state: "failed_preflight",
+          syntaxMode: "verified_at_preflight",
+          error: "Activation error in line 18",
+        },
+      ],
+    };
+
+    const arch = extractArchitectureDiagnostics(plan44);
+    expect(arch).toMatchObject({ errors: 1, warnings: 1 });
+
+    const cardHtml = renderToStaticMarkup(
+      <BatchApprovalCard
+        busy={false}
+        checked={false}
+        inspection={null}
+        onCheckedChange={noop}
+        onCloseBatch={noop}
+        onConfirm={noop}
+        onDiff={noop}
+        onInspect={noop}
+        onOpenTransport={noop}
+        onPrepareRemaining={noop}
+        onResolve={noop}
+        onStartReject={noop}
+        plan={plan44}
+        profile={{ system: "DEV", client: "100" }}
+        proof={null}
+      />,
+    );
+
+    expect(cardHtml).toContain('data-slot="sap-batch-transport-chip"');
+    expect(cardHtml).toContain("RD0K901122");
+    expect(cardHtml).toContain('data-slot="sap-batch-architecture-banner"');
+    expect(cardHtml).toContain("sap-architecture.json");
+    expect(cardHtml).toContain("layer-boundary");
+    expect(cardHtml).toContain("no-forbidden-call");
+    expect(cardHtml).toContain('data-slot="sap-batch-step-card"');
+    expect(cardHtml).toContain('data-step-status="approved"');
+    expect(cardHtml).toContain('data-step-status="ready"');
+    expect(cardHtml).toContain('data-step-status="deferred_upstream"');
+    expect(cardHtml).toContain('data-step-status="failed"');
+    expect(cardHtml).toContain("Activation error in line 18");
+    expect(cardHtml).toContain("bg-[var(--sap-cta-batch)]");
+
+    const panelHtml = renderToStaticMarkup(
+      <SapRightPanel
+        connection={{
+          httpBaseUrl: "http://127.0.0.1:4100",
+          environmentId: "env-44",
+        }}
+        visible
+        workspaceId="ws-44"
+        workspaceRoot="/repo"
+      />,
+    );
+    expect(panelHtml).toContain("@container/sap-header");
+    expect(panelHtml).toContain("h-10");
+    expect(panelHtml).toContain('data-slot="sap-header-repository-button"');
+    expect(panelHtml).toContain('aria-label="Обновить SAP"');
   });
 });

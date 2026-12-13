@@ -279,4 +279,28 @@ describe("table lane", () => {
     expect(html).toContain('data-readonly-override="true"');
     expect(html).toContain("RO · ERP TEST");
   });
+
+  it("Issue #44: renders unified WHERE + inline row filter bar and structured TableRowDrawer slot", () => {
+    const paneHtml = renderToStaticMarkup(
+      <SapTablePane
+        client={stubClient()}
+        document={tableDocument}
+        nav={stubNav()}
+        workspaceId="test"
+      />,
+    );
+    expect(paneHtml).toContain("WHERE");
+    expect(paneHtml).toContain('aria-label="Фильтр строк"');
+    expect(paneHtml).toContain("Выполнить");
+
+    const drawerHtml = renderToStaticMarkup(
+      <TableRowDrawer
+        onClose={() => {}}
+        onFilterWhere={() => {}}
+        row={{ ORDER_ID: "0001", AMOUNT: "10.50" }}
+        snapshot={tableDocument}
+      />,
+    );
+    expect(drawerHtml).toContain('data-slot="sap-table-row-drawer"');
+  });
 });

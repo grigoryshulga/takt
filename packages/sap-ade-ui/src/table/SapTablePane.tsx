@@ -25,6 +25,7 @@ import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapInput, SapSearchInput } from "../core/ui/SapInput";
+import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import {
   SapReadProfileSwitcher,
   useAvailableReadProfiles,
@@ -295,14 +296,17 @@ function TableSession({
   }
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
+    <div
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
+      data-slot="sap-table-pane"
+    >
       <div
         className="flex shrink-0 flex-wrap items-center gap-2 border-border/60 border-b bg-muted/20 px-3.5 py-2"
         data-surface-subheader
       >
         <div
           aria-label="Режим таблицы SAP"
-          className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-input/40 p-0.5"
+          className="inline-flex shrink-0 items-center gap-0.5 rounded-[var(--control-radius)] bg-muted/85 p-0.5"
           role="tablist"
         >
           {structureOnly ? null : (
@@ -310,7 +314,7 @@ function TableSession({
               aria-selected={effectiveMode === "data"}
               className={`inline-flex h-6 cursor-pointer items-center rounded-md px-2.5 font-medium text-2xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
                 effectiveMode === "data"
-                  ? "bg-background text-foreground shadow-xs/10 dark:bg-input/72"
+                  ? "bg-popover text-foreground shadow-xs/10 dark:bg-input/72"
                   : "text-muted-foreground hover:text-foreground"
               }`}
               onClick={() => {
@@ -327,7 +331,7 @@ function TableSession({
             aria-selected={effectiveMode === "struct"}
             className={`inline-flex h-6 cursor-pointer items-center rounded-md px-2.5 font-medium text-2xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
               effectiveMode === "struct"
-                ? "bg-background text-foreground shadow-xs/10 dark:bg-input/72"
+                ? "bg-popover text-foreground shadow-xs/10 dark:bg-input/72"
                 : "text-muted-foreground hover:text-foreground"
             }`}
             onClick={() => {
@@ -341,13 +345,16 @@ function TableSession({
           </button>
         </div>
 
-        <span className="min-w-0 truncate font-mono text-muted-foreground text-xs">
-          {hideTitle
-            ? snapshot.description?.trim() ||
-              (snapshot.title && snapshot.title !== snapshot.tableName
-                ? snapshot.title
-                : describeKind(snapshot.kind ?? snapshot.mode))
-            : snapshot.title || snapshot.tableName}
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          <SapObjectIcon type={structureOnly ? "STRU" : "TABL"} />
+          <span className="min-w-0 truncate font-medium font-mono text-foreground text-xs">
+            {hideTitle
+              ? snapshot.description?.trim() ||
+                (snapshot.title && snapshot.title !== snapshot.tableName
+                  ? snapshot.title
+                  : describeKind(snapshot.kind ?? snapshot.mode))
+              : snapshot.title || snapshot.tableName}
+          </span>
         </span>
         {snapshot.kind && snapshot.kind !== "table" && snapshot.kind !== "structure" ? (
           <SapBadge size="sm" variant="outline">
@@ -398,52 +405,69 @@ function TableSession({
         </div>
       </div>
 
-      <div className="flex shrink-0 flex-col gap-2 border-border/60 border-b bg-background px-3.5 py-2.5">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-border/60 border-b bg-card/60 px-3.5 py-2">
         {effectiveMode === "data" ? (
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <SapInput
-              aria-label="WHERE условие"
-              className="h-8 min-w-0 flex-1 rounded-md font-mono text-xs sm:h-8"
-              onChange={(event) => setWhere(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter") return;
-                event.preventDefault();
-                void runQuery();
-              }}
-              placeholder="WHERE, например MANDT = '100'"
-              value={where}
+          <>
+            <div className="flex h-7 min-w-48 flex-1 items-center gap-1.5 rounded-md border border-input bg-popover px-2 shadow-xs/5 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/24 dark:bg-input/32">
+              <span
+                aria-hidden
+                className="shrink-0 font-medium font-mono text-3xs text-brand-accent select-none"
+              >
+                WHERE
+              </span>
+              <SapInput
+                aria-label="WHERE условие"
+                className="h-full min-w-0 flex-1 border-0 bg-transparent px-0 font-mono text-2xs shadow-none focus-visible:ring-0 sm:h-full dark:bg-transparent"
+                onChange={(event) => setWhere(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  void runQuery();
+                }}
+                placeholder="например MANDT = '100'"
+                size="compact"
+                value={where}
+              />
+            </div>
+            <SapSearchInput
+              aria-label="Фильтр строк"
+              className="h-7 w-40 shrink-0 rounded-md text-xs"
+              onChange={(event) => setFilter(event.currentTarget.value)}
+              placeholder="Фильтр строк…"
+              size="compact"
+              value={filter}
             />
             <SapSelect
               ariaLabel="Лимит строк"
-              className="w-28"
+              className="w-28 shrink-0"
               onValueChange={(value) => {
                 const next = Number(value);
                 setLimit(next);
                 void runQuery({ maxRows: next });
               }}
               options={limitOptions()}
+              size="compact"
               value={String(limit)}
             />
             <SapButton
               disabled={pending}
               onClick={() => void runQuery()}
-              size="default"
+              size="sm"
               variant="default"
             >
               Выполнить
             </SapButton>
-          </div>
-        ) : null}
-
-        <div className="flex min-w-0 items-center gap-2">
+          </>
+        ) : (
           <SapSearchInput
-            aria-label={effectiveMode === "struct" ? "Фильтр полей" : "Фильтр строк"}
-            className="h-8 rounded-md text-xs sm:h-8"
+            aria-label="Фильтр полей"
+            className="h-7 flex-1 rounded-md text-xs"
             onChange={(event) => setFilter(event.currentTarget.value)}
-            placeholder={effectiveMode === "struct" ? "Фильтр полей" : "Фильтр строк"}
+            placeholder="Фильтр полей…"
+            size="compact"
             value={filter}
           />
-        </div>
+        )}
       </div>
 
       {tooLargeHint(snapshot) || notice || error || pending ? (

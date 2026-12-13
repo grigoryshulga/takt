@@ -2,14 +2,22 @@ import {
   AlertTriangleIcon,
   ArrowRightIcon,
   CheckCircle2Icon,
+  CheckIcon,
+  ClockIcon,
   LoaderCircleIcon,
+  PackageIcon,
+  RefreshCwIcon,
+  XCircleIcon,
 } from "lucide-react";
 import { Fragment } from "react";
-import type { Plan, RecoveryReview, TargetProfile } from "../core/models";
+import type { BatchStep, Plan, RecoveryReview, TargetProfile } from "../core/models";
 import type { SapOperationProgressEvent } from "../core/sapRpcTypes";
 import {
   asJsonObject,
   batchStepAfter,
+  batchTransport,
+  isNewTransportSentinel,
+  objectTypeCode,
   operationName,
   proposalSummary,
   relativeTimeRu,
@@ -18,6 +26,7 @@ import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCheckbox } from "../core/ui/SapCheckbox";
 import { SapInput } from "../core/ui/SapInput";
+import { sapObjectToneClass } from "../core/ui/SapObjectIcon";
 import { cn } from "../core/ui/cn";
 import { DeferredSyntaxBadge } from "./DeferredSyntaxBadge";
 import { MrApprovalCard } from "./MrApprovalCard";
@@ -32,6 +41,133 @@ import {
   type ApprovalProof,
   type BatchPipelineStage,
 } from "./worktreeHelpers";
+
+export interface BatchArchitectureDiagnostic {
+  readonly rule?: string | undefined;
+  readonly severity: "error" | "warning";
+  readonly message: string;
+}
+
+export interface BatchArchitectureSummary {
+  readonly warnings: number;
+  readonly errors: number;
+  readonly items: readonly BatchArchitectureDiagnostic[];
+}
+
+export type BatchStepVisualStatus =
+  | "approved"
+  | "deferred_upstream"
+  | "failed"
+  | "ready"
+  | "running"
+  | "unknown";
+
+function parseArchitectureList(
+  raw: unknown,
+  defaultSeverity: "error" | "warning",
+): BatchArchitectureDiagnostic[] {
+  if (!Array.isArray(raw)) return [];
+  const items: BatchArchitectureDiagnostic[] = [];
+  for (const entry of raw) {
+    if (typeof entry === "string" && entry.trim()) {
+      items.push({ severity: defaultSeverity, message: entry.trim() });
+      continue;
+    }
+    const obj = asJsonObject(entry as never);
+    if (!obj) continue;
+    const message =
+      typeof obj.message === "string"
+        ? obj.message.trim()
+        : typeof obj.detail === "string"
+          ? obj.detail.trim()
+          : "";
+    if (!message) continue;
+    const rule =
+      typeof obj.rule === "string"
+        ? obj.rule.trim()
+        : typeof obj.code === "string"
+          ? obj.code.trim()
+          : undefined;
+    const rawSeverity = typeof obj.severity === "string" ? obj.severity.trim().toLowerCase() : "";
+    const severity: "error" | "warning" =
+      rawSeverity === "error" || rawSeverity === "blocking" || rawSeverity === "fail"
+        ? "error"
+        : rawSeverity === "warn" || rawSeverity === "warning"
+          ? "warning"
+          : defaultSeverity;
+    items.push({ ...(rule ? { rule } : {}), severity, message });
+  }
+  return items;
+}
+
+export function extractArchitectureDiagnostics(plan: Plan): BatchArchitectureSummary | null {
+  const sources = [asJsonObject(plan.summary), asJsonObject(plan.preview)].filter(
+    (item): item is NonNullable<typeof item> => item !== undefined && item !== null,
+  );
+  const items: BatchArchitectureDiagnostic[] = [];
+  let explicitWarnings = 0;
+  let explicitErrors = 0;
+
+  for (const source of sources) {
+    const arch = asJsonObject(source.architecture);
+    if (arch) {
+      if (typeof arch.warningCount === "number")
+        explicitWarnings = Math.max(explicitWarnings, arch.warningCount);
+      if (typeof arch.errorCount === "number")
+        explicitErrors = Math.max(explicitErrors, arch.errorCount);
+      items.push(
+        ...parseArchitectureList(arch.errors, "error"),
+        ...parseArchitectureList(arch.warnings, "warning"),
+        ...parseArchitectureList(arch.violations, "warning"),
+        ...parseArchitectureList(arch.findings, "warning"),
+      );
+    }
+    items.push(
+      ...parseArchitectureList(source.architectureErrors, "error"),
+      ...parseArchitectureList(source.architectureWarnings, "warning"),
+    );
+  }
+
+  const deduped: BatchArchitectureDiagnostic[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    const key = `${item.severity}:${item.rule ?? ""}:${item.message}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(item);
+  }
+
+  const errors = Math.max(
+    explicitErrors,
+    deduped.filter((item) => item.severity === "error").length,
+  );
+  const warnings = Math.max(
+    explicitWarnings,
+    deduped.filter((item) => item.severity === "warning").length,
+  );
+  if (errors === 0 && warnings === 0 && deduped.length === 0) return null;
+  return { warnings, errors, items: deduped };
+}
+
+export function resolveBatchStepStatus(
+  step: BatchStep,
+  plan: Plan,
+  liveState?: string | undefined,
+): BatchStepVisualStatus {
+  const effectiveState = liveState ?? step.state;
+  if (
+    effectiveState === "failed" ||
+    effectiveState === "failed_preflight" ||
+    plan.failedStepIndex === step.index
+  ) {
+    return "failed";
+  }
+  if (effectiveState === "running") return "running";
+  if (effectiveState === "confirmed") return "approved";
+  if (effectiveState === "unknown" || effectiveState === "submitted") return "unknown";
+  if (step.syntaxMode === "deferred_upstream") return "deferred_upstream";
+  return "ready";
+}
 
 export interface BatchApprovalCardProps {
   readonly plan: Plan;
@@ -70,41 +206,39 @@ function BatchPipelineChain({ stages }: { readonly stages: readonly BatchPipelin
   return (
     <div
       aria-label="Этапы пакетной загрузки"
-      className="flex flex-wrap items-center gap-1 py-0.5"
+      className="flex flex-wrap items-center gap-1.5 py-0.5"
       data-slot="sap-batch-pipeline"
     >
       {stages.map((stage, index) => (
         <Fragment key={stage.id}>
           {index > 0 ? (
-            <ArrowRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/60" />
+            <ArrowRightIcon aria-hidden className="size-3 shrink-0 text-placeholder" />
           ) : null}
           <span
             className={cn(
-              "inline-flex min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-2xs font-medium leading-tight",
+              "inline-flex min-w-0 items-center gap-1 rounded-sm px-1.5 py-0.5 font-medium font-mono text-3xs leading-tight",
               stage.status === "confirmed" &&
-                "border-success/32 bg-success/8 text-success-foreground dark:bg-success/16",
-              stage.status === "running" && "border-primary/40 bg-primary/8 text-foreground",
-              stage.status === "failed" && "border-error/32 bg-error-surface text-error-foreground",
-              stage.status === "unknown" &&
-                "border-warning/32 bg-warning-surface text-warning-foreground",
-              stage.status === "pending" &&
-                "border-border/50 bg-background/60 text-muted-foreground",
+                "bg-success/12 text-success-foreground dark:bg-success/20",
+              stage.status === "running" && "bg-accent text-accent-foreground",
+              stage.status === "failed" && "bg-error-surface text-error-foreground",
+              stage.status === "unknown" && "bg-warning-surface text-warning-foreground",
+              stage.status === "pending" && "bg-muted text-muted-foreground",
             )}
             data-stage={stage.id}
             data-status={stage.status}
           >
             {stage.status === "confirmed" ? (
-              <CheckCircle2Icon aria-hidden className="size-3 shrink-0" />
+              <CheckCircle2Icon aria-hidden className="size-2.5 shrink-0" />
             ) : stage.status === "running" ? (
-              <LoaderCircleIcon aria-hidden className="size-3 shrink-0 animate-spin text-primary" />
+              <LoaderCircleIcon aria-hidden className="size-2.5 shrink-0 animate-spin" />
             ) : stage.status === "failed" || stage.status === "unknown" ? (
-              <AlertTriangleIcon aria-hidden className="size-3 shrink-0" />
+              <AlertTriangleIcon aria-hidden className="size-2.5 shrink-0" />
             ) : (
-              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
+              <ClockIcon aria-hidden className="size-2.5 shrink-0 opacity-75" />
             )}
             <span className="truncate">{stage.label}</span>
             {stage.count > 1 ? (
-              <span className="shrink-0 tabular-nums opacity-75">· {stage.count}</span>
+              <span className="shrink-0 tabular-nums opacity-80">({stage.count})</span>
             ) : null}
             {stage.detail ? (
               <span className="shrink-0 font-mono text-3xs opacity-90">{stage.detail}</span>
@@ -114,6 +248,120 @@ function BatchPipelineChain({ stages }: { readonly stages: readonly BatchPipelin
       ))}
     </div>
   );
+}
+
+function BatchStepStatusPill({
+  status,
+  afterLabel,
+  deps,
+}: {
+  readonly status: BatchStepVisualStatus;
+  readonly afterLabel?: string | undefined;
+  readonly deps: readonly string[];
+}) {
+  if (status === "deferred_upstream") {
+    return <DeferredSyntaxBadge afterLabel={afterLabel} dependsOn={deps} />;
+  }
+  if (status === "approved") {
+    return (
+      <span
+        className="inline-flex h-4.5 shrink-0 items-center gap-1 rounded-sm bg-[var(--sap-env-dev-surface)] px-1.5 font-medium text-3xs text-[var(--sap-env-dev-fg)] leading-none"
+        data-slot="sap-batch-step-status"
+      >
+        <CheckIcon aria-hidden className="size-2.5 shrink-0" />
+        Подтверждён
+      </span>
+    );
+  }
+  if (status === "failed") {
+    return (
+      <span
+        className="inline-flex h-4.5 shrink-0 items-center gap-1 rounded-sm bg-error-surface px-1.5 font-medium text-3xs text-error-foreground leading-none"
+        data-slot="sap-batch-step-status"
+      >
+        <XCircleIcon aria-hidden className="size-2.5 shrink-0" />
+        Ошибка
+      </span>
+    );
+  }
+  if (status === "running") {
+    return (
+      <span
+        className="inline-flex h-4.5 shrink-0 items-center gap-1 rounded-sm bg-accent px-1.5 font-medium text-3xs text-accent-foreground leading-none"
+        data-slot="sap-batch-step-status"
+      >
+        <LoaderCircleIcon aria-hidden className="size-2.5 shrink-0 animate-spin" />
+        Выполняется
+      </span>
+    );
+  }
+  if (status === "unknown") {
+    return (
+      <span
+        className="inline-flex h-4.5 shrink-0 items-center gap-1 rounded-sm bg-warning-surface px-1.5 font-medium text-3xs text-warning-foreground leading-none"
+        data-slot="sap-batch-step-status"
+      >
+        <AlertTriangleIcon aria-hidden className="size-2.5 shrink-0" />
+        Сверка CTS
+      </span>
+    );
+  }
+  return (
+    <span
+      className="inline-flex h-4.5 shrink-0 items-center gap-1 rounded-sm bg-success/12 px-1.5 font-medium text-3xs text-success-foreground leading-none dark:bg-success/20"
+      data-slot="sap-batch-step-status"
+    >
+      <CheckIcon aria-hidden className="size-2.5 shrink-0" />
+      Готов
+    </span>
+  );
+}
+
+function stepDetailLine(
+  step: BatchStep,
+  plan: Plan,
+  status: BatchStepVisualStatus,
+  labelSecondary: string | undefined,
+  afterLabel: string | undefined,
+  deps: readonly string[],
+): string {
+  const stepError = asJsonObject(step.error);
+  const errorMessage =
+    typeof step.error === "string"
+      ? step.error.trim()
+      : typeof stepError?.message === "string"
+        ? stepError.message.trim()
+        : "";
+  if (status === "failed") {
+    return errorMessage || `Ошибка проверки · Повтор с шага #${step.index + 1}`;
+  }
+  if (status === "deferred_upstream") {
+    if (deps.length > 0) return `После активации: ${deps.join(", ")}`;
+    if (afterLabel) return `Отложенная проверка · ${afterLabel}`;
+    return "Отложенная проверка · активируется после предшествующих шагов";
+  }
+  if (status === "approved") {
+    const transport =
+      step.resolvedTransport && !isNewTransportSentinel(step.resolvedTransport)
+        ? step.resolvedTransport
+        : step.transport && !isNewTransportSentinel(step.transport)
+          ? step.transport
+          : undefined;
+    return transport ? `Активирован · ${transport}` : "Активирован в SAP";
+  }
+  if (status === "unknown") {
+    return "Требуется сверка результата в SAP и CTS";
+  }
+  if (status === "running") {
+    return labelSecondary ?? "Загрузка и активация в SAP…";
+  }
+  if (step.deferredTransport && step.transportPending && !step.resolvedTransport) {
+    return labelSecondary ? `${labelSecondary} · Ждёт TRKORR` : "Ждёт TRKORR";
+  }
+  if (step.name === "sap_create_transport" && labelSecondary) {
+    return labelSecondary;
+  }
+  return labelSecondary ? `sap_check OK · ${labelSecondary}` : "sap_check OK";
 }
 
 export function BatchApprovalCard({
@@ -138,6 +386,7 @@ export function BatchApprovalCard({
   onCheckedChange,
   onResolve,
   onArgsFileChange,
+  onOpenTransport,
   onOpenReconciliation,
 }: BatchApprovalCardProps) {
   const steps = plan.steps ?? [];
@@ -145,6 +394,8 @@ export function BatchApprovalCard({
   const recovery = batchRecovery(plan);
   const stages = batchPipelineStages(plan, progress?.stepStates);
   const showPipeline = stages.length >= 2 || stages.some((stage) => stage.id === "transport");
+  const archDiagnostics = extractArchitectureDiagnostics(plan);
+  const transportCode = batchTransport(plan);
   const gate = operationConfirmGate(plan, proof);
   const { title, description } = proposalSummary(plan);
   const createdAt = plan.createdAt ? Date.parse(plan.createdAt) : Number.NaN;
@@ -187,6 +438,29 @@ export function BatchApprovalCard({
       ? `Шагов: ${steps.length}`
       : undefined;
 
+  const headerTransportChip = transportCode ? (
+    onOpenTransport ? (
+      <button
+        aria-label={`Открыть запрос ${transportCode}`}
+        className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-sm border border-input bg-popover px-1.5 font-medium font-mono text-3xs text-foreground tabular-nums transition-colors hover:bg-accent dark:bg-input/32"
+        data-slot="sap-batch-transport-chip"
+        onClick={() => onOpenTransport(transportCode)}
+        type="button"
+      >
+        <PackageIcon aria-hidden className="size-2.5 shrink-0 text-muted-foreground" />
+        {transportCode}
+      </button>
+    ) : (
+      <span
+        className="inline-flex h-5 items-center gap-1 rounded-sm border border-input bg-popover px-1.5 font-medium font-mono text-3xs text-foreground tabular-nums dark:bg-input/32"
+        data-slot="sap-batch-transport-chip"
+      >
+        <PackageIcon aria-hidden className="size-2.5 shrink-0 text-muted-foreground" />
+        {transportCode}
+      </span>
+    )
+  ) : undefined;
+
   return (
     <MrApprovalCard
       actions={
@@ -206,7 +480,7 @@ export function BatchApprovalCard({
         ) : plan.state === "pending" && !uncertain ? (
           <>
             <SapButton
-              className="mr-auto"
+              className="mr-auto text-error-foreground hover:bg-error-surface/60 hover:text-error-foreground"
               disabled={busy}
               onClick={onStartReject}
               size="sm"
@@ -223,8 +497,9 @@ export function BatchApprovalCard({
                   disabled={busy}
                   onClick={onConfirm}
                   size="sm"
-                  variant={isDangerPrimary ? "destructive" : "default"}
+                  variant={isDangerPrimary ? "destructive" : "accent"}
                 >
+                  <CheckIcon aria-hidden className="size-3.5" />
                   Подтвердить
                 </SapButton>
               </div>
@@ -233,7 +508,7 @@ export function BatchApprovalCard({
                 disabled={busy}
                 onClick={onDiff}
                 size="sm"
-                variant={isDangerPrimary ? "destructive" : "default"}
+                variant={isDangerPrimary ? "destructive" : "accent"}
               >
                 Проверить
               </SapButton>
@@ -242,7 +517,7 @@ export function BatchApprovalCard({
         ) : plan.state === "partial_stopped" ? (
           <>
             <SapButton
-              className="mr-auto"
+              className="mr-auto text-error-foreground hover:bg-error-surface/60 hover:text-error-foreground"
               disabled={busy}
               onClick={onCloseBatch}
               size="sm"
@@ -251,7 +526,8 @@ export function BatchApprovalCard({
               Закрыть
             </SapButton>
             {recovery.canPrepareRemaining ? (
-              <SapButton disabled={busy} onClick={onPrepareRemaining} size="sm">
+              <SapButton disabled={busy} onClick={onPrepareRemaining} size="sm" variant="outline">
+                <RefreshCwIcon aria-hidden className="size-3" />
                 Повторить с упавшего шага ({recovery.remaining})
               </SapButton>
             ) : null}
@@ -261,6 +537,7 @@ export function BatchApprovalCard({
       age={age}
       danger={plan.state === "pending" && !orphaned && isDangerPrimary}
       description={description}
+      headerBadge={headerTransportChip}
       orphaned={orphaned}
       orphanedWorkspaceId={plan.scope?.workspaceId}
       planName={plan.name}
@@ -288,40 +565,119 @@ export function BatchApprovalCard({
 
       {showPipeline ? <BatchPipelineChain stages={stages} /> : null}
 
-      {deferredSteps.length > 0 ? (
-        <ul
-          className="flex flex-col gap-1 rounded-lg border border-warning/25 bg-warning-surface/20 px-2 py-1.5"
-          data-slot="sap-batch-deferred-steps"
+      {archDiagnostics ? (
+        <div
+          className={cn(
+            "flex min-w-0 items-start gap-2.5 rounded-[var(--control-radius)] border px-3 py-2 text-2xs",
+            archDiagnostics.errors > 0
+              ? "border-error/70 bg-error-surface text-error-foreground"
+              : "border-warning/70 bg-warning-surface text-warning-foreground",
+          )}
+          data-slot="sap-batch-architecture-banner"
+          role="alert"
         >
-          {deferredSteps.map((step) => {
+          <AlertTriangleIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <div className="font-semibold leading-snug">
+              {`sap-architecture.json · ${archDiagnostics.warnings} предупреждений · ${archDiagnostics.errors} блокирующих ошибок`}
+            </div>
+            {archDiagnostics.items.map((item) => (
+              <div
+                className="break-words text-foreground leading-snug"
+                key={`${item.severity}:${item.rule ?? "rule"}:${item.message}`}
+              >
+                {item.rule ? (
+                  <span className="mr-1 font-mono font-medium">{`${item.rule}:`}</span>
+                ) : null}
+                <span>{item.message}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {steps.length > 0 ? (
+        <ol
+          aria-label="Шаги пакета"
+          className="flex flex-col gap-1.5"
+          data-has-deferred={deferredSteps.length > 0 ? "true" : undefined}
+          data-slot={deferredSteps.length > 0 ? "sap-batch-deferred-steps" : "sap-batch-steps"}
+        >
+          {steps.map((step) => {
             const label = formatBatchStepLabel(step, plan);
             const afterLabel = batchStepAfter(step, steps);
             const deps = (step.dependsOn ?? []).map((item) => item.trim()).filter(Boolean);
+            const status = resolveBatchStepStatus(step, plan, progress?.stepStates?.[step.index]);
+            const rawType =
+              step.name === "sap_create_transport"
+                ? "CTS"
+                : step.target?.type
+                  ? objectTypeCode(step.target.type)
+                  : "";
+            const displayName =
+              step.name === "sap_create_transport"
+                ? label.primary
+                : step.target?.name && !isNewTransportSentinel(step.target.name)
+                  ? step.target.name
+                  : label.primary;
+            const detail = stepDetailLine(step, plan, status, label.secondary, afterLabel, deps);
+            const hasStepStats = Boolean(
+              step.diffStats && (step.diffStats.added > 0 || step.diffStats.deleted > 0),
+            );
             return (
               <li
-                className="flex min-w-0 flex-col gap-0.5 text-2xs"
+                className={cn(
+                  "flex min-w-0 flex-col gap-1 rounded-[var(--control-radius)] border bg-background px-2.5 py-2 transition-colors",
+                  status === "failed" && "border-error/70",
+                  (status === "deferred_upstream" || status === "unknown") && "border-warning/70",
+                  status === "approved" && "border-success/55",
+                  status === "running" && "border-primary/60",
+                  status === "ready" && "border-border/55",
+                )}
+                data-slot="sap-batch-step-card"
+                data-step-status={status}
                 key={step.id ?? `${step.index}:${step.name}`}
               >
                 <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
-                  <span className="flex min-w-0 items-center gap-1">
-                    <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="shrink-0 font-medium font-mono text-3xs text-muted-foreground tabular-nums">
                       #{step.index + 1}
                     </span>
-                    <span className="min-w-0 truncate font-mono text-foreground">
-                      {label.primary}
+                    {rawType ? (
+                      <span
+                        className={cn(
+                          "inline-flex shrink-0 items-center rounded-sm bg-muted px-1.5 py-0.5 font-medium font-mono text-3xs leading-none",
+                          rawType === "CTS" ? "text-brand-accent" : sapObjectToneClass(rawType),
+                        )}
+                      >
+                        {rawType}
+                      </span>
+                    ) : null}
+                    <span className="min-w-0 truncate font-medium font-mono text-2xs text-foreground">
+                      {displayName}
                     </span>
                   </span>
-                  <DeferredSyntaxBadge afterLabel={afterLabel} dependsOn={deps} />
-                </div>
-                {deps.length > 0 ? (
-                  <span className="truncate pl-4 font-mono text-3xs text-muted-foreground">
-                    После активации: {deps.join(", ")}
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    {hasStepStats && step.diffStats ? (
+                      <span className="font-mono text-3xs text-muted-foreground tabular-nums">
+                        {`+${step.diffStats.added} -${step.diffStats.deleted}`}
+                      </span>
+                    ) : null}
+                    <BatchStepStatusPill afterLabel={afterLabel} deps={deps} status={status} />
                   </span>
-                ) : null}
+                </div>
+                <span
+                  className={cn(
+                    "truncate text-2xs leading-snug",
+                    status === "failed" ? "text-error-foreground" : "text-muted-foreground",
+                  )}
+                >
+                  {detail}
+                </span>
               </li>
             );
           })}
-        </ul>
+        </ol>
       ) : null}
 
       {plan.state === "partial_stopped" && recovery.failed ? (

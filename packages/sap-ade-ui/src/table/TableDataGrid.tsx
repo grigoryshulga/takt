@@ -51,30 +51,35 @@ export function TableDataGrid({
 
   return (
     <div className="min-h-0 min-w-0 flex-1 overflow-auto scrollbar-gutter-both">
-      <table className="w-full caption-bottom border-collapse text-xs">
-        <thead className="sticky top-0 z-10 border-border/60 border-b bg-background/95 text-left font-medium text-muted-foreground text-2xs backdrop-blur-xs">
+      <table className="w-full caption-bottom border-collapse text-2xs">
+        <thead className="sticky top-0 z-10 border-border/60 border-b bg-muted/80 text-left font-medium text-3xs text-muted-foreground backdrop-blur-xs">
           <tr>
-            {columns.map((column) => (
-              <th
-                className="h-8 whitespace-nowrap px-2 align-middle font-medium font-mono"
-                key={column}
-              >
-                <button
-                  className="inline-flex cursor-pointer items-center gap-1 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  onClick={() => onSort(column)}
-                  type="button"
+            {columns.map((column) => {
+              const isKey = keys.has(column);
+              return (
+                <th
+                  className={`h-7 whitespace-nowrap px-2.5 align-middle font-medium font-mono ${
+                    isKey ? "text-brand-accent" : "text-muted-foreground"
+                  }`}
+                  key={column}
                 >
-                  {keys.has(column) ? (
-                    <span aria-label="Ключевое поле" className="text-warning-foreground">
-                      ★
-                    </span>
-                  ) : null}
-                  {column}
-                  <ArrowUpDownIcon aria-hidden className="size-3 opacity-64" />
-                  {sortIndicator(sort, column)}
-                </button>
-              </th>
-            ))}
+                  <button
+                    className="inline-flex cursor-pointer items-center gap-1 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    onClick={() => onSort(column)}
+                    type="button"
+                  >
+                    {column}
+                    {isKey ? (
+                      <span aria-label="Ключевое поле" className="text-brand-accent">
+                        *
+                      </span>
+                    ) : null}
+                    <ArrowUpDownIcon aria-hidden className="size-2.5 opacity-60" />
+                    {sortIndicator(sort, column)}
+                  </button>
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody className="[&_tr:last-child]:border-0">
@@ -86,8 +91,8 @@ export function TableDataGrid({
             return (
               <tr
                 className={[
-                  "cursor-pointer border-border/50 border-b transition-colors",
-                  active ? "bg-accent text-accent-foreground" : "hover:bg-muted/50",
+                  "cursor-pointer border-border/45 border-b font-mono transition-colors",
+                  active ? "bg-accent font-medium text-foreground" : "hover:bg-muted/45",
                 ].join(" ")}
                 data-state={active ? "selected" : undefined}
                 key={`${fingerprint}:${occurrence}`}
@@ -98,8 +103,8 @@ export function TableDataGrid({
                   const isKey = keys.has(column);
                   return (
                     <td
-                      className={`max-w-72 truncate px-2 py-1.5 align-middle tabular-nums ${
-                        isKey ? "font-mono font-medium" : ""
+                      className={`max-w-72 truncate px-2.5 py-1.5 align-middle tabular-nums ${
+                        isKey ? "font-medium" : ""
                       } ${!text ? "text-muted-foreground" : ""}`}
                       key={column}
                     >

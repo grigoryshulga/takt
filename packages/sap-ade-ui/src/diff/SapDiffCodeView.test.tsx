@@ -1230,4 +1230,60 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
       { light: "t3-syntax-light-takt", dark: "t3-syntax-dark-takt" },
     ]);
   });
+
+  it("Issue #44: isolates hunk stepper (1/9) and diff stats (+30 -22) into separate responsive toolbar slots", () => {
+    const toolbarHtml = renderToStaticMarkup(
+      <SapDiffToolbar
+        activeHunk={0}
+        activeMatch={0}
+        busy={false}
+        canExpandContext
+        canOpenSource
+        canRefresh
+        canToggleSidebar
+        environmentTone="dev"
+        expandContext={false}
+        fileCount={3}
+        findOpen={false}
+        hunkCount={9}
+        layout="split"
+        lineNumbers
+        matchCount={0}
+        onExpandContextChange={noop}
+        onExportPatch={noop}
+        onFindOpenChange={noop}
+        onLayoutChange={noop}
+        onLineNumbersChange={noop}
+        onNextHunk={noop}
+        onNextMatch={noop}
+        onOpenSource={noop}
+        onPreviousHunk={noop}
+        onPreviousMatch={noop}
+        onQueryChange={noop}
+        onRefresh={noop}
+        onSidebarOpenChange={noop}
+        onWrapChange={noop}
+        query=""
+        sidebarOpen
+        title="CLAS ZCL_ORDER_PRICING"
+        totalAdded={30}
+        totalDeleted={22}
+        wrap={false}
+      />,
+    );
+
+    expect(toolbarHtml).toContain("@container/diff-toolbar");
+    expect(toolbarHtml).toContain('data-slot="sap-diff-toolbar-identity"');
+    expect(toolbarHtml).toContain('data-slot="sap-diff-hunk-stepper"');
+    expect(toolbarHtml).toContain('data-slot="sap-diff-toolbar-secondary"');
+    expect(toolbarHtml).toContain('data-slot="sap-diff-toolbar-stats"');
+    expect(toolbarHtml).toContain('data-slot="sap-diff-toolbar-tools"');
+    expect(toolbarHtml).toContain("1/9");
+    expect(toolbarHtml).toContain("+30");
+    expect(toolbarHtml).toContain("-22");
+    expect(toolbarHtml).toContain("Файлы (3)");
+    expect(toolbarHtml.indexOf('data-slot="sap-diff-hunk-stepper"')).toBeLessThan(
+      toolbarHtml.indexOf('data-slot="sap-diff-toolbar-stats"'),
+    );
+  });
 });

@@ -95,8 +95,8 @@ export function ClassMemberTable({
             return (
               <tr
                 className={cn(
-                  "group border-border/40 border-b transition-colors",
-                  active ? "bg-accent/70 text-accent-foreground" : "hover:bg-accent/40",
+                  "group border-border/45 border-b transition-colors",
+                  active ? "bg-accent text-foreground" : "hover:bg-muted/45",
                 )}
                 data-selected={active || undefined}
                 key={rowKey}
@@ -161,7 +161,7 @@ export function ClassMemberTable({
                     ) : null}
                   </div>
                 </td>
-                <td className="max-w-72 px-2.5 py-1.5 align-top font-mono text-muted-foreground">
+                <td className="max-w-72 px-2.5 py-1.5 align-top font-mono text-[var(--sap-obj-intf)]">
                   <SapTooltip label={fullDeclaration}>
                     <div className="truncate">{typeSummary}</div>
                   </SapTooltip>
