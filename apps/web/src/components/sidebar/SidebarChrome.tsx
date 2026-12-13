@@ -193,7 +193,7 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
       <TaktLogo
         accentClassName={onBackdrop ? "fill-brand-accent-inverted" : undefined}
         aria-label={APP_BASE_NAME}
-        className="h-[18px] w-auto shrink-0"
+        className="h-[15px] w-auto shrink-0"
       />
     </span>
   );

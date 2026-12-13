@@ -25,7 +25,7 @@ export function StandalonePageHeader({
     <>
       <div className="flex items-baseline justify-between gap-3 text-muted-foreground">
         <span className="flex items-center" role="img" aria-label={APP_BASE_NAME}>
-          <TaktLogo className="h-5 w-auto shrink-0 text-foreground" aria-hidden />
+          <TaktLogo className="h-[18px] w-auto shrink-0 text-foreground" aria-hidden />
         </span>
         {context ? <span className="text-sm">{context}</span> : null}
       </div>
