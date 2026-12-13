@@ -100,7 +100,6 @@ variables:
         files:
           - pnpm-lock.yaml
           - pnpm-workspace.yaml
-          - package.json
       fallback_keys:
         - "${CI_CACHE_BUNDLE_NAME}-${CI_CACHE_SCOPE}-default"
       policy: $S3_CACHE_POLICY
