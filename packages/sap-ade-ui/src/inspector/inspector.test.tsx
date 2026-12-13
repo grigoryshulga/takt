@@ -159,7 +159,8 @@ describe("inspector lane", () => {
     expect(html).toContain("ABAP Unit");
     expect(html).toContain("История версий");
     expect(html).toContain("Открыть код");
-    expect(html).toContain("px-3.5 py-2");
+    expect(html).toContain("h-10 min-h-10");
+    expect(html).toContain("px-3");
     expect(overviewInterfaces(classDocument.overview)).toEqual([
       { name: "ZIF_ORDER", description: "Интерфейс заказа" },
       { name: "ZIF_LEGACY" },
@@ -2202,5 +2203,20 @@ describe("inspector lane", () => {
     expect(dumpHtml).toContain('data-custom="true"');
     expect(dumpHtml).toContain("&lt;INITIAL&gt;");
     expect(dumpHtml).toContain("text-error-foreground");
+    expect(dumpHtml).toContain("h-10 min-h-10");
+    expect(dumpHtml).not.toContain("/100");
+
+    const dumpsListHtml = renderToStaticMarkup(
+      <SapDumpsListPane
+        client={stubClient()}
+        initialUser="DEVUSER"
+        nav={stubNav()}
+        profile={{ system: "DEV", client: "100" }}
+        workspaceId="ws-1"
+      />,
+    );
+    expect(dumpsListHtml).toContain("h-10 min-h-10");
+    expect(dumpsListHtml).not.toContain("bg-input/40");
+    expect(dumpsListHtml).not.toContain("/100");
   });
 });

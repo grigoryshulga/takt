@@ -121,7 +121,7 @@ function RepositoryTypeMenu({ type, typeGroup, onSelectType }: RepositoryTypeMen
         <Popover.Positioner align="end" className="z-50" side="bottom" sideOffset={4}>
           <Popover.Popup
             aria-label="Типы объектов репозитория"
-            className="max-h-72 w-56 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-border/70 bg-popover p-1 text-popover-foreground shadow-lg outline-none transition-[transform,opacity] duration-120 data-ending-style:scale-97 data-starting-style:scale-97 data-ending-style:opacity-0 data-starting-style:opacity-0 [-webkit-app-region:no-drag]"
+            className="dropdown-glass max-h-72 w-56 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-lg p-1 text-popover-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none transition-[transform,opacity] duration-120 data-ending-style:scale-97 data-starting-style:scale-97 data-ending-style:opacity-0 data-starting-style:opacity-0 [-webkit-app-region:no-drag] dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]"
             data-slot="sap-repository-type-menu"
             role="menu"
           >
@@ -668,7 +668,7 @@ function SearchResultRow({
             reference ? (
               <div className="flex flex-col gap-1.5">
                 <div className="flex min-w-0 items-center justify-between gap-2">
-                  <span className="shrink-0 font-medium text-3xs text-muted-foreground uppercase tracking-wide">
+                  <span className="shrink-0 font-medium text-muted-foreground text-xs">
                     Ссылка для чата
                   </span>
                   <span className="min-w-0 truncate font-mono text-3xs text-muted-foreground">
@@ -933,8 +933,9 @@ export function PackageContentsView({
               return (
                 <div className="py-0.5 first:pt-0 last:pb-0" key={key}>
                   {sectionLabel ? (
-                    <div className="px-2 pt-1.5 pb-1 font-medium text-3xs text-muted-foreground uppercase tracking-wide first:pt-0.5">
-                      {sectionLabel}
+                    <div className="flex items-center gap-2 px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs first:pt-0.5">
+                      <span className="shrink-0">{sectionLabel}</span>
+                      <span aria-hidden className="h-px flex-1 bg-border/50" />
                     </div>
                   ) : null}
                   <SearchResultRow

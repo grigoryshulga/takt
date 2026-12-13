@@ -63,7 +63,7 @@ export function TransportExportProgress({
       ? `Выгружаем ${number} · ${done} из ${total}`
       : `Читаем состав ${number} для выгрузки`;
   return (
-    <div className="flex flex-col gap-1 rounded-xl border border-border/60 bg-card/40 p-2">
+    <div className="flex flex-col gap-1 rounded-[var(--control-radius)] border border-border/60 bg-card/40 p-2">
       <div className="flex items-center justify-between gap-2 text-muted-foreground text-xs">
         <span className="truncate font-mono">{label}</span>
         <span className="font-mono tabular-nums">{percent}%</span>

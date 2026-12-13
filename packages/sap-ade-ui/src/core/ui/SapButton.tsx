@@ -6,7 +6,7 @@ import { cn } from "./cn";
 import { SapTooltip } from "./SapTooltip";
 
 const buttonVariants = cva(
-  "relative inline-flex shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--control-radius)] border font-medium outline-none transition-[box-shadow,background-color,border-color,color,scale] [&:not(:disabled)]:active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
+  "[--control-icon-color:currentColor] [&_svg]:-mx-0.5 relative inline-flex shrink-0 cursor-pointer select-none items-center justify-center gap-2 whitespace-nowrap rounded-[var(--control-radius)] border font-medium text-base outline-none transition-[box-shadow,background-color,border-color,color,scale] [&:not([aria-haspopup]):not(:disabled):not([aria-disabled=true])]:will-change-[scale] [&:active:not([aria-haspopup]):not(:disabled)]:scale-[0.97] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--control-radius)-1px)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 aria-disabled:cursor-not-allowed aria-disabled:opacity-64 sm:text-sm [&_svg:not([class*='text-'])]:text-[var(--control-icon-color)] [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
   {
     defaultVariants: {
       size: "default",
@@ -14,12 +14,20 @@ const buttonVariants = cva(
     },
     variants: {
       size: {
-        default: "h-8 px-3 text-xs sm:text-sm",
-        icon: "size-7 rounded-md p-0",
-        "icon-sm": "size-6 rounded-md p-0 [&_svg:not([class*='size-'])]:size-3.5",
-        lg: "h-9 px-3.5 text-sm",
-        sm: "h-7 gap-1.5 rounded-[var(--control-radius)] px-2.5 text-xs",
-        xs: "h-6 gap-1 rounded-md px-2 text-xs",
+        compact:
+          "h-7 gap-1.5 rounded-md px-[calc(--spacing(2)-1px)] text-xs before:rounded-[calc(var(--radius-md)-1px)] [&_svg:not([class*='size-'])]:size-3.5",
+        default: "h-9 px-[calc(--spacing(3)-1px)] sm:h-8",
+        icon: "size-9 p-0 sm:size-8",
+        "icon-micro":
+          "size-5 rounded-sm p-0 before:rounded-[calc(var(--radius-sm)-1px)] [&_svg:not([class*='size-'])]:size-3",
+        "icon-sm": "size-8 p-0 sm:size-7 [&_svg:not([class*='size-'])]:size-3.5",
+        "icon-xs":
+          "size-7 rounded-md p-0 before:rounded-[calc(var(--radius-md)-1px)] sm:size-6 [&_svg:not([class*='size-'])]:size-4 sm:[&_svg:not([class*='size-'])]:size-3.5",
+        lg: "h-10 px-[calc(--spacing(3.5)-1px)] sm:h-9",
+        micro:
+          "h-5 gap-1.5 rounded-sm px-[calc(--spacing(1.5)-1px)] text-[11px] before:rounded-[calc(var(--radius-sm)-1px)] sm:text-[11px] [&_svg:not([class*='size-'])]:size-3 sm:[&_svg:not([class*='size-'])]:size-3",
+        sm: "h-8 gap-1.5 px-[calc(--spacing(2.5)-1px)] sm:h-7 [&_svg:not([class*='size-'])]:size-3.5",
+        xs: "h-7 gap-1.5 rounded-md px-[calc(--spacing(2)-1px)] text-sm before:rounded-[calc(var(--radius-md)-1px)] sm:h-6 sm:text-xs [&_svg:not([class*='size-'])]:size-4 sm:[&_svg:not([class*='size-'])]:size-3.5",
       },
       variant: {
         accent:
@@ -29,14 +37,16 @@ const buttonVariants = cva(
         destructive:
           "not-disabled:inset-shadow-[0_1px_--theme(--color-white/16%)] border-destructive bg-destructive text-white shadow-destructive/24 shadow-xs hover:bg-destructive/90 active:inset-shadow-[0_1px_--theme(--color-black/8%)] disabled:shadow-none active:shadow-none",
         "destructive-outline":
-          "border-input bg-popover not-dark:bg-clip-padding text-destructive-foreground shadow-xs/5 hover:border-destructive/32 hover:bg-destructive/4 dark:bg-input/32 disabled:shadow-none active:shadow-none",
+          "border-input bg-popover not-dark:bg-clip-padding text-destructive-foreground shadow-xs/5 not-disabled:not-active:not-data-pressed:before:shadow-[0_1px_--theme(--color-black/4%)] dark:bg-input/32 dark:not-disabled:before:shadow-[0_-1px_--theme(--color-white/2%)] dark:not-disabled:not-active:not-data-pressed:before:shadow-[0_-1px_--theme(--color-white/6%)] hover:border-destructive/32 hover:bg-destructive/4 disabled:shadow-none active:shadow-none",
         ghost:
-          "border-transparent text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground",
+          "[--control-icon-color:var(--contrast-muted-foreground)] border-transparent text-foreground hover:bg-accent aria-pressed:bg-accent",
+        "ghost-muted":
+          "[--control-icon-color:currentColor] border-transparent text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground",
         link: "border-transparent text-primary underline-offset-4 hover:underline",
         outline:
-          "border-input bg-popover not-dark:bg-clip-padding text-foreground shadow-xs/5 hover:bg-accent/50 dark:bg-input/32 dark:hover:bg-input/64 disabled:shadow-none active:shadow-none",
+          "[--control-icon-color:var(--contrast-muted-foreground)] border-input bg-popover not-dark:bg-clip-padding text-foreground shadow-xs/5 not-disabled:not-active:not-data-pressed:before:shadow-[0_1px_--theme(--color-black/4%)] dark:bg-input/32 dark:not-disabled:before:shadow-[0_-1px_--theme(--color-white/2%)] dark:not-disabled:not-active:not-data-pressed:before:shadow-[0_-1px_--theme(--color-white/6%)] hover:bg-accent/50 dark:hover:bg-input/64 disabled:shadow-none active:shadow-none",
         secondary:
-          "border-border/70 bg-secondary text-secondary-foreground hover:bg-secondary/90 active:bg-secondary/80",
+          "border-transparent bg-secondary text-secondary-foreground hover:bg-secondary/90 active:bg-secondary/80",
         warning:
           "border-warning/32 bg-warning-surface text-warning-foreground shadow-xs/5 hover:border-warning/40 hover:bg-warning/16 dark:hover:bg-warning/24 disabled:shadow-none active:shadow-none",
       },
@@ -108,11 +118,7 @@ export function SapIconButton({
         type={type}
         {...props}
       >
-        {loading ? (
-          <LoaderCircleIcon aria-hidden className="size-3.5 animate-spin" />
-        ) : (
-          <Icon aria-hidden className={size === "icon-sm" ? "size-3.5" : "size-4"} />
-        )}
+        {loading ? <LoaderCircleIcon aria-hidden className="animate-spin" /> : <Icon aria-hidden />}
       </button>
     </SapTooltip>
   );

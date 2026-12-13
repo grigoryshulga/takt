@@ -17,6 +17,7 @@ import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
+import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 import { AbapUnitPane } from "./AbapUnitPane";
 import { ClassOverviewPane } from "./ClassOverviewPane";
 import { FmDiagnosticsPane } from "./FmDiagnosticsPane";
@@ -289,7 +290,10 @@ function InspectorSession({
       data-slot="sap-inspector-pane"
     >
       <div
-        className="flex shrink-0 min-w-0 flex-wrap items-center gap-2 border-border/60 border-b bg-muted/20 px-3.5 py-2"
+        className={cn(
+          SAP_SURFACE_SUBHEADER_CLASS,
+          "min-w-0 overflow-x-auto [scrollbar-width:none]",
+        )}
         data-surface-subheader
       >
         <div className="flex min-w-0 items-center gap-1.5">
@@ -308,7 +312,7 @@ function InspectorSession({
           {effectiveProfile ? <SapTargetBadge profile={effectiveProfile} /> : null}
         </div>
 
-        <div className="ml-auto flex shrink-0 flex-wrap items-center gap-1">
+        <div className="ml-auto flex shrink-0 items-center gap-1">
           {!classView && isClassLike ? (
             <SapButton onClick={openClassOverview} size="xs" variant="ghost">
               Обзор класса
@@ -346,14 +350,14 @@ function InspectorSession({
               setError("");
               setReloadToken((token) => token + 1);
             }}
-            size="icon-sm"
+            size="icon-xs"
           />
         </div>
       </div>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden px-3.5 py-3">
         {error ? (
-          <SapAlert title="Действие не выполнено" tone="danger">
+          <SapAlert size="compact" title="Действие не выполнено" tone="danger">
             {error}
           </SapAlert>
         ) : null}

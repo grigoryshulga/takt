@@ -104,9 +104,9 @@ export function resolveStmsRcTone(rc: number | null): StmsVisualTone {
 }
 
 const SYSTEM_PILL_CLASSES: Readonly<Record<StmsVisualTone, string>> = {
-  ok: "border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
-  warning: "border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-300",
-  error: "border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300",
+  ok: "border-success/32 bg-success/8 text-success-foreground dark:bg-success/16",
+  warning: "border-warning/32 bg-warning/8 text-warning-foreground dark:bg-warning/16",
+  error: "border-error/32 bg-error/8 text-error-foreground dark:bg-error/16",
   pending: "border-border/60 bg-muted/50 text-muted-foreground",
 };
 
@@ -151,7 +151,16 @@ function unavailableResult(
 }
 
 function normalizeStmsRole(role: string): string {
-  return role.trim().toUpperCase() === "QAS" ? "TEST" : role;
+  const upper = role.trim().toUpperCase();
+  if (upper === "QAS") return "TEST";
+  if (upper === "PRD") return "PROD";
+  return role;
+}
+
+function normalizeStmsSystemName(system: string): string {
+  const upper = system.trim().toUpperCase();
+  if (upper === "QAS") return "TEST";
+  return system;
 }
 
 function normalizeStmsResult(raw: unknown, transport: string): SapTransportImportHistoryResult {
@@ -160,9 +169,14 @@ function normalizeStmsResult(raw: unknown, transport: string): SapTransportImpor
   }
   const systems = Array.isArray(raw.systems)
     ? (raw.systems as readonly SapTransportImportSystem[]).map((sys) => {
-        if (!sys || typeof sys.role !== "string") return sys;
-        const normalizedRole = normalizeStmsRole(sys.role);
-        return normalizedRole === sys.role ? sys : { ...sys, role: normalizedRole };
+        if (!sys) return sys;
+        const normalizedRole =
+          typeof sys.role === "string" ? normalizeStmsRole(sys.role) : sys.role;
+        const normalizedSystem =
+          typeof sys.system === "string" ? normalizeStmsSystemName(sys.system) : sys.system;
+        return normalizedRole === sys.role && normalizedSystem === sys.system
+          ? sys
+          : { ...sys, role: normalizedRole, system: normalizedSystem };
       })
     : [];
   return {
@@ -351,7 +365,6 @@ export function TransportStmsBadge({
                       data-stms-tone={tone}
                     >
                       <span>{sys.system}</span>
-                      {sys.maxRc !== null ? <span className="opacity-80">{sys.maxRc}</span> : null}
                     </span>
                   </Fragment>
                 );
@@ -381,7 +394,7 @@ export function TransportStmsBadge({
           icon={RefreshCwIcon}
           label={`Обновить статус STMS для ${normalizedTransport}`}
           onClick={() => void load(true)}
-          size="icon-sm"
+          size="icon-xs"
         />
       </div>
 
@@ -414,7 +427,7 @@ export function TransportStmsBadge({
                 icon={XIcon}
                 label="Скрыть детали STMS"
                 onClick={() => setExpanded(false)}
-                size="icon-sm"
+                size="icon-xs"
               />
             </div>
           </div>

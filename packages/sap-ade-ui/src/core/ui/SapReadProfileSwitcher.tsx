@@ -1,7 +1,7 @@
 import { EyeIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { AvailableProfile, Profile } from "../models";
-import { targetLabel, targetTone } from "../models";
+import { targetLabel, targetTitle, targetTone } from "../models";
 import type { SapApiClient } from "../sapApiClient";
 import { SapBadge } from "./SapBadge";
 import { SapSelect } from "./SapSelect";
@@ -83,12 +83,7 @@ export function matchSapProfileQuery(
 export function formatReadProfileLabel(
   profile: Pick<Profile, "label" | "system" | "client">,
 ): string {
-  const route = `${profile.system.trim()}/${profile.client.trim()}`;
-  const label = profile.label?.trim();
-  if (!label || label.toLocaleLowerCase() === profile.system.trim().toLocaleLowerCase()) {
-    return route;
-  }
-  return `${label} (${route})`;
+  return targetTitle(profile);
 }
 
 export function useAvailableReadProfiles(
@@ -192,7 +187,7 @@ export function SapReadProfileSwitcher({
       ) : null}
       <SapSelect
         ariaLabel="Система чтения SAP (только чтение)"
-        className="h-7 w-40 text-xs"
+        className="w-40"
         disabled={disabled}
         onValueChange={(value) => {
           if (value === DEFAULT_WORKTREE_PROFILE_VALUE || value === boundProfile?.id) {
@@ -203,6 +198,7 @@ export function SapReadProfileSwitcher({
           onChange(picked ? picked.id : null, picked);
         }}
         options={options}
+        size="compact"
         value={selectValue}
       />
     </div>

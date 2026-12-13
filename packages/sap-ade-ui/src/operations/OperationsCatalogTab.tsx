@@ -281,7 +281,7 @@ export function OperationsCatalogTab({
       </SapField>
 
       {selected ? (
-        <div className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-border/60 bg-card/40 p-3">
+        <div className="flex min-w-0 flex-col gap-2.5 rounded-[var(--control-radius)] border border-border/60 bg-card/40 p-3">
           <div className="min-w-0 truncate border-border/50 border-b pb-2 font-mono text-2xs text-muted-foreground">
             {selected.name}
           </div>

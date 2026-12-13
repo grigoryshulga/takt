@@ -56,9 +56,9 @@ export function SapDiffFileSidebar({
       data-slot="sap-diff-file-sidebar"
     >
       <div className="flex shrink-0 items-center gap-1 border-border/60 border-b px-2.5 py-1.5">
-        <span className="min-w-0 flex-1 truncate font-medium font-mono text-3xs text-muted-foreground uppercase tracking-wide">
+        <span className="min-w-0 flex-1 truncate font-medium text-muted-foreground text-xs">
           Файлы{" "}
-          <span className="tabular-nums">
+          <span className="font-mono tabular-nums">
             ({files.length}/{total})
           </span>
         </span>
@@ -67,14 +67,14 @@ export function SapDiffFileSidebar({
             icon={FilterXIcon}
             label="Сбросить фильтр"
             onClick={() => onFilterChange("")}
-            size="icon-sm"
+            size="icon-xs"
           />
         ) : null}
         <SapIconButton
           icon={allCollapsed ? ChevronsUpDownIcon : ChevronsDownUpIcon}
           label={allCollapsed ? "Развернуть все файлы" : "Свернуть все файлы"}
           onClick={() => onCollapseAll(!allCollapsed)}
-          size="icon-sm"
+          size="icon-xs"
         />
       </div>
       <div className="shrink-0 border-border/50 border-b px-2 py-1.5">

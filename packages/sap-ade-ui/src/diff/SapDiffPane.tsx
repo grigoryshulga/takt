@@ -33,6 +33,7 @@ import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
+import { SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 import { downloadTextFile } from "../core/ui/fileActions";
 import { ReconciliationModal } from "../worktree/ReconciliationModal";
 import { formatResumeBatchStatus } from "../worktree/reconciliationModel";
@@ -187,10 +188,7 @@ export function SapDiffPane(props: SapDiffPaneProps) {
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-background" hidden={!props.visible}>
         {props.onBack ? (
-          <div
-            className="flex shrink-0 items-center gap-2 border-border/60 border-b bg-background px-2.5 py-1.5"
-            data-surface-subheader
-          >
+          <div className={SAP_SURFACE_SUBHEADER_CLASS} data-surface-subheader>
             <SapButton onClick={props.onBack} size="xs" variant="ghost">
               <ArrowLeftIcon aria-hidden className="size-3.5" />
               <span>{props.backLabel ?? "Назад"}</span>
@@ -199,7 +197,7 @@ export function SapDiffPane(props: SapDiffPaneProps) {
         ) : null}
         {fallback ? (
           <div className="flex flex-col gap-3 p-3.5" data-slot="sap-diff-fallback">
-            <SapAlert title="Снимок сравнения устарел или недоступен" tone="warning">
+            <SapAlert size="compact" title="Снимок сравнения устарел или недоступен" tone="warning">
               {fallback.message}
             </SapAlert>
             <div className="flex flex-wrap items-center gap-2">
@@ -242,10 +240,7 @@ export function SapDiffPane(props: SapDiffPaneProps) {
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-background" hidden={!props.visible}>
         {props.onBack ? (
-          <div
-            className="flex shrink-0 items-center gap-2 border-border/60 border-b bg-background px-2.5 py-1.5"
-            data-surface-subheader
-          >
+          <div className={SAP_SURFACE_SUBHEADER_CLASS} data-surface-subheader>
             <SapButton onClick={props.onBack} size="xs" variant="ghost">
               <ArrowLeftIcon aria-hidden className="size-3.5" />
               <span>{props.backLabel ?? "Назад"}</span>
@@ -253,7 +248,7 @@ export function SapDiffPane(props: SapDiffPaneProps) {
           </div>
         ) : null}
         <div className="p-2.5">
-          <SapAlert title="Снимок сравнения недоступен" tone="danger">
+          <SapAlert size="compact" title="Снимок сравнения недоступен" tone="danger">
             {parsedState?.error ?? "Не удалось прочитать снимок сравнения."}
           </SapAlert>
         </div>

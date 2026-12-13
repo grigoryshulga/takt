@@ -7,7 +7,7 @@ import type {
   SettingsProject,
   Workspace,
 } from "../core/models";
-import { defaultLocalBranch, targetTone } from "../core/models";
+import { defaultLocalBranch, targetTitle, targetTone } from "../core/models";
 import type { SapApiClient, SapRequestOptions } from "../core/sapApiClient";
 import type { SapTransportOptionsResult } from "../core/sapRpcTypes";
 import { SapAlert } from "../core/ui/SapAlert";
@@ -643,9 +643,7 @@ function SapTransportThreadDialogInner({
             onValueChange={handleProfileChange}
             options={profiles.map((item) => ({
               value: item.id,
-              label: item.label
-                ? `${item.label} (${item.system}/${item.client})`
-                : `${item.system}/${item.client}`,
+              label: targetTitle(item),
             }))}
             size="compact"
             value={profileId}
@@ -727,7 +725,7 @@ function SapTransportThreadDialogInner({
             ) : filteredTransports.length > 0 ? (
               <ul
                 aria-label="Изменяемые запросы SAP"
-                className="flex max-h-48 flex-col gap-0.5 overflow-y-auto scrollbar-gutter-both rounded-xl border border-border/60 bg-card/40 p-1"
+                className="flex max-h-48 flex-col gap-0.5 overflow-y-auto scrollbar-gutter-both rounded-[var(--control-radius)] border border-border/60 bg-card/40 p-1"
               >
                 {filteredTransports.map((item) => {
                   const active = item.number === selectedTrkorr;
@@ -756,7 +754,7 @@ function SapTransportThreadDialogInner({
                 })}
               </ul>
             ) : (
-              <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-4 text-center text-muted-foreground text-xs">
+              <div className="rounded-[var(--control-radius)] border border-border/60 bg-card/40 px-3 py-4 text-center text-muted-foreground text-xs">
                 Изменяемые Workbench-запросы не найдены.
               </div>
             )}

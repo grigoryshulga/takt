@@ -30,7 +30,7 @@ import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapInput } from "../core/ui/SapInput";
 import { SapTooltip } from "../core/ui/SapTooltip";
-import { cn } from "../core/ui/cn";
+import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 
 export const expandContextUnavailableMessage =
   "Полный контекст недоступен: снимок содержит только изменённые фрагменты";
@@ -271,12 +271,9 @@ export function SapDiffToolbar({
       className={cn("@container/diff-toolbar flex shrink-0 flex-col bg-background", className)}
       data-slot="sap-diff-toolbar"
     >
-      <div
-        className="flex flex-col border-border/60 border-b bg-background @min-[640px]/diff-toolbar:min-h-10 @min-[640px]/diff-toolbar:flex-row @min-[640px]/diff-toolbar:flex-nowrap @min-[640px]/diff-toolbar:items-center @min-[640px]/diff-toolbar:gap-2 @min-[640px]/diff-toolbar:px-2.5 @min-[640px]/diff-toolbar:py-1.5"
-        data-surface-subheader
-      >
+      <div className={cn(SAP_SURFACE_SUBHEADER_CLASS, "justify-between")} data-surface-subheader>
         <div
-          className="flex min-w-0 items-center gap-1.5 px-2.5 py-1.5 @min-[640px]/diff-toolbar:min-w-0 @min-[640px]/diff-toolbar:flex-1 @min-[640px]/diff-toolbar:p-0"
+          className="flex min-w-0 flex-1 items-center gap-1.5"
           data-slot="sap-diff-toolbar-identity"
         >
           {onBack ? (
@@ -310,7 +307,7 @@ export function SapDiffToolbar({
         </div>
 
         <div
-          className="flex min-w-0 items-center justify-between gap-1.5 border-border/50 border-t bg-card/60 px-2.5 py-1 @min-[640px]/diff-toolbar:w-auto @min-[640px]/diff-toolbar:shrink-0 @min-[640px]/diff-toolbar:border-t-0 @min-[640px]/diff-toolbar:bg-transparent @min-[640px]/diff-toolbar:p-0"
+          className="flex shrink-0 items-center justify-end gap-1.5"
           data-slot="sap-diff-toolbar-secondary"
         >
           <div className="flex min-w-0 shrink-0 items-center gap-1.5">
@@ -348,12 +345,11 @@ export function SapDiffToolbar({
             <span className="inline-flex shrink-0 items-center" data-slot="sap-diff-hunk-stepper">
               <span className="inline-flex h-6 items-center gap-0.5 rounded-md border border-border/70 bg-card px-0.5">
                 <SapIconButton
-                  className="size-5"
                   disabled={activeHunk <= 0}
                   icon={ChevronLeftIcon}
                   label="Предыдущий блок"
                   onClick={onPreviousHunk}
-                  size="icon-sm"
+                  size="icon-micro"
                 />
                 {hunkCount > 0 ? (
                   <span className="inline-flex h-5 items-center justify-center px-1 font-sans font-medium text-3xs leading-none text-foreground tabular-nums">
@@ -361,12 +357,11 @@ export function SapDiffToolbar({
                   </span>
                 ) : null}
                 <SapIconButton
-                  className="size-5"
                   disabled={hunkCount === 0 || activeHunk >= hunkCount - 1}
                   icon={ChevronRightIcon}
                   label="Следующий блок"
                   onClick={onNextHunk}
-                  size="icon-sm"
+                  size="icon-micro"
                 />
               </span>
               <span aria-live="polite" className="sr-only">
@@ -427,7 +422,7 @@ export function SapDiffToolbar({
               <Popover.Portal>
                 <Popover.Positioner align="end" className="z-50" side="bottom" sideOffset={4}>
                   <Popover.Popup
-                    className="w-60 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border/70 bg-popover p-1 text-popover-foreground shadow-lg outline-none transition-[transform,opacity] duration-120 data-ending-style:scale-97 data-starting-style:scale-97 data-ending-style:opacity-0 data-starting-style:opacity-0 [-webkit-app-region:no-drag]"
+                    className="dropdown-glass w-60 max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg p-1 text-popover-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none transition-[transform,opacity] duration-120 data-ending-style:scale-97 data-starting-style:scale-97 data-ending-style:opacity-0 data-starting-style:opacity-0 [-webkit-app-region:no-drag] dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]"
                     data-slot="sap-diff-toolbar-overflow-menu"
                     role="menu"
                   >

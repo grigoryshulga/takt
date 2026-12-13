@@ -119,7 +119,7 @@ export function LocalRollbackView({
   };
 
   return (
-    <SapCard className="border-border/60 bg-card/60 dark:bg-card" padding="sm">
+    <SapCard padding="sm">
       <div className="flex min-w-0 items-center gap-1.5">
         <span className="min-w-0 flex-1 truncate font-semibold text-xs">
           Откат локальных изменений

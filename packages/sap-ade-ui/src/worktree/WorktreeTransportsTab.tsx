@@ -1309,7 +1309,7 @@ export function WorktreeTransportsTab({
 
     return (
       <div
-        className="min-w-0 rounded-xl border border-primary/30 bg-card/60 dark:bg-card"
+        className="min-w-0 rounded-[var(--control-radius)] border border-primary/30 bg-card/40"
         data-slot="unbound-transport-card"
         key={`unbound:${number}`}
       >
@@ -1464,7 +1464,7 @@ export function WorktreeTransportsTab({
         ) : null}
         {boundReceipt ? (
           <div
-            className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-success/32 bg-success/8 px-3 py-2 text-success-foreground text-xs dark:bg-success/16"
+            className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-[var(--control-radius)] border border-success/32 bg-success/8 px-3 py-2 text-success-foreground text-xs dark:bg-success/16"
             data-slot="sap-transport-bound-receipt"
             role="status"
           >
@@ -1594,8 +1594,9 @@ export function WorktreeTransportsTab({
           <div className="flex flex-col gap-3">
             {hasUnboundSection && unboundLookup ? (
               <div className="flex flex-col gap-1.5" data-slot="sap-found-transport-section">
-                <div className="font-medium text-3xs text-muted-foreground uppercase tracking-wide">
-                  Найден в SAP
+                <div className="flex items-center gap-2 font-medium text-muted-foreground text-xs">
+                  <span className="shrink-0">Найден в SAP</span>
+                  <span aria-hidden className="h-px flex-1 bg-border/50" />
                 </div>
                 {unboundLookup.loading ? (
                   <SapSkeleton
@@ -1623,8 +1624,9 @@ export function WorktreeTransportsTab({
 
             {hasSapSearchSection && sapSearch ? (
               <div className="flex flex-col gap-1.5" data-slot="sap-search-transports-section">
-                <div className="font-medium text-3xs text-muted-foreground uppercase tracking-wide">
-                  Результаты поиска в SAP
+                <div className="flex items-center gap-2 font-medium text-muted-foreground text-xs">
+                  <span className="shrink-0">Результаты поиска в SAP</span>
+                  <span aria-hidden className="h-px flex-1 bg-border/50" />
                 </div>
                 {sapSearch.loading ? (
                   <SapSkeleton className="h-12" label="Ищем запросы в SAP" />
@@ -1696,7 +1698,7 @@ export function WorktreeTransportsTab({
                     !released && taskInfo.evaluation.checked && !taskInfo.evaluation.hasOwnOpenTask;
                   return (
                     <div
-                      className="min-w-0 rounded-xl border border-border/60 bg-card/40 dark:bg-card"
+                      className="min-w-0 rounded-[var(--control-radius)] border border-border/60 bg-card/40"
                       key={number}
                     >
                       <div className="flex min-w-0 items-center gap-1 p-1 pr-1.5">
