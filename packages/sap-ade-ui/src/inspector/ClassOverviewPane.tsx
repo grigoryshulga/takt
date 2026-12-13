@@ -54,6 +54,7 @@ import { SapTabs, type SapTabItem } from "../core/ui/SapTabs";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { cn } from "../core/ui/cn";
 import { copyToClipboard } from "../core/ui/fileActions";
+import { normalizeAbapUnitResult } from "./AbapUnitPane";
 import { ClassMemberTable } from "./ClassMemberTable";
 import { MethodSourcePreview } from "./MethodSourcePreview";
 import {
@@ -716,6 +717,10 @@ function ClassOverviewBody({
       .length,
   };
 
+  const preloadedUnitSummary = document.unit
+    ? normalizeAbapUnitResult(document.unit, { objectType, objectName }).summary
+    : null;
+
   return (
     <div
       className="@container flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 outline-none"
@@ -794,9 +799,27 @@ function ClassOverviewBody({
                 ))
               : null}
             {!isInterface ? (
-              <SapButton onClick={onOpenUnit} size="xs" variant="ghost">
+              <SapButton
+                data-slot="class-overview-unit-button"
+                onClick={onOpenUnit}
+                size="xs"
+                variant="outline"
+              >
                 <FlaskConicalIcon aria-hidden />
-                ABAP Unit
+                <span>Unit-тесты</span>
+                {preloadedUnitSummary && preloadedUnitSummary.total > 0 ? (
+                  <span
+                    className={cn(
+                      "rounded-sm px-1 py-0.5 font-mono text-3xs leading-none tabular-nums",
+                      preloadedUnitSummary.failed > 0
+                        ? "bg-error-surface text-error-foreground"
+                        : "bg-success/10 text-success-foreground",
+                    )}
+                    data-slot="class-overview-unit-count"
+                  >
+                    {`${preloadedUnitSummary.passed}/${preloadedUnitSummary.total}`}
+                  </span>
+                ) : null}
               </SapButton>
             ) : null}
             {onSendToChat ? (

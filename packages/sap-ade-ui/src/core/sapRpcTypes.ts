@@ -1203,11 +1203,54 @@ export interface SapHistoryCompareResult extends SapDiffOpenedPathResult {
   readonly contentDigest?: string | undefined;
 }
 
+export type SapUnitTestStatus = "passed" | "failed" | "skipped";
+
 export interface SapUnitRunRequest {
   readonly workspaceId: string;
   readonly type: string;
   readonly name: string;
   readonly runMode?: "A" | "S" | "D" | "C" | undefined;
+}
+
+export interface SapUnitSummary {
+  readonly total: number;
+  readonly passed: number;
+  readonly failed: number;
+  readonly skipped: number;
+  readonly durationMs: number;
+}
+
+export interface SapUnitTestMethod {
+  readonly name: string;
+  readonly status: SapUnitTestStatus;
+  readonly durationMs?: number | undefined;
+  readonly message?: string | undefined;
+  readonly detail?: string | undefined;
+  readonly expected?: string | undefined;
+  readonly actual?: string | undefined;
+  readonly objectType?: string | undefined;
+  readonly objectName?: string | undefined;
+  readonly line?: number | undefined;
+}
+
+export interface SapUnitTestClass {
+  readonly name: string;
+  readonly methods: readonly SapUnitTestMethod[];
+}
+
+export interface SapUnitRunResult extends AbapUnitResult {
+  readonly summary?: SapUnitSummary | undefined;
+  readonly testClasses?: readonly SapUnitTestClass[] | undefined;
+  readonly details?: readonly string[] | undefined;
+  readonly warning?: string | null | undefined;
+  readonly message?: string | null | undefined;
+  readonly env?: SapEnvironment | undefined;
+  readonly system?: string | undefined;
+  readonly client?: string | undefined;
+  readonly runMode?: string | undefined;
+  readonly type?: string | undefined;
+  readonly name?: string | undefined;
+  readonly status?: number | null | undefined;
 }
 
 export interface SapTableDataRequest {
@@ -2581,7 +2624,7 @@ export interface SapRpcMethodMap {
 
   readonly "sap.unit.run": {
     readonly input: SapUnitRunRequest;
-    readonly output: AbapUnitResult;
+    readonly output: SapUnitRunResult;
   };
   readonly "sap.table.data": {
     readonly input: SapTableDataRequest;
@@ -2621,7 +2664,7 @@ export interface SapRpcMethodMap {
   };
   readonly "sap.view.unitRun": {
     readonly input: SapViewUnitRunRequest;
-    readonly output: AbapUnitResult;
+    readonly output: SapUnitRunResult;
   };
   readonly "sap.view.fmDiagnostics": {
     readonly input: SapViewFmDiagnosticsRequest;

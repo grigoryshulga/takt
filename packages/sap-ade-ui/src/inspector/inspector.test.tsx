@@ -30,7 +30,14 @@ import {
   extractUnitTestMethod,
   formatFailedUnitTestsChatMessage,
 } from "../core/chatBridge";
-import { abapUnitRunModes, isFailedUnitTest } from "./AbapUnitPane";
+import {
+  AbapUnitPane,
+  abapUnitRunModes,
+  isFailedUnitTest,
+  normalizeAbapUnitResult,
+  pluralizeUnitTests,
+} from "./AbapUnitPane";
+import { UnitPrePublishSummary, UnitSummaryCard } from "./UnitSummaryCard";
 import {
   ClassOverviewPane,
   formatClassChatReference,
@@ -64,7 +71,13 @@ import {
 } from "../core/sapViews";
 import { applySapViewOpenedEvent } from "../shell/SapRightPanel";
 import { SapViewSurfacePane } from "../shell/SapViewSurfacePane";
-import { SapDumpPane, buildFallbackDumpMarkdown, resolveDumpFrameTarget } from "./SapDumpPane";
+import {
+  SapDumpPane,
+  buildDumpAgentContext,
+  buildFallbackDumpMarkdown,
+  pluralizeStackFrames,
+  resolveDumpFrameTarget,
+} from "./SapDumpPane";
 import { SapDumpsListPane, normalizeDumpUserFilter } from "./SapDumpsListPane";
 
 const capturedCodeFiles: Array<{
@@ -243,13 +256,14 @@ describe("inspector lane", () => {
     );
 
     expect(html).toContain("TEST_SAVE");
-    expect(html).toContain("Ожидалось");
-    expect(html).toContain("Получено");
-    expect(html).toContain("Ошибки ABAP Unit");
-    expect(html).toContain("Только упавшие (1)");
+    expect(html).toContain("Expected:");
+    expect(html).toContain("Actual:");
+    expect(html).toContain("1 failed");
+    expect(html).toContain("Упавшие (1)");
     expect(html).toContain("Отправить упавшие в чат");
-    expect(html).toContain("Перейти к коду");
+    expect(html).toContain("ZCL_ORDER");
     expect(html).toContain("Все тесты (A)");
+    expect(html).toContain("Перезапустить");
     expect(abapUnitRunModes.map((m) => m.label)).toEqual([
       "Все тесты (A)",
       "Короткие (S)",
@@ -298,9 +312,9 @@ describe("inspector lane", () => {
         workspaceId="test"
       />,
     );
-    expect(html).toContain("Перейти к строке :42");
-    expect(html).toContain("Строка :42");
-    expect(html).toContain("Только упавшие (1)");
+    expect(html).toContain("ZCL_ORDER · L42");
+    expect(html).toContain("LCL_ORDER_TEST");
+    expect(html).toContain("Упавшие (1)");
   });
 
   it("renders where-used snippets with the evidence warning strip", () => {
@@ -2358,5 +2372,271 @@ describe("inspector lane", () => {
     expect(pendingHtml).toContain("Выполнение модульных тестов...");
     expect(pendingHtml).toContain('data-mode="indeterminate"');
     expect(pendingHtml).not.toContain('data-slot="sap-skeleton"');
+  });
+
+  it("takt #53: normalizes structured & legacy ABAP Unit results and renders 5.7 UI with UnitSummaryCard and ClassOverviewPane counter", () => {
+    const structuredResult = {
+      type: "CLAS",
+      name: "ZCL_ORDER_PROCESSOR",
+      passed: false,
+      testsFound: true,
+      failureCount: 1,
+      env: "DEV" as const,
+      system: "DEV",
+      client: "100",
+      runMode: "A",
+      summary: { total: 6, passed: 5, failed: 1, skipped: 0, durationMs: 142 },
+      testClasses: [
+        {
+          name: "LTC_ORDER_PROCESSOR",
+          methods: [
+            { name: "test_standard_discount", status: "passed" as const, durationMs: 18 },
+            { name: "test_zero_quantity_guard", status: "passed" as const, durationMs: 12 },
+            { name: "test_bulk_tier", status: "passed" as const, durationMs: 21 },
+            { name: "test_currency_rounding", status: "passed" as const, durationMs: 24 },
+            { name: "test_empty_cart", status: "passed" as const, durationMs: 23 },
+            {
+              name: "test_vip_cap_overflow",
+              status: "failed" as const,
+              durationMs: 44,
+              message: "cl_abap_unit_assert=>assert_equals · VIP discount cap exceeded",
+              expected: "100.00",
+              actual: "125.00",
+              objectType: "CLAS",
+              objectName: "ZCL_ORDER_PROCESSOR",
+              line: 214,
+            },
+          ],
+        },
+      ],
+    };
+
+    const normalized = normalizeAbapUnitResult(structuredResult);
+    expect(normalized.summary).toEqual({
+      total: 6,
+      passed: 5,
+      failed: 1,
+      skipped: 0,
+      durationMs: 142,
+    });
+    expect(normalized.testClasses).toHaveLength(1);
+    expect(normalized.failedMethods).toHaveLength(1);
+    expect(normalized.failedMethods[0]?.line).toBe(214);
+    expect(pluralizeUnitTests(1)).toBe("1 тест");
+    expect(pluralizeUnitTests(2)).toBe("2 теста");
+    expect(pluralizeUnitTests(6)).toBe("6 тестов");
+    expect(pluralizeUnitTests(11)).toBe("11 тестов");
+
+    const unitHtml = renderToStaticMarkup(
+      <AbapUnitPane
+        client={stubClient()}
+        document={{
+          viewKind: "unit",
+          objectType: "CLAS",
+          objectName: "ZCL_ORDER_PROCESSOR",
+          unit: structuredResult,
+        }}
+        onCheckSt22={() => {}}
+        onOpenSource={() => {}}
+        onSendToChat={() => {}}
+        reloadToken={0}
+        workspaceId="ws-53"
+      />,
+    );
+    expect(unitHtml).toContain("5 passed");
+    expect(unitHtml).toContain("1 failed");
+    expect(unitHtml).toContain("142 ms");
+    expect(unitHtml).toContain("LTC_ORDER_PROCESSOR");
+    expect(unitHtml).toContain("6 тестов");
+    expect(unitHtml).toContain("test_standard_discount");
+    expect(unitHtml).toContain("test_vip_cap_overflow");
+    expect(unitHtml).toContain("cl_abap_unit_assert=&gt;assert_equals · VIP discount cap exceeded");
+    expect(unitHtml).toContain("Expected:");
+    expect(unitHtml).toContain("100.00");
+    expect(unitHtml).toContain("Actual:");
+    expect(unitHtml).toContain("125.00");
+    expect(unitHtml).toContain("ZCL_ORDER_PROCESSOR · L214");
+    expect(unitHtml).toContain("Перезапустить");
+    expect(unitHtml).toContain("Проверить ST22");
+    expect(unitHtml).toContain("Отправить упавшие в чат");
+    expect(unitHtml).not.toMatch(/border-l-[234]/);
+
+    const overviewWithUnitHtml = renderToStaticMarkup(
+      <ClassOverviewPane
+        client={stubClient()}
+        document={{
+          ...classDocument,
+          objectName: "ZCL_ORDER_PROCESSOR",
+          unit: structuredResult,
+        }}
+        onNavigateObject={() => {}}
+        onOpenSource={() => {}}
+        onOpenUnit={() => {}}
+        reloadToken={0}
+        workspaceId="ws-53"
+      />,
+    );
+    expect(overviewWithUnitHtml).toContain("Unit-тесты");
+    expect(overviewWithUnitHtml).toContain("5/6");
+
+    const compactCardHtml = renderToStaticMarkup(
+      <UnitPrePublishSummary
+        env="DEV"
+        objectName="ZCL_ORDER_PROCESSOR"
+        onOpenReport={() => {}}
+        result={structuredResult}
+      />,
+    );
+    expect(compactCardHtml).toContain("Pre-publish");
+    expect(compactCardHtml).toContain("ABAP Unit");
+    expect(compactCardHtml).toContain("5/6 passed");
+    expect(compactCardHtml).toContain("1 failed");
+    expect(compactCardHtml).toContain("Открыть отчёт");
+    expect(compactCardHtml).not.toContain("/100");
+    expect(compactCardHtml).not.toMatch(/border-l-[234]/);
+
+    const fullCardHtml = renderToStaticMarkup(
+      <UnitSummaryCard
+        env="DEV"
+        objectName="ZCL_ORDER_PROCESSOR"
+        onFixFailed={() => {}}
+        onOpenMethod={() => {}}
+        onOpenReport={() => {}}
+        result={structuredResult}
+      />,
+    );
+    expect(fullCardHtml).toContain("test_vip_cap_overflow");
+    expect(fullCardHtml).toContain("ZCL_ORDER_PROCESSOR · L214");
+    expect(fullCardHtml).toContain("Исправить (1)");
+    expect(fullCardHtml).toContain("Открыть отчёт");
+  });
+
+  it("takt #53: renders 5.8 ST22 clickable call stack, clean header/footer, and structured agent handoff", () => {
+    expect(pluralizeStackFrames(1)).toBe("1 фрейм");
+    expect(pluralizeStackFrames(4)).toBe("4 фрейма");
+    expect(pluralizeStackFrames(11)).toBe("11 фреймов");
+
+    const dumpDetail = {
+      id: "dump-53",
+      available: true,
+      system: "DEV",
+      client: "100",
+      date: "20261214",
+      time: "143218",
+      user: "A.PETROV",
+      runtimeError: "COMPUTE_BCD_OVERFLOW",
+      exception: "CX_SY_ARITHMETIC_OVERFLOW",
+      program: "ZCL_ORDER_PROCESSOR===========CP",
+      objectType: "CLAS",
+      objectName: "ZCL_ORDER_PROCESSOR",
+      whatHappened: "Overflow during arithmetical operation.",
+      errorAnalysis: "Target field overflowed.",
+      sourceExtract: [{ line: 187, text: "  rv_total = iv_qty * iv_price.", highlight: true }],
+      stack: [
+        {
+          index: 1,
+          eventType: "METHOD",
+          eventName: "CALCULATE_TOTAL",
+          program: "ZCL_ORDER_PROCESSOR===========CP",
+          include: "ZCL_ORDER_PROCESSOR===========CM002",
+          line: 187,
+          objectType: "CLAS",
+          objectName: "ZCL_ORDER_PROCESSOR",
+          method: "CALCULATE_TOTAL",
+          isCustom: true,
+        },
+        {
+          index: 2,
+          eventType: "METHOD",
+          eventName: "IF_PROCESSOR~EXECUTE",
+          program: "ZCL_ORDER_PROCESSOR===========CP",
+          include: "ZCL_ORDER_PROCESSOR===========CM001",
+          line: 142,
+          objectType: "CLAS",
+          objectName: "ZCL_ORDER_PROCESSOR",
+          method: "IF_PROCESSOR~EXECUTE",
+          isCustom: true,
+        },
+        {
+          index: 3,
+          eventType: "FUNCTION",
+          eventName: "ZFM_ORDER_BATCH_RUN",
+          program: "SAPLZORDER_BATCH",
+          include: "LZORDER_BATCHU01",
+          line: 64,
+          objectType: "FUGR",
+          objectName: "ZFM_ORDER_BATCH_RUN",
+          method: null,
+          isCustom: true,
+        },
+        {
+          index: 4,
+          eventType: "START-OF-SELECTION",
+          eventName: "START-OF-SELECTION",
+          program: "ZREP_DAILY_ORDERS",
+          include: "ZREP_DAILY_ORDERS",
+          line: 29,
+          objectType: "PROG",
+          objectName: "ZREP_DAILY_ORDERS",
+          method: null,
+          isCustom: true,
+        },
+      ],
+      variables: [],
+      spillPath: ".sap-ade/context/dump-20261214-143218.md",
+      agentMarkdown: "",
+    };
+
+    const dumpHtml = renderToStaticMarkup(
+      <SapDumpPane
+        client={stubClient()}
+        date="20261214"
+        initialDetail={dumpDetail}
+        nav={stubNav()}
+        profile={{ system: "DEV", client: "100" }}
+        time="143218"
+        user="A.PETROV"
+        workspaceId="ws-53"
+      />,
+    );
+
+    expect(dumpHtml).toContain("ST22");
+    expect(dumpHtml).toContain("COMPUTE_BCD_OVERFLOW");
+    expect(dumpHtml).toContain("A.PETROV · 14:32:18");
+    expect(dumpHtml).toContain(
+      "CX_SY_ARITHMETIC_OVERFLOW · ZCL_ORDER_PROCESSOR=&gt;CALCULATE_TOTAL (L187)",
+    );
+    expect(dumpHtml).toContain("Стек вызовов");
+    expect(dumpHtml).toContain("4 фрейма");
+    expect(dumpHtml).toContain("#1");
+    expect(dumpHtml).toContain("L187");
+    expect(dumpHtml).toContain("L142");
+    expect(dumpHtml).toContain("L64");
+    expect(dumpHtml).toContain("L29");
+    expect(dumpHtml).toContain("FUGR");
+    expect(dumpHtml).toContain("ZFM_ORDER_BATCH_RUN");
+    expect(dumpHtml).toContain("ZREP_DAILY_ORDERS");
+    expect(dumpHtml).toContain('data-selected="true"');
+    expect(dumpHtml).toContain("Клик по фрейму открывает строку дампа");
+    expect(dumpHtml).toContain("Открыть L187");
+    expect(dumpHtml).toContain("Разобрать с агентом");
+    expect(dumpHtml).not.toContain("Вставить в поле ввода");
+    expect(dumpHtml).not.toContain("/100");
+    expect(dumpHtml).not.toContain("QAS");
+    expect(dumpHtml).not.toMatch(/border-l-[234]/);
+
+    const agentMd = buildDumpAgentContext(dumpDetail, {
+      selectedFrame: dumpDetail.stack[0],
+      environment: "DEV",
+    });
+    expect(agentMd).toContain("COMPUTE_BCD_OVERFLOW");
+    expect(agentMd).toContain("CX_SY_ARITHMETIC_OVERFLOW");
+    expect(agentMd).toContain("Контур: DEV");
+    expect(agentMd).not.toContain("/100");
+    expect(agentMd).toContain("A.PETROV");
+    expect(agentMd).toContain("#1");
+    expect(agentMd).toContain("sap://object/CLAS/ZCL_ORDER_PROCESSOR");
+    expect(agentMd).toContain("(L187)");
+    expect(agentMd).toContain(".sap-ade/context/dump-20261214-143218.md");
   });
 });

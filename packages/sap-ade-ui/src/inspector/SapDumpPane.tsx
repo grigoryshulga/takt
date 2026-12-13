@@ -1,18 +1,23 @@
 // oxlint-disable effecttsgo/global-timers -- SAP ADE UI owns debounce and polling timers in the browser renderer, outside the Effect runtime.
 import {
-  BugIcon,
+  ArrowUpRightIcon,
   CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
   CopyIcon,
-  ExternalLinkIcon,
   FileTextIcon,
-  MessageSquareShareIcon,
   RefreshCwIcon,
-  SendIcon,
+  SparklesIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { formatSapObjectUri } from "../core/chatBridge";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import { objectTypeCode, type TargetProfile } from "../core/models";
-import { dispatchSapAgentActionViaNav, normalizeSapLandscapeEnv } from "../core/sapAgentBridge";
+import {
+  dispatchSapAgentActionViaNav,
+  normalizeSapLandscapeEnv,
+  type SapLandscapeEnv,
+} from "../core/sapAgentBridge";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import type { SapDumpDetailResult, SapDumpStackFrame } from "../core/sapRpcTypes";
 import { useSapStore } from "../core/sapStore";
@@ -20,6 +25,7 @@ import { formatSapTimeColon, normalizeSapDateKey } from "../core/sapViews";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
+import { sapObjectToneClass } from "../core/ui/SapObjectIcon";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
@@ -42,6 +48,16 @@ function formatDumpDateDisplay(raw: string): string {
   return `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6, 8)}`;
 }
 
+export function pluralizeStackFrames(count: number): string {
+  const abs = Math.abs(count);
+  const mod100 = abs % 100;
+  const mod10 = abs % 10;
+  if (mod100 >= 11 && mod100 <= 19) return `${count} фреймов`;
+  if (mod10 === 1) return `${count} фрейм`;
+  if (mod10 >= 2 && mod10 <= 4) return `${count} фрейма`;
+  return `${count} фреймов`;
+}
+
 export function resolveDumpFrameTarget(
   frame: Pick<SapDumpStackFrame, "objectType" | "objectName" | "include" | "program">,
 ): { readonly type: string; readonly name: string } | null {
@@ -60,12 +76,57 @@ export function resolveDumpFrameTarget(
   return null;
 }
 
-export function buildFallbackDumpMarkdown(detail: SapDumpDetailResult): string {
+export function resolveDefaultDumpFrame(
+  stack: readonly SapDumpStackFrame[],
+): SapDumpStackFrame | null {
+  if (stack.length === 0) return null;
+  return stack.find((frame) => frame.isCustom) ?? stack[0] ?? null;
+}
+
+function formatFrameDisplayName(frame: SapDumpStackFrame): string {
+  const target = resolveDumpFrameTarget(frame);
+  const baseName = target?.name || frame.program || frame.include || "UNKNOWN";
+  if (frame.method?.trim()) {
+    return `${baseName}=>${frame.method.trim().toUpperCase()}`;
+  }
+  if (frame.eventName?.trim() && frame.eventName.trim().toUpperCase() !== baseName.toUpperCase()) {
+    return `${baseName} · ${frame.eventName.trim().toUpperCase()}`;
+  }
+  return baseName;
+}
+
+export interface BuildDumpAgentContextOptions {
+  readonly selectedFrame?: SapDumpStackFrame | null | undefined;
+  readonly environment?: SapLandscapeEnv | undefined;
+}
+
+export function buildFallbackDumpMarkdown(
+  detail: SapDumpDetailResult,
+  options?: BuildDumpAgentContextOptions,
+): string {
+  const env = options?.environment ?? normalizeSapLandscapeEnv(detail.system) ?? "DEV";
+  const selectedFrame = options?.selectedFrame ?? resolveDefaultDumpFrame(detail.stack);
   const lines: string[] = [
     `## ST22 Dump: ${detail.runtimeError}${detail.exception ? ` (${detail.exception})` : ""}`,
-    `- Система: ${detail.system}/${detail.client} · Пользователь: ${detail.user} · ${formatDumpDateDisplay(detail.date)} ${formatSapTimeColon(detail.time)}`,
+    `- Контур: ${env} · ID: ${formatDumpDateDisplay(detail.date)} ${formatSapTimeColon(detail.time)} · Пользователь: ${detail.user}`,
     `- Объект / программа: ${detail.objectType && detail.objectName ? `${detail.objectType} ${detail.objectName}` : detail.program}`,
   ];
+
+  if (selectedFrame) {
+    const target = resolveDumpFrameTarget(selectedFrame);
+    const frameTargetLabel = target
+      ? `${target.type} ${target.name}`
+      : selectedFrame.program || selectedFrame.include;
+    const member = selectedFrame.method ? `=>${selectedFrame.method}` : "";
+    const linePart = selectedFrame.line !== null ? ` (L${selectedFrame.line})` : "";
+    const uriPart = target
+      ? ` · [${target.type} ${target.name}](${formatSapObjectUri(target.type, target.name)})`
+      : "";
+    lines.push(
+      `- Выбранный фрейм: #${selectedFrame.index} \`${frameTargetLabel}${member}\`${linePart}${uriPart}`,
+    );
+  }
+
   if (detail.whatHappened.trim()) {
     lines.push("", "### Что произошло", detail.whatHappened.trim());
   }
@@ -95,6 +156,28 @@ export function buildFallbackDumpMarkdown(detail: SapDumpDetailResult): string {
     lines.push("", `Полный контекст дампа: \`${detail.spillPath}\``);
   }
   return lines.join("\n");
+}
+
+export function buildDumpAgentContext(
+  detail: SapDumpDetailResult,
+  options?: BuildDumpAgentContextOptions,
+): string {
+  const base = detail.agentMarkdown.trim();
+  if (!base) {
+    return buildFallbackDumpMarkdown(detail, options);
+  }
+  const selectedFrame = options?.selectedFrame;
+  if (!selectedFrame) return base;
+  const target = resolveDumpFrameTarget(selectedFrame);
+  const frameLabel = target
+    ? `${target.type} ${target.name}`
+    : selectedFrame.program || selectedFrame.include;
+  const member = selectedFrame.method ? `=>${selectedFrame.method}` : "";
+  const linePart = selectedFrame.line !== null ? ` (L${selectedFrame.line})` : "";
+  const uriPart = target
+    ? ` · [${target.type} ${target.name}](${formatSapObjectUri(target.type, target.name)})`
+    : "";
+  return `${base}\n\nВыбранный фрейм стека: #${selectedFrame.index} \`${frameLabel}${member}\`${linePart}${uriPart}`;
 }
 
 export interface SapDumpPaneProps {
@@ -127,6 +210,11 @@ export function SapDumpPane({
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
   const [openingFrameKey, setOpeningFrameKey] = useState<string | null>(null);
+  const [selectedFrameIndex, setSelectedFrameIndex] = useState<number | null>(() => {
+    const def = initialDetail ? resolveDefaultDumpFrame(initialDetail.stack) : null;
+    return def ? def.index : null;
+  });
+  const [stackOpen, setStackOpen] = useState(true);
   const [sendingToAgent, setSendingToAgent] = useState(false);
   const [copied, setCopied] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -144,7 +232,7 @@ export function SapDumpPane({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads detailed ST22 dump payload from SAP
   useEffect(() => {
-    if (reloadNonce < 0) return;
+    if (reloadNonce === 0 && initialDetail !== undefined) return;
     loadAbortRef.current?.abort();
     const controller = new AbortController();
     loadAbortRef.current = controller;
@@ -171,6 +259,8 @@ export function SapDumpPane({
       .then((response) => {
         if (controller.signal.aborted) return;
         setDetail(response);
+        const def = resolveDefaultDumpFrame(response.stack);
+        setSelectedFrameIndex(def ? def.index : null);
         setLoading(false);
       })
       .catch((cause) => {
@@ -186,7 +276,7 @@ export function SapDumpPane({
         setLoading(false);
       });
     return () => controller.abort();
-  }, [client, date, profileId, reloadNonce, time, user, workspaceId]);
+  }, [client, date, initialDetail, profileId, reloadNonce, time, user, workspaceId]);
 
   const openCodeAtLine = useCallback(
     async (
@@ -266,9 +356,14 @@ export function SapDumpPane({
   );
 
   const openStackFrame = (frame: SapDumpStackFrame) => {
+    setSelectedFrameIndex(frame.index);
     const target = resolveDumpFrameTarget(frame);
     void openCodeAtLine(`frame:${frame.index}`, target, frame.method, frame.line);
   };
+
+  const stack = detail?.stack ?? [];
+  const selectedFrame =
+    stack.find((frame) => frame.index === selectedFrameIndex) ?? resolveDefaultDumpFrame(stack);
 
   const primaryObject =
     detail?.objectType && detail?.objectName
@@ -277,34 +372,38 @@ export function SapDumpPane({
         ? { type: "PROG", name: detail.program.trim().toUpperCase() }
         : null;
 
+  const effectiveProfile =
+    detail?.system && detail?.client ? { system: detail.system, client: detail.client } : profile;
+  const effectiveEnv = normalizeSapLandscapeEnv(effectiveProfile);
+
   const agentMarkdown = detail
-    ? detail.agentMarkdown.trim() || buildFallbackDumpMarkdown(detail)
+    ? buildDumpAgentContext(detail, {
+        selectedFrame,
+        environment: effectiveEnv,
+      })
     : "";
 
   const handleSendToAgent = async () => {
-    if (!agentMarkdown || sendingToAgent) return;
+    if (!detail || !agentMarkdown || sendingToAgent) return;
     setSendingToAgent(true);
     try {
       await dispatchSapAgentActionViaNav(
         nav,
         {
           kind: "st22_analyze",
-          ...(detail
-            ? {
-                dump: {
-                  date: detail.date,
-                  time: detail.time,
-                  user: detail.user,
-                  runtimeError: detail.runtimeError,
-                  exception: detail.exception,
-                  program: detail.program,
-                  objectType: detail.objectType,
-                  objectName: detail.objectName,
-                },
-              }
-            : {}),
+          eventKey: `st22_analyze:${detail.date}:${detail.time}:${detail.user}:${selectedFrame?.index ?? 0}`,
+          dump: {
+            date: detail.date,
+            time: detail.time,
+            user: detail.user,
+            runtimeError: detail.runtimeError,
+            exception: detail.exception,
+            program: detail.program,
+            objectType: detail.objectType,
+            objectName: detail.objectName,
+          },
           markdown: agentMarkdown,
-          environment: normalizeSapLandscapeEnv(effectiveProfile),
+          environment: effectiveEnv,
           explicit: true,
         },
         useSapStore.getState().agentDeliveryMode,
@@ -312,11 +411,6 @@ export function SapDumpPane({
     } finally {
       setSendingToAgent(false);
     }
-  };
-
-  const handleInsertToComposer = () => {
-    if (!agentMarkdown) return;
-    nav.insertChatReference(agentMarkdown);
   };
 
   const handleCopyMarkdown = async () => {
@@ -328,9 +422,29 @@ export function SapDumpPane({
     }
   };
 
-  const effectiveProfile =
-    detail?.system && detail?.client ? { system: detail.system, client: detail.client } : profile;
+  const handleOpenActiveLine = () => {
+    if (selectedFrame) {
+      openStackFrame(selectedFrame);
+      return;
+    }
+    if (primaryObject) {
+      const highlightLine = detail?.sourceExtract.find((item) => item.highlight)?.line;
+      void openCodeAtLine("primary", primaryObject, undefined, highlightLine);
+    }
+  };
+
   const displayRuntimeError = detail?.runtimeError || runtimeError || "ST22";
+  const displayUser = detail?.user || user;
+  const displayTime = formatSapTimeColon(detail?.time || time);
+
+  const activeLine =
+    selectedFrame?.line ?? detail?.sourceExtract.find((item) => item.highlight)?.line ?? null;
+  const contextLocation = selectedFrame
+    ? `${formatFrameDisplayName(selectedFrame)}${selectedFrame.line !== null ? ` (L${selectedFrame.line})` : ""}`
+    : primaryObject
+      ? `${primaryObject.name}${activeLine !== null ? ` (L${activeLine})` : ""}`
+      : "";
+  const contextParts = [detail?.exception?.trim(), contextLocation].filter(Boolean);
 
   return (
     <div
@@ -345,48 +459,32 @@ export function SapDumpPane({
         data-surface-subheader
       >
         <div className="flex min-w-0 items-center gap-1.5">
-          <BugIcon aria-hidden className="size-3.5 shrink-0 text-error-foreground" />
-          <SapBadge className="font-mono" size="sm" variant="error">
-            {displayRuntimeError}
+          <SapBadge className="font-mono" size="sm" variant="outline">
+            ST22
           </SapBadge>
-          {detail?.exception ? (
-            <SapBadge className="font-mono" size="sm" variant="outline">
-              {detail.exception}
-            </SapBadge>
-          ) : null}
+          <span
+            className="min-w-0 truncate font-mono font-semibold text-xs text-error-foreground"
+            data-slot="sap-dump-runtime-error"
+          >
+            {displayRuntimeError}
+          </span>
           {effectiveProfile ? <SapTargetBadge profile={effectiveProfile} /> : null}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span
+            className="font-mono text-2xs text-muted-foreground tabular-nums"
+            data-slot="sap-dump-meta"
+          >
+            {`${displayUser} · ${displayTime}`}
+          </span>
           {detail?.available ? (
-            <>
-              <SapButton
-                data-slot="sap-dump-send-agent"
-                disabled={sendingToAgent || !agentMarkdown}
-                onClick={() => void handleSendToAgent()}
-                size="xs"
-                variant="default"
-              >
-                <SendIcon aria-hidden className="size-3" />
-                {sendingToAgent ? "Отправка…" : "Отдать дамп агенту"}
-              </SapButton>
-              <SapButton
-                data-slot="sap-dump-insert-chat"
-                disabled={!agentMarkdown}
-                onClick={handleInsertToComposer}
-                size="xs"
-                variant="outline"
-              >
-                <MessageSquareShareIcon aria-hidden className="size-3" />
-                Вставить в поле ввода
-              </SapButton>
-              <SapIconButton
-                icon={copied ? CheckIcon : CopyIcon}
-                label={copied ? "Скопировано" : "Скопировать выжимку дампа"}
-                onClick={() => void handleCopyMarkdown()}
-                size="icon-sm"
-              />
-            </>
+            <SapIconButton
+              icon={copied ? CheckIcon : CopyIcon}
+              label={copied ? "Скопировано" : "Скопировать выжимку дампа"}
+              onClick={() => void handleCopyMarkdown()}
+              size="icon-sm"
+            />
           ) : null}
           <SapIconButton
             className={loading ? "[&_svg]:animate-spin" : undefined}
@@ -432,51 +530,128 @@ export function SapDumpPane({
 
         {detail?.available ? (
           <>
-            <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 rounded-[var(--control-radius)] border border-border/60 bg-card/60 px-3 py-1.5 text-2xs">
-              <span className="font-mono font-medium text-foreground">
-                {detail.objectType && detail.objectName
-                  ? `${detail.objectType} ${detail.objectName}`
-                  : detail.program}
-              </span>
-              {detail.program && detail.objectName && detail.program !== detail.objectName ? (
-                <span className="font-mono text-muted-foreground">{detail.program}</span>
-              ) : null}
-              <span className="font-mono text-muted-foreground">{`Пользователь: ${detail.user}`}</span>
-              <span className="font-mono text-muted-foreground tabular-nums">
-                {`${formatDumpDateDisplay(detail.date)} ${formatSapTimeColon(detail.time)}`}
-              </span>
-              {detail.spillPath ? (
+            {contextParts.length > 0 || detail.spillPath ? (
+              <div
+                className="flex flex-wrap items-center justify-between gap-2 text-xs"
+                data-slot="sap-dump-context"
+              >
+                <div className="min-w-0 break-words font-mono text-foreground tabular-nums">
+                  {contextParts.join(" · ")}
+                </div>
+                {detail.spillPath ? (
+                  <button
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-mono text-2xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                    data-slot="sap-dump-spill-path"
+                    onClick={() => nav.openLocalFile(detail.spillPath!)}
+                    type="button"
+                  >
+                    <FileTextIcon aria-hidden className="size-3" />
+                    <span>{detail.spillPath}</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
+            {stack.length > 0 ? (
+              <section
+                className="flex min-w-0 flex-col gap-1.5 rounded-[var(--control-radius)] border border-border/60 bg-card/50 p-2.5"
+                data-slot="sap-dump-stack"
+              >
                 <button
-                  className="inline-flex cursor-pointer items-center gap-1 font-mono text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-                  data-slot="sap-dump-spill-path"
-                  onClick={() => nav.openLocalFile(detail.spillPath!)}
+                  aria-expanded={stackOpen}
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  data-slot="sap-dump-stack-toggle"
+                  onClick={() => setStackOpen((current) => !current)}
                   type="button"
                 >
-                  <FileTextIcon aria-hidden className="size-3" />
-                  <span>{detail.spillPath}</span>
+                  <span className="inline-flex items-center gap-1 font-semibold text-2xs text-foreground">
+                    {stackOpen ? (
+                      <ChevronDownIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                    ) : (
+                      <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                    )}
+                    <span>Стек вызовов</span>
+                  </span>
+                  <span className="font-mono text-2xs text-muted-foreground tabular-nums">
+                    {pluralizeStackFrames(stack.length)}
+                  </span>
                 </button>
-              ) : null}
-            </div>
 
-            {detail.whatHappened || detail.errorAnalysis ? (
-              <section
-                className="grid grid-cols-1 gap-2.5 md:grid-cols-2"
-                data-slot="sap-dump-summary"
-              >
-                {detail.whatHappened ? (
-                  <div className="rounded-[var(--control-radius)] border border-border/60 bg-card/60 px-3 py-2">
-                    <h3 className="mb-1 font-semibold text-foreground text-2xs">Что произошло</h3>
-                    <p className="whitespace-pre-wrap break-words text-2xs text-muted-foreground leading-relaxed">
-                      {detail.whatHappened}
-                    </p>
-                  </div>
-                ) : null}
-                {detail.errorAnalysis ? (
-                  <div className="rounded-[var(--control-radius)] border border-border/60 bg-card/60 px-3 py-2">
-                    <h3 className="mb-1 font-semibold text-foreground text-2xs">Анализ ошибки</h3>
-                    <p className="whitespace-pre-wrap break-words text-2xs text-muted-foreground leading-relaxed">
-                      {detail.errorAnalysis}
-                    </p>
+                {stackOpen ? (
+                  <div className="flex flex-col gap-0.5 pt-0.5">
+                    {stack.map((frame) => {
+                      const target = resolveDumpFrameTarget(frame);
+                      const isSelected = selectedFrame?.index === frame.index;
+                      const frameBusy = openingFrameKey === `frame:${frame.index}`;
+                      const typeBadge = target?.type ?? "PROG";
+                      const frameDisplayName = formatFrameDisplayName(frame);
+
+                      return (
+                        <button
+                          className={cn(
+                            "group flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-[var(--control-radius)] border px-2 py-1.5 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60",
+                            isSelected
+                              ? "border-border/70 bg-accent text-foreground"
+                              : "border-transparent hover:bg-accent/55",
+                          )}
+                          data-custom={frame.isCustom ? "true" : "false"}
+                          data-selected={isSelected ? "true" : "false"}
+                          data-slot="sap-dump-stack-frame"
+                          disabled={!target || openingFrameKey !== null}
+                          key={`${frame.index}:${frame.program}:${frame.include}:${String(frame.line ?? "")}`}
+                          onClick={() => openStackFrame(frame)}
+                          type="button"
+                        >
+                          <div className="flex min-w-0 flex-1 items-center gap-2">
+                            <span className="w-6 shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
+                              {`#${frame.index}`}
+                            </span>
+                            <span
+                              className={cn(
+                                "inline-flex h-4.5 min-w-9 shrink-0 items-center justify-center rounded-sm bg-muted/70 px-1 font-mono font-medium text-3xs leading-none",
+                                sapObjectToneClass(typeBadge),
+                              )}
+                            >
+                              {typeBadge}
+                            </span>
+                            <span
+                              className={cn(
+                                "min-w-0 flex-1 truncate font-mono text-2xs",
+                                isSelected || frame.isCustom
+                                  ? "font-medium text-foreground"
+                                  : "text-foreground/85",
+                              )}
+                            >
+                              {frameDisplayName}
+                            </span>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1 font-mono text-2xs tabular-nums">
+                            {frame.line !== null ? (
+                              <span
+                                className={cn(
+                                  isSelected
+                                    ? "font-medium text-foreground"
+                                    : "text-muted-foreground",
+                                )}
+                              >
+                                {`L${frame.line}`}
+                              </span>
+                            ) : null}
+                            <ArrowUpRightIcon
+                              aria-hidden
+                              className={cn(
+                                "size-3 transition-opacity",
+                                isSelected
+                                  ? "opacity-100 text-foreground"
+                                  : "opacity-0 text-muted-foreground group-hover:opacity-100",
+                                frameBusy && "opacity-40",
+                              )}
+                            />
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 ) : null}
               </section>
@@ -522,141 +697,117 @@ export function SapDumpPane({
               </section>
             ) : null}
 
-            {detail.stack.length > 0 || detail.variables.length > 0 ? (
-              <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(260px,38%)]">
-                {detail.stack.length > 0 ? (
-                  <section
-                    className="flex min-w-0 flex-col gap-1.5 rounded-[var(--control-radius)] border border-border/60 bg-card/60 p-2.5"
-                    data-slot="sap-dump-stack"
-                  >
-                    <h3 className="font-semibold text-foreground text-2xs">
-                      {`Стек вызовов (${detail.stack.length})`}
-                    </h3>
-                    <div className="flex flex-col gap-1">
-                      {detail.stack.map((frame) => {
-                        const target = resolveDumpFrameTarget(frame);
-                        const frameBusy = openingFrameKey === `frame:${frame.index}`;
-                        const objectLabel =
-                          frame.objectType && frame.objectName
-                            ? `${frame.objectType} ${frame.objectName}`
-                            : frame.program || frame.include;
-                        const eventBadge = frame.eventType || frame.eventName;
-                        const frameLabel = frame.method
-                          ? `${objectLabel}=>${frame.method}`
-                          : frame.eventName && frame.eventName !== eventBadge
-                            ? `${objectLabel} · ${frame.eventName}`
-                            : objectLabel;
-                        return (
-                          <button
-                            className={cn(
-                              "flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-sm px-2 py-1 text-left text-3xs transition-colors outline-none hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60",
-                              frame.isCustom && "bg-accent text-foreground",
-                            )}
-                            data-custom={frame.isCustom ? "true" : "false"}
-                            data-slot="sap-dump-stack-frame"
-                            disabled={!target || openingFrameKey !== null}
-                            key={`${frame.index}:${frame.program}:${frame.include}:${String(frame.line ?? "")}`}
-                            onClick={() => openStackFrame(frame)}
-                            type="button"
-                          >
-                            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-                              <span className="shrink-0 font-mono text-3xs text-muted-foreground tabular-nums">
-                                {`#${frame.index}`}
-                              </span>
-                              {frame.isCustom ? (
-                                <SapBadge className="font-mono" size="sm" variant="info">
-                                  Z/Y
-                                </SapBadge>
-                              ) : null}
-                              {eventBadge ? (
-                                <span className="shrink-0 font-mono text-3xs text-muted-foreground">
-                                  {eventBadge}
-                                </span>
-                              ) : null}
-                              <span
-                                className={cn(
-                                  "min-w-0 truncate font-mono",
-                                  frame.isCustom
-                                    ? "font-medium text-foreground"
-                                    : "text-foreground/85",
-                                )}
-                              >
-                                {frameLabel}
-                              </span>
-                              {frame.include && frame.include !== objectLabel ? (
-                                <span className="truncate font-mono text-3xs text-muted-foreground">
-                                  {frame.include}
-                                </span>
-                              ) : null}
-                            </div>
-                            <div className="flex shrink-0 items-center gap-1.5 font-mono text-muted-foreground tabular-nums">
-                              {frame.line !== null ? <span>{`:${frame.line}`}</span> : null}
-                              <ExternalLinkIcon
-                                aria-hidden
-                                className={cn("size-3", frameBusy && "opacity-50")}
-                              />
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </section>
+            {detail.whatHappened || detail.errorAnalysis ? (
+              <section
+                className="grid grid-cols-1 gap-2.5 md:grid-cols-2"
+                data-slot="sap-dump-summary"
+              >
+                {detail.whatHappened ? (
+                  <div className="rounded-[var(--control-radius)] border border-border/60 bg-card/60 px-3 py-2">
+                    <h3 className="mb-1 font-semibold text-foreground text-2xs">Что произошло</h3>
+                    <p className="whitespace-pre-wrap break-words text-2xs text-muted-foreground leading-relaxed">
+                      {detail.whatHappened}
+                    </p>
+                  </div>
                 ) : null}
+                {detail.errorAnalysis ? (
+                  <div className="rounded-[var(--control-radius)] border border-border/60 bg-card/60 px-3 py-2">
+                    <h3 className="mb-1 font-semibold text-foreground text-2xs">Анализ ошибки</h3>
+                    <p className="whitespace-pre-wrap break-words text-2xs text-muted-foreground leading-relaxed">
+                      {detail.errorAnalysis}
+                    </p>
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
 
-                {detail.variables.length > 0 ? (
-                  <section
-                    className="flex min-w-0 flex-col gap-1.5 rounded-[var(--control-radius)] border border-border/60 bg-card/60 p-2.5"
-                    data-slot="sap-dump-variables"
-                  >
-                    <h3 className="font-semibold text-foreground text-2xs">
-                      {`Переменные SNAP (${detail.variables.length})`}
-                    </h3>
-                    <div className="flex flex-col gap-1">
-                      {detail.variables.map((variable) => {
-                        const isInitial = /^<?initial>?$/i.test(variable.value.trim());
-                        return (
-                          <div
-                            className="flex min-w-0 items-start justify-between gap-2 rounded-sm bg-background/85 px-2 py-1 font-mono text-3xs"
-                            key={`${variable.name}:${variable.type ?? ""}:${variable.value.slice(0, 32)}`}
+            {detail.variables.length > 0 ? (
+              <section
+                className="flex min-w-0 flex-col gap-1.5 rounded-[var(--control-radius)] border border-border/60 bg-card/60 p-2.5"
+                data-slot="sap-dump-variables"
+              >
+                <h3 className="font-semibold text-foreground text-2xs">
+                  {`Переменные SNAP (${detail.variables.length})`}
+                </h3>
+                <div className="flex flex-col gap-1">
+                  {detail.variables.map((variable) => {
+                    const isInitial = /^<?initial>?$/i.test(variable.value.trim());
+                    return (
+                      <div
+                        className="flex min-w-0 items-start justify-between gap-2 rounded-sm bg-background/85 px-2 py-1 font-mono text-3xs"
+                        key={`${variable.name}:${variable.type ?? ""}:${variable.value.slice(0, 32)}`}
+                      >
+                        <div className="flex min-w-0 flex-col">
+                          <span className="truncate font-medium text-foreground">
+                            {variable.name}
+                          </span>
+                          {variable.type ? (
+                            <span className="truncate text-3xs text-placeholder">
+                              {variable.type}
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="flex min-w-0 flex-wrap items-center justify-end gap-1 text-right">
+                          <span
+                            className={cn(
+                              "break-all",
+                              isInitial
+                                ? "font-medium text-error-foreground"
+                                : "text-muted-foreground",
+                            )}
                           >
-                            <div className="flex min-w-0 flex-col">
-                              <span className="truncate font-medium text-foreground">
-                                {variable.name}
-                              </span>
-                              {variable.type ? (
-                                <span className="truncate text-3xs text-placeholder">
-                                  {variable.type}
-                                </span>
-                              ) : null}
-                            </div>
-                            <div className="flex min-w-0 flex-wrap items-center justify-end gap-1 text-right">
-                              <span
-                                className={cn(
-                                  "break-all",
-                                  isInitial
-                                    ? "font-medium text-error-foreground"
-                                    : "text-muted-foreground",
-                                )}
-                              >
-                                {variable.value}
-                              </span>
-                              {variable.truncated ? (
-                                <SapBadge size="sm" variant="warning">
-                                  усечено
-                                </SapBadge>
-                              ) : null}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </section>
-                ) : null}
-              </div>
+                            {variable.value}
+                          </span>
+                          {variable.truncated ? (
+                            <SapBadge size="sm" variant="warning">
+                              усечено
+                            </SapBadge>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
             ) : null}
           </>
         ) : null}
       </div>
+
+      {detail?.available ? (
+        <div
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-border/60 border-t bg-card/40 px-3.5 py-2"
+          data-slot="sap-dump-footer"
+        >
+          <span className="text-2xs text-muted-foreground">
+            Клик по фрейму открывает строку дампа
+          </span>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {selectedFrame || primaryObject ? (
+              <SapButton
+                data-slot="sap-dump-open-code"
+                disabled={openingFrameKey !== null}
+                onClick={handleOpenActiveLine}
+                size="xs"
+                variant="outline"
+              >
+                {activeLine !== null ? `Открыть L${activeLine}` : "Открыть код"}
+              </SapButton>
+            ) : null}
+            <SapButton
+              data-slot="sap-dump-send-agent"
+              disabled={sendingToAgent || !agentMarkdown}
+              onClick={() => void handleSendToAgent()}
+              size="xs"
+              variant="default"
+            >
+              <SparklesIcon aria-hidden className="size-3" />
+              {sendingToAgent ? "Отправка…" : "Разобрать с агентом"}
+            </SapButton>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
