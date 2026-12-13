@@ -6,12 +6,22 @@ import {
 } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { Plan, PlanState, TargetProfile } from "../core/models";
+import { objectTypeCode } from "../core/models";
 import { useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
+import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCard } from "../core/ui/SapCard";
+import { sapObjectToneClass } from "../core/ui/SapObjectIcon";
 import { SapSelect } from "../core/ui/SapSelect";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
+import { cn } from "../core/ui/cn";
+import {
+  DEFAULT_PACKAGE_CREATION_NOTE,
+  extractBatchPackageCreationSummary,
+  extractBatchStepPackageMeta,
+  resolveBatchStepActionLabel,
+} from "./BatchApprovalCard";
 import type {
   SapBatchStepRequest,
   SapLocalFileChange,
@@ -44,6 +54,7 @@ export interface WorktreePublishWizardProps {
   readonly files: readonly SapLocalFileChange[];
   readonly transports: readonly SapTransportDetails[];
   readonly profile: TargetProfile;
+  readonly initialPlan?: Plan | null | undefined;
   onClose(): void;
   onPublished(): void;
 }
@@ -111,6 +122,7 @@ export function WorktreePublishWizard({
   files,
   transports,
   profile,
+  initialPlan = null,
   onClose,
   onPublished,
 }: WorktreePublishWizardProps) {
@@ -118,7 +130,7 @@ export function WorktreePublishWizard({
   const action = useWorktreeAction(workspaceId);
   const [choices, setChoices] = useState<Record<string, string>>({});
   const [prepared, setPrepared] = useState<PreparedPublish | null>(null);
-  const [plan, setPlan] = useState<Plan | null>(null);
+  const [plan, setPlan] = useState<Plan | null>(initialPlan);
   const [proof, setProof] = useState<ApprovalProof | null>(null);
   const [diffOpened, setDiffOpened] = useState(false);
   const [diffBusy, setDiffBusy] = useState(false);
@@ -415,11 +427,106 @@ export function WorktreePublishWizard({
         })}
       </div>
 
-      {plan ? (
-        <p className="mt-2 text-2xs text-muted-foreground tabular-nums">
-          Пакет · шагов: {plan.steps?.length ?? 0} · состояние: {plan.state}
-        </p>
-      ) : null}
+      {plan
+        ? (() => {
+            const packageSummary = extractBatchPackageCreationSummary(plan);
+            const planSteps = plan.steps ?? [];
+            if (packageSummary.hasPackageCreation && planSteps.length > 0) {
+              return (
+                <div
+                  className="mt-2 flex flex-col gap-1.5 rounded-lg border border-border bg-muted/20 p-2.5"
+                  data-slot="sap-publish-devc-preview"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-2xs text-foreground">Превью публикации</span>
+                    <span className="text-3xs text-muted-foreground tabular-nums">
+                      {`Шагов: ${planSteps.length}`}
+                    </span>
+                  </div>
+                  <ol className="flex flex-col divide-y divide-border/45 border-border/45 border-t pt-1">
+                    {planSteps.map((step, idx) => {
+                      const meta = extractBatchStepPackageMeta(step, idx);
+                      const actionLabel = resolveBatchStepActionLabel(step, meta.isPackageCreation);
+                      const rawType = meta.isPackageCreation
+                        ? "DEVC"
+                        : step.target?.type
+                          ? objectTypeCode(step.target.type)
+                          : "";
+                      const displayName =
+                        meta.isPackageCreation && meta.targetPackage
+                          ? meta.targetPackage
+                          : step.target?.name || step.name;
+                      return (
+                        <li
+                          className="flex min-w-0 items-center justify-between gap-2 py-1.5 first:pt-1 last:pb-0.5 text-2xs"
+                          data-slot="sap-publish-devc-step"
+                          key={step.id ?? `${step.index}:${step.name}`}
+                        >
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <span className="shrink-0 font-mono text-3xs text-muted-foreground tabular-nums">
+                              {idx + 1}
+                            </span>
+                            {rawType ? (
+                              <span
+                                className={cn(
+                                  "inline-flex h-4.5 shrink-0 items-center rounded-sm px-1.5 font-semibold font-mono text-3xs leading-none",
+                                  rawType === "CLAS"
+                                    ? "bg-[var(--sap-obj-clas-surface)]"
+                                    : "bg-muted",
+                                  sapObjectToneClass(rawType),
+                                )}
+                              >
+                                {rawType}
+                              </span>
+                            ) : null}
+                            {actionLabel ? (
+                              <SapBadge
+                                size="sm"
+                                variant={actionLabel === "Создать" ? "info" : "warning"}
+                              >
+                                {actionLabel}
+                              </SapBadge>
+                            ) : null}
+                            <span className="min-w-0 truncate font-medium font-mono text-foreground">
+                              {displayName}
+                            </span>
+                            {meta.isPackageCreation && meta.description ? (
+                              <span className="min-w-0 truncate text-muted-foreground">
+                                {meta.description}
+                              </span>
+                            ) : null}
+                          </span>
+                          <span className="shrink-0">
+                            {meta.isPackageCreation && meta.firstStep ? (
+                              <SapBadge size="sm" variant="warning">
+                                Первый шаг
+                              </SapBadge>
+                            ) : !meta.isPackageCreation && meta.targetPackage ? (
+                              <span className="font-mono text-3xs text-muted-foreground">
+                                {`Пакет ${meta.targetPackage}`}
+                              </span>
+                            ) : null}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                  <p
+                    className="border-border/45 border-t pt-1.5 text-2xs text-muted-foreground"
+                    data-slot="sap-publish-devc-note"
+                  >
+                    {packageSummary.packageCreationNote ?? DEFAULT_PACKAGE_CREATION_NOTE}
+                  </p>
+                </div>
+              );
+            }
+            return (
+              <p className="mt-2 text-2xs text-muted-foreground tabular-nums">
+                Пакет · шагов: {planSteps.length} · состояние: {plan.state}
+              </p>
+            );
+          })()
+        : null}
       {result ? (
         <p className="mt-2 text-2xs text-muted-foreground">
           {result.transport ? `Запрос ${result.transport} · ` : ""}

@@ -2692,6 +2692,14 @@ export interface SapRpcMethodMap {
     readonly input: SapTransportsInspectRequest;
     readonly output: SapTransportsInspectResult;
   };
+  readonly "sap.package.info": {
+    readonly input: SapPackageInfoRequest;
+    readonly output: SapPackageInfoResult;
+  };
+  readonly "sap.package.change": {
+    readonly input: SapPackageChangeRequest;
+    readonly output: SapPackageChangeResult;
+  };
 }
 
 export const SAP_RPC_METHODS = [
@@ -2826,6 +2834,148 @@ export const SAP_RPC_METHODS = [
   "sap.atc.check",
   "sap.transports.search",
   "sap.transports.inspect",
+  "sap.package.info",
+  "sap.package.change",
 ] as const satisfies readonly (keyof SapRpcMethodMap)[];
 
 export type SapRpcMethod = (typeof SAP_RPC_METHODS)[number];
+
+export interface SapPackageTransferRule {
+  readonly allowed: boolean;
+  readonly requiresTransport: boolean;
+  readonly reason?: string | undefined;
+  readonly oldPackage?: string | undefined;
+  readonly newPackage?: string | undefined;
+  readonly oldIsLocal: boolean;
+  readonly newIsLocal: boolean;
+  readonly oldTransportLayer?: string | undefined;
+  readonly newTransportLayer?: string | undefined;
+}
+
+export interface SapPackageInfoRequest {
+  readonly workspaceId?: string | undefined;
+  readonly profileId?: string | undefined;
+  readonly system?: string | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
+  readonly objectType?: string | undefined;
+  readonly objectName?: string | undefined;
+  readonly packageName?: string | undefined;
+  readonly targetPackage?: string | undefined;
+}
+
+export interface SapPackageInfoResult {
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly writable: boolean;
+  readonly objectType?: string | undefined;
+  readonly objectName?: string | undefined;
+  readonly currentPackage?: string | undefined;
+  readonly currentIsLocal?: boolean | undefined;
+  readonly currentTransportLayer?: string | undefined;
+  readonly packageName?: string | undefined;
+  readonly exists?: boolean | undefined;
+  readonly isLocal?: boolean | undefined;
+  readonly transportLayer?: string | undefined;
+  readonly parent?: string | undefined;
+  readonly description?: string | undefined;
+  readonly targetPackage?: string | undefined;
+  readonly targetExists?: boolean | undefined;
+  readonly targetIsLocal?: boolean | undefined;
+  readonly targetTransportLayer?: string | undefined;
+  readonly transferAllowed?: boolean | undefined;
+  readonly requiresTransport?: boolean | undefined;
+  readonly reason?: string | undefined;
+  readonly transferRule?: SapPackageTransferRule | undefined;
+  readonly locks?: Readonly<Record<string, unknown>> | undefined;
+  readonly occupancy?: Readonly<Record<string, unknown>> | undefined;
+}
+
+export type SapPackageChangeMode = "preview" | "prepare" | "execute";
+
+export interface SapPackageChangeRequest {
+  readonly workspaceId?: string | undefined;
+  readonly profileId?: string | undefined;
+  readonly system?: string | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly targetPackage: string;
+  readonly transport?: string | undefined;
+  readonly mode?: SapPackageChangeMode | undefined;
+  readonly dryRun?: boolean | undefined;
+  readonly planId?: string | undefined;
+  readonly confirm?: boolean | undefined;
+}
+
+export interface SapPackageChangePreview {
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly oldPackage: string;
+  readonly newPackage: string;
+  readonly oldIsLocal: boolean;
+  readonly newIsLocal: boolean;
+  readonly oldTransportLayer?: string | undefined;
+  readonly newTransportLayer?: string | undefined;
+  readonly requiresTransport: boolean;
+  readonly transport?: string | undefined;
+  readonly allowed: boolean;
+  readonly reason?: string | undefined;
+  readonly locks?: Readonly<Record<string, unknown>> | undefined;
+  readonly occupancy?: Readonly<Record<string, unknown>> | undefined;
+  readonly warnings?: readonly string[] | undefined;
+}
+
+export interface SapPackageChangeResult {
+  readonly status: "preview" | "pending" | "completed" | string;
+  readonly env: SapEnvironment;
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly oldPackage: string;
+  readonly newPackage: string;
+  readonly transport?: string | undefined;
+  readonly planId?: string | undefined;
+  readonly reviewDigest?: string | undefined;
+  readonly preview?: SapPackageChangePreview | undefined;
+  readonly readbackVerified: boolean;
+  readonly warnings?: readonly string[] | undefined;
+}
+
+export interface WorktreePackageFolder {
+  readonly packageName: string;
+  readonly relDir: string;
+  readonly manifestPath: string;
+  readonly description?: string | undefined;
+  readonly superPackage?: string | undefined;
+  readonly transportLayer?: string | undefined;
+  readonly parseError?: string | undefined;
+}
+
+export interface WorktreePackageFolderScan {
+  readonly folderLogic: "FULL" | "PREFIX" | string;
+  readonly enabled: boolean;
+  readonly startingFolder: string;
+  readonly packages: readonly WorktreePackageFolder[];
+  readonly warnings?: readonly string[] | undefined;
+  readonly errors?: readonly string[] | undefined;
+}
+
+export interface PublishBatchPackageSummary {
+  readonly hasPackageCreation: boolean;
+  readonly createdPackages: readonly string[];
+  readonly packageCreationNote?: string | undefined;
+}
+
+export interface PublishBatchStepPackageMeta {
+  readonly order: number;
+  readonly tier?: number | undefined;
+  readonly subTier?: string | undefined;
+  readonly tierLabel?: string | undefined;
+  readonly isPackageCreation: boolean;
+  readonly firstStep: boolean;
+  readonly autoCreated: boolean;
+  readonly createdUpstream?: boolean | undefined;
+  readonly targetPackage?: string | undefined;
+  readonly superPackage?: string | undefined;
+  readonly description?: string | undefined;
+}
