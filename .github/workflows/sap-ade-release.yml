@@ -176,6 +176,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libsecret-1-dev pkg-config imagemagick
 
+      # Node resolves Windows CLI shims via PATHEXT only when node_modules/.bin
+      # is on PATH; otherwise spawn("vp") fails with ENOENT on the runner.
+      - name: Expose workspace CLI shims
+        shell: bash
+        run: echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
+
       # Embed the corporate GitLab Generic Package Registry rolling feed so
       # Linux (AppImage/.deb) and Windows (NSIS) auto-update from gl.sdvor.com.
       - name: Build desktop artifact
