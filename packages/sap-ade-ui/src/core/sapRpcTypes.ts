@@ -2229,6 +2229,141 @@ export interface SapHoverDecodeResult {
   readonly reason?: string | undefined;
 }
 
+export type SapDescriptionComponentKind = "METHOD" | "ATTRIBUTE" | "EVENT" | "TYPE";
+
+export type SapDescriptionParamDirection =
+  | "IMPORTING"
+  | "EXPORTING"
+  | "CHANGING"
+  | "RETURNING"
+  | "EXCEPTION";
+
+export interface SapDescriptionsBridgeCapability {
+  readonly classTexts: boolean;
+  readonly parameterTexts: boolean;
+}
+
+export interface SapDescriptionComponent {
+  readonly name: string;
+  readonly kind: SapDescriptionComponentKind;
+  readonly visibility?: string | undefined;
+  readonly description: string;
+  readonly interfaceName?: string | undefined;
+  readonly redefinition?: boolean | undefined;
+  readonly static?: boolean | undefined;
+  readonly editable: boolean;
+}
+
+export interface SapDescriptionParameter {
+  readonly method: string;
+  readonly name: string;
+  readonly direction?: SapDescriptionParamDirection | string | undefined;
+  readonly typeName?: string | undefined;
+  readonly description: string;
+  readonly editable: boolean;
+}
+
+export interface SapDescriptionsReadParams {
+  readonly workspaceId?: string | undefined;
+  readonly profileId?: string | undefined;
+  readonly system?: string | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
+  readonly objectType?: "CLASS" | "CLAS" | "INTERFACE" | "INTF" | string | undefined;
+  readonly objectName: string;
+}
+
+export interface SapDescriptionsReadResult {
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly objectType: "CLASS" | "INTERFACE" | string;
+  readonly objectName: string;
+  readonly classDescription?: string | undefined;
+  readonly packageName?: string | undefined;
+  readonly components: readonly SapDescriptionComponent[];
+  readonly parameters: readonly SapDescriptionParameter[];
+  readonly supported: boolean;
+  readonly bridgeCapability: SapDescriptionsBridgeCapability;
+}
+
+export interface SapDescriptionComponentEdit {
+  readonly name: string;
+  readonly kind?: SapDescriptionComponentKind | string | undefined;
+  readonly description: string;
+}
+
+export interface SapDescriptionParameterEdit {
+  readonly method: string;
+  readonly name: string;
+  readonly description: string;
+}
+
+export type SapDescriptionChangeTargetKind = "class" | "component" | "parameter";
+
+export interface SapDescriptionChange {
+  readonly targetKind: SapDescriptionChangeTargetKind;
+  readonly method?: string | undefined;
+  readonly name: string;
+  readonly kind?: SapDescriptionComponentKind | string | undefined;
+  readonly before: string;
+  readonly after: string;
+}
+
+export interface SapDescriptionsPrepareParams {
+  readonly workspaceId?: string | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
+  readonly objectType?: "CLASS" | "CLAS" | "INTERFACE" | "INTF" | string | undefined;
+  readonly objectName: string;
+  readonly classDescription?: string | undefined;
+  readonly components?: readonly SapDescriptionComponentEdit[] | undefined;
+  readonly parameters?: readonly SapDescriptionParameterEdit[] | undefined;
+  readonly transport?: string | undefined;
+  readonly title?: string | undefined;
+  readonly description?: string | undefined;
+}
+
+export interface SapDescriptionsPrepareResult {
+  readonly operationId: string;
+  readonly status: string;
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly objectType: "CLASS" | "INTERFACE" | string;
+  readonly objectName: string;
+  readonly confirmation: string;
+  readonly transport?: string | undefined;
+  readonly ctsScope?: string | undefined;
+  readonly changes: readonly SapDescriptionChange[];
+  readonly changedCount: number;
+  readonly bridgeCapability: SapDescriptionsBridgeCapability;
+  readonly plan: Readonly<Record<string, unknown>>;
+}
+
+export interface SapDescriptionsSaveParams {
+  readonly workspaceId?: string | undefined;
+  readonly targetEnv?: SapEnvironment | undefined;
+  readonly operationId: string;
+  readonly confirmation?: string | undefined;
+  readonly confirmed?: boolean | undefined;
+  readonly transport?: string | undefined;
+}
+
+export interface SapDescriptionsSaveResult {
+  readonly operationId: string;
+  readonly status: string;
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly objectType: "CLASS" | "INTERFACE" | string;
+  readonly objectName: string;
+  readonly textsVerified: boolean;
+  readonly transportVerified: boolean;
+  readonly transport?: string | undefined;
+  readonly occupancy?: Readonly<Record<string, unknown>> | undefined;
+  readonly overview?: Readonly<Record<string, unknown>> | undefined;
+  readonly result: Readonly<Record<string, unknown>>;
+}
+
 export interface SapRpcMethodMap {
   readonly "sap.context": {
     readonly input: SapContextRequest;
@@ -2843,6 +2978,18 @@ export interface SapRpcMethodMap {
     readonly input: SapHoverDecodeParams;
     readonly output: SapHoverDecodeResult;
   };
+  readonly "sap.descriptions.read": {
+    readonly input: SapDescriptionsReadParams;
+    readonly output: SapDescriptionsReadResult;
+  };
+  readonly "sap.descriptions.prepare": {
+    readonly input: SapDescriptionsPrepareParams;
+    readonly output: SapDescriptionsPrepareResult;
+  };
+  readonly "sap.descriptions.save": {
+    readonly input: SapDescriptionsSaveParams;
+    readonly output: SapDescriptionsSaveResult;
+  };
 }
 
 export const SAP_RPC_METHODS = [
@@ -2981,6 +3128,9 @@ export const SAP_RPC_METHODS = [
   "sap.transports.inspect",
   "sap.package.info",
   "sap.package.change",
+  "sap.descriptions.read",
+  "sap.descriptions.prepare",
+  "sap.descriptions.save",
 ] as const satisfies readonly (keyof SapRpcMethodMap)[];
 
 export type SapRpcMethod = (typeof SAP_RPC_METHODS)[number];

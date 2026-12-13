@@ -40,12 +40,12 @@ import {
   type ClassOverviewTabId,
   type ClassRelation,
   type InspectorViewDocument,
-  type MethodParameterDirection,
   type SapEnvironment,
 } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
+import { SapCardProgressOverlay } from "../core/ui/SapCardProgressOverlay";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapSearchInput } from "../core/ui/SapInput";
 import { SapSelect } from "../core/ui/SapSelect";
@@ -56,6 +56,14 @@ import { cn } from "../core/ui/cn";
 import { copyToClipboard } from "../core/ui/fileActions";
 import { CrossEnvCompareButton, CrossEnvDiffModal } from "../diff/CrossEnvDiffPane";
 import { normalizeAbapUnitResult } from "./AbapUnitPane";
+import {
+  ClassDescriptionsEditor,
+  DescriptionsDirtyBar,
+  DescriptionsPreviewModal,
+  DescriptionsSaveBanner,
+  MethodParametersDescriptionsSection,
+  useClassDescriptions,
+} from "./ClassDescriptionsEditor";
 import { ClassMemberTable } from "./ClassMemberTable";
 import { MethodSourcePreview } from "./MethodSourcePreview";
 import {
@@ -109,6 +117,8 @@ const kindShortLabels: Readonly<Record<string, string>> = {
   ALIAS: "AL",
 };
 
+export type OverviewPaneTabId = ClassOverviewTabId | "descriptions";
+
 export interface ClassOverviewPaneProps {
   readonly workspaceId: string;
   readonly client: SapApiClient;
@@ -121,7 +131,7 @@ export interface ClassOverviewPaneProps {
   readonly onOpenSource: (target?: InspectorOpenSourceTarget) => void;
   readonly onOpenUnit: () => void;
   readonly onSendToChat?: ((text: string) => void) | undefined;
-  readonly initialTab?: ClassOverviewTabId | undefined;
+  readonly initialTab?: OverviewPaneTabId | undefined;
 }
 
 export function formatClassChatReference(
@@ -219,15 +229,6 @@ function exposureVariant(exposure: string | null | undefined) {
   if (upper === "PUBLIC") return "success" as const;
   if (upper === "PROTECTED") return "warning" as const;
   if (upper === "PRIVATE") return "secondary" as const;
-  return "outline" as const;
-}
-
-function directionVariant(direction: MethodParameterDirection | null) {
-  if (direction === "IMPORTING") return "info" as const;
-  if (direction === "EXPORTING") return "success" as const;
-  if (direction === "CHANGING") return "warning" as const;
-  if (direction === "RETURNING") return "default" as const;
-  if (direction === "RAISING" || direction === "EXCEPTIONS") return "error" as const;
   return "outline" as const;
 }
 
@@ -343,7 +344,7 @@ function ClassOverviewBody({
 
   const [fallbackRelations, setFallbackRelations] = useState<readonly ClassRelation[] | null>(null);
 
-  const [userTab, setUserTab] = useState<ClassOverviewTabId | null>(
+  const [userTab, setUserTab] = useState<OverviewPaneTabId | null>(
     document.initialMethod ? "methods" : (initialTab ?? null),
   );
   const [query, setQuery] = useState("");
@@ -424,6 +425,16 @@ function ClassOverviewBody({
     return () => controller.abort();
   }, [client, workspaceId, objectType, objectName, document.profileId, shouldFetchSeometarel]);
 
+  const descriptions = useClassDescriptions({
+    client,
+    workspaceId,
+    profileId: document.profileId,
+    targetEnv,
+    objectType,
+    objectName,
+    enabled: Boolean(overview && objectName.trim()),
+  });
+
   const relations = directRelations.provided ? directRelations.items : (fallbackRelations ?? []);
   const orderedAll = overview ? membersInDeclarationOrder(overview) : [];
   const methodMembers = orderedAll.filter((member) => member.kind === "METHOD");
@@ -432,7 +443,7 @@ function ClassOverviewBody({
   const eventMembers = orderedAll.filter((member) => member.kind === "EVENT");
   const aliasMembers = orderedAll.filter((member) => member.kind === "ALIAS");
 
-  const activeTab: ClassOverviewTabId =
+  const activeTab: OverviewPaneTabId =
     userTab ??
     defaultOverviewTab({
       methods: methodMembers.length,
@@ -565,6 +576,13 @@ function ClassOverviewBody({
   const interfaces = overviewInterfaces(overview);
   const relationsLabel = isInterface ? "Реализации" : "Наследники";
 
+  const descriptionsBadge =
+    descriptions.changedCount > 0
+      ? descriptions.changedCount
+      : descriptions.state.data
+        ? descriptions.state.data.components.length + descriptions.state.data.parameters.length
+        : undefined;
+
   const tabItems: readonly SapTabItem[] = [
     { id: "methods", label: "Методы", badge: methodMembers.length },
     { id: "attributes", label: "Атрибуты", badge: attributeMembers.length },
@@ -572,6 +590,7 @@ function ClassOverviewBody({
     { id: "events", label: "События", badge: eventMembers.length },
     { id: "aliases", label: "Псевдонимы", badge: aliasMembers.length },
     { id: "relations", label: relationsLabel, badge: relations.length },
+    { id: "descriptions", label: "Описания", badge: descriptionsBadge },
     { id: "all", label: "Все", badge: orderedAll.length },
   ];
 
@@ -593,9 +612,9 @@ function ClassOverviewBody({
     effectiveRelationIndex >= 0 ? filteredRelations[effectiveRelationIndex] : undefined;
 
   const parsedParameters = selectedMember ? parseMethodParameters(overview, selectedMember) : [];
-  const hasParameterDetails = parsedParameters.some(
-    (param) => param.direction !== null || Boolean(param.typeSpec),
-  );
+  const selectedMethodDescParameters = selectedMember
+    ? descriptions.getMethodParameters(selectedMember.name)
+    : [];
   const displayedMethodSource: MethodSourceState = !selectedMethodName
     ? { status: "idle" }
     : methodSource.status !== "idle" &&
@@ -725,12 +744,20 @@ function ClassOverviewBody({
 
   return (
     <div
-      className="@container flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 outline-none"
+      className="@container relative flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 outline-none"
       data-slot="class-overview-hub"
       onKeyDown={handleKeyDown}
       ref={containerRef}
       tabIndex={-1}
     >
+      {descriptions.state.phase === "preparing" && activeTab !== "descriptions" ? (
+        <SapCardProgressOverlay
+          monoSubtitle
+          status="Подготовка изменений и проверка CTS…"
+          subtitle={`DESCRIPTIONS_SUB · ${objectName}`}
+          title="Подготовка изменений описаний…"
+        />
+      ) : null}
       <div className="flex shrink-0 flex-col gap-1.5 border-border/50 border-b pb-2">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-2xs">
@@ -970,7 +997,7 @@ function ClassOverviewBody({
           ariaLabel="Секции обзора класса"
           items={tabItems}
           onValueChange={(id) => {
-            setUserTab(id as ClassOverviewTabId);
+            setUserTab(id as OverviewPaneTabId);
             setSelectedName("");
             setTableSpecialFilter("all");
           }}
@@ -1260,69 +1287,12 @@ function ClassOverviewBody({
                   {memberDeclaration(overview, selectedMember)}
                 </pre>
 
-                {parsedParameters.length > 0 ? (
-                  <div className="max-h-48 shrink-0 overflow-y-auto rounded-[var(--control-radius)] border border-border/60 bg-card/70">
-                    <table
-                      className="w-full caption-bottom border-collapse text-2xs"
-                      data-slot="method-parameters-table"
-                    >
-                      <thead className="border-border/60 border-b bg-muted/50 text-left text-3xs text-muted-foreground">
-                        <tr>
-                          {hasParameterDetails ? (
-                            <th className="h-7 w-24 px-2.5 font-medium">Направление</th>
-                          ) : null}
-                          <th className="h-7 px-2.5 font-medium">Параметр</th>
-                          {hasParameterDetails ? (
-                            <th className="h-7 px-2.5 font-medium">Тип</th>
-                          ) : null}
-                          <th className="h-7 px-2.5 font-medium">Описание</th>
-                        </tr>
-                      </thead>
-                      <tbody className="[&_tr:last-child]:border-0">
-                        {parsedParameters.map((parameter) => (
-                          <tr
-                            className="border-border/45 border-b"
-                            key={`${parameter.direction ?? ""}:${parameter.name}:${parameter.description}`}
-                          >
-                            {hasParameterDetails ? (
-                              <td className="px-2.5 py-1.5 align-top">
-                                {parameter.direction ? (
-                                  <SapBadge
-                                    className="font-mono"
-                                    size="sm"
-                                    variant={directionVariant(parameter.direction)}
-                                  >
-                                    {parameter.direction}
-                                  </SapBadge>
-                                ) : (
-                                  <span className="text-muted-foreground/60">-</span>
-                                )}
-                              </td>
-                            ) : null}
-                            <td className="px-2.5 py-1.5 align-top font-mono">
-                              <span className="font-medium text-foreground">{parameter.name}</span>
-                              {parameter.passByValue ? (
-                                <span className="ml-1 text-3xs text-muted-foreground">VAL</span>
-                              ) : null}
-                              {parameter.optional ? (
-                                <span className="ml-1 text-3xs text-muted-foreground">OPT</span>
-                              ) : null}
-                            </td>
-                            {hasParameterDetails ? (
-                              <td className="px-2.5 py-1.5 align-top font-mono text-[var(--sap-obj-intf)]">
-                                {parameter.typeSpec || "-"}
-                              </td>
-                            ) : null}
-                            <td className="px-2.5 py-1.5 align-top text-muted-foreground">
-                              {parameter.description || (
-                                <span className="text-muted-foreground/60">-</span>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                {parsedParameters.length > 0 || selectedMethodDescParameters.length > 0 ? (
+                  <MethodParametersDescriptionsSection
+                    controller={descriptions}
+                    methodName={selectedMember.name}
+                    parsedParameters={parsedParameters}
+                  />
                 ) : null}
 
                 {selectedMethodName ? (
@@ -1435,6 +1405,7 @@ function ClassOverviewBody({
           </div>
 
           <ClassMemberTable
+            descriptions={descriptions}
             items={filteredMembers}
             kind={
               activeTab === "attributes"
@@ -1452,6 +1423,8 @@ function ClassOverviewBody({
             totalCount={activeSectionSource.length}
           />
         </div>
+      ) : activeTab === "descriptions" ? (
+        <ClassDescriptionsEditor controller={descriptions} />
       ) : (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
           <div className="flex shrink-0 items-center gap-2">
@@ -1549,6 +1522,14 @@ function ClassOverviewBody({
         profileId={document.profileId}
         workspaceId={workspaceId}
       />
+      {activeTab !== "descriptions" && descriptions.state.lastSaveResult ? (
+        <DescriptionsSaveBanner
+          onDismiss={descriptions.dismissSaveBanner}
+          result={descriptions.state.lastSaveResult}
+        />
+      ) : null}
+      <DescriptionsDirtyBar controller={descriptions} />
+      <DescriptionsPreviewModal controller={descriptions} />
     </div>
   );
 }
