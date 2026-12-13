@@ -58,6 +58,7 @@ import {
 } from "./sapAde/sapLinks";
 import { startSapNotificationsWithAdapter } from "./sapAde/sapNotifications";
 import { SapSidebarHoverRowsContent, SapSidebarThreadBadge } from "./sapAde/sapSidebarBadge";
+import { SapSubagentBadgeContent } from "./sapAde/sapSubagentBadge";
 import { environmentAtomList, environmentIdsKey } from "./state/environmentAtomList";
 import { useEnvironments, usePrimaryEnvironmentId } from "./state/environments";
 import { localEnvironmentIdAtom } from "./state/primaryEnvironment";
@@ -953,6 +954,29 @@ export function SapSidebarHoverRows(props: {
   );
   if (summary === null) return null;
   return <SapSidebarHoverRowsContent summary={summary} />;
+}
+
+export function SapSubagentBadge(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly panelRef?: ScopedThreadRef | undefined;
+  readonly child: { readonly worktreePath?: string | null | undefined } | null | undefined;
+}): ReactNode {
+  const availability = useSapAdeAvailability(props.threadRef.environmentId);
+  const connection = useSapAdeConnection(props.threadRef.environmentId);
+  const summary = useSapBindingSummary(
+    props.threadRef.environmentId,
+    props.child?.worktreePath,
+    availability === "enabled",
+    connection,
+  );
+  if (summary === null) return null;
+  return (
+    <SapSubagentBadgeContent
+      summary={summary}
+      panelRef={props.panelRef ?? props.threadRef}
+      inline={props.panelRef !== undefined}
+    />
+  );
 }
 
 export function startSapNotifications(

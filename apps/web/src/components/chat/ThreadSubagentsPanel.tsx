@@ -52,6 +52,7 @@ import { openSideThread } from "~/lib/sideChatPane";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { SapSubagentBadge } from "~/sapAde";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import {
   readThreadShell,
@@ -388,6 +389,7 @@ function RemoteSubagentRow(props: {
             <T>
               on <Var>{remoteChild.label}</Var>
             </T>
+            <SapSubagentBadge threadRef={childRef} panelRef={ctx.threadRef} child={childShell} />
           </span>
         }
         trailing={
@@ -637,6 +639,7 @@ function SubagentRowItem(props: {
                 <span className="tabular-nums">{row.childCount}</span>
               </span>
             ) : null}
+            <SapSubagentBadge threadRef={ctx.threadRef} child={childShell} />
           </>
         }
         trailing={

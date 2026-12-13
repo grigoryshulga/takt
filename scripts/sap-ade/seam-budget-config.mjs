@@ -2,8 +2,9 @@
 // budget gate and the upstream sync script cannot drift apart.
 
 // Baseline 62-line SAP ADE runtime seam (-1 apps/web/src/index.css moved to Takt Classic theme exempt,
-// +2 Takt copy lines in RightPanelTabs.tsx, +4 Takt copy lines in RightPanelSurfaceContent.tsx).
-export const UPSTREAM_LINE_BUDGET = 67;
+// +2 Takt copy lines in RightPanelTabs.tsx, +4 Takt copy lines in RightPanelSurfaceContent.tsx,
+// +3 SapSubagentBadge seam lines in ThreadSubagentsPanel.tsx for takt #42).
+export const UPSTREAM_LINE_BUDGET = 70;
 
 export const GENERATED_FILES = new Set(["pnpm-lock.yaml", "apps/web/src/routeTree.gen.ts"]);
 
