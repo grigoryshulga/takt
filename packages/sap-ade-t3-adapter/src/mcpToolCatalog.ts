@@ -83,6 +83,28 @@ const operation = {
   argsFile: text(2048),
 };
 
+const targetEnv: Record<string, unknown> = {
+  type: "string",
+  enum: ["DEV", "TEST", "PRD"],
+  description:
+    "Optional target SAP landscape environment: DEV (default), TEST (read-only), or PRD (capability-gated).",
+};
+
+const TRANSPORT_INSPECT_OBJECT_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  properties: {
+    pgmid: { type: "string" },
+    objectType: { type: "string" },
+    objectName: { type: "string" },
+    lockFlag: { type: "boolean" },
+    sapUri: { type: "string" },
+    taskTrkorr: { type: "string" },
+    description: { type: "string" },
+    navigable: { type: "boolean" },
+  },
+  required: ["pgmid", "objectType", "objectName", "lockFlag", "sapUri", "navigable"],
+};
+
 const SPILLED_RESULT_OUTPUT_SCHEMA: Record<string, unknown> = {
   type: "object",
   description:
@@ -175,7 +197,7 @@ const tool = (
 });
 
 /**
- * Baseline 27 SAP agent tool definitions used for MCP role-profile classification.
+ * Baseline 31 SAP agent tool definitions used for MCP role-profile classification.
  * Runtime MCP `tools/list` (including per-tool `outputSchema`) comes dynamically from the Go sidecar (`sap-ade-sidecar host`).
  */
 export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
@@ -183,7 +205,7 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
   tool(
     "sap_search",
     "Search the bound SAP repository by name or mask.",
-    objectSchema({ query: text(60), type: text(4, "^[A-Z0-9]{4}$") }, ["query"]),
+    objectSchema({ query: text(60), type: text(4, "^[A-Z0-9]{4}$"), targetEnv }, ["query"]),
   ),
   tool(
     "sap_read_source",
@@ -195,6 +217,7 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
         methods: listOf(61, undefined, 20),
         part: { type: "string", enum: ["LOCALS_DEF", "LOCALS_IMP", "MACROS", "TESTCLASSES"] },
         startLine: integer(1, 1_000_000),
+        targetEnv,
       },
       ["type", "name"],
     ),
@@ -239,6 +262,7 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
         id: {
           anyOf: [text(64, "^[a-f0-9]{64}$"), text(36, "^[a-f0-9-]{36}$")],
         },
+        targetEnv,
       },
       ["id"],
     ),
@@ -296,7 +320,7 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
   tool(
     "sap_operation_read",
     "Run a read or preview from sap_operations_catalog in the current SAP worktree.",
-    objectSchema(operation, ["name"]),
+    objectSchema({ ...operation, targetEnv }, ["name"]),
   ),
   tool(
     "sap_operation_propose",
@@ -330,7 +354,7 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
   tool(
     "sap_table_definition",
     "Read the fields of a DDIC table or structure.",
-    objectSchema({ name: text(30, "^(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_$]+$") }, ["name"]),
+    objectSchema({ name: text(30, "^(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_$]+$"), targetEnv }, ["name"]),
   ),
   tool(
     "sap_table_data",
@@ -346,6 +370,7 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
         },
         where: text(2048, undefined, { allowControls: true }),
         maxRows: integer(1, 500),
+        targetEnv,
       },
       ["table"],
     ),
@@ -358,6 +383,7 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
         name: text(40),
         maxResults: integer(1, 500),
         contextLines: integer(1, 20),
+        targetEnv,
       },
       ["name"],
     ),
@@ -374,6 +400,7 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
         objectName: text(40),
         symbol: text(120, undefined, { allowControls: true }),
         lineText: text(2048, undefined, { allowControls: true }),
+        targetEnv,
       },
       ["objectType", "objectName", "symbol"],
     ),
@@ -387,6 +414,7 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
         packages: listOf(30, "^(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_$]+$", 10),
         regex: { type: "boolean" },
         maxResults: integer(1, 500),
+        targetEnv,
       },
       ["query", "packages"],
     ),
@@ -398,6 +426,7 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
       {
         name: text(30, "^(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_$]+$"),
         type: { type: "string", enum: ["CLASS", "INTERFACE"] },
+        targetEnv,
       },
       ["name"],
     ),
@@ -405,7 +434,7 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
   tool(
     "sap_class_overview",
     "Read a full class or interface overview including parameter descriptions.",
-    objectSchema({ name: text(30, "^(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_$]+$") }, ["name"]),
+    objectSchema({ name: text(30, "^(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_$]+$"), targetEnv }, ["name"]),
   ),
   tool(
     "sap_propose_local_changes",
@@ -481,6 +510,7 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
         language: text(1, "^[A-Za-z0-9]$", {
           description: "One-character SAP language key (e.g. R, E, D). Defaults to R.",
         }),
+        targetEnv,
       },
       ["name"],
     ),
@@ -501,8 +531,336 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
       includeDdic: { type: "boolean" },
       maxObjects: integer(1, 100),
       force: { type: "boolean" },
+      targetEnv,
     }),
     true,
+  ),
+  tool(
+    "sap_search_transports",
+    "Search own and foreign SAP CTS transport requests by number, owner, status, type, description query, or Jira key.",
+    objectSchema({
+      trkorr: text(20, "^[A-Za-z0-9]{1,20}$", {
+        description: "Exact or partial CTS transport request number.",
+      }),
+      trkorrs: listOf(20, "^[A-Za-z0-9]{1,20}$", 50),
+      owner: text(40, "^(?:\\*|@?me|[A-Za-z0-9_.@/-]{1,40})$", {
+        description:
+          "Owner filter: '*' for all users, 'me'/'@me' for current user, or a specific SAP username.",
+      }),
+      status: {
+        type: "string",
+        enum: ["modifiable", "released", "all", "D", "R", "open", "closed"],
+      },
+      type: {
+        type: "string",
+        enum: ["workbench", "customizing", "transport_of_copies", "all", "K", "W", "T"],
+      },
+      query: text(120, "^[^\\x00-\\x1f\\x7f]*$", {
+        description: "Text filter across transport number, description, owner, and target system.",
+      }),
+      jiraKey: text(40, "^[^\\x00-\\x1f\\x7f]*$", {
+        description: "Filter by Jira issue key in transport description (e.g. PROJ-123).",
+      }),
+      includeCopyTransports: {
+        type: "boolean",
+        description: "Include Transport of Copies (type T / COPY) requests in results.",
+      },
+      targetEnv,
+      limit: integer(1, 100),
+      cursor: text(20, "^[0-9]+$"),
+      sort: { type: "string", enum: ["asc", "desc"] },
+    }),
+    true,
+    wrapSapAdeToolOutputSchema({
+      type: "object",
+      properties: {
+        viewer: { type: "string" },
+        env: { type: "string", enum: ["DEV", "TEST", "PRD"] },
+        total: { type: "integer", minimum: 0 },
+        nextCursor: { type: ["string", "null"] },
+        truncated: { type: "boolean" },
+        degraded: { type: "boolean" },
+        warnings: { type: "array", items: { type: "string" } },
+        items: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              trkorr: { type: "string" },
+              description: { type: "string" },
+              owner: { type: "string" },
+              status: { type: "string" },
+              statusCode: { type: "string" },
+              type: { type: "string" },
+              requestType: { type: "string" },
+              requestTypeLabel: { type: "string" },
+              targetSystem: { type: "string" },
+              createdAt: { type: "string" },
+              changedAt: { type: "string" },
+              isOwn: { type: "boolean" },
+              hasOwnTask: { type: "boolean" },
+              taskCount: { type: "integer", minimum: 0 },
+              objectCount: { type: "integer", minimum: 0 },
+            },
+            required: [
+              "trkorr",
+              "description",
+              "owner",
+              "status",
+              "statusCode",
+              "type",
+              "requestType",
+              "requestTypeLabel",
+              "isOwn",
+              "hasOwnTask",
+              "taskCount",
+              "objectCount",
+            ],
+          },
+        },
+      },
+      required: ["viewer", "env", "items", "total", "nextCursor", "truncated"],
+    }),
+  ),
+  tool(
+    "sap_inspect_transport",
+    "Inspect any SAP CTS transport request (own or foreign): metadata, task tree with nested objects, flat navigable object list with sapUri and lockFlag, and STMS DEV/TEST/PRD route.",
+    objectSchema(
+      {
+        trkorr: text(20, "^[A-Za-z0-9]+$"),
+        targetEnv,
+        refresh: {
+          type: "boolean",
+          description: "Bypass STMS import history cache and fetch fresh status.",
+        },
+        maxObjects: integer(1, 2000),
+      },
+      ["trkorr"],
+    ),
+    true,
+    wrapSapAdeToolOutputSchema({
+      type: "object",
+      properties: {
+        viewer: { type: "string" },
+        env: { type: "string", enum: ["DEV", "TEST", "PRD"] },
+        writable: { type: "boolean" },
+        trkorr: { type: "string" },
+        description: { type: "string" },
+        owner: { type: "string" },
+        status: { type: "string" },
+        statusCode: { type: "string" },
+        type: { type: "string" },
+        requestType: { type: "string" },
+        requestTypeLabel: { type: "string" },
+        targetSystem: { type: "string" },
+        createdAt: { type: "string" },
+        changedAt: { type: "string" },
+        isOwn: { type: "boolean" },
+        objectCount: { type: "integer", minimum: 0 },
+        objectsTruncated: { type: "boolean" },
+        degraded: { type: "boolean" },
+        warnings: { type: "array", items: { type: "string" } },
+        tasks: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              trkorr: { type: "string" },
+              owner: { type: "string" },
+              status: { type: "string" },
+              statusCode: { type: "string" },
+              description: { type: "string" },
+              isOwn: { type: "boolean" },
+              objectCount: { type: "integer", minimum: 0 },
+              objects: { type: "array", items: TRANSPORT_INSPECT_OBJECT_SCHEMA },
+            },
+            required: [
+              "trkorr",
+              "owner",
+              "status",
+              "statusCode",
+              "isOwn",
+              "objectCount",
+              "objects",
+            ],
+          },
+        },
+        objects: { type: "array", items: TRANSPORT_INSPECT_OBJECT_SCHEMA },
+        route: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              env: { type: "string", enum: ["DEV", "TEST", "PRD"] },
+              state: { type: "string", enum: ["ok", "warning", "error", "pending"] },
+              rc: { type: ["integer", "null"] },
+              importedAt: { type: ["string", "null"] },
+              system: { type: "string" },
+              available: { type: "boolean" },
+              capabilityBlocked: { type: "boolean" },
+              note: { type: "string" },
+            },
+            required: [
+              "env",
+              "state",
+              "rc",
+              "importedAt",
+              "system",
+              "available",
+              "capabilityBlocked",
+            ],
+          },
+        },
+        importHistory: { type: ["object", "null"] },
+      },
+      required: [
+        "viewer",
+        "env",
+        "writable",
+        "trkorr",
+        "description",
+        "owner",
+        "status",
+        "statusCode",
+        "type",
+        "requestType",
+        "requestTypeLabel",
+        "isOwn",
+        "tasks",
+        "objects",
+        "objectCount",
+        "objectsTruncated",
+        "route",
+      ],
+    }),
+  ),
+  tool(
+    "sap_atc_variants",
+    "List available SAP ATC / Code Inspector check variants on the target landscape environment.",
+    objectSchema({ targetEnv }),
+    true,
+    wrapSapAdeToolOutputSchema({
+      type: "object",
+      properties: {
+        env: { type: "string", enum: ["DEV", "TEST", "PRD"] },
+        system: { type: "string" },
+        client: { type: "string" },
+        defaultVariant: { type: "string" },
+        count: { type: "integer", minimum: 0 },
+        variants: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string" },
+              description: { type: "string" },
+              isDefault: { type: "boolean" },
+              owner: { type: "string" },
+              global: { type: "boolean" },
+            },
+            required: ["name", "isDefault"],
+          },
+        },
+      },
+      required: ["env", "system", "client", "defaultVariant", "variants", "count"],
+    }),
+  ),
+  tool(
+    "sap_atc_check",
+    "Run a read-only SAP ATC / Code Inspector check for a single repository object (objectType + objectName), a package (package), or a CTS transport (trkorr), with optional variant and P1/P2/P3 priority filtering.",
+    objectSchema({
+      objectType: text(20, "^[A-Za-z_]+$", {
+        description:
+          "Repository object type (e.g. CLAS, INTF, PROG, INCL, FUGR, FUNC, TABL, CLASS, REPORT). Required together with objectName for object scope.",
+      }),
+      objectName: text(40, "^(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_$]+$", {
+        description: "Repository object name. Required together with objectType for object scope.",
+      }),
+      package: text(30, "^(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_$]+$", {
+        description: "SAP package (DEVCLASS) name for package-scoped ATC check.",
+      }),
+      trkorr: text(20, "^[A-Za-z0-9]+$", {
+        description: "CTS transport request or task number for transport-scoped ATC check.",
+      }),
+      checkVariant: text(60, "^[^\\x00-\\x1f\\x7f]+$", {
+        description:
+          "Optional ATC check variant name. Defaults to architecture/profile defaultCheckVariant or SAP system default.",
+      }),
+      priorities: {
+        type: "array",
+        description: "Optional priority filter list (subset of P1, P2, P3).",
+        items: { type: "string", enum: ["P1", "P2", "P3"] },
+        minItems: 1,
+        maxItems: 3,
+      },
+      maxPriority: {
+        anyOf: [integer(1, 3), { type: "string", enum: ["P1", "P2", "P3"] }],
+      },
+      targetEnv,
+    }),
+    true,
+    wrapSapAdeToolOutputSchema({
+      type: "object",
+      properties: {
+        summary: {
+          type: "object",
+          properties: {
+            p1: { type: "integer", minimum: 0 },
+            p2: { type: "integer", minimum: 0 },
+            p3: { type: "integer", minimum: 0 },
+            total: { type: "integer", minimum: 0 },
+          },
+          required: ["p1", "p2", "p3", "total"],
+        },
+        variant: { type: "string" },
+        scope: {
+          type: "object",
+          properties: {
+            kind: { type: "string", enum: ["object", "package", "transport"] },
+            objectType: { type: "string" },
+            objectName: { type: "string" },
+            package: { type: "string" },
+            trkorr: { type: "string" },
+          },
+          required: ["kind"],
+        },
+        env: { type: "string", enum: ["DEV", "TEST", "PRD"] },
+        system: { type: "string" },
+        client: { type: "string" },
+        findings: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              priority: { type: "string", enum: ["P1", "P2", "P3"] },
+              checkTitle: { type: "string" },
+              message: { type: "string" },
+              objectType: { type: "string" },
+              objectName: { type: "string" },
+              include: { type: "string" },
+              line: { type: "integer", minimum: 0 },
+              column: { type: "integer", minimum: 0 },
+              sapUri: { type: "string" },
+              pragma: { type: "string" },
+              pseudoComment: { type: "string" },
+              suppressible: { type: "boolean" },
+            },
+            required: [
+              "priority",
+              "checkTitle",
+              "message",
+              "objectType",
+              "objectName",
+              "line",
+              "column",
+              "sapUri",
+              "suppressible",
+            ],
+          },
+        },
+      },
+      required: ["summary", "variant", "scope", "env", "findings"],
+    }),
   ),
 ];
 
@@ -512,7 +870,7 @@ const isReadOnlyTool = (entry: SapAdeAgentToolDefinition): boolean =>
   (entry.annotations as { readonly readOnlyHint?: unknown }).readOnlyHint === true;
 
 /**
- * Dynamic MCP passthrough tool annotations; kept separate from the 27 static baseline tools
+ * Dynamic MCP passthrough tool annotations; kept separate from the 31 static baseline tools
  * because startup `initialize.mcpTools` omits per-worktree passthrough tools.
  */
 export const SAP_ADE_PASSTHROUGH_TOOL_ANNOTATIONS: Readonly<
@@ -587,6 +945,10 @@ export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
     "sap_format",
     "sap_read_message_class",
     "sap_context_pack",
+    "sap_search_transports",
+    "sap_inspect_transport",
+    "sap_atc_variants",
+    "sap_atc_check",
     ...SAP_ADE_PASSTHROUGH_TOOLS,
   ]),
   "cts-ops": new Set([
@@ -595,6 +957,8 @@ export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
     "sap_bind_transport",
     "sap_request_transport",
     "sap_transport_status",
+    "sap_search_transports",
+    "sap_inspect_transport",
     "sap_review_status",
     "sap_operations_catalog",
     "sap_operation_read",
@@ -602,6 +966,8 @@ export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
     "sap_operation_status",
     "sap_table_definition",
     "sap_propose_publish_batch",
+    "sap_atc_variants",
+    "sap_atc_check",
     "sap_system_info",
     "sap_transport_import_history",
     "sap_get_object_versions",

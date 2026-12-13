@@ -14,15 +14,15 @@ import {
 } from "./rpcPolicy.ts";
 
 describe("SAP ADE RPC policy", () => {
-  it("covers exactly the 123 seam RPCs", () => {
-    expect(SAP_ADE_RPC_METHODS).toHaveLength(123);
-    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(123);
+  it("covers exactly the 129 seam RPCs", () => {
+    expect(SAP_ADE_RPC_METHODS).toHaveLength(129);
+    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(129);
   });
 
   it("splits the allowlist from the mutations with no overlap", () => {
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(49);
-    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(74);
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(123);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(53);
+    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(76);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(129);
     for (const method of SAP_ADE_READ_ONLY_RPC_METHODS) {
       expect(SAP_ADE_OPERATE_RPC_METHODS.has(method)).toBe(false);
       expect(isSapAdeRpcMethod(method)).toBe(true);
@@ -35,8 +35,10 @@ describe("SAP ADE RPC policy", () => {
     expect(classifySapAdeRpc("sap.settingsBranches")).toBe("read-only");
     expect(classifySapAdeRpc("sap.settingsTest")).toBe("operate");
     expect(classifySapAdeRpc("sap.settingsSaveProfile")).toBe("operate");
+    expect(classifySapAdeRpc("sap.settingsSaveEnvironment")).toBe("operate");
     expect(classifySapAdeRpc("sap.settingsDuplicateProfile")).toBe("operate");
     expect(classifySapAdeRpc("sap.settingsDeleteProfile")).toBe("operate");
+    expect(classifySapAdeRpc("sap.settingsDeleteEnvironment")).toBe("operate");
     expect(classifySapAdeRpc("sap.settingsImport")).toBe("operate");
     expect(classifySapAdeRpc("sap.settingsSetDefault")).toBe("operate");
     expect(classifySapAdeRpc("sap.settingsSetAdapter")).toBe("operate");
@@ -97,7 +99,26 @@ describe("SAP ADE RPC policy", () => {
     expect(classifySapAdeRpc("sap.transports.trackerCreate")).toBe("operate");
   });
 
-  it("rejects methods outside the 120 including removed sap.taskClose.*", () => {
+  it("classifies v1.1.0 landscape environment, extended CTS, and ATC RPCs", () => {
+    expect(classifySapAdeRpc("sap.atc.check")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.atc.variants")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.transports.inspect")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.transports.search")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.settingsSaveEnvironment")).toBe("operate");
+    expect(classifySapAdeRpc("sap.settingsDeleteEnvironment")).toBe("operate");
+    for (const method of [
+      "sap.atc.check",
+      "sap.atc.variants",
+      "sap.transports.inspect",
+      "sap.transports.search",
+      "sap.settingsSaveEnvironment",
+      "sap.settingsDeleteEnvironment",
+    ]) {
+      expect(isSapAdeRpcMethod(method)).toBe(true);
+    }
+  });
+
+  it("rejects methods outside the 129 including removed sap.taskClose.*", () => {
     expect(classifySapAdeRpc("sap.deleteEverything")).toBe("unknown");
     expect(classifySapAdeRpc("sap.taskClose.prepare")).toBe("unknown");
     expect(classifySapAdeRpc("sap.taskClose.confirm")).toBe("unknown");

@@ -1,8 +1,8 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 
 /**
- * 121 seam RPCs (117 core + adapter-owned `readSnapshot`, `bindings.summary`,
- * `projectSettings.{get,set}`), classified before core dispatch.
+ * 129 seam RPCs (125 core + host-owned `projectSettings.{get,set}` and
+ * `uiContext.{get,set}`), classified before core dispatch.
  */
 export const SAP_ADE_RPC_METHODS = [
   "sap.agent.dismiss",
@@ -10,6 +10,8 @@ export const SAP_ADE_RPC_METHODS = [
   "sap.agent.reconcileReview",
   "sap.agent.reviewDiff",
   "sap.agent.submitReview",
+  "sap.atc.check",
+  "sap.atc.variants",
   "sap.attach",
   "sap.attachmentOptions",
   "sap.audit.list",
@@ -89,10 +91,12 @@ export const SAP_ADE_RPC_METHODS = [
   "sap.settings",
   "sap.settingsBranches",
   "sap.settingsCatalog",
+  "sap.settingsDeleteEnvironment",
   "sap.settingsDeleteProfile",
   "sap.settingsDetach",
   "sap.settingsDuplicateProfile",
   "sap.settingsImport",
+  "sap.settingsSaveEnvironment",
   "sap.settingsSaveProfile",
   "sap.settingsSetAdapter",
   "sap.settingsSetAgentMcp",
@@ -108,6 +112,8 @@ export const SAP_ADE_RPC_METHODS = [
   "sap.transport.importHistory",
   "sap.transportOptions",
   "sap.transportPackages",
+  "sap.transports.inspect",
+  "sap.transports.search",
   "sap.transports.trackerCreate",
   "sap.transports.trackerGet",
   "sap.transports.trackerList",
@@ -140,6 +146,8 @@ export const SAP_ADE_READ_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
   "sap.creationOptions",
   "sap.attachmentOptions",
   "sap.audit.list",
+  "sap.atc.check",
+  "sap.atc.variants",
   "sap.operations.catalog",
   "sap.operations.dryRun",
   "sap.operations.read",
@@ -171,6 +179,8 @@ export const SAP_ADE_READ_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
   "sap.transport",
   "sap.transport.importHistory",
   "sap.transportPackages",
+  "sap.transports.inspect",
+  "sap.transports.search",
   "sap.transports.trackerScopes",
   "sap.transports.trackerList",
   "sap.transports.trackerGet",
@@ -198,7 +208,7 @@ export type SapAdeRpcAccess = "read-only" | "operate";
 
 export const SAP_ADE_REQUIRED_OPERATE_SCOPE = AuthOrchestrationOperateScope;
 
-/** `unknown` is a method outside the 121; the HTTP seam answers it with 404. */
+/** `unknown` is a method outside the 129; the HTTP seam answers it with 404. */
 export function classifySapAdeRpc(method: string): SapAdeRpcAccess | "unknown" {
   if (SAP_ADE_READ_ONLY_RPC_METHODS.has(method)) return "read-only";
   if (SAP_ADE_OPERATE_RPC_METHODS.has(method)) return "operate";

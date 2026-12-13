@@ -26,6 +26,167 @@ export interface FocusedWorkspaceContext {
 
 export type SapEnvironment = "DEV" | "TEST" | "PRD";
 
+export type SapLandscapeAccessMode = "read-write" | "read-only" | "restricted";
+
+export type SapLandscapeCapabilityKey = "st22Dumps" | "stmsStatus" | "se16Read" | "readSource";
+
+export type SapLandscapeErrorCode =
+  | "ENV_POLICY_DENIED"
+  | "LANDSCAPE_WRITE_FORBIDDEN"
+  | "LANDSCAPE_CAPABILITY_DENIED"
+  | "LANDSCAPE_ENV_NOT_CONFIGURED";
+
+export interface SapEnvCapabilities {
+  readonly st22Dumps: boolean;
+  readonly stmsStatus: boolean;
+  readonly se16Read: boolean;
+  readonly readSource: boolean;
+}
+
+export interface PublicLandscapeEnvironment {
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly baseUrl: string;
+  readonly enabled: boolean;
+  readonly accessMode: SapLandscapeAccessMode;
+  readonly writable: boolean;
+  readonly userFile?: string;
+  readonly passwordFile?: string;
+  readonly verification?: "legacy" | "verified" | "unverified" | string;
+  readonly credentialMode: "stored" | "files";
+  readonly capabilities: SapEnvCapabilities;
+}
+
+export interface PublicLandscapeProfile {
+  readonly id: string;
+  readonly label: string;
+  readonly system: string;
+  readonly client: string;
+  readonly baseUrl: string;
+  readonly userFile?: string;
+  readonly passwordFile?: string;
+  readonly allowedNamespaces?: readonly string[];
+  readonly verification?: "legacy" | "verified" | "unverified" | string;
+  readonly git: { readonly projectId: string; readonly baseBranch: string } | null;
+  readonly architecturePath?: string;
+  readonly atcGateMode?: SapAtcGateMode;
+  readonly defaultCheckVariant?: string;
+  readonly credentialMode: "stored" | "files";
+  readonly defaultEnv: SapEnvironment;
+  readonly availableEnvs: readonly SapEnvironment[];
+  readonly environments: Readonly<Partial<Record<SapEnvironment, PublicLandscapeEnvironment>>>;
+}
+
+export interface TargetEnvParam {
+  readonly targetEnv?: SapEnvironment;
+}
+
+export type SapAtcPriority = "P1" | "P2" | "P3";
+
+export type SapAtcScopeKind = "object" | "package" | "transport";
+
+export type SapAtcGateMode = "off" | "warn" | "block";
+
+export type SapAtcErrorCode = "ATC_GATE_BLOCKED" | "SAP_ATC_UNAVAILABLE";
+
+export interface SapAtcVariant {
+  readonly name: string;
+  readonly description?: string;
+  readonly isDefault: boolean;
+  readonly owner?: string;
+  readonly global?: boolean;
+}
+
+export interface SapAtcVariantsParams extends TargetEnvParam {
+  readonly workspaceId?: string;
+  readonly profileId?: string;
+  readonly system?: string;
+}
+
+export interface SapAtcVariantsResult {
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly defaultVariant: string;
+  readonly variants: readonly SapAtcVariant[];
+  readonly count: number;
+}
+
+export interface SapAtcScope {
+  readonly kind: SapAtcScopeKind;
+  readonly objectType?: string;
+  readonly objectName?: string;
+  readonly package?: string;
+  readonly trkorr?: string;
+}
+
+export interface SapAtcSummary {
+  readonly p1: number;
+  readonly p2: number;
+  readonly p3: number;
+  readonly total: number;
+}
+
+export interface SapAtcFinding {
+  readonly priority: SapAtcPriority;
+  readonly checkTitle: string;
+  readonly message: string;
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly include?: string;
+  readonly line: number;
+  readonly column: number;
+  readonly sapUri: string;
+  readonly pragma?: string;
+  readonly pseudoComment?: string;
+  readonly suppressible: boolean;
+}
+
+export interface SapAtcCheckParams extends TargetEnvParam {
+  readonly workspaceId?: string;
+  readonly profileId?: string;
+  readonly system?: string;
+  readonly objectType?: string;
+  readonly objectName?: string;
+  readonly package?: string;
+  readonly trkorr?: string;
+  readonly checkVariant?: string;
+  readonly priorities?: readonly SapAtcPriority[];
+  readonly maxPriority?: 1 | 2 | 3 | SapAtcPriority;
+}
+
+export interface SapAtcCheckResult {
+  readonly summary: SapAtcSummary;
+  readonly variant: string;
+  readonly scope: SapAtcScope;
+  readonly env: SapEnvironment;
+  readonly system?: string;
+  readonly client?: string;
+  readonly findings: readonly SapAtcFinding[];
+}
+
+export interface SapAtcGateTarget {
+  readonly kind: SapAtcScopeKind;
+  readonly objectType?: string;
+  readonly objectName?: string;
+  readonly package?: string;
+  readonly trkorr?: string;
+}
+
+export interface SapAtcGateResult {
+  readonly mode: SapAtcGateMode;
+  readonly status: "passed" | "warn" | "blocked";
+  readonly variant: string;
+  readonly env: SapEnvironment;
+  readonly summary: SapAtcSummary;
+  readonly findings: readonly SapAtcFinding[];
+  readonly p1Findings?: readonly SapAtcFinding[];
+  readonly warning?: string;
+  readonly checkedAt?: string;
+  readonly targets?: readonly SapAtcGateTarget[];
+}
+
 export type EnvPolicyDecision = "allow" | "confirm" | "deny";
 
 export type EnvPolicyCategory = "read" | "dryRun" | "local" | "write" | "cts" | "destructive";
@@ -388,6 +549,7 @@ export type SapAdeMcpRoleProfile = "full" | "read-only" | "abap-author" | "cts-o
 export type McpRoleProfile = SapAdeMcpRoleProfile;
 
 export interface McpToolAnnotations {
+  readonly title?: string;
   readonly readOnlyHint?: boolean;
   readonly destructiveHint?: boolean;
   readonly idempotentHint?: boolean;
@@ -406,6 +568,7 @@ export interface McpToolDescriptor {
   readonly outputSchema?: Record<string, unknown>;
   readonly annotations?: McpToolAnnotations;
   readonly execution?: McpToolExecution;
+  readonly _meta?: Record<string, unknown>;
 }
 
 export type McpTaskStatus = "working" | "input_required" | "completed" | "failed" | "cancelled";
@@ -430,13 +593,14 @@ export interface McpListTasksResult {
   readonly nextCursor?: string;
 }
 
-/** MCP `resources/list` descriptor for embedded or overridden SAP ADE workflow skills. */
+/** MCP `resources/list` descriptor for embedded or overridden SAP ADE workflow skills and MCP App UI views. */
 export interface McpResourceDescriptor {
   readonly uri: string;
   readonly name: string;
   readonly description?: string;
   readonly mimeType?: string;
   readonly size?: number;
+  readonly _meta?: Record<string, unknown>;
 }
 
 export interface McpResourceTemplateDescriptor {
@@ -450,6 +614,7 @@ export interface McpResourceContents {
   readonly uri: string;
   readonly mimeType?: string;
   readonly text: string;
+  readonly _meta?: Record<string, unknown>;
 }
 
 export type SapAdeAgentToolDefinition = McpToolDescriptor;
@@ -495,6 +660,7 @@ export interface McpToolCallResult<TStructured = unknown> {
   readonly content: readonly McpTextContent[];
   readonly structuredContent?: TStructured | AgentMcpSpilledResult | TruncatedStructuredContent;
   readonly isError?: boolean;
+  readonly _meta?: Record<string, unknown>;
 }
 
 export interface CorePathsConfig {
@@ -584,7 +750,7 @@ export interface HostRpcCallParams {
 export interface HostRpcCallResult<T = unknown> {
   readonly ok: boolean;
   readonly data?: T;
-  readonly code?: "rpc_error" | "not_found" | string;
+  readonly code?: "rpc_error" | "not_found" | SapLandscapeErrorCode | SapAtcErrorCode | string;
   readonly error?: string;
   readonly reviewState?: "stale" | "unknown" | string;
 }
@@ -655,4 +821,135 @@ export interface SapAdeCoreInstance {
   };
   /** Tears down the Go sidecar session and unsubscribes host listeners. */
   dispose(): Promise<void>;
+}
+
+/** STMS stage state in the canonical DEV / TEST / PRD transport route. */
+export type TransportStmsState = "ok" | "warning" | "error" | "pending";
+
+/** One landscape stage (strictly DEV / TEST / PRD) in the STMS transport route. */
+export interface TransportStmsStage {
+  readonly env: SapEnvironment;
+  readonly state: TransportStmsState;
+  readonly rc: number | null;
+  readonly importedAt: string | null;
+  readonly system: string;
+  readonly available: boolean;
+  readonly capabilityBlocked: boolean;
+  readonly note?: string;
+}
+
+/** Input parameters for `sap.transports.search` RPC and `sap_search_transports` MCP tool. */
+export interface TransportSearchParams {
+  readonly scope?: string;
+  readonly workspaceId?: string;
+  readonly profileId?: string;
+  readonly system?: string;
+  readonly targetEnv?: TargetEnvParam;
+  readonly trkorr?: string;
+  readonly trkorrs?: readonly string[];
+  readonly owner?: string;
+  readonly status?: "modifiable" | "released" | "all" | "D" | "R" | "open" | "closed";
+  readonly type?: "workbench" | "customizing" | "transport_of_copies" | "all" | "K" | "W" | "T";
+  readonly query?: string;
+  readonly jiraKey?: string;
+  readonly includeCopyTransports?: boolean;
+  readonly limit?: number;
+  readonly cursor?: string;
+  readonly sort?: "asc" | "desc";
+}
+
+/** One CTS transport request entry returned by `sap.transports.search`. */
+export interface TransportSearchItem {
+  readonly trkorr: string;
+  readonly description: string;
+  readonly owner: string;
+  readonly status: "Modifiable" | "Released";
+  readonly statusCode: "D" | "R" | string;
+  readonly type: "workbench" | "customizing" | "transport_of_copies" | string;
+  readonly requestType: string;
+  readonly requestTypeLabel: string;
+  readonly targetSystem: string;
+  readonly createdAt: string;
+  readonly changedAt: string;
+  readonly isOwn: boolean;
+  readonly hasOwnTask: boolean;
+  readonly taskCount: number;
+  readonly objectCount: number;
+}
+
+/** Strict response contract for `sap.transports.search`. */
+export interface TransportSearchResult {
+  readonly viewer: string;
+  readonly env: SapEnvironment;
+  readonly items: readonly TransportSearchItem[];
+  readonly total: number;
+  readonly nextCursor: string | null;
+  readonly truncated: boolean;
+  readonly degraded?: boolean;
+  readonly warnings?: readonly string[];
+}
+
+/** Input parameters for `sap.transports.inspect` RPC and `sap_inspect_transport` MCP tool. */
+export interface TransportInspectParams {
+  readonly scope?: string;
+  readonly workspaceId?: string;
+  readonly profileId?: string;
+  readonly system?: string;
+  readonly targetEnv?: TargetEnvParam;
+  readonly trkorr?: string;
+  readonly key?: string;
+  readonly transport?: string;
+  readonly refresh?: boolean;
+  readonly maxObjects?: number;
+}
+
+/** One object entry inside a CTS transport request or child task. */
+export interface TransportInspectObject {
+  readonly pgmid: string;
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly lockFlag: boolean;
+  readonly sapUri: string;
+  readonly taskTrkorr: string;
+  readonly description: string;
+  readonly navigable: boolean;
+}
+
+/** One child task entry inside a CTS transport request. */
+export interface TransportInspectTask {
+  readonly trkorr: string;
+  readonly owner: string;
+  readonly status: "Modifiable" | "Released";
+  readonly statusCode: "D" | "R" | string;
+  readonly description: string;
+  readonly isOwn: boolean;
+  readonly objectCount: number;
+  readonly objects: readonly TransportInspectObject[];
+}
+
+/** Strict response contract for `sap.transports.inspect`. */
+export interface TransportInspectResult {
+  readonly viewer: string;
+  readonly env: SapEnvironment;
+  readonly writable: boolean;
+  readonly trkorr: string;
+  readonly description: string;
+  readonly owner: string;
+  readonly status: "Modifiable" | "Released";
+  readonly statusCode: "D" | "R" | string;
+  readonly type: "workbench" | "customizing" | "transport_of_copies" | string;
+  readonly requestType: string;
+  readonly requestTypeLabel: string;
+  readonly targetSystem: string;
+  readonly createdAt: string;
+  readonly changedAt: string;
+  readonly isOwn: boolean;
+  readonly tasks: readonly TransportInspectTask[];
+  readonly objects: readonly TransportInspectObject[];
+  readonly objectCount: number;
+  readonly objectsTruncated: boolean;
+  readonly route: readonly TransportStmsStage[];
+  readonly importHistory?: Record<string, unknown> | null;
+  readonly degraded?: boolean;
+  readonly warnings?: readonly string[];
 }
