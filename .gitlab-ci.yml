@@ -225,10 +225,10 @@ sap-ade:test:
       when: never
     - when: on_success
   variables:
-    CI_CACHE_SCOPE: "test-v2"
+    CI_CACHE_SCOPE: "test-v3"
     CI_CACHE_BUNDLE_NAME: "sap-ade-test"
-    pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/test-v2/pnpm-store"
-    pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/test-v2/pnpm-meta"
+    pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/test-v3/pnpm-store"
+    pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/test-v3/pnpm-meta"
   script:
     - rm -rf "${CI_PROJECT_DIR}/.ci-cache/test"
     - |
@@ -241,7 +241,8 @@ sap-ade:test:
           --filter @sap-ade/core... \
           --filter @sap-ade/t3-adapter... \
           --filter @sap-ade/ui... \
-          --filter @t3tools/oxlint-plugin-t3code...
+          --filter @t3tools/oxlint-plugin-t3code... \
+          --filter @t3tools/scripts...
         printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
         printf '%s' "$NODE_MODULES_STAMP" > node_modules/.sap-ade-lock-hash
       fi
@@ -265,7 +266,7 @@ sap-ade:test:
         --include files,dependencies \
         --no-config-hints \
         --cache \
-        --cache-location .ci-cache/test-v2/knip \
+        --cache-location .ci-cache/test-v3/knip \
         --workspace packages/sap-ade-core \
         --workspace packages/sap-ade-t3-adapter \
         --workspace packages/sap-ade-ui &
