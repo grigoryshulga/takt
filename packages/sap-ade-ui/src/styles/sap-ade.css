@@ -195,24 +195,3 @@ html[data-theme-id="takt-classic"] {
     animation: none;
   }
 }
-
-/* Inline panel mode sets fixed 28px height on [data-surface-subheader]; allow responsive
-   multi-row SAP toolbars and inspector/dump/table subheaders to grow cleanly without overlap. */
-[data-preview-panel-mode="inline"]
-  [data-right-panel-surface-content]
-  [data-slot="sap-diff-toolbar"]
-  > [data-surface-subheader] {
-  height: auto;
-  min-height: calc(var(--spacing) * 7);
-  margin-bottom: 0;
-  border-bottom-color: color-mix(in oklab, var(--border) 60%, transparent);
-}
-
-[data-preview-panel-mode="inline"]
-  [data-right-panel-surface-content]
-  :is([data-slot="sap-dump-pane"], [data-slot="sap-inspector-pane"], [data-slot="sap-table-pane"])
-  > [data-surface-subheader] {
-  height: auto;
-  min-height: calc(var(--spacing) * 7);
-  margin-bottom: 0;
-}

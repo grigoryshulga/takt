@@ -187,6 +187,32 @@ const prdPattern = /(^|[-_\s])(prd|prod|production)([-_\s]|$)/i;
 const testPattern = /(^|[-_\s])(qas|qa|test|preprod|stg)([-_\s]|$)/i;
 const devPattern = /(^|[-_\s])(dev|sandbox|sbx)([-_\s]|$)/i;
 
+function stripLandscapeClient(raw: string): string {
+  return raw
+    .trim()
+    .replace(/\s*\/\s*\d{3}\b/g, "")
+    .replace(/\s*\(\s*\)/g, "")
+    .trim();
+}
+
+function normalizeLandscapeSystem(system: string): string {
+  const cleaned = stripLandscapeClient(system);
+  if (!cleaned) return "";
+  if (prdPattern.test(cleaned)) return "PROD";
+  if (testPattern.test(cleaned)) return "TEST";
+  if (devPattern.test(cleaned)) return "DEV";
+  return cleaned;
+}
+
+function normalizeLandscapeDisplay(raw: string): string {
+  const cleaned = stripLandscapeClient(raw);
+  if (!cleaned) return "";
+  const upper = cleaned.toUpperCase();
+  if (upper === "QAS") return "TEST";
+  if (upper === "PRD") return "PROD";
+  return cleaned.replace(/\bQAS\b/gi, "TEST");
+}
+
 export function targetTone(system: string): TargetTone {
   if (prdPattern.test(system)) return "danger";
   if (testPattern.test(system)) return "warning";
@@ -195,20 +221,21 @@ export function targetTone(system: string): TargetTone {
 }
 
 export function formatTarget(profile: TargetProfile): string {
-  const route = `${profile.system.trim()}/${profile.client.trim()}`;
-  const label = profile.label?.trim();
-  return label && label.toLocaleLowerCase() !== profile.system.trim().toLocaleLowerCase()
-    ? `${label} · ${route}`
-    : route;
+  return targetTitle(profile);
 }
 
 export function targetLabel(profile: TargetProfile): string {
-  const label = profile.label?.trim();
-  return label || `${profile.system.trim()}/${profile.client.trim()}`;
+  const label = profile.label ? normalizeLandscapeDisplay(profile.label) : "";
+  return label || normalizeLandscapeSystem(profile.system);
 }
 
 export function targetTitle(profile: TargetProfile): string {
-  return `${targetLabel(profile)} · ${profile.system.trim()}/${profile.client.trim()}`;
+  const label = targetLabel(profile);
+  const system = normalizeLandscapeSystem(profile.system);
+  if (!system || label.toLocaleLowerCase() === system.toLocaleLowerCase()) {
+    return label;
+  }
+  return `${label} · ${system}`;
 }
 
 export type SchemaType = "string" | "integer" | "number" | "boolean" | "json" | "enum";
@@ -720,8 +747,7 @@ export function splitOperationPayload(data: JsonValue): {
 }
 
 export function profileName(profile: Profile): string {
-  const route = `${profile.system}/${profile.client}`;
-  return profile.label ? `${profile.label} · ${route}` : route;
+  return targetTitle(profile);
 }
 
 export const destructiveOperations: ReadonlySet<string> = new Set([

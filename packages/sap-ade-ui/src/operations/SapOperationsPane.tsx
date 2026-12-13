@@ -6,6 +6,7 @@ import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapTabs } from "../core/ui/SapTabs";
+import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 import { BridgeStatusCard } from "./BridgeStatusCard";
 import { OperationsCatalogTab } from "./OperationsCatalogTab";
 import { OperationsHistoryTab } from "./OperationsHistoryTab";
@@ -184,10 +185,7 @@ export function SapOperationsPane(props: SapOperationsPaneProps) {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" hidden={!props.visible}>
-      <div
-        className="flex shrink-0 items-center justify-between gap-2 border-border/60 border-b bg-background px-2.5 py-1.5"
-        data-surface-subheader
-      >
+      <div className={cn(SAP_SURFACE_SUBHEADER_CLASS, "justify-between")} data-surface-subheader>
         <SapTabs
           ariaLabel="Операции SAP"
           items={[

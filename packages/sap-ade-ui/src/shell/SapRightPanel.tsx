@@ -43,6 +43,7 @@ import {
 } from "../core/sapViews";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
+import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapTabs } from "../core/ui/SapTabs";
@@ -535,7 +536,7 @@ export function SapRightPanel({
       hidden={!visible}
     >
       <header
-        className="@container/sap-header flex h-10 min-h-10 shrink-0 items-center justify-between gap-1.5 border-border/60 border-b bg-background px-2.5"
+        className={cn(SAP_SURFACE_SUBHEADER_CLASS, "@container/sap-header justify-between gap-1.5")}
         data-surface-subheader
       >
         <SapTabs
@@ -622,13 +623,13 @@ export function SapRightPanel({
             icon={RefreshCwIcon}
             label="Обновить SAP"
             onClick={reload}
-            size="icon-sm"
+            size="icon-xs"
           />
           <SapIconButton
             icon={SettingsIcon}
             label="Настройки SAP"
             onClick={() => onNavigateSettings?.()}
-            size="icon-sm"
+            size="icon-xs"
           />
         </div>
       </header>
@@ -641,6 +642,7 @@ export function SapRightPanel({
                 Повторить
               </SapButton>
             }
+            size="compact"
             title="Маршрут SAP недоступен"
             tone="warning"
           >
@@ -690,10 +692,7 @@ export function SapRightPanel({
           />
         ) : surface === "operations" ? (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            <div
-              className="flex min-h-9 shrink-0 items-center gap-2 border-border/60 border-b bg-background px-2.5 py-1.5"
-              data-surface-subheader
-            >
+            <div className={SAP_SURFACE_SUBHEADER_CLASS} data-surface-subheader>
               <SapButton
                 className="shrink-0 px-2"
                 onClick={() => useSapStore.getState().goBack(workspaceId)}

@@ -87,7 +87,7 @@ export function SapObjectActionMenu({
       <Popover.Portal>
         <Popover.Positioner align="end" className="z-50" side="bottom" sideOffset={4}>
           <Popover.Popup
-            className="w-64 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border/70 bg-popover text-popover-foreground shadow-lg outline-none transition-[transform,opacity] duration-120 data-ending-style:scale-97 data-starting-style:scale-97 data-ending-style:opacity-0 data-starting-style:opacity-0 [-webkit-app-region:no-drag]"
+            className="dropdown-glass w-64 max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg text-popover-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none transition-[transform,opacity] duration-120 data-ending-style:scale-97 data-starting-style:scale-97 data-ending-style:opacity-0 data-starting-style:opacity-0 [-webkit-app-region:no-drag] dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]"
             data-slot="sap-object-action-menu"
             onClick={(event) => event.stopPropagation()}
             onDoubleClick={(event) => event.stopPropagation()}
@@ -130,8 +130,9 @@ export function SapObjectActionMenu({
             {visibleGroups.map((group) => (
               <div className="border-border/50 border-t p-1" key={group.id}>
                 {group.label ? (
-                  <div className="px-2.5 py-1 font-medium text-3xs text-muted-foreground uppercase tracking-wide">
-                    {group.label}
+                  <div className="flex items-center gap-2 px-2.5 py-1 font-medium text-muted-foreground text-xs">
+                    <span className="shrink-0">{group.label}</span>
+                    <span aria-hidden className="h-px flex-1 bg-border/50" />
                   </div>
                 ) : null}
                 <div className="flex flex-col gap-0.5">

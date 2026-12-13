@@ -28,7 +28,7 @@ export function SapCard({ tone = "default", padding = "md", className, children 
   return (
     <div
       className={cn(
-        "min-w-0 rounded-xl border bg-card/60 text-card-foreground shadow-xs/5 dark:bg-card",
+        "min-w-0 rounded-[var(--control-radius)] border bg-card/40 text-card-foreground shadow-xs/5",
         toneClasses[tone],
         paddingClasses[padding],
         className,

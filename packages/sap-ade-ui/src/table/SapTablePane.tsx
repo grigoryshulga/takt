@@ -32,6 +32,8 @@ import {
 } from "../core/ui/SapReadProfileSwitcher";
 import { SapSelect } from "../core/ui/SapSelect";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
+import { SapTabs } from "../core/ui/SapTabs";
+import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 import { downloadTextFile } from "../core/ui/fileActions";
 import { ColumnsPopover } from "./ColumnsPopover";
 import { TableDataGrid, type TableSort } from "./TableDataGrid";
@@ -295,59 +297,46 @@ function TableSession({
     });
   }
 
+  const tableModeItems = structureOnly
+    ? [{ id: "struct", label: "Структура" }]
+    : [
+        { id: "data", label: "Данные" },
+        { id: "struct", label: "Структура" },
+      ];
+
   return (
     <div
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
+      className="@container/table-toolbar flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
       data-slot="sap-table-pane"
     >
       <div
-        className="flex shrink-0 flex-wrap items-center gap-2 border-border/60 border-b bg-muted/20 px-3.5 py-2"
+        className={cn(
+          SAP_SURFACE_SUBHEADER_CLASS,
+          "h-auto flex-wrap gap-x-1.5 gap-y-1.5 py-1.5 @min-[600px]/table-toolbar:h-10 @min-[600px]/table-toolbar:flex-nowrap @min-[600px]/table-toolbar:py-0",
+        )}
+        data-slot="sap-table-query-toolbar"
         data-surface-subheader
       >
-        <div
-          aria-label="Режим таблицы SAP"
-          className="inline-flex shrink-0 items-center gap-0.5 rounded-[var(--control-radius)] bg-muted/85 p-0.5"
-          role="tablist"
-        >
-          {structureOnly ? null : (
-            <button
-              aria-selected={effectiveMode === "data"}
-              className={`inline-flex h-6 cursor-pointer items-center rounded-md px-2.5 font-medium text-2xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
-                effectiveMode === "data"
-                  ? "bg-popover text-foreground shadow-xs/10 dark:bg-input/72"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-              onClick={() => {
-                setMode("data");
-                setSelected(null);
-              }}
-              role="tab"
-              type="button"
-            >
-              Данные
-            </button>
-          )}
-          <button
-            aria-selected={effectiveMode === "struct"}
-            className={`inline-flex h-6 cursor-pointer items-center rounded-md px-2.5 font-medium text-2xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
-              effectiveMode === "struct"
-                ? "bg-popover text-foreground shadow-xs/10 dark:bg-input/72"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-            onClick={() => {
-              setMode("struct");
-              setSelected(null);
-            }}
-            role="tab"
-            type="button"
-          >
-            Структура
-          </button>
-        </div>
+        <SapTabs
+          ariaLabel="Режим таблицы SAP"
+          className="shrink-0"
+          items={tableModeItems}
+          onValueChange={(id) => {
+            setMode(id as TableMode);
+            setSelected(null);
+          }}
+          size="sm"
+          value={effectiveMode}
+        />
 
-        <span className="inline-flex min-w-0 items-center gap-1.5">
+        <span
+          className={cn(
+            "inline-flex min-w-0 shrink items-center gap-1.5",
+            hideTitle && "hidden @min-[1100px]/table-toolbar:inline-flex",
+          )}
+        >
           <SapObjectIcon type={structureOnly ? "STRU" : "TABL"} />
-          <span className="min-w-0 truncate font-medium font-mono text-foreground text-xs">
+          <span className="min-w-0 max-w-32 truncate font-medium font-mono text-foreground text-xs">
             {hideTitle
               ? snapshot.description?.trim() ||
                 (snapshot.title && snapshot.title !== snapshot.tableName
@@ -357,11 +346,14 @@ function TableSession({
           </span>
         </span>
         {snapshot.kind && snapshot.kind !== "table" && snapshot.kind !== "structure" ? (
-          <SapBadge size="sm" variant="outline">
+          <SapBadge
+            className="hidden @min-[1040px]/table-toolbar:inline-flex"
+            size="sm"
+            variant="outline"
+          >
             {describeKind(snapshot.kind ?? snapshot.mode)}
           </SapBadge>
         ) : null}
-
         <SapReadProfileSwitcher
           boundProfile={boundProfile}
           disabled={pending}
@@ -373,45 +365,9 @@ function TableSession({
           readProfileId={readProfileId}
         />
 
-        <div className="ml-auto flex shrink-0 flex-wrap items-center gap-1.5">
-          {effectiveMode === "struct" ? null : (
-            <>
-              <SapButton onClick={keysOnly} size="xs" variant="ghost">
-                Только ключи
-              </SapButton>
-              <ColumnsPopover
-                columns={columns}
-                fields={fields}
-                onOpenChange={setColumnsOpen}
-                onToggle={toggleColumn}
-                open={columnsOpen}
-              />
-            </>
-          )}
-          <SapButton onClick={exportCsv} size="xs" variant="ghost">
-            CSV
-          </SapButton>
-          <SapButton onClick={exportJson} size="xs" variant="ghost">
-            JSON
-          </SapButton>
-          {effectiveMode === "struct" ? null : (
-            <SapIconButton
-              icon={RefreshCwIcon}
-              label="Обновить выборку"
-              onClick={() => void runQuery()}
-              size="icon-sm"
-            />
-          )}
-        </div>
-      </div>
-
-      <div
-        className="@container/table-toolbar flex shrink-0 flex-wrap items-center gap-2 border-border/60 border-b bg-card/60 px-3.5 py-2 @min-[600px]/table-toolbar:flex-nowrap"
-        data-slot="sap-table-query-toolbar"
-      >
         {effectiveMode === "data" ? (
           <>
-            <div className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md border border-input bg-popover px-2 shadow-xs/5 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/24 dark:bg-input/32 @min-[600px]/table-toolbar:w-auto @min-[600px]/table-toolbar:min-w-[200px] @min-[600px]/table-toolbar:flex-1">
+            <div className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md border border-input bg-background px-2 shadow-xs/5 focus-within:border-ring focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring dark:bg-input/32 @min-[600px]/table-toolbar:w-auto @min-[600px]/table-toolbar:min-w-28 @min-[600px]/table-toolbar:flex-1">
               <span
                 aria-hidden
                 className="sap-cap-trim shrink-0 font-medium font-mono text-3xs leading-none text-brand-accent select-none"
@@ -439,11 +395,11 @@ function TableSession({
               placeholder="Фильтр строк…"
               size="compact"
               value={filter}
-              wrapperClassName="min-w-0 flex-1 @min-[600px]/table-toolbar:w-40 @min-[600px]/table-toolbar:flex-none @min-[760px]/table-toolbar:w-44 shrink-0"
+              wrapperClassName="min-w-0 flex-1 @min-[600px]/table-toolbar:hidden @min-[820px]/table-toolbar:inline-flex @min-[820px]/table-toolbar:w-32 @min-[820px]/table-toolbar:flex-none @min-[1040px]/table-toolbar:w-40 shrink-0"
             />
             <SapSelect
               ariaLabel="Лимит строк"
-              className="w-28 shrink-0"
+              className="w-24 shrink-0"
               onValueChange={(value) => {
                 const next = Number(value);
                 setLimit(next);
@@ -454,10 +410,10 @@ function TableSession({
               value={String(limit)}
             />
             <SapButton
-              className="h-7 shrink-0"
+              className="shrink-0"
               disabled={pending}
               onClick={() => void runQuery()}
-              size="sm"
+              size="compact"
               variant="default"
             >
               Выполнить
@@ -471,9 +427,45 @@ function TableSession({
             placeholder="Фильтр полей…"
             size="compact"
             value={filter}
-            wrapperClassName="flex-1"
+            wrapperClassName="min-w-0 flex-1"
           />
         )}
+
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {effectiveMode === "struct" ? null : (
+            <>
+              <SapButton
+                className="hidden @min-[920px]/table-toolbar:inline-flex"
+                onClick={keysOnly}
+                size="xs"
+                variant="ghost"
+              >
+                Только ключи
+              </SapButton>
+              <ColumnsPopover
+                columns={columns}
+                fields={fields}
+                onOpenChange={setColumnsOpen}
+                onToggle={toggleColumn}
+                open={columnsOpen}
+              />
+            </>
+          )}
+          <SapButton onClick={exportCsv} size="xs" variant="ghost">
+            CSV
+          </SapButton>
+          <SapButton onClick={exportJson} size="xs" variant="ghost">
+            JSON
+          </SapButton>
+          {effectiveMode === "struct" ? null : (
+            <SapIconButton
+              icon={RefreshCwIcon}
+              label="Обновить выборку"
+              onClick={() => void runQuery()}
+              size="icon-xs"
+            />
+          )}
+        </div>
       </div>
 
       {tooLargeHint(snapshot) || notice || error || pending ? (

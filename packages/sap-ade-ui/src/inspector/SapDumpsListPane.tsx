@@ -13,8 +13,8 @@ import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapInput } from "../core/ui/SapInput";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
-import { SapTooltip } from "../core/ui/SapTooltip";
-import { cn } from "../core/ui/cn";
+import { SapTabs } from "../core/ui/SapTabs";
+import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 
 const UNSUPPORTED_DUMPS_RPC_PATTERN =
   /unknown sap ade rpc method|method not found|not_found|\b404\b/i;
@@ -216,10 +216,7 @@ export function SapDumpsListPane({
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
       data-slot="sap-dumps-list-pane"
     >
-      <div
-        className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-border/60 border-b bg-muted/20 px-3.5 py-2"
-        data-surface-subheader
-      >
+      <div className={cn(SAP_SURFACE_SUBHEADER_CLASS, "justify-between")} data-surface-subheader>
         <div className="flex min-w-0 items-center gap-1.5">
           <BugIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="font-semibold text-foreground text-xs">Дампы ST22</span>
@@ -236,7 +233,7 @@ export function SapDumpsListPane({
           icon={RefreshCwIcon}
           label="Обновить список дампов ST22"
           onClick={() => setReloadNonce((n) => n + 1)}
-          size="icon-sm"
+          size="icon-xs"
         />
       </div>
 
@@ -266,44 +263,24 @@ export function SapDumpsListPane({
           value={userInput}
         />
         {defaultUser ? (
-          <div
-            aria-label="Быстрый фильтр по пользователю"
-            className="inline-flex h-7 shrink-0 items-center gap-0.5 rounded-md bg-input/40 p-0.5"
-            data-slot="sap-dumps-user-toggle"
-            role="group"
-          >
-            <button
-              aria-pressed={isAllUsers}
-              className={cn(
-                "inline-flex h-6 cursor-pointer items-center rounded-sm px-2 font-medium text-2xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                isAllUsers
-                  ? "bg-background text-foreground shadow-xs/10 dark:bg-input/72"
-                  : "text-muted-foreground hover:bg-background/55 hover:text-foreground dark:hover:bg-input/32",
-              )}
-              disabled={loading}
-              onClick={() => applyUserFilter("")}
-              type="button"
-            >
-              Все
-            </button>
-            <SapTooltip label={`Только мои дампы (${defaultUser})`}>
-              <button
-                aria-label={`Мои (${defaultUser})`}
-                aria-pressed={isMyUsers}
-                className={cn(
-                  "inline-flex h-6 cursor-pointer items-center rounded-sm px-2 font-medium text-2xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                  isMyUsers
-                    ? "bg-background text-foreground shadow-xs/10 dark:bg-input/72"
-                    : "text-muted-foreground hover:bg-background/55 hover:text-foreground dark:hover:bg-input/32",
-                )}
-                disabled={loading}
-                onClick={() => applyUserFilter(defaultUser)}
-                type="button"
-              >
-                Мои
-              </button>
-            </SapTooltip>
-          </div>
+          <SapTabs
+            ariaLabel="Быстрый фильтр по пользователю"
+            dataSlot="sap-dumps-user-toggle"
+            items={[
+              { id: "all", label: "Все", disabled: loading },
+              {
+                id: "mine",
+                label: "Мои",
+                ariaLabel: `Мои (${defaultUser})`,
+                tooltip: `Только мои дампы (${defaultUser})`,
+                disabled: loading,
+              },
+            ]}
+            onValueChange={(id) => applyUserFilter(id === "mine" ? defaultUser : "")}
+            selectionMode="toggle"
+            size="sm"
+            value={isMyUsers ? "mine" : isAllUsers ? "all" : ""}
+          />
         ) : null}
         <SapButton disabled={loading} size="xs" type="submit" variant="outline">
           <SearchIcon aria-hidden className="size-3" />
@@ -323,6 +300,7 @@ export function SapDumpsListPane({
                 Повторить
               </SapButton>
             }
+            size="compact"
             title="Дампы ST22"
             tone="warning"
           >
@@ -337,6 +315,7 @@ export function SapDumpsListPane({
                 Повторить
               </SapButton>
             }
+            size="compact"
             title="ST22 недоступен"
             tone="warning"
           >
@@ -354,7 +333,7 @@ export function SapDumpsListPane({
 
         {items.length > 0 ? (
           <div
-            className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-card/50"
+            className="divide-y divide-border/50 overflow-hidden rounded-[var(--control-radius)] border border-border/60 bg-card/40"
             data-slot="sap-dumps-list"
           >
             {items.map((item) => {

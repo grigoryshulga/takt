@@ -28,7 +28,7 @@ export function ColumnsPopover({
         {`Столбцы (${columns.length})`}
       </SapButton>
       {open ? (
-        <div className="dropdown-glass absolute right-0 z-30 mt-1 max-h-72 w-56 overflow-y-auto scrollbar-gutter-both rounded-xl border border-border/60 p-1.5 shadow-lg">
+        <div className="dropdown-glass absolute right-0 z-30 mt-1 max-h-72 w-56 overflow-y-auto scrollbar-gutter-both rounded-lg p-1.5 shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]">
           <div className="flex min-w-0 flex-col gap-0.5">
             {fields.map((field) => {
               const name = field.fieldname;

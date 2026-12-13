@@ -110,7 +110,7 @@ export function MrApprovalCard({
   return (
     <div
       className={cn(
-        "relative min-w-0 overflow-hidden rounded-xl border border-border/60 bg-card/85 p-3 text-card-foreground transition-colors hover:border-border/80 dark:bg-card",
+        "relative min-w-0 overflow-hidden rounded-[var(--control-radius)] border border-border/60 bg-card/40 p-3 text-card-foreground transition-colors hover:border-border/80",
         cardTone === "danger" && "border-error/45",
         cardTone === "warning" && "border-warning/45",
         submitting && "border-primary/40",

@@ -464,108 +464,108 @@ export function RepositoryCodeSearchTab({
           <SapEmptyState compact title="Нет совпадений" />
         ) : null}
 
-        <div className="flex min-w-0 flex-col gap-2.5">
-          {groups.map((group) => {
-            const isSelected = group.key === selectedKey;
-            const firstMatch = group.matches[0];
-            const firstLine = firstMatch
-              ? (firstMatch.lineNumber ??
-                (Number.isSafeInteger(firstMatch.line)
-                  ? (firstMatch.line as number) + 1
-                  : undefined))
-              : undefined;
-            return (
-              <div
-                className={[
-                  "min-w-0 rounded-xl border p-3 transition-colors",
-                  isSelected
-                    ? "border-primary/40 bg-accent/50"
-                    : "border-border/60 bg-card/40 dark:bg-card",
-                ].join(" ")}
-                key={group.key}
-              >
+        {groups.length > 0 ? (
+          <div className="divide-y divide-border/50 overflow-hidden rounded-[var(--control-radius)] border border-border/60 bg-card/40">
+            {groups.map((group) => {
+              const isSelected = group.key === selectedKey;
+              const firstMatch = group.matches[0];
+              const firstLine = firstMatch
+                ? (firstMatch.lineNumber ??
+                  (Number.isSafeInteger(firstMatch.line)
+                    ? (firstMatch.line as number) + 1
+                    : undefined))
+                : undefined;
+              return (
                 <div
-                  className="flex min-h-6 min-w-0 items-center gap-2"
-                  onDoubleClick={() => onOpenSourceInEditor(group, firstLine)}
+                  className={[
+                    "min-w-0 p-2.5 transition-colors",
+                    isSelected ? "bg-accent/50" : "hover:bg-accent/25",
+                  ].join(" ")}
+                  key={group.key}
                 >
-                  <button
-                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    onClick={() => {
-                      setSelectedKey(group.key);
-                      setActionError("");
-                    }}
-                    type="button"
+                  <div
+                    className="flex min-h-6 min-w-0 items-center gap-2"
+                    onDoubleClick={() => onOpenSourceInEditor(group, firstLine)}
                   >
-                    <SapObjectIcon className="size-4" type={group.objectType} />
-                    <span className="min-w-0 truncate font-medium font-mono text-foreground text-xs">
-                      {group.objectName}
-                    </span>
-                    <span className="shrink-0 text-muted-foreground text-2xs tabular-nums">
-                      {group.matches.length > 1 ? `· ${group.matches.length} совп.` : "· 1 совп."}
-                    </span>
-                  </button>
+                    <button
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      onClick={() => {
+                        setSelectedKey(group.key);
+                        setActionError("");
+                      }}
+                      type="button"
+                    >
+                      <SapObjectIcon className="size-4" type={group.objectType} />
+                      <span className="min-w-0 truncate font-medium font-mono text-foreground text-xs">
+                        {group.objectName}
+                      </span>
+                      <span className="shrink-0 text-muted-foreground text-2xs tabular-nums">
+                        {group.matches.length > 1 ? `· ${group.matches.length} совп.` : "· 1 совп."}
+                      </span>
+                    </button>
 
-                  <div className="flex shrink-0 items-center gap-1">
-                    {!isReadOnlyOverride ? (
+                    <div className="flex shrink-0 items-center gap-1">
+                      {!isReadOnlyOverride ? (
+                        <SapButton
+                          disabled={Boolean(checkingOut)}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void checkoutGroup(group);
+                          }}
+                          onDoubleClick={(event) => event.stopPropagation()}
+                          size="xs"
+                          variant="ghost"
+                        >
+                          {checkingOut === group.key ? "Добавляем…" : "В worktree"}
+                        </SapButton>
+                      ) : null}
                       <SapButton
-                        disabled={Boolean(checkingOut)}
                         onClick={(event) => {
                           event.stopPropagation();
-                          void checkoutGroup(group);
+                          onOpenSourceInEditor(group, firstLine);
                         }}
                         onDoubleClick={(event) => event.stopPropagation()}
                         size="xs"
-                        variant="ghost"
+                        variant="outline"
                       >
-                        {checkingOut === group.key ? "Добавляем…" : "В worktree"}
+                        Открыть
                       </SapButton>
+                    </div>
+                  </div>
+
+                  <div className="mt-2 flex min-w-0 flex-col gap-0.5 rounded-lg bg-code p-2">
+                    {group.matches.slice(0, 10).map((match) => {
+                      const line =
+                        match.lineNumber ??
+                        (Number.isSafeInteger(match.line) ? (match.line as number) + 1 : undefined);
+                      return (
+                        <button
+                          className="flex min-w-0 cursor-pointer items-baseline gap-2 rounded-xs px-1 py-0.5 text-left font-mono text-2xs transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                          key={`${group.key}:${String(line ?? "x")}:${String(match.text ?? "").slice(0, 48)}`}
+                          onClick={() => onOpenSourceInEditor(group, line)}
+                          onDoubleClick={() => onOpenSourceInEditor(group, line)}
+                          type="button"
+                        >
+                          <span className="w-7 shrink-0 text-right text-muted-foreground tabular-nums">
+                            {line ?? "-"}
+                          </span>
+                          <span className="min-w-0 truncate text-foreground">
+                            {String(match.text ?? "").trim()}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    {group.matches.length > 10 ? (
+                      <span className="pl-10 text-muted-foreground text-2xs tabular-nums">
+                        {`Ещё ${group.matches.length - 10} совпадений`}
+                      </span>
                     ) : null}
-                    <SapButton
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onOpenSourceInEditor(group, firstLine);
-                      }}
-                      onDoubleClick={(event) => event.stopPropagation()}
-                      size="xs"
-                      variant="outline"
-                    >
-                      Открыть
-                    </SapButton>
                   </div>
                 </div>
-
-                <div className="mt-2 flex min-w-0 flex-col gap-0.5 rounded-lg bg-code p-2">
-                  {group.matches.slice(0, 10).map((match) => {
-                    const line =
-                      match.lineNumber ??
-                      (Number.isSafeInteger(match.line) ? (match.line as number) + 1 : undefined);
-                    return (
-                      <button
-                        className="flex min-w-0 cursor-pointer items-baseline gap-2 rounded-xs px-1 py-0.5 text-left font-mono text-2xs transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                        key={`${group.key}:${String(line ?? "x")}:${String(match.text ?? "").slice(0, 48)}`}
-                        onClick={() => onOpenSourceInEditor(group, line)}
-                        onDoubleClick={() => onOpenSourceInEditor(group, line)}
-                        type="button"
-                      >
-                        <span className="w-7 shrink-0 text-right text-muted-foreground tabular-nums">
-                          {line ?? "-"}
-                        </span>
-                        <span className="min-w-0 truncate text-foreground">
-                          {String(match.text ?? "").trim()}
-                        </span>
-                      </button>
-                    );
-                  })}
-                  {group.matches.length > 10 ? (
-                    <span className="pl-10 text-muted-foreground text-2xs tabular-nums">
-                      {`Ещё ${group.matches.length - 10} совпадений`}
-                    </span>
-                  ) : null}
-                </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        ) : null}
 
         {result.skipped.length > 0 ? (
           <SapCollapsible className="mt-2.5" title={`Пропущено объектов: ${result.skipped.length}`}>

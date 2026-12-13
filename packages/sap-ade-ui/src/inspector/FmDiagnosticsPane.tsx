@@ -347,7 +347,7 @@ function FmDiagnosticsBody({
       <div className="grid min-w-0 grid-cols-3 gap-2">
         {stats.map((stat) => (
           <div
-            className="min-w-0 rounded-xl border border-border/60 bg-card/40 p-2.5 dark:bg-card"
+            className="min-w-0 rounded-[var(--control-radius)] border border-border/60 bg-card/40 p-2.5"
             key={stat.label}
           >
             <div className="truncate text-muted-foreground text-2xs">{stat.label}</div>

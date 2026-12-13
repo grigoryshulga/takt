@@ -623,9 +623,7 @@ function ObjectRow({
   const footerSlot =
     canCheckout && item.inDev && workspace.transports.length > 1 ? (
       <div className="flex flex-col gap-1">
-        <span className="font-medium text-3xs text-muted-foreground uppercase tracking-wide">
-          Запрос для выгрузки
-        </span>
+        <span className="font-medium text-muted-foreground text-xs">Запрос для выгрузки</span>
         <SapSelect
           ariaLabel="Запрос для выгрузки"
           disabled={busy}
@@ -1258,7 +1256,7 @@ export function WorktreeObjectsTab({
               aria-pressed={effectiveOnlyChanged}
               className={`inline-flex h-6 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border px-2 font-medium text-2xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                 effectiveOnlyChanged
-                  ? "border-warning/40 bg-warning/12 text-warning-foreground"
+                  ? "border-warning/40 bg-warning/8 text-warning-foreground dark:bg-warning/16"
                   : "border-border/70 bg-background text-muted-foreground hover:bg-accent/60 hover:text-foreground"
               }`}
               data-slot="worktree-only-changed-toggle"

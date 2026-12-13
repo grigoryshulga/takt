@@ -1,8 +1,10 @@
 import { SettingsIcon, TableIcon } from "lucide-react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
+import { targetLabel, targetTitle } from "../models";
 import { copyToClipboard, downloadJsonFile, downloadTextFile } from "./fileActions";
 import { SapAlert } from "./SapAlert";
+import { SapBadge } from "./SapBadge";
 import { SapButton, SapIconButton } from "./SapButton";
 import { SapCard } from "./SapCard";
 import { SapCheckbox, SapSwitch } from "./SapCheckbox";
@@ -82,24 +84,35 @@ describe("foundation primitives", () => {
     expect(models.cellText(null)).toBe("-");
   });
 
-  it("Issue #44: renders DEV/TEST/PRD target badges without QAS, accent CTA button, and semantic object icon tones", () => {
+  it("Issue #44/#49: renders clean DEV/TEST/PROD target badges without QAS or mandant, aligned DEV dot, accent CTA, and semantic object icon tones", () => {
     const devHtml = renderToStaticMarkup(
-      <SapTargetBadge profile={{ system: "DEV", client: "100" }} statusDotClassName="bg-success" />,
+      <SapTargetBadge profile={{ system: "DEV", client: "100" }} />,
     );
     const testHtml = renderToStaticMarkup(
-      <SapTargetBadge profile={{ system: "TEST", client: "200" }} />,
+      <SapTargetBadge profile={{ system: "QAS", client: "200" }} />,
     );
     const prdHtml = renderToStaticMarkup(
-      <SapTargetBadge emphasizePrd profile={{ system: "PRD", client: "300" }} />,
+      <SapTargetBadge emphasizePrd fullRoute profile={{ system: "PRD", client: "300" }} />,
     );
 
+    expect(targetLabel({ system: "DEV", client: "100" })).toBe("DEV");
+    expect(targetLabel({ system: "QAS", client: "200" })).toBe("TEST");
+    expect(targetLabel({ system: "PRD", client: "300" })).toBe("PROD");
+    expect(targetLabel({ system: "DEV", client: "100", label: "DEV/100" })).toBe("DEV");
+    expect(targetTitle({ system: "DEV", client: "100" })).toBe("DEV");
+    expect(targetTitle({ system: "PRD", client: "300" })).toBe("PROD");
+    expect(targetTitle({ system: "DEV", client: "100", label: "ERP DEV" })).toBe("ERP DEV · DEV");
+
     expect(devHtml).toContain('data-sap-env="dev"');
-    expect(devHtml).toContain("DEV/100");
-    expect(devHtml).toContain("bg-success");
+    expect(devHtml).toContain(">DEV<");
+    expect(devHtml).toContain("bg-[var(--sap-env-dev)]");
+    expect(devHtml).not.toContain("/100");
     expect(testHtml).toContain('data-sap-env="test"');
-    expect(testHtml).toContain("TEST/200");
+    expect(testHtml).toContain(">TEST<");
+    expect(testHtml).not.toContain("/200");
     expect(prdHtml).toContain('data-sap-env="prd"');
-    expect(prdHtml).toContain("PRD/300");
+    expect(prdHtml).toContain(">PROD<");
+    expect(prdHtml).not.toContain("/300");
     expect(`${devHtml}${testHtml}${prdHtml}`).not.toContain("QAS");
 
     const accentBtnHtml = renderToStaticMarkup(<SapButton variant="accent">Подтвердить</SapButton>);
@@ -111,5 +124,108 @@ describe("foundation primitives", () => {
     expect(sapObjectToneClass("PROG")).toContain("--sap-obj-prog");
     expect(sapObjectToneClass("TABL")).toContain("--sap-obj-tabl");
     expect(sapObjectToneClass("FUGR")).toContain("--sap-obj-fugr");
+  });
+
+  it("Issue #49: aligns SapButton, SapBadge, SapInput, SapSelect, SapAlert compact, SapCard, and SapEmptyState with T3Code primitives", () => {
+    const outlineBtnHtml = renderToStaticMarkup(
+      <SapButton size="compact" variant="outline">
+        Outline
+      </SapButton>,
+    );
+    expect(outlineBtnHtml).toContain("before:shadow-[0_1px_--theme(--color-black/4%)]");
+    expect(outlineBtnHtml).toContain(
+      "dark:not-disabled:not-active:not-data-pressed:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+    );
+    expect(outlineBtnHtml).toContain("focus-visible:ring-2 focus-visible:ring-inset");
+    expect(outlineBtnHtml).toContain("h-7");
+
+    const microIconHtml = renderToStaticMarkup(
+      <SapIconButton icon={SettingsIcon} label="Микро" size="icon-micro" />,
+    );
+    expect(microIconHtml).toContain("size-5");
+
+    const badgeSuccessHtml = renderToStaticMarkup(
+      <SapBadge size="sm" variant="success">
+        OK
+      </SapBadge>,
+    );
+    const badgeWarningHtml = renderToStaticMarkup(<SapBadge variant="warning">WARN</SapBadge>);
+    const badgeErrorHtml = renderToStaticMarkup(<SapBadge variant="error">ERR</SapBadge>);
+    expect(badgeSuccessHtml).toContain("bg-success/8");
+    expect(badgeSuccessHtml).toContain("dark:bg-success/16");
+    expect(badgeSuccessHtml).toContain("sm:h-4");
+    expect(badgeWarningHtml).toContain("bg-warning/8");
+    expect(badgeWarningHtml).toContain("dark:bg-warning/16");
+    expect(badgeWarningHtml).toContain("sm:h-4.5");
+    expect(badgeErrorHtml).toContain("bg-error/8");
+    expect(badgeErrorHtml).toContain("dark:bg-error/16");
+
+    const inputHtml = renderToStaticMarkup(
+      <SapInput aria-label="Поле" onChange={() => {}} value="" />,
+    );
+    expect(inputHtml).toContain("focus-visible:ring-2 focus-visible:ring-inset");
+    expect(inputHtml).not.toContain("ring-[3px]");
+    expect(inputHtml).not.toContain("ring-ring/24");
+
+    const selectChildrenHtml = renderToStaticMarkup(
+      <SapSelect aria-label="Выбор через children" defaultValue="b" onChange={() => {}}>
+        <option value="a">Альфа</option>
+        <option value="b">Бета</option>
+      </SapSelect>,
+    );
+    expect(selectChildrenHtml).toContain('role="combobox"');
+    expect(selectChildrenHtml).toContain('data-slot="sap-select"');
+    expect(selectChildrenHtml).toContain(
+      '<select aria-hidden="true" aria-label="Выбор через children"',
+    );
+    expect(selectChildrenHtml).toContain("Бета");
+    expect(selectChildrenHtml).toContain("focus-visible:ring-2 focus-visible:ring-inset");
+    expect(selectChildrenHtml).not.toContain("ring-[3px]");
+
+    const compactAlertHtml = renderToStaticMarkup(
+      <SapAlert size="compact" title="Компактно" tone="warning">
+        Сообщение
+      </SapAlert>,
+    );
+    expect(compactAlertHtml).toContain('data-size="compact"');
+    expect(compactAlertHtml).toContain("rounded-lg px-2.5 py-1.5 text-xs");
+
+    const cardHtml = renderToStaticMarkup(<SapCard padding="sm">Контент</SapCard>);
+    expect(cardHtml).toContain("bg-card/40");
+    expect(cardHtml).toContain("rounded-[var(--control-radius)]");
+    expect(cardHtml).not.toContain("dark:bg-card");
+
+    const emptyHtml = renderToStaticMarkup(
+      <SapEmptyState description="Добавьте объект" icon={TableIcon} title="Нет данных" />,
+    );
+    expect(emptyHtml).toContain('data-slot="sap-empty-media"');
+    expect(emptyHtml).toContain("-rotate-10");
+    expect(emptyHtml).toContain("rotate-10");
+    expect(emptyHtml).toContain("size-9");
+
+    const compactEmptyHtml = renderToStaticMarkup(
+      <SapEmptyState compact icon={TableIcon} title="Пусто" />,
+    );
+    expect(compactEmptyHtml).not.toContain('data-slot="sap-empty-media"');
+
+    const toggleTabsHtml = renderToStaticMarkup(
+      <SapTabs
+        ariaLabel="Быстрый фильтр по пользователю"
+        dataSlot="sap-dumps-user-toggle"
+        items={[
+          { id: "all", label: "Все" },
+          { id: "mine", label: "Мои", ariaLabel: "Мои (DEVUSER)" },
+        ]}
+        onValueChange={() => {}}
+        selectionMode="toggle"
+        size="sm"
+        value="all"
+      />,
+    );
+    expect(toggleTabsHtml).toContain('data-slot="sap-dumps-user-toggle"');
+    expect(toggleTabsHtml).toContain('role="group"');
+    expect(toggleTabsHtml).toContain('aria-pressed="true"');
+    expect(toggleTabsHtml).toContain('aria-label="Мои (DEVUSER)"');
+    expect(toggleTabsHtml).toContain("bg-muted/85");
   });
 });

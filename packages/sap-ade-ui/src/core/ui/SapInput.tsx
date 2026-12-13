@@ -3,11 +3,12 @@ import { SearchIcon } from "lucide-react";
 import { cn } from "./cn";
 
 const controlClasses =
-  "w-full min-w-0 border border-input bg-background not-dark:bg-clip-padding text-foreground shadow-xs/5 outline-none transition-[box-shadow,border-color] placeholder:text-placeholder focus-visible:border-ring focus-visible:shadow-none focus-visible:ring-[3px] focus-visible:ring-ring/24 aria-invalid:border-destructive/36 focus-visible:aria-invalid:border-destructive/64 focus-visible:aria-invalid:ring-destructive/16 disabled:pointer-events-none disabled:opacity-64 dark:bg-input/32 dark:aria-invalid:ring-destructive/24";
+  "w-full min-w-0 border border-input bg-background not-dark:bg-clip-padding text-foreground shadow-xs/5 outline-none transition-[box-shadow,border-color] placeholder:text-placeholder focus-visible:border-ring focus-visible:shadow-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-invalid:border-destructive/36 focus-visible:aria-invalid:border-destructive/64 focus-visible:aria-invalid:ring-destructive/32 disabled:pointer-events-none disabled:opacity-64 dark:bg-input/32 dark:aria-invalid:ring-destructive/40";
 
 const inputSizeClasses = {
-  compact: "h-7 rounded-md px-2.5 text-xs",
-  default: "h-8 rounded-lg px-2.5 text-sm sm:h-7.5",
+  compact: "h-7 rounded-md px-[calc(--spacing(2.5)-1px)] text-xs",
+  default: "h-8.5 rounded-[var(--control-radius)] px-[calc(--spacing(3)-1px)] text-sm sm:h-7.5",
+  sm: "h-7.5 rounded-[var(--control-radius)] px-[calc(--spacing(2.5)-1px)] text-sm sm:h-6.5",
 } as const;
 
 export interface SapInputProps extends Omit<

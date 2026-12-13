@@ -1587,8 +1587,8 @@ export function WorktreeApprovalsTab({
             <div
               className={
                 isRejected
-                  ? "flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/40 px-3 py-2 text-foreground text-xs"
-                  : "flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-success/32 bg-success/8 px-3 py-2 text-success-foreground text-xs dark:bg-success/16"
+                  ? "flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-[var(--control-radius)] border border-border/70 bg-muted/40 px-3 py-2 text-foreground text-xs"
+                  : "flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-[var(--control-radius)] border border-success/32 bg-success/8 px-3 py-2 text-success-foreground text-xs dark:bg-success/16"
               }
               data-slot="sap-approval-receipt"
               key={`receipt:${receipt.id}`}

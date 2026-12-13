@@ -113,7 +113,10 @@ function ReconciliationCheckCard({ item }: { readonly item: ReconciliationItem }
 
   return (
     <section
-      className={cn("flex min-w-0 flex-col gap-2.5 rounded-xl border p-3 shadow-xs/5", cardBorder)}
+      className={cn(
+        "flex min-w-0 flex-col gap-2.5 rounded-[var(--control-radius)] border p-3 shadow-xs/5",
+        cardBorder,
+      )}
       data-reconciliation-item={item.toolName ?? item.id}
       data-reconciliation-status={item.status}
     >
@@ -268,7 +271,7 @@ export function ReconciliationContent({ summary }: ReconciliationContentProps) {
     <div className="flex min-w-0 flex-col gap-3" data-slot="sap-reconciliation-content">
       <div
         className={cn(
-          "flex flex-col gap-2 rounded-xl border p-3",
+          "flex flex-col gap-2 rounded-[var(--control-radius)] border p-3",
           summary.status === "error"
             ? "border-error/36 bg-error-surface/35"
             : summary.status === "mismatch"
@@ -324,7 +327,7 @@ export function ReconciliationContent({ summary }: ReconciliationContentProps) {
         </SapAlert>
       )}
 
-      <div className="rounded-xl border border-border/60 bg-card/40 p-2">
+      <div className="rounded-[var(--control-radius)] border border-border/60 bg-card/40 p-2">
         <SapCollapsible defaultOpen={false} title="Показать JSON">
           <div className="flex flex-col gap-1.5 pt-1">
             <div className="flex items-center justify-between gap-2 px-1">

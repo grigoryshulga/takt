@@ -22,7 +22,7 @@ import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
-import { cn } from "../core/ui/cn";
+import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 import { copyToClipboard } from "../core/ui/fileActions";
 
 const UNSUPPORTED_DUMPS_RPC_PATTERN =
@@ -338,10 +338,13 @@ export function SapDumpPane({
       data-slot="sap-dump-pane"
     >
       <div
-        className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-border/60 border-b bg-muted/20 px-3.5 py-2"
+        className={cn(
+          SAP_SURFACE_SUBHEADER_CLASS,
+          "justify-between overflow-x-auto [scrollbar-width:none]",
+        )}
         data-surface-subheader
       >
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <div className="flex min-w-0 items-center gap-1.5">
           <BugIcon aria-hidden className="size-3.5 shrink-0 text-error-foreground" />
           <SapBadge className="font-mono" size="sm" variant="error">
             {displayRuntimeError}
@@ -354,7 +357,7 @@ export function SapDumpPane({
           {effectiveProfile ? <SapTargetBadge profile={effectiveProfile} /> : null}
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           {detail?.available ? (
             <>
               <SapButton

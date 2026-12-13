@@ -5,6 +5,7 @@ import type { SapApiClient } from "../core/sapApiClient";
 import {
   normalizeSapEnvironment,
   operationName,
+  targetLabel,
   type AuditEvent,
   type AuditEventKind,
   type AuditEventOutcome,
@@ -353,12 +354,7 @@ export function AuditEventRow({ event, onSelectThread }: AuditEventRowProps) {
             {event.ctsReceipt.task ? ` / ${event.ctsReceipt.task}` : ""}
           </span>
         ) : null}
-        {event.system ? (
-          <span>
-            {event.system}
-            {event.client ? `/${event.client}` : ""}
-          </span>
-        ) : null}
+        {event.system ? <span>{targetLabel({ system: event.system, client: "" })}</span> : null}
       </div>
 
       {event.errorMessage ? (

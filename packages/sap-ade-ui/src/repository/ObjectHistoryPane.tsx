@@ -29,7 +29,7 @@ import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { SapTooltip } from "../core/ui/SapTooltip";
-import { cn } from "../core/ui/cn";
+import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 import { SapDiffCodeView } from "../diff/SapDiffCodeView";
 import { expandContextUnavailableMessage } from "../diff/SapDiffToolbar";
 import { parseDiffPayload } from "../diff/useDiffProvenance";
@@ -283,10 +283,7 @@ export function ObjectHistoryHeader({
   onRefresh,
 }: ObjectHistoryHeaderProps) {
   return (
-    <div
-      className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-border/60 border-b bg-background px-3.5 py-2"
-      data-surface-subheader
-    >
+    <div className={cn(SAP_SURFACE_SUBHEADER_CLASS, "justify-between")} data-surface-subheader>
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {onBack ? (
           <>
@@ -877,7 +874,7 @@ function ObjectHistoryWorkspace({
               <div
                 className={cn(
                   "group relative flex cursor-pointer items-stretch gap-2.5 rounded-lg px-2 py-2 transition-colors",
-                  isB ? "bg-success/8 dark:bg-success/12" : "hover:bg-accent/55",
+                  isB ? "bg-success/8 dark:bg-success/16" : "hover:bg-accent/55",
                 )}
                 data-history-row="ACTIVE"
                 onClick={() =>
@@ -897,8 +894,8 @@ function ObjectHistoryWorkspace({
                   <span
                     aria-hidden
                     className={cn(
-                      "z-10 size-2.5 shrink-0 rounded-full bg-emerald-500 ring-2",
-                      isB ? "ring-emerald-500/35" : "ring-emerald-500/20",
+                      "z-10 size-2.5 shrink-0 rounded-full bg-success ring-2",
+                      isB ? "ring-success/35" : "ring-success/20",
                     )}
                   />
                   <span

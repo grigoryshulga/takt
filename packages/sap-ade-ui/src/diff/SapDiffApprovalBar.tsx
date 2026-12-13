@@ -200,14 +200,14 @@ export function SapDiffApprovalBar({
         ) : null}
 
         {prd ? (
-          <SapAlert className="px-2.5 py-1.5 text-xs" title="Целевая система PRD" tone="danger">
+          <SapAlert size="compact" title="Целевая система PRD" tone="danger">
             Изменения будут записаны в продуктивную систему {approval?.systemLabel ?? ""}. Проверьте
             каждый файл и транспорт перед подтверждением.
           </SapAlert>
         ) : null}
 
         {approval?.destructiveWarning ? (
-          <SapAlert className="px-2.5 py-1.5 text-xs" title="Опасное изменение" tone="warning">
+          <SapAlert size="compact" title="Опасное изменение" tone="warning">
             <span className="flex items-start gap-1.5">
               <ShieldAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
               <span>{approval.destructiveWarning}</span>

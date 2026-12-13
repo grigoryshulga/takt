@@ -331,7 +331,7 @@ function DefinitionBody({
             <div className="flex min-w-0 flex-col gap-1.5">
               {visibleRows.map((row) => (
                 <div
-                  className="min-w-0 rounded-xl border border-border/60 bg-card/40 p-2"
+                  className="min-w-0 rounded-[var(--control-radius)] border border-border/60 bg-card/40 p-2"
                   key={`${row.sectionTitle}:${row.entry.name}:${row.index}`}
                 >
                   <div className="flex min-w-0 items-baseline gap-2">

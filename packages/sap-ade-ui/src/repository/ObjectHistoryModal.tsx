@@ -266,7 +266,7 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
       ) : null}
 
       {selected ? (
-        <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-border/60 bg-card/40 p-2.5 dark:bg-card">
+        <div className="flex min-w-0 flex-col gap-2 rounded-[var(--control-radius)] border border-border/60 bg-card/40 p-2.5">
           <div className="flex min-w-0 items-baseline gap-2">
             <span className="font-mono font-semibold text-sm">
               {selected.trkorr || formatAt(selected.at)}

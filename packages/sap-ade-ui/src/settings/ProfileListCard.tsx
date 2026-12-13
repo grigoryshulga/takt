@@ -1,6 +1,6 @@
 import { CopyIcon, PlusIcon, StarIcon, Trash2Icon, UploadIcon } from "lucide-react";
 import {
-  routeLabel,
+  targetLabel,
   verificationLabels,
   type GitChoice,
   type SettingsProfile,
@@ -102,14 +102,18 @@ export function ProfileListCard({
                       по умолчанию
                     </SapBadge>
                   ) : null}
-                  {profile.verification !== "verified" ? (
+                  {profile.verification &&
+                  profile.verification !== "verified" &&
+                  verificationLabels[profile.verification] ? (
                     <SapBadge size="sm" variant={verificationVariant[profile.verification]}>
                       {verificationLabels[profile.verification]}
                     </SapBadge>
                   ) : null}
                 </span>
                 <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5 text-muted-foreground text-xs">
-                  <span className="font-mono text-2xs tabular-nums">{routeLabel(profile)}</span>
+                  <span className="font-mono text-2xs tabular-nums">
+                    {targetLabel({ system: profile.system, client: "" })}
+                  </span>
                   <span className="min-w-0 truncate font-mono text-2xs">{profile.baseUrl}</span>
                   <span className="text-2xs">
                     {profile.credentialMode === "files" ? "файлы" : "хранилище"}

@@ -1,4 +1,5 @@
 import type { KeyboardEvent, ReactNode } from "react";
+import { SapTooltip } from "./SapTooltip";
 import { cn } from "./cn";
 
 export type SapTabBadgeTone = "neutral" | "warning" | "danger";
@@ -6,6 +7,8 @@ export type SapTabBadgeTone = "neutral" | "warning" | "danger";
 export interface SapTabItem {
   readonly id: string;
   readonly label: string;
+  readonly ariaLabel?: string | undefined;
+  readonly tooltip?: string | undefined;
   readonly badge?: number | undefined;
   readonly badgeTone?: SapTabBadgeTone | undefined;
   readonly disabled?: boolean | undefined;
@@ -17,12 +20,14 @@ export interface SapTabsProps {
   readonly onValueChange: (id: string) => void;
   readonly ariaLabel: string;
   readonly size?: "default" | "sm" | undefined;
+  readonly selectionMode?: "tabs" | "toggle" | undefined;
+  readonly dataSlot?: string | undefined;
   readonly className?: string | undefined;
 }
 
 function tabBadgeClass(tone: SapTabBadgeTone, selected: boolean): string {
-  if (tone === "warning") return "bg-warning-surface text-warning-foreground";
-  if (tone === "danger") return "bg-error-surface text-error-foreground";
+  if (tone === "warning") return "bg-warning/8 text-warning-foreground dark:bg-warning/16";
+  if (tone === "danger") return "bg-error/8 text-error-foreground dark:bg-error/16";
   return selected ? "bg-secondary text-foreground" : "bg-secondary/80 text-muted-foreground";
 }
 
@@ -32,8 +37,12 @@ export function SapTabs({
   onValueChange,
   ariaLabel,
   size = "default",
+  selectionMode = "tabs",
+  dataSlot = "sap-tabs",
   className,
 }: SapTabsProps) {
+  const isToggle = selectionMode === "toggle";
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
     const enabled = items.filter((item) => !item.disabled);
@@ -53,29 +62,31 @@ export function SapTabs({
         "inline-flex max-w-full min-w-0 items-center gap-0.5 overflow-x-auto rounded-[var(--control-radius)] bg-muted/85 p-0.5 [scrollbar-width:none]",
         className,
       )}
-      data-slot="sap-tabs"
+      data-slot={dataSlot}
       onKeyDown={onKeyDown}
-      role="tablist"
+      role={isToggle ? "group" : "tablist"}
     >
       {items.map((item) => {
         const selected = item.id === value;
         const badgeTone = item.badgeTone ?? "neutral";
-        return (
+        const button = (
           <button
-            aria-selected={selected}
+            aria-label={item.ariaLabel}
+            aria-pressed={isToggle ? selected : undefined}
+            aria-selected={isToggle ? undefined : selected}
             className={cn(
-              "relative inline-flex shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-md border border-transparent font-medium leading-none outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              "relative inline-flex shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-md border font-medium leading-none outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               size === "sm" ? "h-6 px-2 text-2xs" : "h-7 px-2.5 text-xs",
               selected
-                ? "bg-popover text-foreground shadow-xs/10 dark:bg-input/72"
-                : "text-muted-foreground hover:bg-popover/55 hover:text-foreground dark:hover:bg-input/32",
+                ? "border-border/50 bg-popover text-foreground shadow-xs/10 dark:border-border/70 dark:bg-popover"
+                : "border-transparent text-muted-foreground hover:bg-popover/55 hover:text-foreground dark:hover:bg-popover/55",
               item.disabled && "pointer-events-none opacity-64",
             )}
             data-active={selected}
             disabled={item.disabled}
             key={item.id}
             onClick={() => onValueChange(item.id)}
-            role="tab"
+            role={isToggle ? undefined : "tab"}
             type="button"
           >
             <span>{item.label}</span>
@@ -90,6 +101,13 @@ export function SapTabs({
               </span>
             ) : null}
           </button>
+        );
+        return item.tooltip ? (
+          <SapTooltip key={item.id} label={item.tooltip}>
+            {button}
+          </SapTooltip>
+        ) : (
+          button
         );
       })}
     </div>

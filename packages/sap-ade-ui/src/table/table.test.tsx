@@ -292,6 +292,11 @@ describe("table lane", () => {
     expect(paneHtml).toContain("WHERE");
     expect(paneHtml).toContain('aria-label="Фильтр строк"');
     expect(paneHtml).toContain("Выполнить");
+    expect(paneHtml).toContain("@min-[600px]/table-toolbar:flex-nowrap");
+    expect(paneHtml).toContain('data-slot="sap-tabs"');
+    expect(paneHtml).toContain("focus-within:ring-2 focus-within:ring-inset");
+    expect(paneHtml).not.toContain("ring-[3px]");
+    expect(paneHtml).not.toContain("ring-ring/24");
 
     const drawerHtml = renderToStaticMarkup(
       <TableRowDrawer

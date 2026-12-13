@@ -10,3 +10,6 @@ const twMerge = extendTailwindMerge({
 export function cn(...inputs: CxOptions): string {
   return twMerge(cx(inputs));
 }
+
+export const SAP_SURFACE_SUBHEADER_CLASS =
+  "flex h-10 min-h-10 shrink-0 items-center gap-2 border-b border-border/60 bg-background px-3 in-data-[preview-panel-mode=inline]:mb-3 in-data-[preview-panel-mode=inline]:h-7 in-data-[preview-panel-mode=inline]:min-h-7 in-data-[preview-panel-mode=inline]:border-b-transparent";

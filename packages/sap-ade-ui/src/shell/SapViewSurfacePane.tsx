@@ -17,6 +17,7 @@ import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
+import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 import { SapDumpPane, SapDumpsListPane, SapInspectorPane } from "../inspector/index";
 import { ObjectHistoryPane } from "../repository/index";
 import { SapTablePane } from "../table/index";
@@ -188,10 +189,7 @@ export function SapViewSurfacePane({
         data-slot="sap-view-surface"
         hidden={!visible}
       >
-        <div
-          className="flex shrink-0 min-w-0 items-center gap-2 border-border/60 border-b bg-muted/20 px-3.5 py-2"
-          data-surface-subheader
-        >
+        <div className={cn(SAP_SURFACE_SUBHEADER_CLASS, "min-w-0")} data-surface-subheader>
           <SapObjectIcon type={objectType ?? ""} />
           {objectType ? (
             <SapBadge size="sm" variant="outline">

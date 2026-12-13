@@ -27,7 +27,7 @@ const envBadgeClasses: Readonly<Record<TargetTone, string>> = {
 const envDotClasses: Readonly<Record<TargetTone, string>> = {
   danger: "bg-[var(--sap-env-prd)]",
   neutral: "bg-muted-foreground/60",
-  success: "bg-success",
+  success: "bg-[var(--sap-env-dev)]",
   warning: "bg-[var(--sap-env-test)]",
 };
 
@@ -62,7 +62,7 @@ export function SapTargetBadge({
       >
         <SapBadge
           className={cn(
-            "h-5 gap-1.5 whitespace-nowrap rounded-sm px-1.5 font-sans font-medium text-3xs leading-none tabular-nums tracking-tight",
+            "h-4.5 gap-1.5 whitespace-nowrap rounded-sm px-1.5 font-sans font-medium text-3xs leading-none tabular-nums tracking-tight",
             envBadgeClasses[tone],
             prd && emphasizePrd && "border-[var(--sap-env-prd)]",
           )}

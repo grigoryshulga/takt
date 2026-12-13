@@ -25,6 +25,7 @@ import {
   relativeTimeRu,
 } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
+import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCheckbox } from "../core/ui/SapCheckbox";
 import { SapInput } from "../core/ui/SapInput";
@@ -221,7 +222,7 @@ function BatchPipelineChain({ stages }: { readonly stages: readonly BatchPipelin
             className={cn(
               "inline-flex h-5 min-w-0 items-center gap-1 rounded-sm px-1.5 font-sans font-medium text-3xs leading-tight tracking-tight",
               stage.status === "confirmed" &&
-                "bg-success/12 text-success-foreground dark:bg-success/20",
+                "bg-success/8 text-success-foreground dark:bg-success/16",
               stage.status === "running" && "bg-accent text-accent-foreground",
               stage.status === "failed" && "bg-error-surface text-error-foreground",
               stage.status === "unknown" && "bg-warning-surface text-warning-foreground",
@@ -271,56 +272,41 @@ function BatchStepStatusPill({
   }
   if (status === "approved") {
     return (
-      <span
-        className="inline-flex h-4.5 shrink-0 items-center gap-1 rounded-sm bg-[var(--sap-env-dev-surface)] px-1.5 font-medium text-3xs text-[var(--sap-env-dev-fg)] leading-none"
-        data-slot="sap-batch-step-status"
-      >
+      <SapBadge data-slot="sap-batch-step-status" size="sm" variant="success">
         <CheckIcon aria-hidden className="size-2.5 shrink-0" />
         Подтверждён
-      </span>
+      </SapBadge>
     );
   }
   if (status === "failed") {
     return (
-      <span
-        className="inline-flex h-4.5 shrink-0 items-center gap-1 rounded-sm bg-error-surface px-1.5 font-medium text-3xs text-error-foreground leading-none"
-        data-slot="sap-batch-step-status"
-      >
+      <SapBadge data-slot="sap-batch-step-status" size="sm" variant="error">
         <XCircleIcon aria-hidden className="size-2.5 shrink-0" />
         Ошибка
-      </span>
+      </SapBadge>
     );
   }
   if (status === "running") {
     return (
-      <span
-        className="inline-flex h-4.5 shrink-0 items-center gap-1 rounded-sm bg-accent px-1.5 font-medium text-3xs text-accent-foreground leading-none"
-        data-slot="sap-batch-step-status"
-      >
+      <SapBadge data-slot="sap-batch-step-status" size="sm" variant="secondary">
         <LoaderCircleIcon aria-hidden className="size-2.5 shrink-0 animate-spin" />
         Выполняется
-      </span>
+      </SapBadge>
     );
   }
   if (status === "unknown") {
     return (
-      <span
-        className="inline-flex h-4.5 shrink-0 items-center gap-1 rounded-sm bg-warning-surface px-1.5 font-medium text-3xs text-warning-foreground leading-none"
-        data-slot="sap-batch-step-status"
-      >
+      <SapBadge data-slot="sap-batch-step-status" size="sm" variant="warning">
         <AlertTriangleIcon aria-hidden className="size-2.5 shrink-0" />
         Сверка CTS
-      </span>
+      </SapBadge>
     );
   }
   return (
-    <span
-      className="inline-flex h-4.5 shrink-0 items-center gap-1 rounded-sm bg-success/12 px-1.5 font-medium text-3xs text-success-foreground leading-none dark:bg-success/20"
-      data-slot="sap-batch-step-status"
-    >
+    <SapBadge data-slot="sap-batch-step-status" size="sm" variant="success">
       <CheckIcon aria-hidden className="size-2.5 shrink-0" />
       Готов
-    </span>
+    </SapBadge>
   );
 }
 

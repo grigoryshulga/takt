@@ -171,7 +171,8 @@ describe("SAP worktree attachment flow", () => {
     expect(options).toHaveLength(3);
     const first = options[0];
     const second = options[1];
-    expect(first?.label).toContain("ERP/100");
+    expect(first?.label).toContain("ERP");
+    expect(first?.label).not.toContain("/100");
     expect(first?.label).toContain("gw-one.example");
     expect(second?.label).toContain("gw-two.example");
     expect(first?.label).not.toBe(second?.label);
@@ -3319,6 +3320,11 @@ describe("Publications history and removal of task-close header controls (Issue 
     expect(sectionHtml).not.toContain('data-transport="$TMP"');
     expect(sectionHtml).toContain('data-slot="sap-publication-check-st22"');
     expect(sectionHtml).toContain(">ST22<");
+    expect(sectionHtml).not.toContain("text-emerald-");
+    expect(sectionHtml).not.toContain("text-rose-");
+    expect(sectionHtml).not.toContain("bg-emerald-");
+    expect(sectionHtml).not.toContain("bg-amber-");
+    expect(sectionHtml).not.toContain("bg-rose-");
   });
 
   it("Issue #36: resolves canonical, skipped, and unknown publication statuses without crashing when expanding batch steps", () => {
@@ -3745,6 +3751,14 @@ describe("Publications history and removal of task-close header controls (Issue 
     expect(cardHtml).toContain('data-step-status="failed"');
     expect(cardHtml).toContain("Activation error in line 18");
     expect(cardHtml).toContain("bg-[var(--sap-cta-batch)]");
+    expect(cardHtml).toContain("bg-success/8");
+    expect(cardHtml).toContain("dark:bg-success/16");
+    expect(cardHtml).toContain("bg-error/8");
+    expect(cardHtml).toContain("dark:bg-error/16");
+    expect(cardHtml).not.toContain("bg-success/12");
+    expect(cardHtml).not.toContain("border-l-2");
+    expect(cardHtml).not.toContain("border-l-3");
+    expect(cardHtml).not.toContain("border-l-4");
 
     const panelHtml = renderToStaticMarkup(
       <SapRightPanel

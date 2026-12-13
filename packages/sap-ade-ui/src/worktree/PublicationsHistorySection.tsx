@@ -484,8 +484,8 @@ function formatDiffStatsInline(
   if (!stats || (stats.added === 0 && stats.deleted === 0)) return null;
   return (
     <span className="inline-flex shrink-0 items-center gap-1 font-mono text-2xs tabular-nums">
-      <span className="text-emerald-600 dark:text-emerald-400">+{stats.added}</span>
-      <span className="text-rose-600 dark:text-rose-400">−{stats.deleted}</span>
+      <span className="text-diff-addition-foreground">+{stats.added}</span>
+      <span className="text-diff-deletion-foreground">−{stats.deleted}</span>
     </span>
   );
 }
@@ -757,7 +757,7 @@ export function PublicationsHistorySection({
           {summaryObjects.length === 0 ? (
             <SapEmptyState compact title="Нет изменённых объектов" />
           ) : (
-            <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-card/50">
+            <div className="divide-y divide-border/50 overflow-hidden rounded-[var(--control-radius)] border border-border/60 bg-card/40">
               {filteredObjects.length === 0 ? (
                 <div className="px-3 py-2 text-2xs text-muted-foreground">
                   Нет изменённых объектов по фильтру
@@ -1148,7 +1148,7 @@ export function PublicationsHistorySection({
             entries.length === 0 ? (
               <SapEmptyState compact title="Нет подтверждённых публикаций" />
             ) : (
-              <div className="rounded-xl border border-border/50 bg-card/40 px-3 py-3 text-center text-2xs text-muted-foreground">
+              <div className="rounded-[var(--control-radius)] border border-border/50 bg-card/40 px-3 py-3 text-center text-2xs text-muted-foreground">
                 Нет записей по выбранному фильтру
               </div>
             )
@@ -1185,7 +1185,7 @@ export function PublicationsHistorySection({
 
                 return (
                   <article
-                    className="flex min-w-0 flex-col gap-2 rounded-xl border border-border/60 bg-card/55 px-3.5 py-3"
+                    className="flex min-w-0 flex-col gap-2 rounded-[var(--control-radius)] border border-border/60 bg-card/40 px-3.5 py-3"
                     data-slot="sap-publication-entry"
                     data-status={entry.status}
                     key={entry.id}

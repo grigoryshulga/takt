@@ -514,11 +514,11 @@ function AssertionCard({ assertion, onOpenLine }: AssertionCardProps) {
     return (
       <div className="flex min-w-0 flex-col gap-1.5">
         <div className="grid min-w-0 grid-cols-2 gap-2">
-          <div className="min-w-0 rounded-xl border border-success/32 bg-success/8 p-2.5 dark:bg-success/16">
+          <div className="min-w-0 rounded-[var(--control-radius)] border border-success/32 bg-success/8 p-2.5 dark:bg-success/16">
             <div className="font-medium text-2xs text-success-foreground">Ожидалось</div>
             <div className="mt-1 break-words font-mono text-2xs tabular-nums">{pair.expected}</div>
           </div>
-          <div className="min-w-0 rounded-xl border border-error/32 bg-error-surface p-2.5">
+          <div className="min-w-0 rounded-[var(--control-radius)] border border-error/32 bg-error-surface p-2.5">
             <div className="font-medium text-2xs text-error-foreground">Получено</div>
             <div className="mt-1 break-words font-mono text-2xs tabular-nums">{pair.received}</div>
           </div>
@@ -535,7 +535,7 @@ function AssertionCard({ assertion, onOpenLine }: AssertionCardProps) {
     );
   }
   return (
-    <div className="min-w-0 rounded-xl border border-border/60 bg-card/40 p-2.5">
+    <div className="min-w-0 rounded-[var(--control-radius)] border border-border/60 bg-card/40 p-2.5">
       <div className="flex items-center justify-between gap-2">
         <span className="font-medium text-2xs text-muted-foreground">
           {assertion.kind ?? "Проверка"}
