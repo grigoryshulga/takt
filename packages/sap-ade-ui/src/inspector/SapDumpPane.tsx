@@ -105,6 +105,7 @@ export interface SapDumpPaneProps {
   readonly runtimeError?: string | undefined;
   readonly profileId?: string | undefined;
   readonly profile?: TargetProfile | undefined;
+  readonly initialDetail?: SapDumpDetailResult | undefined;
 }
 
 export function SapDumpPane({
@@ -117,9 +118,10 @@ export function SapDumpPane({
   runtimeError,
   profileId,
   profile,
+  initialDetail,
 }: SapDumpPaneProps) {
-  const [detail, setDetail] = useState<SapDumpDetailResult | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [detail, setDetail] = useState<SapDumpDetailResult | null>(initialDetail ?? null);
+  const [loading, setLoading] = useState(initialDetail === undefined);
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
   const [openingFrameKey, setOpeningFrameKey] = useState<string | null>(null);
@@ -319,12 +321,12 @@ export function SapDumpPane({
         data-surface-subheader
       >
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <BugIcon aria-hidden className="size-3.5 shrink-0 text-destructive-foreground" />
-          <SapBadge size="sm" variant="error">
+          <BugIcon aria-hidden className="size-3.5 shrink-0 text-error-foreground" />
+          <SapBadge className="font-mono" size="sm" variant="error">
             {displayRuntimeError}
           </SapBadge>
           {detail?.exception ? (
-            <SapBadge size="sm" variant="outline">
+            <SapBadge className="font-mono" size="sm" variant="outline">
               {detail.exception}
             </SapBadge>
           ) : null}
@@ -406,7 +408,7 @@ export function SapDumpPane({
 
         {detail?.available ? (
           <>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border/60 bg-card/50 px-3 py-2 text-2xs">
+            <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 rounded-[var(--control-radius)] border border-border/60 bg-card/60 px-3 py-1.5 text-2xs">
               <span className="font-mono font-medium text-foreground">
                 {detail.objectType && detail.objectName
                   ? `${detail.objectType} ${detail.objectName}`
@@ -433,18 +435,21 @@ export function SapDumpPane({
             </div>
 
             {detail.whatHappened || detail.errorAnalysis ? (
-              <section className="flex flex-col gap-2" data-slot="sap-dump-summary">
+              <section
+                className="grid grid-cols-1 gap-2.5 md:grid-cols-2"
+                data-slot="sap-dump-summary"
+              >
                 {detail.whatHappened ? (
-                  <div className="rounded-lg border border-border/60 bg-card/40 px-3 py-2">
-                    <h3 className="mb-1 font-semibold text-foreground text-xs">Что произошло</h3>
-                    <p className="whitespace-pre-wrap break-words text-2xs text-foreground/90 leading-relaxed">
+                  <div className="rounded-[var(--control-radius)] border border-border/60 bg-card/60 px-3 py-2">
+                    <h3 className="mb-1 font-semibold text-foreground text-2xs">Что произошло</h3>
+                    <p className="whitespace-pre-wrap break-words text-2xs text-muted-foreground leading-relaxed">
                       {detail.whatHappened}
                     </p>
                   </div>
                 ) : null}
                 {detail.errorAnalysis ? (
-                  <div className="rounded-lg border border-border/60 bg-card/40 px-3 py-2">
-                    <h3 className="mb-1 font-semibold text-foreground text-xs">Анализ ошибки</h3>
+                  <div className="rounded-[var(--control-radius)] border border-border/60 bg-card/60 px-3 py-2">
+                    <h3 className="mb-1 font-semibold text-foreground text-2xs">Анализ ошибки</h3>
                     <p className="whitespace-pre-wrap break-words text-2xs text-muted-foreground leading-relaxed">
                       {detail.errorAnalysis}
                     </p>
@@ -455,14 +460,14 @@ export function SapDumpPane({
 
             {detail.sourceExtract.length > 0 ? (
               <section className="flex flex-col gap-1.5" data-slot="sap-dump-source">
-                <h3 className="font-semibold text-foreground text-xs">Выдержка исходного кода</h3>
-                <pre className="min-w-0 overflow-x-auto rounded-lg border border-border/60 bg-code p-2.5 font-mono text-2xs tabular-nums">
+                <h3 className="font-semibold text-foreground text-2xs">Выдержка исходного кода</h3>
+                <pre className="min-w-0 overflow-x-auto rounded-[var(--control-radius)] border border-border/60 bg-code p-2.5 font-mono text-2xs tabular-nums">
                   {detail.sourceExtract.map((srcLine) => (
                     <button
                       className={cn(
-                        "block w-full cursor-pointer px-1 text-left leading-5 transition-colors hover:bg-accent/50",
+                        "flex w-full cursor-pointer items-baseline gap-2.5 rounded-sm px-1.5 py-0.5 text-left leading-4 transition-colors hover:bg-accent/50",
                         srcLine.highlight &&
-                          "rounded-xs bg-destructive/15 font-semibold text-destructive-foreground",
+                          "bg-error-surface font-medium text-error-foreground hover:bg-error-surface",
                       )}
                       data-active-line={srcLine.highlight ? "true" : undefined}
                       key={srcLine.line}
@@ -476,131 +481,154 @@ export function SapDumpPane({
                       }
                       type="button"
                     >
-                      <span className="mr-2 inline-block w-9 select-none text-right text-muted-foreground">
+                      <span
+                        className={cn(
+                          "inline-block w-10 shrink-0 select-none text-right tabular-nums",
+                          srcLine.highlight
+                            ? "font-medium text-error-foreground"
+                            : "text-placeholder",
+                        )}
+                      >
                         {srcLine.highlight ? `→ ${srcLine.line}` : srcLine.line}
                       </span>
-                      <span>{srcLine.text}</span>
+                      <span className="min-w-0 whitespace-pre">{srcLine.text}</span>
                     </button>
                   ))}
                 </pre>
               </section>
             ) : null}
 
-            {detail.stack.length > 0 ? (
-              <section className="flex flex-col gap-1.5" data-slot="sap-dump-stack">
-                <h3 className="font-semibold text-foreground text-xs">
-                  {`Стек вызовов (${detail.stack.length})`}
-                </h3>
-                <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-card/50">
-                  {detail.stack.map((frame) => {
-                    const target = resolveDumpFrameTarget(frame);
-                    const frameBusy = openingFrameKey === `frame:${frame.index}`;
-                    const objectLabel =
-                      frame.objectType && frame.objectName
-                        ? `${frame.objectType} ${frame.objectName}`
-                        : frame.program || frame.include;
-                    const eventBadge = frame.eventType || frame.eventName;
-                    const frameLabel = frame.method
-                      ? `${objectLabel}=>${frame.method}`
-                      : frame.eventName && frame.eventName !== eventBadge
-                        ? `${objectLabel} · ${frame.eventName}`
-                        : objectLabel;
-                    return (
-                      <button
-                        className={cn(
-                          "flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 px-2.5 py-1.5 text-left text-2xs transition-colors outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60",
-                          frame.isCustom && "bg-primary/5",
-                        )}
-                        data-custom={frame.isCustom ? "true" : "false"}
-                        data-slot="sap-dump-stack-frame"
-                        disabled={!target || openingFrameKey !== null}
-                        key={`${frame.index}:${frame.program}:${frame.include}:${String(frame.line ?? "")}`}
-                        onClick={() => openStackFrame(frame)}
-                        type="button"
-                      >
-                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-                          <span className="shrink-0 font-mono text-3xs text-muted-foreground tabular-nums">
-                            {`#${frame.index}`}
-                          </span>
-                          {frame.isCustom ? (
-                            <SapBadge size="sm" variant="info">
-                              Z/Y
-                            </SapBadge>
-                          ) : null}
-                          {eventBadge ? (
-                            <span className="shrink-0 font-mono text-3xs text-muted-foreground">
-                              {eventBadge}
-                            </span>
-                          ) : null}
-                          <span
+            {detail.stack.length > 0 || detail.variables.length > 0 ? (
+              <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(260px,38%)]">
+                {detail.stack.length > 0 ? (
+                  <section
+                    className="flex min-w-0 flex-col gap-1.5 rounded-[var(--control-radius)] border border-border/60 bg-card/60 p-2.5"
+                    data-slot="sap-dump-stack"
+                  >
+                    <h3 className="font-semibold text-foreground text-2xs">
+                      {`Стек вызовов (${detail.stack.length})`}
+                    </h3>
+                    <div className="flex flex-col gap-1">
+                      {detail.stack.map((frame) => {
+                        const target = resolveDumpFrameTarget(frame);
+                        const frameBusy = openingFrameKey === `frame:${frame.index}`;
+                        const objectLabel =
+                          frame.objectType && frame.objectName
+                            ? `${frame.objectType} ${frame.objectName}`
+                            : frame.program || frame.include;
+                        const eventBadge = frame.eventType || frame.eventName;
+                        const frameLabel = frame.method
+                          ? `${objectLabel}=>${frame.method}`
+                          : frame.eventName && frame.eventName !== eventBadge
+                            ? `${objectLabel} · ${frame.eventName}`
+                            : objectLabel;
+                        return (
+                          <button
                             className={cn(
-                              "min-w-0 truncate font-mono",
-                              frame.isCustom
-                                ? "font-semibold text-foreground"
-                                : "text-foreground/85",
+                              "flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-sm px-2 py-1 text-left text-3xs transition-colors outline-none hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60",
+                              frame.isCustom && "bg-accent text-foreground",
                             )}
+                            data-custom={frame.isCustom ? "true" : "false"}
+                            data-slot="sap-dump-stack-frame"
+                            disabled={!target || openingFrameKey !== null}
+                            key={`${frame.index}:${frame.program}:${frame.include}:${String(frame.line ?? "")}`}
+                            onClick={() => openStackFrame(frame)}
+                            type="button"
                           >
-                            {frameLabel}
-                          </span>
-                          {frame.include && frame.include !== objectLabel ? (
-                            <span className="truncate font-mono text-3xs text-muted-foreground">
-                              {frame.include}
-                            </span>
-                          ) : null}
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1.5 font-mono text-muted-foreground tabular-nums">
-                          {frame.line !== null ? <span>{`:${frame.line}`}</span> : null}
-                          <ExternalLinkIcon
-                            aria-hidden
-                            className={cn("size-3", frameBusy && "opacity-50")}
-                          />
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-            ) : null}
+                            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                              <span className="shrink-0 font-mono text-3xs text-muted-foreground tabular-nums">
+                                {`#${frame.index}`}
+                              </span>
+                              {frame.isCustom ? (
+                                <SapBadge className="font-mono" size="sm" variant="info">
+                                  Z/Y
+                                </SapBadge>
+                              ) : null}
+                              {eventBadge ? (
+                                <span className="shrink-0 font-mono text-3xs text-muted-foreground">
+                                  {eventBadge}
+                                </span>
+                              ) : null}
+                              <span
+                                className={cn(
+                                  "min-w-0 truncate font-mono",
+                                  frame.isCustom
+                                    ? "font-medium text-foreground"
+                                    : "text-foreground/85",
+                                )}
+                              >
+                                {frameLabel}
+                              </span>
+                              {frame.include && frame.include !== objectLabel ? (
+                                <span className="truncate font-mono text-3xs text-muted-foreground">
+                                  {frame.include}
+                                </span>
+                              ) : null}
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5 font-mono text-muted-foreground tabular-nums">
+                              {frame.line !== null ? <span>{`:${frame.line}`}</span> : null}
+                              <ExternalLinkIcon
+                                aria-hidden
+                                className={cn("size-3", frameBusy && "opacity-50")}
+                              />
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ) : null}
 
-            {detail.variables.length > 0 ? (
-              <section className="flex flex-col gap-1.5" data-slot="sap-dump-variables">
-                <h3 className="font-semibold text-foreground text-xs">
-                  {`Переменные SNAP (${detail.variables.length})`}
-                </h3>
-                <div className="overflow-x-auto rounded-xl border border-border/60 bg-card/50">
-                  <table className="w-full border-collapse text-left font-mono text-2xs">
-                    <thead>
-                      <tr className="border-border/60 border-b bg-muted/30 text-3xs text-muted-foreground">
-                        <th className="px-2.5 py-1.5 font-medium">Имя</th>
-                        <th className="px-2.5 py-1.5 font-medium">Тип</th>
-                        <th className="px-2.5 py-1.5 font-medium">Значение</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border/40">
-                      {detail.variables.map((variable) => (
-                        <tr
-                          key={`${variable.name}:${variable.type ?? ""}:${variable.value.slice(0, 32)}`}
-                        >
-                          <td className="px-2.5 py-1.5 align-top font-semibold text-foreground whitespace-nowrap">
-                            {variable.name}
-                          </td>
-                          <td className="px-2.5 py-1.5 align-top text-muted-foreground whitespace-nowrap">
-                            {variable.type || "-"}
-                          </td>
-                          <td className="px-2.5 py-1.5 align-top break-all text-foreground/90">
-                            <span>{variable.value}</span>
-                            {variable.truncated ? (
-                              <SapBadge className="ml-1.5" size="sm" variant="warning">
-                                усечено
-                              </SapBadge>
-                            ) : null}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
+                {detail.variables.length > 0 ? (
+                  <section
+                    className="flex min-w-0 flex-col gap-1.5 rounded-[var(--control-radius)] border border-border/60 bg-card/60 p-2.5"
+                    data-slot="sap-dump-variables"
+                  >
+                    <h3 className="font-semibold text-foreground text-2xs">
+                      {`Переменные SNAP (${detail.variables.length})`}
+                    </h3>
+                    <div className="flex flex-col gap-1">
+                      {detail.variables.map((variable) => {
+                        const isInitial = /^<?initial>?$/i.test(variable.value.trim());
+                        return (
+                          <div
+                            className="flex min-w-0 items-start justify-between gap-2 rounded-sm bg-background/85 px-2 py-1 font-mono text-3xs"
+                            key={`${variable.name}:${variable.type ?? ""}:${variable.value.slice(0, 32)}`}
+                          >
+                            <div className="flex min-w-0 flex-col">
+                              <span className="truncate font-medium text-foreground">
+                                {variable.name}
+                              </span>
+                              {variable.type ? (
+                                <span className="truncate text-3xs text-placeholder">
+                                  {variable.type}
+                                </span>
+                              ) : null}
+                            </div>
+                            <div className="flex min-w-0 flex-wrap items-center justify-end gap-1 text-right">
+                              <span
+                                className={cn(
+                                  "break-all",
+                                  isInitial
+                                    ? "font-medium text-error-foreground"
+                                    : "text-muted-foreground",
+                                )}
+                              >
+                                {variable.value}
+                              </span>
+                              {variable.truncated ? (
+                                <SapBadge size="sm" variant="warning">
+                                  усечено
+                                </SapBadge>
+                              ) : null}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ) : null}
+              </div>
             ) : null}
           </>
         ) : null}

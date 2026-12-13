@@ -257,6 +257,7 @@ export function SapDiffApprovalBar({
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
             {!isSettled ? (
               <SapButton
+                className="text-error-foreground hover:bg-error-surface/60 hover:text-error-foreground"
                 disabled={!gate.canReject || busy || uncertain}
                 onClick={onReject}
                 size="sm"
@@ -342,8 +343,9 @@ export function SapDiffApprovalBar({
                   loading={busy}
                   onClick={onApprove}
                   size="sm"
-                  variant={destructive ? "destructive" : "default"}
+                  variant={destructive ? "destructive" : "accent"}
                 >
+                  <CheckIcon aria-hidden className="size-3.5" />
                   Подтвердить в SAP
                 </SapButton>
               ) : null}

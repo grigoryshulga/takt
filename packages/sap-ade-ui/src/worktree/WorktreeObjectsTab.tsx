@@ -32,7 +32,7 @@ import {
   type SapObjectActionGroup,
   type SapObjectActionMetadataItem,
 } from "../core/ui/SapObjectActionMenu";
-import { SapObjectIcon } from "../core/ui/SapObjectIcon";
+import { SapObjectIcon, sapObjectToneClass } from "../core/ui/SapObjectIcon";
 import { SapSelect } from "../core/ui/SapSelect";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import type { SapLocalFileChange, SapLocalMergeResult } from "../core/sapRpcTypes";
@@ -109,12 +109,11 @@ function DiffStatsLabel({ stats }: { readonly stats: UnifiedDiffStats | null }) 
   if (!stats) return null;
   return (
     <span
-      className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap font-mono text-3xs leading-none tabular-nums"
+      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-mono font-medium text-3xs leading-none tabular-nums"
       data-slot="sap-diff-stats"
     >
-      <span className="text-success-foreground">{`+${stats.added}`}</span>
-      <span className="text-muted-foreground/60">/</span>
-      <span className="text-destructive-foreground">{`-${stats.deleted}`}</span>
+      <span className="text-diff-addition-foreground">{`+${stats.added}`}</span>
+      <span className="text-diff-deletion-foreground">{`-${stats.deleted}`}</span>
     </span>
   );
 }
@@ -130,7 +129,7 @@ function TransportChip({
   return (
     <button
       aria-label={`Открыть запрос ${transport}`}
-      className="inline-flex h-4 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-[.25rem] border border-input bg-background px-1 font-mono font-medium text-3xs leading-none text-foreground tabular-nums transition-colors hover:bg-accent dark:bg-input/32"
+      className="inline-flex h-4.5 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-sm border border-input bg-popover px-1.5 font-mono font-medium text-3xs leading-none text-foreground tabular-nums transition-colors hover:bg-accent dark:bg-input/32"
       data-slot="sap-transport-chip"
       onClick={(event) => {
         event.stopPropagation();
@@ -727,6 +726,14 @@ function ObjectRow({
 
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-center gap-1.5">
+            {!item.isNonSapFile && code ? (
+              <span
+                className={`inline-flex shrink-0 items-center rounded-sm bg-muted/85 px-1 py-0.5 font-mono font-medium text-3xs leading-none ${sapObjectToneClass(code)}`}
+                data-slot="sap-object-type-code"
+              >
+                {code}
+              </span>
+            ) : null}
             <span className="min-w-0 truncate font-medium font-mono text-foreground text-xs leading-snug">
               {item.name}
             </span>

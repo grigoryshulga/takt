@@ -30,21 +30,27 @@ const icons: Readonly<Record<ObjectIconName, LucideIcon>> = {
 };
 
 const iconToneByCode: Readonly<Record<string, string>> = {
-  CLAS: "text-sky-600 dark:text-sky-400",
-  INTF: "text-teal-600 dark:text-teal-400",
-  PROG: "text-violet-600 dark:text-violet-400",
-  INCL: "text-violet-500 dark:text-violet-400/85",
-  FUNC: "text-amber-600 dark:text-amber-400",
-  TABL: "text-emerald-600 dark:text-emerald-400",
-  STRU: "text-emerald-600/85 dark:text-emerald-400/85",
-  VIEW: "text-emerald-600 dark:text-emerald-400",
-  DTEL: "text-cyan-600 dark:text-cyan-400",
-  DOMA: "text-cyan-600 dark:text-cyan-400",
-  TTYP: "text-cyan-600 dark:text-cyan-400",
-  ENQU: "text-orange-600 dark:text-orange-400",
-  SHLP: "text-cyan-600 dark:text-cyan-400",
-  MSAG: "text-rose-600 dark:text-rose-400",
+  CLAS: "text-[var(--sap-obj-clas)]",
+  INTF: "text-[var(--sap-obj-intf)]",
+  PROG: "text-[var(--sap-obj-prog)]",
+  INCL: "text-[var(--sap-obj-prog)]",
+  FUGR: "text-[var(--sap-obj-fugr)]",
+  FUNC: "text-[var(--sap-obj-fugr)]",
+  TABL: "text-[var(--sap-obj-tabl)]",
+  STRU: "text-[var(--sap-obj-tabl)]",
+  VIEW: "text-[var(--sap-obj-tabl)]",
+  DDLS: "text-[var(--sap-obj-tabl)]",
+  DTEL: "text-[var(--sap-obj-intf)]",
+  DOMA: "text-[var(--sap-obj-intf)]",
+  TTYP: "text-[var(--sap-obj-intf)]",
+  ENQU: "text-[var(--sap-obj-fugr)]",
+  SHLP: "text-[var(--sap-obj-intf)]",
+  MSAG: "text-error-foreground",
 };
+
+export function sapObjectToneClass(type: string): string {
+  return iconToneByCode[objectTypeCode(type)] ?? "text-muted-foreground";
+}
 
 export interface SapObjectIconProps {
   readonly type: string;
@@ -54,7 +60,7 @@ export interface SapObjectIconProps {
 
 export function SapObjectIcon({ type, className, label }: SapObjectIconProps) {
   const Icon = icons[objectTypeIcon(type)];
-  const toneClass = iconToneByCode[objectTypeCode(type)] ?? "text-muted-foreground";
+  const toneClass = sapObjectToneClass(type);
   return (
     <Icon
       aria-hidden={label ? undefined : true}

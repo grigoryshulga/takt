@@ -12,11 +12,12 @@ import { SapEmptyState } from "./SapEmptyState";
 import { SapField, SapInput, SapSearchInput, SapTextarea } from "./SapInput";
 import { SapKeyValue } from "./SapKeyValue";
 import { SapModal } from "./SapModal";
-import { SapObjectIcon } from "./SapObjectIcon";
+import { SapObjectIcon, sapObjectToneClass } from "./SapObjectIcon";
 import { SapPagination } from "./SapPagination";
 import { SapSelect } from "./SapSelect";
 import { SapSkeleton } from "./SapSkeleton";
 import { SapTabs } from "./SapTabs";
+import { SapTargetBadge } from "./SapTargetBadge";
 import { SapTooltip } from "./SapTooltip";
 
 describe("foundation primitives", () => {
@@ -79,5 +80,36 @@ describe("foundation primitives", () => {
     const models = await import("../models");
     expect(models.emptyCell).toBe("-");
     expect(models.cellText(null)).toBe("-");
+  });
+
+  it("Issue #44: renders DEV/TEST/PRD target badges without QAS, accent CTA button, and semantic object icon tones", () => {
+    const devHtml = renderToStaticMarkup(
+      <SapTargetBadge profile={{ system: "DEV", client: "100" }} statusDotClassName="bg-success" />,
+    );
+    const testHtml = renderToStaticMarkup(
+      <SapTargetBadge profile={{ system: "TEST", client: "200" }} />,
+    );
+    const prdHtml = renderToStaticMarkup(
+      <SapTargetBadge emphasizePrd profile={{ system: "PRD", client: "300" }} />,
+    );
+
+    expect(devHtml).toContain('data-sap-env="dev"');
+    expect(devHtml).toContain("DEV/100");
+    expect(devHtml).toContain("bg-success");
+    expect(testHtml).toContain('data-sap-env="test"');
+    expect(testHtml).toContain("TEST/200");
+    expect(prdHtml).toContain('data-sap-env="prd"');
+    expect(prdHtml).toContain("PRD/300");
+    expect(`${devHtml}${testHtml}${prdHtml}`).not.toContain("QAS");
+
+    const accentBtnHtml = renderToStaticMarkup(<SapButton variant="accent">Подтвердить</SapButton>);
+    expect(accentBtnHtml).toContain("bg-[var(--sap-cta-batch)]");
+    expect(accentBtnHtml).toContain("rounded-[var(--control-radius)]");
+
+    expect(sapObjectToneClass("CLAS")).toContain("--sap-obj-clas");
+    expect(sapObjectToneClass("INTF")).toContain("--sap-obj-intf");
+    expect(sapObjectToneClass("PROG")).toContain("--sap-obj-prog");
+    expect(sapObjectToneClass("TABL")).toContain("--sap-obj-tabl");
+    expect(sapObjectToneClass("FUGR")).toContain("--sap-obj-fugr");
   });
 });

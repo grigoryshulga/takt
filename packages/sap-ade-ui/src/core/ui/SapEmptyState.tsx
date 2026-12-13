@@ -28,17 +28,21 @@ export function SapEmptyState({
       )}
       data-slot="sap-empty-state"
     >
-      {Icon && !compact ? <Icon aria-hidden className="size-4 text-muted-foreground/60" /> : null}
+      {Icon && !compact ? (
+        <span className="inline-flex size-8 items-center justify-center rounded-lg border border-border/50 bg-muted/60 text-muted-foreground">
+          <Icon aria-hidden className="size-4" />
+        </span>
+      ) : null}
       <div className="flex max-w-sm flex-col items-center gap-1">
         <div
           className={cn(
             "font-medium",
-            compact ? "text-muted-foreground text-xs" : "text-foreground text-sm",
+            compact ? "text-muted-foreground text-xs" : "text-foreground text-xs",
           )}
         >
           {title}
         </div>
-        {description ? <p className="text-muted-foreground text-xs">{description}</p> : null}
+        {description ? <p className="text-muted-foreground text-2xs">{description}</p> : null}
       </div>
       {action ? <div className="flex items-center gap-2">{action}</div> : null}
     </div>

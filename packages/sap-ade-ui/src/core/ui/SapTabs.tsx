@@ -21,11 +21,9 @@ export interface SapTabsProps {
 }
 
 function tabBadgeClass(tone: SapTabBadgeTone, selected: boolean): string {
-  if (tone === "warning") return "bg-warning/16 text-warning-foreground";
-  if (tone === "danger") return "bg-destructive/12 text-destructive-foreground";
-  return selected
-    ? "bg-foreground/[0.08] text-foreground"
-    : "bg-foreground/[0.08] text-muted-foreground";
+  if (tone === "warning") return "bg-warning-surface text-warning-foreground";
+  if (tone === "danger") return "bg-error-surface text-error-foreground";
+  return selected ? "bg-secondary text-foreground" : "bg-secondary/80 text-muted-foreground";
 }
 
 export function SapTabs({
@@ -52,7 +50,7 @@ export function SapTabs({
     <div
       aria-label={ariaLabel}
       className={cn(
-        "inline-flex max-w-full min-w-0 items-center gap-0.5 overflow-x-auto rounded-lg bg-input/40 p-0.5 [scrollbar-width:none]",
+        "inline-flex max-w-full min-w-0 items-center gap-0.5 overflow-x-auto rounded-[var(--control-radius)] bg-muted/85 p-0.5 [scrollbar-width:none]",
         className,
       )}
       data-slot="sap-tabs"
@@ -67,10 +65,10 @@ export function SapTabs({
             aria-selected={selected}
             className={cn(
               "relative inline-flex shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-md border border-transparent font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              size === "sm" ? "h-6 px-2 text-xs" : "h-7 px-2.5 text-xs",
+              size === "sm" ? "h-6 px-2 text-2xs" : "h-7 px-2.5 text-xs",
               selected
-                ? "bg-background text-foreground shadow-xs/10 dark:bg-input/72"
-                : "text-muted-foreground hover:bg-background/55 hover:text-foreground dark:hover:bg-input/32",
+                ? "bg-popover text-foreground shadow-xs/10 dark:bg-input/72"
+                : "text-muted-foreground hover:bg-popover/55 hover:text-foreground dark:hover:bg-input/32",
               item.disabled && "pointer-events-none opacity-64",
             )}
             data-active={selected}
@@ -84,7 +82,7 @@ export function SapTabs({
             {item.badge !== undefined && item.badge > 0 ? (
               <span
                 className={cn(
-                  "inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-medium text-3xs leading-none tabular-nums",
+                  "inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1.5 font-medium font-mono text-3xs leading-none tabular-nums",
                   tabBadgeClass(badgeTone, selected),
                 )}
               >

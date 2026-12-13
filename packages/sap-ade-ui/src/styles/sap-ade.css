@@ -1,6 +1,6 @@
 /*
- * SAP environment tones mirror apps/web/src/index.css semantic tokens, so the
- * panel follows the active T3Code theme without editing the host stylesheet.
+ * SAP environment and object tokens mirror apps/web/src/index.css semantic tokens,
+ * so every surface follows the active T3Code theme without editing the host stylesheet.
  */
 :root {
   --sap-env-dev: var(--success);
@@ -14,6 +14,61 @@
   --sap-env-prd: var(--error);
   --sap-env-prd-fg: var(--error-foreground);
   --sap-env-prd-surface: var(--error-surface);
+
+  --sap-obj-clas: var(--info-foreground, var(--info));
+  --sap-obj-intf: var(--success-foreground, var(--success));
+  --sap-obj-prog: var(--primary);
+  --sap-obj-tabl: var(--success-foreground, var(--success));
+  --sap-obj-fugr: var(--warning-foreground, var(--warning));
+
+  --sap-cta-batch: var(--primary);
+  --sap-cta-batch-fg: var(--primary-foreground);
+}
+
+html[data-theme-id="takt-classic"] {
+  --sap-env-dev: #2b536e;
+  --sap-env-dev-fg: #2b536e;
+  --sap-env-dev-surface: #dde6ec;
+
+  --sap-env-test: #805500;
+  --sap-env-test-fg: #805500;
+  --sap-env-test-surface: #ede2c8;
+
+  --sap-env-prd: #9b2e20;
+  --sap-env-prd-fg: #9b2e20;
+  --sap-env-prd-surface: #eedad6;
+
+  --sap-obj-clas: #2b536e;
+  --sap-obj-intf: #185552;
+  --sap-obj-prog: #5e4278;
+  --sap-obj-tabl: #236451;
+  --sap-obj-fugr: #805500;
+
+  --sap-cta-batch: #ad7600;
+  --sap-cta-batch-fg: #141412;
+
+  @variant dark {
+    --sap-env-dev: #55bdb1;
+    --sap-env-dev-fg: #55bdb1;
+    --sap-env-dev-surface: #122624;
+
+    --sap-env-test: #d2a348;
+    --sap-env-test-fg: #d2a348;
+    --sap-env-test-surface: #262014;
+
+    --sap-env-prd: #dc6b5c;
+    --sap-env-prd-fg: #dc6b5c;
+    --sap-env-prd-surface: #2a1816;
+
+    --sap-obj-clas: #7ec0ce;
+    --sap-obj-intf: #55bdb1;
+    --sap-obj-prog: #b794dc;
+    --sap-obj-tabl: #6cc09c;
+    --sap-obj-fugr: #d2a348;
+
+    --sap-cta-batch: #d2a348;
+    --sap-cta-batch-fg: #0b0e0e;
+  }
 }
 
 [data-sap-env="dev"] {
@@ -22,8 +77,7 @@
   --sap-env-tone-surface: var(--sap-env-dev-surface);
 }
 
-[data-sap-env="test"],
-[data-sap-env="qas"] {
+[data-sap-env="test"] {
   --sap-env-tone: var(--sap-env-test);
   --sap-env-tone-fg: var(--sap-env-test-fg);
   --sap-env-tone-surface: var(--sap-env-test-surface);
@@ -126,4 +180,25 @@
   .sap-approval-wiggle {
     animation: none;
   }
+}
+
+/* Inline panel mode sets fixed 28px height on [data-surface-subheader]; allow responsive
+   multi-row SAP toolbars and inspector/dump/table subheaders to grow cleanly without overlap. */
+[data-preview-panel-mode="inline"]
+  [data-right-panel-surface-content]
+  [data-slot="sap-diff-toolbar"]
+  > [data-surface-subheader] {
+  height: auto;
+  min-height: calc(var(--spacing) * 7);
+  margin-bottom: 0;
+  border-bottom-color: color-mix(in oklab, var(--border) 60%, transparent);
+}
+
+[data-preview-panel-mode="inline"]
+  [data-right-panel-surface-content]
+  :is([data-slot="sap-dump-pane"], [data-slot="sap-inspector-pane"], [data-slot="sap-table-pane"])
+  > [data-surface-subheader] {
+  height: auto;
+  min-height: calc(var(--spacing) * 7);
+  margin-bottom: 0;
 }

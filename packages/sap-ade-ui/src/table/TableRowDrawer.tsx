@@ -48,10 +48,15 @@ export function TableRowDrawer({ snapshot, row, onClose, onFilterWhere }: TableR
   };
 
   return (
-    <aside className="flex max-h-[45%] min-h-0 min-w-0 shrink-0 flex-col gap-2 border-border/60 border-t bg-card/80 p-3 surface-glass">
-      <div className="flex min-w-0 items-center gap-1.5">
-        <span className="font-semibold text-xs">Строка</span>
-        <span className="min-w-0 flex-1 truncate text-muted-foreground text-2xs tabular-nums">
+    <aside
+      className="flex max-h-[45%] min-h-0 min-w-0 shrink-0 flex-col gap-2 border-border/60 border-t bg-card/90 px-3.5 py-2.5 surface-glass"
+      data-slot="sap-table-row-drawer"
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="inline-flex h-5 shrink-0 items-center rounded-sm bg-accent px-1.5 font-medium font-mono text-3xs text-accent-foreground leading-none">
+          Строка
+        </span>
+        <span className="min-w-0 flex-1 truncate font-mono text-3xs text-muted-foreground tabular-nums">
           {fields.length > 0 ? `${fields.length} полей` : ""}
         </span>
         <div className="flex shrink-0 items-center gap-1">

@@ -516,11 +516,12 @@ export function SapRightPanel({
       hidden={!visible}
     >
       <header
-        className="flex min-h-10 shrink-0 flex-wrap items-center gap-1.5 border-border/60 border-b bg-background px-3 py-1.5"
+        className="@container/sap-header flex h-10 min-h-10 shrink-0 items-center justify-between gap-1.5 border-border/60 border-b bg-background px-2.5"
         data-surface-subheader
       >
         <SapTabs
           ariaLabel="Разделы SAP"
+          className="min-w-0"
           items={tabs}
           onValueChange={(id) => {
             useSapStore.getState().navigateWorktreeTab(workspaceId, id as SapPanelTab);
@@ -531,26 +532,30 @@ export function SapRightPanel({
         <div className="ml-auto flex shrink-0 items-center gap-1">
           <SapTooltip label="Поиск и инспекция объектов в репозитории SAP">
             <SapButton
+              aria-label="Поиск и инспекция объектов в репозитории SAP"
               aria-pressed={surface === "repository"}
+              className="px-1.5 @min-[560px]/sap-header:px-2"
               data-slot="sap-header-repository-button"
               onClick={() => useSapStore.getState().navigateRepository(workspaceId)}
               size="xs"
               variant={surface === "repository" ? "secondary" : "ghost"}
             >
-              <SearchIcon aria-hidden className="size-3" />
-              Поиск
+              <SearchIcon aria-hidden className="size-3.5" />
+              <span className="hidden @min-[560px]/sap-header:inline">Поиск</span>
             </SapButton>
           </SapTooltip>
           {workspace ? (
             <SapTooltip label="Открыть свежие дампы ST22 текущего пользователя">
               <SapButton
+                aria-label="Открыть свежие дампы ST22 текущего пользователя"
+                className="px-1.5 @min-[560px]/sap-header:px-2"
                 data-slot="sap-header-dumps-button"
                 onClick={() => nav.openDumpsList?.()}
                 size="xs"
                 variant="ghost"
               >
-                <BugIcon aria-hidden className="size-3" />
-                Дампы
+                <BugIcon aria-hidden className="size-3.5" />
+                <span className="hidden @min-[560px]/sap-header:inline">Дампы</span>
               </SapButton>
             </SapTooltip>
           ) : null}
@@ -558,28 +563,31 @@ export function SapRightPanel({
             <SapTooltip label={healthTooltip}>
               <button
                 aria-label={healthTooltip}
-                className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 transition-colors hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex max-w-[116px] shrink-0 cursor-pointer items-center overflow-hidden rounded-sm transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring @min-[580px]/sap-header:max-w-[168px]"
                 data-health={effectiveHealth}
                 data-slot="sap-health-indicator"
                 onClick={openHealthDiagnostics}
                 type="button"
               >
-                <span aria-hidden className={`size-2 shrink-0 rounded-full ${healthDotClass}`} />
-                <SapTargetBadge emphasizePrd profile={workspace.profile} />
+                <SapTargetBadge
+                  emphasizePrd
+                  profile={workspace.profile}
+                  statusDotClassName={healthDotClass}
+                />
               </button>
             </SapTooltip>
           ) : slice?.contextError ? (
             <SapTooltip label={healthTooltip}>
               <button
                 aria-label={healthTooltip}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 transition-colors hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 data-health="error"
                 data-slot="sap-health-indicator"
                 onClick={openHealthDiagnostics}
                 type="button"
               >
-                <span aria-hidden className="size-2 shrink-0 rounded-full bg-error" />
                 <SapBadge size="sm" variant="error">
+                  <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-error" />
                   Нет связи
                 </SapBadge>
               </button>

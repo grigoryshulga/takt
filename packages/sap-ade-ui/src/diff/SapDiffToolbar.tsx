@@ -74,13 +74,11 @@ export interface SapDiffToolbarProps {
   readonly className?: string | undefined;
 }
 
-const envBadgeVariant: Readonly<
-  Record<EnvironmentTone, "error" | "outline" | "success" | "warning">
-> = {
-  dev: "success",
-  neutral: "outline",
-  prd: "error",
-  test: "warning",
+const envBadgeToneClasses: Readonly<Record<EnvironmentTone, string>> = {
+  dev: "bg-[var(--sap-env-dev-surface)] text-[var(--sap-env-dev-fg)] border-transparent",
+  neutral: "border-input bg-popover text-foreground dark:bg-input/32",
+  prd: "bg-[var(--sap-env-prd-surface)] text-[var(--sap-env-prd-fg)] border-[var(--sap-env-prd)]/70",
+  test: "bg-[var(--sap-env-test-surface)] text-[var(--sap-env-test-fg)] border-transparent",
 };
 
 export function SapDiffToolbar({
@@ -116,6 +114,7 @@ export function SapDiffToolbar({
   canRefresh,
   onRefresh,
   busy,
+  fileCount,
   canToggleSidebar,
   sidebarOpen,
   onSidebarOpenChange,
@@ -131,17 +130,25 @@ export function SapDiffToolbar({
   const normalizedTone = normalizeDiffEnvironmentTone(environmentTone);
 
   return (
-    <div className={cn("flex shrink-0 flex-col bg-background", className)}>
+    <div
+      className={cn("@container/diff-toolbar flex shrink-0 flex-col bg-background", className)}
+      data-slot="sap-diff-toolbar"
+    >
       <div
-        className="flex min-h-7 flex-wrap items-center justify-between gap-2 border-border/60 border-b bg-background px-2.5 py-1.5"
+        className="grid grid-cols-[minmax(0,1fr)_auto] items-center border-border/60 border-b bg-background @min-[580px]/diff-toolbar:flex @min-[580px]/diff-toolbar:min-h-10 @min-[580px]/diff-toolbar:flex-nowrap @min-[580px]/diff-toolbar:items-center @min-[580px]/diff-toolbar:gap-2 @min-[580px]/diff-toolbar:px-2.5 @min-[580px]/diff-toolbar:py-1.5"
         data-surface-subheader
       >
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <div
+          className="col-start-1 row-start-1 flex min-w-0 items-center gap-1.5 py-1.5 pr-1.5 pl-2.5 @min-[580px]/diff-toolbar:order-1 @min-[580px]/diff-toolbar:p-0"
+          data-slot="sap-diff-toolbar-identity"
+        >
           {onBack ? (
             <>
-              <SapButton className="shrink-0 px-2" onClick={onBack} size="xs" variant="ghost">
+              <SapButton className="shrink-0 px-1.5" onClick={onBack} size="xs" variant="ghost">
                 <ArrowLeftIcon aria-hidden className="size-3.5" />
-                <span>{backLabel ?? "Назад"}</span>
+                <span className="hidden @min-[440px]/diff-toolbar:inline">
+                  {backLabel ?? "Назад"}
+                </span>
               </SapButton>
               <span aria-hidden className="h-4 w-px shrink-0 bg-border/70" />
             </>
@@ -152,164 +159,197 @@ export function SapDiffToolbar({
             </span>
           </SapTooltip>
           {normalizedTone !== "neutral" ? (
-            <SapBadge size="sm" variant={envBadgeVariant[normalizedTone]}>
+            <SapBadge
+              className={cn("font-mono", envBadgeToneClasses[normalizedTone])}
+              size="sm"
+              variant="outline"
+            >
               {normalizedTone.toUpperCase()}
             </SapBadge>
           ) : null}
-          {totalAdded > 0 || totalDeleted > 0 ? (
-            <span className="inline-flex shrink-0 items-center gap-1 font-mono text-2xs tabular-nums">
-              <span className="text-success-foreground">+{totalAdded}</span>
-              <span className="text-error-foreground">-{totalDeleted}</span>
-            </span>
-          ) : null}
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1">
-          <span className="inline-flex items-center gap-0.5">
-            {hunkCount > 0 ? (
-              <span className="px-1 font-mono text-2xs text-muted-foreground tabular-nums">
-                {hunkCounter(activeHunk, hunkCount)}
-              </span>
-            ) : null}
+        <span
+          className="col-start-2 row-start-1 inline-flex shrink-0 items-center gap-0.5 justify-self-end py-1.5 pr-2.5 @min-[580px]/diff-toolbar:order-3 @min-[580px]/diff-toolbar:ml-auto @min-[580px]/diff-toolbar:p-0"
+          data-slot="sap-diff-hunk-stepper"
+        >
+          <span className="inline-flex items-center gap-0.5 rounded-md border border-border/70 bg-card px-1 py-0.5">
             <SapIconButton
+              className="size-5"
               disabled={activeHunk <= 0}
               icon={ChevronLeftIcon}
               label="Предыдущий блок"
               onClick={onPreviousHunk}
               size="icon-sm"
             />
+            {hunkCount > 0 ? (
+              <span className="px-1 font-medium font-mono text-3xs text-foreground tabular-nums">
+                {hunkCounter(activeHunk, hunkCount)}
+              </span>
+            ) : null}
             <SapIconButton
+              className="size-5"
               disabled={hunkCount === 0 || activeHunk >= hunkCount - 1}
               icon={ChevronRightIcon}
               label="Следующий блок"
               onClick={onNextHunk}
               size="icon-sm"
             />
-            <span aria-live="polite" className="sr-only">
-              {hunkCount > 0 ? `Блок ${Math.min(activeHunk + 1, hunkCount)} из ${hunkCount}` : ""}
-            </span>
           </span>
+          <span aria-live="polite" className="sr-only">
+            {hunkCount > 0 ? `Блок ${Math.min(activeHunk + 1, hunkCount)} из ${hunkCount}` : ""}
+          </span>
+        </span>
 
-          <div
-            aria-label="Режим сравнения"
-            className="inline-flex items-center gap-0.5 rounded-lg bg-input/40 p-0.5"
-            role="group"
-          >
-            <button
-              aria-pressed={layout === "unified"}
-              className={cn(
-                "inline-flex h-6 cursor-pointer items-center rounded-md px-2 font-medium text-2xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                layout === "unified"
-                  ? "bg-background text-foreground shadow-xs/10 dark:bg-input/72"
-                  : "text-muted-foreground hover:bg-background/55 hover:text-foreground dark:hover:bg-input/32",
-              )}
-              onClick={() => onLayoutChange("unified")}
-              type="button"
-            >
-              Строкой
-            </button>
-            <button
-              aria-pressed={layout === "split"}
-              className={cn(
-                "inline-flex h-6 cursor-pointer items-center rounded-md px-2 font-medium text-2xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                layout === "split"
-                  ? "bg-background text-foreground shadow-xs/10 dark:bg-input/72"
-                  : "text-muted-foreground hover:bg-background/55 hover:text-foreground dark:hover:bg-input/32",
-              )}
-              onClick={() => onLayoutChange("split")}
-              type="button"
-            >
-              Сплит
-            </button>
+        <div
+          className="col-span-2 row-start-2 flex min-w-0 items-center justify-between gap-1.5 border-border/50 border-t bg-card/60 px-2.5 py-1 @min-[580px]/diff-toolbar:contents"
+          data-slot="sap-diff-toolbar-secondary"
+        >
+          <div className="flex min-w-0 shrink-0 items-center gap-1.5 @min-[580px]/diff-toolbar:order-2">
+            {totalAdded > 0 || totalDeleted > 0 ? (
+              <span
+                className="inline-flex shrink-0 items-center gap-1 rounded-sm border border-border/60 bg-background px-1.5 py-0.5 font-medium font-mono text-3xs leading-none tabular-nums @min-[580px]/diff-toolbar:border-transparent @min-[580px]/diff-toolbar:bg-transparent @min-[580px]/diff-toolbar:p-0 @min-[580px]/diff-toolbar:text-2xs"
+                data-slot="sap-diff-toolbar-stats"
+              >
+                <span className="text-diff-addition-foreground">+{totalAdded}</span>
+                <span className="text-diff-deletion-foreground">-{totalDeleted}</span>
+              </span>
+            ) : null}
+            {canToggleSidebar ? (
+              <SapButton
+                aria-label={sidebarOpen ? "Скрыть дерево файлов" : "Показать дерево файлов"}
+                aria-pressed={sidebarOpen}
+                className={cn(
+                  "h-5.5 px-1.5 text-3xs @min-[580px]/diff-toolbar:h-6 @min-[580px]/diff-toolbar:px-2 @min-[580px]/diff-toolbar:text-2xs",
+                  sidebarOpen && "bg-accent text-foreground",
+                )}
+                onClick={() => onSidebarOpenChange(!sidebarOpen)}
+                size="xs"
+                variant="ghost"
+              >
+                <FolderTreeIcon aria-hidden className="size-3" />
+                <span>{`Файлы (${fileCount})`}</span>
+              </SapButton>
+            ) : null}
           </div>
 
-          <SapIconButton
-            aria-pressed={wrap}
-            className={wrap ? "bg-accent text-foreground" : undefined}
-            icon={WrapTextIcon}
-            label={wrap ? "Отключить перенос строк" : "Включить перенос строк"}
-            onClick={() => onWrapChange(!wrap)}
-            size="icon-sm"
-          />
-          <SapIconButton
-            aria-pressed={lineNumbers}
-            className={lineNumbers ? "bg-accent text-foreground" : undefined}
-            icon={HashIcon}
-            label={lineNumbers ? "Скрыть номера строк" : "Показать номера строк"}
-            onClick={() => onLineNumbersChange(!lineNumbers)}
-            size="icon-sm"
-          />
-          {canExpandContext ? (
+          <div
+            className="flex shrink-0 flex-wrap items-center justify-end gap-1 @min-[580px]/diff-toolbar:order-4"
+            data-slot="sap-diff-toolbar-tools"
+          >
+            <div
+              aria-label="Режим сравнения"
+              className="inline-flex items-center gap-0.5 rounded-[var(--control-radius)] bg-muted/85 p-0.5"
+              role="group"
+            >
+              <button
+                aria-pressed={layout === "unified"}
+                className={cn(
+                  "inline-flex h-5.5 cursor-pointer items-center rounded-sm px-2 font-medium text-3xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[580px]/diff-toolbar:h-6 @min-[580px]/diff-toolbar:rounded-md @min-[580px]/diff-toolbar:text-2xs",
+                  layout === "unified"
+                    ? "bg-popover text-foreground shadow-xs/10 dark:bg-input/72"
+                    : "text-muted-foreground hover:bg-popover/55 hover:text-foreground dark:hover:bg-input/32",
+                )}
+                onClick={() => onLayoutChange("unified")}
+                type="button"
+              >
+                Строкой
+              </button>
+              <button
+                aria-pressed={layout === "split"}
+                className={cn(
+                  "inline-flex h-5.5 cursor-pointer items-center rounded-sm px-2 font-medium text-3xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[580px]/diff-toolbar:h-6 @min-[580px]/diff-toolbar:rounded-md @min-[580px]/diff-toolbar:text-2xs",
+                  layout === "split"
+                    ? "bg-popover text-foreground shadow-xs/10 dark:bg-input/72"
+                    : "text-muted-foreground hover:bg-popover/55 hover:text-foreground dark:hover:bg-input/32",
+                )}
+                onClick={() => onLayoutChange("split")}
+                type="button"
+              >
+                Сплит
+              </button>
+            </div>
+
             <SapIconButton
-              aria-pressed={effectiveExpandContext}
-              className={effectiveExpandContext ? "bg-accent text-foreground" : undefined}
-              icon={UnfoldVerticalIcon}
-              label={effectiveExpandContext ? "Свернуть неизменённые строки" : "Раскрыть контекст"}
-              onClick={() => onExpandContextChange(!effectiveExpandContext)}
+              aria-pressed={wrap}
+              className={wrap ? "bg-accent text-foreground" : undefined}
+              icon={WrapTextIcon}
+              label={wrap ? "Отключить перенос строк" : "Включить перенос строк"}
+              onClick={() => onWrapChange(!wrap)}
               size="icon-sm"
             />
-          ) : (
-            <SapTooltip label={expandContextUnavailableMessage}>
-              <span className="inline-flex">
-                <SapIconButton
-                  aria-pressed={false}
-                  disabled
-                  icon={UnfoldVerticalIcon}
-                  label={expandContextUnavailableMessage}
-                  size="icon-sm"
-                />
-              </span>
-            </SapTooltip>
-          )}
-          <SapIconButton
-            aria-pressed={showFind}
-            className={showFind ? "bg-accent text-foreground" : undefined}
-            icon={SearchIcon}
-            label={showFind ? "Скрыть поиск в сравнении" : "Найти в сравнении"}
-            onClick={() => {
-              if (showFind) {
-                onQueryChange("");
-                onFindOpenChange(false);
-              } else {
-                onFindOpenChange(true);
-                requestAnimationFrame(() => document.getElementById("sap-diff-find")?.focus());
-              }
-            }}
-            size="icon-sm"
-          />
-          {canOpenSource ? (
             <SapIconButton
-              disabled={busy}
-              icon={ExternalLinkIcon}
-              label="Открыть исходник"
-              onClick={onOpenSource}
+              aria-pressed={lineNumbers}
+              className={lineNumbers ? "bg-accent text-foreground" : undefined}
+              icon={HashIcon}
+              label={lineNumbers ? "Скрыть номера строк" : "Показать номера строк"}
+              onClick={() => onLineNumbersChange(!lineNumbers)}
               size="icon-sm"
             />
-          ) : null}
-          <SapIconButton
-            className={busy ? "[&_svg]:animate-spin" : undefined}
-            disabled={!canRefresh || busy}
-            icon={RefreshCwIcon}
-            label="Обновить из SAP"
-            onClick={onRefresh}
-            size="icon-sm"
-          />
-          <SapIconButton
-            icon={DownloadIcon}
-            label="Скачать .patch"
-            onClick={onExportPatch}
-            size="icon-sm"
-          />
-          {canToggleSidebar ? (
+            {canExpandContext ? (
+              <SapIconButton
+                aria-pressed={effectiveExpandContext}
+                className={effectiveExpandContext ? "bg-accent text-foreground" : undefined}
+                icon={UnfoldVerticalIcon}
+                label={
+                  effectiveExpandContext ? "Свернуть неизменённые строки" : "Раскрыть контекст"
+                }
+                onClick={() => onExpandContextChange(!effectiveExpandContext)}
+                size="icon-sm"
+              />
+            ) : (
+              <SapTooltip label={expandContextUnavailableMessage}>
+                <span className="inline-flex">
+                  <SapIconButton
+                    aria-pressed={false}
+                    disabled
+                    icon={UnfoldVerticalIcon}
+                    label={expandContextUnavailableMessage}
+                    size="icon-sm"
+                  />
+                </span>
+              </SapTooltip>
+            )}
             <SapIconButton
-              aria-pressed={sidebarOpen}
-              className={sidebarOpen ? "bg-accent text-foreground" : undefined}
-              icon={FolderTreeIcon}
-              label={sidebarOpen ? "Скрыть дерево файлов" : "Показать дерево файлов"}
-              onClick={() => onSidebarOpenChange(!sidebarOpen)}
+              aria-pressed={showFind}
+              className={showFind ? "bg-accent text-foreground" : undefined}
+              icon={SearchIcon}
+              label={showFind ? "Скрыть поиск в сравнении" : "Найти в сравнении"}
+              onClick={() => {
+                if (showFind) {
+                  onQueryChange("");
+                  onFindOpenChange(false);
+                } else {
+                  onFindOpenChange(true);
+                  requestAnimationFrame(() => document.getElementById("sap-diff-find")?.focus());
+                }
+              }}
               size="icon-sm"
             />
-          ) : null}
+            {canOpenSource ? (
+              <SapIconButton
+                disabled={busy}
+                icon={ExternalLinkIcon}
+                label="Открыть исходник"
+                onClick={onOpenSource}
+                size="icon-sm"
+              />
+            ) : null}
+            <SapIconButton
+              className={busy ? "[&_svg]:animate-spin" : undefined}
+              disabled={!canRefresh || busy}
+              icon={RefreshCwIcon}
+              label="Обновить из SAP"
+              onClick={onRefresh}
+              size="icon-sm"
+            />
+            <SapIconButton
+              icon={DownloadIcon}
+              label="Скачать .patch"
+              onClick={onExportPatch}
+              size="icon-sm"
+            />
+          </div>
         </div>
       </div>
 

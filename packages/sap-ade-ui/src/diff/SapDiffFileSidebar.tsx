@@ -50,16 +50,16 @@ export function SapDiffFileSidebar({
   return (
     <aside
       className={cn(
-        "flex min-h-0 w-56 shrink-0 flex-col border-border/60 border-r bg-background",
+        "flex min-h-0 w-52 shrink-0 flex-col border-border/60 border-r bg-sidebar/75",
         className,
       )}
       data-slot="sap-diff-file-sidebar"
     >
       <div className="flex shrink-0 items-center gap-1 border-border/60 border-b px-2.5 py-1.5">
-        <span className="min-w-0 flex-1 truncate font-medium text-xs text-foreground">
+        <span className="min-w-0 flex-1 truncate font-medium font-mono text-3xs text-muted-foreground uppercase tracking-wide">
           Файлы{" "}
-          <span className="font-mono text-2xs text-muted-foreground tabular-nums">
-            {files.length}/{total}
+          <span className="tabular-nums">
+            ({files.length}/{total})
           </span>
         </span>
         {filter ? (
@@ -100,7 +100,9 @@ export function SapDiffFileSidebar({
                 <div
                   className={cn(
                     "flex min-w-0 items-center gap-1 rounded-md px-2 py-1 transition-colors",
-                    selected ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
+                    selected
+                      ? "bg-sidebar-row-selected text-foreground"
+                      : "hover:bg-sidebar-row-hover",
                   )}
                 >
                   <button
@@ -135,9 +137,9 @@ export function SapDiffFileSidebar({
                         <span className="shrink-0">{statusLabels[file.status] ?? file.status}</span>
                       </span>
                     </span>
-                    <span className="flex shrink-0 items-center gap-1 font-mono text-2xs tabular-nums">
-                      <span className="text-success-foreground">+{file.added}</span>
-                      <span className="text-error-foreground">-{file.deleted}</span>
+                    <span className="flex shrink-0 items-center gap-1 font-mono text-3xs tabular-nums">
+                      <span className="text-diff-addition-foreground">+{file.added}</span>
+                      <span className="text-diff-deletion-foreground">-{file.deleted}</span>
                     </span>
                   </button>
                   <button

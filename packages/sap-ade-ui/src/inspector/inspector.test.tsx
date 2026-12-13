@@ -64,7 +64,7 @@ import {
 } from "../core/sapViews";
 import { applySapViewOpenedEvent } from "../shell/SapRightPanel";
 import { SapViewSurfacePane } from "../shell/SapViewSurfacePane";
-import { buildFallbackDumpMarkdown, resolveDumpFrameTarget } from "./SapDumpPane";
+import { SapDumpPane, buildFallbackDumpMarkdown, resolveDumpFrameTarget } from "./SapDumpPane";
 import { SapDumpsListPane, normalizeDumpUserFilter } from "./SapDumpsListPane";
 
 const capturedCodeFiles: Array<{
@@ -2077,5 +2077,130 @@ describe("inspector lane", () => {
     );
     expect(html).toContain('placeholder="Все пользователи"');
     expect(html).not.toContain('placeholder="Пользователь');
+  });
+
+  it("Issue #44: renders PUB/PRO/PRI visibility filter pills, colored Where-Used chips, and ST22 crash/stack/SNAP highlights", () => {
+    const classHtml = renderToStaticMarkup(
+      <ClassOverviewPane
+        client={stubClient()}
+        document={{
+          viewId: "cls-44",
+          viewKind: "class",
+          kind: "class",
+          objectType: "CLAS",
+          objectName: "ZCL_ORDER_PRICING",
+          overview: {
+            name: "ZCL_ORDER_PRICING",
+            methods: [
+              { name: "CALCULATE", exposure: "PUBLIC", declaration: "METHODS calculate." },
+              { name: "CHECK_LIMIT", exposure: "PROTECTED", declaration: "METHODS check_limit." },
+              { name: "LOG_STEP", exposure: "PRIVATE", declaration: "METHODS log_step." },
+            ],
+          },
+        }}
+        initialTab="methods"
+        onNavigateObject={() => {}}
+        onOpenSource={() => {}}
+        onOpenUnit={() => {}}
+        reloadToken={0}
+        workspaceId="ws-1"
+      />,
+    );
+    expect(classHtml).toContain('data-slot="class-visibility-filters"');
+    expect(classHtml).toContain("PUB");
+    expect(classHtml).toContain("PRO");
+    expect(classHtml).toContain("PRI");
+
+    const whereUsedHtml = renderToStaticMarkup(
+      <WhereUsedPane
+        client={stubClient()}
+        document={{
+          viewId: "wu-44",
+          viewKind: "whereUsed",
+          kind: "whereUsed",
+          objectType: "CLAS",
+          objectName: "ZCL_ORDER_PRICING",
+          whereUsed: {
+            hits: [
+              {
+                objectType: "PROG",
+                objectName: "ZREP_ORDER_RUN",
+                snippets: [
+                  {
+                    snippet:
+                      "DATA lo_price TYPE REF TO zcl_order_pricing.\nlo_price->calculate( iv_vbeln = lv_vbeln ).",
+                    lineNumber: 42,
+                    snippetStartLine: 41,
+                  },
+                ],
+              },
+            ],
+          },
+        }}
+        reloadToken={0}
+        workspaceId="ws-1"
+      />,
+    );
+    expect(whereUsedHtml).toContain("--sap-obj-prog");
+    expect(whereUsedHtml).toContain("bg-accent");
+    expect(whereUsedHtml).toContain(":42");
+
+    const dumpHtml = renderToStaticMarkup(
+      <SapDumpPane
+        client={stubClient()}
+        date="20260417"
+        initialDetail={{
+          id: "dump-44",
+          available: true,
+          system: "DEV",
+          client: "100",
+          date: "20260417",
+          time: "143022",
+          user: "GSHULGA",
+          runtimeError: "OBJECTS_OBJREF_NOT_ASSIGNED",
+          exception: "CX_SY_REF_IS_INITIAL",
+          program: "ZCL_ORDER_PRICING=============CP",
+          objectType: "CLAS",
+          objectName: "ZCL_ORDER_PRICING",
+          whatHappened: "Access via NULL object reference.",
+          errorAnalysis: "Variable LO_DISCOUNT is initial.",
+          sourceExtract: [
+            { line: 141, text: "  DATA lv_net TYPE netwr.", highlight: false },
+            { line: 142, text: "  lv_net = lo_discount->apply( lv_base ).", highlight: true },
+          ],
+          stack: [
+            {
+              index: 1,
+              eventType: "METHOD",
+              eventName: "CALCULATE",
+              program: "ZCL_ORDER_PRICING=============CP",
+              include: "ZCL_ORDER_PRICING=============CM001",
+              line: 142,
+              objectType: "CLAS",
+              objectName: "ZCL_ORDER_PRICING",
+              method: "CALCULATE",
+              isCustom: true,
+            },
+          ],
+          variables: [
+            { name: "LO_DISCOUNT", value: "<INITIAL>", truncated: false },
+            { name: "LV_BASE", value: "1200.00", truncated: false },
+          ],
+          spillPath: null,
+          agentMarkdown: "",
+        }}
+        nav={stubNav()}
+        profile={{ system: "DEV", client: "100" }}
+        time="143022"
+        user="GSHULGA"
+        workspaceId="ws-1"
+      />,
+    );
+    expect(dumpHtml).toContain('data-active-line="true"');
+    expect(dumpHtml).toContain("bg-error-surface");
+    expect(dumpHtml).toContain("→");
+    expect(dumpHtml).toContain('data-custom="true"');
+    expect(dumpHtml).toContain("&lt;INITIAL&gt;");
+    expect(dumpHtml).toContain("text-error-foreground");
   });
 });

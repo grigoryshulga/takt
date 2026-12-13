@@ -39,6 +39,7 @@ export interface ApprovalSubmittingState {
 
 export interface MrApprovalCardProps {
   readonly title: string;
+  readonly headerBadge?: ReactNode;
   readonly description?: string | undefined;
   readonly planName?: string | undefined;
   readonly state?: PlanState | undefined;
@@ -60,15 +61,16 @@ export interface MrApprovalCardProps {
 export function DiffStatsInline({ stats }: { readonly stats?: DiffStats | undefined }) {
   if (!stats || (stats.added === 0 && stats.deleted === 0)) return null;
   return (
-    <span className="inline-flex shrink-0 items-center gap-1 font-mono text-2xs tabular-nums">
-      <span className="text-emerald-600 dark:text-emerald-400">+{stats.added}</span>
-      <span className="text-rose-600 dark:text-rose-400">−{stats.deleted}</span>
+    <span className="inline-flex shrink-0 items-center gap-1 font-mono font-medium text-2xs tabular-nums">
+      <span className="text-diff-addition-foreground">+{stats.added}</span>
+      <span className="text-diff-deletion-foreground">−{stats.deleted}</span>
     </span>
   );
 }
 
 export function MrApprovalCard({
   title,
+  headerBadge,
   description,
   planName,
   state,
@@ -134,16 +136,19 @@ export function MrApprovalCard({
               {planOutcomes[state].label}
             </SapBadge>
           ) : null}
-          <span className="min-w-0 flex-1 truncate font-semibold text-foreground text-xs leading-snug">
+          <span className="min-w-0 truncate font-semibold text-foreground text-xs leading-snug">
             {title}
           </span>
+          {headerBadge ? <span className="shrink-0">{headerBadge}</span> : null}
         </div>
         {showTarget || hasStats || age ? (
           <div className="flex shrink-0 items-center gap-1.5">
             {showTarget && profile ? <SapTargetBadge emphasizePrd profile={profile} /> : null}
             <DiffStatsInline stats={stats} />
             {age ? (
-              <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">{age}</span>
+              <span className="shrink-0 font-mono text-3xs text-muted-foreground tabular-nums">
+                {age}
+              </span>
             ) : null}
           </div>
         ) : null}
