@@ -94,8 +94,9 @@ jobs:
 
       - name: Lint SAP ADE files
         run: >-
-          pnpm exec vp lint --report-unused-disable-directives
+          pnpm exec effect-tsgo vp lint --report-unused-disable-directives
           scripts/sap-ade
+          scripts/scenarios/sap-ade-*.ts
           packages/sap-ade-core
           packages/sap-ade-t3-adapter
           packages/sap-ade-ui

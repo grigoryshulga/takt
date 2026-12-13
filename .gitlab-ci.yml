@@ -246,7 +246,8 @@ sap-ade:test:
         printf '%s' "$NODE_MODULES_STAMP" > node_modules/.sap-ade-lock-hash
       fi
     - vp run --parallel --filter @sap-ade/core --filter @sap-ade/t3-adapter --filter @sap-ade/ui typecheck
-    - vp lint --report-unused-disable-directives scripts/sap-ade scripts/scenarios/sap-ade-*.ts packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
+    # Only the Effect build of Oxlint knows the effecttsgo plugin, so lint runs through effect-tsgo.
+    - effect-tsgo vp lint --report-unused-disable-directives scripts/sap-ade scripts/scenarios/sap-ade-*.ts packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
     - vp fmt --check scripts/sap-ade scripts/scenarios/sap-ade-*.ts docs/sap-ade packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
     - |
       (cd packages/sap-ade-ui && vp test run --no-isolate --config ./vitest.config.ts) &
