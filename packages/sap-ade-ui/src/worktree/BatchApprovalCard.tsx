@@ -15,7 +15,12 @@ import {
 import { Fragment, useState } from "react";
 import { AtcSummaryCard, extractBatchAtcGateResult, isAtcCheckableObjectType } from "../atc/index";
 import type { BatchStep, Plan, RecoveryReview, TargetProfile } from "../core/models";
-import type { SapAtcFinding, SapOperationProgressEvent } from "../core/sapRpcTypes";
+import type {
+  PublishBatchPackageSummary,
+  PublishBatchStepPackageMeta,
+  SapAtcFinding,
+  SapOperationProgressEvent,
+} from "../core/sapRpcTypes";
 import { useSapStore } from "../core/sapStore";
 import type { SapAtcOpenTarget } from "../core/sapViews";
 import {
@@ -48,6 +53,97 @@ import {
   type ApprovalProof,
   type BatchPipelineStage,
 } from "./worktreeHelpers";
+
+export const DEFAULT_PACKAGE_CREATION_NOTE = "DEVC создаётся первым до объектов пакета";
+
+function readTrimmedString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+export function extractBatchStepPackageMeta(
+  step: BatchStep,
+  fallbackIndex = 0,
+): PublishBatchStepPackageMeta {
+  const record = asJsonObject(step as never);
+  const targetType = step.target?.type ? objectTypeCode(step.target.type) : "";
+  const isPackageCreation =
+    record?.isPackageCreation === true ||
+    step.name === "sap_create_package" ||
+    targetType === "DEVC";
+  const order = typeof record?.order === "number" ? record.order : (step.index ?? fallbackIndex);
+  const firstStep = record?.firstStep === true || (isPackageCreation && order === 0);
+  const autoCreated = record?.autoCreated === true;
+  const targetPackage =
+    readTrimmedString(record?.targetPackage) ??
+    readTrimmedString(record?.packageName) ??
+    (isPackageCreation ? readTrimmedString(step.target?.name) : undefined);
+  const superPackage = readTrimmedString(record?.superPackage);
+  const description = readTrimmedString(record?.description);
+  const tier = typeof record?.tier === "number" ? record.tier : undefined;
+  const subTier = readTrimmedString(record?.subTier);
+  const tierLabel = readTrimmedString(record?.tierLabel);
+  const createdUpstream = record?.createdUpstream === true ? true : undefined;
+
+  return {
+    order,
+    ...(tier !== undefined ? { tier } : {}),
+    ...(subTier ? { subTier } : {}),
+    ...(tierLabel ? { tierLabel } : {}),
+    isPackageCreation,
+    firstStep,
+    autoCreated,
+    ...(createdUpstream ? { createdUpstream } : {}),
+    ...(targetPackage ? { targetPackage } : {}),
+    ...(superPackage ? { superPackage } : {}),
+    ...(description ? { description } : {}),
+  };
+}
+
+export function extractBatchPackageCreationSummary(plan: Plan): PublishBatchPackageSummary {
+  const summary = asJsonObject(plan.summary);
+  const fromSummary = Array.isArray(summary?.createdPackages)
+    ? summary.createdPackages
+        .map((value) => readTrimmedString(value))
+        .filter((value): value is string => Boolean(value))
+    : [];
+  const fromSteps = (plan.steps ?? [])
+    .map((step, idx) => extractBatchStepPackageMeta(step, idx))
+    .filter((meta) => meta.isPackageCreation)
+    .map((meta) => meta.targetPackage)
+    .filter((value): value is string => Boolean(value));
+  const createdPackages = fromSummary.length > 0 ? fromSummary : [...new Set(fromSteps)];
+  const hasPackageCreation = summary?.hasPackageCreation === true || createdPackages.length > 0;
+  const rawNote = readTrimmedString(summary?.packageCreationNote);
+  const packageCreationNote = hasPackageCreation
+    ? (rawNote ?? DEFAULT_PACKAGE_CREATION_NOTE)
+    : undefined;
+  return {
+    hasPackageCreation,
+    createdPackages,
+    ...(packageCreationNote ? { packageCreationNote } : {}),
+  };
+}
+
+export function resolveBatchStepActionLabel(
+  step: BatchStep,
+  isPackageCreation: boolean,
+): "Создать" | "Изменить" | null {
+  if (isPackageCreation) return "Создать";
+  const name = step.name.toLowerCase();
+  if (name.includes("create")) return "Создать";
+  if (
+    name.includes("update") ||
+    name.includes("write") ||
+    name.includes("save") ||
+    name.includes("modify") ||
+    name.includes("edit") ||
+    name.includes("patch") ||
+    name.includes("upload")
+  ) {
+    return "Изменить";
+  }
+  return null;
+}
 
 export interface BatchArchitectureDiagnostic {
   readonly rule?: string | undefined;
@@ -213,7 +309,15 @@ function mismatchedTarget(plan: Plan, profile: TargetProfile): TargetProfile | n
   return { system: scope.system, client: scope.client };
 }
 
-function BatchPipelineChain({ stages }: { readonly stages: readonly BatchPipelineStage[] }) {
+interface BatchPipelineDisplayStage {
+  readonly id: string;
+  readonly label: string;
+  readonly count: number;
+  readonly detail?: string | undefined;
+  readonly status: BatchPipelineStage["status"];
+}
+
+function BatchPipelineChain({ stages }: { readonly stages: readonly BatchPipelineDisplayStage[] }) {
   return (
     <div
       aria-label="Этапы пакетной загрузки"
@@ -402,23 +506,29 @@ function BatchStepsDisclosure({
           data-has-deferred={deferredCount > 0 ? "true" : undefined}
           data-slot={deferredCount > 0 ? "sap-batch-deferred-steps" : "sap-batch-steps"}
         >
-          {steps.map((step) => {
+          {steps.map((step, stepIdx) => {
             const label = formatBatchStepLabel(step, plan);
             const afterLabel = batchStepAfter(step, steps);
             const deps = (step.dependsOn ?? []).map((item) => item.trim()).filter(Boolean);
             const status = resolveBatchStepStatus(step, plan, progress?.stepStates?.[step.index]);
+            const pkgMeta = extractBatchStepPackageMeta(step, stepIdx);
+            const actionLabel = resolveBatchStepActionLabel(step, pkgMeta.isPackageCreation);
             const rawType =
               step.name === "sap_create_transport"
                 ? "CTS"
-                : step.target?.type
-                  ? objectTypeCode(step.target.type)
-                  : "";
+                : pkgMeta.isPackageCreation
+                  ? "DEVC"
+                  : step.target?.type
+                    ? objectTypeCode(step.target.type)
+                    : "";
             const displayName =
               step.name === "sap_create_transport"
                 ? label.primary
-                : step.target?.name && !isNewTransportSentinel(step.target.name)
-                  ? step.target.name
-                  : label.primary;
+                : pkgMeta.isPackageCreation && pkgMeta.targetPackage
+                  ? pkgMeta.targetPackage
+                  : step.target?.name && !isNewTransportSentinel(step.target.name)
+                    ? step.target.name
+                    : label.primary;
             const detail = stepDetailLine(step, plan, status, label.secondary, afterLabel, deps);
             const hasStepStats = Boolean(
               step.diffStats && (step.diffStats.added > 0 || step.diffStats.deleted > 0),
@@ -426,6 +536,7 @@ function BatchStepsDisclosure({
             return (
               <li
                 className="flex min-w-0 flex-col gap-1 py-2 first:pt-1 last:pb-0.5"
+                data-is-package-creation={pkgMeta.isPackageCreation ? "true" : undefined}
                 data-slot="sap-batch-step-card"
                 data-step-status={status}
                 key={step.id ?? `${step.index}:${step.name}`}
@@ -446,11 +557,33 @@ function BatchStepsDisclosure({
                         <span className="sap-cap-trim">{rawType}</span>
                       </span>
                     ) : null}
+                    {actionLabel ? (
+                      <SapBadge size="sm" variant={actionLabel === "Создать" ? "info" : "warning"}>
+                        {actionLabel}
+                      </SapBadge>
+                    ) : null}
                     <span className="sap-cap-trim min-w-0 truncate font-medium font-mono text-2xs text-foreground leading-none">
                       {displayName}
                     </span>
+                    {pkgMeta.isPackageCreation && pkgMeta.description ? (
+                      <span className="min-w-0 truncate text-2xs text-muted-foreground">
+                        {pkgMeta.description}
+                      </span>
+                    ) : null}
                   </span>
                   <span className="flex shrink-0 items-center gap-1.5">
+                    {pkgMeta.isPackageCreation && pkgMeta.firstStep ? (
+                      <SapBadge data-slot="sap-batch-step-first" size="sm" variant="warning">
+                        Первый шаг
+                      </SapBadge>
+                    ) : !pkgMeta.isPackageCreation && pkgMeta.targetPackage ? (
+                      <span
+                        className="font-mono text-3xs text-muted-foreground leading-none"
+                        data-slot="sap-batch-step-package"
+                      >
+                        {`Пакет ${pkgMeta.targetPackage}`}
+                      </span>
+                    ) : null}
                     {hasStepStats && step.diffStats ? (
                       <span className="font-mono text-3xs text-muted-foreground leading-none tabular-nums">
                         {`+${step.diffStats.added} -${step.diffStats.deleted}`}
@@ -508,8 +641,32 @@ export function BatchApprovalCard({
   const steps = plan.steps ?? [];
   const deferredSteps = steps.filter((step) => step.syntaxMode === "deferred_upstream");
   const recovery = batchRecovery(plan);
-  const stages = batchPipelineStages(plan, progress?.stepStates);
-  const showPipeline = stages.length >= 2 || stages.some((stage) => stage.id === "transport");
+  const packageSummary = extractBatchPackageCreationSummary(plan);
+  const baseStages: readonly BatchPipelineDisplayStage[] = batchPipelineStages(
+    plan,
+    progress?.stepStates,
+  );
+  const stages: readonly BatchPipelineDisplayStage[] =
+    packageSummary.hasPackageCreation && !baseStages.some((stage) => stage.id === "devc")
+      ? [
+          {
+            id: "devc",
+            label: "DEVC",
+            count: packageSummary.createdPackages.length || 1,
+            detail: packageSummary.createdPackages[0],
+            status:
+              steps[0] &&
+              extractBatchStepPackageMeta(steps[0], 0).isPackageCreation &&
+              resolveBatchStepStatus(steps[0], plan, progress?.stepStates?.[steps[0].index]) ===
+                "approved"
+                ? "confirmed"
+                : "pending",
+          },
+          ...baseStages,
+        ]
+      : baseStages;
+  const showPipeline =
+    stages.length >= 2 || stages.some((stage) => stage.id === "transport" || stage.id === "devc");
   const archDiagnostics = extractArchitectureDiagnostics(plan);
   const atcGate = extractBatchAtcGateResult(plan);
   const transportCode = batchTransport(plan);
@@ -807,6 +964,29 @@ export function BatchApprovalCard({
 
       {showPipeline ? <BatchPipelineChain stages={stages} /> : null}
 
+      {packageSummary.hasPackageCreation ? (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/25 px-3 py-2 text-2xs"
+          data-slot="sap-batch-package-creation-banner"
+        >
+          <div className="flex min-w-0 items-center gap-1.5">
+            <PackageIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="text-foreground">
+              {packageSummary.packageCreationNote ?? DEFAULT_PACKAGE_CREATION_NOTE}
+            </span>
+          </div>
+          {packageSummary.createdPackages.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1">
+              {packageSummary.createdPackages.map((pkg) => (
+                <SapBadge className="font-mono" key={pkg} size="sm" variant="info">
+                  {pkg}
+                </SapBadge>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       {archDiagnostics ? (
         <div
           className={cn(
@@ -852,7 +1032,7 @@ export function BatchApprovalCard({
       {steps.length > 0 ? (
         <BatchStepsDisclosure
           deferredCount={deferredSteps.length}
-          initialExpanded={initialStepsExpanded}
+          initialExpanded={initialStepsExpanded || packageSummary.hasPackageCreation}
           plan={plan}
           progress={progress}
           steps={steps}

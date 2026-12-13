@@ -35,6 +35,7 @@ import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapSearchInput } from "../core/ui/SapInput";
 import {
   SapObjectActionMenu,
+  supportsChangePackageObjectAction,
   type SapObjectActionGroup,
   type SapObjectActionMetadataItem,
 } from "../core/ui/SapObjectActionMenu";
@@ -46,6 +47,7 @@ import type {
   SapTransportTask,
   SapTransportsInspectResult,
 } from "../core/sapRpcTypes";
+import { ChangePackageDialog, type ChangePackageTarget } from "./ChangePackageDialog";
 import type { FooterObject } from "./ObjectFooterCard";
 import { createObjectLaunchers } from "./objectLaunchers";
 import { TransportAddView } from "./TransportAddView";
@@ -274,6 +276,10 @@ export function WorktreeTransportsTab({
   const [localQuery, setLocalQuery] = useState("");
   const [ownerFilter, setOwnerFilter] = useState<TransportOwnerFilter>("all");
   const [addMode, setAddMode] = useState<"list" | "manual" | "create" | null>(null);
+  const [changePackageState, setChangePackageState] = useState<{
+    readonly target: ChangePackageTarget;
+    readonly defaultTransport: string;
+  } | null>(null);
   const [overrides, setOverrides] = useState<Record<string, SapTransportDetails>>({});
   const [inspectByTransport, setInspectByTransport] = useState<
     Readonly<Record<string, SapTransportsInspectResult>>
@@ -1297,6 +1303,19 @@ export function WorktreeTransportsTab({
         groups={groups}
         metadata={metadata}
         objectType={code}
+        onChangePackage={
+          supportsChangePackageObjectAction(code)
+            ? () =>
+                setChangePackageState({
+                  target: {
+                    objectType: code,
+                    objectName: item.objectName,
+                    currentPackage: item.packageName,
+                  },
+                  defaultTransport: transportNumber,
+                })
+            : undefined
+        }
         onOpenChange={(nextOpen) => setMenuRowKey(nextOpen ? rowKey : "")}
         open={menuOpen}
         title={item.objectName}
@@ -1826,6 +1845,26 @@ export function WorktreeTransportsTab({
         open={confirmAction !== null}
         title={confirmAction?.kind === "reset" ? "Запрос не найден?" : "Отвязать запрос?"}
         tone="danger"
+      />
+      <ChangePackageDialog
+        client={client}
+        defaultTransport={changePackageState?.defaultTransport}
+        onChanged={() => {
+          void Promise.all([
+            data.refreshTransports(),
+            data.refreshPackages(),
+            data.refreshObjectChanges(),
+          ]);
+        }}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setChangePackageState(null);
+        }}
+        open={changePackageState !== null}
+        target={changePackageState?.target ?? null}
+        transports={(data.transports ?? [])
+          .filter((tr) => tr.status === "D")
+          .map((tr) => ({ number: tr.number, text: tr.text, status: tr.status }))}
+        workspaceId={workspaceId}
       />
     </div>
   );

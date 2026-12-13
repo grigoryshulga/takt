@@ -33,6 +33,7 @@ import { cn } from "../core/ui/cn";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import {
   SapObjectActionMenu,
+  supportsChangePackageObjectAction,
   type SapObjectActionGroup,
   type SapObjectActionMetadataItem,
 } from "../core/ui/SapObjectActionMenu";
@@ -40,6 +41,7 @@ import { SapObjectIcon, sapObjectToneClass } from "../core/ui/SapObjectIcon";
 import { SapSelect } from "../core/ui/SapSelect";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import type { SapLocalFileChange, SapLocalMergeResult } from "../core/sapRpcTypes";
+import { ChangePackageDialog, type ChangePackageTarget } from "./ChangePackageDialog";
 import { LocalFormatBar } from "./LocalFormatBar";
 import { LocalRollbackView } from "./LocalRollbackView";
 import type { FooterObject } from "./ObjectFooterCard";
@@ -336,6 +338,7 @@ interface ObjectRowProps {
   onCheckout(object: FooterObject, transport: string): void;
   onInspector(object: FooterObject, kind: "class" | "where" | "unit" | "fm"): void;
   onAtc(object: FooterObject): void;
+  onChangePackage(object: FooterObject): void;
   onTable(object: FooterObject, mode: "data" | "struct"): void;
   onDefinition(object: FooterObject): void;
   onOpenLocalFile(path: string): void;
@@ -373,6 +376,7 @@ function ObjectRow({
   onCheckout,
   onInspector,
   onAtc,
+  onChangePackage,
   onTable,
   onDefinition,
   onOpenLocalFile,
@@ -837,6 +841,11 @@ function ObjectRow({
               groups={groups}
               metadata={metadata}
               objectType={item.isNonSapFile ? "FILE" : code}
+              onChangePackage={
+                item.inDev && !item.isNonSapFile && supportsChangePackageObjectAction(code)
+                  ? () => onChangePackage(object)
+                  : undefined
+              }
               onOpenChange={(nextOpen) => onMenuOpenChange(item.key, nextOpen)}
               open={menuOpen}
               subtitle={item.description}
@@ -916,6 +925,7 @@ export function WorktreeObjectsTab({
   const [merge, setMerge] = useState<MergeState | null>(null);
   const [rollbackOpen, setRollbackOpen] = useState(false);
   const [publishFiles, setPublishFiles] = useState<readonly SapLocalFileChange[] | null>(null);
+  const [changePackageTarget, setChangePackageTarget] = useState<ChangePackageTarget | null>(null);
 
   const transports = data.transports ?? [];
   const allGroups = buildUnifiedObjectTree({
@@ -1575,6 +1585,13 @@ export function WorktreeObjectsTab({
                               }
                               onInspector={(object, kind) => void openInspector(object, kind)}
                               onAtc={openAtc}
+                              onChangePackage={(object) =>
+                                setChangePackageTarget({
+                                  objectType: object.type,
+                                  objectName: object.name,
+                                  currentPackage: object.packageName,
+                                })
+                              }
                               onLocalDiff={(object) => void openLocalDiff(object)}
                               onMenuOpenChange={handleMenuOpenChange}
                               onMergeFile={(change) => void mergeFile(change)}
@@ -1623,6 +1640,27 @@ export function WorktreeObjectsTab({
           ) : null}
         </div>
       </div>
+      <ChangePackageDialog
+        client={client}
+        defaultTransport={workspace.transports[0]}
+        onChanged={() => {
+          void Promise.all([
+            data.refreshPackages(),
+            data.refreshObjectChanges(),
+            data.refreshLocalList?.({ force: true }),
+            nav.refreshShellMetrics(),
+          ]);
+        }}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setChangePackageTarget(null);
+        }}
+        open={changePackageTarget !== null}
+        target={changePackageTarget}
+        transports={transports
+          .filter((tr) => tr.status === "D")
+          .map((tr) => ({ number: tr.number, text: tr.text, status: tr.status }))}
+        workspaceId={workspaceId}
+      />
     </div>
   );
 }

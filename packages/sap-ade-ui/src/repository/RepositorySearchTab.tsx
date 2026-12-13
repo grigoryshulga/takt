@@ -54,6 +54,7 @@ import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapPagination } from "../core/ui/SapPagination";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { SapTooltip } from "../core/ui/SapTooltip";
+import { ChangePackageDialog, type ChangePackageTarget } from "../worktree/ChangePackageDialog";
 import { cn } from "../core/ui/cn";
 import { copyToClipboard } from "../core/ui/fileActions";
 import {
@@ -359,6 +360,7 @@ export interface MenuActionHandlers {
   readonly openInspector: (entry: RepoEntry, viewKind: InspectorViewDocument["viewKind"]) => void;
   readonly openTable: (entry: RepoEntry) => void;
   readonly openAtc?: ((entry: RepoEntry) => void) | undefined;
+  readonly onChangePackage?: ((entry: RepoEntry) => void) | undefined;
   readonly onOpen: (entry: RepoEntry) => void;
 }
 
@@ -522,6 +524,7 @@ interface SearchResultRowProps {
   readonly onOpenInspector: (entry: RepoEntry, viewKind: InspectorViewDocument["viewKind"]) => void;
   readonly onOpenTable: (entry: RepoEntry) => void;
   readonly onOpenAtc: (entry: RepoEntry) => void;
+  readonly onChangePackage?: ((entry: RepoEntry) => void) | undefined;
   readonly onOpenDefinition: (entry: RepoEntry) => void;
 }
 
@@ -546,6 +549,7 @@ function SearchResultRow({
   onOpenInspector,
   onOpenTable,
   onOpenAtc,
+  onChangePackage,
   onOpenDefinition,
 }: SearchResultRowProps) {
   const objectType = objectTypeCode(entry.type);
@@ -723,6 +727,9 @@ function SearchResultRow({
           groups={groups}
           metadata={metadata}
           objectType={objectType}
+          onChangePackage={
+            !readOnlyOverride && onChangePackage ? () => onChangePackage(entry) : undefined
+          }
           onOpenChange={(next) => {
             if (next) onSelect(entry);
             onMenuOpenChange(next);
@@ -765,6 +772,7 @@ export interface PackageContentsViewProps {
   readonly onOpenInspector: (entry: RepoEntry, viewKind: InspectorViewDocument["viewKind"]) => void;
   readonly onOpenTable: (entry: RepoEntry) => void;
   readonly onOpenAtc?: ((entry: RepoEntry) => void) | undefined;
+  readonly onChangePackage?: ((entry: RepoEntry) => void) | undefined;
   readonly onOpenDefinition: (entry: RepoEntry) => void;
 }
 
@@ -797,6 +805,7 @@ export function PackageContentsView({
   onOpenInspector,
   onOpenTable,
   onOpenAtc,
+  onChangePackage,
   onOpenDefinition,
 }: PackageContentsViewProps) {
   const currentCrumb = state.path[state.path.length - 1];
@@ -972,6 +981,7 @@ export function PackageContentsView({
                     onOpenSource={onOpenSource}
                     onOpenTable={onOpenTable}
                     onOpenAtc={(targetEntry) => onOpenAtc?.(targetEntry)}
+                    onChangePackage={onChangePackage}
                     onSelect={onSelect}
                     pendingAction={pendingAction}
                     {...(profile ? { profile } : {})}
@@ -1049,6 +1059,7 @@ export function RepositorySearchTab({
   const [packageView, setPackageView] = useState<PackageBrowserState>(emptyPackageBrowserState);
   const [packageFilter, setPackageFilter] = useState("");
   const [packageOffset, setPackageOffset] = useState(0);
+  const [changePackageTarget, setChangePackageTarget] = useState<ChangePackageTarget | null>(null);
   const packageCacheRef = useRef(new Map<string, PackageChildrenResult>());
   const controllers = useRef(new Map<string, AbortController>());
 
@@ -1624,6 +1635,13 @@ export function RepositorySearchTab({
           onOpenSource={openSource}
           onOpenTable={openTable}
           onOpenAtc={openAtc}
+          onChangePackage={(entry) =>
+            setChangePackageTarget({
+              objectType: objectTypeCode(entry.type),
+              objectName: entry.name,
+              currentPackage: entry.packageName,
+            })
+          }
           onRefresh={() => void loadPackagePath(packageView.path, { force: true })}
           onSelect={onSelect}
           openMenuKey={openMenuKey}
@@ -1682,6 +1700,13 @@ export function RepositorySearchTab({
                       onOpenSource={openSource}
                       onOpenTable={openTable}
                       onOpenAtc={openAtc}
+                      onChangePackage={(targetEntry) =>
+                        setChangePackageTarget({
+                          objectType: objectTypeCode(targetEntry.type),
+                          objectName: targetEntry.name,
+                          currentPackage: targetEntry.packageName,
+                        })
+                      }
                       onSelect={onSelect}
                       pendingAction={pendingAction}
                       {...(profile ? { profile } : {})}
@@ -1714,6 +1739,23 @@ export function RepositorySearchTab({
           </div>
         </>
       )}
+      <ChangePackageDialog
+        client={client}
+        onChanged={() => {
+          if (packageView.path.length > 0) {
+            void loadPackagePath(packageView.path, { force: true });
+          } else if (search.query) {
+            void run(search.query);
+          }
+        }}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setChangePackageTarget(null);
+        }}
+        open={changePackageTarget !== null}
+        profileId={readProfileId ?? undefined}
+        target={changePackageTarget}
+        workspaceId={workspaceId}
+      />
     </div>
   );
 }

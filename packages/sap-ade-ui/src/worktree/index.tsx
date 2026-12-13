@@ -143,3 +143,19 @@ export function SapWorktreePane(props: SapWorktreePaneProps): ReactElement {
 
 export const SapWorktreeLane = SapWorktreePane;
 export const SapWorktreeView = SapWorktreePane;
+
+export {
+  ChangePackageDialog,
+  executePackageChange,
+  extractLockWarning,
+  extractOccupancyWarning,
+  formatPackageEnvLabel,
+  isLocalPackageName,
+  isPackageChangeWritableDev,
+  previewPackageChange,
+  resolvePackageTransportHint,
+  type ChangePackageDialogProps,
+  type ChangePackageTarget,
+  type ChangePackageTransportOption,
+  type PackageChangeOperationInput,
+} from "./ChangePackageDialog";

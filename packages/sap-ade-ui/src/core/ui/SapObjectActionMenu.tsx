@@ -1,5 +1,10 @@
 import { Popover } from "@base-ui/react/popover";
-import { MoreHorizontalIcon, ShieldCheckIcon, type LucideIcon } from "lucide-react";
+import {
+  FolderInputIcon,
+  MoreHorizontalIcon,
+  ShieldCheckIcon,
+  type LucideIcon,
+} from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { objectTypeCode } from "../models";
 import { SapBadge } from "./SapBadge";
@@ -17,6 +22,23 @@ const ATC_MENU_OBJECT_TYPES: ReadonlySet<string> = new Set([
 export function supportsAtcObjectAction(objectType: string | undefined): boolean {
   if (!objectType) return false;
   return ATC_MENU_OBJECT_TYPES.has(objectTypeCode(objectType));
+}
+
+const UNSUPPORTED_CHANGE_PACKAGE_OBJECT_TYPES: ReadonlySet<string> = new Set([
+  "DEVC",
+  "FUNC",
+  "FUNCTION",
+  "FILE",
+  "TRKORR",
+]);
+
+export function supportsChangePackageObjectAction(objectType: string | undefined): boolean {
+  if (!objectType) return false;
+  const raw = objectType.trim().toUpperCase();
+  if (!raw || UNSUPPORTED_CHANGE_PACKAGE_OBJECT_TYPES.has(raw)) return false;
+  const code = objectTypeCode(raw).trim().toUpperCase();
+  if (!code || UNSUPPORTED_CHANGE_PACKAGE_OBJECT_TYPES.has(code)) return false;
+  return true;
 }
 
 export interface SapObjectActionItem {
@@ -53,40 +75,24 @@ export interface SapObjectActionMenuProps {
   readonly open?: boolean | undefined;
   readonly onOpenChange?: ((open: boolean) => void) | undefined;
   readonly onRunAtc?: (() => void) | undefined;
+  readonly onChangePackage?: (() => void) | undefined;
   readonly className?: string | undefined;
 }
 
-export function SapObjectActionMenu({
-  title,
-  objectType,
-  subtitle,
-  groups,
-  metadata,
-  footerSlot,
-  triggerLabel,
-  disabled = false,
-  open,
-  onOpenChange,
-  onRunAtc,
-  className,
-}: SapObjectActionMenuProps) {
-  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
-  const isControlled = open !== undefined;
-  const isOpen = isControlled ? open : uncontrolledOpen;
-
-  const setOpen = (nextOpen: boolean) => {
-    if (!isControlled) {
-      setUncontrolledOpen(nextOpen);
-    }
-    onOpenChange?.(nextOpen);
-  };
-
+export function resolveSapObjectActionGroups(params: {
+  readonly groups: readonly SapObjectActionGroup[];
+  readonly objectType?: string | undefined;
+  readonly disabled?: boolean | undefined;
+  readonly onRunAtc?: (() => void) | undefined;
+  readonly onChangePackage?: (() => void) | undefined;
+}): readonly SapObjectActionGroup[] {
+  const { groups, objectType, disabled = false, onRunAtc, onChangePackage } = params;
   const hasExistingAtcItem = groups.some((group) =>
     group.items.some((item) => item.id === "atc-check" || item.id === "atc"),
   );
   const canShowAtcItem =
     Boolean(onRunAtc) && !hasExistingAtcItem && supportsAtcObjectAction(objectType);
-  const effectiveGroups: readonly SapObjectActionGroup[] = canShowAtcItem
+  const groupsWithAtc: readonly SapObjectActionGroup[] = canShowAtcItem
     ? (() => {
         const atcItem: SapObjectActionItem = {
           id: "atc-check",
@@ -104,6 +110,67 @@ export function SapObjectActionMenu({
         return [...groups, { id: "quality", label: "Проверки", items: [atcItem] }];
       })()
     : groups;
+
+  const hasExistingChangePackageItem = groupsWithAtc.some((group) =>
+    group.items.some((item) => item.id === "change-package"),
+  );
+  const canShowChangePackageItem =
+    Boolean(onChangePackage) &&
+    !hasExistingChangePackageItem &&
+    supportsChangePackageObjectAction(objectType);
+  return canShowChangePackageItem
+    ? (() => {
+        const changePackageItem: SapObjectActionItem = {
+          id: "change-package",
+          label: "Сменить пакет",
+          icon: FolderInputIcon,
+          disabled,
+          onSelect: () => onChangePackage?.(),
+        };
+        const packageIndex = groupsWithAtc.findIndex((group) => group.id === "package");
+        if (packageIndex >= 0) {
+          return groupsWithAtc.map((group, idx) =>
+            idx === packageIndex ? { ...group, items: [...group.items, changePackageItem] } : group,
+          );
+        }
+        return [...groupsWithAtc, { id: "package", label: "Пакет", items: [changePackageItem] }];
+      })()
+    : groupsWithAtc;
+}
+
+export function SapObjectActionMenu({
+  title,
+  objectType,
+  subtitle,
+  groups,
+  metadata,
+  footerSlot,
+  triggerLabel,
+  disabled = false,
+  open,
+  onOpenChange,
+  onRunAtc,
+  onChangePackage,
+  className,
+}: SapObjectActionMenuProps) {
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const isControlled = open !== undefined;
+  const isOpen = isControlled ? open : uncontrolledOpen;
+
+  const setOpen = (nextOpen: boolean) => {
+    if (!isControlled) {
+      setUncontrolledOpen(nextOpen);
+    }
+    onOpenChange?.(nextOpen);
+  };
+
+  const effectiveGroups = resolveSapObjectActionGroups({
+    groups,
+    objectType,
+    disabled,
+    onRunAtc,
+    onChangePackage,
+  });
 
   const visibleGroups = effectiveGroups.filter((group) => group.items.length > 0);
   const visibleMetadata = metadata?.filter((entry) => entry.value.trim().length > 0) ?? [];
