@@ -1394,6 +1394,10 @@ export function buildThreadShells(statusOverrides = {}) {
       interactionMode: "default",
       branch: "feat/lt-4821-order-validation",
       worktreePath: WORKTREE_ORDER_PATH,
+      group: {
+        id: "sap-ade_jira_LT-4821",
+        name: "LT-4821 · Валидация позиций заказа",
+      },
       issues: [
         {
           tracker: "jira",
@@ -1500,6 +1504,10 @@ export function buildThreadShells(statusOverrides = {}) {
       interactionMode: "default",
       branch: "fix/lt-4821-zerodivide",
       worktreePath: WORKTREE_ORDER_PATH,
+      group: {
+        id: "sap-ade_jira_LT-4821",
+        name: "LT-4821 · Валидация позиций заказа",
+      },
       lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: THREAD_IDS.st22 },
       forkedFrom: null,
       activeProviderThreadId: "prov-thread-st22",
@@ -1831,6 +1839,7 @@ export function buildThreadProjection(threadId = THREAD_IDS.main, options = {}) 
       interactionMode: shell.interactionMode,
       branch: shell.branch,
       worktreePath: shell.worktreePath,
+      ...(shell.group === undefined ? {} : { group: shell.group }),
       issues: shell.issues,
       activeProviderThreadId: shell.activeProviderThreadId,
       lineage: shell.lineage,

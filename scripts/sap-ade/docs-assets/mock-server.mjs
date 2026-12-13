@@ -86,6 +86,7 @@ function buildEnvironmentDescriptor() {
       agentFeedback: false,
       issueLinkedThreads: true,
       issueTrackerAccounts: true,
+      threadGroups: true,
     },
   };
 }
@@ -119,6 +120,7 @@ function buildCompactServerConfig() {
     },
     sparseSettings: {
       defaultModelSelection: { instanceId: "claudeAgent", model: "claude-sonnet-4-6" },
+      threadGroupsEnabled: true,
       providerInstances: {
         claudeAgent: { driver: "claudeAgent", enabled: true },
         codex: { driver: "codex", enabled: true },
@@ -287,13 +289,32 @@ export async function startDocsMockServer({ webDistDir }) {
         return {
           ok: true,
           data: {
-            bindings: {
-              [WORKTREE_ORDER_PATH]: {
-                workspaceId: WORKSPACE_ID,
-                profile: SAP_PROFILE,
-                transports: [SYNTHETIC_ENTITIES.transport],
-                pendingApprovals: state.approved ? 0 : 1,
-              },
+            [WORKTREE_ORDER_PATH]: {
+              workspaceId: WORKSPACE_ID,
+              worktreePath: WORKTREE_ORDER_PATH,
+              profileId: PROFILE_ID,
+              profileLabel: "DEV/100",
+              systemId: "DEV",
+              client: "100",
+              environmentTone: "dev",
+              readOnly: false,
+              transports: [
+                {
+                  trkorr: SYNTHETIC_ENTITIES.transport,
+                  status: "D",
+                  description: "LT-4821 · Валидация позиций заказа",
+                  objectCount: 3,
+                  isPrimary: true,
+                },
+              ],
+              pendingApprovals: state.approved ? 0 : 1,
+              collisionCount: 0,
+              collisionTargets: [],
+              lockCount: 2,
+              heldLocks: [
+                `CLAS ${SYNTHETIC_ENTITIES.className}`,
+                `INTF ${SYNTHETIC_ENTITIES.interfaceName}`,
+              ],
             },
           },
         };
