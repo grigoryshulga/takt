@@ -659,4 +659,250 @@ describe("createSapTransportTrackerBridge", () => {
     expect(calls.map((c) => c.method)).toContain("sap.transports.search");
     expect(calls.map((c) => c.method)).toContain("sap.transports.inspect");
   });
+
+  it("deduplicates typeless and duplicate E071 objects in parseDetail and forwards owner + query filtering", async () => {
+    const dir = makeTempDir();
+    const projectSettings = createSapAdeProjectSettingsStore({
+      filePath: NodePath.join(dir, "project-settings.json"),
+    });
+    const searchCalls: Array<Record<string, unknown>> = [];
+
+    const bridge = createSapTransportTrackerBridge({
+      goHost: {
+        rpcManifest: [
+          { method: "sap.transports.trackerScopes", access: "read-only" },
+          { method: "sap.transports.search", access: "read-only" },
+          { method: "sap.transports.inspect", access: "read-only" },
+        ],
+        settingsGetAll: async () => ({}),
+        rpcCall: async (method, params) => {
+          const p = (params ?? {}) as Record<string, unknown>;
+          if (method === "sap.transports.trackerScopes") {
+            return {
+              ok: true,
+              data: {
+                configured: true,
+                scopes: [
+                  {
+                    scope: "erp-dev",
+                    profileId: "prof-dev",
+                    system: "D01",
+                    client: "100",
+                    label: "ERP DEV",
+                    user: "DEVUSER",
+                    env: "DEV",
+                    writable: true,
+                  },
+                ],
+              },
+            };
+          }
+          if (method === "sap.transports.search") {
+            searchCalls.push(p);
+            return {
+              ok: true,
+              data: {
+                viewer: "DEVUSER",
+                items: [
+                  {
+                    key: "D01K900100",
+                    title: "Demo order calculation",
+                    statusCode: "D",
+                    requestType: "K",
+                    owner: "OTHERUSER",
+                    targetSystem: "TEST",
+                    updatedAt: "2026-10-12T10:00:00Z",
+                    createdAt: "2026-10-10T08:00:00Z",
+                  },
+                ],
+                nextCursor: null,
+              },
+            };
+          }
+          if (method === "sap.transports.inspect") {
+            return {
+              ok: true,
+              data: {
+                viewer: "DEVUSER",
+                writable: true,
+                trkorr: "D01K900100",
+                description: "Demo order calculation",
+                statusCode: "D",
+                requestType: "K",
+                owner: "DEVUSER",
+                targetSystem: "TEST",
+                updatedAt: "2026-10-12T10:00:00Z",
+                createdAt: "2026-10-10T08:00:00Z",
+                tasks: [],
+                objects: [
+                  {
+                    pgmid: "R3TR",
+                    object: "-",
+                    objName: "ZCL_DEMO_ORDER",
+                    description: "Order service",
+                    navigable: false,
+                  },
+                  {
+                    pgmid: "R3TR",
+                    object: "",
+                    objName: "ZCL_DEMO_REPO",
+                    navigable: false,
+                  },
+                  {
+                    pgmid: "R3TR",
+                    objectType: "CLAS",
+                    objectName: "ZCL_DEMO_ORDER",
+                    taskTrkorr: "D01K900101",
+                    sapUri: "sap://object/CLAS/ZCL_DEMO_ORDER",
+                    navigable: true,
+                    lockFlag: true,
+                  },
+                  {
+                    pgmid: "R3TR",
+                    objectType: "CLAS",
+                    objectName: "ZCL_DEMO_ORDER",
+                    navigable: false,
+                  },
+                  {
+                    pgmid: "R3TR",
+                    objectType: "CLAS",
+                    objectName: "ZCL_DEMO_REPO",
+                    taskTrkorr: "D01K900101",
+                    sapUri: "sap://object/CLAS/ZCL_DEMO_REPO",
+                    navigable: true,
+                  },
+                ],
+              },
+            };
+          }
+          return { ok: false, code: "not_found", error: `Unknown RPC: ${method}` };
+        },
+      },
+      projectSettings,
+      workspace: stubWorkspace([]),
+      host: stubHost(),
+      getRoleProfile: () => "full",
+      publish: () => undefined,
+    });
+
+    await bridge.listTransports({
+      scope: "erp-dev",
+      state: "open",
+      involvement: "all",
+      owner: "OTHERUSER",
+      query: "demo",
+      sort: "updated",
+      limit: 20,
+    });
+    expect(searchCalls[0]).toMatchObject({
+      scope: "erp-dev",
+      owner: "OTHERUSER",
+      query: "demo",
+    });
+
+    const detail = await bridge.getTransport({ scope: "erp-dev", key: "D01K900100" });
+    expect(detail?.objects).toEqual([
+      {
+        pgmid: "R3TR",
+        object: "CLAS",
+        objName: "ZCL_DEMO_ORDER",
+        description: "Order service",
+        lockFlag: true,
+        sapUri: "sap://object/CLAS/ZCL_DEMO_ORDER",
+        taskTrkorr: "D01K900101",
+        navigable: true,
+      },
+      {
+        pgmid: "R3TR",
+        object: "CLAS",
+        objName: "ZCL_DEMO_REPO",
+        sapUri: "sap://object/CLAS/ZCL_DEMO_REPO",
+        taskTrkorr: "D01K900101",
+        navigable: true,
+      },
+    ]);
+  });
+
+  it("filters by owner and matches item.owner in query on sap.transportOptions fallback", async () => {
+    const dir = makeTempDir();
+    const projectSettings = createSapAdeProjectSettingsStore({
+      filePath: NodePath.join(dir, "project-settings.json"),
+    });
+    const bridge = createSapTransportTrackerBridge({
+      goHost: {
+        rpcManifest: [
+          { method: "sap.settings", access: "read-only" },
+          { method: "sap.transportOptions", access: "read-only" },
+        ],
+        settingsGetAll: async () => ({}),
+        rpcCall: async (method) => {
+          if (method === "sap.settings") {
+            return {
+              ok: true,
+              data: {
+                profiles: [
+                  {
+                    id: "prof-dev",
+                    system: "erp-dev",
+                    client: "100",
+                    label: "ERP DEV",
+                    user: "DEVUSER",
+                  },
+                ],
+              },
+            };
+          }
+          if (method === "sap.transportOptions") {
+            return {
+              ok: true,
+              data: {
+                transports: [
+                  {
+                    number: "D01K900100",
+                    text: "Order service update",
+                    status: "D",
+                    owner: "DEVUSER",
+                    updatedAt: "2026-10-12T10:00:00Z",
+                  },
+                  {
+                    number: "D01K900200",
+                    text: "Delivery print layout",
+                    status: "D",
+                    owner: "OTHERUSER",
+                    updatedAt: "2026-10-11T10:00:00Z",
+                  },
+                ],
+              },
+            };
+          }
+          return { ok: false, code: "not_found", error: `Unknown RPC: ${method}` };
+        },
+      },
+      projectSettings,
+      workspace: stubWorkspace([]),
+      host: stubHost(),
+      getRoleProfile: () => "full",
+      publish: () => undefined,
+    });
+
+    const byOwnerQuery = await bridge.listTransports({
+      scope: "erp-dev",
+      state: "open",
+      involvement: "all",
+      query: "otheruser",
+      sort: "updated",
+      limit: 20,
+    });
+    expect(byOwnerQuery.items.map((item) => item.key)).toEqual(["D01K900200"]);
+
+    const byExplicitOwner = await bridge.listTransports({
+      scope: "erp-dev",
+      state: "open",
+      involvement: "all",
+      owner: "OTHERUSER",
+      sort: "updated",
+      limit: 20,
+    });
+    expect(byExplicitOwner.items.map((item) => item.key)).toEqual(["D01K900200"]);
+  });
 });

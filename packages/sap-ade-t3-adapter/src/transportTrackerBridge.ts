@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 import type { RpcCaller, SapAdeMcpRoleProfile } from "@sap-ade/core/ports";
 import type { ThreadId } from "@t3tools/contracts";
 import {
+  deduplicateSapTransportObjects,
   normalizeSapTransportKey,
   normalizeSapTransportScope,
   type SapTransportCreateInput,
@@ -284,9 +285,11 @@ const parseTaskRecord = (raw: unknown): SapTransportTaskRecord | null => {
   const number = normalizeSapTransportKey(str(raw.number) || str(raw.trkorr));
   if (number.length === 0) return null;
   const objects = Array.isArray(raw.objects)
-    ? raw.objects
-        .map(parseObjectRecord)
-        .filter((entry): entry is SapTransportObjectRecord => entry !== null)
+    ? deduplicateSapTransportObjects(
+        raw.objects
+          .map(parseObjectRecord)
+          .filter((entry): entry is SapTransportObjectRecord => entry !== null),
+      )
     : undefined;
   return {
     number,
@@ -319,9 +322,11 @@ const parseDetail = (
         .filter((entry): entry is SapTransportTaskRecord => entry !== null)
     : [];
   const objects = Array.isArray(raw.objects)
-    ? raw.objects
-        .map(parseObjectRecord)
-        .filter((entry): entry is SapTransportObjectRecord => entry !== null)
+    ? deduplicateSapTransportObjects(
+        raw.objects
+          .map(parseObjectRecord)
+          .filter((entry): entry is SapTransportObjectRecord => entry !== null),
+      )
     : [];
   const route = parseRoute(raw.route);
   return {
@@ -526,12 +531,14 @@ export function createSapTransportTrackerBridge(
     const searchStatus =
       input.state === "open" ? "modifiable" : input.state === "closed" ? "released" : "all";
     const includeCopyTransports = queryRequestsCopyTransports(input.query);
+    const explicitOwner = input.owner?.trim() || undefined;
+    const searchOwner = input.involvement !== "all" && input.viewer ? input.viewer : explicitOwner;
     const searchResponse = await deps.goHost.rpcCall(
       "sap.transports.search",
       {
         scope,
         status: searchStatus,
-        ...(input.involvement !== "all" && input.viewer ? { owner: input.viewer } : {}),
+        ...(searchOwner ? { owner: searchOwner } : {}),
         ...(input.query === undefined ? {} : { query: input.query }),
         ...(includeCopyTransports ? { includeCopyTransports: true } : {}),
         limit: input.limit,
@@ -650,12 +657,17 @@ export function createSapTransportTrackerBridge(
         items = items.filter(
           (item) => item.owner.length === 0 || item.owner.toLowerCase() === wanted,
         );
+      } else if (explicitOwner !== undefined) {
+        const wanted = explicitOwner.toLowerCase();
+        items = items.filter((item) => item.owner.toLowerCase() === wanted);
       }
       if (input.query !== undefined && input.query.trim().length > 0) {
         const needle = input.query.trim().toLowerCase();
         items = items.filter(
           (item) =>
-            item.key.toLowerCase().includes(needle) || item.title.toLowerCase().includes(needle),
+            item.key.toLowerCase().includes(needle) ||
+            item.title.toLowerCase().includes(needle) ||
+            item.owner.toLowerCase().includes(needle),
         );
       }
       const sortField = input.sort === "created" ? "createdAt" : "updatedAt";

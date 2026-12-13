@@ -90,7 +90,7 @@ export function SapObjectActionMenu({
     ? (() => {
         const atcItem: SapObjectActionItem = {
           id: "atc-check",
-          label: "Проверить АТС",
+          label: "Проверить ATC",
           icon: ShieldCheckIcon,
           disabled,
           onSelect: () => onRunAtc?.(),

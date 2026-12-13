@@ -238,7 +238,6 @@ describe("SapTransportIssueTracker", () => {
         state: "all",
         involvement: "assigned",
         viewer: "GSHULGA",
-        query: "Pricing",
         sort: "updated",
         limit: 25,
       });
@@ -248,7 +247,6 @@ describe("SapTransportIssueTracker", () => {
         state: "all",
         involvement: "assigned",
         viewer: "GSHULGA",
-        query: "Pricing",
         sort: "updated",
         limit: 25,
       });
@@ -459,7 +457,7 @@ describe("SapTransportIssueTracker", () => {
           sort: "updated",
           limit: 25,
         });
-        expect(byTaskQuery.items.map((item) => item.key)).toEqual(["RD0K9A4WTT", "RD0K9A4WUU"]);
+        expect(byTaskQuery.items.map((item) => item.key)).toEqual(["RD0K9A4WTT"]);
 
         const byWordQuery = yield* api.listIssues({
           cwd: "/repo",
@@ -471,7 +469,7 @@ describe("SapTransportIssueTracker", () => {
           sort: "updated",
           limit: 25,
         });
-        expect(byWordQuery.items.map((item) => item.key)).toEqual(["RD0K9A4WTT", "RD0K9A4WUU"]);
+        expect(byWordQuery.items.map((item) => item.key)).toEqual(["RD0K9A4WTT"]);
 
         const byCopyQuery = yield* api.listIssues({
           cwd: "/repo",
@@ -487,8 +485,6 @@ describe("SapTransportIssueTracker", () => {
           "RD0K9A4XOY",
           "RD0K9A4XO1",
           "RD0K9A4XO2",
-          "RD0K9A4WTT",
-          "RD0K9A4WUU",
         ]);
         expect(byCopyQuery.items[0]?.labels.map((label) => label.name)).toEqual([
           "Transport of Copies",
@@ -505,11 +501,7 @@ describe("SapTransportIssueTracker", () => {
           sort: "updated",
           limit: 25,
         });
-        expect(byExactKeyQuery.items.map((item) => item.key)).toEqual([
-          "RD0K9A4XOY",
-          "RD0K9A4WTT",
-          "RD0K9A4WUU",
-        ]);
+        expect(byExactKeyQuery.items.map((item) => item.key)).toEqual(["RD0K9A4XOY"]);
         expect(byExactKeyQuery.items[0]?.labels.map((label) => label.name)).toEqual([
           "Transport of Copies",
           "erp-dev-100",
@@ -967,6 +959,172 @@ describe("SapTransportIssueTracker", () => {
         expect(issue.body).toContain("Маршрут: `DEV -> TEST -> PROD`");
         expect(issue.body).toContain("| PROD | `P01` | Pending (STMS в PROD отключён) | - | - |");
         expect(issue.body).not.toContain("QAS");
+      }),
+  );
+
+  it.effect(
+    "deduplicates typeless E071 rows in markdown and defensively filters listIssues by query and assignee",
+    () =>
+      Effect.gen(function* () {
+        const receivedInputs: Array<SapTransportListInput> = [];
+        registerActiveSapTransportTrackerBridge(
+          makeFakeBridge({
+            listTransports: async (input) => {
+              receivedInputs.push(input);
+              return {
+                viewer: "DEVUSER",
+                items: [
+                  {
+                    key: "D01K900100",
+                    title: "Demo order pricing",
+                    status: "D",
+                    requestType: "K",
+                    requestTypeLabel: "Workbench",
+                    owner: "DEVUSER",
+                    targetSystem: "TEST",
+                    createdAt: "2026-10-10T08:00:00Z",
+                    updatedAt: "2026-10-12T10:00:00Z",
+                    taskCount: 1,
+                    objectCount: 2,
+                  },
+                  {
+                    key: "D01K900200",
+                    title: "Warehouse picking report",
+                    status: "D",
+                    requestType: "K",
+                    requestTypeLabel: "Workbench",
+                    owner: "OTHERUSER",
+                    targetSystem: "TEST",
+                    createdAt: "2026-10-09T08:00:00Z",
+                    updatedAt: "2026-10-11T10:00:00Z",
+                    taskCount: 1,
+                    objectCount: 1,
+                  },
+                ],
+                nextCursor: null,
+              };
+            },
+            getTransport: async () => ({
+              viewer: "DEVUSER",
+              writable: true,
+              key: "D01K900100",
+              title: "Demo order pricing",
+              status: "D",
+              requestType: "K",
+              requestTypeLabel: "Workbench",
+              owner: "DEVUSER",
+              targetSystem: "TEST",
+              createdAt: "2026-10-10T08:00:00Z",
+              updatedAt: "2026-10-12T10:00:00Z",
+              tasks: [
+                {
+                  number: "D01K900101",
+                  owner: "DEVUSER",
+                  status: "D",
+                  description: "Main task",
+                  objectCount: 2,
+                },
+              ],
+              objects: [
+                {
+                  pgmid: "R3TR",
+                  object: "-",
+                  objName: "ZCL_DEMO_ORDER",
+                  navigable: false,
+                },
+                {
+                  pgmid: "R3TR",
+                  object: "",
+                  objName: "ZCL_DEMO_REPO",
+                  navigable: false,
+                },
+                {
+                  pgmid: "R3TR",
+                  object: "CLAS",
+                  objName: "ZCL_DEMO_ORDER",
+                  taskTrkorr: "D01K900101",
+                  sapUri: "sap://object/CLAS/ZCL_DEMO_ORDER",
+                  navigable: true,
+                },
+                {
+                  pgmid: "R3TR",
+                  object: "CLAS",
+                  objName: "ZCL_DEMO_REPO",
+                  taskTrkorr: "D01K900101",
+                  sapUri: "sap://object/CLAS/ZCL_DEMO_REPO",
+                  navigable: true,
+                },
+              ],
+              importHistory: null,
+            }),
+          }),
+        );
+        const api = yield* make;
+
+        const byOwnerQuery = yield* api.listIssues({
+          cwd: "/repo",
+          host: SAP_TRANSPORT_TRACKER_HOST,
+          scope: "erp-dev",
+          state: "open",
+          involvement: "all",
+          query: "otheruser",
+          sort: "updated",
+          limit: 20,
+        });
+        expect(byOwnerQuery.items.map((item) => item.key)).toEqual(["D01K900200"]);
+
+        const byKeyQuery = yield* api.listIssues({
+          cwd: "/repo",
+          host: SAP_TRANSPORT_TRACKER_HOST,
+          scope: "erp-dev",
+          state: "open",
+          involvement: "all",
+          query: "d01k900100",
+          sort: "updated",
+          limit: 20,
+        });
+        expect(byKeyQuery.items.map((item) => item.key)).toEqual(["D01K900100"]);
+
+        const byTitleQuery = yield* api.listIssues({
+          cwd: "/repo",
+          host: SAP_TRANSPORT_TRACKER_HOST,
+          scope: "erp-dev",
+          state: "open",
+          involvement: "all",
+          query: "picking",
+          sort: "updated",
+          limit: 20,
+        });
+        expect(byTitleQuery.items.map((item) => item.key)).toEqual(["D01K900200"]);
+
+        const byAssignee = yield* api.listIssues({
+          cwd: "/repo",
+          host: SAP_TRANSPORT_TRACKER_HOST,
+          scope: "erp-dev",
+          state: "open",
+          involvement: "all",
+          assignee: "OTHERUSER",
+          sort: "updated",
+          limit: 20,
+        });
+        expect(receivedInputs.at(-1)?.owner).toBe("OTHERUSER");
+        expect(byAssignee.items.map((item) => item.key)).toEqual(["D01K900200"]);
+
+        const issue = yield* api.getIssue({
+          cwd: "/repo",
+          host: SAP_TRANSPORT_TRACKER_HOST,
+          scope: "erp-dev",
+          key: "D01K900100",
+        });
+        const orderMatches = issue.body.match(/ZCL_DEMO_ORDER/gu) ?? [];
+        const repoMatches = issue.body.match(/ZCL_DEMO_REPO/gu) ?? [];
+        // Each object appears once in name column and once in sap:// link
+        expect(orderMatches).toHaveLength(2);
+        expect(repoMatches).toHaveLength(2);
+        expect(issue.body).not.toContain("| `-` | `ZCL_DEMO_ORDER`");
+        expect(issue.body).toContain(
+          "| `CLAS` | `ZCL_DEMO_ORDER` | `D01K900101` | - | [Открыть](sap://object/CLAS/ZCL_DEMO_ORDER) |",
+        );
       }),
   );
 });

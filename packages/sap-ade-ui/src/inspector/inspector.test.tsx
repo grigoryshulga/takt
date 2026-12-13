@@ -1230,9 +1230,11 @@ describe("inspector lane", () => {
       />,
     );
     expect(intfHtml).toContain("У метода интерфейса нет тела реализации.");
-    expect(intfHtml).toContain("w-[34%]");
-    expect(intfHtml).toContain("min-w-[290px]");
-    expect(intfHtml).toContain("max-w-[460px]");
+    expect(intfHtml).toContain("@container");
+    expect(intfHtml).toContain("flex-col gap-3 @[680px]:flex-row");
+    expect(intfHtml).toContain("@[680px]:w-[34%]");
+    expect(intfHtml).toContain("@[680px]:min-w-[260px]");
+    expect(intfHtml).toContain("@[680px]:max-w-[420px]");
     expect(intfHtml).not.toContain("w-[44%]");
 
     const code = "METHOD save.\n  rv_ok = abap_true.\nENDMETHOD.";

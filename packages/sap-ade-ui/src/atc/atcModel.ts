@@ -7,13 +7,15 @@ import {
   type SapLandscapeEnv,
   type SapProfileLike,
 } from "../core/sapAgentBridge";
-import { SapRpcError } from "../core/sapApiClient";
+import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import type {
+  SapAtcCheckRequest,
   SapAtcCheckResult,
   SapAtcFinding,
   SapAtcGateMode,
   SapAtcPriority,
   SapAtcScope,
+  SapAtcScopeKind,
   SapAtcSummary,
   SapAtcVariant,
   SapAtcVariantsResult,
@@ -493,6 +495,80 @@ export function extractBatchAtcGateResult(plan: Plan): BatchAtcGateSnapshot | nu
     };
   }
   return null;
+}
+
+export interface BuildAtcCheckRpcPayloadInput {
+  readonly workspaceId: string;
+  readonly scopeKind: SapAtcScopeKind;
+  readonly objectType?: string | undefined;
+  readonly objectName?: string | undefined;
+  readonly packageName?: string | undefined;
+  readonly trkorr?: string | undefined;
+  readonly checkVariant?: string | undefined;
+  readonly profileId?: string | undefined;
+}
+
+export function buildAtcCheckRpcPayload(input: BuildAtcCheckRpcPayloadInput): SapAtcCheckRequest {
+  const workspaceId = cleanString(input.workspaceId);
+  const profileId = cleanString(input.profileId);
+  const checkVariant = cleanString(input.checkVariant);
+
+  const base: {
+    workspaceId: string;
+    profileId?: string;
+    checkVariant?: string;
+    trkorr?: string;
+    package?: string;
+    objectType?: string;
+    objectName?: string;
+  } = {
+    workspaceId,
+    ...(profileId ? { profileId } : {}),
+    ...(checkVariant ? { checkVariant } : {}),
+  };
+
+  if (input.scopeKind === "transport") {
+    const trkorr = cleanString(input.trkorr).toUpperCase();
+    if (trkorr) base.trkorr = trkorr;
+    return base;
+  }
+
+  if (input.scopeKind === "package") {
+    const pkg = cleanString(input.packageName).toUpperCase();
+    if (pkg) base.package = pkg;
+    return base;
+  }
+
+  const rawObjectType = cleanString(input.objectType);
+  const objectType = rawObjectType ? objectTypeCode(rawObjectType) : "";
+  const objectName = cleanString(input.objectName).toUpperCase();
+  if (objectType) base.objectType = objectType;
+  if (objectName) base.objectName = objectName;
+  return base;
+}
+
+export async function requestAtcCheck(
+  client: Pick<SapApiClient, "request">,
+  input: BuildAtcCheckRpcPayloadInput,
+  options?: { readonly signal?: AbortSignal | undefined; readonly timeoutMs?: number | undefined },
+): Promise<SapAtcCheckResult> {
+  const payload = buildAtcCheckRpcPayload(input);
+  const raw = await client.request("sap.atc.check", payload, {
+    ...(options?.signal ? { signal: options.signal } : {}),
+    timeoutMs: options?.timeoutMs ?? 120_000,
+    caller: { surface: "panel", contributionId: "sap", workspaceId: payload.workspaceId ?? "" },
+  });
+  const fallbackScope: SapAtcScope =
+    input.scopeKind === "transport"
+      ? { kind: "transport", ...(payload.trkorr ? { trkorr: payload.trkorr } : {}) }
+      : input.scopeKind === "package"
+        ? { kind: "package", ...(payload.package ? { package: payload.package } : {}) }
+        : {
+            kind: "object",
+            ...(payload.objectType ? { objectType: payload.objectType } : {}),
+            ...(payload.objectName ? { objectName: payload.objectName } : {}),
+          };
+  return normalizeAtcCheckResult(raw, fallbackScope);
 }
 
 export function openAtcView(

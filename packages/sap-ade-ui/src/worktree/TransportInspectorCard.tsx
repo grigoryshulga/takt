@@ -105,8 +105,97 @@ function isReleased(status: string | undefined): boolean {
   return upper === "R" || upper === "RELEASED" || upper === "O";
 }
 
+function isBlankInspectorObjectType(raw: string | undefined): boolean {
+  const trimmed = (raw ?? "").trim();
+  return trimmed.length === 0 || trimmed === "-";
+}
+
+function inspectorObjectRichness(obj: TransportInspectorObjectView): number {
+  let score = 0;
+  if (!isBlankInspectorObjectType(obj.objectType)) score += 8;
+  if (obj.taskTrkorr.length > 0) score += 4;
+  if (obj.navigable) score += 2;
+  if (obj.sapUri.length > 0) score += 1;
+  if (obj.description.length > 0) score += 1;
+  if (obj.lockFlag) score += 1;
+  return score;
+}
+
+function mergeInspectorObjects(
+  primary: TransportInspectorObjectView,
+  secondary: TransportInspectorObjectView,
+): TransportInspectorObjectView {
+  return {
+    pgmid: primary.pgmid || secondary.pgmid || "R3TR",
+    objectType: !isBlankInspectorObjectType(primary.objectType)
+      ? primary.objectType
+      : !isBlankInspectorObjectType(secondary.objectType)
+        ? secondary.objectType
+        : "-",
+    objectName: primary.objectName || secondary.objectName,
+    lockFlag: primary.lockFlag || secondary.lockFlag,
+    sapUri: primary.sapUri || secondary.sapUri,
+    taskTrkorr: primary.taskTrkorr || secondary.taskTrkorr,
+    description: primary.description || secondary.description,
+    navigable: primary.navigable || secondary.navigable,
+    ...(primary.packageName !== undefined || secondary.packageName !== undefined
+      ? { packageName: primary.packageName ?? secondary.packageName }
+      : {}),
+    ...(primary.comparable !== undefined || secondary.comparable !== undefined
+      ? { comparable: primary.comparable ?? secondary.comparable }
+      : {}),
+  };
+}
+
+function deduplicateInspectorObjects(
+  objects: readonly TransportInspectorObjectView[],
+): readonly TransportInspectorObjectView[] {
+  if (objects.length <= 1) return objects;
+
+  const typedNames = new Set<string>();
+  for (const obj of objects) {
+    const nameKey = obj.objectName.trim().toUpperCase();
+    if (nameKey && !isBlankInspectorObjectType(obj.objectType)) {
+      typedNames.add(nameKey);
+    }
+  }
+
+  const typelessFallbackByName = new Map<string, TransportInspectorObjectView>();
+  const deduped = new Map<string, TransportInspectorObjectView>();
+
+  for (const obj of objects) {
+    const nameKey = obj.objectName.trim().toUpperCase();
+    const blankType = isBlankInspectorObjectType(obj.objectType);
+    if (blankType && nameKey && typedNames.has(nameKey)) {
+      const prev = typelessFallbackByName.get(nameKey);
+      typelessFallbackByName.set(nameKey, prev ? mergeInspectorObjects(prev, obj) : obj);
+      continue;
+    }
+    const typeKey = blankType ? "-" : objectTypeCode(obj.objectType);
+    const key = `${typeKey}\0${nameKey}`;
+    const existing = deduped.get(key);
+    if (!existing) {
+      deduped.set(key, obj);
+      continue;
+    }
+    deduped.set(
+      key,
+      inspectorObjectRichness(obj) > inspectorObjectRichness(existing)
+        ? mergeInspectorObjects(obj, existing)
+        : mergeInspectorObjects(existing, obj),
+    );
+  }
+
+  return [...deduped.values()].map((obj) => {
+    const nameKey = obj.objectName.trim().toUpperCase();
+    const fallback = typelessFallbackByName.get(nameKey);
+    return fallback ? mergeInspectorObjects(obj, fallback) : obj;
+  });
+}
+
 function normalizeInspectObject(raw: SapTransportsInspectObject): TransportInspectorObjectView {
-  const objectType = objectTypeCode(raw.objectType || "CLAS");
+  const rawType = (raw.objectType ?? "").trim();
+  const objectType = isBlankInspectorObjectType(rawType) ? "-" : objectTypeCode(rawType);
   return {
     pgmid: (raw.pgmid || "R3TR").trim().toUpperCase(),
     objectType,
@@ -120,7 +209,8 @@ function normalizeInspectObject(raw: SapTransportsInspectObject): TransportInspe
 }
 
 function normalizeFallbackObject(raw: SapTransportObject): TransportInspectorObjectView {
-  const objectType = objectTypeCode(raw.type || "CLAS");
+  const rawType = (raw.type ?? "").trim();
+  const objectType = isBlankInspectorObjectType(rawType) ? "-" : objectTypeCode(rawType);
   return {
     pgmid: "R3TR",
     objectType,
@@ -149,7 +239,7 @@ export function buildInspectorTaskViews(input: {
   ) {
     return input.inspectData.tasks.map((task: SapTransportsInspectTask) => {
       const taskObjects = Array.isArray(task.objects)
-        ? task.objects.map(normalizeInspectObject)
+        ? deduplicateInspectorObjects(task.objects.map(normalizeInspectObject))
         : input.objects.filter((obj) => obj.taskTrkorr === task.trkorr.trim().toUpperCase());
       const released = isReleased(task.statusCode || task.status);
       const owner = task.owner.trim().toUpperCase();
@@ -268,10 +358,11 @@ export function TransportInspectorCard({
   const effectiveIsOwn = inspectData ? inspectData.isOwn : isOwn;
   const effectiveRoute = inspectData?.route?.length ? inspectData.route : route;
 
-  const allObjects: readonly TransportInspectorObjectView[] =
+  const allObjects: readonly TransportInspectorObjectView[] = deduplicateInspectorObjects(
     inspectData && Array.isArray(inspectData.objects) && inspectData.objects.length > 0
       ? inspectData.objects.map(normalizeInspectObject)
-      : (fallbackDetails?.objects ?? []).map(normalizeFallbackObject);
+      : (fallbackDetails?.objects ?? []).map(normalizeFallbackObject),
+  );
 
   const tasks = buildInspectorTaskViews({
     inspectData,
@@ -375,7 +466,7 @@ export function TransportInspectorCard({
 
             <div className="flex shrink-0 items-center gap-1">
               <button
-                aria-label={`Проверить АТС для ${normalizedTrkorr}`}
+                aria-label={`Проверить ATC для ${normalizedTrkorr}`}
                 className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-md px-1.5 font-medium text-2xs text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                 data-slot="sap-cts-collapsed-atc"
                 disabled={busy}
@@ -483,7 +574,7 @@ export function TransportInspectorCard({
             variant="outline"
           >
             <ShieldCheckIcon aria-hidden className="size-3.5" />
-            <span>Проверить АТС</span>
+            <span>Проверить ATC</span>
           </SapButton>
           {onCompareTest ? (
             <SapButton

@@ -100,16 +100,18 @@ export function MethodSourcePreview({
       className="flex min-h-[200px] min-w-0 flex-1 flex-col gap-1.5"
       data-slot="method-source-preview"
     >
-      <div className="flex min-w-0 shrink-0 items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="font-medium text-2xs text-muted-foreground">Исходный код метода</span>
+      <div className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <span className="truncate font-medium text-2xs text-muted-foreground">
+            Исходный код метода
+          </span>
           {state.status === "ready" ? (
-            <SapBadge className="font-mono tabular-nums" size="sm" variant="outline">
+            <SapBadge className="shrink-0 font-mono tabular-nums" size="sm" variant="outline">
               {lineCount} стр.
             </SapBadge>
           ) : null}
           {state.status === "ready" && state.truncated ? (
-            <SapBadge size="sm" variant="warning">
+            <SapBadge className="shrink-0" size="sm" variant="warning">
               Обрезано
             </SapBadge>
           ) : null}
@@ -118,6 +120,7 @@ export function MethodSourcePreview({
           <SapTooltip label="Копировать исходный код метода">
             <SapButton
               aria-label="Копировать исходный код метода"
+              className="shrink-0"
               onClick={handleCopy}
               size="xs"
               variant="ghost"

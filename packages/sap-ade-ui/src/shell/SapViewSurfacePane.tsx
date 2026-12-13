@@ -77,7 +77,7 @@ function hydrationStatusMessage(descriptor: SapViewDescriptor): string {
     case "table":
       return `Загружаем таблицу ${descriptor.tableName} из SAP…`;
     case "atc":
-      return `Загружаем АТС проверки для ${descriptor.trkorr ?? descriptor.packageName ?? descriptor.objectName ?? "SAP"}…`;
+      return `Загружаем ATC проверки для ${descriptor.trkorr ?? descriptor.packageName ?? descriptor.objectName ?? "SAP"}…`;
     default:
       return "Загружаем представление SAP…";
   }

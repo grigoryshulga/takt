@@ -651,7 +651,7 @@ export function BatchApprovalCard({
                     variant="outline"
                   >
                     <ShieldCheckIcon aria-hidden className="size-3.5" />
-                    АТС
+                    ATC
                   </SapButton>
                 ) : null}
                 <SapButton disabled={busy} onClick={onDiff} size="sm" variant="outline">
@@ -678,7 +678,7 @@ export function BatchApprovalCard({
                     variant="outline"
                   >
                     <ShieldCheckIcon aria-hidden className="size-3.5" />
-                    АТС
+                    ATC
                   </SapButton>
                 ) : null}
                 <SapButton
