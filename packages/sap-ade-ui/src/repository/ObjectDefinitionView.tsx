@@ -1,7 +1,8 @@
-import { ArrowLeftIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ArrowLeftIcon, ArrowUpRightIcon, Table2Icon } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import type { SapLaneNavigation } from "../core/laneContracts";
 import type { SapApiClient } from "../core/sapApiClient";
-import { objectTypeCode, objectTypeName } from "../core/models";
+import { objectTypeCode, objectTypeName, type SapEnvironment } from "../core/models";
 import type { SapObjectDetails, SapObjectDetailsEntry } from "../core/sapRpcTypes";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
@@ -13,6 +14,7 @@ import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapPagination } from "../core/ui/SapPagination";
 import { SapSelect } from "../core/ui/SapSelect";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
+import { LocalDdicCard } from "./LocalDdicCard";
 import { pageOffset } from "./repositoryModel";
 
 const definitionPageSize = 30;
@@ -32,12 +34,175 @@ const languageOptions = [
   { value: "custom", label: "Другой код SAP" },
 ];
 
+export interface LocalDdicXmlPreviewConfig {
+  readonly content: string;
+  readonly filePath?: string | undefined;
+  readonly packageName?: string | undefined;
+  readonly env?: SapEnvironment | undefined;
+  readonly relatedFiles?: Readonly<Record<string, string>> | undefined;
+}
+
 export interface ObjectDefinitionViewProps {
   readonly workspaceId: string;
   readonly client: SapApiClient;
   readonly target: { readonly type: string; readonly name: string };
   readonly profileId?: string | null | undefined;
   readonly onClose: () => void;
+  readonly nav?:
+    | Pick<SapLaneNavigation, "openObjectDefinition" | "openTable" | "openLocalFile">
+    | undefined;
+  readonly onNavigateObject?:
+    | ((target: { readonly type: string; readonly name: string }) => void)
+    | undefined;
+  readonly onOpenTable?: ((tableName: string) => void) | undefined;
+  readonly localXml?: LocalDdicXmlPreviewConfig | undefined;
+}
+
+const BUILTIN_DDIC_TYPES = new Set([
+  "CHAR",
+  "NUMC",
+  "DEC",
+  "INT1",
+  "INT2",
+  "INT4",
+  "INT8",
+  "FLTP",
+  "DATS",
+  "TIMS",
+  "CLNT",
+  "CUKY",
+  "CURR",
+  "QUAN",
+  "UNIT",
+  "LANG",
+  "RAW",
+  "LRAW",
+  "LCHR",
+  "STRING",
+  "RAWSTRING",
+  "SSTRING",
+  "ACCP",
+  "PREC",
+  "DF16_DEC",
+  "DF34_DEC",
+  "DF16_RAW",
+  "DF34_RAW",
+  "DF16_SCL",
+  "DF34_SCL",
+  "DECFLOAT16",
+  "DECFLOAT34",
+  "VARC",
+  "TIMN",
+  "DATN",
+  "UTCLONG",
+  "KEY",
+  "PK",
+  "NOT",
+  "NULL",
+  "TYPE",
+  "TABLE",
+  "STANDARD",
+  "SORTED",
+  "HASHED",
+]);
+
+function extractDdicIdentifier(raw: string): string | null {
+  const match = /\b(\/[A-Z0-9_]+\/[A-Z0-9_]+|[A-Z][A-Z0-9_]{1,29})\b/.exec(raw.toUpperCase());
+  const candidate = match?.[1];
+  if (!candidate || BUILTIN_DDIC_TYPES.has(candidate)) return null;
+  return candidate;
+}
+
+export function detectAttributeDdicTarget(
+  label: string,
+  value: string,
+): { readonly type: "DOMA" | "DTEL" | "TABL" | "TTYP"; readonly name: string } | null {
+  const normLabel = label.trim().toLowerCase();
+  const cleanValue = value.trim();
+  if (!cleanValue || cleanValue === "-") return null;
+
+  let targetType: "DOMA" | "DTEL" | "TABL" | "TTYP" | null = null;
+  if (normLabel.includes("домен") || normLabel.includes("domain") || normLabel === "domname") {
+    targetType = "DOMA";
+  } else if (
+    normLabel.includes("элемент данных") ||
+    normLabel.includes("data element") ||
+    normLabel === "rollname"
+  ) {
+    targetType = "DTEL";
+  } else if (
+    normLabel.includes("таблица значен") ||
+    normLabel.includes("value table") ||
+    normLabel.includes("check table") ||
+    normLabel.includes("таблица провер") ||
+    normLabel === "entitytab" ||
+    normLabel === "checktable" ||
+    normLabel.includes("тип строки") ||
+    normLabel.includes("row type") ||
+    normLabel.includes("line type")
+  ) {
+    targetType = "TABL";
+  } else if (normLabel.includes("тип таблиц") || normLabel.includes("table type")) {
+    targetType = "TTYP";
+  }
+
+  if (!targetType) return null;
+  const name = extractDdicIdentifier(cleanValue);
+  return name ? { type: targetType, name } : null;
+}
+
+export function detectEntryDdicTarget(
+  entry: SapObjectDetailsEntry,
+): { readonly type: "DOMA" | "DTEL" | "TABL" | "TTYP"; readonly name: string } | null {
+  const upperName = entry.name.trim().toUpperCase();
+  const detail = entry.detail.trim();
+  if (!detail) return null;
+
+  if (upperName === ".INCLUDE" || upperName === ".APPEND") {
+    const structName = extractDdicIdentifier(detail);
+    return structName ? { type: "TABL", name: structName } : null;
+  }
+
+  const explicit =
+    /\b(DOMA|DTEL|TABL|TTYP)\s*[: ]\s*(\/[A-Z0-9_]+\/[A-Z0-9_]+|[A-Z][A-Z0-9_]{1,29})\b/i.exec(
+      detail,
+    );
+  if (explicit?.[1] && explicit[2]) {
+    return {
+      type: explicit[1].toUpperCase() as "DOMA" | "DTEL" | "TABL" | "TTYP",
+      name: explicit[2].toUpperCase(),
+    };
+  }
+
+  const candidate = extractDdicIdentifier(detail);
+  if (!candidate) return null;
+  return { type: "DTEL", name: candidate };
+}
+
+function isStructureOrAppendTable(
+  attributes: readonly { readonly label: string; readonly value: string }[],
+): boolean {
+  for (const attr of attributes) {
+    const label = attr.label.toLowerCase();
+    const val = attr.value.toUpperCase();
+    if (
+      label.includes("категор") ||
+      label.includes("класс") ||
+      label.includes("tabclass") ||
+      label.includes("category") ||
+      label.includes("тип")
+    ) {
+      if (
+        val.includes("INTTAB") ||
+        val.includes("APPEND") ||
+        val.includes("СТРУКТУР") ||
+        val.includes("STRUCTURE")
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function errorText(cause: unknown): string {
@@ -55,17 +220,79 @@ function matchesEntry(entry: SapObjectDetailsEntry, query: string): boolean {
 export function ObjectDefinitionView(props: ObjectDefinitionViewProps) {
   const [language, setLanguage] = useState("R");
   const [nonce, setNonce] = useState(0);
-  const objectType = objectTypeCode(props.target.type);
+  const [drillStack, setDrillStack] = useState<
+    readonly { readonly type: string; readonly name: string }[]
+  >([]);
+
+  if (props.localXml) {
+    return (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden p-2.5">
+        <div className="flex shrink-0 items-center gap-1.5">
+          <SapButton onClick={props.onClose} size="xs" variant="ghost">
+            <ArrowLeftIcon aria-hidden />
+            Назад
+          </SapButton>
+        </div>
+        <LocalDdicCard
+          className="min-h-0 flex-1"
+          env={props.localXml.env}
+          filePath={props.localXml.filePath}
+          nav={props.nav}
+          onNavigateObject={props.onNavigateObject}
+          onOpenSe16={
+            props.onOpenTable ??
+            (props.nav?.openTable
+              ? (tableName) =>
+                  props.nav?.openTable({
+                    tableName,
+                    ...(props.profileId ? { profileId: props.profileId } : {}),
+                  })
+              : undefined)
+          }
+          packageName={props.localXml.packageName}
+          relatedFiles={props.localXml.relatedFiles}
+          xml={props.localXml.content}
+        />
+      </div>
+    );
+  }
+
+  const activeTarget = drillStack.length > 0 ? drillStack[drillStack.length - 1]! : props.target;
+  const objectType = objectTypeCode(activeTarget.type);
+
+  const handleNavigate = (next: { readonly type: string; readonly name: string }) => {
+    if (props.onNavigateObject) {
+      props.onNavigateObject(next);
+      return;
+    }
+    if (props.nav?.openObjectDefinition) {
+      props.nav.openObjectDefinition(next);
+      return;
+    }
+    setDrillStack((prev) => [...prev, next]);
+  };
+
+  const handleClose = () => {
+    if (drillStack.length > 0) {
+      setDrillStack((prev) => prev.slice(0, -1));
+      return;
+    }
+    props.onClose();
+  };
+
   return (
     <DefinitionBody
       client={props.client}
-      key={`${props.workspaceId}:${objectType}:${props.target.name}:${props.profileId ?? ""}:${nonce}`}
+      key={`${props.workspaceId}:${objectType}:${activeTarget.name}:${props.profileId ?? ""}:${nonce}`}
       language={language}
-      onClose={props.onClose}
+      nav={props.nav}
+      onClose={handleClose}
       onLanguageChange={setLanguage}
+      onNavigateObject={handleNavigate}
+      onOpenTable={props.onOpenTable}
       onReload={() => setNonce((value) => value + 1)}
       profileId={props.profileId}
-      target={props.target}
+      target={activeTarget}
       workspaceId={props.workspaceId}
     />
   );
@@ -89,6 +316,9 @@ function DefinitionBody({
   target,
   profileId,
   onClose,
+  nav,
+  onNavigateObject,
+  onOpenTable,
   language,
   onLanguageChange,
   onReload,
@@ -161,6 +391,38 @@ function DefinitionBody({
   const visibleRows = filteredRows.slice(safeOffset, safeOffset + definitionPageSize);
   const typeName = objectTypeName(details?.type ?? objectType) ?? "Объект SAP";
   const draftValid = /^[A-Z0-9]$/.test(languageDraft);
+  const resolvedType = objectTypeCode(details?.type ?? objectType);
+  const canOpenSe16 =
+    resolvedType === "TABL" &&
+    !isStructureOrAppendTable(attributes) &&
+    Boolean(onOpenTable || nav?.openTable);
+
+  const handleOpenSe16 = () => {
+    if (onOpenTable) {
+      onOpenTable(objectName);
+      return;
+    }
+    nav?.openTable({
+      tableName: objectName,
+      ...(profileId ? { profileId } : {}),
+    });
+  };
+
+  const renderDdicLink = (
+    linkTarget: { readonly type: string; readonly name: string },
+    text: string,
+  ): ReactNode => (
+    <button
+      aria-label={`${linkTarget.type} ${linkTarget.name}`}
+      className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-mono text-[var(--sap-obj-tabl)] underline-offset-2 transition-colors hover:bg-muted/70 hover:underline"
+      data-ddic-link={`${linkTarget.type}:${linkTarget.name}`}
+      onClick={() => onNavigateObject?.(linkTarget)}
+      type="button"
+    >
+      <span>{text}</span>
+      <ArrowUpRightIcon aria-hidden className="size-3 shrink-0 opacity-75" />
+    </button>
+  );
 
   const submitLanguage = () => {
     if (!draftValid) return;
@@ -182,6 +444,18 @@ function DefinitionBody({
         </SapBadge>
         <span className="min-w-0 truncate font-mono font-semibold text-xs">{objectName}</span>
         <span className="min-w-0 flex-1 truncate text-muted-foreground text-2xs">{typeName}</span>
+        {canOpenSe16 ? (
+          <SapButton
+            className="shrink-0"
+            data-slot="object-definition-se16-button"
+            onClick={handleOpenSe16}
+            size="xs"
+            variant="outline"
+          >
+            <Table2Icon aria-hidden />
+            SE16
+          </SapButton>
+        ) : null}
       </div>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden p-2.5">
@@ -192,7 +466,13 @@ function DefinitionBody({
         {attributes.length > 0 ? (
           <SapKeyValue
             dense
-            items={attributes.map((item) => ({ label: item.label, value: item.value }))}
+            items={attributes.map((item) => {
+              const linkTarget = detectAttributeDdicTarget(item.label, item.value);
+              return {
+                label: item.label,
+                value: linkTarget ? renderDdicLink(linkTarget, item.value) : item.value,
+              };
+            })}
           />
         ) : null}
 
@@ -313,40 +593,52 @@ function DefinitionBody({
                 </tr>
               </thead>
               <tbody>
-                {visibleRows.map((row) => (
-                  <tr
-                    className="border-border/50 border-b transition-colors last:border-b-0 hover:bg-muted/50"
-                    key={`${row.sectionTitle}:${row.entry.name}:${row.index}`}
-                  >
-                    <td className="px-2 py-1.5 font-mono">{row.entry.name || "-"}</td>
-                    <td className="px-2 py-1.5 font-mono text-muted-foreground">
-                      {row.entry.detail || "-"}
-                    </td>
-                    <td className="px-2 py-1.5">{row.entry.description || "-"}</td>
-                  </tr>
-                ))}
+                {visibleRows.map((row) => {
+                  const linkTarget = detectEntryDdicTarget(row.entry);
+                  return (
+                    <tr
+                      className="border-border/50 border-b transition-colors last:border-b-0 hover:bg-muted/50"
+                      key={`${row.sectionTitle}:${row.entry.name}:${row.index}`}
+                    >
+                      <td className="px-2 py-1.5 font-mono">{row.entry.name || "-"}</td>
+                      <td className="px-2 py-1.5 font-mono text-muted-foreground">
+                        {linkTarget
+                          ? renderDdicLink(linkTarget, row.entry.detail)
+                          : row.entry.detail || "-"}
+                      </td>
+                      <td className="px-2 py-1.5">{row.entry.description || "-"}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           ) : (
             <div className="flex min-w-0 flex-col gap-1.5">
-              {visibleRows.map((row) => (
-                <div
-                  className="min-w-0 rounded-[var(--control-radius)] border border-border/60 bg-card/40 p-2"
-                  key={`${row.sectionTitle}:${row.entry.name}:${row.index}`}
-                >
-                  <div className="flex min-w-0 items-baseline gap-2">
-                    <span className="font-mono font-semibold text-xs">{row.entry.name}</span>
-                    {row.entry.detail ? (
-                      <span className="font-mono text-muted-foreground text-2xs">
-                        {row.entry.detail}
-                      </span>
+              {visibleRows.map((row) => {
+                const linkTarget = detectEntryDdicTarget(row.entry);
+                return (
+                  <div
+                    className="min-w-0 rounded-[var(--control-radius)] border border-border/60 bg-card/40 p-2"
+                    key={`${row.sectionTitle}:${row.entry.name}:${row.index}`}
+                  >
+                    <div className="flex min-w-0 items-baseline gap-2">
+                      <span className="font-mono font-semibold text-xs">{row.entry.name}</span>
+                      {row.entry.detail ? (
+                        <span className="font-mono text-muted-foreground text-2xs">
+                          {linkTarget
+                            ? renderDdicLink(linkTarget, row.entry.detail)
+                            : row.entry.detail}
+                        </span>
+                      ) : null}
+                    </div>
+                    {row.entry.description ? (
+                      <p className="mt-0.5 text-muted-foreground text-2xs">
+                        {row.entry.description}
+                      </p>
                     ) : null}
                   </div>
-                  {row.entry.description ? (
-                    <p className="mt-0.5 text-muted-foreground text-2xs">{row.entry.description}</p>
-                  ) : null}
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

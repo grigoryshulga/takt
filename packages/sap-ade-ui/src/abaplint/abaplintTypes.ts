@@ -101,8 +101,12 @@ export interface AbaplintOutlineNode {
   /** 1-based primary jump line (implementation line for methods when present, else definition line). */
   readonly line: number;
   readonly col: number;
+  /** 1-based inclusive end line of the primary block (method implementation, class, form, etc.). */
+  readonly endLine?: number | undefined;
   readonly definitionLine?: number | undefined;
+  readonly definitionEndLine?: number | undefined;
   readonly implementationLine?: number | undefined;
+  readonly implementationEndLine?: number | undefined;
   readonly signature?: string | undefined;
   readonly isLocal?: boolean | undefined;
   readonly children: readonly AbaplintOutlineNode[];

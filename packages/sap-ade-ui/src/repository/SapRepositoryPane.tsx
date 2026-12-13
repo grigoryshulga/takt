@@ -175,7 +175,15 @@ function RepositorySession({
         <ObjectDefinitionView
           client={client}
           key={targetKey(inspectTarget)}
+          nav={nav}
           onClose={() => setInspectTarget(null)}
+          onNavigateObject={(next) => setInspectTarget(next)}
+          onOpenTable={(tableName) =>
+            nav.openTable({
+              tableName,
+              ...(effectiveReadProfileId ? { profileId: effectiveReadProfileId } : {}),
+            })
+          }
           profileId={effectiveReadProfileId}
           target={inspectTarget}
           workspaceId={workspaceId}
