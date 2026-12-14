@@ -549,7 +549,7 @@ const tool = (
 });
 
 /**
- * Baseline 40 SAP agent tool definitions used for MCP role-profile classification.
+ * Baseline 41 SAP agent tool definitions used for MCP role-profile classification.
  * Runtime MCP `tools/list` (including per-tool `outputSchema`) comes dynamically from the Go sidecar (`sap-ade-sidecar host`).
  */
 export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
@@ -1262,6 +1262,90 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
     }),
   ),
   tool(
+    "sap_change_package",
+    "Validate and propose moving an SAP repository object to another package (DEV-only). Pass dryRun: true for a read-only transfer preview; by default creates a developer-confirmed sap_move_object_package plan in SAP Worktree → Публикация without writing directly to SAP.",
+    objectSchema(
+      {
+        objectType: text(20, "^[A-Za-z0-9_]+$", {
+          description:
+            "R3TR object type (CLAS, INTF, PROG, INCL, FUGR, TABL, STRU, DTEL, DOMA, TTYP, VIEW, ENQU, SHLP, MSAG, etc.). FUNC is rejected (move via FUGR).",
+        }),
+        objectName: text(40, "^(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_$<>=]+$"),
+        targetPackage: text(30, "^(?:\\$[A-Za-z0-9_]{1,29}|(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_]+)$", {
+          description: "Target SAP package (DEVCLASS), e.g. ZTAKT_ORDERS or $TMP.",
+        }),
+        transport: text(20, "^[A-Za-z0-9]+$"),
+        dryRun: {
+          type: "boolean",
+          description:
+            "Preview preflight checks, diff, locks, CTS and envPolicy decision without creating an approval plan or writing to SAP.",
+        },
+        targetEnv,
+      },
+      ["objectType", "objectName", "targetPackage"],
+    ),
+    false,
+    wrapSapAdeToolOutputSchema({
+      type: "object",
+      properties: {
+        status: { type: "string", enum: ["preview", "pending_approval"] },
+        dryRun: { type: "boolean" },
+        env: { type: "string", enum: ["DEV"] },
+        id: { type: "string" },
+        planId: { type: "string" },
+        reviewDigest: { type: "string" },
+        objectType: { type: "string" },
+        objectName: { type: "string" },
+        oldPackage: { type: "string" },
+        newPackage: { type: "string" },
+        transport: { type: ["string", "null"] },
+        preview: {
+          type: "object",
+          properties: {
+            objectType: { type: "string" },
+            objectName: { type: "string" },
+            oldPackage: { type: "string" },
+            newPackage: { type: "string" },
+            oldIsLocal: { type: "boolean" },
+            newIsLocal: { type: "boolean" },
+            oldTransportLayer: { type: "string" },
+            newTransportLayer: { type: "string" },
+            requiresTransport: { type: "boolean" },
+            transport: { type: ["string", "null"] },
+            allowed: { type: "boolean" },
+            reason: { type: "string" },
+            locks: { type: ["object", "null"], additionalProperties: true },
+            occupancy: { type: ["object", "null"], additionalProperties: true },
+            warnings: { type: "array", items: { type: "string" } },
+          },
+          required: [
+            "objectType",
+            "objectName",
+            "oldPackage",
+            "newPackage",
+            "oldIsLocal",
+            "newIsLocal",
+            "requiresTransport",
+            "allowed",
+          ],
+        },
+        nextStep: { type: "string" },
+        warnings: { type: "array", items: { type: "string" } },
+      },
+      required: [
+        "status",
+        "dryRun",
+        "env",
+        "objectType",
+        "objectName",
+        "oldPackage",
+        "newPackage",
+        "preview",
+        "nextStep",
+      ],
+    }),
+  ),
+  tool(
     "sap_dataset_fetch",
     "Fetch SAP table rows into an ephemeral local SQLite dataset with pre-flight DDIC/index analysis (DD03L/DD12L/DD17S/DD09L), DEV/TEST/PRD full-scan guardrails, automatic vertical splitting (>512B), IN-list auto-chunking, and PK keyset pagination. Returns a compact (<=8 KiB) datasetId passport with schema, indexCoverage, and sample rows.",
     objectSchema(
@@ -1628,7 +1712,7 @@ const isReadOnlyTool = (entry: SapAdeAgentToolDefinition): boolean =>
   (entry.annotations as { readonly readOnlyHint?: unknown }).readOnlyHint === true;
 
 /**
- * Dynamic MCP passthrough tool annotations; kept separate from the 40 static baseline tools
+ * Dynamic MCP passthrough tool annotations; kept separate from the 41 static baseline tools
  * because startup `initialize.mcpTools` omits per-worktree passthrough tools.
  */
 export const SAP_ADE_PASSTHROUGH_TOOL_ANNOTATIONS: Readonly<
@@ -1731,6 +1815,7 @@ export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
     "sap_operation_status",
     "sap_table_definition",
     "sap_propose_publish_batch",
+    "sap_change_package",
     "sap_ui_confirm_publish_batch",
     "sap_ui_dismiss_publish_batch",
     "sap_atc_variants",
