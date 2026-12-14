@@ -15,8 +15,12 @@ import {
   createSapSyncBridge,
   filterInternalProjectSettings,
   isInternalProjectSettingId,
+  isServiceSyncKey,
   mergeCoreAndHostSyncImport,
+  normalizeSapSyncDigest,
+  normalizeSapSyncGlobalSettings,
   normalizeSyncDigest,
+  sanitizeSapSyncPolicies,
   sanitizeSapSyncSnapshot,
   syncSapEnvironments,
   type SapSyncImportResult,
@@ -765,5 +769,125 @@ describe("sapSyncBridge", () => {
     ]);
     expect(merged.snapshot.digest).toBe(computeSapSyncDigest(merged.snapshot));
     expect(merged.digestAfter).toBe(merged.snapshot.digest);
+  });
+
+  it("omits service keys (__global__, executable, allowUnprotectedFileSecrets) and strips sha256: prefix on export/merge (takt #64)", async () => {
+    const host = createEnvironmentHarness("dev-host", {
+      revision: 2,
+      agentMcp: true,
+      mcpRoleProfile: "full",
+    });
+
+    // Write both a service __global__ entry and a real project entry to project-settings.json.
+    host.projectSettings.set({
+      projectId: "__global__",
+      isSapRepository: true,
+      defaultProfileId: "prof-erp-01",
+      autoAttachWorktrees: false,
+      workflow: { atcGateMode: "block" },
+    });
+    host.projectSettings.set({
+      projectId: "proj-real-erp",
+      isSapRepository: true,
+      defaultProfileId: "prof-erp-01",
+      autoAttachWorktrees: true,
+      workflow: { atcGateMode: "warn" },
+    });
+
+    const exported = await host.bridge.exportSnapshot({
+      includeProjectSettings: true,
+      includePolicies: true,
+    });
+    expect(exported.snapshot.digest).not.toContain("sha256:");
+    expect(exported.snapshot.projectSettings.map((entry) => entry.projectId)).toEqual([
+      "proj-real-erp",
+    ]);
+    expect(Object.keys(exported.snapshot.settings)).not.toContain("executable");
+    expect(Object.keys(exported.snapshot.settings)).not.toContain("allowUnprotectedFileSecrets");
+
+    expect(normalizeSapSyncDigest("sha256:abcdef012345")).toBe("abcdef012345");
+    expect(normalizeSapSyncDigest("sha256:sha256:abcdef012345")).toBe("abcdef012345");
+    expect(isServiceSyncKey("__global__")).toBe(true);
+    expect(isServiceSyncKey("executable")).toBe(true);
+    expect(isServiceSyncKey("proj-real-erp")).toBe(false);
+
+    const sanitizedSettings = normalizeSapSyncGlobalSettings({
+      agentMcp: true,
+      timeoutSeconds: 60,
+      mcpRoleProfile: "full",
+      executable: "/opt/bin/sidecar",
+      allowUnprotectedFileSecrets: true,
+      __internal__: "drop-me",
+    });
+    expect(Object.keys(sanitizedSettings)).toEqual([
+      "agentMcp",
+      "timeoutSeconds",
+      "mcpRoleProfile",
+      "mcpSpillThresholdBytes",
+      "defaultGit",
+    ]);
+
+    const sanitizedPolicies = sanitizeSapSyncPolicies({
+      __meta__: { internal: true },
+      executable: "/opt/bin/sidecar",
+      DEV: { allowWrites: true },
+    });
+    expect(sanitizedPolicies).toEqual({ DEV: { allowWrites: true } });
+
+    const coreSnapshotBase = {
+      schemaVersion: 1 as const,
+      revision: 3,
+      updatedAt: "2026-12-14T12:00:00.000Z",
+      settings: {
+        agentMcp: true,
+        timeoutSeconds: 45,
+        mcpRoleProfile: "full" as const,
+        mcpSpillThresholdBytes: 8192,
+        defaultGit: null,
+        executable: "/local/path/sidecar",
+      } as unknown as SapSyncSnapshot["settings"],
+      profiles: [],
+      projectSettings: [{ projectId: "__global__", atcGateMode: "block" as const }],
+    };
+
+    const merged = await mergeCoreAndHostSyncImport(
+      {
+        schemaVersion: 1,
+        dryRun: true,
+        strategy: "prefer-incoming",
+        changed: false,
+        revisionBefore: 2,
+        revisionAfter: 2,
+        digestBefore: "sha256:sha256:112233445566",
+        digestAfter: "sha256:112233445566",
+        applied: [],
+        skipped: [],
+        conflicts: [],
+        summary: { appliedCount: 0, skippedCount: 0, conflictCount: 0 },
+        snapshot: {
+          ...coreSnapshotBase,
+          digest: "sha256:112233445566",
+        },
+      },
+      {
+        settings: host.settings,
+        projectSettings: host.projectSettings,
+        secrets: host.secrets,
+        syncStatePath: NodePath.join(host.dir, "sync-state.json"),
+      },
+      {
+        snapshot: exported.snapshot,
+        strategy: "prefer-incoming",
+        dryRun: true,
+      },
+    );
+
+    expect(merged.digestBefore).toBe("112233445566");
+    expect(merged.digestAfter).not.toContain("sha256:");
+    expect(merged.snapshot.digest).not.toContain("sha256:");
+    expect(Object.keys(merged.snapshot.settings)).not.toContain("executable");
+    expect(merged.snapshot.projectSettings.map((entry) => entry.projectId)).toEqual([
+      "proj-real-erp",
+    ]);
   });
 });

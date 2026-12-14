@@ -647,26 +647,25 @@ describe("takt #47 landscape settings & workflow sections", () => {
     ]);
   });
 
-  it("renders SapSyncSection with clean DEV/TEST/PROD badges and without thick left borders", () => {
+  it("renders folded SapSyncSection with clean DEV/TEST/PROD copy and without thick left borders", () => {
     const client = createSapApiClient({
-      environmentId: "workstation",
+      environmentId: "dev-host",
       httpBaseUrl: "https://t3.example.invalid",
     });
     const html = renderToStaticMarkup(
       <SapSyncSection
         client={client}
+        defaultOpen
         keyringAvailable
-        localEnvironmentName="workstation"
-        peerEnvironment={{ name: "build-node", online: true }}
         profiles={[]}
         protection={{ backend: "safeStorage", protected: true }}
         revision={1}
       />,
     );
-    expect(html).toContain("Синхронизация настроек и профилей SAP");
-    expect(html).toContain("workstation (текущее)");
-    expect(html).toContain("build-node (онлайн)");
+    expect(html).toContain("Перенос снимка настроек");
+    expect(html).toContain("Профили DEV / TEST / PROD");
     expect(html).not.toContain("QAS");
     expect(html).not.toMatch(/border-l-[234]/u);
+    expect(html).not.toContain("sha256:sha256:");
   });
 });

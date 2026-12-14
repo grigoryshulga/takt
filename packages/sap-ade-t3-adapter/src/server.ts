@@ -110,9 +110,15 @@ import {
   formatSyncError,
   isCoreSyncUnsupportedError,
   mergeCoreAndHostSyncImport,
+  normalizeSapSyncGlobalSettings,
+  normalizeSapSyncProfile,
+  normalizeSapSyncProjectSetting,
+  sanitizeSapSyncPolicies,
   sanitizeSapSyncSnapshot,
   type SapSyncExportParams,
   type SapSyncImportParams,
+  type SapSyncProfile,
+  type SapSyncProjectSetting,
   type SapSyncSnapshot,
 } from "./sapSyncBridge.ts";
 import {
@@ -637,28 +643,40 @@ const handleSyncExportSnapshot = async (
           : null;
         if (coreSnapshot !== null && coreSnapshot.schemaVersion === 1) {
           const hostExport = await bridge.exportSnapshot(params);
+          const mergedSettings = normalizeSapSyncGlobalSettings({
+            ...coreSnapshot.settings,
+            agentMcp: hostExport.snapshot.settings.agentMcp,
+            mcpRoleProfile: hostExport.snapshot.settings.mcpRoleProfile,
+            mcpSpillThresholdBytes: hostExport.snapshot.settings.mcpSpillThresholdBytes,
+          });
+          const mergedProfiles = (Array.isArray(coreSnapshot.profiles) ? coreSnapshot.profiles : [])
+            .map((entry) => normalizeSapSyncProfile(entry))
+            .filter((entry): entry is SapSyncProfile => entry !== null)
+            .toSorted((a, b) => a.id.localeCompare(b.id));
+          const rawMergedProjects =
+            params.includeProjectSettings === false
+              ? []
+              : hostExport.snapshot.projectSettings.length > 0
+                ? hostExport.snapshot.projectSettings
+                : Array.isArray(coreSnapshot.projectSettings)
+                  ? coreSnapshot.projectSettings
+                  : [];
+          const mergedProjects = rawMergedProjects
+            .map((entry) => normalizeSapSyncProjectSetting(entry))
+            .filter((entry): entry is SapSyncProjectSetting => entry !== null)
+            .toSorted((a, b) => a.projectId.localeCompare(b.projectId));
+          const mergedPolicies =
+            params.includePolicies === false
+              ? undefined
+              : sanitizeSapSyncPolicies(coreSnapshot.policies);
           const mergedBase = {
             schemaVersion: 1 as const,
             revision: Math.max(coreSnapshot.revision, hostExport.snapshot.revision),
             updatedAt: coreSnapshot.updatedAt || hostExport.snapshot.updatedAt,
-            settings: {
-              ...coreSnapshot.settings,
-              agentMcp: hostExport.snapshot.settings.agentMcp,
-              mcpRoleProfile: hostExport.snapshot.settings.mcpRoleProfile,
-              mcpSpillThresholdBytes: hostExport.snapshot.settings.mcpSpillThresholdBytes,
-            },
-            profiles: coreSnapshot.profiles,
-            projectSettings:
-              params.includeProjectSettings === false
-                ? []
-                : hostExport.snapshot.projectSettings.length > 0
-                  ? filterInternalProjectSettings(hostExport.snapshot.projectSettings)
-                  : filterInternalProjectSettings(
-                      Array.isArray(coreSnapshot.projectSettings)
-                        ? coreSnapshot.projectSettings
-                        : [],
-                    ),
-            ...(coreSnapshot.policies !== undefined ? { policies: coreSnapshot.policies } : {}),
+            settings: mergedSettings,
+            profiles: mergedProfiles,
+            projectSettings: filterInternalProjectSettings(mergedProjects),
+            ...(mergedPolicies !== undefined ? { policies: mergedPolicies } : {}),
           };
           const sanitizedBase = sanitizeSapSyncSnapshot({
             ...mergedBase,

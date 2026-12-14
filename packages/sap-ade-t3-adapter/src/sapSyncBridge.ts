@@ -222,6 +222,61 @@ const FORBIDDEN_SECRET_KEYS: ReadonlySet<string> = new Set([
   "session_token",
 ]);
 
+const SERVICE_SYNC_KEYS: ReadonlySet<string> = new Set([
+  "__global__",
+  "__default__",
+  "__internal__",
+  "__meta__",
+  "__proto__",
+  "__sync__",
+  "executable",
+  "allowunprotectedfilesecrets",
+  "statedir",
+  "syncstatepath",
+  "settingspath",
+  "filepath",
+  "hostname",
+]);
+
+export function isServiceSyncKey(key: string): boolean {
+  const trimmed = key.trim();
+  if (trimmed.length === 0) return true;
+  if (trimmed.startsWith("__")) return true;
+  return SERVICE_SYNC_KEYS.has(trimmed.toLowerCase());
+}
+
+export function normalizeSapSyncDigest(raw: string): string {
+  return raw.trim().replace(/^(?:sha256:)+/iu, "");
+}
+
+const stripServiceKeysRecursive = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripServiceKeysRecursive(item));
+  }
+  if (!isPlainRecord(value)) {
+    return value;
+  }
+  const cleaned: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (
+      entry === undefined ||
+      isServiceSyncKey(key) ||
+      FORBIDDEN_SECRET_KEYS.has(key.toLowerCase())
+    ) {
+      continue;
+    }
+    cleaned[key] = stripServiceKeysRecursive(entry);
+  }
+  return cleaned;
+};
+
+export function sanitizeSapSyncPolicies(raw: unknown): EnvPolicyConfig | undefined {
+  if (!isPlainRecord(raw)) return undefined;
+  const cleaned = stripServiceKeysRecursive(raw);
+  if (!isPlainRecord(cleaned) || Object.keys(cleaned).length === 0) return undefined;
+  return cleaned as unknown as EnvPolicyConfig;
+}
+
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -544,7 +599,7 @@ export const normalizeSapSyncProfile = (raw: unknown): SapSyncProfile | null => 
   };
 };
 
-const normalizeGlobalSettings = (raw: unknown): SapSyncGlobalSettings => {
+export const normalizeSapSyncGlobalSettings = (raw: unknown): SapSyncGlobalSettings => {
   const rec = isPlainRecord(raw) ? raw : {};
   const agentMcp =
     typeof rec.agentMcp === "boolean" ? rec.agentMcp : SAP_ADE_SETTINGS_DEFAULTS.agentMcp;
@@ -571,10 +626,10 @@ const normalizeGlobalSettings = (raw: unknown): SapSyncGlobalSettings => {
   };
 };
 
-const normalizeProjectSetting = (raw: unknown): SapSyncProjectSetting | null => {
+export const normalizeSapSyncProjectSetting = (raw: unknown): SapSyncProjectSetting | null => {
   if (!isPlainRecord(raw)) return null;
   const projectId = typeof raw.projectId === "string" ? raw.projectId.trim() : "";
-  if (isInternalProjectSettingId(projectId)) return null;
+  if (isInternalProjectSettingId(projectId) || isServiceSyncKey(projectId)) return null;
   const profileId =
     typeof raw.profileId === "string" && raw.profileId.trim().length > 0
       ? raw.profileId.trim()
@@ -591,7 +646,7 @@ const normalizeProjectSetting = (raw: unknown): SapSyncProjectSetting | null => 
       ? raw.architecturePath.trim()
       : undefined;
   const allowedNamespaces = normalizeStringList(raw.allowedNamespaces);
-  const policy = isPlainRecord(raw.policy) ? (raw.policy as unknown as EnvPolicyConfig) : undefined;
+  const policy = sanitizeSapSyncPolicies(raw.policy);
   const updatedAt =
     typeof raw.updatedAt === "string" && raw.updatedAt.trim().length > 0
       ? raw.updatedAt.trim()
@@ -620,7 +675,7 @@ const normalizeSnapshot = (raw: unknown): SapSyncSnapshot => {
   }
   assertNoPlaintextSecrets(raw);
 
-  const settings = normalizeGlobalSettings(raw.settings);
+  const settings = normalizeSapSyncGlobalSettings(raw.settings);
   const rawProfiles = Array.isArray(raw.profiles) ? raw.profiles : [];
   const profiles = rawProfiles
     .map((entry) => normalizeSapSyncProfile(entry))
@@ -629,13 +684,11 @@ const normalizeSnapshot = (raw: unknown): SapSyncSnapshot => {
 
   const rawProjects = Array.isArray(raw.projectSettings) ? raw.projectSettings : [];
   const projectSettings = rawProjects
-    .map((entry) => normalizeProjectSetting(entry))
+    .map((entry) => normalizeSapSyncProjectSetting(entry))
     .filter((entry): entry is SapSyncProjectSetting => entry !== null)
     .toSorted((a, b) => a.projectId.localeCompare(b.projectId));
 
-  const policies = isPlainRecord(raw.policies)
-    ? (raw.policies as unknown as EnvPolicyConfig)
-    : undefined;
+  const policies = sanitizeSapSyncPolicies(raw.policies);
 
   const revision =
     typeof raw.revision === "number" && Number.isFinite(raw.revision) && raw.revision >= 0
@@ -700,11 +753,12 @@ const readProjectSettingsList = (
     const results: SapSyncProjectSetting[] = [];
     for (const [key, entry] of Object.entries(parsed.projectsById)) {
       if (!isPlainRecord(entry)) continue;
+      if (isInternalProjectSettingId(key) || isServiceSyncKey(key)) continue;
       const projectId =
         typeof entry.projectId === "string" && entry.projectId.trim().length > 0
           ? entry.projectId.trim()
           : key.trim();
-      if (isInternalProjectSettingId(projectId)) continue;
+      if (isInternalProjectSettingId(projectId) || isServiceSyncKey(projectId)) continue;
       const workflow = isPlainRecord(entry.workflow) ? entry.workflow : null;
       const profileId =
         typeof entry.defaultProfileId === "string" && entry.defaultProfileId.trim().length > 0
@@ -801,7 +855,7 @@ export async function exportSapSyncSnapshot(
     ? readProjectSettingsList(deps.projectSettings)
     : [];
 
-  const policies = includePolicies ? profileState.policies : undefined;
+  const policies = includePolicies ? sanitizeSapSyncPolicies(profileState.policies) : undefined;
 
   const base = {
     schemaVersion: 1 as const,
@@ -1183,7 +1237,7 @@ export async function importSapSyncSnapshot(
     }
   }
 
-  const finalSettings = normalizeGlobalSettings(nextSettings);
+  const finalSettings = normalizeSapSyncGlobalSettings(nextSettings);
   const finalProfiles = [...mergedProfileMap.values()].toSorted((a, b) => a.id.localeCompare(b.id));
   const finalProjects = [...mergedProjectMap.values()].toSorted((a, b) =>
     a.projectId.localeCompare(b.projectId),
@@ -1358,25 +1412,38 @@ export async function mergeCoreAndHostSyncImport(
     },
   });
 
+  const mergedSettings = normalizeSapSyncGlobalSettings({
+    ...coreResult.snapshot.settings,
+    agentMcp: hostMerge.snapshot.settings.agentMcp,
+    mcpRoleProfile: hostMerge.snapshot.settings.mcpRoleProfile,
+    mcpSpillThresholdBytes: hostMerge.snapshot.settings.mcpSpillThresholdBytes,
+  });
+  const mergedProfiles = (
+    Array.isArray(coreResult.snapshot.profiles) ? coreResult.snapshot.profiles : []
+  )
+    .map((entry) => normalizeSapSyncProfile(entry))
+    .filter((entry): entry is SapSyncProfile => entry !== null)
+    .toSorted((a, b) => a.id.localeCompare(b.id));
+  const rawMergedProjects =
+    hostMerge.snapshot.projectSettings.length > 0
+      ? hostMerge.snapshot.projectSettings
+      : Array.isArray(coreResult.snapshot.projectSettings)
+        ? coreResult.snapshot.projectSettings
+        : [];
+  const mergedProjects = rawMergedProjects
+    .map((entry) => normalizeSapSyncProjectSetting(entry))
+    .filter((entry): entry is SapSyncProjectSetting => entry !== null)
+    .toSorted((a, b) => a.projectId.localeCompare(b.projectId));
+  const mergedPolicies = sanitizeSapSyncPolicies(coreResult.snapshot.policies);
+
   const mergedBase = {
     schemaVersion: 1 as const,
     revision: Math.max(coreResult.snapshot.revision, hostMerge.snapshot.revision),
     updatedAt: coreResult.snapshot.updatedAt || hostMerge.snapshot.updatedAt,
-    settings: {
-      ...coreResult.snapshot.settings,
-      agentMcp: hostMerge.snapshot.settings.agentMcp,
-      mcpRoleProfile: hostMerge.snapshot.settings.mcpRoleProfile,
-      mcpSpillThresholdBytes: hostMerge.snapshot.settings.mcpSpillThresholdBytes,
-    },
-    profiles: coreResult.snapshot.profiles,
-    projectSettings: filterInternalProjectSettings(
-      hostMerge.snapshot.projectSettings.length > 0
-        ? hostMerge.snapshot.projectSettings
-        : coreResult.snapshot.projectSettings,
-    ),
-    ...(coreResult.snapshot.policies !== undefined
-      ? { policies: coreResult.snapshot.policies }
-      : {}),
+    settings: mergedSettings,
+    profiles: mergedProfiles,
+    projectSettings: filterInternalProjectSettings(mergedProjects),
+    ...(mergedPolicies !== undefined ? { policies: mergedPolicies } : {}),
   };
 
   const sanitizedBase = sanitizeSapSyncSnapshot({
@@ -1439,6 +1506,7 @@ export async function mergeCoreAndHostSyncImport(
     ...coreResult,
     changed: coreResult.changed || hostMerge.changed,
     revisionAfter: mergedSnapshot.revision,
+    digestBefore: normalizeSapSyncDigest(coreResult.digestBefore),
     digestAfter: mergedSnapshot.digest,
     applied,
     skipped,

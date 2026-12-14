@@ -10,6 +10,8 @@ import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
 import { SapInput } from "../core/ui/SapInput";
 import { SapSwitch } from "../core/ui/SapCheckbox";
 import { BridgeStatusCard } from "../operations/BridgeStatusCard";
+import { SapMixedIndicator } from "./SapMixedIndicator";
+import type { SapMixedFieldsMap, SapSettingFieldKey } from "./sapSyncModel";
 import { SapSettingsRow, SapSettingsSection } from "./SettingsLayout";
 
 function adapterTimeoutError(value: string): string | undefined {
@@ -32,6 +34,15 @@ export interface AdapterSettingsCardProps {
   readonly snapshot: SapSettingsSnapshot;
   readonly health: SapAdeHealthResponse | null;
   readonly activeWorkspaceId?: string | null | undefined;
+  readonly mixedFields?: SapMixedFieldsMap | undefined;
+  readonly mixedBusyField?: SapSettingFieldKey | null | undefined;
+  readonly onApplyMixedToAll?:
+    | ((fieldKey: SapSettingFieldKey, sourceEnvironmentId: string) => void)
+    | undefined;
+  readonly onResetMixed?: ((fieldKey: SapSettingFieldKey) => void) | undefined;
+  readonly onSelectScopeEnvironment?: ((environmentId: string) => void) | undefined;
+  readonly onAgentMcpChanged?: ((enabled: boolean) => Promise<void> | void) | undefined;
+  readonly onTimeoutChanged?: ((timeoutSeconds: number) => Promise<void> | void) | undefined;
   readonly onSnapshot: (snapshot: SapSettingsSnapshot) => void;
   readonly onDetached?: (() => void) | undefined;
   readonly onFeedback?: ((message: string) => void) | undefined;
@@ -42,6 +53,13 @@ export function AdapterSettingsCard({
   snapshot,
   health,
   activeWorkspaceId,
+  mixedFields,
+  mixedBusyField = null,
+  onApplyMixedToAll,
+  onResetMixed,
+  onSelectScopeEnvironment,
+  onAgentMcpChanged,
+  onTimeoutChanged,
   onSnapshot,
   onDetached,
   onFeedback,
@@ -62,6 +80,7 @@ export function AdapterSettingsCard({
       try {
         const result = await client.request("sap.settingsSetAgentMcp", { enabled });
         onSnapshot({ ...snapshot, agentMcp: result.enabled });
+        await onAgentMcpChanged?.(result.enabled);
         onFeedback?.(result.enabled ? "MCP для агентов включён." : "MCP для агентов выключен.");
       } catch (failure) {
         setError(
@@ -85,6 +104,7 @@ export function AdapterSettingsCard({
         });
         onSnapshot(next);
         setTimeoutInput(String(next.timeoutSeconds));
+        await onTimeoutChanged?.(next.timeoutSeconds);
         onFeedback?.("Настройки адаптера сохранены.");
       } catch (failure) {
         setError(
@@ -157,6 +177,15 @@ export function AdapterSettingsCard({
             />
           }
           title="MCP для агентов"
+          titleAction={
+            <SapMixedIndicator
+              busy={busy !== null || mixedBusyField === "agentMcp"}
+              mixed={mixedFields?.agentMcp}
+              onApplyToAll={onApplyMixedToAll}
+              onResetDifferences={onResetMixed}
+              onSelectEnvironment={onSelectScopeEnvironment}
+            />
+          }
         />
 
         <SapSettingsRow
@@ -190,6 +219,15 @@ export function AdapterSettingsCard({
           }
           description={`1–${maxTimeoutSeconds} с`}
           title="Таймаут запросов SAP"
+          titleAction={
+            <SapMixedIndicator
+              busy={busy !== null || mixedBusyField === "timeoutSeconds"}
+              mixed={mixedFields?.timeoutSeconds}
+              onApplyToAll={onApplyMixedToAll}
+              onResetDifferences={onResetMixed}
+              onSelectEnvironment={onSelectScopeEnvironment}
+            />
+          }
         />
 
         {activeWorkspaceId ? (
