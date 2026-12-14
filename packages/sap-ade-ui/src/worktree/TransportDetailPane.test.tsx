@@ -656,5 +656,19 @@ describe("TransportDetailPane & transport view routing (#60)", () => {
     expect(buildObjectSapUri({ objectType: "CLAS", objectName: "ZCL_X", sapUri: "" })).toBe(
       "sap://object/CLAS/ZCL_X",
     );
+    expect(
+      buildObjectSapUri({
+        objectType: "PROG",
+        objectName: "ZCL_FOO=======================CP",
+        sapUri: "",
+      }),
+    ).toBe("sap://object/CLAS/ZCL_FOO");
+    expect(
+      buildObjectSapUri({
+        objectType: "INCL",
+        objectName: "ZCL_FOO=====003",
+        sapUri: "",
+      }),
+    ).toBe("sap://object/CLAS/ZCL_FOO");
   });
 });

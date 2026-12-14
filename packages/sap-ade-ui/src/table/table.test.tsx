@@ -261,13 +261,27 @@ describe("table lane", () => {
     const profiles = [
       { id: "prof-dev", label: "ERP DEV", system: "DEV", client: "100" },
       { id: "prof-test", label: "ERP TEST", system: "TEST", client: "800" },
+      { id: "prof-prd", label: "ERP PROD", system: "PROD", client: "800" },
     ];
     expect(matchSapProfileQuery(profiles, "prof-test")?.id).toBe("prof-test");
     expect(matchSapProfileQuery(profiles, "ERP TEST")?.id).toBe("prof-test");
     expect(matchSapProfileQuery(profiles, "TEST/800")?.id).toBe("prof-test");
     expect(matchSapProfileQuery(profiles, "TEST 800")?.id).toBe("prof-test");
+    expect(matchSapProfileQuery(profiles, "DEV")?.id).toBe("prof-dev");
     expect(matchSapProfileQuery(profiles, "TEST")?.id).toBe("prof-test");
+    expect(matchSapProfileQuery(profiles, "PRD")?.id).toBe("prof-prd");
+    expect(matchSapProfileQuery(profiles, "PROD")?.id).toBe("prof-prd");
     expect(matchSapProfileQuery(profiles, "UNKNOWN")).toBeNull();
+
+    const aliasProfiles = [
+      { id: "p-1", label: "DEV", system: "S4D", client: "100", defaultEnv: "DEV" as const },
+      { id: "p-2", label: "TEST", system: "S4T", client: "100", defaultEnv: "TEST" as const },
+      { id: "p-3", label: "PRD", system: "S4P", client: "100", defaultEnv: "PRD" as const },
+    ];
+    expect(matchSapProfileQuery(aliasProfiles, "DEV")?.id).toBe("p-1");
+    expect(matchSapProfileQuery(aliasProfiles, "TEST")?.id).toBe("p-2");
+    expect(matchSapProfileQuery(aliasProfiles, "PRD")?.id).toBe("p-3");
+    expect(matchSapProfileQuery(aliasProfiles, "PROD")?.id).toBe("p-3");
 
     const html = renderToStaticMarkup(
       <SapReadProfileSwitcher

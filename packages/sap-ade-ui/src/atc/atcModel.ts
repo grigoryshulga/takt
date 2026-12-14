@@ -1,5 +1,5 @@
 import type { SapLaneNavigation } from "../core/laneContracts";
-import { asJsonObject, objectTypeCode, type Plan } from "../core/models";
+import { asJsonObject, normalizeAbapObjectTarget, objectTypeCode, type Plan } from "../core/models";
 import {
   normalizeSapLandscapeEnv,
   type SapAgentActionEvent,
@@ -109,8 +109,11 @@ export function normalizeAtcFinding(raw: unknown): SapAtcFinding | null {
   if (!message) return null;
   const checkTitle = cleanString(raw.checkTitle) || cleanString(raw.rule) || message;
   const checkId = cleanString(raw.checkId) || cleanString(raw.rule) || undefined;
-  const objectType = objectTypeCode(cleanString(raw.objectType) || cleanString(raw.type) || "CLAS");
-  const objectName = (cleanString(raw.objectName) || cleanString(raw.name)).toUpperCase();
+  const rawObjectType = cleanString(raw.objectType) || cleanString(raw.type) || "CLAS";
+  const rawObjectName = (cleanString(raw.objectName) || cleanString(raw.name)).toUpperCase();
+  const normalizedTarget = normalizeAbapObjectTarget(rawObjectType, rawObjectName);
+  const objectType = normalizedTarget.type;
+  const objectName = normalizedTarget.name;
   const include = cleanString(raw.include) || undefined;
   const line = cleanPositiveInt(raw.line ?? raw.lineNumber);
   const column = cleanPositiveInt(raw.column);

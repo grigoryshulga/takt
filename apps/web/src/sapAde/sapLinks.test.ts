@@ -157,6 +157,130 @@ describe("parseSapUri & isSapMarkdownHref", () => {
     });
   });
 
+  it("normalizes ABAP class-pool include suffixes with '=' padding into canonical CLAS targets", () => {
+    const cases: ReadonlyArray<readonly [string, ReturnType<typeof parseSapUri>]> = [
+      [
+        "sap://object/PROG/ZCL_FOO=======================CP",
+        { kind: "object", objectType: "CLAS", objectName: "ZCL_FOO" },
+      ],
+      [
+        "sap://object/INCL/ZCL_FOO=======================CCAU",
+        { kind: "object", objectType: "CLAS", objectName: "ZCL_FOO" },
+      ],
+      [
+        "sap://object/INCL/ZCL_FOO=======================CCDEF",
+        { kind: "object", objectType: "CLAS", objectName: "ZCL_FOO" },
+      ],
+      [
+        "sap://object/INCL/ZCL_FOO=======================CCIMP",
+        { kind: "object", objectType: "CLAS", objectName: "ZCL_FOO" },
+      ],
+      [
+        "sap://object/INCL/ZCL_FOO=======================CM003?view=source",
+        { kind: "object", objectType: "CLAS", objectName: "ZCL_FOO", view: "source" },
+      ],
+      [
+        "sap://object/PROG/ZCL_FOO=======================E",
+        { kind: "object", objectType: "CLAS", objectName: "ZCL_FOO" },
+      ],
+      [
+        "sap://object/PROG/ZCL_FOO=====003",
+        { kind: "object", objectType: "CLAS", objectName: "ZCL_FOO" },
+      ],
+      [
+        "sap://object/INCL//NS/ZCL_FOO===================CM001",
+        { kind: "object", objectType: "CLAS", objectName: "/NS/ZCL_FOO" },
+      ],
+      [
+        "sap://object/INCL/%2FNS%2FZCL_FOO%3D%3D%3D%3D%3D%3D%3D%3D%3D%3D%3D%3D%3D%3D%3D%3D%3D%3D%3DCM001",
+        { kind: "object", objectType: "CLAS", objectName: "/NS/ZCL_FOO" },
+      ],
+      [
+        "sap://object/PROG/ZCL_FOO====CP",
+        { kind: "object", objectType: "CLAS", objectName: "ZCL_FOO" },
+      ],
+      [
+        "sap://where-used/PROG/ZCL_FOO=======================CM003",
+        { kind: "where-used", objectType: "CLAS", objectName: "ZCL_FOO" },
+      ],
+      [
+        "sap://where-used/ZCL_FOO=======================CP",
+        { kind: "where-used", objectType: "CLAS", objectName: "ZCL_FOO" },
+      ],
+      [
+        "sap://where-used//NS/ZCL_FOO===================CM001",
+        { kind: "where-used", objectType: "CLAS", objectName: "/NS/ZCL_FOO" },
+      ],
+      [
+        "sap://unit/INCL/ZCL_FOO=======================CCAU",
+        { kind: "unit", objectType: "CLAS", objectName: "ZCL_FOO" },
+      ],
+      [
+        "sap://diff/ZCL_FOO=======================CP?kind=object&type=PROG&name=ZCL_FOO=======================CM003",
+        {
+          kind: "diff",
+          id: "ZCL_FOO",
+          diffKind: "object",
+          objectType: "CLAS",
+          objectName: "ZCL_FOO",
+        },
+      ],
+    ];
+
+    for (const [href, expected] of cases) {
+      expect(parseSapUri(href)).toEqual(expected);
+      expect(isSapMarkdownHref(href)).toBe(true);
+    }
+  });
+
+  it("supports ?env=DEV|TEST|PRD|PROD with ?profile= taking precedence", () => {
+    expect(parseSapUri("sap://table/ZTAB_SAMPLE?env=TEST")).toEqual({
+      kind: "table",
+      table: "ZTAB_SAMPLE",
+      maxRows: 100,
+      mode: "data",
+      profile: "TEST",
+    });
+    expect(parseSapUri("sap://object/CLAS/ZCL_FOO?view=overview&env=PRD")).toEqual({
+      kind: "object",
+      objectType: "CLAS",
+      objectName: "ZCL_FOO",
+      view: "overview",
+      profile: "PRD",
+    });
+    expect(parseSapUri("sap://fm/Z_SAMPLE_FM?env=PROD")).toEqual({
+      kind: "fm",
+      functionName: "Z_SAMPLE_FM",
+      profile: "PROD",
+    });
+    expect(parseSapUri("sap://where-used/CLAS/ZCL_FOO?env=TEST")).toEqual({
+      kind: "where-used",
+      objectType: "CLAS",
+      objectName: "ZCL_FOO",
+      profile: "TEST",
+    });
+    expect(parseSapUri("sap://search/ZTAB_*?env=DEV")).toEqual({
+      kind: "search",
+      query: "ZTAB_*",
+      profile: "DEV",
+    });
+    expect(parseSapUri("sap://table/ZTAB_SAMPLE?profile=DEV&env=TEST")).toEqual({
+      kind: "table",
+      table: "ZTAB_SAMPLE",
+      maxRows: 100,
+      mode: "data",
+      profile: "DEV",
+    });
+    expect(parseSapUri("sap://table/ZTAB_SAMPLE?profile=&env=TEST")).toEqual({
+      kind: "table",
+      table: "ZTAB_SAMPLE",
+      maxRows: 100,
+      mode: "data",
+      profile: "TEST",
+    });
+    expect(parseSapUri("sap://table/ZTAB_SAMPLE?env=../etc")).toBeNull();
+  });
+
   it("rejects invalid, empty, unsafe, or non-sap:// URIs", () => {
     const invalid = [
       undefined,
@@ -857,6 +981,100 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
         body: "Подключение к серверу SAP ADE недоступно.",
       }),
     );
+  });
+
+  it("dispatches ?env=TEST and ?env=PRD/PROD overrides and normalized ABAP include links cleanly", async () => {
+    const calls: Array<{ method: string; params: unknown }> = [];
+    const mockClient: SapApiClient = {
+      environmentId: envId,
+      getHealth: vi.fn(),
+      subscribeEvents: vi.fn(() => () => {}),
+      request: vi.fn(async (method: string, params: unknown) => {
+        calls.push({ method, params });
+        if (method === "sap.attachmentOptions") {
+          return [
+            {
+              id: "prof-dev",
+              label: "ERP DEV",
+              system: "DEV",
+              client: "100",
+              verification: "verified",
+            },
+            {
+              id: "prof-test",
+              label: "ERP TEST",
+              system: "TEST",
+              client: "100",
+              verification: "verified",
+            },
+            {
+              id: "prof-prd",
+              label: "ERP PROD",
+              system: "PROD",
+              client: "100",
+              verification: "verified",
+            },
+          ];
+        }
+        if (method === "sap.view.openTable") {
+          const req = params as { name: string; profileId?: string };
+          return {
+            viewId: "",
+            document: {
+              tableName: req.name,
+              kind: "table",
+              ...(req.profileId ? { profileId: req.profileId } : {}),
+            },
+          };
+        }
+        if (method === "sap.classOverview") {
+          const req = params as { name: string };
+          return { name: req.name, methods: [] };
+        }
+        return {};
+      }) as unknown as SapApiClient["request"],
+    };
+
+    const notify = vi.fn();
+    const ctx = {
+      environmentId: envId,
+      threadRef,
+      cwd: "/repo/wt-sap",
+      readConnection: () => connection,
+      readActiveWorkspaceId: () => "ws-env",
+      readWorkspaceId: vi.fn(async () => "ws-env"),
+      notify,
+      createClient: () => mockClient,
+    };
+
+    await dispatchSapLink(parseSapUri("sap://table/ZTAB_SAMPLE?env=TEST")!, ctx);
+    expect(calls).toContainEqual({
+      method: "sap.view.openTable",
+      params: {
+        workspaceId: "ws-env",
+        name: "ZTAB_SAMPLE",
+        mode: "data",
+        profileId: "prof-test",
+        maxRows: 100,
+      },
+    });
+
+    await dispatchSapLink(
+      parseSapUri("sap://object/PROG/ZCL_FOO=======================CM003?env=PRD")!,
+      ctx,
+    );
+    expect(calls).toContainEqual({
+      method: "sap.classOverview",
+      params: {
+        workspaceId: "ws-env",
+        name: "ZCL_FOO",
+        profileId: "prof-prd",
+      },
+    });
+    expect(
+      useSapStore.getState().byWorkspaceId["ws-env"]?.openViews["class:CLAS:ZCL_FOO@prof-prd"],
+    ).toBeDefined();
+    expect(notify).not.toHaveBeenCalled();
   });
 
   it("opens diffFallback with object target when sap://diff/... snapshot is stale or unavailable", async () => {

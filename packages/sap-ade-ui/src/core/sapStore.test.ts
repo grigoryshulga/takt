@@ -850,6 +850,13 @@ describe("chatBridge and autoNotifyChat store preference", () => {
         target: { type: "PROG", name: "Z_ORDER_REPORT" },
       }),
     ).toContain("[Публикация](sap://worktree/approvals)");
+
+    expect(
+      formatApprovalChatMessage({
+        status: "confirmed",
+        target: { type: "PROG", name: "ZCL_FOO=======================CM003" },
+      }),
+    ).toBe("Подтверждено в SAP: [CLAS ZCL_FOO](sap://object/CLAS/ZCL_FOO)");
   });
 });
 

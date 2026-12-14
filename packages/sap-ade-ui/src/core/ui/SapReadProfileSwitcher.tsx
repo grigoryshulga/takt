@@ -50,6 +50,21 @@ export async function loadVerifiedProfiles(
   }
 }
 
+type CanonicalEnvAlias = "DEV" | "TEST" | "PRD";
+
+const ENV_ALIAS_PATTERNS: Readonly<Record<CanonicalEnvAlias, RegExp>> = {
+  DEV: /(^|[-_\s/])(dev|development)([-_\s/]|$)/i,
+  TEST: /(^|[-_\s/])(test|testing)([-_\s/]|$)/i,
+  PRD: /(^|[-_\s/])(prd|prod|production)([-_\s/]|$)/i,
+};
+
+function resolveCanonicalEnvAlias(needle: string): CanonicalEnvAlias | null {
+  if (needle === "dev") return "DEV";
+  if (needle === "test") return "TEST";
+  if (needle === "prd" || needle === "prod") return "PRD";
+  return null;
+}
+
 export function matchSapProfileQuery(
   profiles: readonly AvailableProfile[],
   rawQuery: string,
@@ -73,6 +88,22 @@ export function matchSapProfileQuery(
 
   const bySystem = profiles.filter((p) => p.system.trim().toLocaleLowerCase() === needle);
   if (bySystem.length === 1) return bySystem[0] ?? null;
+
+  const envAlias = resolveCanonicalEnvAlias(needle);
+  if (envAlias) {
+    const pattern = ENV_ALIAS_PATTERNS[envAlias];
+    const byEnvSystem = profiles.filter((p) => pattern.test(p.system.trim()));
+    if (byEnvSystem.length === 1) return byEnvSystem[0] ?? null;
+
+    const byDefaultEnv = profiles.filter((p) => p.defaultEnv === envAlias);
+    if (byDefaultEnv.length === 1) return byDefaultEnv[0] ?? null;
+
+    const byEnvLabel = profiles.filter((p) => pattern.test(p.label.trim()));
+    if (byEnvLabel.length === 1) return byEnvLabel[0] ?? null;
+
+    const byEnvId = profiles.filter((p) => pattern.test(p.id.trim()));
+    if (byEnvId.length === 1) return byEnvId[0] ?? null;
+  }
 
   const byLabelPrefix = profiles.filter((p) => p.label.trim().toLocaleLowerCase().includes(needle));
   if (byLabelPrefix.length === 1) return byLabelPrefix[0] ?? null;

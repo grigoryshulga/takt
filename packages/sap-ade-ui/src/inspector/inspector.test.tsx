@@ -1708,6 +1708,22 @@ describe("inspector lane", () => {
         program: "SAPLZORDER",
       }),
     ).toEqual({ type: "INCL", name: "LZORDERU01" });
+    expect(
+      resolveDumpFrameTarget({
+        objectType: null,
+        objectName: null,
+        include: "ZCL_ORDER=====================CM003",
+        program: "ZCL_ORDER=====================CP",
+      }),
+    ).toEqual({ type: "CLAS", name: "ZCL_ORDER" });
+    expect(
+      resolveDumpFrameTarget({
+        objectType: "PROG",
+        objectName: "/NS/ZCL_FOO===================CM001",
+        include: "",
+        program: "/NS/ZCL_FOO===================CP",
+      }),
+    ).toEqual({ type: "CLAS", name: "/NS/ZCL_FOO" });
 
     const fallbackMd = buildFallbackDumpMarkdown({
       id: "d-1",
