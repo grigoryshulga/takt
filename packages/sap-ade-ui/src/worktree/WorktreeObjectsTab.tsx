@@ -1598,7 +1598,11 @@ export function WorktreeObjectsTab({
                               onOpenFileDiff={(change) => void openFileDiff(change)}
                               onOpenLocalFile={(path) => nav.openLocalFile(path)}
                               onOpenSource={(object) => void openSource(object)}
-                              onOpenTransport={(tr) => nav.openWorktreeTab("transports", tr)}
+                              onOpenTransport={(tr) =>
+                                nav.openTransport
+                                  ? nav.openTransport({ trkorr: tr })
+                                  : nav.openWorktreeTab("transports", tr)
+                              }
                               onPublishFile={(change) => setPublishFiles([change])}
                               onSelect={select}
                               onSelectTransport={setCheckoutTransport}

@@ -1374,6 +1374,11 @@ export function WorktreeTransportsTab({
         objectChanges={data.objectChanges}
         objectCountHint={candidate.objectCount}
         onBind={() => void bindTransport(number)}
+        onOpenDetail={
+          nav.openTransport
+            ? () => nav.openTransport?.({ trkorr: number, initialInspect: inspected })
+            : undefined
+        }
         onOpenObject={openInspectorObject}
         onRunAtc={() => openTransportAtc(number)}
         onToggleExpand={() => {
@@ -1798,6 +1803,11 @@ export function WorktreeTransportsTab({
                       objectCountHint={details?.total}
                       onCompareTest={() => compareTransportWithTest(number, inspectorObjects)}
                       onExport={() => void exportTransport(number)}
+                      onOpenDetail={
+                        nav.openTransport
+                          ? () => nav.openTransport?.({ trkorr: number, initialInspect: inspected })
+                          : undefined
+                      }
                       onOpenObject={openInspectorObject}
                       onRefresh={() => void refreshOne(number)}
                       onRunAtc={() => openTransportAtc(number)}

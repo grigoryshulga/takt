@@ -719,18 +719,43 @@ export function PublicationsHistorySection({
                     data-slot="sap-summary-transport-row"
                     key={tr.transport}
                   >
-                    <span className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-3xs text-foreground/90">
-                      <PackageIcon
-                        aria-hidden
-                        className="size-2.5 shrink-0 text-muted-foreground"
-                      />
-                      <span>{label}</span>
-                      {tr.objectCount > 0 ? (
-                        <span className="text-muted-foreground tabular-nums">
-                          ({tr.objectCount})
-                        </span>
-                      ) : null}
-                    </span>
+                    {trackable ? (
+                      <button
+                        aria-label={`Открыть CTS-запрос ${tr.transport}`}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-3xs text-foreground/90 outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                        data-slot="sap-summary-transport-chip"
+                        onClick={() =>
+                          nav.openTransport
+                            ? nav.openTransport({ trkorr: tr.transport })
+                            : nav.openWorktreeTab("transports", tr.transport)
+                        }
+                        type="button"
+                      >
+                        <PackageIcon
+                          aria-hidden
+                          className="size-2.5 shrink-0 text-muted-foreground"
+                        />
+                        <span>{label}</span>
+                        {tr.objectCount > 0 ? (
+                          <span className="text-muted-foreground tabular-nums">
+                            ({tr.objectCount})
+                          </span>
+                        ) : null}
+                      </button>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-3xs text-foreground/90">
+                        <PackageIcon
+                          aria-hidden
+                          className="size-2.5 shrink-0 text-muted-foreground"
+                        />
+                        <span>{label}</span>
+                        {tr.objectCount > 0 ? (
+                          <span className="text-muted-foreground tabular-nums">
+                            ({tr.objectCount})
+                          </span>
+                        ) : null}
+                      </span>
+                    )}
                     {trackable && client && resolvedWorkspaceId ? (
                       <TransportStmsBadge
                         client={client}

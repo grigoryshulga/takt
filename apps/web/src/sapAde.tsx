@@ -34,6 +34,7 @@ import {
   FlaskConicalIcon,
   HistoryIcon,
   LayersIcon,
+  PackageIcon,
   TableIcon,
   WaypointsIcon,
 } from "lucide-react";
@@ -725,6 +726,9 @@ export function SapTabSurfaceIcon(props: {
     }
     if (id.startsWith("sap-view:fm:")) {
       return <BlocksIcon aria-hidden className={iconClass} />;
+    }
+    if (id.startsWith("sap-view:transport:")) {
+      return <PackageIcon aria-hidden className={iconClass} />;
     }
     if (
       id === "sap-view:dumps" ||
