@@ -17,7 +17,11 @@ import {
   type DiffSnapshotPayload,
 } from "../core/models";
 import { computeRenderedDiffDigest } from "../core/provenance";
-import { useSapStore } from "../core/sapStore";
+import {
+  normalizeTerminalApprovalState,
+  useSapStore,
+  type TerminalApprovalState,
+} from "../core/sapStore";
 import {
   clearPlanDiffTokensForWorkspace,
   clearRenderedProof,
@@ -35,6 +39,72 @@ export const missingApprovalDiffMessage =
 
 export function shouldAutoCloseDiffAfterDecision(state: string): boolean {
   return state === "confirmed" || state === "rejected" || state === "dismissed";
+}
+
+export interface TerminalDiffBanner {
+  readonly state: TerminalApprovalState;
+  readonly label: string;
+  readonly tone: "danger" | "success" | "neutral";
+}
+
+export function resolveTerminalDiffBatchState(input: {
+  readonly provenanceStatus?: DiffProvenanceStatus | undefined;
+  readonly decisionAction?: "approve" | "reject" | null | undefined;
+  readonly outcomeTone?: DiffProvenanceOutcome["tone"] | undefined;
+  readonly missing?: boolean | undefined;
+  readonly matchedPlanState?: string | null | undefined;
+  readonly settledApprovalState?: TerminalApprovalState | null | undefined;
+  readonly isSettledInStore?: boolean | undefined;
+  readonly payloadState?: string | null | undefined;
+  readonly canApprove?: boolean | undefined;
+}): TerminalApprovalState | null {
+  if (input.provenanceStatus === "decided") {
+    if (input.decisionAction === "reject") return "rejected";
+    if (input.outcomeTone === "success") return "confirmed";
+  }
+  const planTerminal = normalizeTerminalApprovalState(input.matchedPlanState);
+  if (planTerminal) return planTerminal;
+  if (input.settledApprovalState) return input.settledApprovalState;
+  if (input.isSettledInStore) return "dismissed";
+  if (input.missing || input.provenanceStatus === "missing") return "dismissed";
+  const payloadTerminal = normalizeTerminalApprovalState(input.payloadState);
+  if (payloadTerminal === "rejected" || payloadTerminal === "dismissed") return payloadTerminal;
+  if (payloadTerminal === "confirmed" && input.canApprove !== true) return "confirmed";
+  return null;
+}
+
+export function formatTerminalDiffBanner(state: TerminalApprovalState): TerminalDiffBanner {
+  if (state === "rejected") {
+    return {
+      state,
+      label: "Батч отклонён: просмотр только для чтения",
+      tone: "danger",
+    };
+  }
+  if (state === "confirmed") {
+    return {
+      state,
+      label: "Батч опубликован: просмотр только для чтения",
+      tone: "success",
+    };
+  }
+  return {
+    state,
+    label: "Батч закрыт: просмотр только для чтения",
+    tone: "neutral",
+  };
+}
+
+export function canSubmitDiffComments(input: {
+  readonly terminalState: TerminalApprovalState | null;
+  readonly sending: boolean;
+  readonly commentCount: number;
+  readonly approvalSettledInStore?: boolean | undefined;
+}): boolean {
+  if (input.terminalState !== null) return false;
+  if (input.approvalSettledInStore) return false;
+  if (input.sending || input.commentCount <= 0) return false;
+  return true;
 }
 
 export type DiffProvenanceStatus =
@@ -59,6 +129,7 @@ export interface ParsedDiffPayload {
   readonly identity: DiffReviewIdentity | undefined;
   readonly approval: DiffApproval | null | undefined;
   readonly stale: boolean;
+  readonly payloadState?: string | undefined;
 }
 
 export interface DiffGateDecision {
@@ -389,7 +460,15 @@ export function parseDiffPayload(payload: DiffSnapshotPayload): ParsedDiffPayloa
   const identity = reviewIdentity(document) ?? reviewIdentity(payload);
   const approval = document.approval ?? payload.approval;
   const stale = payload.stale === true || document.stale === true || payload.state === "stale";
-  return { document, rawText: payload.rawText, files, identity, approval, stale };
+  return {
+    document,
+    rawText: payload.rawText,
+    files,
+    identity,
+    approval,
+    stale,
+    ...(payload.state ? { payloadState: payload.state } : {}),
+  };
 }
 
 export function evaluateDiffGate(input: {
@@ -768,7 +847,7 @@ export function useDiffProvenance({
   const markMissing = useCallback(
     (reason?: string | undefined) => {
       if (approvalId) {
-        useSapStore.getState().markApprovalSettled(workspaceId, approvalId);
+        useSapStore.getState().markApprovalSettled(workspaceId, approvalId, "dismissed");
       }
       if (identity) clearRenderedProof(workspaceId, identity.token);
       setMissing(true);
@@ -880,7 +959,7 @@ export function useDiffProvenance({
   const rejectLocally = useCallback(
     (reason: string) => {
       if (approvalId) {
-        useSapStore.getState().markApprovalSettled(workspaceId, approvalId);
+        useSapStore.getState().markApprovalSettled(workspaceId, approvalId, "rejected");
       }
       if (identity) clearRenderedProof(workspaceId, identity.token);
       setReportedStale(false);
@@ -981,7 +1060,13 @@ export function useDiffProvenance({
             clearRenderedProof(workspaceId, identity.token);
             if (transition.settled) {
               if (shouldAutoCloseDiffAfterDecision(result.state) && approvalId) {
-                useSapStore.getState().markApprovalSettled(workspaceId, approvalId);
+                useSapStore
+                  .getState()
+                  .markApprovalSettled(
+                    workspaceId,
+                    approvalId,
+                    action === "reject" ? "rejected" : result.state,
+                  );
               }
               await Promise.resolve(onDecisionSettled?.()).catch(() => undefined);
               if (!mountedRef.current || controller.signal.aborted) return;
@@ -1147,6 +1232,9 @@ export function useDiffProvenance({
 
   const markReconciled = useCallback(
     (reconcileMessage?: string | undefined) => {
+      if (approvalId) {
+        useSapStore.getState().markApprovalSettled(workspaceId, approvalId, "confirmed");
+      }
       setStatus("decided");
       setErrorCode(null);
       setDecisionAction("approve");
@@ -1157,7 +1245,7 @@ export function useDiffProvenance({
       if (identity) clearRenderedProof(workspaceId, identity.token);
       onDecisionSettled?.();
     },
-    [identity, onDecisionSettled, workspaceId],
+    [approvalId, identity, onDecisionSettled, workspaceId],
   );
 
   const recordReconcileDiagnostic = useCallback(
