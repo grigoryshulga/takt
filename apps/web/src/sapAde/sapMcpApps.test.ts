@@ -1,0 +1,259 @@
+import { htmlRenderTheme } from "@t3tools/shared/htmlRender";
+import {
+  T3_CODE_DARK_THEME_COLORS,
+  T3_CODE_LIGHT_THEME_COLORS,
+} from "@t3tools/shared/themePalettes";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  buildSapMcpAppStyleVariables,
+  canAutoSaveSapDownload,
+  getSapMcpAppMetadata,
+  isSafeSapExportMimeType,
+  isSapAdeMcpApp,
+  isSapAppOnlyReadOnlyTool,
+  parseSapDownloadFileRequest,
+  parseSapOpenLinkRequest,
+  sanitizeSapDownloadFileName,
+  SAP_APP_ONLY_READ_ONLY_TOOLS,
+  SAP_MCP_APP_EXPORT_GRACE_MS,
+  SAP_MCP_APP_MAX_DOWNLOAD_BYTES,
+} from "./sapMcpApps";
+
+const REQUIRED_STYLE_TOKENS = [
+  "--color-background-primary",
+  "--color-background-secondary",
+  "--color-background-tertiary",
+  "--color-background-inverse",
+  "--color-background-info",
+  "--color-background-success",
+  "--color-background-warning",
+  "--color-background-danger",
+  "--color-text-primary",
+  "--color-text-secondary",
+  "--color-text-tertiary",
+  "--color-text-inverse",
+  "--color-text-info",
+  "--color-text-success",
+  "--color-text-warning",
+  "--color-text-danger",
+  "--color-border-primary",
+  "--color-border-secondary",
+  "--color-border-danger",
+  "--color-ring-primary",
+  "--border-radius-md",
+  "--font-sans",
+  "--font-mono",
+] as const;
+
+describe("sapMcpApps", () => {
+  it("detects SAP ADE MCP App resource URIs and resolves widget metadata", () => {
+    expect(isSapAdeMcpApp({ resourceUri: "ui://sap-ade/data-explorer" })).toBe(true);
+    expect(isSapAdeMcpApp({ resourceUri: "ui://sap-ade/benchmark" })).toBe(true);
+    expect(isSapAdeMcpApp({ resourceUri: "ui://other-server/widget" })).toBe(false);
+    expect(isSapAdeMcpApp(null)).toBe(false);
+    expect(isSapAdeMcpApp(undefined)).toBe(false);
+
+    expect(
+      getSapMcpAppMetadata({ resourceUri: "ui://sap-ade/data-explorer", server: "sap-ade" }),
+    ).toEqual({
+      resourceUri: "ui://sap-ade/data-explorer",
+      title: "SAP Data Explorer",
+      kind: "data-explorer",
+    });
+    expect(
+      getSapMcpAppMetadata({ resourceUri: "ui://sap-ade/benchmark?v=1", server: "sap-ade" }),
+    ).toEqual({
+      resourceUri: "ui://sap-ade/benchmark?v=1",
+      title: "SAP Query Benchmark",
+      kind: "benchmark",
+    });
+    expect(
+      getSapMcpAppMetadata({ resourceUri: "ui://sap-ade/table-preview", server: "sap-ade" }).title,
+    ).toBe("SAP Table Preview");
+    expect(
+      getSapMcpAppMetadata({ resourceUri: "ui://sap-ade/transport-status", server: "sap-ade" })
+        .title,
+    ).toBe("SAP Transport Status");
+    expect(
+      getSapMcpAppMetadata({ resourceUri: "ui://sap-ade/publish-batch", server: "sap-ade" }).title,
+    ).toBe("SAP Publish Batch");
+    expect(
+      getSapMcpAppMetadata({ resourceUri: "ui://sap-ade/atc-report", server: "sap-ade" }).title,
+    ).toBe("SAP ATC Report");
+    expect(getSapMcpAppMetadata({ resourceUri: "ui://sap-ade/custom", server: "sap-ade" })).toEqual(
+      {
+        resourceUri: "ui://sap-ade/custom",
+        title: "sap-ade",
+        kind: "generic",
+      },
+    );
+  });
+
+  it("classifies the 4 read-only app-only data/benchmark tools", () => {
+    expect([...SAP_APP_ONLY_READ_ONLY_TOOLS]).toEqual([
+      "sap_ui_dataset_page",
+      "sap_ui_dataset_aggregate",
+      "sap_ui_dataset_export",
+      "sap_ui_benchmark_rerun",
+    ]);
+    expect(isSapAppOnlyReadOnlyTool("sap_ui_dataset_page")).toBe(true);
+    expect(isSapAppOnlyReadOnlyTool("sap_ui_dataset_export")).toBe(true);
+    expect(isSapAppOnlyReadOnlyTool("sap_ui_confirm_publish_batch")).toBe(false);
+  });
+
+  it("populates all required CSS style tokens for both light and dark themes", () => {
+    const lightTheme = htmlRenderTheme(T3_CODE_LIGHT_THEME_COLORS, "light");
+    const darkTheme = htmlRenderTheme(T3_CODE_DARK_THEME_COLORS, "dark");
+    const lightVars = buildSapMcpAppStyleVariables(lightTheme);
+    const darkVars = buildSapMcpAppStyleVariables(darkTheme);
+
+    for (const token of REQUIRED_STYLE_TOKENS) {
+      expect(lightVars[token], `light missing ${token}`).toBeTruthy();
+      expect(darkVars[token], `dark missing ${token}`).toBeTruthy();
+    }
+    expect(lightVars["--color-background-primary"]).not.toBe(
+      darkVars["--color-background-primary"],
+    );
+    expect(lightVars["--color-text-primary"]).not.toBe(darkVars["--color-text-primary"]);
+  });
+
+  it("parses large (>256 KiB) ui/download-file payloads and enforces the 25 MiB decoded limit", () => {
+    const largeCsv = "VBELN,NETWR\n" + "0010482910,4285120.00\n".repeat(16_000);
+    expect(largeCsv.length).toBeGreaterThan(256 * 1024);
+    const blob = Buffer.from(largeCsv, "utf8").toString("base64");
+
+    const parsed = parseSapDownloadFileRequest({
+      jsonrpc: "2.0",
+      id: "dl-1",
+      method: "ui/download-file",
+      params: {
+        contents: [
+          {
+            type: "resource",
+            resource: {
+              uri: "file:///../vbak_export.csv",
+              name: "../../vbak:export.csv",
+              mimeType: "text/csv;charset=utf-8",
+              blob,
+            },
+          },
+        ],
+      },
+    });
+
+    expect(parsed).not.toBeNull();
+    expect(parsed?.ok).toBe(true);
+    if (parsed?.ok) {
+      expect(parsed.files).toHaveLength(1);
+      const file = parsed.files[0]!;
+      expect(file._tag).toBe("embedded");
+      expect(file.name).toBe("vbak-export.csv");
+      if (file._tag === "embedded") {
+        expect(file.bytes.byteLength).toBe(Buffer.byteLength(largeCsv, "utf8"));
+      }
+    }
+
+    const oversizedBase64 = "A".repeat(Math.ceil((SAP_MCP_APP_MAX_DOWNLOAD_BYTES + 1024) / 3) * 4);
+    const rejected = parseSapDownloadFileRequest({
+      jsonrpc: "2.0",
+      id: "dl-big",
+      method: "ui/download-file",
+      params: {
+        contents: [
+          {
+            type: "resource",
+            resource: {
+              uri: "file:///huge.csv",
+              name: "huge.csv",
+              mimeType: "text/csv",
+              blob: oversizedBase64,
+            },
+          },
+        ],
+      },
+    });
+    expect(rejected).toEqual({
+      ok: false,
+      id: "dl-big",
+      code: -32000,
+      message: "Export exceeds the 25 MiB download limit.",
+    });
+
+    expect(
+      parseSapDownloadFileRequest({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {},
+      }),
+    ).toBeNull();
+  });
+
+  it("sanitizes filenames and gates auto-save to safe export MIME types with activation or export grace", () => {
+    expect(sanitizeSapDownloadFileName("file:///vbak.csv", "../vbak\x00export?.csv")).toBe(
+      "vbak-export-.csv",
+    );
+    expect(sanitizeSapDownloadFileName("file:///dir/report.tsv?x=1", undefined)).toBe("report.tsv");
+    expect(sanitizeSapDownloadFileName(undefined, "...")).toBe("download");
+
+    expect(isSafeSapExportMimeType("text/csv; charset=utf-8")).toBe(true);
+    expect(isSafeSapExportMimeType("text/tab-separated-values")).toBe(true);
+    expect(isSafeSapExportMimeType("application/json")).toBe(true);
+    expect(isSafeSapExportMimeType("text/plain")).toBe(true);
+    expect(isSafeSapExportMimeType("text/html")).toBe(false);
+    expect(isSafeSapExportMimeType("application/octet-stream")).toBe(false);
+
+    expect(
+      canAutoSaveSapDownload([{ mimeType: "text/csv;charset=utf-8" }], {
+        hasUserActivation: true,
+        lastExportAtMs: Number.NEGATIVE_INFINITY,
+        nowMs: 100_000,
+      }),
+    ).toBe(true);
+    expect(
+      canAutoSaveSapDownload([{ mimeType: "application/json" }], {
+        hasUserActivation: false,
+        lastExportAtMs: 100_000,
+        nowMs: 100_000 + SAP_MCP_APP_EXPORT_GRACE_MS,
+      }),
+    ).toBe(true);
+    expect(
+      canAutoSaveSapDownload([{ mimeType: "application/json" }], {
+        hasUserActivation: false,
+        lastExportAtMs: 100_000,
+        nowMs: 100_000 + SAP_MCP_APP_EXPORT_GRACE_MS + 1,
+      }),
+    ).toBe(false);
+    expect(
+      canAutoSaveSapDownload([{ mimeType: "text/html" }], {
+        hasUserActivation: true,
+        lastExportAtMs: 100_000,
+        nowMs: 100_000,
+      }),
+    ).toBe(false);
+  });
+
+  it("intercepts only sap:// links in parseSapOpenLinkRequest", () => {
+    expect(
+      parseSapOpenLinkRequest({
+        jsonrpc: "2.0",
+        id: "open-1",
+        method: "ui/open-link",
+        params: { url: "sap://object/CLAS/ZCL_ORDER_PROCESSOR" },
+      }),
+    ).toEqual({
+      id: "open-1",
+      url: "sap://object/CLAS/ZCL_ORDER_PROCESSOR",
+    });
+
+    expect(
+      parseSapOpenLinkRequest({
+        jsonrpc: "2.0",
+        id: "open-2",
+        method: "ui/open-link",
+        params: { url: "https://example.com" },
+      }),
+    ).toBeNull();
+  });
+});
