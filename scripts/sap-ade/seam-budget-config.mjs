@@ -3,8 +3,9 @@
 
 // Baseline 62-line SAP ADE runtime seam (-1 apps/web/src/index.css moved to Takt Classic theme exempt,
 // +2 Takt copy lines in RightPanelTabs.tsx, +4 Takt copy lines in RightPanelSurfaceContent.tsx,
-// +3 SapSubagentBadge seam lines in ThreadSubagentsPanel.tsx for takt #42).
-export const UPSTREAM_LINE_BUDGET = 70;
+// +3 SapSubagentBadge seam lines in ThreadSubagentsPanel.tsx for takt #42,
+// +3 AntigravityAdapterV2 MCP Apps seam lines for takt #57).
+export const UPSTREAM_LINE_BUDGET = 73;
 
 export const GENERATED_FILES = new Set(["pnpm-lock.yaml", "apps/web/src/routeTree.gen.ts"]);
 
