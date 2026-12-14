@@ -55,6 +55,7 @@ import {
   isSapMarkdownHref as checkSapMarkdownHref,
   parseSapUri,
   SapMarkdownLinkChip,
+  type SapLinkDispatchContext,
 } from "./sapAde/sapLinks";
 import { startSapNotificationsWithAdapter } from "./sapAde/sapNotifications";
 import { SapSidebarHoverRowsContent, SapSidebarThreadBadge } from "./sapAde/sapSidebarBadge";
@@ -905,6 +906,22 @@ export function useSapSurfaceActions(
 
 export const isSapMarkdownHref = checkSapMarkdownHref;
 
+export function createSapLinkDispatchContext(input: {
+  readonly environmentId: EnvironmentId | null | undefined;
+  readonly threadRef: ScopedThreadRef | undefined;
+  readonly cwd: string | undefined;
+}): SapLinkDispatchContext {
+  return {
+    environmentId: input.environmentId,
+    threadRef: input.threadRef,
+    cwd: input.cwd,
+    readConnection: readSapAdeConnection,
+    readActiveWorkspaceId: readSapActiveWorkspaceId,
+    readWorkspaceId: readSapWorkspaceId,
+    notify: notifySap,
+  };
+}
+
 export function renderSapLink(
   href: string | undefined,
   environmentId: EnvironmentId | null | undefined,
@@ -918,15 +935,7 @@ export function renderSapLink(
     <SapMarkdownLinkChip
       href={href}
       parsed={parsed}
-      context={{
-        environmentId,
-        threadRef,
-        cwd,
-        readConnection: readSapAdeConnection,
-        readActiveWorkspaceId: readSapActiveWorkspaceId,
-        readWorkspaceId: readSapWorkspaceId,
-        notify: notifySap,
-      }}
+      context={createSapLinkDispatchContext({ environmentId, threadRef, cwd })}
     >
       {children}
     </SapMarkdownLinkChip>

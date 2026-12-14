@@ -21,6 +21,8 @@ import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
+import { SapMcpAppFrame } from "../../sapAde/SapMcpAppFrame";
+import { isSapAdeMcpApp } from "../../sapAde/sapMcpApps";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
@@ -413,18 +415,35 @@ export function McpAppTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "
 
   return (
     <div className="min-w-0 px-1">
-      <McpAppFrame
-        key={row.mcpApp.attachmentId}
-        environmentId={ctx.activeThreadEnvironmentId}
-        threadId={row.sourceThreadId}
-        conversationThreadId={ctx.threadRef?.threadId ?? row.sourceThreadId}
-        itemId={row.itemId}
-        revision={row.revision}
-        app={row.mcpApp}
-        onSendMessage={ctx.onSendAppMessage}
-        awaitingUser={awaitingUser}
-        onFullscreenChange={(fullscreen) => ctx.onAppFullscreenChange(row.id, fullscreen)}
-      />
+      {isSapAdeMcpApp(row.mcpApp) ? (
+        <SapMcpAppFrame
+          key={row.mcpApp.attachmentId}
+          environmentId={ctx.activeThreadEnvironmentId}
+          threadId={row.sourceThreadId}
+          conversationThreadId={ctx.threadRef?.threadId ?? row.sourceThreadId}
+          threadRef={ctx.threadRef}
+          cwd={ctx.markdownCwd}
+          itemId={row.itemId}
+          revision={row.revision}
+          app={row.mcpApp}
+          onSendMessage={ctx.onSendAppMessage}
+          awaitingUser={awaitingUser}
+          onFullscreenChange={(fullscreen) => ctx.onAppFullscreenChange(row.id, fullscreen)}
+        />
+      ) : (
+        <McpAppFrame
+          key={row.mcpApp.attachmentId}
+          environmentId={ctx.activeThreadEnvironmentId}
+          threadId={row.sourceThreadId}
+          conversationThreadId={ctx.threadRef?.threadId ?? row.sourceThreadId}
+          itemId={row.itemId}
+          revision={row.revision}
+          app={row.mcpApp}
+          onSendMessage={ctx.onSendAppMessage}
+          awaitingUser={awaitingUser}
+          onFullscreenChange={(fullscreen) => ctx.onAppFullscreenChange(row.id, fullscreen)}
+        />
+      )}
     </div>
   );
 }

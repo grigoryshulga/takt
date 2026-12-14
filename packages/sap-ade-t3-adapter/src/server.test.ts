@@ -683,14 +683,14 @@ describe("SAP ADE HTTP layer", () => {
 
     // tools/list across all 4 profiles
     const fullList = await callMcp({ jsonrpc: "2.0", id: 1, method: "tools/list" }, "full");
-    expect(fullList.result?.tools).toHaveLength(53);
+    expect(fullList.result?.tools).toHaveLength(60);
 
     const readOnlyList = await callMcp(
       { jsonrpc: "2.0", id: 2, method: "tools/list" },
       "read-only",
     );
     const readOnlyNames = new Set(readOnlyList.result?.tools?.map((entry) => entry.name) ?? []);
-    expect(readOnlyNames.size).toBe(41);
+    expect(readOnlyNames.size).toBe(48);
     expect(readOnlyNames.has("sap_context_pack")).toBe(true);
     expect(readOnlyNames.has("sap_list_dumps")).toBe(true);
     expect(readOnlyNames.has("sap_get_rfc_interface")).toBe(true);
@@ -702,7 +702,7 @@ describe("SAP ADE HTTP layer", () => {
       "abap-author",
     );
     const authorNames = new Set(authorList.result?.tools?.map((entry) => entry.name) ?? []);
-    expect(authorNames.size).toBe(44);
+    expect(authorNames.size).toBe(51);
     for (const name of SAP_ADE_PASSTHROUGH_TOOLS) {
       expect(authorNames.has(name)).toBe(true);
     }

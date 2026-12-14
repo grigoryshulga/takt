@@ -90,6 +90,207 @@ const targetEnv: Record<string, unknown> = {
     "Optional target SAP landscape environment: DEV (default), TEST (read-only), or PRD (capability-gated).",
 };
 
+const dictionaryName = text(30, "^(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_$]+$");
+const fieldName = text(30, "^(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_]+$");
+const fieldsAnyOf: Record<string, unknown> = {
+  anyOf: [
+    listOf(30, "^(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_]+$", 100),
+    text(3100, undefined, { allowControls: true }),
+  ],
+};
+const datasetIdSchema = text(24, "^ds_[a-f0-9]{16}$", {
+  description: "Ephemeral SQLite dataset identifier returned by sap_dataset_fetch.",
+});
+const benchmarkIdSchema = text(24, "^bm_[a-f0-9]{16}$", {
+  description: "Saved benchmark identifier returned by sap_query_benchmark.",
+});
+const datasetAliasSchema = text(64, "^[A-Za-z_][A-Za-z0-9_]{0,63}$", {
+  description: "SQLite ATTACH alias for this dataset (e.g. hdr, itm, d1).",
+});
+const benchmarkTargetEnv: Record<string, unknown> = {
+  type: "string",
+  enum: ["DEV", "TEST", "PRD"],
+  description:
+    "Target SAP landscape environment for benchmarking: DEV or TEST only (PRD is strictly forbidden).",
+};
+const uiScalarValue: Record<string, unknown> = {
+  anyOf: [
+    { type: "string", minLength: 0, maxLength: 512, allowControls: true },
+    { type: "number" },
+    { type: "boolean" },
+  ],
+};
+const uiFiltersSchema: Record<string, unknown> = {
+  type: "array",
+  minItems: 0,
+  maxItems: 50,
+  items: objectSchema(
+    {
+      field: fieldName,
+      op: {
+        type: "string",
+        enum: [
+          "eq",
+          "neq",
+          "contains",
+          "starts_with",
+          "gt",
+          "gte",
+          "lt",
+          "lte",
+          "in",
+          "is_null",
+          "not_null",
+        ],
+      },
+      value: uiScalarValue,
+      values: {
+        type: "array",
+        items: uiScalarValue,
+        minItems: 0,
+        maxItems: 500,
+      },
+    },
+    ["field", "op"],
+  ),
+};
+const uiSearchSchema: Record<string, unknown> = {
+  type: "string",
+  minLength: 0,
+  maxLength: 256,
+  description: "Case-insensitive substring search across all columns.",
+};
+const uiSortDirSchema: Record<string, unknown> = {
+  type: "string",
+  enum: ["asc", "desc"],
+};
+
+const INDEX_INFO_OUTPUT_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  properties: {
+    name: { type: "string" },
+    dbIndex: { type: "string" },
+    primary: { type: "boolean" },
+    unique: { type: "boolean" },
+    createdInDb: { type: "boolean" },
+    fields: { type: "array", items: { type: "string" } },
+  },
+  required: ["name", "dbIndex", "primary", "unique", "createdInDb", "fields"],
+};
+
+const INDEX_MATCH_OUTPUT_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  properties: {
+    name: { type: "string" },
+    dbIndex: { type: "string" },
+    primary: { type: "boolean" },
+    unique: { type: "boolean" },
+    fields: { type: "array", items: { type: "string" } },
+    matchedFields: { type: "array", items: { type: "string" } },
+    missingLeadingFields: { type: "array", items: { type: "string" } },
+  },
+  required: [
+    "name",
+    "dbIndex",
+    "primary",
+    "unique",
+    "fields",
+    "matchedFields",
+    "missingLeadingFields",
+  ],
+};
+
+const INDEX_COVERAGE_OUTPUT_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  properties: {
+    status: {
+      type: "string",
+      enum: ["primary_key", "secondary_index", "partial_index", "full_table_scan"],
+    },
+    matchedIndex: INDEX_MATCH_OUTPUT_SCHEMA,
+    allIndexes: { type: "array", items: INDEX_INFO_OUTPUT_SCHEMA },
+    sizeCategory: { type: "integer", minimum: 0 },
+    largeTable: { type: "boolean" },
+    warnings: { type: "array", items: { type: "string" } },
+    antiPatterns: { type: "array", items: { type: "string" } },
+    recommendations: { type: "array", items: { type: "string" } },
+  },
+  required: [
+    "status",
+    "allIndexes",
+    "sizeCategory",
+    "largeTable",
+    "warnings",
+    "antiPatterns",
+    "recommendations",
+  ],
+};
+
+const COLUMN_SCHEMA_OUTPUT_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  properties: {
+    name: { type: "string" },
+    sapType: { type: "string" },
+    sqliteType: { type: "string", enum: ["INTEGER", "REAL", "TEXT"] },
+    length: { type: "integer", minimum: 0 },
+    key: { type: "boolean" },
+  },
+  required: ["name", "sapType", "sqliteType", "length", "key"],
+};
+
+const BENCHMARK_RESULT_OUTPUT_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  properties: {
+    benchmarkId: { type: "string" },
+    table: { type: "string" },
+    env: { type: "string", enum: ["DEV", "TEST"] },
+    runs: { type: "integer", minimum: 1 },
+    maxRows: { type: "integer", minimum: 1 },
+    winner: { type: "string" },
+    variants: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          where: { type: "string" },
+          fields: { type: "array", items: { type: "string" } },
+          p50Ms: { type: "number" },
+          p95Ms: { type: "number" },
+          minMs: { type: "number" },
+          maxMs: { type: "number" },
+          avgMs: { type: "number" },
+          rowCount: { type: "integer", minimum: 0 },
+          rfcCalls: { type: "integer", minimum: 0 },
+          speedup: { type: "number" },
+          indexCoverage: INDEX_COVERAGE_OUTPUT_SCHEMA,
+        },
+        required: [
+          "name",
+          "where",
+          "fields",
+          "p50Ms",
+          "p95Ms",
+          "minMs",
+          "maxMs",
+          "avgMs",
+          "rowCount",
+          "rfcCalls",
+          "speedup",
+          "indexCoverage",
+        ],
+      },
+    },
+    indexes: { type: "array", items: INDEX_INFO_OUTPUT_SCHEMA },
+  },
+  required: ["benchmarkId", "table", "env", "runs", "maxRows", "winner", "variants", "indexes"],
+};
+
+const ANY_ROW_OBJECT_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  additionalProperties: true,
+};
+
 const PLAN_STATES = [
   "pending",
   "submitted",
@@ -348,7 +549,7 @@ const tool = (
 });
 
 /**
- * Baseline 33 SAP agent tool definitions used for MCP role-profile classification.
+ * Baseline 40 SAP agent tool definitions used for MCP role-profile classification.
  * Runtime MCP `tools/list` (including per-tool `outputSchema`) comes dynamically from the Go sidecar (`sap-ade-sidecar host`).
  */
 export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
@@ -1060,6 +1261,365 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
       required: ["summary", "variant", "scope", "env", "findings"],
     }),
   ),
+  tool(
+    "sap_dataset_fetch",
+    "Fetch SAP table rows into an ephemeral local SQLite dataset with pre-flight DDIC/index analysis (DD03L/DD12L/DD17S/DD09L), DEV/TEST/PRD full-scan guardrails, automatic vertical splitting (>512B), IN-list auto-chunking, and PK keyset pagination. Returns a compact (<=8 KiB) datasetId passport with schema, indexCoverage, and sample rows.",
+    objectSchema(
+      {
+        table: dictionaryName,
+        fields: fieldsAnyOf,
+        where: {
+          type: "string",
+          minLength: 0,
+          maxLength: 65536,
+          pattern: "^[^\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]*$",
+          allowControls: true,
+          description:
+            "SAP Open SQL WHERE clause. Inline FIELD IN (...) lists are automatically chunked to satisfy RFC_READ_TABLE 72-char OPTIONS and 2048-char WHERE limits.",
+        },
+        inFilter: {
+          ...objectSchema(
+            {
+              field: fieldName,
+              values: {
+                type: "array",
+                items: { type: "string", minLength: 0, maxLength: 70 },
+                minItems: 1,
+                maxItems: 5000,
+              },
+            },
+            ["field", "values"],
+          ),
+          description:
+            "Optional structured IN-list filter automatically chunked across RFC_READ_TABLE calls.",
+        },
+        maxRows: integer(1, 50_000),
+        targetEnv,
+        refreshIndexMetadata: {
+          type: "boolean",
+          description:
+            "Bypass the 24-hour cached DDIC index metadata and reload DD03L/DD12L/DD17S/DD09L from SAP.",
+        },
+      },
+      ["table"],
+    ),
+    true,
+    wrapSapAdeToolOutputSchema({
+      type: "object",
+      properties: {
+        datasetId: { type: "string" },
+        table: { type: "string" },
+        env: { type: "string", enum: ["DEV", "TEST", "PRD"] },
+        columns: { type: "array", items: COLUMN_SCHEMA_OUTPUT_SCHEMA },
+        rowCount: { type: "integer", minimum: 0 },
+        truncated: { type: "boolean" },
+        rfcCalls: { type: "integer", minimum: 0 },
+        elapsedMs: { type: "integer", minimum: 0 },
+        verticalChunks: { type: "integer", minimum: 1 },
+        inChunks: { type: "integer", minimum: 1 },
+        indexCoverage: INDEX_COVERAGE_OUTPUT_SCHEMA,
+        sampleRows: { type: "array", items: ANY_ROW_OBJECT_SCHEMA },
+        warnings: { type: "array", items: { type: "string" } },
+      },
+      required: [
+        "datasetId",
+        "table",
+        "env",
+        "columns",
+        "rowCount",
+        "truncated",
+        "rfcCalls",
+        "elapsedMs",
+        "verticalChunks",
+        "inChunks",
+        "indexCoverage",
+        "sampleRows",
+        "warnings",
+      ],
+    }),
+    {
+      _meta: {
+        ui: {
+          resourceUri: "ui://sap-ade/data-explorer",
+          visibility: ["model", "app"],
+        },
+      },
+    },
+  ),
+  tool(
+    "sap_dataset_query",
+    "Run a strictly read-only SQLite SQL query (SELECT or WITH ... SELECT) over one local datasetId or JOIN multiple datasets via datasets[]. Executes locally with 0 SAP RFC calls.",
+    objectSchema(
+      {
+        datasetId: datasetIdSchema,
+        datasets: {
+          type: "array",
+          description:
+            "Optional list of {alias, datasetId} entries attached read-only for multi-table SQL JOINs.",
+          minItems: 1,
+          maxItems: 10,
+          items: objectSchema(
+            {
+              alias: datasetAliasSchema,
+              datasetId: datasetIdSchema,
+            },
+            ["alias", "datasetId"],
+          ),
+        },
+        sql: text(16384, undefined, {
+          allowControls: true,
+          description:
+            "Single read-only SQLite SELECT or WITH ... SELECT statement. Query the SAP table name or the convenience view `data`.",
+        }),
+        limit: integer(1, 500),
+      },
+      ["sql"],
+    ),
+    true,
+    wrapSapAdeToolOutputSchema({
+      type: "object",
+      properties: {
+        datasetIds: { type: "array", items: { type: "string" } },
+        columns: { type: "array", items: { type: "string" } },
+        rows: { type: "array", items: ANY_ROW_OBJECT_SCHEMA },
+        rowCount: { type: "integer", minimum: 0 },
+        truncated: { type: "boolean" },
+        elapsedMs: { type: "integer", minimum: 0 },
+      },
+      required: ["datasetIds", "columns", "rows", "rowCount", "truncated", "elapsedMs"],
+    }),
+    {
+      _meta: {
+        ui: {
+          visibility: ["model", "app"],
+        },
+      },
+    },
+  ),
+  tool(
+    "sap_query_benchmark",
+    "Benchmark 2 to 5 SAP WHERE/projection variants on DEV or TEST (strictly forbidden on PRD) with pre-flight index coverage analysis, multi-run p50/p95 wall-clock latency, speedup vs baseline, and winner selection.",
+    objectSchema(
+      {
+        table: dictionaryName,
+        variants: {
+          type: "array",
+          description: "2 to 5 query variants to compare; variant[0] is the speedup baseline.",
+          minItems: 2,
+          maxItems: 5,
+          items: objectSchema(
+            {
+              name: text(80, undefined, { description: "Short label for this variant." }),
+              where: {
+                type: "string",
+                minLength: 0,
+                maxLength: 2048,
+                pattern: "^[^\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]*$",
+                allowControls: true,
+              },
+              fields: fieldsAnyOf,
+            },
+            ["name", "where"],
+          ),
+        },
+        maxRows: integer(1, 500),
+        runs: integer(1, 5),
+        targetEnv: benchmarkTargetEnv,
+        refreshIndexMetadata: {
+          type: "boolean",
+          description:
+            "Bypass the 24-hour cached DDIC index metadata before running the benchmark.",
+        },
+      },
+      ["table", "variants"],
+    ),
+    true,
+    wrapSapAdeToolOutputSchema(BENCHMARK_RESULT_OUTPUT_SCHEMA),
+    {
+      _meta: {
+        ui: {
+          resourceUri: "ui://sap-ade/benchmark",
+          visibility: ["model", "app"],
+        },
+      },
+    },
+  ),
+  tool(
+    "sap_ui_dataset_page",
+    "Read a filtered, sorted, paginated slice of rows from a local SQLite dataset for the interactive SAP Data Explorer widget (app-only, read-only, 0 LLM tokens).",
+    objectSchema(
+      {
+        datasetId: datasetIdSchema,
+        offset: integer(0, 1_000_000),
+        limit: integer(1, 500),
+        sortBy: fieldName,
+        sortDir: uiSortDirSchema,
+        filters: uiFiltersSchema,
+        search: uiSearchSchema,
+      },
+      ["datasetId"],
+    ),
+    true,
+    wrapSapAdeToolOutputSchema({
+      type: "object",
+      properties: {
+        datasetId: { type: "string" },
+        table: { type: "string" },
+        env: { type: "string", enum: ["DEV", "TEST", "PRD"] },
+        columns: { type: "array", items: COLUMN_SCHEMA_OUTPUT_SCHEMA },
+        rows: { type: "array", items: ANY_ROW_OBJECT_SCHEMA },
+        offset: { type: "integer", minimum: 0 },
+        limit: { type: "integer", minimum: 1 },
+        totalRows: { type: "integer", minimum: 0 },
+        totalFiltered: { type: "integer", minimum: 0 },
+        elapsedMs: { type: "integer", minimum: 0 },
+      },
+      required: [
+        "datasetId",
+        "table",
+        "env",
+        "columns",
+        "rows",
+        "offset",
+        "limit",
+        "totalRows",
+        "totalFiltered",
+        "elapsedMs",
+      ],
+    }),
+    {
+      title: "Страница локального датасета SAP",
+      _meta: { ui: { visibility: ["app"] } },
+    },
+  ),
+  tool(
+    "sap_ui_dataset_aggregate",
+    "Compute grouped aggregations (count, count_distinct, sum, avg, min, max) over a local SQLite dataset for the interactive SAP Data Explorer widget (app-only, read-only, 0 LLM tokens).",
+    objectSchema(
+      {
+        datasetId: datasetIdSchema,
+        groupBy: {
+          type: "array",
+          items: fieldName,
+          minItems: 0,
+          maxItems: 10,
+        },
+        metrics: {
+          type: "array",
+          minItems: 1,
+          maxItems: 10,
+          items: objectSchema(
+            {
+              field: fieldName,
+              op: {
+                type: "string",
+                enum: ["count", "count_distinct", "sum", "avg", "min", "max"],
+              },
+              alias: text(64, "^[A-Za-z_][A-Za-z0-9_]{0,63}$"),
+            },
+            ["op"],
+          ),
+        },
+        filters: uiFiltersSchema,
+        search: uiSearchSchema,
+        sortBy: text(64, "^(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_]+$"),
+        sortDir: uiSortDirSchema,
+        limit: integer(1, 500),
+      },
+      ["datasetId", "metrics"],
+    ),
+    true,
+    wrapSapAdeToolOutputSchema({
+      type: "object",
+      properties: {
+        datasetId: { type: "string" },
+        groupBy: { type: "array", items: { type: "string" } },
+        columns: { type: "array", items: { type: "string" } },
+        groups: { type: "array", items: ANY_ROW_OBJECT_SCHEMA },
+        totalGroups: { type: "integer", minimum: 0 },
+        truncated: { type: "boolean" },
+        elapsedMs: { type: "integer", minimum: 0 },
+      },
+      required: [
+        "datasetId",
+        "groupBy",
+        "columns",
+        "groups",
+        "totalGroups",
+        "truncated",
+        "elapsedMs",
+      ],
+    }),
+    {
+      title: "Агрегация локального датасета SAP",
+      _meta: { ui: { visibility: ["app"] } },
+    },
+  ),
+  tool(
+    "sap_ui_dataset_export",
+    "Export filtered and sorted rows from a local SQLite dataset as base64-encoded CSV, TSV, or JSON up to 25 MiB for the interactive SAP Data Explorer widget (app-only, read-only, 0 LLM tokens).",
+    objectSchema(
+      {
+        datasetId: datasetIdSchema,
+        format: { type: "string", enum: ["csv", "tsv", "json"] },
+        filters: uiFiltersSchema,
+        search: uiSearchSchema,
+        sortBy: fieldName,
+        sortDir: uiSortDirSchema,
+        maxBytes: integer(1024, 26_214_400),
+      },
+      ["datasetId", "format"],
+    ),
+    true,
+    wrapSapAdeToolOutputSchema({
+      type: "object",
+      properties: {
+        datasetId: { type: "string" },
+        format: { type: "string", enum: ["csv", "tsv", "json"] },
+        filename: { type: "string" },
+        mimeType: { type: "string" },
+        contentBase64: { type: "string" },
+        byteSize: { type: "integer", minimum: 0 },
+        rowCount: { type: "integer", minimum: 0 },
+        totalFiltered: { type: "integer", minimum: 0 },
+        truncated: { type: "boolean" },
+        elapsedMs: { type: "integer", minimum: 0 },
+      },
+      required: [
+        "datasetId",
+        "format",
+        "filename",
+        "mimeType",
+        "contentBase64",
+        "byteSize",
+        "rowCount",
+        "totalFiltered",
+        "truncated",
+        "elapsedMs",
+      ],
+    }),
+    {
+      title: "Экспорт локального датасета SAP",
+      _meta: { ui: { visibility: ["app"] } },
+    },
+  ),
+  tool(
+    "sap_ui_benchmark_rerun",
+    "Re-run a previously saved DEV/TEST SAP query benchmark by benchmarkId from the interactive SAP Query Benchmark widget (app-only, read-only, strictly non-PRD).",
+    objectSchema(
+      {
+        benchmarkId: benchmarkIdSchema,
+        runs: integer(1, 5),
+      },
+      ["benchmarkId"],
+    ),
+    true,
+    wrapSapAdeToolOutputSchema(BENCHMARK_RESULT_OUTPUT_SCHEMA),
+    {
+      title: "Перезапустить бенчмарк SAP",
+      _meta: { ui: { visibility: ["app"] } },
+    },
+  ),
 ];
 
 const isReadOnlyTool = (entry: SapAdeAgentToolDefinition): boolean =>
@@ -1068,7 +1628,7 @@ const isReadOnlyTool = (entry: SapAdeAgentToolDefinition): boolean =>
   (entry.annotations as { readonly readOnlyHint?: unknown }).readOnlyHint === true;
 
 /**
- * Dynamic MCP passthrough tool annotations; kept separate from the 33 static baseline tools
+ * Dynamic MCP passthrough tool annotations; kept separate from the 40 static baseline tools
  * because startup `initialize.mcpTools` omits per-worktree passthrough tools.
  */
 export const SAP_ADE_PASSTHROUGH_TOOL_ANNOTATIONS: Readonly<
@@ -1147,6 +1707,13 @@ export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
     "sap_inspect_transport",
     "sap_atc_variants",
     "sap_atc_check",
+    "sap_dataset_fetch",
+    "sap_dataset_query",
+    "sap_query_benchmark",
+    "sap_ui_dataset_page",
+    "sap_ui_dataset_aggregate",
+    "sap_ui_dataset_export",
+    "sap_ui_benchmark_rerun",
     ...SAP_ADE_PASSTHROUGH_TOOLS,
   ]),
   "cts-ops": new Set([

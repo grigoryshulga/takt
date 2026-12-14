@@ -24,7 +24,7 @@ import {
 import type { SapAdeRpcResponse } from "./protocol.ts";
 
 export const GO_HOST_PROTOCOL_VERSION = "1.0" as const;
-export const GO_HOST_MAX_FRAME_BYTES = 16 * 1024 * 1024;
+export const GO_HOST_MAX_FRAME_BYTES = 36 * 1024 * 1024;
 
 const DEFAULT_INITIALIZE_TIMEOUT_MS = 15_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 300_000;
