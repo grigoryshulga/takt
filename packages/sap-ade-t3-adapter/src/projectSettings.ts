@@ -5,7 +5,6 @@ import * as NodePath from "node:path";
 
 import type {
   SapAbapUnitGateModeSetting,
-  SapAtcGateModeSetting,
   SapAutoGroupModeSetting,
   SapAutoSettleActionSetting,
   SapAutoSettleTriggerSetting,
@@ -18,12 +17,15 @@ import type {
   SapUiPreferences,
   SapWorkflowSettings,
 } from "./protocol.ts";
+import { resolveSapAtcGatePolicy } from "./atcGatePolicy.ts";
 import { canonicalWorkspacePath } from "./ports/workspaceT3.ts";
 
 const PROJECT_SETTINGS_SCHEMA_VERSION = 1 as const;
 
 export const DEFAULT_SAP_WORKFLOW_SETTINGS: SapWorkflowSettings = {
   atcGateMode: "block",
+  atcGateThreshold: "p1",
+  atcGateAction: "block",
   atcCheckVariant: "",
   architectureRulesEnabled: true,
   architectureRulesPath: "sap-architecture.json",
@@ -115,12 +117,6 @@ const emptyDocument = (): ProjectSettingsFileDocument => ({
   detachedWorkspaces: {},
 });
 
-const normalizeAtcGateMode = (
-  value: unknown,
-  fallback: SapAtcGateModeSetting,
-): SapAtcGateModeSetting =>
-  value === "off" || value === "warn" || value === "block" ? value : fallback;
-
 const normalizeAbapUnitGateMode = (
   value: unknown,
   fallback: SapAbapUnitGateModeSetting,
@@ -167,6 +163,7 @@ export const normalizeSapWorkflowSettings = (
   base: SapWorkflowSettings = DEFAULT_SAP_WORKFLOW_SETTINGS,
 ): SapWorkflowSettings => {
   if (!isPlainRecord(raw)) return base;
+  const atcPolicy = resolveSapAtcGatePolicy(raw, base);
   const atcCheckVariant =
     typeof raw.atcCheckVariant === "string"
       ? raw.atcCheckVariant.trim().slice(0, 60)
@@ -176,7 +173,9 @@ export const normalizeSapWorkflowSettings = (
       ? raw.architectureRulesPath.trim().slice(0, 256)
       : base.architectureRulesPath;
   return {
-    atcGateMode: normalizeAtcGateMode(raw.atcGateMode, base.atcGateMode),
+    atcGateMode: atcPolicy.atcGateMode,
+    atcGateThreshold: atcPolicy.atcGateThreshold,
+    atcGateAction: atcPolicy.atcGateAction,
     atcCheckVariant,
     architectureRulesEnabled:
       typeof raw.architectureRulesEnabled === "boolean"

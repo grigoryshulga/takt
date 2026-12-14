@@ -40,6 +40,7 @@ export interface SapSelectProps {
   readonly "aria-label"?: string | undefined;
   readonly size?: keyof typeof selectSizeClasses | undefined;
   readonly className?: string | undefined;
+  readonly triggerClassName?: string | undefined;
 }
 
 function optionTextFromNode(node: ReactNode): string {
@@ -130,6 +131,7 @@ export function SapSelect({
   "aria-label": ariaLabelProp,
   size = "default",
   className,
+  triggerClassName,
 }: SapSelectProps) {
   const resolvedOptions =
     options && options.length > 0 ? options : extractOptionsFromChildren(children);
@@ -170,8 +172,9 @@ export function SapSelect({
         <SelectPrimitive.Trigger
           aria-label={resolvedAriaLabel}
           className={cn(
-            "relative inline-flex w-full min-w-0 cursor-pointer select-none items-center justify-between gap-2 rounded-[var(--control-radius)] border border-input bg-background not-dark:bg-clip-padding text-left text-base text-foreground shadow-xs/5 outline-none transition-[color,box-shadow,background-color] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--control-radius)-1px)] not-data-disabled:not-focus-visible:not-aria-invalid:not-data-pressed:before:shadow-[0_1px_--theme(--color-black/4%)] focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-invalid:border-destructive/36 focus-visible:aria-invalid:border-destructive/64 focus-visible:aria-invalid:ring-destructive/32 data-disabled:pointer-events-none data-disabled:opacity-64 sm:text-sm dark:bg-input/32 dark:not-data-disabled:not-focus-visible:not-aria-invalid:not-data-pressed:before:shadow-[0_-1px_--theme(--color-white/6%)] [[data-disabled],:focus-visible,[aria-invalid=true],[data-pressed]]:shadow-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='text-'])]:text-icon-muted [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4",
+            "relative inline-flex w-full min-w-0 cursor-pointer select-none items-center justify-between gap-2 rounded-[var(--control-radius)] border border-input bg-background not-dark:bg-clip-padding text-left text-base text-foreground shadow-xs/5 outline-none transition-[color,box-shadow,background-color] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--control-radius)-1px)] not-data-disabled:not-focus-visible:not-aria-invalid:not-data-pressed:before:shadow-[0_1px_--theme(--color-black/4%)] focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:border-ring aria-invalid:border-destructive/36 focus-visible:aria-invalid:border-destructive/64 focus-visible:aria-invalid:ring-destructive/32 data-disabled:pointer-events-none data-disabled:opacity-64 sm:text-sm dark:bg-input/32 dark:not-data-disabled:not-focus-visible:not-aria-invalid:not-data-pressed:before:shadow-[0_-1px_--theme(--color-white/6%)] [[data-disabled],:focus-visible,[aria-invalid=true],[data-pressed]]:shadow-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='text-'])]:text-icon-muted [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4",
             selectSizeClasses[size],
+            triggerClassName,
           )}
           data-size={size}
           data-slot="sap-select"

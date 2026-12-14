@@ -890,4 +890,117 @@ describe("sapSyncBridge", () => {
       "proj-real-erp",
     ]);
   });
+
+  it("round-trips flexible ATC threshold/action across export, import, legacy snapshots, and profile save", async () => {
+    const source = createEnvironmentHarness("workstation", {
+      revision: 3,
+      profiles: [
+        sampleProfile({
+          id: "prof-erp-01",
+          atcGateMode: "block",
+          atcGateThreshold: "p2",
+          atcGateAction: "block",
+        }),
+      ],
+    });
+    source.projectSettings.set({
+      projectId: "proj-erp",
+      workspaceRoot: source.dir,
+      isSapRepository: true,
+      defaultProfileId: "prof-erp-01",
+      autoAttachWorktrees: true,
+      workflow: {
+        atcGateThreshold: "p2",
+        atcGateAction: "warn",
+        atcCheckVariant: "Z_STRICT",
+      },
+    });
+    source.projectSettings.set({
+      projectId: "proj-off-block",
+      workspaceRoot: NodePath.join(source.dir, "off"),
+      isSapRepository: true,
+      defaultProfileId: "prof-erp-01",
+      autoAttachWorktrees: false,
+      workflow: {
+        atcGateThreshold: "off",
+        atcGateAction: "block",
+      },
+    });
+
+    const exported = await source.bridge.exportSnapshot({ includeProjectSettings: true });
+    const exportedProfile = exported.snapshot.profiles.find((p) => p.id === "prof-erp-01");
+    expect(exportedProfile?.atcGateThreshold).toBe("p2");
+    expect(exportedProfile?.atcGateAction).toBe("block");
+    expect(exportedProfile?.atcGateMode).toBe("block");
+
+    const exportedErp = exported.snapshot.projectSettings.find((p) => p.projectId === "proj-erp");
+    expect(exportedErp?.atcGateThreshold).toBe("p2");
+    expect(exportedErp?.atcGateAction).toBe("warn");
+    expect(exportedErp?.atcGateMode).toBe("warn");
+
+    const exportedOff = exported.snapshot.projectSettings.find(
+      (p) => p.projectId === "proj-off-block",
+    );
+    expect(exportedOff?.atcGateThreshold).toBe("off");
+    expect(exportedOff?.atcGateAction).toBe("block");
+    expect(exportedOff?.atcGateMode).toBeUndefined();
+
+    const target = createEnvironmentHarness("build-node", { profiles: [] });
+    const imported = await target.bridge.importSnapshot({
+      snapshot: exported.snapshot,
+      strategy: "prefer-incoming",
+    });
+    expect(imported.changed).toBe(true);
+    expect(target.state.profiles.get("prof-erp-01")).toMatchObject({
+      atcGateThreshold: "p2",
+      atcGateAction: "block",
+      atcGateMode: "block",
+    });
+    expect(target.projectSettings.get({ projectId: "proj-erp" }).workflow).toMatchObject({
+      atcGateThreshold: "p2",
+      atcGateAction: "warn",
+      atcGateMode: "warn",
+      atcCheckVariant: "Z_STRICT",
+    });
+    expect(target.projectSettings.get({ projectId: "proj-off-block" }).workflow).toMatchObject({
+      atcGateThreshold: "off",
+      atcGateAction: "block",
+      atcGateMode: "off",
+    });
+
+    // Legacy-only snapshot (only atcGateMode: "warn") migrates to p3/warn on import.
+    const legacyTarget = createEnvironmentHarness("legacy-target", { profiles: [] });
+    const legacySnapshot: SapSyncSnapshot = {
+      ...exported.snapshot,
+      profiles: [
+        {
+          ...sampleProfile({ id: "prof-legacy-atc" }),
+          atcGateMode: "warn",
+        },
+      ],
+      projectSettings: [
+        {
+          projectId: "proj-legacy-atc",
+          profileId: "prof-legacy-atc",
+          atcGateMode: "warn",
+        },
+      ],
+    };
+    const legacyImport = await legacyTarget.bridge.importSnapshot({
+      snapshot: legacySnapshot,
+      strategy: "prefer-incoming",
+    });
+    expect(legacyImport.snapshot.profiles[0]).toMatchObject({
+      atcGateThreshold: "p3",
+      atcGateAction: "warn",
+      atcGateMode: "warn",
+    });
+    expect(
+      legacyTarget.projectSettings.get({ projectId: "proj-legacy-atc" }).workflow,
+    ).toMatchObject({
+      atcGateThreshold: "p3",
+      atcGateAction: "warn",
+      atcGateMode: "warn",
+    });
+  });
 });

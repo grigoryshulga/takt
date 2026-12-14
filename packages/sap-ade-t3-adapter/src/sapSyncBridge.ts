@@ -12,6 +12,12 @@ import type {
   SecretStorePort,
 } from "@sap-ade/core/ports";
 
+import {
+  normalizeSyncAtcGatePolicy,
+  resolveSapAtcGatePolicy,
+  type SapAtcGateAction,
+  type SapAtcGateThreshold,
+} from "./atcGatePolicy.ts";
 import { parseSapAdeMcpRoleProfile } from "./mcpToolCatalog.ts";
 import { redactSapSecrets } from "./ports/eventBus.ts";
 import {
@@ -51,6 +57,8 @@ export interface SapSyncProfile {
   readonly allowWrites?: boolean | undefined;
   readonly architecturePath?: string | undefined;
   readonly atcGateMode?: SapAtcGateMode | undefined;
+  readonly atcGateThreshold?: SapAtcGateThreshold | undefined;
+  readonly atcGateAction?: SapAtcGateAction | undefined;
   readonly defaultCheckVariant?: string | undefined;
   readonly updatedAt?: string | undefined;
   readonly secretRef?: SapSyncSecretRef | undefined;
@@ -71,6 +79,8 @@ export interface SapSyncProjectSetting {
   readonly defaultEnv?: SapEnvironment | undefined;
   readonly transports?: readonly string[] | undefined;
   readonly atcGateMode?: SapAtcGateMode | undefined;
+  readonly atcGateThreshold?: SapAtcGateThreshold | undefined;
+  readonly atcGateAction?: SapAtcGateAction | undefined;
   readonly defaultCheckVariant?: string | undefined;
   readonly architecturePath?: string | undefined;
   readonly allowedNamespaces?: readonly string[] | undefined;
@@ -294,9 +304,6 @@ const normalizeEnvKey = (raw: unknown): SapEnvironment | null => {
   if (upper === "PRD" || upper === "PROD") return "PRD";
   return null;
 };
-
-const normalizeAtcGateMode = (raw: unknown): SapAtcGateMode | undefined =>
-  raw === "off" || raw === "warn" || raw === "block" ? raw : undefined;
 
 const normalizeGitChoice = (
   raw: unknown,
@@ -543,7 +550,11 @@ export const normalizeSapSyncProfile = (raw: unknown): SapSyncProfile | null => 
     typeof raw.architecturePath === "string" && raw.architecturePath.trim().length > 0
       ? raw.architecturePath.trim()
       : undefined;
-  const atcGateMode = normalizeAtcGateMode(raw.atcGateMode);
+  const atcPolicy = normalizeSyncAtcGatePolicy(
+    raw.atcGateMode,
+    raw.atcGateThreshold,
+    raw.atcGateAction,
+  );
   const defaultCheckVariant =
     typeof raw.defaultCheckVariant === "string" && raw.defaultCheckVariant.trim().length > 0
       ? raw.defaultCheckVariant.trim()
@@ -591,7 +602,7 @@ export const normalizeSapSyncProfile = (raw: unknown): SapSyncProfile | null => 
     ...(readOnly !== undefined ? { readOnly } : {}),
     ...(allowWrites !== undefined ? { allowWrites } : {}),
     ...(architecturePath !== undefined ? { architecturePath } : {}),
-    ...(atcGateMode !== undefined ? { atcGateMode } : {}),
+    ...atcPolicy,
     ...(defaultCheckVariant !== undefined ? { defaultCheckVariant } : {}),
     ...(updatedAt !== undefined ? { updatedAt } : {}),
     ...(secretRef !== undefined ? { secretRef } : {}),
@@ -636,7 +647,11 @@ export const normalizeSapSyncProjectSetting = (raw: unknown): SapSyncProjectSett
       : undefined;
   const defaultEnv = normalizeEnvKey(raw.defaultEnv) ?? undefined;
   const transports = normalizeStringList(raw.transports);
-  const atcGateMode = normalizeAtcGateMode(raw.atcGateMode);
+  const atcPolicy = normalizeSyncAtcGatePolicy(
+    raw.atcGateMode,
+    raw.atcGateThreshold,
+    raw.atcGateAction,
+  );
   const defaultCheckVariant =
     typeof raw.defaultCheckVariant === "string" && raw.defaultCheckVariant.trim().length > 0
       ? raw.defaultCheckVariant.trim()
@@ -657,7 +672,7 @@ export const normalizeSapSyncProjectSetting = (raw: unknown): SapSyncProjectSett
     ...(profileId !== undefined ? { profileId } : {}),
     ...(defaultEnv !== undefined ? { defaultEnv } : {}),
     ...(transports !== undefined ? { transports } : {}),
-    ...(atcGateMode !== undefined ? { atcGateMode } : {}),
+    ...atcPolicy,
     ...(defaultCheckVariant !== undefined ? { defaultCheckVariant } : {}),
     ...(architecturePath !== undefined ? { architecturePath } : {}),
     ...(allowedNamespaces !== undefined ? { allowedNamespaces } : {}),
@@ -764,7 +779,11 @@ const readProjectSettingsList = (
         typeof entry.defaultProfileId === "string" && entry.defaultProfileId.trim().length > 0
           ? entry.defaultProfileId.trim()
           : undefined;
-      const atcGateMode = normalizeAtcGateMode(workflow?.atcGateMode);
+      const atcPolicy = normalizeSyncAtcGatePolicy(
+        workflow?.atcGateMode,
+        workflow?.atcGateThreshold,
+        workflow?.atcGateAction,
+      );
       const defaultCheckVariant =
         typeof workflow?.atcCheckVariant === "string" && workflow.atcCheckVariant.trim().length > 0
           ? workflow.atcCheckVariant.trim()
@@ -782,7 +801,7 @@ const readProjectSettingsList = (
       results.push({
         projectId,
         ...(profileId !== undefined ? { profileId } : {}),
-        ...(atcGateMode !== undefined ? { atcGateMode } : {}),
+        ...atcPolicy,
         ...(defaultCheckVariant !== undefined ? { defaultCheckVariant } : {}),
         ...(architecturePath !== undefined ? { architecturePath } : {}),
         ...(updatedAt !== undefined ? { updatedAt } : {}),
@@ -974,6 +993,8 @@ export async function importSapSyncSnapshot(
     "allowWrites",
     "architecturePath",
     "atcGateMode",
+    "atcGateThreshold",
+    "atcGateAction",
     "defaultCheckVariant",
     "secretRef",
   ] as const;
@@ -1153,6 +1174,8 @@ export async function importSapSyncSnapshot(
     "defaultEnv",
     "transports",
     "atcGateMode",
+    "atcGateThreshold",
+    "atcGateAction",
     "defaultCheckVariant",
     "architecturePath",
     "allowedNamespaces",
@@ -1307,6 +1330,27 @@ export async function importSapSyncSnapshot(
 
     for (const project of projectsToSave) {
       const existing = deps.projectSettings.get({ projectId: project.projectId });
+      const hasProjectAtcFields =
+        project.atcGateMode !== undefined ||
+        project.atcGateThreshold !== undefined ||
+        project.atcGateAction !== undefined;
+      const localHadAtcFields =
+        localProjectMap.get(project.projectId)?.atcGateMode !== undefined ||
+        localProjectMap.get(project.projectId)?.atcGateThreshold !== undefined ||
+        localProjectMap.get(project.projectId)?.atcGateAction !== undefined;
+      const resolvedAtc = hasProjectAtcFields
+        ? resolveSapAtcGatePolicy(project, {
+            atcGateThreshold: "off",
+            atcGateAction: "warn",
+            atcGateMode: "off",
+          })
+        : localHadAtcFields
+          ? {
+              atcGateMode: "off" as const,
+              atcGateThreshold: "off" as const,
+              atcGateAction: "warn" as const,
+            }
+          : undefined;
       deps.projectSettings.set({
         projectId: project.projectId,
         ...(existing.workspaceRoot !== null ? { workspaceRoot: existing.workspaceRoot } : {}),
@@ -1314,7 +1358,7 @@ export async function importSapSyncSnapshot(
         defaultProfileId: project.profileId ?? existing.defaultProfileId,
         autoAttachWorktrees: existing.autoAttachWorktrees,
         workflow: {
-          ...(project.atcGateMode !== undefined ? { atcGateMode: project.atcGateMode } : {}),
+          ...(resolvedAtc !== undefined ? resolvedAtc : {}),
           ...(project.defaultCheckVariant !== undefined
             ? { atcCheckVariant: project.defaultCheckVariant }
             : {}),

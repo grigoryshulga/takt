@@ -1,6 +1,6 @@
 import { ArrowUpRightIcon } from "lucide-react";
 import { useState } from "react";
-import type { SapAtcGateMode } from "../core/models";
+import type { SapAtcGateAction, SapAtcGateThreshold } from "../core/models";
 import type {
   SapAbapUnitGateMode,
   SapAtcVariant,
@@ -18,15 +18,16 @@ import { SapSwitch } from "../core/ui/SapCheckbox";
 import { SapInput } from "../core/ui/SapInput";
 import { SapSelect } from "../core/ui/SapSelect";
 import { SapTabs } from "../core/ui/SapTabs";
+import {
+  ATC_ACTION_ITEMS,
+  ATC_THRESHOLD_OPTIONS,
+  applyAtcActionChange,
+  applyAtcThresholdChange,
+  resolveAtcGatePolicy,
+} from "./atcGatePolicy";
 import { SapMixedIndicator } from "./SapMixedIndicator";
 import type { SapMixedFieldsMap, SapSettingFieldKey } from "./sapSyncModel";
 import { SapSettingsRow, SapSettingsSection } from "./SettingsLayout";
-
-const ATC_GATE_ITEMS = [
-  { id: "off", label: "Выкл" },
-  { id: "warn", label: "Предупр." },
-  { id: "block", label: "Блок P1" },
-] as const;
 
 const ABAP_UNIT_GATE_ITEMS = [
   { id: "off", label: "Выкл" },
@@ -85,6 +86,7 @@ export interface SapWorkflowSettingsSectionsProps {
   readonly onResetMixed?: ((fieldKey: SapSettingFieldKey) => void) | undefined;
   readonly onSelectScopeEnvironment?: ((environmentId: string) => void) | undefined;
   readonly onWorkflowChange: (patch: Partial<SapWorkflowSettings>) => void;
+  readonly onAtcVariantCommit?: ((variant: string) => void) | undefined;
   readonly onUiChange: (patch: Partial<SapUiPreferences>) => void;
   readonly onOpenArchitectureRules?: ((path: string) => void) | undefined;
 }
@@ -102,11 +104,14 @@ export function SapWorkflowSettingsSections({
   onResetMixed,
   onSelectScopeEnvironment,
   onWorkflowChange,
+  onAtcVariantCommit,
   onUiChange,
   onOpenArchitectureRules,
 }: SapWorkflowSettingsSectionsProps) {
   const [archPathOpen, setArchPathOpen] = useState(false);
 
+  const atcPolicy = resolveAtcGatePolicy(workflow);
+  const isAtcOff = atcPolicy.atcGateThreshold === "off";
   const effectiveAtcVariant = workflow.atcCheckVariant || atcDefaultVariant || "";
   const effectiveArchPath = (
     profileArchitecturePath?.trim() ||
@@ -160,34 +165,68 @@ export function SapWorkflowSettingsSections({
                 <div className="w-44 shrink-0">
                   <SapSelect
                     ariaLabel="Вариант ATC"
-                    disabled={disabled}
-                    onValueChange={(value) => onWorkflowChange({ atcCheckVariant: value })}
+                    disabled={disabled || isAtcOff}
+                    onValueChange={(value) => {
+                      onWorkflowChange({ atcCheckVariant: value });
+                      onAtcVariantCommit?.(value);
+                    }}
                     options={variantOptions}
                     size="compact"
+                    triggerClassName="h-8 font-mono text-xs"
                     value={effectiveAtcVariant}
                   />
                 </div>
               ) : (
                 <SapInput
                   aria-label="Вариант ATC"
-                  className="h-7 w-40 font-mono text-xs sm:h-7"
-                  disabled={disabled}
+                  className="h-8 w-40 font-mono text-xs sm:h-8"
+                  disabled={disabled || isAtcOff}
+                  onBlur={() => onAtcVariantCommit?.(workflow.atcCheckVariant)}
                   onChange={(event) =>
                     onWorkflowChange({ atcCheckVariant: event.currentTarget.value })
                   }
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      onAtcVariantCommit?.(event.currentTarget.value);
+                    }
+                  }}
                   placeholder={atcDefaultVariant || "DEFAULT"}
                   size="compact"
                   value={workflow.atcCheckVariant}
                 />
               )}
-              <SapTabs
-                ariaLabel="Режим проверки ATC"
-                items={ATC_GATE_ITEMS}
-                onValueChange={(id) => onWorkflowChange({ atcGateMode: id as SapAtcGateMode })}
-                selectionMode="toggle"
-                size="sm"
-                value={workflow.atcGateMode}
-              />
+              <div className="w-[5.5rem] shrink-0">
+                <SapSelect
+                  ariaLabel="Порог проверки ATC"
+                  disabled={disabled}
+                  onValueChange={(value) =>
+                    onWorkflowChange(
+                      applyAtcThresholdChange(atcPolicy, value as SapAtcGateThreshold),
+                    )
+                  }
+                  options={ATC_THRESHOLD_OPTIONS}
+                  size="compact"
+                  triggerClassName="h-8 font-medium text-xs"
+                  value={atcPolicy.atcGateThreshold}
+                />
+              </div>
+              {!isAtcOff ? (
+                <SapTabs
+                  ariaLabel="Реакция проверки ATC"
+                  className="h-8 border border-border/60"
+                  items={
+                    disabled
+                      ? ATC_ACTION_ITEMS.map((item) => ({ ...item, disabled: true }))
+                      : ATC_ACTION_ITEMS
+                  }
+                  onValueChange={(id) =>
+                    onWorkflowChange(applyAtcActionChange(atcPolicy, id as SapAtcGateAction))
+                  }
+                  selectionMode="toggle"
+                  size="default"
+                  value={atcPolicy.atcGateAction}
+                />
+              ) : null}
             </div>
           }
           description="Запускается перед публикацией в DEV."

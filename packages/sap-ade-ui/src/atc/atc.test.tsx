@@ -584,4 +584,58 @@ describe("AtcChecksPane, AtcSummaryCard, SapViewSurfacePane, and BatchApprovalCa
     expect(html).toContain('data-slot="sap-atc-findings-list"');
     expect(html).not.toContain('data-slot="sap-skeleton"');
   });
+
+  it("extracts threshold, action, and violatingFindings from batch ATC gate and passes them to AtcSummaryCard", () => {
+    const p2Finding = SAMPLE_RESULT.findings.find((item) => item.priority === "P2")!;
+    const plan: Plan = {
+      id: "batch-atc-p2",
+      kind: "batch",
+      name: "sap_propose_publish_batch",
+      state: "pending",
+      preview: {
+        atcGate: {
+          mode: "block",
+          threshold: "p2",
+          action: "block",
+          status: "blocked",
+          variant: "DEFAULT",
+          env: "DEV",
+          summary: { total: 1, p1: 0, p2: 1, p3: 0 },
+          violatingFindings: [
+            {
+              priority: p2Finding.priority,
+              checkTitle: p2Finding.checkTitle,
+              message: p2Finding.message,
+              objectType: p2Finding.objectType,
+              objectName: p2Finding.objectName,
+              line: p2Finding.line,
+              column: p2Finding.column,
+              sapUri: p2Finding.sapUri,
+              suppressible: p2Finding.suppressible,
+            },
+          ],
+          targets: [{ kind: "transport", trkorr: "E01K900142" }],
+        },
+      },
+      steps: [],
+    };
+
+    const gate = extractBatchAtcGateResult(plan);
+    expect(gate?.threshold).toBe("p2");
+    expect(gate?.action).toBe("block");
+    expect(gate?.violatingFindings).toHaveLength(1);
+    expect(gate?.violatingFindings?.[0]?.priority).toBe("P2");
+    expect(gate?.result.findings).toHaveLength(1);
+
+    const cardHtml = renderToStaticMarkup(
+      <AtcSummaryCard
+        onFixP1={noop}
+        profile={DEV_PROFILE}
+        result={gate!.result}
+        threshold={gate?.threshold}
+        violatingFindings={gate?.violatingFindings}
+      />,
+    );
+    expect(cardHtml).toContain("Исправить P1–P2 (1)");
+  });
 });

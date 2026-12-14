@@ -1029,6 +1029,8 @@ export function BatchApprovalCard({
           profile={mismatched ?? profile}
           result={atcGate.result}
           targetLabel={transportCode ?? undefined}
+          threshold={atcGate.threshold}
+          violatingFindings={atcGate.violatingFindings}
         />
       ) : null}
 

@@ -178,6 +178,8 @@ describe("createSapAdeProjectSettingsStore", () => {
 
     expect(saved.workflow).toEqual({
       atcGateMode: "block",
+      atcGateThreshold: "p1",
+      atcGateAction: "block",
       atcCheckVariant: "Z_TAKT_STRICT",
       architectureRulesEnabled: true,
       architectureRulesPath: "sap-architecture.json",
@@ -212,6 +214,80 @@ describe("createSapAdeProjectSettingsStore", () => {
       "after_test",
     );
     expect(reloaded.get({ projectId: "proj-workflow" }).ui?.diffLayout).toBe("split");
+  });
+
+  it("migrates legacy project-settings.json with only atcGateMode and preserves action across partial patches", () => {
+    const root = makeDir();
+    const filePath = NodePath.join(root, "sap-ade", "project-settings.json");
+    NodeFS.mkdirSync(NodePath.dirname(filePath), { recursive: true });
+    NodeFS.writeFileSync(
+      filePath,
+      JSON.stringify({
+        schemaVersion: 1,
+        projectsById: {
+          "proj-legacy": {
+            projectId: "proj-legacy",
+            workspaceRoot: root,
+            isSapRepository: true,
+            defaultProfileId: "prof-dev",
+            autoAttachWorktrees: true,
+            workflow: {
+              atcGateMode: "warn",
+              atcCheckVariant: "Z_STD",
+            },
+            updatedAt: "2026-12-10T10:00:00.000Z",
+          },
+        },
+        projectsByRoot: {},
+        detachedWorkspaces: {},
+      }),
+      "utf8",
+    );
+
+    const store = createSapAdeProjectSettingsStore({ filePath });
+    const loaded = store.get({ projectId: "proj-legacy" });
+    expect(loaded.workflow?.atcGateThreshold).toBe("p3");
+    expect(loaded.workflow?.atcGateAction).toBe("warn");
+    expect(loaded.workflow?.atcGateMode).toBe("warn");
+
+    // Partial patch changing action to block and threshold to p2
+    const p2Block = store.set({
+      projectId: "proj-legacy",
+      workspaceRoot: root,
+      isSapRepository: true,
+      defaultProfileId: "prof-dev",
+      autoAttachWorktrees: true,
+      workflow: { atcGateThreshold: "p2", atcGateAction: "block" },
+    });
+    expect(p2Block.workflow?.atcGateThreshold).toBe("p2");
+    expect(p2Block.workflow?.atcGateAction).toBe("block");
+    expect(p2Block.workflow?.atcGateMode).toBe("block");
+
+    // Turning off remembers block action while setting legacy mode to off
+    const turnedOff = store.set({
+      projectId: "proj-legacy",
+      workspaceRoot: root,
+      isSapRepository: true,
+      defaultProfileId: "prof-dev",
+      autoAttachWorktrees: true,
+      workflow: { atcGateThreshold: "off" },
+    });
+    expect(turnedOff.workflow?.atcGateThreshold).toBe("off");
+    expect(turnedOff.workflow?.atcGateAction).toBe("block");
+    expect(turnedOff.workflow?.atcGateMode).toBe("off");
+
+    // Re-enabling to p1 restores remembered block action
+    const restored = store.set({
+      projectId: "proj-legacy",
+      workspaceRoot: root,
+      isSapRepository: true,
+      defaultProfileId: "prof-dev",
+      autoAttachWorktrees: true,
+      workflow: { atcGateThreshold: "p1" },
+    });
+    expect(restored.workflow?.atcGateThreshold).toBe("p1");
+    expect(restored.workflow?.atcGateAction).toBe("block");
+    expect(restored.workflow?.atcGateMode).toBe("block");
   });
 });
 

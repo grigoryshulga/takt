@@ -1579,6 +1579,8 @@ export type SapSe16DefaultRowLimit = 50 | 100 | 200 | 500;
 
 export interface SapWorkflowSettings {
   readonly atcGateMode: SapAtcGateMode;
+  readonly atcGateThreshold: SapAtcGateThreshold;
+  readonly atcGateAction: SapAtcGateAction;
   readonly atcCheckVariant: string;
   readonly architectureRulesEnabled: boolean;
   readonly architectureRulesPath: string;
@@ -1855,6 +1857,8 @@ export type SapAtcPriority = "P1" | "P2" | "P3";
 export type SapAtcScopeKind = "object" | "package" | "transport";
 
 export type SapAtcGateMode = "off" | "warn" | "block";
+export type SapAtcGateThreshold = "off" | "p1" | "p2" | "p3";
+export type SapAtcGateAction = "warn" | "block";
 
 export interface SapAtcVariant {
   readonly name: string;
@@ -1934,6 +1938,30 @@ export interface SapAtcCheckResult {
   readonly system?: string | undefined;
   readonly client?: string | undefined;
   readonly findings: readonly SapAtcFinding[];
+}
+
+export interface SapAtcGateTarget {
+  readonly kind: SapAtcScopeKind;
+  readonly objectType?: string | undefined;
+  readonly objectName?: string | undefined;
+  readonly package?: string | undefined;
+  readonly trkorr?: string | undefined;
+}
+
+export interface SapAtcGateResult {
+  readonly mode: SapAtcGateMode;
+  readonly threshold?: SapAtcGateThreshold | undefined;
+  readonly action?: SapAtcGateAction | undefined;
+  readonly status: "passed" | "warn" | "blocked";
+  readonly variant: string;
+  readonly env: SapEnvironment;
+  readonly summary: SapAtcSummary;
+  readonly findings: readonly SapAtcFinding[];
+  readonly p1Findings?: readonly SapAtcFinding[] | undefined;
+  readonly violatingFindings?: readonly SapAtcFinding[] | undefined;
+  readonly warning?: string | undefined;
+  readonly checkedAt?: string | undefined;
+  readonly targets?: readonly SapAtcGateTarget[] | undefined;
 }
 
 export type SapTransportStmsState = "ok" | "warning" | "error" | "pending";
@@ -3329,6 +3357,8 @@ export interface SapSyncProfile {
   readonly allowWrites?: boolean | undefined;
   readonly architecturePath?: string | undefined;
   readonly atcGateMode?: SapAtcGateMode | undefined;
+  readonly atcGateThreshold?: SapAtcGateThreshold | undefined;
+  readonly atcGateAction?: SapAtcGateAction | undefined;
   readonly defaultCheckVariant?: string | undefined;
   readonly updatedAt?: string | undefined;
   readonly secretRef?: SapSyncSecretRef | undefined;
@@ -3349,6 +3379,8 @@ export interface SapSyncProjectSetting {
   readonly defaultEnv?: SapEnvironment | undefined;
   readonly transports?: readonly string[] | undefined;
   readonly atcGateMode?: SapAtcGateMode | undefined;
+  readonly atcGateThreshold?: SapAtcGateThreshold | undefined;
+  readonly atcGateAction?: SapAtcGateAction | undefined;
   readonly defaultCheckVariant?: string | undefined;
   readonly architecturePath?: string | undefined;
   readonly allowedNamespaces?: readonly string[] | undefined;

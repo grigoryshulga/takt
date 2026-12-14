@@ -59,6 +59,7 @@ import {
   type SapNavigationEntryInput,
   type SapNavigationHistoryState,
 } from "../navigation/navigationHistory";
+import { resolveAtcGatePolicy } from "../settings/atcGatePolicy";
 
 export type SapSurfaceMode =
   | "worktree"
@@ -256,6 +257,8 @@ export const DEFAULT_SAP_UI_PREFERENCES: SapUiPreferences = {
 
 export const DEFAULT_SAP_WORKFLOW_SETTINGS: SapWorkflowSettings = {
   atcGateMode: "block",
+  atcGateThreshold: "p1",
+  atcGateAction: "block",
   atcCheckVariant: "",
   architectureRulesEnabled: true,
   architectureRulesPath: "sap-architecture.json",
@@ -281,65 +284,66 @@ function normalizeUiPreferences(raw: unknown): SapUiPreferences {
   return { diffLayout, se16RowLimit, collapsePublicationSteps };
 }
 
-function normalizeWorkflowSettings(raw: unknown): SapWorkflowSettings {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return DEFAULT_SAP_WORKFLOW_SETTINGS;
+function normalizeWorkflowSettings(
+  raw: unknown,
+  fallback: SapWorkflowSettings = DEFAULT_SAP_WORKFLOW_SETTINGS,
+): SapWorkflowSettings {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return fallback;
   const record = raw as Readonly<Record<string, unknown>>;
+  const atcPolicy = resolveAtcGatePolicy(record, fallback);
   return {
-    atcGateMode:
-      record.atcGateMode === "off" ||
-      record.atcGateMode === "warn" ||
-      record.atcGateMode === "block"
-        ? record.atcGateMode
-        : DEFAULT_SAP_WORKFLOW_SETTINGS.atcGateMode,
+    atcGateMode: atcPolicy.atcGateMode,
+    atcGateThreshold: atcPolicy.atcGateThreshold,
+    atcGateAction: atcPolicy.atcGateAction,
     atcCheckVariant:
       typeof record.atcCheckVariant === "string"
         ? record.atcCheckVariant.trim()
-        : DEFAULT_SAP_WORKFLOW_SETTINGS.atcCheckVariant,
+        : fallback.atcCheckVariant,
     architectureRulesEnabled:
       typeof record.architectureRulesEnabled === "boolean"
         ? record.architectureRulesEnabled
-        : DEFAULT_SAP_WORKFLOW_SETTINGS.architectureRulesEnabled,
+        : fallback.architectureRulesEnabled,
     architectureRulesPath:
       typeof record.architectureRulesPath === "string" && record.architectureRulesPath.trim()
         ? record.architectureRulesPath.trim()
-        : DEFAULT_SAP_WORKFLOW_SETTINGS.architectureRulesPath,
+        : fallback.architectureRulesPath,
     abapUnitGateMode:
       record.abapUnitGateMode === "off" ||
       record.abapUnitGateMode === "warn" ||
       record.abapUnitGateMode === "block"
         ? record.abapUnitGateMode
-        : DEFAULT_SAP_WORKFLOW_SETTINGS.abapUnitGateMode,
+        : fallback.abapUnitGateMode,
     autoGroupEnabled:
       typeof record.autoGroupEnabled === "boolean"
         ? record.autoGroupEnabled
-        : DEFAULT_SAP_WORKFLOW_SETTINGS.autoGroupEnabled,
+        : fallback.autoGroupEnabled,
     autoGroupMode:
       record.autoGroupMode === "jira_cts" ||
       record.autoGroupMode === "jira" ||
       record.autoGroupMode === "cts" ||
       record.autoGroupMode === "off"
         ? record.autoGroupMode
-        : DEFAULT_SAP_WORKFLOW_SETTINGS.autoGroupMode,
+        : fallback.autoGroupMode,
     autoSettleTrigger:
       record.autoSettleTrigger === "off" ||
       record.autoSettleTrigger === "after_test" ||
       record.autoSettleTrigger === "after_prod"
         ? record.autoSettleTrigger
-        : DEFAULT_SAP_WORKFLOW_SETTINGS.autoSettleTrigger,
+        : fallback.autoSettleTrigger,
     autoSettleAction:
       record.autoSettleAction === "settle" || record.autoSettleAction === "settle_archive"
         ? record.autoSettleAction
-        : DEFAULT_SAP_WORKFLOW_SETTINGS.autoSettleAction,
+        : fallback.autoSettleAction,
     agentSyncEnabled:
       typeof record.agentSyncEnabled === "boolean"
         ? record.agentSyncEnabled
-        : DEFAULT_SAP_WORKFLOW_SETTINGS.agentSyncEnabled,
+        : fallback.agentSyncEnabled,
     concurrentEditMode:
       record.concurrentEditMode === "pause_warn" ||
       record.concurrentEditMode === "warn_only" ||
       record.concurrentEditMode === "off"
         ? record.concurrentEditMode
-        : DEFAULT_SAP_WORKFLOW_SETTINGS.concurrentEditMode,
+        : fallback.concurrentEditMode,
   };
 }
 
@@ -905,7 +909,7 @@ export function createSapStore() {
 
       setWorkflowSettings(patch) {
         set((state) => {
-          const next = normalizeWorkflowSettings({ ...state.workflowSettings, ...patch });
+          const next = normalizeWorkflowSettings(patch, state.workflowSettings);
           writeStoredWorkflowSettings(next);
           const nextDeliveryMode: SapAgentDeliveryMode =
             patch.agentSyncEnabled === undefined

@@ -6,6 +6,7 @@ import type {
   SapWorkflowSettings,
 } from "../core/sapRpcTypes";
 import { DEFAULT_SAP_UI_PREFERENCES, DEFAULT_SAP_WORKFLOW_SETTINGS } from "../core/sapStore";
+import { resolveAtcGatePolicy } from "./atcGatePolicy";
 
 export const SAP_PROJECT_PROFILE_NONE = "__none__" as const;
 export const SAP_GLOBAL_SETTINGS_PROJECT_ID = "__global__" as const;
@@ -19,9 +20,14 @@ export interface SapProjectSettingsDraft {
 export function resolveSapWorkflowSettings(
   settings: SapProjectSettings | null | undefined,
 ): SapWorkflowSettings {
-  return {
+  const merged = {
     ...DEFAULT_SAP_WORKFLOW_SETTINGS,
     ...settings?.workflow,
+  };
+  const atcPolicy = resolveAtcGatePolicy(settings?.workflow, DEFAULT_SAP_WORKFLOW_SETTINGS);
+  return {
+    ...merged,
+    ...atcPolicy,
   };
 }
 

@@ -11,6 +11,11 @@ import type {
   SapUiPreferences,
   SapWorkflowSettings,
 } from "../core/sapRpcTypes";
+import {
+  atcGateCanonicalKey,
+  formatAtcGatePolicyLabel,
+  resolveAtcGatePolicy,
+} from "./atcGatePolicy";
 
 export const SAP_SCOPE_ALL_PROJECTS = "all" as const;
 export const SAP_SCOPE_ALL_ENVIRONMENTS = "all" as const;
@@ -84,12 +89,6 @@ export interface SapMixedFieldState {
 export type SapMixedFieldsMap = Readonly<Partial<Record<SapSettingFieldKey, SapMixedFieldState>>>;
 
 const ENV_DISPLAY_ORDER: readonly SapEnvironment[] = ["DEV", "TEST", "PRD"];
-
-const ATC_GATE_LABELS: Readonly<Record<SapWorkflowSettings["atcGateMode"], string>> = {
-  off: "Выкл",
-  warn: "Предупр.",
-  block: "Блок P1",
-};
 
 const ABAP_UNIT_LABELS: Readonly<Record<SapWorkflowSettings["abapUnitGateMode"], string>> = {
   off: "Выкл",
@@ -285,11 +284,12 @@ export function computeSapMixedFields(
       return { displayValue: summary.display, canonicalKey: summary.canonical };
     }),
     buildFieldState("atcCheck", "ATC проверка", environments, (env) => {
-      const mode = ATC_GATE_LABELS[env.workflow.atcGateMode];
+      const policy = resolveAtcGatePolicy(env.workflow);
+      const label = formatAtcGatePolicyLabel(policy);
       const variant = env.workflow.atcCheckVariant.trim() || "DEFAULT";
       return {
-        displayValue: `${variant} · ${mode}`,
-        canonicalKey: `${env.workflow.atcGateMode}\0${env.workflow.atcCheckVariant.trim()}`,
+        displayValue: `${variant} · ${label}`,
+        canonicalKey: atcGateCanonicalKey(env.workflow),
       };
     }),
     buildFieldState("architectureRules", "Архитектурные правила", environments, (env) => {
