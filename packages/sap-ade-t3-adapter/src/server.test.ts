@@ -683,7 +683,7 @@ describe("SAP ADE HTTP layer", () => {
 
     // tools/list across all 4 profiles
     const fullList = await callMcp({ jsonrpc: "2.0", id: 1, method: "tools/list" }, "full");
-    expect(fullList.result?.tools).toHaveLength(60);
+    expect(fullList.result?.tools).toHaveLength(61);
 
     const readOnlyList = await callMcp(
       { jsonrpc: "2.0", id: 2, method: "tools/list" },
@@ -709,7 +709,7 @@ describe("SAP ADE HTTP layer", () => {
 
     const ctsList = await callMcp({ jsonrpc: "2.0", id: 4, method: "tools/list" }, "cts-ops");
     const ctsNames = new Set(ctsList.result?.tools?.map((entry) => entry.name) ?? []);
-    expect(ctsNames.size).toBe(22);
+    expect(ctsNames.size).toBe(23);
     expect(ctsNames.has("sap_system_info")).toBe(true);
     expect(ctsNames.has("sap_transport_import_history")).toBe(true);
     expect(ctsNames.has("sap_get_object_versions")).toBe(true);
