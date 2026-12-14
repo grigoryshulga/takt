@@ -6,6 +6,26 @@
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-14 (T3 Code 0.1.16)
+
+### Added
+
+- **Движок сложных выборок и композиции данных (`takt-core!60`, `takt!114`, `takt-skills!21`):** материализация выборок `sap_dataset_query(materialize: true)`, композиция `sap_dataset_compose`, подавление лишнего рендера виджетов (`suppressWidget`), pure-Go экспорт `.xlsx`, lineage в `ui://sap-ade/data-explorer` и отдельный MCP-скилл `sap-data-explorer`.
+- **Гибкий ATC-гейт (`takt-core!61`, `takt!116`):** настройка порога (`Выкл / P1 / P2 / P3`) и реакции (`Предупреждение / Блок`) в настройках и синхронизации профилей.
+- **Переименование описаний транспортных запросов (`takt-core!57`, `takt!107`):** операция `sap_update_transport_description` и предпросмотр изменения описания в карточке подтверждения.
+- **Нативная синхронизация настроек SAP (`takt!113`) и `sap_report_bug` (`takt-core!58`):** панель области видимости, индикатор смешанных настроек, чистый экспорт и инструмент отправки баг-репортов.
+- **Поддержка `localSource` для частей пула классов (`takt-core!65`) и идентификация клиента `takt` (`takt-core!67`).**
+
+### Improved
+
+- **Двухскоростной GitLab CI (`takt!115`):** обязательные быстрые проверки `sap-ade:gates` и `sap-ade:test` на MR, ручной запуск `sap-ade:e2e` на MR и автоматический после слияния в `sap-ade/main`.
+
+### Fixed
+
+- **Надёжность батчей и preflight (`takt-core!59`, `takt-core!66`, `takt-core!69`, `takt!108`, `takt!111`):** снятие deadlock для батчей удалённых worktree, атомарное завершение `batch.state`, устранение ложных `Cycle warnings` и `deferredSyntax` при `dependsOn`, автоочистка устаревших карточек публикации и read-only SAP Diff на терминальных батчах.
+- **ABAP-форматтер, `sap://` ссылки и диагностика (`takt-core!62`, `takt-core!63`, `takt-core!64`, `takt-core!68`, `takt-skills!20`, `takt!112`):** выравнивание `TYPE` / `OPTIONAL` / `DEFAULT` в `METHODS`, нормализация include-суффиксов и `?env=` в `sap://`, защита от ложно-зелёных прогонов `sap_run_unit_tests`, схема `sap_get_object_versions`.
+- **Исправления приёмки `v1.2.1` (`takt!109`, `takt!110`):** открытие DDIC-структур в режиме `STRU` из поиска, удаление дубля `sha256:` и служебных ключей в снимках Settings Sync, открытие SAP-запросов из шапки Issue.
+
 ## [1.2.1] - 2026-12-14 (T3 Code 0.1.16)
 
 ### Added
