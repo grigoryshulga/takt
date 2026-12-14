@@ -18,6 +18,7 @@ import {
   SAP_APP_ONLY_READ_ONLY_TOOLS,
   SAP_MCP_APP_EXPORT_GRACE_MS,
   SAP_MCP_APP_MAX_DOWNLOAD_BYTES,
+  SAP_MCP_APP_XLSX_MIME_TYPE,
 } from "./sapMcpApps";
 
 const REQUIRED_STYLE_TOKENS = [
@@ -201,6 +202,7 @@ describe("sapMcpApps", () => {
     expect(isSafeSapExportMimeType("text/tab-separated-values")).toBe(true);
     expect(isSafeSapExportMimeType("application/json")).toBe(true);
     expect(isSafeSapExportMimeType("text/plain")).toBe(true);
+    expect(isSafeSapExportMimeType(SAP_MCP_APP_XLSX_MIME_TYPE)).toBe(true);
     expect(isSafeSapExportMimeType("text/html")).toBe(false);
     expect(isSafeSapExportMimeType("application/octet-stream")).toBe(false);
 
@@ -232,6 +234,74 @@ describe("sapMcpApps", () => {
         nowMs: 100_000,
       }),
     ).toBe(false);
+  });
+
+  it("decodes binary .xlsx base64 payloads and data URLs without UTF-8 corruption", () => {
+    const xlsxBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x80, 0xff, 0x00, 0xfe]);
+    const xlsxBase64 = Buffer.from(xlsxBytes).toString("base64");
+    const xlsxDataUrl = `data:${SAP_MCP_APP_XLSX_MIME_TYPE};base64,${xlsxBase64}`;
+
+    const fromBlob = parseSapDownloadFileRequest({
+      jsonrpc: "2.0",
+      id: "xlsx-blob",
+      method: "ui/download-file",
+      params: {
+        contents: [
+          {
+            type: "resource",
+            resource: {
+              uri: "file:///vbak_export.xlsx",
+              name: "vbak_export.xlsx",
+              mimeType: SAP_MCP_APP_XLSX_MIME_TYPE,
+              blob: xlsxBase64,
+            },
+          },
+        ],
+      },
+    });
+    expect(fromBlob?.ok).toBe(true);
+    if (fromBlob?.ok) {
+      const file = fromBlob.files[0]!;
+      expect(file._tag).toBe("embedded");
+      expect(file.name).toBe("vbak_export.xlsx");
+      expect(file.mimeType).toBe(SAP_MCP_APP_XLSX_MIME_TYPE);
+      if (file._tag === "embedded") {
+        expect(Array.from(file.bytes)).toEqual(Array.from(xlsxBytes));
+      }
+    }
+
+    const fromDataUrl = parseSapDownloadFileRequest({
+      jsonrpc: "2.0",
+      id: "xlsx-data-url",
+      method: "ui/download-file",
+      params: {
+        contents: [
+          {
+            type: "resource_link",
+            uri: xlsxDataUrl,
+            name: "report.xlsx",
+          },
+        ],
+      },
+    });
+    expect(fromDataUrl?.ok).toBe(true);
+    if (fromDataUrl?.ok) {
+      const file = fromDataUrl.files[0]!;
+      expect(file._tag).toBe("embedded");
+      expect(file.name).toBe("report.xlsx");
+      expect(file.mimeType).toBe(SAP_MCP_APP_XLSX_MIME_TYPE);
+      if (file._tag === "embedded") {
+        expect(Array.from(file.bytes)).toEqual(Array.from(xlsxBytes));
+      }
+    }
+
+    expect(
+      canAutoSaveSapDownload([{ mimeType: SAP_MCP_APP_XLSX_MIME_TYPE }], {
+        hasUserActivation: false,
+        lastExportAtMs: 100_000,
+        nowMs: 100_000 + 5_000,
+      }),
+    ).toBe(true);
   });
 
   it("intercepts only sap:// links in parseSapOpenLinkRequest", () => {

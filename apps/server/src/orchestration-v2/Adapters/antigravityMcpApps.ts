@@ -30,6 +30,10 @@ import {
   makeAntigravityMcpApps,
   type AntigravityMcpClientServices,
 } from "./antigravityMcpClient.ts";
+import {
+  isMcpAppWidgetSuppressed,
+  shouldSkipMcpAppToolListFallback,
+} from "./sapMcpAppSuppression.ts";
 
 const MCP_APP_CAPTURE_TIMEOUT: Duration.Input = "10 seconds";
 const MAX_RAW_TOOL_CAPTURES = 512;
@@ -37,6 +41,7 @@ const MAX_ENRICHED_ITEMS_PER_SESSION = 512;
 const INTERNAL_T3_MCP_SERVERS = new Set(["t3-code", "t3-code-direct"]);
 
 interface RawAcpToolCapture {
+  readonly rawInput?: unknown;
   readonly rawOutput?: unknown;
   readonly content?: unknown;
   readonly meta?: unknown;
@@ -235,6 +240,11 @@ export const makeAntigravityMcpAppsAdapterV2 = Effect.fn("makeAntigravityMcpApps
       const key = captureKey(notification.sessionId, update.toolCallId);
       const previous = rawCaptures.get(key);
       const next: RawAcpToolCapture = {
+        ...(update.rawInput !== undefined
+          ? { rawInput: update.rawInput }
+          : previous?.rawInput !== undefined
+            ? { rawInput: previous.rawInput }
+            : {}),
         ...(update.rawOutput !== undefined
           ? { rawOutput: update.rawOutput }
           : previous?.rawOutput !== undefined
@@ -415,9 +425,17 @@ export const makeAntigravityMcpAppsAdapterV2 = Effect.fn("makeAntigravityMcpApps
             return plainEvent;
           }
 
+          const toolInput = rawCapture?.rawInput ?? turnItem.input;
+          if (isMcpAppWidgetSuppressed(toolInput)) {
+            return plainEvent;
+          }
+
           const captureResult = yield* Effect.gen(function* () {
             let resourceUri = extractResourceUriFromCapture(rawCapture, turnItem.output);
-            if (resourceUri === undefined) {
+            if (
+              resourceUri === undefined &&
+              !shouldSkipMcpAppToolListFallback(identity.tool, toolInput)
+            ) {
               const tools = yield* mcpAppsHandle.listToolsCached({
                 providerThread,
                 server: identity.server,

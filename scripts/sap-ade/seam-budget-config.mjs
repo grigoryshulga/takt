@@ -1,11 +1,10 @@
 // Shared seam-budget rules for the Takt (SAP ADE) fork. Kept in one module so the
 // budget gate and the upstream sync script cannot drift apart.
 
-// Baseline 62-line SAP ADE runtime seam (-1 apps/web/src/index.css moved to Takt Classic theme exempt,
-// +2 Takt copy lines in RightPanelTabs.tsx, +4 Takt copy lines in RightPanelSurfaceContent.tsx,
-// +3 SapSubagentBadge seam lines in ThreadSubagentsPanel.tsx for takt #42,
-// +3 AntigravityAdapterV2 MCP Apps seam lines for takt #57).
-export const UPSTREAM_LINE_BUDGET = 73;
+// Baseline 62-line SAP ADE runtime seam (-1 index.css moved to Takt theme exempt, +6 Takt copy,
+// +3 ThreadSubagentsPanel #42, +3 AntigravityAdapterV2 #57,
+// +4 ClaudeAdapterV2.ts widget suppression seam #41).
+export const UPSTREAM_LINE_BUDGET = 77;
 
 export const GENERATED_FILES = new Set(["pnpm-lock.yaml", "apps/web/src/routeTree.gen.ts"]);
 

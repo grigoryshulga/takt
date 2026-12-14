@@ -274,6 +274,94 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     }
   });
 
+  it("downloads binary .xlsx exports without UTF-8 corruption or confirm modal", async () => {
+    const xlsxBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x80, 0xff, 0x00, 0xfe]);
+    const xlsxBase64 = btoa(String.fromCharCode(...xlsxBytes));
+    const xlsxMime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+    setup(
+      injectMcpAppDocumentBootstrap(
+        `<script>
+const XLSX_B64 = ${JSON.stringify(xlsxBase64)};
+const XLSX_MIME = ${JSON.stringify(xlsxMime)};
+addEventListener("message", (event) => {
+  if (event.data?.id === "init") {
+    parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} }, "*");
+    parent.postMessage({ jsonrpc: "2.0", id: "exp", method: "tools/call", params: { name: "sap_ui_dataset_export", arguments: { datasetId: "ds_0123456789abcdef", format: "xlsx" } } }, "*");
+  } else if (event.data?.id === "exp") {
+    parent.postMessage({
+      jsonrpc: "2.0",
+      id: "dl-xlsx",
+      method: "ui/download-file",
+      params: {
+        contents: [{
+          type: "resource",
+          resource: {
+            uri: "file:///vbak.xlsx",
+            name: "vbak.xlsx",
+            mimeType: XLSX_MIME,
+            blob: XLSX_B64
+          }
+        }]
+      }
+    }, "*");
+  } else if (event.data?.id === "dl-xlsx") {
+    parent.postMessage({ downloadReply: event.data }, "*");
+  }
+});
+parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
+</script>`,
+        DOCUMENT_PROOF,
+      ),
+    );
+
+    let capturedBlob: Blob | undefined;
+    const createObjectURL = vi.spyOn(URL, "createObjectURL").mockImplementation((obj) => {
+      if (obj instanceof Blob) capturedBlob = obj;
+      return "blob:test-xlsx";
+    });
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const reply = new Promise<Record<string, unknown>>((resolve) => {
+      const listener = (event: MessageEvent) => {
+        if (event.data?.downloadReply) {
+          removeEventListener("message", listener);
+          resolve(event.data.downloadReply);
+        }
+      };
+      addEventListener("message", listener);
+    });
+
+    try {
+      await using _screen = await render(
+        <SapMcpAppFrame
+          environmentId={EnvironmentId.make("env-1")}
+          threadId={ThreadId.make("thread-1")}
+          conversationThreadId={ThreadId.make("thread-1")}
+          itemId={TurnItemId.make("item-1")}
+          revision="1"
+          app={{
+            attachmentId: "att-xlsx",
+            server: "sap-ade",
+            tool: "sap_dataset_fetch",
+            resourceUri: "ui://sap-ade/data-explorer",
+          }}
+          onSendMessage={undefined}
+        />,
+      );
+
+      expect(await reply).toEqual({ jsonrpc: "2.0", id: "dl-xlsx", result: {} });
+      expect(mocks.confirmCalls).toEqual([]);
+      expect(createObjectURL).toHaveBeenCalledOnce();
+      expect(clickSpy).toHaveBeenCalledOnce();
+      expect(capturedBlob?.type).toBe(xlsxMime);
+      const actualBytes = new Uint8Array(await capturedBlob!.arrayBuffer());
+      expect(Array.from(actualBytes)).toEqual(Array.from(xlsxBytes));
+    } finally {
+      createObjectURL.mockRestore();
+      clickSpy.mockRestore();
+    }
+  });
+
   it("dispatches sap:// links via ui/open-link and delivers user-activated ui/message directly (Zero Human Proxying)", async () => {
     setup(
       injectMcpAppDocumentBootstrap(

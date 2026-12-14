@@ -2,7 +2,6 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   makeMcpAppHost,
   McpAppHostRefusal,
-  mcpResourceBytes,
   type McpAppCallToolResult,
   type McpAppDisplayMode,
   type McpAppDownload,
@@ -47,6 +46,7 @@ import { dispatchSapLink, isSapMarkdownHref, parseSapUri } from "~/sapAde/sapLin
 import {
   buildSapMcpAppStyleVariables,
   canAutoSaveSapDownload,
+  decodeSapDownloadResource,
   getSapMcpAppMetadata,
   parseSapDownloadFileRequest,
   parseSapOpenLinkRequest,
@@ -319,9 +319,17 @@ export function SapMcpAppFrame(props: {
           });
           if (read._tag !== "Success") throw commandFailure(read);
           const content = read.value.contents[0];
-          bytes = mcpResourceBytes(content);
-          const declared = (content as { readonly mimeType?: unknown } | undefined)?.mimeType;
-          if (typeof declared === "string") mimeType = declared;
+          const decoded = decodeSapDownloadResource(content);
+          if (!decoded.ok) {
+            throw new McpAppHostRefusal({
+              message:
+                decoded.reason === "too-large"
+                  ? `${file.name} is too large to save.`
+                  : `${file.name} has no contents.`,
+            });
+          }
+          bytes = decoded.bytes;
+          if (decoded.mimeType !== undefined) mimeType = decoded.mimeType;
         }
         if (bytes === undefined) {
           throw new McpAppHostRefusal({ message: `${file.name} has no contents.` });

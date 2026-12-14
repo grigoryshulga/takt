@@ -95,8 +95,8 @@ import {
   claudeMcpToolNamePart,
   claudeMcpToolPrefix,
   MCP_APP_OUTPUT_KEY,
-  mcpAppToolResourceUri,
 } from "@t3tools/shared/mcpApp";
+import { resolveClaudeMcpAppResourceUri as resolveAppUri } from "./sapMcpAppSuppression.ts";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
@@ -10448,7 +10448,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               yield* liveQuery.query.mcpServerStatus,
               toolCall.toolName,
             );
-            const resourceUri = mcpAppToolResourceUri(match?.tool._meta);
+            const resourceUri = resolveAppUri(match?.tool, toolCall.input, input.output);
             if (match === undefined || resourceUri === undefined) return undefined;
             const { contents } = yield* liveQuery.query.readMcpResource({
               server: match.server,
