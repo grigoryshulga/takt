@@ -98,6 +98,19 @@ import {
   type SapAdeEventBus,
 } from "./ports/eventBus.ts";
 import { createSapAdeSecretStore } from "./ports/secretStore.ts";
+import { createSapAdeSettingsPort, type SapAdeSettingsPort } from "./ports/settingsJson.ts";
+import {
+  assertNoPlaintextSecrets,
+  computeSapSyncDigest,
+  createSapSyncBridge,
+  extractSanitizedProfilesFromSettingsPayload,
+  formatSyncError,
+  isCoreSyncUnsupportedError,
+  mergeCoreAndHostSyncImport,
+  type SapSyncExportParams,
+  type SapSyncImportParams,
+  type SapSyncSnapshot,
+} from "./sapSyncBridge.ts";
 import {
   canonicalWorkspacePath,
   createSapAdeWorkspacePort,
@@ -176,6 +189,7 @@ export interface SapAdeRuntime {
   readonly editor: SapAdeEditorHost;
   readonly events: SapAdeEventBus;
   readonly secrets: SecretStorePort;
+  readonly settings: SapAdeSettingsPort;
   readonly projectSettings: SapAdeProjectSettingsStore;
   readonly uiContext: SapAdeUiContextStore;
   readonly workspace: SapAdeWorkspacePort;
@@ -464,6 +478,271 @@ const handleProjectSettingsSet = async (
         error instanceof Error ? error.message : "Не удалось сохранить настройки проекта SAP ADE.",
       ),
     };
+  }
+};
+
+const coreManifestSupportsMethod = (runtime: SapAdeRuntime, method: string): boolean =>
+  runtime.goHost.rpcManifest.some((entry) => entry.method === method);
+
+const buildRuntimeSyncBridge = (runtime: SapAdeRuntime, caller: RpcCaller, signal: AbortSignal) => {
+  const sapDirectory = NodePath.join(runtime.host.stateDir, "sap-ade");
+  return createSapSyncBridge({
+    settings: runtime.settings,
+    projectSettings: runtime.projectSettings,
+    secrets: runtime.secrets,
+    syncStatePath: NodePath.join(sapDirectory, "sync-state.json"),
+    onLog: (message, meta) => {
+      runtime.events.log(message, { level: "info", ...meta });
+    },
+    profiles: {
+      loadState: async () => {
+        const response = await runtime.goHost.rpcCall("sap.settings", {}, caller, signal);
+        if (!response.ok) {
+          throw new Error(redactSapSecrets(response.error));
+        }
+        return extractSanitizedProfilesFromSettingsPayload(response.data);
+      },
+      saveProfile: async (profile, revision) => {
+        const response = await runtime.goHost.rpcCall(
+          "sap.settingsSaveProfile",
+          {
+            revision,
+            verify: false,
+            profile: {
+              id: profile.id,
+              label: profile.label,
+              system: profile.system,
+              client: profile.client,
+              baseUrl: profile.baseUrl,
+              defaultEnv: profile.defaultEnv,
+              ...(profile.allowedNamespaces !== undefined
+                ? { allowedNamespaces: profile.allowedNamespaces }
+                : {}),
+              git: profile.git,
+              ...(profile.readOnly !== undefined ? { readOnly: profile.readOnly } : {}),
+              ...(profile.allowWrites !== undefined ? { allowWrites: profile.allowWrites } : {}),
+              ...(profile.architecturePath !== undefined
+                ? { architecturePath: profile.architecturePath }
+                : {}),
+              ...(profile.atcGateMode !== undefined ? { atcGateMode: profile.atcGateMode } : {}),
+              ...(profile.defaultCheckVariant !== undefined
+                ? { defaultCheckVariant: profile.defaultCheckVariant }
+                : {}),
+            },
+          },
+          caller,
+          signal,
+        );
+        if (!response.ok) {
+          throw new Error(redactSapSecrets(response.error));
+        }
+        const nextRev =
+          isPlainRecord(response.data) && typeof response.data.revision === "number"
+            ? response.data.revision
+            : undefined;
+        return nextRev !== undefined ? { revision: nextRev } : undefined;
+      },
+      saveEnvironment: async (profileId, env, environment, revision) => {
+        const response = await runtime.goHost.rpcCall(
+          "sap.settingsSaveEnvironment",
+          {
+            revision,
+            profileId,
+            env,
+            verify: false,
+            environment: {
+              system: environment.system,
+              client: environment.client,
+              baseUrl: environment.baseUrl,
+              enabled: environment.enabled,
+              ...(environment.capabilities !== undefined
+                ? { capabilities: environment.capabilities }
+                : {}),
+            },
+          },
+          caller,
+          signal,
+        );
+        if (!response.ok) {
+          throw new Error(redactSapSecrets(response.error));
+        }
+        const nextRev =
+          isPlainRecord(response.data) && typeof response.data.revision === "number"
+            ? response.data.revision
+            : undefined;
+        return nextRev !== undefined ? { revision: nextRev } : undefined;
+      },
+      saveGlobalAdapter: async (input) => {
+        if (input.agentMcp !== undefined) {
+          await runtime.goHost
+            .rpcCall("sap.settingsSetAgentMcp", { enabled: input.agentMcp }, caller, signal)
+            .catch(() => null);
+        }
+        if (input.timeoutSeconds !== undefined) {
+          const res = await runtime.goHost
+            .rpcCall(
+              "sap.settingsSetAdapter",
+              { revision: input.revision, timeoutSeconds: input.timeoutSeconds },
+              caller,
+              signal,
+            )
+            .catch(() => null);
+          if (res?.ok && isPlainRecord(res.data) && typeof res.data.revision === "number") {
+            return { revision: res.data.revision };
+          }
+        }
+        if (input.defaultGit !== undefined && input.defaultGit !== null) {
+          const res = await runtime.goHost
+            .rpcCall(
+              "sap.settingsSetDefault",
+              { revision: input.revision, git: input.defaultGit },
+              caller,
+              signal,
+            )
+            .catch(() => null);
+          if (res?.ok && isPlainRecord(res.data) && typeof res.data.revision === "number") {
+            return { revision: res.data.revision };
+          }
+        }
+        return undefined;
+      },
+    },
+  });
+};
+
+const handleSyncExportSnapshot = async (
+  runtime: SapAdeRuntime,
+  rawParams: unknown,
+  caller: RpcCaller,
+  signal: AbortSignal,
+): Promise<SapAdeRpcExecutionOutcome> => {
+  const params = isPlainRecord(rawParams) ? (rawParams as SapSyncExportParams) : {};
+  const bridge = buildRuntimeSyncBridge(runtime, caller, signal);
+  try {
+    if (coreManifestSupportsMethod(runtime, "sap.sync.exportSnapshot")) {
+      const coreOutcome = await executeCoreRpc(
+        runtime,
+        "sap.sync.exportSnapshot",
+        params,
+        caller,
+        signal,
+      );
+      if (coreOutcome.error === undefined && isPlainRecord(coreOutcome.data)) {
+        const coreSnapshot = isPlainRecord(coreOutcome.data.snapshot)
+          ? (coreOutcome.data.snapshot as unknown as SapSyncSnapshot)
+          : null;
+        if (coreSnapshot !== null && coreSnapshot.schemaVersion === 1) {
+          const hostExport = await bridge.exportSnapshot(params);
+          const mergedBase = {
+            schemaVersion: 1 as const,
+            revision: Math.max(coreSnapshot.revision, hostExport.snapshot.revision),
+            updatedAt: coreSnapshot.updatedAt || hostExport.snapshot.updatedAt,
+            settings: {
+              ...coreSnapshot.settings,
+              agentMcp: hostExport.snapshot.settings.agentMcp,
+              mcpRoleProfile: hostExport.snapshot.settings.mcpRoleProfile,
+              mcpSpillThresholdBytes: hostExport.snapshot.settings.mcpSpillThresholdBytes,
+            },
+            profiles: coreSnapshot.profiles,
+            projectSettings:
+              params.includeProjectSettings === false
+                ? []
+                : hostExport.snapshot.projectSettings.length > 0
+                  ? hostExport.snapshot.projectSettings
+                  : coreSnapshot.projectSettings,
+            ...(coreSnapshot.policies !== undefined ? { policies: coreSnapshot.policies } : {}),
+          };
+          const snapshot: SapSyncSnapshot = {
+            ...mergedBase,
+            digest: computeSapSyncDigest(mergedBase),
+          };
+          assertNoPlaintextSecrets(snapshot);
+          return { data: { snapshot } };
+        }
+      } else if (
+        coreOutcome.error !== undefined &&
+        !isCoreSyncUnsupportedError(coreOutcome.error)
+      ) {
+        return coreOutcome;
+      }
+    }
+    const result = await bridge.exportSnapshot(params);
+    return { data: result };
+  } catch (error) {
+    return { error: formatSyncError(error, "Не удалось экспортировать снимок настроек SAP.") };
+  }
+};
+
+const handleSyncImportSnapshot = async (
+  runtime: SapAdeRuntime,
+  rawParams: unknown,
+  caller: RpcCaller,
+  signal: AbortSignal,
+): Promise<SapAdeRpcExecutionOutcome> => {
+  if (!isPlainRecord(rawParams) || !isPlainRecord(rawParams.snapshot)) {
+    return { error: "Укажите снимок настроек SAP (snapshot) для импорта." };
+  }
+  const params = rawParams as unknown as SapSyncImportParams;
+  const bridge = buildRuntimeSyncBridge(runtime, caller, signal);
+  try {
+    let result: Awaited<ReturnType<typeof bridge.importSnapshot>> | null = null;
+    if (coreManifestSupportsMethod(runtime, "sap.sync.importSnapshot")) {
+      const coreOutcome = await executeCoreRpc(
+        runtime,
+        "sap.sync.importSnapshot",
+        params,
+        caller,
+        signal,
+      );
+      if (coreOutcome.error === undefined && isPlainRecord(coreOutcome.data)) {
+        const coreResult = coreOutcome.data as unknown as Awaited<
+          ReturnType<typeof bridge.importSnapshot>
+        >;
+        const sapDirectory = NodePath.join(runtime.host.stateDir, "sap-ade");
+        result = await mergeCoreAndHostSyncImport(
+          coreResult,
+          {
+            settings: runtime.settings,
+            projectSettings: runtime.projectSettings,
+            secrets: runtime.secrets,
+            syncStatePath: NodePath.join(sapDirectory, "sync-state.json"),
+            onLog: (message, meta) => {
+              runtime.events.log(message, { level: "info", ...meta });
+            },
+          },
+          params,
+        );
+      } else if (
+        coreOutcome.error !== undefined &&
+        !isCoreSyncUnsupportedError(coreOutcome.error)
+      ) {
+        return coreOutcome;
+      }
+    }
+
+    if (result === null) {
+      result = await bridge.importSnapshot(params);
+    }
+
+    if (!result.dryRun && result.changed) {
+      const nextAgentMcp = result.snapshot.settings.agentMcp;
+      setSapAdeMcpEnabled(nextAgentMcp);
+      syncAntigravitySapAdeMcpPlugins({
+        stateDir: runtime.host.stateDir,
+        bridge: getActiveSapAdeMcpBridge(),
+        enabled: nextAgentMcp,
+      });
+      publishTo(runtime.pubsub, "sap.settings.changed", {
+        key: "sync",
+        revision: result.revisionAfter,
+        agentMcp: nextAgentMcp,
+        mcpRoleProfile: result.snapshot.settings.mcpRoleProfile,
+      });
+    }
+
+    return { data: result };
+  } catch (error) {
+    return { error: formatSyncError(error, "Не удалось импортировать снимок настроек SAP.") };
   }
 };
 
@@ -1097,6 +1376,9 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
   );
   const mcpTools = goHost.mcpTools;
 
+  const settings = createSapAdeSettingsPort({
+    settingsPath: NodePath.join(sapDirectory, "settings.json"),
+  });
   const uiContext = createSapAdeUiContextStore();
   const autoAttachInFlight = new Map<string, Promise<AutoAttachOutcome>>();
   const logAutoAttachWarning = (message: string, meta?: Record<string, unknown>): void => {
@@ -1220,6 +1502,7 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
     editor,
     events,
     secrets,
+    settings,
     projectSettings,
     uiContext,
     workspace,
@@ -1953,6 +2236,12 @@ const invokeSapAdeRpc = async (
       threadId,
     });
     return { data: { uiContext: record } };
+  }
+  if (method === "sap.sync.exportSnapshot") {
+    return await handleSyncExportSnapshot(runtime, rawParams, caller, signal);
+  }
+  if (method === "sap.sync.importSnapshot") {
+    return await handleSyncImportSnapshot(runtime, rawParams, caller, signal);
   }
 
   let outcome = await executeCoreRpc(runtime, method, rawParams, caller, signal);

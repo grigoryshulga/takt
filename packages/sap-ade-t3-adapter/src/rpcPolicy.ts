@@ -1,8 +1,9 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 
 /**
- * 139 seam RPCs (135 core + host-owned `projectSettings.{get,set}` and
- * `uiContext.{get,set}`), classified before core dispatch.
+ * 141 seam RPCs (135 core + host-owned `projectSettings.{get,set}`,
+ * `uiContext.{get,set}`, and `sync.{exportSnapshot,importSnapshot}`),
+ * classified before core dispatch.
  */
 export const SAP_ADE_RPC_METHODS = [
   "sap.agent.dismiss",
@@ -117,6 +118,8 @@ export const SAP_ADE_RPC_METHODS = [
   "sap.source.reconcile",
   "sap.source.submit",
   "sap.sourceSearch",
+  "sap.sync.exportSnapshot",
+  "sap.sync.importSnapshot",
   "sap.table.data",
   "sap.transport",
   "sap.transport.importHistory",
@@ -209,6 +212,7 @@ export const SAP_ADE_READ_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
   "sap.diff.readSnapshot",
   "sap.bindings.summary",
   "sap.projectSettings.get",
+  "sap.sync.exportSnapshot",
   "sap.uiContext.get",
 ]);
 
@@ -225,7 +229,7 @@ export type SapAdeRpcAccess = "read-only" | "operate";
 
 export const SAP_ADE_REQUIRED_OPERATE_SCOPE = AuthOrchestrationOperateScope;
 
-/** `unknown` is a method outside the 139; the HTTP seam answers it with 404. */
+/** `unknown` is a method outside the 141; the HTTP seam answers it with 404. */
 export function classifySapAdeRpc(method: string): SapAdeRpcAccess | "unknown" {
   if (SAP_ADE_READ_ONLY_RPC_METHODS.has(method)) return "read-only";
   if (SAP_ADE_OPERATE_RPC_METHODS.has(method)) return "operate";
@@ -254,6 +258,8 @@ export interface SapAdeRpcPolicyResolver {
 export const SAP_ADE_HOST_OWNED_RPC_MANIFEST: readonly SapAdeRpcManifestEntry[] = [
   { method: "sap.projectSettings.get", access: "read-only", stateful: false },
   { method: "sap.projectSettings.set", access: "operate", stateful: false },
+  { method: "sap.sync.exportSnapshot", access: "read-only", stateful: false },
+  { method: "sap.sync.importSnapshot", access: "operate", stateful: false },
   { method: "sap.uiContext.get", access: "read-only", stateful: false },
   { method: "sap.uiContext.set", access: "operate", stateful: false },
 ];

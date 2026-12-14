@@ -21,6 +21,7 @@ import {
 import { ProfileEditorForm } from "./ProfileEditorForm";
 import { LandscapeProfileCard } from "./LandscapeProfileCard";
 import { EnvironmentEditorForm } from "./EnvironmentEditorForm";
+import { SapSyncSection } from "./SapSyncSection";
 import { SapWorkflowSettingsSections } from "./SapWorkflowSettingsSections";
 import { defaultEnvCapabilities } from "../core/models";
 import { DEFAULT_SAP_UI_PREFERENCES, DEFAULT_SAP_WORKFLOW_SETTINGS } from "../core/sapStore";
@@ -644,5 +645,28 @@ describe("takt #47 landscape settings & workflow sections", () => {
       "sap.settingsDeleteEnvironment",
       "sap.atc.variants",
     ]);
+  });
+
+  it("renders SapSyncSection with clean DEV/TEST/PROD badges and without thick left borders", () => {
+    const client = createSapApiClient({
+      environmentId: "workstation",
+      httpBaseUrl: "https://t3.example.invalid",
+    });
+    const html = renderToStaticMarkup(
+      <SapSyncSection
+        client={client}
+        keyringAvailable
+        localEnvironmentName="workstation"
+        peerEnvironment={{ name: "build-node", online: true }}
+        profiles={[]}
+        protection={{ backend: "safeStorage", protected: true }}
+        revision={1}
+      />,
+    );
+    expect(html).toContain("Синхронизация настроек и профилей SAP");
+    expect(html).toContain("workstation (текущее)");
+    expect(html).toContain("build-node (онлайн)");
+    expect(html).not.toContain("QAS");
+    expect(html).not.toMatch(/border-l-[234]/u);
   });
 });

@@ -3274,3 +3274,147 @@ export interface PublishBatchStepPackageMeta {
   readonly superPackage?: string | undefined;
   readonly description?: string | undefined;
 }
+
+export type SapAdeMcpRoleProfile = "full" | "read-only" | "abap-author" | "cts-ops";
+
+export type SapSyncSecretRefMode = "stored" | "files" | "none";
+
+export interface SapSyncSecretRef {
+  readonly mode: SapSyncSecretRefMode;
+  readonly refId?: string | undefined;
+}
+
+export interface SapSyncLandscapeEnvironment {
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly baseUrl: string;
+  readonly enabled: boolean;
+  readonly capabilities?: SapEnvCapabilities | undefined;
+  readonly secretRef?: SapSyncSecretRef | undefined;
+}
+
+export interface SapSyncProfile {
+  readonly id: string;
+  readonly label: string;
+  readonly system: string;
+  readonly client: string;
+  readonly baseUrl: string;
+  readonly defaultEnv: SapEnvironment;
+  readonly allowedNamespaces?: readonly string[] | undefined;
+  readonly git: { readonly projectId: string; readonly baseBranch: string } | null;
+  readonly readOnly?: boolean | undefined;
+  readonly allowWrites?: boolean | undefined;
+  readonly architecturePath?: string | undefined;
+  readonly atcGateMode?: SapAtcGateMode | undefined;
+  readonly defaultCheckVariant?: string | undefined;
+  readonly updatedAt?: string | undefined;
+  readonly secretRef?: SapSyncSecretRef | undefined;
+  readonly environments: Readonly<Partial<Record<SapEnvironment, SapSyncLandscapeEnvironment>>>;
+}
+
+export interface SapSyncGlobalSettings {
+  readonly agentMcp: boolean;
+  readonly timeoutSeconds: number;
+  readonly mcpRoleProfile: SapAdeMcpRoleProfile;
+  readonly mcpSpillThresholdBytes?: number | undefined;
+  readonly defaultGit: { readonly projectId: string; readonly baseBranch: string } | null;
+}
+
+export interface SapSyncProjectSetting {
+  readonly projectId: string;
+  readonly profileId?: string | undefined;
+  readonly defaultEnv?: SapEnvironment | undefined;
+  readonly transports?: readonly string[] | undefined;
+  readonly atcGateMode?: SapAtcGateMode | undefined;
+  readonly defaultCheckVariant?: string | undefined;
+  readonly architecturePath?: string | undefined;
+  readonly allowedNamespaces?: readonly string[] | undefined;
+  readonly policy?: import("./models").EnvPolicyConfig | undefined;
+  readonly updatedAt?: string | undefined;
+}
+
+export interface SapSyncSnapshot {
+  readonly schemaVersion: 1;
+  readonly revision: number;
+  readonly updatedAt: string;
+  readonly digest: string;
+  readonly settings: SapSyncGlobalSettings;
+  readonly profiles: readonly SapSyncProfile[];
+  readonly projectSettings: readonly SapSyncProjectSetting[];
+  readonly policies?: import("./models").EnvPolicyConfig | undefined;
+}
+
+export interface SapSyncExportParams {
+  readonly includeProjectSettings?: boolean | undefined;
+  readonly includePolicies?: boolean | undefined;
+}
+
+export interface SapSyncExportResult {
+  readonly snapshot: SapSyncSnapshot;
+}
+
+export type SapSyncMergeStrategy = "merge" | "prefer-incoming" | "prefer-local";
+
+export type SapSyncScope = "settings" | "profile" | "environment" | "projectSetting" | "policy";
+
+export interface SapSyncChangeItem {
+  readonly scope: SapSyncScope;
+  readonly id: string;
+  readonly action: "created" | "updated";
+  readonly detail?: string | undefined;
+}
+
+export interface SapSyncSkippedItem {
+  readonly scope: SapSyncScope;
+  readonly id: string;
+  readonly reason: "unchanged" | "kept_local";
+}
+
+export interface SapSyncConflictItem {
+  readonly scope: SapSyncScope;
+  readonly id: string;
+  readonly field?: string | undefined;
+  readonly resolution: "kept_local" | "applied_incoming";
+  readonly reason?: string | undefined;
+}
+
+export interface SapSyncImportSummary {
+  readonly appliedCount: number;
+  readonly skippedCount: number;
+  readonly conflictCount: number;
+}
+
+export interface SapSyncImportParams {
+  readonly snapshot: SapSyncSnapshot;
+  readonly strategy?: SapSyncMergeStrategy | undefined;
+  readonly dryRun?: boolean | undefined;
+  readonly expectedRevision?: number | undefined;
+}
+
+export interface SapSyncImportResult {
+  readonly schemaVersion: 1;
+  readonly dryRun: boolean;
+  readonly strategy: SapSyncMergeStrategy;
+  readonly changed: boolean;
+  readonly revisionBefore: number;
+  readonly revisionAfter: number;
+  readonly digestBefore: string;
+  readonly digestAfter: string;
+  readonly applied: readonly SapSyncChangeItem[];
+  readonly skipped: readonly SapSyncSkippedItem[];
+  readonly conflicts: readonly SapSyncConflictItem[];
+  readonly summary: SapSyncImportSummary;
+  readonly snapshot: SapSyncSnapshot;
+}
+
+export interface SapRpcMethodMap {
+  readonly "sap.sync.exportSnapshot": {
+    readonly input: SapSyncExportParams;
+    readonly output: SapSyncExportResult;
+  };
+  readonly "sap.sync.importSnapshot": {
+    readonly input: SapSyncImportParams;
+    readonly output: SapSyncImportResult;
+  };
+}
