@@ -13,6 +13,7 @@ import { SapBadge } from "../core/ui/SapBadge";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { cn } from "../core/ui/cn";
 import { copyToClipboard } from "../core/ui/fileActions";
+import { InlineDescriptionCell, type ClassDescriptionsController } from "./ClassDescriptionsEditor";
 
 export interface ClassMemberTableProps {
   readonly overview: ClassOverview;
@@ -22,6 +23,7 @@ export interface ClassMemberTableProps {
   readonly selectedName: string;
   readonly onSelect: (name: string) => void;
   readonly onNavigateInterface?: ((interfaceName: string) => void) | undefined;
+  readonly descriptions?: ClassDescriptionsController | undefined;
 }
 
 function exposureBadgeVariant(exposure: string | null | undefined) {
@@ -40,6 +42,7 @@ export function ClassMemberTable({
   selectedName,
   onSelect,
   onNavigateInterface,
+  descriptions,
 }: ClassMemberTableProps) {
   const [copiedKey, setCopiedKey] = useState("");
 
@@ -167,11 +170,32 @@ export function ClassMemberTable({
                   </SapTooltip>
                 </td>
                 <td className="max-w-64 px-2.5 py-1.5 align-top text-foreground/90">
-                  <div className="truncate">
-                    {member.description?.trim() || (
-                      <span className="text-muted-foreground/60">-</span>
-                    )}
-                  </div>
+                  {descriptions && kind !== "ALIAS" && descriptions.state.data !== null ? (
+                    <InlineDescriptionCell
+                      ariaLabel={`Описание ${kind} ${member.name}`}
+                      dirty={descriptions.isComponentDirty(kind, member.name)}
+                      editable={descriptions.canEditComponent(kind, member.name)}
+                      onChange={(value) =>
+                        descriptions.setComponentDescription(kind, member.name, value)
+                      }
+                      readOnlyReason={
+                        descriptions.canEditComponent(kind, member.name)
+                          ? null
+                          : descriptions.getComponentReadOnlyReason(kind, member.name)
+                      }
+                      value={descriptions.getComponentValue(
+                        kind,
+                        member.name,
+                        member.description ?? undefined,
+                      )}
+                    />
+                  ) : (
+                    <div className="truncate">
+                      {member.description?.trim() || (
+                        <span className="text-muted-foreground/60">-</span>
+                      )}
+                    </div>
+                  )}
                 </td>
                 <td className="px-2 py-1 align-top text-right">
                   <div className="inline-flex items-center justify-end gap-0.5">

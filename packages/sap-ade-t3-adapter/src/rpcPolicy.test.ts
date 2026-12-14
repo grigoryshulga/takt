@@ -14,15 +14,15 @@ import {
 } from "./rpcPolicy.ts";
 
 describe("SAP ADE RPC policy", () => {
-  it("covers exactly the 136 seam RPCs", () => {
-    expect(SAP_ADE_RPC_METHODS).toHaveLength(136);
-    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(136);
+  it("covers exactly the 139 seam RPCs", () => {
+    expect(SAP_ADE_RPC_METHODS).toHaveLength(139);
+    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(139);
   });
 
   it("splits the allowlist from the mutations with no overlap", () => {
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(59);
-    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(77);
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(136);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(60);
+    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(79);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(139);
     for (const method of SAP_ADE_READ_ONLY_RPC_METHODS) {
       expect(SAP_ADE_OPERATE_RPC_METHODS.has(method)).toBe(false);
       expect(isSapAdeRpcMethod(method)).toBe(true);
@@ -147,7 +147,22 @@ describe("SAP ADE RPC policy", () => {
     expect(policy.isStateful("sap.package.change")).toBe(false);
   });
 
-  it("rejects methods outside the 136 including removed sap.taskClose.*", () => {
+  it("classifies v1.2.0 descriptions RPCs (read-only vs operate)", () => {
+    const policy = createStaticSapAdeRpcPolicy();
+    expect(isSapAdeRpcMethod("sap.descriptions.read")).toBe(true);
+    expect(classifySapAdeRpc("sap.descriptions.read")).toBe("read-only");
+    expect(policy.classify("sap.descriptions.read")).toBe("read-only");
+    expect(policy.isStateful("sap.descriptions.read")).toBe(false);
+
+    for (const method of ["sap.descriptions.prepare", "sap.descriptions.save"]) {
+      expect(isSapAdeRpcMethod(method)).toBe(true);
+      expect(classifySapAdeRpc(method)).toBe("operate");
+      expect(policy.classify(method)).toBe("operate");
+      expect(policy.isStateful(method)).toBe(false);
+    }
+  });
+
+  it("rejects methods outside the 139 including removed sap.taskClose.*", () => {
     expect(classifySapAdeRpc("sap.deleteEverything")).toBe("unknown");
     expect(classifySapAdeRpc("sap.taskClose.prepare")).toBe("unknown");
     expect(classifySapAdeRpc("sap.taskClose.confirm")).toBe("unknown");
