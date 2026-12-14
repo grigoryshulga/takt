@@ -145,6 +145,12 @@ export const SapWorktreeLane = SapWorktreePane;
 export const SapWorktreeView = SapWorktreePane;
 
 export {
+  TransportDetailPane,
+  buildObjectSapUri,
+  formatObjectsCountRu,
+  type TransportDetailPaneProps,
+} from "./TransportDetailPane";
+export {
   ChangePackageDialog,
   executePackageChange,
   extractLockWarning,

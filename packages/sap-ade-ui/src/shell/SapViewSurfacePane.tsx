@@ -23,6 +23,7 @@ import { AtcChecksPane } from "../atc/index";
 import { SapDumpPane, SapDumpsListPane, SapInspectorPane } from "../inspector/index";
 import { ObjectHistoryPane } from "../repository/index";
 import { SapTablePane } from "../table/index";
+import { TransportDetailPane } from "../worktree/TransportDetailPane";
 
 export interface SapViewSurfacePaneProps {
   readonly workspaceId: string | null;
@@ -59,6 +60,7 @@ function descriptorObjectType(descriptor: SapViewDescriptor): string | null {
       return "TABL";
     case "dumpsList":
     case "dump":
+    case "transport":
       return null;
     case "atc":
       return descriptor.scopeKind === "package"
@@ -79,6 +81,8 @@ function hydrationStatusMessage(descriptor: SapViewDescriptor): string {
       return `Загружаем таблицу ${descriptor.tableName} из SAP…`;
     case "atc":
       return `Загружаем ATC проверки для ${descriptor.trkorr ?? descriptor.packageName ?? descriptor.objectName ?? "SAP"}…`;
+    case "transport":
+      return `Загружаем CTS-запрос ${descriptor.trkorr}…`;
     default:
       return "Загружаем представление SAP…";
   }
@@ -339,6 +343,18 @@ export function SapViewSurfacePane({
           profileId={resolvedView.profileId}
           scopeKind={resolvedView.scopeKind}
           trkorr={resolvedView.trkorr}
+          workspaceId={workspaceId}
+        />
+      ) : resolvedView.kind === "transport" ? (
+        <TransportDetailPane
+          client={client}
+          initialInspect={resolvedView.initialInspect}
+          key={`${workspaceId}|${resolvedView.viewKey}|${resolvedView.revision}`}
+          nav={nav}
+          profileId={resolvedView.profileId}
+          trkorr={resolvedView.trkorr}
+          viewKey={resolvedView.viewKey}
+          workspace={resolvedWorkspace}
           workspaceId={workspaceId}
         />
       ) : (

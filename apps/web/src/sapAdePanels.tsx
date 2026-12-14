@@ -628,6 +628,13 @@ function SapViewPanelBody(props: {
             { type: parsed.objectType, name: parsed.objectName },
             parsed.profileId,
           );
+          return;
+        }
+        if (parsed?.kind === "transport") {
+          store.openTransport(workspaceId, {
+            trkorr: parsed.trkorr,
+            ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+          });
         }
       },
       openObjectDefinition: (target) => {
@@ -733,6 +740,24 @@ function SapViewPanelBody(props: {
       if (!workspaceId) return;
       bindSapWorkspaceThread(workspaceId, threadRef);
       useSapStore.getState().openDump(workspaceId, target);
+    },
+    openAtc(target) {
+      if (!workspaceId) return;
+      bindSapWorkspaceThread(workspaceId, threadRef);
+      useSapStore.getState().openAtc(workspaceId, target);
+    },
+    openTransport(target) {
+      if (!workspaceId) return;
+      bindSapWorkspaceThread(workspaceId, threadRef);
+      useSapStore.getState().openTransport(workspaceId, target);
+    },
+    closeSapView(viewKey) {
+      if (viewKey === props.descriptor.viewKey) {
+        props.onCloseSurface();
+        return;
+      }
+      if (!workspaceId) return;
+      useSapStore.getState().closeSapView(workspaceId, viewKey);
     },
     openObjectDefinition(target) {
       if (!workspaceId) return;

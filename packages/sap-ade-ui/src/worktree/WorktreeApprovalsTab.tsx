@@ -1736,6 +1736,11 @@ export function WorktreeApprovalsTab({
             }
             onDismiss={() => void dismissAgent("review", reviewProposal.id)}
             onOpenDiff={() => void openAgentDiff(reviewProposal.id)}
+            onOpenTransport={(trkorr) =>
+              nav.openTransport
+                ? nav.openTransport({ trkorr })
+                : nav.openWorktreeTab("transports", trkorr)
+            }
             onPrepare={() => void prepareAgentReview(reviewProposal.id)}
             onReconcile={() => void reconcileAgentReview(reviewProposal.id)}
             onSubmit={() => void submitAgentReview(reviewProposal.id)}
@@ -1782,6 +1787,11 @@ export function WorktreeApprovalsTab({
                   onDiff={() => void openPlanDiff(plan)}
                   onInspect={() => void inspectPlan(plan)}
                   onOpenReconciliation={() => setReconciliationPlanId(plan.id)}
+                  onOpenTransport={(trkorr) =>
+                    nav.openTransport
+                      ? nav.openTransport({ trkorr })
+                      : nav.openWorktreeTab("transports", trkorr)
+                  }
                   onPrepareRemaining={() => void prepareRemaining(plan)}
                   onResolve={() => void resolvePlan(plan)}
                   onStartReject={() => {

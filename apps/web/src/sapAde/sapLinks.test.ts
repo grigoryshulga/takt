@@ -631,8 +631,18 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
     };
 
     await dispatchSapLink(parseSapUri("sap://transport/S4DK900142")!, ctx);
-    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeTab).toBe("summary");
-    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeObjectFilter).toBe("S4DK900142");
+    const transportView =
+      useSapStore.getState().byWorkspaceId["ws-nav"]?.openViews["transport:S4DK900142"];
+    expect(transportView).toMatchObject({
+      kind: "transport",
+      viewKey: "transport:S4DK900142",
+      title: "CTS S4DK900142",
+      trkorr: "S4DK900142",
+    });
+    expect(useRightPanelStore.getState().byThreadKey[`${envId}:${threadId}`]?.activeSurfaceId).toBe(
+      "sap-view:transport:S4DK900142",
+    );
+    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeObjectFilter).toBe("");
 
     await dispatchSapLink(parseSapUri("sap://worktree/approvals")!, ctx);
     expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeTab).toBe("pending");

@@ -454,6 +454,13 @@ export function SapRightPanel({
               { type: parsed.objectType, name: parsed.objectName },
               parsed.profileId,
             );
+            return;
+          }
+          if (parsed?.kind === "transport") {
+            store.openTransport(workspaceId, {
+              trkorr: parsed.trkorr,
+              ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+            });
           }
         },
         openObjectDefinition: (target) => {
@@ -546,6 +553,15 @@ export function SapRightPanel({
     },
     openDump(target) {
       useSapStore.getState().openDump(workspaceId, target);
+    },
+    openAtc(target) {
+      useSapStore.getState().openAtc(workspaceId, target);
+    },
+    openTransport(target) {
+      useSapStore.getState().openTransport(workspaceId, target);
+    },
+    closeSapView(viewKey) {
+      useSapStore.getState().closeSapView(workspaceId, viewKey);
     },
     openObjectDefinition(target) {
       const code = objectTypeCode(target.type);

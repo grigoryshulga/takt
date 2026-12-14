@@ -96,6 +96,7 @@ export interface TransportInspectorCardProps {
   readonly onBind?: (() => void) | undefined;
   readonly onExport?: (() => void) | undefined;
   readonly onUnbind?: (() => void) | undefined;
+  readonly onOpenDetail?: (() => void) | undefined;
   readonly onOpenObject: (obj: TransportInspectorObjectView) => void;
   readonly renderObjectActions?: ((obj: TransportInspectorObjectView) => ReactNode) | undefined;
 }
@@ -337,6 +338,7 @@ export function TransportInspectorCard({
   onBind,
   onExport,
   onUnbind,
+  onOpenDetail,
   onOpenObject,
   renderObjectActions,
 }: TransportInspectorCardProps) {
@@ -465,6 +467,21 @@ export function TransportInspectorCard({
             </button>
 
             <div className="flex shrink-0 items-center gap-1">
+              {onOpenDetail ? (
+                <button
+                  aria-label={`Открыть CTS-запрос ${normalizedTrkorr}`}
+                  className="inline-flex h-5 cursor-pointer items-center gap-0.5 rounded-md px-1.5 font-medium text-2xs text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  data-slot="sap-cts-open-detail"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onOpenDetail();
+                  }}
+                  type="button"
+                >
+                  <span>Открыть</span>
+                  <ArrowUpRightIcon aria-hidden className="size-3 shrink-0" />
+                </button>
+              ) : null}
               <button
                 aria-label={`Проверить ATC для ${normalizedTrkorr}`}
                 className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-md px-1.5 font-medium text-2xs text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
@@ -553,6 +570,15 @@ export function TransportInspectorCard({
               route={effectiveRoute}
               status={effectiveStatus}
             />
+            {onOpenDetail ? (
+              <SapIconButton
+                data-slot="sap-cts-open-detail"
+                icon={ArrowUpRightIcon}
+                label={`Открыть CTS-запрос ${normalizedTrkorr}`}
+                onClick={onOpenDetail}
+                size="icon-xs"
+              />
+            ) : null}
             {onRefresh ? (
               <SapIconButton
                 disabled={busy || loading}

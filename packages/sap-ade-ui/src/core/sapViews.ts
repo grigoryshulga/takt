@@ -8,7 +8,7 @@ import {
   type TableViewDocument,
 } from "./models";
 import { SapRpcError, type SapApiClient } from "./sapApiClient";
-import type { SapAtcCheckResult, SapAtcScopeKind } from "./sapRpcTypes";
+import type { SapAtcCheckResult, SapAtcScopeKind, SapTransportsInspectResult } from "./sapRpcTypes";
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const OBJECT_TYPE_RE = /^[A-Z0-9_]{2,10}$/;
@@ -111,7 +111,20 @@ export type SapViewDescriptor =
       readonly trkorr?: string | undefined;
       readonly variant?: string | undefined;
       readonly profileId?: string | undefined;
+    }
+  | {
+      readonly kind: "transport";
+      readonly viewKey: string;
+      readonly title: string;
+      readonly trkorr: string;
+      readonly profileId?: string | undefined;
     };
+
+export interface SapTransportOpenTarget {
+  readonly trkorr: string;
+  readonly profileId?: string | null | undefined;
+  readonly initialInspect?: SapTransportsInspectResult | null | undefined;
+}
 
 export interface SapAtcOpenTarget {
   readonly scopeKind?: SapAtcScopeKind | undefined;
@@ -183,6 +196,15 @@ export type SapOpenedView =
       readonly autoRun?: boolean | undefined;
       readonly initialResult?: SapAtcCheckResult | null | undefined;
       readonly revision: number;
+    }
+  | {
+      readonly kind: "transport";
+      readonly viewKey: string;
+      readonly title: string;
+      readonly trkorr: string;
+      readonly profileId?: string | undefined;
+      readonly initialInspect?: SapTransportsInspectResult | null | undefined;
+      readonly revision: number;
     };
 
 export type SapOpenViewInput =
@@ -216,7 +238,10 @@ export type SapOpenViewInput =
     }
   | ({
       readonly kind: "atc";
-    } & SapAtcOpenTarget);
+    } & SapAtcOpenTarget)
+  | ({
+      readonly kind: "transport";
+    } & SapTransportOpenTarget);
 
 function cleanProfileId(profileId: string | null | undefined): string | undefined {
   const trimmed = typeof profileId === "string" ? profileId.trim() : "";
@@ -261,6 +286,7 @@ export type SapHistoryViewDescriptor = Extract<SapViewDescriptor, { readonly kin
 export type SapDumpsListViewDescriptor = Extract<SapViewDescriptor, { readonly kind: "dumpsList" }>;
 export type SapDumpViewDescriptor = Extract<SapViewDescriptor, { readonly kind: "dump" }>;
 export type SapAtcViewDescriptor = Extract<SapViewDescriptor, { readonly kind: "atc" }>;
+export type SapTransportViewDescriptor = Extract<SapViewDescriptor, { readonly kind: "transport" }>;
 
 export function describeInspectorView(
   rawDoc: InspectorViewDocument,
@@ -474,6 +500,22 @@ export function describeAtcView(input: SapAtcOpenTarget): SapAtcViewDescriptor |
   };
 }
 
+export function describeTransportView(
+  input: SapTransportOpenTarget,
+): SapTransportViewDescriptor | null {
+  const trkorr = input.trkorr.trim().toUpperCase();
+  if (!isSafeObjectName(trkorr)) return null;
+  const profileId = cleanProfileId(input.profileId);
+  const suffix = profileSuffix(profileId);
+  return {
+    kind: "transport",
+    viewKey: `transport:${trkorr}${suffix}`,
+    title: `CTS ${trkorr}`,
+    trkorr,
+    ...(profileId ? { profileId } : {}),
+  };
+}
+
 export function parseSapViewKey(rawViewKey: string): SapViewDescriptor | null {
   if (typeof rawViewKey !== "string" || !rawViewKey || CONTROL_CHAR_RE.test(rawViewKey)) {
     return null;
@@ -538,6 +580,15 @@ export function parseSapViewKey(rawViewKey: string): SapViewDescriptor | null {
     if (!isSafeObjectName(tableName)) return null;
     return describeTableView({
       tableName,
+      ...(profileId ? { profileId } : {}),
+    });
+  }
+
+  if (kind === "transport") {
+    const trkorr = rest.trim().toUpperCase();
+    if (!isSafeObjectName(trkorr)) return null;
+    return describeTransportView({
+      trkorr,
       ...(profileId ? { profileId } : {}),
     });
   }
@@ -812,6 +863,13 @@ export async function restoreSapViewFromDescriptor(
         ...(descriptor.packageName ? { packageName: descriptor.packageName } : {}),
         ...(descriptor.trkorr ? { trkorr: descriptor.trkorr } : {}),
         ...(descriptor.variant ? { variant: descriptor.variant } : {}),
+        ...(descriptor.profileId ? { profileId: descriptor.profileId } : {}),
+      };
+
+    case "transport":
+      return {
+        kind: "transport",
+        trkorr: descriptor.trkorr,
         ...(descriptor.profileId ? { profileId: descriptor.profileId } : {}),
       };
 

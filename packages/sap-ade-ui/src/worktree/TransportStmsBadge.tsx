@@ -311,7 +311,7 @@ export function TransportStmsRouteBadges({
           <SapTooltip label={badge.tooltip}>
             <span
               className={cn(
-                "inline-flex h-4.5 items-center rounded-sm border px-1.5 font-medium leading-none tracking-tight",
+                "inline-flex h-4.5 items-center gap-1 rounded-sm border px-1.5 font-medium leading-none tracking-tight",
                 SYSTEM_PILL_CLASSES[badge.tone],
               )}
               data-slot="sap-stms-route-pill"
@@ -319,6 +319,10 @@ export function TransportStmsRouteBadges({
               data-stms-env={badge.env}
               data-stms-tone={badge.tone}
             >
+              <span
+                aria-hidden
+                className={cn("size-1.5 shrink-0 rounded-full", SYSTEM_DOT_CLASSES[badge.tone])}
+              />
               <span className="sap-cap-trim">{badge.label}</span>
             </span>
           </SapTooltip>
@@ -351,6 +355,13 @@ const SYSTEM_PILL_CLASSES: Readonly<Record<StmsVisualTone, string>> = {
   warning: "border-warning/32 bg-warning/8 text-warning-foreground dark:bg-warning/16",
   error: "border-error/32 bg-error/8 text-error-foreground dark:bg-error/16",
   pending: "border-border/60 bg-muted/50 text-muted-foreground",
+};
+
+const SYSTEM_DOT_CLASSES: Readonly<Record<StmsVisualTone, string>> = {
+  ok: "bg-success",
+  warning: "bg-warning",
+  error: "bg-error",
+  pending: "bg-muted-foreground/60",
 };
 
 const TONE_BADGE_VARIANT: Readonly<

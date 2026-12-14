@@ -39,9 +39,11 @@ import {
   describeHistoryView,
   describeInspectorView,
   describeTableView,
+  describeTransportView,
   type SapAtcOpenTarget,
   type SapOpenViewInput,
   type SapOpenedView,
+  type SapTransportOpenTarget,
 } from "./sapViews";
 import {
   canNavigateBack as canNavigateHistoryBack,
@@ -439,6 +441,7 @@ export interface SapStoreState {
     },
   ): SapOpenedView | null;
   openAtc(workspaceId: string, target: SapAtcOpenTarget): SapOpenedView | null;
+  openTransport(workspaceId: string, target: SapTransportOpenTarget): SapOpenedView | null;
   goBack(workspaceId: string): void;
   pushNavigationHistory(workspaceId: string, entry: SapNavigationEntryInput): void;
   navigateHistoryBack(workspaceId: string): SapNavigationEntry | null;
@@ -1350,6 +1353,31 @@ export function createSapStore() {
               ...(nextInitialResult !== undefined ? { initialResult: nextInitialResult } : {}),
               revision: existing?.kind === "atc" ? existing.revision + 1 : 1,
             };
+          } else if (input.kind === "transport") {
+            const descriptor = describeTransportView(input);
+            if (!descriptor) return slice;
+            const existing = slice.openViews[descriptor.viewKey];
+            const nextInitialInspect =
+              input.initialInspect !== undefined
+                ? input.initialInspect
+                : existing?.kind === "transport"
+                  ? existing.initialInspect
+                  : undefined;
+            if (existing?.kind === "transport" && existing.initialInspect === nextInitialInspect) {
+              openedView = existing;
+              return slice.lastOpenedViewKey === existing.viewKey
+                ? slice
+                : { ...slice, lastOpenedViewKey: existing.viewKey };
+            }
+            openedView = {
+              kind: "transport",
+              viewKey: descriptor.viewKey,
+              title: descriptor.title,
+              trkorr: descriptor.trkorr,
+              ...(descriptor.profileId ? { profileId: descriptor.profileId } : {}),
+              ...(nextInitialInspect !== undefined ? { initialInspect: nextInitialInspect } : {}),
+              revision: existing?.kind === "transport" ? existing.revision + 1 : 1,
+            };
           } else {
             const descriptor = describeHistoryView(input.target, input.profileId);
             if (!descriptor || descriptor.kind !== "history") return slice;
@@ -1456,6 +1484,13 @@ export function createSapStore() {
       openAtc(workspaceId, target) {
         return get().openSapView(workspaceId, {
           kind: "atc",
+          ...target,
+        });
+      },
+
+      openTransport(workspaceId, target) {
+        return get().openSapView(workspaceId, {
+          kind: "transport",
           ...target,
         });
       },

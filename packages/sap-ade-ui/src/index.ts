@@ -154,6 +154,7 @@ export {
   describeHistoryView,
   describeInspectorView,
   describeTableView,
+  describeTransportView,
   hydrateSapViewDescriptor,
   parseSapViewKey,
   parseSapViewSurfaceId,
@@ -163,6 +164,8 @@ export {
   type SapAtcViewDescriptor,
   type SapOpenViewInput,
   type SapOpenedView,
+  type SapTransportOpenTarget,
+  type SapTransportViewDescriptor,
   type SapViewDescriptor,
 } from "./core/sapViews";
 export type {
@@ -234,6 +237,12 @@ export {
   SapTransportThreadDialog,
   type SapTransportThreadDialogProps,
 } from "./worktree/SapTransportThreadDialog";
+export {
+  TransportDetailPane,
+  buildObjectSapUri,
+  formatObjectsCountRu,
+  type TransportDetailPaneProps,
+} from "./worktree/TransportDetailPane";
 export {
   TransportInspectorCard,
   buildInspectorTaskViews,

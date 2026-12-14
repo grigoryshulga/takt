@@ -862,8 +862,10 @@ export async function dispatchSapLink(
         return;
       }
       case "transport": {
-        openMainSapSurface();
-        store.navigateWorktreeTab(workspaceId, parsed.tab, parsed.trkorr);
+        store.openTransport(workspaceId, {
+          trkorr: parsed.trkorr,
+          ...(profileId ? { profileId } : {}),
+        });
         return;
       }
       case "fm": {
