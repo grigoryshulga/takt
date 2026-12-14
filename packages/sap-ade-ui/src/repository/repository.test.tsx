@@ -21,6 +21,7 @@ import {
   buildRepositoryMenuGroups,
   openRepositoryObjectDiff,
   openRepositoryObjectSource,
+  openRepositoryTableOrStructure,
   resolveRepositoryDoubleClickAction,
 } from "./RepositorySearchTab";
 import {
@@ -34,11 +35,16 @@ import { SapRepositoryPane } from "./SapRepositoryPane";
 import { repositoryReference } from "./RepositoryReferenceBox";
 import { createSapStore, useSapStore } from "../core/sapStore";
 import {
+  MAX_TRANSPARENT_TABLE_NAME_LENGTH,
   canOpenEntry,
+  canViewDefinition,
   entryFromObject,
   isDirectory,
   isPackageObject,
+  isStructureObject,
+  isTableObject,
   pageOffset,
+  type RepoEntry,
 } from "./repositoryModel";
 
 function stubClient(): SapApiClient {
@@ -236,10 +242,15 @@ describe("repository lane", () => {
     expect(tblLabels).toContain("Данные таблицы");
     expect(tblLabels).toContain("Определение");
 
-    const struLabels = buildRepositoryMenuGroups(stru, "", handlers).flatMap((g) =>
-      g.items.map((i) => i.label),
-    );
-    expect(struLabels).toContain("Структура таблицы");
+    const struItems = buildRepositoryMenuGroups(stru, "", handlers).flatMap((g) => g.items);
+    const struLabels = struItems.map((i) => i.label);
+    expect(struLabels).toContain("Открыть структуру");
+    expect(struLabels).not.toContain("Данные таблицы");
+    expect(struLabels).not.toContain("Открыть таблицу");
+    expect(struLabels).not.toContain("Определение");
+    invoked.length = 0;
+    struItems.find((i) => i.id === "open-structure")?.onSelect();
+    expect(invoked).toEqual(["definition:BAPIRET2"]);
   });
 
   it("renders the code search tab without a sticky bottom action bar", () => {
@@ -946,5 +957,314 @@ describe("repository lane", () => {
       />,
     );
     expect(transparentHtml).toContain(">SE16</button>");
+  });
+
+  it("classifies DDIC structures vs transparent tables/views and resolves double-click actions", () => {
+    expect(MAX_TRANSPARENT_TABLE_NAME_LENGTH).toBe(16);
+
+    const struEntry = entryFromObject({ type: "STRU", name: "ZST_DEMO_SHORT" });
+    const structureRawEntry: RepoEntry = {
+      type: "STRUCTURE",
+      name: "ZST_DEMO_SHORT",
+      description: "",
+      packageName: "ZDEMO_PKG",
+    };
+    const inttabEntry = entryFromObject({ type: "INTTAB", name: "ZST_DEMO_SHORT" });
+    const longTablStructure = entryFromObject({
+      type: "TABL",
+      name: "ZDEMO_CONTEXT_STRUCT_S",
+      description: "Long DDIC structure returned as TABL",
+      packageName: "ZDEMO_PKG",
+    });
+    const metaFlagStructure = entryFromObject({
+      type: "TABL",
+      name: "ZST_DEMO_SHORT",
+      isStructure: true,
+    });
+    const metaTabClassStructure = entryFromObject({
+      type: "TABL",
+      name: "ZST_DEMO_SHORT",
+      tabClass: "INTTAB",
+    });
+    const metaSubTypeStructure = entryFromObject({
+      type: "TABL",
+      name: "ZST_DEMO_SHORT",
+      subType: "APPEND",
+    });
+    const shortUnknownTabl = entryFromObject({ type: "TABL", name: "ZST_DEMO_SHORT" });
+    const regularTable = entryFromObject({ type: "TABL", name: "ZDEMO_TABLE" });
+    const viewEntry = entryFromObject({ type: "VIEW", name: "ZDEMO_VIEW" });
+
+    for (const structure of [
+      struEntry,
+      structureRawEntry,
+      inttabEntry,
+      longTablStructure,
+      metaFlagStructure,
+      metaTabClassStructure,
+      metaSubTypeStructure,
+    ]) {
+      expect(isStructureObject(structure)).toBe(true);
+      expect(isTableObject(structure)).toBe(false);
+      expect(canViewDefinition(structure)).toBe(true);
+      expect(resolveRepositoryDoubleClickAction(structure)).toBe("definition");
+    }
+
+    for (const tableLike of [shortUnknownTabl, regularTable, viewEntry]) {
+      expect(isStructureObject(tableLike)).toBe(false);
+      expect(isTableObject(tableLike)).toBe(true);
+      expect(canViewDefinition(tableLike)).toBe(true);
+      expect(resolveRepositoryDoubleClickAction(tableLike)).toBe("table");
+    }
+  });
+
+  it("keeps inline quick action and context menu consistent for DDIC structures and regular tables", () => {
+    const openedDefinitions: RepoEntry[] = [];
+    const openedTables: RepoEntry[] = [];
+    const noop = () => {};
+    const handlers = {
+      openPackage: noop,
+      openSource: noop,
+      openDiff: noop,
+      openHistory: noop,
+      checkoutObject: noop,
+      openInspector: noop,
+      openTable: (entry: RepoEntry) => openedTables.push(entry),
+      onOpen: (entry: RepoEntry) => openedDefinitions.push(entry),
+    };
+
+    const longStructure = entryFromObject({
+      type: "TABL",
+      name: "ZDEMO_CONTEXT_STRUCT_S",
+      description: "Context structure",
+      packageName: "ZDEMO_PKG",
+    });
+    const regularTable = entryFromObject({
+      type: "TABL",
+      name: "ZDEMO_TABLE",
+      description: "Demo transparent table",
+      packageName: "ZDEMO_PKG",
+    });
+
+    const structMenuItems = buildRepositoryMenuGroups(longStructure, "", handlers).flatMap(
+      (g) => g.items,
+    );
+    expect(structMenuItems.map((i) => i.label)).toContain("Открыть структуру");
+    expect(structMenuItems.map((i) => i.label)).not.toContain("Данные таблицы");
+    expect(structMenuItems.map((i) => i.label)).not.toContain("Открыть таблицу");
+    expect(structMenuItems.map((i) => i.label)).not.toContain("Определение");
+    structMenuItems.find((i) => i.id === "open-structure")?.onSelect();
+    expect(openedDefinitions).toEqual([{ ...longStructure, type: "STRU" }]);
+    expect(openedTables).toHaveLength(0);
+
+    const tableMenuItems = buildRepositoryMenuGroups(regularTable, "", handlers).flatMap(
+      (g) => g.items,
+    );
+    expect(tableMenuItems.map((i) => i.label)).toContain("Данные таблицы");
+    expect(tableMenuItems.map((i) => i.label)).toContain("Определение");
+    expect(tableMenuItems.map((i) => i.label)).not.toContain("Открыть структуру");
+    tableMenuItems.find((i) => i.id === "open-table")?.onSelect();
+    expect(openedTables).toEqual([regularTable]);
+
+    const sharedProps = {
+      copiedReference: "",
+      filter: "",
+      offset: 0,
+      onBack: noop,
+      onCheckout: noop,
+      onCopyReference: noop,
+      onDoubleClick: noop,
+      onExitToSearch: noop,
+      onFilterChange: noop,
+      onInsertReference: noop,
+      onMenuOpenChange: noop,
+      onNavigateBreadcrumb: noop,
+      onOffsetChange: noop,
+      onOpenDefinition: noop,
+      onOpenDiff: noop,
+      onOpenHistory: noop,
+      onOpenInspector: noop,
+      onOpenPackage: noop,
+      onOpenSource: noop,
+      onOpenTable: noop,
+      onRefresh: noop,
+      onSelect: noop,
+      openMenuKey: null,
+      pendingAction: "",
+      profile: workspace.profile,
+      selectedKey: "",
+    };
+
+    const structRowHtml = renderToStaticMarkup(
+      <PackageContentsView
+        {...sharedProps}
+        state={{
+          path: [{ name: "ZDEMO_PKG", description: "Demo package" }],
+          entries: [longStructure],
+          limitReached: false,
+          pending: false,
+          error: null,
+        }}
+      />,
+    );
+    expect(structRowHtml).toContain("ZDEMO_CONTEXT_STRUCT_S");
+    expect(structRowHtml).toContain("Открыть структуру");
+    expect(structRowHtml).not.toContain("Открыть таблицу");
+    expect(structRowHtml).not.toContain("Данные таблицы");
+
+    const tableRowHtml = renderToStaticMarkup(
+      <PackageContentsView
+        {...sharedProps}
+        state={{
+          path: [{ name: "ZDEMO_PKG", description: "Demo package" }],
+          entries: [regularTable],
+          limitReached: false,
+          pending: false,
+          error: null,
+        }}
+      />,
+    );
+    expect(tableRowHtml).toContain("ZDEMO_TABLE");
+    expect(tableRowHtml).toContain("Открыть таблицу");
+    expect(tableRowHtml).not.toContain("Открыть структуру");
+
+    const wsId = "test-ddic-search-rows";
+    useSapStore.getState().patchRepositoryState(wsId, {
+      search: {
+        mask: "ZDEMO*",
+        type: "TABL",
+        typeGroup: "",
+        query: "ZDEMO*",
+        entries: [longStructure, regularTable],
+        limitReached: false,
+        offset: 0,
+      },
+    });
+    const searchHtml = renderToStaticMarkup(
+      <SapRepositoryPane
+        attachable={null}
+        client={stubClient()}
+        nav={stubNav()}
+        visible
+        workspace={workspace}
+        workspaceId={wsId}
+      />,
+    );
+    expect(searchHtml).toContain("ZDEMO_CONTEXT_STRUCT_S");
+    expect(searchHtml).toContain("Открыть структуру");
+    expect(searchHtml).toContain("ZDEMO_TABLE");
+    expect(searchHtml).toContain("Открыть таблицу");
+    useSapStore.getState().disposeWorkspace(wsId);
+  });
+
+  it("opens structures directly in STRU mode, falls back on INVALID_DDIC_KIND for short TABL structures, and opens regular tables via SE16", async () => {
+    const rpcCalls: Array<{ method: string; params: unknown }> = [];
+    const openedTables: unknown[] = [];
+    const openedDefinitions: RepoEntry[] = [];
+    const nav = {
+      openTable: (doc: unknown) => openedTables.push(doc),
+    };
+
+    const client: SapApiClient = {
+      environmentId: "test",
+      getHealth: vi.fn() as unknown as SapApiClient["getHealth"],
+      subscribeEvents: () => () => {},
+      request: vi.fn(async (method: string, params?: unknown) => {
+        rpcCalls.push({ method, params });
+        const record = (params ?? {}) as { name?: string };
+        if (method === "sap.view.openTable" && record.name === "ZST_DEMO_SHORT") {
+          throw new SapRpcError({
+            message: "Invalid DDIC object name for this type",
+            code: "INVALID_DDIC_KIND",
+            httpStatus: 400,
+            deterministicRejection: true,
+          });
+        }
+        if (method === "sap.view.openTable" && record.name === "ZDEMO_TABLE") {
+          return {
+            viewId: "table-1",
+            document: {
+              tableName: "ZDEMO_TABLE",
+              columns: [],
+              rows: [],
+              totalRows: 0,
+            },
+          };
+        }
+        throw new Error(`Unexpected RPC: ${method}`);
+      }) as unknown as SapApiClient["request"],
+    };
+
+    const longStructure = entryFromObject({
+      type: "TABL",
+      name: "ZDEMO_CONTEXT_STRUCT_S",
+      description: "Long structure",
+      packageName: "ZDEMO_PKG",
+    });
+    await openRepositoryTableOrStructure({
+      client,
+      workspaceId: "ws-demo",
+      entry: longStructure,
+      nav,
+      onOpenDefinition: (entry) => openedDefinitions.push(entry),
+    });
+    expect(rpcCalls).toHaveLength(0);
+    expect(openedTables).toHaveLength(0);
+    expect(openedDefinitions).toEqual([{ ...longStructure, type: "STRU" }]);
+
+    const shortStructure = entryFromObject({
+      type: "TABL",
+      name: "ZST_DEMO_SHORT",
+      description: "Short structure",
+      packageName: "ZDEMO_PKG",
+    });
+    await openRepositoryTableOrStructure({
+      client,
+      workspaceId: "ws-demo",
+      entry: shortStructure,
+      nav,
+      onOpenDefinition: (entry) => openedDefinitions.push(entry),
+    });
+    expect(rpcCalls).toHaveLength(1);
+    expect(rpcCalls[0]).toEqual({
+      method: "sap.view.openTable",
+      params: {
+        workspaceId: "ws-demo",
+        name: "ZST_DEMO_SHORT",
+        mode: "data",
+        maxRows: 100,
+      },
+    });
+    expect(openedTables).toHaveLength(0);
+    expect(openedDefinitions).toEqual([
+      { ...longStructure, type: "STRU" },
+      { ...shortStructure, type: "STRU" },
+    ]);
+
+    const regularTable = entryFromObject({
+      type: "TABL",
+      name: "ZDEMO_TABLE",
+      description: "Demo table",
+      packageName: "ZDEMO_PKG",
+    });
+    await openRepositoryTableOrStructure({
+      client,
+      workspaceId: "ws-demo",
+      entry: regularTable,
+      nav,
+      onOpenDefinition: (entry) => openedDefinitions.push(entry),
+    });
+    expect(rpcCalls).toHaveLength(2);
+    expect(rpcCalls[1]).toEqual({
+      method: "sap.view.openTable",
+      params: {
+        workspaceId: "ws-demo",
+        name: "ZDEMO_TABLE",
+        mode: "data",
+        maxRows: 100,
+      },
+    });
+    expect(openedTables).toHaveLength(1);
+    expect(openedTables[0]).toMatchObject({ tableName: "ZDEMO_TABLE", viewId: "table-1" });
   });
 });

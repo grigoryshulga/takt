@@ -1,21 +1,45 @@
 import { objectTypeCode } from "../core/models";
 import type { SapRepositoryObject } from "../core/sapRpcTypes";
 
+export const MAX_TRANSPARENT_TABLE_NAME_LENGTH = 16;
+
 export interface RepoEntry {
   readonly type: string;
   readonly name: string;
   readonly description: string;
   readonly packageName: string;
+  readonly isStructure?: boolean | undefined;
 }
 
 export const repositoryPageSize = 30;
 
-export function entryFromObject(object: SapRepositoryObject): RepoEntry {
+const structureMetadataKinds = new Set(["STRU", "STRUCTURE", "INTTAB", "APPEND"]);
+
+type RawRepositoryObject = SapRepositoryObject & {
+  readonly isStructure?: boolean | undefined;
+  readonly objectKind?: string | undefined;
+  readonly tabClass?: string | undefined;
+  readonly subType?: string | undefined;
+};
+
+function hasStructureMetadata(object: RawRepositoryObject): boolean {
+  if (object.isStructure === true) return true;
+  for (const field of [object.objectKind, object.tabClass, object.subType]) {
+    if (typeof field === "string" && structureMetadataKinds.has(field.trim().toUpperCase())) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function entryFromObject(object: RawRepositoryObject): RepoEntry {
+  const isStructure = hasStructureMetadata(object);
   return {
     type: objectTypeCode(String(object.type ?? "")),
     name: String(object.name ?? ""),
     description: String(object.description ?? ""),
     packageName: String(object.packageName ?? ""),
+    ...(isStructure ? { isStructure: true } : {}),
   };
 }
 
@@ -45,7 +69,9 @@ const sourceTypes = new Set([
   "FUNCTION",
 ]);
 
-const tableTypes = new Set(["TABL", "VIEW", "STRU"]);
+const structureTypes = new Set(["STRU", "STRUCTURE", "INTTAB"]);
+
+const tableTypes = new Set(["TABL", "VIEW"]);
 
 const classTypes = new Set(["CLAS", "INTF"]);
 
@@ -54,6 +80,8 @@ const unitTypes = new Set(["CLAS", "PROG", "FUGR"]);
 const viewableTypes = new Set([
   "TABL",
   "STRU",
+  "STRUCTURE",
+  "INTTAB",
   "DOMA",
   "DTEL",
   "TTYP",
@@ -67,8 +95,22 @@ export function isSourceObject(entry: RepoEntry): boolean {
   return sourceTypes.has(entry.type);
 }
 
+export function isStructureObject(entry: RepoEntry): boolean {
+  if (entry.isStructure === true) return true;
+  const rawType = entry.type.trim().toUpperCase();
+  const normalizedType = objectTypeCode(entry.type);
+  if (structureTypes.has(rawType) || structureTypes.has(normalizedType)) {
+    return true;
+  }
+  return (
+    (rawType === "TABL" || normalizedType === "TABL") &&
+    entry.name.trim().length > MAX_TRANSPARENT_TABLE_NAME_LENGTH
+  );
+}
+
 export function isTableObject(entry: RepoEntry): boolean {
-  return tableTypes.has(entry.type);
+  if (isStructureObject(entry)) return false;
+  return tableTypes.has(objectTypeCode(entry.type));
 }
 
 export function isClassObject(entry: RepoEntry): boolean {
@@ -80,7 +122,8 @@ export function isUnitObject(entry: RepoEntry): boolean {
 }
 
 export function canViewDefinition(entry: RepoEntry): boolean {
-  return viewableTypes.has(entry.type);
+  const rawType = entry.type.trim().toUpperCase();
+  return viewableTypes.has(rawType) || viewableTypes.has(objectTypeCode(entry.type));
 }
 
 export function canOpenEntry(entry: RepoEntry): boolean {

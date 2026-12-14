@@ -3,7 +3,12 @@ import { describe, expect, it } from "vite-plus/test";
 import { createSapApiClient } from "../core/sapApiClient";
 import { defaultEnvCapabilities, type SettingsProfile } from "../core/models";
 import type { SapSyncImportResult, SapSyncSnapshot } from "../core/sapRpcTypes";
-import { SapSyncSection, prepareSyncImportSnapshot } from "./SapSyncSection";
+import {
+  SapSyncSection,
+  formatSyncDigest,
+  prepareSyncImportSnapshot,
+  sanitizeSyncSnapshotForExport,
+} from "./SapSyncSection";
 
 const syntheticProfiles: readonly SettingsProfile[] = [
   {
@@ -321,5 +326,96 @@ describe("SapSyncSection (mockup 6.5)", () => {
 
     const kept = prepareSyncImportSnapshot(snapshotWithProfiles, true);
     expect(kept.profiles).toHaveLength(1);
+  });
+
+  it("formats digest without duplicating sha256: prefix for raw, single-prefixed, and double-prefixed values", () => {
+    const rawHex = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
+    expect(formatSyncDigest(rawHex)).toBe("sha256:a1b2c3d4e5f6");
+    expect(formatSyncDigest(`sha256:${rawHex}`)).toBe("sha256:a1b2c3d4e5f6");
+    expect(formatSyncDigest(`sha256:sha256:${rawHex}`)).toBe("sha256:a1b2c3d4e5f6");
+    expect(formatSyncDigest(`SHA256:sha256:${rawHex}`)).toBe("sha256:a1b2c3d4e5f6");
+    expect(formatSyncDigest("")).toBe("");
+
+    for (const digest of [rawHex, `sha256:${rawHex}`, `sha256:sha256:${rawHex}`]) {
+      const html = renderToStaticMarkup(
+        <SapSyncSection
+          client={client}
+          initialSyncSnapshot={{ ...syntheticSyncSnapshot, digest }}
+          keyringAvailable
+          profiles={syntheticProfiles}
+          protection={{ backend: "safeStorage", protected: true }}
+          revision={4}
+        />,
+      );
+      expect(html).toContain("sha256:a1b2c3d4e5f6");
+      expect(html).not.toContain("sha256:sha256:");
+    }
+  });
+
+  it("strips internal projectSettings keys and underscore metadata from exported snapshot and textarea while preserving valid projects", () => {
+    const dirtySnapshot = {
+      ...syntheticSyncSnapshot,
+      digest: "sha256:sha256:a1b2c3d4e5f60718293a4b5c6d7e8f90",
+      _internalMeta: "should-be-stripped",
+      $schema: "internal",
+      projectSettings: [
+        { projectId: "projectsById" },
+        { projectId: "projectsByRoot" },
+        { projectId: "detachedWorkspaces" },
+        { projectId: "schemaVersion" },
+        { projectId: "_hiddenProject" },
+        { projectId: "proj-demo", profileId: "prof-erp-01", _localOnly: true },
+      ],
+    } as unknown as SapSyncSnapshot;
+
+    const sanitized = sanitizeSyncSnapshotForExport(dirtySnapshot);
+    expect(sanitized.digest).toBe("sha256:a1b2c3d4e5f60718293a4b5c6d7e8f90");
+    expect(sanitized.projectSettings).toEqual([
+      { projectId: "proj-demo", profileId: "prof-erp-01" },
+    ]);
+    expect("_internalMeta" in sanitized).toBe(false);
+    expect("$schema" in sanitized).toBe(false);
+
+    const roundTrip = prepareSyncImportSnapshot(sanitized, true);
+    expect(roundTrip.schemaVersion).toBe(1);
+    expect(roundTrip.projectSettings).toEqual([
+      { projectId: "proj-demo", profileId: "prof-erp-01" },
+    ]);
+    expect(JSON.stringify(roundTrip)).not.toMatch(/password|token|secret/i);
+
+    const preview: SapSyncImportResult = {
+      schemaVersion: 1,
+      dryRun: true,
+      strategy: "merge",
+      changed: false,
+      revisionBefore: 4,
+      revisionAfter: 4,
+      digestBefore: sanitized.digest,
+      digestAfter: sanitized.digest,
+      applied: [],
+      skipped: [],
+      conflicts: [],
+      summary: { appliedCount: 0, skippedCount: 0, conflictCount: 0 },
+      snapshot: sanitized,
+    };
+
+    const html = renderToStaticMarkup(
+      <SapSyncSection
+        client={client}
+        initialPreview={preview}
+        initialSyncSnapshot={dirtySnapshot}
+        keyringAvailable
+        profiles={syntheticProfiles}
+        protection={{ backend: "safeStorage", protected: true }}
+        revision={4}
+      />,
+    );
+    expect(html).toContain("proj-demo");
+    expect(html).toContain("prof-erp-01");
+    expect(html).not.toContain("projectsById");
+    expect(html).not.toContain("projectsByRoot");
+    expect(html).not.toContain("detachedWorkspaces");
+    expect(html).not.toContain("_internalMeta");
+    expect(html).not.toContain("sha256:sha256:");
   });
 });

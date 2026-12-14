@@ -106,9 +106,11 @@ import {
   computeSapSyncDigest,
   createSapSyncBridge,
   extractSanitizedProfilesFromSettingsPayload,
+  filterInternalProjectSettings,
   formatSyncError,
   isCoreSyncUnsupportedError,
   mergeCoreAndHostSyncImport,
+  sanitizeSapSyncSnapshot,
   type SapSyncExportParams,
   type SapSyncImportParams,
   type SapSyncSnapshot,
@@ -650,13 +652,21 @@ const handleSyncExportSnapshot = async (
               params.includeProjectSettings === false
                 ? []
                 : hostExport.snapshot.projectSettings.length > 0
-                  ? hostExport.snapshot.projectSettings
-                  : coreSnapshot.projectSettings,
+                  ? filterInternalProjectSettings(hostExport.snapshot.projectSettings)
+                  : filterInternalProjectSettings(
+                      Array.isArray(coreSnapshot.projectSettings)
+                        ? coreSnapshot.projectSettings
+                        : [],
+                    ),
             ...(coreSnapshot.policies !== undefined ? { policies: coreSnapshot.policies } : {}),
           };
-          const snapshot: SapSyncSnapshot = {
+          const sanitizedBase = sanitizeSapSyncSnapshot({
             ...mergedBase,
-            digest: computeSapSyncDigest(mergedBase),
+            digest: "",
+          });
+          const snapshot: SapSyncSnapshot = {
+            ...sanitizedBase,
+            digest: computeSapSyncDigest(sanitizedBase),
           };
           assertNoPlaintextSecrets(snapshot);
           return { data: { snapshot } };

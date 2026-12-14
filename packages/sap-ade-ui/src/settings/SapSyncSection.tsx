@@ -49,6 +49,64 @@ export interface SapSyncSectionProps {
   readonly onFeedback?: ((message: string) => void) | undefined;
 }
 
+const INTERNAL_PROJECT_SETTING_KEYS: ReadonlySet<string> = new Set([
+  "projectsbyid",
+  "projectsbyroot",
+  "detachedworkspaces",
+  "schemaversion",
+  "version",
+  "metadata",
+  "__proto__",
+]);
+
+function isInternalProjectSettingId(projectId: string): boolean {
+  const trimmed = projectId.trim();
+  if (trimmed.length === 0) return true;
+  if (trimmed.startsWith("_") || trimmed.startsWith("$")) return true;
+  return INTERNAL_PROJECT_SETTING_KEYS.has(trimmed.toLowerCase());
+}
+
+function stripInternalKeys(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripInternalKeys(item));
+  }
+  if (typeof value !== "object" || value === null) {
+    return value;
+  }
+  const cleaned: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (key.startsWith("_") || key.startsWith("$")) continue;
+    cleaned[key] = stripInternalKeys(entry);
+  }
+  return cleaned;
+}
+
+function normalizeDigestForExport(digest: string): string {
+  const trimmed = digest.trim();
+  if (trimmed.length === 0) return "";
+  if (!/^sha256:/i.test(trimmed)) return trimmed;
+  const stripped = trimmed.replace(/^(?:sha256:)+/i, "");
+  return stripped.length > 0 ? `sha256:${stripped}` : "";
+}
+
+export function formatSyncDigest(digest: string, hexLength = 12): string {
+  const stripped = digest.trim().replace(/^(?:sha256:)+/i, "");
+  if (stripped.length === 0) return "";
+  return `sha256:${stripped.slice(0, hexLength)}`;
+}
+
+export function sanitizeSyncSnapshotForExport(snapshot: SapSyncSnapshot): SapSyncSnapshot {
+  const cleaned = stripInternalKeys(snapshot) as SapSyncSnapshot;
+  const rawProjectSettings = Array.isArray(cleaned.projectSettings) ? cleaned.projectSettings : [];
+  return {
+    ...cleaned,
+    digest: typeof cleaned.digest === "string" ? normalizeDigestForExport(cleaned.digest) : "",
+    projectSettings: rawProjectSettings.filter(
+      (item) => typeof item?.projectId === "string" && !isInternalProjectSettingId(item.projectId),
+    ),
+  };
+}
+
 export function prepareSyncImportSnapshot(
   snapshot: SapSyncSnapshot,
   includeProfiles: boolean,
@@ -162,11 +220,14 @@ export function SapSyncSection({
   const [lastSyncedLabel, setLastSyncedLabel] = useState<string | null>(
     initialLastSyncedLabel ?? (initialSyncSnapshot ? "только что" : null),
   );
+  const initialSanitizedSnapshot = initialSyncSnapshot
+    ? sanitizeSyncSnapshotForExport(initialSyncSnapshot)
+    : null;
   const [exportedSnapshot, setExportedSnapshot] = useState<SapSyncSnapshot | null>(
-    initialSyncSnapshot,
+    initialSanitizedSnapshot,
   );
   const [snapshotDraft, setSnapshotDraft] = useState<string>(
-    initialSyncSnapshot ? JSON.stringify(initialSyncSnapshot, null, 2) : "",
+    initialSanitizedSnapshot ? JSON.stringify(initialSanitizedSnapshot, null, 2) : "",
   );
   const [importResult, setImportResult] = useState<SapSyncImportResult | null>(initialPreview);
   const [panelOpen, setPanelOpen] = useState(
@@ -209,11 +270,12 @@ export function SapSyncSection({
           includeProjectSettings,
           includePolicies: true,
         });
-        setExportedSnapshot(result.snapshot);
-        setSnapshotDraft(JSON.stringify(result.snapshot, null, 2));
-        setCurrentRevision(result.snapshot.revision);
+        const cleanSnapshot = sanitizeSyncSnapshotForExport(result.snapshot);
+        setExportedSnapshot(cleanSnapshot);
+        setSnapshotDraft(JSON.stringify(cleanSnapshot, null, 2));
+        setCurrentRevision(cleanSnapshot.revision);
         setLastSyncedLabel("только что");
-        onFeedback?.(`Снимок SAP синхронизирован (rev. ${result.snapshot.revision}).`);
+        onFeedback?.(`Снимок SAP синхронизирован (rev. ${cleanSnapshot.revision}).`);
       } catch (failure) {
         setSyncError(messageOf(failure, "Не удалось выполнить синхронизацию настроек SAP."));
       } finally {
@@ -232,9 +294,10 @@ export function SapSyncSection({
           includeProjectSettings,
           includePolicies: true,
         });
-        setExportedSnapshot(result.snapshot);
-        setSnapshotDraft(JSON.stringify(result.snapshot, null, 2));
-        setCurrentRevision(result.snapshot.revision);
+        const cleanSnapshot = sanitizeSyncSnapshotForExport(result.snapshot);
+        setExportedSnapshot(cleanSnapshot);
+        setSnapshotDraft(JSON.stringify(cleanSnapshot, null, 2));
+        setCurrentRevision(cleanSnapshot.revision);
         setLastSyncedLabel("только что");
         setPanelOpen(true);
       } catch (failure) {
@@ -261,8 +324,9 @@ export function SapSyncSection({
         setImportResult(result);
         setPanelOpen(true);
         if (!dryRun) {
-          setExportedSnapshot(result.snapshot);
-          setSnapshotDraft(JSON.stringify(result.snapshot, null, 2));
+          const cleanSnapshot = sanitizeSyncSnapshotForExport(result.snapshot);
+          setExportedSnapshot(cleanSnapshot);
+          setSnapshotDraft(JSON.stringify(cleanSnapshot, null, 2));
           setCurrentRevision(result.revisionAfter);
           setLastSyncedLabel("только что");
           onSynced?.();
@@ -493,9 +557,9 @@ export function SapSyncSection({
             )}
             Снимок и конфликты
           </span>
-          {exportedSnapshot ? (
+          {exportedSnapshot && formatSyncDigest(exportedSnapshot.digest) ? (
             <span className="font-mono text-2xs text-muted-foreground">
-              {`sha256:${exportedSnapshot.digest.slice(0, 12)}`}
+              {formatSyncDigest(exportedSnapshot.digest)}
             </span>
           ) : null}
         </button>
