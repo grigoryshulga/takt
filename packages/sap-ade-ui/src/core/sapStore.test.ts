@@ -441,6 +441,31 @@ describe("sapStore views and badges", () => {
     unsubscribe();
   });
 
+  it("clears only the active diff whose approval disappeared from the server", () => {
+    const store = createSapStore();
+    store.getState().setActiveWorkspace("A");
+    store.getState().openDiff("A", {
+      version: 1,
+      files: [],
+      warnings: [],
+      rawText: "diff",
+      approval: {
+        canApprove: true,
+        id: "plan-42",
+        kind: "operation",
+        systemLabel: "DEV/100",
+      },
+    });
+    expect(store.getState().byWorkspaceId["A"]?.activeDiff?.approval?.id).toBe("plan-42");
+
+    store.getState().clearDiffApproval("A", "plan-other");
+    expect(store.getState().byWorkspaceId["A"]?.activeDiff?.approval?.id).toBe("plan-42");
+
+    store.getState().clearDiffApproval("A", "plan-42");
+    expect(store.getState().byWorkspaceId["A"]?.activeDiff).toBeNull();
+    expect(store.getState().byWorkspaceId["A"]?.diffFallback).toBeNull();
+  });
+
   it("tracks drill-down navigation stack for diff, history, and operations and restores on goBack", () => {
     const store = createSapStore();
     store.getState().setActiveWorkspace("A");

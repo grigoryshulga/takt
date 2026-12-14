@@ -1,9 +1,11 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-random -- SAP ADE UI shows wall-clock times in the browser renderer, outside the Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- debounces the operations list revalidation with browser timers.
 import { ArrowLeftIcon, Code2Icon, HistoryIcon } from "lucide-react";
 import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type KeyboardEvent,
@@ -60,8 +62,11 @@ import {
 import { buildDiffHunkTargets, collectDiffSearchMatches } from "./diffNavigation";
 import {
   extractSapErrorCode,
+  isApprovalMissingFromServer,
+  missingApprovalDiffMessage,
   parseDiffPayload,
   shouldAutoCloseDiffAfterDecision,
+  unresolvedOperationIds,
   useDiffProvenance,
   type ParsedDiffPayload,
 } from "./useDiffProvenance";
@@ -337,6 +342,8 @@ function DiffWorkspace({
   const [comments, setComments] = useState<readonly SapDiffCommentDraft[]>([]);
   const [activeDraftAnchor, setActiveDraftAnchor] = useState<SapDiffCommentAnchor | null>(null);
   const [sendingComments, setSendingComments] = useState(false);
+  const lastPendingApprovalsRef = useRef<number | null | undefined>(undefined);
+  const wasKnownOnServerRef = useRef(false);
   const narrow = useSyncExternalStore(subscribeNarrow, getNarrowSnapshot, () => false);
   const effectiveLayout = narrow ? "unified" : layout;
   const slice = useSapStore((state) => selectWorkspaceSlice(state, workspaceId));
@@ -483,9 +490,21 @@ function DiffWorkspace({
     await nav.refreshShellMetrics();
   }, [nav, onDecisionSettled]);
 
+  const handleApprovalMissing = useCallback(
+    (missingMessage: string) => {
+      const id = parsed.approval?.id;
+      if (id) useSapStore.getState().clearDiffApproval(workspaceId, id);
+      nav.notify?.({ title: "Публикация SAP", body: missingMessage, tone: "info" });
+      nav.openWorktreeTab("approvals");
+      void handleDecisionSettled();
+    },
+    [handleDecisionSettled, nav, parsed.approval?.id, workspaceId],
+  );
+
   const provenance = useDiffProvenance({
     client,
     nav,
+    onApprovalMissing: handleApprovalMissing,
     onDecisionSettled: handleDecisionSettled,
     onDecisionError: ({ action, message: errorMessage, errorCode }) => {
       if (action !== "approve") return;
@@ -545,6 +564,9 @@ function DiffWorkspace({
         },
       );
       if (shouldAutoCloseDiffAfterDecision(state)) {
+        if (approvalId) {
+          useSapStore.getState().clearDiffApproval(workspaceId, approvalId);
+        }
         if (onBack) {
           onBack();
         } else {
@@ -555,6 +577,30 @@ function DiffWorkspace({
     parsed,
     workspaceId,
   });
+
+  const markMissingRef = useRef(provenance.markMissing);
+  const provenanceGuardRef = useRef({
+    busy: provenance.busy,
+    missing: provenance.missing,
+    status: provenance.status,
+    uncertain: provenance.uncertain,
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the auto-cleanup effects on the latest missing-card handler and guard flags without resubscribing on every render
+  useEffect(() => {
+    markMissingRef.current = provenance.markMissing;
+    provenanceGuardRef.current = {
+      busy: provenance.busy,
+      missing: provenance.missing,
+      status: provenance.status,
+      uncertain: provenance.uncertain,
+    };
+  }, [
+    provenance.busy,
+    provenance.markMissing,
+    provenance.missing,
+    provenance.status,
+    provenance.uncertain,
+  ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- streams live SAP operation progress for the active diff approval snapshot
   useEffect(() => {
@@ -575,6 +621,103 @@ function DiffWorkspace({
     if (parsed.approval?.kind !== "operation" || !approvalId) return null;
     return (slice?.unresolvedPlans ?? []).find((plan) => plan.id === approvalId) ?? null;
   }, [approvalId, parsed.approval?.kind, slice?.unresolvedPlans]);
+
+  const operationApprovalId = parsed.approval?.kind === "operation" ? approvalId : undefined;
+  const approvalKnownOnServer = useMemo(
+    () =>
+      Boolean(operationApprovalId) &&
+      ((slice?.unresolvedPlans ?? []).some((plan) => plan.id === operationApprovalId) ||
+        (slice?.orphanedRecoveryPlans ?? []).some((plan) => plan.id === operationApprovalId)),
+    [operationApprovalId, slice?.orphanedRecoveryPlans, slice?.unresolvedPlans],
+  );
+  const pendingApprovals = slice?.reportedPendingApprovals;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops a diff card whose proposal left the server status or unresolved plans while the diff stays open
+  useEffect(() => {
+    const previousPending = lastPendingApprovalsRef.current;
+    lastPendingApprovalsRef.current = pendingApprovals;
+    const wasKnown = wasKnownOnServerRef.current;
+    wasKnownOnServerRef.current = approvalKnownOnServer;
+    if (!operationApprovalId || parsed.approval?.canApprove !== true) return;
+    if (
+      provenance.missing ||
+      provenance.busy ||
+      provenance.uncertain ||
+      provenance.status === "decided"
+    ) {
+      return;
+    }
+    const droppedFromKnownPlans = wasKnown && !approvalKnownOnServer;
+    const droppedToZeroPending =
+      pendingApprovals === 0 &&
+      previousPending !== undefined &&
+      previousPending !== 0 &&
+      !approvalKnownOnServer;
+    if (!droppedFromKnownPlans && !droppedToZeroPending) return;
+    markMissingRef.current();
+  }, [
+    approvalKnownOnServer,
+    operationApprovalId,
+    parsed.approval?.canApprove,
+    pendingApprovals,
+    provenance.busy,
+    provenance.missing,
+    provenance.status,
+    provenance.uncertain,
+  ]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revalidates the open diff against sap.operations.list when SAP operations change
+  useEffect(() => {
+    if (!operationApprovalId || parsed.approval?.canApprove !== true) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let controller: AbortController | null = null;
+    const verify = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        const guard = provenanceGuardRef.current;
+        if (guard.busy || guard.missing || guard.uncertain || guard.status === "decided") return;
+        controller?.abort();
+        const current = new AbortController();
+        controller = current;
+        void client
+          .request("sap.operations.list", { workspaceId }, { signal: current.signal })
+          .then((plans) => {
+            if (current.signal.aborted || !Array.isArray(plans)) return;
+            const latestGuard = provenanceGuardRef.current;
+            if (
+              latestGuard.busy ||
+              latestGuard.missing ||
+              latestGuard.uncertain ||
+              latestGuard.status === "decided"
+            ) {
+              return;
+            }
+            if (
+              !isApprovalMissingFromServer({
+                approvalId: operationApprovalId,
+                kind: "operation",
+                operationIds: unresolvedOperationIds(plans),
+              })
+            ) {
+              return;
+            }
+            markMissingRef.current(missingApprovalDiffMessage);
+          })
+          .catch(() => undefined);
+      }, 60);
+    };
+    const unsubscribe = client.subscribeEvents((event) => {
+      if (event.topic !== "sap.operations.changed") return;
+      if (event.workspaceId && event.workspaceId !== workspaceId) return;
+      verify();
+    });
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+      controller?.abort();
+      unsubscribe();
+    };
+  }, [client, operationApprovalId, parsed.approval?.canApprove, workspaceId]);
 
   const enrichedFiles = useMemo(() => {
     const planSteps = matchedBatchPlan?.steps ?? [];
@@ -1386,6 +1529,7 @@ function DiffWorkspace({
           errorCode={provenance.errorCode}
           gate={provenance.gate}
           message={provenance.message}
+          missing={provenance.missing}
           nextApprovalBusy={postActionBusy === "next"}
           nextApprovalCount={nextApprovalCount}
           onApprove={provenance.approve}

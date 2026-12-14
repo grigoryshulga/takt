@@ -87,6 +87,8 @@ import { resolveSapAdeSidecar, type SapAdeSidecarResolution } from "./sidecarPat
 import {
   createSapAdeUiContextStore,
   enrichSapTaskContextMcpResponse,
+  extractSapTaskContextPayload,
+  reconcileUiContextWithTaskContext,
   sanitizeSapUiContextInput,
   type SapAdeUiContextStore,
 } from "./uiContextStore.ts";
@@ -2885,7 +2887,14 @@ const dispatchMcp = async (
       workspaceId: ws?.id ?? workspaceIdForPath(identity.worktreeRoot),
     });
     if (uiContext !== null) {
-      return enrichSapTaskContextMcpResponse(result.response, uiContext);
+      const reconciled = reconcileUiContextWithTaskContext(
+        uiContext,
+        extractSapTaskContextPayload(result.response),
+      );
+      if (reconciled !== uiContext) {
+        runtime.uiContext.set(reconciled);
+      }
+      return enrichSapTaskContextMcpResponse(result.response, reconciled);
     }
   }
   if (

@@ -407,6 +407,7 @@ export interface SapStoreState {
   openDiff(workspaceId: string, payload: DiffSnapshotPayload): void;
   openDiffFallback(workspaceId: string, fallback: SapDiffFallback): void;
   clearDiff(workspaceId: string): void;
+  clearDiffApproval(workspaceId: string, approvalId: string): void;
   openSapView(
     workspaceId: string,
     input: SapOpenViewInput,
@@ -1129,6 +1130,18 @@ export function createSapStore() {
           activeDiff: null,
           diffFallback: null,
         }));
+      },
+
+      clearDiffApproval(workspaceId, approvalId) {
+        if (!approvalId) return;
+        updateSlice(workspaceId, (slice) => {
+          if (slice.activeDiff?.approval?.id !== approvalId) return slice;
+          return {
+            ...slice,
+            activeDiff: null,
+            diffFallback: null,
+          };
+        });
       },
 
       openSapView(workspaceId, input, opts) {

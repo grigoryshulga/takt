@@ -245,6 +245,56 @@ export function createSapAdeUiContextStore(maxEntries = 128): SapAdeUiContextSto
   };
 }
 
+function isActiveDiffMissingFromTaskContext(
+  proposalId: string,
+  payload: Record<string, unknown>,
+): boolean {
+  if (payload.pendingProposalsCount === 0) {
+    return true;
+  }
+  if (Array.isArray(payload.pendingProposals)) {
+    const present = payload.pendingProposals.some(
+      (entry) => isRecord(entry) && (entry.id === proposalId || entry.proposalId === proposalId),
+    );
+    if (!present) return true;
+  }
+  return false;
+}
+
+export function reconcileUiContextWithTaskContext(
+  uiContext: SapUiContextRecord,
+  taskContextPayload: unknown,
+): SapUiContextRecord {
+  const proposalId = uiContext.activeDiff?.proposalId;
+  if (!proposalId || !isRecord(taskContextPayload)) {
+    return uiContext;
+  }
+  if (!isActiveDiffMissingFromTaskContext(proposalId, taskContextPayload)) {
+    return uiContext;
+  }
+  const { activeDiff: _dropped, ...rest } = uiContext;
+  return rest;
+}
+
+export function extractSapTaskContextPayload(response: unknown): Record<string, unknown> | null {
+  if (!isRecord(response) || response.error !== undefined) return null;
+  const result = response.result;
+  if (!isRecord(result) || result.isError === true) return null;
+  if (isRecord(result.structuredContent)) return result.structuredContent;
+  if (Array.isArray(result.content) && result.content.length > 0) {
+    const first = result.content[0];
+    if (isRecord(first) && first.type === "text" && typeof first.text === "string") {
+      try {
+        const parsed: unknown = JSON.parse(first.text);
+        if (isRecord(parsed)) return parsed;
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
 export function enrichSapTaskContextMcpResponse(
   response: unknown,
   uiContext: SapUiContextRecord | null,
@@ -259,9 +309,13 @@ export function enrichSapTaskContextMcpResponse(
 
   let nextStructured = result.structuredContent;
   if (isRecord(result.structuredContent)) {
+    const effectiveUiContext = reconcileUiContextWithTaskContext(
+      uiContext,
+      result.structuredContent,
+    );
     nextStructured = {
       ...result.structuredContent,
-      uiContext,
+      uiContext: effectiveUiContext,
     };
   }
 
@@ -272,9 +326,10 @@ export function enrichSapTaskContextMcpResponse(
       try {
         const parsed: unknown = JSON.parse(first.text);
         if (isRecord(parsed)) {
+          const effectiveUiContext = reconcileUiContextWithTaskContext(uiContext, parsed);
           const updatedFirst = {
             ...first,
-            text: JSON.stringify({ ...parsed, uiContext }),
+            text: JSON.stringify({ ...parsed, uiContext: effectiveUiContext }),
           };
           nextContent = [updatedFirst, ...result.content.slice(1)];
         }
