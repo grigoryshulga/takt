@@ -13,7 +13,11 @@ import {
   computeSapSyncDigest,
   containsPlaintextSecretKeys,
   createSapSyncBridge,
+  filterInternalProjectSettings,
+  isInternalProjectSettingId,
   mergeCoreAndHostSyncImport,
+  normalizeSyncDigest,
+  sanitizeSapSyncSnapshot,
   syncSapEnvironments,
   type SapSyncImportResult,
   type SapSyncLandscapeEnvironment,
@@ -637,5 +641,129 @@ describe("sapSyncBridge", () => {
       conflictCount: merged.conflicts.length,
     });
     expect(merged.summary.conflictCount).toBeGreaterThan(0);
+  });
+
+  it("filters internal project-settings keys and normalizes duplicate sha256 prefixes across sanitize, import, and core-host merge", async () => {
+    expect(isInternalProjectSettingId("projectsById")).toBe(true);
+    expect(isInternalProjectSettingId("projectsByRoot")).toBe(true);
+    expect(isInternalProjectSettingId("detachedWorkspaces")).toBe(true);
+    expect(isInternalProjectSettingId("schemaVersion")).toBe(true);
+    expect(isInternalProjectSettingId("_internal")).toBe(true);
+    expect(isInternalProjectSettingId("$meta")).toBe(true);
+    expect(isInternalProjectSettingId("proj-demo")).toBe(false);
+
+    expect(normalizeSyncDigest("a1b2c3d4e5f6")).toBe("a1b2c3d4e5f6");
+    expect(normalizeSyncDigest("sha256:a1b2c3d4e5f6")).toBe("sha256:a1b2c3d4e5f6");
+    expect(normalizeSyncDigest("sha256:sha256:a1b2c3d4e5f6")).toBe("sha256:a1b2c3d4e5f6");
+
+    const filtered = filterInternalProjectSettings([
+      { projectId: "projectsById" },
+      { projectId: "projectsByRoot" },
+      { projectId: "detachedWorkspaces" },
+      { projectId: "schemaVersion" },
+      { projectId: "_internal" },
+      { projectId: "proj-demo", profileId: "prof-demo-01" },
+    ]);
+    expect(filtered).toEqual([{ projectId: "proj-demo", profileId: "prof-demo-01" }]);
+
+    const host = createEnvironmentHarness("workstation", { revision: 1 });
+    const incomingSnapshot = {
+      schemaVersion: 1 as const,
+      revision: 2,
+      updatedAt: "2026-12-14T13:00:00.000Z",
+      digest: "sha256:sha256:a1b2c3d4e5f60718293a4b5c6d7e8f90",
+      _internalFlag: true,
+      settings: {
+        agentMcp: true,
+        timeoutSeconds: 60,
+        mcpRoleProfile: "full" as const,
+        mcpSpillThresholdBytes: 8192,
+        defaultGit: null,
+      },
+      profiles: [],
+      projectSettings: [
+        { projectId: "projectsById" },
+        { projectId: "projectsByRoot" },
+        { projectId: "detachedWorkspaces" },
+        { projectId: "schemaVersion" },
+        { projectId: "_internal" },
+        { projectId: "proj-demo", profileId: "prof-demo-01" },
+      ],
+    } as unknown as SapSyncSnapshot;
+
+    const sanitized = sanitizeSapSyncSnapshot(incomingSnapshot);
+    expect(sanitized.digest).toBe("sha256:a1b2c3d4e5f60718293a4b5c6d7e8f90");
+    expect("_internalFlag" in sanitized).toBe(false);
+    expect(sanitized.projectSettings).toEqual([
+      { projectId: "proj-demo", profileId: "prof-demo-01" },
+    ]);
+
+    const imported = await host.bridge.importSnapshot({
+      snapshot: incomingSnapshot,
+      strategy: "prefer-incoming",
+      dryRun: false,
+    });
+    expect(imported.snapshot.projectSettings.map((item) => item.projectId)).toEqual(["proj-demo"]);
+    expect(imported.snapshot.digest).toBe(computeSapSyncDigest(imported.snapshot));
+
+    const emptyHost = createEnvironmentHarness("build-node", { revision: 1 });
+    const coreFallbackResult: SapSyncImportResult = {
+      schemaVersion: 1,
+      dryRun: false,
+      strategy: "prefer-incoming",
+      changed: true,
+      revisionBefore: 1,
+      revisionAfter: 2,
+      digestBefore: "000000000000",
+      digestAfter: "111111111111",
+      applied: [],
+      skipped: [],
+      conflicts: [],
+      summary: { appliedCount: 0, skippedCount: 0, conflictCount: 0 },
+      snapshot: {
+        schemaVersion: 1,
+        revision: 2,
+        updatedAt: "2026-12-14T13:05:00.000Z",
+        digest: "sha256:sha256:deadbeef",
+        settings: {
+          agentMcp: true,
+          timeoutSeconds: 60,
+          mcpRoleProfile: "full",
+          mcpSpillThresholdBytes: 8192,
+          defaultGit: null,
+        },
+        profiles: [],
+        projectSettings: [
+          { projectId: "projectsById" },
+          { projectId: "projectsByRoot" },
+          { projectId: "detachedWorkspaces" },
+          { projectId: "_internal" },
+          { projectId: "proj-core-real", profileId: "prof-core-01" },
+        ],
+      },
+    };
+
+    const merged = await mergeCoreAndHostSyncImport(
+      coreFallbackResult,
+      {
+        settings: emptyHost.settings,
+        projectSettings: emptyHost.projectSettings,
+        secrets: emptyHost.secrets,
+        syncStatePath: NodePath.join(emptyHost.dir, "sync-state.json"),
+      },
+      {
+        snapshot: {
+          ...coreFallbackResult.snapshot,
+          projectSettings: [],
+        },
+        strategy: "prefer-incoming",
+        dryRun: false,
+      },
+    );
+    expect(merged.snapshot.projectSettings).toEqual([
+      { projectId: "proj-core-real", profileId: "prof-core-01" },
+    ]);
+    expect(merged.snapshot.digest).toBe(computeSapSyncDigest(merged.snapshot));
+    expect(merged.digestAfter).toBe(merged.snapshot.digest);
   });
 });

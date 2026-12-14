@@ -335,6 +335,67 @@ export function containsPlaintextSecretKeys(value: unknown, prefix = ""): readon
   return found;
 }
 
+export const INTERNAL_PROJECT_SETTING_KEYS: ReadonlySet<string> = new Set([
+  "projectsbyid",
+  "projectsbyroot",
+  "detachedworkspaces",
+  "schemaversion",
+  "version",
+  "metadata",
+  "__proto__",
+]);
+
+export function isInternalProjectSettingId(projectId: string): boolean {
+  const trimmed = projectId.trim();
+  if (trimmed.length === 0) return true;
+  if (trimmed.startsWith("_") || trimmed.startsWith("$")) return true;
+  return INTERNAL_PROJECT_SETTING_KEYS.has(trimmed.toLowerCase());
+}
+
+export function filterInternalProjectSettings(
+  items: readonly SapSyncProjectSetting[],
+): readonly SapSyncProjectSetting[] {
+  return items.filter(
+    (item) => typeof item?.projectId === "string" && !isInternalProjectSettingId(item.projectId),
+  );
+}
+
+export function normalizeSyncDigest(digest: string): string {
+  const trimmed = digest.trim();
+  if (trimmed.length === 0) return "";
+  if (!/^sha256:/i.test(trimmed)) return trimmed;
+  const stripped = trimmed.replace(/^(?:sha256:)+/i, "");
+  return stripped.length > 0 ? `sha256:${stripped}` : "";
+}
+
+function stripInternalObjectKeys(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripInternalObjectKeys(item));
+  }
+  if (!isPlainRecord(value)) {
+    return value;
+  }
+  const cleaned: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (key.startsWith("_") || key.startsWith("$")) continue;
+    cleaned[key] = stripInternalObjectKeys(entry);
+  }
+  return cleaned;
+}
+
+export function sanitizeSapSyncSnapshot(snapshot: SapSyncSnapshot): SapSyncSnapshot {
+  const cleaned = stripInternalObjectKeys(snapshot) as SapSyncSnapshot;
+  const sanitized: SapSyncSnapshot = {
+    ...cleaned,
+    digest: typeof cleaned.digest === "string" ? normalizeSyncDigest(cleaned.digest) : "",
+    projectSettings: filterInternalProjectSettings(
+      Array.isArray(cleaned.projectSettings) ? cleaned.projectSettings : [],
+    ),
+  };
+  assertNoPlaintextSecrets(sanitized);
+  return sanitized;
+}
+
 export function assertNoPlaintextSecrets(value: unknown): void {
   const secretPaths = containsPlaintextSecretKeys(value);
   if (secretPaths.length > 0) {
@@ -513,7 +574,7 @@ const normalizeGlobalSettings = (raw: unknown): SapSyncGlobalSettings => {
 const normalizeProjectSetting = (raw: unknown): SapSyncProjectSetting | null => {
   if (!isPlainRecord(raw)) return null;
   const projectId = typeof raw.projectId === "string" ? raw.projectId.trim() : "";
-  if (projectId.length === 0) return null;
+  if (isInternalProjectSettingId(projectId)) return null;
   const profileId =
     typeof raw.profileId === "string" && raw.profileId.trim().length > 0
       ? raw.profileId.trim()
@@ -643,7 +704,7 @@ const readProjectSettingsList = (
         typeof entry.projectId === "string" && entry.projectId.trim().length > 0
           ? entry.projectId.trim()
           : key.trim();
-      if (projectId.length === 0) continue;
+      if (isInternalProjectSettingId(projectId)) continue;
       const workflow = isPlainRecord(entry.workflow) ? entry.workflow : null;
       const profileId =
         typeof entry.defaultProfileId === "string" && entry.defaultProfileId.trim().length > 0
@@ -1308,18 +1369,23 @@ export async function mergeCoreAndHostSyncImport(
       mcpSpillThresholdBytes: hostMerge.snapshot.settings.mcpSpillThresholdBytes,
     },
     profiles: coreResult.snapshot.profiles,
-    projectSettings:
+    projectSettings: filterInternalProjectSettings(
       hostMerge.snapshot.projectSettings.length > 0
         ? hostMerge.snapshot.projectSettings
         : coreResult.snapshot.projectSettings,
+    ),
     ...(coreResult.snapshot.policies !== undefined
       ? { policies: coreResult.snapshot.policies }
       : {}),
   };
 
-  const mergedSnapshot: SapSyncSnapshot = {
+  const sanitizedBase = sanitizeSapSyncSnapshot({
     ...mergedBase,
-    digest: computeSapSyncDigest(mergedBase),
+    digest: "",
+  });
+  const mergedSnapshot: SapSyncSnapshot = {
+    ...sanitizedBase,
+    digest: computeSapSyncDigest(sanitizedBase),
   };
   assertNoPlaintextSecrets(mergedSnapshot);
 
