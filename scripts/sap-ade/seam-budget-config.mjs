@@ -194,6 +194,15 @@ export const EXEMPT_UPSTREAM_FILES = new Map([
   ["apps/web/src/shortcuts/chatRouteCommands.ts", "Takt rebrand UI/desktop copy"],
   ["apps/web/src/versionSkew.test.ts", "Takt rebrand UI/desktop copy"],
   ["apps/web/src/versionSkew.ts", "Takt rebrand UI/desktop copy"],
+
+  // SAP transport issue header: open the CTS request inside Takt instead of the synthetic
+  // sap-transport.local URL (#67).
+  ["apps/web/src/components/issue/IssueDetailGhost.tsx", "SAP transport issue links (#67)"],
+  [
+    "apps/web/src/components/issue/IssueDetailPanel.browser.test.tsx",
+    "SAP transport issue links (#67)",
+  ],
+  ["apps/web/src/components/issue/IssueDetailPanel.tsx", "SAP transport issue links (#67)"],
 ]);
 
 // Strictly bounded single-line display-name brand replacements in RED_ZONE files.

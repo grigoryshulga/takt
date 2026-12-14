@@ -9418,6 +9418,47 @@
     },
     " pour modifier ses paramètres."
   ],
+  "87a3348166130447": ["Enregistrer ", ["names"], " depuis ", ["server"], " ?"],
+  "ef2f7c9e97179446": ["Autoriser ", ["server"], " à exécuter ", ["tool"], " ?"],
+  "f068d785016c5b55": ["Envoyer ce message depuis ", ["server"], " ?"],
+  "bdbb9f9945e2b8cf": "Quitter le plein écran",
+  "dfc9e11501adf0a2": [
+    "L’app ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " a été fermée"
+  ],
+  "dff97202cbdaec5b": "Afficher l’app",
+  "7989f0baf0758d24": [
+    "L’app ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " a besoin d’un serveur ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " plus récent sur cet environnement. Mettez à jour le serveur pour l’utiliser."
+  ],
+  "d71d9f0421ae5254": [
+    "L’app ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " a quitté sa page et a été arrêtée"
+  ],
+  "453dc3b2f0e25df0": [
+    "Impossible de charger l’app ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "886648d451e3a22e": "L’aperçu est réservé à l’app desktop",
   "b490eb730750285d": "Ouvrez Takt dans l’app desktop pour utiliser l’aperçu intégré.",
   "ea57f4b5a0a6b25f": [
@@ -10335,48 +10376,7 @@
   "e2e660429c930759": "Copier pour les applications de chat",
   "7b8a7cd89a22d822": "Copier en PNG",
   "392217ef284328ee": ["Lire le fil sur ", ["label"]],
-  "ef2f7c9e97179446": ["Autoriser ", ["server"], " à exécuter ", ["tool"], " ?"],
-  "f068d785016c5b55": ["Envoyer ce message depuis ", ["server"], " ?"],
-  "87a3348166130447": ["Enregistrer ", ["names"], " depuis ", ["server"], " ?"],
-  "bdbb9f9945e2b8cf": "Quitter le plein écran",
   "993cd6be4bbfd191": ["App ", ["server"]],
-  "dfc9e11501adf0a2": [
-    "L’app ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " a été fermée"
-  ],
-  "dff97202cbdaec5b": "Afficher l’app",
-  "7989f0baf0758d24": [
-    "L’app ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " a besoin d’un serveur ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " plus récent sur cet environnement. Mettez à jour le serveur pour l’utiliser."
-  ],
-  "d71d9f0421ae5254": [
-    "L’app ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " a quitté sa page et a été arrêtée"
-  ],
-  "453dc3b2f0e25df0": [
-    "Impossible de charger l’app ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "247271111f0b1553": ["Se connecter à ", ["server"]],
   "6a8ce5846e51d3bd": ["Désactiver ", ["server"], " pour les agents dans T3 Code"],
   "44217ed844aab32e": ["Ne plus demander de se connecter à ", ["server"]],
@@ -13152,6 +13152,7 @@
   "483ba9a20f8226cc": "Impossible de charger ce ticket",
   "49e9fd60a80f16b4": ["État du ticket, ", ["state"]],
   "03d3f7ee253e43a3": ["Ouvrir ", ["issue"], " sur ", ["provider"]],
+  "592804adcd48f5a9": ["Open transport request ", ["key"]],
   "a246ca71ed45239b": "Actualiser le ticket",
   "920a5aff23fb3601": "Impossible d’actualiser ce ticket",
   "3ae8121f7b01bef0": "Titre du ticket",

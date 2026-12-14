@@ -1,4 +1,5 @@
-import { EnvironmentId, type IssueDetail } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId, type IssueDetail } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -54,6 +55,7 @@ const detail = vi.hoisted(() => ({
 
 const state = vi.hoisted(() => ({
   openLink: vi.fn(async () => {}),
+  openTransport: vi.fn(),
   comment: vi.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
     AsyncResult.success(undefined),
   ),
@@ -63,6 +65,9 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
+vi.mock(import("~/sapAde/sapTransportIssueLink"), () => ({
+  openSapTransportIssue: state.openTransport,
+}));
 vi.mock(import("~/state/use-atom-command"), async (original) => {
   const actual = await original();
   const { issueEnvironment } = await import("~/state/issues");
@@ -96,6 +101,16 @@ vi.mock(import("~/state/issues"), async (original) => {
     commentAudiences: true,
   };
   const serviceDeskAtom = Atom.make(AsyncResult.success(serviceDeskDetail));
+  const transportDetail = {
+    ...detail,
+    tracker: "sap-transport",
+    host: "sap-transport.local",
+    scope: "sap-dev-100",
+    key: "DEVK900102",
+    displayKey: "DEVK900102",
+    url: "https://sap-transport.local/transport/sap-dev-100/DEVK900102",
+  };
+  const transportAtom = Atom.make(AsyncResult.success(transportDetail));
   const otherIssueAtom = Atom.make(
     AsyncResult.success({
       ...serviceDeskDetail,
@@ -127,7 +142,9 @@ vi.mock(import("~/state/issues"), async (original) => {
           ? serviceDeskAtom
           : input.key === "SUP-13"
             ? otherIssueAtom
-            : detailAtom) as never,
+            : input.key === "DEVK900102"
+              ? transportAtom
+              : detailAtom) as never,
       candidates: (() => candidatesAtom) as never,
       comment: { ...actual.issueEnvironment.comment, permissionAtom: () => allowed },
     },
@@ -140,6 +157,13 @@ const reference = {
   tracker: "github" as never,
   scope: "owner/repo",
   key: "7",
+};
+
+const transportReference = {
+  projectId: "project-1" as never,
+  tracker: "sap-transport" as never,
+  scope: "sap-dev-100",
+  key: "DEVK900102",
 };
 
 function setComments(comments: IssueDetail["comments"]) {
@@ -253,5 +277,65 @@ describe("IssueDetailPanel", () => {
     } finally {
       (detail as { title: string }).title = title;
     }
+  });
+
+  it("opens a sap-transport request inside Takt instead of the dead external URL", async () => {
+    setComments([]);
+    state.openTransport.mockClear();
+    state.openLink.mockClear();
+    const environmentId = EnvironmentId.make("transport-env");
+    const threadRef = scopeThreadRef(environmentId, ThreadId.make("transport-thread"));
+    await using _screen = await render(
+      <IssueDetailPanel
+        environmentId={environmentId}
+        reference={transportReference}
+        threadRef={threadRef}
+      />,
+    );
+
+    const trigger = page.getByRole("button", { name: "Open transport request DEVK900102" });
+    await expect.element(trigger).toBeInTheDocument();
+    expect(page.getByRole("link", { name: /DEVK900102/ }).elements()).toHaveLength(0);
+
+    await trigger.click();
+    expect(state.openTransport).toHaveBeenCalledWith({
+      trkorr: "DEVK900102",
+      environmentId,
+      threadRef,
+      cwd: "",
+    });
+    expect(state.openLink).not.toHaveBeenCalled();
+  });
+
+  it("leaves a sap-transport key as plain text when no thread panel can show it", async () => {
+    setComments([]);
+    state.openTransport.mockClear();
+    state.openLink.mockClear();
+    await using _screen = await render(
+      <IssueDetailPanel
+        environmentId={EnvironmentId.make("transport-env")}
+        reference={transportReference}
+      />,
+    );
+
+    expect(page.getByRole("link", { name: /DEVK900102/ }).elements()).toHaveLength(0);
+    expect(page.getByRole("button", { name: /DEVK900102/ }).elements()).toHaveLength(0);
+    await expect.element(page.getByText("DEVK900102", { exact: true })).toBeInTheDocument();
+    expect(state.openTransport).not.toHaveBeenCalled();
+    expect(state.openLink).not.toHaveBeenCalled();
+  });
+
+  it("still opens an ordinary tracker in the external browser", async () => {
+    setComments([]);
+    state.openLink.mockClear();
+    await using _screen = await render(
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+    );
+
+    await page.getByRole("link", { name: "Open #7 on GitHub" }).click();
+    expect(state.openLink).toHaveBeenCalledWith(
+      "https://github.com/owner/repo/issues/7",
+      expect.objectContaining({ event: expect.anything() }),
+    );
   });
 });
