@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- Isolates SAP notification presenter and WS Zero Human Proxying without booting host toast/settings/audio subsystems.
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useSapStore } from "@sap-ade/ui";
@@ -37,9 +38,21 @@ vi.mock("../threadNotifications", () => ({
   setNotificationBadge: setBadgeMock,
 }));
 
+import { useComposerDraftStore } from "../composerDraftStore";
 import { useRightPanelStore } from "../rightPanelStore";
 import { notifySap } from "../sapAde";
-import { createSapNotificationPresenter } from "./sapNotifications";
+import { environmentSummaries } from "../state/presentation";
+import { environmentThreadShells } from "../state/threads";
+import {
+  resetSapBindingsStoreForTests,
+  setSapBindingsStoreDepsForTests,
+  type SapBindingsWsLike,
+} from "./sapBindingsStore";
+import { resetSapAgentDeduplicator } from "./sapChatBridge";
+import {
+  createSapNotificationPresenter,
+  startSapNotificationsWithAdapter,
+} from "./sapNotifications";
 
 describe("createSapNotificationPresenter", () => {
   const envId = EnvironmentId.make("env-notif");
@@ -335,5 +348,226 @@ describe("notifySap", () => {
       description: "SAP 500",
       type: "error",
     });
+  });
+});
+
+describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collision.ownershipChanged)", () => {
+  const envId = EnvironmentId.make("env-zhp");
+  const siblingThreadId = ThreadId.make("thread-sibling");
+  const fallbackThreadId = ThreadId.make("thread-fallback");
+  const archivedThreadId = ThreadId.make("thread-archived");
+  const origWindow = globalThis.window;
+
+  class FakeBindingsWs implements SapBindingsWsLike {
+    static instances: FakeBindingsWs[] = [];
+    onopen: ((event: Event) => void) | null = null;
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    onclose: ((event: CloseEvent) => void) | null = null;
+    onerror: ((event: Event) => void) | null = null;
+    close = vi.fn();
+
+    constructor(readonly url: string) {
+      FakeBindingsWs.instances.push(this);
+    }
+
+    emit(frame: unknown) {
+      this.onmessage?.({ data: JSON.stringify(frame) } as MessageEvent);
+    }
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    FakeBindingsWs.instances = [];
+    resetSapBindingsStoreForTests();
+    resetSapAgentDeduplicator();
+    useComposerDraftStore.getState().clearComposerContent(scopeThreadRef(envId, siblingThreadId));
+    useComposerDraftStore.getState().clearComposerContent(scopeThreadRef(envId, fallbackThreadId));
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+      configurable: true,
+    });
+  });
+
+  afterEach(() => {
+    resetSapBindingsStoreForTests();
+    Object.defineProperty(globalThis, "window", { value: origWindow, configurable: true });
+  });
+
+  it("delivers claimed and released ownership signals to sibling thread via targetThreadId and workspaceId fallback without composer drafts, even when notifications are off", async () => {
+    getSettingsMock.mockReturnValue({
+      notificationMode: "off" as unknown as "desktop-sound",
+      inAppNotificationsEnabled: false,
+    });
+
+    setSapBindingsStoreDepsForTests({
+      createWebSocket: (url) => new FakeBindingsWs(url),
+      fetch: (async () =>
+        new Response(
+          JSON.stringify({
+            ok: true,
+            data: {
+              "/worktrees/fallback": {
+                workspaceId: "ws-fallback",
+                worktreePath: "/worktrees/fallback",
+                profileId: "prof-dev",
+                profileLabel: "DEV",
+                systemId: "DEV",
+                client: "100",
+                environmentTone: "DEV",
+                pendingApprovals: 0,
+              },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        )) as typeof fetch,
+    });
+
+    const threads = [
+      {
+        id: siblingThreadId,
+        worktreePath: "/worktrees/sibling",
+        status: "idle",
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        archivedAt: null,
+      },
+      {
+        id: fallbackThreadId,
+        worktreePath: "/worktrees/fallback",
+        status: "running",
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        archivedAt: null,
+      },
+      {
+        id: archivedThreadId,
+        worktreePath: "/worktrees/archived",
+        status: "idle",
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        archivedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+
+    const envIdsAtom = environmentSummaries.environmentIdsAtom;
+    const threadsAtom = environmentThreadShells.environmentThreadsAtom(envId);
+    const registry = {
+      get: vi.fn((atom: unknown) => {
+        if (atom === envIdsAtom) return [envId];
+        if (atom === threadsAtom) return threads;
+        return [];
+      }),
+      subscribe: vi.fn(() => () => {}),
+    } as unknown as AtomRegistry.AtomRegistry;
+
+    const router = {
+      state: { matches: [] },
+      navigate: vi.fn(async () => {}),
+    } as unknown as AnyRouter;
+
+    const sendTurn = vi.fn(async (_args: unknown) => ({ _tag: "Success" as const }));
+    const stop = startSapNotificationsWithAdapter(registry, router, {
+      readConnection: () => ({ environmentId: envId, httpBaseUrl: "http://localhost:3000" }),
+      isEnabled: () => true,
+      subscribeEnabled: () => () => {},
+      sendTurn,
+    });
+
+    // Wait for async WS connect + bindings summary hydration
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    const ws = FakeBindingsWs.instances[0];
+    expect(ws).toBeDefined();
+
+    // 1. Claimed event routed via targetThreadId
+    ws!.emit({
+      type: "event",
+      topic: "sap.collision.ownershipChanged",
+      payload: {
+        transition: "claimed",
+        severity: "error",
+        reason: "batch_prepared",
+        workspaceId: "ws-sibling",
+        targetThreadId: siblingThreadId,
+        objectKey: "CLASS:ZCL_ORDER_PROCESSOR",
+        objectType: "CLAS",
+        objectName: "ZCL_ORDER_PROCESSOR",
+        ownerThreadId: "thread-owner",
+        ownerBatchId: "batch-1",
+        ownerName: "Расчёт НДС",
+        agentSignal: "CLAS ZCL_ORDER_PROCESSOR занят подготовленной публикацией.",
+      },
+      timestamp: 100,
+    });
+
+    // 2. Released event (published) routed via workspaceId fallback
+    ws!.emit({
+      type: "event",
+      topic: "sap.collision.ownershipChanged",
+      payload: {
+        transition: "released",
+        severity: "none",
+        reason: "published",
+        workspaceId: "ws-fallback",
+        objectKey: "CLASS:ZCL_ORDER_PROCESSOR",
+        objectType: "CLAS",
+        objectName: "ZCL_ORDER_PROCESSOR",
+        ownerBatchId: "batch-1",
+        agentSignal: "Блокировка CLAS ZCL_ORDER_PROCESSOR снята после публикации.",
+      },
+      timestamp: 101,
+    });
+
+    // 3. Archived thread must be skipped
+    ws!.emit({
+      type: "event",
+      topic: "sap.collision.ownershipChanged",
+      payload: {
+        transition: "released",
+        severity: "warning",
+        reason: "cancelled",
+        workspaceId: "ws-archived",
+        targetThreadId: archivedThreadId,
+        objectKey: "CLASS:ZCL_ORDER_PROCESSOR",
+        objectType: "CLAS",
+        objectName: "ZCL_ORDER_PROCESSOR",
+        agentSignal: "Не должно доставляться в архивный тред.",
+      },
+      timestamp: 102,
+    });
+
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+
+    expect(sendTurn).toHaveBeenCalledTimes(2);
+    expect(sendTurn.mock.calls[0]?.[0]).toMatchObject({
+      environmentId: envId,
+      input: {
+        threadId: siblingThreadId,
+        message: {
+          text: "CLAS ZCL_ORDER_PROCESSOR занят подготовленной публикацией.",
+        },
+      },
+    });
+    expect(sendTurn.mock.calls[1]?.[0]).toMatchObject({
+      environmentId: envId,
+      input: {
+        threadId: fallbackThreadId,
+        message: {
+          text: "Блокировка CLAS ZCL_ORDER_PROCESSOR снята после публикации.",
+        },
+      },
+    });
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(envId, siblingThreadId))
+        ?.prompt ?? "",
+    ).toBe("");
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(envId, fallbackThreadId))
+        ?.prompt ?? "",
+    ).toBe("");
+
+    stop();
   });
 });

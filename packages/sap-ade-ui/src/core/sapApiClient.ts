@@ -297,6 +297,59 @@ function parseServerEvent(frame: SapAdeWsServerFrame): SapServerEvent | null {
       const workspaceId = asString(payload.workspaceId);
       return { topic: frame.topic, ...(workspaceId ? { workspaceId } : {}) };
     }
+    case "sap.collision.ownershipChanged": {
+      const transition = payload.transition;
+      const severity = payload.severity;
+      const reason = payload.reason;
+      const workspaceId = asString(payload.workspaceId);
+      const objectKey = asString(payload.objectKey);
+      const objectType = asString(payload.objectType);
+      const objectName = asString(payload.objectName);
+      const agentSignal = asString(payload.agentSignal);
+      if (
+        (transition !== "claimed" && transition !== "released") ||
+        (severity !== "error" && severity !== "warning" && severity !== "none") ||
+        (reason !== "batch_prepared" && reason !== "published" && reason !== "cancelled") ||
+        !workspaceId ||
+        !objectKey ||
+        !objectType ||
+        !objectName ||
+        !agentSignal
+      ) {
+        return null;
+      }
+      const targetThreadId = asString(payload.targetThreadId);
+      const methods = Array.isArray(payload.methods)
+        ? payload.methods.filter(
+            (item): item is string => typeof item === "string" && item.trim().length > 0,
+          )
+        : undefined;
+      const ownerWorkspaceId = asString(payload.ownerWorkspaceId);
+      const ownerThreadId = asString(payload.ownerThreadId);
+      const ownerWorktreePath = asString(payload.ownerWorktreePath);
+      const ownerBatchId = asString(payload.ownerBatchId);
+      const ownerBranch = asString(payload.ownerBranch);
+      const ownerName = asString(payload.ownerName);
+      return {
+        topic: frame.topic,
+        transition,
+        severity,
+        reason,
+        workspaceId,
+        objectKey,
+        objectType,
+        objectName,
+        agentSignal,
+        ...(targetThreadId ? { targetThreadId } : {}),
+        ...(methods && methods.length > 0 ? { methods } : {}),
+        ...(ownerWorkspaceId ? { ownerWorkspaceId } : {}),
+        ...(ownerThreadId ? { ownerThreadId } : {}),
+        ...(ownerWorktreePath ? { ownerWorktreePath } : {}),
+        ...(ownerBatchId ? { ownerBatchId } : {}),
+        ...(ownerBranch ? { ownerBranch } : {}),
+        ...(ownerName ? { ownerName } : {}),
+      };
+    }
     case "sap.agent.changed": {
       const workspaceId = asString(payload.workspaceId);
       return workspaceId ? { topic: frame.topic, workspaceId } : null;

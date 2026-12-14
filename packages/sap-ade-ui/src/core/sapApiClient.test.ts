@@ -854,6 +854,105 @@ describe("sapApiClient WebSocket", () => {
     await flushMicrotasks();
   });
 
+  it("parses sap.collision.ownershipChanged events for claimed and released transitions and drops invalid frames", async () => {
+    FakeSocket.instances = [];
+    const events: SapServerEvent[] = [];
+    const client = createSapApiClient(connection, {
+      createWebSocket: (url) => new FakeSocket(url),
+    });
+    const unsubscribe = client.subscribeEvents((event) => events.push(event));
+    await flushMicrotasks();
+    const socket = FakeSocket.instances[0]!;
+
+    socket.emit({
+      type: "event",
+      topic: "sap.collision.ownershipChanged",
+      payload: {
+        transition: "claimed",
+        severity: "error",
+        reason: "batch_prepared",
+        workspaceId: "ws-sibling",
+        targetThreadId: "thread-sibling",
+        objectKey: "CLASS:ZCL_ORDER_PROCESSOR",
+        objectType: "CLAS",
+        objectName: "ZCL_ORDER_PROCESSOR",
+        methods: ["CALC_VAT", ""],
+        ownerWorkspaceId: "ws-owner",
+        ownerThreadId: "thread-owner",
+        ownerWorktreePath: "/worktrees/vat",
+        ownerBatchId: "batch-1",
+        ownerBranch: "feat/vat",
+        ownerName: "Расчёт НДС",
+        agentSignal: "Объект CLAS ZCL_ORDER_PROCESSOR занят подготовленной публикацией.",
+      },
+      timestamp: 30,
+    });
+    socket.emit({
+      type: "event",
+      topic: "sap.collision.ownershipChanged",
+      payload: {
+        transition: "released",
+        severity: "none",
+        reason: "published",
+        workspaceId: "ws-sibling",
+        objectKey: "CLASS:ZCL_ORDER_PROCESSOR",
+        objectType: "CLAS",
+        objectName: "ZCL_ORDER_PROCESSOR",
+        agentSignal: "Публикация ZCL_ORDER_PROCESSOR завершена, блокировка снята.",
+      },
+      timestamp: 31,
+    });
+    // Invalid payload missing required agentSignal must be ignored
+    socket.emit({
+      type: "event",
+      topic: "sap.collision.ownershipChanged",
+      payload: {
+        transition: "claimed",
+        severity: "error",
+        reason: "batch_prepared",
+        workspaceId: "ws-sibling",
+        objectKey: "CLASS:ZCL_ORDER_PROCESSOR",
+        objectType: "CLAS",
+        objectName: "ZCL_ORDER_PROCESSOR",
+      },
+      timestamp: 32,
+    });
+
+    expect(events).toEqual([
+      {
+        topic: "sap.collision.ownershipChanged",
+        transition: "claimed",
+        severity: "error",
+        reason: "batch_prepared",
+        workspaceId: "ws-sibling",
+        targetThreadId: "thread-sibling",
+        objectKey: "CLASS:ZCL_ORDER_PROCESSOR",
+        objectType: "CLAS",
+        objectName: "ZCL_ORDER_PROCESSOR",
+        methods: ["CALC_VAT"],
+        ownerWorkspaceId: "ws-owner",
+        ownerThreadId: "thread-owner",
+        ownerWorktreePath: "/worktrees/vat",
+        ownerBatchId: "batch-1",
+        ownerBranch: "feat/vat",
+        ownerName: "Расчёт НДС",
+        agentSignal: "Объект CLAS ZCL_ORDER_PROCESSOR занят подготовленной публикацией.",
+      },
+      {
+        topic: "sap.collision.ownershipChanged",
+        transition: "released",
+        severity: "none",
+        reason: "published",
+        workspaceId: "ws-sibling",
+        objectKey: "CLASS:ZCL_ORDER_PROCESSOR",
+        objectType: "CLAS",
+        objectName: "ZCL_ORDER_PROCESSOR",
+        agentSignal: "Публикация ZCL_ORDER_PROCESSOR завершена, блокировка снята.",
+      },
+    ]);
+    unsubscribe();
+  });
+
   it("scales confirmOperationTimeoutMs by step count within [180s, 600s]", () => {
     expect(confirmOperationTimeoutMs()).toBe(180_000);
     expect(confirmOperationTimeoutMs(0)).toBe(180_000);

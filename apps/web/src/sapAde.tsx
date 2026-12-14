@@ -9,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/state/deviceHubAccess";
 import { createRuntimeCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthOrchestrationOperateScope,
   ThreadId,
   type EnvironmentId,
   type ProjectId,
@@ -64,7 +65,8 @@ import { SapSubagentBadgeContent } from "./sapAde/sapSubagentBadge";
 import { environmentAtomList, environmentIdsKey } from "./state/environmentAtomList";
 import { useEnvironments, usePrimaryEnvironmentId } from "./state/environments";
 import { localEnvironmentIdAtom } from "./state/primaryEnvironment";
-import { environmentSession, readPreparedConnection } from "./state/session";
+import { environmentSession, readEnvironmentScope, readPreparedConnection } from "./state/session";
+import { threadEnvironment } from "./state/threads";
 
 const SapBadgeSlot = lazy(() =>
   import("./sapAdePanels").then((module) => ({ default: module.SapBadgeSlot })),
@@ -1032,6 +1034,15 @@ export function startSapNotifications(
     },
     subscribeEnabled: (reg, envId, onChange) =>
       reg.subscribe(sapAdeHealthAtom(envId), () => onChange()),
+    sendTurn: async (args) => {
+      if (!readEnvironmentScope(args.environmentId, AuthOrchestrationOperateScope)) {
+        return { _tag: "Failure" as const };
+      }
+      const result = await runAtomCommand(registry, threadEnvironment.startTurn, args, {
+        reportFailure: false,
+      });
+      return { _tag: result._tag === "Success" ? ("Success" as const) : ("Failure" as const) };
+    },
   });
 }
 

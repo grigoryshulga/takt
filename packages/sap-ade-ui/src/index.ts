@@ -93,6 +93,10 @@ export {
   resolveProfileEnvironment,
 } from "./core/models";
 export type {
+  BranchOverlapOwnerMetadata,
+  BranchOverlapReason,
+  BranchOverlapSeverity,
+  BranchOverlapTransition,
   Collision,
   DiffSnapshotPayload,
   InspectorViewDocument,
@@ -186,6 +190,7 @@ export type {
   SapAutoSettleTriggerSetting,
   SapCallerContext,
   SapCallerSurface,
+  SapCollisionOwnershipChangedEvent,
   SapCompareEnvsCanonicalObjectType,
   SapCompareEnvsObjectType,
   SapCompareEnvsParams,
