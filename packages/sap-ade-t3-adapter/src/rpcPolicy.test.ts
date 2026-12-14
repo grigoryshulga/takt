@@ -14,15 +14,15 @@ import {
 } from "./rpcPolicy.ts";
 
 describe("SAP ADE RPC policy", () => {
-  it("covers exactly the 139 seam RPCs", () => {
-    expect(SAP_ADE_RPC_METHODS).toHaveLength(139);
-    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(139);
+  it("covers exactly the 141 seam RPCs", () => {
+    expect(SAP_ADE_RPC_METHODS).toHaveLength(141);
+    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(141);
   });
 
   it("splits the allowlist from the mutations with no overlap", () => {
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(60);
-    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(79);
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(139);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(61);
+    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(80);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(141);
     for (const method of SAP_ADE_READ_ONLY_RPC_METHODS) {
       expect(SAP_ADE_OPERATE_RPC_METHODS.has(method)).toBe(false);
       expect(isSapAdeRpcMethod(method)).toBe(true);
@@ -162,7 +162,20 @@ describe("SAP ADE RPC policy", () => {
     }
   });
 
-  it("rejects methods outside the 139 including removed sap.taskClose.*", () => {
+  it("classifies v1.2.1 settings/profiles sync RPCs (exportSnapshot read-only, importSnapshot operate)", () => {
+    const policy = createStaticSapAdeRpcPolicy();
+    expect(isSapAdeRpcMethod("sap.sync.exportSnapshot")).toBe(true);
+    expect(classifySapAdeRpc("sap.sync.exportSnapshot")).toBe("read-only");
+    expect(policy.classify("sap.sync.exportSnapshot")).toBe("read-only");
+    expect(policy.isStateful("sap.sync.exportSnapshot")).toBe(false);
+
+    expect(isSapAdeRpcMethod("sap.sync.importSnapshot")).toBe(true);
+    expect(classifySapAdeRpc("sap.sync.importSnapshot")).toBe("operate");
+    expect(policy.classify("sap.sync.importSnapshot")).toBe("operate");
+    expect(policy.isStateful("sap.sync.importSnapshot")).toBe(false);
+  });
+
+  it("rejects methods outside the 141 including removed sap.taskClose.*", () => {
     expect(classifySapAdeRpc("sap.deleteEverything")).toBe("unknown");
     expect(classifySapAdeRpc("sap.taskClose.prepare")).toBe("unknown");
     expect(classifySapAdeRpc("sap.taskClose.confirm")).toBe("unknown");
@@ -224,6 +237,8 @@ describe("SAP ADE RPC policy", () => {
         "sap.custom.mutate",
         "sap.projectSettings.get",
         "sap.projectSettings.set",
+        "sap.sync.exportSnapshot",
+        "sap.sync.importSnapshot",
         "sap.uiContext.get",
         "sap.uiContext.set",
       ]),
@@ -234,6 +249,8 @@ describe("SAP ADE RPC policy", () => {
     expect(SAP_ADE_HOST_OWNED_RPC_MANIFEST).toEqual([
       { method: "sap.projectSettings.get", access: "read-only", stateful: false },
       { method: "sap.projectSettings.set", access: "operate", stateful: false },
+      { method: "sap.sync.exportSnapshot", access: "read-only", stateful: false },
+      { method: "sap.sync.importSnapshot", access: "operate", stateful: false },
       { method: "sap.uiContext.get", access: "read-only", stateful: false },
       { method: "sap.uiContext.set", access: "operate", stateful: false },
     ]);

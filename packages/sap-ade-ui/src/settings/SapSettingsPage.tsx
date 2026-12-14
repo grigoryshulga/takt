@@ -61,6 +61,7 @@ import {
   resolveSapUiPreferences,
   resolveSapWorkflowSettings,
 } from "./projectSettingsState";
+import { SapSyncSection } from "./SapSyncSection";
 import { SapWorkflowSettingsSections } from "./SapWorkflowSettingsSections";
 import {
   SecretProtectionBanner,
@@ -1101,6 +1102,17 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
               profileArchitecturePath={selectedProfile?.architecturePath}
               ui={effectiveUi}
               workflow={effectiveWorkflow}
+            />
+
+            <SapSyncSection
+              client={client}
+              disabled={Boolean(pending)}
+              keyringAvailable={snapshot.keyringAvailable}
+              onFeedback={setMessage}
+              onSynced={refresh}
+              profiles={profiles}
+              protection={protection ?? snapshot.protection}
+              revision={snapshot.revision}
             />
 
             <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2.5 sm:px-4">

@@ -1,6 +1,11 @@
 export { SapSettingsPage } from "./SapSettingsPage";
 export { LandscapeProfileCard, type LandscapeProfileCardProps } from "./LandscapeProfileCard";
 export {
+  SapSyncSection,
+  type SapSyncPeerEnvironment,
+  type SapSyncSectionProps,
+} from "./SapSyncSection";
+export {
   SapWorkflowSettingsSections,
   type SapWorkflowSettingsSectionsProps,
 } from "./SapWorkflowSettingsSections";
