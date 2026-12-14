@@ -105,10 +105,10 @@ vi.mock(import("~/state/issues"), async (original) => {
     ...detail,
     tracker: "sap-transport",
     host: "sap-transport.local",
-    scope: "ewm-dev-100",
-    key: "EWDK917424",
-    displayKey: "EWDK917424",
-    url: "https://sap-transport.local/transport/ewm-dev-100/EWDK917424",
+    scope: "sap-dev-100",
+    key: "DEVK900102",
+    displayKey: "DEVK900102",
+    url: "https://sap-transport.local/transport/sap-dev-100/DEVK900102",
   };
   const transportAtom = Atom.make(AsyncResult.success(transportDetail));
   const otherIssueAtom = Atom.make(
@@ -142,7 +142,7 @@ vi.mock(import("~/state/issues"), async (original) => {
           ? serviceDeskAtom
           : input.key === "SUP-13"
             ? otherIssueAtom
-            : input.key === "EWDK917424"
+            : input.key === "DEVK900102"
               ? transportAtom
               : detailAtom) as never,
       candidates: (() => candidatesAtom) as never,
@@ -162,8 +162,8 @@ const reference = {
 const transportReference = {
   projectId: "project-1" as never,
   tracker: "sap-transport" as never,
-  scope: "ewm-dev-100",
-  key: "EWDK917424",
+  scope: "sap-dev-100",
+  key: "DEVK900102",
 };
 
 function setComments(comments: IssueDetail["comments"]) {
@@ -293,13 +293,13 @@ describe("IssueDetailPanel", () => {
       />,
     );
 
-    const trigger = page.getByRole("button", { name: "Open transport request EWDK917424" });
+    const trigger = page.getByRole("button", { name: "Open transport request DEVK900102" });
     await expect.element(trigger).toBeInTheDocument();
-    expect(page.getByRole("link", { name: /EWDK917424/ }).elements()).toHaveLength(0);
+    expect(page.getByRole("link", { name: /DEVK900102/ }).elements()).toHaveLength(0);
 
     await trigger.click();
     expect(state.openTransport).toHaveBeenCalledWith({
-      trkorr: "EWDK917424",
+      trkorr: "DEVK900102",
       environmentId,
       threadRef,
       cwd: "",
@@ -318,9 +318,9 @@ describe("IssueDetailPanel", () => {
       />,
     );
 
-    expect(page.getByRole("link", { name: /EWDK917424/ }).elements()).toHaveLength(0);
-    expect(page.getByRole("button", { name: /EWDK917424/ }).elements()).toHaveLength(0);
-    await expect.element(page.getByText("EWDK917424", { exact: true })).toBeInTheDocument();
+    expect(page.getByRole("link", { name: /DEVK900102/ }).elements()).toHaveLength(0);
+    expect(page.getByRole("button", { name: /DEVK900102/ }).elements()).toHaveLength(0);
+    await expect.element(page.getByText("DEVK900102", { exact: true })).toBeInTheDocument();
     expect(state.openTransport).not.toHaveBeenCalled();
     expect(state.openLink).not.toHaveBeenCalled();
   });
