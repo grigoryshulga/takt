@@ -1,42 +1,42 @@
 {
   "schemaVersion": 1,
-  "version": "1.1.0",
-  "sourceHash": "b8edcf95c6e3c0019f96e4ceebd7295744759c6ec258bb0e92227ecdf1b34cf7",
+  "version": "1.2.0",
+  "sourceHash": "d3344e59c77e6248df11a4a6d654f90857f74af22d0448a0cae9b62c1a45aafc",
   "targets": {
     "darwin-arm64": {
       "file": "darwin-arm64/sap-ade-sidecar",
       "goos": "darwin",
       "goarch": "arm64",
-      "size": 19070866,
-      "sha256": "8fc9d5df36f7df8985ae94c87d7639fc3a76a6ac17f74be9e86fb7750deb1b9e"
+      "size": 19544578,
+      "sha256": "32fde5e4be6d6cf4fad614c681c7bc35520d3dfac064981dff1e0939389f0b61"
     },
     "darwin-x64": {
       "file": "darwin-x64/sap-ade-sidecar",
       "goos": "darwin",
       "goarch": "amd64",
-      "size": 20271280,
-      "sha256": "3fb04134173b2f52f34b6c22c2b9eaf4336a2f3414ca4e73d1a529bdac82251f"
+      "size": 20815056,
+      "sha256": "790e463895ca510b2b1b23e0291a7f079feac1450bf2b89b6e2b803a4ef06a62"
     },
     "linux-x64": {
       "file": "linux-x64/sap-ade-sidecar",
       "goos": "linux",
       "goarch": "amd64",
-      "size": 20000952,
-      "sha256": "f8701ed95a5ae12f8a29a256ac1675bcdef87f3f7d3397d05b81db69095e6036"
+      "size": 20529336,
+      "sha256": "22f8c4226c7a50950397eeca8800e6262b3cf16a3f938e49376c32e8b09644ea"
     },
     "win32-arm64": {
       "file": "win32-arm64/sap-ade-sidecar.exe",
       "goos": "windows",
       "goarch": "arm64",
-      "size": 18888704,
-      "sha256": "dcb752bda72ab6ec361462b047df839193e28fcbe58618f975fa92f85b808d08"
+      "size": 19367936,
+      "sha256": "3fa1c032cf2bd1dd133276ec4a78d03547d3f79fb3a6a30e2221dc38fcf94bf8"
     },
     "win32-x64": {
       "file": "win32-x64/sap-ade-sidecar.exe",
       "goos": "windows",
       "goarch": "amd64",
-      "size": 20465152,
-      "sha256": "7dad2c23ecb5a9cbc9aa5d5fd7abff2f17a9259bc90d312c8bbbf024fdc9daf4"
+      "size": 21001728,
+      "sha256": "37529e1e65973f17c45229b2aff06eae783e32d9f794e46296502c36c4ac445b"
     }
   }
 }

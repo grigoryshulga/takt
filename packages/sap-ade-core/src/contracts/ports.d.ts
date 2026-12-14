@@ -187,6 +187,371 @@ export interface SapAtcGateResult {
   readonly targets?: readonly SapAtcGateTarget[];
 }
 
+export type SapNavigationResolveSource = "definition" | "ddic" | "none";
+
+export interface SapNavigationResolveParams extends TargetEnvParam {
+  readonly workspaceId?: string;
+  readonly profileId?: string;
+  readonly system?: string;
+  readonly objectType?: string;
+  readonly objectName?: string;
+  readonly symbol?: string;
+  readonly lineText?: string;
+  readonly preferDdic?: boolean;
+}
+
+export interface SapNavigationResolveResult {
+  readonly found: boolean;
+  readonly source: SapNavigationResolveSource;
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly targetType?: string;
+  readonly targetName?: string;
+  readonly method?: string;
+  readonly line?: number;
+  readonly field?: string;
+  readonly description?: string;
+  readonly reason?: string;
+}
+
+export interface SapNavigationTypeMetadataTarget {
+  readonly objectType: "CLASS" | "INTERFACE" | "CLAS" | "INTF" | string;
+  readonly objectName: string;
+}
+
+export interface SapNavigationTypeMetadataParams extends TargetEnvParam {
+  readonly workspaceId?: string;
+  readonly profileId?: string;
+  readonly system?: string;
+  readonly targets: readonly SapNavigationTypeMetadataTarget[];
+  readonly includeSource?: boolean;
+}
+
+export interface SapNavigationTypeMetadataItem {
+  readonly objectType: "CLASS" | "INTERFACE" | string;
+  readonly objectName: string;
+  readonly found: boolean;
+  readonly superclass?: string;
+  readonly interfaces: readonly string[];
+  readonly source?: string;
+  readonly error?: string;
+}
+
+export interface SapNavigationTypeMetadataResult {
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly items: readonly SapNavigationTypeMetadataItem[];
+}
+
+export type SapLockOwnership = "none" | "own_sap_gui" | "foreign";
+
+export interface SapLocksStatusParams extends TargetEnvParam {
+  readonly workspaceId?: string;
+  readonly profileId?: string;
+  readonly system?: string;
+  readonly objectType: string;
+  readonly objectName: string;
+}
+
+export interface SapLocksStatusResult {
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly supported: boolean;
+  readonly locked: boolean;
+  readonly ownership: SapLockOwnership;
+  readonly ownLock: boolean;
+  readonly foreignLock: boolean;
+  readonly owner: string | null;
+  readonly transaction?: string;
+  readonly since?: string;
+  readonly lockObject?: string;
+}
+
+export type SapCompareEnvsObjectType =
+  | "CLASS"
+  | "CLAS"
+  | "INTERFACE"
+  | "INTF"
+  | "REPORT"
+  | "PROG"
+  | "INCLUDE"
+  | "INCL"
+  | "FUNCTION"
+  | "FUNC";
+
+export type SapCompareEnvsCanonicalObjectType =
+  | "CLASS"
+  | "INTERFACE"
+  | "REPORT"
+  | "INCLUDE"
+  | "FUNCTION";
+
+export interface SapCompareEnvsParams {
+  readonly workspaceId?: string;
+  readonly profileId?: string;
+  readonly system?: string;
+  readonly sourceEnv?: SapEnvironment;
+  readonly targetEnv: SapEnvironment;
+  readonly objectType: SapCompareEnvsObjectType | string;
+  readonly objectName: string;
+  readonly method?: string;
+}
+
+export interface SapCompareEnvsSide {
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly exists: boolean;
+  readonly source: string;
+  readonly etag: string;
+}
+
+export interface SapCompareEnvsResult {
+  readonly objectType: SapCompareEnvsCanonicalObjectType;
+  readonly objectName: string;
+  readonly method?: string;
+  readonly sourceEnv: SapEnvironment;
+  readonly targetEnv: SapEnvironment;
+  readonly source: SapCompareEnvsSide;
+  readonly target: SapCompareEnvsSide;
+  readonly identical: boolean;
+  readonly additions: number;
+  readonly deletions: number;
+  readonly unifiedDiff: string;
+}
+
+export type SapHoverDecodeKind = "message" | "textSymbol";
+
+export type SapHoverMessageType = "E" | "W" | "I" | "S" | "A" | "X";
+
+export interface SapHoverDecodeParams extends TargetEnvParam {
+  readonly workspaceId?: string;
+  readonly profileId?: string;
+  readonly system?: string;
+  readonly language?: string;
+  readonly kind: SapHoverDecodeKind;
+  readonly messageClass?: string;
+  readonly messageNumber?: string;
+  readonly messageType?: SapHoverMessageType | string;
+  readonly objectType?: string;
+  readonly objectName?: string;
+  readonly symbolKey?: string;
+}
+
+export interface SapHoverDecodeResult {
+  readonly found: boolean;
+  readonly kind: SapHoverDecodeKind;
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly messageClass?: string;
+  readonly messageNumber?: string;
+  readonly messageType?: SapHoverMessageType | string;
+  readonly objectType?: string;
+  readonly objectName?: string;
+  readonly symbolKey?: string;
+  readonly text?: string;
+  readonly language: string;
+  readonly fallbackLanguage?: string;
+  readonly cached?: boolean;
+  readonly unsupported?: boolean;
+  readonly reason?: string;
+}
+
+export type SapUnitTestStatus = "passed" | "failed" | "skipped";
+
+export interface SapUnitRunParams extends TargetEnvParam {
+  readonly workspaceId?: string;
+  readonly profileId?: string;
+  readonly system?: string;
+  readonly type?: string;
+  readonly name?: string;
+  readonly objectType?: string;
+  readonly objectName?: string;
+  readonly runMode?: string;
+}
+
+export interface SapUnitSummary {
+  readonly total: number;
+  readonly passed: number;
+  readonly failed: number;
+  readonly skipped: number;
+  readonly durationMs: number;
+}
+
+export interface SapUnitTestMethod {
+  readonly name: string;
+  readonly status: SapUnitTestStatus;
+  readonly durationMs?: number;
+  readonly message?: string;
+  readonly detail?: string;
+  readonly expected?: string;
+  readonly actual?: string;
+  readonly objectType?: string;
+  readonly objectName?: string;
+  readonly line?: number;
+}
+
+export interface SapUnitTestClass {
+  readonly name: string;
+  readonly methods: readonly SapUnitTestMethod[];
+}
+
+export interface SapUnitRunResult {
+  readonly type: string;
+  readonly name: string;
+  readonly passed: boolean | null;
+  readonly testsFound: boolean;
+  readonly failureCount: number;
+  readonly details: readonly string[];
+  readonly warning: string | null;
+  readonly message: string | null;
+  readonly status: number | null;
+  readonly runMode: string;
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly summary: SapUnitSummary;
+  readonly testClasses: readonly SapUnitTestClass[];
+}
+
+export type SapDescriptionComponentKind = "METHOD" | "ATTRIBUTE" | "EVENT" | "TYPE";
+
+export type SapDescriptionParamDirection =
+  | "IMPORTING"
+  | "EXPORTING"
+  | "CHANGING"
+  | "RETURNING"
+  | "EXCEPTION";
+
+export interface SapDescriptionsBridgeCapability {
+  readonly classTexts: boolean;
+  readonly parameterTexts: boolean;
+}
+
+export interface SapDescriptionComponent {
+  readonly name: string;
+  readonly kind: SapDescriptionComponentKind;
+  readonly visibility?: string;
+  readonly description: string;
+  readonly interfaceName?: string;
+  readonly redefinition?: boolean;
+  readonly static?: boolean;
+  readonly editable: boolean;
+}
+
+export interface SapDescriptionParameter {
+  readonly method: string;
+  readonly name: string;
+  readonly direction?: SapDescriptionParamDirection | string;
+  readonly typeName?: string;
+  readonly description: string;
+  readonly editable: boolean;
+}
+
+export interface SapDescriptionsReadParams extends TargetEnvParam {
+  readonly workspaceId?: string;
+  readonly profileId?: string;
+  readonly system?: string;
+  readonly objectType?: "CLASS" | "CLAS" | "INTERFACE" | "INTF" | string;
+  readonly objectName: string;
+}
+
+export interface SapDescriptionsReadResult {
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly objectType: "CLASS" | "INTERFACE" | string;
+  readonly objectName: string;
+  readonly classDescription?: string;
+  readonly packageName?: string;
+  readonly components: readonly SapDescriptionComponent[];
+  readonly parameters: readonly SapDescriptionParameter[];
+  readonly supported: boolean;
+  readonly bridgeCapability: SapDescriptionsBridgeCapability;
+}
+
+export interface SapDescriptionComponentEdit {
+  readonly name: string;
+  readonly kind?: SapDescriptionComponentKind | string;
+  readonly description: string;
+}
+
+export interface SapDescriptionParameterEdit {
+  readonly method: string;
+  readonly name: string;
+  readonly description: string;
+}
+
+export type SapDescriptionChangeTargetKind = "class" | "component" | "parameter";
+
+export interface SapDescriptionChange {
+  readonly targetKind: SapDescriptionChangeTargetKind;
+  readonly method?: string;
+  readonly name: string;
+  readonly kind?: SapDescriptionComponentKind | string;
+  readonly before: string;
+  readonly after: string;
+}
+
+export interface SapDescriptionsPrepareParams extends TargetEnvParam {
+  readonly workspaceId?: string;
+  readonly objectType?: "CLASS" | "CLAS" | "INTERFACE" | "INTF" | string;
+  readonly objectName: string;
+  readonly classDescription?: string;
+  readonly components?: readonly SapDescriptionComponentEdit[];
+  readonly parameters?: readonly SapDescriptionParameterEdit[];
+  readonly transport?: string;
+  readonly title?: string;
+  readonly description?: string;
+}
+
+export interface SapDescriptionsPrepareResult {
+  readonly operationId: string;
+  readonly status: string;
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly objectType: "CLASS" | "INTERFACE" | string;
+  readonly objectName: string;
+  readonly confirmation: string;
+  readonly transport?: string;
+  readonly ctsScope?: string;
+  readonly changes: readonly SapDescriptionChange[];
+  readonly changedCount: number;
+  readonly bridgeCapability: SapDescriptionsBridgeCapability;
+  readonly plan: Readonly<Record<string, unknown>>;
+}
+
+export interface SapDescriptionsSaveParams extends TargetEnvParam {
+  readonly workspaceId?: string;
+  readonly operationId: string;
+  readonly confirmation?: string;
+  readonly confirmed?: boolean;
+  readonly transport?: string;
+}
+
+export interface SapDescriptionsSaveResult {
+  readonly operationId: string;
+  readonly status: string;
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly objectType: "CLASS" | "INTERFACE" | string;
+  readonly objectName: string;
+  readonly textsVerified: boolean;
+  readonly transportVerified: boolean;
+  readonly transport?: string;
+  readonly occupancy?: Readonly<Record<string, unknown>>;
+  readonly overview?: Readonly<Record<string, unknown>>;
+  readonly result: Readonly<Record<string, unknown>>;
+}
+
 export type EnvPolicyDecision = "allow" | "confirm" | "deny";
 
 export type EnvPolicyCategory = "read" | "dryRun" | "local" | "write" | "cts" | "destructive";
@@ -952,4 +1317,155 @@ export interface TransportInspectResult {
   readonly importHistory?: Record<string, unknown> | null;
   readonly degraded?: boolean;
   readonly warnings?: readonly string[];
+}
+
+/** Pure SAP package transfer rule evaluation result. */
+export interface SapPackageTransferRule {
+  readonly allowed: boolean;
+  readonly requiresTransport: boolean;
+  readonly reason?: string;
+  readonly oldPackage?: string;
+  readonly newPackage?: string;
+  readonly oldIsLocal: boolean;
+  readonly newIsLocal: boolean;
+  readonly oldTransportLayer?: string;
+  readonly newTransportLayer?: string;
+}
+
+/** Input parameters for read-only `sap.package.info` RPC. */
+export interface SapPackageInfoParams {
+  readonly workspaceId?: string;
+  readonly profileId?: string;
+  readonly system?: string;
+  readonly targetEnv?: TargetEnvParam;
+  readonly objectType?: string;
+  readonly objectName?: string;
+  readonly packageName?: string;
+  readonly targetPackage?: string;
+}
+
+/** Strict response contract for `sap.package.info`. */
+export interface SapPackageInfoResult {
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly writable: boolean;
+  readonly objectType?: string;
+  readonly objectName?: string;
+  readonly currentPackage?: string;
+  readonly currentIsLocal?: boolean;
+  readonly currentTransportLayer?: string;
+  readonly packageName?: string;
+  readonly exists?: boolean;
+  readonly isLocal?: boolean;
+  readonly transportLayer?: string;
+  readonly parent?: string;
+  readonly description?: string;
+  readonly targetPackage?: string;
+  readonly targetExists?: boolean;
+  readonly targetIsLocal?: boolean;
+  readonly targetTransportLayer?: string;
+  readonly transferAllowed?: boolean;
+  readonly requiresTransport?: boolean;
+  readonly reason?: string;
+  readonly transferRule?: SapPackageTransferRule;
+  readonly locks?: Record<string, unknown>;
+  readonly occupancy?: Record<string, unknown>;
+}
+
+/** Execution mode for `sap.package.change`. */
+export type SapPackageChangeMode = "preview" | "prepare" | "execute";
+
+/** Input parameters for DEV-only `sap.package.change` RPC. */
+export interface SapPackageChangeParams {
+  readonly workspaceId?: string;
+  readonly profileId?: string;
+  readonly system?: string;
+  readonly targetEnv?: TargetEnvParam;
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly targetPackage: string;
+  readonly transport?: string;
+  readonly mode?: SapPackageChangeMode;
+  readonly dryRun?: boolean;
+  readonly planId?: string;
+  readonly confirm?: boolean;
+}
+
+/** Structured validation preview for a package move (`sap.package.change` and `sap_change_package`). */
+export interface SapPackageChangePreview {
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly oldPackage: string;
+  readonly newPackage: string;
+  readonly oldIsLocal: boolean;
+  readonly newIsLocal: boolean;
+  readonly oldTransportLayer?: string;
+  readonly newTransportLayer?: string;
+  readonly requiresTransport: boolean;
+  readonly transport?: string;
+  readonly allowed: boolean;
+  readonly reason?: string;
+  readonly locks?: Record<string, unknown>;
+  readonly occupancy?: Record<string, unknown>;
+  readonly warnings?: readonly string[];
+}
+
+/** Strict response contract for `sap.package.change`. */
+export interface SapPackageChangeResult {
+  readonly status: "preview" | "pending" | "completed" | string;
+  readonly env: SapEnvironment;
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly oldPackage: string;
+  readonly newPackage: string;
+  readonly transport?: string;
+  readonly planId?: string;
+  readonly reviewDigest?: string;
+  readonly preview?: SapPackageChangePreview;
+  readonly readbackVerified: boolean;
+  readonly warnings?: readonly string[];
+}
+
+/** One abapGit FULL package folder discovered via `package.devc.xml` in a local worktree. */
+export interface WorktreePackageFolder {
+  readonly packageName: string;
+  readonly relDir: string;
+  readonly manifestPath: string;
+  readonly description?: string;
+  readonly superPackage?: string;
+  readonly transportLayer?: string;
+  readonly parseError?: string;
+}
+
+/** Result of scanning a local Git worktree for abapGit `package.devc.xml` folders. */
+export interface WorktreePackageFolderScan {
+  readonly folderLogic: "FULL" | "PREFIX" | string;
+  readonly enabled: boolean;
+  readonly startingFolder: string;
+  readonly packages: readonly WorktreePackageFolder[];
+  readonly warnings?: readonly string[];
+  readonly errors?: readonly string[];
+}
+
+/** Batch summary metadata describing DEVC-first package creation (UI макет 5.10). */
+export interface PublishBatchPackageSummary {
+  readonly hasPackageCreation: boolean;
+  readonly createdPackages: readonly string[];
+  readonly packageCreationNote?: string;
+}
+
+/** Per-step DEVC-first & package target metadata in a publish batch preview. */
+export interface PublishBatchStepPackageMeta {
+  readonly order: number;
+  readonly tier?: number;
+  readonly subTier?: string;
+  readonly tierLabel?: string;
+  readonly isPackageCreation: boolean;
+  readonly firstStep: boolean;
+  readonly autoCreated: boolean;
+  readonly createdUpstream?: boolean;
+  readonly targetPackage?: string;
+  readonly superPackage?: string;
+  readonly description?: string;
 }
