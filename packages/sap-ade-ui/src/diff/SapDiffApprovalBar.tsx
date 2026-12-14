@@ -33,6 +33,7 @@ export interface SapDiffApprovalBarProps {
   readonly progressLabel?: string | undefined;
   readonly stale: boolean;
   readonly uncertain: boolean;
+  readonly missing?: boolean | undefined;
   readonly onApprove: () => void;
   readonly onReject: () => void;
   readonly onRefresh?: (() => void) | undefined;
@@ -63,6 +64,7 @@ export function SapDiffApprovalBar({
   progressLabel,
   stale,
   uncertain,
+  missing = false,
   onApprove,
   onReject,
   onRefresh,
@@ -123,7 +125,7 @@ export function SapDiffApprovalBar({
     );
   const showErrorCodeBadge = Boolean(errorCode && (uncertain || status === "error"));
   const showStatusBadges =
-    stale || uncertain || showErrorCodeBadge || Boolean(approval?.syntaxSummary);
+    stale || uncertain || missing || showErrorCodeBadge || Boolean(approval?.syntaxSummary);
 
   return (
     <div
@@ -176,9 +178,14 @@ export function SapDiffApprovalBar({
                 {approval.syntaxSummary}
               </span>
             ) : null}
-            {stale ? (
+            {stale && !missing ? (
               <SapBadge size="sm" variant="warning">
                 Устарело
+              </SapBadge>
+            ) : null}
+            {missing ? (
+              <SapBadge size="sm" variant="error">
+                Нет на сервере
               </SapBadge>
             ) : null}
             {uncertain ? (
@@ -261,11 +268,13 @@ export function SapDiffApprovalBar({
                 aria-live="polite"
                 className={cn(
                   "min-w-0 break-words text-xs",
-                  status === "error" || uncertain
+                  status === "error" || missing
                     ? "font-medium text-error-foreground"
-                    : stale
-                      ? "text-warning-foreground"
-                      : "text-muted-foreground",
+                    : uncertain
+                      ? "font-medium text-error-foreground"
+                      : stale
+                        ? "text-warning-foreground"
+                        : "text-muted-foreground",
                 )}
               >
                 {statusText}
@@ -287,7 +296,7 @@ export function SapDiffApprovalBar({
                   Сверить с SAP и CTS
                 </SapButton>
               ) : null}
-              {stale && onRefresh && !uncertain ? (
+              {stale && !missing && onRefresh && !uncertain ? (
                 <SapButton
                   disabled={busy || refreshBusy}
                   loading={refreshBusy}
@@ -301,7 +310,7 @@ export function SapDiffApprovalBar({
               ) : null}
               {!uncertain ? (
                 <SapButton
-                  disabled={!gate.canApprove || busy}
+                  disabled={!gate.canApprove || busy || stale || missing}
                   loading={busy}
                   onClick={onApprove}
                   size="sm"

@@ -78,7 +78,8 @@ export type SapAdePushTopic =
   | "sap.openLocalFile"
   | "sap.status.changed"
   | "sap.notification"
-  | "sap.panel.open";
+  | "sap.panel.open"
+  | "sap.collision.ownershipChanged";
 
 export type SapEnvironmentTone = "dev" | "test" | "prd";
 

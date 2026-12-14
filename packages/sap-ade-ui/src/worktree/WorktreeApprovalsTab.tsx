@@ -47,6 +47,7 @@ import type {
   SapReviewDiffOpened,
   SapRpcMethodMap,
 } from "../core/sapRpcTypes";
+import { isMissingDiffApprovalError, missingApprovalDiffMessage } from "../diff/useDiffProvenance";
 import { AgentReviewCard } from "./AgentReviewCard";
 import { BatchApprovalCard } from "./BatchApprovalCard";
 import { MrApprovalCard } from "./MrApprovalCard";
@@ -553,20 +554,31 @@ export function WorktreeApprovalsTab({
   const openPlanDiff = (plan: Plan) =>
     act(plan.id, async (_signal, isCurrent) => {
       if (orphans.has(plan.id)) return "План принадлежит удалённому worktree.";
-      const opened = await openWorkspaceApprovalDiff(client, workspaceId, (options) =>
-        client.request("sap.operations.diff", { workspaceId, id: plan.id }, options),
-      );
-      if (!opened) return;
-      if (isCurrent()) {
-        const nextProof =
-          (opened.payload ? proofFromPayload(opened.payload) : null) ??
-          proofFromReviewDiff(opened.review);
-        if (nextProof) {
-          setProofs((current) => ({ ...current, [plan.id]: nextProof }));
+      try {
+        const opened = await openWorkspaceApprovalDiff(client, workspaceId, (options) =>
+          client.request("sap.operations.diff", { workspaceId, id: plan.id }, options),
+        );
+        if (!opened) return;
+        if (isCurrent()) {
+          const nextProof =
+            (opened.payload ? proofFromPayload(opened.payload) : null) ??
+            proofFromReviewDiff(opened.review);
+          if (nextProof) {
+            setProofs((current) => ({ ...current, [plan.id]: nextProof }));
+          }
         }
+        if (opened.payload) nav.openDiff(opened.payload);
+        return "Diff SAP открыт.";
+      } catch (cause) {
+        if (!isMissingDiffApprovalError(cause)) throw cause;
+        if (!isCurrent()) return;
+        clearEvidence(plan.id);
+        useSapStore.getState().clearDiffApproval(workspaceId, plan.id);
+        optimisticallyRemoveApproval(plan.id);
+        await nav.refreshShellMetrics();
+        await load();
+        return missingApprovalDiffMessage;
       }
-      if (opened.payload) nav.openDiff(opened.payload);
-      return "Diff SAP открыт.";
     });
 
   const openHistoryDiff = (diffPlanId: string) =>
@@ -729,17 +741,29 @@ export function WorktreeApprovalsTab({
         const proof = proofs[plan.id];
         const gate = operationConfirmGate(plan, proof ?? null);
         if (!gate.canConfirm || !proof) return gate.reason;
-        const result = await client.request(
-          "sap.operations.confirm",
-          {
-            workspaceId,
-            id: plan.id,
-            token: proof.token,
-            reviewDigest: proof.reviewDigest,
-            confirmed: true,
-          },
-          { signal, timeoutMs: confirmOperationTimeoutMs(plan.steps?.length) },
-        );
+        let result: SapRpcMethodMap["sap.operations.confirm"]["output"];
+        try {
+          result = await client.request(
+            "sap.operations.confirm",
+            {
+              workspaceId,
+              id: plan.id,
+              token: proof.token,
+              reviewDigest: proof.reviewDigest,
+              confirmed: true,
+            },
+            { signal, timeoutMs: confirmOperationTimeoutMs(plan.steps?.length) },
+          );
+        } catch (cause) {
+          if (!isMissingDiffApprovalError(cause)) throw cause;
+          if (!isCurrent()) return;
+          clearEvidence(plan.id);
+          useSapStore.getState().clearDiffApproval(workspaceId, plan.id);
+          optimisticallyRemoveApproval(plan.id);
+          await nav.refreshShellMetrics();
+          await load();
+          return missingApprovalDiffMessage;
+        }
         if (!isCurrent()) return;
         clearEvidence(plan.id);
         if (isSettledApprovalState(result.state)) {
@@ -863,16 +887,22 @@ export function WorktreeApprovalsTab({
       if (orphans.has(plan.id) && routeProven[plan.id] !== true) {
         return "Выберите исходный профиль SAP для подтверждения шлюза.";
       }
-      if (orphans.has(plan.id)) {
-        await client.request(
-          "sap.operations.recovery.discard",
-          { workspaceId, id: plan.id, confirmed: true },
-          { signal },
-        );
-      } else {
-        await client.request("sap.operations.dismiss", { workspaceId, id: plan.id }, { signal });
+      try {
+        if (orphans.has(plan.id)) {
+          await client.request(
+            "sap.operations.recovery.discard",
+            { workspaceId, id: plan.id, confirmed: true },
+            { signal },
+          );
+        } else {
+          await client.request("sap.operations.dismiss", { workspaceId, id: plan.id }, { signal });
+        }
+      } catch (cause) {
+        if (!isMissingDiffApprovalError(cause)) throw cause;
       }
       if (!isCurrent()) return;
+      clearEvidence(plan.id);
+      useSapStore.getState().clearDiffApproval(workspaceId, plan.id);
       optimisticallyRemoveApproval(plan.id);
       await nav.refreshShellMetrics();
       await load();

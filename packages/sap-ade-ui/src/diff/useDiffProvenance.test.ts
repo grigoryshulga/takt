@@ -9,12 +9,16 @@ import {
   createDiffLifecycleController,
   evaluateDiffGate,
   extractSapErrorCode,
+  isApprovalMissingFromServer,
+  isMissingDiffApprovalError,
+  missingApprovalDiffMessage,
   normalizeDiffPath,
   parseDiffPayload,
   partialStoppedDiffMessage,
   requestDiffRefresh,
   shouldAutoCloseDiffAfterDecision,
   uncertainDiffMessage,
+  unresolvedOperationIds,
 } from "./useDiffProvenance";
 
 const reviewDigest = "a".repeat(64);
@@ -123,7 +127,7 @@ describe("diff provenance", () => {
     expect(unlocked.canReject).toBe(true);
   });
 
-  it("rejects approval for a stale snapshot even with a valid digest", () => {
+  it("keeps reject available for a stale snapshot while blocking approve", () => {
     const stale = evaluateDiffGate({
       busy: false,
       canApprove: true,
@@ -134,7 +138,7 @@ describe("diff provenance", () => {
       stale: true,
     });
     expect(stale.canApprove).toBe(false);
-    expect(stale.canReject).toBe(false);
+    expect(stale.canReject).toBe(true);
     expect(stale.reason).toContain("устарел");
   });
 
@@ -560,6 +564,191 @@ describe("diff lifecycle under StrictMode replay", () => {
       message: "SAP preflight facts changed. Prepare and review a new operation.",
       reopened: false,
       status: "stale",
+    });
+  });
+});
+
+describe("Issue #65: missing publication approval cleanup", () => {
+  const notFound = (message = "SAP operation not found in this worktree and route.") =>
+    new SapRpcError({
+      code: "not_found",
+      deterministicRejection: true,
+      httpStatus: 404,
+      message,
+    });
+
+  it("recognizes lost proposals from RPC codes, HTTP 404, and the sidecar message", () => {
+    expect(isMissingDiffApprovalError(notFound())).toBe(true);
+    expect(
+      isMissingDiffApprovalError(
+        new SapRpcError({
+          deterministicRejection: false,
+          httpStatus: 400,
+          message: "SAP operation not found in this worktree and route.",
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isMissingDiffApprovalError(
+        new SapRpcError({
+          deterministicRejection: false,
+          httpStatus: 504,
+          message: "gateway timeout",
+        }),
+      ),
+    ).toBe(false);
+    expect(classifyDecisionError(notFound())).toEqual({
+      message: missingApprovalDiffMessage,
+      retryAllowed: false,
+      status: "missing",
+    });
+  });
+
+  it("drops the card when the server proposal list or aggregate count no longer contains it", () => {
+    expect(
+      isApprovalMissingFromServer({
+        approvalId: "plan-42",
+        kind: "operation",
+        operationIds: ["plan-1"],
+      }),
+    ).toBe(true);
+    expect(
+      isApprovalMissingFromServer({
+        approvalId: "plan-42",
+        kind: "operation",
+        operationIds: ["plan-42"],
+      }),
+    ).toBe(false);
+    expect(
+      isApprovalMissingFromServer({
+        approvalId: "plan-42",
+        kind: "operation",
+        pendingApprovals: 0,
+      }),
+    ).toBe(true);
+    expect(
+      isApprovalMissingFromServer({
+        approvalId: "plan-42",
+        kind: "operation",
+        pendingApprovals: 2,
+      }),
+    ).toBe(false);
+    expect(
+      isApprovalMissingFromServer({
+        approvalId: "review-42",
+        kind: "method",
+        pendingApprovals: 0,
+      }),
+    ).toBe(false);
+    expect(
+      unresolvedOperationIds([
+        { id: "plan-pending", state: "pending" },
+        { id: "plan-unknown", state: "unknown" },
+        { id: "plan-partial", state: "partial_stopped" },
+        { id: "plan-confirmed", state: "confirmed" },
+        { id: "plan-dismissed", state: "dismissed" },
+        { id: "plan-rejected", state: "rejected" },
+      ]),
+    ).toEqual(["plan-pending", "plan-unknown", "plan-partial"]);
+    expect(
+      isApprovalMissingFromServer({
+        approvalId: "plan-dismissed",
+        kind: "operation",
+        operationIds: unresolvedOperationIds([{ id: "plan-dismissed", state: "dismissed" }]),
+      }),
+    ).toBe(true);
+  });
+
+  it("returns a missing refresh outcome when the operation is gone even after reopening the diff", async () => {
+    const calls: string[] = [];
+    const client = {
+      request: async (method: string) => {
+        calls.push(method);
+        if (method === "sap.diff.refresh") {
+          throw new SapRpcError({
+            deterministicRejection: true,
+            httpStatus: 409,
+            message: "Снимок сравнения устарел. Откройте новый предпросмотр в Diff SAP.",
+            reviewState: "stale",
+          });
+        }
+        throw notFound();
+      },
+    } as Parameters<typeof requestDiffRefresh>[0]["client"];
+
+    const outcome = await requestDiffRefresh({
+      client,
+      identity: { reviewDigest, token: "token-1", workspaceId: "ws-1" },
+      operationId: "plan-42",
+      workspaceId: "ws-1",
+    });
+    expect(outcome).toEqual({
+      message: missingApprovalDiffMessage,
+      reopened: false,
+      status: "missing",
+    });
+    expect(calls).toEqual(["sap.diff.refresh", "sap.operations.diff"]);
+  });
+
+  it("blocks approve but keeps reject clickable for missing proposals without a rendered digest", () => {
+    const missing = evaluateDiffGate({
+      busy: false,
+      canApprove: true,
+      hasApproval: true,
+      hasIdentity: false,
+      missing: true,
+      rendered: false,
+      settled: false,
+      stale: false,
+    });
+    expect(missing.canApprove).toBe(false);
+    expect(missing.canReject).toBe(true);
+    expect(missing.reason).toBe(missingApprovalDiffMessage);
+
+    const busy = evaluateDiffGate({
+      busy: true,
+      canApprove: true,
+      hasApproval: true,
+      hasIdentity: true,
+      missing: true,
+      rendered: true,
+      settled: false,
+      stale: false,
+    });
+    expect(busy.canReject).toBe(false);
+
+    const staleWithoutIdentity = evaluateDiffGate({
+      busy: false,
+      canApprove: true,
+      hasApproval: true,
+      hasIdentity: false,
+      missing: false,
+      rendered: false,
+      settled: false,
+      stale: true,
+    });
+    expect(staleWithoutIdentity.canApprove).toBe(false);
+    expect(staleWithoutIdentity.canReject).toBe(true);
+  });
+
+  it("returns missing refresh status when sap.diff.refresh reports operation not found without throwing", async () => {
+    const client = {
+      request: async () => ({
+        message: "SAP operation not found in this worktree and route",
+        state: "error",
+      }),
+    } as Parameters<typeof requestDiffRefresh>[0]["client"];
+
+    const outcome = await requestDiffRefresh({
+      client,
+      identity: { reviewDigest, token: "token-1", workspaceId: "ws-1" },
+      operationId: "plan-42",
+      workspaceId: "ws-1",
+    });
+    expect(outcome).toEqual({
+      message: missingApprovalDiffMessage,
+      reopened: false,
+      status: "missing",
     });
   });
 });

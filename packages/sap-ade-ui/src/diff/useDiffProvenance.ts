@@ -30,6 +30,8 @@ import {
 export const uncertainDiffMessage = "Итог операции неизвестен. Проверьте состояние в SAP и CTS.";
 export const partialStoppedDiffMessage =
   "Загрузка остановлена до изменения. Проверьте оставшиеся объекты в «Публикации».";
+export const missingApprovalDiffMessage =
+  "Заявка на публикацию больше не существует на сервере. Карточка удалена.";
 
 export function shouldAutoCloseDiffAfterDecision(state: string): boolean {
   return state === "confirmed" || state === "rejected" || state === "dismissed";
@@ -41,6 +43,7 @@ export type DiffProvenanceStatus =
   | "ready"
   | "stale"
   | "uncertain"
+  | "missing"
   | "error"
   | "decided";
 
@@ -80,6 +83,7 @@ export interface DiffProvenanceController {
   readonly sourceBusy: "openSource" | "refresh" | null;
   readonly stale: boolean;
   readonly uncertain: boolean;
+  readonly missing: boolean;
   readonly gate: DiffGateDecision;
   readonly markRendered: () => void;
   readonly approve: () => void;
@@ -88,6 +92,7 @@ export interface DiffProvenanceController {
   readonly refresh: () => void;
   readonly markReconciled: (message?: string | undefined) => void;
   readonly recordReconcileDiagnostic: (message: string, code?: string | null | undefined) => void;
+  readonly markMissing: (message?: string | undefined) => void;
 }
 
 export interface DecisionTransition {
@@ -131,6 +136,59 @@ const doneMessages: Readonly<Record<"approve" | "reject", string>> = {
   approve: "Подтверждено в SAP.",
   reject: "План отклонён.",
 };
+
+const MISSING_APPROVAL_MESSAGE_RE =
+  /operation not found|not found in this worktree and route|unknown operation/iu;
+
+export function isMissingDiffApprovalMessage(message: string | undefined): boolean {
+  return typeof message === "string" && MISSING_APPROVAL_MESSAGE_RE.test(message);
+}
+
+/**
+ * A rejected diff whose operation disappeared from the server is not an
+ * uncertain SAP write: the card itself is gone, so the UI drops it locally.
+ */
+export function isMissingDiffApprovalError(error: unknown): boolean {
+  if (error instanceof SapRpcError) {
+    if (error.code === "not_found" || error.httpStatus === 404) return true;
+    return isMissingDiffApprovalMessage(error.message);
+  }
+  return error instanceof Error && isMissingDiffApprovalMessage(error.message);
+}
+
+/**
+ * The server is authoritative about pending proposals. `operationIds` is the
+ * full list of active (unresolved) operation IDs from `sap.operations.list`;
+ * `pendingApprovals` is the status-bar count used when only the aggregate
+ * number is known.
+ */
+const SETTLED_OPERATION_STATES = new Set([
+  "confirmed",
+  "dismissed",
+  "rejected",
+  "cancelled",
+  "canceled",
+  "expired",
+]);
+
+export function unresolvedOperationIds(
+  plans: readonly { readonly id: string; readonly state?: string | undefined }[],
+): readonly string[] {
+  return plans
+    .filter((plan) => !plan.state || !SETTLED_OPERATION_STATES.has(plan.state.toLowerCase()))
+    .map((plan) => plan.id);
+}
+
+export function isApprovalMissingFromServer(input: {
+  readonly approvalId?: string | undefined;
+  readonly kind?: string | undefined;
+  readonly pendingApprovals?: number | null | undefined;
+  readonly operationIds?: readonly string[] | null | undefined;
+}): boolean {
+  if (!input.approvalId || input.kind !== "operation") return false;
+  if (Array.isArray(input.operationIds)) return !input.operationIds.includes(input.approvalId);
+  return input.pendingApprovals === 0;
+}
 
 export function normalizeDiffPath(path: string): string {
   return path
@@ -343,12 +401,20 @@ export function evaluateDiffGate(input: {
   readonly busy: boolean;
   readonly settled: boolean;
   readonly uncertain?: boolean | undefined;
+  readonly missing?: boolean | undefined;
 }): DiffGateDecision {
-  if (!input.hasIdentity || !input.hasApproval) {
+  if (!input.hasApproval) {
     return {
       canApprove: false,
       canReject: false,
       reason: "Подтверждение для этого снимка недоступно.",
+    };
+  }
+  if (input.missing) {
+    return {
+      canApprove: false,
+      canReject: !input.busy,
+      reason: missingApprovalDiffMessage,
     };
   }
   if (input.uncertain) {
@@ -360,8 +426,15 @@ export function evaluateDiffGate(input: {
   if (input.stale) {
     return {
       canApprove: false,
-      canReject: false,
+      canReject: !input.busy,
       reason: staleMessage,
+    };
+  }
+  if (!input.hasIdentity) {
+    return {
+      canApprove: false,
+      canReject: false,
+      reason: "Подтверждение для этого снимка недоступно.",
     };
   }
   if (!input.rendered) {
@@ -426,11 +499,18 @@ export function classifyDecisionState(
 }
 
 export function classifyDecisionError(error: unknown): {
-  readonly status: "stale" | "uncertain" | "error";
+  readonly status: "stale" | "uncertain" | "error" | "missing";
   readonly retryAllowed: boolean;
   readonly message: string;
   readonly errorCode?: string | undefined;
 } {
+  if (isMissingDiffApprovalError(error)) {
+    return {
+      message: missingApprovalDiffMessage,
+      retryAllowed: false,
+      status: "missing",
+    };
+  }
   const errorCode = extractSapErrorCode(error);
   if (error instanceof SapRpcError) {
     if (error.reviewState === "stale") {
@@ -490,7 +570,7 @@ export async function requestDiffRefresh(input: {
   readonly operationId?: string | undefined;
   readonly signal?: AbortSignal | undefined;
 }): Promise<{
-  readonly status: "confirmed" | "stale" | "error";
+  readonly status: "confirmed" | "stale" | "missing" | "error";
   readonly message: string;
   readonly reopened: boolean;
 }> {
@@ -536,12 +616,22 @@ export async function requestDiffRefresh(input: {
         status: "confirmed",
       };
     }
+    if (isMissingDiffApprovalMessage(result.message)) {
+      return {
+        message: missingApprovalDiffMessage,
+        reopened: false,
+        status: "missing",
+      };
+    }
     return {
       message: result.message ?? staleMessage,
       reopened: false,
       status: "stale",
     };
   } catch (error) {
+    if (isMissingDiffApprovalError(error)) {
+      return { message: missingApprovalDiffMessage, reopened: false, status: "missing" };
+    }
     const failure = classifyRenderedError(error);
     if (failure.status === "stale") {
       try {
@@ -549,6 +639,9 @@ export async function requestDiffRefresh(input: {
           return { message: "Открыто обновлённое сравнение.", reopened: true, status: "confirmed" };
         }
       } catch (reopenError) {
+        if (isMissingDiffApprovalError(reopenError)) {
+          return { message: missingApprovalDiffMessage, reopened: false, status: "missing" };
+        }
         const reopenFailure = classifyRenderedError(reopenError);
         return { message: reopenFailure.message, reopened: false, status: reopenFailure.status };
       }
@@ -613,6 +706,7 @@ export interface UseDiffProvenanceOptions {
         readonly errorCode?: string | undefined;
       }) => void)
     | undefined;
+  readonly onApprovalMissing?: ((message: string) => void) | undefined;
 }
 
 export function useDiffProvenance({
@@ -623,6 +717,7 @@ export function useDiffProvenance({
   onDecisionSettled,
   onDecisionOutcome,
   onDecisionError,
+  onApprovalMissing,
 }: UseDiffProvenanceOptions): DiffProvenanceController {
   const [status, setStatus] = useState<DiffProvenanceStatus>("initial");
   const [renderedDigest, setRenderedDigest] = useState<string | null>(null);
@@ -634,6 +729,7 @@ export function useDiffProvenance({
   const [sourceBusy, setSourceBusy] = useState<"openSource" | "refresh" | null>(null);
   const [reportedStale, setReportedStale] = useState(false);
   const [refreshedFresh, setRefreshedFresh] = useState(false);
+  const [missing, setMissing] = useState(false);
   const startedRef = useRef(false);
   const startedByRef = useRef<AbortController | null>(null);
   const renderedDigestRef = useRef<string | null>(null);
@@ -668,6 +764,21 @@ export function useDiffProvenance({
       unsubscribe();
     };
   }, [client, lifecycle, workspaceId]);
+
+  const markMissing = useCallback(
+    (reason?: string | undefined) => {
+      if (approvalId) {
+        useSapStore.getState().markApprovalSettled(workspaceId, approvalId);
+      }
+      if (identity) clearRenderedProof(workspaceId, identity.token);
+      setMissing(true);
+      setStatus("missing");
+      setErrorCode(null);
+      setMessage(reason?.trim() || missingApprovalDiffMessage);
+      onApprovalMissing?.(reason?.trim() || missingApprovalDiffMessage);
+    },
+    [approvalId, identity, onApprovalMissing, workspaceId],
+  );
 
   const markRendered = useCallback(() => {
     if (startedRef.current || !identity || !parsed.approval) return;
@@ -726,12 +837,18 @@ export function useDiffProvenance({
           setStatus("stale");
           setMessage(result.message ?? staleMessage);
           clearRenderedProof(workspaceId, identity.token);
+        } else if (isMissingDiffApprovalMessage(result.message)) {
+          markMissing();
         } else {
           setStatus("error");
           setMessage(result.message ?? "Не удалось проверить отображаемый снимок сравнения.");
         }
       } catch (error) {
         if (!mountedRef.current || stopBeforeConfirm()) return;
+        if (isMissingDiffApprovalError(error)) {
+          markMissing();
+          return;
+        }
         const failure = classifyRenderedError(error);
         if (failure.status === "stale") {
           setReportedStale(true);
@@ -748,6 +865,7 @@ export function useDiffProvenance({
     client,
     ensureController,
     identity,
+    markMissing,
     parsed.approval,
     parsed.rawText,
     parsed.stale,
@@ -759,9 +877,77 @@ export function useDiffProvenance({
     parsed.files.reduce((max, file) => Math.max(max, file.entry.stepIndex ?? 0), 0),
   );
 
+  const rejectLocally = useCallback(
+    (reason: string) => {
+      if (approvalId) {
+        useSapStore.getState().markApprovalSettled(workspaceId, approvalId);
+      }
+      if (identity) clearRenderedProof(workspaceId, identity.token);
+      setReportedStale(false);
+      setStatus("decided");
+      setDecisionAction("reject");
+      setOutcome({ message: reason, tone: "success" });
+      void (async () => {
+        await Promise.resolve(onDecisionSettled?.()).catch(() => undefined);
+        if (!mountedRef.current) return;
+        onDecisionOutcome?.({ action: "reject", state: "dismissed", message: reason });
+        if (approvalId) {
+          useSapStore.getState().clearDiffApproval(workspaceId, approvalId);
+        }
+      })();
+    },
+    [approvalId, identity, onDecisionOutcome, onDecisionSettled, workspaceId],
+  );
+
+  const dismissStaleOperationAndRejectLocally = useCallback(() => {
+    const operationId = parsed.approval?.kind === "operation" ? approvalId : undefined;
+    if (missing || !operationId) {
+      rejectLocally(doneMessages.reject);
+      return;
+    }
+    const controller = ensureController();
+    if (controller.signal.aborted) return;
+    setBusy(true);
+    setOutcome(null);
+    setErrorCode(null);
+    void (async () => {
+      try {
+        await client.request(
+          "sap.operations.dismiss",
+          { workspaceId, id: operationId },
+          {
+            signal: controller.signal,
+            caller: { surface: "editor", contributionId: "sap-diff", workspaceId },
+          },
+        );
+      } catch {
+        // Stale or already-missing operation on server: still drop the card from UI.
+      } finally {
+        if (mountedRef.current) setBusy(false);
+      }
+      if (!mountedRef.current || controller.signal.aborted) return;
+      rejectLocally(doneMessages.reject);
+    })();
+  }, [
+    approvalId,
+    client,
+    ensureController,
+    missing,
+    parsed.approval?.kind,
+    rejectLocally,
+    workspaceId,
+  ]);
+
   const decide = useCallback(
     (action: "approve" | "reject") => {
-      if (!identity || !renderedDigest) return;
+      if (action === "reject" && (missing || parsed.stale || reportedStale)) {
+        dismissStaleOperationAndRejectLocally();
+        return;
+      }
+      if (!identity || !renderedDigest) {
+        if (action === "reject") dismissStaleOperationAndRejectLocally();
+        return;
+      }
       const controller = ensureController();
       if (controller.signal.aborted) return;
       setBusy(true);
@@ -806,6 +992,10 @@ export function useDiffProvenance({
               });
             }
           } else if (transition.status === "stale") {
+            if (action === "reject") {
+              rejectLocally(doneMessages.reject);
+              return;
+            }
             setReportedStale(true);
             setRefreshedFresh(false);
             setStatus("stale");
@@ -820,9 +1010,21 @@ export function useDiffProvenance({
         } catch (error) {
           if (!mountedRef.current || controller.signal.aborted) return;
           const failure = classifyDecisionError(error);
+          if (failure.status === "missing") {
+            if (action === "reject") {
+              rejectLocally(doneMessages.reject);
+            } else {
+              markMissing();
+            }
+            return;
+          }
           setMessage(failure.message);
           setErrorCode(failure.errorCode ?? null);
           if (failure.status === "stale") {
+            if (action === "reject") {
+              rejectLocally(doneMessages.reject);
+              return;
+            }
             setReportedStale(true);
             setRefreshedFresh(false);
             setStatus("stale");
@@ -846,12 +1048,18 @@ export function useDiffProvenance({
       approvalId,
       approveStepCount,
       client,
+      dismissStaleOperationAndRejectLocally,
       ensureController,
       identity,
+      markMissing,
+      missing,
       onDecisionError,
       onDecisionOutcome,
       onDecisionSettled,
+      parsed.stale,
+      rejectLocally,
       renderedDigest,
+      reportedStale,
       workspaceId,
     ],
   );
@@ -917,6 +1125,8 @@ export function useDiffProvenance({
           setErrorCode(null);
           setStatus(renderedDigestRef.current ? "ready" : "initial");
           setMessage(outcome.message);
+        } else if (outcome.status === "missing") {
+          markMissing(outcome.message);
         } else if (outcome.status === "stale") {
           setReportedStale(true);
           setRefreshedFresh(false);
@@ -933,7 +1143,7 @@ export function useDiffProvenance({
         if (mountedRef.current && !controller.signal.aborted) setSourceBusy(null);
       }
     })();
-  }, [client, ensureController, identity, parsed.approval, sourceBusy, workspaceId]);
+  }, [client, ensureController, identity, markMissing, parsed.approval, sourceBusy, workspaceId]);
 
   const markReconciled = useCallback(
     (reconcileMessage?: string | undefined) => {
@@ -965,6 +1175,7 @@ export function useDiffProvenance({
     canApprove: parsed.approval?.canApprove === true,
     hasApproval: Boolean(parsed.approval),
     hasIdentity: Boolean(identity),
+    missing,
     rendered: renderedDigest !== null,
     settled,
     stale: stale || status === "stale",
@@ -972,15 +1183,17 @@ export function useDiffProvenance({
   });
   const statusMessage =
     outcome?.message ??
-    (status === "uncertain"
-      ? message || uncertainDiffMessage
-      : status === "stale" || stale
-        ? message || staleMessage
-        : status === "error"
-          ? message
-          : status === "verifying"
-            ? "Проверяем отображаемый снимок сравнения."
-            : message || gate.reason);
+    (status === "missing"
+      ? message || missingApprovalDiffMessage
+      : status === "uncertain"
+        ? message || uncertainDiffMessage
+        : status === "stale" || stale
+          ? message || staleMessage
+          : status === "error"
+            ? message
+            : status === "verifying"
+              ? "Проверяем отображаемый снимок сравнения."
+              : message || gate.reason);
 
   return {
     status,
@@ -993,6 +1206,7 @@ export function useDiffProvenance({
     sourceBusy,
     stale: stale || status === "stale",
     uncertain: status === "uncertain",
+    missing,
     gate,
     markRendered,
     approve: () => decide("approve"),
@@ -1001,5 +1215,6 @@ export function useDiffProvenance({
     refresh,
     markReconciled,
     recordReconcileDiagnostic,
+    markMissing,
   };
 }

@@ -131,6 +131,65 @@ describe("SapDiffApprovalBar stale vs error rendering", () => {
     transport: "RD0K9A4WZV",
   };
 
+  it("keeps reject enabled and approve disabled for a stale or missing proposal", () => {
+    const staleHtml = renderToStaticMarkup(
+      <SapDiffApprovalBar
+        approval={approval}
+        busy={false}
+        gate={{
+          canApprove: false,
+          canReject: true,
+          reason: "Снимок сравнения устарел.",
+        }}
+        message="Снимок сравнения устарел. Откройте новый предпросмотр в Diff SAP."
+        onApprove={noop}
+        onRefresh={noop}
+        onReject={noop}
+        outcome={null}
+        stale
+        status="stale"
+        uncertain={false}
+      />,
+    );
+    expect(staleHtml).toContain("Обновить снимок");
+    expect(staleHtml.match(/<button[^>]*>Отклонить<\/button>/u)?.[0]).not.toContain('disabled=""');
+    expect(
+      staleHtml.slice(
+        staleHtml.lastIndexOf("<button", staleHtml.indexOf("Подтвердить в SAP")),
+        staleHtml.indexOf("Подтвердить в SAP"),
+      ),
+    ).toContain('disabled=""');
+
+    const missingHtml = renderToStaticMarkup(
+      <SapDiffApprovalBar
+        approval={approval}
+        busy={false}
+        gate={{ canApprove: true, canReject: true, reason: "Заявка больше не существует." }}
+        message="Заявка на публикацию больше не существует на сервере. Карточка удалена."
+        missing
+        onApprove={noop}
+        onRefresh={noop}
+        onReject={noop}
+        outcome={null}
+        stale
+        status="missing"
+        uncertain={false}
+      />,
+    );
+    expect(missingHtml).toContain("Нет на сервере");
+    expect(missingHtml).not.toContain("Обновить снимок");
+    expect(missingHtml).not.toContain("Устарело</span>");
+    expect(missingHtml.match(/<button[^>]*>Отклонить<\/button>/u)?.[0]).not.toContain(
+      'disabled=""',
+    );
+    expect(
+      missingHtml.slice(
+        missingHtml.lastIndexOf("<button", missingHtml.indexOf("Подтвердить в SAP")),
+        missingHtml.indexOf("Подтвердить в SAP"),
+      ),
+    ).toContain('disabled=""');
+  });
+
   it("renders stale state with warning badge and refresh action without red error bar", () => {
     const html = renderToStaticMarkup(
       <SapDiffApprovalBar

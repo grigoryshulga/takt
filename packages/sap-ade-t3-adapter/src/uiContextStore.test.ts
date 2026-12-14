@@ -4,6 +4,7 @@ import {
   createSapAdeUiContextStore,
   enrichSapTaskContextMcpResponse,
   normalizeUiContextEnvironment,
+  reconcileUiContextWithTaskContext,
   sanitizeSapUiContextInput,
 } from "./uiContextStore.ts";
 
@@ -98,5 +99,62 @@ describe("SAP ADE UI context store & MCP enrichment", () => {
       system: "DEV",
       uiContext,
     });
+  });
+
+  it("drops stale uiContext.activeDiff when sap_task_context reports pendingProposalsCount: 0 or omits proposalId", () => {
+    const uiContext = sanitizeSapUiContextInput({
+      workspaceId: "wt:alpha",
+      threadId: "thread-1",
+      environment: "DEV",
+      activeSurface: "diff",
+      activeDiff: {
+        proposalId: "3496239c59fee0c0",
+        title: "CLAS ZCL_GET_GPT_OPINION",
+        transport: "DEVK900555",
+      },
+    })!;
+
+    const zeroPendingResponse = {
+      jsonrpc: "2.0",
+      id: 11,
+      result: {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({ status: "bound", pendingProposalsCount: 0 }),
+          },
+        ],
+        structuredContent: { status: "bound", pendingProposalsCount: 0 },
+      },
+    };
+
+    const enrichedZero = enrichSapTaskContextMcpResponse(zeroPendingResponse, uiContext) as {
+      result: {
+        content: Array<{ type: string; text: string }>;
+        structuredContent: Record<string, unknown>;
+      };
+    };
+
+    expect(
+      (enrichedZero.result.structuredContent.uiContext as Record<string, unknown>).activeDiff,
+    ).toBeUndefined();
+    expect(
+      (JSON.parse(enrichedZero.result.content[0]!.text).uiContext as Record<string, unknown>)
+        .activeDiff,
+    ).toBeUndefined();
+
+    // Missing from explicit pendingProposals list -> dropped
+    const missingFromList = reconcileUiContextWithTaskContext(uiContext, {
+      pendingProposalsCount: 1,
+      pendingProposals: [{ id: "other-proposal" }],
+    });
+    expect(missingFromList.activeDiff).toBeUndefined();
+
+    // Present in pendingProposals list -> preserved
+    const stillPresent = reconcileUiContextWithTaskContext(uiContext, {
+      pendingProposalsCount: 1,
+      pendingProposals: [{ id: "3496239c59fee0c0" }],
+    });
+    expect(stillPresent.activeDiff?.proposalId).toBe("3496239c59fee0c0");
   });
 });
