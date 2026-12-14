@@ -95,6 +95,8 @@ export type SapCodeNavigationAction =
 export const DDIC_OBJECT_TYPES: ReadonlySet<string> = new Set([
   "TABL",
   "STRU",
+  "STRUCTURE",
+  "INTTAB",
   "TTYP",
   "DTEL",
   "DOMA",
@@ -310,7 +312,7 @@ function normalizeTargetTypeCode(rawType: string | undefined): string {
   if (upper === "REPORT" || upper === "PROGRAM" || upper === "PROG") return "PROG";
   if (upper === "INCLUDE" || upper === "INCL") return "INCL";
   if (upper === "TABLE" || upper === "TABL") return "TABL";
-  if (upper === "STRUCTURE" || upper === "STRU") return "STRU";
+  if (upper === "STRUCTURE" || upper === "STRU" || upper === "INTTAB") return "STRU";
   if (upper === "TABLE_TYPE" || upper === "TTYP") return "TTYP";
   if (upper === "DATA_ELEMENT" || upper === "DTEL") return "DTEL";
   if (upper === "DOMAIN" || upper === "DOMA") return "DOMA";

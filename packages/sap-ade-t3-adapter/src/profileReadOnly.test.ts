@@ -149,4 +149,56 @@ describe("profileReadOnly", () => {
 
     expect(calls.every((call) => call.profileId === "prof-test-800")).toBe(true);
   });
+
+  it("handles sap.objectDetails for STRUCTURE via sap_table_definition and preserves packageName", async () => {
+    const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
+    const deps = createDeps({
+      callTool: async (_profile, tool, args) => {
+        calls.push({ tool, args });
+        if (tool === "sap_table_definition") {
+          return {
+            name: "ZDEMO_WORKSPACE_CONTEXT_S",
+            description: "Demo workspace context structure",
+            packageName: "ZDEMO_PKG",
+            fields: [
+              {
+                fieldname: "WORKSPACE_ID",
+                rollname: "CHAR40",
+                datatype: "CHAR",
+                leng: "40",
+                ddtext: "Workspace identifier",
+              },
+            ],
+          };
+        }
+        return {};
+      },
+    });
+
+    const details = (await executeReadOnlyProfileRpc(deps, "sap.objectDetails", {
+      profileId: "prof-test-800",
+      object: {
+        type: "STRUCTURE",
+        name: "ZDEMO_WORKSPACE_CONTEXT_S",
+      },
+    })) as {
+      type: string;
+      name: string;
+      description?: string;
+      packageName?: string;
+      sections: Array<{ title: string; entries: Array<{ name: string }> }>;
+    };
+
+    expect(calls).toEqual([
+      {
+        tool: "sap_table_definition",
+        args: { name: "ZDEMO_WORKSPACE_CONTEXT_S" },
+      },
+    ]);
+    expect(details.type).toBe("STRUCTURE");
+    expect(details.name).toBe("ZDEMO_WORKSPACE_CONTEXT_S");
+    expect(details.description).toBe("Demo workspace context structure");
+    expect(details.packageName).toBe("ZDEMO_PKG");
+    expect(details.sections[0]?.entries[0]?.name).toBe("WORKSPACE_ID");
+  });
 });

@@ -1,10 +1,17 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { groupSourceMatches, parseRepositoryQuery } from "../core/models";
-import { createSapApiClient, type SapApiClient } from "../core/sapApiClient";
+import { SapRpcError, createSapApiClient, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { Workspace } from "../core/models";
-import { ObjectDefinitionView, definitionPageWindow } from "./ObjectDefinitionView";
+import {
+  ObjectDefinitionView,
+  definitionPageWindow,
+  fetchObjectDetailsWithStructureFallback,
+  resolveObjectDetailsRequestType,
+  shouldRetryTableAsStructure,
+} from "./ObjectDefinitionView";
+import { DDIC_OBJECT_TYPES } from "../navigation/codeNavigation";
 import {
   RepositoryCodeSearchTab,
   resolveInitialCodeSearchPackages,
@@ -730,5 +737,214 @@ describe("repository lane", () => {
     expect(errorHtml).toContain("Не удалось загрузить пакет");
     expect(errorHtml).toContain("RFC timeout");
     expect(errorHtml).toContain("Повторить");
+  });
+
+  it("loads long (>16 chars) DDIC structures via STRUCTURE directly and hides SE16 button", async () => {
+    expect(resolveObjectDetailsRequestType("TABL", "ZDEMO_WORKSPACE_CONTEXT_S")).toBe("STRUCTURE");
+    expect(resolveObjectDetailsRequestType("STRU", "ZST_DEMO_SHORT")).toBe("STRUCTURE");
+    expect(resolveObjectDetailsRequestType("INTTAB", "ZST_DEMO_SHORT")).toBe("STRUCTURE");
+    expect(resolveObjectDetailsRequestType("TABL", "ZST_DEMO_SHORT")).toBe("TABL");
+    expect(DDIC_OBJECT_TYPES.has("STRUCTURE")).toBe(true);
+    expect(DDIC_OBJECT_TYPES.has("INTTAB")).toBe(true);
+
+    const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+    const structureDetails = {
+      type: "STRUCTURE",
+      name: "ZDEMO_WORKSPACE_CONTEXT_S",
+      description: "Demo workspace context structure",
+      packageName: "ZDEMO_PKG",
+      attributes: [
+        { label: "Тип", value: "STRUCTURE" },
+        { label: "Компоненты", value: "2" },
+      ],
+      sections: [
+        {
+          title: "Поля",
+          total: 2,
+          entries: [
+            {
+              name: "WORKSPACE_ID",
+              detail: "CHAR40 · CHAR(40)",
+              description: "Workspace ID",
+            },
+            {
+              name: "PROFILE_KEY",
+              detail: "CHAR30 · CHAR(30)",
+              description: "Profile key",
+            },
+          ],
+        },
+      ],
+    };
+
+    const client: SapApiClient = {
+      environmentId: "test",
+      getHealth: vi.fn() as unknown as SapApiClient["getHealth"],
+      request: vi.fn(async (method: string, params?: unknown) => {
+        calls.push({ method, params: (params ?? {}) as Record<string, unknown> });
+        return structureDetails;
+      }) as unknown as SapApiClient["request"],
+      subscribeEvents: () => () => {},
+    };
+
+    const resolved = await fetchObjectDetailsWithStructureFallback({
+      client,
+      workspaceId: "ws-demo",
+      objectType: "TABL",
+      objectName: "ZDEMO_WORKSPACE_CONTEXT_S",
+    });
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toEqual({
+      method: "sap.objectDetails",
+      params: {
+        workspaceId: "ws-demo",
+        object: {
+          type: "STRUCTURE",
+          name: "ZDEMO_WORKSPACE_CONTEXT_S",
+        },
+      },
+    });
+    expect(resolved.resolvedAsStructure).toBe(true);
+    expect(resolved.details.name).toBe("ZDEMO_WORKSPACE_CONTEXT_S");
+
+    // Pre-load state for long TABL name must already hide SE16 button.
+    const preLoadHtml = renderToStaticMarkup(
+      <ObjectDefinitionView
+        client={stubClient()}
+        onClose={() => {}}
+        onOpenTable={() => {}}
+        target={{ type: "TABL", name: "ZDEMO_WORKSPACE_CONTEXT_S" }}
+        workspaceId="ws-demo"
+      />,
+    );
+    expect(preLoadHtml).not.toContain(">SE16</button>");
+
+    // Loaded card renders components, package, description, without error and without SE16 button.
+    const loadedHtml = renderToStaticMarkup(
+      <ObjectDefinitionView
+        client={stubClient()}
+        initialDetails={structureDetails}
+        onClose={() => {}}
+        onOpenTable={() => {}}
+        target={{ type: "TABL", name: "ZDEMO_WORKSPACE_CONTEXT_S" }}
+        workspaceId="ws-demo"
+      />,
+    );
+    expect(loadedHtml).toContain("ZDEMO_WORKSPACE_CONTEXT_S");
+    expect(loadedHtml).toContain("Demo workspace context structure");
+    expect(loadedHtml).toContain("ZDEMO_PKG");
+    expect(loadedHtml).toContain("WORKSPACE_ID");
+    expect(loadedHtml).toContain("PROFILE_KEY");
+    expect(loadedHtml).not.toContain(">SE16</button>");
+    expect(loadedHtml).not.toContain("Не удалось загрузить определение");
+  });
+
+  it("retries short (<=16 chars) TABL DDIC structure as STRUCTURE on Invalid DDIC error and hides SE16", async () => {
+    const rpcErr = new SapRpcError({
+      message: "Invalid DDIC object name for this type",
+      code: "INVALID_DDIC_KIND",
+      httpStatus: 400,
+      deterministicRejection: true,
+    });
+    expect(shouldRetryTableAsStructure("TABL", rpcErr)).toBe(true);
+    expect(shouldRetryTableAsStructure("STRUCTURE", rpcErr)).toBe(false);
+
+    const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+    const shortStructureDetails = {
+      type: "STRUCTURE",
+      name: "ZST_DEMO_SHORT",
+      description: "Short demo structure",
+      packageName: "ZDEMO_PKG",
+      attributes: [{ label: "Тип", value: "STRUCTURE" }],
+      sections: [
+        {
+          title: "Поля",
+          total: 1,
+          entries: [
+            {
+              name: "ITEM_NO",
+              detail: "POSNR · NUMC(6)",
+              description: "Item number",
+            },
+          ],
+        },
+      ],
+    };
+
+    const client: SapApiClient = {
+      environmentId: "test",
+      getHealth: vi.fn() as unknown as SapApiClient["getHealth"],
+      request: vi.fn(async (method: string, params?: unknown) => {
+        const record = (params ?? {}) as Record<string, unknown>;
+        calls.push({ method, params: record });
+        const object = (record.object ?? {}) as { type?: string };
+        if (object.type === "TABL") {
+          throw rpcErr;
+        }
+        return shortStructureDetails;
+      }) as unknown as SapApiClient["request"],
+      subscribeEvents: () => () => {},
+    };
+
+    const resolved = await fetchObjectDetailsWithStructureFallback({
+      client,
+      workspaceId: "ws-demo",
+      objectType: "TABL",
+      objectName: "ZST_DEMO_SHORT",
+    });
+
+    expect(calls).toEqual([
+      {
+        method: "sap.objectDetails",
+        params: { workspaceId: "ws-demo", object: { type: "TABL", name: "ZST_DEMO_SHORT" } },
+      },
+      {
+        method: "sap.objectDetails",
+        params: { workspaceId: "ws-demo", object: { type: "STRUCTURE", name: "ZST_DEMO_SHORT" } },
+      },
+    ]);
+    expect(resolved.resolvedAsStructure).toBe(true);
+    expect(resolved.details.type).toBe("STRUCTURE");
+    expect(resolved.details.sections[0]?.entries).toHaveLength(1);
+
+    const structureHtml = renderToStaticMarkup(
+      <ObjectDefinitionView
+        client={stubClient()}
+        initialDetails={shortStructureDetails}
+        onClose={() => {}}
+        onOpenTable={() => {}}
+        target={{ type: "TABL", name: "ZST_DEMO_SHORT" }}
+        workspaceId="ws-demo"
+      />,
+    );
+    expect(structureHtml).toContain("ZST_DEMO_SHORT");
+    expect(structureHtml).toContain("ITEM_NO");
+    expect(structureHtml).not.toContain(">SE16</button>");
+
+    // Transparent table still shows SE16 button.
+    const transparentHtml = renderToStaticMarkup(
+      <ObjectDefinitionView
+        client={stubClient()}
+        initialDetails={{
+          type: "TABL",
+          name: "ZDEMO_ORDER_HDR",
+          description: "Demo order header table",
+          attributes: [{ label: "Тип", value: "TABL" }],
+          sections: [
+            {
+              title: "Поля",
+              total: 1,
+              entries: [{ name: "ORDER_ID", detail: "CHAR(10)", description: "Order ID" }],
+            },
+          ],
+        }}
+        onClose={() => {}}
+        onOpenTable={() => {}}
+        target={{ type: "TABL", name: "ZDEMO_ORDER_HDR" }}
+        workspaceId="ws-demo"
+      />,
+    );
+    expect(transparentHtml).toContain(">SE16</button>");
   });
 });

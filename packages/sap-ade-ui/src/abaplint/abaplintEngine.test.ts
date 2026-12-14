@@ -1,3 +1,7 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Unit test reads sibling abaplintClient.ts source from disk to verify prebuilt worker URL wiring.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { SapApiClient } from "../core/sapApiClient";
 import { createAbaplintClient } from "./abaplintClient";
@@ -333,5 +337,161 @@ ENDCLASS.`;
     expect(request).toHaveBeenCalledTimes(1);
 
     client.dispose();
+  });
+
+  it("loads prebuilt abaplintWorker.bundle.mjs with preserved class names and handles syncFiles/resolveDefinition/getOutline/getHoverInfo", async () => {
+    const scope = globalThis as unknown as {
+      onmessage?: ((event: { data: unknown }) => void) | null | undefined;
+      postMessage?: ((message: unknown) => void) | undefined;
+    };
+    const prevOnMessage = scope.onmessage;
+    const prevPostMessage = scope.postMessage;
+    const posted: Array<Record<string, unknown>> = [];
+
+    scope.onmessage = null;
+    scope.postMessage = (message: unknown) => {
+      posted.push(message as Record<string, unknown>);
+    };
+
+    try {
+      const bundleUrl = `${new URL("./abaplintWorker.bundle.mjs", import.meta.url).href}?test=worker-bundle-check`;
+      await import(/* @vite-ignore */ bundleUrl);
+      expect(typeof scope.onmessage).toBe("function");
+
+      const send = (request: Record<string, unknown>) => {
+        const before = posted.length;
+        scope.onmessage?.({ data: request });
+        expect(posted.length).toBe(before + 1);
+        return posted[posted.length - 1]!;
+      };
+
+      const syncRes = send({
+        id: 1,
+        type: "syncFiles",
+        files: [
+          {
+            filename: "zcl_order_validator.clas.abap",
+            content: VALIDATOR_CLASS,
+            relativePath: "src/zcl_order_validator.clas.abap",
+          },
+          {
+            filename: "zcl_order_processor.clas.abap",
+            content: PROCESSOR_CLASS,
+            relativePath: "src/zcl_order_processor.clas.abap",
+          },
+        ],
+      });
+      expect(syncRes.ok).toBe(true);
+      expect(syncRes.result).toEqual({
+        added: 2,
+        updated: 0,
+        removed: 0,
+        unchanged: 0,
+        totalFiles: 2,
+      });
+
+      const defRes = send({
+        id: 2,
+        type: "resolveDefinition",
+        request: {
+          filename: "zcl_order_processor.clas.abap",
+          line: 15,
+          col: 23,
+          symbol: "lo_val->check_items",
+        },
+      });
+      expect(defRes.ok).toBe(true);
+      expect((defRes.result as { found: boolean; location?: { line: number } }).found).toBe(true);
+      expect((defRes.result as { location?: { line: number } }).location?.line).toBe(8);
+
+      const outlineRes = send({
+        id: 3,
+        type: "getOutline",
+        filename: "zcl_order_processor.clas.abap",
+      });
+      expect(outlineRes.ok).toBe(true);
+      expect(Array.isArray(outlineRes.result)).toBe(true);
+      expect((outlineRes.result as Array<{ name: string }>)[0]?.name.toUpperCase()).toBe(
+        "ZCL_ORDER_PROCESSOR",
+      );
+
+      const hoverRes = send({
+        id: 4,
+        type: "getHoverInfo",
+        request: {
+          filename: "zcl_order_processor.clas.abap",
+          line: 15,
+          col: 23,
+        },
+      });
+      expect(hoverRes.ok).toBe(true);
+      expect((hoverRes.result as { found: boolean; symbol?: string }).found).toBe(true);
+      expect((hoverRes.result as { symbol?: string }).symbol?.toUpperCase()).toBe("CHECK_ITEMS");
+    } finally {
+      scope.onmessage = prevOnMessage;
+      scope.postMessage = prevPostMessage;
+    }
+  });
+
+  it("imports prebuilt worker asset in abaplintClient and handles worker.onerror cleanly with inline fallback", async () => {
+    const clientSourcePath = NodePath.join(
+      NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
+      "abaplintClient.ts",
+    );
+    const clientSource = NodeFS.readFileSync(clientSourcePath, "utf8");
+    expect(clientSource).toContain("./abaplintWorker.bundle.mjs?url");
+    expect(clientSource).not.toContain('new URL("./abaplintWorker.ts"');
+
+    const globalScope = globalThis as unknown as { Worker?: typeof Worker | undefined };
+    const previousWorker = globalScope.Worker;
+    const preventDefault = vi.fn();
+
+    class FailingMockWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      onerror: ((event?: ErrorEvent) => void) | null = null;
+      postMessage(): void {
+        this.onerror?.({ preventDefault } as unknown as ErrorEvent);
+      }
+      terminate(): void {}
+    }
+
+    globalScope.Worker = FailingMockWorker as unknown as typeof Worker;
+    try {
+      const client = createAbaplintClient({ useInlineEngine: false });
+      await expect(
+        client.syncFiles([
+          {
+            filename: "zcl_order_validator.clas.abap",
+            content: VALIDATOR_CLASS,
+          },
+        ]),
+      ).rejects.toThrow("abaplint worker crashed");
+      expect(preventDefault).toHaveBeenCalledTimes(1);
+
+      // After worker failure, client falls back cleanly to inline engine without uncaught errors.
+      const fallbackSync = await client.syncFiles([
+        {
+          filename: "zcl_order_validator.clas.abap",
+          content: VALIDATOR_CLASS,
+        },
+        {
+          filename: "zcl_order_processor.clas.abap",
+          content: PROCESSOR_CLASS,
+        },
+      ]);
+      expect(fallbackSync.totalFiles).toBe(2);
+
+      const fallbackDef = await client.resolveDefinition({
+        filename: "zcl_order_processor.clas.abap",
+        line: 15,
+        col: 23,
+        symbol: "lo_val->check_items",
+      });
+      expect(fallbackDef.found).toBe(true);
+      expect(fallbackDef.location?.objectName).toBe("ZCL_ORDER_VALIDATOR");
+      client.dispose();
+    } finally {
+      globalScope.Worker = previousWorker;
+    }
   });
 });

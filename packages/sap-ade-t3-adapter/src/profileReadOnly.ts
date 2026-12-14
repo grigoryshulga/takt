@@ -639,7 +639,7 @@ export async function executeReadOnlyProfileRpc(
           ],
         };
       }
-      if (type === "TABL" || type === "VIEW" || type === "STRU") {
+      if (type === "TABL" || type === "VIEW" || type === "STRU" || type === "STRUCTURE") {
         const def = await callTool("sap_table_definition", { name });
         const fields = isPlainRecord(def) && Array.isArray(def.fields) ? def.fields : [];
         return {
@@ -647,6 +647,9 @@ export async function executeReadOnlyProfileRpc(
           name,
           ...(isPlainRecord(def) && typeof def.description === "string"
             ? { description: def.description }
+            : {}),
+          ...(isPlainRecord(def) && typeof def.packageName === "string"
+            ? { packageName: def.packageName }
             : {}),
           attributes: [],
           sections: [
