@@ -5,6 +5,7 @@ import {
   loadDiffSnapshotPayload,
   loadVerifiedProfiles,
   matchSapProfileQuery,
+  normalizeAbapIncludeName,
   normalizeInspectorDocument,
   normalizeTableDocument,
   useSapStore,
@@ -146,6 +147,10 @@ function parseTypeAndName(rest: string): { readonly type: string; readonly name:
   const rawName = safeDecode(rest.slice(slashIdx + 1))?.trim();
   if (!rawType || !OBJECT_TYPE_RE.test(rawType)) return null;
   if (!rawName || hasPathTraversal(rawName)) return null;
+  const normalizedInclude = normalizeAbapIncludeName(rawName);
+  if (normalizedInclude) {
+    return { type: normalizedInclude.type, name: normalizedInclude.name };
+  }
   return { type: rawType, name: rawName };
 }
 
@@ -202,7 +207,21 @@ export function parseSapUri(href: string): SapParsedLink | null {
   ) {
     return null;
   }
-  const profile = profileParam && profileParam.length > 0 ? profileParam : undefined;
+  const rawEnvParam = params.get("env");
+  const envParam = rawEnvParam !== null ? rawEnvParam.trim() : undefined;
+  if (
+    envParam !== undefined &&
+    envParam.length > 0 &&
+    (CONTROL_CHAR_RE.test(envParam) || hasPathTraversal(envParam))
+  ) {
+    return null;
+  }
+  const profile =
+    profileParam && profileParam.length > 0
+      ? profileParam
+      : envParam && envParam.length > 0
+        ? envParam
+        : undefined;
 
   switch (host) {
     case "object": {
@@ -242,12 +261,30 @@ export function parseSapUri(href: string): SapParsedLink | null {
       };
     }
     case "diff": {
-      const id = safeDecode(rest)?.trim();
-      if (!id || hasPathTraversal(id)) return null;
+      const rawId = safeDecode(rest)?.trim();
+      if (!rawId || hasPathTraversal(rawId)) return null;
       const rawKind = params.get("kind")?.trim().toLowerCase();
       if (rawKind && !VALID_DIFF_KINDS.has(rawKind as SapDiffLinkKind)) return null;
-      const objectType = params.get("type")?.trim().toUpperCase() || undefined;
-      const objectName = params.get("name")?.trim() || undefined;
+      let objectType = params.get("type")?.trim().toUpperCase() || undefined;
+      let objectName = params.get("name")?.trim() || undefined;
+      let id = rawId;
+      if (objectName) {
+        const normalizedName = normalizeAbapIncludeName(objectName);
+        if (normalizedName) {
+          objectType = normalizedName.type;
+          objectName = normalizedName.name;
+        }
+      }
+      if (rawKind === "object") {
+        const normalizedId = normalizeAbapIncludeName(rawId);
+        if (normalizedId) {
+          id = normalizedId.name;
+          if (!objectName) {
+            objectType = normalizedId.type;
+            objectName = normalizedId.name;
+          }
+        }
+      }
       return {
         kind: "diff",
         id,
@@ -286,6 +323,15 @@ export function parseSapUri(href: string): SapParsedLink | null {
       }
       const objectName = safeDecode(rest)?.trim();
       if (!objectName || hasPathTraversal(objectName)) return null;
+      const normalizedInclude = normalizeAbapIncludeName(objectName);
+      if (normalizedInclude) {
+        return {
+          kind: "where-used",
+          objectType: normalizedInclude.type,
+          objectName: normalizedInclude.name,
+          ...(profile ? { profile } : {}),
+        };
+      }
       return { kind: "where-used", objectName, ...(profile ? { profile } : {}) };
     }
     case "unit": {

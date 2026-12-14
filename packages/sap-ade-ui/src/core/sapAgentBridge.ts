@@ -13,6 +13,7 @@ import type { SapDiffCommentDraft } from "../diff/diffComments";
 import { formatSapDiffCommentsMarkdown } from "../diff/diffComments";
 import type { SapLaneNavigation } from "./laneContracts";
 import {
+  normalizeAbapObjectTarget,
   objectTypeCode,
   type AbapUnitTest,
   type BranchOverlapOwnerMetadata,
@@ -314,9 +315,8 @@ function envTag(env: SapLandscapeEnv | undefined): string {
 }
 
 function formatCollisionLine(collision: Collision): string {
-  const code = objectTypeCode(collision.objectType);
-  const name = collision.objectName.trim();
-  const objectLink = `[${code} ${name}](${formatSapObjectUri(code, name)})`;
+  const target = normalizeAbapObjectTarget(collision.objectType, collision.objectName);
+  const objectLink = `[${target.type} ${target.name}](${formatSapObjectUri(target.type, target.name)})`;
   const methods = collision.methods?.filter(Boolean).join(", ");
   const branch = collision.siblingBranch?.trim() || collision.siblingName.trim();
   const parts = [objectLink];
@@ -349,13 +349,12 @@ export function formatAtcFindingsChatMessage(input: {
 }): string {
   const trkorr = primaryTrkorr(input.trkorr);
   const pkg = input.packageName?.trim().toUpperCase() ?? "";
-  const code = objectTypeCode(input.objectType);
-  const name = input.objectName.trim();
+  const target = normalizeAbapObjectTarget(input.objectType, input.objectName);
   const scopeLabel = trkorr
     ? `[CTS ${trkorr}](${formatSapTransportUri(trkorr)})`
-    : pkg && !name
+    : pkg && !target.name
       ? `[DEVC ${pkg}](${formatSapObjectUri("DEVC", pkg)})`
-      : `[${code} ${name}](${formatSapObjectUri(code, name)})`;
+      : `[${target.type} ${target.name}](${formatSapObjectUri(target.type, target.name)})`;
   const variantSuffix = input.variant?.trim() ? ` (вариант ${input.variant.trim()})` : "";
   if (input.findings.length === 0) {
     return `${envTag(input.environment)}ATC ${scopeLabel}${variantSuffix}: замечаний нет.`;

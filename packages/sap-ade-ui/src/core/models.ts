@@ -1450,6 +1450,58 @@ export function objectTypeCode(type: string): string {
   return objectTypeAliases.get(value)?.code ?? value;
 }
 
+const ABAP_CLASS_POOL_INCLUDE_RE =
+  /^([A-Z0-9_/]+?)(=+)(CP|CCAU|CCDEF|CCIMP|CCMAC|CI|CO|CU|CL|CS|CT|CM[0-9A-Z]{3}|E|\d{1,5})$/i;
+const ABAP_INTERFACE_POOL_INCLUDE_RE = /^([A-Z0-9_/]+?)(=+)(IP|IU)$/i;
+
+export interface NormalizedAbapObjectTarget {
+  readonly type: string;
+  readonly name: string;
+  readonly normalized: boolean;
+}
+
+export function normalizeAbapIncludeName(
+  rawName: string,
+): { readonly type: "CLAS" | "INTF"; readonly name: string } | null {
+  const trimmed = rawName.trim();
+  if (!trimmed || !trimmed.includes("=")) return null;
+
+  const classMatch = ABAP_CLASS_POOL_INCLUDE_RE.exec(trimmed);
+  if (classMatch?.[1]) {
+    const base = classMatch[1];
+    if (!base.endsWith("/") && /[A-Z0-9]/i.test(base)) {
+      return { type: "CLAS", name: base.toUpperCase() };
+    }
+  }
+
+  const intfMatch = ABAP_INTERFACE_POOL_INCLUDE_RE.exec(trimmed);
+  if (intfMatch?.[1]) {
+    const base = intfMatch[1];
+    if (!base.endsWith("/") && /[A-Z0-9]/i.test(base)) {
+      return { type: "INTF", name: base.toUpperCase() };
+    }
+  }
+
+  return null;
+}
+
+export function normalizeAbapObjectTarget(type: string, name: string): NormalizedAbapObjectTarget {
+  const trimmedName = name.trim();
+  const normalizedInclude = normalizeAbapIncludeName(trimmedName);
+  if (normalizedInclude) {
+    return {
+      type: normalizedInclude.type,
+      name: normalizedInclude.name,
+      normalized: true,
+    };
+  }
+  return {
+    type: objectTypeCode(type),
+    name: trimmedName,
+    normalized: false,
+  };
+}
+
 export function objectTypeInfo(type: string): ObjectTypeInfo | undefined {
   return objectTypeAliases.get(type.trim().toUpperCase());
 }

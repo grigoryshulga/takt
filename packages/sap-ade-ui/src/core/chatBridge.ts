@@ -1,4 +1,4 @@
-import { assertionPair, objectTypeCode, type AbapUnitTest } from "./models";
+import { assertionPair, normalizeAbapObjectTarget, type AbapUnitTest } from "./models";
 import type { ReconciliationSummary } from "../worktree/reconciliationModel";
 
 export const AUTO_NOTIFY_CHAT_STORAGE_KEY = "sap-ade:auto-notify-chat";
@@ -22,8 +22,8 @@ export function writeAutoNotifyChatPreference(enabled: boolean): void {
 }
 
 export function formatSapObjectUri(type: string, name: string): string {
-  const code = objectTypeCode(type);
-  return `sap://object/${encodeURIComponent(code)}/${encodeURIComponent(name.trim())}`;
+  const target = normalizeAbapObjectTarget(type, name);
+  return `sap://object/${encodeURIComponent(target.type)}/${encodeURIComponent(target.name)}`;
 }
 
 export function formatSapTransportUri(trkorr: string): string {
@@ -40,8 +40,8 @@ export function formatSapDiffUri(
 }
 
 export function formatSapUnitUri(type: string, name: string): string {
-  const code = objectTypeCode(type);
-  return `sap://unit/${encodeURIComponent(code)}/${encodeURIComponent(name.trim())}`;
+  const target = normalizeAbapObjectTarget(type, name);
+  return `sap://unit/${encodeURIComponent(target.type)}/${encodeURIComponent(target.name)}`;
 }
 
 export type ApprovalChatStatus =
@@ -80,8 +80,10 @@ export function formatApprovalChatMessage(input: ApprovalChatMessageInput): stri
   const targetType = input.target?.type?.trim();
   const targetName = input.target?.name?.trim();
   if (targetType && targetName) {
-    const code = objectTypeCode(targetType);
-    parts.push(`[${code} ${targetName}](${formatSapObjectUri(code, targetName)})`);
+    const normalized = normalizeAbapObjectTarget(targetType, targetName);
+    parts.push(
+      `[${normalized.type} ${normalized.name}](${formatSapObjectUri(normalized.type, normalized.name)})`,
+    );
   } else if (input.title?.trim()) {
     const cleanTitle = input.title.trim();
     if (input.proposalId?.trim()) {
@@ -126,7 +128,10 @@ export function formatReconciliationChatMessage(
     const [rawType, ...rest] = summary.targetLabel.trim().split(/\s+/);
     const rawName = rest.join(" ");
     if (rawType && rawName) {
-      headerParts.push(`[${rawType} ${rawName}](${formatSapObjectUri(rawType, rawName)})`);
+      const normalized = normalizeAbapObjectTarget(rawType, rawName);
+      headerParts.push(
+        `[${normalized.type} ${normalized.name}](${formatSapObjectUri(normalized.type, normalized.name)})`,
+      );
     } else {
       headerParts.push(summary.targetLabel);
     }
@@ -222,8 +227,8 @@ export function formatFailedUnitTestsChatMessage(
   objectName: string,
   failedTests: readonly AbapUnitTest[],
 ): string {
-  const code = objectTypeCode(objectType);
-  const unitLink = `[ABAP Unit ${code} ${objectName}](${formatSapUnitUri(code, objectName)})`;
+  const target = normalizeAbapObjectTarget(objectType, objectName);
+  const unitLink = `[ABAP Unit ${target.type} ${target.name}](${formatSapUnitUri(target.type, target.name)})`;
   if (failedTests.length === 0) {
     return `${unitLink}: упавших тестов нет.`;
   }

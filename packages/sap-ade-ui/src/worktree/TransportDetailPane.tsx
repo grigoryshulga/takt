@@ -12,7 +12,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatAtcErrorMessage, openAtcView, requestAtcCheck } from "../atc/atcModel";
 import type { SapLaneNavigation } from "../core/laneContracts";
-import { objectTypeCode, type Workspace } from "../core/models";
+import { normalizeAbapObjectTarget, objectTypeCode, type Workspace } from "../core/models";
 import { dispatchSapAgentActionViaNav, normalizeSapLandscapeEnv } from "../core/sapAgentBridge";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import type {
@@ -151,11 +151,13 @@ export function buildObjectSapUri(
 ): string {
   const explicit = obj.sapUri.trim();
   if (explicit.startsWith("sap://")) return explicit;
-  const code = objectTypeCode(obj.objectType || "CLAS");
-  const name = obj.objectName.trim().toUpperCase();
-  if (code === "TABL") return `sap://table/${name}`;
-  if (code === "FUNC") return `sap://fm/${name}`;
-  return `sap://object/${code}/${name}`;
+  const target = normalizeAbapObjectTarget(
+    obj.objectType || "CLAS",
+    obj.objectName.trim().toUpperCase(),
+  );
+  if (target.type === "TABL") return `sap://table/${target.name}`;
+  if (target.type === "FUNC") return `sap://fm/${target.name}`;
+  return `sap://object/${target.type}/${target.name}`;
 }
 
 function resolveDefaultExpandedTasks(

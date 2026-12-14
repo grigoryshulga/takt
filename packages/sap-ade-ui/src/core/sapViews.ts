@@ -1,5 +1,7 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- SAP ADE UI shows wall-clock times in the browser renderer, outside the Effect runtime.
 import {
+  normalizeAbapIncludeName,
+  normalizeAbapObjectTarget,
   normalizeInspectorDocument,
   normalizeTableDocument,
   normalizeUnitObjectType,
@@ -297,8 +299,12 @@ export function describeInspectorView(
 
   switch (doc.viewKind) {
     case "class": {
-      const objectType = objectTypeCode(doc.objectType || "CLAS");
-      const objectName = (doc.objectName ?? "").trim().toUpperCase();
+      const normalized = normalizeAbapObjectTarget(
+        doc.objectType || "CLAS",
+        (doc.objectName ?? "").trim().toUpperCase(),
+      );
+      const objectType = normalized.type;
+      const objectName = normalized.name;
       if (!OBJECT_TYPE_RE.test(objectType) || !isSafeObjectName(objectName)) return null;
       return {
         kind: "class",
@@ -310,8 +316,14 @@ export function describeInspectorView(
       };
     }
     case "whereUsed": {
-      const rawType = doc.objectType?.trim() ? objectTypeCode(doc.objectType) : "ANY";
-      const objectName = (doc.objectName ?? "").trim().toUpperCase();
+      const rawObjectName = (doc.objectName ?? "").trim().toUpperCase();
+      const normalizedInclude = normalizeAbapIncludeName(rawObjectName);
+      const rawType = normalizedInclude
+        ? normalizedInclude.type
+        : doc.objectType?.trim()
+          ? objectTypeCode(doc.objectType)
+          : "ANY";
+      const objectName = normalizedInclude ? normalizedInclude.name : rawObjectName;
       if ((rawType !== "ANY" && !OBJECT_TYPE_RE.test(rawType)) || !isSafeObjectName(objectName)) {
         return null;
       }
@@ -337,8 +349,12 @@ export function describeInspectorView(
       };
     }
     case "unit": {
-      const objectType = objectTypeCode(doc.objectType || "CLAS");
-      const objectName = (doc.objectName ?? "").trim().toUpperCase();
+      const normalized = normalizeAbapObjectTarget(
+        doc.objectType || "CLAS",
+        (doc.objectName ?? "").trim().toUpperCase(),
+      );
+      const objectType = normalized.type;
+      const objectName = normalized.name;
       if (!OBJECT_TYPE_RE.test(objectType) || !isSafeObjectName(objectName)) return null;
       return {
         kind: "unit",
@@ -371,8 +387,12 @@ export function describeHistoryView(
   target: { readonly type: string; readonly name: string },
   rawProfileId?: string | null | undefined,
 ): SapHistoryViewDescriptor | null {
-  const objectType = objectTypeCode(target.type || "CLAS");
-  const objectName = target.name.trim().toUpperCase();
+  const normalized = normalizeAbapObjectTarget(
+    target.type || "CLAS",
+    target.name.trim().toUpperCase(),
+  );
+  const objectType = normalized.type;
+  const objectName = normalized.name;
   if (!OBJECT_TYPE_RE.test(objectType) || !isSafeObjectName(objectName)) return null;
   const profileId = cleanProfileId(rawProfileId);
   const suffix = profileSuffix(profileId);
@@ -484,17 +504,25 @@ export function describeAtcView(input: SapAtcOpenTarget): SapAtcViewDescriptor |
     };
   }
 
-  const objectType = rawType ?? "CLAS";
-  if (!OBJECT_TYPE_RE.test(objectType) || !objectName || !isSafeObjectName(objectName)) {
+  const normalizedObject = objectName
+    ? normalizeAbapObjectTarget(rawType ?? "CLAS", objectName)
+    : null;
+  const resolvedObjectType = normalizedObject?.type ?? rawType ?? "CLAS";
+  const resolvedObjectName = normalizedObject?.name;
+  if (
+    !OBJECT_TYPE_RE.test(resolvedObjectType) ||
+    !resolvedObjectName ||
+    !isSafeObjectName(resolvedObjectName)
+  ) {
     return null;
   }
   return {
     kind: "atc",
-    viewKey: `atc:${objectType}:${objectName}${suffix}`,
-    title: `ATC: ${objectName}`,
+    viewKey: `atc:${resolvedObjectType}:${resolvedObjectName}${suffix}`,
+    title: `ATC: ${resolvedObjectName}`,
     scopeKind: "object",
-    objectType,
-    objectName,
+    objectType: resolvedObjectType,
+    objectName: resolvedObjectName,
     ...(variant ? { variant } : {}),
     ...(profileId ? { profileId } : {}),
   };

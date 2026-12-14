@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import {
   formatSapLandscapeError,
+  normalizeAbapObjectTarget,
   objectTypeCode,
   snippetLines,
   whereUsedEntries,
@@ -294,9 +295,13 @@ function WhereUsedBody({
     setBusy(true);
     setActionError("");
     try {
+      const normalized = normalizeAbapObjectTarget(
+        entry.objectType || (entry.include ? "INCL" : ""),
+        targetName,
+      );
       const object = {
-        type: objectTypeCode(entry.objectType || (entry.include ? "INCL" : "")),
-        name: targetName,
+        type: normalized.type,
+        name: normalized.name,
       };
       if (!document.viewId && targetLine !== undefined) {
         try {

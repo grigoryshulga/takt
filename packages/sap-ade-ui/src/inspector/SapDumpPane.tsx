@@ -12,7 +12,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatSapObjectUri } from "../core/chatBridge";
 import type { SapLaneNavigation } from "../core/laneContracts";
-import { objectTypeCode, type TargetProfile } from "../core/models";
+import { normalizeAbapObjectTarget, objectTypeCode, type TargetProfile } from "../core/models";
 import {
   dispatchSapAgentActionViaNav,
   normalizeSapLandscapeEnv,
@@ -62,16 +62,22 @@ export function resolveDumpFrameTarget(
   frame: Pick<SapDumpStackFrame, "objectType" | "objectName" | "include" | "program">,
 ): { readonly type: string; readonly name: string } | null {
   if (frame.objectType?.trim() && frame.objectName?.trim()) {
+    const normalized = normalizeAbapObjectTarget(
+      frame.objectType,
+      frame.objectName.trim().toUpperCase(),
+    );
     return {
-      type: objectTypeCode(frame.objectType),
-      name: frame.objectName.trim().toUpperCase(),
+      type: normalized.type,
+      name: normalized.name,
     };
   }
   if (frame.include?.trim()) {
-    return { type: "INCL", name: frame.include.trim().toUpperCase() };
+    const normalized = normalizeAbapObjectTarget("INCL", frame.include.trim().toUpperCase());
+    return { type: normalized.type, name: normalized.name };
   }
   if (frame.program?.trim()) {
-    return { type: "PROG", name: frame.program.trim().toUpperCase() };
+    const normalized = normalizeAbapObjectTarget("PROG", frame.program.trim().toUpperCase());
+    return { type: normalized.type, name: normalized.name };
   }
   return null;
 }
