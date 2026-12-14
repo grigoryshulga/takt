@@ -33,6 +33,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ExternalLinkIcon,
+  PanelRightOpenIcon,
   TagIcon,
   UserPlusIcon,
   UsersIcon,
@@ -44,8 +45,9 @@ import { flushSync } from "react-dom";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { preloadPullRequestDetailPanel } from "~/components/chat/rightPanelSurfacePreload";
 import { m } from "~/i18n/messages";
+import { openSapTransportIssue } from "~/sapAde/sapTransportIssueLink";
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
-import { useProjects } from "~/state/entities";
+import { useProjects, useThreadShell } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -82,6 +84,7 @@ import {
 } from "../pullRequest/pullRequestPresentation";
 import { IssueCommentComposer } from "./IssueCommentComposer";
 import { IssueDetailGhost } from "./IssueDetailGhost";
+import { parseSapTransportIssueUrl } from "./sapTransportIssueUrl";
 import { IssueThreadLinks } from "./IssueThreadLinks";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 import { ReactionBar } from "../pullRequest/PullRequestReactions";
@@ -468,6 +471,7 @@ export function IssueDetailPanel({
   const cwd =
     projects.find((p) => p.environmentId === environmentId && p.id === reference.projectId)
       ?.workspaceRoot ?? "";
+  const threadShell = useThreadShell(threadRef);
 
   const loadComments = useAtomCommand(issueEnvironment.comments, { reportFailure: false });
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
@@ -534,6 +538,7 @@ export function IssueDetailPanel({
   const otherStates = access.states;
   const tracker = issueTrackerPresentation(detail.tracker);
   const currentState = issueStatePresentation(detail.state);
+  const sapTransportIssue = parseSapTransportIssueUrl(detail.url);
 
   const host = reference.host === undefined ? {} : { host: reference.host };
   const openEventSource = (source: IssueEventReference) => {
@@ -692,18 +697,39 @@ export function IssueDetailPanel({
             <span className="min-w-0 truncate font-medium text-muted-foreground">
               {detail.scope}
             </span>
-            <InlineButton
-              className={cn("shrink-0 font-medium", currentState.toneClassName)}
-              aria-label={gt`Open ${{ issue: detail.displayKey }} on ${{ provider: tracker.providerName }}`}
-              render={<a href={detail.url} target="_blank" rel="noopener noreferrer" />}
-              onClick={(event) => {
-                event.preventDefault();
-                void openLink(detail.url, { event }).catch(console.error);
-              }}
-            >
-              {detail.displayKey}
-              <ExternalLinkIcon aria-hidden className="size-2.5" />
-            </InlineButton>
+            {sapTransportIssue === null ? (
+              <InlineButton
+                className={cn("shrink-0 font-medium", currentState.toneClassName)}
+                aria-label={gt`Open ${{ issue: detail.displayKey }} on ${{ provider: tracker.providerName }}`}
+                render={<a href={detail.url} target="_blank" rel="noopener noreferrer" />}
+                onClick={(event) => {
+                  event.preventDefault();
+                  void openLink(detail.url, { event }).catch(console.error);
+                }}
+              >
+                {detail.displayKey}
+                <ExternalLinkIcon aria-hidden className="size-2.5" />
+              </InlineButton>
+            ) : threadRef === null ? (
+              <span className={cn("shrink-0 font-medium", currentState.toneClassName)}>
+                {detail.displayKey}
+              </span>
+            ) : (
+              <InlineButton
+                aria-label={gt`Open transport request ${{ key: detail.displayKey }}`}
+                onClick={() => {
+                  openSapTransportIssue({
+                    trkorr: sapTransportIssue.trkorr,
+                    environmentId,
+                    threadRef,
+                    cwd: threadShell?.worktreePath ?? cwd,
+                  });
+                }}
+              >
+                {detail.displayKey}
+                <PanelRightOpenIcon aria-hidden className="size-2.5" />
+              </InlineButton>
+            )}
             <span className="flex-1" />
             {stateControl}
             <IssueThreadLinks

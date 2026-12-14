@@ -14,12 +14,14 @@ import {
   PullRequestMetaLine,
 } from "../pullRequest/pullRequestPresentation";
 import { IssueStateGlyph, issueTrackerPresentation } from "./issuePresentation";
+import { parseSapTransportIssueUrl } from "./sapTransportIssueUrl";
 
 /** The issue panel while its detail loads, showing what the list row already knows. */
 export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
   const gt = useGT();
   const messages = useMessages();
   const tracker = seed ? issueTrackerPresentation(seed.tracker) : null;
+  const syntheticTrackerUrl = parseSapTransportIssueUrl(seed?.url) !== null;
   return (
     <div
       role="status"
@@ -40,14 +42,16 @@ export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
               <tracker.Icon aria-hidden className="mr-1 inline size-3 align-[-2px]" />
               {seed.scope}
             </span>
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={gt`Open on ${{ provider: tracker.providerName }}`}
-              render={<a href={seed.url} target="_blank" rel="noopener noreferrer" />}
-            >
-              <ExternalLinkIcon aria-hidden className="size-3.5" />
-            </Button>
+            {syntheticTrackerUrl ? null : (
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={gt`Open on ${{ provider: tracker.providerName }}`}
+                render={<a href={seed.url} target="_blank" rel="noopener noreferrer" />}
+              >
+                <ExternalLinkIcon aria-hidden className="size-3.5" />
+              </Button>
+            )}
           </PullRequestDetailTitleRow>
           {/* Leaves room for the edit button, so the title wraps the same once loaded. */}
           <h2 className="pr-7 text-base font-semibold leading-snug">{seed.title}</h2>

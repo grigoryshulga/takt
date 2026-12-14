@@ -9440,6 +9440,48 @@
     },
     " neu, um die Einstellungen zu ändern."
   ],
+  "87a3348166130447": [["names"], " von ", ["server"], " speichern?"],
+  "ef2f7c9e97179446": [["server"], " erlauben, ", ["tool"], " auszuführen?"],
+  "f068d785016c5b55": ["Diese Nachricht von ", ["server"], " senden?"],
+  "bdbb9f9945e2b8cf": "Vollbild beenden",
+  "dfc9e11501adf0a2": [
+    "Die App ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wurde geschlossen"
+  ],
+  "dff97202cbdaec5b": "App anzeigen",
+  "7989f0baf0758d24": [
+    "Die App ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " benötigt einen neueren ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "-Server in dieser Umgebung. Aktualisiere den Server, um sie zu nutzen."
+  ],
+  "d71d9f0421ae5254": [
+    "Die App ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " hat ihre Seite verlassen und wurde gestoppt"
+  ],
+  "453dc3b2f0e25df0": [
+    "Die App ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kann nicht geladen werden"
+  ],
   "886648d451e3a22e": "Vorschau nur auf dem Desktop",
   "b490eb730750285d": "Öffne Takt in der Desktop-App, um die App-Vorschau zu nutzen.",
   "ea57f4b5a0a6b25f": [
@@ -10354,49 +10396,7 @@
   "e2e660429c930759": "Für Chat-Apps kopieren",
   "7b8a7cd89a22d822": "Als PNG kopieren",
   "392217ef284328ee": ["Thread auf ", ["label"], " lesen"],
-  "ef2f7c9e97179446": [["server"], " erlauben, ", ["tool"], " auszuführen?"],
-  "f068d785016c5b55": ["Diese Nachricht von ", ["server"], " senden?"],
-  "87a3348166130447": [["names"], " von ", ["server"], " speichern?"],
-  "bdbb9f9945e2b8cf": "Vollbild beenden",
   "993cd6be4bbfd191": [["server"], "-App"],
-  "dfc9e11501adf0a2": [
-    "Die App ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " wurde geschlossen"
-  ],
-  "dff97202cbdaec5b": "App anzeigen",
-  "7989f0baf0758d24": [
-    "Die App ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " benötigt einen neueren ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    "-Server in dieser Umgebung. Aktualisiere den Server, um sie zu nutzen."
-  ],
-  "d71d9f0421ae5254": [
-    "Die App ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " hat ihre Seite verlassen und wurde gestoppt"
-  ],
-  "453dc3b2f0e25df0": [
-    "Die App ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " kann nicht geladen werden"
-  ],
   "247271111f0b1553": ["Bei ", ["server"], " anmelden"],
   "6a8ce5846e51d3bd": [["server"], " für Agenten in T3 Code deaktivieren"],
   "44217ed844aab32e": ["Nicht mehr nach der Anmeldung bei ", ["server"], " fragen"],
@@ -13201,6 +13201,7 @@
   "483ba9a20f8226cc": "Dieses Issue konnte nicht geladen werden",
   "49e9fd60a80f16b4": ["Issue-Status, ", ["state"]],
   "03d3f7ee253e43a3": [["issue"], " auf ", ["provider"], " öffnen"],
+  "592804adcd48f5a9": ["Open transport request ", ["key"]],
   "a246ca71ed45239b": "Issue aktualisieren",
   "920a5aff23fb3601": "Dieses Issue konnte nicht aktualisiert werden",
   "3ae8121f7b01bef0": "Issue-Titel",
