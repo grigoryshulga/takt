@@ -189,7 +189,7 @@ jobs:
       - name: Setup CI dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: "--filter @t3tools/monorepo --filter @t3tools/desktop... --filter t3... --filter @t3tools/web... --filter @sap-ade/core... --filter @sap-ade/t3-adapter... --filter @sap-ade/ui..."
+          install-args: "--filter @t3tools/monorepo --filter @t3tools/scripts... --filter @t3tools/desktop... --filter t3... --filter @t3tools/web... --filter @sap-ade/core... --filter @sap-ade/t3-adapter... --filter @sap-ade/ui..."
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
@@ -312,7 +312,7 @@ jobs:
       - name: Setup CI dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: "--filter @t3tools/monorepo --filter @t3tools/desktop... --filter t3... --filter @t3tools/web... --filter @sap-ade/core... --filter @sap-ade/t3-adapter... --filter @sap-ade/ui..."
+          install-args: "--filter @t3tools/monorepo --filter @t3tools/scripts... --filter @t3tools/desktop... --filter t3... --filter @t3tools/web... --filter @sap-ade/core... --filter @sap-ade/t3-adapter... --filter @sap-ade/ui..."
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
