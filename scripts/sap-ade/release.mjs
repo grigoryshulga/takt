@@ -37,7 +37,7 @@ Usage:
 Commands:
   status    Show git tags, unreleased commits, and live GitLab GPR feed manifests.
   prepare   Create release branch, draft docs/sap-ade/releases/<X.Y.Z>.md and update CHANGELOG.md.
-  tag       Verify release notes on sap-ade/main, create annotated tag, push to origin + github.
+  tag       Verify release notes on main, create annotated tag, push to origin + github.
   sync      Pull GitHub Release (Windows + Linux) and publish into GitLab GPR + latest feed + Release.
 
 Options:
@@ -454,7 +454,7 @@ async function runPrepare(config) {
     `  3. Push branch and open a Release MR in GitLab (following the pr template)\n`,
   );
   NodeProcess.stdout.write(
-    `  4. After merge into sap-ade/main, run: node scripts/sap-ade/release.mjs tag --version ${version}\n`,
+    `  4. After merge into main, run: node scripts/sap-ade/release.mjs tag --version ${version}\n`,
   );
 }
 
@@ -465,8 +465,8 @@ async function runTag(config) {
   }
 
   const branch = runGit(["branch", "--show-current"]).stdout.trim();
-  if (branch !== "sap-ade/main" && !config.dryRun) {
-    throw new UsageError(`Releases must be tagged from sap-ade/main (currently on "${branch}").`);
+  if (branch !== "main" && !config.dryRun) {
+    throw new UsageError(`Releases must be tagged from main (currently on "${branch}").`);
   }
 
   const upstream = config.upstream ?? parseUpstreamBaseVersion();
@@ -494,18 +494,18 @@ async function runTag(config) {
   }
 
   if (!config.dryRun) {
-    runGit(["fetch", "origin", "sap-ade/main"], { inherit: true });
+    runGit(["fetch", "origin", "main"], { inherit: true });
     const localSha = runGit(["rev-parse", "HEAD"]).stdout.trim();
-    const remoteSha = runGit(["rev-parse", "origin/sap-ade/main"]).stdout.trim();
+    const remoteSha = runGit(["rev-parse", "origin/main"]).stdout.trim();
     if (localSha !== remoteSha) {
       throw new UsageError(
-        `Local sap-ade/main (${localSha.slice(0, 8)}) differs from origin/sap-ade/main (${remoteSha.slice(0, 8)}). Pull/merge first.`,
+        `Local main (${localSha.slice(0, 8)}) differs from origin/main (${remoteSha.slice(0, 8)}). Pull/merge first.`,
       );
     }
   }
 
   const ok = await confirm(
-    `Create annotated tag ${tag} and push sap-ade/main + ${tag} to origin & github?`,
+    `Create annotated tag ${tag} and push main + ${tag} to origin & github?`,
     config.yes || config.dryRun,
   );
   if (!ok) {
@@ -516,13 +516,13 @@ async function runTag(config) {
   if (config.dryRun) {
     NodeProcess.stdout.write(`[dry-run] git tag -a ${tag} -F ${notesPath}\n`);
     NodeProcess.stdout.write(`[dry-run] git push origin ${tag}\n`);
-    NodeProcess.stdout.write(`[dry-run] git push github sap-ade/main ${tag}\n`);
+    NodeProcess.stdout.write(`[dry-run] git push github main ${tag}\n`);
     return;
   }
 
   runGit(["tag", "-a", tag, "-F", notesPath], { inherit: true });
   runGit(["push", "origin", tag], { inherit: true });
-  runGit(["push", "github", "sap-ade/main", tag], { inherit: true });
+  runGit(["push", "github", "main", tag], { inherit: true });
 
   NodeProcess.stdout.write(`\nTag ${tag} pushed to origin (GitLab CI) and github (Windows CI).\n`);
   NodeProcess.stdout.write(

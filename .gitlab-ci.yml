@@ -4,7 +4,7 @@
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH == "sap-ade/main"
+    - if: $CI_COMMIT_BRANCH == "main"
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
 
 default:
@@ -143,7 +143,7 @@ variables:
           fi
         else
           seeded="false"
-          if git fetch --no-tags --filter=blob:none --depth=1 origin "+refs/heads/sap-ade/main:refs/remotes/origin/sap-ade-seed-base" >/dev/null 2>&1; then
+          if git fetch --no-tags --filter=blob:none --depth=1 origin "+refs/heads/main:refs/remotes/origin/sap-ade-seed-base" >/dev/null 2>&1; then
             base_hash="$( (
               git show refs/remotes/origin/sap-ade-seed-base:pnpm-lock.yaml | sha256sum | sed 's/  -$/  pnpm-lock.yaml/'
               git show refs/remotes/origin/sap-ade-seed-base:pnpm-workspace.yaml | sha256sum | sed 's/  -$/  pnpm-workspace.yaml/'
@@ -158,7 +158,7 @@ variables:
                     curl -fsSL --connect-timeout 5 --max-time 60 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "${seed_base}/${p}" || exit 1
                   done
                 ) | tar -xz -C "${CI_PROJECT_DIR}/.ci-cache"; then
-                  echo "Store seeded from sap-ade/main GPR bundle: ${CI_CACHE_SCOPE} (${base_hash}-${PNPM_VERSION})"
+                  echo "Store seeded from main GPR bundle: ${CI_CACHE_SCOPE} (${base_hash}-${PNPM_VERSION})"
                   seeded="true"
                 fi
               fi
@@ -182,7 +182,7 @@ variables:
 
 # Pure Node gates. No workspace install is required: the scripts only read the
 # sparse checkout (and the base tag for the seam budget).
-# Skipped on sap-ade-v* tags because the tagged commit is already green on sap-ade/main.
+# Skipped on sap-ade-v* tags because the tagged commit is already green on main.
 sap-ade:gates:
   stage: gates
   image: node:22-alpine
@@ -239,7 +239,7 @@ sap-ade:test:
   rules:
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
       when: never
-    - if: $CI_COMMIT_BRANCH == "sap-ade/main"
+    - if: $CI_COMMIT_BRANCH == "main"
       variables:
         S3_CACHE_POLICY: "pull-push"
     - changes:
@@ -348,11 +348,11 @@ sap-ade:e2e:
   stage: test
   needs: []
   rules:
-    # Tag commits are already validated on sap-ade/main; pure release-notes/changelog
+    # Tag commits are already validated on main; pure release-notes/changelog
     # edits (CHANGELOG.md, docs/sap-ade/releases/*) do not trigger browser E2E.
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
       when: never
-    - if: $CI_COMMIT_BRANCH == "sap-ade/main"
+    - if: $CI_COMMIT_BRANCH == "main"
       variables:
         S3_CACHE_POLICY: "pull-push"
       changes:
@@ -508,7 +508,7 @@ sap-ade:package-linux:
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
       when: manual
       allow_failure: true
-    - if: $CI_COMMIT_BRANCH == "sap-ade/main"
+    - if: $CI_COMMIT_BRANCH == "main"
       when: manual
       allow_failure: true
   script:
@@ -608,7 +608,7 @@ sap-ade:publish-gitlab-package:
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
       when: manual
       allow_failure: true
-    - if: $CI_COMMIT_BRANCH == "sap-ade/main"
+    - if: $CI_COMMIT_BRANCH == "main"
       when: manual
       allow_failure: true
   script:
