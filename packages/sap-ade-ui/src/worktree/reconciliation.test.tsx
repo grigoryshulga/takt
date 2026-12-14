@@ -359,6 +359,70 @@ describe("reconciliationModel", () => {
     );
   });
 
+  it("handles sap_update_transport_description header text comparison", () => {
+    const plan: Plan = {
+      id: "plan-tr-rename-1",
+      name: "sap_update_transport_description",
+      state: "unknown",
+      summary: { transport: "DEVK900101", text: "TASK-102 New title" },
+      preview: {
+        transport: "DEVK900101",
+        oldText: "TASK-101 Old title",
+        text: "TASK-102 New title",
+      },
+    };
+
+    const matched = buildReconciliationSummary(plan, {
+      token: "rec-rename-1",
+      reads: [
+        {
+          name: "sap_get_transport",
+          args: { transport: "DEVK900101" },
+          result: {
+            header: {
+              trkorr: "DEVK900101",
+              status: "D",
+              strkorr: "",
+              text: "TASK-102 New title",
+            },
+            objectCount: 2,
+          },
+        },
+      ],
+    });
+    expect(matched.status).toBe("match");
+    expect(matched.items[0]?.fields.find((field) => field.key === "text")).toMatchObject({
+      expected: "TASK-102 New title",
+      actual: "TASK-102 New title",
+      status: "match",
+    });
+
+    const mismatched = buildReconciliationSummary(plan, {
+      token: "rec-rename-2",
+      reads: [
+        {
+          name: "sap_get_transport",
+          args: { transport: "DEVK900101" },
+          result: {
+            header: {
+              trkorr: "DEVK900101",
+              status: "D",
+              strkorr: "",
+              text: "TASK-101 Old title",
+            },
+            objectCount: 2,
+          },
+        },
+      ],
+    });
+    expect(mismatched.status).toBe("mismatch");
+    expect(mismatched.items[0]?.fields.find((field) => field.key === "text")).toMatchObject({
+      expected: "TASK-102 New title",
+      actual: "TASK-101 Old title",
+      status: "mismatch",
+    });
+  });
+
   it("extracts uncertain batch step context for multi-step batch reconciliation", () => {
     const batchPlan: Plan = {
       id: "plan-batch-1",
