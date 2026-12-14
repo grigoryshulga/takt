@@ -11,9 +11,19 @@ import {
   extractAbapTokenAtColumn,
   resolveHybridCodeNavigation,
   type ExtractedAbapToken,
-  type SapCodeNavigationPreview,
 } from "./codeNavigation";
-import type { SapCodeNavigationAnchorRect } from "./SapCodeNavigationTooltip";
+import {
+  buildRichHoverCard,
+  decodeAbapHoverTarget,
+  detectHoverDecodeTarget,
+  findLocalDeclarationFallback,
+  type HoverDecodeCache,
+  type SapRichHoverCard,
+} from "./hoverDecode";
+import type {
+  SapCodeNavigationAnchorRect,
+  SapCodeNavigationTooltipPreview,
+} from "./SapCodeNavigationTooltip";
 import type { SapNavigationEntryInput } from "./navigationHistory";
 
 export const CODE_NAV_HIGHLIGHT_NAME = "sap-code-nav-token";
@@ -49,7 +59,8 @@ export interface PierreCodeHoverTarget {
   readonly side: "additions" | "deletions" | "context";
   readonly lineText: string;
   readonly token: ExtractedAbapToken;
-  readonly preview: SapCodeNavigationPreview;
+  readonly preview: SapCodeNavigationTooltipPreview;
+  readonly richCard?: SapRichHoverCard | undefined;
   readonly anchorRect: SapCodeNavigationAnchorRect;
 }
 
@@ -65,6 +76,8 @@ export interface UsePierreCodeNavigationOptions {
   readonly inDiff?: boolean | undefined;
   readonly originEntry?: SapNavigationEntryInput | undefined;
   readonly highlightLine?: number | undefined;
+  readonly hoverDecodeCache?: HoverDecodeCache | undefined;
+  readonly hoverDebounceMs?: number | undefined;
   readonly containerRef: { readonly current: HTMLElement | null };
   readonly resolveFileForNode: (node: Node | null) => PierreNavigableFileContext | null;
   readonly onJumpToLine?: ((line: number, col?: number | undefined) => void) | undefined;
@@ -322,6 +335,8 @@ export function usePierreCodeNavigation({
   inDiff = false,
   originEntry,
   highlightLine,
+  hoverDecodeCache,
+  hoverDebounceMs = 240,
   containerRef,
   resolveFileForNode,
   onJumpToLine,
@@ -340,6 +355,10 @@ export function usePierreCodeNavigation({
   const lastTargetRef = useRef<PierreCodeHoverTarget | null>(null);
   const hoverKeyRef = useRef("");
   const previewAbortRef = useRef<AbortController | null>(null);
+  const plainHoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const plainHoverAbortRef = useRef<AbortController | null>(null);
+  const plainHoverSeqRef = useRef(0);
+  const plainHoverKeyRef = useRef("");
   const navAbortRef = useRef<AbortController | null>(null);
   const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const modActiveRef = useRef(false);
@@ -360,6 +379,8 @@ export function usePierreCodeNavigation({
     profileId,
     inDiff,
     originEntry,
+    hoverDecodeCache,
+    hoverDebounceMs,
     resolveFileForNode,
     onJumpToLine,
   });
@@ -377,6 +398,8 @@ export function usePierreCodeNavigation({
       profileId,
       inDiff,
       originEntry,
+      hoverDecodeCache,
+      hoverDebounceMs,
       resolveFileForNode,
       onJumpToLine,
     };
@@ -385,6 +408,8 @@ export function usePierreCodeNavigation({
     apiClient,
     enabled,
     files,
+    hoverDebounceMs,
+    hoverDecodeCache,
     inDiff,
     nav,
     onJumpToLine,
@@ -455,13 +480,25 @@ export function usePierreCodeNavigation({
     }
   }, []);
 
+  const cancelPlainHover = useCallback(() => {
+    if (plainHoverTimerRef.current) {
+      clearTimeout(plainHoverTimerRef.current);
+      plainHoverTimerRef.current = null;
+    }
+    plainHoverAbortRef.current?.abort();
+    plainHoverAbortRef.current = null;
+    plainHoverSeqRef.current += 1;
+    plainHoverKeyRef.current = "";
+  }, []);
+
   const clearHover = useCallback(() => {
     previewAbortRef.current?.abort();
     previewAbortRef.current = null;
+    cancelPlainHover();
     hoverKeyRef.current = "";
     setTokenCssHighlight(null);
     setHoverTarget(null);
-  }, []);
+  }, [cancelPlainHover]);
 
   const scrollToLine = useCallback(
     (line: number): boolean => highlightLineInPierreContainer(containerRef.current, line),
@@ -691,6 +728,195 @@ export function usePierreCodeNavigation({
     [ensureFilesSynced],
   );
 
+  const schedulePlainHover = useCallback(
+    (root: ParentNode, event: MouseEvent) => {
+      const current = latestPropsRef.current;
+      if (!current.enabled) return;
+
+      const composedTarget =
+        (typeof event.composedPath === "function" ? event.composedPath()[0] : event.target) ??
+        event.target;
+      const targetEl =
+        composedTarget instanceof Element
+          ? composedTarget
+          : composedTarget instanceof Node
+            ? composedTarget.parentElement
+            : null;
+      const row = targetEl?.closest?.("[data-line]") ?? null;
+      if (!row) {
+        if (plainHoverKeyRef.current || hoverKeyRef.current) clearHover();
+        return;
+      }
+
+      const lineNumber = Number(row.getAttribute("data-line"));
+      if (!Number.isFinite(lineNumber) || lineNumber < 1) {
+        if (plainHoverKeyRef.current || hoverKeyRef.current) clearHover();
+        return;
+      }
+
+      const file = current.resolveFileForNode(root instanceof ShadowRoot ? root.host : row);
+      if (!file) {
+        if (plainHoverKeyRef.current || hoverKeyRef.current) clearHover();
+        return;
+      }
+
+      const side = rowSideOf(row);
+      const codeContainer = findRowCodeContainer(row);
+      const caret = getCaretFromPoint(
+        root instanceof ShadowRoot ? root : document,
+        event.clientX,
+        event.clientY,
+      );
+
+      let lineText = "";
+      let col1Based = 1;
+      if (caret && codeContainer.contains(caret.node)) {
+        const computed = computeOffsetInRow(codeContainer, caret.node, caret.offset);
+        if (computed) {
+          lineText = computed.text;
+          col1Based = computed.col1Based;
+        }
+      }
+      if (!lineText) {
+        const geometric = findColumnByGeometry(codeContainer, event.clientX, event.clientY);
+        if (geometric) {
+          lineText = geometric.text;
+          col1Based = geometric.col1Based;
+        }
+      }
+      if (!lineText) {
+        const fallbackLines = side === "deletions" ? file.deletionLines : file.lines;
+        lineText = fallbackLines?.[lineNumber - 1] ?? codeContainer.textContent ?? "";
+      }
+      if (!lineText) {
+        if (plainHoverKeyRef.current || hoverKeyRef.current) clearHover();
+        return;
+      }
+
+      const decodeTarget = detectHoverDecodeTarget(lineText, col1Based, {
+        objectType: file.objectType,
+        objectName: file.objectName,
+      });
+      const token = decodeTarget ? null : extractAbapTokenAtColumn(lineText, col1Based);
+
+      if (!decodeTarget && !token) {
+        if (plainHoverKeyRef.current || hoverKeyRef.current) clearHover();
+        return;
+      }
+
+      const startCol = decodeTarget ? decodeTarget.startCol : token!.startCol;
+      const endCol = decodeTarget ? decodeTarget.endCol : token!.endCol;
+      const rawToken = decodeTarget ? decodeTarget.rawToken : token!.rawToken;
+      const hoverKey = `plain:${file.filename}:${side}:${lineNumber}:${startCol}:${endCol}`;
+      if (plainHoverKeyRef.current === hoverKey) return;
+
+      cancelPlainHover();
+      plainHoverKeyRef.current = hoverKey;
+      const seq = plainHoverSeqRef.current;
+
+      const range = createRangeForColumns(codeContainer, startCol, endCol);
+      const rect = range?.getBoundingClientRect() ?? targetEl?.getBoundingClientRect();
+      if (!rect) return;
+
+      const anchorRect: SapCodeNavigationAnchorRect = {
+        left: rect.left,
+        top: rect.top,
+        width: rect.width || Math.max(24, rawToken.length * 7.5),
+        height: rect.height || 18,
+      };
+
+      const syntheticToken: ExtractedAbapToken = token ?? {
+        symbol: rawToken,
+        rawToken,
+        startCol,
+        endCol,
+        resolveCol: startCol,
+        kindHint: "identifier",
+        preferDdic: false,
+      };
+
+      plainHoverTimerRef.current = setTimeout(
+        () => {
+          plainHoverTimerRef.current = null;
+          if (plainHoverSeqRef.current !== seq || modActiveRef.current) return;
+          const latest = latestPropsRef.current;
+          if (!latest.enabled) return;
+
+          const controller = new AbortController();
+          plainHoverAbortRef.current = controller;
+
+          const resolveCard = async (): Promise<SapRichHoverCard | null> => {
+            if (decodeTarget) {
+              return decodeAbapHoverTarget({
+                target: decodeTarget,
+                apiClient: latest.apiClient,
+                workspaceId: latest.workspaceId,
+                profileId: latest.profileId,
+                targetEnv: latest.targetEnv,
+                cache: latest.hoverDecodeCache,
+                signal: controller.signal,
+              });
+            }
+
+            if (!token) return null;
+            let hoverInfo = null;
+            try {
+              await ensureFilesSynced(controller.signal);
+              if (controller.signal.aborted) return null;
+              hoverInfo = await latest.abaplintClient.getHoverInfo(
+                { filename: file.filename, line: lineNumber, col: token.resolveCol },
+                { signal: controller.signal, cancelPreviousKey: "plain-hover" },
+              );
+            } catch {
+              // Fall back to local line declaration lookup.
+            }
+            if (controller.signal.aborted) return null;
+            const fallbackLines = side === "deletions" ? file.deletionLines : file.lines;
+            const localFallback = hoverInfo?.found
+              ? null
+              : findLocalDeclarationFallback(fallbackLines, token.symbol);
+            return buildRichHoverCard({
+              hoverInfo,
+              localFallback,
+              canNavigate: Boolean(latest.nav && latest.apiClient && latest.workspaceId),
+            });
+          };
+
+          void resolveCard()
+            .then((card) => {
+              if (
+                !card ||
+                controller.signal.aborted ||
+                plainHoverSeqRef.current !== seq ||
+                modActiveRef.current
+              ) {
+                return;
+              }
+              const basePreview = buildOptimisticNavigationPreview(syntheticToken, {
+                inDiff: latest.inDiff,
+                targetEnv: latest.targetEnv,
+              });
+              setHoverTarget({
+                file,
+                line: lineNumber,
+                side,
+                lineText,
+                token: syntheticToken,
+                preview: { ...basePreview, richCard: card },
+                richCard: card,
+                anchorRect,
+              });
+            })
+            .catch(() => {
+              // Ignore aborted or failed hover lookups.
+            });
+        },
+        Math.max(0, current.hoverDebounceMs),
+      );
+    },
+    [cancelPlainHover, clearHover, ensureFilesSynced],
+  );
+
   const attachRoot = useCallback(
     (root: ParentNode | null) => {
       if (!root || attachedRootsRef.current.has(root)) return;
@@ -702,14 +928,24 @@ export function usePierreCodeNavigation({
         if (!modHeld) {
           // Track hovered token silently so pressing F12 jumps even without holding Cmd/Ctrl.
           inspectPointerEvent(root, mouse, { updateHover: false });
-          if (hoverKeyRef.current) clearHover();
+          if (hoverKeyRef.current) {
+            hoverKeyRef.current = "";
+            setTokenCssHighlight(null);
+            setHoverTarget(null);
+          }
+          schedulePlainHover(root, mouse);
           return;
         }
+        cancelPlainHover();
         const matched = inspectPointerEvent(root, mouse, { updateHover: true });
         if (!matched) clearHover();
       };
 
       const onMouseLeave = () => {
+        clearHover();
+      };
+
+      const onScroll = () => {
         clearHover();
       };
 
@@ -726,16 +962,25 @@ export function usePierreCodeNavigation({
 
       root.addEventListener("mousemove", onMouseMove);
       root.addEventListener("mouseleave", onMouseLeave);
+      root.addEventListener("scroll", onScroll, true);
       root.addEventListener("click", onClick, true);
 
       attachedRootsRef.current.add(root);
       cleanupsRef.current.set(root, () => {
         root.removeEventListener("mousemove", onMouseMove);
         root.removeEventListener("mouseleave", onMouseLeave);
+        root.removeEventListener("scroll", onScroll, true);
         root.removeEventListener("click", onClick, true);
       });
     },
-    [clearHover, inspectPointerEvent, performNavigation, setModifierVisualState],
+    [
+      cancelPlainHover,
+      clearHover,
+      inspectPointerEvent,
+      performNavigation,
+      schedulePlainHover,
+      setModifierVisualState,
+    ],
   );
 
   const attachShadowRoot = useCallback(

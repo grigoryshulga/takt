@@ -2137,6 +2137,98 @@ export interface SapLocksStatusResult {
   readonly lockObject?: string | undefined;
 }
 
+export type SapCompareEnvsObjectType =
+  | "CLASS"
+  | "CLAS"
+  | "INTERFACE"
+  | "INTF"
+  | "REPORT"
+  | "PROG"
+  | "INCLUDE"
+  | "INCL"
+  | "FUNCTION"
+  | "FUNC";
+
+export type SapCompareEnvsCanonicalObjectType =
+  | "CLASS"
+  | "INTERFACE"
+  | "REPORT"
+  | "INCLUDE"
+  | "FUNCTION";
+
+export interface SapCompareEnvsParams {
+  readonly workspaceId?: string | undefined;
+  readonly profileId?: string | undefined;
+  readonly system?: string | undefined;
+  readonly sourceEnv?: SapEnvironment | undefined;
+  readonly targetEnv: SapEnvironment;
+  readonly objectType: SapCompareEnvsObjectType | string;
+  readonly objectName: string;
+  readonly method?: string | undefined;
+}
+
+export interface SapCompareEnvsSide {
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly exists: boolean;
+  readonly source: string;
+  readonly etag: string;
+}
+
+export interface SapCompareEnvsResult {
+  readonly objectType: SapCompareEnvsCanonicalObjectType;
+  readonly objectName: string;
+  readonly method?: string | undefined;
+  readonly sourceEnv: SapEnvironment;
+  readonly targetEnv: SapEnvironment;
+  readonly source: SapCompareEnvsSide;
+  readonly target: SapCompareEnvsSide;
+  readonly identical: boolean;
+  readonly additions: number;
+  readonly deletions: number;
+  readonly unifiedDiff: string;
+}
+
+export type SapHoverDecodeKind = "message" | "textSymbol";
+
+export type SapHoverMessageType = "E" | "W" | "I" | "S" | "A" | "X";
+
+export interface SapHoverDecodeParams {
+  readonly targetEnv?: SapEnvironment | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly profileId?: string | undefined;
+  readonly system?: string | undefined;
+  readonly language?: string | undefined;
+  readonly kind: SapHoverDecodeKind;
+  readonly messageClass?: string | undefined;
+  readonly messageNumber?: string | undefined;
+  readonly messageType?: SapHoverMessageType | string | undefined;
+  readonly objectType?: string | undefined;
+  readonly objectName?: string | undefined;
+  readonly symbolKey?: string | undefined;
+}
+
+export interface SapHoverDecodeResult {
+  readonly found: boolean;
+  readonly kind: SapHoverDecodeKind;
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly messageClass?: string | undefined;
+  readonly messageNumber?: string | undefined;
+  readonly messageType?: SapHoverMessageType | string | undefined;
+  readonly objectType?: string | undefined;
+  readonly objectName?: string | undefined;
+  readonly symbolKey?: string | undefined;
+  readonly text?: string | undefined;
+  readonly language: string;
+  readonly fallbackLanguage?: string | undefined;
+  readonly cached?: boolean | undefined;
+  readonly unsupported?: boolean | undefined;
+  readonly reason?: string | undefined;
+}
+
 export interface SapRpcMethodMap {
   readonly "sap.context": {
     readonly input: SapContextRequest;
@@ -2743,6 +2835,14 @@ export interface SapRpcMethodMap {
     readonly input: SapPackageChangeRequest;
     readonly output: SapPackageChangeResult;
   };
+  readonly "sap.compare.envs": {
+    readonly input: SapCompareEnvsParams;
+    readonly output: SapCompareEnvsResult;
+  };
+  readonly "sap.hover.decode": {
+    readonly input: SapHoverDecodeParams;
+    readonly output: SapHoverDecodeResult;
+  };
 }
 
 export const SAP_RPC_METHODS = [
@@ -2832,6 +2932,8 @@ export const SAP_RPC_METHODS = [
   "sap.bridge.prepareInstall",
   "sap.openLocal",
   "sap.compare",
+  "sap.compare.envs",
+  "sap.hover.decode",
   "sap.openDiff",
   "sap.diff.rendered",
   "sap.diff.openSource",
