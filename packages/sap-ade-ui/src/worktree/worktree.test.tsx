@@ -347,6 +347,39 @@ describe("Collision Radar", () => {
     expect(collisionEntries([])).toEqual([]);
     expect(renderToStaticMarkup(<CollisionRadarBanner collisions={[]} />)).toBe("");
   });
+
+  it("renders error ownership banner before warning banner for mixed collisions", () => {
+    const html = renderToStaticMarkup(
+      <CollisionRadarBanner
+        collisions={[
+          ...collisions,
+          {
+            objectType: "CLAS",
+            objectName: "ZCL_LOCKED",
+            objectKey: "CLASS:ZCL_LOCKED",
+            paths: ["src/zcl_locked.clas.abap"],
+            siblingWorkspaceId: "ws-owner",
+            siblingName: "Расчёт НДС",
+            siblingBranch: "feat/vat",
+            severity: "error",
+            ownerThreadId: "thread-owner",
+            ownerName: "Расчёт НДС",
+            ownerBatchId: "batch-7",
+          },
+        ]}
+        environment="DEV"
+        onOpenThread={() => {}}
+      />,
+    );
+    const errorIdx = html.indexOf('data-slot="sap-collision-radar-error"');
+    const warningIdx = html.indexOf("Пересечение с другой веткой");
+    expect(errorIdx).toBeGreaterThan(-1);
+    expect(warningIdx).toBeGreaterThan(errorIdx);
+    expect(html).toContain('data-slot="sap-collision-agent-notified"');
+    expect(html).toContain("Агент уведомлён");
+    expect(html).toContain("Zero Human Proxying · уведомление доставлено агенту");
+    expect(html).not.toMatch(/border-l-[234]/);
+  });
 });
 
 describe("ADR-0003 confirmation gating", () => {

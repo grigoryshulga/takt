@@ -12,7 +12,15 @@ import {
 import type { SapDiffCommentDraft } from "../diff/diffComments";
 import { formatSapDiffCommentsMarkdown } from "../diff/diffComments";
 import type { SapLaneNavigation } from "./laneContracts";
-import { objectTypeCode, type AbapUnitTest, type Collision } from "./models";
+import {
+  objectTypeCode,
+  type AbapUnitTest,
+  type BranchOverlapOwnerMetadata,
+  type BranchOverlapReason,
+  type BranchOverlapSeverity,
+  type BranchOverlapTransition,
+  type Collision,
+} from "./models";
 import type { WorkspaceSapSlice } from "./sapStore";
 import { parseSapViewKey, type SapViewDescriptor } from "./sapViews";
 import type { ReconciliationSummary } from "../worktree/reconciliationModel";
@@ -174,6 +182,18 @@ export type SapAgentActionEvent =
       readonly kind: "worktree_collision";
       readonly collisions: readonly Collision[];
     })
+  | (SapAgentActionBase &
+      BranchOverlapOwnerMetadata & {
+        readonly kind: "worktree_collision_ownership";
+        readonly transition: BranchOverlapTransition;
+        readonly severity: BranchOverlapSeverity | "none";
+        readonly reason: BranchOverlapReason;
+        readonly objectKey: string;
+        readonly objectType: string;
+        readonly objectName: string;
+        readonly methods?: readonly string[] | undefined;
+        readonly agentSignal: string;
+      })
   | (SapAgentActionBase & {
       readonly kind: "st22_analyze";
       readonly dump?: SapDumpActionSummary | undefined;
@@ -427,6 +447,19 @@ export function formatSapAgentActionMessage(event: SapAgentActionEvent): string 
     }
     case "worktree_collision":
       return formatWorktreeCollisionMessage(event.collisions, event.environment);
+    case "worktree_collision_ownership": {
+      const signal = event.agentSignal.trim();
+      if (signal) return signal;
+      const code = objectTypeCode(event.objectType);
+      const name = event.objectName.trim();
+      const ownerLabel = event.ownerName?.trim() || event.ownerBranch?.trim() || "";
+      if (event.transition === "claimed") {
+        return ownerLabel
+          ? `${prefix}${code} ${name} занят подготовленной публикацией в треде «${ownerLabel}». Приостанови правки этого объекта.`
+          : `${prefix}${code} ${name} занят подготовленной публикацией в соседнем треде. Приостанови правки этого объекта.`;
+      }
+      return `${prefix}Блокировка подготовленной публикации с ${code} ${name} снята (${event.reason === "published" ? "изменения опубликованы" : "публикация отменена"}).`;
+    }
     case "st22_analyze":
       return event.markdown.trim();
     case "unit_fix": {
@@ -490,6 +523,7 @@ export function isErrorOrActionEvent(event: SapAgentActionEvent): boolean {
     case "batch_rejected":
     case "diff_comments":
     case "worktree_collision":
+    case "worktree_collision_ownership":
     case "st22_analyze":
     case "unit_fix":
     case "atc_fix":
@@ -542,6 +576,8 @@ export function deriveSapAgentActionEventKey(
         .map((item) => `${item.siblingWorkspaceId}:${item.objectType}:${item.objectName}`)
         .sort()
         .join(",")}`;
+    case "worktree_collision_ownership":
+      return `worktree_collision_ownership:${event.transition}:${event.reason}:${event.severity}:${event.objectKey}:${event.ownerBatchId ?? event.ownerWorkspaceId ?? ""}`;
     case "st22_analyze":
       return `st22_analyze:${event.dump ? `${event.dump.date}:${event.dump.time}:${event.dump.user}` : suffix}`;
     case "unit_fix":

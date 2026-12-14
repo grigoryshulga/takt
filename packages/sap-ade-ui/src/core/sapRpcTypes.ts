@@ -7,6 +7,10 @@ import type {
   AvailableProfile,
   BatchPlan,
   BranchCatalog,
+  BranchOverlapOwnerMetadata,
+  BranchOverlapReason,
+  BranchOverlapSeverity,
+  BranchOverlapTransition,
   BridgeStatus,
   Checkout,
   ClassOverview,
@@ -113,6 +117,7 @@ export type SapAdePushTopic =
   | "sap.operations.changed"
   | "sap.operations.progress"
   | "sap.binding.changed"
+  | "sap.collision.ownershipChanged"
   | "sap.agent.changed"
   | "sap.audit.changed"
   | "sap.policy.changed"
@@ -166,8 +171,25 @@ export interface SapOperationProgressEvent {
   readonly errorMessage?: string | undefined;
 }
 
+export interface SapCollisionOwnershipChangedEvent extends BranchOverlapOwnerMetadata {
+  readonly topic: "sap.collision.ownershipChanged";
+  readonly transition: BranchOverlapTransition;
+  readonly severity: BranchOverlapSeverity | "none";
+  readonly reason: BranchOverlapReason;
+  readonly workspaceId: string;
+  readonly targetThreadId?: string | undefined;
+  readonly objectKey: string;
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly methods?: readonly string[] | undefined;
+  readonly agentSignal: string;
+}
+
+export type BranchOverlapOwnershipChangedEvent = SapCollisionOwnershipChangedEvent;
+
 export type SapServerEvent =
   | SapOperationProgressEvent
+  | SapCollisionOwnershipChangedEvent
   | {
       readonly topic: "sap.operations.changed";
       readonly workspaceId?: string | undefined;

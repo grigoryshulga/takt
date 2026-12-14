@@ -166,7 +166,22 @@ export interface DiffReviewProof {
   readonly canApprove: boolean;
 }
 
-export interface Collision {
+export type BranchOverlapSeverity = "warning" | "error";
+
+export type BranchOverlapTransition = "claimed" | "released";
+
+export type BranchOverlapReason = "batch_prepared" | "published" | "cancelled";
+
+export interface BranchOverlapOwnerMetadata {
+  readonly ownerThreadId?: string | undefined;
+  readonly ownerWorkspaceId?: string | undefined;
+  readonly ownerWorktreePath?: string | undefined;
+  readonly ownerBatchId?: string | undefined;
+  readonly ownerBranch?: string | undefined;
+  readonly ownerName?: string | undefined;
+}
+
+export interface Collision extends BranchOverlapOwnerMetadata {
   readonly objectType: string;
   readonly objectName: string;
   readonly methods?: readonly string[] | undefined;
@@ -174,6 +189,8 @@ export interface Collision {
   readonly siblingName: string;
   readonly siblingBranch: string | null;
   readonly paths: readonly string[];
+  readonly severity?: BranchOverlapSeverity | undefined;
+  readonly objectKey?: string | undefined;
 }
 
 export interface CollisionReport {

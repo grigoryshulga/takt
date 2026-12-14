@@ -292,6 +292,72 @@ describe("sapAgentBridge (Zero Human Proxying bus)", () => {
     synchronizer.dispose();
   });
 
+  it("handles worktree_collision_ownership formatting, error routing, and claimed -> released -> claimed deduplication", () => {
+    const claimed: SapAgentActionEvent = {
+      kind: "worktree_collision_ownership",
+      transition: "claimed",
+      severity: "error",
+      reason: "batch_prepared",
+      objectKey: "CLASS:ZCL_ORDER_PROCESSOR",
+      objectType: "CLAS",
+      objectName: "ZCL_ORDER_PROCESSOR",
+      ownerBatchId: "batch-1",
+      ownerName: "Расчёт НДС",
+      agentSignal: "  Объект ZCL_ORDER_PROCESSOR закреплён за другим тредом.  ",
+      environment: "DEV",
+    };
+    const released: SapAgentActionEvent = {
+      ...claimed,
+      transition: "released",
+      severity: "warning",
+      reason: "cancelled",
+      agentSignal: "Подготовленная публикация отменена, объект снова доступен.",
+    };
+    const claimedAgain: SapAgentActionEvent = {
+      ...claimed,
+      ownerBatchId: "batch-2",
+    };
+
+    expect(formatSapAgentActionMessage(claimed)).toBe(
+      "Объект ZCL_ORDER_PROCESSOR закреплён за другим тредом.",
+    );
+    expect(
+      formatSapAgentActionMessage({
+        ...claimed,
+        agentSignal: "   ",
+      }),
+    ).toContain("ZCL_ORDER_PROCESSOR занят подготовленной публикацией");
+    expect(
+      formatSapAgentActionMessage({
+        ...released,
+        agentSignal: "",
+      }),
+    ).toContain("снята");
+
+    expect(resolveSapActionRoute(claimed, "errors_only")).toBe("send");
+    expect(resolveSapActionRoute(released, "errors_only")).toBe("send");
+
+    const dedup = createSapAgentEventDeduplicator({ windowMs: 2500, now: () => 1000 });
+    const key1 = deriveSapAgentActionEventKey(claimed, formatSapAgentActionMessage(claimed));
+    const key2 = deriveSapAgentActionEventKey(released, formatSapAgentActionMessage(released));
+    const key3 = deriveSapAgentActionEventKey(
+      claimedAgain,
+      formatSapAgentActionMessage(claimedAgain),
+    );
+
+    expect(key1).not.toBe(key2);
+    expect(key2).not.toBe(key3);
+    expect(dedup.tryAcquire(key1)).toBe(true);
+    dedup.complete(key1, true);
+    // Exact duplicate of same WS event is suppressed
+    expect(dedup.tryAcquire(key1)).toBe(false);
+    // Subsequent released and next claimed batch both pass through
+    expect(dedup.tryAcquire(key2)).toBe(true);
+    dedup.complete(key2, true);
+    expect(dedup.tryAcquire(key3)).toBe(true);
+    dedup.complete(key3, true);
+  });
+
   it("dispatchSapAgentActionViaNav prefers dispatchAgentAction and falls back cleanly", async () => {
     const dispatched: SapAgentActionEvent[] = [];
     const res1 = await dispatchSapAgentActionViaNav(

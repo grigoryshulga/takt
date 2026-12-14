@@ -92,6 +92,7 @@ export interface DispatchSapActionOptions {
     | ((workspaceId: string, action: NonNullable<SapUiModelContext["lastAction"]>) => void)
     | undefined;
   readonly createMessageId?: (() => MessageId) | undefined;
+  readonly allowComposerFallback?: boolean | undefined;
 }
 
 const defaultSapAgentDeduplicator = createSapAgentEventDeduplicator();
@@ -149,6 +150,7 @@ export async function dispatchSapActionToAgent(
 
   const deliveryMode = options.deliveryMode ?? useSapStore.getState().agentDeliveryMode;
   const route = resolveSapActionRoute(event, deliveryMode);
+  const allowComposerFallback = options.allowComposerFallback !== false;
 
   if (route === "context_only") {
     rememberAction();
@@ -157,6 +159,11 @@ export async function dispatchSapActionToAgent(
   }
 
   if (route === "draft") {
+    if (!allowComposerFallback) {
+      rememberAction();
+      deduplicator.complete(scopedKey, true);
+      return { status: "context_only", text, eventKey, reason: "composer_fallback_disabled" };
+    }
     appendSapTextToComposer(target, text);
     rememberAction();
     deduplicator.complete(scopedKey, true);
@@ -166,6 +173,11 @@ export async function dispatchSapActionToAgent(
   const threadShell = options.threadShell ?? null;
   const sendTurn = options.sendTurn;
   if (threadShell === null || !sendTurn) {
+    if (!allowComposerFallback) {
+      rememberAction();
+      deduplicator.complete(scopedKey, false);
+      return { status: "context_only", text, eventKey, reason: "thread_not_ready" };
+    }
     appendSapTextToComposer(target, text);
     rememberAction();
     notifyFallback({
@@ -199,6 +211,16 @@ export async function dispatchSapActionToAgent(
       createdAt: new Date().toISOString(),
     });
     if (result._tag === "Failure") {
+      if (!allowComposerFallback) {
+        deduplicator.complete(scopedKey, false);
+        return {
+          status: "context_only",
+          text,
+          eventKey,
+          dispatchMode,
+          reason: "dispatch_failed",
+        };
+      }
       appendSapTextToComposer(target, text);
       notifyFallback({
         title: "Не удалось отправить сообщение агенту",
@@ -218,6 +240,16 @@ export async function dispatchSapActionToAgent(
     deduplicator.complete(scopedKey, true);
     return { status: "sent", text, eventKey, dispatchMode };
   } catch {
+    if (!allowComposerFallback) {
+      deduplicator.complete(scopedKey, false);
+      return {
+        status: "context_only",
+        text,
+        eventKey,
+        dispatchMode,
+        reason: "dispatch_error",
+      };
+    }
     appendSapTextToComposer(target, text);
     notifyFallback({
       title: "Не удалось отправить сообщение агенту",

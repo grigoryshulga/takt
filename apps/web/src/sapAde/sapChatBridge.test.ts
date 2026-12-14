@@ -337,4 +337,83 @@ describe("dispatchSapActionToAgent (Zero Human Proxying action channel)", () => 
       "Ошибка RPC",
     );
   });
+
+  it("never writes to composer draft when allowComposerFallback is false (Zero Human Proxying)", async () => {
+    const toasts: SapAgentFallbackToast[] = [];
+    const dedup = createSapAgentEventDeduplicator({ windowMs: 5_000, now: () => 10_000 });
+    const ownershipEvent = {
+      kind: "worktree_collision_ownership" as const,
+      transition: "claimed" as const,
+      severity: "error" as const,
+      reason: "batch_prepared" as const,
+      objectKey: "CLASS:ZCL_ORDER_PROCESSOR",
+      objectType: "CLAS",
+      objectName: "ZCL_ORDER_PROCESSOR",
+      ownerBatchId: "batch-1",
+      agentSignal: "Объект занят подготовленной публикацией.",
+    };
+
+    // 1. Draft delivery mode without explicit flag -> no composer draft
+    const drafted = await dispatchSapActionToAgent(threadRef, ownershipEvent, {
+      deliveryMode: "draft",
+      threadShell: idleShell,
+      sendTurn: vi.fn(async () => ({ _tag: "Success" as const })),
+      allowComposerFallback: false,
+      deduplicator: dedup,
+      onFallbackToast: (toast) => toasts.push(toast),
+    });
+    expect(drafted.status).toBe("context_only");
+    expect(drafted.reason).toBe("composer_fallback_disabled");
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "").toBe("");
+
+    // 2. Thread not ready -> no composer draft, allows retry later
+    dedup.clear();
+    const notReady = await dispatchSapActionToAgent(
+      threadRef,
+      { ...ownershipEvent, explicit: true },
+      {
+        threadShell: null,
+        allowComposerFallback: false,
+        deduplicator: dedup,
+        onFallbackToast: (toast) => toasts.push(toast),
+      },
+    );
+    expect(notReady.status).toBe("context_only");
+    expect(notReady.reason).toBe("thread_not_ready");
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "").toBe("");
+
+    // 3. sendTurn returns Failure -> no composer draft, dedup lock released for retry
+    const failed = await dispatchSapActionToAgent(
+      threadRef,
+      { ...ownershipEvent, explicit: true },
+      {
+        threadShell: idleShell,
+        sendTurn: async () => ({ _tag: "Failure" as const }),
+        allowComposerFallback: false,
+        deduplicator: dedup,
+        onFallbackToast: (toast) => toasts.push(toast),
+      },
+    );
+    expect(failed.status).toBe("context_only");
+    expect(failed.reason).toBe("dispatch_failed");
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "").toBe("");
+
+    // 4. Retry succeeds immediately because Failure released deduplicator
+    const sendTurn = vi.fn(async () => ({ _tag: "Success" as const }));
+    const retried = await dispatchSapActionToAgent(
+      threadRef,
+      { ...ownershipEvent, explicit: true },
+      {
+        threadShell: idleShell,
+        sendTurn,
+        allowComposerFallback: false,
+        deduplicator: dedup,
+        onFallbackToast: (toast) => toasts.push(toast),
+      },
+    );
+    expect(retried.status).toBe("sent");
+    expect(sendTurn).toHaveBeenCalledTimes(1);
+    expect(toasts).toHaveLength(0);
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "").toBe("");
+  });
 });

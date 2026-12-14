@@ -1,7 +1,8 @@
 /* oxlint-disable t3code/no-untranslated-copy -- SAP ADE uses fixed Russian domain copy outside T3Code's i18n catalog */
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { useSapStore, type SapConnectionConfig } from "@sap-ade/ui";
+import { normalizeSapLandscapeEnv, useSapStore, type SapConnectionConfig } from "@sap-ade/ui";
 import type { AnyRouter } from "@tanstack/react-router";
 import type { AtomRegistry } from "effect/reactivity";
 
@@ -26,6 +27,7 @@ import {
   type SapRawWsEvent,
 } from "./sapBindingsStore";
 import { handleSapStmsAutoSettleEvent, undoSapAutoSettle } from "./sapAutoSettleHost";
+import { dispatchSapActionToAgent } from "./sapChatBridge";
 
 export interface SapNotificationAdapter {
   readonly readConnection: (environmentId: EnvironmentId) => SapConnectionConfig | null;
@@ -38,6 +40,10 @@ export interface SapNotificationAdapter {
     environmentId: EnvironmentId,
     onChange: () => void,
   ) => () => void;
+  readonly sendTurn?: (args: {
+    readonly environmentId: EnvironmentId;
+    readonly input: StartThreadTurnInput;
+  }) => Promise<{ readonly _tag: "Success" | "Failure" }>;
 }
 
 export interface SapNotificationPayload {
@@ -260,6 +266,92 @@ export function startSapNotificationsWithAdapter(
   };
 
   const handleWsEvent = (environmentId: EnvironmentId, event: SapRawWsEvent) => {
+    if (event.topic === "sap.collision.ownershipChanged") {
+      const transition = event.payload.transition;
+      const severity = event.payload.severity;
+      const reason = event.payload.reason;
+      const workspaceId = asString(event.payload.workspaceId);
+      const objectKey = asString(event.payload.objectKey);
+      const objectType = asString(event.payload.objectType);
+      const objectName = asString(event.payload.objectName);
+      const agentSignal = asString(event.payload.agentSignal);
+      if (
+        (transition !== "claimed" && transition !== "released") ||
+        (severity !== "error" && severity !== "warning" && severity !== "none") ||
+        (reason !== "batch_prepared" && reason !== "published" && reason !== "cancelled") ||
+        !workspaceId ||
+        !objectKey ||
+        !objectType ||
+        !objectName ||
+        !agentSignal
+      ) {
+        return;
+      }
+      const threads = registry.get(environmentThreadShells.environmentThreadsAtom(environmentId));
+      const requestedThreadId = asString(event.payload.targetThreadId);
+      let targetThread = requestedThreadId
+        ? threads.find((thread) => thread.id === requestedThreadId)
+        : undefined;
+      if (!targetThread) {
+        const fallbackThreadId = resolveThreadIdForWorkspace(
+          registry,
+          environmentId,
+          workspaceId,
+          undefined,
+        );
+        if (fallbackThreadId !== null) {
+          targetThread = threads.find((thread) => thread.id === fallbackThreadId);
+        }
+      }
+      if (!targetThread || targetThread.archivedAt !== null) return;
+
+      const methods = Array.isArray(event.payload.methods)
+        ? event.payload.methods.filter(
+            (item): item is string => typeof item === "string" && item.trim().length > 0,
+          )
+        : undefined;
+      const ownerThreadId = asString(event.payload.ownerThreadId);
+      const ownerWorkspaceId = asString(event.payload.ownerWorkspaceId);
+      const ownerWorktreePath = asString(event.payload.ownerWorktreePath);
+      const ownerBatchId = asString(event.payload.ownerBatchId);
+      const ownerBranch = asString(event.payload.ownerBranch);
+      const ownerName = asString(event.payload.ownerName);
+      const binding = findSapBindingByWorkspaceId(environmentId, workspaceId);
+      const environment = normalizeSapLandscapeEnv(binding?.environmentTone ?? binding?.systemId);
+
+      void dispatchSapActionToAgent(
+        scopeThreadRef(environmentId, targetThread.id),
+        {
+          kind: "worktree_collision_ownership",
+          transition,
+          severity,
+          reason,
+          objectKey,
+          objectType,
+          objectName,
+          ...(methods && methods.length > 0 ? { methods } : {}),
+          ...(ownerThreadId ? { ownerThreadId } : {}),
+          ...(ownerWorkspaceId ? { ownerWorkspaceId } : {}),
+          ...(ownerWorktreePath ? { ownerWorktreePath } : {}),
+          ...(ownerBatchId ? { ownerBatchId } : {}),
+          ...(ownerBranch ? { ownerBranch } : {}),
+          ...(ownerName ? { ownerName } : {}),
+          agentSignal,
+          ...(environment ? { environment } : {}),
+          explicit: true,
+        },
+        {
+          workspaceId,
+          threadShell: targetThread,
+          ...(adapter.sendTurn
+            ? { sendTurn: (input) => adapter.sendTurn!({ environmentId, input }) }
+            : {}),
+          allowComposerFallback: false,
+        },
+      );
+      return;
+    }
+
     if (event.topic === "sap.notification") {
       const body = asString(event.payload.message) ?? asString(event.payload.body);
       if (!body) return;
@@ -411,9 +503,7 @@ export function startSapNotificationsWithAdapter(
   };
 
   const syncAllEnvironments = () => {
-    const { notificationMode, inAppNotificationsEnabled } = getClientSettings();
-    const active = notificationMode !== "off" || inAppNotificationsEnabled;
-    const envIds = active ? registry.get(environmentSummaries.environmentIdsAtom) : [];
+    const envIds = registry.get(environmentSummaries.environmentIdsAtom);
     const activeSet = new Set(envIds);
 
     for (const [envId, stop] of healthWatchers) {
