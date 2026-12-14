@@ -1,11 +1,9 @@
 /* oxlint-disable t3code/no-untranslated-copy -- SAP MCP App titles and JSON-RPC protocol error messages are fixed technical identifiers outside T3Code's i18n catalog */
-import {
-  mcpAppStyleVariables,
-  mcpResourceBytes,
-  type McpAppDownload,
-} from "@t3tools/client-runtime/mcp-apps";
+import { mcpAppStyleVariables, type McpAppDownload } from "@t3tools/client-runtime/mcp-apps";
 import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
+import * as Base64 from "effect/encoding/Base64";
+import * as Result from "effect/Result";
 
 export const SAP_ADE_MCP_APP_URI_PREFIX = "ui://sap-ade/" as const;
 export const SAP_MCP_APP_MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
@@ -66,11 +64,15 @@ export const SAP_APP_ONLY_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "sap_ui_benchmark_rerun",
 ]);
 
+export const SAP_MCP_APP_XLSX_MIME_TYPE =
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" as const;
+
 export const SAP_MCP_APP_SAFE_EXPORT_MIME_TYPES: ReadonlySet<string> = new Set([
   "text/csv",
   "text/tab-separated-values",
   "application/json",
   "text/plain",
+  SAP_MCP_APP_XLSX_MIME_TYPE,
 ]);
 
 export function isSapAdeMcpApp(
@@ -204,7 +206,7 @@ export function sanitizeSapDownloadFileName(uri: unknown, name: unknown): string
   const raw =
     typeof name === "string" && name.trim() !== ""
       ? name.trim()
-      : typeof uri === "string"
+      : typeof uri === "string" && !/^data:/i.test(uri)
         ? (uri.split(/[?#]/, 1)[0]?.split("/").findLast(Boolean) ?? "download")
         : "download";
   let decoded = raw;
@@ -232,6 +234,84 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isJsonRpcId(value: unknown): value is JsonRpcId {
   return typeof value === "string" || (typeof value === "number" && Number.isFinite(value));
+}
+
+const textEncoder = new TextEncoder();
+const BASE64_DATA_URL_RE = /^data:([^;,]*)(?:;[^;,]*)*;base64,([\s\S]*)$/i;
+
+export type DecodedSapDownloadResource =
+  | {
+      readonly ok: true;
+      readonly bytes: Uint8Array;
+      readonly mimeType: string | undefined;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: "invalid" | "too-large";
+    };
+
+function decodeBase64Payload(
+  rawBase64: string,
+  mimeType: string | undefined,
+): DecodedSapDownloadResource {
+  const cleaned = rawBase64.replace(/\s+/g, "");
+  if (cleaned.length > MAX_BASE64_LENGTH) {
+    return { ok: false, reason: "too-large" };
+  }
+  const decoded = Base64.decode(cleaned);
+  return Result.isSuccess(decoded)
+    ? { ok: true, bytes: decoded.success, mimeType }
+    : { ok: false, reason: "invalid" };
+}
+
+function decodeBase64DataUrl(
+  value: string,
+  declaredMimeType: string | undefined,
+): DecodedSapDownloadResource {
+  const match = BASE64_DATA_URL_RE.exec(value.trim());
+  if (match === null) return { ok: false, reason: "invalid" };
+  const dataUrlMime = match[1]?.trim() || undefined;
+  return decodeBase64Payload(match[2] ?? "", declaredMimeType ?? dataUrlMime);
+}
+
+export function decodeSapDownloadResource(resource: unknown): DecodedSapDownloadResource {
+  if (!isRecord(resource)) return { ok: false, reason: "invalid" };
+  const declaredMimeType =
+    typeof resource.mimeType === "string" && resource.mimeType.trim() !== ""
+      ? resource.mimeType.trim()
+      : undefined;
+
+  if (typeof resource.blob === "string") {
+    if (/^data:/i.test(resource.blob.trim())) {
+      return decodeBase64DataUrl(resource.blob, declaredMimeType);
+    }
+    return decodeBase64Payload(resource.blob, declaredMimeType);
+  }
+
+  if (typeof resource.text === "string") {
+    const trimmed = resource.text.trim();
+    const dataUrlMatch = BASE64_DATA_URL_RE.exec(trimmed);
+    if (dataUrlMatch !== null) {
+      const dataUrlMime = normalizeMimeType(dataUrlMatch[1]);
+      if (dataUrlMime !== "" && !dataUrlMime.startsWith("text/")) {
+        return decodeBase64Payload(
+          dataUrlMatch[2] ?? "",
+          declaredMimeType ?? dataUrlMatch[1]?.trim(),
+        );
+      }
+    }
+    return {
+      ok: true,
+      bytes: textEncoder.encode(resource.text),
+      mimeType: declaredMimeType,
+    };
+  }
+
+  if (typeof resource.uri === "string" && /^data:/i.test(resource.uri.trim())) {
+    return decodeBase64DataUrl(resource.uri, declaredMimeType);
+  }
+
+  return { ok: false, reason: "invalid" };
 }
 
 export type ParsedSapDownloadRequest =
@@ -287,23 +367,23 @@ export function parseSapDownloadFileRequest(data: unknown): ParsedSapDownloadReq
     }
     if (entry.type === "resource" && isRecord(entry.resource)) {
       const resource = entry.resource;
-      if (typeof resource.blob === "string" && resource.blob.length > MAX_BASE64_LENGTH) {
-        return {
-          ok: false,
-          id,
-          code: -32000,
-          message: "Export exceeds the 25 MiB download limit.",
-        };
+      const decoded = decodeSapDownloadResource(resource);
+      if (!decoded.ok) {
+        return decoded.reason === "too-large"
+          ? {
+              ok: false,
+              id,
+              code: -32000,
+              message: "Export exceeds the 25 MiB download limit.",
+            }
+          : {
+              ok: false,
+              id,
+              code: -32602,
+              message: "ui/download-file resource has invalid or missing contents.",
+            };
       }
-      const bytes = mcpResourceBytes(resource);
-      if (bytes === undefined) {
-        return {
-          ok: false,
-          id,
-          code: -32602,
-          message: "ui/download-file resource has invalid or missing contents.",
-        };
-      }
+      const bytes = decoded.bytes;
       const name = sanitizeSapDownloadFileName(resource.uri, resource.name);
       if (bytes.byteLength > SAP_MCP_APP_MAX_DOWNLOAD_BYTES) {
         return {
@@ -316,21 +396,55 @@ export function parseSapDownloadFileRequest(data: unknown): ParsedSapDownloadReq
       files.push({
         _tag: "embedded",
         name,
-        mimeType:
-          typeof resource.mimeType === "string" && resource.mimeType.trim() !== ""
-            ? resource.mimeType
-            : "application/octet-stream",
+        mimeType: decoded.mimeType ?? "application/octet-stream",
         bytes,
       });
     } else if (entry.type === "resource_link" && typeof entry.uri === "string") {
-      files.push({
-        _tag: "link",
-        name: sanitizeSapDownloadFileName(entry.uri, entry.name),
-        uri: entry.uri,
-        ...(typeof entry.mimeType === "string" && entry.mimeType.trim() !== ""
-          ? { mimeType: entry.mimeType }
-          : {}),
-      });
+      if (/^data:/i.test(entry.uri.trim())) {
+        const decoded = decodeSapDownloadResource({
+          uri: entry.uri,
+          mimeType: entry.mimeType,
+        });
+        if (!decoded.ok) {
+          return decoded.reason === "too-large"
+            ? {
+                ok: false,
+                id,
+                code: -32000,
+                message: "Export exceeds the 25 MiB download limit.",
+              }
+            : {
+                ok: false,
+                id,
+                code: -32602,
+                message: "ui/download-file resource has invalid or missing contents.",
+              };
+        }
+        const name = sanitizeSapDownloadFileName(undefined, entry.name);
+        if (decoded.bytes.byteLength > SAP_MCP_APP_MAX_DOWNLOAD_BYTES) {
+          return {
+            ok: false,
+            id,
+            code: -32000,
+            message: `${name} exceeds the 25 MiB download limit.`,
+          };
+        }
+        files.push({
+          _tag: "embedded",
+          name,
+          mimeType: decoded.mimeType ?? "application/octet-stream",
+          bytes: decoded.bytes,
+        });
+      } else {
+        files.push({
+          _tag: "link",
+          name: sanitizeSapDownloadFileName(entry.uri, entry.name),
+          uri: entry.uri,
+          ...(typeof entry.mimeType === "string" && entry.mimeType.trim() !== ""
+            ? { mimeType: entry.mimeType }
+            : {}),
+        });
+      }
     } else {
       return {
         ok: false,
