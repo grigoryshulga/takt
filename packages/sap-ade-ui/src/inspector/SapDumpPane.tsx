@@ -76,6 +76,65 @@ export function resolveDumpFrameTarget(
   return null;
 }
 
+export function resolveDumpFrameSourceTarget(
+  frame: Pick<
+    SapDumpStackFrame,
+    "objectType" | "objectName" | "include" | "program" | "eventType" | "eventName"
+  >,
+): { readonly type: string; readonly name: string } | null {
+  const normalizedType = frame.objectType?.trim() ? objectTypeCode(frame.objectType) : null;
+  if (normalizedType === "FUGR") {
+    if (frame.include?.trim()) {
+      return { type: "INCL", name: frame.include.trim().toUpperCase() };
+    }
+    if (frame.eventType?.trim().toUpperCase() === "FUNCTION" && frame.eventName?.trim()) {
+      return { type: "FUNC", name: frame.eventName.trim().toUpperCase() };
+    }
+  }
+  return resolveDumpFrameTarget(frame);
+}
+
+function isCustomAbapName(name: string): boolean {
+  const upper = name.trim().toUpperCase();
+  if (!upper) return false;
+  if (/^(?:SAPL)?[ZY]/.test(upper)) return true;
+  if (upper.startsWith("/")) {
+    return !/^\/(?:SAP|SCWM|IWBEP|IWFND|UI2|BOBF|BEV\d|PLMB|SAPSLL)\//.test(upper);
+  }
+  return false;
+}
+
+export function resolveEffectiveDumpStack(
+  detail: SapDumpDetailResult | null | undefined,
+): readonly SapDumpStackFrame[] {
+  if (!detail) return [];
+  if (detail.stack.length > 0) return detail.stack;
+
+  const normalizedType = detail.objectType?.trim() ? objectTypeCode(detail.objectType) : null;
+  const normalizedName = detail.objectName?.trim() ? detail.objectName.trim().toUpperCase() : null;
+  const program = detail.program?.trim().toUpperCase() ?? "";
+  if (!program && !(normalizedType && normalizedName)) {
+    return [];
+  }
+
+  const candidateName = normalizedName ?? program;
+  const highlightLine = detail.sourceExtract.find((item) => item.highlight)?.line ?? null;
+  return [
+    {
+      index: 1,
+      eventType: normalizedType ?? "PROG",
+      eventName: candidateName,
+      program,
+      include: "",
+      line: highlightLine,
+      objectType: normalizedType,
+      objectName: normalizedName,
+      method: null,
+      isCustom: isCustomAbapName(candidateName),
+    },
+  ];
+}
+
 export function resolveDefaultDumpFrame(
   stack: readonly SapDumpStackFrame[],
 ): SapDumpStackFrame | null {
@@ -105,7 +164,8 @@ export function buildFallbackDumpMarkdown(
   options?: BuildDumpAgentContextOptions,
 ): string {
   const env = options?.environment ?? normalizeSapLandscapeEnv(detail.system) ?? "DEV";
-  const selectedFrame = options?.selectedFrame ?? resolveDefaultDumpFrame(detail.stack);
+  const effectiveStack = resolveEffectiveDumpStack(detail);
+  const selectedFrame = options?.selectedFrame ?? resolveDefaultDumpFrame(effectiveStack);
   const lines: string[] = [
     `## ST22 Dump: ${detail.runtimeError}${detail.exception ? ` (${detail.exception})` : ""}`,
     `- Контур: ${env} · ID: ${formatDumpDateDisplay(detail.date)} ${formatSapTimeColon(detail.time)} · Пользователь: ${detail.user}`,
@@ -133,9 +193,9 @@ export function buildFallbackDumpMarkdown(
   if (detail.errorAnalysis.trim()) {
     lines.push("", "### Анализ ошибки", detail.errorAnalysis.trim());
   }
-  if (detail.stack.length > 0) {
+  if (effectiveStack.length > 0) {
     lines.push("", "### Стек вызовов");
-    for (const frame of detail.stack.slice(0, 12)) {
+    for (const frame of effectiveStack.slice(0, 12)) {
       const target =
         frame.objectType && frame.objectName
           ? `${frame.objectType} ${frame.objectName}`
@@ -143,7 +203,10 @@ export function buildFallbackDumpMarkdown(
       const eventLabel = frame.eventType || frame.eventName;
       const member = frame.method
         ? `=>${frame.method}`
-        : frame.eventName && frame.eventName !== eventLabel
+        : frame.eventName &&
+            frame.eventName !== eventLabel &&
+            frame.eventName.toUpperCase() !== (frame.objectName ?? "").toUpperCase() &&
+            frame.eventName.toUpperCase() !== frame.program.toUpperCase()
           ? ` (${frame.eventName})`
           : "";
       const line = frame.line !== null ? `:${frame.line}` : "";
@@ -166,7 +229,10 @@ export function buildDumpAgentContext(
   if (!base) {
     return buildFallbackDumpMarkdown(detail, options);
   }
-  const selectedFrame = options?.selectedFrame;
+  const selectedFrame =
+    options?.selectedFrame === undefined
+      ? resolveDefaultDumpFrame(resolveEffectiveDumpStack(detail))
+      : options.selectedFrame;
   if (!selectedFrame) return base;
   const target = resolveDumpFrameTarget(selectedFrame);
   const frameLabel = target
@@ -178,6 +244,83 @@ export function buildDumpAgentContext(
     ? ` · [${target.type} ${target.name}](${formatSapObjectUri(target.type, target.name)})`
     : "";
   return `${base}\n\nВыбранный фрейм стека: #${selectedFrame.index} \`${frameLabel}${member}\`${linePart}${uriPart}`;
+}
+
+export async function openDumpCodeAtLine(input: {
+  readonly client: SapApiClient;
+  readonly nav: Pick<SapLaneNavigation, "openLocalFile" | "openObjectDefinition">;
+  readonly workspaceId: string;
+  readonly profileId?: string | undefined;
+  readonly object: { readonly type: string; readonly name: string };
+  readonly method?: string | null | undefined;
+  readonly line?: number | null | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<void> {
+  const { client, nav, workspaceId, profileId, object, method, line, signal } = input;
+  const targetLine =
+    typeof line === "number" && Number.isFinite(line) && line > 0 ? line : undefined;
+  if (!profileId) {
+    try {
+      const local = await client.request(
+        "sap.openLocal",
+        { workspaceId, object },
+        {
+          ...(signal ? { signal } : {}),
+          timeoutMs: 30_000,
+          caller: { surface: "panel", contributionId: "sap", workspaceId },
+        },
+      );
+      if (signal?.aborted) return;
+      if (local?.path) {
+        nav.openLocalFile(local.path, targetLine);
+        return;
+      }
+    } catch {
+      if (signal?.aborted) return;
+    }
+  }
+  const remote = await client.request(
+    "sap.repository.openSource",
+    {
+      workspaceId,
+      object,
+      ...(method?.trim() ? { method: method.trim() } : {}),
+      ...(profileId ? { profileId } : {}),
+    },
+    {
+      ...(signal ? { signal } : {}),
+      timeoutMs: 75_000,
+      caller: { surface: "panel", contributionId: "repository", workspaceId },
+    },
+  );
+  if (signal?.aborted) return;
+  if (remote?.path) {
+    nav.openLocalFile(remote.path, targetLine);
+    return;
+  }
+  nav.openObjectDefinition(object);
+}
+
+export async function openDumpStackFrame(input: {
+  readonly client: SapApiClient;
+  readonly nav: Pick<SapLaneNavigation, "openLocalFile" | "openObjectDefinition">;
+  readonly workspaceId: string;
+  readonly profileId?: string | undefined;
+  readonly frame: SapDumpStackFrame;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<void> {
+  const target = resolveDumpFrameSourceTarget(input.frame);
+  if (!target) return;
+  await openDumpCodeAtLine({
+    client: input.client,
+    nav: input.nav,
+    workspaceId: input.workspaceId,
+    profileId: input.profileId,
+    object: target,
+    method: input.frame.method,
+    line: input.frame.line,
+    signal: input.signal,
+  });
 }
 
 export interface SapDumpPaneProps {
@@ -211,7 +354,9 @@ export function SapDumpPane({
   const [actionError, setActionError] = useState("");
   const [openingFrameKey, setOpeningFrameKey] = useState<string | null>(null);
   const [selectedFrameIndex, setSelectedFrameIndex] = useState<number | null>(() => {
-    const def = initialDetail ? resolveDefaultDumpFrame(initialDetail.stack) : null;
+    const def = initialDetail
+      ? resolveDefaultDumpFrame(resolveEffectiveDumpStack(initialDetail))
+      : null;
     return def ? def.index : null;
   });
   const [stackOpen, setStackOpen] = useState(true);
@@ -259,7 +404,7 @@ export function SapDumpPane({
       .then((response) => {
         if (controller.signal.aborted) return;
         setDetail(response);
-        const def = resolveDefaultDumpFrame(response.stack);
+        const def = resolveDefaultDumpFrame(resolveEffectiveDumpStack(response));
         setSelectedFrameIndex(def ? def.index : null);
         setLoading(false);
       })
@@ -294,46 +439,16 @@ export function SapDumpPane({
       setOpeningFrameKey(key);
       setActionError("");
       try {
-        if (!profileId) {
-          try {
-            const local = await client.request(
-              "sap.openLocal",
-              { workspaceId, object },
-              {
-                signal: controller.signal,
-                timeoutMs: 30_000,
-                caller: { surface: "panel", contributionId: "sap", workspaceId },
-              },
-            );
-            if (controller.signal.aborted) return;
-            if (local?.path) {
-              nav.openLocalFile(local.path, targetLine);
-              return;
-            }
-          } catch {
-            if (controller.signal.aborted) return;
-          }
-        }
-        const remote = await client.request(
-          "sap.repository.openSource",
-          {
-            workspaceId,
-            object,
-            ...(method?.trim() ? { method: method.trim() } : {}),
-            ...(profileId ? { profileId } : {}),
-          },
-          {
-            signal: controller.signal,
-            timeoutMs: 75_000,
-            caller: { surface: "panel", contributionId: "repository", workspaceId },
-          },
-        );
-        if (controller.signal.aborted) return;
-        if (remote?.path) {
-          nav.openLocalFile(remote.path, targetLine);
-          return;
-        }
-        nav.openObjectDefinition(object);
+        await openDumpCodeAtLine({
+          client,
+          nav,
+          workspaceId,
+          profileId,
+          object,
+          method,
+          line: targetLine,
+          signal: controller.signal,
+        });
       } catch (cause) {
         if (controller.signal.aborted) return;
         if (targetLine === undefined) {
@@ -357,13 +472,14 @@ export function SapDumpPane({
 
   const openStackFrame = (frame: SapDumpStackFrame) => {
     setSelectedFrameIndex(frame.index);
-    const target = resolveDumpFrameTarget(frame);
+    const target = resolveDumpFrameSourceTarget(frame);
     void openCodeAtLine(`frame:${frame.index}`, target, frame.method, frame.line);
   };
 
-  const stack = detail?.stack ?? [];
+  const stack = resolveEffectiveDumpStack(detail);
   const selectedFrame =
     stack.find((frame) => frame.index === selectedFrameIndex) ?? resolveDefaultDumpFrame(stack);
+  const crashFrame = stack[0] ?? null;
 
   const primaryObject =
     detail?.objectType && detail?.objectName
@@ -673,8 +789,8 @@ export function SapDumpPane({
                       onClick={() =>
                         void openCodeAtLine(
                           `src:${srcLine.line}`,
-                          primaryObject,
-                          undefined,
+                          crashFrame ? resolveDumpFrameSourceTarget(crashFrame) : primaryObject,
+                          crashFrame?.method,
                           srcLine.line,
                         )
                       }

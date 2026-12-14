@@ -75,8 +75,11 @@ import {
   SapDumpPane,
   buildDumpAgentContext,
   buildFallbackDumpMarkdown,
+  openDumpStackFrame,
   pluralizeStackFrames,
+  resolveDumpFrameSourceTarget,
   resolveDumpFrameTarget,
+  resolveEffectiveDumpStack,
 } from "./SapDumpPane";
 import { SapDumpsListPane, normalizeDumpUserFilter } from "./SapDumpsListPane";
 
@@ -2638,5 +2641,247 @@ describe("inspector lane", () => {
     expect(agentMd).toContain("sap://object/CLAS/ZCL_ORDER_PROCESSOR");
     expect(agentMd).toContain("(L187)");
     expect(agentMd).toContain(".sap-ade/context/dump-20261214-143218.md");
+  });
+
+  it("opens CLAS, FUGR include, and PROG stack frames on click with exact line navigation", async () => {
+    const stackFrames = [
+      {
+        index: 1,
+        eventType: "METHOD",
+        eventName: "CONSTRUCTOR",
+        program: "ZCL_DEMO_SERVICE==============CP",
+        include: "ZCL_DEMO_SERVICE==============CM001",
+        line: 3,
+        objectType: "CLAS",
+        objectName: "ZCL_DEMO_SERVICE",
+        method: "CONSTRUCTOR",
+        isCustom: true,
+      },
+      {
+        index: 2,
+        eventType: "FUNCTION",
+        eventName: "DEMO_STD_FM",
+        program: "SAPLDEMO_STD_FG",
+        include: "LDEMO_STD_FGU01",
+        line: 48,
+        objectType: "FUGR",
+        objectName: "DEMO_STD_FG",
+        method: null,
+        isCustom: false,
+      },
+      {
+        index: 3,
+        eventType: "EVENT",
+        eventName: "START-OF-SELECTION",
+        program: "ZREP_DEMO_RUNNER",
+        include: "ZREP_DEMO_RUNNER",
+        line: 19,
+        objectType: "PROG",
+        objectName: "ZREP_DEMO_RUNNER",
+        method: null,
+        isCustom: true,
+      },
+    ];
+
+    expect(resolveDumpFrameSourceTarget(stackFrames[0]!)).toEqual({
+      type: "CLAS",
+      name: "ZCL_DEMO_SERVICE",
+    });
+    expect(resolveDumpFrameSourceTarget(stackFrames[1]!)).toEqual({
+      type: "INCL",
+      name: "LDEMO_STD_FGU01",
+    });
+    expect(resolveDumpFrameSourceTarget(stackFrames[2]!)).toEqual({
+      type: "PROG",
+      name: "ZREP_DEMO_RUNNER",
+    });
+
+    const rpcCalls: Array<{ method: string; params: Record<string, unknown> }> = [];
+    const openLocalFile = vi.fn();
+    const client: SapApiClient = {
+      environmentId: "test",
+      getHealth: vi.fn() as unknown as SapApiClient["getHealth"],
+      request: vi.fn(async (method: string, params?: unknown) => {
+        const record = (params ?? {}) as Record<string, unknown>;
+        rpcCalls.push({ method, params: record });
+        const object = (record.object ?? {}) as { type?: string; name?: string };
+        const type = String(object.type ?? record.type ?? "");
+        const name = String(object.name ?? record.name ?? "");
+        if (method === "sap.openLocal" && type === "CLAS") {
+          throw new Error("not checked out locally");
+        }
+        return {
+          path: `.sap-ade/read-only/${type}-${name}.abap`,
+          line: record.line,
+        };
+      }) as unknown as SapApiClient["request"],
+      subscribeEvents: () => () => {},
+    };
+    const nav: SapLaneNavigation = {
+      ...stubNav(),
+      openLocalFile,
+    };
+
+    // 1. Custom CLAS frame falls back to sap.repository.openSource with method + line 3.
+    await openDumpStackFrame({
+      client,
+      nav,
+      workspaceId: "ws-demo",
+      frame: stackFrames[0]!,
+    });
+    expect(rpcCalls[0]).toEqual({
+      method: "sap.openLocal",
+      params: {
+        workspaceId: "ws-demo",
+        object: {
+          type: "CLAS",
+          name: "ZCL_DEMO_SERVICE",
+        },
+      },
+    });
+    expect(rpcCalls[1]).toEqual({
+      method: "sap.repository.openSource",
+      params: {
+        workspaceId: "ws-demo",
+        method: "CONSTRUCTOR",
+        object: {
+          type: "CLAS",
+          name: "ZCL_DEMO_SERVICE",
+        },
+      },
+    });
+    expect(openLocalFile).toHaveBeenNthCalledWith(
+      1,
+      ".sap-ade/read-only/CLAS-ZCL_DEMO_SERVICE.abap",
+      3,
+    );
+
+    // 2. Standard FUGR frame opens its include as INCL at line 48.
+    await openDumpStackFrame({
+      client,
+      nav,
+      workspaceId: "ws-demo",
+      frame: stackFrames[1]!,
+    });
+    expect(rpcCalls[2]).toEqual({
+      method: "sap.openLocal",
+      params: {
+        workspaceId: "ws-demo",
+        object: {
+          type: "INCL",
+          name: "LDEMO_STD_FGU01",
+        },
+      },
+    });
+    expect(openLocalFile).toHaveBeenNthCalledWith(
+      2,
+      ".sap-ade/read-only/INCL-LDEMO_STD_FGU01.abap",
+      48,
+    );
+
+    // 3. PROG frame opens as PROG at line 19.
+    await openDumpStackFrame({
+      client,
+      nav,
+      workspaceId: "ws-demo",
+      frame: stackFrames[2]!,
+    });
+    expect(rpcCalls[3]).toEqual({
+      method: "sap.openLocal",
+      params: {
+        workspaceId: "ws-demo",
+        object: {
+          type: "PROG",
+          name: "ZREP_DEMO_RUNNER",
+        },
+      },
+    });
+    expect(openLocalFile).toHaveBeenNthCalledWith(
+      3,
+      ".sap-ade/read-only/PROG-ZREP_DEMO_RUNNER.abap",
+      19,
+    );
+  });
+
+  it("synthesizes 1 clickable fallback frame when ST22 stack is empty and program/sourceExtract highlight exist", async () => {
+    const emptyStackDetail = {
+      available: true,
+      system: "DEV",
+      client: "100",
+      id: "20261214150000:DEMOUSER",
+      date: "20261214",
+      time: "150000",
+      user: "DEMOUSER",
+      runtimeError: "OBJECTS_OBJREF_NOT_ASSIGNED",
+      exception: "CX_SY_REF_IS_INITIAL",
+      shortText: "Access using a 'ZERO' object reference is not possible.",
+      whatHappened: "Object reference was initial.",
+      errorAnalysis: "Check reference before method call.",
+      program: "ZCL_DEMO_SERVICE==============CP",
+      objectType: "CLAS",
+      objectName: "ZCL_DEMO_SERVICE",
+      transaction: "SE38",
+      sourceExtract: [
+        { line: 41, text: "    DATA lo_item TYPE REF TO zcl_demo_item.", highlight: false },
+        { line: 42, text: "    lo_item->process( ).", highlight: true },
+        { line: 43, text: "  ENDMETHOD.", highlight: false },
+      ],
+      stack: [],
+      variables: [],
+      spillPath: ".sap-ade/context/dump-empty-stack.md",
+      agentMarkdown: "",
+    };
+
+    const effectiveStack = resolveEffectiveDumpStack(emptyStackDetail);
+    expect(effectiveStack).toHaveLength(1);
+    expect(effectiveStack[0]).toMatchObject({
+      index: 1,
+      objectType: "CLAS",
+      objectName: "ZCL_DEMO_SERVICE",
+      line: 42,
+      isCustom: true,
+    });
+
+    const html = renderToStaticMarkup(
+      <SapDumpPane
+        client={stubClient()}
+        date="20261214"
+        initialDetail={emptyStackDetail}
+        nav={stubNav()}
+        profile={{ system: "DEV", client: "100" }}
+        time="150000"
+        user="DEMOUSER"
+        workspaceId="ws-demo"
+      />,
+    );
+    expect(html).toContain("Стек вызовов");
+    expect(html).toContain("1 фрейм");
+    expect(html).toContain("#1");
+    expect(html).toContain("ZCL_DEMO_SERVICE");
+    expect(html).toContain("L42");
+    expect(html).toContain("Открыть L42");
+    expect(html).not.toContain("Стек вызовов недоступен");
+
+    const fallbackMd = buildFallbackDumpMarkdown(emptyStackDetail);
+    expect(fallbackMd).toContain("ZCL_DEMO_SERVICE");
+    expect(fallbackMd).toContain("L42");
+
+    const openLocalFile = vi.fn();
+    const client: SapApiClient = {
+      environmentId: "test",
+      getHealth: vi.fn() as unknown as SapApiClient["getHealth"],
+      request: vi.fn(async () => ({
+        path: "src/zcl_demo_service.clas.abap",
+        line: 42,
+      })) as unknown as SapApiClient["request"],
+      subscribeEvents: () => () => {},
+    };
+    await openDumpStackFrame({
+      client,
+      nav: { ...stubNav(), openLocalFile },
+      workspaceId: "ws-demo",
+      frame: effectiveStack[0]!,
+    });
+    expect(openLocalFile).toHaveBeenCalledWith("src/zcl_demo_service.clas.abap", 42);
   });
 });

@@ -1,5 +1,5 @@
 // oxlint-disable unicorn/require-post-message-target-origin -- DedicatedWorkerGlobalScope.postMessage does not accept a targetOrigin parameter
-import { createAbaplintEngine } from "./abaplintEngine";
+import { createAbaplintEngine, type AbaplintEngine } from "./abaplintEngine";
 import type { AbaplintWorkerRequest, AbaplintWorkerResponse } from "./abaplintTypes";
 
 interface WorkerScopeLike {
@@ -8,28 +8,36 @@ interface WorkerScopeLike {
 }
 
 const workerScope = globalThis as unknown as WorkerScopeLike;
-const engine = createAbaplintEngine();
+let engine: AbaplintEngine | null = null;
+
+function getEngine(): AbaplintEngine {
+  if (!engine) {
+    engine = createAbaplintEngine();
+  }
+  return engine;
+}
 
 workerScope.onmessage = (event: MessageEvent<AbaplintWorkerRequest>) => {
   const message = event.data;
   if (!message || typeof message !== "object") return;
   try {
+    const activeEngine = getEngine();
     let result: unknown;
     switch (message.type) {
       case "syncFiles":
-        result = engine.syncFiles(message.files, { replaceAll: message.replaceAll });
+        result = activeEngine.syncFiles(message.files, { replaceAll: message.replaceAll });
         break;
       case "resolveDefinition":
-        result = engine.resolveDefinition(message.request);
+        result = activeEngine.resolveDefinition(message.request);
         break;
       case "getOutline":
-        result = engine.getOutline(message.filename);
+        result = activeEngine.getOutline(message.filename);
         break;
       case "getHoverInfo":
-        result = engine.getHoverInfo(message.request);
+        result = activeEngine.getHoverInfo(message.request);
         break;
       case "reset":
-        engine.reset();
+        activeEngine.reset();
         result = { ok: true };
         break;
     }

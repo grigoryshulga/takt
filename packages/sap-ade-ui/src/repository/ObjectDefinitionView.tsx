@@ -1,7 +1,7 @@
 import { ArrowLeftIcon, ArrowUpRightIcon, Table2Icon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { SapLaneNavigation } from "../core/laneContracts";
-import type { SapApiClient } from "../core/sapApiClient";
+import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import { objectTypeCode, objectTypeName, type SapEnvironment } from "../core/models";
 import type { SapObjectDetails, SapObjectDetailsEntry } from "../core/sapRpcTypes";
 import { SapAlert } from "../core/ui/SapAlert";
@@ -56,6 +56,7 @@ export interface ObjectDefinitionViewProps {
     | undefined;
   readonly onOpenTable?: ((tableName: string) => void) | undefined;
   readonly localXml?: LocalDdicXmlPreviewConfig | undefined;
+  readonly initialDetails?: SapObjectDetails | undefined;
 }
 
 const BUILTIN_DDIC_TYPES = new Set([
@@ -104,7 +105,94 @@ const BUILTIN_DDIC_TYPES = new Set([
   "STANDARD",
   "SORTED",
   "HASHED",
+  "STRUCTURE",
+  "INTTAB",
+  "APPEND",
+  "TRANSP",
+  "POOL",
+  "CLUSTER",
 ]);
+
+const MAX_TRANSPARENT_TABLE_NAME_LENGTH = 16;
+
+const STRUCTURE_RETRY_ERROR_PATTERN =
+  /invalid ddic object name for this type|invalid_target|invalid_ddic_kind|not a transparent table|is a structure|inttab|http_404|\b404\b|not found/i;
+
+export function resolveObjectDetailsRequestType(objectType: string, objectName: string): string {
+  const code = objectTypeCode(objectType);
+  if (code === "STRU" || code === "INTTAB") return "STRUCTURE";
+  if (code === "TABL" && objectName.trim().length > MAX_TRANSPARENT_TABLE_NAME_LENGTH) {
+    return "STRUCTURE";
+  }
+  return code;
+}
+
+export function shouldRetryTableAsStructure(requestType: string, cause: unknown): boolean {
+  if (requestType !== "TABL") return false;
+  if (cause instanceof SapRpcError) {
+    if (
+      cause.httpStatus === 404 ||
+      /^(?:INVALID_TARGET|INVALID_DDIC_KIND|HTTP_404|NOT_FOUND)$/i.test(cause.code)
+    ) {
+      return true;
+    }
+  }
+  const code =
+    cause && typeof cause === "object" && "code" in cause && typeof cause.code === "string"
+      ? cause.code
+      : "";
+  const message = cause instanceof Error ? cause.message : String(cause ?? "");
+  return STRUCTURE_RETRY_ERROR_PATTERN.test(`${code} ${message}`);
+}
+
+export interface FetchObjectDetailsResult {
+  readonly details: SapObjectDetails;
+  readonly resolvedAsStructure: boolean;
+}
+
+export async function fetchObjectDetailsWithStructureFallback(input: {
+  readonly client: SapApiClient;
+  readonly workspaceId: string;
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly language?: string | undefined;
+  readonly profileId?: string | null | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<FetchObjectDetailsResult> {
+  const initialType = resolveObjectDetailsRequestType(input.objectType, input.objectName);
+  const callDetails = (type: string) =>
+    input.client.request(
+      "sap.objectDetails",
+      {
+        workspaceId: input.workspaceId,
+        object: { type, name: input.objectName },
+        ...(input.language !== undefined ? { language: input.language } : {}),
+        ...(input.profileId ? { profileId: input.profileId } : {}),
+      },
+      {
+        ...(input.signal ? { signal: input.signal } : {}),
+        timeoutMs: 60_000,
+        caller: { surface: "panel", contributionId: "repository", workspaceId: input.workspaceId },
+      },
+    );
+
+  try {
+    const details = await callDetails(initialType);
+    return {
+      details,
+      resolvedAsStructure: initialType === "STRUCTURE",
+    };
+  } catch (cause) {
+    if (input.signal?.aborted || !shouldRetryTableAsStructure(initialType, cause)) {
+      throw cause;
+    }
+    const details = await callDetails("STRUCTURE");
+    return {
+      details: details.type ? details : { ...details, type: "STRUCTURE" },
+      resolvedAsStructure: true,
+    };
+  }
+}
 
 function extractDdicIdentifier(raw: string): string | null {
   const match = /\b(\/[A-Z0-9_]+\/[A-Z0-9_]+|[A-Z][A-Z0-9_]{1,29})\b/.exec(raw.toUpperCase());
@@ -116,12 +204,12 @@ function extractDdicIdentifier(raw: string): string | null {
 export function detectAttributeDdicTarget(
   label: string,
   value: string,
-): { readonly type: "DOMA" | "DTEL" | "TABL" | "TTYP"; readonly name: string } | null {
+): { readonly type: "DOMA" | "DTEL" | "TABL" | "STRU" | "TTYP"; readonly name: string } | null {
   const normLabel = label.trim().toLowerCase();
   const cleanValue = value.trim();
   if (!cleanValue || cleanValue === "-") return null;
 
-  let targetType: "DOMA" | "DTEL" | "TABL" | "TTYP" | null = null;
+  let targetType: "DOMA" | "DTEL" | "TABL" | "STRU" | "TTYP" | null = null;
   if (normLabel.includes("домен") || normLabel.includes("domain") || normLabel === "domname") {
     targetType = "DOMA";
   } else if (
@@ -142,6 +230,14 @@ export function detectAttributeDdicTarget(
     normLabel.includes("line type")
   ) {
     targetType = "TABL";
+  } else if (
+    (normLabel.includes("структур") || normLabel.includes("structure")) &&
+    !normLabel.includes("категор") &&
+    !normLabel.includes("category") &&
+    !normLabel.includes("класс") &&
+    !normLabel.includes("tabclass")
+  ) {
+    targetType = "STRU";
   } else if (normLabel.includes("тип таблиц") || normLabel.includes("table type")) {
     targetType = "TTYP";
   }
@@ -153,7 +249,7 @@ export function detectAttributeDdicTarget(
 
 export function detectEntryDdicTarget(
   entry: SapObjectDetailsEntry,
-): { readonly type: "DOMA" | "DTEL" | "TABL" | "TTYP"; readonly name: string } | null {
+): { readonly type: "DOMA" | "DTEL" | "TABL" | "STRU" | "TTYP"; readonly name: string } | null {
   const upperName = entry.name.trim().toUpperCase();
   const detail = entry.detail.trim();
   if (!detail) return null;
@@ -164,12 +260,18 @@ export function detectEntryDdicTarget(
   }
 
   const explicit =
-    /\b(DOMA|DTEL|TABL|TTYP)\s*[: ]\s*(\/[A-Z0-9_]+\/[A-Z0-9_]+|[A-Z][A-Z0-9_]{1,29})\b/i.exec(
+    /\b(DOMA|DTEL|TABL|STRU|STRUCTURE|TTYP)\s*[: ]\s*(\/[A-Z0-9_]+\/[A-Z0-9_]+|[A-Z][A-Z0-9_]{1,29})\b/i.exec(
       detail,
     );
   if (explicit?.[1] && explicit[2]) {
+    const rawType = explicit[1].toUpperCase();
     return {
-      type: explicit[1].toUpperCase() as "DOMA" | "DTEL" | "TABL" | "TTYP",
+      type: (rawType === "STRUCTURE" ? "STRU" : rawType) as
+        | "DOMA"
+        | "DTEL"
+        | "TABL"
+        | "STRU"
+        | "TTYP",
       name: explicit[2].toUpperCase(),
     };
   }
@@ -283,6 +385,7 @@ export function ObjectDefinitionView(props: ObjectDefinitionViewProps) {
   return (
     <DefinitionBody
       client={props.client}
+      initialDetails={props.initialDetails}
       key={`${props.workspaceId}:${objectType}:${activeTarget.name}:${props.profileId ?? ""}:${nonce}`}
       language={language}
       nav={props.nav}
@@ -319,17 +422,24 @@ function DefinitionBody({
   nav,
   onNavigateObject,
   onOpenTable,
+  initialDetails,
   language,
   onLanguageChange,
   onReload,
 }: DefinitionBodyProps) {
   const objectType = objectTypeCode(target.type);
   const objectName = target.name;
+  const initialRequestType = resolveObjectDetailsRequestType(objectType, objectName);
   const isMessageClass = objectType === "MSAG";
   const requestedLanguage = isMessageClass ? language : undefined;
   const validLanguage = requestedLanguage === undefined || /^[A-Z0-9]$/.test(requestedLanguage);
-  const [details, setDetails] = useState<SapObjectDetails | null>(null);
-  const [pending, setPending] = useState(validLanguage);
+  const [details, setDetails] = useState<SapObjectDetails | null>(initialDetails ?? null);
+  const [resolvedAsStructure, setResolvedAsStructure] = useState(
+    initialRequestType === "STRUCTURE" ||
+      objectTypeCode(initialDetails?.type ?? "") === "STRU" ||
+      (initialDetails?.type ?? "").trim().toUpperCase() === "INTTAB",
+  );
+  const [pending, setPending] = useState(initialDetails === undefined && validLanguage);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [layout, setLayout] = useState<"table" | "kv">("table");
@@ -343,26 +453,21 @@ function DefinitionBody({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the SAP dictionary definition for the inspected object from the RPC service
   useEffect(() => {
-    if (!validLanguage) return;
+    if (!validLanguage || initialDetails !== undefined) return;
     const controller = new AbortController();
-    void client
-      .request(
-        "sap.objectDetails",
-        {
-          workspaceId,
-          object: { type: objectType, name: objectName },
-          ...(requestedLanguage !== undefined ? { language: requestedLanguage } : {}),
-          ...(profileId ? { profileId } : {}),
-        },
-        {
-          signal: controller.signal,
-          timeoutMs: 60_000,
-          caller: { surface: "panel", contributionId: "repository", workspaceId },
-        },
-      )
-      .then((data) => {
+    void fetchObjectDetailsWithStructureFallback({
+      client,
+      workspaceId,
+      objectType,
+      objectName,
+      language: requestedLanguage,
+      profileId,
+      signal: controller.signal,
+    })
+      .then((result) => {
         if (controller.signal.aborted) return;
-        setDetails(data);
+        setDetails(result.details);
+        setResolvedAsStructure(result.resolvedAsStructure);
         setError(null);
         setPending(false);
       })
@@ -372,9 +477,26 @@ function DefinitionBody({
         setPending(false);
       });
     return () => controller.abort();
-  }, [client, workspaceId, objectType, objectName, profileId, requestedLanguage, validLanguage]);
+  }, [
+    client,
+    initialDetails,
+    workspaceId,
+    objectType,
+    objectName,
+    profileId,
+    requestedLanguage,
+    validLanguage,
+  ]);
 
-  const attributes = Array.isArray(details?.attributes) ? details.attributes : [];
+  const rawAttributes = Array.isArray(details?.attributes) ? details.attributes : [];
+  const hasPackageAttr = rawAttributes.some((item) => {
+    const label = item.label.trim().toLowerCase();
+    return label === "пакет" || label === "package" || label === "devclass";
+  });
+  const attributes =
+    details?.packageName?.trim() && !hasPackageAttr
+      ? [{ label: "Пакет", value: details.packageName.trim() }, ...rawAttributes]
+      : rawAttributes;
   const sections = Array.isArray(details?.sections) ? details.sections : [];
   const allRows: FlatSectionRow[] = sections.flatMap((section) =>
     (Array.isArray(section.entries) ? section.entries : []).map(
@@ -389,13 +511,21 @@ function DefinitionBody({
   const total = filteredRows.length;
   const { page, safeOffset, pageCount } = definitionPageWindow(offset, total);
   const visibleRows = filteredRows.slice(safeOffset, safeOffset + definitionPageSize);
-  const typeName = objectTypeName(details?.type ?? objectType) ?? "Объект SAP";
   const draftValid = /^[A-Z0-9]$/.test(languageDraft);
-  const resolvedType = objectTypeCode(details?.type ?? objectType);
+  const rawResolvedType = details?.type ?? (resolvedAsStructure ? "STRU" : objectType);
+  const resolvedType = objectTypeCode(rawResolvedType);
+  const isStructureObject =
+    resolvedAsStructure ||
+    initialRequestType === "STRUCTURE" ||
+    resolvedType === "STRU" ||
+    resolvedType === "INTTAB" ||
+    rawResolvedType.trim().toUpperCase() === "STRUCTURE" ||
+    rawResolvedType.trim().toUpperCase() === "INTTAB" ||
+    isStructureOrAppendTable(attributes);
+  const displayType = isStructureObject && resolvedType === "TABL" ? "STRU" : rawResolvedType;
+  const typeName = objectTypeName(displayType) ?? "Объект SAP";
   const canOpenSe16 =
-    resolvedType === "TABL" &&
-    !isStructureOrAppendTable(attributes) &&
-    Boolean(onOpenTable || nav?.openTable);
+    resolvedType === "TABL" && !isStructureObject && Boolean(onOpenTable || nav?.openTable);
 
   const handleOpenSe16 = () => {
     if (onOpenTable) {
@@ -438,9 +568,9 @@ function DefinitionBody({
           <ArrowLeftIcon aria-hidden />
           Назад
         </SapButton>
-        <SapObjectIcon type={details?.type ?? objectType} />
+        <SapObjectIcon type={displayType} />
         <SapBadge className="font-mono" size="sm" variant="outline">
-          {details?.type ?? objectType}
+          {objectTypeCode(displayType)}
         </SapBadge>
         <span className="min-w-0 truncate font-mono font-semibold text-xs">{objectName}</span>
         <span className="min-w-0 flex-1 truncate text-muted-foreground text-2xs">{typeName}</span>

@@ -6,6 +6,7 @@ import type {
   SapNavigationTypeMetadataItem,
   SapNavigationTypeMetadataTarget,
 } from "../core/sapRpcTypes";
+import abaplintWorkerUrl from "./abaplintWorker.bundle.mjs?url";
 import type { AbaplintEngine } from "./abaplintEngine";
 import type {
   AbaplintHoverInfo,
@@ -92,7 +93,7 @@ const DEFAULT_MAX_TYPE_METADATA_FETCHES = 12;
 function defaultCreateWorker(): AbaplintWorkerLike | null {
   if (typeof Worker === "undefined") return null;
   try {
-    return new Worker(new URL("./abaplintWorker.ts", import.meta.url), {
+    return new Worker(abaplintWorkerUrl, {
       type: "module",
     }) as unknown as AbaplintWorkerLike;
   } catch {
@@ -220,7 +221,8 @@ export function createAbaplintClient(options: AbaplintClientOptions = {}): Abapl
           call.reject(new Error(msg.error || "abaplint worker error"));
         }
       };
-      worker.onerror = () => {
+      worker.onerror = (event?: ErrorEvent) => {
+        event?.preventDefault?.();
         // Fallback transparently to lazy inline engine if the worker crashes at runtime.
         const broken = worker;
         worker = null;
