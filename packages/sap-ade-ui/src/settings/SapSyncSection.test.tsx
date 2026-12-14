@@ -233,7 +233,13 @@ describe("takt #62 native SAP settings sync UX (Figma 7.1 & 7.2)", () => {
     const divergingBuildNode: SapEnvironmentSettingsState = {
       ...matchingBuildNode,
       snapshot: syntheticSettingsSnapshot({ timeoutSeconds: 90 }),
-      workflow: { ...DEFAULT_SAP_WORKFLOW_SETTINGS, atcGateMode: "warn", abapUnitGateMode: "off" },
+      workflow: {
+        ...DEFAULT_SAP_WORKFLOW_SETTINGS,
+        atcGateMode: "warn",
+        atcGateThreshold: "p3",
+        atcGateAction: "warn",
+        abapUnitGateMode: "off",
+      },
     };
 
     const mixedFields = computeSapMixedFields([devHostState, divergingBuildNode]);
@@ -302,6 +308,8 @@ describe("takt #62 native SAP settings sync UX (Figma 7.1 & 7.2)", () => {
       workflow: {
         ...DEFAULT_SAP_WORKFLOW_SETTINGS,
         atcGateMode: "warn",
+        atcGateThreshold: "p3",
+        atcGateAction: "warn",
         atcCheckVariant: "DEFAULT",
       },
       ui: { ...DEFAULT_SAP_UI_PREFERENCES },
@@ -323,12 +331,79 @@ describe("takt #62 native SAP settings sync UX (Figma 7.1 & 7.2)", () => {
     expect(popoverHtml).toContain("ATC проверка");
     expect(popoverHtml).toContain("dev-host");
     expect(popoverHtml).toContain("(текущее)");
-    expect(popoverHtml).toContain("Z_CORE · Блок P1");
+    expect(popoverHtml).toContain("Z_CORE · P1 · Блок");
     expect(popoverHtml).toContain("build-node");
-    expect(popoverHtml).toContain("DEFAULT · Предупр.");
+    expect(popoverHtml).toContain("DEFAULT · P3 · Предупреждение");
     expect(popoverHtml).toContain("Ко всем");
     expect(popoverHtml).toContain("Сбросить различия");
     assertDesignInvariants(popoverHtml);
+  });
+
+  it("treats P1+Блок vs P2+Блок as Mixed and treats Off(warn) vs Off(block) as non-Mixed", () => {
+    const p1BlockEnv: SapEnvironmentSettingsState = {
+      environmentId: "dev-host",
+      label: "dev-host",
+      isLocal: true,
+      online: true,
+      kind: "local",
+      snapshot: syntheticSettingsSnapshot(),
+      workflow: {
+        ...DEFAULT_SAP_WORKFLOW_SETTINGS,
+        atcGateThreshold: "p1",
+        atcGateAction: "block",
+        atcGateMode: "block",
+        atcCheckVariant: "DEFAULT",
+      },
+      ui: { ...DEFAULT_SAP_UI_PREFERENCES },
+    };
+    const p2BlockEnv: SapEnvironmentSettingsState = {
+      ...p1BlockEnv,
+      environmentId: "build-node",
+      label: "build-node",
+      isLocal: false,
+      workflow: {
+        ...DEFAULT_SAP_WORKFLOW_SETTINGS,
+        atcGateThreshold: "p2",
+        atcGateAction: "block",
+        atcGateMode: "block",
+        atcCheckVariant: "DEFAULT",
+      },
+    };
+
+    const p1VsP2 = computeSapMixedFields([p1BlockEnv, p2BlockEnv]);
+    expect(p1VsP2.atcCheck?.isMixed).toBe(true);
+    expect(p1VsP2.atcCheck?.entries.map((entry) => entry.displayValue)).toEqual([
+      "DEFAULT · P1 · Блок",
+      "DEFAULT · P2 · Блок",
+    ]);
+
+    const offWarnEnv: SapEnvironmentSettingsState = {
+      ...p1BlockEnv,
+      workflow: {
+        ...DEFAULT_SAP_WORKFLOW_SETTINGS,
+        atcGateThreshold: "off",
+        atcGateAction: "warn",
+        atcGateMode: "off",
+        atcCheckVariant: "DEFAULT",
+      },
+    };
+    const offBlockEnv: SapEnvironmentSettingsState = {
+      ...p2BlockEnv,
+      workflow: {
+        ...DEFAULT_SAP_WORKFLOW_SETTINGS,
+        atcGateThreshold: "off",
+        atcGateAction: "block",
+        atcGateMode: "off",
+        atcCheckVariant: "DEFAULT",
+      },
+    };
+
+    const offVsOff = computeSapMixedFields([offWarnEnv, offBlockEnv]);
+    expect(offVsOff.atcCheck?.isMixed).toBe(false);
+    expect(offVsOff.atcCheck?.entries.map((entry) => entry.displayValue)).toEqual([
+      "DEFAULT · Выкл",
+      "DEFAULT · Выкл",
+    ]);
   });
 });
 

@@ -1207,6 +1207,8 @@ describe("SAP ADE RPC envelopes & projectSettings", () => {
     expect(savedBody.ok).toBe(true);
     expect(savedBody.data.workflow).toEqual({
       atcGateMode: "block",
+      atcGateThreshold: "p1",
+      atcGateAction: "block",
       atcCheckVariant: "Z_CUSTOM_ATC",
       architectureRulesEnabled: false,
       architectureRulesPath: "sap-architecture.json",

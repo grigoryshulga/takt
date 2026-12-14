@@ -12,7 +12,9 @@ import type {
   SapAtcCheckRequest,
   SapAtcCheckResult,
   SapAtcFinding,
+  SapAtcGateAction,
   SapAtcGateMode,
+  SapAtcGateThreshold,
   SapAtcPriority,
   SapAtcScope,
   SapAtcScopeKind,
@@ -22,6 +24,7 @@ import type {
 } from "../core/sapRpcTypes";
 import { useSapStore } from "../core/sapStore";
 import type { SapAtcOpenTarget } from "../core/sapViews";
+import { parseAtcGateAction, parseAtcGateThreshold } from "../settings/atcGatePolicy";
 
 export type AtcPriorityFilter = "all" | SapAtcPriority;
 
@@ -440,6 +443,9 @@ export function buildAtcFixActionEvent(input: {
 export interface BatchAtcGateSnapshot {
   readonly result: SapAtcCheckResult;
   readonly mode?: SapAtcGateMode | undefined;
+  readonly threshold?: SapAtcGateThreshold | undefined;
+  readonly action?: SapAtcGateAction | undefined;
+  readonly violatingFindings?: readonly SapAtcFinding[] | undefined;
   readonly status?: "passed" | "warn" | "blocked" | undefined;
   readonly warning?: string | undefined;
 }
@@ -453,9 +459,11 @@ export function extractBatchAtcGateResult(plan: Plan): BatchAtcGateSnapshot | nu
     if (!rawAtc) continue;
     const rawFindings = Array.isArray(rawAtc.findings)
       ? rawAtc.findings
-      : Array.isArray(rawAtc.p1Findings)
-        ? rawAtc.p1Findings
-        : [];
+      : Array.isArray(rawAtc.violatingFindings)
+        ? rawAtc.violatingFindings
+        : Array.isArray(rawAtc.p1Findings)
+          ? rawAtc.p1Findings
+          : [];
     const hasSummary = isRecord(rawAtc.summary);
     if (!hasSummary && rawFindings.length === 0) continue;
 
@@ -485,6 +493,15 @@ export function extractBatchAtcGateResult(plan: Plan): BatchAtcGateSnapshot | nu
       rawAtc.mode === "off" || rawAtc.mode === "warn" || rawAtc.mode === "block"
         ? rawAtc.mode
         : undefined;
+    const threshold = parseAtcGateThreshold(rawAtc.threshold);
+    const action = parseAtcGateAction(rawAtc.action);
+    const violatingFindings = Array.isArray(rawAtc.violatingFindings)
+      ? sortAtcFindings(
+          rawAtc.violatingFindings
+            .map(normalizeAtcFinding)
+            .filter((item): item is SapAtcFinding => item !== null),
+        )
+      : undefined;
     const status =
       rawAtc.status === "passed" || rawAtc.status === "warn" || rawAtc.status === "blocked"
         ? rawAtc.status
@@ -493,6 +510,9 @@ export function extractBatchAtcGateResult(plan: Plan): BatchAtcGateSnapshot | nu
     return {
       result,
       ...(mode ? { mode } : {}),
+      ...(threshold ? { threshold } : {}),
+      ...(action ? { action } : {}),
+      ...(violatingFindings !== undefined ? { violatingFindings } : {}),
       ...(status ? { status } : {}),
       ...(warning ? { warning } : {}),
     };

@@ -1,4 +1,18 @@
 export * from "./protocol.ts";
+export {
+  DEFAULT_SAP_ATC_GATE_POLICY,
+  atcGatePolicyToLegacyMode,
+  legacyAtcGateModeToPolicy,
+  normalizeSyncAtcGatePolicy,
+  parseSapAtcGateAction,
+  parseSapAtcGateMode,
+  parseSapAtcGateThreshold,
+  resolveSapAtcGatePolicy,
+  type SapAtcGatePolicyInput,
+  type SapAtcGatePolicyPair,
+  type SapAtcGatePolicyTriple,
+  type SapSyncAtcGatePolicyFields,
+} from "./atcGatePolicy.ts";
 export * from "./hostServices.ts";
 export * from "./rpcPolicy.ts";
 export * from "./goHostClient.ts";

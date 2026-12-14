@@ -24,7 +24,13 @@ import { EnvironmentEditorForm } from "./EnvironmentEditorForm";
 import { SapSyncSection } from "./SapSyncSection";
 import { SapWorkflowSettingsSections } from "./SapWorkflowSettingsSections";
 import { defaultEnvCapabilities } from "../core/models";
-import { DEFAULT_SAP_UI_PREFERENCES, DEFAULT_SAP_WORKFLOW_SETTINGS } from "../core/sapStore";
+import {
+  DEFAULT_SAP_UI_PREFERENCES,
+  DEFAULT_SAP_WORKFLOW_SETTINGS,
+  SAP_WORKFLOW_SETTINGS_STORAGE_KEY,
+  createSapStore,
+} from "../core/sapStore";
+import { buildAtcProfileSyncPayload } from "./SapSettingsPage";
 
 const noop = () => {};
 
@@ -667,5 +673,137 @@ describe("takt #47 landscape settings & workflow sections", () => {
     expect(html).not.toContain("QAS");
     expect(html).not.toMatch(/border-l-[234]/u);
     expect(html).not.toContain("sha256:sha256:");
+  });
+
+  it("renders flexible ATC settings controls when active and hides action toggle while disabling variant when off", () => {
+    const activeHtml = renderToStaticMarkup(
+      <SapWorkflowSettingsSections
+        atcDefaultVariant="DEFAULT"
+        atcVariants={[
+          { name: "DEFAULT", isDefault: true },
+          { name: "Z_ATC_CORE", isDefault: false },
+        ]}
+        disabled={false}
+        onUiChange={noop}
+        onWorkflowChange={noop}
+        ui={DEFAULT_SAP_UI_PREFERENCES}
+        workflow={{
+          ...DEFAULT_SAP_WORKFLOW_SETTINGS,
+          atcGateThreshold: "p2",
+          atcGateAction: "warn",
+          atcGateMode: "warn",
+        }}
+      />,
+    );
+    expect(activeHtml).toContain('aria-label="Вариант ATC"');
+    expect(activeHtml).toContain('aria-label="Порог проверки ATC"');
+    expect(activeHtml).toContain('aria-label="Реакция проверки ATC"');
+    expect(activeHtml).toContain("P2");
+    expect(activeHtml).toContain("Предупреждение");
+    expect(activeHtml).toContain("Блок");
+    expect(activeHtml).not.toMatch(/border-l-[234]/u);
+
+    // Off state: variant control is disabled, threshold shows Выкл, action toggle is hidden
+    const offHtml = renderToStaticMarkup(
+      <SapWorkflowSettingsSections
+        atcDefaultVariant="DEFAULT"
+        atcVariants={[]}
+        disabled={false}
+        onUiChange={noop}
+        onWorkflowChange={noop}
+        ui={DEFAULT_SAP_UI_PREFERENCES}
+        workflow={{
+          ...DEFAULT_SAP_WORKFLOW_SETTINGS,
+          atcGateThreshold: "off",
+          atcGateAction: "block",
+          atcGateMode: "off",
+          atcCheckVariant: "DEFAULT",
+        }}
+      />,
+    );
+    expect(offHtml).toContain('aria-label="Порог проверки ATC"');
+    expect(offHtml).toContain("Выкл");
+    expect(offHtml).not.toContain('aria-label="Реакция проверки ATC"');
+    expect(offHtml).not.toContain("Предупреждение");
+    expect(offHtml).toMatch(
+      /aria-label="Вариант ATC"[^>]*disabled=""|disabled=""[^>]*aria-label="Вариант ATC"/u,
+    );
+    expect(offHtml).not.toMatch(/border-l-[234]/u);
+  });
+
+  it("hydrates legacy localStorage workflow settings (atcGateMode: 'warn') into p3/warn in sapStore", () => {
+    const storageMap = new Map<string, string>([
+      [
+        SAP_WORKFLOW_SETTINGS_STORAGE_KEY,
+        JSON.stringify({ atcGateMode: "warn", atcCheckVariant: "Z_OLD" }),
+      ],
+    ]);
+    const originalStorage = globalThis.localStorage;
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) => storageMap.get(key) ?? null,
+        setItem: (key: string, value: string) => storageMap.set(key, value),
+        removeItem: (key: string) => storageMap.delete(key),
+      },
+    });
+    try {
+      const store = createSapStore();
+      expect(store.getState().workflowSettings).toMatchObject({
+        atcGateMode: "warn",
+        atcGateThreshold: "p3",
+        atcGateAction: "warn",
+        atcCheckVariant: "Z_OLD",
+      });
+
+      // Partial patch keeps action consistent and persists triple
+      store.getState().setWorkflowSettings({ atcGateThreshold: "p2", atcGateAction: "block" });
+      expect(store.getState().workflowSettings).toMatchObject({
+        atcGateMode: "block",
+        atcGateThreshold: "p2",
+        atcGateAction: "block",
+      });
+    } finally {
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        value: originalStorage,
+      });
+    }
+  });
+
+  it("builds sap.settingsSaveProfile payload with flexible ATC policy fields for Go profile sync", () => {
+    const profile = {
+      id: "prof-erp-01",
+      label: "ERP DEV",
+      system: "DEV01",
+      client: "100",
+      baseUrl: "https://sap-dev.example.invalid",
+      git: null,
+      verification: "verified" as const,
+      credentialMode: "stored" as const,
+      defaultEnv: "DEV" as const,
+    };
+    const payload = buildAtcProfileSyncPayload(profile, 7, {
+      ...DEFAULT_SAP_WORKFLOW_SETTINGS,
+      atcGateThreshold: "p2",
+      atcGateAction: "warn",
+      atcGateMode: "warn",
+      atcCheckVariant: "Z_CUSTOM",
+    });
+    expect(payload).toEqual({
+      revision: 7,
+      verify: false,
+      profile: expect.objectContaining({
+        id: "prof-erp-01",
+        label: "ERP DEV",
+        system: "DEV01",
+        client: "100",
+        baseUrl: "https://sap-dev.example.invalid",
+        atcGateMode: "warn",
+        atcGateThreshold: "p2",
+        atcGateAction: "warn",
+        defaultCheckVariant: "Z_CUSTOM",
+      }),
+    });
   });
 });

@@ -535,6 +535,12 @@ const buildRuntimeSyncBridge = (runtime: SapAdeRuntime, caller: RpcCaller, signa
                 ? { architecturePath: profile.architecturePath }
                 : {}),
               ...(profile.atcGateMode !== undefined ? { atcGateMode: profile.atcGateMode } : {}),
+              ...(profile.atcGateThreshold !== undefined
+                ? { atcGateThreshold: profile.atcGateThreshold }
+                : {}),
+              ...(profile.atcGateAction !== undefined
+                ? { atcGateAction: profile.atcGateAction }
+                : {}),
               ...(profile.defaultCheckVariant !== undefined
                 ? { defaultCheckVariant: profile.defaultCheckVariant }
                 : {}),

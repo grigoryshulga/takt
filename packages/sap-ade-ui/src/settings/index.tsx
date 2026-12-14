@@ -65,5 +65,24 @@ export {
   type SapAutoSettleAction,
   type SapAutoSettleTrigger,
 } from "./autoSettlePolicy";
+export {
+  ATC_ACTION_ITEMS,
+  ATC_THRESHOLD_OPTIONS,
+  DEFAULT_ATC_GATE_POLICY,
+  applyAtcActionChange,
+  applyAtcThresholdChange,
+  atcGateCanonicalKey,
+  atcGatePolicyToLegacyMode,
+  formatAtcGatePolicyLabel,
+  hasAtcGatePolicyFields,
+  legacyAtcGateModeToPolicy,
+  parseAtcGateAction,
+  parseAtcGateMode,
+  parseAtcGateThreshold,
+  resolveAtcGatePolicy,
+  type AtcGatePolicyInput,
+  type AtcGatePolicyPair,
+  type AtcGatePolicyTriple,
+} from "./atcGatePolicy";
 export { SapSettingsPage as SapSettingsView } from "./SapSettingsPage";
 export type { SapSettingsPageProps } from "../core/laneContracts";

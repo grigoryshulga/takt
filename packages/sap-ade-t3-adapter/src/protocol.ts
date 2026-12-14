@@ -122,6 +122,10 @@ export interface SapSidebarBindingSummary {
 export type SapBindingsSummaryMap = Readonly<Record<string, SapSidebarBindingSummary>>;
 
 export type SapAtcGateModeSetting = "off" | "warn" | "block";
+export type SapAtcGateThresholdSetting = "off" | "p1" | "p2" | "p3";
+export type SapAtcGateActionSetting = "warn" | "block";
+export type SapAtcGateThreshold = SapAtcGateThresholdSetting;
+export type SapAtcGateAction = SapAtcGateActionSetting;
 export type SapAbapUnitGateModeSetting = "off" | "warn" | "block";
 export type SapAutoGroupModeSetting = "jira_cts" | "jira" | "cts" | "off";
 export type SapAutoSettleTriggerSetting = "off" | "after_test" | "after_prod";
@@ -132,6 +136,8 @@ export type SapSe16DefaultRowLimitSetting = 50 | 100 | 200 | 500;
 
 export interface SapWorkflowSettings {
   readonly atcGateMode: SapAtcGateModeSetting;
+  readonly atcGateThreshold: SapAtcGateThresholdSetting;
+  readonly atcGateAction: SapAtcGateActionSetting;
   readonly atcCheckVariant: string;
   readonly architectureRulesEnabled: boolean;
   readonly architectureRulesPath: string;

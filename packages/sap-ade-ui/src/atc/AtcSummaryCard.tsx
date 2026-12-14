@@ -1,6 +1,11 @@
 import { ArrowUpRightIcon, ShieldCheckIcon, SparklesIcon } from "lucide-react";
 import type { TargetProfile } from "../core/models";
-import type { SapAtcCheckResult, SapAtcFinding, SapAtcPriority } from "../core/sapRpcTypes";
+import type {
+  SapAtcCheckResult,
+  SapAtcFinding,
+  SapAtcGateThreshold,
+  SapAtcPriority,
+} from "../core/sapRpcTypes";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { cn } from "../core/ui/cn";
@@ -17,6 +22,8 @@ export interface AtcSummaryCardProps {
   readonly profile?: TargetProfile | undefined;
   readonly targetLabel?: string | undefined;
   readonly maxFindings?: number | undefined;
+  readonly threshold?: SapAtcGateThreshold | undefined;
+  readonly violatingFindings?: readonly SapAtcFinding[] | undefined;
   readonly busy?: boolean | undefined;
   readonly className?: string | undefined;
   readonly onOpenAll?: (() => void) | undefined;
@@ -41,6 +48,8 @@ export function AtcSummaryCard({
   profile,
   targetLabel,
   maxFindings = 3,
+  threshold,
+  violatingFindings,
   busy = false,
   className,
   onOpenAll,
@@ -53,7 +62,31 @@ export function AtcSummaryCard({
   const displayEnv = formatAtcDisplayEnv(result.env, profile);
   const topFindings = sorted.slice(0, maxFindings);
   const p1Findings = sorted.filter((item) => item.priority === "P1");
-  const actionableFindings = p1Findings.length > 0 ? p1Findings : sorted;
+  const normalizedViolating =
+    violatingFindings && violatingFindings.length > 0 ? sortAtcFindings(violatingFindings) : [];
+  const thresholdFindings =
+    threshold === "p2"
+      ? sorted.filter((item) => item.priority === "P1" || item.priority === "P2")
+      : threshold === "p3"
+        ? sorted
+        : [];
+  const actionableFindings =
+    normalizedViolating.length > 0
+      ? normalizedViolating
+      : thresholdFindings.length > 0
+        ? thresholdFindings
+        : p1Findings.length > 0
+          ? p1Findings
+          : sorted;
+  const hasThresholdScope = normalizedViolating.length > 0 || thresholdFindings.length > 0;
+  const fixButtonLabel =
+    hasThresholdScope && threshold === "p2"
+      ? `Исправить P1–P2 (${actionableFindings.length})`
+      : hasThresholdScope && threshold === "p3"
+        ? `Исправить P1–P3 (${actionableFindings.length})`
+        : summary.p1 > 0
+          ? `Исправить P1 (${summary.p1})`
+          : `Исправить (${actionableFindings.length})`;
 
   return (
     <div
@@ -180,11 +213,7 @@ export function AtcSummaryCard({
               variant="default"
             >
               <SparklesIcon aria-hidden className="size-3" />
-              <span>
-                {summary.p1 > 0
-                  ? `Исправить P1 (${summary.p1})`
-                  : `Исправить (${actionableFindings.length})`}
-              </span>
+              <span>{fixButtonLabel}</span>
             </SapButton>
           ) : null}
         </div>

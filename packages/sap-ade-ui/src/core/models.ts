@@ -863,6 +863,8 @@ export type SapLandscapeErrorCode =
   | "LANDSCAPE_CAPABILITY_DENIED"
   | "LANDSCAPE_ENV_NOT_CONFIGURED";
 export type SapAtcGateMode = "off" | "warn" | "block";
+export type SapAtcGateThreshold = "off" | "p1" | "p2" | "p3";
+export type SapAtcGateAction = "warn" | "block";
 
 export interface SapEnvCapabilities {
   readonly st22Dumps: boolean;
@@ -896,6 +898,8 @@ export interface SettingsProfile extends SettingsDraft {
   readonly passwordFile?: string | undefined;
   readonly architecturePath?: string | undefined;
   readonly atcGateMode?: SapAtcGateMode | undefined;
+  readonly atcGateThreshold?: SapAtcGateThreshold | undefined;
+  readonly atcGateAction?: SapAtcGateAction | undefined;
   readonly defaultCheckVariant?: string | undefined;
   readonly defaultEnv?: SapEnvironment | undefined;
   readonly availableEnvs?: readonly SapEnvironment[] | undefined;
