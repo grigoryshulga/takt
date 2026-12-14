@@ -797,7 +797,53 @@ export type SapUiTopic =
   | "sap.agent.changed"
   | "sap.navigation"
   | "sap.audit.changed"
-  | "sap.policy.changed";
+  | "sap.policy.changed"
+  | "sap.collision.ownershipChanged";
+
+export type BranchOverlapSeverity = "warning" | "error";
+
+export type BranchOverlapTransition = "claimed" | "released";
+
+export type BranchOverlapReason = "batch_prepared" | "published" | "cancelled";
+
+export interface BranchOverlapOwnerMetadata {
+  readonly ownerThreadId?: string;
+  readonly ownerWorkspaceId?: string;
+  readonly ownerWorktreePath?: string;
+  readonly ownerBatchId?: string;
+  readonly ownerBranch?: string;
+  readonly ownerName?: string;
+}
+
+export interface BranchOverlapCollision extends BranchOverlapOwnerMetadata {
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly objectKey?: string;
+  readonly methods?: readonly string[];
+  readonly siblingWorkspaceId: string;
+  readonly siblingName: string;
+  readonly siblingBranch?: string | null;
+  readonly paths: readonly string[];
+  readonly severity?: BranchOverlapSeverity;
+}
+
+export interface BranchOverlapCollisionReport {
+  readonly collisions: readonly BranchOverlapCollision[];
+  readonly scannedWorktrees: number;
+}
+
+export interface BranchOverlapOwnershipChangedEvent extends BranchOverlapOwnerMetadata {
+  readonly transition: BranchOverlapTransition;
+  readonly severity: BranchOverlapSeverity | "none";
+  readonly reason: BranchOverlapReason;
+  readonly workspaceId: string;
+  readonly targetThreadId?: string;
+  readonly objectKey: string;
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly methods?: readonly string[];
+  readonly agentSignal: string;
+}
 
 export type OperationProgressKind = "operation" | "batch" | "method" | "source";
 
@@ -1468,4 +1514,207 @@ export interface PublishBatchStepPackageMeta {
   readonly targetPackage?: string;
   readonly superPackage?: string;
   readonly description?: string;
+}
+
+/** Credential storage mode advertised in a secret-free sync reference. */
+export type SapSyncSecretRefMode = "stored" | "files" | "none";
+
+/** Secret-free deterministic reference to credentials configured for a profile or environment. */
+export interface SapSyncSecretRef {
+  readonly mode: SapSyncSecretRefMode;
+  readonly refId?: string;
+}
+
+/** Syncable representation of one SAP landscape environment tier (DEV/TEST/PRD). */
+export interface SapSyncLandscapeEnvironment {
+  readonly env: SapEnvironment;
+  readonly system: string;
+  readonly client: string;
+  readonly baseUrl: string;
+  readonly enabled: boolean;
+  readonly capabilities?: SapEnvCapabilities;
+  readonly secretRef?: SapSyncSecretRef;
+}
+
+/** Deterministic, secret-free sync representation of an SAP profile. */
+export interface SapSyncProfile {
+  readonly id: string;
+  readonly label: string;
+  readonly system: string;
+  readonly client: string;
+  readonly baseUrl: string;
+  readonly defaultEnv: SapEnvironment;
+  readonly allowedNamespaces?: readonly string[];
+  readonly git: { readonly projectId: string; readonly baseBranch: string } | null;
+  readonly readOnly?: boolean;
+  readonly allowWrites?: boolean;
+  readonly architecturePath?: string;
+  readonly atcGateMode?: SapAtcGateMode;
+  readonly defaultCheckVariant?: string;
+  readonly updatedAt?: string;
+  readonly secretRef?: SapSyncSecretRef;
+  readonly environments: Readonly<Partial<Record<SapEnvironment, SapSyncLandscapeEnvironment>>>;
+}
+
+/** Strict allowlist of safe syncable global SAP settings. */
+export interface SapSyncGlobalSettings {
+  readonly agentMcp: boolean;
+  readonly timeoutSeconds: number;
+  readonly mcpRoleProfile: SapAdeMcpRoleProfile;
+  readonly mcpSpillThresholdBytes?: number;
+  readonly defaultGit: { readonly projectId: string; readonly baseBranch: string } | null;
+}
+
+/** Deterministic, secret-free sync representation of per-project SAP settings. */
+export interface SapSyncProjectSetting {
+  readonly projectId: string;
+  readonly profileId?: string;
+  readonly defaultEnv?: SapEnvironment;
+  readonly transports?: readonly string[];
+  readonly atcGateMode?: SapAtcGateMode;
+  readonly defaultCheckVariant?: string;
+  readonly architecturePath?: string;
+  readonly allowedNamespaces?: readonly string[];
+  readonly policy?: EnvPolicyConfig;
+  readonly updatedAt?: string;
+}
+
+/** Versioned, deterministic sync snapshot for SAP settings and profiles (`schemaVersion: 1`). */
+export interface SapSyncSnapshot {
+  readonly schemaVersion: 1;
+  readonly revision: number;
+  readonly updatedAt: string;
+  readonly digest: string;
+  readonly settings: SapSyncGlobalSettings;
+  readonly profiles: readonly SapSyncProfile[];
+  readonly projectSettings: readonly SapSyncProjectSetting[];
+  readonly policies?: EnvPolicyConfig;
+}
+
+/** Input parameters for `sap.sync.exportSnapshot`. */
+export interface SapSyncExportParams {
+  readonly includeProjectSettings?: boolean;
+  readonly includePolicies?: boolean;
+}
+
+/** Response contract for `sap.sync.exportSnapshot`. */
+export interface SapSyncExportResult {
+  readonly snapshot: SapSyncSnapshot;
+}
+
+/** Conflict resolution strategy for `sap.sync.importSnapshot`. */
+export type SapSyncMergeStrategy = "merge" | "prefer-incoming" | "prefer-local";
+
+/** Entity scope reported in `sap.sync.importSnapshot` change/skip/conflict items. */
+export type SapSyncScope = "settings" | "profile" | "environment" | "projectSetting" | "policy";
+
+/** One applied change produced by `sap.sync.importSnapshot`. */
+export interface SapSyncChangeItem {
+  readonly scope: SapSyncScope;
+  readonly id: string;
+  readonly action: "created" | "updated";
+  readonly detail?: string;
+}
+
+/** One skipped entity reported by `sap.sync.importSnapshot`. */
+export interface SapSyncSkippedItem {
+  readonly scope: SapSyncScope;
+  readonly id: string;
+  readonly reason: "unchanged" | "kept_local";
+}
+
+/** One conflict resolved by `sap.sync.importSnapshot`. */
+export interface SapSyncConflictItem {
+  readonly scope: SapSyncScope;
+  readonly id: string;
+  readonly field?: string;
+  readonly resolution: "kept_local" | "applied_incoming";
+  readonly reason?: string;
+}
+
+/** Summary counters returned by `sap.sync.importSnapshot`. */
+export interface SapSyncImportSummary {
+  readonly appliedCount: number;
+  readonly skippedCount: number;
+  readonly conflictCount: number;
+}
+
+/** Input parameters for `sap.sync.importSnapshot`. */
+export interface SapSyncImportParams {
+  readonly snapshot: SapSyncSnapshot;
+  readonly strategy?: SapSyncMergeStrategy;
+  readonly dryRun?: boolean;
+  readonly expectedRevision?: number;
+}
+
+/** Response contract for `sap.sync.importSnapshot`. */
+export interface SapSyncImportResult {
+  readonly schemaVersion: 1;
+  readonly dryRun: boolean;
+  readonly strategy: SapSyncMergeStrategy;
+  readonly changed: boolean;
+  readonly revisionBefore: number;
+  readonly revisionAfter: number;
+  readonly digestBefore: string;
+  readonly digestAfter: string;
+  readonly applied: readonly SapSyncChangeItem[];
+  readonly skipped: readonly SapSyncSkippedItem[];
+  readonly conflicts: readonly SapSyncConflictItem[];
+  readonly summary: SapSyncImportSummary;
+  readonly snapshot: SapSyncSnapshot;
+}
+
+/** Persistent user configuration for best-effort anonymized telemetry reporting. */
+export interface TelemetryConfig {
+  readonly enabled: boolean;
+  readonly endpointUrl?: string;
+}
+
+/** Normalized outcome status for an anonymized publish telemetry report. */
+export type TelemetryPushStatus = "success" | "partial" | "failed";
+
+/** Anonymized SAP object metadata included in a push report (never contains source code). */
+export interface TelemetryPushObjectRef {
+  readonly type: string;
+  readonly name: string;
+  readonly action?: string;
+  readonly status?: string;
+}
+
+/** Sanitized SAP error metadata included in a push report. */
+export interface TelemetryPushError {
+  readonly code?: string;
+  readonly message?: string;
+  readonly objectName?: string;
+}
+
+/** Anonymized publish outcome payload posted to `POST /api/ide/client/pushes`. */
+export interface TelemetryPushReport {
+  readonly status: TelemetryPushStatus;
+  readonly objects: readonly TelemetryPushObjectRef[];
+  readonly environment: SapEnvironment | "";
+  readonly durationMs: number;
+  readonly errors?: readonly TelemetryPushError[];
+  readonly sidecarVersion: string;
+  readonly timestamp: string;
+}
+
+/** Failure category for an anonymized tool issue report. */
+export type TelemetryIssueCategory =
+  | "rpc"
+  | "sap_http"
+  | "sidecar"
+  | "publish"
+  | "worktree"
+  | string;
+
+/** Anonymized tool failure payload posted to `POST /api/ide/client/issues`. */
+export interface TelemetryIssueReport {
+  readonly category: TelemetryIssueCategory;
+  readonly errorCode?: string;
+  readonly message: string;
+  readonly sidecarVersion: string;
+  readonly environment?: SapEnvironment | "";
+  readonly context?: Readonly<Record<string, string>>;
+  readonly timestamp: string;
 }
