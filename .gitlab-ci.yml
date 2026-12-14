@@ -370,6 +370,24 @@ sap-ade:e2e:
         - package.json
         - pnpm-lock.yaml
         - .gitlab-ci.yml
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: manual
+      allow_failure: true
+      changes:
+        - apps/server/**/*
+        - apps/web/**/*
+        - packages/sap-ade-core/**/*
+        - packages/sap-ade-t3-adapter/**/*
+        - packages/sap-ade-ui/**/*
+        - packages/shared/**/*
+        - packages/contracts/**/*
+        - packages/client-runtime/**/*
+        - scripts/scenarios/**/*
+        - scripts/sap-ade/run-e2e.mjs
+        - scripts/sap-ade/e2e-image/**/*
+        - package.json
+        - pnpm-lock.yaml
+        - .gitlab-ci.yml
     - changes:
         - apps/server/**/*
         - apps/web/**/*
