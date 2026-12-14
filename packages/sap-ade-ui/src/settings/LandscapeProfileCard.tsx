@@ -12,6 +12,8 @@ import {
 import { SapButton } from "../core/ui/SapButton";
 import { SapCheckbox } from "../core/ui/SapCheckbox";
 import { cn } from "../core/ui/cn";
+import { SapMixedIndicator } from "./SapMixedIndicator";
+import type { SapMixedFieldState, SapSettingFieldKey } from "./sapSyncModel";
 import { SapSettingsSection } from "./SettingsLayout";
 
 const PROD_CAPABILITY_OPTIONS: readonly {
@@ -73,6 +75,13 @@ export interface LandscapeProfileCardProps {
   readonly profile: SettingsProfile;
   readonly disabled: boolean;
   readonly savingEnv?: SapEnvironment | null | undefined;
+  readonly mixedLandscape?: SapMixedFieldState | undefined;
+  readonly mixedBusy?: boolean | undefined;
+  readonly onApplyMixedToAll?:
+    | ((fieldKey: SapSettingFieldKey, sourceEnvironmentId: string) => void)
+    | undefined;
+  readonly onResetMixed?: ((fieldKey: SapSettingFieldKey) => void) | undefined;
+  readonly onSelectScopeEnvironment?: ((environmentId: string) => void) | undefined;
   readonly onConfigureEnv: (env: SapEnvironment) => void;
   readonly onToggleProdCapability: (key: SapLandscapeCapabilityKey, enabled: boolean) => void;
 }
@@ -81,6 +90,11 @@ export function LandscapeProfileCard({
   profile,
   disabled,
   savingEnv = null,
+  mixedLandscape,
+  mixedBusy = false,
+  onApplyMixedToAll,
+  onResetMixed,
+  onSelectScopeEnvironment,
   onConfigureEnv,
   onToggleProdCapability,
 }: LandscapeProfileCardProps) {
@@ -115,6 +129,15 @@ export function LandscapeProfileCard({
           <span>{profile.label}</span>
           {")"}
         </span>
+      }
+      titleAction={
+        <SapMixedIndicator
+          busy={disabled || mixedBusy}
+          mixed={mixedLandscape}
+          onApplyToAll={onApplyMixedToAll}
+          onResetDifferences={onResetMixed}
+          onSelectEnvironment={onSelectScopeEnvironment}
+        />
       }
     >
       {rows.map(({ env, config }) => {

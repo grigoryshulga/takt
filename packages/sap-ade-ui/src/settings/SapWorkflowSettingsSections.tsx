@@ -18,6 +18,8 @@ import { SapSwitch } from "../core/ui/SapCheckbox";
 import { SapInput } from "../core/ui/SapInput";
 import { SapSelect } from "../core/ui/SapSelect";
 import { SapTabs } from "../core/ui/SapTabs";
+import { SapMixedIndicator } from "./SapMixedIndicator";
+import type { SapMixedFieldsMap, SapSettingFieldKey } from "./sapSyncModel";
 import { SapSettingsRow, SapSettingsSection } from "./SettingsLayout";
 
 const ATC_GATE_ITEMS = [
@@ -75,6 +77,13 @@ export interface SapWorkflowSettingsSectionsProps {
   readonly atcDefaultVariant?: string | undefined;
   readonly profileArchitecturePath?: string | undefined;
   readonly disabled: boolean;
+  readonly mixedFields?: SapMixedFieldsMap | undefined;
+  readonly mixedBusyField?: SapSettingFieldKey | null | undefined;
+  readonly onApplyMixedToAll?:
+    | ((fieldKey: SapSettingFieldKey, sourceEnvironmentId: string) => void)
+    | undefined;
+  readonly onResetMixed?: ((fieldKey: SapSettingFieldKey) => void) | undefined;
+  readonly onSelectScopeEnvironment?: ((environmentId: string) => void) | undefined;
   readonly onWorkflowChange: (patch: Partial<SapWorkflowSettings>) => void;
   readonly onUiChange: (patch: Partial<SapUiPreferences>) => void;
   readonly onOpenArchitectureRules?: ((path: string) => void) | undefined;
@@ -87,6 +96,11 @@ export function SapWorkflowSettingsSections({
   atcDefaultVariant,
   profileArchitecturePath,
   disabled,
+  mixedFields,
+  mixedBusyField = null,
+  onApplyMixedToAll,
+  onResetMixed,
+  onSelectScopeEnvironment,
   onWorkflowChange,
   onUiChange,
   onOpenArchitectureRules,
@@ -125,6 +139,16 @@ export function SapWorkflowSettingsSections({
     }
     setArchPathOpen((open) => !open);
   };
+
+  const renderMixed = (fieldKey: SapSettingFieldKey) => (
+    <SapMixedIndicator
+      busy={disabled || mixedBusyField === fieldKey}
+      mixed={mixedFields?.[fieldKey]}
+      onApplyToAll={onApplyMixedToAll}
+      onResetDifferences={onResetMixed}
+      onSelectEnvironment={onSelectScopeEnvironment}
+    />
+  );
 
   return (
     <>
@@ -168,6 +192,7 @@ export function SapWorkflowSettingsSections({
           }
           description="Запускается перед публикацией в DEV."
           title="ATC проверка"
+          titleAction={renderMixed("atcCheck")}
         />
 
         <SapSettingsRow
@@ -197,6 +222,7 @@ export function SapWorkflowSettingsSections({
               : "Файл sap-architecture.json не настроен."
           }
           title="Архитектурные правила"
+          titleAction={renderMixed("architectureRules")}
         >
           {archPathOpen ? (
             <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -233,6 +259,7 @@ export function SapWorkflowSettingsSections({
           }
           description="Запускать модульные тесты после активации в DEV."
           title="ABAP Unit"
+          titleAction={renderMixed("abapUnitGateMode")}
         />
       </SapSettingsSection>
 
@@ -260,6 +287,7 @@ export function SapWorkflowSettingsSections({
           }
           description="Группировать чаты ERP/EWM по ключу задачи и номеру CTS."
           title="Автогруппировка чатов"
+          titleAction={renderMixed("autoGroup")}
         />
 
         <SapSettingsRow
@@ -290,6 +318,7 @@ export function SapWorkflowSettingsSections({
           }
           description="Закрывать рабочую копию, когда запрос CTS перенесён в выбранный контур."
           title="Автозавершение ветки"
+          titleAction={renderMixed("autoSettle")}
         />
 
         <SapSettingsRow
@@ -302,6 +331,7 @@ export function SapWorkflowSettingsSections({
           }
           description="Передавать итоги публикаций, изменения и дампы DEV/TEST в чат без копирования."
           title="Синхронизация с агентом"
+          titleAction={renderMixed("agentSyncEnabled")}
         />
 
         <SapSettingsRow
@@ -320,6 +350,7 @@ export function SapWorkflowSettingsSections({
           }
           description="Если другой чат уже меняет тот же ABAP-объект в DEV."
           title="Параллельная правка объекта"
+          titleAction={renderMixed("concurrentEditMode")}
         />
       </SapSettingsSection>
 
@@ -350,6 +381,7 @@ export function SapWorkflowSettingsSections({
           }
           description="Режим сравнения по умолчанию и лимит строк таблицы."
           title="Сравнение кода и SE16"
+          titleAction={renderMixed("diffAndSe16")}
         />
 
         <SapSettingsRow
@@ -362,6 +394,7 @@ export function SapWorkflowSettingsSections({
           }
           description="Показывать выполненные шаги публикации компактной строкой."
           title="Сворачивать шаги публикации"
+          titleAction={renderMixed("collapsePublicationSteps")}
         />
       </SapSettingsSection>
     </>

@@ -4,6 +4,11 @@ import type { OperationsTab, SapDiffFallback } from "./sapStore";
 import type { SapAtcOpenTarget, SapTransportOpenTarget } from "./sapViews";
 import type { SapNavigationEntryInput } from "../navigation/navigationHistory";
 import type {
+  SapEnvironmentSettingsState,
+  SapScopeEnvironmentOption,
+  SapScopeProjectOption,
+} from "../settings/sapSyncModel";
+import type {
   AttachableWorktree,
   Collision,
   DiffSnapshotPayload,
@@ -168,6 +173,14 @@ export interface SapSettingsPageProps {
   readonly initialProfileId?: string | undefined;
   readonly initialCreateProfile?: boolean | undefined;
   readonly onNotify?: ((notification: SapUiNotification) => void) | undefined;
+  readonly scopeProjects?: readonly SapScopeProjectOption[] | undefined;
+  readonly scopeEnvironments?: readonly SapScopeEnvironmentOption[] | undefined;
+  readonly selectedProjectId?: string | undefined;
+  readonly selectedEnvironmentId?: string | undefined;
+  readonly onSelectScope?:
+    | ((next: { readonly projectId: string; readonly environmentId: string }) => void)
+    | undefined;
+  readonly initialEnvironmentStates?: readonly SapEnvironmentSettingsState[] | undefined;
 }
 
 export type SapWorktreeLaneProps = SapWorktreePaneProps;

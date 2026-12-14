@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { ChevronRightIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { cn } from "../core/ui/cn";
 
 export interface SapSettingsGroupProps {
@@ -70,6 +71,7 @@ export function SapSettingsSection({
 
 export interface SapSettingsRowProps {
   readonly title: ReactNode;
+  readonly titleAction?: ReactNode | undefined;
   readonly description?: ReactNode | undefined;
   readonly control?: ReactNode | undefined;
   readonly children?: ReactNode | undefined;
@@ -78,6 +80,7 @@ export interface SapSettingsRowProps {
 
 export function SapSettingsRow({
   title,
+  titleAction,
   description,
   control,
   children,
@@ -90,8 +93,9 @@ export function SapSettingsRow({
     >
       <div className="flex flex-col gap-3 @min-[32rem]/sap-settings-row:grid @min-[32rem]/sap-settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/sap-settings-row:items-center @min-[32rem]/sap-settings-row:gap-8">
         <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex min-h-5 items-center gap-1.5 font-medium text-foreground text-sm">
-            {title}
+          <div className="flex min-h-5 flex-wrap items-center gap-1.5 font-medium text-foreground text-sm">
+            <span>{title}</span>
+            {titleAction}
           </div>
           {description ? (
             <div className="max-w-2xl text-pretty text-muted-foreground text-xs leading-normal">
@@ -107,5 +111,63 @@ export function SapSettingsRow({
       </div>
       {children ? <div className="mt-3">{children}</div> : null}
     </div>
+  );
+}
+
+export interface SapFoldedSettingsSectionProps {
+  readonly title: ReactNode;
+  readonly summary?: ReactNode | undefined;
+  readonly control?: ReactNode | undefined;
+  readonly defaultOpen?: boolean | undefined;
+  readonly className?: string | undefined;
+  readonly children: ReactNode;
+}
+
+export function SapFoldedSettingsSection({
+  title,
+  summary,
+  control,
+  defaultOpen = false,
+  className,
+  children,
+}: SapFoldedSettingsSectionProps) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <section className={cn("outline-none", className)} data-slot="sap-folded-settings-section">
+      <SapSettingsGroup divided={false}>
+        <div className="flex flex-wrap items-center gap-x-4 px-3 sm:px-4">
+          <button
+            aria-expanded={open}
+            className="flex min-h-11 min-w-0 flex-1 basis-40 cursor-pointer items-center gap-2 rounded-md py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            data-slot="sap-folded-settings-trigger"
+            onClick={() => setOpen((current) => !current)}
+            type="button"
+          >
+            <ChevronRightIcon
+              aria-hidden
+              className={cn(
+                "size-4 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none",
+                open && "rotate-90",
+              )}
+            />
+            <span className="shrink-0 font-medium text-foreground text-sm">{title}</span>
+            {summary ? (
+              <span className="min-w-0 truncate text-muted-foreground text-xs">{summary}</span>
+            ) : null}
+          </button>
+          {control ? (
+            <div className="ms-auto flex max-w-full items-center py-1.5">{control}</div>
+          ) : null}
+        </div>
+        {open ? (
+          <div
+            className="border-t border-border/50 px-3 py-4 sm:px-4"
+            data-slot="sap-folded-settings-body"
+          >
+            {children}
+          </div>
+        ) : null}
+      </SapSettingsGroup>
+    </section>
   );
 }

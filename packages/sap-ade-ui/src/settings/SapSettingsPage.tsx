@@ -1,7 +1,7 @@
 import { PlusIcon, RefreshCwIcon, UploadIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SapSettingsPageProps } from "../core/laneContracts";
-import { SapRpcError } from "../core/sapApiClient";
+import { createSapApiClient, SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import type {
   SapAtcVariant,
   SapProjectSettings,
@@ -41,7 +41,6 @@ import {
 import { useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
-import { SapCollapsible } from "../core/ui/SapCollapsible";
 import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapSelect } from "../core/ui/SapSelect";
@@ -61,6 +60,7 @@ import {
   resolveSapUiPreferences,
   resolveSapWorkflowSettings,
 } from "./projectSettingsState";
+import { SapSettingsScopeBar } from "./SapSettingsScopeBar";
 import { SapSyncSection } from "./SapSyncSection";
 import { SapWorkflowSettingsSections } from "./SapWorkflowSettingsSections";
 import {
@@ -68,6 +68,16 @@ import {
   credentialStoragePolicy,
   storedCredentialsAllowed,
 } from "./SecretProtectionBanner";
+import { SapFoldedSettingsSection } from "./SettingsLayout";
+import {
+  SAP_SCOPE_ALL_ENVIRONMENTS,
+  SAP_SCOPE_ALL_PROJECTS,
+  computeSapMixedFields,
+  type SapEnvironmentSettingsState,
+  type SapMixedFieldsMap,
+  type SapScopeEnvironmentOption,
+  type SapSettingFieldKey,
+} from "./sapSyncModel";
 
 function messageOf(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
@@ -180,19 +190,138 @@ function editorHasDraft(editor: SettingsEditor | null, login: Login): boolean {
   );
 }
 
+function resolveScopedProjectQuery(
+  selectedProjectId: string,
+  scopeProjects: readonly {
+    readonly id: string;
+    readonly byEnvironmentId?:
+      | Readonly<
+          Record<
+            string,
+            { readonly projectId: string; readonly workspaceRoot?: string | undefined }
+          >
+        >
+      | undefined;
+  }[],
+  envId: string,
+): { readonly projectId: string; readonly workspaceRoot?: string | undefined } {
+  if (selectedProjectId === SAP_SCOPE_ALL_PROJECTS) {
+    return { projectId: SAP_GLOBAL_SETTINGS_PROJECT_ID };
+  }
+  const project = scopeProjects.find((item) => item.id === selectedProjectId);
+  const mapped = project?.byEnvironmentId?.[envId];
+  if (mapped) return mapped;
+  return { projectId: selectedProjectId };
+}
+
+function getOrCreateEnvironmentClient(
+  cache: Map<string, SapApiClient>,
+  activeEnvId: string,
+  activeClient: SapApiClient,
+  env: SapScopeEnvironmentOption,
+): SapApiClient | null {
+  if (env.environmentId === activeEnvId) return activeClient;
+  if (!env.connection) return null;
+  const key = `${env.connection.environmentId}\0${env.connection.httpBaseUrl}`;
+  const existing = cache.get(key);
+  if (existing) return existing;
+  const created = createSapApiClient(env.connection);
+  cache.set(key, created);
+  return created;
+}
+
+function initialEnvMapFromProps(
+  states: readonly SapEnvironmentSettingsState[] | undefined,
+): Readonly<Record<string, SapEnvironmentSettingsState>> {
+  if (!states || states.length === 0) return {};
+  const map: Record<string, SapEnvironmentSettingsState> = {};
+  for (const state of states) {
+    map[state.environmentId] = state;
+  }
+  return map;
+}
+
 export function SapSettingsPage(props: SapSettingsPageProps) {
-  const client = useSapClient(props.connection);
+  const [localScopeProjectId, setLocalScopeProjectId] = useState<string>(
+    props.selectedProjectId ?? SAP_SCOPE_ALL_PROJECTS,
+  );
+  const [localScopeEnvId, setLocalScopeEnvId] = useState<string>(
+    props.selectedEnvironmentId ?? SAP_SCOPE_ALL_ENVIRONMENTS,
+  );
+  const selectedProjectId = props.selectedProjectId ?? localScopeProjectId;
+  const selectedEnvironmentId = props.selectedEnvironmentId ?? localScopeEnvId;
+
+  const scopeProjects = props.scopeProjects ?? [];
+  const scopeEnvironments: readonly SapScopeEnvironmentOption[] =
+    props.scopeEnvironments && props.scopeEnvironments.length > 0
+      ? props.scopeEnvironments
+      : [
+          {
+            environmentId: props.connection.environmentId,
+            label: props.connection.environmentId,
+            isLocal: true,
+            online: true,
+            kind: "local",
+            connection: props.connection,
+          },
+        ];
+
+  const isAllEnvironments = selectedEnvironmentId === SAP_SCOPE_ALL_ENVIRONMENTS;
+  const activeScopeEnv = isAllEnvironments
+    ? (scopeEnvironments.find((env) => env.environmentId === props.connection.environmentId) ??
+      scopeEnvironments.find((env) => env.isLocal) ??
+      scopeEnvironments[0])
+    : (scopeEnvironments.find((env) => env.environmentId === selectedEnvironmentId) ??
+      scopeEnvironments[0]);
+  const activeConnection = activeScopeEnv?.connection ?? props.connection;
+  const client = useSapClient(activeConnection);
+
+  const initialEnvStates = props.initialEnvironmentStates ?? [];
+  const initialActiveEnvState =
+    initialEnvStates.find((item) => item.environmentId === activeConnection.environmentId) ??
+    initialEnvStates[0] ??
+    null;
+
   const storeWorkflow = useSapStore((state) => state.workflowSettings);
   const storeUi = useSapStore((state) => state.uiPreferences);
-  const [snapshot, setSnapshot] = useState<SapSettingsSnapshot | null>(null);
-  const [selectedProfileId, setSelectedProfileId] = useState<string>(props.initialProfileId ?? "");
-  const [projectSettings, setProjectSettings] = useState<SapProjectSettings | null>(null);
+  const [snapshot, setSnapshot] = useState<SapSettingsSnapshot | null>(
+    initialActiveEnvState?.snapshot ?? null,
+  );
+  const [envStatesById, setEnvStatesById] = useState<
+    Readonly<Record<string, SapEnvironmentSettingsState>>
+  >(() => initialEnvMapFromProps(props.initialEnvironmentStates));
+  const [mixedBusyField, setMixedBusyField] = useState<SapSettingFieldKey | null>(null);
+  const [selectedProfileId, setSelectedProfileId] = useState<string>(
+    props.initialProfileId ??
+      initialActiveEnvState?.selectedProfileId ??
+      initialActiveEnvState?.snapshot.profiles?.[0]?.id ??
+      "",
+  );
+  const [projectSettings, setProjectSettings] = useState<SapProjectSettings | null>(
+    initialActiveEnvState
+      ? {
+          projectId: SAP_GLOBAL_SETTINGS_PROJECT_ID,
+          workspaceRoot: null,
+          isSapRepository: true,
+          defaultProfileId:
+            initialActiveEnvState.selectedProfileId ??
+            initialActiveEnvState.snapshot.profiles?.[0]?.id ??
+            null,
+          autoAttachWorktrees: false,
+          workflow: initialActiveEnvState.workflow,
+          ui: initialActiveEnvState.ui,
+          updatedAt: null,
+        }
+      : null,
+  );
   const [atcVariants, setAtcVariants] = useState<readonly SapAtcVariant[]>([]);
   const [atcDefaultVariant, setAtcDefaultVariant] = useState<string>("");
-  const [protection, setProtection] = useState<SapSecretProtection | undefined>(undefined);
+  const [protection, setProtection] = useState<SapSecretProtection | undefined>(
+    initialActiveEnvState?.snapshot.protection,
+  );
   const [healthExecutable, setHealthExecutable] = useState<string | undefined>(undefined);
   const [sidecarAvailable, setSidecarAvailable] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(initialActiveEnvState === null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [editor, setEditor] = useState<SettingsEditor | null>(null);
@@ -221,37 +350,77 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
   const testAbort = useRef<AbortController | null>(null);
   const catalogAbort = useRef<AbortController | null>(null);
   const branchAbort = useRef(new Map<string, AbortController>());
+  const peerClientsRef = useRef(new Map<string, SapApiClient>());
+  const lastLoadedScopeKeyRef = useRef<string | null>(null);
+
+  const getClientForEnvironment = (env: SapScopeEnvironmentOption): SapApiClient | null =>
+    getOrCreateEnvironmentClient(
+      peerClientsRef.current,
+      activeConnection.environmentId,
+      client,
+      env,
+    );
+
+  const resolveProjectQueryForEnv = (
+    envId: string,
+  ): { readonly projectId: string; readonly workspaceRoot?: string | undefined } =>
+    resolveScopedProjectQuery(selectedProjectId, scopeProjects, envId);
+
+  const handleSelectProjectScope = (nextProjectId: string) => {
+    setLocalScopeProjectId(nextProjectId);
+    props.onSelectScope?.({ projectId: nextProjectId, environmentId: selectedEnvironmentId });
+  };
+
+  const handleSelectEnvironmentScope = (nextEnvironmentId: string) => {
+    setLocalScopeEnvId(nextEnvironmentId);
+    props.onSelectScope?.({ projectId: selectedProjectId, environmentId: nextEnvironmentId });
+  };
 
   const profiles = snapshot?.profiles ?? [];
   const selectedProfile =
     profiles.find((item) => item.id === selectedProfileId) ?? profiles[0] ?? null;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads SAP settings, global workflow/UI preferences, and health protection status when the page mounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads SAP settings, scoped workflow/UI preferences, health protection status, and peer environment snapshots when the page or scope changes
   useEffect(() => {
+    const scopeEnvFingerprint = scopeEnvironments
+      .map((env) => `${env.environmentId}:${env.online !== false ? "1" : "0"}`)
+      .join("|");
+    const loadKey = `${activeConnection.environmentId}\n${selectedProjectId}\n${scopeEnvFingerprint}`;
+    if (lastLoadedScopeKeyRef.current === loadKey) {
+      return;
+    }
+    lastLoadedScopeKeyRef.current = loadKey;
+
     const controller = new AbortController();
+    const activeProjectQuery = resolveScopedProjectQuery(
+      selectedProjectId,
+      scopeProjects,
+      activeConnection.environmentId,
+    );
     void (async () => {
       const [settingsResult, healthResult, projectSettingsResult] = await Promise.allSettled([
         client.request("sap.settings", {}, { signal: controller.signal }),
         client.getHealth({ signal: controller.signal }),
-        client.request(
-          "sap.projectSettings.get",
-          { projectId: SAP_GLOBAL_SETTINGS_PROJECT_ID },
-          { signal: controller.signal },
-        ),
+        client.request("sap.projectSettings.get", activeProjectQuery, {
+          signal: controller.signal,
+        }),
       ]);
       if (controller.signal.aborted) return;
+
+      let loadedSnapshot: SapSettingsSnapshot | null = null;
+      let loadedProjectSettings: SapProjectSettings | null = null;
       if (settingsResult.status === "fulfilled") {
-        const nextSnapshot = settingsResult.value;
-        setSnapshot(nextSnapshot);
+        loadedSnapshot = settingsResult.value;
+        setSnapshot(loadedSnapshot);
         const firstProfileId =
           (props.initialProfileId &&
-            nextSnapshot.profiles?.some((item) => item.id === props.initialProfileId) &&
+            loadedSnapshot.profiles?.some((item) => item.id === props.initialProfileId) &&
             props.initialProfileId) ||
-          nextSnapshot.profiles?.[0]?.id ||
+          loadedSnapshot.profiles?.[0]?.id ||
           "";
         setSelectedProfileId(firstProfileId);
         if (props.initialCreateProfile === true) {
-          setEditor(editorForProfile(nextSnapshot, undefined, true));
+          setEditor(editorForProfile(loadedSnapshot, undefined, true));
         }
       } else {
         setError(messageOf(settingsResult.reason, "Не удалось загрузить настройки SAP."));
@@ -262,13 +431,89 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
         setSidecarAvailable(healthResult.value.goSidecar.available);
       }
       if (projectSettingsResult.status === "fulfilled") {
-        setProjectSettings(projectSettingsResult.value);
-        if (projectSettingsResult.value.workflow) {
-          useSapStore.getState().setWorkflowSettings(projectSettingsResult.value.workflow);
+        loadedProjectSettings = projectSettingsResult.value;
+        setProjectSettings(loadedProjectSettings);
+        if (
+          selectedProjectId === SAP_SCOPE_ALL_PROJECTS &&
+          loadedProjectSettings.workflow !== undefined
+        ) {
+          useSapStore.getState().setWorkflowSettings(loadedProjectSettings.workflow);
         }
-        if (projectSettingsResult.value.ui) {
-          useSapStore.getState().setUiPreferences(projectSettingsResult.value.ui);
+        if (
+          selectedProjectId === SAP_SCOPE_ALL_PROJECTS &&
+          loadedProjectSettings.ui !== undefined
+        ) {
+          useSapStore.getState().setUiPreferences(loadedProjectSettings.ui);
         }
+      }
+
+      const nextEnvStates: Record<string, SapEnvironmentSettingsState> = {};
+      if (loadedSnapshot !== null && activeScopeEnv) {
+        nextEnvStates[activeScopeEnv.environmentId] = {
+          environmentId: activeScopeEnv.environmentId,
+          label: activeScopeEnv.label,
+          isLocal: activeScopeEnv.isLocal,
+          online: activeScopeEnv.online,
+          kind: activeScopeEnv.kind,
+          snapshot: loadedSnapshot,
+          workflow: resolveSapWorkflowSettings(loadedProjectSettings),
+          ui: resolveSapUiPreferences(loadedProjectSettings),
+          selectedProfileId: loadedSnapshot.profiles?.[0]?.id ?? null,
+        };
+      }
+
+      if (scopeEnvironments.length > 1) {
+        const peerResults = await Promise.allSettled(
+          scopeEnvironments
+            .filter(
+              (env) =>
+                env.environmentId !== activeConnection.environmentId &&
+                env.online !== false &&
+                env.connection !== undefined,
+            )
+            .map(async (env) => {
+              const peerClient = getOrCreateEnvironmentClient(
+                peerClientsRef.current,
+                activeConnection.environmentId,
+                client,
+                env,
+              );
+              if (!peerClient) return null;
+              const query = resolveScopedProjectQuery(
+                selectedProjectId,
+                scopeProjects,
+                env.environmentId,
+              );
+              const [peerSettings, peerProject] = await Promise.all([
+                peerClient.request("sap.settings", {}, { signal: controller.signal }),
+                peerClient
+                  .request("sap.projectSettings.get", query, { signal: controller.signal })
+                  .catch(() => null),
+              ]);
+              return {
+                environmentId: env.environmentId,
+                label: env.label,
+                isLocal: env.isLocal,
+                online: env.online,
+                kind: env.kind,
+                snapshot: peerSettings,
+                workflow: resolveSapWorkflowSettings(peerProject),
+                ui: resolveSapUiPreferences(peerProject),
+                selectedProfileId: peerSettings.profiles?.[0]?.id ?? null,
+              } satisfies SapEnvironmentSettingsState;
+            }),
+        );
+        if (!controller.signal.aborted) {
+          for (const settled of peerResults) {
+            if (settled.status === "fulfilled" && settled.value !== null) {
+              nextEnvStates[settled.value.environmentId] = settled.value;
+            }
+          }
+        }
+      }
+
+      if (!controller.signal.aborted && Object.keys(nextEnvStates).length > 0) {
+        setEnvStatesById((current) => ({ ...current, ...nextEnvStates }));
       }
       setLoading(false);
     })().catch((failure) => {
@@ -277,8 +522,22 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
         setLoading(false);
       }
     });
-    return () => controller.abort();
-  }, [client, props.initialCreateProfile, props.initialProfileId]);
+    return () => {
+      controller.abort();
+      if (lastLoadedScopeKeyRef.current === loadKey) {
+        lastLoadedScopeKeyRef.current = null;
+      }
+    };
+  }, [
+    activeConnection.environmentId,
+    activeScopeEnv,
+    client,
+    props.initialCreateProfile,
+    props.initialProfileId,
+    scopeEnvironments,
+    scopeProjects,
+    selectedProjectId,
+  ]);
 
   const activeProfileId = selectedProfile?.id ?? "";
   const activeProfileVariant = selectedProfile?.defaultCheckVariant ?? "";
@@ -320,22 +579,67 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
       : false;
   const storedAllowed = storedCredentialsAllowed(policy, fileFallbackAccepted, isPrdDraft);
 
-  const effectiveWorkflow: SapWorkflowSettings = {
-    ...resolveSapWorkflowSettings(projectSettings),
-    ...storeWorkflow,
-    ...(selectedProfile?.atcGateMode && !projectSettings?.workflow?.atcGateMode
-      ? { atcGateMode: selectedProfile.atcGateMode }
-      : {}),
-    ...(selectedProfile?.defaultCheckVariant &&
-    !projectSettings?.workflow?.atcCheckVariant &&
-    !storeWorkflow.atcCheckVariant
-      ? { atcCheckVariant: selectedProfile.defaultCheckVariant }
-      : {}),
-  };
-  const effectiveUi: SapUiPreferences = {
-    ...resolveSapUiPreferences(projectSettings),
-    ...storeUi,
-  };
+  const effectiveWorkflow: SapWorkflowSettings =
+    selectedProjectId === SAP_SCOPE_ALL_PROJECTS && projectSettings === null
+      ? {
+          ...resolveSapWorkflowSettings(projectSettings),
+          ...storeWorkflow,
+          ...(selectedProfile?.atcGateMode ? { atcGateMode: selectedProfile.atcGateMode } : {}),
+          ...(selectedProfile?.defaultCheckVariant && !storeWorkflow.atcCheckVariant
+            ? { atcCheckVariant: selectedProfile.defaultCheckVariant }
+            : {}),
+        }
+      : {
+          ...resolveSapWorkflowSettings(projectSettings),
+          ...(selectedProfile?.atcGateMode && !projectSettings?.workflow?.atcGateMode
+            ? { atcGateMode: selectedProfile.atcGateMode }
+            : {}),
+          ...(selectedProfile?.defaultCheckVariant && !projectSettings?.workflow?.atcCheckVariant
+            ? { atcCheckVariant: selectedProfile.defaultCheckVariant }
+            : {}),
+        };
+  const effectiveUi: SapUiPreferences =
+    selectedProjectId === SAP_SCOPE_ALL_PROJECTS && projectSettings === null
+      ? {
+          ...resolveSapUiPreferences(projectSettings),
+          ...storeUi,
+        }
+      : resolveSapUiPreferences(projectSettings);
+
+  const orderedEnvStates: readonly SapEnvironmentSettingsState[] = (() => {
+    const ordered: SapEnvironmentSettingsState[] = [];
+    for (const env of scopeEnvironments) {
+      const stored = envStatesById[env.environmentId];
+      if (env.environmentId === activeConnection.environmentId && snapshot !== null) {
+        ordered.push({
+          environmentId: env.environmentId,
+          label: env.label,
+          isLocal: env.isLocal,
+          online: env.online,
+          kind: env.kind,
+          snapshot,
+          workflow: effectiveWorkflow,
+          ui: effectiveUi,
+          selectedProfileId: selectedProfile?.id ?? null,
+        });
+      } else if (stored) {
+        ordered.push(stored);
+      }
+    }
+    return ordered;
+  })();
+
+  const mixedFields: SapMixedFieldsMap =
+    isAllEnvironments && orderedEnvStates.length >= 2
+      ? computeSapMixedFields(orderedEnvStates)
+      : {};
+
+  const targetEnvironmentsForWrite = (): readonly SapScopeEnvironmentOption[] =>
+    isAllEnvironments
+      ? scopeEnvironments.filter((env) => env.online !== false)
+      : activeScopeEnv
+        ? [activeScopeEnv]
+        : [];
 
   const run = (label: string, action: () => Promise<void>) => {
     if (pending) return;
@@ -353,37 +657,325 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     })();
   };
 
-  const persistGlobalPreferences = (
+  const persistPreferencesToTargets = (
     nextWorkflow: SapWorkflowSettings,
     nextUi: SapUiPreferences,
   ) => {
-    useSapStore.getState().setWorkflowSettings(nextWorkflow);
-    useSapStore.getState().setUiPreferences(nextUi);
-    void client
-      .request("sap.projectSettings.set", {
-        projectId: SAP_GLOBAL_SETTINGS_PROJECT_ID,
-        isSapRepository: projectSettings?.isSapRepository ?? true,
-        defaultProfileId: projectSettings?.defaultProfileId ?? (selectedProfile?.id || null),
-        autoAttachWorktrees: projectSettings?.autoAttachWorktrees ?? false,
-        workflow: nextWorkflow,
-        ui: nextUi,
-      })
-      .then((saved) => {
+    if (selectedProjectId === SAP_SCOPE_ALL_PROJECTS) {
+      useSapStore.getState().setWorkflowSettings(nextWorkflow);
+      useSapStore.getState().setUiPreferences(nextUi);
+    }
+    const targets = targetEnvironmentsForWrite();
+    const activeQuery = resolveProjectQueryForEnv(activeConnection.environmentId);
+    void (async () => {
+      try {
+        const saved = await client.request("sap.projectSettings.set", {
+          ...activeQuery,
+          isSapRepository: projectSettings?.isSapRepository ?? true,
+          defaultProfileId: projectSettings?.defaultProfileId ?? (selectedProfile?.id || null),
+          autoAttachWorktrees: projectSettings?.autoAttachWorktrees ?? false,
+          workflow: nextWorkflow,
+          ui: nextUi,
+        });
         setProjectSettings(saved);
-      })
-      .catch((failure) => {
+        const peerTargets = targets.filter(
+          (env) => env.environmentId !== activeConnection.environmentId,
+        );
+        if (peerTargets.length > 0) {
+          await Promise.allSettled(
+            peerTargets.map(async (env) => {
+              const peerClient = getClientForEnvironment(env);
+              if (!peerClient) return;
+              const peerQuery = resolveProjectQueryForEnv(env.environmentId);
+              const existingPeer = envStatesById[env.environmentId];
+              await peerClient.request("sap.projectSettings.set", {
+                ...peerQuery,
+                isSapRepository: true,
+                defaultProfileId: existingPeer?.selectedProfileId ?? null,
+                autoAttachWorktrees: false,
+                workflow: nextWorkflow,
+                ui: nextUi,
+              });
+            }),
+          );
+          setEnvStatesById((current) => {
+            const next: Record<string, SapEnvironmentSettingsState> = { ...current };
+            for (const env of targets) {
+              const existing = next[env.environmentId];
+              if (existing) {
+                next[env.environmentId] = {
+                  ...existing,
+                  workflow: nextWorkflow,
+                  ui: nextUi,
+                };
+              }
+            }
+            return next;
+          });
+        }
+      } catch (failure) {
         setError(messageOf(failure, "Не удалось сохранить настройки SAP ADE."));
-      });
+      }
+    })();
   };
 
   const handleWorkflowChange = (patch: Partial<SapWorkflowSettings>) => {
     const nextWorkflow: SapWorkflowSettings = { ...effectiveWorkflow, ...patch };
-    persistGlobalPreferences(nextWorkflow, effectiveUi);
+    persistPreferencesToTargets(nextWorkflow, effectiveUi);
   };
 
   const handleUiChange = (patch: Partial<SapUiPreferences>) => {
     const nextUi: SapUiPreferences = { ...effectiveUi, ...patch };
-    persistGlobalPreferences(effectiveWorkflow, nextUi);
+    persistPreferencesToTargets(effectiveWorkflow, nextUi);
+  };
+
+  const fanOutAdapterSetting = async (update: {
+    readonly agentMcp?: boolean | undefined;
+    readonly timeoutSeconds?: number | undefined;
+  }): Promise<void> => {
+    if (!isAllEnvironments) return;
+    const peers = targetEnvironmentsForWrite().filter(
+      (env) => env.environmentId !== activeConnection.environmentId,
+    );
+    if (peers.length === 0) return;
+    await Promise.allSettled(
+      peers.map(async (env) => {
+        const peerClient = getClientForEnvironment(env);
+        if (!peerClient) return;
+        const peerState = envStatesById[env.environmentId];
+        if (update.agentMcp !== undefined) {
+          await peerClient.request("sap.settingsSetAgentMcp", { enabled: update.agentMcp });
+        }
+        if (update.timeoutSeconds !== undefined && peerState) {
+          const updated = await peerClient.request("sap.settingsSetAdapter", {
+            revision: peerState.snapshot.revision,
+            timeoutSeconds: update.timeoutSeconds,
+          });
+          setEnvStatesById((current) => {
+            const existing = current[env.environmentId];
+            if (!existing) return current;
+            return {
+              ...current,
+              [env.environmentId]: { ...existing, snapshot: updated },
+            };
+          });
+        } else if (update.agentMcp !== undefined) {
+          setEnvStatesById((current) => {
+            const existing = current[env.environmentId];
+            if (!existing) return current;
+            return {
+              ...current,
+              [env.environmentId]: {
+                ...existing,
+                snapshot: { ...existing.snapshot, agentMcp: update.agentMcp },
+              },
+            };
+          });
+        }
+      }),
+    );
+  };
+
+  const applyFieldFromSourceEnvironment = async (
+    fieldKey: SapSettingFieldKey,
+    sourceEnvironmentId: string,
+  ): Promise<void> => {
+    const sourceState = orderedEnvStates.find((env) => env.environmentId === sourceEnvironmentId);
+    if (!sourceState) return;
+    const targets = scopeEnvironments.filter((env) => env.online !== false);
+    setMixedBusyField(fieldKey);
+    setError("");
+    try {
+      if (fieldKey === "landscape") {
+        const sourceOption = scopeEnvironments.find(
+          (env) => env.environmentId === sourceEnvironmentId,
+        );
+        const sourceClient = sourceOption ? getClientForEnvironment(sourceOption) : null;
+        if (!sourceClient) return;
+        const exported = await sourceClient.request("sap.sync.exportSnapshot", {
+          includeProjectSettings: false,
+          includePolicies: true,
+        });
+        await Promise.all(
+          targets
+            .filter((env) => env.environmentId !== sourceEnvironmentId)
+            .map(async (env) => {
+              const targetClient = getClientForEnvironment(env);
+              if (!targetClient) return;
+              await targetClient.request("sap.sync.importSnapshot", {
+                snapshot: exported.snapshot,
+                strategy: "prefer-incoming",
+                dryRun: false,
+              });
+              const refreshed = await targetClient.request("sap.settings", {});
+              if (env.environmentId === activeConnection.environmentId) {
+                setSnapshot(refreshed);
+              }
+              setEnvStatesById((current) => {
+                const existing = current[env.environmentId];
+                if (!existing) return current;
+                return {
+                  ...current,
+                  [env.environmentId]: { ...existing, snapshot: refreshed },
+                };
+              });
+            }),
+        );
+        setMessage(`Профили ландшафта применены ко всем окружениям из «${sourceState.label}».`);
+        return;
+      }
+
+      if (fieldKey === "agentMcp") {
+        const enabled = sourceState.snapshot.agentMcp === true;
+        await Promise.all(
+          targets.map(async (env) => {
+            const targetClient = getClientForEnvironment(env);
+            if (!targetClient) return;
+            await targetClient.request("sap.settingsSetAgentMcp", { enabled });
+          }),
+        );
+        if (snapshot) setSnapshot({ ...snapshot, agentMcp: enabled });
+        setEnvStatesById((current) => {
+          const next: Record<string, SapEnvironmentSettingsState> = { ...current };
+          for (const env of targets) {
+            const existing = next[env.environmentId];
+            if (existing) {
+              next[env.environmentId] = {
+                ...existing,
+                snapshot: { ...existing.snapshot, agentMcp: enabled },
+              };
+            }
+          }
+          return next;
+        });
+        setMessage("Настройка MCP применена ко всем окружениям.");
+        return;
+      }
+
+      if (fieldKey === "timeoutSeconds") {
+        const timeoutSeconds = sourceState.snapshot.timeoutSeconds;
+        await Promise.all(
+          targets.map(async (env) => {
+            const targetClient = getClientForEnvironment(env);
+            const state = orderedEnvStates.find((item) => item.environmentId === env.environmentId);
+            if (!targetClient || !state) return;
+            const updated = await targetClient.request("sap.settingsSetAdapter", {
+              revision: state.snapshot.revision,
+              timeoutSeconds,
+            });
+            if (env.environmentId === activeConnection.environmentId) {
+              setSnapshot(updated);
+            }
+            setEnvStatesById((current) => {
+              const existing = current[env.environmentId];
+              if (!existing) return current;
+              return {
+                ...current,
+                [env.environmentId]: { ...existing, snapshot: updated },
+              };
+            });
+          }),
+        );
+        setMessage("Таймаут запросов SAP применён ко всем окружениям.");
+        return;
+      }
+
+      const workflowPatch = ((): Partial<SapWorkflowSettings> => {
+        switch (fieldKey) {
+          case "atcCheck":
+            return {
+              atcGateMode: sourceState.workflow.atcGateMode,
+              atcCheckVariant: sourceState.workflow.atcCheckVariant,
+            };
+          case "architectureRules":
+            return {
+              architectureRulesEnabled: sourceState.workflow.architectureRulesEnabled,
+              architectureRulesPath: sourceState.workflow.architectureRulesPath,
+            };
+          case "abapUnitGateMode":
+            return { abapUnitGateMode: sourceState.workflow.abapUnitGateMode };
+          case "autoGroup":
+            return {
+              autoGroupEnabled: sourceState.workflow.autoGroupEnabled,
+              autoGroupMode: sourceState.workflow.autoGroupMode,
+            };
+          case "autoSettle":
+            return {
+              autoSettleTrigger: sourceState.workflow.autoSettleTrigger,
+              autoSettleAction: sourceState.workflow.autoSettleAction,
+            };
+          case "agentSyncEnabled":
+            return { agentSyncEnabled: sourceState.workflow.agentSyncEnabled };
+          case "concurrentEditMode":
+            return { concurrentEditMode: sourceState.workflow.concurrentEditMode };
+          default:
+            return {};
+        }
+      })();
+
+      const uiPatch = ((): Partial<SapUiPreferences> => {
+        switch (fieldKey) {
+          case "diffAndSe16":
+            return {
+              diffLayout: sourceState.ui.diffLayout,
+              se16RowLimit: sourceState.ui.se16RowLimit,
+            };
+          case "collapsePublicationSteps":
+            return { collapsePublicationSteps: sourceState.ui.collapsePublicationSteps };
+          default:
+            return {};
+        }
+      })();
+
+      await Promise.all(
+        targets.map(async (env) => {
+          const targetClient = getClientForEnvironment(env);
+          const state = orderedEnvStates.find((item) => item.environmentId === env.environmentId);
+          if (!targetClient || !state) return;
+          const nextWorkflow: SapWorkflowSettings = { ...state.workflow, ...workflowPatch };
+          const nextUi: SapUiPreferences = { ...state.ui, ...uiPatch };
+          const query = resolveProjectQueryForEnv(env.environmentId);
+          const saved = await targetClient.request("sap.projectSettings.set", {
+            ...query,
+            isSapRepository: true,
+            defaultProfileId: state.selectedProfileId ?? null,
+            autoAttachWorktrees: false,
+            workflow: nextWorkflow,
+            ui: nextUi,
+          });
+          if (env.environmentId === activeConnection.environmentId) {
+            setProjectSettings(saved);
+            if (selectedProjectId === SAP_SCOPE_ALL_PROJECTS) {
+              useSapStore.getState().setWorkflowSettings(nextWorkflow);
+              useSapStore.getState().setUiPreferences(nextUi);
+            }
+          }
+          setEnvStatesById((current) => {
+            const existing = current[env.environmentId];
+            if (!existing) return current;
+            return {
+              ...current,
+              [env.environmentId]: { ...existing, workflow: nextWorkflow, ui: nextUi },
+            };
+          });
+        }),
+      );
+      setMessage(`Значение из «${sourceState.label}» применено ко всем окружениям.`);
+    } catch (failure) {
+      setError(messageOf(failure, "Не удалось синхронизировать настройку между окружениями."));
+    } finally {
+      setMixedBusyField(null);
+    }
+  };
+
+  const handleApplyMixedToAll = (fieldKey: SapSettingFieldKey, sourceEnvironmentId: string) => {
+    void applyFieldFromSourceEnvironment(fieldKey, sourceEnvironmentId);
+  };
+
+  const handleResetMixed = (fieldKey: SapSettingFieldKey) => {
+    const primaryEnvId =
+      orderedEnvStates.find((env) => env.isLocal)?.environmentId ?? activeConnection.environmentId;
+    void applyFieldFromSourceEnvironment(fieldKey, primaryEnvId);
   };
 
   const refresh = () => {
@@ -915,6 +1507,16 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
       data-settings-page-scroll
     >
       <div className="mx-auto flex w-full max-w-[680px] flex-col gap-6 px-5 pt-6 pb-12 sm:px-6">
+        <SapSettingsScopeBar
+          disabled={Boolean(pending) || mixedBusyField !== null}
+          environments={scopeEnvironments}
+          onSelectEnvironment={handleSelectEnvironmentScope}
+          onSelectProject={handleSelectProjectScope}
+          projects={scopeProjects}
+          selectedEnvironmentId={selectedEnvironmentId}
+          selectedProjectId={selectedProjectId}
+        />
+
         <div
           className="flex flex-wrap items-center justify-between gap-3 px-1"
           data-slot="sap-settings-header"
@@ -1065,7 +1667,12 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
             {selectedProfile ? (
               <LandscapeProfileCard
                 disabled={Boolean(pending)}
+                mixedBusy={mixedBusyField === "landscape"}
+                mixedLandscape={mixedFields.landscape}
+                onApplyMixedToAll={handleApplyMixedToAll}
                 onConfigureEnv={(env) => beginConfigureEnv(selectedProfile, env)}
+                onResetMixed={handleResetMixed}
+                onSelectScopeEnvironment={handleSelectEnvironmentScope}
                 onToggleProdCapability={(key, enabled) =>
                   toggleProdCapability(selectedProfile, key, enabled)
                 }
@@ -1097,6 +1704,11 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
               atcDefaultVariant={atcDefaultVariant}
               atcVariants={atcVariants}
               disabled={Boolean(pending)}
+              mixedBusyField={mixedBusyField}
+              mixedFields={mixedFields}
+              onApplyMixedToAll={handleApplyMixedToAll}
+              onResetMixed={handleResetMixed}
+              onSelectScopeEnvironment={handleSelectEnvironmentScope}
               onUiChange={handleUiChange}
               onWorkflowChange={handleWorkflowChange}
               profileArchitecturePath={selectedProfile?.architecturePath}
@@ -1104,76 +1716,83 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
               workflow={effectiveWorkflow}
             />
 
-            <SapSyncSection
-              client={client}
-              disabled={Boolean(pending)}
-              keyringAvailable={snapshot.keyringAvailable}
-              onFeedback={setMessage}
-              onSynced={refresh}
-              profiles={profiles}
-              protection={protection ?? snapshot.protection}
-              revision={snapshot.revision}
-            />
-
-            <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2.5 sm:px-4">
-              <SapCollapsible title="Дополнительно: адаптер и реквизиты">
-                <div className="flex flex-col gap-4 pt-3">
-                  {policy === "allowed" ? (
-                    <SecretProtectionBanner
-                      fileFallbackAccepted={fileFallbackAccepted}
-                      hasStoredProfiles={profiles.some(
-                        (profile) => profile.credentialMode === "stored",
-                      )}
-                      headerAction={refreshAction}
-                      keyringAvailable={snapshot.keyringAvailable}
-                      onFileFallbackChange={setFileFallbackAccepted}
-                      protection={protection ?? snapshot.protection}
-                    />
-                  ) : null}
-                  <AdapterSettingsCard
-                    activeWorkspaceId={props.activeWorkspaceId}
-                    client={client}
-                    health={
-                      protection
-                        ? {
-                            canOperate: true,
-                            enabled: true,
-                            goSidecar: {
-                              available: sidecarAvailable,
-                              executable: healthExecutable ?? "",
-                            },
-                            ok: true,
-                            secretProtection: protection,
-                            version: "unknown",
-                          }
-                        : null
-                    }
-                    key={`${snapshot.revision}:${snapshot.timeoutSeconds}`}
-                    onDetached={() => {
-                      setMessage("Профиль отвязан от worktree.");
-                    }}
-                    onFeedback={setMessage}
-                    onSnapshot={setSnapshot}
-                    snapshot={snapshot}
+            <SapFoldedSettingsSection
+              summary="Адаптер, реквизиты и перенос снимка"
+              title="Дополнительно"
+            >
+              <div className="flex flex-col gap-4">
+                {policy === "allowed" ? (
+                  <SecretProtectionBanner
+                    fileFallbackAccepted={fileFallbackAccepted}
+                    hasStoredProfiles={profiles.some(
+                      (profile) => profile.credentialMode === "stored",
+                    )}
+                    headerAction={refreshAction}
+                    keyringAvailable={snapshot.keyringAvailable}
+                    onFileFallbackChange={setFileFallbackAccepted}
+                    protection={protection ?? snapshot.protection}
                   />
-                  {profiles.length > 0 ? (
-                    <ProfileListCard
-                      defaultGit={snapshot.defaultGit}
-                      disabled={Boolean(pending)}
-                      legacyCount={snapshot.legacyCount}
-                      legacyError={snapshot.legacyError}
-                      onCreate={beginCreate}
-                      onDelete={setDeleteTarget}
-                      onDuplicate={duplicateProfile}
-                      onEdit={beginEdit}
-                      onImport={() => setImportConfirm(true)}
-                      onSetDefault={setDefault}
-                      profiles={profiles}
-                    />
-                  ) : null}
-                </div>
-              </SapCollapsible>
-            </div>
+                ) : null}
+                <AdapterSettingsCard
+                  activeWorkspaceId={props.activeWorkspaceId}
+                  client={client}
+                  health={
+                    protection
+                      ? {
+                          canOperate: true,
+                          enabled: true,
+                          goSidecar: {
+                            available: sidecarAvailable,
+                            executable: healthExecutable ?? "",
+                          },
+                          ok: true,
+                          secretProtection: protection,
+                          version: "unknown",
+                        }
+                      : null
+                  }
+                  key={`${snapshot.revision}:${snapshot.timeoutSeconds}`}
+                  mixedBusyField={mixedBusyField}
+                  mixedFields={mixedFields}
+                  onAgentMcpChanged={(enabled) => fanOutAdapterSetting({ agentMcp: enabled })}
+                  onApplyMixedToAll={handleApplyMixedToAll}
+                  onDetached={() => {
+                    setMessage("Профиль отвязан от worktree.");
+                  }}
+                  onFeedback={setMessage}
+                  onResetMixed={handleResetMixed}
+                  onSelectScopeEnvironment={handleSelectEnvironmentScope}
+                  onSnapshot={setSnapshot}
+                  onTimeoutChanged={(timeoutSeconds) => fanOutAdapterSetting({ timeoutSeconds })}
+                  snapshot={snapshot}
+                />
+                {profiles.length > 0 ? (
+                  <ProfileListCard
+                    defaultGit={snapshot.defaultGit}
+                    disabled={Boolean(pending)}
+                    legacyCount={snapshot.legacyCount}
+                    legacyError={snapshot.legacyError}
+                    onCreate={beginCreate}
+                    onDelete={setDeleteTarget}
+                    onDuplicate={duplicateProfile}
+                    onEdit={beginEdit}
+                    onImport={() => setImportConfirm(true)}
+                    onSetDefault={setDefault}
+                    profiles={profiles}
+                  />
+                ) : null}
+                <SapSyncSection
+                  client={client}
+                  disabled={Boolean(pending)}
+                  keyringAvailable={snapshot.keyringAvailable}
+                  onFeedback={setMessage}
+                  onSynced={refresh}
+                  profiles={profiles}
+                  protection={protection ?? snapshot.protection}
+                  revision={snapshot.revision}
+                />
+              </div>
+            </SapFoldedSettingsSection>
           </div>
         )}
       </div>

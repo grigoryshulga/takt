@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- SAP ADE uses fixed Russian domain copy outside T3Code's i18n catalog */
+import { useAtomValue } from "@effect/atom-react";
 import {
   scopeProjectRef,
   scopeThreadRef,
@@ -7,6 +8,8 @@ import {
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import {
+  SAP_SCOPE_ALL_ENVIRONMENTS,
+  SAP_SCOPE_ALL_PROJECTS,
   createSapContextSynchronizer,
   deriveSapUiModelContext,
   parseSapViewKey,
@@ -34,11 +37,20 @@ import {
   type SapConnectionConfig,
   type SapLaneNavigation,
   type SapNavigationEntry,
+  type SapScopeEnvironmentOption,
+  type SapScopeProjectOption,
   type SapTransportThreadCreatedResult,
   type SapViewDescriptor,
 } from "@sap-ade/ui";
 import { useEffect, useRef, useState } from "react";
 
+import { useOptionalSettingsScope } from "./components/settings/SettingsScopeContext";
+import {
+  selectEnvironmentAxis,
+  selectProjectAxis,
+  settingsScopeEnvironmentAddress,
+  settingsScopeEnvironmentLabels,
+} from "./components/settings/settingsScopeAxis";
 import { SidebarInset } from "./components/ui/sidebar";
 import { useNewThreadHandler } from "./hooks/useHandleNewThread";
 import { useRenderedAppearance } from "./hooks/useTheme";
@@ -55,6 +67,7 @@ import {
   useResolvedSapSettingsEnvironment,
   useSapActiveWorkspaceId,
   useSapAdeConnection,
+  useSapAdeConnections,
 } from "./sapAde";
 import {
   refreshSapBindingsSummary,
@@ -62,6 +75,8 @@ import {
 } from "./sapAde/sapBindingsStore";
 import { appendSapTextToComposer, dispatchSapActionToAgent } from "./sapAde/sapChatBridge";
 import { readProjects, useThreadShell, useThreadShells } from "./state/entities";
+import { useEnvironments } from "./state/environments";
+import { localEnvironmentIdAtom } from "./state/primaryEnvironment";
 import { threadEnvironment } from "./state/threads";
 import { useOrchestrationCommand } from "./state/use-orchestration-command";
 
@@ -832,8 +847,13 @@ function SapViewPanelBody(props: {
 }
 
 export function SapSettingsRoutePage() {
-  const { environmentId, availability } = useResolvedSapSettingsEnvironment();
+  const settingsScope = useOptionalSettingsScope();
+  const { environments } = useEnvironments();
+  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  const { environmentId, availability, enabledEnvironmentIds } =
+    useResolvedSapSettingsEnvironment();
   const connection = useSapAdeConnection(environmentId);
+  const connectionsByEnvId = useSapAdeConnections(enabledEnvironmentIds);
   const activeWorkspaceId = useSapActiveWorkspaceId(environmentId);
   if (connection === null || availability !== "enabled") {
     return (
@@ -844,12 +864,76 @@ export function SapSettingsRoutePage() {
       </div>
     );
   }
+
+  const enabledEnvSet = new Set(enabledEnvironmentIds);
+  const eligibleEnvironments = environments.filter((env) => enabledEnvSet.has(env.environmentId));
+  const scopeEnvironments: readonly SapScopeEnvironmentOption[] = eligibleEnvironments.map(
+    (env) => {
+      const labels = settingsScopeEnvironmentLabels(env, eligibleEnvironments);
+      const isLocal = env.environmentId === localEnvironmentId;
+      return {
+        environmentId: env.environmentId,
+        label: labels.primary,
+        secondary:
+          eligibleEnvironments.length > 1
+            ? labels.secondary || settingsScopeEnvironmentAddress(env) || undefined
+            : undefined,
+        isLocal,
+        online: env.connection.phase === "connected",
+        kind: isLocal ? "local" : "remote",
+        connection: connectionsByEnvId.get(env.environmentId),
+      };
+    },
+  );
+
+  const scopeProjects: readonly SapScopeProjectOption[] = (settingsScope?.groups ?? []).map(
+    (group) => {
+      const byEnvironmentId: Record<
+        string,
+        { readonly projectId: string; readonly workspaceRoot?: string | undefined }
+      > = {};
+      for (const member of group.memberProjects) {
+        byEnvironmentId[member.environmentId] = {
+          projectId: member.id,
+          workspaceRoot: member.workspaceRoot,
+        };
+      }
+      return {
+        id: group.projectKey,
+        label: group.displayName,
+        secondary: group.workspaceRoot,
+        byEnvironmentId,
+      };
+    },
+  );
+
+  const selectedProjectId = settingsScope?.search.project ?? SAP_SCOPE_ALL_PROJECTS;
+  const selectedEnvironmentId = settingsScope?.search.machine ?? SAP_SCOPE_ALL_ENVIRONMENTS;
+
+  const handleSelectScope = settingsScope
+    ? (next: { readonly projectId: string; readonly environmentId: string }) => {
+        let updated = settingsScope.search;
+        if (next.projectId !== selectedProjectId) {
+          updated = selectProjectAxis(updated, next.projectId);
+        }
+        if (next.environmentId !== selectedEnvironmentId) {
+          updated = selectEnvironmentAxis(updated, next.environmentId);
+        }
+        settingsScope.selectScope(updated);
+      }
+    : undefined;
+
   return (
     <SapSettingsPage
       key={environmentId ?? undefined}
       activeWorkspaceId={activeWorkspaceId}
       connection={connection}
       onNotify={notifySap}
+      onSelectScope={handleSelectScope}
+      scopeEnvironments={scopeEnvironments}
+      scopeProjects={scopeProjects}
+      selectedEnvironmentId={selectedEnvironmentId}
+      selectedProjectId={selectedProjectId}
     />
   );
 }

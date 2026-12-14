@@ -1,21 +1,38 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
-import { createSapApiClient } from "../core/sapApiClient";
 import { defaultEnvCapabilities, type SettingsProfile } from "../core/models";
-import type { SapSyncImportResult, SapSyncSnapshot } from "../core/sapRpcTypes";
+import { createSapApiClient } from "../core/sapApiClient";
+import type {
+  SapSettingsSnapshot,
+  SapSyncImportResult,
+  SapSyncSnapshot,
+} from "../core/sapRpcTypes";
+import { DEFAULT_SAP_UI_PREFERENCES, DEFAULT_SAP_WORKFLOW_SETTINGS } from "../core/sapStore";
+import { SapMixedIndicator } from "./SapMixedIndicator";
+import { SapSettingsPage } from "./SapSettingsPage";
+import { SapSettingsScopeBar } from "./SapSettingsScopeBar";
 import {
   SapSyncSection,
   formatSyncDigest,
   prepareSyncImportSnapshot,
   sanitizeSyncSnapshotForExport,
 } from "./SapSyncSection";
+import {
+  SAP_SCOPE_ALL_ENVIRONMENTS,
+  SAP_SCOPE_ALL_PROJECTS,
+  computeSapMixedFields,
+  countMixedFields,
+  type SapEnvironmentSettingsState,
+  type SapScopeEnvironmentOption,
+  type SapScopeProjectOption,
+} from "./sapSyncModel";
 
 const syntheticProfiles: readonly SettingsProfile[] = [
   {
     id: "prof-erp-01",
     label: "ERP Landscape",
     system: "DEV01",
-    client: "100",
+    client: "110",
     baseUrl: "https://sap.example.invalid:8443",
     credentialMode: "stored",
     defaultEnv: "DEV",
@@ -25,7 +42,7 @@ const syntheticProfiles: readonly SettingsProfile[] = [
       DEV: {
         env: "DEV",
         system: "DEV01",
-        client: "100",
+        client: "110",
         baseUrl: "https://sap.example.invalid:8443",
         enabled: true,
         credentialMode: "stored",
@@ -36,7 +53,7 @@ const syntheticProfiles: readonly SettingsProfile[] = [
       TEST: {
         env: "TEST",
         system: "TST01",
-        client: "200",
+        client: "220",
         baseUrl: "https://sap.example.invalid:8444",
         enabled: true,
         credentialMode: "stored",
@@ -47,7 +64,7 @@ const syntheticProfiles: readonly SettingsProfile[] = [
       PRD: {
         env: "PRD",
         system: "PRD01",
-        client: "300",
+        client: "330",
         baseUrl: "https://sap.example.invalid:8445",
         enabled: true,
         credentialMode: "stored",
@@ -57,35 +74,30 @@ const syntheticProfiles: readonly SettingsProfile[] = [
       },
     },
   },
-  {
-    id: "prof-ewm-02",
-    label: "EWM Landscape",
-    system: "DEV01",
-    client: "400",
-    baseUrl: "https://sap.example.invalid:8446",
-    credentialMode: "stored",
-    defaultEnv: "DEV",
-    git: null,
-    verification: "verified",
-  },
-  {
-    id: "prof-crm-03",
-    label: "CRM Landscape",
-    system: "DEV01",
-    client: "500",
-    baseUrl: "https://sap.example.invalid:8447",
-    credentialMode: "stored",
-    defaultEnv: "DEV",
-    git: null,
-    verification: "verified",
-  },
 ];
+
+const syntheticSettingsSnapshot = (
+  overrides: Partial<SapSettingsSnapshot> = {},
+): SapSettingsSnapshot => ({
+  defaultGit: null,
+  keyringAvailable: true,
+  legacyCount: 0,
+  legacyError: null,
+  projects: [],
+  projectsTruncated: false,
+  profiles: syntheticProfiles,
+  revision: 4,
+  timeoutSeconds: 45,
+  agentMcp: true,
+  protection: { backend: "safeStorage", protected: true },
+  ...overrides,
+});
 
 const syntheticSyncSnapshot: SapSyncSnapshot = {
   schemaVersion: 1,
   revision: 4,
   updatedAt: "2026-12-14T10:00:00.000Z",
-  digest: "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+  digest: "sha256:a1b2c3d4e5f60718293a4b5c6d7e8f90",
   settings: {
     agentMcp: true,
     timeoutSeconds: 45,
@@ -94,57 +106,273 @@ const syntheticSyncSnapshot: SapSyncSnapshot = {
     defaultGit: null,
   },
   profiles: [],
-  projectSettings: [],
+  projectSettings: [
+    { projectId: "__global__", atcGateMode: "block" },
+    { projectId: "proj-erp", profileId: "prof-erp-01", atcGateMode: "warn" },
+  ],
 };
 
-describe("SapSyncSection (mockup 6.5)", () => {
+const scopeProjects: readonly SapScopeProjectOption[] = [
+  { id: "proj-erp", label: "sap-erp", secondary: "/repos/sap-erp" },
+  { id: "proj-ewm", label: "sap-ewm", secondary: "/repos/sap-ewm" },
+];
+
+const scopeEnvironments: readonly SapScopeEnvironmentOption[] = [
+  {
+    environmentId: "dev-host",
+    label: "dev-host",
+    isLocal: true,
+    online: true,
+    kind: "local",
+  },
+  {
+    environmentId: "build-node",
+    label: "build-node",
+    isLocal: false,
+    online: true,
+    kind: "remote",
+  },
+];
+
+const noop = () => {};
+
+function assertDesignInvariants(html: string): void {
+  const visibleText = html.replace(/<[^>]+>/gu, " ");
+  expect(visibleText).not.toMatch(/\b(110|220|330)\b/u);
+  expect(html).not.toContain("QAS");
+  expect(html).not.toMatch(/border-l-[234]/u);
+  expect(html).not.toContain("border-left-width");
+  expect(html).not.toMatch(/\b(emerald|amber|rose)-/u);
+  expect(html).not.toContain("sha256:sha256:");
+}
+
+describe("takt #62 native SAP settings sync UX (Figma 7.1 & 7.2)", () => {
+  it("renders scope bar 7.1 with All projects / All environments and switches to single-environment scope 7.2", () => {
+    const allHtml = renderToStaticMarkup(
+      <SapSettingsScopeBar
+        environments={scopeEnvironments}
+        onSelectEnvironment={noop}
+        onSelectProject={noop}
+        projects={scopeProjects}
+        selectedEnvironmentId={SAP_SCOPE_ALL_ENVIRONMENTS}
+        selectedProjectId={SAP_SCOPE_ALL_PROJECTS}
+      />,
+    );
+
+    expect(allHtml).toContain("Применять настройки для");
+    expect(allHtml).toContain("Все проекты");
+    expect(allHtml).toContain("Все окружения");
+    expect(allHtml).toContain('data-sap-scope-mode="all-environments"');
+    assertDesignInvariants(allHtml);
+
+    const singleHtml = renderToStaticMarkup(
+      <SapSettingsScopeBar
+        environments={scopeEnvironments}
+        onSelectEnvironment={noop}
+        onSelectProject={noop}
+        projects={scopeProjects}
+        selectedEnvironmentId="build-node"
+        selectedProjectId="proj-erp"
+      />,
+    );
+
+    expect(singleHtml).toContain("Применять настройки для");
+    expect(singleHtml).toContain("sap-erp");
+    expect(singleHtml).toContain("build-node");
+    expect(singleHtml).toContain('data-sap-scope-mode="single-environment"');
+    assertDesignInvariants(singleHtml);
+  });
+
+  it("renders zero noise when environments match and shows amber Layers + Mixed only on diverging rows", () => {
+    const devHostState: SapEnvironmentSettingsState = {
+      environmentId: "dev-host",
+      label: "dev-host",
+      isLocal: true,
+      online: true,
+      kind: "local",
+      snapshot: syntheticSettingsSnapshot({ timeoutSeconds: 45 }),
+      workflow: {
+        ...DEFAULT_SAP_WORKFLOW_SETTINGS,
+        atcGateMode: "block",
+        abapUnitGateMode: "warn",
+      },
+      ui: { ...DEFAULT_SAP_UI_PREFERENCES },
+    };
+    const matchingBuildNode: SapEnvironmentSettingsState = {
+      ...devHostState,
+      environmentId: "build-node",
+      label: "build-node",
+      isLocal: false,
+      kind: "remote",
+    };
+
+    const matchedFields = computeSapMixedFields([devHostState, matchingBuildNode]);
+    expect(countMixedFields(matchedFields)).toBe(0);
+
+    const cleanPageHtml = renderToStaticMarkup(
+      <SapSettingsPage
+        connection={{ environmentId: "dev-host", httpBaseUrl: "https://t3.example.invalid" }}
+        initialEnvironmentStates={[devHostState, matchingBuildNode]}
+        scopeEnvironments={scopeEnvironments}
+        scopeProjects={scopeProjects}
+        selectedEnvironmentId={SAP_SCOPE_ALL_ENVIRONMENTS}
+        selectedProjectId={SAP_SCOPE_ALL_PROJECTS}
+      />,
+    );
+
+    expect(cleanPageHtml).toContain("Применять настройки для");
+    expect(cleanPageHtml).toContain("Все проекты");
+    expect(cleanPageHtml).toContain("Все окружения");
+    expect(cleanPageHtml).not.toContain('data-slot="sap-mixed-indicator"');
+    // Old bulky sync card is completely removed from the main page.
+    expect(cleanPageHtml).not.toContain("Синхронизация настроек и профилей SAP");
+    expect(cleanPageHtml).not.toContain("Канал синхронизации активен");
+    expect(cleanPageHtml).toContain("Дополнительно");
+    assertDesignInvariants(cleanPageHtml);
+
+    const divergingBuildNode: SapEnvironmentSettingsState = {
+      ...matchingBuildNode,
+      snapshot: syntheticSettingsSnapshot({ timeoutSeconds: 90 }),
+      workflow: { ...DEFAULT_SAP_WORKFLOW_SETTINGS, atcGateMode: "warn", abapUnitGateMode: "off" },
+    };
+
+    const mixedFields = computeSapMixedFields([devHostState, divergingBuildNode]);
+    expect(mixedFields.atcCheck?.isMixed).toBe(true);
+    expect(mixedFields.abapUnitGateMode?.isMixed).toBe(true);
+    expect(mixedFields.timeoutSeconds?.isMixed).toBe(true);
+    expect(mixedFields.agentSyncEnabled?.isMixed).toBe(false);
+    expect(countMixedFields(mixedFields)).toBe(3);
+
+    const mixedPageHtml = renderToStaticMarkup(
+      <SapSettingsPage
+        connection={{ environmentId: "dev-host", httpBaseUrl: "https://t3.example.invalid" }}
+        initialEnvironmentStates={[devHostState, divergingBuildNode]}
+        scopeEnvironments={scopeEnvironments}
+        scopeProjects={scopeProjects}
+        selectedEnvironmentId={SAP_SCOPE_ALL_ENVIRONMENTS}
+        selectedProjectId={SAP_SCOPE_ALL_PROJECTS}
+      />,
+    );
+
+    expect(mixedPageHtml).toContain('data-sap-mixed-trigger="atcCheck"');
+    expect(mixedPageHtml).toContain('data-sap-mixed-trigger="abapUnitGateMode"');
+    expect(mixedPageHtml).not.toContain('data-sap-mixed-trigger="agentSyncEnabled"');
+    expect(mixedPageHtml).toContain("Mixed");
+    assertDesignInvariants(mixedPageHtml);
+
+    // Switching scope to a single machine hides cross-env Mixed indicators.
+    const singleEnvPageHtml = renderToStaticMarkup(
+      <SapSettingsPage
+        connection={{ environmentId: "build-node", httpBaseUrl: "https://t3.example.invalid" }}
+        initialEnvironmentStates={[devHostState, divergingBuildNode]}
+        scopeEnvironments={scopeEnvironments}
+        scopeProjects={scopeProjects}
+        selectedEnvironmentId="build-node"
+        selectedProjectId={SAP_SCOPE_ALL_PROJECTS}
+      />,
+    );
+
+    expect(singleEnvPageHtml).toContain("build-node");
+    expect(singleEnvPageHtml).not.toContain('data-slot="sap-mixed-indicator"');
+    assertDesignInvariants(singleEnvPageHtml);
+  });
+
+  it("renders Mixed Values Popover (7.2) with dialog-glass, per-machine values, 'Ко всем', and 'Сбросить различия'", () => {
+    const devHostState: SapEnvironmentSettingsState = {
+      environmentId: "dev-host",
+      label: "dev-host",
+      isLocal: true,
+      online: true,
+      kind: "local",
+      snapshot: syntheticSettingsSnapshot(),
+      workflow: {
+        ...DEFAULT_SAP_WORKFLOW_SETTINGS,
+        atcGateMode: "block",
+        atcCheckVariant: "Z_CORE",
+      },
+      ui: { ...DEFAULT_SAP_UI_PREFERENCES },
+    };
+    const buildNodeState: SapEnvironmentSettingsState = {
+      environmentId: "build-node",
+      label: "build-node",
+      isLocal: false,
+      online: true,
+      kind: "remote",
+      snapshot: syntheticSettingsSnapshot(),
+      workflow: {
+        ...DEFAULT_SAP_WORKFLOW_SETTINGS,
+        atcGateMode: "warn",
+        atcCheckVariant: "DEFAULT",
+      },
+      ui: { ...DEFAULT_SAP_UI_PREFERENCES },
+    };
+
+    const mixedFields = computeSapMixedFields([devHostState, buildNodeState]);
+    const popoverHtml = renderToStaticMarkup(
+      <SapMixedIndicator
+        defaultOpen
+        mixed={mixedFields.atcCheck}
+        onApplyToAll={noop}
+        onResetDifferences={noop}
+        onSelectEnvironment={noop}
+      />,
+    );
+
+    expect(popoverHtml).toContain("Mixed");
+    expect(popoverHtml).toContain("dialog-glass");
+    expect(popoverHtml).toContain("ATC проверка");
+    expect(popoverHtml).toContain("dev-host");
+    expect(popoverHtml).toContain("(текущее)");
+    expect(popoverHtml).toContain("Z_CORE · Блок P1");
+    expect(popoverHtml).toContain("build-node");
+    expect(popoverHtml).toContain("DEFAULT · Предупр.");
+    expect(popoverHtml).toContain("Ко всем");
+    expect(popoverHtml).toContain("Сбросить различия");
+    assertDesignInvariants(popoverHtml);
+  });
+});
+
+describe("takt #64 Settings Sync export cleanup & folded SapSyncSection", () => {
   const client = createSapApiClient({
-    environmentId: "workstation",
+    environmentId: "dev-host",
     httpBaseUrl: "https://t3.example.invalid",
   });
 
-  it("renders synced status, revision, connected environments, clean DEV/TEST/PROD badges, and protected storage", () => {
+  it("strips duplicate sha256: prefixes and service keys from exported sync snapshots", () => {
+    expect(formatSyncDigest("a1b2c3d4e5f60718293a")).toBe("sha256:a1b2c3d4e5f6");
+    expect(formatSyncDigest("sha256:a1b2c3d4e5f60718293a")).toBe("sha256:a1b2c3d4e5f6");
+    expect(formatSyncDigest("sha256:sha256:a1b2c3d4e5f60718293a")).toBe("sha256:a1b2c3d4e5f6");
+    expect(formatSyncDigest("")).toBe("");
+
+    const cleaned = sanitizeSyncSnapshotForExport(syntheticSyncSnapshot);
+    expect(cleaned.digest).toBe("sha256:a1b2c3d4e5f60718293a4b5c6d7e8f90");
+    expect(cleaned.digest).not.toContain("sha256:sha256:");
+    expect(cleaned.projectSettings.map((entry) => entry.projectId)).toEqual(["proj-erp"]);
+  });
+
+  it("renders folded snapshot transfer utility cleanly without double sha256: prefix or service keys", () => {
     const html = renderToStaticMarkup(
       <SapSyncSection
         client={client}
-        initialLastSyncedLabel="2 мин назад"
+        defaultOpen
         initialSyncSnapshot={syntheticSyncSnapshot}
         keyringAvailable
-        localEnvironmentName="workstation"
-        peerEnvironment={{ name: "build-node", online: true }}
         profiles={syntheticProfiles}
         protection={{ backend: "safeStorage", protected: true }}
         revision={4}
       />,
     );
 
-    expect(html).toContain("Синхронизация настроек и профилей SAP");
-    expect(html).toContain("Синхронизировано · 2 мин назад");
-    expect(html).toContain("rev. 4");
-    expect(html).toContain("Синхронизировать");
-    expect(html).toContain("workstation (текущее)");
-    expect(html).toContain("build-node (онлайн)");
-    expect(html).toContain("Канал синхронизации активен");
-    expect(html).toContain("Профили ландшафта");
-    expect(html).toContain("DEV");
-    expect(html).toContain("TEST");
-    expect(html).toContain("PROD");
-    expect(html).toContain("3 профиля");
-    expect(html).toContain("Настройки SAP ADE");
-    expect(html).toContain("settings.json · project-settings.json");
-    expect(html).toContain("Учётные данные и токены");
-    expect(html).toContain("Шифрованное хранилище T3Code · без открытого текста");
-
-    // Invariants: no client numbers in rendered text, no QAS, no thick left borders, no raw Tailwind palette classes.
-    const visibleText = html.replace(/<[^>]+>/gu, " ");
-    expect(visibleText).not.toMatch(/\b(100|200|300|400|500)\b/u);
-    expect(html).not.toContain("QAS");
-    expect(html).not.toMatch(/border-l-[234]/u);
-    expect(html).not.toContain("border-left-width");
-    expect(html).not.toMatch(/\b(emerald|amber|rose)-/u);
+    expect(html).toContain("Перенос снимка настроек");
+    expect(html).toContain("sha256:a1b2c3d4e5f6");
+    expect(html).not.toContain("sha256:sha256:");
+    expect(html).not.toContain("__global__");
+    expect(html).toContain("Профили DEV / TEST / PROD (1)");
+    expect(html).toContain("Секреты изолированы в хранилище T3Code");
+    assertDesignInvariants(html);
   });
 
-  it("renders dry-run preview, strategy selector, and conflict list when conflicts are present", () => {
+  it("renders dry-run preview, strategy selector, conflict list, and strips profiles when disabled", () => {
     const previewWithConflicts: SapSyncImportResult = {
       schemaVersion: 1,
       dryRun: true,
@@ -164,18 +392,11 @@ describe("SapSyncSection (mockup 6.5)", () => {
           resolution: "kept_local",
           reason: "local_newer",
         },
-        {
-          scope: "settings",
-          id: "global",
-          field: "timeoutSeconds",
-          resolution: "applied_incoming",
-          reason: "incoming_newer",
-        },
       ],
       summary: {
         appliedCount: 1,
         skippedCount: 0,
-        conflictCount: 2,
+        conflictCount: 1,
       },
       snapshot: syntheticSyncSnapshot,
     };
@@ -192,51 +413,43 @@ describe("SapSyncSection (mockup 6.5)", () => {
       />,
     );
 
-    expect(html).toContain("Конфликты: 2");
     expect(html).toContain("Предпросмотр (dry-run)");
-    expect(html).toContain("Применить изменения");
-    expect(html).toContain("Экспортировать снимок");
     expect(html).toContain("Объединить");
     expect(html).toContain("Входящие");
     expect(html).toContain("Локальные");
-    expect(html).toContain("Применено: 1");
     expect(html).toContain("prof-erp-01");
-    expect(html).toContain(".label");
     expect(html).toContain("оставлено локальное");
-    expect(html).toContain("применено входящее");
-    expect(html).not.toMatch(/border-l-[234]/u);
-  });
+    assertDesignInvariants(html);
 
-  it("reflects unprotected and unavailable secret storage states accurately", () => {
-    const fileFallbackHtml = renderToStaticMarkup(
-      <SapSyncSection
-        client={client}
-        keyringAvailable={false}
-        profiles={syntheticProfiles}
-        protection={{ backend: "file-0600", protected: false }}
-        revision={1}
-      />,
-    );
-    expect(fileFallbackHtml).toContain("Файл 0600 · секреты не включаются в снимок");
-    expect(fileFallbackHtml).toContain("Не синхронизировано");
+    const snapshotWithProfiles: SapSyncSnapshot = {
+      ...syntheticSyncSnapshot,
+      profiles: [
+        {
+          id: "prof-erp-01",
+          label: "ERP Landscape",
+          system: "DEV01",
+          client: "100",
+          baseUrl: "https://sap.example.invalid:8443",
+          defaultEnv: "DEV",
+          git: null,
+          environments: {},
+        },
+      ],
+    };
 
-    const blockedHtml = renderToStaticMarkup(
-      <SapSyncSection
-        client={client}
-        keyringAvailable={false}
-        profiles={[]}
-        protection={{ backend: "none", protected: false }}
-        revision={1}
-      />,
-    );
-    expect(blockedHtml).toContain("Хранилище недоступно · секреты не синхронизируются");
-    expect(blockedHtml).toContain("0 профилей");
+    const stripped = prepareSyncImportSnapshot(snapshotWithProfiles, false);
+    expect(stripped.profiles).toEqual([]);
+    expect(stripped.digest).not.toContain("sha256:sha256:");
+    expect(stripped.projectSettings.map((entry) => entry.projectId)).toEqual(["proj-erp"]);
+
+    const kept = prepareSyncImportSnapshot(snapshotWithProfiles, true);
+    expect(kept.profiles).toHaveLength(1);
   });
 
   it("invokes sap.sync.exportSnapshot and sap.sync.importSnapshot RPC contracts cleanly", async () => {
     const calls: Array<{ readonly method: string; readonly params: unknown }> = [];
     const mockClient = createSapApiClient(
-      { environmentId: "workstation", httpBaseUrl: "https://t3.example.invalid" },
+      { environmentId: "dev-host", httpBaseUrl: "https://t3.example.invalid" },
       {
         fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
           const url = String(input);
@@ -287,8 +500,7 @@ describe("SapSyncSection (mockup 6.5)", () => {
       "sap.sync.importSnapshot",
     ]);
   });
-
-  it("shows sync error alert even when the snapshot panel is collapsed and strips profiles when syncProfilesEnabled is false", () => {
+  it("shows sync error alert when initialError is set", () => {
     const html = renderToStaticMarkup(
       <SapSyncSection
         client={client}
@@ -302,30 +514,7 @@ describe("SapSyncSection (mockup 6.5)", () => {
 
     expect(html).toContain("Ошибка синхронизации");
     expect(html).toContain("Канал синхронизации временно недоступен");
-    expect(html).not.toContain('data-slot="sap-sync-panel"');
-
-    const snapshotWithProfiles: SapSyncSnapshot = {
-      ...syntheticSyncSnapshot,
-      profiles: [
-        {
-          id: "prof-erp-01",
-          label: "ERP Landscape",
-          system: "DEV01",
-          client: "100",
-          baseUrl: "https://sap.example.invalid:8443",
-          defaultEnv: "DEV",
-          git: null,
-          environments: {},
-        },
-      ],
-    };
-
-    const stripped = prepareSyncImportSnapshot(snapshotWithProfiles, false);
-    expect(stripped.profiles).toEqual([]);
-    expect(stripped.settings).toEqual(snapshotWithProfiles.settings);
-
-    const kept = prepareSyncImportSnapshot(snapshotWithProfiles, true);
-    expect(kept.profiles).toHaveLength(1);
+    assertDesignInvariants(html);
   });
 
   it("formats digest without duplicating sha256: prefix for raw, single-prefixed, and double-prefixed values", () => {

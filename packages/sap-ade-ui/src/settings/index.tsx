@@ -1,7 +1,41 @@
 export { SapSettingsPage } from "./SapSettingsPage";
 export { LandscapeProfileCard, type LandscapeProfileCardProps } from "./LandscapeProfileCard";
 export {
+  SapMixedIndicator,
+  SapMixedValuesPopoverContent,
+  type SapMixedIndicatorProps,
+} from "./SapMixedIndicator";
+export { SapSettingsScopeBar, type SapSettingsScopeBarProps } from "./SapSettingsScopeBar";
+export {
+  SapFoldedSettingsSection,
+  SapSettingsGroup,
+  SapSettingsRow,
+  SapSettingsSection,
+  type SapFoldedSettingsSectionProps,
+  type SapSettingsGroupProps,
+  type SapSettingsRowProps,
+  type SapSettingsSectionProps,
+} from "./SettingsLayout";
+export {
+  SAP_SCOPE_ALL_ENVIRONMENTS,
+  SAP_SCOPE_ALL_PROJECTS,
+  computeSapMixedFields,
+  countMixedFields,
+  formatSyncDigest,
+  sanitizeSyncSnapshotForExport,
+  stripSha256Prefix,
+  type SapEnvironmentSettingsState,
+  type SapMachineKind,
+  type SapMixedEnvironmentValue,
+  type SapMixedFieldState,
+  type SapMixedFieldsMap,
+  type SapScopeEnvironmentOption,
+  type SapScopeProjectOption,
+  type SapSettingFieldKey,
+} from "./sapSyncModel";
+export {
   SapSyncSection,
+  prepareSyncImportSnapshot,
   type SapSyncPeerEnvironment,
   type SapSyncSectionProps,
 } from "./SapSyncSection";

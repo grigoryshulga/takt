@@ -382,6 +382,11 @@ const sapAdeConnectionAtom = Atom.family((environmentId: EnvironmentId) =>
   }).pipe(Atom.withLabel(`sap-ade-connection:${environmentId}`)),
 );
 
+const sapAdeConnectionListAtom = environmentAtomList(
+  "sap-ade-connection-list",
+  sapAdeConnectionAtom,
+);
+
 const EMPTY_CONNECTION_ATOM = Atom.make<SapConnectionConfig | null>(null);
 
 const sapAdeHealthAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -454,6 +459,21 @@ export function useSapAdeConnection(
   return useAtomValue(
     environmentId === null ? EMPTY_CONNECTION_ATOM : sapAdeConnectionAtom(environmentId),
   );
+}
+
+export function useSapAdeConnections(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+): ReadonlyMap<EnvironmentId, SapConnectionConfig> {
+  const results = useAtomValue(sapAdeConnectionListAtom(environmentIdsKey(environmentIds)));
+  const connections = new Map<EnvironmentId, SapConnectionConfig>();
+  for (let index = 0; index < environmentIds.length; index += 1) {
+    const id = environmentIds[index]!;
+    const value = results[index];
+    if (value !== null && value !== undefined) {
+      connections.set(id, value);
+    }
+  }
+  return connections;
 }
 
 export function useSapAdeAvailability(environmentId: EnvironmentId | null): SapAdeAvailability {
