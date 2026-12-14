@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-random -- SAP ADE UI shows wall-clock times in the browser renderer, outside the Effect runtime.
 // oxlint-disable effecttsgo/global-timers -- debounces the operations list revalidation with browser timers.
-import { ArrowLeftIcon, Code2Icon, HistoryIcon } from "lucide-react";
+import { ArrowLeftIcon, Code2Icon, HistoryIcon, LockIcon } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -35,12 +35,16 @@ import {
 } from "../core/models";
 import { loadDiffSnapshotPayload } from "../core/sapApiClient";
 import type { SapOperationProgressEvent } from "../core/sapRpcTypes";
-import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
+import {
+  normalizeTerminalApprovalState,
+  selectWorkspaceSlice,
+  useSapStore,
+} from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { useLandscapeEnvironments } from "../core/ui/SapEnvSwitcher";
-import { SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
+import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 import { downloadTextFile } from "../core/ui/fileActions";
 import { ReconciliationModal } from "../worktree/ReconciliationModal";
 import { formatResumeBatchStatus } from "../worktree/reconciliationModel";
@@ -61,10 +65,13 @@ import {
 } from "./diffComments";
 import { buildDiffHunkTargets, collectDiffSearchMatches } from "./diffNavigation";
 import {
+  canSubmitDiffComments,
   extractSapErrorCode,
+  formatTerminalDiffBanner,
   isApprovalMissingFromServer,
   missingApprovalDiffMessage,
   parseDiffPayload,
+  resolveTerminalDiffBatchState,
   shouldAutoCloseDiffAfterDecision,
   unresolvedOperationIds,
   useDiffProvenance,
@@ -702,6 +709,13 @@ function DiffWorkspace({
             ) {
               return;
             }
+            const matchedPlan = plans.find((plan) => plan.id === operationApprovalId);
+            const terminalState = normalizeTerminalApprovalState(matchedPlan?.state);
+            if (terminalState) {
+              useSapStore
+                .getState()
+                .markApprovalSettled(workspaceId, operationApprovalId, terminalState);
+            }
             markMissingRef.current(missingApprovalDiffMessage);
           })
           .catch(() => undefined);
@@ -907,25 +921,69 @@ function DiffWorkspace({
   );
   const nextApprovalCount = remainingPendingPlans.length + remainingAgentRequests.length;
 
-  const handleSaveComment = useCallback((anchor: SapDiffCommentAnchor, text: string) => {
-    const trimmed = text.trim();
-    if (!trimmed) return;
-    const id = `comment-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    setComments((current) => [...current, { ...anchor, id, text: trimmed }]);
-    setActiveDraftAnchor(null);
-  }, []);
+  const terminalBatchState = resolveTerminalDiffBatchState({
+    provenanceStatus: provenance.status,
+    decisionAction: provenance.decisionAction,
+    outcomeTone: provenance.outcome?.tone,
+    missing: provenance.missing,
+    matchedPlanState: matchedBatchPlan?.state,
+    settledApprovalState: approvalId ? slice?.settledApprovalStates?.[approvalId] : undefined,
+    isSettledInStore: approvalId ? slice?.settledApprovalIds.includes(approvalId) : false,
+    payloadState: parsed.payloadState,
+    canApprove: parsed.approval?.canApprove,
+  });
+  const isTerminalReadOnly = terminalBatchState !== null;
+  const terminalBanner = terminalBatchState ? formatTerminalDiffBanner(terminalBatchState) : null;
 
-  const handleUpdateComment = useCallback((id: string, text: string) => {
-    const trimmed = text.trim();
-    if (!trimmed) return;
-    setComments((current) =>
-      current.map((comment) => (comment.id === id ? { ...comment, text: trimmed } : comment)),
+  const isApprovalSettledInStore = useCallback((): boolean => {
+    if (!approvalId) return false;
+    const latestSlice = useSapStore.getState().byWorkspaceId[workspaceId];
+    if (!latestSlice) return false;
+    return (
+      latestSlice.settledApprovalIds.includes(approvalId) ||
+      Boolean(latestSlice.settledApprovalStates[approvalId])
     );
-  }, []);
+  }, [approvalId, workspaceId]);
 
-  const handleDeleteComment = useCallback((id: string) => {
-    setComments((current) => current.filter((comment) => comment.id !== id));
-  }, []);
+  const handleStartComment = useCallback(
+    (anchor: SapDiffCommentAnchor) => {
+      if (isTerminalReadOnly) return;
+      setActiveDraftAnchor(anchor);
+    },
+    [isTerminalReadOnly],
+  );
+
+  const handleSaveComment = useCallback(
+    (anchor: SapDiffCommentAnchor, text: string) => {
+      if (isTerminalReadOnly) return;
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      const id = `comment-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      setComments((current) => [...current, { ...anchor, id, text: trimmed }]);
+      setActiveDraftAnchor(null);
+    },
+    [isTerminalReadOnly],
+  );
+
+  const handleUpdateComment = useCallback(
+    (id: string, text: string) => {
+      if (isTerminalReadOnly) return;
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      setComments((current) =>
+        current.map((comment) => (comment.id === id ? { ...comment, text: trimmed } : comment)),
+      );
+    },
+    [isTerminalReadOnly],
+  );
+
+  const handleDeleteComment = useCallback(
+    (id: string) => {
+      if (isTerminalReadOnly) return;
+      setComments((current) => current.filter((comment) => comment.id !== id));
+    },
+    [isTerminalReadOnly],
+  );
 
   const buildCommentsMarkdown = useCallback(
     () =>
@@ -939,7 +997,16 @@ function DiffWorkspace({
   );
 
   const handleSendCommentsToAgent = async () => {
-    if (sendingComments || comments.length === 0) return;
+    if (
+      !canSubmitDiffComments({
+        terminalState: terminalBatchState,
+        sending: sendingComments,
+        commentCount: comments.length,
+        approvalSettledInStore: isApprovalSettledInStore(),
+      })
+    ) {
+      return;
+    }
     const markdown = buildCommentsMarkdown();
     if (!markdown) return;
     setSendingComments(true);
@@ -973,7 +1040,16 @@ function DiffWorkspace({
   };
 
   const handleInsertCommentsToComposer = () => {
-    if (sendingComments || comments.length === 0) return;
+    if (
+      !canSubmitDiffComments({
+        terminalState: terminalBatchState,
+        sending: sendingComments,
+        commentCount: comments.length,
+        approvalSettledInStore: isApprovalSettledInStore(),
+      })
+    ) {
+      return;
+    }
     const markdown = buildCommentsMarkdown();
     if (!markdown) return;
     nav.insertChatReference(markdown);
@@ -1315,7 +1391,7 @@ function DiffWorkspace({
         canOpenSource={Boolean(parsed.identity && parsed.document.path)}
         canRefresh={canRefresh}
         canToggleSidebar={hasMultipleFiles}
-        commentCount={comments.length}
+        commentCount={isTerminalReadOnly ? 0 : comments.length}
         compareBase={compareBase}
         compareBusy={compareBusy}
         compareEnvironments={landscapeEnvs}
@@ -1340,7 +1416,7 @@ function DiffWorkspace({
           });
         }}
         onFindOpenChange={setFindOpen}
-        onInsertCommentsToComposer={handleInsertCommentsToComposer}
+        onInsertCommentsToComposer={isTerminalReadOnly ? undefined : handleInsertCommentsToComposer}
         onLayoutChange={setLayout}
         onLineNumbersChange={setLineNumbers}
         onNavigateBack={nav.navigateHistoryBack}
@@ -1355,10 +1431,13 @@ function DiffWorkspace({
           setActiveMatch(0);
         }}
         onRefresh={provenance.refresh}
-        onSendCommentsToAgent={() => void handleSendCommentsToAgent()}
+        onSendCommentsToAgent={
+          isTerminalReadOnly ? undefined : () => void handleSendCommentsToAgent()
+        }
         onSidebarOpenChange={setSidebarOpen}
         onWrapChange={setWrap}
         query={query}
+        readOnly={isTerminalReadOnly}
         sendingComments={sendingComments}
         sidebarOpen={sidebarOpen}
         title={title}
@@ -1367,6 +1446,27 @@ function DiffWorkspace({
         transport={parsed.approval?.transport}
         wrap={wrap}
       />
+
+      {terminalBanner ? (
+        <div className="shrink-0 px-2.5 pt-2" data-slot="sap-diff-readonly-banner-wrap">
+          <div
+            className={cn(
+              "flex min-w-0 items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs",
+              terminalBanner.tone === "danger"
+                ? "border-error/32 bg-error-surface text-error-foreground"
+                : terminalBanner.tone === "success"
+                  ? "border-success/32 bg-success/4 text-foreground dark:bg-success/12"
+                  : "border-border/70 bg-muted/40 text-muted-foreground",
+            )}
+            data-slot="sap-diff-readonly-banner"
+            data-terminal-state={terminalBanner.state}
+            role="status"
+          >
+            <LockIcon aria-hidden className="size-3.5 shrink-0 opacity-80" />
+            <span className="min-w-0 flex-1 font-medium leading-snug">{terminalBanner.label}</span>
+          </div>
+        </div>
+      ) : null}
 
       {compareBase !== "GIT" ? (
         <div
@@ -1490,12 +1590,12 @@ function DiffWorkspace({
           />
         ) : null}
         <SapDiffCodeView
-          activeDraftAnchor={activeDraftAnchor}
+          activeDraftAnchor={isTerminalReadOnly ? null : activeDraftAnchor}
           activeHunkTarget={activeHunkTarget}
           activeMatchIndex={boundedActiveMatch}
           client={client}
           comments={comments}
-          enableComments={requiredPaths.length > 0}
+          enableComments={!isTerminalReadOnly && requiredPaths.length > 0}
           expandContext={effectiveExpandContext}
           files={codeViewFiles}
           hiddenPaths={hiddenPaths}
@@ -1503,14 +1603,15 @@ function DiffWorkspace({
           layout={effectiveLayout}
           lineNumbers={lineNumbers}
           nav={nav}
-          onCancelDraft={() => setActiveDraftAnchor(null)}
-          onDeleteComment={handleDeleteComment}
+          onCancelDraft={isTerminalReadOnly ? undefined : () => setActiveDraftAnchor(null)}
+          onDeleteComment={isTerminalReadOnly ? undefined : handleDeleteComment}
           onRendered={provenance.markRendered}
-          onSaveComment={handleSaveComment}
-          onStartComment={setActiveDraftAnchor}
-          onUpdateComment={handleUpdateComment}
+          onSaveComment={isTerminalReadOnly ? undefined : handleSaveComment}
+          onStartComment={isTerminalReadOnly ? undefined : handleStartComment}
+          onUpdateComment={isTerminalReadOnly ? undefined : handleUpdateComment}
           originTitle={title}
           query={query}
+          readOnly={isTerminalReadOnly}
           requiredPaths={requiredPaths}
           reviewDetails={parsed.document.reviewDetails}
           searchMatches={searchMatches}
@@ -1527,7 +1628,11 @@ function DiffWorkspace({
           busy={provenance.busy}
           decisionAction={provenance.decisionAction}
           errorCode={provenance.errorCode}
-          gate={provenance.gate}
+          gate={
+            isTerminalReadOnly
+              ? { canApprove: false, canReject: false, reason: "" }
+              : provenance.gate
+          }
           message={provenance.message}
           missing={provenance.missing}
           nextApprovalBusy={postActionBusy === "next"}

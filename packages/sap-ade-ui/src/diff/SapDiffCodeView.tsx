@@ -176,6 +176,7 @@ export interface SapDiffCodeViewProps {
   readonly activeHunkTarget?: DiffHunkTarget | null | undefined;
   readonly hunkNavNonce?: number | undefined;
   readonly enableComments?: boolean | undefined;
+  readonly readOnly?: boolean | undefined;
   readonly comments?: readonly SapDiffCommentDraft[] | undefined;
   readonly activeDraftAnchor?: SapDiffCommentAnchor | null | undefined;
   readonly onStartComment?: ((anchor: SapDiffCommentAnchor) => void) | undefined;
@@ -374,11 +375,12 @@ function DiffRow({
   FileDiffComponent,
 }: DiffRowProps) {
   const canExpandFile = canExpandDiffFile(file.fileDiff);
-  const fileDraft = activeDraftAnchor?.path === file.path ? activeDraftAnchor : null;
+  const fileDraft =
+    enableComments && activeDraftAnchor?.path === file.path ? activeDraftAnchor : null;
 
   const handleSelectRange = useCallback(
     (range: SelectedLineRange | null) => {
-      if (!range || !onStartComment) return;
+      if (!enableComments || !range || !onStartComment) return;
       onStartComment(
         buildDiffCommentAnchor({
           path: file.path,
@@ -390,7 +392,15 @@ function DiffRow({
         }),
       );
     },
-    [file.block, file.fileDiff, file.object?.name, file.object?.type, file.path, onStartComment],
+    [
+      enableComments,
+      file.block,
+      file.fileDiff,
+      file.object?.name,
+      file.object?.type,
+      file.path,
+      onStartComment,
+    ],
   );
 
   const options = useMemo<FileDiffOptions<SapDiffAnnotationMetadata, undefined>>(
@@ -482,11 +492,15 @@ function DiffRow({
                     <InlineDiffCommentCard
                       comment={comment}
                       key={comment.id}
-                      onDelete={onDeleteComment}
-                      onUpdate={onUpdateComment}
+                      onDelete={enableComments ? onDeleteComment : undefined}
+                      onUpdate={enableComments ? onUpdateComment : undefined}
                     />
                   ))}
-                  {annotation.metadata.hasDraft && fileDraft && onSaveComment && onCancelDraft ? (
+                  {enableComments &&
+                  annotation.metadata.hasDraft &&
+                  fileDraft &&
+                  onSaveComment &&
+                  onCancelDraft ? (
                     <InlineDiffCommentComposer
                       anchor={fileDraft}
                       onCancel={onCancelDraft}
@@ -551,6 +565,7 @@ export function SapDiffCodeView({
   activeHunkTarget = null,
   hunkNavNonce = 0,
   enableComments = false,
+  readOnly = false,
   comments = [],
   activeDraftAnchor = null,
   onStartComment,
@@ -750,6 +765,8 @@ export function SapDiffCodeView({
     [diffThemes, layout, lineNumbers, themeType, wrap],
   );
 
+  const effectiveEnableComments = !readOnly && (enableComments || Boolean(onStartComment));
+
   return (
     <div
       className={cn("flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-2", className)}
@@ -782,21 +799,21 @@ export function SapDiffCodeView({
         files.map((file, index) => (
           <DiffRow
             FileDiffComponent={FileDiffComponent}
-            activeDraftAnchor={activeDraftAnchor}
+            activeDraftAnchor={effectiveEnableComments ? activeDraftAnchor : null}
             baseOptions={baseOptions}
             comments={comments}
-            enableComments={enableComments || Boolean(onStartComment)}
+            enableComments={effectiveEnableComments}
             expandContext={expandContext}
             file={file}
             hidden={hiddenPaths.has(file.path)}
             index={index}
             key={file.path}
-            onCancelDraft={onCancelDraft}
-            onDeleteComment={onDeleteComment}
+            onCancelDraft={effectiveEnableComments ? onCancelDraft : undefined}
+            onDeleteComment={effectiveEnableComments ? onDeleteComment : undefined}
             onRenderedPath={handleRenderedPath}
-            onSaveComment={onSaveComment}
-            onStartComment={onStartComment}
-            onUpdateComment={onUpdateComment}
+            onSaveComment={effectiveEnableComments ? onSaveComment : undefined}
+            onStartComment={effectiveEnableComments ? onStartComment : undefined}
+            onUpdateComment={effectiveEnableComments ? onUpdateComment : undefined}
           />
         ))
       )}

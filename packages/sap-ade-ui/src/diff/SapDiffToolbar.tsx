@@ -104,6 +104,7 @@ export interface SapDiffToolbarProps {
   readonly onSidebarOpenChange: (open: boolean) => void;
   readonly onExportPatch: () => void;
   readonly commentCount?: number | undefined;
+  readonly readOnly?: boolean | undefined;
   readonly sendingComments?: boolean | undefined;
   readonly onSendCommentsToAgent?: (() => void) | undefined;
   readonly onInsertCommentsToComposer?: (() => void) | undefined;
@@ -251,6 +252,7 @@ export function SapDiffToolbar({
   onSidebarOpenChange,
   onExportPatch,
   commentCount = 0,
+  readOnly = false,
   sendingComments = false,
   onSendCommentsToAgent,
   onInsertCommentsToComposer,
@@ -551,7 +553,7 @@ export function SapDiffToolbar({
         </div>
       </div>
 
-      {commentCount > 0 ? (
+      {commentCount > 0 && !readOnly ? (
         <div
           className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-2 border-border/60 border-b bg-background px-2.5 py-1.5"
           data-slot="sap-diff-comments-bar"

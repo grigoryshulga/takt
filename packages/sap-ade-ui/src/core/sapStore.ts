@@ -170,6 +170,26 @@ function emptyRepositoryState(): SapRepositoryWorkspaceState {
   };
 }
 
+export type TerminalApprovalState = "rejected" | "confirmed" | "dismissed";
+
+export function normalizeTerminalApprovalState(
+  state: string | null | undefined,
+): TerminalApprovalState | null {
+  if (!state) return null;
+  const normalized = state.trim().toLowerCase();
+  if (normalized === "rejected") return "rejected";
+  if (normalized === "confirmed") return "confirmed";
+  if (
+    normalized === "dismissed" ||
+    normalized === "cancelled" ||
+    normalized === "canceled" ||
+    normalized === "expired"
+  ) {
+    return "dismissed";
+  }
+  return null;
+}
+
 export interface WorkspaceSapSlice {
   readonly workspaceId: string;
   /**
@@ -205,6 +225,7 @@ export interface WorkspaceSapSlice {
   readonly orphanedRecoveryPlans: readonly RecoveryPlan[];
   readonly confirmedPublicationCount: number;
   readonly settledApprovalIds: readonly string[];
+  readonly settledApprovalStates: Readonly<Record<string, TerminalApprovalState>>;
   readonly activeDiff: DiffSnapshotPayload | null;
   readonly diffFallback: SapDiffFallback | null;
   readonly openViews: Readonly<Record<string, SapOpenedView>>;
@@ -464,7 +485,7 @@ export interface SapStoreState {
     },
   ): void;
   applyStatusPatch(workspaceId: string, patch: SapStatusPatch): void;
-  markApprovalSettled(workspaceId: string, id: string): void;
+  markApprovalSettled(workspaceId: string, id: string, state?: string | undefined): void;
   patchWorkspaceMetrics(
     workspaceId: string,
     patch: Partial<
@@ -519,6 +540,7 @@ function emptySlice(workspaceId: string): WorkspaceSapSlice {
     orphanedRecoveryPlans: [],
     confirmedPublicationCount: 0,
     settledApprovalIds: [],
+    settledApprovalStates: {},
     activeDiff: null,
     diffFallback: null,
     openViews: {},
@@ -1685,8 +1707,9 @@ export function createSapStore() {
         });
       },
 
-      markApprovalSettled(workspaceId, id) {
+      markApprovalSettled(workspaceId, id, state) {
         if (!id) return;
+        const normalizedState = normalizeTerminalApprovalState(state);
         updateSlice(workspaceId, (slice) => {
           const alreadySettled = slice.settledApprovalIds.includes(id);
           const nextUnresolvedPlans = slice.unresolvedPlans.filter((plan) => plan.id !== id);
@@ -1719,6 +1742,14 @@ export function createSapStore() {
           const nextSettledApprovalIds = alreadySettled
             ? slice.settledApprovalIds
             : [...slice.settledApprovalIds, id].slice(-64);
+          const nextSettledApprovalStates: Record<string, TerminalApprovalState> = {};
+          for (const settledId of nextSettledApprovalIds) {
+            const existing = slice.settledApprovalStates[settledId];
+            if (existing) nextSettledApprovalStates[settledId] = existing;
+          }
+          if (normalizedState) {
+            nextSettledApprovalStates[id] = normalizedState;
+          }
           return {
             ...slice,
             workspace: nextWorkspace,
@@ -1728,6 +1759,7 @@ export function createSapStore() {
             orphanedRecoveryPlans: nextOrphaned,
             reportedPendingApprovals: nextReportedPendingApprovals,
             settledApprovalIds: nextSettledApprovalIds,
+            settledApprovalStates: nextSettledApprovalStates,
           };
         });
       },
@@ -1778,6 +1810,7 @@ export function createSapStore() {
                   orphanedRecoveryPlans: [],
                   confirmedPublicationCount: 0,
                   settledApprovalIds: [],
+                  settledApprovalStates: {},
                   reportedPendingApprovals: null,
                 }
               : {}),

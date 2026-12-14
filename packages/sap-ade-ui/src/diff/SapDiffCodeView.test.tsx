@@ -13,6 +13,7 @@ import {
   type DiffDocumentMetadata,
 } from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
+import { useSapStore } from "../core/sapStore";
 import { SapDiffApprovalBar } from "./SapDiffApprovalBar";
 import { SapCodeThemeProvider } from "../core/SapCodeThemeContext";
 import { SapDiffCodeView, createDiffRenderTracker } from "./SapDiffCodeView";
@@ -23,7 +24,12 @@ import {
   buildDiffToolbarOverflowItems,
   expandContextUnavailableMessage,
 } from "./SapDiffToolbar";
-import { parseDiffPayload } from "./useDiffProvenance";
+import {
+  canSubmitDiffComments,
+  formatTerminalDiffBanner,
+  parseDiffPayload,
+  resolveTerminalDiffBatchState,
+} from "./useDiffProvenance";
 import {
   buildDiffCommentAnchor,
   extractDiffLineQuote,
@@ -1520,5 +1526,273 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
     expect(formatSapLandscapeError({ code: "LANDSCAPE_ENV_NOT_CONFIGURED" }, "TEST")).toContain(
       "Контур TEST не настроен",
     );
+  });
+
+  it("takt #70: switches SapDiffCodeView and SapDiffToolbar into read-only mode when readOnly is true", () => {
+    capturedFileDiffs.length = 0;
+    const fileDiff = parsePatchFiles(multiHunkPatch, { throwOnError: true })[0]!.files[0]!;
+    const anchor = buildDiffCommentAnchor({
+      path: "zcl_order.clas.abap",
+      fileDiff,
+      range: { start: 3, end: 3, side: "additions", endSide: "additions" },
+      objectType: "CLAS",
+      objectName: "ZCL_ORDER",
+    });
+
+    renderToStaticMarkup(
+      <SapDiffCodeView
+        FileDiffComponent={CapturingFileDiff}
+        activeDraftAnchor={anchor}
+        comments={[{ ...anchor, id: "c-ro-1", text: "Существующее замечание" }]}
+        enableComments
+        expandContext={false}
+        files={[
+          {
+            fileDiff,
+            path: "zcl_order.clas.abap",
+            object: { type: "CLAS", name: "ZCL_ORDER" },
+          },
+        ]}
+        hiddenPaths={new Set()}
+        layout="unified"
+        lineNumbers
+        onCancelDraft={noop}
+        onDeleteComment={noop}
+        onRendered={noop}
+        onSaveComment={noop}
+        onStartComment={noop}
+        onUpdateComment={noop}
+        readOnly
+        requiredPaths={["zcl_order.clas.abap"]}
+        wrap={false}
+      />,
+    );
+
+    expect(capturedFileDiffs).toHaveLength(1);
+    const captured = capturedFileDiffs[0]!;
+    expect(captured.options?.enableLineSelection).toBeUndefined();
+    expect(captured.options?.enableGutterUtility).toBeUndefined();
+    expect(captured.options?.onGutterUtilityClick).toBeUndefined();
+    expect(captured.options?.onLineSelectionEnd).toBeUndefined();
+
+    const annotationHtml = renderToStaticMarkup(
+      captured.renderAnnotation?.((captured.lineAnnotations as unknown[])[0]) as never,
+    );
+    expect(annotationHtml).toContain("Существующее замечание");
+    expect(annotationHtml).not.toContain('data-slot="sap-diff-comment-form"');
+    expect(annotationHtml).not.toContain("Редактировать комментарий");
+    expect(annotationHtml).not.toContain("Удалить комментарий");
+
+    const toolbarHtml = renderToStaticMarkup(
+      <SapDiffToolbar
+        activeHunk={0}
+        busy={false}
+        canExpandContext={false}
+        canOpenSource={false}
+        canRefresh={false}
+        canToggleSidebar={false}
+        commentCount={2}
+        environmentTone="dev"
+        expandContext={false}
+        fileCount={1}
+        findOpen={false}
+        hunkCount={1}
+        layout="unified"
+        lineNumbers
+        matchCount={0}
+        onExpandContextChange={noop}
+        onExportPatch={noop}
+        onFindOpenChange={noop}
+        onInsertCommentsToComposer={noop}
+        onLayoutChange={noop}
+        onLineNumbersChange={noop}
+        onNextHunk={noop}
+        onOpenSource={noop}
+        onPreviousHunk={noop}
+        onQueryChange={noop}
+        onRefresh={noop}
+        onSendCommentsToAgent={noop}
+        onSidebarOpenChange={noop}
+        onWrapChange={noop}
+        query=""
+        readOnly
+        sidebarOpen={false}
+        title="ZCL_ORDER"
+        totalAdded={1}
+        totalDeleted={1}
+        wrap={false}
+      />,
+    );
+    expect(toolbarHtml).not.toContain('data-slot="sap-diff-comments-bar"');
+    expect(toolbarHtml).not.toContain("На доработку агенту");
+    expect(toolbarHtml).not.toContain("Вставить в поле ввода");
+  });
+
+  it("takt #70: renders compact 1px read-only banner in SapDiffPane for terminal batch states and blocks comment submission", () => {
+    const patch = [
+      "diff --git a/zcl_order.abap b/zcl_order.abap",
+      "--- a/zcl_order.abap",
+      "+++ b/zcl_order.abap",
+      "@@ -1,1 +1,1 @@",
+      "-old line",
+      "+new line",
+      "",
+    ].join("\n");
+    const client = {
+      request: async () => ({ state: "pending" }),
+      subscribeEvents: () => noop,
+    } as unknown as SapApiClient;
+    const nav = { openLocalFile: noop } as unknown as Parameters<typeof SapDiffPane>[0]["nav"];
+
+    const workspaceId = "ws-terminal-ro";
+    const buildMeta = (id: string, canApprove = true): DiffDocumentMetadata => ({
+      version: 1,
+      files: [{ added: 1, deleted: 1, path: "zcl_order.abap", status: "modified" }],
+      warnings: [],
+      title: "CLAS ZCL_ORDER",
+      reviewDigest: "b".repeat(64),
+      target: { type: "CLAS", name: "ZCL_ORDER" },
+      token: `tok-${id}`,
+      workspaceId,
+      approval: {
+        id,
+        kind: "operation",
+        environmentTone: "dev",
+        systemLabel: "DEV/100",
+        transport: "DEVK900123",
+        canApprove,
+      },
+    });
+    useSapStore.getState().disposeWorkspace(workspaceId);
+    useSapStore.getState().applyStatusPatch(workspaceId, { pendingApprovals: 2 });
+
+    // Active (non-terminal) batch renders no read-only banner.
+    const activeMeta = buildMeta("plan-active", true);
+    const activeHtml = renderToStaticMarkup(
+      <SapDiffPane
+        client={client}
+        nav={nav}
+        payload={{ ...activeMeta, rawText: writeDiffDocument(activeMeta, patch) }}
+        visible
+        workspaceId={workspaceId}
+      />,
+    );
+    expect(activeHtml).not.toContain('data-slot="sap-diff-readonly-banner"');
+
+    // Rejected payload state switches Diff SAP to read-only with uniform 1px border banner.
+    const rejectedMeta = buildMeta("plan-rejected", false);
+    const rejectedHtml = renderToStaticMarkup(
+      <SapDiffPane
+        client={client}
+        nav={nav}
+        payload={{
+          ...rejectedMeta,
+          rawText: writeDiffDocument(rejectedMeta, patch),
+          state: "rejected",
+        }}
+        visible
+        workspaceId={workspaceId}
+      />,
+    );
+    expect(rejectedHtml).toContain('data-slot="sap-diff-readonly-banner"');
+    expect(rejectedHtml).toContain('data-terminal-state="rejected"');
+    expect(rejectedHtml).toContain("Батч отклонён: просмотр только для чтения");
+    expect(rejectedHtml).toContain("rounded-md border ");
+    expect(rejectedHtml).not.toMatch(/border-l-[234]/);
+
+    // Confirmed payload state (with canApprove: false) renders published read-only banner.
+    const confirmedMeta = buildMeta("plan-confirmed", false);
+    const confirmedHtml = renderToStaticMarkup(
+      <SapDiffPane
+        client={client}
+        nav={nav}
+        payload={{
+          ...confirmedMeta,
+          rawText: writeDiffDocument(confirmedMeta, patch),
+          state: "confirmed",
+        }}
+        visible
+        workspaceId={workspaceId}
+      />,
+    );
+    expect(confirmedHtml).toContain('data-slot="sap-diff-readonly-banner"');
+    expect(confirmedHtml).toContain('data-terminal-state="confirmed"');
+    expect(confirmedHtml).toContain("Батч опубликован: просмотр только для чтения");
+    expect(confirmedHtml).not.toMatch(/border-l-[234]/);
+
+    // Dismissed payload state renders closed read-only banner.
+    const dismissedMeta = buildMeta("plan-dismissed", false);
+    const dismissedHtml = renderToStaticMarkup(
+      <SapDiffPane
+        client={client}
+        nav={nav}
+        payload={{
+          ...dismissedMeta,
+          rawText: writeDiffDocument(dismissedMeta, patch),
+          state: "dismissed",
+        }}
+        visible
+        workspaceId={workspaceId}
+      />,
+    );
+    expect(dismissedHtml).toContain('data-slot="sap-diff-readonly-banner"');
+    expect(dismissedHtml).toContain('data-terminal-state="dismissed"');
+    expect(dismissedHtml).toContain("Батч закрыт: просмотр только для чтения");
+    expect(dismissedHtml).not.toMatch(/border-l-[234]/);
+
+    // sapStore records terminal approval states on markApprovalSettled.
+    useSapStore.getState().markApprovalSettled(workspaceId, "plan-rejected", "rejected");
+    useSapStore.getState().markApprovalSettled(workspaceId, "plan-confirmed", "confirmed");
+    useSapStore.getState().markApprovalSettled(workspaceId, "plan-dismissed", "dismissed");
+    const settledSlice = useSapStore.getState().byWorkspaceId[workspaceId];
+    expect(settledSlice?.settledApprovalStates["plan-rejected"]).toBe("rejected");
+    expect(settledSlice?.settledApprovalStates["plan-confirmed"]).toBe("confirmed");
+    expect(settledSlice?.settledApprovalStates["plan-dismissed"]).toBe("dismissed");
+    expect(
+      resolveTerminalDiffBatchState({
+        settledApprovalState: settledSlice?.settledApprovalStates["plan-rejected"],
+      }),
+    ).toBe("rejected");
+
+    // Pure guards block sending comments in any terminal or settled state.
+    expect(
+      resolveTerminalDiffBatchState({ payloadState: "confirmed", canApprove: true }),
+    ).toBeNull();
+    expect(resolveTerminalDiffBatchState({ payloadState: "confirmed", canApprove: false })).toBe(
+      "confirmed",
+    );
+    expect(
+      resolveTerminalDiffBatchState({
+        provenanceStatus: "decided",
+        decisionAction: "reject",
+      }),
+    ).toBe("rejected");
+    expect(resolveTerminalDiffBatchState({ isSettledInStore: true })).toBe("dismissed");
+    expect(formatTerminalDiffBanner("rejected").label).toContain("только для чтения");
+    expect(
+      canSubmitDiffComments({
+        terminalState: "rejected",
+        sending: false,
+        commentCount: 2,
+      }),
+    ).toBe(false);
+    expect(
+      canSubmitDiffComments({
+        terminalState: null,
+        sending: false,
+        commentCount: 2,
+        approvalSettledInStore: true,
+      }),
+    ).toBe(false);
+    expect(
+      canSubmitDiffComments({
+        terminalState: null,
+        sending: false,
+        commentCount: 2,
+        approvalSettledInStore: false,
+      }),
+    ).toBe(true);
+
+    useSapStore.getState().disposeWorkspace(workspaceId);
   });
 });
