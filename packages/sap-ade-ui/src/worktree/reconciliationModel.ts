@@ -516,7 +516,9 @@ function buildTransportReadItem(
   const actualTrkorr = upperStr(header?.trkorr);
   const actualStatus = upperStr(header?.status);
   const actualParent = str(header?.strkorr) ?? "";
+  const actualText = str(header?.text);
   const isCreateTransport = ctx.operationCode === "sap_create_transport";
+  const isUpdateTransportDescription = ctx.operationCode === "sap_update_transport_description";
 
   const fields: ReconciliationField[] = [];
   if (expectedTransport) {
@@ -553,6 +555,26 @@ function buildTransportReadItem(
     );
   } else if (actualParent) {
     fields.push(infoField("strkorr", actualParent));
+  }
+
+  if (isUpdateTransportDescription) {
+    const expectedText = nonEmptyStr(ctx.summary?.text ?? ctx.preview?.text);
+    if (expectedText !== undefined) {
+      const normalizedActual = actualText?.trim() ?? "";
+      fields.push(
+        comparedField(
+          "text",
+          expectedText,
+          normalizedActual || emptyCell,
+          normalizedActual === expectedText,
+          {
+            mono: false,
+          },
+        ),
+      );
+    } else if (actualText !== undefined) {
+      fields.push(infoField("text", actualText.trim() || emptyCell, { mono: false }));
+    }
   }
 
   const matchingObjects = Array.isArray(result.matchingObjects)

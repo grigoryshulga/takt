@@ -45,6 +45,7 @@ import { ObjectFooterCard } from "./ObjectFooterCard";
 import { createObjectLaunchers } from "./objectLaunchers";
 import { PublishSafetyAlerts } from "./WorktreePublishWizard";
 import {
+  TransportDescriptionPreviewBlock,
   WorktreeApprovalsTab,
   isSettledApprovalState,
   openWorkspaceApprovalDiff,
@@ -93,6 +94,7 @@ import {
   togglePackageGroupExpansion,
 } from "./unifiedObjectsModel";
 import { attachMountRef, shouldAutoRecoverWorktreeTab } from "./useWorktreeChanges";
+import { extractTransportDescriptionChange } from "./worktreeHelpers";
 import {
   argsFileMissing,
   attachmentProfileOptions,
@@ -3904,5 +3906,91 @@ describe("Publications history and removal of task-close header controls (Issue 
     expect(panelHtml).toContain("h-10");
     expect(panelHtml).toContain('data-slot="sap-header-repository-button"');
     expect(panelHtml).toContain('aria-label="Обновить SAP"');
+  });
+
+  it("renders sap_update_transport_description approval card with request, affected task, old/new preview, and Takt 1px border rules", () => {
+    const renamePlan: Plan = {
+      id: "plan-rename-tr-66",
+      name: "sap_update_transport_description",
+      state: "pending",
+      summary: {
+        transport: "DEVK900101",
+        text: "TASK-102 Обновление описания запроса разработки",
+        updateTasks: true,
+      },
+      preview: {
+        transport: "DEVK900101",
+        parentTransport: "",
+        isTask: false,
+        owner: "DEVUSER",
+        status: "D",
+        oldText: "TASK-101 Обновление описания запроса разработки",
+        text: "TASK-102 Обновление описания запроса разработки",
+        updateTasks: true,
+        affectedTasks: [
+          {
+            trkorr: "DEVK900102",
+            oldText: "TASK-101 Задача разработки",
+            text: "TASK-102 Обновление описания запроса разработки",
+          },
+        ],
+        changed: true,
+      },
+    };
+
+    const change = extractTransportDescriptionChange(renamePlan);
+    expect(change).not.toBeNull();
+    expect(change?.transport).toBe("DEVK900101");
+    expect(change?.affectedTasks).toHaveLength(1);
+
+    const html = renderToStaticMarkup(
+      <MrApprovalCard
+        description="Обновить ключ задачи"
+        planName={renamePlan.name}
+        profile={{ system: "DEV", client: "100", label: "DEV" }}
+        showTarget
+        state={renamePlan.state}
+        title="Переименовать запрос DEVK900101"
+      >
+        <TransportDescriptionPreviewBlock change={change!} onOpenTransport={noop} />
+      </MrApprovalCard>,
+    );
+
+    expect(html).toContain('data-slot="sap-transport-description-preview"');
+    expect(html).toContain('data-slot="sap-transport-description-trkorr"');
+    expect(html).toContain("DEVK900101");
+    expect(html).toContain('data-slot="sap-transport-description-task"');
+    expect(html).toContain("DEVK900102");
+    expect(html).toContain("TASK-101 Обновление описания запроса разработки");
+    expect(html).toContain("TASK-102 Обновление описания запроса разработки");
+    expect(html).toContain("TASK-101 Задача разработки");
+    expect(html).not.toContain("border-l-2");
+    expect(html).not.toContain("border-l-3");
+    expect(html).not.toContain("border-l-4");
+    expect(html).not.toContain("DEV/100");
+
+    const taskPlan: Plan = {
+      id: "plan-rename-task-66",
+      name: "sap_update_transport_description",
+      state: "pending",
+      summary: { transport: "DEVK900102", text: "TASK-102 Разработка" },
+      preview: {
+        transport: "DEVK900102",
+        parentTransport: "DEVK900101",
+        isTask: true,
+        oldText: "TASK-101 Разработка",
+        text: "TASK-102 Разработка",
+        affectedTasks: [],
+      },
+    };
+    const taskChange = extractTransportDescriptionChange(taskPlan);
+    expect(taskChange?.isTask).toBe(true);
+    expect(taskChange?.parentTransport).toBe("DEVK900101");
+    const taskHtml = renderToStaticMarkup(
+      <TransportDescriptionPreviewBlock change={taskChange!} onOpenTransport={noop} />,
+    );
+    expect(taskHtml).toContain("DEVK900102");
+    expect(taskHtml).toContain("DEVK900101");
+    expect(taskHtml).toContain("задача");
   });
 });

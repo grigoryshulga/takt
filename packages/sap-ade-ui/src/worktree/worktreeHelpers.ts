@@ -436,10 +436,78 @@ const packagesDdicTargetTypes = new Set([
   "SHLP",
 ]);
 
+export interface TransportDescriptionTaskChange {
+  readonly trkorr: string;
+  readonly oldText: string;
+  readonly text: string;
+}
+
+export interface TransportDescriptionChangePreview {
+  readonly transport: string;
+  readonly parentTransport?: string | undefined;
+  readonly isTask: boolean;
+  readonly oldText: string;
+  readonly newText: string;
+  readonly affectedTasks: readonly TransportDescriptionTaskChange[];
+}
+
+export function extractTransportDescriptionChange(
+  plan: Plan,
+): TransportDescriptionChangePreview | null {
+  if (plan.name !== "sap_update_transport_description") {
+    return null;
+  }
+  const preview = asJsonObject(plan.preview);
+  const summary = asJsonObject(plan.summary);
+  const rawTransport =
+    (typeof preview?.transport === "string" && preview.transport.trim()) ||
+    (typeof summary?.transport === "string" && summary.transport.trim()) ||
+    "";
+  const rawNewText =
+    (typeof preview?.text === "string" && preview.text.trim()) ||
+    (typeof summary?.text === "string" && summary.text.trim()) ||
+    "";
+  if (!rawTransport && !rawNewText) {
+    return null;
+  }
+  const rawOldText = typeof preview?.oldText === "string" ? preview.oldText.trim() : "";
+  const rawParent =
+    typeof preview?.parentTransport === "string" && preview.parentTransport.trim()
+      ? preview.parentTransport.trim().toUpperCase()
+      : undefined;
+  const isTask = preview?.isTask === true || Boolean(rawParent);
+  const rawTasks = Array.isArray(preview?.affectedTasks) ? preview.affectedTasks : [];
+  const affectedTasks: TransportDescriptionTaskChange[] = [];
+  for (const item of rawTasks) {
+    const obj = asJsonObject(item);
+    const trkorr = typeof obj?.trkorr === "string" ? obj.trkorr.trim().toUpperCase() : "";
+    if (!trkorr) continue;
+    affectedTasks.push({
+      trkorr,
+      oldText: typeof obj?.oldText === "string" ? obj.oldText.trim() : "",
+      text: typeof obj?.text === "string" ? obj.text.trim() : rawNewText,
+    });
+  }
+  return {
+    transport: rawTransport.toUpperCase(),
+    ...(rawParent ? { parentTransport: rawParent } : {}),
+    isTask,
+    oldText: rawOldText,
+    newText: rawNewText,
+    affectedTasks,
+  };
+}
+
 export function classifyBatchStepStage(step: BatchStep): BatchPipelineStageId {
   const targetType = step.target?.type?.toUpperCase() ?? "";
   const subTier = String(step.subTier ?? "");
-  if (step.name === "sap_create_transport" || targetType === "TRKORR" || subTier === "0a") {
+  if (
+    step.name === "sap_create_transport" ||
+    step.name === "sap_create_transport_task" ||
+    step.name === "sap_update_transport_description" ||
+    targetType === "TRKORR" ||
+    subTier === "0a"
+  ) {
     return "transport";
   }
   if (
@@ -569,6 +637,18 @@ export function formatBatchStepLabel(
           ? `${createdTransport} · задача ${createdTask}`
           : createdTransport
         : "Новый запрос Workbench",
+    };
+  }
+  if (step.name === "sap_update_transport_description") {
+    const trkorr =
+      step.target?.name && !isNewTransportSentinel(step.target.name)
+        ? step.target.name
+        : step.transport && !isNewTransportSentinel(step.transport)
+          ? step.transport
+          : "";
+    return {
+      primary: "Изменение описания запроса",
+      ...(trkorr ? { secondary: trkorr } : {}),
     };
   }
   const primary = step.target

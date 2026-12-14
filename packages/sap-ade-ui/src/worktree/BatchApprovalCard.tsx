@@ -514,7 +514,9 @@ function BatchStepsDisclosure({
             const pkgMeta = extractBatchStepPackageMeta(step, stepIdx);
             const actionLabel = resolveBatchStepActionLabel(step, pkgMeta.isPackageCreation);
             const rawType =
-              step.name === "sap_create_transport"
+              step.name === "sap_create_transport" ||
+              step.name === "sap_create_transport_task" ||
+              step.name === "sap_update_transport_description"
                 ? "CTS"
                 : pkgMeta.isPackageCreation
                   ? "DEVC"
@@ -522,7 +524,8 @@ function BatchStepsDisclosure({
                     ? objectTypeCode(step.target.type)
                     : "";
             const displayName =
-              step.name === "sap_create_transport"
+              step.name === "sap_create_transport" ||
+              step.name === "sap_update_transport_description"
                 ? label.primary
                 : pkgMeta.isPackageCreation && pkgMeta.targetPackage
                   ? pkgMeta.targetPackage

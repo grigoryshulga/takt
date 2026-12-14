@@ -66,6 +66,7 @@ import type { WorktreeData } from "./useWorktreeChanges";
 import {
   argsFileMissing,
   errorText,
+  extractTransportDescriptionChange,
   isPrdProfile,
   isUncertainFailure,
   isUncertainState,
@@ -78,7 +79,109 @@ import {
   publishGate,
   uncertainOutcomeMessage,
   type ApprovalProof,
+  type TransportDescriptionChangePreview,
 } from "./worktreeHelpers";
+
+export function TransportDescriptionPreviewBlock({
+  change,
+  onOpenTransport,
+}: {
+  readonly change: TransportDescriptionChangePreview;
+  readonly onOpenTransport: (trkorr: string) => void;
+}) {
+  const distinctTaskOldTexts = change.affectedTasks.filter(
+    (task) => task.oldText !== change.oldText,
+  );
+  return (
+    <div
+      className="flex min-w-0 flex-col gap-1.5 rounded-[var(--control-radius)] border border-border/60 bg-background/60 p-2 text-2xs"
+      data-slot="sap-transport-description-preview"
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <span className="inline-flex h-4.5 shrink-0 items-center rounded-sm bg-muted px-1.5 font-semibold font-mono text-3xs text-brand-accent leading-none">
+          <span className="sap-cap-trim">CTS</span>
+        </span>
+        {change.transport ? (
+          <button
+            className="inline-flex h-5 cursor-pointer items-center rounded-sm border border-border/60 bg-card/60 px-1.5 font-medium font-mono text-2xs text-foreground leading-none transition-colors hover:border-border hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            data-slot="sap-transport-description-trkorr"
+            onClick={() => onOpenTransport(change.transport)}
+            type="button"
+          >
+            {change.transport}
+          </button>
+        ) : null}
+        {change.isTask ? (
+          <span className="text-muted-foreground">
+            задача
+            {change.parentTransport ? (
+              <>
+                {" "}
+                в{" "}
+                <button
+                  className="cursor-pointer font-mono text-foreground/90 underline-offset-2 hover:underline"
+                  onClick={() => onOpenTransport(change.parentTransport!)}
+                  type="button"
+                >
+                  {change.parentTransport}
+                </button>
+              </>
+            ) : null}
+          </span>
+        ) : null}
+        {change.affectedTasks.length > 0 ? (
+          <span className="flex flex-wrap items-center gap-1 text-muted-foreground">
+            <span>{change.affectedTasks.length === 1 ? "+ задача:" : "+ задачи:"}</span>
+            {change.affectedTasks.map((task) => (
+              <button
+                className="inline-flex h-5 cursor-pointer items-center rounded-sm border border-border/60 bg-card/60 px-1.5 font-mono text-2xs text-foreground/90 leading-none transition-colors hover:border-border hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                data-slot="sap-transport-description-task"
+                key={task.trkorr}
+                onClick={() => onOpenTransport(task.trkorr)}
+                type="button"
+              >
+                {task.trkorr}
+              </button>
+            ))}
+          </span>
+        ) : null}
+      </div>
+
+      <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex min-w-0 items-baseline gap-1.5">
+          <span className="w-10 shrink-0 text-muted-foreground">Было</span>
+          <span
+            className="min-w-0 break-words text-diff-deletion-foreground line-through"
+            data-slot="sap-transport-description-old"
+          >
+            {change.oldText || "(пусто)"}
+          </span>
+        </div>
+        <div className="flex min-w-0 items-baseline gap-1.5">
+          <span className="w-10 shrink-0 text-muted-foreground">Стало</span>
+          <span
+            className="min-w-0 break-words font-medium text-diff-addition-foreground"
+            data-slot="sap-transport-description-new"
+          >
+            {change.newText}
+          </span>
+        </div>
+        {distinctTaskOldTexts.length > 0 ? (
+          <div className="flex min-w-0 flex-col gap-0.5 border-border/45 border-t pt-1 text-3xs text-muted-foreground">
+            {distinctTaskOldTexts.map((task) => (
+              <div className="flex min-w-0 items-baseline gap-1.5" key={task.trkorr}>
+                <span className="shrink-0 font-mono text-foreground/80">{task.trkorr}</span>
+                <span className="min-w-0 break-words">
+                  было: <span className="line-through">{task.oldText || "(пусто)"}</span>
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
 
 export interface WorktreeApprovalsTabProps {
   readonly workspaceId: string;
@@ -1843,6 +1946,7 @@ export function WorktreeApprovalsTab({
             const gate = operationConfirmGate(plan, proof);
             const removed = splitOperationPayload(plan.preview).removedColumns;
             const impact = destructiveImpact(plan);
+            const transportDescChange = extractTransportDescriptionChange(plan);
             const target = operationTarget(plan);
             const summary = proposalSummary(plan);
             const createdAt = plan.createdAt ? Date.parse(plan.createdAt) : Number.NaN;
@@ -1965,6 +2069,16 @@ export function WorktreeApprovalsTab({
                 stats={plan.diffStats}
                 title={summary.title ?? plan.name}
               >
+                {transportDescChange ? (
+                  <TransportDescriptionPreviewBlock
+                    change={transportDescChange}
+                    onOpenTransport={(trkorr) =>
+                      nav.openTransport
+                        ? nav.openTransport({ trkorr })
+                        : nav.openWorktreeTab("transports", trkorr)
+                    }
+                  />
+                ) : null}
                 {removed.length ? (
                   <SapAlert title="Удаление столбцов может привести к потере данных" tone="danger">
                     {removed.join(", ")}
