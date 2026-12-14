@@ -46,6 +46,7 @@ export const EXEMPT_UPSTREAM_FILES = new Map([
   ["scripts/build-desktop-artifact.ts", "fork GitLab GPR auto-updater and Takt branding"],
   ["scripts/build-desktop-artifact.test.ts", "fork GitLab GPR auto-updater tests"],
   ["t3.json", "fork SAP ADE workspace actions"],
+  ["third-party-licenses.config.json", "fork third-party license overrides (@abaplint/core)"],
 
   // Built-in Takt Classic theme (Sichtbeton Light + Basalt Dark)
   ["apps/mobile/generated-uniwind-theme-names.json", "Takt Classic built-in theme"],

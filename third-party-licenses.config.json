@@ -823,6 +823,15 @@
           "copyrights": ["Copyright (c) Microsoft Corporation"]
         }
       ]
+    },
+    {
+      "name": "@abaplint/core",
+      "license": "MIT",
+      "sourceUrl": "https://github.com/abaplint/abaplint",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) Lars Hvam Petersen"]
+      }
     }
   ]
 }
