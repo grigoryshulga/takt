@@ -6,7 +6,6 @@ import type {
   SapAtcVariant,
   SapProjectSettings,
   SapSecretProtection,
-  SapSettingsSaveProfileRequest,
   SapSettingsSnapshot,
   SapUiPreferences,
   SapWorkflowSettings,
@@ -39,7 +38,7 @@ import {
   type SettingsProfile,
   type Snapshot,
 } from "../core/models";
-import { useSapStore } from "../core/sapStore";
+import { DEFAULT_SAP_WORKFLOW_SETTINGS, useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
@@ -48,7 +47,13 @@ import { SapSelect } from "../core/ui/SapSelect";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { useSapClient } from "../shell/useSapClient";
 import { AdapterSettingsCard } from "./AdapterSettingsCard";
-import { hasAtcGatePolicyFields, resolveAtcGatePolicy } from "./atcGatePolicy";
+import {
+  buildAtcProfileSyncPayload,
+  createAtcProfileSyncController,
+  hasAtcGatePolicyFields,
+  resolveAtcGatePolicy,
+  type AtcProfileSyncTarget,
+} from "./atcGatePolicy";
 import {
   EnvironmentEditorForm,
   type EnvironmentEditorState,
@@ -85,32 +90,7 @@ function messageOf(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
-export function buildAtcProfileSyncPayload(
-  profile: SettingsProfile,
-  revision: number,
-  workflow: SapWorkflowSettings,
-): SapSettingsSaveProfileRequest {
-  const policy = resolveAtcGatePolicy(workflow);
-  return {
-    revision,
-    verify: false,
-    profile: {
-      id: profile.id,
-      label: profile.label,
-      system: profile.system,
-      client: profile.client,
-      baseUrl: profile.baseUrl,
-      ...(profile.defaultEnv ? { defaultEnv: profile.defaultEnv } : {}),
-      ...(profile.allowedNamespaces ? { allowedNamespaces: profile.allowedNamespaces } : {}),
-      git: profile.git ?? null,
-      ...(profile.architecturePath ? { architecturePath: profile.architecturePath } : {}),
-      atcGateMode: policy.atcGateMode,
-      atcGateThreshold: policy.atcGateThreshold,
-      atcGateAction: policy.atcGateAction,
-      defaultCheckVariant: workflow.atcCheckVariant.trim(),
-    },
-  };
-}
+export { buildAtcProfileSyncPayload };
 
 function createEditor(
   profile: SettingsProfile | undefined,
@@ -381,8 +361,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
   const branchAbort = useRef(new Map<string, AbortController>());
   const peerClientsRef = useRef(new Map<string, SapApiClient>());
   const lastLoadedScopeKeyRef = useRef<string | null>(null);
-  const envRevisionRef = useRef(new Map<string, number>());
-  const profileSyncQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const profileSyncRef = useRef(createAtcProfileSyncController());
 
   const getClientForEnvironment = (env: SapScopeEnvironmentOption): SapApiClient | null =>
     getOrCreateEnvironmentClient(
@@ -624,10 +603,10 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
       : hasAtcGatePolicyFields(projectSettings?.workflow);
     const hasProfilePolicy = hasAtcGatePolicyFields(selectedProfile);
     const resolvedAtcPolicy = hasProjectPolicy
-      ? resolveAtcGatePolicy(projectSettings?.workflow, base)
+      ? resolveAtcGatePolicy(projectSettings?.workflow, DEFAULT_SAP_WORKFLOW_SETTINGS)
       : hasProfilePolicy
-        ? resolveAtcGatePolicy(selectedProfile, base)
-        : resolveAtcGatePolicy(base);
+        ? resolveAtcGatePolicy(selectedProfile, DEFAULT_SAP_WORKFLOW_SETTINGS)
+        : resolveAtcGatePolicy(base, DEFAULT_SAP_WORKFLOW_SETTINGS);
     const variantFallback =
       selectedProfile?.defaultCheckVariant && !base.atcCheckVariant
         ? selectedProfile.defaultCheckVariant
@@ -759,88 +738,49 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     })();
   };
 
-  const enqueueProfileAtcSync = (
-    targets: ReadonlyArray<{
-      readonly envId: string;
-      readonly targetClient: SapApiClient;
-      readonly targetSnapshot: SapSettingsSnapshot | null;
-      readonly targetProfile: SettingsProfile | null;
-      readonly workflow: SapWorkflowSettings;
-    }>,
-  ) => {
-    const eligible = targets.filter(
-      (
-        item,
-      ): item is {
-        readonly envId: string;
-        readonly targetClient: SapApiClient;
-        readonly targetSnapshot: SapSettingsSnapshot;
-        readonly targetProfile: SettingsProfile;
-        readonly workflow: SapWorkflowSettings;
-      } =>
-        item.targetSnapshot !== null &&
-        item.targetProfile !== null &&
-        Boolean(
-          item.targetProfile.id &&
-          item.targetProfile.label &&
-          item.targetProfile.system &&
-          item.targetProfile.client &&
-          item.targetProfile.baseUrl,
-        ),
-    );
-    if (eligible.length === 0) return;
+  const handleSyncedProfileSnapshot = (envId: string, updated: SapSettingsSnapshot) => {
+    if (envId === activeConnection.environmentId) {
+      setSnapshot(updated);
+    }
+    setEnvStatesById((current) => {
+      const existing = current[envId];
+      if (!existing) return current;
+      return {
+        ...current,
+        [envId]: { ...existing, snapshot: updated },
+      };
+    });
+  };
 
-    profileSyncQueueRef.current = profileSyncQueueRef.current
-      .catch(() => {})
-      .then(async () => {
-        for (const item of eligible) {
-          try {
-            const trackedRev = envRevisionRef.current.get(item.envId) ?? 0;
-            const revision = Math.max(trackedRev, item.targetSnapshot.revision);
-            const payload = buildAtcProfileSyncPayload(item.targetProfile, revision, item.workflow);
-            const updated = await item.targetClient.request("sap.settingsSaveProfile", payload);
-            if (updated && typeof updated.revision === "number") {
-              envRevisionRef.current.set(item.envId, updated.revision);
-              if (item.envId === activeConnection.environmentId) {
-                setSnapshot(updated);
-              }
-              setEnvStatesById((current) => {
-                const existing = current[item.envId];
-                if (!existing) return current;
-                return {
-                  ...current,
-                  [item.envId]: { ...existing, snapshot: updated },
-                };
-              });
-            }
-          } catch {
-            // Best-effort Go profile sync: never block projectSettings persistence if profile sync is unavailable.
-          }
-        }
-      });
+  const resolveSyncProfile = (
+    envId: string,
+    targetSnapshot: SapSettingsSnapshot | null,
+    selectedId: string | null | undefined,
+  ): SettingsProfile | null => {
+    if (envId === activeConnection.environmentId) {
+      return selectedProfile ?? null;
+    }
+    return (
+      targetSnapshot?.profiles.find((p) => p.id === selectedId) ??
+      targetSnapshot?.profiles[0] ??
+      null
+    );
   };
 
   const syncTargetsProfileAtc = (nextWorkflow: SapWorkflowSettings) => {
-    const targets = targetEnvironmentsForWrite();
-    const syncList = targets.map((env) => {
-      const targetClient = getClientForEnvironment(env);
+    const targets: AtcProfileSyncTarget[] = targetEnvironmentsForWrite().map((env) => {
       const isActive = env.environmentId === activeConnection.environmentId;
       const envState = envStatesById[env.environmentId];
       const targetSnapshot = isActive ? snapshot : (envState?.snapshot ?? null);
-      const targetProfile = isActive
-        ? (selectedProfile ?? null)
-        : (targetSnapshot?.profiles.find((p) => p.id === envState?.selectedProfileId) ??
-          targetSnapshot?.profiles[0] ??
-          null);
       return {
         envId: env.environmentId,
-        targetClient: targetClient ?? client,
-        targetSnapshot,
-        targetProfile,
+        client: getClientForEnvironment(env) ?? client,
+        snapshot: targetSnapshot,
+        profile: resolveSyncProfile(env.environmentId, targetSnapshot, envState?.selectedProfileId),
         workflow: nextWorkflow,
       };
     });
-    enqueueProfileAtcSync(syncList);
+    void profileSyncRef.current.enqueue(targets, handleSyncedProfileSnapshot);
   };
 
   const handleWorkflowChange = (patch: Partial<SapWorkflowSettings>) => {
@@ -1105,19 +1045,22 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
             };
           });
           if (fieldKey === "atcCheck") {
-            const targetProfile =
-              state.snapshot.profiles.find((p) => p.id === state.selectedProfileId) ??
-              state.snapshot.profiles[0] ??
-              null;
-            enqueueProfileAtcSync([
-              {
-                envId: env.environmentId,
-                targetClient,
-                targetSnapshot: state.snapshot,
-                targetProfile,
-                workflow: nextWorkflow,
-              },
-            ]);
+            void profileSyncRef.current.enqueue(
+              [
+                {
+                  envId: env.environmentId,
+                  client: targetClient,
+                  snapshot: state.snapshot,
+                  profile: resolveSyncProfile(
+                    env.environmentId,
+                    state.snapshot,
+                    state.selectedProfileId,
+                  ),
+                  workflow: nextWorkflow,
+                },
+              ],
+              handleSyncedProfileSnapshot,
+            );
           }
         }),
       );

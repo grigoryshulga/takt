@@ -637,5 +637,11 @@ describe("AtcChecksPane, AtcSummaryCard, SapViewSurfacePane, and BatchApprovalCa
       />,
     );
     expect(cardHtml).toContain("Исправить P1–P2 (1)");
+
+    // Threshold p2 without explicit violatingFindings also labels CTA as P1–P2
+    const thresholdOnlyHtml = renderToStaticMarkup(
+      <AtcSummaryCard onFixP1={noop} profile={DEV_PROFILE} result={SAMPLE_RESULT} threshold="p2" />,
+    );
+    expect(thresholdOnlyHtml).toContain("Исправить P1–P2 (5)");
   });
 });

@@ -916,6 +916,17 @@ describe("sapSyncBridge", () => {
       },
     });
     source.projectSettings.set({
+      projectId: "proj-off-warn",
+      workspaceRoot: NodePath.join(source.dir, "off-warn"),
+      isSapRepository: true,
+      defaultProfileId: "prof-erp-01",
+      autoAttachWorktrees: false,
+      workflow: {
+        atcGateThreshold: "off",
+        atcGateAction: "warn",
+      },
+    });
+    source.projectSettings.set({
       projectId: "proj-off-block",
       workspaceRoot: NodePath.join(source.dir, "off"),
       isSapRepository: true,
@@ -965,6 +976,11 @@ describe("sapSyncBridge", () => {
     expect(target.projectSettings.get({ projectId: "proj-off-block" }).workflow).toMatchObject({
       atcGateThreshold: "off",
       atcGateAction: "block",
+      atcGateMode: "off",
+    });
+    expect(target.projectSettings.get({ projectId: "proj-off-warn" }).workflow).toMatchObject({
+      atcGateThreshold: "off",
+      atcGateAction: "warn",
       atcGateMode: "off",
     });
 

@@ -12,12 +12,8 @@ import type {
   SecretStorePort,
 } from "@sap-ade/core/ports";
 
-import {
-  normalizeSyncAtcGatePolicy,
-  resolveSapAtcGatePolicy,
-  type SapAtcGateAction,
-  type SapAtcGateThreshold,
-} from "./atcGatePolicy.ts";
+import { normalizeSyncAtcGatePolicy, resolveSapAtcGatePolicy } from "./atcGatePolicy.ts";
+import type { SapAtcGateAction, SapAtcGateThreshold } from "./protocol.ts";
 import { parseSapAdeMcpRoleProfile } from "./mcpToolCatalog.ts";
 import { redactSapSecrets } from "./ports/eventBus.ts";
 import {
@@ -1330,27 +1326,11 @@ export async function importSapSyncSnapshot(
 
     for (const project of projectsToSave) {
       const existing = deps.projectSettings.get({ projectId: project.projectId });
-      const hasProjectAtcFields =
-        project.atcGateMode !== undefined ||
-        project.atcGateThreshold !== undefined ||
-        project.atcGateAction !== undefined;
-      const localHadAtcFields =
-        localProjectMap.get(project.projectId)?.atcGateMode !== undefined ||
-        localProjectMap.get(project.projectId)?.atcGateThreshold !== undefined ||
-        localProjectMap.get(project.projectId)?.atcGateAction !== undefined;
-      const resolvedAtc = hasProjectAtcFields
-        ? resolveSapAtcGatePolicy(project, {
-            atcGateThreshold: "off",
-            atcGateAction: "warn",
-            atcGateMode: "off",
-          })
-        : localHadAtcFields
-          ? {
-              atcGateMode: "off" as const,
-              atcGateThreshold: "off" as const,
-              atcGateAction: "warn" as const,
-            }
-          : undefined;
+      const resolvedAtc = resolveSapAtcGatePolicy(project, {
+        atcGateThreshold: "off",
+        atcGateAction: "warn",
+        atcGateMode: "off",
+      });
       deps.projectSettings.set({
         projectId: project.projectId,
         ...(existing.workspaceRoot !== null ? { workspaceRoot: existing.workspaceRoot } : {}),
@@ -1358,7 +1338,7 @@ export async function importSapSyncSnapshot(
         defaultProfileId: project.profileId ?? existing.defaultProfileId,
         autoAttachWorktrees: existing.autoAttachWorktrees,
         workflow: {
-          ...(resolvedAtc !== undefined ? resolvedAtc : {}),
+          ...resolvedAtc,
           ...(project.defaultCheckVariant !== undefined
             ? { atcCheckVariant: project.defaultCheckVariant }
             : {}),

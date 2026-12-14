@@ -1,4 +1,15 @@
-import type { SapAtcGateAction, SapAtcGateMode, SapAtcGateThreshold } from "../core/models";
+import type {
+  SapAtcGateAction,
+  SapAtcGateMode,
+  SapAtcGateThreshold,
+  SettingsProfile,
+} from "../core/models";
+import type { SapApiClient } from "../core/sapApiClient";
+import type {
+  SapSettingsSaveProfileRequest,
+  SapSettingsSnapshot,
+  SapWorkflowSettings,
+} from "../core/sapRpcTypes";
 
 export interface AtcGatePolicyPair {
   readonly threshold: SapAtcGateThreshold;
@@ -35,17 +46,13 @@ export const ATC_ACTION_ITEMS = [
   { id: "block", label: "Блок" },
 ] as const;
 
-const THRESHOLD_LABELS: Readonly<Record<SapAtcGateThreshold, string>> = {
-  off: "Выкл",
-  p1: "P1",
-  p2: "P2",
-  p3: "P3",
-};
+const THRESHOLD_LABELS = Object.fromEntries(
+  ATC_THRESHOLD_OPTIONS.map((item) => [item.value, item.label]),
+) as Readonly<Record<SapAtcGateThreshold, string>>;
 
-const ACTION_LABELS: Readonly<Record<SapAtcGateAction, string>> = {
-  warn: "Предупреждение",
-  block: "Блок",
-};
+const ACTION_LABELS = Object.fromEntries(
+  ATC_ACTION_ITEMS.map((item) => [item.id, item.label]),
+) as Readonly<Record<SapAtcGateAction, string>>;
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -97,36 +104,7 @@ export function atcGatePolicyToLegacyMode(
   return action === "block" ? "block" : "warn";
 }
 
-function resolveFallbackPair(fallback?: AtcGatePolicyInput | null | undefined): AtcGatePolicyPair {
-  if (!isRecord(fallback)) {
-    return {
-      threshold: DEFAULT_ATC_GATE_POLICY.atcGateThreshold,
-      action: DEFAULT_ATC_GATE_POLICY.atcGateAction,
-    };
-  }
-  const explicitThreshold = parseAtcGateThreshold(fallback.atcGateThreshold);
-  const explicitAction = parseAtcGateAction(fallback.atcGateAction);
-  if (explicitThreshold !== undefined || explicitAction !== undefined) {
-    return {
-      threshold: explicitThreshold ?? DEFAULT_ATC_GATE_POLICY.atcGateThreshold,
-      action: explicitAction ?? DEFAULT_ATC_GATE_POLICY.atcGateAction,
-    };
-  }
-  const legacyMode = parseAtcGateMode(fallback.atcGateMode);
-  if (legacyMode !== undefined) {
-    return legacyAtcGateModeToPolicy(legacyMode);
-  }
-  return {
-    threshold: DEFAULT_ATC_GATE_POLICY.atcGateThreshold,
-    action: DEFAULT_ATC_GATE_POLICY.atcGateAction,
-  };
-}
-
-export function resolveAtcGatePolicy(
-  input: unknown,
-  fallback: AtcGatePolicyInput = DEFAULT_ATC_GATE_POLICY,
-): AtcGatePolicyTriple {
-  const base = resolveFallbackPair(fallback);
+function resolveAgainstPair(input: unknown, base: AtcGatePolicyPair): AtcGatePolicyTriple {
   if (!isRecord(input)) {
     return {
       atcGateThreshold: base.threshold,
@@ -137,9 +115,12 @@ export function resolveAtcGatePolicy(
 
   const explicitThreshold = parseAtcGateThreshold(input.atcGateThreshold);
   const explicitAction = parseAtcGateAction(input.atcGateAction);
+  const legacyMode = parseAtcGateMode(input.atcGateMode);
+  const legacyPair = legacyMode !== undefined ? legacyAtcGateModeToPolicy(legacyMode) : undefined;
+
   if (explicitThreshold !== undefined || explicitAction !== undefined) {
-    const threshold = explicitThreshold ?? base.threshold;
-    const action = explicitAction ?? base.action;
+    const threshold = explicitThreshold ?? legacyPair?.threshold ?? base.threshold;
+    const action = explicitAction ?? legacyPair?.action ?? base.action;
     return {
       atcGateThreshold: threshold,
       atcGateAction: action,
@@ -147,13 +128,11 @@ export function resolveAtcGatePolicy(
     };
   }
 
-  const legacyMode = parseAtcGateMode(input.atcGateMode);
-  if (legacyMode !== undefined) {
-    const pair = legacyAtcGateModeToPolicy(legacyMode);
+  if (legacyPair !== undefined) {
     return {
-      atcGateThreshold: pair.threshold,
-      atcGateAction: pair.action,
-      atcGateMode: atcGatePolicyToLegacyMode(pair.threshold, pair.action),
+      atcGateThreshold: legacyPair.threshold,
+      atcGateAction: legacyPair.action,
+      atcGateMode: atcGatePolicyToLegacyMode(legacyPair.threshold, legacyPair.action),
     };
   }
 
@@ -162,6 +141,20 @@ export function resolveAtcGatePolicy(
     atcGateAction: base.action,
     atcGateMode: atcGatePolicyToLegacyMode(base.threshold, base.action),
   };
+}
+
+export function resolveAtcGatePolicy(
+  input: unknown,
+  fallback: AtcGatePolicyInput = DEFAULT_ATC_GATE_POLICY,
+): AtcGatePolicyTriple {
+  const resolvedFallback = resolveAgainstPair(fallback, {
+    threshold: DEFAULT_ATC_GATE_POLICY.atcGateThreshold,
+    action: DEFAULT_ATC_GATE_POLICY.atcGateAction,
+  });
+  return resolveAgainstPair(input, {
+    threshold: resolvedFallback.atcGateThreshold,
+    action: resolvedFallback.atcGateAction,
+  });
 }
 
 export function applyAtcThresholdChange(
@@ -206,4 +199,98 @@ export function atcGateCanonicalKey(
     return `off\0${variant}`;
   }
   return `${resolved.atcGateThreshold}\0${resolved.atcGateAction}\0${variant}`;
+}
+
+export function buildAtcProfileSyncPayload(
+  profile: SettingsProfile,
+  revision: number,
+  workflow: SapWorkflowSettings,
+): SapSettingsSaveProfileRequest {
+  const policy = resolveAtcGatePolicy(workflow);
+  return {
+    revision,
+    verify: false,
+    profile: {
+      id: profile.id,
+      label: profile.label,
+      system: profile.system,
+      client: profile.client,
+      baseUrl: profile.baseUrl,
+      ...(profile.defaultEnv ? { defaultEnv: profile.defaultEnv } : {}),
+      ...(profile.allowedNamespaces ? { allowedNamespaces: profile.allowedNamespaces } : {}),
+      git: profile.git ?? null,
+      ...(profile.architecturePath ? { architecturePath: profile.architecturePath } : {}),
+      atcGateMode: policy.atcGateMode,
+      atcGateThreshold: policy.atcGateThreshold,
+      atcGateAction: policy.atcGateAction,
+      defaultCheckVariant: workflow.atcCheckVariant.trim(),
+    },
+  };
+}
+
+export interface AtcProfileSyncTarget {
+  readonly envId: string;
+  readonly client: Pick<SapApiClient, "request">;
+  readonly snapshot: SapSettingsSnapshot | null;
+  readonly profile: SettingsProfile | null;
+  readonly workflow: SapWorkflowSettings;
+}
+
+export interface AtcProfileSyncController {
+  enqueue(
+    targets: readonly AtcProfileSyncTarget[],
+    onSnapshot?: ((envId: string, snapshot: SapSettingsSnapshot) => void) | undefined,
+  ): Promise<void>;
+}
+
+/**
+ * Serializes `sap.settingsSaveProfile` calls and tracks the latest snapshot revision per environment
+ * so rapid ATC control clicks never collide on optimistic revision checks.
+ */
+export function createAtcProfileSyncController(): AtcProfileSyncController {
+  const revisions = new Map<string, number>();
+  let queue: Promise<void> = Promise.resolve();
+
+  return {
+    enqueue(targets, onSnapshot) {
+      const eligible = targets.filter(
+        (
+          item,
+        ): item is AtcProfileSyncTarget & {
+          readonly snapshot: SapSettingsSnapshot;
+          readonly profile: SettingsProfile;
+        } =>
+          item.snapshot !== null &&
+          item.profile !== null &&
+          Boolean(
+            item.profile.id &&
+            item.profile.label &&
+            item.profile.system &&
+            item.profile.client &&
+            item.profile.baseUrl,
+          ),
+      );
+      if (eligible.length === 0) return queue;
+
+      queue = queue
+        .catch(() => {})
+        .then(async () => {
+          for (const item of eligible) {
+            try {
+              const tracked = revisions.get(item.envId) ?? 0;
+              const revision = Math.max(tracked, item.snapshot.revision);
+              const payload = buildAtcProfileSyncPayload(item.profile, revision, item.workflow);
+              const updated = await item.client.request("sap.settingsSaveProfile", payload);
+              if (updated && typeof updated.revision === "number") {
+                revisions.set(item.envId, updated.revision);
+                onSnapshot?.(item.envId, updated);
+              }
+            } catch {
+              // Best-effort Go profile sync: never block projectSettings persistence.
+            }
+          }
+        });
+      return queue;
+    },
+  };
 }

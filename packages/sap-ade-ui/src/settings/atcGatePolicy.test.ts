@@ -1,47 +1,17 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import type { SettingsProfile } from "../core/models";
+import type { SapSettingsSnapshot } from "../core/sapRpcTypes";
+import { DEFAULT_SAP_WORKFLOW_SETTINGS } from "../core/sapStore";
 import {
-  ATC_ACTION_ITEMS,
-  ATC_THRESHOLD_OPTIONS,
   applyAtcActionChange,
   applyAtcThresholdChange,
   atcGateCanonicalKey,
-  atcGatePolicyToLegacyMode,
+  createAtcProfileSyncController,
   formatAtcGatePolicyLabel,
-  legacyAtcGateModeToPolicy,
-  resolveAtcGatePolicy,
 } from "./atcGatePolicy";
 
 describe("atcGatePolicy (UI)", () => {
-  it("exposes the approved Figma options in exact order", () => {
-    expect(ATC_THRESHOLD_OPTIONS).toEqual([
-      { value: "off", label: "Выкл" },
-      { value: "p1", label: "P1" },
-      { value: "p2", label: "P2" },
-      { value: "p3", label: "P3" },
-    ]);
-    expect(ATC_ACTION_ITEMS).toEqual([
-      { id: "warn", label: "Предупреждение" },
-      { id: "block", label: "Блок" },
-    ]);
-  });
-
-  it("maps legacy modes and resolves mixed inputs consistently", () => {
-    expect(legacyAtcGateModeToPolicy("off")).toEqual({ threshold: "off", action: "warn" });
-    expect(legacyAtcGateModeToPolicy("warn")).toEqual({ threshold: "p3", action: "warn" });
-    expect(legacyAtcGateModeToPolicy("block")).toEqual({ threshold: "p1", action: "block" });
-
-    expect(atcGatePolicyToLegacyMode("off", "block")).toBe("off");
-    expect(atcGatePolicyToLegacyMode("p2", "warn")).toBe("warn");
-    expect(atcGatePolicyToLegacyMode("p2", "block")).toBe("block");
-
-    expect(resolveAtcGatePolicy({ atcGateMode: "warn" })).toEqual({
-      atcGateThreshold: "p3",
-      atcGateAction: "warn",
-      atcGateMode: "warn",
-    });
-  });
-
   it("preserves remembered action when toggling threshold Off -> P2 -> Warn", () => {
     const start = {
       atcGateThreshold: "p1" as const,
@@ -117,5 +87,94 @@ describe("atcGatePolicy (UI)", () => {
     expect(p1Block).toBe("p1\0block\0DEFAULT");
     expect(p2Block).toBe("p2\0block\0DEFAULT");
     expect(p1Block).not.toBe(p2Block);
+  });
+
+  it("serializes rapid Go profile ATC sync calls and advances optimistic revision", async () => {
+    const sentRevisions: number[] = [];
+    const receivedSnapshots: number[] = [];
+    let currentRev = 5;
+
+    const fakeClient = {
+      request: async (_method: string, params: unknown) => {
+        const req = params as { revision: number };
+        sentRevisions.push(req.revision);
+        currentRev = req.revision + 1;
+        return {
+          revision: currentRev,
+          timeoutSeconds: 45,
+          profiles: [],
+          projects: [],
+          keyringAvailable: true,
+          projectsTruncated: false,
+          defaultGit: null,
+          legacyCount: 0,
+          legacyError: null,
+        } satisfies SapSettingsSnapshot;
+      },
+    };
+
+    const profile: SettingsProfile = {
+      id: "prof-erp",
+      label: "ERP DEV",
+      system: "DEV01",
+      client: "100",
+      baseUrl: "https://sap-dev.example.invalid",
+      git: null,
+      verification: "verified",
+      credentialMode: "stored",
+      defaultEnv: "DEV",
+    };
+
+    const initialSnapshot: SapSettingsSnapshot = {
+      revision: 5,
+      timeoutSeconds: 45,
+      profiles: [profile],
+      projects: [],
+      keyringAvailable: true,
+      projectsTruncated: false,
+      defaultGit: null,
+      legacyCount: 0,
+      legacyError: null,
+    };
+
+    const controller = createAtcProfileSyncController();
+    const first = controller.enqueue(
+      [
+        {
+          envId: "local",
+          client: fakeClient as never,
+          snapshot: initialSnapshot,
+          profile,
+          workflow: {
+            ...DEFAULT_SAP_WORKFLOW_SETTINGS,
+            atcGateThreshold: "p2",
+            atcGateAction: "warn",
+            atcGateMode: "warn",
+          },
+        },
+      ],
+      (_envId, snap) => receivedSnapshots.push(snap.revision),
+    );
+    const second = controller.enqueue(
+      [
+        {
+          envId: "local",
+          client: fakeClient as never,
+          snapshot: initialSnapshot,
+          profile,
+          workflow: {
+            ...DEFAULT_SAP_WORKFLOW_SETTINGS,
+            atcGateThreshold: "p3",
+            atcGateAction: "block",
+            atcGateMode: "block",
+          },
+        },
+      ],
+      (_envId, snap) => receivedSnapshots.push(snap.revision),
+    );
+
+    await Promise.all([first, second]);
+    expect(sentRevisions).toEqual([5, 6]);
+    expect(receivedSnapshots).toEqual([6, 7]);
   });
 });

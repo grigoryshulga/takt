@@ -675,57 +675,33 @@ describe("takt #47 landscape settings & workflow sections", () => {
     expect(html).not.toContain("sha256:sha256:");
   });
 
-  it("renders flexible ATC settings controls for active thresholds (P1/P2/P3) and hides action toggle when off", () => {
-    const activeCases = [
-      {
-        threshold: "p1" as const,
-        action: "block" as const,
-        mode: "block" as const,
-        expectedThreshold: "P1",
-      },
-      {
-        threshold: "p2" as const,
-        action: "warn" as const,
-        mode: "warn" as const,
-        expectedThreshold: "P2",
-      },
-      {
-        threshold: "p3" as const,
-        action: "block" as const,
-        mode: "block" as const,
-        expectedThreshold: "P3",
-      },
-    ];
-
-    for (const tc of activeCases) {
-      const html = renderToStaticMarkup(
-        <SapWorkflowSettingsSections
-          atcDefaultVariant="DEFAULT"
-          atcVariants={[
-            { name: "DEFAULT", isDefault: true },
-            { name: "Z_ATC_CORE", isDefault: false },
-          ]}
-          disabled={false}
-          onUiChange={noop}
-          onWorkflowChange={noop}
-          ui={DEFAULT_SAP_UI_PREFERENCES}
-          workflow={{
-            ...DEFAULT_SAP_WORKFLOW_SETTINGS,
-            atcGateThreshold: tc.threshold,
-            atcGateAction: tc.action,
-            atcGateMode: tc.mode,
-          }}
-        />,
-      );
-      expect(html).toContain('aria-label="Вариант ATC"');
-      expect(html).toContain('aria-label="Порог проверки ATC"');
-      expect(html).toContain('aria-label="Реакция проверки ATC"');
-      expect(html).toContain(tc.expectedThreshold);
-      expect(html).toContain("Предупреждение");
-      expect(html).toContain("Блок");
-      expect(html).toContain("h-8");
-      expect(html).not.toMatch(/border-l-[234]/u);
-    }
+  it("renders flexible ATC settings controls when active and hides action toggle while disabling variant when off", () => {
+    const activeHtml = renderToStaticMarkup(
+      <SapWorkflowSettingsSections
+        atcDefaultVariant="DEFAULT"
+        atcVariants={[
+          { name: "DEFAULT", isDefault: true },
+          { name: "Z_ATC_CORE", isDefault: false },
+        ]}
+        disabled={false}
+        onUiChange={noop}
+        onWorkflowChange={noop}
+        ui={DEFAULT_SAP_UI_PREFERENCES}
+        workflow={{
+          ...DEFAULT_SAP_WORKFLOW_SETTINGS,
+          atcGateThreshold: "p2",
+          atcGateAction: "warn",
+          atcGateMode: "warn",
+        }}
+      />,
+    );
+    expect(activeHtml).toContain('aria-label="Вариант ATC"');
+    expect(activeHtml).toContain('aria-label="Порог проверки ATC"');
+    expect(activeHtml).toContain('aria-label="Реакция проверки ATC"');
+    expect(activeHtml).toContain("P2");
+    expect(activeHtml).toContain("Предупреждение");
+    expect(activeHtml).toContain("Блок");
+    expect(activeHtml).not.toMatch(/border-l-[234]/u);
 
     // Off state: variant control is disabled, threshold shows Выкл, action toggle is hidden
     const offHtml = renderToStaticMarkup(

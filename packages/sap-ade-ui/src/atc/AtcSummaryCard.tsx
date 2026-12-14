@@ -78,10 +78,11 @@ export function AtcSummaryCard({
         : p1Findings.length > 0
           ? p1Findings
           : sorted;
+  const hasThresholdScope = normalizedViolating.length > 0 || thresholdFindings.length > 0;
   const fixButtonLabel =
-    normalizedViolating.length > 0 && threshold === "p2"
+    hasThresholdScope && threshold === "p2"
       ? `Исправить P1–P2 (${actionableFindings.length})`
-      : normalizedViolating.length > 0 && threshold === "p3"
+      : hasThresholdScope && threshold === "p3"
         ? `Исправить P1–P3 (${actionableFindings.length})`
         : summary.p1 > 0
           ? `Исправить P1 (${summary.p1})`

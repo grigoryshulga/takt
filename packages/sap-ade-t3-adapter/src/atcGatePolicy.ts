@@ -1,9 +1,8 @@
-export type SapAtcGateModeSetting = "off" | "warn" | "block";
-export type SapAtcGateThresholdSetting = "off" | "p1" | "p2" | "p3";
-export type SapAtcGateActionSetting = "warn" | "block";
-
-export type SapAtcGateThreshold = SapAtcGateThresholdSetting;
-export type SapAtcGateAction = SapAtcGateActionSetting;
+import type {
+  SapAtcGateActionSetting,
+  SapAtcGateModeSetting,
+  SapAtcGateThresholdSetting,
+} from "./protocol.ts";
 
 export interface SapAtcGatePolicyPair {
   readonly threshold: SapAtcGateThresholdSetting;
@@ -76,38 +75,7 @@ export const atcGatePolicyToLegacyMode = (
   return action === "block" ? "block" : "warn";
 };
 
-const resolveFallbackPair = (
-  fallback?: SapAtcGatePolicyInput | null | undefined,
-): SapAtcGatePolicyPair => {
-  if (!isPlainRecord(fallback)) {
-    return {
-      threshold: DEFAULT_SAP_ATC_GATE_POLICY.atcGateThreshold,
-      action: DEFAULT_SAP_ATC_GATE_POLICY.atcGateAction,
-    };
-  }
-  const explicitThreshold = parseSapAtcGateThreshold(fallback.atcGateThreshold);
-  const explicitAction = parseSapAtcGateAction(fallback.atcGateAction);
-  if (explicitThreshold !== undefined || explicitAction !== undefined) {
-    return {
-      threshold: explicitThreshold ?? DEFAULT_SAP_ATC_GATE_POLICY.atcGateThreshold,
-      action: explicitAction ?? DEFAULT_SAP_ATC_GATE_POLICY.atcGateAction,
-    };
-  }
-  const legacyMode = parseSapAtcGateMode(fallback.atcGateMode);
-  if (legacyMode !== undefined) {
-    return legacyAtcGateModeToPolicy(legacyMode);
-  }
-  return {
-    threshold: DEFAULT_SAP_ATC_GATE_POLICY.atcGateThreshold,
-    action: DEFAULT_SAP_ATC_GATE_POLICY.atcGateAction,
-  };
-};
-
-export const resolveSapAtcGatePolicy = (
-  input: unknown,
-  fallback: SapAtcGatePolicyInput = DEFAULT_SAP_ATC_GATE_POLICY,
-): SapAtcGatePolicyTriple => {
-  const base = resolveFallbackPair(fallback);
+const resolveAgainstPair = (input: unknown, base: SapAtcGatePolicyPair): SapAtcGatePolicyTriple => {
   if (!isPlainRecord(input)) {
     return {
       atcGateThreshold: base.threshold,
@@ -118,9 +86,12 @@ export const resolveSapAtcGatePolicy = (
 
   const explicitThreshold = parseSapAtcGateThreshold(input.atcGateThreshold);
   const explicitAction = parseSapAtcGateAction(input.atcGateAction);
+  const legacyMode = parseSapAtcGateMode(input.atcGateMode);
+  const legacyPair = legacyMode !== undefined ? legacyAtcGateModeToPolicy(legacyMode) : undefined;
+
   if (explicitThreshold !== undefined || explicitAction !== undefined) {
-    const threshold = explicitThreshold ?? base.threshold;
-    const action = explicitAction ?? base.action;
+    const threshold = explicitThreshold ?? legacyPair?.threshold ?? base.threshold;
+    const action = explicitAction ?? legacyPair?.action ?? base.action;
     return {
       atcGateThreshold: threshold,
       atcGateAction: action,
@@ -128,13 +99,11 @@ export const resolveSapAtcGatePolicy = (
     };
   }
 
-  const legacyMode = parseSapAtcGateMode(input.atcGateMode);
-  if (legacyMode !== undefined) {
-    const pair = legacyAtcGateModeToPolicy(legacyMode);
+  if (legacyPair !== undefined) {
     return {
-      atcGateThreshold: pair.threshold,
-      atcGateAction: pair.action,
-      atcGateMode: atcGatePolicyToLegacyMode(pair.threshold, pair.action),
+      atcGateThreshold: legacyPair.threshold,
+      atcGateAction: legacyPair.action,
+      atcGateMode: atcGatePolicyToLegacyMode(legacyPair.threshold, legacyPair.action),
     };
   }
 
@@ -143,6 +112,20 @@ export const resolveSapAtcGatePolicy = (
     atcGateAction: base.action,
     atcGateMode: atcGatePolicyToLegacyMode(base.threshold, base.action),
   };
+};
+
+export const resolveSapAtcGatePolicy = (
+  input: unknown,
+  fallback: SapAtcGatePolicyInput = DEFAULT_SAP_ATC_GATE_POLICY,
+): SapAtcGatePolicyTriple => {
+  const resolvedFallback = resolveAgainstPair(fallback, {
+    threshold: DEFAULT_SAP_ATC_GATE_POLICY.atcGateThreshold,
+    action: DEFAULT_SAP_ATC_GATE_POLICY.atcGateAction,
+  });
+  return resolveAgainstPair(input, {
+    threshold: resolvedFallback.atcGateThreshold,
+    action: resolvedFallback.atcGateAction,
+  });
 };
 
 /**

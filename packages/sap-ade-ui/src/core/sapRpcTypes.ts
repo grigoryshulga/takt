@@ -34,6 +34,8 @@ import type {
   PlanState,
   RecoveryPlan,
   RecoveryReview,
+  SapAtcGateAction,
+  SapAtcGateThreshold,
   SapEnvCapabilities,
   SapEnvironment,
   SapLandscapeErrorCode,
@@ -1857,8 +1859,7 @@ export type SapAtcPriority = "P1" | "P2" | "P3";
 export type SapAtcScopeKind = "object" | "package" | "transport";
 
 export type SapAtcGateMode = "off" | "warn" | "block";
-export type SapAtcGateThreshold = "off" | "p1" | "p2" | "p3";
-export type SapAtcGateAction = "warn" | "block";
+export type { SapAtcGateAction, SapAtcGateThreshold };
 
 export interface SapAtcVariant {
   readonly name: string;

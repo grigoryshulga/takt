@@ -160,5 +160,15 @@ describe("atcGatePolicy (adapter)", () => {
       atcGateThreshold: "p2",
       atcGateAction: "block",
     });
+    expect(normalizeSyncAtcGatePolicy("warn", undefined, "block")).toEqual({
+      atcGateMode: "block",
+      atcGateThreshold: "p3",
+      atcGateAction: "block",
+    });
+    expect(normalizeSyncAtcGatePolicy("block", "p2", undefined)).toEqual({
+      atcGateMode: "block",
+      atcGateThreshold: "p2",
+      atcGateAction: "block",
+    });
   });
 });
