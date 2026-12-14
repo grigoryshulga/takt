@@ -68,6 +68,7 @@ import {
   type PackageChildrenResult,
   type PackageCrumb,
 } from "./packageBrowserModel";
+import { shouldRetryTableAsStructure } from "./ObjectDefinitionView";
 import { repositoryReference } from "./RepositoryReferenceBox";
 import {
   canViewDefinition,
@@ -77,6 +78,7 @@ import {
   isDirectory,
   isPackageObject,
   isSourceObject,
+  isStructureObject,
   isTableObject,
   isUnitObject,
   pageOffset,
@@ -341,11 +343,74 @@ export async function openRepositoryObjectDiff(
   nav.openDiff(payload);
 }
 
+export function structureDefinitionEntry(entry: RepoEntry): RepoEntry {
+  return { ...entry, type: "STRU" };
+}
+
+export async function openRepositoryTableOrStructure(input: {
+  readonly client: SapApiClient;
+  readonly workspaceId: string;
+  readonly entry: RepoEntry;
+  readonly nav: Pick<SapLaneNavigation, "openTable">;
+  readonly onOpenDefinition: (entry: RepoEntry) => void;
+  readonly readProfileId?: string | null | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<void> {
+  const { client, workspaceId, entry, nav, onOpenDefinition, readProfileId, signal } = input;
+  if (isStructureObject(entry)) {
+    onOpenDefinition(structureDefinitionEntry(entry));
+    return;
+  }
+  const objectType = objectTypeCode(entry.type);
+  try {
+    const result = await client.request(
+      "sap.view.openTable",
+      {
+        workspaceId,
+        name: entry.name,
+        mode: "data",
+        maxRows: 100,
+        ...(readProfileId ? { profileId: readProfileId } : {}),
+      },
+      {
+        ...(signal ? { signal } : {}),
+        timeoutMs: 120_000,
+        caller: { surface: "panel", contributionId: "repository", workspaceId },
+      },
+    );
+    if (signal?.aborted) return;
+    if (result.document) {
+      nav.openTable(
+        normalizeTableDocument(
+          {
+            ...result.document,
+            ...(readProfileId ? { profileId: readProfileId } : {}),
+          },
+          result.viewId,
+        ),
+      );
+      return;
+    }
+    nav.openTable({
+      tableName: entry.name,
+      ...(readProfileId ? { profileId: readProfileId } : {}),
+    });
+  } catch (cause) {
+    if (signal?.aborted) return;
+    if (shouldRetryTableAsStructure(objectType, cause)) {
+      onOpenDefinition(structureDefinitionEntry(entry));
+      return;
+    }
+    throw cause;
+  }
+}
+
 export function resolveRepositoryDoubleClickAction(
   entry: RepoEntry,
 ): "package" | "source" | "table" | "definition" | null {
   if (isPackageObject(entry)) return "package";
   if (isSourceObject(entry)) return "source";
+  if (isStructureObject(entry)) return "definition";
   if (isTableObject(entry)) return "table";
   if (canViewDefinition(entry)) return "definition";
   return null;
@@ -373,8 +438,8 @@ export function buildRepositoryMenuGroups(
   const objectType = objectTypeCode(entry.type);
   const pkg = isPackageObject(entry);
   const source = isSourceObject(entry);
+  const structure = isStructureObject(entry);
   const table = isTableObject(entry);
-  const structure = objectType === "STRU";
   const disabled = Boolean(pendingAction);
   const readOnly = opts?.readOnlyOverride === true;
 
@@ -477,23 +542,33 @@ export function buildRepositoryMenuGroups(
       onSelect: () => handlers.openInspector(entry, "fm"),
     });
   }
-  if (table) {
+  if (structure) {
     inspectorItems.push({
-      id: "open-table",
-      label: structure ? "Структура таблицы" : "Данные таблицы",
-      icon: TableIcon,
-      disabled,
-      onSelect: () => handlers.openTable(entry),
-    });
-  }
-  if (canViewDefinition(entry)) {
-    inspectorItems.push({
-      id: "definition",
-      label: "Определение",
+      id: "open-structure",
+      label: "Открыть структуру",
       icon: FileTextIcon,
       disabled,
-      onSelect: () => handlers.onOpen(entry),
+      onSelect: () => handlers.onOpen(structureDefinitionEntry(entry)),
     });
+  } else {
+    if (table) {
+      inspectorItems.push({
+        id: "open-table",
+        label: "Данные таблицы",
+        icon: TableIcon,
+        disabled,
+        onSelect: () => handlers.openTable(entry),
+      });
+    }
+    if (canViewDefinition(entry)) {
+      inspectorItems.push({
+        id: "definition",
+        label: "Определение",
+        icon: FileTextIcon,
+        disabled,
+        onSelect: () => handlers.onOpen(entry),
+      });
+    }
   }
 
   return [
@@ -555,6 +630,7 @@ function SearchResultRow({
   const objectType = objectTypeCode(entry.type);
   const pkg = isPackageObject(entry);
   const source = isSourceObject(entry);
+  const structure = isStructureObject(entry);
   const table = isTableObject(entry);
   const reference = profile ? repositoryReference(entry, profile) : null;
   const metadata: SapObjectActionMetadataItem[] = [
@@ -650,6 +726,18 @@ function SearchResultRow({
               onClick={(event) => {
                 event.stopPropagation();
                 onOpenSource(entry);
+              }}
+              onDoubleClick={(event) => event.stopPropagation()}
+              size="icon-sm"
+            />
+          ) : structure ? (
+            <SapIconButton
+              disabled={Boolean(pendingAction)}
+              icon={FileTextIcon}
+              label="Открыть структуру"
+              onClick={(event) => {
+                event.stopPropagation();
+                onOpenDefinition(structureDefinitionEntry(entry));
               }}
               onDoubleClick={(event) => event.stopPropagation()}
               size="icon-sm"
@@ -1144,41 +1232,20 @@ export function RepositorySearchTab({
   };
 
   const openTable = (entry: RepoEntry) => {
+    if (isStructureObject(entry)) {
+      onOpen(structureDefinitionEntry(entry));
+      return;
+    }
     const objectType = objectTypeCode(entry.type);
-    const structure = objectType === "STRU";
     void runAction(`table:${objectType}:${entry.name}`, async (signal) => {
-      const result = await client.request(
-        "sap.view.openTable",
-        {
-          workspaceId,
-          name: entry.name,
-          mode: structure ? "struct" : "data",
-          maxRows: 100,
-          ...(readProfileId ? { profileId: readProfileId } : {}),
-        },
-        {
-          signal,
-          timeoutMs: 120_000,
-          caller: { surface: "panel", contributionId: "repository", workspaceId },
-        },
-      );
-      if (signal.aborted) return;
-      if (result.document) {
-        nav.openTable(
-          normalizeTableDocument(
-            {
-              ...result.document,
-              ...(readProfileId ? { profileId: readProfileId } : {}),
-            },
-            result.viewId,
-          ),
-        );
-        return;
-      }
-      nav.openTable({
-        tableName: entry.name,
-        ...(structure ? { kind: "structure" } : {}),
-        ...(readProfileId ? { profileId: readProfileId } : {}),
+      await openRepositoryTableOrStructure({
+        client,
+        workspaceId,
+        entry,
+        nav,
+        onOpenDefinition: onOpen,
+        readProfileId,
+        signal,
       });
     });
   };
@@ -1322,7 +1389,7 @@ export function RepositorySearchTab({
       return;
     }
     if (action === "definition") {
-      onOpen(entry);
+      onOpen(isStructureObject(entry) ? structureDefinitionEntry(entry) : entry);
     }
   };
 
