@@ -2,6 +2,7 @@
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { injectMcpAppDocumentBootstrap } from "@t3tools/shared/mcpApp";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../test/render";
@@ -108,6 +109,71 @@ function withUserActivation(frame: HTMLIFrameElement) {
     Reflect.deleteProperty(navigator, "userActivation");
   };
 }
+
+function createIframeMessageTracker() {
+  let isReady = false;
+  let resolveReady: (() => void) | undefined;
+  const readyPromise = new Promise<void>((resolve) => {
+    resolveReady = resolve;
+  });
+  const replies = new Map<string, Record<string, unknown>>();
+  const waiters = new Map<string, (reply: Record<string, unknown>) => void>();
+
+  const onMessage = (event: MessageEvent) => {
+    if (event.data?.ready && !isReady) {
+      isReady = true;
+      resolveReady?.();
+    }
+    const reply = event.data?.rpcReply as { id?: string } | undefined;
+    if (!reply?.id) return;
+    replies.set(reply.id, reply as Record<string, unknown>);
+    const waiter = waiters.get(reply.id);
+    if (waiter) {
+      waiters.delete(reply.id);
+      waiter(reply as Record<string, unknown>);
+    }
+  };
+  addEventListener("message", onMessage);
+
+  return {
+    waitReady: () => readyPromise,
+    clearReply: (id: string) => {
+      replies.delete(id);
+    },
+    waitReply: (id: string) =>
+      replies.has(id)
+        ? Promise.resolve(replies.get(id)!)
+        : new Promise<Record<string, unknown>>((resolve) => {
+            waiters.set(id, resolve);
+          }),
+    [Symbol.dispose]() {
+      removeEventListener("message", onMessage);
+    },
+  };
+}
+
+const WIDGET_LINK_CASES = [
+  {
+    button: "Open Table",
+    replyId: "click-table",
+    expected: { kind: "table", table: "MARA", maxRows: 100, mode: "data", profile: "TEST" },
+  },
+  {
+    button: "Open Transport",
+    replyId: "click-transport",
+    expected: { kind: "transport", trkorr: "DEVK900123", tab: "transports" },
+  },
+  {
+    button: "Open Diff",
+    replyId: "click-diff",
+    expected: { kind: "diff", id: "rev-1234-uuid" },
+  },
+  {
+    button: "Open Approvals",
+    replyId: "click-approvals",
+    expected: { kind: "worktree", tab: "approvals" },
+  },
+] as const;
 
 describe("SapMcpAppFrame", () => {
   it("renders Data Explorer with uniform 1px border, syncs theme tokens, and runs read-only vs write tools correctly", async () => {
@@ -450,5 +516,198 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     } finally {
       restoreActivation();
     }
+  });
+
+  it("opens sap:// links on real Chromium button clicks in inline and fullscreen modes and rejects uninitiated background postMessage", async () => {
+    setup(
+      injectMcpAppDocumentBootstrap(
+        `<button id="btn-table" type="button">Open Table</button>
+<button id="btn-transport" type="button">Open Transport</button>
+<button id="btn-diff" type="button">Open Diff</button>
+<button id="btn-approvals" type="button">Open Approvals</button>
+<button id="btn-fullscreen" type="button">Go Fullscreen</button>
+<script>
+const openLink = (id, url) => {
+  parent.postMessage({ jsonrpc: "2.0", id, method: "ui/open-link", params: { url } }, "*");
+};
+document.getElementById("btn-table").addEventListener("click", () => {
+  openLink("click-table", "sap://table/MARA?mode=data&env=TEST");
+});
+document.getElementById("btn-transport").addEventListener("click", () => {
+  openLink("click-transport", "sap://transport/DEVK900123");
+});
+document.getElementById("btn-diff").addEventListener("click", () => {
+  openLink("click-diff", "sap://diff/rev-1234-uuid");
+});
+document.getElementById("btn-approvals").addEventListener("click", () => {
+  openLink("click-approvals", "sap://worktree/approvals");
+});
+document.getElementById("btn-fullscreen").addEventListener("click", () => {
+  parent.postMessage({ jsonrpc: "2.0", id: "enter-fs", method: "ui/request-display-mode", params: { mode: "fullscreen" } }, "*");
+});
+addEventListener("message", (event) => {
+  if (event.data?.id === "init") {
+    parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} }, "*");
+    openLink("bg-link", "sap://table/MARA?mode=data&env=TEST");
+  } else if (event.data?.id) {
+    parent.postMessage({ rpcReply: event.data }, "*");
+  }
+});
+parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
+</script>`,
+        DOCUMENT_PROOF,
+      ),
+    );
+
+    using tracker = createIframeMessageTracker();
+    await using screen = await render(
+      <SapMcpAppFrame
+        environmentId={EnvironmentId.make("env-1")}
+        threadId={ThreadId.make("thread-1")}
+        conversationThreadId={ThreadId.make("thread-1")}
+        itemId={TurnItemId.make("item-1")}
+        revision="1"
+        app={{
+          attachmentId: "att-real-click",
+          server: "sap-ade",
+          tool: "sap_dataset_fetch",
+          resourceUri: "ui://sap-ade/data-explorer",
+        }}
+        onSendMessage={undefined}
+      />,
+    );
+
+    // 1. Uninitiated background postMessage without user click must be rejected.
+    expect(await tracker.waitReply("bg-link")).toEqual({
+      jsonrpc: "2.0",
+      id: "bg-link",
+      error: {
+        code: -32000,
+        message: "Links open only from a click in the app.",
+      },
+    });
+    expect(mocks.dispatchedLinks).toEqual([]);
+
+    const frameLocator = page.frameLocator(screen.getByTitle("SAP Data Explorer"));
+
+    // 2. Real pointer clicks in inline mode for all 4 widget link kinds.
+    for (const testCase of WIDGET_LINK_CASES) {
+      await frameLocator.getByRole("button", { name: testCase.button }).click();
+      expect(await tracker.waitReply(testCase.replyId)).toEqual({
+        jsonrpc: "2.0",
+        id: testCase.replyId,
+        result: {},
+      });
+    }
+    expect(mocks.dispatchedLinks).toEqual(WIDGET_LINK_CASES.map((testCase) => testCase.expected));
+
+    // 3. Enter fullscreen via real click inside iframe, then click all 4 sap:// links in fullscreen mode.
+    for (const testCase of WIDGET_LINK_CASES) {
+      mocks.dispatchedLinks = [];
+      tracker.clearReply("enter-fs");
+      tracker.clearReply(testCase.replyId);
+
+      await frameLocator.getByRole("button", { name: "Go Fullscreen" }).click();
+      expect(await tracker.waitReply("enter-fs")).toEqual({
+        jsonrpc: "2.0",
+        id: "enter-fs",
+        result: { mode: "fullscreen" },
+      });
+      expect(document.querySelector("[data-mcp-app-fullscreen]")).not.toBeNull();
+
+      await frameLocator.getByRole("button", { name: testCase.button }).click();
+      expect(await tracker.waitReply(testCase.replyId)).toEqual({
+        jsonrpc: "2.0",
+        id: testCase.replyId,
+        result: {},
+      });
+      expect(document.querySelector("[data-mcp-app-fullscreen]")).toBeNull();
+      expect(mocks.dispatchedLinks).toEqual([testCase.expected]);
+    }
+  });
+
+  it("shrinks below default height, grows and shrinks on filtering, and applies immediate size-changed after fullscreen -> inline exit", async () => {
+    setup(
+      injectMcpAppDocumentBootstrap(
+        `<button id="btn-fs" type="button">Fullscreen</button>
+<button id="btn-exit-fs" type="button">Exit Fullscreen</button>
+<script>
+document.getElementById("btn-fs").addEventListener("click", () => {
+  parent.postMessage({ jsonrpc: "2.0", id: "enter-fs", method: "ui/request-display-mode", params: { mode: "fullscreen" } }, "*");
+});
+document.getElementById("btn-exit-fs").addEventListener("click", () => {
+  parent.postMessage({ jsonrpc: "2.0", id: "exit-fs", method: "ui/request-display-mode", params: { mode: "inline" } }, "*");
+});
+addEventListener("message", (event) => {
+  if (event.data?.id === "init") {
+    parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} }, "*");
+    parent.postMessage({ ready: true }, "*");
+  } else if (event.data?.setHeight !== undefined) {
+    parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: event.data.setHeight } }, "*");
+  } else if (event.data?.id === "enter-fs") {
+    parent.postMessage({ rpcReply: event.data }, "*");
+  } else if (event.data?.id === "exit-fs") {
+    // Immediately emit size-changed right on the inline display-mode reply (same turn).
+    parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 210 } }, "*");
+    parent.postMessage({ rpcReply: event.data }, "*");
+  }
+});
+parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
+</script>`,
+        DOCUMENT_PROOF,
+      ),
+    );
+
+    using tracker = createIframeMessageTracker();
+    await using screen = await render(
+      <SapMcpAppFrame
+        environmentId={EnvironmentId.make("env-1")}
+        threadId={ThreadId.make("thread-1")}
+        conversationThreadId={ThreadId.make("thread-1")}
+        itemId={TurnItemId.make("item-1")}
+        revision="1"
+        app={{
+          attachmentId: "att-height",
+          server: "sap-ade",
+          tool: "sap_dataset_fetch",
+          resourceUri: "ui://sap-ade/data-explorer",
+        }}
+        onSendMessage={undefined}
+      />,
+    );
+
+    await tracker.waitReady();
+    const frame = screen.getByTitle("SAP Data Explorer").element() as HTMLIFrameElement;
+    const container = frame.parentElement!.parentElement!;
+
+    // Starts at default height (320px), then shrinks below default for a short result.
+    await expect.element(container).toHaveStyle({ height: "320px" });
+    frame.contentWindow!.postMessage({ setHeight: 184 }, "*");
+    await expect.element(container).toHaveStyle({ height: "184px" });
+
+    // Grows on expansion and shrinks back on filtering.
+    frame.contentWindow!.postMessage({ setHeight: 460 }, "*");
+    await expect.element(container).toHaveStyle({ height: "460px" });
+    frame.contentWindow!.postMessage({ setHeight: 192 }, "*");
+    await expect.element(container).toHaveStyle({ height: "192px" });
+
+    // Enter fullscreen via real click, then exit fullscreen -> inline with immediate size-changed (210px).
+    const frameLocator = page.frameLocator(screen.getByTitle("SAP Data Explorer"));
+    await frameLocator.getByRole("button", { name: "Fullscreen" }).click();
+    expect(await tracker.waitReply("enter-fs")).toEqual({
+      jsonrpc: "2.0",
+      id: "enter-fs",
+      result: { mode: "fullscreen" },
+    });
+    expect(document.querySelector("[data-mcp-app-fullscreen]")).not.toBeNull();
+
+    await frameLocator.getByRole("button", { name: "Exit Fullscreen" }).click();
+    expect(await tracker.waitReply("exit-fs")).toEqual({
+      jsonrpc: "2.0",
+      id: "exit-fs",
+      result: { mode: "inline" },
+    });
+    expect(document.querySelector("[data-mcp-app-fullscreen]")).toBeNull();
+    await expect.element(container).toHaveStyle({ height: "210px" });
   });
 });

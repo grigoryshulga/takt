@@ -562,15 +562,21 @@ async function resolveOverrideProfileForLink(
 > {
   if (!profileQuery) return { ok: true };
   const profiles = await loadVerifiedProfiles(client, workspaceId);
+  const boundProfile = useSapStore.getState().byWorkspaceId[workspaceId]?.workspace?.profile;
   const matched = matchSapProfileQuery(profiles, profileQuery);
   if (!matched) {
+    const boundCandidate = boundProfile
+      ? (profiles.find((profile) => profile.id === boundProfile.id) ?? boundProfile)
+      : undefined;
+    if (boundCandidate && matchSapProfileQuery([boundCandidate], profileQuery) !== null) {
+      return { ok: true };
+    }
     return {
       ok: false,
       message: `Профиль SAP «${profileQuery}» не найден среди проверенных профилей.`,
     };
   }
-  const boundProfileId = useSapStore.getState().byWorkspaceId[workspaceId]?.workspace?.profile.id;
-  if (boundProfileId && matched.id === boundProfileId) {
+  if (boundProfile && matched.id === boundProfile.id) {
     return { ok: true };
   }
   return {

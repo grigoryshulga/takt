@@ -236,6 +236,10 @@ export function SapMcpAppFrame(props: {
     }
   };
 
+  const setInlineSync = () => {
+    flushSync(() => setDisplayMode("inline"));
+  };
+
   const attachFrame = useStableCallback((frame: HTMLIFrameElement) => {
     if (appDocument === null) return;
     frameRef.current = frame;
@@ -273,7 +277,7 @@ export function SapMcpAppFrame(props: {
       document.activeElement === frameRef.current && navigator.userActivation?.isActive === true;
 
     const ask = async (message: string) => {
-      flushSync(() => setDisplayMode("inline"));
+      setInlineSync();
       const approved = await requestConfirmDialog(message);
       if (approved === undefined) {
         throw new McpAppHostRefusal({ message: "T3 could not ask for approval here." });
@@ -419,7 +423,7 @@ export function SapMcpAppFrame(props: {
             return;
           }
           if (readLive().displayMode === "fullscreen") {
-            flushSync(() => setDisplayMode("inline"));
+            setInlineSync();
           }
           const currentProps = readLive().props;
           const resolvedThreadRef =
@@ -572,13 +576,17 @@ export function SapMcpAppFrame(props: {
         ) {
           return readLive().displayMode;
         }
-        setDisplayMode(mode);
+        if (mode === "inline") {
+          setInlineSync();
+        } else {
+          setDisplayMode(mode);
+        }
         return mode;
       },
       downloadFile: performDownloadFiles,
       onRequestTeardown: () => {
         if (readLive().displayMode === "fullscreen") {
-          setDisplayMode("inline");
+          setInlineSync();
           return;
         }
         void host.teardown().then(() => {
@@ -680,7 +688,7 @@ export function SapMcpAppFrame(props: {
               aria-label={gt`Exit full screen`}
               size="icon-sm"
               variant="ghost"
-              onClick={() => setDisplayMode("inline")}
+              onClick={setInlineSync}
             >
               <Minimize2Icon className="size-4" />
             </Button>

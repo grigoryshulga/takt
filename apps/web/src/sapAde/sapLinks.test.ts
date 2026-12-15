@@ -770,6 +770,10 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
 
     await dispatchSapLink(parseSapUri("sap://worktree/approvals")!, ctx);
     expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeTab).toBe("pending");
+    expect(useRightPanelStore.getState().byThreadKey[`${envId}:${threadId}`]?.isOpen).toBe(true);
+    expect(useRightPanelStore.getState().byThreadKey[`${envId}:${threadId}`]?.activeSurfaceId).toBe(
+      "sap",
+    );
 
     await dispatchSapLink(parseSapUri("sap://worktree/local?filter=ZCL_ORDER")!, ctx);
     expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeTab).toBe("summary");
@@ -1075,6 +1079,149 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
       useSapStore.getState().byWorkspaceId["ws-env"]?.openViews["class:CLAS:ZCL_FOO@prof-prd"],
     ).toBeDefined();
     expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("falls back to bound workspace profile when ?env= is ambiguous within the same contour, keeps errors for other contours, and preserves exact ?profile= overrides", async () => {
+    const calls: Array<{ method: string; params: unknown }> = [];
+    const mockClient: SapApiClient = {
+      environmentId: envId,
+      getHealth: vi.fn(),
+      subscribeEvents: vi.fn(() => () => {}),
+      request: vi.fn(async (method: string, params: unknown) => {
+        calls.push({ method, params });
+        if (method === "sap.attachmentOptions") {
+          return [
+            {
+              id: "prof-dev-a",
+              label: "ERP DEV A",
+              system: "DEV",
+              client: "100",
+              verification: "verified",
+            },
+            {
+              id: "prof-dev-b",
+              label: "ERP DEV B",
+              system: "DEV",
+              client: "200",
+              verification: "verified",
+            },
+            {
+              id: "prof-test-a",
+              label: "ERP TEST A",
+              system: "TEST",
+              client: "100",
+              verification: "verified",
+            },
+            {
+              id: "prof-test-b",
+              label: "ERP TEST B",
+              system: "TEST",
+              client: "200",
+              verification: "verified",
+            },
+          ];
+        }
+        if (method === "sap.view.openTable") {
+          const req = params as { name: string; profileId?: string };
+          return {
+            viewId: "view-mara-1",
+            document: {
+              tableName: req.name,
+              kind: "table",
+              ...(req.profileId ? { profileId: req.profileId } : {}),
+            },
+          };
+        }
+        throw new Error(`Unexpected RPC: ${method}`);
+      }) as unknown as SapApiClient["request"],
+    };
+
+    useSapStore.getState().setActiveWorkspace("ws-ambiguous");
+    useSapStore.getState().applyWorkspaceMutation("ws-ambiguous", {
+      workspaceId: "ws-ambiguous",
+      profile: {
+        id: "prof-dev-a",
+        label: "ERP DEV A",
+        system: "DEV",
+        client: "100",
+      },
+      transports: [],
+    });
+
+    const notify = vi.fn();
+    const ctx = {
+      environmentId: envId,
+      threadRef,
+      cwd: "/repo/wt-sap",
+      readConnection: () => connection,
+      readActiveWorkspaceId: () => "ws-ambiguous",
+      readWorkspaceId: vi.fn(async () => "ws-ambiguous"),
+      notify,
+      createClient: () => mockClient,
+    };
+
+    // 1. Ambiguous ?env=DEV with bound DEV workspace -> opens in bound profile without override.
+    await dispatchSapLink(parseSapUri("sap://table/MARA?mode=data&env=DEV")!, ctx);
+    expect(notify).not.toHaveBeenCalled();
+    expect(calls).toContainEqual({
+      method: "sap.view.openTable",
+      params: {
+        workspaceId: "ws-ambiguous",
+        name: "MARA",
+        mode: "data",
+        maxRows: 100,
+      },
+    });
+    expect(
+      useSapStore.getState().byWorkspaceId["ws-ambiguous"]?.openViews["table:MARA"],
+    ).toBeDefined();
+    expect(useRightPanelStore.getState().byThreadKey[`${envId}:${threadId}`]?.activeSurfaceId).toBe(
+      "sap-view:table:MARA",
+    );
+
+    // 2. Ambiguous ?env=TEST with bound DEV workspace -> still reports profile error and does not open table.
+    const openTableCountBeforeTest = calls.filter((c) => c.method === "sap.view.openTable").length;
+    await dispatchSapLink(parseSapUri("sap://table/MARA?mode=data&env=TEST")!, ctx);
+    expect(calls.filter((c) => c.method === "sap.view.openTable")).toHaveLength(
+      openTableCountBeforeTest,
+    );
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tone: "error",
+        body: "Профиль SAP «TEST» не найден среди проверенных профилей.",
+      }),
+    );
+
+    // 2b. Missing ?env=PROD (0 matching profiles) with bound DEV workspace -> also reports profile error.
+    notify.mockClear();
+    await dispatchSapLink(parseSapUri("sap://table/MARA?mode=data&env=PROD")!, ctx);
+    expect(calls.filter((c) => c.method === "sap.view.openTable")).toHaveLength(
+      openTableCountBeforeTest,
+    );
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tone: "error",
+        body: "Профиль SAP «PROD» не найден среди проверенных профилей.",
+      }),
+    );
+
+    // 3. Exact ?profile= override among multiple DEV profiles still selects the target profile.
+    notify.mockClear();
+    await dispatchSapLink(parseSapUri("sap://table/MARA?mode=data&profile=prof-dev-b")!, ctx);
+    expect(notify).not.toHaveBeenCalled();
+    expect(calls).toContainEqual({
+      method: "sap.view.openTable",
+      params: {
+        workspaceId: "ws-ambiguous",
+        name: "MARA",
+        mode: "data",
+        profileId: "prof-dev-b",
+        maxRows: 100,
+      },
+    });
+    expect(
+      useSapStore.getState().byWorkspaceId["ws-ambiguous"]?.openViews["table:MARA@prof-dev-b"],
+    ).toBeDefined();
   });
 
   it("opens diffFallback with object target when sap://diff/... snapshot is stale or unavailable", async () => {
