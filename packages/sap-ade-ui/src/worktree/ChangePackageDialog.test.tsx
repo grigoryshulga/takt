@@ -525,16 +525,15 @@ describe("DEVC-first package creation preview in BatchApprovalCard and WorktreeP
       />,
     );
 
+    expect(html).toContain('data-slot="sap-batch-package-creation-banner"');
     expect(html).toContain("DEVC создаётся первым до объектов пакета");
+    expect(html).toContain('data-stage="devc"');
     expect(html).toContain("DEVC");
     expect(html).toContain("ZTAKT_ORDERS");
-    expect(html).toContain("Заказы и расчёт скидок");
-    expect(html).toContain("Первый шаг");
-    expect(html).toContain("ZTAKT_ORD_HDR");
-    expect(html).toContain("ZCL_ORDER_PROCESSOR");
-    expect(html).toContain("Пакет ZTAKT_ORDERS");
-    expect(html).toContain("Создать");
-    expect(html).toContain("Изменить");
+    expect(html).not.toContain('data-slot="sap-batch-steps-trigger"');
+    expect(html).not.toContain('data-slot="sap-batch-step-card"');
+    expect(html).not.toContain('aria-label="Шаги пакета"');
+    expect(html).not.toContain("Шаги (3)");
     expect(stripTags(html)).not.toContain("100");
     expect(THICK_LEFT_BORDER_RE.test(html)).toBe(false);
   });

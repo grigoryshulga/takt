@@ -3,16 +3,13 @@ import {
   ArrowRightIcon,
   CheckCircle2Icon,
   CheckIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
   ClockIcon,
   LoaderCircleIcon,
   PackageIcon,
   RefreshCwIcon,
   ShieldCheckIcon,
-  XCircleIcon,
 } from "lucide-react";
-import { Fragment, useState } from "react";
+import { Fragment } from "react";
 import { AtcSummaryCard, extractBatchAtcGateResult, isAtcCheckableObjectType } from "../atc/index";
 import type { BatchStep, Plan, RecoveryReview, TargetProfile } from "../core/models";
 import type {
@@ -25,7 +22,6 @@ import { useSapStore } from "../core/sapStore";
 import type { SapAtcOpenTarget } from "../core/sapViews";
 import {
   asJsonObject,
-  batchStepAfter,
   batchTransport,
   isNewTransportSentinel,
   objectTypeCode,
@@ -38,16 +34,13 @@ import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCheckbox } from "../core/ui/SapCheckbox";
 import { SapInput } from "../core/ui/SapInput";
-import { sapObjectToneClass } from "../core/ui/SapObjectIcon";
 import { cn } from "../core/ui/cn";
-import { DeferredSyntaxBadge } from "./DeferredSyntaxBadge";
 import { MrApprovalCard } from "./MrApprovalCard";
 import { ReconciliationCardSummary } from "./ReconciliationModal";
 import {
   argsFileMissing,
   batchPipelineStages,
   batchRecovery,
-  formatBatchStepLabel,
   isPrdProfile,
   operationConfirmGate,
   type ApprovalProof,
@@ -286,7 +279,6 @@ export interface BatchApprovalCardProps {
   readonly routeProven?: boolean | undefined;
   readonly inspection?: RecoveryReview | null | undefined;
   readonly argsFile?: string | undefined;
-  readonly initialStepsExpanded?: boolean | undefined;
   onDiff(): void;
   onConfirm(): void;
   onStartReject(): void;
@@ -369,249 +361,6 @@ function BatchPipelineChain({ stages }: { readonly stages: readonly BatchPipelin
   );
 }
 
-function BatchStepStatusPill({
-  status,
-  afterLabel,
-  deps,
-}: {
-  readonly status: BatchStepVisualStatus;
-  readonly afterLabel?: string | undefined;
-  readonly deps: readonly string[];
-}) {
-  if (status === "deferred_upstream") {
-    return <DeferredSyntaxBadge afterLabel={afterLabel} dependsOn={deps} />;
-  }
-  if (status === "approved") {
-    return (
-      <SapBadge data-slot="sap-batch-step-status" size="sm" variant="success">
-        <CheckIcon aria-hidden className="size-2.5 shrink-0" />
-        Подтверждён
-      </SapBadge>
-    );
-  }
-  if (status === "failed") {
-    return (
-      <SapBadge data-slot="sap-batch-step-status" size="sm" variant="error">
-        <XCircleIcon aria-hidden className="size-2.5 shrink-0" />
-        Ошибка
-      </SapBadge>
-    );
-  }
-  if (status === "running") {
-    return (
-      <SapBadge data-slot="sap-batch-step-status" size="sm" variant="secondary">
-        <LoaderCircleIcon aria-hidden className="size-2.5 shrink-0 animate-spin" />
-        Выполняется
-      </SapBadge>
-    );
-  }
-  if (status === "unknown") {
-    return (
-      <SapBadge data-slot="sap-batch-step-status" size="sm" variant="warning">
-        <AlertTriangleIcon aria-hidden className="size-2.5 shrink-0" />
-        Сверка CTS
-      </SapBadge>
-    );
-  }
-  return (
-    <SapBadge data-slot="sap-batch-step-status" size="sm" variant="success">
-      <CheckIcon aria-hidden className="size-2.5 shrink-0" />
-      Готов
-    </SapBadge>
-  );
-}
-
-function stepDetailLine(
-  step: BatchStep,
-  plan: Plan,
-  status: BatchStepVisualStatus,
-  labelSecondary: string | undefined,
-  afterLabel: string | undefined,
-  deps: readonly string[],
-): string {
-  const stepError = asJsonObject(step.error);
-  const errorMessage =
-    typeof step.error === "string"
-      ? step.error.trim()
-      : typeof stepError?.message === "string"
-        ? stepError.message.trim()
-        : "";
-  if (status === "failed") {
-    return errorMessage || `Ошибка проверки · Повтор с шага #${step.index + 1}`;
-  }
-  if (status === "deferred_upstream") {
-    if (deps.length > 0) return `После активации: ${deps.join(", ")}`;
-    if (afterLabel) return `Отложенная проверка · ${afterLabel}`;
-    return "Отложенная проверка · активируется после предшествующих шагов";
-  }
-  if (status === "approved") {
-    const transport =
-      step.resolvedTransport && !isNewTransportSentinel(step.resolvedTransport)
-        ? step.resolvedTransport
-        : step.transport && !isNewTransportSentinel(step.transport)
-          ? step.transport
-          : undefined;
-    return transport ? `Активирован · ${transport}` : "Активирован в SAP";
-  }
-  if (status === "unknown") {
-    return "Требуется сверка результата в SAP и CTS";
-  }
-  if (status === "running") {
-    return labelSecondary ?? "Загрузка и активация в SAP…";
-  }
-  if (step.deferredTransport && step.transportPending && !step.resolvedTransport) {
-    return labelSecondary ? `${labelSecondary} · Ждёт TRKORR` : "Ждёт TRKORR";
-  }
-  if (step.name === "sap_create_transport" && labelSecondary) {
-    return labelSecondary;
-  }
-  return labelSecondary ? `sap_check OK · ${labelSecondary}` : "sap_check OK";
-}
-
-function BatchStepsDisclosure({
-  steps,
-  deferredCount,
-  plan,
-  progress,
-  initialExpanded = false,
-}: {
-  readonly steps: readonly BatchStep[];
-  readonly deferredCount: number;
-  readonly plan: Plan;
-  readonly progress?: SapOperationProgressEvent | undefined;
-  readonly initialExpanded?: boolean | undefined;
-}) {
-  const [expanded, setExpanded] = useState(initialExpanded);
-
-  return (
-    <div className="flex min-w-0 flex-col gap-1.5" data-slot="sap-batch-steps-section">
-      <button
-        aria-expanded={expanded}
-        className="-ml-1 inline-flex h-6 w-fit cursor-pointer items-center gap-1 rounded-md px-1.5 font-medium text-2xs text-muted-foreground leading-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        data-slot="sap-batch-steps-trigger"
-        onClick={() => setExpanded((current) => !current)}
-        type="button"
-      >
-        {expanded ? (
-          <ChevronDownIcon aria-hidden className="size-3 shrink-0" />
-        ) : (
-          <ChevronRightIcon aria-hidden className="size-3 shrink-0" />
-        )}
-        <span>{`Шаги (${steps.length})`}</span>
-      </button>
-      {expanded ? (
-        <ol
-          aria-label="Шаги пакета"
-          className="flex flex-col divide-y divide-border/45 border-border/45 border-t pt-1"
-          data-has-deferred={deferredCount > 0 ? "true" : undefined}
-          data-slot={deferredCount > 0 ? "sap-batch-deferred-steps" : "sap-batch-steps"}
-        >
-          {steps.map((step, stepIdx) => {
-            const label = formatBatchStepLabel(step, plan);
-            const afterLabel = batchStepAfter(step, steps);
-            const deps = (step.dependsOn ?? []).map((item) => item.trim()).filter(Boolean);
-            const status = resolveBatchStepStatus(step, plan, progress?.stepStates?.[step.index]);
-            const pkgMeta = extractBatchStepPackageMeta(step, stepIdx);
-            const actionLabel = resolveBatchStepActionLabel(step, pkgMeta.isPackageCreation);
-            const rawType =
-              step.name === "sap_create_transport" ||
-              step.name === "sap_create_transport_task" ||
-              step.name === "sap_update_transport_description"
-                ? "CTS"
-                : pkgMeta.isPackageCreation
-                  ? "DEVC"
-                  : step.target?.type
-                    ? objectTypeCode(step.target.type)
-                    : "";
-            const displayName =
-              step.name === "sap_create_transport" ||
-              step.name === "sap_update_transport_description"
-                ? label.primary
-                : pkgMeta.isPackageCreation && pkgMeta.targetPackage
-                  ? pkgMeta.targetPackage
-                  : step.target?.name && !isNewTransportSentinel(step.target.name)
-                    ? step.target.name
-                    : label.primary;
-            const detail = stepDetailLine(step, plan, status, label.secondary, afterLabel, deps);
-            const hasStepStats = Boolean(
-              step.diffStats && (step.diffStats.added > 0 || step.diffStats.deleted > 0),
-            );
-            return (
-              <li
-                className="flex min-w-0 flex-col gap-1 py-2 first:pt-1 last:pb-0.5"
-                data-is-package-creation={pkgMeta.isPackageCreation ? "true" : undefined}
-                data-slot="sap-batch-step-card"
-                data-step-status={status}
-                key={step.id ?? `${step.index}:${step.name}`}
-              >
-                <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <span className="shrink-0 font-medium font-mono text-3xs text-muted-foreground leading-none tabular-nums">
-                      #{step.index + 1}
-                    </span>
-                    {rawType ? (
-                      <span
-                        className={cn(
-                          "inline-flex h-4.5 shrink-0 items-center rounded-sm px-1.5 font-semibold font-mono text-3xs leading-none",
-                          rawType === "CLAS" ? "bg-[var(--sap-obj-clas-surface)]" : "bg-muted",
-                          rawType === "CTS" ? "text-brand-accent" : sapObjectToneClass(rawType),
-                        )}
-                      >
-                        <span className="sap-cap-trim">{rawType}</span>
-                      </span>
-                    ) : null}
-                    {actionLabel ? (
-                      <SapBadge size="sm" variant={actionLabel === "Создать" ? "info" : "warning"}>
-                        {actionLabel}
-                      </SapBadge>
-                    ) : null}
-                    <span className="sap-cap-trim min-w-0 truncate font-medium font-mono text-2xs text-foreground leading-none">
-                      {displayName}
-                    </span>
-                    {pkgMeta.isPackageCreation && pkgMeta.description ? (
-                      <span className="min-w-0 truncate text-2xs text-muted-foreground">
-                        {pkgMeta.description}
-                      </span>
-                    ) : null}
-                  </span>
-                  <span className="flex shrink-0 items-center gap-1.5">
-                    {pkgMeta.isPackageCreation && pkgMeta.firstStep ? (
-                      <SapBadge data-slot="sap-batch-step-first" size="sm" variant="warning">
-                        Первый шаг
-                      </SapBadge>
-                    ) : !pkgMeta.isPackageCreation && pkgMeta.targetPackage ? (
-                      <span
-                        className="font-mono text-3xs text-muted-foreground leading-none"
-                        data-slot="sap-batch-step-package"
-                      >
-                        {`Пакет ${pkgMeta.targetPackage}`}
-                      </span>
-                    ) : null}
-                    {hasStepStats && step.diffStats ? (
-                      <span className="font-mono text-3xs text-muted-foreground leading-none tabular-nums">
-                        {`+${step.diffStats.added} -${step.diffStats.deleted}`}
-                      </span>
-                    ) : null}
-                    <BatchStepStatusPill afterLabel={afterLabel} deps={deps} status={status} />
-                  </span>
-                </div>
-                <span
-                  className={cn(
-                    "truncate text-2xs leading-snug",
-                    status === "failed" ? "text-error-foreground" : "text-muted-foreground",
-                  )}
-                >
-                  {detail}
-                </span>
-              </li>
-            );
-          })}
-        </ol>
-      ) : null}
-    </div>
-  );
-}
-
 export function BatchApprovalCard({
   plan,
   profile,
@@ -626,7 +375,6 @@ export function BatchApprovalCard({
   routeProven = false,
   inspection,
   argsFile = "",
-  initialStepsExpanded = false,
   onDiff,
   onConfirm,
   onStartReject,
@@ -642,7 +390,6 @@ export function BatchApprovalCard({
   onFixAtcP1,
 }: BatchApprovalCardProps) {
   const steps = plan.steps ?? [];
-  const deferredSteps = steps.filter((step) => step.syntaxMode === "deferred_upstream");
   const recovery = batchRecovery(plan);
   const packageSummary = extractBatchPackageCreationSummary(plan);
   const baseStages: readonly BatchPipelineDisplayStage[] = batchPipelineStages(
@@ -1031,16 +778,6 @@ export function BatchApprovalCard({
           targetLabel={transportCode ?? undefined}
           threshold={atcGate.threshold}
           violatingFindings={atcGate.violatingFindings}
-        />
-      ) : null}
-
-      {steps.length > 0 ? (
-        <BatchStepsDisclosure
-          deferredCount={deferredSteps.length}
-          initialExpanded={initialStepsExpanded || packageSummary.hasPackageCreation}
-          plan={plan}
-          progress={progress}
-          steps={steps}
         />
       ) : null}
 
