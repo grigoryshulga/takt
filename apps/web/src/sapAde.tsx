@@ -60,7 +60,7 @@ import {
   type SapLinkDispatchContext,
 } from "./sapAde/sapLinks";
 import { startSapNotificationsWithAdapter } from "./sapAde/sapNotifications";
-import { SapSidebarHoverRowsContent, SapSidebarThreadBadge } from "./sapAde/sapSidebarBadge";
+import { SapSidebarHoverRowsContent } from "./sapAde/sapSidebarBadge";
 import { SapSubagentBadgeContent } from "./sapAde/sapSubagentBadge";
 import { environmentAtomList, environmentIdsKey } from "./state/environmentAtomList";
 import { useEnvironments, usePrimaryEnvironmentId } from "./state/environments";
@@ -965,41 +965,6 @@ export function renderSapLink(
     >
       {children}
     </SapMarkdownLinkChip>
-  );
-}
-
-export function useSapBadge(
-  threadRef: ScopedThreadRef,
-  worktreePath: string | null | undefined,
-  variant: "card" | "slim" | "folder" | "folder-multiline" | "outline",
-  onThreadActivate: (threadRef: ScopedThreadRef) => void,
-): ReactNode {
-  const availability = useSapAdeAvailability(threadRef.environmentId);
-  const connection = useSapAdeConnection(threadRef.environmentId);
-  const summary = useSapBindingSummary(
-    threadRef.environmentId,
-    worktreePath,
-    availability === "enabled",
-    connection,
-  );
-  if (summary === null) return null;
-  const multiline = variant === "card" || variant === "folder-multiline";
-  return (
-    <SapSidebarThreadBadge
-      summary={summary}
-      threadRef={threadRef}
-      multiline={multiline}
-      onThreadActivate={onThreadActivate}
-    />
-  );
-}
-
-export function withSapBadge(sapBadge: ReactNode, issueBadge: ReactNode): ReactNode {
-  return (
-    <>
-      {sapBadge}
-      {issueBadge}
-    </>
   );
 }
 

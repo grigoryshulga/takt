@@ -109,9 +109,29 @@ test(
       // 3. Create a worktree thread -> automatic worktree attachment happens via autoAttachWorktrees.
       const thread = await createWorktreeThread(projectPath, "Orders SAP Workbench");
       await t3.open(thread);
-      await expect(browser.locator('[data-testid="sap-sidebar-badge"]').first()).toBeVisible({
-        timeout: 60_000,
-      });
+
+      let workspaceId = "";
+      await expect
+        .poll(
+          async () => {
+            const bindingsSummary =
+              await sapRpc<
+                Readonly<
+                  Record<string, { readonly workspaceId: string; readonly worktreePath: string }>
+                >
+              >("sap.bindings.summary");
+            const boundWorkspace =
+              bindingsSummary[thread.worktreePath] ??
+              Object.values(bindingsSummary).find(
+                (entry) => entry.worktreePath === thread.worktreePath,
+              );
+            workspaceId = boundWorkspace?.workspaceId ?? "";
+            return workspaceId.length > 0;
+          },
+          { timeout: 60_000 },
+        )
+        .toBe(true);
+      await expect(browser.locator('[data-testid="sap-sidebar-badge"]')).toHaveCount(0);
       await openSapPanel();
 
       // Worktree must be auto-attached without manual attach UI and show the 3-tab SAP header.
@@ -123,20 +143,7 @@ test(
       await expect(browser.locator('[aria-label="Разделы SAP Worktree"]')).toHaveCount(0);
       await expect(screen.getByText("Привязать к SAP")).toHaveCount(0);
 
-      // Resolve workspaceId and bind primary transport RD0K900101 via RPC.
-      const bindingsSummary =
-        await sapRpc<
-          Readonly<Record<string, { readonly workspaceId: string; readonly worktreePath: string }>>
-        >("sap.bindings.summary");
-      const boundWorkspace =
-        bindingsSummary[thread.worktreePath] ??
-        Object.values(bindingsSummary).find((entry) => entry.worktreePath === thread.worktreePath);
-      const workspaceId = boundWorkspace?.workspaceId;
-      if (!workspaceId) {
-        throw new Error(
-          `Expected an auto-attached SAP workspace for ${thread.worktreePath} in sap.bindings.summary`,
-        );
-      }
+      // Bind primary transport RD0K900101 via RPC using the already-resolved workspaceId.
 
       await sapRpc(
         "sap.bindTransport",
