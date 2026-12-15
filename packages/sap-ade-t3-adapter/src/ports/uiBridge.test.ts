@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import type { SapUiTopic } from "@sap-ade/core/ports";
 
 import { createSapAdeUiBridge } from "./uiBridge.ts";
 import type { SapAdePushTopic } from "../protocol.ts";
@@ -169,5 +170,62 @@ describe("SAP ADE UI bridge port", () => {
     expect(serialized).not.toContain("sap-secret");
     expect(serialized).not.toContain("topsecret");
     expect(serialized).not.toContain("raw-password");
+  });
+
+  it("keeps SapUiTopic assignable to SapAdePushTopic at compile time", () => {
+    type AssertSapUiTopicIsPushTopic = SapUiTopic extends SapAdePushTopic ? true : never;
+    const isAssignable: AssertSapUiTopicIsPushTopic = true;
+    const toPushTopic = (topic: SapUiTopic): SapAdePushTopic => topic;
+    const bugReportTopics: readonly SapUiTopic[] = [
+      "sap.bugReport.pending",
+      "sap.bugReport.updated",
+      "sap.bugReport.submitted",
+    ];
+    expect(isAssignable).toBe(true);
+    expect(bugReportTopics.map(toPushTopic)).toEqual(bugReportTopics);
+  });
+
+  it("forwards sap.bugReport.* events with RPC caller workspaceId and secret redaction", async () => {
+    const events: Array<[SapAdePushTopic, Record<string, unknown>]> = [];
+    const bridge = createSapAdeUiBridge({
+      publish: (topic, payload) => events.push([topic, payload]),
+    });
+    const bugReportTopics = [
+      "sap.bugReport.pending",
+      "sap.bugReport.updated",
+      "sap.bugReport.submitted",
+    ] as const satisfies readonly SapUiTopic[];
+
+    await runWithSapAdeRpcCaller(
+      { sessionId: "session", canOperate: true, caller: { workspaceId: "wt:bug-1" } },
+      async () => {
+        for (const topic of bugReportTopics) {
+          bridge.port.postEvent(topic, {
+            reportId: `rep-${topic}`,
+            status: topic.replace("sap.bugReport.", ""),
+            mode: "confirm",
+            error:
+              "Auth failed Bearer secret.jwt.token password=sap-secret https://dev:topsecret@sap.local/sap",
+            credentials: { user: "DEV", password: "raw-password" },
+          });
+        }
+      },
+    );
+
+    expect(events).toHaveLength(3);
+    expect(events.map(([topic]) => topic)).toEqual(bugReportTopics);
+    for (const [topic, payload] of events) {
+      expect(payload).toMatchObject({
+        workspaceId: "wt:bug-1",
+        reportId: `rep-${topic}`,
+        mode: "confirm",
+        credentials: "[redacted]",
+      });
+      const serialized = JSON.stringify(payload);
+      expect(serialized).not.toContain("secret.jwt.token");
+      expect(serialized).not.toContain("sap-secret");
+      expect(serialized).not.toContain("topsecret");
+      expect(serialized).not.toContain("raw-password");
+    }
   });
 });

@@ -123,12 +123,16 @@ export type SapAdePushTopic =
   | "sap.agent.changed"
   | "sap.audit.changed"
   | "sap.policy.changed"
+  | "sap.settings.changed"
   | "sap.navigation"
   | "sap.panel.open"
   | "sap.view.opened"
   | "sap.openLocalFile"
   | "sap.status.changed"
-  | "sap.notification";
+  | "sap.notification"
+  | "sap.bugReport.pending"
+  | "sap.bugReport.updated"
+  | "sap.bugReport.submitted";
 
 export type SapAdeWsServerFrame =
   | { readonly type: "ready"; readonly canOperate: boolean; readonly timestamp: number }

@@ -1,3 +1,5 @@
+import type { SapUiTopic } from "@sap-ade/core/ports";
+
 export const SAP_ADE_API_BASE = "/api/sap-ade" as const;
 export const SAP_ADE_HEALTH_PATH = "/api/sap-ade/health" as const;
 export const SAP_ADE_RPC_PREFIX = "/api/sap-ade/rpc/" as const;
@@ -65,22 +67,15 @@ export interface SapAdeHealthResponse {
   };
 }
 
-export type SapAdePushTopic =
-  | "sap.operations.changed"
-  | "sap.operations.progress"
-  | "sap.binding.changed"
-  | "sap.agent.changed"
-  | "sap.audit.changed"
-  | "sap.policy.changed"
-  | "sap.collision.ownershipChanged"
+export type SapAdeAdapterPushTopic =
   | "sap.settings.changed"
-  | "sap.navigation"
   | "sap.view.opened"
   | "sap.openLocalFile"
   | "sap.status.changed"
   | "sap.notification"
-  | "sap.panel.open"
-  | "sap.collision.ownershipChanged";
+  | "sap.panel.open";
+
+export type SapAdePushTopic = SapUiTopic | SapAdeAdapterPushTopic;
 
 export type SapEnvironmentTone = "dev" | "test" | "prd";
 
