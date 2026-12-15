@@ -109,9 +109,7 @@ test(
       await expect(browser.locator('[data-slot="sap-publications-summary"]')).toBeVisible();
 
       expect(sapMock.unhandledRequests).toEqual([]);
-      expect(sapMock.requests.some((entry) => entry.userAgent.includes("Go-http-client"))).toBe(
-        true,
-      );
+      expect(sapMock.requests.some((entry) => entry.userAgent.includes("takt/"))).toBe(true);
     } finally {
       await cleanupSapProfile(sapRpc, {
         id: savedProfileId,

@@ -243,9 +243,7 @@ test(
       expect(nonResizeErrors).toEqual([]);
       await assertNoRawSapJsonTab();
       expect(sapMock.unhandledRequests).toEqual([]);
-      expect(sapMock.requests.some((entry) => entry.userAgent.includes("Go-http-client"))).toBe(
-        true,
-      );
+      expect(sapMock.requests.some((entry) => entry.userAgent.includes("takt/"))).toBe(true);
     } finally {
       await cleanupSapProfile(sapRpc, {
         id: savedProfileId,
