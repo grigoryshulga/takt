@@ -13,7 +13,7 @@ import {
   type SapWebSocketLike,
 } from "./sapApiClient";
 import { writeDiffDocument, type DiffDocumentMetadata } from "./models";
-import type { SapServerEvent } from "./sapRpcTypes";
+import type { SapAdePushTopic, SapServerEvent } from "./sapRpcTypes";
 
 interface FetchCall {
   readonly url: string;
@@ -961,5 +961,49 @@ describe("sapApiClient WebSocket", () => {
     expect(confirmOperationTimeoutMs(3)).toBe(270_000);
     expect(confirmOperationTimeoutMs(5)).toBe(450_000);
     expect(confirmOperationTimeoutMs(10)).toBe(600_000);
+  });
+
+  it("ignores sap.bugReport.* WebSocket frames safely without dropping valid events", async () => {
+    FakeSocket.instances = [];
+    const events: SapServerEvent[] = [];
+    const client = createSapApiClient(connection, {
+      createWebSocket: (url) => new FakeSocket(url),
+    });
+    const unsubscribe = client.subscribeEvents((event) => events.push(event));
+    await flushMicrotasks();
+    const socket = FakeSocket.instances[0]!;
+
+    const ignoredTopics = [
+      "sap.bugReport.pending",
+      "sap.bugReport.updated",
+      "sap.bugReport.submitted",
+    ] as const satisfies readonly SapAdePushTopic[];
+
+    for (const [index, topic] of ignoredTopics.entries()) {
+      socket.emit({
+        type: "event",
+        topic,
+        payload: {
+          workspaceId: "w1",
+          reportId: `rep-${index + 1}`,
+          status: topic.replace("sap.bugReport.", ""),
+          mode: "confirm",
+        },
+        timestamp: 40 + index,
+      });
+    }
+
+    expect(events).toEqual([]);
+
+    socket.emit({
+      type: "event",
+      topic: "sap.status.changed",
+      payload: { workspaceId: "w1", pendingApprovals: 1 },
+      timestamp: 43,
+    });
+    expect(events).toEqual([
+      { topic: "sap.status.changed", workspaceId: "w1", pendingApprovals: 1 },
+    ]);
+    unsubscribe();
   });
 });
