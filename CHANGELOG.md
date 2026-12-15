@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-12-15 (T3 Code 0.1.16)
+
+### Improved
+
+- **Бенчмарк и скилл `sap-data-explorer` (`takt-core!70`, `takt-core!71`, `takt-skills!22`):** добавлен on-demand A/B бенчмарк-раннер для оценки метрик и крупных выборок; уточнены правила скилла `sap-data-explorer` по `suppressWidget`, `materialize` и работе со значениями доменов.
+
+### Fixed
+
+- **MCP Apps и `sap://`-ссылки (`takt!117`, `takt-core!72`):** открытие `sap://`-ссылок через `ui/open-link` в `table_preview`, `transport_status` и `publish_batch`, исправление авто-высоты inline-виджетов и синхронного выхода из полноэкранного режима, а также fallback привязанного профиля при неоднозначных `?env=` ссылках.
+- **CTS-транспорты и `localSource` (`takt-core!73`):** устранение ложного `TRANSPORT_READBACK_MISMATCH` при записи объектов в шапку изменяемого запроса, паритет `dryRun` в `sap_propose_local_changes`, поддержка `localSource` > 24 KiB и корректный код `OPERATION_UNSUPPORTED` для `sap_create_transport_task`.
+- **UI Diff-просмотрщика, сайдбара и CI (`takt!118`, `takt!119`, `takt!120`, `takt!121`, `takt!122`):** удаление дублирующего бейджа транспорта в строках тредов сайдбара, устранение наезда элементов в `SapDiffToolbar` на узких экранах, очистка последнего inline-комментария в `SapDiffCodeView`, синхронизация `SapAdePushTopic` и обновление проверки `User-Agent: takt/` в E2E-сценариях.
+
 ## [1.2.2] - 2026-12-14 (T3 Code 0.1.16)
 
 ### Added
