@@ -194,6 +194,9 @@ export interface DiffGateDecision {
 export interface DiffProvenanceOutcome {
   readonly tone: "success" | "warning" | "danger";
   readonly message: string;
+  readonly createdTransport?: string | undefined;
+  readonly transport?: string | undefined;
+  readonly displayRef?: string | undefined;
 }
 
 export interface DiffProvenanceController {
@@ -1156,9 +1159,18 @@ export function useDiffProvenance({
           if (!mountedRef.current || controller.signal.aborted) return;
           const transition = classifyDecisionState(result.state, action, result.message);
           if (transition.status === "decided") {
+            const outcomeInfo = buildDiffDecisionOutcomeInfo(action, result, transition.message);
             setStatus("decided");
             setDecisionAction(action);
-            setOutcome({ message: transition.message, tone: transition.tone ?? "success" });
+            setOutcome({
+              message: transition.message,
+              tone: transition.tone ?? "success",
+              ...(outcomeInfo.createdTransport
+                ? { createdTransport: outcomeInfo.createdTransport }
+                : {}),
+              ...(outcomeInfo.transport ? { transport: outcomeInfo.transport } : {}),
+              ...(outcomeInfo.displayRef ? { displayRef: outcomeInfo.displayRef } : {}),
+            });
             clearRenderedProof(workspaceId, identity.token);
             if (transition.settled) {
               if (shouldAutoCloseDiffAfterDecision(result.state) && approvalId) {
@@ -1172,7 +1184,7 @@ export function useDiffProvenance({
               }
               await Promise.resolve(onDecisionSettled?.()).catch(() => undefined);
               if (!mountedRef.current || controller.signal.aborted) return;
-              onDecisionOutcome?.(buildDiffDecisionOutcomeInfo(action, result, transition.message));
+              onDecisionOutcome?.(outcomeInfo);
             }
           } else if (transition.status === "stale") {
             if (action === "reject") {

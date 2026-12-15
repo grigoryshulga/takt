@@ -199,6 +199,8 @@ export function buildDiffDecisionActionEvent(input: {
   readonly explicit?: boolean | undefined;
   readonly detail?: string | undefined;
   readonly attachedComments?: readonly SapDiffCommentDraft[] | undefined;
+  readonly syntaxErrors?: readonly string[] | undefined;
+  readonly activationErrors?: readonly string[] | undefined;
 }): SapAgentActionEvent {
   const { approval, status, title, target, environment } = input;
   const diffKind =
@@ -237,6 +239,8 @@ export function buildDiffDecisionActionEvent(input: {
     ...(input.createdTransport?.trim() ? { createdTransport: input.createdTransport.trim() } : {}),
     diffKind,
     ...(input.detail ? { detail: input.detail } : {}),
+    ...(input.syntaxErrors?.length ? { syntaxErrors: input.syntaxErrors } : {}),
+    ...(input.activationErrors?.length ? { activationErrors: input.activationErrors } : {}),
     environment,
     ...(input.explicit ? { explicit: true } : {}),
   };
@@ -563,6 +567,8 @@ function DiffWorkspace({
         readonly createdTransport?: string | undefined;
         readonly transport?: string | undefined;
         readonly displayRef?: string | undefined;
+        readonly syntaxErrors?: readonly string[] | undefined;
+        readonly activationErrors?: readonly string[] | undefined;
       },
     ): SapAgentActionEvent =>
       buildDiffDecisionActionEvent({
@@ -572,12 +578,7 @@ function DiffWorkspace({
         target: primaryTarget,
         environment: diffEnvironment,
         fallbackDisplayRef: effectiveDisplayRef,
-        createdTransport: opts?.createdTransport,
-        transport: opts?.transport,
-        displayRef: opts?.displayRef,
-        explicit: opts?.explicit,
-        detail: opts?.detail,
-        attachedComments: opts?.attachedComments,
+        ...opts,
       }),
     [diffEnvironment, effectiveDisplayRef, parsed.approval, primaryTarget, title],
   );
@@ -610,29 +611,12 @@ function DiffWorkspace({
       if (action !== "approve") return;
       const detailLine = errorCode ? `[${errorCode}] ${errorMessage}` : errorMessage;
       const isSyntax = errorCode?.includes("SYNTAX") || /синтаксис|syntax/i.test(errorMessage);
-      const approval = parsed.approval;
-      const diffKind =
-        approval?.kind === "operation"
-          ? "operation"
-          : approval?.kind === "method"
-            ? "review"
-            : approval?.kind === "source"
-              ? "publish"
-              : undefined;
       void dispatchSapAgentActionViaNav(
         nav,
-        {
-          kind: "batch_confirmed",
-          state: "partial_stopped",
-          proposalId: approval?.id,
-          ...(effectiveDisplayRef ? { displayRef: effectiveDisplayRef } : {}),
-          title,
-          target: primaryTarget,
-          transport: approval?.transport,
-          diffKind,
-          ...(isSyntax ? { syntaxErrors: [detailLine] } : { activationErrors: [detailLine] }),
-          environment: diffEnvironment,
-        },
+        buildDecisionActionEvent(
+          "partial_stopped",
+          isSyntax ? { syntaxErrors: [detailLine] } : { activationErrors: [detailLine] },
+        ),
         useSapStore.getState().agentDeliveryMode,
       );
     },
@@ -1279,7 +1263,13 @@ function DiffWorkspace({
           : "confirmed";
     void dispatchSapAgentActionViaNav(
       nav,
-      buildDecisionActionEvent(status, { explicit: true }),
+      buildDecisionActionEvent(status, {
+        explicit: true,
+        createdTransport:
+          provenance.outcome?.createdTransport ?? effectiveLivePlan?.createdTransport ?? undefined,
+        transport: provenance.outcome?.transport,
+        displayRef: provenance.outcome?.displayRef,
+      }),
       useSapStore.getState().agentDeliveryMode,
     ).then((outcome) => {
       if (outcome.status !== "empty") {

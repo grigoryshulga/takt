@@ -103,20 +103,17 @@ export function formatApprovalChatMessage(input: ApprovalChatMessageInput): stri
   const syntheticTarget = isSyntheticSapTargetType(targetType);
   const isBatch = isBatchApprovalTarget(targetType, cleanTitle);
   const hasValidObjectTarget = Boolean(targetType && targetName && !syntheticTarget);
+  const isBatchOrOperation = input.diffKind === "operation" || isBatch || syntheticTarget;
   const isProposalDiff =
     proposalId.length > 0 &&
-    (input.diffKind === "operation" ||
-      input.diffKind === "review" ||
-      input.diffKind === "publish" ||
-      syntheticTarget);
+    (isBatchOrOperation || input.diffKind === "review" || input.diffKind === "publish");
 
   if (isProposalDiff) {
     const resolvedKind = input.diffKind ?? "operation";
-    const label =
-      resolvedKind === "operation" || isBatch
-        ? displayRef || (isBatch ? "Публикация" : cleanTitle) || "Публикация"
-        : displayRef || cleanTitle || "Публикация";
+    const label = displayRef || (isBatch ? "Публикация" : cleanTitle) || "Публикация";
     parts.push(`[${label}](${formatSapDiffUri(proposalId, resolvedKind)})`);
+  } else if (isBatchOrOperation) {
+    parts.push(displayRef || (isBatch ? "Публикация" : cleanTitle) || "Публикация");
   } else if (hasValidObjectTarget) {
     const normalized = normalizeAbapObjectTarget(targetType, targetName);
     parts.push(
@@ -127,8 +124,9 @@ export function formatApprovalChatMessage(input: ApprovalChatMessageInput): stri
       proposalId ? `[${displayRef}](${formatSapDiffUri(proposalId, input.diffKind)})` : displayRef,
     );
   } else if (cleanTitle) {
-    const label = isBatch ? "Публикация" : cleanTitle;
-    parts.push(proposalId ? `[${label}](${formatSapDiffUri(proposalId, input.diffKind)})` : label);
+    parts.push(
+      proposalId ? `[${cleanTitle}](${formatSapDiffUri(proposalId, input.diffKind)})` : cleanTitle,
+    );
   } else if (proposalId) {
     parts.push(`[Публикация](${formatSapDiffUri(proposalId, input.diffKind)})`);
   }

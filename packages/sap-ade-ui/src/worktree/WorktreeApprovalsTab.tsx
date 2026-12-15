@@ -1,7 +1,11 @@
 // oxlint-disable effecttsgo/global-timers -- SAP ADE UI owns debounce and polling timers in the browser renderer, outside the Effect runtime.
 import { CheckIcon, MessageSquareShareIcon, RefreshCwIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { formatApprovalChatMessage, type ApprovalChatStatus } from "../core/chatBridge";
+import {
+  formatApprovalChatMessage,
+  normalizeSapTransportCode,
+  type ApprovalChatStatus,
+} from "../core/chatBridge";
 import {
   dispatchSapAgentActionViaNav,
   normalizeSapLandscapeEnv,
@@ -1061,98 +1065,68 @@ export function WorktreeApprovalsTab({
           await data.refreshTransports();
         }
         await load();
-        if (result.state === "confirmed") {
+        if (result.state === "confirmed" || result.state === "partial_stopped") {
+          const isPartial = result.state === "partial_stopped";
           const summary = proposalSummary(plan);
-          const createdTransport = result.createdTransport ?? plan.createdTransport ?? undefined;
+          const createdTransport =
+            normalizeSapTransportCode(result.createdTransport) ||
+            normalizeSapTransportCode(plan.createdTransport) ||
+            undefined;
           const transport =
-            createdTransport ??
-            batchTransport(result) ??
-            (operationTransport(result) || batchTransport(plan) || operationTransport(plan));
+            createdTransport ||
+            normalizeSapTransportCode(batchTransport(result)) ||
+            normalizeSapTransportCode(operationTransport(result)) ||
+            normalizeSapTransportCode(batchTransport(plan)) ||
+            normalizeSapTransportCode(operationTransport(plan)) ||
+            undefined;
           const displayRef = result.displayRef ?? plan.displayRef;
           const target = operationTarget(plan);
+          const validTarget = target.type && target.name ? target : undefined;
           const title =
             summary.title ??
-            (result.kind === "batch"
+            (!isPartial && result.kind === "batch"
               ? `Пакетная загрузка (${plan.steps?.length ?? 0})`
               : plan.name);
           const environment = normalizeSapLandscapeEnv(workspace.profile);
+          const stopDetail = isPartial
+            ? createdTransport
+              ? `Загрузка остановлена перед ошибкой. Запрос ${createdTransport} уже создан.`
+              : "Загрузка остановлена перед ошибкой."
+            : undefined;
           const actionEvent: SapAgentActionEvent = {
             kind: "batch_confirmed",
-            state: "confirmed",
+            state: isPartial ? "partial_stopped" : "confirmed",
             proposalId: plan.id,
             ...(displayRef ? { displayRef } : {}),
             title,
-            target: target.type && target.name ? target : undefined,
+            target: validTarget,
             transport,
             createdTransport,
             diffKind: "operation",
+            ...(stopDetail ? { detail: stopDetail } : {}),
             environment,
           };
           pushReceipt({
-            id: plan.id,
-            status: "confirmed",
+            id: isPartial ? `partial:${plan.id}` : plan.id,
+            status: isPartial ? "partial_stopped" : "confirmed",
             title,
             ...(transport ? { detail: transport } : {}),
             chatMessage: formatApprovalChatMessage({
-              status: "confirmed",
+              status: isPartial ? "partial_stopped" : "confirmed",
               displayRef,
               title,
-              target: target.type && target.name ? target : undefined,
+              target: validTarget,
               transport,
               createdTransport,
               proposalId: plan.id,
               diffKind: "operation",
+              ...(stopDetail ? { detail: stopDetail } : {}),
             }),
             actionEvent,
           });
-          return undefined;
-        }
-        if (result.state === "partial_stopped") {
-          const summary = proposalSummary(plan);
-          const createdTransport = result.createdTransport ?? plan.createdTransport ?? undefined;
-          const transport =
-            createdTransport ??
-            batchTransport(result) ??
-            (operationTransport(result) || batchTransport(plan) || operationTransport(plan));
-          const displayRef = result.displayRef ?? plan.displayRef;
-          const target = operationTarget(plan);
-          const title = summary.title ?? plan.name;
-          const environment = normalizeSapLandscapeEnv(workspace.profile);
-          const stopDetail = createdTransport
-            ? `Загрузка остановлена перед ошибкой. Запрос ${createdTransport} уже создан.`
-            : "Загрузка остановлена перед ошибкой.";
-          pushReceipt({
-            id: `partial:${plan.id}`,
-            status: "partial_stopped",
-            title,
-            ...(transport ? { detail: transport } : {}),
-            chatMessage: formatApprovalChatMessage({
-              status: "partial_stopped",
-              displayRef,
-              title,
-              target: target.type && target.name ? target : undefined,
-              transport,
-              createdTransport,
-              proposalId: plan.id,
-              diffKind: "operation",
-              detail: stopDetail,
-            }),
-            actionEvent: {
-              kind: "batch_confirmed",
-              state: "partial_stopped",
-              proposalId: plan.id,
-              ...(displayRef ? { displayRef } : {}),
-              title,
-              target: target.type && target.name ? target : undefined,
-              transport,
-              createdTransport,
-              diffKind: "operation",
-              detail: stopDetail,
-              environment,
-            },
-          });
-          return result.createdTransport
-            ? `Загрузка остановлена перед ошибкой. Запрос ${result.createdTransport} уже создан. Повторите с упавшего шага.`
+          if (!isPartial) return undefined;
+          return createdTransport
+            ? `Загрузка остановлена перед ошибкой. Запрос ${createdTransport} уже создан. Повторите с упавшего шага.`
             : "Загрузка остановлена перед ошибкой. Повторите с упавшего шага.";
         }
         if (result.state === "unknown" || result.state === "submitted") {
@@ -1693,18 +1667,22 @@ export function WorktreeApprovalsTab({
           );
           const title = review?.title?.trim() || "Изменение метода";
           const displayRef = review?.displayRef;
+          const transport =
+            normalizeSapTransportCode(result.transport) ||
+            normalizeSapTransportCode(review?.transport) ||
+            undefined;
           const environment = normalizeSapLandscapeEnv(workspace.profile);
           pushReceipt({
             id,
             status: "confirmed",
             title,
-            ...(review?.transport ? { detail: review.transport } : {}),
+            ...(transport ? { detail: transport } : {}),
             chatMessage: formatApprovalChatMessage({
               status: "confirmed",
               displayRef,
               title,
               target: review?.target,
-              transport: review?.transport,
+              transport,
               proposalId: id,
               diffKind: "review",
             }),
@@ -1715,7 +1693,7 @@ export function WorktreeApprovalsTab({
               ...(displayRef ? { displayRef } : {}),
               title,
               target: review?.target,
-              transport: review?.transport,
+              transport,
               diffKind: "review",
               environment,
             },

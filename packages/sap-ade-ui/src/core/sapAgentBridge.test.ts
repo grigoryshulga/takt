@@ -385,6 +385,19 @@ describe("sapAgentBridge (Zero Human Proxying bus)", () => {
     expect(reviewWithoutProposal).toBe(
       "[DEV] Подтверждено в SAP: [CLAS ZCL_DEMO_SERVICE](sap://object/CLAS/ZCL_DEMO_SERVICE)",
     );
+
+    const operationWithoutProposal = formatSapAgentActionMessage({
+      kind: "batch_confirmed",
+      state: "confirmed",
+      target: { type: "CLAS", name: "ZCL_DEMO_SERVICE" },
+      transport: "DEVK900123",
+      diffKind: "operation",
+      environment: "DEV",
+    });
+    expect(operationWithoutProposal).toBe(
+      "[DEV] Подтверждено в SAP: Публикация · запрос [DEVK900123](sap://transport/DEVK900123)",
+    );
+    expect(operationWithoutProposal).not.toContain("ZCL_DEMO_SERVICE");
   });
 
   it("handles worktree_collision_ownership structured formatting, sanitization fallback, and 60s deduplication", () => {
