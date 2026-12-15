@@ -6,7 +6,9 @@ import {
   SAP_TRANSPORT_TRACKER_HOST,
   SAP_TRANSPORT_TRACKER_KIND,
   appendSapTransportProjectBindings,
+  isSapTransportRequestKey,
   parseSapTransportIssueUrl,
+  parseSapTransportKey,
   registerActiveSapTransportTrackerBridge,
   sapTransportIssueUrl,
   type SapTransportCreateInput,
@@ -1125,6 +1127,90 @@ describe("SapTransportIssueTracker", () => {
         expect(issue.body).toContain(
           "| `CLAS` | `ZCL_DEMO_ORDER` | `D01K900101` | - | [Открыть](sap://object/CLAS/ZCL_DEMO_ORDER) |",
         );
+      }),
+  );
+
+  it("strictly parses and validates SAP CTS transport keys and sap://transport URLs", () => {
+    expect(parseSapTransportKey("DEVK900123")).toBe("DEVK900123");
+    expect(parseSapTransportKey("devk900123")).toBe("DEVK900123");
+    expect(parseSapTransportKey("  DEVK900123  ")).toBe("DEVK900123");
+    expect(parseSapTransportKey("sap://transport/DEVK900123")).toBe("DEVK900123");
+    expect(parseSapTransportKey("sap://transport/devk900123")).toBe("DEVK900123");
+    expect(parseSapTransportKey("SAP://TRANSPORT/DEVK900123/")).toBe("DEVK900123");
+    expect(isSapTransportRequestKey("DEVK900123")).toBe(true);
+    expect(isSapTransportRequestKey("sap://transport/devk900123")).toBe(true);
+
+    for (const rejected of [
+      "",
+      "   ",
+      "DEMO-1496",
+      "#74",
+      "74",
+      "$TMP",
+      "$NEW_TRANSPORT",
+      "sap://transport/DEMO-1496",
+      "sap://transport/DEVK900123/extra",
+      "sap://transport/DEVK900123?scope=dev_100",
+      "sap://transport/DEVK900123#top",
+      "sap://transport/%ZZ",
+      "sap://object/CLAS/ZCL_DEMO",
+    ]) {
+      expect(parseSapTransportKey(rejected)).toBeNull();
+      expect(isSapTransportRequestKey(rejected)).toBe(false);
+    }
+  });
+
+  it.effect(
+    "rejects non-CTS keys in getIssue without calling bridge.getTransport and normalizes sap://transport keys",
+    () =>
+      Effect.gen(function* () {
+        const receivedKeys: Array<string> = [];
+        registerActiveSapTransportTrackerBridge(
+          makeFakeBridge({
+            getTransport: async (input) => {
+              receivedKeys.push(input.key);
+              return {
+                ...SAMPLE_DETAIL,
+                key: input.key,
+              };
+            },
+          }),
+        );
+        const api = yield* make;
+
+        for (const invalidKey of [
+          "DEMO-1496",
+          "#74",
+          "74",
+          "$TMP",
+          "$NEW_TRANSPORT",
+          "sap://transport/DEMO-1496",
+          "sap://transport/DEVK900123/extra",
+        ]) {
+          const err = yield* Effect.flip(
+            api.getIssue({
+              cwd: "/repo",
+              host: SAP_TRANSPORT_TRACKER_HOST,
+              scope: "dev_100",
+              key: invalidKey,
+            }),
+          );
+          expect(err).toMatchObject({
+            tracker: SAP_TRANSPORT_TRACKER_KIND,
+            operation: "getIssue",
+            reason: "not-found",
+          });
+        }
+        expect(receivedKeys).toEqual([]);
+
+        const resolved = yield* api.getIssue({
+          cwd: "/repo",
+          host: SAP_TRANSPORT_TRACKER_HOST,
+          scope: "dev_100",
+          key: "sap://transport/devk900123",
+        });
+        expect(resolved.key).toBe("DEVK900123");
+        expect(receivedKeys).toEqual(["DEVK900123"]);
       }),
   );
 });

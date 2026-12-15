@@ -60,7 +60,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
-import { appendSapTransportProjectBindings } from "@t3tools/issue-tracker-sap-transport/server/bridge";
+import { appendSapTransportProjectBindings, wrapIssueService } from "./sapIssueCoexistence.ts";
 
 const DEFAULT_LIST_LIMIT = 50;
 const SCOPE_CONCURRENCY = 4;
@@ -1060,4 +1060,4 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(IssueService, make);
+export const layer = Layer.effect(IssueService, make.pipe(Effect.flatMap(wrapIssueService)));
