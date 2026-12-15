@@ -210,6 +210,30 @@ export function normalizeSapTransportScope(scope: string): string {
   return scope.trim().toLowerCase();
 }
 
+export const SAP_TRKORR_RE = /^[A-Z0-9]{3}K[0-9A-Z]{6}$/;
+const SAP_TRANSPORT_URI_RE = /^sap:\/\/transport\/([^/?#]+)\/?$/iu;
+
+export function parseSapTransportKey(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  if (/^sap:\/\//iu.test(trimmed)) {
+    const match = SAP_TRANSPORT_URI_RE.exec(trimmed);
+    if (match === null) return null;
+    try {
+      const decoded = decodeURIComponent(match[1]!).toUpperCase();
+      return SAP_TRKORR_RE.test(decoded) ? decoded : null;
+    } catch {
+      return null;
+    }
+  }
+  const normalized = trimmed.toUpperCase();
+  return SAP_TRKORR_RE.test(normalized) ? normalized : null;
+}
+
+export function isSapTransportRequestKey(raw: string): boolean {
+  return parseSapTransportKey(raw) !== null;
+}
+
 export function normalizeSapTransportKey(key: string): string {
   return key.trim().toUpperCase();
 }

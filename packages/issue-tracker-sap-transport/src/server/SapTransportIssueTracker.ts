@@ -24,6 +24,7 @@ import {
   normalizeSapTransportKey,
   normalizeSapTransportScope,
   parseSapTransportIssueUrl,
+  parseSapTransportKey,
   sapTransportIssueUrl,
   type SapTransportDetail,
   type SapTransportImportHistory,
@@ -661,13 +662,17 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi> = Effect.sync(() => 
     }),
 
     getIssue: Effect.fn("SapTransportIssueTracker.getIssue")(function* (input) {
+      const key = parseSapTransportKey(input.key);
+      if (key === null) {
+        return yield* fail(
+          "getIssue",
+          "not-found",
+          "Укажите корректный номер транспортного запроса SAP (например, DEVK900123).",
+        );
+      }
       const bridge = yield* requireBridge("getIssue");
       yield* requireConfiguredScopes(bridge, "getIssue");
       const scope = normalizeSapTransportScope(input.scope);
-      const key = normalizeSapTransportKey(input.key);
-      if (key.length === 0) {
-        return yield* fail("getIssue", "not-found", "Не указан номер транспортного запроса.");
-      }
       const detail = yield* Effect.tryPromise({
         try: () => bridge.getTransport({ scope, key }),
         catch: (error) => toTrackerError("getIssue", error),
