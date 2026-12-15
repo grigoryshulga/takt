@@ -341,6 +341,7 @@ function parseServerEvent(frame: SapAdeWsServerFrame): SapServerEvent | null {
       const ownerThreadId = asString(payload.ownerThreadId);
       const ownerWorktreePath = asString(payload.ownerWorktreePath);
       const ownerBatchId = asString(payload.ownerBatchId);
+      const ownerDisplayRef = asString(payload.ownerDisplayRef);
       const ownerBranch = asString(payload.ownerBranch);
       const ownerName = asString(payload.ownerName);
       return {
@@ -359,6 +360,7 @@ function parseServerEvent(frame: SapAdeWsServerFrame): SapServerEvent | null {
         ...(ownerThreadId ? { ownerThreadId } : {}),
         ...(ownerWorktreePath ? { ownerWorktreePath } : {}),
         ...(ownerBatchId ? { ownerBatchId } : {}),
+        ...(ownerDisplayRef ? { ownerDisplayRef } : {}),
         ...(ownerBranch ? { ownerBranch } : {}),
         ...(ownerName ? { ownerName } : {}),
       };

@@ -53,9 +53,11 @@ export type ApprovalChatStatus =
 
 export interface ApprovalChatMessageInput {
   readonly status: ApprovalChatStatus;
+  readonly displayRef?: string | undefined;
   readonly title?: string | undefined;
   readonly target?: { readonly type: string; readonly name: string } | null | undefined;
   readonly transport?: string | null | undefined;
+  readonly createdTransport?: string | null | undefined;
   readonly proposalId?: string | undefined;
   readonly diffKind?: "review" | "operation" | "publish" | "object" | undefined;
   readonly detail?: string | undefined;
@@ -69,38 +71,76 @@ const statusPrefix: Readonly<Record<ApprovalChatStatus, string>> = {
   reconciled: "Сверка с SAP и CTS завершена",
 };
 
-function primaryTransportCode(value: string | null | undefined): string {
+const SYNTHETIC_SAP_TARGET_TYPES = new Set(["BATCH", "OPERATION", "PUBLISH", "TRKORR"]);
+
+export function isSyntheticSapTargetType(value: string | null | undefined): boolean {
+  const normalized = (value ?? "").trim().toUpperCase();
+  return normalized.length > 0 && SYNTHETIC_SAP_TARGET_TYPES.has(normalized);
+}
+
+/** Extracts a real SAP transport code; strips $TMP, $NEW_TRANSPORT, and any $-prefixed sentinel. */
+export function normalizeSapTransportCode(value: string | null | undefined): string {
   const code = (value ?? "").trim().split(/\s+/)[0] ?? "";
-  if (!code || code === "$TMP") return "";
+  if (!code || code.startsWith("$")) return "";
   return code.toUpperCase();
+}
+
+function isBatchApprovalTarget(
+  targetType: string | undefined,
+  cleanTitle: string | undefined,
+): boolean {
+  if (targetType?.trim().toUpperCase() === "BATCH") return true;
+  return Boolean(cleanTitle && /^пакетная\s+загрузка\b/iu.test(cleanTitle));
 }
 
 export function formatApprovalChatMessage(input: ApprovalChatMessageInput): string {
   const parts: string[] = [];
-  const targetType = input.target?.type?.trim();
-  const targetName = input.target?.name?.trim();
-  if (targetType && targetName) {
+  const displayRef = input.displayRef?.trim() || "";
+  const cleanTitle = input.title?.trim() || "";
+  const proposalId = input.proposalId?.trim() || "";
+  const targetType = input.target?.type?.trim() || "";
+  const targetName = input.target?.name?.trim() || "";
+  const syntheticTarget = isSyntheticSapTargetType(targetType);
+  const isBatch = isBatchApprovalTarget(targetType, cleanTitle);
+  const hasValidObjectTarget = Boolean(targetType && targetName && !syntheticTarget);
+  const isProposalDiff =
+    proposalId.length > 0 &&
+    (input.diffKind === "operation" ||
+      input.diffKind === "review" ||
+      input.diffKind === "publish" ||
+      syntheticTarget);
+
+  if (isProposalDiff) {
+    const resolvedKind = input.diffKind ?? "operation";
+    const label =
+      resolvedKind === "operation" || isBatch
+        ? displayRef || (isBatch ? "Публикация" : cleanTitle) || "Публикация"
+        : displayRef || cleanTitle || "Публикация";
+    parts.push(`[${label}](${formatSapDiffUri(proposalId, resolvedKind)})`);
+  } else if (hasValidObjectTarget) {
     const normalized = normalizeAbapObjectTarget(targetType, targetName);
     parts.push(
       `[${normalized.type} ${normalized.name}](${formatSapObjectUri(normalized.type, normalized.name)})`,
     );
-  } else if (input.title?.trim()) {
-    const cleanTitle = input.title.trim();
-    if (input.proposalId?.trim()) {
-      parts.push(`[${cleanTitle}](${formatSapDiffUri(input.proposalId, input.diffKind)})`);
-    } else {
-      parts.push(cleanTitle);
-    }
-  } else if (input.proposalId?.trim()) {
-    parts.push(`[Diff SAP](${formatSapDiffUri(input.proposalId, input.diffKind)})`);
+  } else if (displayRef) {
+    parts.push(
+      proposalId ? `[${displayRef}](${formatSapDiffUri(proposalId, input.diffKind)})` : displayRef,
+    );
+  } else if (cleanTitle) {
+    const label = isBatch ? "Публикация" : cleanTitle;
+    parts.push(proposalId ? `[${label}](${formatSapDiffUri(proposalId, input.diffKind)})` : label);
+  } else if (proposalId) {
+    parts.push(`[Публикация](${formatSapDiffUri(proposalId, input.diffKind)})`);
   }
 
-  const trkorr = primaryTransportCode(input.transport);
+  const trkorr =
+    normalizeSapTransportCode(input.createdTransport) || normalizeSapTransportCode(input.transport);
   if (trkorr) {
     parts.push(`запрос [${trkorr}](${formatSapTransportUri(trkorr)})`);
   }
-  if (input.detail?.trim() && input.detail.trim() !== trkorr) {
-    parts.push(input.detail.trim());
+  const detail = input.detail?.trim() || "";
+  if (detail && detail !== trkorr && !detail.startsWith("$")) {
+    parts.push(detail);
   }
   if (input.status === "partial_stopped") {
     parts.push("[Публикация](sap://worktree/approvals)");
@@ -127,7 +167,7 @@ export function formatReconciliationChatMessage(
   if (summary.targetLabel) {
     const [rawType, ...rest] = summary.targetLabel.trim().split(/\s+/);
     const rawName = rest.join(" ");
-    if (rawType && rawName) {
+    if (rawType && rawName && !isSyntheticSapTargetType(rawType)) {
       const normalized = normalizeAbapObjectTarget(rawType, rawName);
       headerParts.push(
         `[${normalized.type} ${normalized.name}](${formatSapObjectUri(normalized.type, normalized.name)})`,
@@ -138,7 +178,7 @@ export function formatReconciliationChatMessage(
   } else {
     headerParts.push(summary.operationTitle);
   }
-  const trkorr = primaryTransportCode(summary.transportLabel);
+  const trkorr = normalizeSapTransportCode(summary.transportLabel);
   if (trkorr) {
     headerParts.push(`· запрос [${trkorr}](${formatSapTransportUri(trkorr)})`);
   }

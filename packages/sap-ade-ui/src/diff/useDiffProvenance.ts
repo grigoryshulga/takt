@@ -5,6 +5,7 @@ import {
   type FileDiffMetadata,
 } from "@pierre/diffs";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { SapDiffDecisionResult } from "../core/sapRpcTypes";
 import { confirmOperationTimeoutMs, SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import {
   isAgentTerminalProposal,
@@ -845,19 +846,40 @@ export function createDiffLifecycleController(): DiffLifecycleController {
   };
 }
 
+export interface DiffDecisionOutcomeInfo {
+  readonly action: "approve" | "reject";
+  readonly state: string;
+  readonly message: string;
+  readonly createdTransport?: string | undefined;
+  readonly transport?: string | undefined;
+  readonly displayRef?: string | undefined;
+}
+
+export function buildDiffDecisionOutcomeInfo(
+  action: "approve" | "reject",
+  result: SapDiffDecisionResult,
+  message: string,
+): DiffDecisionOutcomeInfo {
+  const createdTransport = result.createdTransport?.trim() || undefined;
+  const transport = result.transport?.trim() || undefined;
+  const displayRef = result.displayRef?.trim() || undefined;
+  return {
+    action,
+    state: result.state,
+    message,
+    ...(createdTransport ? { createdTransport } : {}),
+    ...(transport ? { transport } : {}),
+    ...(displayRef ? { displayRef } : {}),
+  };
+}
+
 export interface UseDiffProvenanceOptions {
   readonly workspaceId: string;
   readonly client: SapApiClient;
   readonly parsed: ParsedDiffPayload;
   readonly nav: { openLocalFile(relativePath: string, line?: number | undefined): void };
   readonly onDecisionSettled?: (() => void | Promise<void>) | undefined;
-  readonly onDecisionOutcome?:
-    | ((info: {
-        readonly action: "approve" | "reject";
-        readonly state: string;
-        readonly message: string;
-      }) => void)
-    | undefined;
+  readonly onDecisionOutcome?: ((info: DiffDecisionOutcomeInfo) => void) | undefined;
   readonly onDecisionError?:
     | ((info: {
         readonly action: "approve" | "reject";
@@ -1150,11 +1172,7 @@ export function useDiffProvenance({
               }
               await Promise.resolve(onDecisionSettled?.()).catch(() => undefined);
               if (!mountedRef.current || controller.signal.aborted) return;
-              onDecisionOutcome?.({
-                action,
-                state: result.state,
-                message: transition.message,
-              });
+              onDecisionOutcome?.(buildDiffDecisionOutcomeInfo(action, result, transition.message));
             }
           } else if (transition.status === "stale") {
             if (action === "reject") {

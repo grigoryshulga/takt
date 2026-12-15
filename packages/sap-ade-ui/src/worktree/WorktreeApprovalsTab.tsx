@@ -1063,9 +1063,12 @@ export function WorktreeApprovalsTab({
         await load();
         if (result.state === "confirmed") {
           const summary = proposalSummary(plan);
+          const createdTransport = result.createdTransport ?? plan.createdTransport ?? undefined;
           const transport =
+            createdTransport ??
             batchTransport(result) ??
             (operationTransport(result) || batchTransport(plan) || operationTransport(plan));
+          const displayRef = result.displayRef ?? plan.displayRef;
           const target = operationTarget(plan);
           const title =
             summary.title ??
@@ -1077,10 +1080,11 @@ export function WorktreeApprovalsTab({
             kind: "batch_confirmed",
             state: "confirmed",
             proposalId: plan.id,
+            ...(displayRef ? { displayRef } : {}),
             title,
             target: target.type && target.name ? target : undefined,
             transport,
-            createdTransport: result.createdTransport,
+            createdTransport,
             diffKind: "operation",
             environment,
           };
@@ -1091,9 +1095,11 @@ export function WorktreeApprovalsTab({
             ...(transport ? { detail: transport } : {}),
             chatMessage: formatApprovalChatMessage({
               status: "confirmed",
+              displayRef,
               title,
               target: target.type && target.name ? target : undefined,
               transport,
+              createdTransport,
               proposalId: plan.id,
               diffKind: "operation",
             }),
@@ -1103,15 +1109,17 @@ export function WorktreeApprovalsTab({
         }
         if (result.state === "partial_stopped") {
           const summary = proposalSummary(plan);
+          const createdTransport = result.createdTransport ?? plan.createdTransport ?? undefined;
           const transport =
-            result.createdTransport ??
+            createdTransport ??
             batchTransport(result) ??
             (operationTransport(result) || batchTransport(plan) || operationTransport(plan));
+          const displayRef = result.displayRef ?? plan.displayRef;
           const target = operationTarget(plan);
           const title = summary.title ?? plan.name;
           const environment = normalizeSapLandscapeEnv(workspace.profile);
-          const stopDetail = result.createdTransport
-            ? `Загрузка остановлена перед ошибкой. Запрос ${result.createdTransport} уже создан.`
+          const stopDetail = createdTransport
+            ? `Загрузка остановлена перед ошибкой. Запрос ${createdTransport} уже создан.`
             : "Загрузка остановлена перед ошибкой.";
           pushReceipt({
             id: `partial:${plan.id}`,
@@ -1120,9 +1128,11 @@ export function WorktreeApprovalsTab({
             ...(transport ? { detail: transport } : {}),
             chatMessage: formatApprovalChatMessage({
               status: "partial_stopped",
+              displayRef,
               title,
               target: target.type && target.name ? target : undefined,
               transport,
+              createdTransport,
               proposalId: plan.id,
               diffKind: "operation",
               detail: stopDetail,
@@ -1131,10 +1141,11 @@ export function WorktreeApprovalsTab({
               kind: "batch_confirmed",
               state: "partial_stopped",
               proposalId: plan.id,
+              ...(displayRef ? { displayRef } : {}),
               title,
               target: target.type && target.name ? target : undefined,
               transport,
-              createdTransport: result.createdTransport,
+              createdTransport,
               diffKind: "operation",
               detail: stopDetail,
               environment,
@@ -1201,6 +1212,7 @@ export function WorktreeApprovalsTab({
         ...(transport ? { detail: transport } : {}),
         chatMessage: formatApprovalChatMessage({
           status: "rejected",
+          displayRef: plan.displayRef,
           title,
           target: target.type && target.name ? target : undefined,
           transport,
@@ -1210,6 +1222,7 @@ export function WorktreeApprovalsTab({
         actionEvent: {
           kind: "batch_rejected",
           proposalId: plan.id,
+          ...(plan.displayRef ? { displayRef: plan.displayRef } : {}),
           title,
           target: target.type && target.name ? target : undefined,
           transport,
@@ -1429,6 +1442,7 @@ export function WorktreeApprovalsTab({
             : "Предложение агента";
       const target = matched?.kind === "review" ? matched.target : undefined;
       const transport = matched?.kind === "review" ? matched.transport : undefined;
+      const displayRef = matched?.kind === "review" ? matched.displayRef : undefined;
       const environment = normalizeSapLandscapeEnv(workspace.profile);
       pushReceipt({
         id: `dismiss:${id}`,
@@ -1437,6 +1451,7 @@ export function WorktreeApprovalsTab({
         ...(transport ? { detail: transport } : {}),
         chatMessage: formatApprovalChatMessage({
           status: "rejected",
+          displayRef,
           title,
           target,
           transport,
@@ -1446,6 +1461,7 @@ export function WorktreeApprovalsTab({
         actionEvent: {
           kind: "batch_rejected",
           proposalId: kind === "review" ? id : undefined,
+          ...(displayRef ? { displayRef } : {}),
           title,
           target,
           transport,
@@ -1676,6 +1692,7 @@ export function WorktreeApprovalsTab({
             (request): request is AgentReview => request.id === id && request.kind === "review",
           );
           const title = review?.title?.trim() || "Изменение метода";
+          const displayRef = review?.displayRef;
           const environment = normalizeSapLandscapeEnv(workspace.profile);
           pushReceipt({
             id,
@@ -1684,6 +1701,7 @@ export function WorktreeApprovalsTab({
             ...(review?.transport ? { detail: review.transport } : {}),
             chatMessage: formatApprovalChatMessage({
               status: "confirmed",
+              displayRef,
               title,
               target: review?.target,
               transport: review?.transport,
@@ -1694,6 +1712,7 @@ export function WorktreeApprovalsTab({
               kind: "batch_confirmed",
               state: "confirmed",
               proposalId: id,
+              ...(displayRef ? { displayRef } : {}),
               title,
               target: review?.target,
               transport: review?.transport,
