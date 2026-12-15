@@ -3778,26 +3778,11 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         </div>,
       );
 
-      const ddicStepsTrigger = await vi.waitFor(() => {
-        expect(screen.container.textContent).toContain("DDIC + Интерфейс задачи");
-        const triggers = Array.from(
-          screen.container.querySelectorAll<HTMLButtonElement>(
-            '[data-slot="sap-batch-steps-trigger"]',
-          ),
-        );
-        const match = triggers.find((el) => el.textContent?.includes("Шаги (2)"));
-        expect(match).toBeDefined();
-        expect(match?.getAttribute("aria-expanded")).toBe("false");
-        expect(screen.container.querySelector('[data-slot="sap-batch-step-card"]')).toBeNull();
-        return match!;
-      });
-
-      await userEvent.click(ddicStepsTrigger);
-
       await vi.waitFor(() => {
-        expect(ddicStepsTrigger.getAttribute("aria-expanded")).toBe("true");
-        expect(screen.container.textContent).toContain("Отложенная проверка");
-        expect(screen.container.textContent).toContain("STRUCTURE:ZTASK_DOCUMENT_ITEM_S");
+        expect(screen.container.textContent).toContain("DDIC + Интерфейс задачи");
+        expect(screen.container.querySelector('[data-slot="sap-batch-steps-trigger"]')).toBeNull();
+        expect(screen.container.querySelector('[data-slot="sap-batch-step-card"]')).toBeNull();
+        expect(screen.container.querySelector('ol[aria-label="Шаги пакета"]')).toBeNull();
       });
 
       // Verify legacy "Авто-сообщать агенту в чат" footer checkbox was removed (moved to #47 workflow settings)

@@ -593,35 +593,10 @@ describe("batch partial_stopped recovery", () => {
       "Ждёт TRKORR",
     );
 
-    const collapsedHtml = renderToStaticMarkup(
-      <BatchApprovalCard
-        busy={false}
-        checked={false}
-        inspection={null}
-        onCheckedChange={() => {}}
-        onCloseBatch={() => {}}
-        onConfirm={() => {}}
-        onDiff={() => {}}
-        onInspect={() => {}}
-        onOpenTransport={() => {}}
-        onPrepareRemaining={() => {}}
-        onResolve={() => {}}
-        onStartReject={() => {}}
-        plan={comprehensivePlan}
-        profile={devProfile}
-        proof={null}
-      />,
-    );
-    expect(collapsedHtml).toContain('data-slot="sap-batch-steps-trigger"');
-    expect(collapsedHtml).toContain('aria-expanded="false"');
-    expect(collapsedHtml).toContain("Шаги (5)");
-    expect(collapsedHtml).not.toContain('data-slot="sap-batch-deferred-steps"');
-
     const html = renderToStaticMarkup(
       <BatchApprovalCard
         busy={false}
         checked={false}
-        initialStepsExpanded
         inspection={null}
         onCheckedChange={() => {}}
         onCloseBatch={() => {}}
@@ -642,15 +617,15 @@ describe("batch partial_stopped recovery", () => {
     expect(html).toContain("Шаг 1: Запрос (+ задача)");
     expect(html).toContain("Пакеты / DDIC");
     expect(html).toContain("Классы / части / ФМ");
-    expect(html).toContain('aria-expanded="true"');
-    expect(html).toContain('data-slot="sap-batch-deferred-steps"');
-    expect(html).toContain('data-slot="sap-deferred-syntax-badge"');
-    expect(html).toContain("Отложенная проверка");
-    expect(html).toContain("TABL:ZTEST_ORDER");
-    expect(html).toContain("CLAS:ZCL_ORDER");
     expect(html).toContain("Активация");
     expect(html).not.toContain("$NEW_TRANSPORT");
     expect(html).not.toContain("Состав (");
+    expect(html).not.toContain('data-slot="sap-batch-steps-section"');
+    expect(html).not.toContain('data-slot="sap-batch-steps-trigger"');
+    expect(html).not.toContain('data-slot="sap-batch-deferred-steps"');
+    expect(html).not.toContain('data-slot="sap-batch-step-card"');
+    expect(html).not.toContain('aria-label="Шаги пакета"');
+    expect(html).not.toContain("Шаги (5)");
   });
 
   it("displays created TRKORR and task after step 1 and offers partial resume without recreating transport", () => {
@@ -1218,7 +1193,6 @@ describe("round-2 regressions", () => {
         busy={true}
         checked={false}
         checking={true}
-        initialStepsExpanded={true}
         onCheckedChange={() => {}}
         onCloseBatch={() => {}}
         onConfirm={() => {}}
@@ -3758,7 +3732,7 @@ describe("Publications history and removal of task-close header controls (Issue 
     expect(fallbackHtml).toContain("Текущие правки");
   });
 
-  it("Issue #44: renders architecture diagnostics banner, ordered batch step statuses, CTS header pill, and compact SapRightPanel header", () => {
+  it("Issue #44: renders architecture diagnostics banner, batch pipeline statuses without steps disclosure, CTS header pill, and compact SapRightPanel header", () => {
     const plan44: Plan = {
       id: "batch-44",
       name: "sap_publish_batch",
@@ -3824,35 +3798,10 @@ describe("Publications history and removal of task-close header controls (Issue 
     const arch = extractArchitectureDiagnostics(plan44);
     expect(arch).toMatchObject({ errors: 1, warnings: 1 });
 
-    const collapsedCardHtml = renderToStaticMarkup(
-      <BatchApprovalCard
-        busy={false}
-        checked={false}
-        inspection={null}
-        onCheckedChange={noop}
-        onCloseBatch={noop}
-        onConfirm={noop}
-        onDiff={noop}
-        onInspect={noop}
-        onOpenTransport={noop}
-        onPrepareRemaining={noop}
-        onResolve={noop}
-        onStartReject={noop}
-        plan={plan44}
-        profile={{ system: "DEV", client: "100" }}
-        proof={null}
-      />,
-    );
-    expect(collapsedCardHtml).toContain('data-slot="sap-batch-steps-trigger"');
-    expect(collapsedCardHtml).toContain('aria-expanded="false"');
-    expect(collapsedCardHtml).toContain("Шаги (4)");
-    expect(collapsedCardHtml).not.toContain('data-slot="sap-batch-step-card"');
-
     const cardHtml = renderToStaticMarkup(
       <BatchApprovalCard
         busy={false}
         checked={false}
-        initialStepsExpanded
         inspection={null}
         onCheckedChange={noop}
         onCloseBatch={noop}
@@ -3875,17 +3824,18 @@ describe("Publications history and removal of task-close header controls (Issue 
     expect(cardHtml).toContain("sap-architecture.json");
     expect(cardHtml).toContain("layer-boundary");
     expect(cardHtml).toContain("no-forbidden-call");
-    expect(cardHtml).toContain('data-slot="sap-batch-step-card"');
-    expect(cardHtml).toContain('data-step-status="approved"');
-    expect(cardHtml).toContain('data-step-status="ready"');
-    expect(cardHtml).toContain('data-step-status="deferred_upstream"');
-    expect(cardHtml).toContain('data-step-status="failed"');
-    expect(cardHtml).toContain("Activation error in line 18");
+    expect(cardHtml).toContain('data-slot="sap-batch-pipeline"');
+    expect(cardHtml).toContain('data-stage="transport" data-status="confirmed"');
+    expect(cardHtml).toContain('data-stage="code" data-status="failed"');
+    expect(cardHtml).not.toContain('data-slot="sap-batch-steps-section"');
+    expect(cardHtml).not.toContain('data-slot="sap-batch-steps-trigger"');
+    expect(cardHtml).not.toContain('data-slot="sap-batch-step-card"');
+    expect(cardHtml).not.toContain('aria-label="Шаги пакета"');
+    expect(cardHtml).not.toContain("Шаги (4)");
     expect(cardHtml).toContain("bg-[var(--sap-cta-batch)]");
     expect(cardHtml).toContain("bg-success/8");
     expect(cardHtml).toContain("dark:bg-success/16");
-    expect(cardHtml).toContain("bg-error/8");
-    expect(cardHtml).toContain("dark:bg-error/16");
+    expect(cardHtml).toContain("bg-error-surface");
     expect(cardHtml).not.toContain("bg-success/12");
     expect(cardHtml).not.toContain("border-l-2");
     expect(cardHtml).not.toContain("border-l-3");
