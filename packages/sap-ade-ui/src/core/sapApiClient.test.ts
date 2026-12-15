@@ -313,6 +313,73 @@ describe("sapApiClient HTTP", () => {
     expect((staleError as SapRpcError).deterministicRejection).toBe(false);
   });
 
+  it("treats structured domain errors over HTTP 200 as deterministic and preserves details", async () => {
+    const blockerDetails = {
+      blocker: {
+        kind: "operation_plan",
+        id: "plan-9",
+        workspaceId: "w2",
+        title: "Обновление класса",
+        displayRef: "#9",
+        state: "unknown",
+        diagnostic: "Сбой подтверждения в CTS.",
+        uncertainStepIndex: 0,
+      },
+    };
+    const unresolvedClient = createSapApiClient(connection, {
+      fetch: (async () =>
+        jsonResponse(
+          {
+            ok: false,
+            code: "SAP_OPERATION_UNRESOLVED",
+            error: "Сначала сверьте заявку #9.",
+            details: blockerDetails,
+          },
+          200,
+        )) as typeof fetch,
+    });
+    const unresolvedError = await unresolvedClient
+      .request("sap.agent.prepareReview", { workspaceId: "w1", id: "rev-1" })
+      .catch((cause: unknown) => cause);
+    expect(unresolvedError).toBeInstanceOf(SapRpcError);
+    expect((unresolvedError as SapRpcError).code).toBe("SAP_OPERATION_UNRESOLVED");
+    expect((unresolvedError as SapRpcError).deterministicRejection).toBe(true);
+    expect((unresolvedError as SapRpcError).details).toEqual(blockerDetails);
+
+    for (const code of [
+      "ATC_GATE_BLOCKED",
+      "ENV_POLICY_DENIED",
+      "SAP_AGENT_REVIEW_NOT_FOUND",
+      "LANDSCAPE_WRITE_FORBIDDEN",
+    ]) {
+      const domainClient = createSapApiClient(connection, {
+        fetch: (async () =>
+          jsonResponse({ ok: false, code, error: `Blocked by ${code}` }, 200)) as typeof fetch,
+      });
+      const domainError = await domainClient
+        .request("sap.agent.prepareReview", { workspaceId: "w1", id: "rev-1" })
+        .catch((cause: unknown) => cause);
+      expect(domainError).toBeInstanceOf(SapRpcError);
+      expect((domainError as SapRpcError).deterministicRejection).toBe(true);
+    }
+
+    for (const payload of [
+      { ok: false, code: "SAP_OPERATION_UNRESOLVED", error: "Uncertain", reviewState: "unknown" },
+      { ok: false, code: "ATC_GATE_BLOCKED", error: "Uncertain", uncertain: true },
+      { ok: false, code: "http_error", error: "Gateway error" },
+      { ok: false, code: "auth_unavailable", error: "Auth unavailable" },
+    ]) {
+      const uncertainClient = createSapApiClient(connection, {
+        fetch: (async () => jsonResponse(payload, 200)) as typeof fetch,
+      });
+      const uncertainError = await uncertainClient
+        .request("sap.agent.prepareReview", { workspaceId: "w1", id: "rev-1" })
+        .catch((cause: unknown) => cause);
+      expect(uncertainError).toBeInstanceOf(SapRpcError);
+      expect((uncertainError as SapRpcError).deterministicRejection).toBe(false);
+    }
+  });
+
   it("treats HTTP 408 and non-JSON proxy responses as uncertain", async () => {
     const timeout = createSapApiClient(connection, {
       fetch: (async () =>

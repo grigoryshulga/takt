@@ -57,24 +57,18 @@ export function AgentReviewCard({
       ? review.profile
       : null;
   const showTarget = prd || Boolean(mismatched);
-  const targetLabel = review.target ? `${review.target.type} ${review.target.name}` : "";
   const isSubmitting = submitting || progress?.state === "submitting";
   const isChecking = checking && !isSubmitting;
-  const progressObject = [progress?.objectType, progress?.objectName].filter(Boolean).join(" ");
   const progressOverlay = isSubmitting
     ? {
         title: "Отправляем изменение метода в SAP…",
-        subtitle: progressObject || targetLabel || undefined,
-        monoSubtitle: Boolean(progressObject || targetLabel),
         status: "Сохранение и активация в SAP…",
         percent: progress?.pct,
       }
     : isChecking
       ? {
           title: "Проверка предложения агента...",
-          subtitle: targetLabel
-            ? `Проверка синтаксиса и diff · ${targetLabel}`
-            : "Подготовка diff и проверка в SAP",
+          subtitle: "Подготовка diff и проверка в SAP",
           status: "Проверка синтаксиса и зависимостей...",
           percent: progress?.pct,
         }
@@ -144,7 +138,6 @@ export function AgentReviewCard({
       }
       danger={prd && review.state === "pending"}
       description={review.description || undefined}
-      meta={targetLabel ? [{ label: "Объект", mono: true, value: targetLabel }] : undefined}
       profile={mismatched ?? profile}
       progressOverlay={progressOverlay}
       showTarget={showTarget}

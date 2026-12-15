@@ -57,6 +57,10 @@ import {
   isCrossEnvComparableObjectType,
 } from "./CrossEnvDiffPane";
 import { SapDiffApprovalBar } from "./SapDiffApprovalBar";
+import {
+  defaultNotSubmittedReconcileMessage,
+  isPendingReconcileResult,
+} from "../worktree/worktreeHelpers";
 import { SapDiffBodySection } from "./SapDiffBodySection";
 import { SapDiffCodeView } from "./SapDiffCodeView";
 import { SapDiffFileSidebar } from "./SapDiffFileSidebar";
@@ -149,6 +153,35 @@ function fallbackPlanForDiff(
         }
       : {}),
   };
+}
+
+export function applyMethodReconcileResult(
+  result: {
+    readonly state: string;
+    readonly notSubmitted?: boolean | undefined;
+    readonly canPrepare?: boolean | undefined;
+    readonly diagnostic?: string | null | undefined;
+  },
+  provenance: {
+    readonly errorCode: string | null;
+    readonly markReconciled: (message?: string | undefined) => void;
+    readonly clearUncertain: (message?: string | undefined) => void;
+    readonly recordReconcileDiagnostic: (message: string, code?: string | null | undefined) => void;
+  },
+): void {
+  if (result.state === "confirmed") {
+    provenance.markReconciled(result.diagnostic ?? "Результат подтверждён в SAP и CTS.");
+    return;
+  }
+  if (isPendingReconcileResult(result)) {
+    provenance.clearUncertain(result.diagnostic?.trim() || defaultNotSubmittedReconcileMessage);
+    return;
+  }
+  const code = extractSapErrorCode(undefined, result.diagnostic ?? undefined);
+  provenance.recordReconcileDiagnostic(
+    result.diagnostic ?? "Состояние в SAP ещё не подтверждено.",
+    code ?? provenance.errorCode,
+  );
 }
 
 export function SapDiffPane(props: SapDiffPaneProps) {
@@ -1244,15 +1277,7 @@ function DiffWorkspace({
             name: primaryTarget.name,
           });
         }
-        if (result.state === "confirmed") {
-          provenance.markReconciled(result.diagnostic ?? "Результат подтверждён в SAP и CTS.");
-        } else {
-          const code = extractSapErrorCode(undefined, result.diagnostic ?? undefined);
-          provenance.recordReconcileDiagnostic(
-            result.diagnostic ?? "Состояние в SAP ещё не подтверждено.",
-            code ?? provenance.errorCode,
-          );
-        }
+        applyMethodReconcileResult(result, provenance);
         return;
       }
 

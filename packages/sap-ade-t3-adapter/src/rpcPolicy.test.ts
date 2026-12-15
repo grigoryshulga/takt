@@ -208,6 +208,40 @@ describe("SAP ADE RPC policy", () => {
     expect(policy.isStateful("constructor")).toBe(false);
   });
 
+  it("marks only the 4 mutating review/publish RPCs as static stateful", () => {
+    const policy = createStaticSapAdeRpcPolicy();
+    const expectedStateful = new Set([
+      "sap.agent.submitReview",
+      "sap.publish.submit",
+      "sap.source.submit",
+      "sap.diff.approve",
+    ]);
+
+    const actualStateful = SAP_ADE_RPC_METHODS.filter((method) => policy.isStateful(method));
+    expect(new Set(actualStateful)).toEqual(expectedStateful);
+
+    for (const method of [
+      "sap.agent.prepareReview",
+      "sap.agent.reviewDiff",
+      "sap.agent.reconcileReview",
+      "sap.agent.dismiss",
+      "sap.publish.prepare",
+      "sap.publish.diff",
+      "sap.publish.reconcile",
+      "sap.source.prepare",
+      "sap.source.diff",
+      "sap.source.reconcile",
+      "sap.diff.openSource",
+      "sap.diff.refresh",
+      "sap.diff.rendered",
+      "sap.diff.reject",
+      "sap.diff.readSnapshot",
+    ]) {
+      expect(isStaticStatefulReviewRpc(method)).toBe(false);
+      expect(policy.isStateful(method)).toBe(false);
+    }
+  });
+
   it("resolves custom manifest entries and stateful flags in createDynamicSapAdeRpcPolicy", () => {
     const manifest: readonly SapAdeRpcManifestEntry[] = [
       { method: "sap.context", access: "read-only", stateful: false },
@@ -228,6 +262,15 @@ describe("SAP ADE RPC policy", () => {
 
     expect(policy.classify("sap.custom.mutate")).toBe("operate");
     expect(policy.isStateful("sap.custom.mutate")).toBe(false);
+
+    const legacyManifestPolicy = createDynamicSapAdeRpcPolicy([
+      { method: "sap.agent.reconcileReview", access: "operate", stateful: true },
+      { method: "sap.agent.prepareReview", access: "operate", stateful: true },
+      { method: "sap.agent.submitReview", access: "operate", stateful: true },
+    ]);
+    expect(legacyManifestPolicy.isStateful("sap.agent.reconcileReview")).toBe(false);
+    expect(legacyManifestPolicy.isStateful("sap.agent.prepareReview")).toBe(false);
+    expect(legacyManifestPolicy.isStateful("sap.agent.submitReview")).toBe(true);
 
     expect(policy.methods).toEqual(
       new Set([

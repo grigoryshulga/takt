@@ -61,6 +61,9 @@ rl.on("line", (line) => {
           { method: "sap.diff.refresh", access: "operate", stateful: true },
           { method: "sap.diff.approve", access: "operate", stateful: true },
           { method: "sap.agent.dismiss", access: "operate", stateful: true },
+          { method: "sap.agent.prepareReview", access: "operate", stateful: false },
+          { method: "sap.agent.reconcileReview", access: "operate", stateful: false },
+          { method: "sap.agent.submitReview", access: "operate", stateful: true },
           { method: "sap.test.emitProgress", access: "operate", stateful: false },
         ],
         mcpTools: tools,
@@ -129,6 +132,75 @@ rl.on("line", (line) => {
     }
     if (method === "sap.agent.dismiss") {
       send({ jsonrpc: "2.0", id: msg.id, result: { ok: true, data: { ok: true } } });
+      return;
+    }
+    if (method === "sap.agent.prepareReview") {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          ok: false,
+          code: "SAP_OPERATION_UNRESOLVED",
+          error: "Есть незавершённая заявка #42: сначала выполните сверку.",
+          data: {
+            blocker: {
+              kind: "operation_plan",
+              id: "plan-blocker-42",
+              workspaceId: "ws-other",
+              title: "Обновление класса",
+              displayRef: "#42",
+              state: "unknown",
+              diagnostic: "Запрос не подтверждён в CTS.",
+              uncertainStepIndex: 1,
+            },
+          },
+        },
+      });
+      return;
+    }
+    if (method === "sap.agent.submitReview") {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          ok: true,
+          data: {
+            state: "unknown",
+            diagnostic: "Таймаут активации в DEV: требуется сверка.",
+          },
+        },
+      });
+      return;
+    }
+    if (method === "sap.agent.reconcileReview") {
+      if (rpcParams.id === "rev-unknown") {
+        send({
+          jsonrpc: "2.0",
+          id: msg.id,
+          result: {
+            ok: true,
+            data: {
+              state: "unknown",
+              diagnostic: "Состояние метода в SAP не подтверждено.",
+            },
+          },
+        });
+        return;
+      }
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          ok: true,
+          data: {
+            state: "pending",
+            notSubmitted: true,
+            canPrepare: true,
+            requestId: rpcParams.id,
+            diagnostic: "Изменение не отправлялось в SAP, можно выполнить проверку.",
+          },
+        },
+      });
       return;
     }
     if (method === "sap.test.emitProgress") {
@@ -449,6 +521,82 @@ describe("SAP ADE HTTP layer", () => {
       code: "rpc_error",
       error: "Uncertain SAP state.",
       reviewState: "unknown",
+    });
+  });
+
+  it("forwards structured error details from Go host data on ok:false responses", async () => {
+    const host = makeHost({ authenticated: true, canOperate: true, projectRoot: makeRoot() });
+    const built = makeHandler({ enabled: true, host });
+    await built.ready();
+    const response = await built.handler(
+      rpcRequest("sap.agent.prepareReview", { params: { id: "rev-1" } }),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      ok: false,
+      code: "SAP_OPERATION_UNRESOLVED",
+      error: "Есть незавершённая заявка #42: сначала выполните сверку.",
+      details: {
+        blocker: {
+          kind: "operation_plan",
+          id: "plan-blocker-42",
+          workspaceId: "ws-other",
+          title: "Обновление класса",
+          displayRef: "#42",
+          state: "unknown",
+          diagnostic: "Запрос не подтверждён в CTS.",
+          uncertainStepIndex: 1,
+        },
+      },
+    });
+  });
+
+  it("preserves diagnostic text when a stateful RPC settles in state unknown", async () => {
+    const host = makeHost({ authenticated: true, canOperate: true, projectRoot: makeRoot() });
+    const built = makeHandler({ enabled: true, host });
+    await built.ready();
+    const response = await built.handler(
+      rpcRequest("sap.agent.submitReview", { params: { id: "rev-1" } }),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      ok: false,
+      code: "rpc_error",
+      error: "Таймаут активации в DEV: требуется сверка.",
+      reviewState: "unknown",
+    });
+  });
+
+  it("keeps valid ok:true reconcileReview responses with state unknown or pending as ok:true", async () => {
+    const host = makeHost({ authenticated: true, canOperate: true, projectRoot: makeRoot() });
+    const built = makeHandler({ enabled: true, host });
+    await built.ready();
+
+    const unknownResp = await built.handler(
+      rpcRequest("sap.agent.reconcileReview", { params: { id: "rev-unknown" } }),
+    );
+    expect(unknownResp.status).toBe(200);
+    expect(await unknownResp.json()).toEqual({
+      ok: true,
+      data: {
+        state: "unknown",
+        diagnostic: "Состояние метода в SAP не подтверждено.",
+      },
+    });
+
+    const pendingResp = await built.handler(
+      rpcRequest("sap.agent.reconcileReview", { params: { id: "rev-pending" } }),
+    );
+    expect(pendingResp.status).toBe(200);
+    expect(await pendingResp.json()).toEqual({
+      ok: true,
+      data: {
+        state: "pending",
+        notSubmitted: true,
+        canPrepare: true,
+        requestId: "rev-pending",
+        diagnostic: "Изменение не отправлялось в SAP, можно выполнить проверку.",
+      },
     });
   });
 

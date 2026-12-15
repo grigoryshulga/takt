@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { computeRenderedDiffDigest } from "../core/provenance";
 import { writeDiffDocument, type DiffDocumentMetadata } from "../core/models";
 import { SapRpcError } from "../core/sapApiClient";
+import { applyMethodReconcileResult } from "./SapDiffPane";
 import {
   classifyDecisionError,
   classifyDecisionState,
@@ -750,5 +751,35 @@ describe("Issue #65: missing publication approval cleanup", () => {
       reopened: false,
       status: "missing",
     });
+  });
+});
+
+describe("Issue #73: method reconcile pending/notSubmitted handling", () => {
+  it("clears uncertain state and shows diagnostic when method reconcile returns pending/notSubmitted", () => {
+    const calls: Array<{ readonly fn: string; readonly args: unknown[] }> = [];
+    const provenance = {
+      errorCode: "SAP_OPERATION_UNRESOLVED",
+      markReconciled: (message?: string) => calls.push({ fn: "markReconciled", args: [message] }),
+      clearUncertain: (message?: string) => calls.push({ fn: "clearUncertain", args: [message] }),
+      recordReconcileDiagnostic: (message: string, code?: string | null) =>
+        calls.push({ fn: "recordReconcileDiagnostic", args: [message, code] }),
+    };
+
+    applyMethodReconcileResult(
+      {
+        state: "pending",
+        notSubmitted: true,
+        canPrepare: true,
+        diagnostic: "Изменение не отправлялось в SAP, можно подтвердить заново.",
+      },
+      provenance,
+    );
+
+    expect(calls).toEqual([
+      {
+        fn: "clearUncertain",
+        args: ["Изменение не отправлялось в SAP, можно подтвердить заново."],
+      },
+    ]);
   });
 });

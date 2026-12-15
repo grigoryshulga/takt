@@ -1572,6 +1572,7 @@ const insufficientScope = (): SapAdeRpcResponse<never> => ({
 
 type SapAdeRpcExecutionOutcome = SapAdeRpcOutcome & {
   readonly code?: string | undefined;
+  readonly details?: Readonly<Record<string, unknown>> | undefined;
 };
 
 const rpcEnvelope = (
@@ -1586,15 +1587,16 @@ const rpcEnvelope = (
       code,
       error: redactSapSecrets(outcome.error),
       ...(outcome.reviewState === undefined ? {} : { reviewState: outcome.reviewState }),
+      ...(outcome.details === undefined ? {} : { details: outcome.details }),
     };
   }
   if (isStateful && isPlainRecord(outcome.data)) {
     const state = outcome.data.state;
     if (state === "unknown" || state === "stale") {
       const message =
-        typeof outcome.data.message === "string"
-          ? outcome.data.message
-          : "The SAP ADE operation outcome is uncertain.";
+        nonEmptyString(outcome.data.diagnostic) ??
+        nonEmptyString(outcome.data.message) ??
+        "The SAP ADE operation outcome is uncertain.";
       return {
         ok: false,
         code: "rpc_error",
@@ -1993,23 +1995,31 @@ const executeCoreRpc = async (
   );
   try {
     const response = await runtime.goHost.rpcCall(method, goParams, goCaller, signal);
-    return response.ok
-      ? {
-          data:
-            method === "sap.bindings.summary"
-              ? await enrichSapBindingsSummaryFromLocalDb(
-                  response.data,
-                  NodePath.join(runtime.host.stateDir, "sap-ade"),
-                )
-              : response.data,
-        }
-      : {
-          error: redactSapSecrets(response.error),
-          ...(typeof response.code === "string" && response.code.length > 0
-            ? { code: response.code }
-            : {}),
-          ...(response.reviewState === undefined ? {} : { reviewState: response.reviewState }),
-        };
+    if (response.ok) {
+      return {
+        data:
+          method === "sap.bindings.summary"
+            ? await enrichSapBindingsSummaryFromLocalDb(
+                response.data,
+                NodePath.join(runtime.host.stateDir, "sap-ade"),
+              )
+            : response.data,
+      };
+    }
+    const rawData = (response as { readonly data?: unknown }).data;
+    const rawDetails = isPlainRecord(rawData)
+      ? rawData
+      : isPlainRecord(response.details)
+        ? response.details
+        : undefined;
+    return {
+      error: redactSapSecrets(response.error),
+      ...(typeof response.code === "string" && response.code.length > 0
+        ? { code: response.code }
+        : {}),
+      ...(response.reviewState === undefined ? {} : { reviewState: response.reviewState }),
+      ...(rawDetails === undefined ? {} : { details: redactSapPayload(rawDetails) }),
+    };
   } catch (error) {
     return {
       error: redactSapSecrets(

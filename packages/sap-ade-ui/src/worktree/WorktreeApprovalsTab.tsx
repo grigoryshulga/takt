@@ -65,20 +65,31 @@ import { formatResumeBatchStatus } from "./reconciliationModel";
 import type { WorktreeData } from "./useWorktreeChanges";
 import {
   argsFileMissing,
+  defaultNotSubmittedReconcileMessage,
   errorText,
+  extractBlockerRef,
   extractTransportDescriptionChange,
+  formatBlockerBannerMessage,
+  formatUncertainFailureMessage,
+  isPendingReconcileResult,
   isPrdProfile,
   isUncertainFailure,
   isUncertainState,
+  isUnresolvedOperationError,
   objectKeyOf,
   operationConfirmGate,
   operationTarget,
   operationTransport,
+  parseObjectKey,
   proofFromPayload,
   proofFromReviewDiff,
   publishGate,
+  resolvePlanWorkspaceId,
+  resolveReconcileTarget,
+  syntheticPlanFromBlocker,
   uncertainOutcomeMessage,
   type ApprovalProof,
+  type ReconcileBannerState,
   type TransportDescriptionChangePreview,
 } from "./worktreeHelpers";
 
@@ -276,6 +287,98 @@ export async function openWorkspaceApprovalDiff<T extends SapReviewDiffOpened>(
   return opened ?? null;
 }
 
+export async function runAgentReviewPrepareFlow(input: {
+  readonly client: SapApiClient;
+  readonly workspaceId: string;
+  readonly reviewId: string;
+  readonly transport?: string | undefined;
+  readonly signal: AbortSignal;
+  readonly isCurrent?: (() => boolean) | undefined;
+  readonly store?: SapStore | undefined;
+  readonly onOpenDiff: (payload: DiffSnapshotPayload) => void;
+}): Promise<
+  | {
+      readonly ok: true;
+      readonly preview: SapMethodPublishPreview;
+      readonly proof: ApprovalProof;
+    }
+  | { readonly ok: false; readonly message?: string | undefined }
+> {
+  const isCurrent = input.isCurrent ?? (() => true);
+  const params: SapRpcMethodMap["sap.agent.prepareReview"]["input"] & {
+    transport?: string;
+  } = {
+    workspaceId: input.workspaceId,
+    id: input.reviewId,
+    ...(input.transport ? { transport: input.transport } : {}),
+  };
+  const preview = await input.client.request("sap.agent.prepareReview", params, {
+    signal: input.signal,
+  });
+  if (!isCurrent()) return { ok: false };
+  const opened = await openWorkspaceApprovalDiff(
+    input.client,
+    input.workspaceId,
+    (options) =>
+      input.client.request(
+        "sap.agent.reviewDiff",
+        { workspaceId: input.workspaceId, id: input.reviewId, previewId: preview.id },
+        options,
+      ),
+    input.store ?? useSapStore,
+  );
+  if (!opened) return { ok: false };
+  const nextProof =
+    (opened.payload ? proofFromPayload(opened.payload) : null) ??
+    proofFromReviewDiff(opened.review);
+  if (!nextProof) return { ok: false, message: "Снимок сравнения недоступен." };
+  if (opened.payload) input.onOpenDiff(opened.payload);
+  return { ok: true, preview, proof: nextProof };
+}
+
+export async function runAgentReviewReconcileFlow(input: {
+  readonly client: SapApiClient;
+  readonly workspaceId: string;
+  readonly reviewId: string;
+  readonly signal: AbortSignal;
+  readonly onClearBanner: () => void;
+}): Promise<{
+  readonly clearedBanner: boolean;
+  readonly settled: boolean;
+  readonly unknown: boolean;
+  readonly message: string;
+}> {
+  const result = await input.client.request(
+    "sap.agent.reconcileReview",
+    { workspaceId: input.workspaceId, id: input.reviewId },
+    { signal: input.signal },
+  );
+  if (isPendingReconcileResult(result)) {
+    input.onClearBanner();
+    return {
+      clearedBanner: true,
+      settled: false,
+      unknown: false,
+      message: result.diagnostic?.trim() || defaultNotSubmittedReconcileMessage,
+    };
+  }
+  if (isSettledApprovalState(result.state)) {
+    input.onClearBanner();
+    return {
+      clearedBanner: true,
+      settled: true,
+      unknown: false,
+      message: result.diagnostic?.trim() || "Результат сверен с SAP и CTS.",
+    };
+  }
+  return {
+    clearedBanner: false,
+    settled: false,
+    unknown: result.state === "unknown",
+    message: result.diagnostic?.trim() || uncertainOutcomeMessage,
+  };
+}
+
 type ConfirmTarget =
   | { readonly kind: "plan"; readonly id: string }
   | { readonly kind: "agent"; readonly agentKind: "review" | "transport"; readonly id: string }
@@ -320,7 +423,8 @@ export function WorktreeApprovalsTab({
   );
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [uncertain, setUncertain] = useState("");
+  const [reconcileBanner, setReconcileBanner] = useState<ReconcileBannerState | null>(null);
+  const [blockerPlan, setBlockerPlan] = useState<Plan | null>(null);
   const [uncertainPlans, setUncertainPlans] = useState<ReadonlySet<string>>(new Set());
   const plansRef = useRef<readonly Plan[]>([]);
   const orphansRef = useRef<ReadonlySet<string>>(new Set());
@@ -622,7 +726,7 @@ export function WorktreeApprovalsTab({
     if (options?.submitting) setSubmittingId(id);
     setError("");
     setNotice("");
-    setUncertain("");
+    setReconcileBanner(null);
     try {
       const message = await task(controller.signal, isCurrent);
       if (isCurrent() && message && message !== "Diff SAP открыт.") {
@@ -630,10 +734,18 @@ export function WorktreeApprovalsTab({
       }
     } catch (cause) {
       if (!isCurrent()) return;
-      if (isUncertainFailure(cause)) {
+      if (isUnresolvedOperationError(cause)) {
+        const blocker = extractBlockerRef(cause);
+        setReconcileBanner({
+          message: formatBlockerBannerMessage(blocker, errorText(cause)),
+          ...(blocker ? { blocker } : {}),
+        });
+        await nav.refreshShellMetrics();
+        await load();
+      } else if (isUncertainFailure(cause)) {
         clearEvidence(id);
         options?.uncertain?.();
-        setUncertain(uncertainOutcomeMessage);
+        setReconcileBanner({ message: formatUncertainFailureMessage(cause) });
         await nav.refreshShellMetrics();
         await load();
       } else {
@@ -966,7 +1078,7 @@ export function WorktreeApprovalsTab({
         }
         if (result.state === "unknown" || result.state === "submitted") {
           setUncertainPlans((current) => new Set([...current, plan.id]));
-          setUncertain(uncertainOutcomeMessage);
+          setReconcileBanner({ message: uncertainOutcomeMessage });
           return uncertainOutcomeMessage;
         }
         return `Состояние: ${result.state}.`;
@@ -1054,10 +1166,34 @@ export function WorktreeApprovalsTab({
       return `Подготовлен повтор с упавшего шага (${(result.steps ?? []).length})${resumedTransport ? ` в запросе ${resumedTransport}` : ""}.`;
     });
 
-  const inspectPlan = (plan: Plan) =>
+  const resolvePlanTarget = (plan: Plan, targetWorkspaceId?: string) => {
+    const effectiveWorkspaceId = resolvePlanWorkspaceId(plan, workspaceId, targetWorkspaceId);
+    const isCrossWorktree = effectiveWorkspaceId !== workspaceId;
+    const orphaned = !isCrossWorktree && orphans.has(plan.id);
+    return { effectiveWorkspaceId, isCrossWorktree, orphaned };
+  };
+
+  const clearReconciliationState = (planId: string, isCrossWorktree: boolean) => {
+    setInspections((current) => {
+      const next = { ...current };
+      delete next[planId];
+      return next;
+    });
+    setReconciliationPlanId((current) => (current === planId ? null : current));
+    setBlockerPlan((current) => (current?.id === planId ? null : current));
+    setReconcileBanner(null);
+    if (!isCrossWorktree) {
+      optimisticallyRemoveApproval(planId);
+    }
+  };
+
+  const inspectPlan = (plan: Plan, targetWorkspaceId?: string) =>
     act(plan.id, async (signal, isCurrent) => {
+      const { effectiveWorkspaceId, isCrossWorktree, orphaned } = resolvePlanTarget(
+        plan,
+        targetWorkspaceId,
+      );
       const argsFile = (argsFiles[plan.id] ?? "").trim();
-      const orphaned = orphans.has(plan.id);
       if (orphaned && routeProven[plan.id] !== true) {
         return "Выберите исходный профиль SAP для подтверждения шлюза.";
       }
@@ -1067,7 +1203,7 @@ export function WorktreeApprovalsTab({
       const result = await client.request(
         "sap.operations.recovery.inspect",
         {
-          workspaceId,
+          workspaceId: effectiveWorkspaceId,
           id: plan.id,
           ...(argsFile ? { argsFile } : {}),
           ...(!orphaned ? { ownPlan: true } : {}),
@@ -1075,6 +1211,15 @@ export function WorktreeApprovalsTab({
         { signal, timeoutMs: 120_000 },
       );
       if (!isCurrent()) return;
+      if (
+        isCrossWorktree ||
+        !(plansRef.current ?? []).some((candidate) => candidate.id === plan.id)
+      ) {
+        setBlockerPlan({
+          ...plan,
+          scope: { ...plan.scope, workspaceId: effectiveWorkspaceId },
+        });
+      }
       setInspections((current) => ({ ...current, [plan.id]: result }));
       setCheckedId("");
       setReconciliationPlanId(plan.id);
@@ -1083,6 +1228,7 @@ export function WorktreeApprovalsTab({
 
   const resumePlanFromReconciliation = (plan: Plan) =>
     act(plan.id, async (signal, isCurrent) => {
+      const { effectiveWorkspaceId, isCrossWorktree, orphaned } = resolvePlanTarget(plan);
       const review = inspections[plan.id];
       if (
         !review?.token ||
@@ -1092,35 +1238,28 @@ export function WorktreeApprovalsTab({
       ) {
         return "Подтвердите результат сверки.";
       }
-      const orphaned = orphans.has(plan.id);
       if (orphaned && routeProven[plan.id] !== true) {
         return "Выберите исходный профиль SAP для подтверждения шлюза.";
       }
       const nextPlan = await client.request(
         "sap.operations.prepareRemaining",
         {
-          workspaceId,
+          workspaceId: effectiveWorkspaceId,
           id: plan.id,
           recoveryToken: review.token,
         },
         { signal, timeoutMs: 120_000 },
       );
       if (!isCurrent()) return;
-      setInspections((current) => {
-        const next = { ...current };
-        delete next[plan.id];
-        return next;
-      });
-      setReconciliationPlanId((current) => (current === plan.id ? null : current));
+      clearReconciliationState(plan.id, isCrossWorktree);
       setCheckedId("");
-      optimisticallyRemoveApproval(plan.id);
       await nav.refreshShellMetrics();
       await load();
       const statusMessage = formatResumeBatchStatus(
         review.resumeFromStepIndex,
         nextPlan.steps?.length ?? review.resumeStepCount,
       );
-      if (nextPlan.id) {
+      if (nextPlan.id && !isCrossWorktree) {
         setNotice(statusMessage);
         try {
           const opened = await openWorkspaceApprovalDiff(client, workspaceId, (options) =>
@@ -1147,16 +1286,16 @@ export function WorktreeApprovalsTab({
 
   const resolvePlan = (plan: Plan) =>
     act(plan.id, async (signal, isCurrent) => {
+      const { effectiveWorkspaceId, isCrossWorktree, orphaned } = resolvePlanTarget(plan);
       const review = inspections[plan.id];
       if (!review?.token || checkedId !== plan.id) return "Подтвердите результат сверки.";
-      const orphaned = orphans.has(plan.id);
       if (orphaned && routeProven[plan.id] !== true) {
         return "Выберите исходный профиль SAP для подтверждения шлюза.";
       }
       await client.request(
         "sap.operations.recovery.dismiss",
         {
-          workspaceId,
+          workspaceId: effectiveWorkspaceId,
           id: plan.id,
           token: review.token,
           confirmed: true,
@@ -1165,13 +1304,7 @@ export function WorktreeApprovalsTab({
         { signal },
       );
       if (!isCurrent()) return;
-      setInspections((current) => {
-        const next = { ...current };
-        delete next[plan.id];
-        return next;
-      });
-      setReconciliationPlanId((current) => (current === plan.id ? null : current));
-      optimisticallyRemoveApproval(plan.id);
+      clearReconciliationState(plan.id, isCrossWorktree);
       await nav.refreshShellMetrics();
       await load();
       const summary = proposalSummary(plan);
@@ -1352,39 +1485,31 @@ export function WorktreeApprovalsTab({
         (request): request is AgentReview => request.id === id && request.kind === "review",
       );
       const chosen = agentTransport[id] ?? defaultAgentTransport(review?.transport);
-      const params: SapRpcMethodMap["sap.agent.prepareReview"]["input"] & {
-        transport?: string;
-      } = {
-        workspaceId,
-        id,
-        ...(chosen ? { transport: chosen } : {}),
-      };
       setAgentPrepared((current) => {
         const next = { ...current };
         delete next[id];
         return next;
       });
-      const preview = await client.request("sap.agent.prepareReview", params, { signal });
-      if (!isCurrent()) return;
-      const opened = await openWorkspaceApprovalDiff(client, workspaceId, (options) =>
-        client.request("sap.agent.reviewDiff", { workspaceId, id, previewId: preview.id }, options),
-      );
-      if (!opened) return;
-      const nextProof =
-        (opened.payload ? proofFromPayload(opened.payload) : null) ??
-        proofFromReviewDiff(opened.review);
-      if (!nextProof) return "Снимок сравнения недоступен.";
+      const result = await runAgentReviewPrepareFlow({
+        client,
+        workspaceId,
+        reviewId: id,
+        transport: chosen || undefined,
+        signal,
+        isCurrent,
+        onOpenDiff: (payload) => nav.openDiff(payload),
+      });
+      if (!result.ok) return result.message;
       if (isCurrent()) {
         setAgentPrepared((current) => ({
           ...current,
           [id]: {
-            preview,
+            preview: result.preview,
             diffOpened: true,
-            proof: nextProof,
+            proof: result.proof,
           },
         }));
       }
-      if (opened.payload) nav.openDiff(opened.payload);
       return "Diff SAP открыт.";
     });
 
@@ -1455,8 +1580,11 @@ export function WorktreeApprovalsTab({
           await nav.refreshShellMetrics();
           await load();
           if (isUncertainState(result.state) && result.state !== "confirmed") {
-            setUncertain(uncertainOutcomeMessage);
-            return result.diagnostic ?? uncertainOutcomeMessage;
+            const detail = result.diagnostic?.trim();
+            setReconcileBanner({
+              message: detail ? `${detail} ${uncertainOutcomeMessage}` : uncertainOutcomeMessage,
+            });
+            return detail ?? uncertainOutcomeMessage;
           }
           const review = (workspace.agentRequests ?? []).find(
             (request): request is AgentReview => request.id === id && request.kind === "review",
@@ -1504,36 +1632,105 @@ export function WorktreeApprovalsTab({
       },
     );
 
-  const reconcileAgentReview = (id: string) =>
+  const reconcileAgentReview = (id: string, targetWorkspaceId = workspaceId) =>
     act(id, async (signal, isCurrent) => {
-      const result = await client.request(
-        "sap.agent.reconcileReview",
-        { workspaceId, id },
-        { signal },
-      );
+      const outcome = await runAgentReviewReconcileFlow({
+        client,
+        workspaceId: targetWorkspaceId,
+        reviewId: id,
+        signal,
+        onClearBanner: () => setReconcileBanner(null),
+      });
       if (!isCurrent()) return;
       setAgentPrepared((current) => {
         const next = { ...current };
         delete next[id];
         return next;
       });
-      if (isSettledApprovalState(result.state)) {
+      if (outcome.settled && targetWorkspaceId === workspaceId) {
         optimisticallyRemoveApproval(id);
+      }
+      if (outcome.unknown) {
+        setReconcileBanner({
+          message: outcome.message,
+          blocker: {
+            kind: "method_publish",
+            id,
+            workspaceId: targetWorkspaceId,
+            state: "unknown",
+            diagnostic: outcome.message,
+          },
+        });
       }
       await nav.refreshShellMetrics();
       await load();
-      return result.diagnostic ?? "Результат сверен с SAP и CTS.";
+      return outcome.unknown ? undefined : outcome.message;
+    });
+
+  const reconcileSourceBlocker = (id: string, targetWorkspaceId = workspaceId) =>
+    act(id, async (signal, isCurrent) => {
+      const parsed = parseObjectKey(id);
+      if (!parsed) {
+        setReconcileBanner(null);
+        await nav.refreshShellMetrics();
+        await load();
+        return "Состояние публикаций обновлено.";
+      }
+      const result = await client.request(
+        "sap.source.reconcile",
+        { workspaceId: targetWorkspaceId, type: parsed.type, name: parsed.name },
+        { signal },
+      );
+      if (!isCurrent()) return;
+      if (result.state === "confirmed" || result.state === "pending") {
+        setReconcileBanner(null);
+        await nav.refreshShellMetrics();
+        await load();
+        return result.diagnostic?.trim() || "Результат сверен с SAP и CTS.";
+      }
+      const diagnostic = result.diagnostic?.trim() || uncertainOutcomeMessage;
+      setReconcileBanner({
+        message: diagnostic,
+        blocker: {
+          kind: "source_publish",
+          id,
+          workspaceId: targetWorkspaceId,
+          state: result.state,
+          diagnostic,
+        },
+      });
+      await nav.refreshShellMetrics();
+      await load();
+      return undefined;
     });
 
   const reconcileUncertain = () => {
-    const pending = [...uncertainPlans];
-    const plan = (plans ?? []).find((candidate) => pending.includes(candidate.id));
-    if (plan) {
-      void inspectPlan(plan);
+    const target = resolveReconcileTarget({
+      workspaceId,
+      bannerBlocker: reconcileBanner?.blocker,
+      uncertainPlanIds: uncertainPlans,
+      plans,
+      reviewProposal,
+    });
+    if (target.kind === "operation_plan") {
+      const plan =
+        target.plan ??
+        syntheticPlanFromBlocker(
+          target.blocker ?? {
+            kind: "operation_plan",
+            id: target.id,
+            workspaceId: target.workspaceId,
+          },
+        );
+      void inspectPlan(plan, target.workspaceId);
       return;
     }
-    if (reviewProposal) {
-      void reconcileAgentReview(reviewProposal.id);
+    if (target.kind === "method_publish") {
+      void reconcileAgentReview(target.id, target.workspaceId);
+      return;
+    }
+    if (target.kind === "source_publish") {
+      void reconcileSourceBlocker(target.id, target.workspaceId);
       return;
     }
     void load();
@@ -1590,7 +1787,8 @@ export function WorktreeApprovalsTab({
       ? (plans ?? []).find((plan) => plan.id === confirmTarget.id)
       : undefined;
   const reconciliationPlan = reconciliationPlanId
-    ? ((plans ?? []).find((plan) => plan.id === reconciliationPlanId) ?? null)
+    ? ((plans ?? []).find((plan) => plan.id === reconciliationPlanId) ??
+      (blockerPlan?.id === reconciliationPlanId ? blockerPlan : null))
     : null;
   const reconciliationInspection = reconciliationPlan
     ? (inspections[reconciliationPlan.id] ?? null)
@@ -1706,7 +1904,7 @@ export function WorktreeApprovalsTab({
             {error}
           </SapAlert>
         ) : null}
-        {uncertain ? (
+        {reconcileBanner ? (
           <SapAlert
             action={
               <SapButton disabled={Boolean(busyId)} onClick={reconcileUncertain} size="xs">
@@ -1716,7 +1914,7 @@ export function WorktreeApprovalsTab({
             title="Требуется сверка"
             tone="danger"
           >
-            {uncertain}
+            {reconcileBanner.message}
           </SapAlert>
         ) : null}
         {receipts.map((receipt) => {
