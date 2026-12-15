@@ -1938,4 +1938,194 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
     expect(defaultBackMatch?.[0].replace(/<[^>]+>/g, "").trim()).toBe("");
     expect(htmlDefaultBack.replace(/<[^>]+>/g, " ")).not.toContain("Назад");
   });
+
+  it("v1.2.4: renders PR#N in toolbar, superseded/withdrawn 1px banners, hides approval bar, and renders safe Markdown body", () => {
+    const patch = [
+      "diff --git a/zcl_order.abap b/zcl_order.abap",
+      "--- a/zcl_order.abap",
+      "+++ b/zcl_order.abap",
+      "@@ -1,1 +1,1 @@",
+      "-old line",
+      "+new line",
+      "",
+    ].join("\n");
+    const client = {
+      request: async () => ({ state: "pending" }),
+      subscribeEvents: () => noop,
+    } as unknown as SapApiClient;
+    const nav = { openLocalFile: noop } as unknown as Parameters<typeof SapDiffPane>[0]["nav"];
+    const workspaceId = "ws-v124-diff";
+    useSapStore.getState().disposeWorkspace(workspaceId);
+
+    const activePendingMeta: DiffDocumentMetadata = {
+      version: 1,
+      files: [{ added: 1, deleted: 1, path: "zcl_order.abap", status: "modified" }],
+      warnings: [],
+      title: "CLAS ZCL_ORDER",
+      reviewDigest: "d".repeat(64),
+      target: { type: "CLAS", name: "ZCL_ORDER" },
+      token: "tok-active-pr1",
+      workspaceId,
+      displayRef: "PR#1",
+      body: [
+        "## Что изменено",
+        "- Добавлена проверка `lv_discount`",
+        "- Ссылка [Документация](https://example.com/docs) и [XSS](javascript:alert(1))",
+        "",
+        "```abap",
+        "IF lv_discount < 0.",
+        "ENDIF.",
+        "```",
+      ].join("\n"),
+      approval: {
+        id: "a".repeat(64),
+        kind: "operation",
+        environmentTone: "dev",
+        systemLabel: "DEV",
+        transport: "DEVK900777",
+        canApprove: true,
+        displayRef: "PR#1",
+      },
+    };
+
+    const activeHtml = renderToStaticMarkup(
+      <SapDiffPane
+        client={client}
+        nav={nav}
+        payload={{ ...activePendingMeta, rawText: writeDiffDocument(activePendingMeta, patch) }}
+        visible
+        workspaceId={workspaceId}
+      />,
+    );
+
+    expect(activeHtml).toContain('data-slot="sap-diff-toolbar-display-ref"');
+    expect(activeHtml).toContain("PR#1");
+    expect(activeHtml).toContain('data-slot="sap-diff-body-section"');
+    expect(activeHtml).toContain('data-expanded="true"');
+    expect(activeHtml).toContain("Описание изменений");
+    expect(activeHtml).toContain("Свернуть");
+    expect(activeHtml).toContain('data-slot="sap-diff-body-content"');
+    expect(activeHtml).toContain("Что изменено");
+    expect(activeHtml).toContain("lv_discount");
+    expect(activeHtml).toContain('href="https://example.com/docs"');
+    expect(activeHtml).not.toContain("javascript:alert");
+    expect(activeHtml).toContain("IF lv_discount &lt; 0.");
+    expect(activeHtml).not.toMatch(/border-l-[234]/);
+
+    const supersededMeta: DiffDocumentMetadata = {
+      ...activePendingMeta,
+      token: "tok-superseded",
+      supersededBy: "e".repeat(64),
+      supersededByRef: "PR#2",
+      withdrawReason: "Пересобрано с учётом замечаний ревью",
+      approval: {
+        id: "a".repeat(64),
+        kind: "operation",
+        environmentTone: "dev",
+        systemLabel: "DEV",
+        transport: "DEVK900777",
+        canApprove: false,
+        displayRef: "PR#1",
+        supersededBy: "e".repeat(64),
+        supersededByRef: "PR#2",
+        withdrawReason: "Пересобрано с учётом замечаний ревью",
+      },
+    };
+
+    const supersededHtml = renderToStaticMarkup(
+      <SapDiffPane
+        client={client}
+        nav={nav}
+        payload={{ ...supersededMeta, rawText: writeDiffDocument(supersededMeta, patch) }}
+        visible
+        workspaceId={workspaceId}
+      />,
+    );
+
+    expect(supersededHtml).toContain('data-slot="sap-diff-toolbar-display-ref"');
+    expect(supersededHtml).toContain("PR#1");
+    expect(supersededHtml).toContain('data-slot="sap-diff-readonly-banner"');
+    expect(supersededHtml).toContain('data-terminal-state="superseded"');
+    expect(supersededHtml).toContain("Заменено на PR#2");
+    expect(supersededHtml).toContain("Пересобрано с учётом замечаний ревью");
+    expect(supersededHtml).toContain('data-slot="sap-diff-open-superseded"');
+    expect(supersededHtml).toContain("Открыть PR#2 →");
+    expect(supersededHtml).not.toContain('data-slot="sap-diff-approval-bar"');
+    expect(supersededHtml).toContain('data-slot="sap-diff-body-section"');
+    expect(supersededHtml).toContain('data-expanded="false"');
+    expect(supersededHtml).toContain("Описание изменений");
+    expect(supersededHtml).toContain('data-slot="sap-diff-body-excerpt"');
+    expect(supersededHtml).toContain("Что изменено");
+    expect(supersededHtml).toContain("Развернуть");
+    expect(supersededHtml).not.toContain('data-slot="sap-diff-body-content"');
+    expect(supersededHtml).not.toMatch(/border-l-[234]/);
+
+    const withdrawnMeta: DiffDocumentMetadata = {
+      ...supersededMeta,
+      supersededBy: undefined,
+      supersededByRef: undefined,
+      withdrawnByAgent: true,
+      dismissedBy: "agent",
+      withdrawReason: "Конфликт с параллельным коммитом",
+      body: "",
+      approval: {
+        id: "f".repeat(64),
+        kind: "operation",
+        environmentTone: "dev",
+        systemLabel: "DEV",
+        transport: "DEVK900777",
+        canApprove: false,
+        displayRef: "PR#3",
+        withdrawnByAgent: true,
+        dismissedBy: "agent",
+        withdrawReason: "Конфликт с параллельным коммитом",
+      },
+    };
+
+    const withdrawnHtml = renderToStaticMarkup(
+      <SapDiffPane
+        client={client}
+        nav={nav}
+        payload={{ ...withdrawnMeta, rawText: writeDiffDocument(withdrawnMeta, patch) }}
+        visible
+        workspaceId={workspaceId}
+      />,
+    );
+
+    expect(withdrawnHtml).toContain('data-terminal-state="withdrawn"');
+    expect(withdrawnHtml).toContain("PR#3 отозван агентом");
+    expect(withdrawnHtml).toContain("Конфликт с параллельным коммитом");
+    expect(withdrawnHtml).toContain('data-slot="sap-diff-readonly-badge"');
+    expect(withdrawnHtml).toContain("Только чтение");
+    expect(withdrawnHtml).not.toContain('data-slot="sap-diff-body-section"');
+    expect(withdrawnHtml).not.toContain('data-slot="sap-diff-approval-bar"');
+    expect(withdrawnHtml).not.toMatch(/border-l-[234]/);
+
+    expect(
+      resolveTerminalDiffBatchState({
+        supersededBy: "e".repeat(64),
+        matchedPlanState: "pending",
+      }),
+    ).toBe("superseded");
+    expect(
+      resolveTerminalDiffBatchState({
+        withdrawnByAgent: true,
+        matchedPlanState: "pending",
+      }),
+    ).toBe("withdrawn");
+    expect(
+      canSubmitDiffComments({
+        terminalState: "superseded",
+        sending: false,
+        commentCount: 2,
+      }),
+    ).toBe(false);
+    expect(
+      canSubmitDiffComments({
+        terminalState: "withdrawn",
+        sending: false,
+        commentCount: 1,
+      }),
+    ).toBe(false);
+  });
 });

@@ -20,6 +20,7 @@ import {
   type SapUiModelContext,
 } from "./sapAgentBridge";
 import {
+  isAgentTerminalProposal,
   normalizeInspectorDocument,
   normalizeTableDocument,
   normalizeWorktreeTab,
@@ -171,7 +172,12 @@ function emptyRepositoryState(): SapRepositoryWorkspaceState {
   };
 }
 
-export type TerminalApprovalState = "rejected" | "confirmed" | "dismissed";
+export type TerminalApprovalState =
+  | "rejected"
+  | "confirmed"
+  | "dismissed"
+  | "superseded"
+  | "withdrawn";
 
 export function normalizeTerminalApprovalState(
   state: string | null | undefined,
@@ -180,6 +186,8 @@ export function normalizeTerminalApprovalState(
   const normalized = state.trim().toLowerCase();
   if (normalized === "rejected") return "rejected";
   if (normalized === "confirmed") return "confirmed";
+  if (normalized === "superseded") return "superseded";
+  if (normalized === "withdrawn") return "withdrawn";
   if (
     normalized === "dismissed" ||
     normalized === "cancelled" ||
@@ -227,6 +235,7 @@ export interface WorkspaceSapSlice {
   readonly confirmedPublicationCount: number;
   readonly settledApprovalIds: readonly string[];
   readonly settledApprovalStates: Readonly<Record<string, TerminalApprovalState>>;
+  readonly terminalPlansById: Readonly<Record<string, Plan>>;
   readonly activeDiff: DiffSnapshotPayload | null;
   readonly diffFallback: SapDiffFallback | null;
   readonly openViews: Readonly<Record<string, SapOpenedView>>;
@@ -545,6 +554,7 @@ function emptySlice(workspaceId: string): WorkspaceSapSlice {
     confirmedPublicationCount: 0,
     settledApprovalIds: [],
     settledApprovalStates: {},
+    terminalPlansById: {},
     activeDiff: null,
     diffFallback: null,
     openViews: {},
@@ -1776,9 +1786,21 @@ export function createSapStore() {
             patch.activeAgentRequests !== undefined ||
             patch.unresolvedTransportCreation !== undefined;
           const clearsReported = countPatched && patch.reportedPendingApprovals === undefined;
+          let nextTerminalPlans = slice.terminalPlansById;
+          if (patch.unresolvedPlans) {
+            for (const plan of patch.unresolvedPlans) {
+              if (isAgentTerminalProposal(plan)) {
+                if (nextTerminalPlans === slice.terminalPlansById) {
+                  nextTerminalPlans = { ...slice.terminalPlansById };
+                }
+                nextTerminalPlans = { ...nextTerminalPlans, [plan.id]: plan };
+              }
+            }
+          }
           return {
             ...slice,
             ...patch,
+            terminalPlansById: nextTerminalPlans,
             ...(clearsReported ? { reportedPendingApprovals: null } : {}),
           };
         });
@@ -1815,6 +1837,7 @@ export function createSapStore() {
                   confirmedPublicationCount: 0,
                   settledApprovalIds: [],
                   settledApprovalStates: {},
+                  terminalPlansById: {},
                   reportedPendingApprovals: null,
                 }
               : {}),

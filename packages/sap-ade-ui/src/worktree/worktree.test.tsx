@@ -406,7 +406,7 @@ describe("ADR-0003 confirmation gating", () => {
     expect(operationConfirmGate(batchPlan({ state: "confirmed" }), proof).canConfirm).toBe(false);
   });
 
-  it("renders a single Проверить action without yellow diff warning or Состав list until proof exists", () => {
+  it("renders always-visible Diff and disabled Подтвердить в SAP until proof exists", () => {
     const html = renderToStaticMarkup(
       <BatchApprovalCard
         busy={false}
@@ -425,8 +425,9 @@ describe("ADR-0003 confirmation gating", () => {
         proof={null}
       />,
     );
-    expect(html).toContain(">Проверить<");
-    expect(html).not.toContain(">Подтвердить<");
+    expect(html).toContain(">Diff<");
+    expect(html).toContain("Подтвердить в SAP");
+    expect(html).toMatch(/disabled=""[^>]*>.*Подтвердить в SAP/);
     expect(html).not.toContain("Откройте Diff SAP");
     expect(html).not.toContain("Состав (");
 
@@ -448,7 +449,8 @@ describe("ADR-0003 confirmation gating", () => {
         proof={proof}
       />,
     );
-    expect(withProofHtml).toContain(">Подтвердить<");
+    expect(withProofHtml).toContain("Подтвердить в SAP");
+    expect(withProofHtml).not.toMatch(/disabled=""[^>]*>.*Подтвердить в SAP/);
     expect(withProofHtml).toContain(">Diff<");
   });
 
@@ -613,11 +615,9 @@ describe("batch partial_stopped recovery", () => {
       />,
     );
 
-    expect(html).toContain('data-slot="sap-batch-pipeline"');
-    expect(html).toContain("Шаг 1: Запрос (+ задача)");
-    expect(html).toContain("Пакеты / DDIC");
-    expect(html).toContain("Классы / части / ФМ");
-    expect(html).toContain("Активация");
+    expect(html).not.toContain('data-slot="sap-batch-pipeline"');
+    expect(html).not.toContain("ZCL_ORDER_PROCESSOR");
+    expect(html).not.toContain("Z_ORDER_SAVE");
     expect(html).not.toContain("$NEW_TRANSPORT");
     expect(html).not.toContain("Состав (");
     expect(html).not.toContain('data-slot="sap-batch-steps-section"');
@@ -727,12 +727,12 @@ describe("batch partial_stopped recovery", () => {
       />,
     );
 
-    expect(html).toContain("DEVK900555 · DEVK900556");
+    expect(html).toContain("DEVK900555");
+    expect(html).toContain("DEVK900556");
     expect(html).toContain("Объект заблокирован другим пользователем.");
     expect(html).toContain("без пересоздания запроса");
     expect(html).toContain("Повторить с упавшего шага (2)");
-    expect(html).toContain('data-stage="transport" data-status="confirmed"');
-    expect(html).toContain('data-stage="code" data-status="failed"');
+    expect(html).not.toContain('data-slot="sap-batch-pipeline"');
   });
 });
 
@@ -1009,7 +1009,6 @@ describe("two-step destructive confirmation", () => {
       profile: devProfile,
       proof: null,
     });
-    const actions = (card.props as { actions?: ReactNode }).actions;
     const buttons: ReactElement<{ children?: ReactNode; onClick?: () => void }>[] = [];
     const walk = (node: ReactNode): void => {
       if (Array.isArray(node)) {
@@ -1022,7 +1021,7 @@ describe("two-step destructive confirmation", () => {
         walk(element.props?.children);
       }
     };
-    walk(actions);
+    walk(card);
     const reject = buttons.find((button) => button.props.children === "Отклонить");
     expect(reject).toBeDefined();
     reject?.props.onClick?.();
@@ -1224,13 +1223,12 @@ describe("round-2 regressions", () => {
       />,
     );
     expect(html).toContain('data-slot="sap-card-progress-overlay"');
-    expect(html).toContain('data-slot="sap-batch-preflight-badge"');
+    expect(html).toContain('data-slot="sap-batch-preflight-status"');
     expect(html).toContain("Preflight");
     expect(html).toContain("Проверка зависимостей 2/4...");
     expect(html).toContain("2 / 4");
-    expect(html).toContain("TABL ZTAKT_ORD_HDR · preflight");
+    expect(html).toContain("Подготовка diff и проверка зависимостей");
     expect(html).toContain("50%");
-    expect(html).toContain("Проверка 2/4...");
     expect(html).toContain("opacity-45");
     expect(html).not.toMatch(/border-l-[234]/);
   });
@@ -3824,19 +3822,13 @@ describe("Publications history and removal of task-close header controls (Issue 
     expect(cardHtml).toContain("sap-architecture.json");
     expect(cardHtml).toContain("layer-boundary");
     expect(cardHtml).toContain("no-forbidden-call");
-    expect(cardHtml).toContain('data-slot="sap-batch-pipeline"');
-    expect(cardHtml).toContain('data-stage="transport" data-status="confirmed"');
-    expect(cardHtml).toContain('data-stage="code" data-status="failed"');
+    expect(cardHtml).not.toContain('data-slot="sap-batch-pipeline"');
     expect(cardHtml).not.toContain('data-slot="sap-batch-steps-section"');
     expect(cardHtml).not.toContain('data-slot="sap-batch-steps-trigger"');
     expect(cardHtml).not.toContain('data-slot="sap-batch-step-card"');
     expect(cardHtml).not.toContain('aria-label="Шаги пакета"');
     expect(cardHtml).not.toContain("Шаги (4)");
     expect(cardHtml).toContain("bg-[var(--sap-cta-batch)]");
-    expect(cardHtml).toContain("bg-success/8");
-    expect(cardHtml).toContain("dark:bg-success/16");
-    expect(cardHtml).toContain("bg-error-surface");
-    expect(cardHtml).not.toContain("bg-success/12");
     expect(cardHtml).not.toContain("border-l-2");
     expect(cardHtml).not.toContain("border-l-3");
     expect(cardHtml).not.toContain("border-l-4");
@@ -3942,5 +3934,256 @@ describe("Publications history and removal of task-close header controls (Issue 
     expect(taskHtml).toContain("DEVK900102");
     expect(taskHtml).toContain("DEVK900101");
     expect(taskHtml).toContain("задача");
+  });
+});
+
+describe("v1.2.4 PR numbering, withdraw/supersedes, and zero-object cards", () => {
+  it("renders PR#1 and superseding PR#2 cards with top-right HH:MM / обн. HH:MM, updateNote, and zero ABAP objects or body", () => {
+    const primaryPlan = batchPlan({
+      id: "a".repeat(64),
+      state: "pending",
+      failedStepIndex: null,
+      canPrepareRemaining: false,
+      displayNumber: 1,
+      displayRef: "PR#1",
+      createdAt: "2026-12-15T11:08:00",
+      diffStats: { added: 18, deleted: 4, fileCount: 2 },
+      summary: {
+        title: "Обновление расчёта скидок по заказам",
+        transports: ["DEVK900777"],
+      },
+      body: "## Контекст\nПодробное Markdown-тело PR, которое НЕ должно показываться на карточке.",
+      steps: [
+        {
+          index: 0,
+          name: "sap_write_class_blocks",
+          state: "pending",
+          target: { type: "CLAS", name: "ZCL_SECRET_DISCOUNT_CALC" },
+          transport: "DEVK900777",
+          syntaxMode: "verified_at_preflight",
+        },
+        {
+          index: 1,
+          name: "sap_write_source",
+          state: "pending",
+          target: { type: "PROG", name: "ZPROG_HIDDEN_ON_CARD" },
+          transport: "DEVK900777",
+          syntaxMode: "verified_at_preflight",
+        },
+      ],
+    });
+
+    const primaryHtml = renderToStaticMarkup(
+      <BatchApprovalCard
+        busy={false}
+        checked={false}
+        inspection={null}
+        onCheckedChange={() => {}}
+        onCloseBatch={() => {}}
+        onConfirm={() => {}}
+        onDiff={() => {}}
+        onInspect={() => {}}
+        onOpenTransport={() => {}}
+        onPrepareRemaining={() => {}}
+        onResolve={() => {}}
+        onStartReject={() => {}}
+        plan={primaryPlan}
+        profile={{ system: "DEV", client: "100", label: "DEV / 100" }}
+        proof={null}
+      />,
+    );
+
+    expect(primaryHtml).toContain('data-slot="sap-batch-display-ref"');
+    expect(primaryHtml).toContain("PR#1");
+    expect(primaryHtml).toContain("Ожидает подтверждения");
+    expect(primaryHtml).toContain("DEVK900777");
+    expect(primaryHtml).toContain('data-slot="sap-batch-header-time"');
+    expect(primaryHtml).toContain("11:08");
+    expect(primaryHtml).not.toContain("обн. 11:08");
+    expect(primaryHtml).toContain("Обновление расчёта скидок по заказам");
+    expect(primaryHtml).toContain("+18");
+    expect(primaryHtml).toContain("−4");
+    expect(primaryHtml).toContain("Preflight пройден");
+    expect(primaryHtml).toContain("Отклонить");
+    expect(primaryHtml).toContain(">Diff<");
+    expect(primaryHtml).toContain("Подтвердить в SAP");
+    expect(primaryHtml).not.toContain("ZCL_SECRET_DISCOUNT_CALC");
+    expect(primaryHtml).not.toContain("ZPROG_HIDDEN_ON_CARD");
+    expect(primaryHtml).not.toContain("Подробное Markdown-тело PR");
+    expect(primaryHtml.replace(/<[^>]+>/g, " ")).not.toContain("100");
+    expect(primaryHtml).not.toMatch(/border-l-[234]/);
+
+    const updatedPlan = batchPlan({
+      id: "b".repeat(64),
+      state: "pending",
+      failedStepIndex: null,
+      canPrepareRemaining: false,
+      displayNumber: 2,
+      displayRef: "PR#2",
+      supersedes: "a".repeat(64),
+      supersedesRef: "PR#1",
+      createdAt: "2026-12-15T11:08:00",
+      updatedAt: "2026-12-15T11:15:00",
+      updateNote: "Добавлена проверка пустого списка позиций по замечанию ревью",
+      summary: {
+        title: "Обновление расчёта скидок по заказам",
+        transports: ["DEVK900777"],
+      },
+      body: "### Изменения в PR#2\n- Исправлена граничная проверка",
+    });
+
+    const updatedHtml = renderToStaticMarkup(
+      <BatchApprovalCard
+        busy={false}
+        checked={false}
+        inspection={null}
+        onCheckedChange={() => {}}
+        onCloseBatch={() => {}}
+        onConfirm={() => {}}
+        onDiff={() => {}}
+        onInspect={() => {}}
+        onOpenTransport={() => {}}
+        onPrepareRemaining={() => {}}
+        onResolve={() => {}}
+        onStartReject={() => {}}
+        plan={updatedPlan}
+        profile={{ system: "DEV", client: "100" }}
+        proof={{ token: "tok-pr2", reviewDigest: "b".repeat(64), canApprove: true }}
+      />,
+    );
+
+    expect(updatedHtml).toContain("PR#2");
+    expect(updatedHtml).toContain("Обновлён взамен PR#1");
+    expect(updatedHtml).toContain("обн. 11:15");
+    expect(updatedHtml).toContain('data-slot="sap-batch-update-note"');
+    expect(updatedHtml).toContain("Добавлена проверка пустого списка позиций по замечанию ревью");
+    expect(updatedHtml).not.toContain("Изменения в PR#2");
+    expect(updatedHtml).not.toMatch(/border-l-[234]/);
+  });
+
+  it("renders superseded and agent-withdrawn terminal cards in PublicationsHistorySection without ABAP objects", () => {
+    const supersededId = "b".repeat(64);
+    const history: SapPublicationsHistoryResult = {
+      workspaceId: "ws-v124",
+      worktreeName: "feat/v124",
+      branch: "feat/v124",
+      system: "DEV",
+      client: "100",
+      summary: {
+        publishedCount: 0,
+        errorCount: 0,
+        rejectedCount: 2,
+        objectCount: 0,
+        objects: [],
+        transports: [],
+        markdown: "",
+      },
+      entries: [
+        {
+          id: "a".repeat(64),
+          kind: "batch",
+          status: "rejected",
+          timestamp: "2026-12-15T11:08:00",
+          withdrawnAt: "2026-12-15T11:15:00",
+          displayNumber: 1,
+          displayRef: "PR#1",
+          supersededBy: supersededId,
+          supersededByRef: "PR#2",
+          dismissedBy: "agent",
+          withdrawnByAgent: true,
+          withdrawReason: "Обновлено с учётом новой валидации позиций",
+          title: "Обновление расчёта скидок",
+          description: "",
+          operation: "sap_publish_batch",
+          objectType: "CLAS",
+          objectName: "ZCL_MUST_NOT_APPEAR_ON_HISTORY_CARD",
+          method: "CALCULATE",
+          blocks: ["METHOD"],
+          transport: "DEVK900777",
+          task: null,
+          localPath: null,
+          diffPlanId: "a".repeat(64),
+          diffAvailable: true,
+          diffStats: { added: 10, deleted: 2, fileCount: 1 },
+          errorMessage: null,
+          steps: [],
+        },
+        {
+          id: "c".repeat(64),
+          kind: "batch",
+          status: "rejected",
+          timestamp: "2026-12-15T11:20:00",
+          withdrawnAt: "2026-12-15T11:22:00",
+          displayNumber: 3,
+          displayRef: "PR#3",
+          dismissedBy: "agent",
+          withdrawnByAgent: true,
+          withdrawReason: "Агент обнаружил конфликт зависимостей и отозвал предложение",
+          title: "Правка вспомогательной таблицы",
+          description: "",
+          operation: "sap_publish_batch",
+          objectType: "TABL",
+          objectName: "ZTAB_MUST_NOT_APPEAR",
+          method: null,
+          blocks: [],
+          transport: "DEVK900778",
+          task: null,
+          localPath: null,
+          diffPlanId: "c".repeat(64),
+          diffAvailable: true,
+          diffStats: null,
+          errorMessage: null,
+          steps: [],
+        },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      <PublicationsHistorySection
+        filter=""
+        history={history}
+        nav={
+          {
+            openDiff: () => {},
+            openInspector: () => {},
+            openTable: () => {},
+            openHistory: () => {},
+            openObjectDefinition: () => {},
+            openWorktreeTab: () => {},
+            openOperations: () => {},
+            openRepository: () => {},
+            openLocalFile: () => {},
+            openSettings: () => {},
+            insertChatReference: () => {},
+            requestMaximize: () => {},
+            refreshShellMetrics: async () => {},
+          } as Parameters<typeof PublicationsHistorySection>[0]["nav"]
+        }
+        onOpenDiff={() => {}}
+        view="confirmed"
+        workspace={
+          {
+            workspaceId: "ws-v124",
+            profile: { id: "p-dev", label: "DEV / 100", system: "DEV", client: "100" },
+            transports: ["DEVK900777"],
+          } as Workspace
+        }
+      />,
+    );
+
+    expect(html).toContain("PR#1");
+    expect(html).toContain("Заменён на PR#2");
+    expect(html).toContain("Открыть PR#2 →");
+    expect(html).toContain('data-slot="sap-publication-open-superseded"');
+    expect(html).toContain("Обновлено с учётом новой валидации позиций");
+    expect(html).toContain("11:15");
+    expect(html).toContain("PR#3");
+    expect(html).toContain("Отозван агентом");
+    expect(html).toContain("Агент обнаружил конфликт зависимостей и отозвал предложение");
+    expect(html).toContain("11:22");
+    expect(html).not.toContain("ZCL_MUST_NOT_APPEAR_ON_HISTORY_CARD");
+    expect(html).not.toContain("ZTAB_MUST_NOT_APPEAR");
+    expect(html.replace(/<[^>]+>/g, " ")).not.toContain("100");
+    expect(html).not.toMatch(/border-l-[234]/);
   });
 });

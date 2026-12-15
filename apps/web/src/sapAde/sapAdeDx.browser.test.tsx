@@ -3796,7 +3796,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
 
       // Open Diff SAP for the deferred-upstream batch and verify bottom banner, unified default, collapsed sidebar, and sidebar badge.
       const reviewBtn = Array.from(screen.container.querySelectorAll("button")).find(
-        (btn) => btn.textContent?.trim() === "Проверить",
+        (btn) => btn.textContent?.trim() === "Diff",
       );
       expect(reviewBtn).toBeDefined();
       await userEvent.click(reviewBtn!);

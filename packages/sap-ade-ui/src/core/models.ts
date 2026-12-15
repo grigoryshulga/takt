@@ -336,7 +336,62 @@ export interface PlanScope {
   readonly client?: string | undefined;
 }
 
-export interface Plan {
+export interface ProposalLifecycleFields {
+  readonly displayNumber?: number | undefined;
+  readonly displayRef?: string | undefined;
+  readonly supersedes?: string | undefined;
+  readonly supersedesRef?: string | undefined;
+  readonly supersededBy?: string | undefined;
+  readonly supersededByRef?: string | undefined;
+  readonly dismissedBy?: "agent" | (string & {}) | undefined;
+  readonly withdrawnByAgent?: boolean | undefined;
+  readonly withdrawnAt?: string | undefined;
+  readonly withdrawReason?: string | undefined;
+  readonly updateNote?: string | undefined;
+  readonly body?: string | undefined;
+  readonly updatedAt?: string | undefined;
+}
+
+export function isAgentTerminalProposal(
+  proposal:
+    | {
+        readonly supersededBy?: string | null | undefined;
+        readonly withdrawnByAgent?: boolean | null | undefined;
+        readonly dismissedBy?: string | null | undefined;
+      }
+    | null
+    | undefined,
+): boolean {
+  if (!proposal) return false;
+  return Boolean(
+    proposal.supersededBy?.trim() ||
+    proposal.withdrawnByAgent === true ||
+    proposal.dismissedBy?.trim().toLowerCase() === "agent",
+  );
+}
+
+export function pickProposalLifecycleFields(
+  source: ProposalLifecycleFields | null | undefined,
+): ProposalLifecycleFields {
+  if (!source) return {};
+  return {
+    ...(source.displayNumber !== undefined ? { displayNumber: source.displayNumber } : {}),
+    ...(source.displayRef !== undefined ? { displayRef: source.displayRef } : {}),
+    ...(source.supersedes !== undefined ? { supersedes: source.supersedes } : {}),
+    ...(source.supersedesRef !== undefined ? { supersedesRef: source.supersedesRef } : {}),
+    ...(source.supersededBy !== undefined ? { supersededBy: source.supersededBy } : {}),
+    ...(source.supersededByRef !== undefined ? { supersededByRef: source.supersededByRef } : {}),
+    ...(source.dismissedBy !== undefined ? { dismissedBy: source.dismissedBy } : {}),
+    ...(source.withdrawnByAgent !== undefined ? { withdrawnByAgent: source.withdrawnByAgent } : {}),
+    ...(source.withdrawnAt !== undefined ? { withdrawnAt: source.withdrawnAt } : {}),
+    ...(source.withdrawReason !== undefined ? { withdrawReason: source.withdrawReason } : {}),
+    ...(source.updateNote !== undefined ? { updateNote: source.updateNote } : {}),
+    ...(source.body !== undefined ? { body: source.body } : {}),
+    ...(source.updatedAt !== undefined ? { updatedAt: source.updatedAt } : {}),
+  };
+}
+
+export interface Plan extends ProposalLifecycleFields {
   readonly id: string;
   readonly kind?: "batch" | undefined;
   readonly name: string;
@@ -1570,11 +1625,56 @@ export function relativeTimeRu(at: number, now = Date.now()): string {
   return `${Math.floor(seconds / (365 * day))} г`;
 }
 
+export function formatCardTimeHHMM(raw: string | number | undefined): string {
+  if (raw === undefined || raw === "") return "";
+  const ms = typeof raw === "number" ? raw : Date.parse(raw);
+  if (!Number.isFinite(ms)) return "";
+  const date = new Date(ms);
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+export interface FormattedProposalTimestamp {
+  readonly label: string;
+  readonly title: string;
+}
+
+export function formatProposalHeaderTimestamp(input: {
+  readonly createdAt?: string | undefined;
+  readonly updatedAt?: string | undefined;
+  readonly withdrawnAt?: string | undefined;
+  readonly timestamp?: string | undefined;
+  readonly supersedes?: string | undefined;
+}): FormattedProposalTimestamp | null {
+  const isUpdated = Boolean(input.supersedes?.trim());
+  const raw = isUpdated
+    ? (input.updatedAt ?? input.createdAt ?? input.timestamp)
+    : (input.withdrawnAt ?? input.createdAt ?? input.updatedAt ?? input.timestamp);
+  const hhmm = formatCardTimeHHMM(raw);
+  if (!hhmm || !raw) return null;
+  const parsed = Date.parse(raw);
+  const localFull = Number.isFinite(parsed)
+    ? new Date(parsed).toLocaleString("ru-RU", {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      })
+    : raw;
+  return {
+    label: isUpdated ? `обн. ${hhmm}` : hhmm,
+    title: localFull === raw ? raw : `${localFull} (${raw})`,
+  };
+}
+
 export const diffSuffix = ".sap-review.diff";
 
 export type DiffApprovalKind = "method" | "source" | "operation";
 
-export interface DiffApproval {
+export interface DiffApproval extends ProposalLifecycleFields {
   readonly kind: DiffApprovalKind;
   readonly id: string;
   readonly systemLabel: string;
@@ -1607,7 +1707,7 @@ export interface DiffReviewIdentity {
   readonly reviewDigest: string;
 }
 
-export interface DiffDocumentMetadata {
+export interface DiffDocumentMetadata extends ProposalLifecycleFields {
   readonly version: 1;
   readonly files: readonly DiffFileEntry[];
   readonly warnings: readonly string[];

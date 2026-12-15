@@ -21,6 +21,7 @@ import {
   batchStepAfter,
   formatEnvLabel,
   formatSapLandscapeError,
+  isAgentTerminalProposal,
   normalizeDiffEnvironmentTone,
   normalizeInspectorDocument,
   normalizeUnitObjectType,
@@ -41,6 +42,7 @@ import {
   useSapStore,
 } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
+import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { useLandscapeEnvironments } from "../core/ui/SapEnvSwitcher";
@@ -55,6 +57,7 @@ import {
   isCrossEnvComparableObjectType,
 } from "./CrossEnvDiffPane";
 import { SapDiffApprovalBar } from "./SapDiffApprovalBar";
+import { SapDiffBodySection } from "./SapDiffBodySection";
 import { SapDiffCodeView } from "./SapDiffCodeView";
 import { SapDiffFileSidebar } from "./SapDiffFileSidebar";
 import { SapDiffToolbar, type SapDiffCompareBase } from "./SapDiffToolbar";
@@ -292,6 +295,7 @@ export function SapDiffPane(props: SapDiffPaneProps) {
         nav={props.nav}
         onBack={props.onBack}
         onDecisionSettled={props.onDecisionSettled}
+        onOpenOperationDiff={props.onOpenOperationDiff}
         parsed={parsedState.parsed}
         workspaceId={props.workspaceId}
       />
@@ -305,6 +309,7 @@ interface DiffWorkspaceProps {
   readonly nav: SapDiffPaneProps["nav"];
   readonly parsed: ParsedDiffPayload;
   readonly onDecisionSettled?: (() => void | Promise<void>) | undefined;
+  readonly onOpenOperationDiff?: ((planId: string) => void | Promise<void>) | undefined;
   readonly onBack?: (() => void) | undefined;
   readonly backLabel?: string | undefined;
 }
@@ -315,6 +320,7 @@ function DiffWorkspace({
   nav,
   parsed,
   onDecisionSettled,
+  onOpenOperationDiff,
   onBack,
   backLabel,
 }: DiffWorkspaceProps) {
@@ -338,6 +344,8 @@ function DiffWorkspace({
   const [activeHunk, setActiveHunk] = useState(0);
   const [hunkNavNonce, setHunkNavNonce] = useState(0);
   const [liveProgress, setLiveProgress] = useState<SapOperationProgressEvent | null>(null);
+  const [livePlanOverride, setLivePlanOverride] = useState<Plan | null>(null);
+  const [openingSupersededBusy, setOpeningSupersededBusy] = useState(false);
   const [agentNotified, setAgentNotified] = useState(false);
   const [reconcileBusy, setReconcileBusy] = useState(false);
   const [reconciliationModal, setReconciliationModal] = useState<{
@@ -626,10 +634,60 @@ function DiffWorkspace({
 
   const matchedBatchPlan = useMemo(() => {
     if (parsed.approval?.kind !== "operation" || !approvalId) return null;
-    return (slice?.unresolvedPlans ?? []).find((plan) => plan.id === approvalId) ?? null;
-  }, [approvalId, parsed.approval?.kind, slice?.unresolvedPlans]);
+    return (
+      (slice?.unresolvedPlans ?? []).find((plan) => plan.id === approvalId) ??
+      slice?.terminalPlansById[approvalId] ??
+      null
+    );
+  }, [approvalId, parsed.approval?.kind, slice?.terminalPlansById, slice?.unresolvedPlans]);
+
+  const effectiveLivePlan = livePlanOverride ?? matchedBatchPlan;
+  const effectiveDisplayRef =
+    effectiveLivePlan?.displayRef ?? parsed.approval?.displayRef ?? parsed.document.displayRef;
+  const effectiveSupersededBy =
+    effectiveLivePlan?.supersededBy ??
+    parsed.approval?.supersededBy ??
+    parsed.document.supersededBy;
+  const effectiveSupersededByRef =
+    effectiveLivePlan?.supersededByRef ??
+    parsed.approval?.supersededByRef ??
+    parsed.document.supersededByRef;
+  const effectiveWithdrawnByAgent =
+    effectiveLivePlan?.withdrawnByAgent ??
+    parsed.approval?.withdrawnByAgent ??
+    parsed.document.withdrawnByAgent;
+  const effectiveDismissedBy =
+    effectiveLivePlan?.dismissedBy ?? parsed.approval?.dismissedBy ?? parsed.document.dismissedBy;
+  const effectiveWithdrawReason =
+    effectiveLivePlan?.withdrawReason ??
+    parsed.approval?.withdrawReason ??
+    parsed.document.withdrawReason;
+  const effectiveBody = effectiveLivePlan?.body ?? parsed.approval?.body ?? parsed.document.body;
+  const isAgentTerminalPlan = isAgentTerminalProposal({
+    supersededBy: effectiveSupersededBy,
+    withdrawnByAgent: effectiveWithdrawnByAgent,
+    dismissedBy: effectiveDismissedBy,
+  });
 
   const operationApprovalId = parsed.approval?.kind === "operation" ? approvalId : undefined;
+  const applyMatchedAgentTerminalPlan = useCallback(
+    (matchedPlan: Plan | undefined): boolean => {
+      if (!operationApprovalId || !matchedPlan || !isAgentTerminalProposal(matchedPlan)) {
+        return false;
+      }
+      setLivePlanOverride(matchedPlan);
+      useSapStore
+        .getState()
+        .markApprovalSettled(
+          workspaceId,
+          operationApprovalId,
+          matchedPlan.supersededBy?.trim() ? "superseded" : "withdrawn",
+        );
+      return true;
+    },
+    [operationApprovalId, workspaceId],
+  );
+
   const approvalKnownOnServer = useMemo(
     () =>
       Boolean(operationApprovalId) &&
@@ -639,7 +697,7 @@ function DiffWorkspace({
   );
   const pendingApprovals = slice?.reportedPendingApprovals;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops a diff card whose proposal left the server status or unresolved plans while the diff stays open
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revalidates a diff whose proposal left unresolvedPlans, switching to read-only if superseded/withdrawn or marking missing otherwise
   useEffect(() => {
     const previousPending = lastPendingApprovalsRef.current;
     lastPendingApprovalsRef.current = pendingApprovals;
@@ -647,6 +705,7 @@ function DiffWorkspace({
     wasKnownOnServerRef.current = approvalKnownOnServer;
     if (!operationApprovalId || parsed.approval?.canApprove !== true) return;
     if (
+      isAgentTerminalPlan ||
       provenance.missing ||
       provenance.busy ||
       provenance.uncertain ||
@@ -661,9 +720,28 @@ function DiffWorkspace({
       previousPending !== 0 &&
       !approvalKnownOnServer;
     if (!droppedFromKnownPlans && !droppedToZeroPending) return;
-    markMissingRef.current();
+    let cancelled = false;
+    void client
+      .request("sap.operations.list", { workspaceId })
+      .then((plans) => {
+        if (cancelled) return;
+        const matchedPlan = Array.isArray(plans)
+          ? plans.find((plan) => plan.id === operationApprovalId)
+          : undefined;
+        if (applyMatchedAgentTerminalPlan(matchedPlan)) return;
+        markMissingRef.current();
+      })
+      .catch(() => {
+        if (!cancelled) markMissingRef.current();
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [
+    applyMatchedAgentTerminalPlan,
     approvalKnownOnServer,
+    client,
+    isAgentTerminalPlan,
     operationApprovalId,
     parsed.approval?.canApprove,
     pendingApprovals,
@@ -671,6 +749,7 @@ function DiffWorkspace({
     provenance.missing,
     provenance.status,
     provenance.uncertain,
+    workspaceId,
   ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revalidates the open diff against sap.operations.list when SAP operations change
@@ -700,6 +779,10 @@ function DiffWorkspace({
             ) {
               return;
             }
+            const matchedPlan = plans.find((plan) => plan.id === operationApprovalId);
+            if (applyMatchedAgentTerminalPlan(matchedPlan)) {
+              return;
+            }
             if (
               !isApprovalMissingFromServer({
                 approvalId: operationApprovalId,
@@ -709,7 +792,6 @@ function DiffWorkspace({
             ) {
               return;
             }
-            const matchedPlan = plans.find((plan) => plan.id === operationApprovalId);
             const terminalState = normalizeTerminalApprovalState(matchedPlan?.state);
             if (terminalState) {
               useSapStore
@@ -722,7 +804,7 @@ function DiffWorkspace({
       }, 60);
     };
     const unsubscribe = client.subscribeEvents((event) => {
-      if (event.topic !== "sap.operations.changed") return;
+      if (event.topic !== "sap.operations.changed" && event.topic !== "sap.status.changed") return;
       if (event.workspaceId && event.workspaceId !== workspaceId) return;
       verify();
     });
@@ -731,7 +813,13 @@ function DiffWorkspace({
       controller?.abort();
       unsubscribe();
     };
-  }, [client, operationApprovalId, parsed.approval?.canApprove, workspaceId]);
+  }, [
+    applyMatchedAgentTerminalPlan,
+    client,
+    operationApprovalId,
+    parsed.approval?.canApprove,
+    workspaceId,
+  ]);
 
   const enrichedFiles = useMemo(() => {
     const planSteps = matchedBatchPlan?.steps ?? [];
@@ -926,14 +1014,55 @@ function DiffWorkspace({
     decisionAction: provenance.decisionAction,
     outcomeTone: provenance.outcome?.tone,
     missing: provenance.missing,
-    matchedPlanState: matchedBatchPlan?.state,
+    matchedPlanState: effectiveLivePlan?.state,
     settledApprovalState: approvalId ? slice?.settledApprovalStates?.[approvalId] : undefined,
     isSettledInStore: approvalId ? slice?.settledApprovalIds.includes(approvalId) : false,
     payloadState: parsed.payloadState,
     canApprove: parsed.approval?.canApprove,
+    supersededBy: effectiveSupersededBy,
+    withdrawnByAgent: effectiveWithdrawnByAgent,
+    dismissedBy: effectiveDismissedBy,
   });
   const isTerminalReadOnly = terminalBatchState !== null;
-  const terminalBanner = terminalBatchState ? formatTerminalDiffBanner(terminalBatchState) : null;
+  const terminalBanner = terminalBatchState
+    ? formatTerminalDiffBanner(terminalBatchState, {
+        displayRef: effectiveDisplayRef,
+        supersededBy: effectiveSupersededBy,
+        supersededByRef: effectiveSupersededByRef,
+        withdrawReason: effectiveWithdrawReason,
+      })
+    : null;
+
+  const handleOpenSupersededPlan = async (targetPlanId: string) => {
+    if (!targetPlanId || openingSupersededBusy) return;
+    if (onOpenOperationDiff) {
+      await onOpenOperationDiff(targetPlanId);
+      return;
+    }
+    setOpeningSupersededBusy(true);
+    try {
+      const review = await client.request(
+        "sap.operations.diff",
+        { workspaceId, id: targetPlanId },
+        { timeoutMs: 120_000 },
+      );
+      const nextPayload = await loadDiffSnapshotPayload(client, workspaceId, review);
+      if (nextPayload) {
+        nav.openDiff(nextPayload);
+      }
+    } catch (error) {
+      nav.notify?.({
+        title: "Diff SAP",
+        body:
+          error instanceof Error && error.message
+            ? error.message
+            : "Не удалось открыть новую версию предложения.",
+        tone: "error",
+      });
+    } finally {
+      setOpeningSupersededBusy(false);
+    }
+  };
 
   const isApprovalSettledInStore = useCallback((): boolean => {
     if (!approvalId) return false;
@@ -1395,6 +1524,7 @@ function DiffWorkspace({
         compareBase={compareBase}
         compareBusy={compareBusy}
         compareEnvironments={landscapeEnvs}
+        displayRef={effectiveDisplayRef}
         environmentTone={tone}
         expandContext={effectiveExpandContext}
         fileCount={matchingFiles.length}
@@ -1451,22 +1581,64 @@ function DiffWorkspace({
         <div className="shrink-0 px-2.5 pt-2" data-slot="sap-diff-readonly-banner-wrap">
           <div
             className={cn(
-              "flex min-w-0 items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs",
+              "flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs",
               terminalBanner.tone === "danger"
                 ? "border-error/32 bg-error-surface text-error-foreground"
                 : terminalBanner.tone === "success"
                   ? "border-success/32 bg-success/4 text-foreground dark:bg-success/12"
-                  : "border-border/70 bg-muted/40 text-muted-foreground",
+                  : terminalBanner.tone === "info"
+                    ? "border-info/35 bg-info/8 text-foreground dark:bg-info/16"
+                    : terminalBanner.tone === "warning"
+                      ? "border-warning/35 bg-warning-surface text-foreground"
+                      : "border-border/70 bg-muted/40 text-muted-foreground",
             )}
             data-slot="sap-diff-readonly-banner"
             data-terminal-state={terminalBanner.state}
             role="status"
           >
-            <LockIcon aria-hidden className="size-3.5 shrink-0 opacity-80" />
-            <span className="min-w-0 flex-1 font-medium leading-snug">{terminalBanner.label}</span>
+            <div className="flex min-w-0 flex-1 items-start gap-2">
+              <LockIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 opacity-80" />
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="font-medium leading-snug">{terminalBanner.label}</span>
+                {terminalBanner.reason ? (
+                  <span
+                    className="break-words text-2xs text-muted-foreground leading-snug"
+                    data-slot="sap-diff-readonly-reason"
+                  >
+                    {terminalBanner.reason}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+            {terminalBanner.openPlanId && terminalBanner.openPlanLabel ? (
+              <SapButton
+                className="shrink-0"
+                data-slot="sap-diff-open-superseded"
+                disabled={openingSupersededBusy}
+                onClick={() => void handleOpenSupersededPlan(terminalBanner.openPlanId!)}
+                size="xs"
+                variant="outline"
+              >
+                {terminalBanner.openPlanLabel}
+              </SapButton>
+            ) : terminalBanner.readOnlyBadge ? (
+              <SapBadge
+                className="shrink-0"
+                data-slot="sap-diff-readonly-badge"
+                size="sm"
+                variant="outline"
+              >
+                {terminalBanner.readOnlyBadge}
+              </SapBadge>
+            ) : null}
           </div>
         </div>
       ) : null}
+
+      <SapDiffBodySection
+        body={effectiveBody}
+        defaultExpanded={!isTerminalReadOnly && parsed.approval?.canApprove === true}
+      />
 
       {compareBase !== "GIT" ? (
         <div
@@ -1621,7 +1793,10 @@ function DiffWorkspace({
         />
       </div>
 
-      {parsed.approval ? (
+      {parsed.approval &&
+      terminalBatchState !== "superseded" &&
+      terminalBatchState !== "withdrawn" &&
+      (!isTerminalReadOnly || provenance.status === "decided") ? (
         <SapDiffApprovalBar
           agentNotified={agentNotified}
           approval={parsed.approval}
