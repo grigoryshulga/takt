@@ -824,7 +824,6 @@ export interface BranchOverlapOwnerMetadata {
   readonly ownerWorkspaceId?: string;
   readonly ownerWorktreePath?: string;
   readonly ownerBatchId?: string;
-  readonly ownerDisplayRef?: string;
   readonly ownerBranch?: string;
   readonly ownerName?: string;
 }
