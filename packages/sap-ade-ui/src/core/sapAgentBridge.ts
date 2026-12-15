@@ -7,6 +7,8 @@ import {
   formatSapDiffUri,
   formatSapObjectUri,
   formatSapTransportUri,
+  isSyntheticSapTargetType,
+  normalizeSapTransportCode,
   type ApprovalChatStatus,
 } from "./chatBridge";
 import type { SapDiffCommentDraft } from "../diff/diffComments";
@@ -151,6 +153,7 @@ export type SapAgentActionEvent =
       readonly kind: "batch_confirmed";
       readonly state?: "confirmed" | "partial_stopped" | undefined;
       readonly proposalId?: string | undefined;
+      readonly displayRef?: string | undefined;
       readonly title?: string | undefined;
       readonly target?: { readonly type: string; readonly name: string } | null | undefined;
       readonly transport?: string | null | undefined;
@@ -163,6 +166,7 @@ export type SapAgentActionEvent =
   | (SapAgentActionBase & {
       readonly kind: "batch_rejected";
       readonly proposalId?: string | undefined;
+      readonly displayRef?: string | undefined;
       readonly title?: string | undefined;
       readonly target?: { readonly type: string; readonly name: string } | null | undefined;
       readonly transport?: string | null | undefined;
@@ -304,14 +308,84 @@ export interface SapUiModelContext {
   readonly updatedAt?: string | undefined;
 }
 
-function primaryTrkorr(value: string | null | undefined): string {
-  const code = (value ?? "").trim().split(/\s+/)[0] ?? "";
-  if (!code || code === "$TMP") return "";
-  return code.toUpperCase();
-}
+export const WORKTREE_COLLISION_DEDUP_WINDOW_MS = 60_000;
 
 function envTag(env: SapLandscapeEnv | undefined): string {
   return env ? `[${env}] ` : "";
+}
+
+function extractWorktreeBasename(rawPath: string | null | undefined): string {
+  const trimmed = (rawPath ?? "").trim().replace(/[\\/]+$/u, "");
+  if (!trimmed) return "";
+  const segments = trimmed.split(/[\\/]+/u).filter(Boolean);
+  return segments.at(-1) ?? "";
+}
+
+function looksLikeLocalFilesystemPath(value: string): boolean {
+  return value.startsWith("/") || /^[A-Za-z]:[\\/]/u.test(value) || value.startsWith("\\\\");
+}
+
+function resolveCollisionOwnerLocation(event: BranchOverlapOwnerMetadata): string {
+  for (const candidate of [event.ownerBranch, event.ownerName]) {
+    const trimmed = candidate?.trim() ?? "";
+    if (!trimmed) continue;
+    return looksLikeLocalFilesystemPath(trimmed) ? extractWorktreeBasename(trimmed) : trimmed;
+  }
+  return extractWorktreeBasename(event.ownerWorktreePath);
+}
+
+const HEX_64_RE = /\b[0-9a-f]{64}\b/gi;
+const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+const WINDOWS_ABS_PATH_RE = /\b[A-Za-z]:\\(?:[^\s\\'",;)\]]+\\)+([^\s\\'",;)\]]+)\\?/g;
+const UNIX_ABS_PATH_RE = /(?<![:\w/])\/(?:[^\s/'",;)\]]+\/)+([^\s/'",;)\]]+)\/?/g;
+
+function sanitizeCollisionAgentSignal(raw: string): string {
+  return raw
+    .trim()
+    .replace(HEX_64_RE, "публикации")
+    .replace(UUID_RE, "публикации")
+    .replace(WINDOWS_ABS_PATH_RE, "$1")
+    .replace(UNIX_ABS_PATH_RE, "$1")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+function formatWorktreeCollisionOwnershipMessage(
+  event: Extract<SapAgentActionEvent, { readonly kind: "worktree_collision_ownership" }>,
+): string {
+  const prefix = envTag(event.environment);
+  const rawType = event.objectType.trim();
+  const rawName = event.objectName.trim();
+  const hasValidObject = Boolean(rawType && rawName && !isSyntheticSapTargetType(rawType));
+
+  if (!hasValidObject) {
+    const sanitized = sanitizeCollisionAgentSignal(event.agentSignal);
+    if (!sanitized) return "";
+    return /^\[(?:DEV|TEST|PROD)\]\s/u.test(sanitized) ? sanitized : `${prefix}${sanitized}`;
+  }
+
+  const target = normalizeAbapObjectTarget(rawType, rawName);
+  const objectRef = `[${target.type} ${target.name}](${formatSapObjectUri(target.type, target.name)})`;
+  const methods = (event.methods ?? []).map((item) => item.trim()).filter(Boolean);
+  const methodsSuffix = methods.length > 0 ? ` (методы: ${methods.join(", ")})` : "";
+  const ownerDisplayRef = event.ownerDisplayRef?.trim() || "";
+  const ownerLocation = resolveCollisionOwnerLocation(event);
+  const locationSuffix = ownerLocation ? ` (ветка \`${ownerLocation}\`)` : "";
+
+  if (event.transition === "claimed") {
+    const ownerLabel = ownerDisplayRef
+      ? `публикацией ${ownerDisplayRef}`
+      : "подготовленной публикацией";
+    const whereSuffix = locationSuffix || (ownerDisplayRef ? "" : " в соседнем worktree");
+    return `${prefix}${objectRef}${methodsSuffix} занят ${ownerLabel}${whereSuffix}. Приостанови правки этого объекта.`;
+  }
+
+  const reasonText =
+    event.reason === "published" ? "изменения опубликованы" : "публикация отменена";
+  const ownerLabel = ownerDisplayRef
+    ? `публикации ${ownerDisplayRef}`
+    : "подготовленной публикации";
+  return `${prefix}Блокировка ${ownerLabel}${locationSuffix} с ${objectRef}${methodsSuffix} снята (${reasonText}).`;
 }
 
 function formatCollisionLine(collision: Collision): string {
@@ -347,7 +421,7 @@ export function formatAtcFindingsChatMessage(input: {
   readonly findings: readonly SapAtcFindingSummary[];
   readonly environment?: SapLandscapeEnv | undefined;
 }): string {
-  const trkorr = primaryTrkorr(input.trkorr);
+  const trkorr = normalizeSapTransportCode(input.trkorr);
   const pkg = input.packageName?.trim().toUpperCase() ?? "";
   const target = normalizeAbapObjectTarget(input.objectType, input.objectName);
   const scopeLabel = trkorr
@@ -387,21 +461,16 @@ export function formatSapAgentActionMessage(event: SapAgentActionEvent): string 
     case "batch_confirmed": {
       const status: ApprovalChatStatus =
         event.state === "partial_stopped" ? "partial_stopped" : "confirmed";
-      const transport = primaryTrkorr(event.createdTransport) || primaryTrkorr(event.transport);
-      const createdNote =
-        primaryTrkorr(event.createdTransport) &&
-        primaryTrkorr(event.createdTransport) !== primaryTrkorr(event.transport)
-          ? `создан запрос ${primaryTrkorr(event.createdTransport)}`
-          : undefined;
-      const detail = [createdNote, event.detail?.trim()].filter(Boolean).join(" · ") || undefined;
       const headline = `${prefix}${formatApprovalChatMessage({
         status,
+        displayRef: event.displayRef,
         title: event.title,
         target: event.target,
-        transport: transport || undefined,
+        transport: event.transport,
+        createdTransport: event.createdTransport,
         proposalId: event.proposalId,
         diffKind: event.diffKind,
-        detail,
+        detail: event.detail?.trim() || undefined,
       })}`;
       const errors = [
         ...(event.syntaxErrors ?? []).map((item) => `- Синтаксис: ${item.trim()}`),
@@ -411,11 +480,13 @@ export function formatSapAgentActionMessage(event: SapAgentActionEvent): string 
       return [headline, "Ошибки проверки/активации:", ...errors.slice(0, 10)].join("\n");
     }
     case "batch_rejected": {
+      const cleanTransport = normalizeSapTransportCode(event.transport) || undefined;
       const headline = `${prefix}${formatApprovalChatMessage({
         status: "rejected",
+        displayRef: event.displayRef,
         title: event.title,
         target: event.target,
-        transport: event.transport,
+        transport: cleanTransport,
         proposalId: event.proposalId,
         diffKind: event.diffKind,
         detail: event.reason,
@@ -425,7 +496,7 @@ export function formatSapAgentActionMessage(event: SapAgentActionEvent): string 
       const commentsMarkdown = formatSapDiffCommentsMarkdown({
         title: event.title,
         target: event.target,
-        transport: event.transport,
+        transport: cleanTransport,
         comments,
       });
       return commentsMarkdown ? `${headline}\n\n${commentsMarkdown}` : headline;
@@ -446,19 +517,8 @@ export function formatSapAgentActionMessage(event: SapAgentActionEvent): string 
     }
     case "worktree_collision":
       return formatWorktreeCollisionMessage(event.collisions, event.environment);
-    case "worktree_collision_ownership": {
-      const signal = event.agentSignal.trim();
-      if (signal) return signal;
-      const code = objectTypeCode(event.objectType);
-      const name = event.objectName.trim();
-      const ownerLabel = event.ownerName?.trim() || event.ownerBranch?.trim() || "";
-      if (event.transition === "claimed") {
-        return ownerLabel
-          ? `${prefix}${code} ${name} занят подготовленной публикацией в треде «${ownerLabel}». Приостанови правки этого объекта.`
-          : `${prefix}${code} ${name} занят подготовленной публикацией в соседнем треде. Приостанови правки этого объекта.`;
-      }
-      return `${prefix}Блокировка подготовленной публикации с ${code} ${name} снята (${event.reason === "published" ? "изменения опубликованы" : "публикация отменена"}).`;
-    }
+    case "worktree_collision_ownership":
+      return formatWorktreeCollisionOwnershipMessage(event);
     case "st22_analyze":
       return event.markdown.trim();
     case "unit_fix": {
@@ -484,7 +544,7 @@ export function formatSapAgentActionMessage(event: SapAgentActionEvent): string 
       })}`;
     }
     case "transport_bound": {
-      const trkorr = primaryTrkorr(event.transport);
+      const trkorr = normalizeSapTransportCode(event.transport);
       if (!trkorr) return "";
       const base = formatApprovalChatMessage({
         status: "transport_bound",
@@ -576,7 +636,7 @@ export function deriveSapAgentActionEventKey(
         .sort()
         .join(",")}`;
     case "worktree_collision_ownership":
-      return `worktree_collision_ownership:${event.transition}:${event.reason}:${event.severity}:${event.objectKey}:${event.ownerBatchId ?? event.ownerWorkspaceId ?? ""}`;
+      return `worktree_collision_ownership:${event.transition}:${event.objectKey}:${event.ownerWorkspaceId ?? event.ownerBatchId ?? ""}`;
     case "st22_analyze":
       return `st22_analyze:${event.dump ? `${event.dump.date}:${event.dump.time}:${event.dump.user}` : suffix}`;
     case "unit_fix":
@@ -584,7 +644,7 @@ export function deriveSapAgentActionEventKey(
     case "reconcile_report":
       return `reconcile_report:${event.planId ?? ""}:${suffix}`;
     case "transport_bound":
-      return `transport_bound:${primaryTrkorr(event.transport)}:${suffix}`;
+      return `transport_bound:${normalizeSapTransportCode(event.transport)}:${suffix}`;
     case "atc_fix":
       return `atc_fix:${objectTypeCode(event.objectType)}:${event.objectName.trim().toUpperCase()}:${suffix}`;
     case "custom":
@@ -600,17 +660,22 @@ export interface SapAgentEventDeduplicator {
 
 export function createSapAgentEventDeduplicator(options?: {
   readonly windowMs?: number | undefined;
+  readonly collisionWindowMs?: number | undefined;
   readonly now?: (() => number) | undefined;
 }): SapAgentEventDeduplicator {
-  const windowMs = options?.windowMs ?? 2_500;
+  const defaultWindowMs = options?.windowMs ?? 2_500;
+  const collisionWindowMs = options?.collisionWindowMs ?? WORKTREE_COLLISION_DEDUP_WINDOW_MS;
   const now = options?.now ?? (() => Date.now());
-  const recent = new Map<string, number>();
+  const recentExpiresAt = new Map<string, number>();
   const inFlight = new Set<string>();
 
+  const resolveWindowMs = (key: string): number =>
+    key.includes("worktree_collision_ownership:") ? collisionWindowMs : defaultWindowMs;
+
   const prune = (ts: number) => {
-    for (const [key, recordedAt] of recent.entries()) {
-      if (ts - recordedAt >= windowMs) {
-        recent.delete(key);
+    for (const [key, expiresAt] of recentExpiresAt.entries()) {
+      if (ts >= expiresAt) {
+        recentExpiresAt.delete(key);
       }
     }
   };
@@ -620,8 +685,8 @@ export function createSapAgentEventDeduplicator(options?: {
       const ts = now();
       prune(ts);
       if (inFlight.has(key)) return false;
-      const previous = recent.get(key);
-      if (previous !== undefined && ts - previous < windowMs) {
+      const expiresAt = recentExpiresAt.get(key);
+      if (expiresAt !== undefined && ts < expiresAt) {
         return false;
       }
       inFlight.add(key);
@@ -630,11 +695,11 @@ export function createSapAgentEventDeduplicator(options?: {
     complete(key: string, succeeded: boolean): void {
       inFlight.delete(key);
       if (succeeded) {
-        recent.set(key, now());
+        recentExpiresAt.set(key, now() + resolveWindowMs(key));
       }
     },
     clear(): void {
-      recent.clear();
+      recentExpiresAt.clear();
       inFlight.clear();
     },
   };
@@ -667,8 +732,8 @@ export function deriveSapUiModelContext(input: {
   const environment = normalizeSapLandscapeEnv(profile);
   const primaryTransport =
     (activeViewDescriptor?.kind === "atc" && activeViewDescriptor.trkorr
-      ? primaryTrkorr(activeViewDescriptor.trkorr)
-      : "") || primaryTrkorr(workspace?.transports?.[0]);
+      ? normalizeSapTransportCode(activeViewDescriptor.trkorr)
+      : "") || normalizeSapTransportCode(workspace?.transports?.[0]);
 
   let activeSurface: SapUiModelContext["activeSurface"] = "worktree";
   let activeObject: SapUiModelContext["activeObject"];
@@ -751,7 +816,7 @@ export function deriveSapUiModelContext(input: {
     if (slice.activeSurface === "diff" && slice.activeDiff) {
       const diff = slice.activeDiff;
       const diffProposalId = diff.approval?.id;
-      const diffTransport = primaryTrkorr(diff.approval?.transport);
+      const diffTransport = normalizeSapTransportCode(diff.approval?.transport);
       activeDiff = {
         ...(diffProposalId ? { proposalId: diffProposalId } : {}),
         ...(diff.title ? { title: diff.title } : {}),

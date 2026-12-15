@@ -1068,6 +1068,9 @@ export interface SapDiffDecisionResult {
   readonly message?: string | undefined;
   readonly failedStepIndex?: number | undefined;
   readonly task?: string | undefined;
+  readonly createdTransport?: string | undefined;
+  readonly transport?: string | undefined;
+  readonly displayRef?: string | undefined;
 }
 
 export interface SapDiffReadSnapshotRequest {

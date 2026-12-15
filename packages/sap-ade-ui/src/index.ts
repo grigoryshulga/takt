@@ -318,6 +318,7 @@ export {
 export {
   AGENT_DELIVERY_MODE_STORAGE_KEY,
   DEFAULT_SAP_AGENT_DELIVERY_MODE,
+  WORKTREE_COLLISION_DEDUP_WINDOW_MS,
   createSapAgentEventDeduplicator,
   createSapContextSynchronizer,
   deriveSapAgentActionEventKey,

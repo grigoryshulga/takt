@@ -546,7 +546,9 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
       input: {
         threadId: siblingThreadId,
         message: {
-          text: "CLAS ZCL_ORDER_PROCESSOR занят подготовленной публикацией.",
+          text: expect.stringContaining(
+            "[CLAS ZCL_ORDER_PROCESSOR](sap://object/CLAS/ZCL_ORDER_PROCESSOR)",
+          ),
         },
       },
     });
@@ -555,7 +557,16 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
       input: {
         threadId: fallbackThreadId,
         message: {
-          text: "Блокировка CLAS ZCL_ORDER_PROCESSOR снята после публикации.",
+          text: expect.stringContaining(
+            "[CLAS ZCL_ORDER_PROCESSOR](sap://object/CLAS/ZCL_ORDER_PROCESSOR)",
+          ),
+        },
+      },
+    });
+    expect(sendTurn.mock.calls[1]?.[0]).toMatchObject({
+      input: {
+        message: {
+          text: expect.stringContaining("снята"),
         },
       },
     });
@@ -569,5 +580,143 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
     ).toBe("");
 
     stop();
+  });
+
+  it("deduplicates collision alerts across different reasons and across two tabs sharing localStorage, forwarding ownerDisplayRef", async () => {
+    const storageData = new Map<string, string>();
+    const originalStorage = globalThis.localStorage;
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) => (storageData.has(key) ? storageData.get(key)! : null),
+        setItem: (key: string, value: string) => {
+          storageData.set(key, String(value));
+        },
+        removeItem: (key: string) => {
+          storageData.delete(key);
+        },
+        clear: () => {
+          storageData.clear();
+        },
+        key: (index: number) => [...storageData.keys()][index] ?? null,
+        get length() {
+          return storageData.size;
+        },
+      },
+    });
+
+    try {
+      setSapBindingsStoreDepsForTests({
+        createWebSocket: (url) => new FakeBindingsWs(url),
+        fetch: (async () =>
+          new Response(JSON.stringify({ ok: true, data: {} }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })) as typeof fetch,
+      });
+
+      const threads = [
+        {
+          id: siblingThreadId,
+          worktreePath: "/worktrees/sibling",
+          status: "idle",
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          archivedAt: null,
+        },
+      ];
+      const envIdsAtom = environmentSummaries.environmentIdsAtom;
+      const threadsAtom = environmentThreadShells.environmentThreadsAtom(envId);
+      const registry = {
+        get: vi.fn((atom: unknown) => {
+          if (atom === envIdsAtom) return [envId];
+          if (atom === threadsAtom) return threads;
+          return [];
+        }),
+        subscribe: vi.fn(() => () => {}),
+      } as unknown as AtomRegistry.AtomRegistry;
+      const router = {
+        state: { matches: [] },
+        navigate: vi.fn(async () => {}),
+      } as unknown as AnyRouter;
+
+      const sendTurn = vi.fn(async (_args: unknown) => ({ _tag: "Success" as const }));
+      const adapter = {
+        readConnection: () => ({ environmentId: envId, httpBaseUrl: "http://localhost:3000" }),
+        isEnabled: () => true,
+        subscribeEnabled: () => () => {},
+        sendTurn,
+      };
+
+      // Tab 1 receives two events with different reasons for the same ownership transition
+      const stop1 = startSapNotificationsWithAdapter(registry, router, adapter);
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      const ws1 = FakeBindingsWs.instances[0]!;
+
+      const hexBatch = "f0e1d2c3".repeat(8);
+      const basePayload = {
+        transition: "claimed",
+        severity: "error",
+        reason: "batch_prepared",
+        workspaceId: "ws-sibling",
+        targetThreadId: siblingThreadId,
+        objectKey: "CLASS:ZCL_DEMO_SERVICE",
+        objectType: "CLAS",
+        objectName: "ZCL_DEMO_SERVICE",
+        ownerWorkspaceId: "ws-owner",
+        ownerBatchId: hexBatch,
+        ownerDisplayRef: "PR#12",
+        ownerBranch: "feat/demo",
+        ownerWorktreePath: "/home/dev/worktrees/feat-demo",
+        agentSignal: `Батч ${hexBatch} в /home/dev/worktrees/feat-demo`,
+      };
+
+      ws1.emit({
+        type: "event",
+        topic: "sap.collision.ownershipChanged",
+        payload: basePayload,
+        timestamp: 200,
+      });
+      ws1.emit({
+        type: "event",
+        topic: "sap.collision.ownershipChanged",
+        payload: { ...basePayload, reason: "published", severity: "warning" },
+        timestamp: 201,
+      });
+
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      expect(sendTurn).toHaveBeenCalledTimes(1);
+      const firstCall = sendTurn.mock.calls[0]?.[0] as
+        | { input: { message: { text: string } } }
+        | undefined;
+      const sentText = firstCall?.input.message.text ?? "";
+      expect(sentText).toContain("PR#12");
+      expect(sentText).toContain("feat/demo");
+      expect(sentText).not.toContain(hexBatch);
+      expect(sentText).not.toContain("/home/dev/worktrees/feat-demo");
+
+      // Simulate a second tab (fresh in-memory deduplicator + second startSapNotificationsWithAdapter)
+      resetSapAgentDeduplicator();
+      const stop2 = startSapNotificationsWithAdapter(registry, router, adapter);
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+
+      ws1.emit({
+        type: "event",
+        topic: "sap.collision.ownershipChanged",
+        payload: basePayload,
+        timestamp: 202,
+      });
+
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      expect(sendTurn).toHaveBeenCalledTimes(1);
+
+      stop2();
+      stop1();
+    } finally {
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        value: originalStorage,
+      });
+    }
   });
 });

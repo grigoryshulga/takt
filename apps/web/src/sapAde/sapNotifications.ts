@@ -2,7 +2,14 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { normalizeSapLandscapeEnv, useSapStore, type SapConnectionConfig } from "@sap-ade/ui";
+import {
+  deriveSapAgentActionEventKey,
+  normalizeSapLandscapeEnv,
+  useSapStore,
+  WORKTREE_COLLISION_DEDUP_WINDOW_MS,
+  type SapAgentActionEvent,
+  type SapConnectionConfig,
+} from "@sap-ade/ui";
 import type { AnyRouter } from "@tanstack/react-router";
 import type { AtomRegistry } from "effect/reactivity";
 
@@ -54,6 +61,55 @@ export interface SapNotificationPayload {
   readonly body: string;
   readonly tone: "info" | "success" | "warning" | "error";
   readonly kind?: "approval" | "general" | undefined;
+}
+
+const COLLISION_DEDUP_STORAGE_PREFIX = "takt:sap:collision-dedup:";
+
+function acquireCrossTabCollisionLease(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  eventKey: string,
+  ttlMs = WORKTREE_COLLISION_DEDUP_WINDOW_MS,
+): { readonly acquired: boolean; readonly storageKey: string } {
+  const storageKey = `${COLLISION_DEDUP_STORAGE_PREFIX}${environmentId}:${threadId}:${eventKey}`;
+  if (typeof globalThis.localStorage === "undefined") {
+    return { acquired: true, storageKey };
+  }
+  try {
+    const storage = globalThis.localStorage;
+    const now = Date.now();
+    const expiredKeys: string[] = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (!key || !key.startsWith(COLLISION_DEDUP_STORAGE_PREFIX)) continue;
+      const raw = storage.getItem(key);
+      const expiresAt = raw ? Number(raw) : Number.NaN;
+      if (!Number.isFinite(expiresAt) || expiresAt <= now) {
+        expiredKeys.push(key);
+      }
+    }
+    for (const key of expiredKeys) {
+      storage.removeItem(key);
+    }
+    const existingRaw = storage.getItem(storageKey);
+    const existingExpiresAt = existingRaw ? Number(existingRaw) : Number.NaN;
+    if (Number.isFinite(existingExpiresAt) && existingExpiresAt > now) {
+      return { acquired: false, storageKey };
+    }
+    storage.setItem(storageKey, String(now + ttlMs));
+    return { acquired: true, storageKey };
+  } catch {
+    return { acquired: true, storageKey };
+  }
+}
+
+function releaseCrossTabCollisionLease(storageKey: string): void {
+  if (typeof globalThis.localStorage === "undefined") return;
+  try {
+    globalThis.localStorage.removeItem(storageKey);
+  } catch {
+    // Ignore storage access failures.
+  }
 }
 
 function asString(value: unknown): string | undefined {
@@ -314,41 +370,53 @@ export function startSapNotificationsWithAdapter(
       const ownerWorkspaceId = asString(event.payload.ownerWorkspaceId);
       const ownerWorktreePath = asString(event.payload.ownerWorktreePath);
       const ownerBatchId = asString(event.payload.ownerBatchId);
+      const ownerDisplayRef = asString(event.payload.ownerDisplayRef);
       const ownerBranch = asString(event.payload.ownerBranch);
       const ownerName = asString(event.payload.ownerName);
       const binding = findSapBindingByWorkspaceId(environmentId, workspaceId);
       const environment = normalizeSapLandscapeEnv(binding?.environmentTone ?? binding?.systemId);
 
-      void dispatchSapActionToAgent(
-        scopeThreadRef(environmentId, targetThread.id),
-        {
-          kind: "worktree_collision_ownership",
-          transition,
-          severity,
-          reason,
-          objectKey,
-          objectType,
-          objectName,
-          ...(methods && methods.length > 0 ? { methods } : {}),
-          ...(ownerThreadId ? { ownerThreadId } : {}),
-          ...(ownerWorkspaceId ? { ownerWorkspaceId } : {}),
-          ...(ownerWorktreePath ? { ownerWorktreePath } : {}),
-          ...(ownerBatchId ? { ownerBatchId } : {}),
-          ...(ownerBranch ? { ownerBranch } : {}),
-          ...(ownerName ? { ownerName } : {}),
-          agentSignal,
-          ...(environment ? { environment } : {}),
-          explicit: true,
-        },
-        {
-          workspaceId,
-          threadShell: targetThread,
-          ...(adapter.sendTurn
-            ? { sendTurn: (input) => adapter.sendTurn!({ environmentId, input }) }
-            : {}),
-          allowComposerFallback: false,
-        },
-      );
+      const actionEvent: SapAgentActionEvent = {
+        kind: "worktree_collision_ownership",
+        transition,
+        severity,
+        reason,
+        objectKey,
+        objectType,
+        objectName,
+        ...(methods && methods.length > 0 ? { methods } : {}),
+        ...(ownerThreadId ? { ownerThreadId } : {}),
+        ...(ownerWorkspaceId ? { ownerWorkspaceId } : {}),
+        ...(ownerWorktreePath ? { ownerWorktreePath } : {}),
+        ...(ownerBatchId ? { ownerBatchId } : {}),
+        ...(ownerDisplayRef ? { ownerDisplayRef } : {}),
+        ...(ownerBranch ? { ownerBranch } : {}),
+        ...(ownerName ? { ownerName } : {}),
+        agentSignal,
+        ...(environment ? { environment } : {}),
+        explicit: true,
+      };
+      const eventKey = deriveSapAgentActionEventKey(actionEvent, "");
+      const lease = acquireCrossTabCollisionLease(environmentId, targetThread.id, eventKey);
+      if (!lease.acquired) return;
+
+      void dispatchSapActionToAgent(scopeThreadRef(environmentId, targetThread.id), actionEvent, {
+        workspaceId,
+        threadShell: targetThread,
+        ...(adapter.sendTurn
+          ? { sendTurn: (input) => adapter.sendTurn!({ environmentId, input }) }
+          : {}),
+        allowComposerFallback: false,
+      }).then((result) => {
+        if (
+          result.status === "context_only" &&
+          (result.reason === "dispatch_failed" ||
+            result.reason === "dispatch_error" ||
+            result.reason === "thread_not_ready")
+        ) {
+          releaseCrossTabCollisionLease(lease.storageKey);
+        }
+      });
       return;
     }
 

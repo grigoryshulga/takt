@@ -815,13 +815,14 @@ describe("chatBridge and autoNotifyChat store preference", () => {
     expect(
       formatApprovalChatMessage({
         status: "confirmed",
+        displayRef: "PR#4",
         target: { type: "CLAS", name: "ZCL_ORDER" },
         transport: "DEVK900123",
         proposalId: "plan-1",
         diffKind: "operation",
       }),
     ).toBe(
-      "Подтверждено в SAP: [CLAS ZCL_ORDER](sap://object/CLAS/ZCL_ORDER) · запрос [DEVK900123](sap://transport/DEVK900123)",
+      "Подтверждено в SAP: [PR#4](sap://diff/plan-1?kind=operation) · запрос [DEVK900123](sap://transport/DEVK900123)",
     );
 
     expect(

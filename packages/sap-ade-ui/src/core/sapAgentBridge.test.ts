@@ -292,20 +292,164 @@ describe("sapAgentBridge (Zero Human Proxying bus)", () => {
     synchronizer.dispose();
   });
 
-  it("handles worktree_collision_ownership formatting, error routing, and claimed -> released -> claimed deduplication", () => {
+  it("formats batch_confirmed and batch_rejected without $NEW_TRANSPORT, synthetic objects, or duplicate created-transport tails", () => {
+    const batchWithPr = formatSapAgentActionMessage({
+      kind: "batch_confirmed",
+      state: "confirmed",
+      proposalId: "plan-7",
+      displayRef: "PR#7",
+      title: "Пакетная загрузка (3)",
+      target: { type: "batch", name: "Пакетная загрузка" },
+      transport: "$NEW_TRANSPORT",
+      createdTransport: "DEVK900123",
+      diffKind: "operation",
+      environment: "DEV",
+    });
+    expect(batchWithPr).toBe(
+      "[DEV] Подтверждено в SAP: [PR#7](sap://diff/plan-7?kind=operation) · запрос [DEVK900123](sap://transport/DEVK900123)",
+    );
+    expect(batchWithPr).not.toContain("$NEW_TRANSPORT");
+    expect(batchWithPr).not.toContain("sap://object/BATCH/");
+    expect(batchWithPr).not.toContain("создан запрос");
+
+    const batchWithoutPr = formatSapAgentActionMessage({
+      kind: "batch_confirmed",
+      state: "confirmed",
+      proposalId: "plan-8",
+      title: "Пакетная загрузка (2)",
+      target: { type: "BATCH", name: "Пакетная загрузка" },
+      transport: "$NEW_TRANSPORT",
+      diffKind: "operation",
+      environment: "DEV",
+    });
+    expect(batchWithoutPr).toBe(
+      "[DEV] Подтверждено в SAP: [Публикация](sap://diff/plan-8?kind=operation)",
+    );
+    expect(batchWithoutPr).not.toContain("$NEW_TRANSPORT");
+    expect(batchWithoutPr).not.toContain("запрос");
+
+    const singleOperation = formatSapAgentActionMessage({
+      kind: "batch_confirmed",
+      state: "confirmed",
+      proposalId: "op-9",
+      title: "Активация программы",
+      target: { type: "operation", name: "op-9" },
+      transport: "$TMP",
+      diffKind: "operation",
+      environment: "DEV",
+    });
+    expect(singleOperation).toBe(
+      "[DEV] Подтверждено в SAP: [Активация программы](sap://diff/op-9?kind=operation)",
+    );
+    expect(singleOperation).not.toContain("sap://object/OPERATION/");
+    expect(singleOperation).not.toContain("$TMP");
+
+    const reviewConfirmed = formatSapAgentActionMessage({
+      kind: "batch_confirmed",
+      state: "confirmed",
+      proposalId: "rev-11",
+      displayRef: "PR#11",
+      title: "Обновление метода SAVE",
+      target: { type: "CLAS", name: "ZCL_DEMO_SERVICE" },
+      transport: "DEVK900123",
+      diffKind: "review",
+      environment: "DEV",
+    });
+    expect(reviewConfirmed).toBe(
+      "[DEV] Подтверждено в SAP: [PR#11](sap://diff/rev-11?kind=review) · запрос [DEVK900123](sap://transport/DEVK900123)",
+    );
+
+    const reviewRejectedSentinel = formatSapAgentActionMessage({
+      kind: "batch_rejected",
+      proposalId: "rev-12",
+      title: "Обновление метода SAVE",
+      target: { type: "publish", name: "rev-12" },
+      transport: "$NEW_TRANSPORT",
+      diffKind: "publish",
+      environment: "TEST",
+    });
+    expect(reviewRejectedSentinel).toBe(
+      "[TEST] Отклонено без записи в SAP: [Обновление метода SAVE](sap://diff/rev-12?kind=publish)",
+    );
+    expect(reviewRejectedSentinel).not.toContain("sap://object/PUBLISH/");
+    expect(reviewRejectedSentinel).not.toContain("$NEW_TRANSPORT");
+
+    const reviewWithoutProposal = formatSapAgentActionMessage({
+      kind: "batch_confirmed",
+      state: "confirmed",
+      target: { type: "CLAS", name: "ZCL_DEMO_SERVICE" },
+      transport: "$TMP",
+      diffKind: "review",
+      environment: "DEV",
+    });
+    expect(reviewWithoutProposal).toBe(
+      "[DEV] Подтверждено в SAP: [CLAS ZCL_DEMO_SERVICE](sap://object/CLAS/ZCL_DEMO_SERVICE)",
+    );
+
+    const operationWithoutProposal = formatSapAgentActionMessage({
+      kind: "batch_confirmed",
+      state: "confirmed",
+      target: { type: "CLAS", name: "ZCL_DEMO_SERVICE" },
+      transport: "DEVK900123",
+      diffKind: "operation",
+      environment: "DEV",
+    });
+    expect(operationWithoutProposal).toBe(
+      "[DEV] Подтверждено в SAP: Публикация · запрос [DEVK900123](sap://transport/DEVK900123)",
+    );
+    expect(operationWithoutProposal).not.toContain("ZCL_DEMO_SERVICE");
+  });
+
+  it("handles worktree_collision_ownership structured formatting, sanitization fallback, and 60s deduplication", () => {
+    const hexBatchId = "a1b2c3d4".repeat(8);
     const claimed: SapAgentActionEvent = {
       kind: "worktree_collision_ownership",
       transition: "claimed",
       severity: "error",
       reason: "batch_prepared",
-      objectKey: "CLASS:ZCL_ORDER_PROCESSOR",
+      objectKey: "CLASS:ZCL_DEMO_SERVICE",
       objectType: "CLAS",
-      objectName: "ZCL_ORDER_PROCESSOR",
-      ownerBatchId: "batch-1",
-      ownerName: "Расчёт НДС",
-      agentSignal: "  Объект ZCL_ORDER_PROCESSOR закреплён за другим тредом.  ",
+      objectName: "ZCL_DEMO_SERVICE",
+      ownerWorkspaceId: "ws-owner",
+      ownerBatchId: hexBatchId,
+      ownerDisplayRef: "PR#3",
+      ownerBranch: "feat/a",
+      ownerWorktreePath: "/home/dev/worktrees/feat-a",
+      agentSignal: `Батч ${hexBatchId} в /home/dev/worktrees/feat-a занял ZCL_DEMO_SERVICE`,
       environment: "DEV",
     };
+
+    const claimedText = formatSapAgentActionMessage(claimed);
+    expect(claimedText).toContain("[DEV]");
+    expect(claimedText).toContain("[CLAS ZCL_DEMO_SERVICE](sap://object/CLAS/ZCL_DEMO_SERVICE)");
+    expect(claimedText).toContain("PR#3");
+    expect(claimedText).toContain("feat/a");
+    expect(claimedText).not.toContain(hexBatchId);
+    expect(claimedText).not.toContain("/home/dev/worktrees/feat-a");
+
+    const claimedNoPrWindows = formatSapAgentActionMessage({
+      ...claimed,
+      ownerDisplayRef: undefined,
+      ownerBranch: undefined,
+      ownerName: undefined,
+      ownerWorktreePath: "C:\\Users\\dev\\worktrees\\feat-win\\",
+    });
+    expect(claimedNoPrWindows).toContain("подготовленной публикацией");
+    expect(claimedNoPrWindows).toContain("feat-win");
+    expect(claimedNoPrWindows).not.toContain(hexBatchId);
+    expect(claimedNoPrWindows).not.toContain("C:\\Users\\dev");
+
+    const fallbackSanitized = formatSapAgentActionMessage({
+      ...claimed,
+      objectType: "BATCH",
+      objectName: "ignored",
+      agentSignal: `Объект занят батчем ${hexBatchId} (550e8400-e29b-41d4-a716-446655440000) в /home/dev/worktrees/feat-a и C:\\work\\wt-b`,
+    });
+    expect(fallbackSanitized).not.toContain(hexBatchId);
+    expect(fallbackSanitized).not.toContain("550e8400-e29b-41d4-a716-446655440000");
+    expect(fallbackSanitized).not.toContain("/home/dev/worktrees/feat-a");
+    expect(fallbackSanitized).not.toContain("C:\\work\\wt-b");
+
     const released: SapAgentActionEvent = {
       ...claimed,
       transition: "released",
@@ -313,49 +457,46 @@ describe("sapAgentBridge (Zero Human Proxying bus)", () => {
       reason: "cancelled",
       agentSignal: "Подготовленная публикация отменена, объект снова доступен.",
     };
-    const claimedAgain: SapAgentActionEvent = {
-      ...claimed,
-      ownerBatchId: "batch-2",
-    };
-
-    expect(formatSapAgentActionMessage(claimed)).toBe(
-      "Объект ZCL_ORDER_PROCESSOR закреплён за другим тредом.",
-    );
-    expect(
-      formatSapAgentActionMessage({
-        ...claimed,
-        agentSignal: "   ",
-      }),
-    ).toContain("ZCL_ORDER_PROCESSOR занят подготовленной публикацией");
-    expect(
-      formatSapAgentActionMessage({
-        ...released,
-        agentSignal: "",
-      }),
-    ).toContain("снята");
+    const releasedText = formatSapAgentActionMessage(released);
+    expect(releasedText).toContain("[DEV]");
+    expect(releasedText).toContain("PR#3");
+    expect(releasedText).toContain("снята");
 
     expect(resolveSapActionRoute(claimed, "errors_only")).toBe("send");
     expect(resolveSapActionRoute(released, "errors_only")).toBe("send");
 
-    const dedup = createSapAgentEventDeduplicator({ windowMs: 2500, now: () => 1000 });
-    const key1 = deriveSapAgentActionEventKey(claimed, formatSapAgentActionMessage(claimed));
-    const key2 = deriveSapAgentActionEventKey(released, formatSapAgentActionMessage(released));
+    // Different reason and severity must produce the same dedup key
+    const claimedDifferentReason: SapAgentActionEvent = {
+      ...claimed,
+      severity: "warning",
+      reason: "published",
+    };
+    const key1 = deriveSapAgentActionEventKey(claimed, claimedText);
+    const key1Same = deriveSapAgentActionEventKey(
+      claimedDifferentReason,
+      formatSapAgentActionMessage(claimedDifferentReason),
+    );
+    const key2 = deriveSapAgentActionEventKey(released, releasedText);
     const key3 = deriveSapAgentActionEventKey(
-      claimedAgain,
-      formatSapAgentActionMessage(claimedAgain),
+      { ...claimed, ownerWorkspaceId: "ws-owner-2", ownerBatchId: "batch-2" },
+      claimedText,
     );
 
+    expect(key1).toBe(key1Same);
     expect(key1).not.toBe(key2);
     expect(key2).not.toBe(key3);
+
+    let clock = 1_000;
+    const dedup = createSapAgentEventDeduplicator({ now: () => clock });
     expect(dedup.tryAcquire(key1)).toBe(true);
     dedup.complete(key1, true);
-    // Exact duplicate of same WS event is suppressed
+    // Still suppressed at 30s (within 60s collision window)
+    clock += 30_000;
     expect(dedup.tryAcquire(key1)).toBe(false);
-    // Subsequent released and next claimed batch both pass through
-    expect(dedup.tryAcquire(key2)).toBe(true);
-    dedup.complete(key2, true);
-    expect(dedup.tryAcquire(key3)).toBe(true);
-    dedup.complete(key3, true);
+    // Allowed after 60s
+    clock += 30_000;
+    expect(dedup.tryAcquire(key1)).toBe(true);
+    dedup.complete(key1, true);
   });
 
   it("dispatchSapAgentActionViaNav prefers dispatchAgentAction and falls back cleanly", async () => {

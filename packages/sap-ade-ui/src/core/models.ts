@@ -47,6 +47,7 @@ export interface AgentReview {
   readonly id: string;
   readonly kind: "review";
   readonly state: "pending";
+  readonly displayRef?: string | undefined;
   readonly title?: string | undefined;
   readonly description?: string | undefined;
   readonly transport?: string | null | undefined;
@@ -177,6 +178,7 @@ export interface BranchOverlapOwnerMetadata {
   readonly ownerWorkspaceId?: string | undefined;
   readonly ownerWorktreePath?: string | undefined;
   readonly ownerBatchId?: string | undefined;
+  readonly ownerDisplayRef?: string | undefined;
   readonly ownerBranch?: string | undefined;
   readonly ownerName?: string | undefined;
 }

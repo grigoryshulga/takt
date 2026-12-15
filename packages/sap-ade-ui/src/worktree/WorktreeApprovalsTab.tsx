@@ -1,7 +1,11 @@
 // oxlint-disable effecttsgo/global-timers -- SAP ADE UI owns debounce and polling timers in the browser renderer, outside the Effect runtime.
 import { CheckIcon, MessageSquareShareIcon, RefreshCwIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { formatApprovalChatMessage, type ApprovalChatStatus } from "../core/chatBridge";
+import {
+  formatApprovalChatMessage,
+  normalizeSapTransportCode,
+  type ApprovalChatStatus,
+} from "../core/chatBridge";
 import {
   dispatchSapAgentActionViaNav,
   normalizeSapLandscapeEnv,
@@ -1061,87 +1065,68 @@ export function WorktreeApprovalsTab({
           await data.refreshTransports();
         }
         await load();
-        if (result.state === "confirmed") {
+        if (result.state === "confirmed" || result.state === "partial_stopped") {
+          const isPartial = result.state === "partial_stopped";
           const summary = proposalSummary(plan);
+          const createdTransport =
+            normalizeSapTransportCode(result.createdTransport) ||
+            normalizeSapTransportCode(plan.createdTransport) ||
+            undefined;
           const transport =
-            batchTransport(result) ??
-            (operationTransport(result) || batchTransport(plan) || operationTransport(plan));
+            createdTransport ||
+            normalizeSapTransportCode(batchTransport(result)) ||
+            normalizeSapTransportCode(operationTransport(result)) ||
+            normalizeSapTransportCode(batchTransport(plan)) ||
+            normalizeSapTransportCode(operationTransport(plan)) ||
+            undefined;
+          const displayRef = result.displayRef ?? plan.displayRef;
           const target = operationTarget(plan);
+          const validTarget = target.type && target.name ? target : undefined;
           const title =
             summary.title ??
-            (result.kind === "batch"
+            (!isPartial && result.kind === "batch"
               ? `Пакетная загрузка (${plan.steps?.length ?? 0})`
               : plan.name);
           const environment = normalizeSapLandscapeEnv(workspace.profile);
+          const stopDetail = isPartial
+            ? createdTransport
+              ? `Загрузка остановлена перед ошибкой. Запрос ${createdTransport} уже создан.`
+              : "Загрузка остановлена перед ошибкой."
+            : undefined;
           const actionEvent: SapAgentActionEvent = {
             kind: "batch_confirmed",
-            state: "confirmed",
+            state: isPartial ? "partial_stopped" : "confirmed",
             proposalId: plan.id,
+            ...(displayRef ? { displayRef } : {}),
             title,
-            target: target.type && target.name ? target : undefined,
+            target: validTarget,
             transport,
-            createdTransport: result.createdTransport,
+            createdTransport,
             diffKind: "operation",
+            ...(stopDetail ? { detail: stopDetail } : {}),
             environment,
           };
           pushReceipt({
-            id: plan.id,
-            status: "confirmed",
+            id: isPartial ? `partial:${plan.id}` : plan.id,
+            status: isPartial ? "partial_stopped" : "confirmed",
             title,
             ...(transport ? { detail: transport } : {}),
             chatMessage: formatApprovalChatMessage({
-              status: "confirmed",
+              status: isPartial ? "partial_stopped" : "confirmed",
+              displayRef,
               title,
-              target: target.type && target.name ? target : undefined,
+              target: validTarget,
               transport,
+              createdTransport,
               proposalId: plan.id,
               diffKind: "operation",
+              ...(stopDetail ? { detail: stopDetail } : {}),
             }),
             actionEvent,
           });
-          return undefined;
-        }
-        if (result.state === "partial_stopped") {
-          const summary = proposalSummary(plan);
-          const transport =
-            result.createdTransport ??
-            batchTransport(result) ??
-            (operationTransport(result) || batchTransport(plan) || operationTransport(plan));
-          const target = operationTarget(plan);
-          const title = summary.title ?? plan.name;
-          const environment = normalizeSapLandscapeEnv(workspace.profile);
-          const stopDetail = result.createdTransport
-            ? `Загрузка остановлена перед ошибкой. Запрос ${result.createdTransport} уже создан.`
-            : "Загрузка остановлена перед ошибкой.";
-          pushReceipt({
-            id: `partial:${plan.id}`,
-            status: "partial_stopped",
-            title,
-            ...(transport ? { detail: transport } : {}),
-            chatMessage: formatApprovalChatMessage({
-              status: "partial_stopped",
-              title,
-              target: target.type && target.name ? target : undefined,
-              transport,
-              proposalId: plan.id,
-              diffKind: "operation",
-              detail: stopDetail,
-            }),
-            actionEvent: {
-              kind: "batch_confirmed",
-              state: "partial_stopped",
-              proposalId: plan.id,
-              title,
-              target: target.type && target.name ? target : undefined,
-              transport,
-              createdTransport: result.createdTransport,
-              diffKind: "operation",
-              detail: stopDetail,
-              environment,
-            },
-          });
-          return result.createdTransport
-            ? `Загрузка остановлена перед ошибкой. Запрос ${result.createdTransport} уже создан. Повторите с упавшего шага.`
+          if (!isPartial) return undefined;
+          return createdTransport
+            ? `Загрузка остановлена перед ошибкой. Запрос ${createdTransport} уже создан. Повторите с упавшего шага.`
             : "Загрузка остановлена перед ошибкой. Повторите с упавшего шага.";
         }
         if (result.state === "unknown" || result.state === "submitted") {
@@ -1201,6 +1186,7 @@ export function WorktreeApprovalsTab({
         ...(transport ? { detail: transport } : {}),
         chatMessage: formatApprovalChatMessage({
           status: "rejected",
+          displayRef: plan.displayRef,
           title,
           target: target.type && target.name ? target : undefined,
           transport,
@@ -1210,6 +1196,7 @@ export function WorktreeApprovalsTab({
         actionEvent: {
           kind: "batch_rejected",
           proposalId: plan.id,
+          ...(plan.displayRef ? { displayRef: plan.displayRef } : {}),
           title,
           target: target.type && target.name ? target : undefined,
           transport,
@@ -1429,6 +1416,7 @@ export function WorktreeApprovalsTab({
             : "Предложение агента";
       const target = matched?.kind === "review" ? matched.target : undefined;
       const transport = matched?.kind === "review" ? matched.transport : undefined;
+      const displayRef = matched?.kind === "review" ? matched.displayRef : undefined;
       const environment = normalizeSapLandscapeEnv(workspace.profile);
       pushReceipt({
         id: `dismiss:${id}`,
@@ -1437,6 +1425,7 @@ export function WorktreeApprovalsTab({
         ...(transport ? { detail: transport } : {}),
         chatMessage: formatApprovalChatMessage({
           status: "rejected",
+          displayRef,
           title,
           target,
           transport,
@@ -1446,6 +1435,7 @@ export function WorktreeApprovalsTab({
         actionEvent: {
           kind: "batch_rejected",
           proposalId: kind === "review" ? id : undefined,
+          ...(displayRef ? { displayRef } : {}),
           title,
           target,
           transport,
@@ -1676,17 +1666,23 @@ export function WorktreeApprovalsTab({
             (request): request is AgentReview => request.id === id && request.kind === "review",
           );
           const title = review?.title?.trim() || "Изменение метода";
+          const displayRef = review?.displayRef;
+          const transport =
+            normalizeSapTransportCode(result.transport) ||
+            normalizeSapTransportCode(review?.transport) ||
+            undefined;
           const environment = normalizeSapLandscapeEnv(workspace.profile);
           pushReceipt({
             id,
             status: "confirmed",
             title,
-            ...(review?.transport ? { detail: review.transport } : {}),
+            ...(transport ? { detail: transport } : {}),
             chatMessage: formatApprovalChatMessage({
               status: "confirmed",
+              displayRef,
               title,
               target: review?.target,
-              transport: review?.transport,
+              transport,
               proposalId: id,
               diffKind: "review",
             }),
@@ -1694,9 +1690,10 @@ export function WorktreeApprovalsTab({
               kind: "batch_confirmed",
               state: "confirmed",
               proposalId: id,
+              ...(displayRef ? { displayRef } : {}),
               title,
               target: review?.target,
-              transport: review?.transport,
+              transport,
               diffKind: "review",
               environment,
             },

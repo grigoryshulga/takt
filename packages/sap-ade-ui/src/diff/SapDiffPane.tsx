@@ -16,6 +16,7 @@ import {
   dispatchSapAgentActionViaNav,
   normalizeSapLandscapeEnv,
   type SapAgentActionEvent,
+  type SapLandscapeEnv,
 } from "../core/sapAgentBridge";
 import {
   batchStepAfter,
@@ -27,6 +28,7 @@ import {
   normalizeUnitObjectType,
   objectTypeCode,
   type BatchStep,
+  type DiffApproval,
   type DiffFileEntry,
   type DiffSnapshotPayload,
   type Plan,
@@ -182,6 +184,66 @@ export function applyMethodReconcileResult(
     result.diagnostic ?? "Состояние в SAP ещё не подтверждено.",
     code ?? provenance.errorCode,
   );
+}
+
+export function buildDiffDecisionActionEvent(input: {
+  readonly status: ApprovalChatStatus;
+  readonly approval: DiffApproval | null | undefined;
+  readonly title: string;
+  readonly target: { readonly type: string; readonly name: string } | null;
+  readonly environment: SapLandscapeEnv | undefined;
+  readonly fallbackDisplayRef?: string | undefined;
+  readonly createdTransport?: string | undefined;
+  readonly transport?: string | undefined;
+  readonly displayRef?: string | undefined;
+  readonly explicit?: boolean | undefined;
+  readonly detail?: string | undefined;
+  readonly attachedComments?: readonly SapDiffCommentDraft[] | undefined;
+  readonly syntaxErrors?: readonly string[] | undefined;
+  readonly activationErrors?: readonly string[] | undefined;
+}): SapAgentActionEvent {
+  const { approval, status, title, target, environment } = input;
+  const diffKind =
+    approval?.kind === "operation"
+      ? "operation"
+      : approval?.kind === "method"
+        ? "review"
+        : approval?.kind === "source"
+          ? "publish"
+          : undefined;
+  const displayRef = input.displayRef?.trim() || input.fallbackDisplayRef?.trim() || undefined;
+  const transport = input.transport?.trim() || approval?.transport;
+  if (status === "rejected") {
+    return {
+      kind: "batch_rejected",
+      proposalId: approval?.id,
+      ...(displayRef ? { displayRef } : {}),
+      title,
+      target,
+      transport,
+      diffKind,
+      ...(input.detail ? { reason: input.detail } : {}),
+      ...(input.attachedComments?.length ? { comments: input.attachedComments } : {}),
+      environment,
+      ...(input.explicit ? { explicit: true } : {}),
+    };
+  }
+  return {
+    kind: "batch_confirmed",
+    state: status === "partial_stopped" ? "partial_stopped" : "confirmed",
+    proposalId: approval?.id,
+    ...(displayRef ? { displayRef } : {}),
+    title,
+    target,
+    transport,
+    ...(input.createdTransport?.trim() ? { createdTransport: input.createdTransport.trim() } : {}),
+    diffKind,
+    ...(input.detail ? { detail: input.detail } : {}),
+    ...(input.syntaxErrors?.length ? { syntaxErrors: input.syntaxErrors } : {}),
+    ...(input.activationErrors?.length ? { activationErrors: input.activationErrors } : {}),
+    environment,
+    ...(input.explicit ? { explicit: true } : {}),
+  };
 }
 
 export function SapDiffPane(props: SapDiffPaneProps) {
@@ -482,6 +544,19 @@ function DiffWorkspace({
     [parsed.approval?.environmentTone, slice?.workspace?.profile],
   );
 
+  const matchedBatchPlan = useMemo(() => {
+    if (parsed.approval?.kind !== "operation" || !approvalId) return null;
+    return (
+      (slice?.unresolvedPlans ?? []).find((plan) => plan.id === approvalId) ??
+      slice?.terminalPlansById[approvalId] ??
+      null
+    );
+  }, [approvalId, parsed.approval?.kind, slice?.terminalPlansById, slice?.unresolvedPlans]);
+
+  const effectiveLivePlan = livePlanOverride ?? matchedBatchPlan;
+  const effectiveDisplayRef =
+    effectiveLivePlan?.displayRef ?? parsed.approval?.displayRef ?? parsed.document.displayRef;
+
   const buildDecisionActionEvent = useCallback(
     (
       status: ApprovalChatStatus,
@@ -489,45 +564,23 @@ function DiffWorkspace({
         readonly explicit?: boolean | undefined;
         readonly detail?: string | undefined;
         readonly attachedComments?: readonly SapDiffCommentDraft[] | undefined;
+        readonly createdTransport?: string | undefined;
+        readonly transport?: string | undefined;
+        readonly displayRef?: string | undefined;
+        readonly syntaxErrors?: readonly string[] | undefined;
+        readonly activationErrors?: readonly string[] | undefined;
       },
-    ): SapAgentActionEvent => {
-      const approval = parsed.approval;
-      const diffKind =
-        approval?.kind === "operation"
-          ? "operation"
-          : approval?.kind === "method"
-            ? "review"
-            : approval?.kind === "source"
-              ? "publish"
-              : undefined;
-      if (status === "rejected") {
-        return {
-          kind: "batch_rejected",
-          proposalId: approval?.id,
-          title,
-          target: primaryTarget,
-          transport: approval?.transport,
-          diffKind,
-          ...(opts?.detail ? { reason: opts.detail } : {}),
-          ...(opts?.attachedComments?.length ? { comments: opts.attachedComments } : {}),
-          environment: diffEnvironment,
-          ...(opts?.explicit ? { explicit: true } : {}),
-        };
-      }
-      return {
-        kind: "batch_confirmed",
-        state: status === "partial_stopped" ? "partial_stopped" : "confirmed",
-        proposalId: approval?.id,
+    ): SapAgentActionEvent =>
+      buildDiffDecisionActionEvent({
+        status,
+        approval: parsed.approval,
         title,
         target: primaryTarget,
-        transport: approval?.transport,
-        diffKind,
-        ...(opts?.detail ? { detail: opts.detail } : {}),
         environment: diffEnvironment,
-        ...(opts?.explicit ? { explicit: true } : {}),
-      };
-    },
-    [diffEnvironment, parsed.approval, primaryTarget, title],
+        fallbackDisplayRef: effectiveDisplayRef,
+        ...opts,
+      }),
+    [diffEnvironment, effectiveDisplayRef, parsed.approval, primaryTarget, title],
   );
 
   const handleDecisionSettled = useCallback(async () => {
@@ -558,32 +611,23 @@ function DiffWorkspace({
       if (action !== "approve") return;
       const detailLine = errorCode ? `[${errorCode}] ${errorMessage}` : errorMessage;
       const isSyntax = errorCode?.includes("SYNTAX") || /синтаксис|syntax/i.test(errorMessage);
-      const approval = parsed.approval;
-      const diffKind =
-        approval?.kind === "operation"
-          ? "operation"
-          : approval?.kind === "method"
-            ? "review"
-            : approval?.kind === "source"
-              ? "publish"
-              : undefined;
       void dispatchSapAgentActionViaNav(
         nav,
-        {
-          kind: "batch_confirmed",
-          state: "partial_stopped",
-          proposalId: approval?.id,
-          title,
-          target: primaryTarget,
-          transport: approval?.transport,
-          diffKind,
-          ...(isSyntax ? { syntaxErrors: [detailLine] } : { activationErrors: [detailLine] }),
-          environment: diffEnvironment,
-        },
+        buildDecisionActionEvent(
+          "partial_stopped",
+          isSyntax ? { syntaxErrors: [detailLine] } : { activationErrors: [detailLine] },
+        ),
         useSapStore.getState().agentDeliveryMode,
       );
     },
-    onDecisionOutcome: ({ action, state, message: outcomeMessage }) => {
+    onDecisionOutcome: ({
+      action,
+      state,
+      message: outcomeMessage,
+      createdTransport,
+      transport,
+      displayRef,
+    }) => {
       const chatStatus: ApprovalChatStatus =
         state === "partial_stopped"
           ? "partial_stopped"
@@ -595,6 +639,9 @@ function DiffWorkspace({
       const event = buildDecisionActionEvent(chatStatus, {
         detail: chatStatus === "partial_stopped" ? outcomeMessage : undefined,
         attachedComments,
+        createdTransport,
+        transport,
+        displayRef,
       });
       if (attachedComments) {
         setComments([]);
@@ -665,18 +712,6 @@ function DiffWorkspace({
     });
   }, [approvalId, client, workspaceId]);
 
-  const matchedBatchPlan = useMemo(() => {
-    if (parsed.approval?.kind !== "operation" || !approvalId) return null;
-    return (
-      (slice?.unresolvedPlans ?? []).find((plan) => plan.id === approvalId) ??
-      slice?.terminalPlansById[approvalId] ??
-      null
-    );
-  }, [approvalId, parsed.approval?.kind, slice?.terminalPlansById, slice?.unresolvedPlans]);
-
-  const effectiveLivePlan = livePlanOverride ?? matchedBatchPlan;
-  const effectiveDisplayRef =
-    effectiveLivePlan?.displayRef ?? parsed.approval?.displayRef ?? parsed.document.displayRef;
   const effectiveSupersededBy =
     effectiveLivePlan?.supersededBy ??
     parsed.approval?.supersededBy ??
@@ -1228,7 +1263,13 @@ function DiffWorkspace({
           : "confirmed";
     void dispatchSapAgentActionViaNav(
       nav,
-      buildDecisionActionEvent(status, { explicit: true }),
+      buildDecisionActionEvent(status, {
+        explicit: true,
+        createdTransport:
+          provenance.outcome?.createdTransport ?? effectiveLivePlan?.createdTransport ?? undefined,
+        transport: provenance.outcome?.transport,
+        displayRef: provenance.outcome?.displayRef,
+      }),
       useSapStore.getState().agentDeliveryMode,
     ).then((outcome) => {
       if (outcome.status !== "empty") {

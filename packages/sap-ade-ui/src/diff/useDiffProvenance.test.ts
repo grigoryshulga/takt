@@ -2,8 +2,10 @@ import { describe, expect, it } from "vite-plus/test";
 import { computeRenderedDiffDigest } from "../core/provenance";
 import { writeDiffDocument, type DiffDocumentMetadata } from "../core/models";
 import { SapRpcError } from "../core/sapApiClient";
-import { applyMethodReconcileResult } from "./SapDiffPane";
+import { applyMethodReconcileResult, buildDiffDecisionActionEvent } from "./SapDiffPane";
+import { formatSapAgentActionMessage } from "../core/sapAgentBridge";
 import {
+  buildDiffDecisionOutcomeInfo,
   classifyDecisionError,
   classifyDecisionState,
   classifyRenderedError,
@@ -828,5 +830,57 @@ describe("Issue #74: stale method diff gate and STALE_SOURCE classification", ()
       retryAllowed: false,
       status: "stale",
     });
+  });
+});
+
+describe("v1.2.5 diff approval outcome forwarding", () => {
+  it("forwards result.createdTransport and displayRef from sap.diff.approve into onDecisionOutcome and batch_confirmed", () => {
+    const outcome = buildDiffDecisionOutcomeInfo(
+      "approve",
+      {
+        state: "confirmed",
+        createdTransport: "DEVK900123",
+        transport: "$NEW_TRANSPORT",
+        displayRef: "PR#7",
+      },
+      "Подтверждено в SAP.",
+    );
+    expect(outcome).toEqual({
+      action: "approve",
+      state: "confirmed",
+      message: "Подтверждено в SAP.",
+      createdTransport: "DEVK900123",
+      transport: "$NEW_TRANSPORT",
+      displayRef: "PR#7",
+    });
+
+    const event = buildDiffDecisionActionEvent({
+      status: "confirmed",
+      approval: {
+        id: "plan-7",
+        kind: "operation",
+        environmentTone: "dev",
+        systemLabel: "DEV",
+        transport: "$NEW_TRANSPORT",
+        canApprove: true,
+      },
+      title: "Пакетная загрузка (2)",
+      target: { type: "batch", name: "Пакетная загрузка" },
+      environment: "DEV",
+      createdTransport: outcome.createdTransport,
+      transport: outcome.transport,
+      displayRef: outcome.displayRef,
+    });
+
+    expect(event).toMatchObject({
+      kind: "batch_confirmed",
+      proposalId: "plan-7",
+      displayRef: "PR#7",
+      createdTransport: "DEVK900123",
+      diffKind: "operation",
+    });
+    expect(formatSapAgentActionMessage(event)).toBe(
+      "[DEV] Подтверждено в SAP: [PR#7](sap://diff/plan-7?kind=operation) · запрос [DEVK900123](sap://transport/DEVK900123)",
+    );
   });
 });
