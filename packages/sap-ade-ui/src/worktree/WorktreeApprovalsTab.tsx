@@ -48,7 +48,7 @@ import type {
   SapRpcMethodMap,
 } from "../core/sapRpcTypes";
 import { isMissingDiffApprovalError, missingApprovalDiffMessage } from "../diff/useDiffProvenance";
-import { AgentReviewCard } from "./AgentReviewCard";
+import { AgentReviewCard, WorktreeActionErrorAlert } from "./AgentReviewCard";
 import { BatchApprovalCard } from "./BatchApprovalCard";
 import { MrApprovalCard } from "./MrApprovalCard";
 import { createObjectLaunchers } from "./objectLaunchers";
@@ -65,6 +65,7 @@ import { formatResumeBatchStatus } from "./reconciliationModel";
 import type { WorktreeData } from "./useWorktreeChanges";
 import {
   argsFileMissing,
+  classifyWorktreeActionError,
   defaultNotSubmittedReconcileMessage,
   errorText,
   extractBlockerRef,
@@ -73,9 +74,7 @@ import {
   formatUncertainFailureMessage,
   isPendingReconcileResult,
   isPrdProfile,
-  isUncertainFailure,
   isUncertainState,
-  isUnresolvedOperationError,
   objectKeyOf,
   operationConfirmGate,
   operationTarget,
@@ -91,6 +90,7 @@ import {
   type ApprovalProof,
   type ReconcileBannerState,
   type TransportDescriptionChangePreview,
+  type WorktreeActionErrorKind,
 } from "./worktreeHelpers";
 
 export function TransportDescriptionPreviewBlock({
@@ -379,6 +379,80 @@ export async function runAgentReviewReconcileFlow(input: {
   };
 }
 
+export interface WorktreeActionErrorState {
+  readonly kind: "pre_send" | "stale";
+  readonly targetReviewId?: string | undefined;
+  readonly title: string;
+  readonly message: string;
+}
+
+export function resolveWorktreeActionErrorPlacement(
+  actionError: WorktreeActionErrorState | null,
+  visibleReviewId: string | undefined,
+): {
+  readonly cardError: WorktreeActionErrorState | null;
+  readonly topError: WorktreeActionErrorState | null;
+} {
+  if (!actionError) return { cardError: null, topError: null };
+  if (actionError.targetReviewId && actionError.targetReviewId === visibleReviewId) {
+    return { cardError: actionError, topError: null };
+  }
+  return { cardError: null, topError: actionError };
+}
+
+export async function applyWorktreeActionFailure(input: {
+  readonly id: string;
+  readonly cause: unknown;
+  readonly targetReviewId?: string | undefined;
+  readonly clearEvidence: (id: string) => void;
+  readonly onUncertain?: (() => void) | undefined;
+  readonly onStale?: (() => void) | undefined;
+  readonly setReconcileBanner: (banner: ReconcileBannerState | null) => void;
+  readonly setActionError: (error: WorktreeActionErrorState | null) => void;
+  readonly notify?: SapLaneNavigation["notify"] | undefined;
+  readonly refreshShellMetrics: () => Promise<void>;
+  readonly reload: () => Promise<void>;
+}): Promise<WorktreeActionErrorKind> {
+  const classified = classifyWorktreeActionError(input.cause);
+  if (classified.kind === "blocker") {
+    const blocker = extractBlockerRef(input.cause);
+    input.setReconcileBanner({
+      message: formatBlockerBannerMessage(blocker, classified.message),
+      ...(blocker ? { blocker } : {}),
+    });
+    await input.refreshShellMetrics();
+    await input.reload();
+    return classified.kind;
+  }
+  if (classified.kind === "uncertain") {
+    input.clearEvidence(input.id);
+    input.onUncertain?.();
+    input.setReconcileBanner({ message: formatUncertainFailureMessage(input.cause) });
+    await input.refreshShellMetrics();
+    await input.reload();
+    return classified.kind;
+  }
+  if (classified.kind === "stale") {
+    input.clearEvidence(input.id);
+    input.onStale?.();
+  }
+  const title =
+    classified.kind === "stale" ? "Версия в SAP изменилась" : "Изменения не отправлялись в SAP";
+  input.setActionError({
+    kind: classified.kind,
+    ...(input.targetReviewId ? { targetReviewId: input.targetReviewId } : {}),
+    title,
+    message: classified.message,
+  });
+  input.notify?.({
+    title,
+    body: classified.message,
+    tone: classified.kind === "stale" ? "warning" : "error",
+  });
+  await input.reload();
+  return classified.kind;
+}
+
 type ConfirmTarget =
   | { readonly kind: "plan"; readonly id: string }
   | { readonly kind: "agent"; readonly agentKind: "review" | "transport"; readonly id: string }
@@ -422,6 +496,7 @@ export function WorktreeApprovalsTab({
     (state) => selectWorkspaceSlice(state, workspaceId)?.settledApprovalIds,
   );
   const [error, setError] = useState("");
+  const [actionError, setActionError] = useState<WorktreeActionErrorState | null>(null);
   const [notice, setNotice] = useState("");
   const [reconcileBanner, setReconcileBanner] = useState<ReconcileBannerState | null>(null);
   const [blockerPlan, setBlockerPlan] = useState<Plan | null>(null);
@@ -715,6 +790,8 @@ export function WorktreeApprovalsTab({
     options?: {
       readonly submitting?: boolean | undefined;
       readonly uncertain?: (() => void) | undefined;
+      readonly onStale?: (() => void) | undefined;
+      readonly targetReviewId?: string | undefined;
     },
   ) => {
     controllerRef.current?.abort();
@@ -725,6 +802,7 @@ export function WorktreeApprovalsTab({
     setBusyId(id);
     if (options?.submitting) setSubmittingId(id);
     setError("");
+    setActionError(null);
     setNotice("");
     setReconcileBanner(null);
     try {
@@ -734,29 +812,19 @@ export function WorktreeApprovalsTab({
       }
     } catch (cause) {
       if (!isCurrent()) return;
-      if (isUnresolvedOperationError(cause)) {
-        const blocker = extractBlockerRef(cause);
-        setReconcileBanner({
-          message: formatBlockerBannerMessage(blocker, errorText(cause)),
-          ...(blocker ? { blocker } : {}),
-        });
-        await nav.refreshShellMetrics();
-        await load();
-      } else if (isUncertainFailure(cause)) {
-        clearEvidence(id);
-        options?.uncertain?.();
-        setReconcileBanner({ message: formatUncertainFailureMessage(cause) });
-        await nav.refreshShellMetrics();
-        await load();
-      } else {
-        const message = errorText(cause);
-        if (nav.notify) {
-          nav.notify({ title: "Действие не выполнено", body: message, tone: "error" });
-        } else {
-          setError(message);
-        }
-        await load();
-      }
+      await applyWorktreeActionFailure({
+        id,
+        cause,
+        targetReviewId: options?.targetReviewId,
+        clearEvidence,
+        onUncertain: options?.uncertain,
+        onStale: options?.onStale,
+        setReconcileBanner,
+        setActionError,
+        notify: nav.notify,
+        refreshShellMetrics: () => nav.refreshShellMetrics(),
+        reload: load,
+      });
     } finally {
       if (isCurrent()) {
         setBusyId("");
@@ -1480,68 +1548,86 @@ export function WorktreeApprovalsTab({
   };
 
   const prepareAgentReview = (id: string) =>
-    act(id, async (signal, isCurrent) => {
-      const review = (workspace.agentRequests ?? []).find(
-        (request): request is AgentReview => request.id === id && request.kind === "review",
-      );
-      const chosen = agentTransport[id] ?? defaultAgentTransport(review?.transport);
-      setAgentPrepared((current) => {
-        const next = { ...current };
-        delete next[id];
-        return next;
-      });
-      const result = await runAgentReviewPrepareFlow({
-        client,
-        workspaceId,
-        reviewId: id,
-        transport: chosen || undefined,
-        signal,
-        isCurrent,
-        onOpenDiff: (payload) => nav.openDiff(payload),
-      });
-      if (!result.ok) return result.message;
-      if (isCurrent()) {
-        setAgentPrepared((current) => ({
-          ...current,
-          [id]: {
-            preview: result.preview,
-            diffOpened: true,
-            proof: result.proof,
-          },
-        }));
-      }
-      return "Diff SAP открыт.";
-    });
+    act(
+      id,
+      async (signal, isCurrent) => {
+        const review = (workspace.agentRequests ?? []).find(
+          (request): request is AgentReview => request.id === id && request.kind === "review",
+        );
+        const chosen = agentTransport[id] ?? defaultAgentTransport(review?.transport);
+        setAgentPrepared((current) => {
+          const next = { ...current };
+          delete next[id];
+          return next;
+        });
+        const result = await runAgentReviewPrepareFlow({
+          client,
+          workspaceId,
+          reviewId: id,
+          transport: chosen || undefined,
+          signal,
+          isCurrent,
+          onOpenDiff: (payload) => nav.openDiff(payload),
+        });
+        if (!result.ok) {
+          if (isCurrent() && result.message) {
+            setActionError({
+              kind: "pre_send",
+              targetReviewId: id,
+              title: "Изменения не отправлялись в SAP",
+              message: result.message,
+            });
+          }
+          return undefined;
+        }
+        if (isCurrent()) {
+          setAgentPrepared((current) => ({
+            ...current,
+            [id]: {
+              preview: result.preview,
+              diffOpened: true,
+              proof: result.proof,
+            },
+          }));
+        }
+        return "Diff SAP открыт.";
+      },
+      { targetReviewId: id },
+    );
 
   const openAgentDiff = (id: string) =>
-    act(id, async (_signal, isCurrent) => {
-      const prepared = agentPrepared[id];
-      if (!prepared) return "Сначала подготовьте проверку.";
-      const opened = await openWorkspaceApprovalDiff(client, workspaceId, (options) =>
-        client.request(
-          "sap.agent.reviewDiff",
-          { workspaceId, id, previewId: prepared.preview.id },
-          options,
-        ),
-      );
-      if (!opened) return;
-      if (isCurrent()) {
-        const nextProof =
-          (opened.payload ? proofFromPayload(opened.payload) : null) ??
-          proofFromReviewDiff(opened.review) ??
-          prepared.proof;
-        setAgentPrepared((current) => ({
-          ...current,
-          [id]: {
-            ...prepared,
-            diffOpened: true,
-            proof: nextProof,
-          },
-        }));
-      }
-      if (opened.payload) nav.openDiff(opened.payload);
-      return "Diff SAP открыт.";
-    });
+    act(
+      id,
+      async (_signal, isCurrent) => {
+        const prepared = agentPrepared[id];
+        if (!prepared) return "Сначала подготовьте проверку.";
+        const opened = await openWorkspaceApprovalDiff(client, workspaceId, (options) =>
+          client.request(
+            "sap.agent.reviewDiff",
+            { workspaceId, id, previewId: prepared.preview.id },
+            options,
+          ),
+        );
+        if (!opened) return;
+        if (isCurrent()) {
+          const nextProof =
+            (opened.payload ? proofFromPayload(opened.payload) : null) ??
+            proofFromReviewDiff(opened.review) ??
+            prepared.proof;
+          setAgentPrepared((current) => ({
+            ...current,
+            [id]: {
+              ...prepared,
+              diffOpened: true,
+              proof: nextProof,
+            },
+          }));
+        }
+        if (opened.payload) nav.openDiff(opened.payload);
+        return "Diff SAP открыт.";
+      },
+      { targetReviewId: id },
+    );
 
   const submitAgentReview = (id: string) =>
     act(
@@ -1622,13 +1708,7 @@ export function WorktreeApprovalsTab({
       },
       {
         submitting: true,
-        uncertain: () => {
-          setAgentPrepared((current) => {
-            const next = { ...current };
-            delete next[id];
-            return next;
-          });
-        },
+        targetReviewId: id,
       },
     );
 
@@ -1776,6 +1856,15 @@ export function WorktreeApprovalsTab({
     ? undefined
     : requests.find((request) => request.kind === "transport");
   const reviewProposal = requests.find((request) => request.kind === "review");
+  const { cardError: reviewCardError, topError: topActionError } =
+    resolveWorktreeActionErrorPlacement(actionError, reviewProposal?.id);
+  const topActionReviewId =
+    topActionError?.targetReviewId &&
+    requests.some(
+      (request) => request.kind === "review" && request.id === topActionError.targetReviewId,
+    )
+      ? topActionError.targetReviewId
+      : undefined;
   const prepared = reviewProposal ? agentPrepared[reviewProposal.id] : undefined;
   const reviewGate = publishGate(
     prepared?.proof ?? null,
@@ -1886,6 +1975,31 @@ export function WorktreeApprovalsTab({
             onChange={(event) => onFilterChange(event.currentTarget.value)}
             placeholder="Фильтр по объекту или названию…"
             value={filter}
+          />
+        ) : null}
+        {topActionError ? (
+          <WorktreeActionErrorAlert
+            actionDisabled={Boolean(busyId)}
+            actionLabel={
+              topActionReviewId
+                ? topActionError.kind === "stale"
+                  ? "Проверить снова"
+                  : "Повторить проверку"
+                : "Обновить"
+            }
+            kind={topActionError.kind}
+            message={topActionError.message}
+            onAction={() => {
+              if (topActionReviewId) {
+                void prepareAgentReview(topActionReviewId);
+              } else {
+                setActionError(null);
+                void load();
+              }
+            }}
+            onDismiss={() => setActionError(null)}
+            size="default"
+            title={topActionError.title}
           />
         ) : null}
         {error ? (
@@ -2077,6 +2191,16 @@ export function WorktreeApprovalsTab({
             onSubmit={() => void submitAgentReview(reviewProposal.id)}
             pending={Boolean(busyId)}
             prepared={Boolean(prepared)}
+            prepareError={
+              reviewCardError
+                ? {
+                    kind: reviewCardError.kind,
+                    message: reviewCardError.message,
+                    onRetry: () => void prepareAgentReview(reviewProposal.id),
+                    onDismiss: () => setActionError(null),
+                  }
+                : undefined
+            }
             profile={profile}
             progress={progressById[reviewProposal.id]}
             reason={reviewGate.reason}
@@ -2089,7 +2213,7 @@ export function WorktreeApprovalsTab({
 
         {plans === null ? (
           <SapSkeleton className="h-12" label="Загружаем публикации" />
-        ) : !hasPendingItems && receipts.length === 0 && !error ? (
+        ) : !hasPendingItems && receipts.length === 0 && !error && !topActionError ? (
           <SapEmptyState compact title="Нет ожидающих публикаций" />
         ) : (
           visible.map((plan) => {

@@ -14,10 +14,11 @@ import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { cn } from "../core/ui/cn";
-import type {
-  DiffGateDecision,
-  DiffProvenanceOutcome,
-  DiffProvenanceStatus,
+import {
+  formatStaleDiffMessage,
+  type DiffGateDecision,
+  type DiffProvenanceOutcome,
+  type DiffProvenanceStatus,
 } from "./useDiffProvenance";
 
 export interface SapDiffApprovalBarProps {
@@ -113,7 +114,12 @@ export function SapDiffApprovalBar({
     (progressPct !== undefined && outcome === null && status !== "error" && !uncertain);
   const barPct = liveBusy ? Math.max(12, Math.min(100, Math.round(progressPct ?? 66))) : 100;
   const showProgress = liveBusy || outcome !== null || status === "error" || uncertain;
-  const statusText = progressLabel && liveBusy ? progressLabel : message;
+  const isMethodApproval = approval?.kind === "method";
+  const rawStatusText = progressLabel && liveBusy ? progressLabel : message;
+  const statusText =
+    stale && !missing && !uncertain && isMethodApproval
+      ? formatStaleDiffMessage("method", rawStatusText)
+      : rawStatusText;
   const isSettled = outcome !== null && status === "decided";
   const isApprovedSuccess = isSettled && outcome.tone === "success" && decisionAction !== "reject";
   const showPostActions =
@@ -296,7 +302,7 @@ export function SapDiffApprovalBar({
                   Сверить с SAP и CTS
                 </SapButton>
               ) : null}
-              {stale && !missing && onRefresh && !uncertain ? (
+              {stale && !missing && onRefresh && !uncertain && !isMethodApproval ? (
                 <SapButton
                   disabled={busy || refreshBusy}
                   loading={refreshBusy}

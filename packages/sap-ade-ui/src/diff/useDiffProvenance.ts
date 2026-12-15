@@ -32,6 +32,7 @@ import {
   pruneRenderedProofs,
   recordRenderedProof,
 } from "./renderedProofRegistry";
+import { isStaleActionError } from "../worktree/worktreeHelpers";
 
 export const uncertainDiffMessage = "Итог операции неизвестен. Проверьте состояние в SAP и CTS.";
 export const partialStoppedDiffMessage =
@@ -255,6 +256,25 @@ export function extractSapErrorCode(
 
 const staleMessage =
   "Снимок сравнения устарел. Обновите его из SAP или заново откройте предпросмотр.";
+export const staleMethodMessage =
+  "Версия в SAP изменилась. Вернитесь во вкладку «Публикация» и нажмите «Проверить» повторно.";
+
+export function formatStaleDiffMessage(
+  approvalKind: DiffApproval["kind"] | undefined,
+  rawMessage?: string | undefined,
+): string {
+  const trimmed = rawMessage?.trim() ?? "";
+  if (approvalKind !== "method") {
+    return trimmed || staleMessage;
+  }
+  if (!trimmed || trimmed === staleMessage) {
+    return staleMethodMessage;
+  }
+  if (trimmed.includes("Публикация") && trimmed.includes("Проверить")) {
+    return trimmed;
+  }
+  return `${trimmed} ${staleMethodMessage}`;
+}
 const doneMessages: Readonly<Record<"approve" | "reject", string>> = {
   approve: "Подтверждено в SAP.",
   reject: "План отклонён.",
@@ -540,6 +560,7 @@ export function evaluateDiffGate(input: {
   readonly settled: boolean;
   readonly uncertain?: boolean | undefined;
   readonly missing?: boolean | undefined;
+  readonly approvalKind?: DiffApproval["kind"] | undefined;
 }): DiffGateDecision {
   if (!input.hasApproval) {
     return {
@@ -565,7 +586,7 @@ export function evaluateDiffGate(input: {
     return {
       canApprove: false,
       canReject: !input.busy,
-      reason: staleMessage,
+      reason: input.approvalKind === "method" ? staleMethodMessage : staleMessage,
     };
   }
   if (!input.hasIdentity) {
@@ -650,15 +671,15 @@ export function classifyDecisionError(error: unknown): {
     };
   }
   const errorCode = extractSapErrorCode(error);
+  if (isStaleActionError(error)) {
+    return {
+      message: error.message || staleMessage,
+      ...(errorCode ? { errorCode } : {}),
+      retryAllowed: false,
+      status: "stale",
+    };
+  }
   if (error instanceof SapRpcError) {
-    if (error.reviewState === "stale") {
-      return {
-        message: error.message || staleMessage,
-        ...(errorCode ? { errorCode } : {}),
-        retryAllowed: false,
-        status: "stale",
-      };
-    }
     if (error.deterministicRejection && error.reviewState !== "unknown") {
       return {
         message: error.message || "Не удалось выполнить действие.",
@@ -1248,6 +1269,7 @@ export function useDiffProvenance({
   }, [client, ensureController, identity, nav, parsed.document.path, sourceBusy, workspaceId]);
 
   const refresh = useCallback(() => {
+    if (parsed.approval?.kind === "method") return;
     const operationId = parsed.approval?.kind === "operation" ? parsed.approval.id : undefined;
     if ((!identity && !operationId) || sourceBusy) return;
     const controller = ensureController();
@@ -1332,6 +1354,7 @@ export function useDiffProvenance({
   const stale = (!refreshedFresh && parsed.stale) || reportedStale;
   const settled = status === "decided";
   const gate = evaluateDiffGate({
+    approvalKind: parsed.approval?.kind,
     busy,
     canApprove: parsed.approval?.canApprove === true,
     hasApproval: Boolean(parsed.approval),
@@ -1349,7 +1372,7 @@ export function useDiffProvenance({
       : status === "uncertain"
         ? message || uncertainDiffMessage
         : status === "stale" || stale
-          ? message || staleMessage
+          ? formatStaleDiffMessage(parsed.approval?.kind, message)
           : status === "error"
             ? message
             : status === "verifying"

@@ -874,6 +874,34 @@ export function isUnresolvedOperationError(error: unknown): boolean {
   return error instanceof SapRpcError && error.code === "SAP_OPERATION_UNRESOLVED";
 }
 
+export type WorktreeActionErrorKind = "blocker" | "uncertain" | "stale" | "pre_send";
+
+export interface ClassifiedWorktreeActionError {
+  readonly kind: WorktreeActionErrorKind;
+  readonly message: string;
+  readonly retryable: boolean;
+}
+
+export function isStaleActionError(error: unknown): error is SapRpcError {
+  return (
+    error instanceof SapRpcError && (error.reviewState === "stale" || error.code === "STALE_SOURCE")
+  );
+}
+
+export function classifyWorktreeActionError(cause: unknown): ClassifiedWorktreeActionError {
+  const message = errorText(cause);
+  if (isUnresolvedOperationError(cause)) {
+    return { kind: "blocker", message, retryable: false };
+  }
+  if (isUncertainFailure(cause)) {
+    return { kind: "uncertain", message, retryable: false };
+  }
+  if (isStaleActionError(cause)) {
+    return { kind: "stale", message, retryable: true };
+  }
+  return { kind: "pre_send", message, retryable: true };
+}
+
 function isBlockerKind(value: unknown): value is BlockerKind {
   return value === "operation_plan" || value === "method_publish" || value === "source_publish";
 }

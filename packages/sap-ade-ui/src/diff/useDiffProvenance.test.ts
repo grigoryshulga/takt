@@ -10,6 +10,7 @@ import {
   createDiffLifecycleController,
   evaluateDiffGate,
   extractSapErrorCode,
+  formatStaleDiffMessage,
   isApprovalMissingFromServer,
   isMissingDiffApprovalError,
   missingApprovalDiffMessage,
@@ -781,5 +782,51 @@ describe("Issue #73: method reconcile pending/notSubmitted handling", () => {
         args: ["Изменение не отправлялось в SAP, можно подтвердить заново."],
       },
     ]);
+  });
+});
+
+describe("Issue #74: stale method diff gate and STALE_SOURCE classification", () => {
+  it("instructs to return to Публикация and re-check when a method diff is stale", () => {
+    const staleMethod = evaluateDiffGate({
+      approvalKind: "method",
+      busy: false,
+      canApprove: true,
+      hasApproval: true,
+      hasIdentity: true,
+      rendered: true,
+      settled: false,
+      stale: true,
+    });
+    expect(staleMethod.canApprove).toBe(false);
+    expect(staleMethod.canReject).toBe(true);
+    expect(staleMethod.reason).toContain("Публикация");
+    expect(staleMethod.reason).toContain("Проверить");
+
+    const fromGeneric = formatStaleDiffMessage(
+      "method",
+      "Снимок сравнения устарел. Обновите его из SAP или заново откройте предпросмотр.",
+    );
+    expect(fromGeneric).not.toContain("Обновите его из SAP");
+    expect(fromGeneric).toContain("Публикация");
+    expect(fromGeneric).toContain("Проверить");
+
+    const fromPartial = formatStaleDiffMessage("method", "Публикация устарела.");
+    expect(fromPartial).toContain("Публикация устарела.");
+    expect(fromPartial).toContain("Проверить");
+  });
+
+  it("classifies STALE_SOURCE RPC errors as stale", () => {
+    const classified = classifyDecisionError(
+      new SapRpcError({
+        code: "STALE_SOURCE",
+        deterministicRejection: true,
+        httpStatus: 409,
+        message: "Версия метода в SAP изменилась.",
+      }),
+    );
+    expect(classified).toMatchObject({
+      retryAllowed: false,
+      status: "stale",
+    });
   });
 });

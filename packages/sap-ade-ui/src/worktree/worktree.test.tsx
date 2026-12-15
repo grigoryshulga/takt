@@ -47,10 +47,13 @@ import { PublishSafetyAlerts } from "./WorktreePublishWizard";
 import {
   TransportDescriptionPreviewBlock,
   WorktreeApprovalsTab,
+  applyWorktreeActionFailure,
   isSettledApprovalState,
   openWorkspaceApprovalDiff,
+  resolveWorktreeActionErrorPlacement,
   runAgentReviewPrepareFlow,
   runAgentReviewReconcileFlow,
+  type WorktreeActionErrorState,
 } from "./WorktreeApprovalsTab";
 import {
   PublicationsHistorySection,
@@ -104,6 +107,7 @@ import {
   batchPipelineStages,
   batchRecovery,
   buildPackageTreeFromWorkspacePackages,
+  classifyWorktreeActionError,
   collisionEntries,
   formatResultLabel,
   isUncertainFailure,
@@ -4522,5 +4526,469 @@ describe("Issue #73: reconcile banner, blocker routing, and uncertain diagnostic
     expect(outcome.clearedBanner).toBe(true);
     expect(outcome.settled).toBe(false);
     expect(outcome.message).toBe("Изменение не отправлялось в SAP, можно выполнить проверку.");
+  });
+});
+
+describe("Issue #74: pre-send errors, stale ETag reset, and AgentReviewCard inline alerts", () => {
+  const noop = () => {};
+  const sampleReview = {
+    id: "rev-74",
+    kind: "review" as const,
+    state: "pending" as const,
+    title: "Обновить расчёт скидки",
+    description: "Добавлена проверка порога перед сохранением",
+    target: { type: "CLAS", name: "ZCL_DEMO_CALC" },
+    transport: "DEVK900740",
+  };
+  const sampleTransports = [
+    {
+      number: "DEVK900740",
+      status: "D" as const,
+      text: "Задача расчёта скидки",
+      objects: [],
+      offset: 0,
+      total: 0,
+      pageSize: 50,
+    },
+  ];
+
+  it.each([
+    {
+      label: "blocker (SAP_OPERATION_UNRESOLVED)",
+      cause: new SapRpcError({
+        code: "SAP_OPERATION_UNRESOLVED",
+        deterministicRejection: true,
+        httpStatus: 409,
+        message: "Есть незавершённая публикация.",
+      }),
+      expected: {
+        kind: "blocker",
+        message: "Есть незавершённая публикация.",
+        retryable: false,
+      },
+    },
+    {
+      label: "uncertain (reviewState: unknown)",
+      cause: new SapRpcError({
+        code: "rpc_error",
+        deterministicRejection: false,
+        httpStatus: 200,
+        message: "Неизвестный итог записи.",
+        reviewState: "unknown",
+      }),
+      expected: {
+        kind: "uncertain",
+        message: "Неизвестный итог записи.",
+        retryable: false,
+      },
+    },
+    {
+      label: "uncertain (5xx / network)",
+      cause: new SapRpcError({
+        code: "network_error",
+        deterministicRejection: false,
+        httpStatus: 502,
+        message: "Bad Gateway",
+      }),
+      expected: {
+        kind: "uncertain",
+        message: "Bad Gateway",
+        retryable: false,
+      },
+    },
+    {
+      label: "stale (reviewState: stale)",
+      cause: new SapRpcError({
+        code: "rpc_error",
+        deterministicRejection: true,
+        httpStatus: 409,
+        message: "ETag изменился в SAP.",
+        reviewState: "stale",
+      }),
+      expected: {
+        kind: "stale",
+        message: "ETag изменился в SAP.",
+        retryable: true,
+      },
+    },
+    {
+      label: "stale (code: STALE_SOURCE)",
+      cause: new SapRpcError({
+        code: "STALE_SOURCE",
+        deterministicRejection: true,
+        httpStatus: 409,
+        message: "Исходник в SAP обновлён другим пользователем.",
+      }),
+      expected: {
+        kind: "stale",
+        message: "Исходник в SAP обновлён другим пользователем.",
+        retryable: true,
+      },
+    },
+    {
+      label: "pre_send (HTTP 200 ok:false rpc_error)",
+      cause: new SapRpcError({
+        code: "rpc_error",
+        deterministicRejection: true,
+        httpStatus: 200,
+        message: "Шлюз отклонил проверку до отправки.",
+      }),
+      expected: {
+        kind: "pre_send",
+        message: "Шлюз отклонил проверку до отправки.",
+        retryable: true,
+      },
+    },
+    {
+      label: "pre_send (plain Error)",
+      cause: new Error("Локальная валидация не пройдена."),
+      expected: {
+        kind: "pre_send",
+        message: "Локальная валидация не пройдена.",
+        retryable: true,
+      },
+    },
+  ])("classifies worktree action error: $label", ({ cause, expected }) => {
+    expect(classifyWorktreeActionError(cause)).toEqual(expected);
+  });
+
+  it("keeps inline pre_send error visible even when nav.notify is provided, never shows reconcile banner, and allows retry", async () => {
+    const notifications: Array<{ title: string; body: string; tone?: string | undefined }> = [];
+    let reconcileBanner: unknown = null;
+    let actionError: WorktreeActionErrorState | null = null;
+    const clearedEvidence: string[] = [];
+
+    const preSendCause = new SapRpcError({
+      code: "rpc_error",
+      deterministicRejection: true,
+      httpStatus: 200,
+      message: "Ошибка шлюза: метод заблокирован до проверки.",
+    });
+
+    const kind = await applyWorktreeActionFailure({
+      id: sampleReview.id,
+      cause: preSendCause,
+      targetReviewId: sampleReview.id,
+      clearEvidence: (id) => clearedEvidence.push(id),
+      setReconcileBanner: (banner) => {
+        reconcileBanner = banner;
+      },
+      setActionError: (next) => {
+        actionError = next;
+      },
+      notify: (entry) => {
+        notifications.push({
+          title: entry.title,
+          body: entry.body ?? "",
+          tone: entry.tone,
+        });
+      },
+      refreshShellMetrics: async () => {},
+      reload: async () => {},
+    });
+
+    expect(kind).toBe("pre_send");
+    expect(reconcileBanner).toBeNull();
+    expect(clearedEvidence).toEqual([]);
+    expect(actionError).toEqual({
+      kind: "pre_send",
+      targetReviewId: "rev-74",
+      title: "Изменения не отправлялись в SAP",
+      message: "Ошибка шлюза: метод заблокирован до проверки.",
+    });
+    expect(notifications).toHaveLength(1);
+
+    const cardHtml = renderToStaticMarkup(
+      <AgentReviewCard
+        canSubmit={false}
+        chosenTransport="DEVK900740"
+        onCancelReject={noop}
+        onChooseTransport={noop}
+        onDismiss={noop}
+        onOpenDiff={noop}
+        onPrepare={noop}
+        onReconcile={noop}
+        onSubmit={noop}
+        pending={false}
+        prepared={false}
+        prepareError={{
+          kind: "pre_send",
+          message: "Ошибка шлюза: метод заблокирован до проверки.",
+          onRetry: noop,
+          onDismiss: noop,
+        }}
+        profile={devProfile}
+        reason=""
+        rejecting={false}
+        review={sampleReview}
+        transports={sampleTransports}
+      />,
+    );
+
+    expect(cardHtml).toContain('data-slot="sap-alert"');
+    expect(cardHtml).toContain('data-tone="danger"');
+    expect(cardHtml).toContain("Изменения не отправлялись в SAP");
+    expect(cardHtml).toContain("Ошибка шлюза: метод заблокирован до проверки.");
+    expect(cardHtml).toContain("Повторить проверку");
+    expect(cardHtml).not.toContain("Требуется сверка");
+    expect(cardHtml).not.toMatch(/border-l-[234]/);
+    expect(cardHtml).not.toContain("ZCL_DEMO_CALC");
+    expect(cardHtml).not.toContain("CLAS");
+    expect(cardHtml).not.toContain("100");
+
+    // Verify retry calls sap.agent.prepareReview again.
+    let prepareCalls = 0;
+    const retryClient: SapApiClient = {
+      environmentId: "env-1",
+      getHealth: () => Promise.reject(new Error("unused")),
+      subscribeEvents: () => () => {},
+      request: (async (method: string) => {
+        if (method === "sap.agent.prepareReview") {
+          prepareCalls += 1;
+          return {
+            id: "preview-retry",
+            name: "ZCL_DEMO_CALC",
+            method: "RUN",
+            transport: "DEVK900740",
+            system: "DEV",
+            client: "100",
+            user: "DEVUSER",
+            taskBefore: null,
+            patch: "",
+            source: "",
+            truncated: false,
+            from: "sap",
+          };
+        }
+        if (method === "sap.agent.reviewDiff") {
+          return {
+            path: "/tmp/retry.diff",
+            token: "tok-retry",
+            reviewDigest: "b".repeat(64),
+            canApprove: true,
+          };
+        }
+        if (method === "sap.diff.readSnapshot") {
+          return { rawText: "", state: "pending" };
+        }
+        throw new Error(`Unexpected RPC ${method}`);
+      }) as SapApiClient["request"],
+    };
+    const retryResult = await runAgentReviewPrepareFlow({
+      client: retryClient,
+      workspaceId: "ws-1",
+      reviewId: sampleReview.id,
+      transport: "DEVK900740",
+      signal: new AbortController().signal,
+      store: createSapStore(),
+      onOpenDiff: noop,
+    });
+    expect(prepareCalls).toBe(1);
+    expect(retryResult.ok).toBe(true);
+  });
+
+  it("shows reconcile banner and triggers sap.agent.reconcileReview on uncertain submitReview failure", async () => {
+    let reconcileBanner: { message: string } | null = null;
+    let actionError: WorktreeActionErrorState | null = null;
+    let uncertainHookCalled = false;
+    const clearedEvidence: string[] = [];
+
+    const uncertainCause = new SapRpcError({
+      code: "rpc_error",
+      deterministicRejection: false,
+      httpStatus: 504,
+      message: "Таймаут записи в SAP.",
+      reviewState: "unknown",
+    });
+
+    const kind = await applyWorktreeActionFailure({
+      id: sampleReview.id,
+      cause: uncertainCause,
+      targetReviewId: sampleReview.id,
+      clearEvidence: (id) => clearedEvidence.push(id),
+      onUncertain: () => {
+        uncertainHookCalled = true;
+      },
+      setReconcileBanner: (banner) => {
+        reconcileBanner = banner;
+      },
+      setActionError: (next) => {
+        actionError = next;
+      },
+      refreshShellMetrics: async () => {},
+      reload: async () => {},
+    });
+
+    expect(kind).toBe("uncertain");
+    expect(actionError).toBeNull();
+    expect(uncertainHookCalled).toBe(true);
+    expect(clearedEvidence).toEqual(["rev-74"]);
+    expect(reconcileBanner).not.toBeNull();
+    expect(reconcileBanner!.message).toContain("Таймаут записи в SAP.");
+    expect(reconcileBanner!.message).toContain("Сверьте состояние в SAP и CTS.");
+
+    const target = resolveReconcileTarget({
+      workspaceId: "ws-1",
+      uncertainPlanIds: new Set(),
+      plans: [],
+      reviewProposal: sampleReview,
+    });
+    expect(target).toEqual({
+      kind: "method_publish",
+      id: "rev-74",
+      workspaceId: "ws-1",
+    });
+    if (target.kind !== "method_publish") {
+      throw new Error(`Expected method_publish target, got ${target.kind}`);
+    }
+
+    const reconcileCalls: string[] = [];
+    const reconcileClient: SapApiClient = {
+      environmentId: "env-1",
+      getHealth: () => Promise.reject(new Error("unused")),
+      subscribeEvents: () => () => {},
+      request: (async (method: string) => {
+        reconcileCalls.push(method);
+        return {
+          state: "confirmed",
+          requestId: "rev-74",
+          diagnostic: "Запись подтверждена в SAP.",
+        };
+      }) as SapApiClient["request"],
+    };
+
+    const outcome = await runAgentReviewReconcileFlow({
+      client: reconcileClient,
+      workspaceId: "ws-1",
+      reviewId: target.id,
+      signal: new AbortController().signal,
+      onClearBanner: () => {
+        reconcileBanner = null;
+      },
+    });
+    expect(reconcileCalls).toEqual(["sap.agent.reconcileReview"]);
+    expect(outcome.settled).toBe(true);
+    expect(reconcileBanner).toBeNull();
+  });
+
+  it("clears agentPrepared and shows warning alert on stale submitReview ETag drift without reconcile banner", async () => {
+    let reconcileBanner: unknown = null;
+    let actionError: WorktreeActionErrorState | null = null;
+    const preparedMap: Record<string, boolean> = { "rev-74": true };
+    let staleHookCalled = false;
+
+    const staleCause = new SapRpcError({
+      code: "STALE_SOURCE",
+      deterministicRejection: true,
+      httpStatus: 409,
+      message: "Метод изменился в SAP с момента последней проверки.",
+      reviewState: "stale",
+    });
+
+    const kind = await applyWorktreeActionFailure({
+      id: sampleReview.id,
+      cause: staleCause,
+      targetReviewId: sampleReview.id,
+      clearEvidence: (id) => {
+        delete preparedMap[id];
+      },
+      onStale: () => {
+        staleHookCalled = true;
+      },
+      setReconcileBanner: (banner) => {
+        reconcileBanner = banner;
+      },
+      setActionError: (next) => {
+        actionError = next;
+      },
+      refreshShellMetrics: async () => {},
+      reload: async () => {},
+    });
+
+    expect(kind).toBe("stale");
+    expect(preparedMap["rev-74"]).toBeUndefined();
+    expect(staleHookCalled).toBe(true);
+    expect(reconcileBanner).toBeNull();
+    expect(actionError).toEqual({
+      kind: "stale",
+      targetReviewId: "rev-74",
+      title: "Версия в SAP изменилась",
+      message: "Метод изменился в SAP с момента последней проверки.",
+    });
+
+    const staleCardHtml = renderToStaticMarkup(
+      <AgentReviewCard
+        canSubmit={false}
+        chosenTransport="DEVK900740"
+        onCancelReject={noop}
+        onChooseTransport={noop}
+        onDismiss={noop}
+        onOpenDiff={noop}
+        onPrepare={noop}
+        onReconcile={noop}
+        onSubmit={noop}
+        pending={false}
+        prepared={false}
+        prepareError={{
+          kind: "stale",
+          message: "Метод изменился в SAP с момента последней проверки.",
+          onRetry: noop,
+          onDismiss: noop,
+        }}
+        profile={devProfile}
+        reason=""
+        rejecting={false}
+        review={sampleReview}
+        transports={sampleTransports}
+      />,
+    );
+
+    expect(staleCardHtml).toContain('data-tone="warning"');
+    expect(staleCardHtml).toContain("Версия в SAP изменилась");
+    expect(staleCardHtml).toContain("Метод изменился в SAP с момента последней проверки.");
+    expect(staleCardHtml).toContain("Повторить проверку");
+    expect(staleCardHtml).toContain(">Проверить<");
+    expect(staleCardHtml).not.toContain(">Подтвердить<");
+    expect(staleCardHtml).not.toContain("Требуется сверка");
+    expect(staleCardHtml).not.toMatch(/border-l-[234]/);
+    expect(staleCardHtml).not.toContain("ZCL_DEMO_CALC");
+    expect(staleCardHtml).not.toContain("CLAS");
+    expect(staleCardHtml).not.toContain("100");
+  });
+
+  it("never duplicates an action error between the top SapAlert and AgentReviewCard", () => {
+    const targeted: WorktreeActionErrorState = {
+      kind: "pre_send",
+      targetReviewId: "rev-74",
+      title: "Изменения не отправлялись в SAP",
+      message: "Ошибка проверки.",
+    };
+
+    // Visible review card owns the alert; top alert stays empty.
+    expect(resolveWorktreeActionErrorPlacement(targeted, "rev-74")).toEqual({
+      cardError: targeted,
+      topError: null,
+    });
+
+    // Hidden or different review card falls back to top alert; card alert stays empty.
+    expect(resolveWorktreeActionErrorPlacement(targeted, undefined)).toEqual({
+      cardError: null,
+      topError: targeted,
+    });
+    expect(resolveWorktreeActionErrorPlacement(targeted, "rev-other")).toEqual({
+      cardError: null,
+      topError: targeted,
+    });
+
+    // Unscoped action error always renders in the top alert only.
+    const general: WorktreeActionErrorState = {
+      kind: "pre_send",
+      title: "Изменения не отправлялись в SAP",
+      message: "Общая ошибка.",
+    };
+    expect(resolveWorktreeActionErrorPlacement(general, "rev-74")).toEqual({
+      cardError: null,
+      topError: general,
+    });
   });
 });
