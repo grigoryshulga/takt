@@ -259,7 +259,7 @@ function registerSapBridge(input: {
   registerActiveSapTransportTrackerBridge(bridge);
 }
 
-function makeService(input: {
+function makeIssueLayer(input: {
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
   readonly trackers: ReadonlyArray<IssueTrackerApi>;
   readonly bindings?: Record<string, IssueTrackerProjectBinding>;
@@ -291,9 +291,15 @@ function makeService(input: {
         ),
     }),
   );
-  return IssueService.IssueService.pipe(
-    Effect.provide(IssueService.layer.pipe(Layer.provide(deps))),
-  );
+  return IssueService.layer.pipe(Layer.provide(deps));
+}
+
+function makeService(input: {
+  readonly projects: ReadonlyArray<OrchestrationProjectShell>;
+  readonly trackers: ReadonlyArray<IssueTrackerApi>;
+  readonly bindings?: Record<string, IssueTrackerProjectBinding>;
+}) {
+  return IssueService.IssueService.pipe(Effect.provide(makeIssueLayer(input)));
 }
 
 afterEach(() => {
@@ -379,6 +385,12 @@ describe("IssueService SAP CTS + Jira + GitLab coexistence", () => {
           host: JIRA_HOST,
           scope: "DEMO",
         });
+        expect(yield* service.projectScope("p_sap" as ProjectId, { key: "DEV_100-42" })).toEqual({
+          projectId: "p_sap",
+          tracker: JIRA,
+          host: JIRA_HOST,
+          scope: "DEV_100",
+        });
         expect(yield* service.projectScope("p_sap" as ProjectId, { key: "#74" })).toEqual({
           projectId: "p_sap",
           tracker: GITLAB,
@@ -435,6 +447,12 @@ describe("IssueService SAP CTS + Jira + GitLab coexistence", () => {
           tracker: JIRA,
           host: JIRA_HOST,
           scope: "DEMO",
+        });
+        expect(yield* service.projectScope("p_sap" as ProjectId, { key: "DEV_100-42" })).toEqual({
+          projectId: "p_sap",
+          tracker: JIRA,
+          host: JIRA_HOST,
+          scope: "DEV_100",
         });
         expect(yield* service.projectScope("p_sap" as ProjectId, { key: "#74" })).toEqual({
           projectId: "p_sap",
@@ -667,7 +685,6 @@ describe("IssueService SAP CTS + Jira + GitLab coexistence", () => {
     () =>
       Effect.gen(function* () {
         const sapProjectId = "p_sap" as ProjectId;
-        const otherProjectId = "p_other" as ProjectId;
         const threadId = ThreadId.make("thread-sap-1");
         const linkedInputs = yield* Ref.make<
           ReadonlyArray<ThreadIssueService.LinkThreadIssueInput>
@@ -677,37 +694,11 @@ describe("IssueService SAP CTS + Jira + GitLab coexistence", () => {
         const sapTracker = yield* SapTransportDriver.make;
         const projects = [project({ id: "p_sap" }), project({ id: "p_other" })];
         const byId = new Map(projects.map((p) => [p.id, p]));
-        const bound = new Map<ProjectId, IssueTrackerProjectBinding>([
-          [otherProjectId, { tracker: JIRA, scope: "DEMO" }],
-        ]);
-
-        const issueLayer = IssueService.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              Layer.succeed(
-                IssueTrackerRegistry.IssueTrackerRegistry,
-                IssueTrackerRegistry.fromTrackers([fakeJiraTracker(), sapTracker]),
-              ),
-              Layer.mock(ProjectService.ProjectService)({
-                listShells: () => Effect.succeed(projects),
-                getShell: (id) => Effect.succeed(Option.fromNullishOr(byId.get(id))),
-              }),
-              Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
-                resolve: () => Effect.succeed(null),
-              }),
-              Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
-                list: (projectId) =>
-                  Effect.succeed(
-                    projectId === undefined
-                      ? bound
-                      : bound.has(projectId)
-                        ? new Map([[projectId, bound.get(projectId)!]])
-                        : new Map(),
-                  ),
-              }),
-            ),
-          ),
-        );
+        const issueLayer = makeIssueLayer({
+          projects,
+          trackers: [fakeJiraTracker(), sapTracker],
+          bindings: { p_other: { tracker: JIRA, scope: "DEMO" } },
+        });
 
         const threadShell = {
           ...v2PullRequestThread({

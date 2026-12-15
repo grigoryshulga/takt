@@ -14,7 +14,6 @@ import {
   SAP_TRANSPORT_TRACKER_KIND,
   appendSapTransportProjectBindings,
   getActiveSapTransportTrackerBridge,
-  isSapTransportRequestKey,
   parseSapTransportKey,
   sapTransportIssueUrl,
   type ProjectTrackerBindingLike,
@@ -70,7 +69,7 @@ function preferJiraOrder<T extends { readonly tracker: IssueTrackerKind }>(
   });
 }
 
-export const wrapIssueService = Effect.fn("IssueService.wrapSapCoexistence")(function* (
+export const wrapIssueService = Effect.fnUntraced(function* (
   base: IssueService["Service"],
 ): Effect.fn.Return<
   IssueService["Service"],
@@ -215,85 +214,97 @@ export const wrapIssueService = Effect.fn("IssueService.wrapSapCoexistence")(fun
     return null;
   });
 
-  const projectScope: IssueService["Service"]["projectScope"] = Effect.fn(
-    "IssueService.sapCoexistence.projectScope",
-  )(function* (projectId, select) {
-    if (select?.scope !== undefined || select?.key === undefined) {
-      return yield* base.projectScope(projectId, select);
-    }
+  const projectScope: IssueService["Service"]["projectScope"] = Effect.fnUntraced(
+    function* (projectId, select) {
+      if (select?.scope !== undefined || select?.key === undefined) {
+        return yield* base.projectScope(projectId, select);
+      }
 
-    const classified = classifyIssueKey(select.key);
+      const classified = classifyIssueKey(select.key);
 
-    if (classified.kind === "sap-transport" || isSapTransportRequestKey(select.key)) {
-      const project = yield* readProjectShell(projectId);
-      if (Option.isSome(project)) {
-        const sapScope = yield* resolveSapTransportScopeForProject(project.value);
-        if (sapScope !== null) {
-          return {
-            projectId,
-            tracker: SAP_TRANSPORT_TRACKER_KIND,
-            host: SAP_TRANSPORT_TRACKER_HOST,
-            scope: sapScope,
-          };
+      if (classified.kind === "sap-transport") {
+        const project = yield* readProjectShell(projectId);
+        if (Option.isSome(project)) {
+          const sapScope = yield* resolveSapTransportScopeForProject(project.value);
+          if (sapScope !== null) {
+            return {
+              projectId,
+              tracker: SAP_TRANSPORT_TRACKER_KIND,
+              host: SAP_TRANSPORT_TRACKER_HOST,
+              scope: sapScope,
+            };
+          }
         }
+        return yield* base.projectScope(projectId, select);
       }
-      return yield* base.projectScope(projectId, select);
-    }
 
-    if (classified.kind === "git-host") {
-      const project = yield* readProjectShell(projectId);
-      if (Option.isSome(project)) {
-        const gitHost = yield* resolveGitHostScopeForProject(project.value);
-        if (gitHost !== null) {
-          return gitHost;
+      if (classified.kind === "git-host") {
+        const project = yield* readProjectShell(projectId);
+        if (Option.isSome(project)) {
+          const gitHost = yield* resolveGitHostScopeForProject(project.value);
+          if (gitHost !== null) {
+            return gitHost;
+          }
         }
-      }
-      const fallback = yield* base.projectScope(projectId, select).pipe(Effect.result);
-      if (fallback._tag === "Success" && fallback.success.tracker !== SAP_TRANSPORT_TRACKER_KIND) {
-        return fallback.success;
-      }
-      return yield* new IssueOperationError({
-        operation: "scope",
-        reason: "not-found",
-        detail: `No git-host issue tracker is configured for project ${projectId} to resolve ${select.key.trim()}.`,
-      });
-    }
-
-    if (classified.kind === "prefixed-standalone") {
-      const ownBindings = yield* readBindings(projectId);
-      const ownBinding = ownBindings.get(projectId);
-      if (ownBinding !== undefined && ownBinding.tracker !== SAP_TRANSPORT_TRACKER_KIND) {
-        const ownApi = yield* registry.get(ownBinding.tracker);
-        if (ownApi !== null && isStandaloneIssueTracker(ownApi)) {
-          return yield* base.projectScope(projectId, select);
+        const fallback = yield* base.projectScope(projectId, select).pipe(Effect.result);
+        if (
+          fallback._tag === "Success" &&
+          fallback.success.tracker !== SAP_TRANSPORT_TRACKER_KIND
+        ) {
+          return fallback.success;
         }
+        return yield* new IssueOperationError({
+          operation: "scope",
+          reason: "not-found",
+          detail: `No git-host issue tracker is configured for project ${projectId} to resolve ${select.key.trim()}.`,
+        });
       }
 
-      const project = yield* readProjectShell(projectId);
-      if (Option.isNone(project)) {
-        return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
-      }
-      const resolved = yield* resolveStandaloneTrackerForPrefix(project.value, classified.prefix);
-      if (resolved !== null) {
-        return resolved;
-      }
-      return yield* new IssueOperationError({
-        operation: "scope",
-        reason: "not-found",
-        detail: `No connected Jira or Linear tracker is available to resolve ${select.key.trim()}.`,
-      });
-    }
+      if (classified.kind === "prefixed-standalone") {
+        const ownBindings = yield* readBindings(projectId);
+        const ownBinding = ownBindings.get(projectId);
+        if (ownBinding !== undefined && ownBinding.tracker !== SAP_TRANSPORT_TRACKER_KIND) {
+          const ownApi = yield* registry.get(ownBinding.tracker);
+          if (ownApi !== null && isStandaloneIssueTracker(ownApi)) {
+            const delegated = yield* base.projectScope(projectId, select);
+            if (delegated.tracker === SAP_TRANSPORT_TRACKER_KIND) {
+              return {
+                projectId,
+                tracker: ownBinding.tracker,
+                host: ownApi.standalone.host,
+                scope: classified.prefix,
+              };
+            }
+            return delegated;
+          }
+        }
 
-    const fallback = yield* base.projectScope(projectId, select);
-    if (fallback.tracker === SAP_TRANSPORT_TRACKER_KIND) {
-      return yield* new IssueOperationError({
-        operation: "scope",
-        reason: "not-found",
-        detail: `Key ${select.key.trim()} is not a valid SAP transport request number.`,
-      });
-    }
-    return fallback;
-  });
+        const project = yield* readProjectShell(projectId);
+        if (Option.isNone(project)) {
+          return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
+        }
+        const resolved = yield* resolveStandaloneTrackerForPrefix(project.value, classified.prefix);
+        if (resolved !== null) {
+          return resolved;
+        }
+        return yield* new IssueOperationError({
+          operation: "scope",
+          reason: "not-found",
+          detail: `No connected Jira or Linear tracker is available to resolve ${select.key.trim()}.`,
+        });
+      }
+
+      const fallback = yield* base.projectScope(projectId, select);
+      if (fallback.tracker === SAP_TRANSPORT_TRACKER_KIND) {
+        return yield* new IssueOperationError({
+          operation: "scope",
+          reason: "not-found",
+          detail: `Key ${select.key.trim()} is not a valid SAP transport request number.`,
+        });
+      }
+      return fallback;
+    },
+  );
 
   const resolveSapTransportScopeForUrl = Effect.fn(
     "IssueService.sapCoexistence.resolveSapTransportScopeForUrl",
@@ -322,74 +333,74 @@ export const wrapIssueService = Effect.fn("IssueService.wrapSapCoexistence")(fun
     return bridgeScopes.scopes[0]?.scope ?? null;
   });
 
-  const resolveUrl: IssueService["Service"]["resolveUrl"] = Effect.fn(
-    "IssueService.sapCoexistence.resolveUrl",
-  )(function* (url, preferredProjectId) {
-    if (SAP_TRANSPORT_URL_SCHEME_RE.test(url.trim())) {
-      const trkorr = parseSapTransportKey(url);
-      if (trkorr === null) {
-        return yield* new IssueOperationError({
-          operation: "resolveUrl",
-          reason: "not-found",
-          detail: "This is not a recognised SAP transport URL.",
-        });
+  const resolveUrl: IssueService["Service"]["resolveUrl"] = Effect.fnUntraced(
+    function* (url, preferredProjectId) {
+      if (SAP_TRANSPORT_URL_SCHEME_RE.test(url.trim())) {
+        const trkorr = parseSapTransportKey(url);
+        if (trkorr === null) {
+          return yield* new IssueOperationError({
+            operation: "resolveUrl",
+            reason: "not-found",
+            detail: "This is not a recognised SAP transport URL.",
+          });
+        }
+        const scope = yield* resolveSapTransportScopeForUrl(preferredProjectId);
+        if (scope === null) {
+          return yield* new IssueOperationError({
+            operation: "resolveUrl",
+            reason: "not-found",
+            detail: `No SAP transport scope is configured to resolve ${trkorr}.`,
+          });
+        }
+        return yield* base.resolveUrl(sapTransportIssueUrl(scope, trkorr), preferredProjectId);
       }
-      const scope = yield* resolveSapTransportScopeForUrl(preferredProjectId);
-      if (scope === null) {
-        return yield* new IssueOperationError({
-          operation: "resolveUrl",
-          reason: "not-found",
-          detail: `No SAP transport scope is configured to resolve ${trkorr}.`,
-        });
+
+      const resolved = yield* base.resolveUrl(url, preferredProjectId);
+      if (
+        preferredProjectId === undefined ||
+        resolved.projectId === preferredProjectId ||
+        resolved.tracker === SAP_TRANSPORT_TRACKER_KIND
+      ) {
+        return resolved;
       }
-      return yield* base.resolveUrl(sapTransportIssueUrl(scope, trkorr), preferredProjectId);
-    }
 
-    const resolved = yield* base.resolveUrl(url, preferredProjectId);
-    if (
-      preferredProjectId === undefined ||
-      resolved.projectId === preferredProjectId ||
-      resolved.tracker === SAP_TRANSPORT_TRACKER_KIND
-    ) {
-      return resolved;
-    }
+      const api = yield* registry.get(resolved.tracker);
+      if (api === null || !isStandaloneIssueTracker(api)) {
+        return resolved;
+      }
 
-    const api = yield* registry.get(resolved.tracker);
-    if (api === null || !isStandaloneIssueTracker(api)) {
-      return resolved;
-    }
+      const preferredProject = yield* readProjectShell(preferredProjectId);
+      if (Option.isNone(preferredProject)) {
+        return resolved;
+      }
 
-    const preferredProject = yield* readProjectShell(preferredProjectId);
-    if (Option.isNone(preferredProject)) {
-      return resolved;
-    }
+      const allBindings = yield* readBindings();
+      const preferredBinding = allBindings.get(preferredProjectId);
+      if (preferredBinding?.tracker === resolved.tracker) {
+        return resolved;
+      }
+      const lenderBinding = allBindings.get(resolved.projectId);
+      if ((lenderBinding?.accountId ?? null) !== null) {
+        return resolved;
+      }
 
-    const allBindings = yield* readBindings();
-    const preferredBinding = allBindings.get(preferredProjectId);
-    if (preferredBinding?.tracker === resolved.tracker) {
-      return resolved;
-    }
-    const lenderBinding = allBindings.get(resolved.projectId);
-    if ((lenderBinding?.accountId ?? null) !== null) {
-      return resolved;
-    }
-
-    return {
-      ...resolved,
-      projectId: preferredProject.value.id,
-      writable: true,
-      ...(resolved.issue === undefined
-        ? {}
-        : {
-            issue: {
-              ...resolved.issue,
-              projectId: preferredProject.value.id,
-              projectTitle: preferredProject.value.title,
-              writable: true,
-            },
-          }),
-    };
-  });
+      return {
+        ...resolved,
+        projectId: preferredProject.value.id,
+        writable: true,
+        ...(resolved.issue === undefined
+          ? {}
+          : {
+              issue: {
+                ...resolved.issue,
+                projectId: preferredProject.value.id,
+                projectTitle: preferredProject.value.title,
+                writable: true,
+              },
+            }),
+      };
+    },
+  );
 
   return {
     ...base,

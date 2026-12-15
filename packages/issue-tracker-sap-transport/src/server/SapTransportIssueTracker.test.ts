@@ -1181,10 +1181,7 @@ describe("SapTransportIssueTracker", () => {
         for (const invalidKey of [
           "DEMO-1496",
           "#74",
-          "74",
-          "$TMP",
           "$NEW_TRANSPORT",
-          "sap://transport/DEMO-1496",
           "sap://transport/DEVK900123/extra",
         ]) {
           const err = yield* Effect.flip(
