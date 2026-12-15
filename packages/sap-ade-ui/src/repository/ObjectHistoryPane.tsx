@@ -283,19 +283,22 @@ export function ObjectHistoryHeader({
   onRefresh,
 }: ObjectHistoryHeaderProps) {
   return (
-    <div className={cn(SAP_SURFACE_SUBHEADER_CLASS, "justify-between")} data-surface-subheader>
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+    <div
+      className={cn(SAP_SURFACE_SUBHEADER_CLASS, "justify-between overflow-hidden")}
+      data-surface-subheader
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
         {onBack ? (
           <>
             <SapButton
-              className="shrink-0 px-2"
+              className="max-w-36 shrink-0 px-2"
               data-history-back
               onClick={onBack}
               size="xs"
               variant="ghost"
             >
               <ArrowLeftIcon aria-hidden className="size-3.5" />
-              <span>{backLabel || "Назад"}</span>
+              <span className="truncate">{backLabel || "Назад"}</span>
             </SapButton>
             <span aria-hidden className="h-4 w-px shrink-0 bg-border/70" />
           </>

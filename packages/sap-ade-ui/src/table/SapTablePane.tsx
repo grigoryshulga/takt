@@ -336,7 +336,10 @@ function TableSession({
       data-slot="sap-table-pane"
     >
       <div
-        className={cn(SAP_SURFACE_SUBHEADER_CLASS, "justify-between gap-2")}
+        className={cn(
+          SAP_SURFACE_SUBHEADER_CLASS,
+          "justify-between gap-2 overflow-x-auto [scrollbar-width:none]",
+        )}
         data-slot="sap-table-header"
         data-surface-subheader
       >

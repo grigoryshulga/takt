@@ -173,6 +173,7 @@ export interface SapEnvSwitcherProps<T extends SapEnvSwitcherOptionId = SapEnvir
   readonly includeGitBase?: boolean | undefined;
   readonly showDev?: boolean | undefined;
   readonly prefixLabel?: string | undefined;
+  readonly prefixClassName?: string | undefined;
   readonly disabled?: boolean | undefined;
   readonly ariaLabel?: string | undefined;
   readonly className?: string | undefined;
@@ -186,6 +187,7 @@ export function SapEnvSwitcher<T extends SapEnvSwitcherOptionId = SapEnvironment
   includeGitBase = false,
   showDev = !includeGitBase,
   prefixLabel,
+  prefixClassName,
   disabled = false,
   ariaLabel = "Контур ландшафта SAP",
   className,
@@ -217,7 +219,11 @@ export function SapEnvSwitcher<T extends SapEnvSwitcherOptionId = SapEnvironment
       data-slot="sap-env-switcher"
     >
       {prefixLabel ? (
-        <span className="shrink-0 text-2xs text-muted-foreground select-none">{prefixLabel}</span>
+        <span
+          className={cn("shrink-0 text-2xs text-muted-foreground select-none", prefixClassName)}
+        >
+          {prefixLabel}
+        </span>
       ) : null}
       <div
         aria-label={ariaLabel}

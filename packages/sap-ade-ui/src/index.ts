@@ -375,10 +375,13 @@ export {
   CrossEnvCompareButton,
   CrossEnvDiffModal,
   CrossEnvDiffPane,
+  SapDiffToolbar,
   isCrossEnvComparableObjectType,
   type CrossEnvCompareButtonProps,
   type CrossEnvDiffModalProps,
   type CrossEnvDiffPaneProps,
+  type SapDiffCompareBase,
+  type SapDiffToolbarProps,
 } from "./diff/index";
 export {
   AbapBreadcrumbsBar,

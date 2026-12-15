@@ -127,6 +127,10 @@ export function buildDiffToolbarOverflowItems(input: {
   readonly onRefresh: () => void;
   readonly busy: boolean;
   readonly onExportPatch: () => void;
+  readonly canToggleSidebar?: boolean | undefined;
+  readonly sidebarOpen?: boolean | undefined;
+  readonly fileCount?: number | undefined;
+  readonly onToggleSidebar?: (() => void) | undefined;
 }): readonly SapDiffToolbarOverflowItem[] {
   const effectiveExpandContext = input.canExpandContext && input.expandContext;
   const items: SapDiffToolbarOverflowItem[] = [
@@ -159,6 +163,21 @@ export function buildDiffToolbarOverflowItems(input: {
         input.onExpandContextChange(!effectiveExpandContext);
       },
     },
+    ...(input.canToggleSidebar && input.onToggleSidebar
+      ? [
+          {
+            id: "toggle-sidebar",
+            label:
+              input.fileCount !== undefined
+                ? `Дерево файлов (${input.fileCount})`
+                : "Дерево файлов",
+            icon: FolderTreeIcon,
+            checked: Boolean(input.sidebarOpen),
+            group: "view" as const,
+            onSelect: input.onToggleSidebar,
+          },
+        ]
+      : []),
     {
       id: "find",
       label: input.showFind ? "Скрыть поиск в сравнении" : "Найти в сравнении",
@@ -261,6 +280,7 @@ export function SapDiffToolbar({
   const [overflowOpen, setOverflowOpen] = useState(false);
   const showFind = findOpen || query.length > 0;
   const trimmedTransport = transport?.trim() ?? "";
+  const resolvedBackLabel = backLabel && backLabel.trim().length > 0 ? backLabel : "Назад";
 
   const toggleFind = () => {
     if (showFind) {
@@ -288,6 +308,10 @@ export function SapDiffToolbar({
     onRefresh,
     busy,
     onExportPatch,
+    canToggleSidebar,
+    sidebarOpen,
+    fileCount,
+    onToggleSidebar: () => onSidebarOpenChange(!sidebarOpen),
   });
   const viewOverflowItems = overflowItems.filter((item) => item.group === "view");
   const actionOverflowItems = overflowItems.filter((item) => item.group === "actions");
@@ -297,9 +321,12 @@ export function SapDiffToolbar({
       className={cn("@container/diff-toolbar flex shrink-0 flex-col bg-background", className)}
       data-slot="sap-diff-toolbar"
     >
-      <div className={cn(SAP_SURFACE_SUBHEADER_CLASS, "justify-between")} data-surface-subheader>
+      <div
+        className={cn(SAP_SURFACE_SUBHEADER_CLASS, "justify-between overflow-hidden")}
+        data-surface-subheader
+      >
         <div
-          className="flex min-w-0 flex-1 items-center gap-1.5"
+          className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden"
           data-slot="sap-diff-toolbar-identity"
         >
           {onNavigateBack && onNavigateForward ? (
@@ -317,36 +344,44 @@ export function SapDiffToolbar({
           ) : null}
           {onBack ? (
             <>
-              <SapButton className="shrink-0 px-1.5" onClick={onBack} size="xs" variant="ghost">
-                <ArrowLeftIcon aria-hidden className="size-3.5" />
-                <span className="hidden @min-[400px]/diff-toolbar:inline">
-                  {backLabel ?? "Назад"}
-                </span>
-              </SapButton>
+              <SapIconButton
+                className="shrink-0"
+                data-slot="sap-diff-toolbar-back"
+                icon={ArrowLeftIcon}
+                label={resolvedBackLabel}
+                onClick={onBack}
+                size="icon-xs"
+                variant="ghost"
+              />
               <span aria-hidden className="h-4 w-px shrink-0 bg-border/70" />
             </>
           ) : null}
           <SapTooltip label={title}>
-            <span className="min-w-0 truncate font-medium text-foreground text-xs leading-snug">
+            <span className="min-w-0 flex-1 basis-14 truncate font-medium text-foreground text-xs leading-snug">
               {title}
             </span>
           </SapTooltip>
           {trimmedTransport ? (
-            <span className="inline-flex shrink-0" data-slot="sap-diff-toolbar-transport">
-              <SapBadge
-                className="shrink-0 gap-1 font-sans font-medium tracking-tight tabular-nums"
-                size="sm"
-                variant="outline"
+            <SapTooltip label={trimmedTransport}>
+              <span
+                className="hidden min-w-0 max-w-28 shrink items-center overflow-hidden @min-[480px]/diff-toolbar:inline-flex"
+                data-slot="sap-diff-toolbar-transport"
               >
-                <PackageIcon aria-hidden className="size-2.5 opacity-75" />
-                <span className="leading-none">{trimmedTransport}</span>
-              </SapBadge>
-            </span>
+                <SapBadge
+                  className="min-w-0 max-w-full shrink gap-1 overflow-hidden font-sans font-medium tracking-tight tabular-nums sm:min-w-0"
+                  size="sm"
+                  variant="outline"
+                >
+                  <PackageIcon aria-hidden className="size-2.5 shrink-0 opacity-75" />
+                  <span className="min-w-0 truncate leading-none">{trimmedTransport}</span>
+                </SapBadge>
+              </span>
+            </SapTooltip>
           ) : null}
         </div>
 
         <div
-          className="flex shrink-0 items-center justify-end gap-1.5"
+          className="flex min-w-0 shrink-0 items-center justify-end gap-1.5"
           data-slot="sap-diff-toolbar-secondary"
         >
           {onCompareBaseChange ? (
@@ -357,37 +392,51 @@ export function SapDiffToolbar({
               environments={compareEnvironments}
               includeGitBase
               onChange={onCompareBaseChange}
+              prefixClassName="hidden @min-[700px]/diff-toolbar:inline"
               prefixLabel="база:"
               value={compareBase}
             />
           ) : null}
-          <div className="flex min-w-0 shrink-0 items-center gap-1.5">
-            {totalAdded > 0 || totalDeleted > 0 ? (
-              <span
-                className="inline-flex shrink-0 items-center gap-1 rounded-sm border border-border/60 bg-background px-1.5 py-0.5 font-medium font-sans text-3xs leading-none tabular-nums @min-[640px]/diff-toolbar:border-transparent @min-[640px]/diff-toolbar:bg-transparent @min-[640px]/diff-toolbar:p-0 @min-[640px]/diff-toolbar:text-2xs"
-                data-slot="sap-diff-toolbar-stats"
-              >
-                <span className="text-diff-addition-foreground">+{totalAdded}</span>
-                <span className="text-diff-deletion-foreground">-{totalDeleted}</span>
-              </span>
-            ) : null}
-            {canToggleSidebar ? (
-              <SapButton
-                aria-label={sidebarOpen ? "Скрыть дерево файлов" : "Показать дерево файлов"}
-                aria-pressed={sidebarOpen}
-                className={cn(
-                  "h-5.5 px-1.5 text-3xs leading-none @min-[640px]/diff-toolbar:h-6 @min-[640px]/diff-toolbar:px-2 @min-[640px]/diff-toolbar:text-2xs",
-                  sidebarOpen && "bg-accent text-foreground",
-                )}
-                onClick={() => onSidebarOpenChange(!sidebarOpen)}
-                size="xs"
-                variant="ghost"
-              >
-                <FolderTreeIcon aria-hidden className="size-3" />
-                <span>{`Файлы (${fileCount})`}</span>
-              </SapButton>
-            ) : null}
-          </div>
+          {totalAdded > 0 || totalDeleted > 0 || canToggleSidebar ? (
+            <div className="hidden min-w-0 shrink-0 items-center gap-1.5 @min-[480px]/diff-toolbar:flex">
+              {totalAdded > 0 || totalDeleted > 0 ? (
+                <span
+                  className="hidden shrink-0 items-center gap-1 rounded-sm border border-border/60 bg-background px-1.5 py-0.5 font-medium font-sans text-3xs leading-none tabular-nums @min-[560px]/diff-toolbar:inline-flex @min-[640px]/diff-toolbar:border-transparent @min-[640px]/diff-toolbar:bg-transparent @min-[640px]/diff-toolbar:p-0 @min-[640px]/diff-toolbar:text-2xs"
+                  data-slot="sap-diff-toolbar-stats"
+                >
+                  <span className="text-diff-addition-foreground">+{totalAdded}</span>
+                  <span className="text-diff-deletion-foreground">-{totalDeleted}</span>
+                </span>
+              ) : null}
+              {canToggleSidebar ? (
+                <SapTooltip
+                  label={
+                    sidebarOpen
+                      ? `Скрыть дерево файлов (${fileCount})`
+                      : `Показать дерево файлов (${fileCount})`
+                  }
+                >
+                  <SapButton
+                    aria-label={sidebarOpen ? "Скрыть дерево файлов" : "Показать дерево файлов"}
+                    aria-pressed={sidebarOpen}
+                    className={cn(
+                      "h-5.5 px-1.5 text-3xs leading-none @min-[640px]/diff-toolbar:h-6 @min-[640px]/diff-toolbar:px-2 @min-[640px]/diff-toolbar:text-2xs",
+                      sidebarOpen && "bg-accent text-foreground",
+                    )}
+                    onClick={() => onSidebarOpenChange(!sidebarOpen)}
+                    size="xs"
+                    variant="ghost"
+                  >
+                    <FolderTreeIcon aria-hidden className="size-3" />
+                    <span className="hidden @min-[640px]/diff-toolbar:inline">{`Файлы (${fileCount})`}</span>
+                    <span aria-hidden className="tabular-nums @min-[640px]/diff-toolbar:hidden">
+                      {fileCount}
+                    </span>
+                  </SapButton>
+                </SapTooltip>
+              ) : null}
+            </div>
+          ) : null}
 
           <div
             className="flex shrink-0 items-center justify-end gap-1"
@@ -403,7 +452,7 @@ export function SapDiffToolbar({
                   size="icon-micro"
                 />
                 {hunkCount > 0 ? (
-                  <span className="inline-flex h-5 items-center justify-center px-1 font-sans font-medium text-3xs leading-none text-foreground tabular-nums">
+                  <span className="hidden h-5 items-center justify-center px-1 font-sans font-medium text-3xs leading-none text-foreground tabular-nums @min-[500px]/diff-toolbar:inline-flex">
                     <span className="sap-cap-trim">{hunkCounter(activeHunk, hunkCount)}</span>
                   </span>
                 ) : null}

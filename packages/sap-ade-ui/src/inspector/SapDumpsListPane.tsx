@@ -287,12 +287,12 @@ export function SapDumpsListPane({
       data-slot="sap-dumps-list-pane"
     >
       <div
-        className={cn(SAP_SURFACE_SUBHEADER_CLASS, "justify-between gap-2")}
+        className={cn(SAP_SURFACE_SUBHEADER_CLASS, "justify-between gap-2 overflow-hidden")}
         data-surface-subheader
       >
         <div className="flex min-w-0 items-center gap-1.5">
           <BugIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="font-semibold text-foreground text-xs">Дампы ST22</span>
+          <span className="min-w-0 truncate font-semibold text-foreground text-xs">Дампы ST22</span>
           {effectiveProfile ? <SapTargetBadge profile={effectiveProfile} /> : null}
           {result?.available ? (
             <SapBadge size="sm" variant={items.length > 0 ? "warning" : "outline"}>
