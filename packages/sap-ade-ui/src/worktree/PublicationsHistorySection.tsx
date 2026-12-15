@@ -14,8 +14,16 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SapLaneNavigation } from "../core/laneContracts";
-import type { BatchStep, JsonValue, Plan, Workspace } from "../core/models";
-import { batchTransport, operationName, proposalSummary, relativeTimeRu } from "../core/models";
+import type { BatchStep, JsonValue, Plan, TargetProfile, Workspace } from "../core/models";
+import {
+  batchTransport,
+  formatProposalHeaderTimestamp,
+  isAgentTerminalProposal,
+  operationName,
+  pickProposalLifecycleFields,
+  proposalSummary,
+  relativeTimeRu,
+} from "../core/models";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import type {
   SapLocalListResult,
@@ -33,6 +41,8 @@ import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapSearchInput } from "../core/ui/SapInput";
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
+import { SapTargetBadge } from "../core/ui/SapTargetBadge";
+import { SapTooltip } from "../core/ui/SapTooltip";
 import { cn } from "../core/ui/cn";
 import {
   buildSummaryMarkdown,
@@ -203,8 +213,16 @@ export function buildFallbackPublicationsHistory(
     const rawState = String(plan.state);
     let status: SapPublicationHistoryEntry["status"] | null = null;
     if (rawState === "confirmed") status = "published";
-    else if (rawState === "dismissed" || rawState === "rejected") status = "rejected";
-    else if (rawState === "failed_preflight" || rawState === "partial_stopped") status = "error";
+    else if (
+      rawState === "dismissed" ||
+      rawState === "rejected" ||
+      rawState === "superseded" ||
+      rawState === "withdrawn"
+    ) {
+      status = "rejected";
+    } else if (rawState === "failed_preflight" || rawState === "partial_stopped") {
+      status = "error";
+    }
     if (status === null) continue;
 
     const summary = proposalSummary(plan);
@@ -254,6 +272,7 @@ export function buildFallbackPublicationsHistory(
         : null,
       errorMessage: errorMessageFromJson(plan.error),
       steps,
+      ...pickProposalLifecycleFields(plan),
     });
   }
 
@@ -454,6 +473,9 @@ function matchesEntryFilter(entry: SapPublicationHistoryEntry, query: string): b
   const entrySteps = Array.isArray(entry.steps) ? entry.steps : [];
   return matchesQuery(
     [
+      entry.displayRef,
+      entry.supersededByRef,
+      entry.withdrawReason,
       entry.title,
       entry.description,
       entry.operation,
@@ -584,16 +606,30 @@ export function PublicationsHistorySection({
     (entry) => entry.status === "published" || entry.status === "error",
   );
   const errorEntriesCount = confirmedEntries.filter((entry) => entry.status === "error").length;
-  const rejectedEntriesCount = entries.filter((entry) => entry.status === "rejected").length;
+  const rejectedEntriesCount = entries.filter(
+    (entry) => entry.status === "rejected" && !isAgentTerminalProposal(entry),
+  ).length;
   const publishedCount =
     history?.summary.publishedCount ??
     entries.filter((entry) => entry.status === "published").length;
 
   const filteredEntries = entries.filter((entry) => {
-    if (entry.status === "rejected" && !showRejected) return false;
+    if (entry.status === "rejected" && !isAgentTerminalProposal(entry) && !showRejected) {
+      return false;
+    }
     if (onlyErrors && entry.status !== "error") return false;
     return matchesEntryFilter(entry, query);
   });
+
+  const envBadgeProfile: TargetProfile | null = workspace?.profile
+    ? {
+        system: workspace.profile.system,
+        client: "",
+        ...(workspace.profile.label ? { label: workspace.profile.label } : {}),
+      }
+    : history?.system
+      ? { system: history.system, client: "" }
+      : null;
 
   const filteredObjects = summaryObjects.filter((obj) => matchesObjectFilter(obj, query));
   const resolvedWorkspaceId = workspaceId ?? history?.workspaceId ?? workspace?.workspaceId ?? "";
@@ -1182,13 +1218,19 @@ export function PublicationsHistorySection({
               {filteredEntries.map((entry) => {
                 const statusMeta = resolvePublicationEntryStatusMeta(entry.status);
                 const entrySteps = Array.isArray(entry.steps) ? entry.steps : [];
-                const entryBlocks = Array.isArray(entry.blocks) ? entry.blocks : [];
-                const age = formatRelativeTimestamp(entry.timestamp);
-                const objectLabel =
-                  entry.objectType && entry.objectName
-                    ? `${entry.objectType} ${entry.objectName}`
-                    : "";
-                const hasSteps = entrySteps.length > 0;
+                const displayRef = entry.displayRef?.trim() ?? "";
+                const supersededBy = entry.supersededBy?.trim() ?? "";
+                const supersededByRef = entry.supersededByRef?.trim() ?? "";
+                const isAgentTerminal = isAgentTerminalProposal(entry);
+                const withdrawnByAgent = !supersededBy && isAgentTerminal;
+                const withdrawReason = entry.withdrawReason?.trim() ?? "";
+                const headerTime = formatProposalHeaderTimestamp({
+                  withdrawnAt: entry.withdrawnAt,
+                  updatedAt: entry.updatedAt,
+                  timestamp: entry.timestamp,
+                  supersedes: isAgentTerminal ? undefined : entry.supersedes,
+                });
+                const hasSteps = entrySteps.length > 0 && !isAgentTerminal;
                 const stepsExpanded = expandedStepIds.has(entry.id);
                 const errorMessage = entry.errorMessage?.trim() ?? "";
                 const isLongError =
@@ -1196,15 +1238,13 @@ export function PublicationsHistorySection({
                 const errorExpanded = expandedErrorIds.has(entry.id);
                 const descExpanded = expandedDescIds.has(entry.id);
                 const diffBusy = busyDiffPlanId === entry.diffPlanId;
+                const supersededBusy = Boolean(supersededBy && busyDiffPlanId === supersededBy);
                 const firstStepIndexZero = entrySteps[0]?.index === 0;
-                const hasObjectMeta = Boolean(
-                  objectLabel || entry.method || entryBlocks.length > 0,
-                );
                 const hasActionRow = Boolean(
                   hasSteps ||
+                  Boolean(supersededBy) ||
                   (entry.status === "error" && nav.openDumpsList) ||
                   entry.localPath ||
-                  (entry.objectType && entry.objectName) ||
                   (entry.diffAvailable && entry.diffPlanId),
                 );
 
@@ -1212,29 +1252,88 @@ export function PublicationsHistorySection({
                   <article
                     className="flex min-w-0 flex-col gap-2 rounded-[var(--control-radius)] border border-border/60 bg-card/40 px-3.5 py-3"
                     data-slot="sap-publication-entry"
-                    data-status={entry.status}
+                    data-status={
+                      supersededBy ? "superseded" : withdrawnByAgent ? "withdrawn" : entry.status
+                    }
                     key={entry.id}
                   >
-                    <div className="flex min-w-0 items-center justify-between gap-2.5">
-                      <div className="flex min-w-0 flex-1 items-center gap-2">
-                        <SapBadge className="shrink-0" size="sm" variant={statusMeta.variant}>
-                          {statusMeta.label}
-                        </SapBadge>
-                        <span className="min-w-0 flex-1 truncate font-medium text-foreground text-xs">
-                          {entry.title}
-                        </span>
+                    <div
+                      className="flex min-w-0 flex-wrap items-center justify-between gap-2"
+                      data-slot="sap-publication-header"
+                    >
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        {displayRef ? (
+                          <SapBadge
+                            className="shrink-0 border border-border/70 bg-muted/50 font-mono text-foreground"
+                            data-slot="sap-publication-display-ref"
+                            size="sm"
+                            variant="outline"
+                          >
+                            {displayRef}
+                          </SapBadge>
+                        ) : null}
+                        {supersededBy ? (
+                          <SapBadge
+                            className="shrink-0 border border-info/35 bg-info/8 text-info-foreground dark:bg-info/16"
+                            data-slot="sap-publication-status-badge"
+                            size="sm"
+                            variant="outline"
+                          >
+                            {supersededByRef
+                              ? `Заменён на ${supersededByRef}`
+                              : "Заменён на новую версию"}
+                          </SapBadge>
+                        ) : withdrawnByAgent ? (
+                          <SapBadge
+                            className="shrink-0 border border-warning/35 bg-warning-surface text-warning-foreground"
+                            data-slot="sap-publication-status-badge"
+                            size="sm"
+                            variant="outline"
+                          >
+                            Отозван агентом
+                          </SapBadge>
+                        ) : (
+                          <SapBadge
+                            className="shrink-0"
+                            data-slot="sap-publication-status-badge"
+                            size="sm"
+                            variant={statusMeta.variant}
+                          >
+                            {statusMeta.label}
+                          </SapBadge>
+                        )}
                       </div>
-                      <div className="flex shrink-0 items-center gap-2">
+                      <div
+                        className="ml-auto flex shrink-0 items-center gap-1.5"
+                        data-slot="sap-publication-header-meta"
+                      >
+                        {envBadgeProfile ? <SapTargetBadge profile={envBadgeProfile} /> : null}
                         {formatDiffStatsInline(entry.diffStats)}
-                        {age ? (
-                          <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
-                            {age}
-                          </span>
+                        {headerTime ? (
+                          <SapTooltip label={headerTime.title}>
+                            <span
+                              className="shrink-0 text-2xs text-muted-foreground leading-none tabular-nums"
+                              data-slot="sap-publication-header-time"
+                            >
+                              {headerTime.label}
+                            </span>
+                          </SapTooltip>
                         ) : null}
                       </div>
                     </div>
 
-                    {entry.description && entry.description !== entry.title ? (
+                    <div className="min-w-0 truncate font-medium text-foreground text-xs leading-snug">
+                      {entry.title}
+                    </div>
+
+                    {withdrawReason ? (
+                      <p
+                        className="line-clamp-2 break-words text-2xs text-muted-foreground leading-relaxed"
+                        data-slot="sap-publication-withdraw-reason"
+                      >
+                        {withdrawReason}
+                      </p>
+                    ) : entry.description && entry.description !== entry.title ? (
                       <button
                         className={cn(
                           "min-w-0 cursor-pointer text-left text-2xs text-muted-foreground leading-relaxed transition-colors hover:text-foreground/80",
@@ -1269,27 +1368,6 @@ export function PublicationsHistorySection({
                           >
                             {errorExpanded ? "Свернуть" : "Подробнее"}
                           </button>
-                        ) : null}
-                      </div>
-                    ) : null}
-
-                    {hasObjectMeta ? (
-                      <div className="flex min-w-0 items-center gap-2 text-2xs">
-                        {objectLabel ? (
-                          <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-2xs text-foreground/90">
-                            <SapObjectIcon className="size-3.5 shrink-0" type={entry.objectType!} />
-                            <span className="truncate">{objectLabel}</span>
-                          </span>
-                        ) : null}
-                        {entry.method ? (
-                          <span className="shrink-0 font-mono text-3xs text-muted-foreground">
-                            {entry.method}
-                          </span>
-                        ) : null}
-                        {entryBlocks.length > 0 ? (
-                          <span className="shrink-0 font-mono text-3xs text-muted-foreground">
-                            {entryBlocks.join(" ")}
-                          </span>
                         ) : null}
                       </div>
                     ) : null}
@@ -1346,22 +1424,6 @@ export function PublicationsHistorySection({
                               Код
                             </SapButton>
                           ) : null}
-                          {entry.objectType && entry.objectName ? (
-                            <SapButton
-                              className="h-6 px-2 text-2xs"
-                              onClick={() =>
-                                nav.openObjectDefinition({
-                                  type: entry.objectType!,
-                                  name: entry.objectName!,
-                                })
-                              }
-                              size="xs"
-                              variant="ghost"
-                            >
-                              <Code2Icon aria-hidden className="size-3" />
-                              Объект
-                            </SapButton>
-                          ) : null}
                           {entry.diffAvailable && entry.diffPlanId ? (
                             <SapButton
                               className="h-6 px-2 text-2xs"
@@ -1372,6 +1434,20 @@ export function PublicationsHistorySection({
                             >
                               <FileDiffIcon aria-hidden className="size-3" />
                               Diff
+                            </SapButton>
+                          ) : null}
+                          {supersededBy ? (
+                            <SapButton
+                              className="h-6 px-2 text-2xs"
+                              data-slot="sap-publication-open-superseded"
+                              disabled={supersededBusy}
+                              onClick={() => onOpenDiff(supersededBy)}
+                              size="xs"
+                              variant="outline"
+                            >
+                              {supersededByRef
+                                ? `Открыть ${supersededByRef} →`
+                                : "Открыть новую версию →"}
                             </SapButton>
                           ) : null}
                         </div>

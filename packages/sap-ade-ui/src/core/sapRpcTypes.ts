@@ -32,6 +32,7 @@ import type {
   Login,
   Plan,
   PlanState,
+  ProposalLifecycleFields,
   RecoveryPlan,
   RecoveryReview,
   SapAtcGateAction,
@@ -1553,7 +1554,7 @@ export interface SapPublicationHistoryStep {
   readonly errorMessage: string | null;
 }
 
-export interface SapPublicationHistoryEntry {
+export interface SapPublicationHistoryEntry extends ProposalLifecycleFields {
   readonly id: string;
   readonly kind: "operation" | "batch" | "method" | "source" | string;
   readonly status: "published" | "error" | "rejected";

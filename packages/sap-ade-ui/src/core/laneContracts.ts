@@ -123,6 +123,7 @@ export interface SapDiffPaneProps {
   readonly nav: SapLaneNavigation;
   readonly visible: boolean;
   readonly onDecisionSettled?: (() => void | Promise<void>) | undefined;
+  readonly onOpenOperationDiff?: ((planId: string) => void | Promise<void>) | undefined;
   readonly onBack?: (() => void) | undefined;
   readonly backLabel?: string | undefined;
 }

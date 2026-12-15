@@ -527,9 +527,8 @@ describe("DEVC-first package creation preview in BatchApprovalCard and WorktreeP
 
     expect(html).toContain('data-slot="sap-batch-package-creation-banner"');
     expect(html).toContain("DEVC создаётся первым до объектов пакета");
-    expect(html).toContain('data-stage="devc"');
-    expect(html).toContain("DEVC");
     expect(html).toContain("ZTAKT_ORDERS");
+    expect(html).not.toContain('data-slot="sap-batch-pipeline"');
     expect(html).not.toContain('data-slot="sap-batch-steps-trigger"');
     expect(html).not.toContain('data-slot="sap-batch-step-card"');
     expect(html).not.toContain('aria-label="Шаги пакета"');

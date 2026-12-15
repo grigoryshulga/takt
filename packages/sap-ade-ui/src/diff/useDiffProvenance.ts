@@ -7,7 +7,9 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { confirmOperationTimeoutMs, SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import {
+  isAgentTerminalProposal,
   orderedDiffFiles,
+  pickProposalLifecycleFields,
   readDiffDocument,
   reviewIdentity,
   type DiffApproval,
@@ -44,7 +46,18 @@ export function shouldAutoCloseDiffAfterDecision(state: string): boolean {
 export interface TerminalDiffBanner {
   readonly state: TerminalApprovalState;
   readonly label: string;
-  readonly tone: "danger" | "success" | "neutral";
+  readonly reason?: string | undefined;
+  readonly tone: "danger" | "success" | "neutral" | "info" | "warning";
+  readonly openPlanId?: string | undefined;
+  readonly openPlanLabel?: string | undefined;
+  readonly readOnlyBadge?: string | undefined;
+}
+
+export interface TerminalDiffBannerContext {
+  readonly displayRef?: string | undefined;
+  readonly supersededBy?: string | undefined;
+  readonly supersededByRef?: string | undefined;
+  readonly withdrawReason?: string | undefined;
 }
 
 export function resolveTerminalDiffBatchState(input: {
@@ -57,7 +70,12 @@ export function resolveTerminalDiffBatchState(input: {
   readonly isSettledInStore?: boolean | undefined;
   readonly payloadState?: string | null | undefined;
   readonly canApprove?: boolean | undefined;
+  readonly supersededBy?: string | null | undefined;
+  readonly withdrawnByAgent?: boolean | undefined;
+  readonly dismissedBy?: string | null | undefined;
 }): TerminalApprovalState | null {
+  if (input.supersededBy?.trim()) return "superseded";
+  if (isAgentTerminalProposal(input)) return "withdrawn";
   if (input.provenanceStatus === "decided") {
     if (input.decisionAction === "reject") return "rejected";
     if (input.outcomeTone === "success") return "confirmed";
@@ -68,12 +86,45 @@ export function resolveTerminalDiffBatchState(input: {
   if (input.isSettledInStore) return "dismissed";
   if (input.missing || input.provenanceStatus === "missing") return "dismissed";
   const payloadTerminal = normalizeTerminalApprovalState(input.payloadState);
-  if (payloadTerminal === "rejected" || payloadTerminal === "dismissed") return payloadTerminal;
+  if (
+    payloadTerminal === "rejected" ||
+    payloadTerminal === "dismissed" ||
+    payloadTerminal === "superseded" ||
+    payloadTerminal === "withdrawn"
+  ) {
+    return payloadTerminal;
+  }
   if (payloadTerminal === "confirmed" && input.canApprove !== true) return "confirmed";
   return null;
 }
 
-export function formatTerminalDiffBanner(state: TerminalApprovalState): TerminalDiffBanner {
+export function formatTerminalDiffBanner(
+  state: TerminalApprovalState,
+  context?: TerminalDiffBannerContext,
+): TerminalDiffBanner {
+  const reason = context?.withdrawReason?.trim() || undefined;
+  if (state === "superseded") {
+    const targetRef = context?.supersededByRef?.trim();
+    const targetId = context?.supersededBy?.trim() || undefined;
+    return {
+      state,
+      label: targetRef ? `Заменено на ${targetRef}` : "Заменено на новую версию",
+      ...(reason ? { reason } : {}),
+      tone: "info",
+      ...(targetId ? { openPlanId: targetId } : {}),
+      openPlanLabel: targetRef ? `Открыть ${targetRef} →` : "Открыть новую версию →",
+    };
+  }
+  if (state === "withdrawn") {
+    const ref = context?.displayRef?.trim();
+    return {
+      state,
+      label: ref ? `${ref} отозван агентом` : "Предложение отозвано агентом",
+      ...(reason ? { reason } : {}),
+      tone: "warning",
+      readOnlyBadge: "Только чтение",
+    };
+  }
   if (state === "rejected") {
     return {
       state,
@@ -458,10 +509,17 @@ export function parseDiffPayload(payload: DiffSnapshotPayload): ParsedDiffPayloa
     return [{ entry, metadata: parseDiffFromFile(source.oldFile, source.newFile) }];
   });
   const identity = reviewIdentity(document) ?? reviewIdentity(payload);
-  const approval = document.approval ?? payload.approval;
+  const mergedDocument: DiffDocument = {
+    ...document,
+    ...pickProposalLifecycleFields(payload),
+  };
+  const approval =
+    document.approval && payload.approval
+      ? { ...document.approval, ...pickProposalLifecycleFields(payload.approval) }
+      : (document.approval ?? payload.approval);
   const stale = payload.stale === true || document.stale === true || payload.state === "stale";
   return {
-    document,
+    document: mergedDocument,
     rawText: payload.rawText,
     files,
     identity,

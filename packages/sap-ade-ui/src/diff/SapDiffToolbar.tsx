@@ -63,6 +63,7 @@ export interface SapDiffToolbarProps {
   readonly onNavigateForward?: (() => void) | undefined;
   readonly backHistoryLabel?: string | undefined;
   readonly forwardHistoryLabel?: string | undefined;
+  readonly displayRef?: string | undefined;
   readonly title: string;
   readonly transport?: string | null | undefined;
   readonly environmentTone: EnvironmentTone;
@@ -231,6 +232,7 @@ export function SapDiffToolbar({
   onNavigateForward,
   backHistoryLabel,
   forwardHistoryLabel,
+  displayRef,
   title,
   transport,
   compareBase = "GIT",
@@ -279,6 +281,7 @@ export function SapDiffToolbar({
 }: SapDiffToolbarProps) {
   const [overflowOpen, setOverflowOpen] = useState(false);
   const showFind = findOpen || query.length > 0;
+  const trimmedDisplayRef = displayRef?.trim() ?? "";
   const trimmedTransport = transport?.trim() ?? "";
   const resolvedBackLabel = backLabel && backLabel.trim().length > 0 ? backLabel : "Назад";
 
@@ -355,6 +358,16 @@ export function SapDiffToolbar({
               />
               <span aria-hidden className="h-4 w-px shrink-0 bg-border/70" />
             </>
+          ) : null}
+          {trimmedDisplayRef ? (
+            <SapBadge
+              className="shrink-0 border border-border/70 bg-muted/50 font-mono text-foreground"
+              data-slot="sap-diff-toolbar-display-ref"
+              size="sm"
+              variant="outline"
+            >
+              {trimmedDisplayRef}
+            </SapBadge>
           ) : null}
           <SapTooltip label={title}>
             <span className="min-w-0 flex-1 basis-14 truncate font-medium text-foreground text-xs leading-snug">
