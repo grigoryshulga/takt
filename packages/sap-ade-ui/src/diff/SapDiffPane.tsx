@@ -1507,9 +1507,9 @@ function DiffWorkspace({
     [parsed.files],
   );
   const effectiveExpandContext = canExpandContext && expandContext;
-  const canRefresh = Boolean(
-    parsed.identity || (parsed.approval?.kind === "operation" && parsed.approval.id),
-  );
+  const canRefresh =
+    parsed.approval?.kind !== "method" &&
+    Boolean(parsed.identity || (parsed.approval?.kind === "operation" && parsed.approval.id));
   const progressObject = [liveProgress?.objectType, liveProgress?.objectName]
     .filter(Boolean)
     .join(" ");

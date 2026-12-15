@@ -2128,4 +2128,77 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
       }),
     ).toBe(false);
   });
+
+  it("Issue #74: blocks approve, omits sap.diff.refresh, and guides back to Публикация for stale method diffs", () => {
+    const methodApproval = {
+      canApprove: true,
+      environmentTone: "dev" as const,
+      id: "rev-74",
+      kind: "method" as const,
+      systemLabel: "DEV",
+      transport: "DEVK900740",
+    };
+    const patch = [
+      "--- a/src/zcl_demo_calc.clas.abap",
+      "+++ b/src/zcl_demo_calc.clas.abap",
+      "@@ -1,1 +1,1 @@",
+      "-lv_a = 1.",
+      "+lv_a = 2.",
+      "",
+    ].join("\n");
+    const methodMeta: DiffDocumentMetadata = {
+      version: 1,
+      title: "Изменение метода",
+      target: { type: "CLAS", name: "ZCL_DEMO_CALC" },
+      files: [
+        {
+          path: "src/zcl_demo_calc.clas.abap",
+          status: "modified",
+          added: 1,
+          deleted: 1,
+          object: { type: "CLAS", name: "ZCL_DEMO_CALC" },
+        },
+      ],
+      warnings: [],
+      token: "tok-method-74",
+      reviewDigest: "c".repeat(64),
+      workspaceId: "ws-74",
+      stale: true,
+      approval: methodApproval,
+    };
+    const client = {
+      environmentId: "env-1",
+      getHealth: () => Promise.reject(new Error("unused")),
+      subscribeEvents: () => () => {},
+      request: (() => Promise.reject(new Error("unexpected RPC"))) as Parameters<
+        typeof SapDiffPane
+      >[0]["client"]["request"],
+    };
+    const nav = { openLocalFile: noop } as unknown as Parameters<typeof SapDiffPane>[0]["nav"];
+
+    const paneHtml = renderToStaticMarkup(
+      <SapDiffPane
+        client={client}
+        nav={nav}
+        payload={{
+          ...methodMeta,
+          rawText: writeDiffDocument(methodMeta, patch),
+        }}
+        visible
+        workspaceId="ws-74"
+      />,
+    );
+
+    expect(paneHtml).toContain("Устарело");
+    expect(paneHtml).not.toContain("Обновить снимок");
+    expect(paneHtml).toContain("Публикация");
+    expect(paneHtml).toContain("Проверить");
+    expect(paneHtml).not.toContain("Обновите его из SAP");
+    expect(
+      paneHtml.slice(
+        paneHtml.lastIndexOf("<button", paneHtml.indexOf("Подтвердить в SAP")),
+        paneHtml.indexOf("Подтвердить в SAP"),
+      ),
+    ).toContain('disabled=""');
+  });
 });

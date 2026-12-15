@@ -1,10 +1,71 @@
+import { XIcon } from "lucide-react";
 import type { AgentReview, TargetProfile } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
-import { SapButton } from "../core/ui/SapButton";
+import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapSelect } from "../core/ui/SapSelect";
 import type { SapOperationProgressEvent, SapTransportDetails } from "../core/sapRpcTypes";
 import { MrApprovalCard } from "./MrApprovalCard";
 import { agentPrepareGate, isPrdProfile } from "./worktreeHelpers";
+
+export interface WorktreeActionErrorAlertProps {
+  readonly kind: "pre_send" | "stale";
+  readonly message: string;
+  readonly title?: string | undefined;
+  readonly size?: "compact" | "default" | undefined;
+  readonly actionLabel?: string | undefined;
+  readonly actionDisabled?: boolean | undefined;
+  readonly onAction?: (() => void) | undefined;
+  readonly onDismiss?: (() => void) | undefined;
+}
+
+export function WorktreeActionErrorAlert({
+  kind,
+  message,
+  title,
+  size = "compact",
+  actionLabel = "Повторить проверку",
+  actionDisabled = false,
+  onAction,
+  onDismiss,
+}: WorktreeActionErrorAlertProps) {
+  return (
+    <SapAlert
+      action={
+        onAction || onDismiss ? (
+          <>
+            {onAction ? (
+              <SapButton disabled={actionDisabled} onClick={onAction} size="xs" variant="outline">
+                {actionLabel}
+              </SapButton>
+            ) : null}
+            {onDismiss ? (
+              <SapIconButton
+                icon={XIcon}
+                label="Закрыть предупреждение"
+                onClick={onDismiss}
+                size="icon-sm"
+              />
+            ) : null}
+          </>
+        ) : undefined
+      }
+      size={size}
+      title={
+        title ?? (kind === "stale" ? "Версия в SAP изменилась" : "Изменения не отправлялись в SAP")
+      }
+      tone={kind === "stale" ? "warning" : "danger"}
+    >
+      {message}
+    </SapAlert>
+  );
+}
+
+export interface AgentReviewPrepareError {
+  readonly kind: "pre_send" | "stale";
+  readonly message: string;
+  readonly onRetry?: (() => void) | undefined;
+  readonly onDismiss?: (() => void) | undefined;
+}
 
 export interface AgentReviewCardProps {
   readonly review: AgentReview;
@@ -19,6 +80,7 @@ export interface AgentReviewCardProps {
   readonly prepared: boolean;
   readonly canSubmit: boolean;
   readonly reason: string;
+  readonly prepareError?: AgentReviewPrepareError | undefined;
   onChooseTransport(number: string): void;
   onPrepare(): void;
   onOpenDiff(): void;
@@ -41,6 +103,7 @@ export function AgentReviewCard({
   rejecting,
   prepared,
   canSubmit,
+  prepareError,
   onChooseTransport,
   onPrepare,
   onOpenDiff,
@@ -144,6 +207,16 @@ export function AgentReviewCard({
       state={review.state}
       title={review.title?.trim() || "Предложение агента"}
     >
+      {prepareError ? (
+        <WorktreeActionErrorAlert
+          actionDisabled={pending || isChecking || (!prepared && !gate.canPrepare)}
+          kind={prepareError.kind}
+          message={prepareError.message}
+          onAction={prepareError.onRetry}
+          onDismiss={prepareError.onDismiss}
+          size="compact"
+        />
+      ) : null}
       {!prepared && review.state === "pending" ? (
         transports.length ? (
           <>
