@@ -37,6 +37,8 @@ export type SapAdeRpcErrorCode =
   | "LANDSCAPE_ENV_NOT_CONFIGURED"
   | "ATC_GATE_BLOCKED"
   | "SAP_ATC_UNAVAILABLE"
+  | "SAP_OPERATION_UNRESOLVED"
+  | "SAP_AGENT_REVIEW_NOT_FOUND"
   | (string & {});
 
 /** POST /api/sap-ade/rpc/:method response body (mirrors worker/main.mjs handle() envelope). */
@@ -49,6 +51,7 @@ export type SapAdeRpcResponse<T = unknown> =
       readonly requiredScope?: string | undefined;
       /** Set when a stateful diff/review RPC could not prove the SAP outcome. */
       readonly reviewState?: "stale" | "unknown" | undefined;
+      readonly details?: Readonly<Record<string, unknown>> | undefined;
     };
 
 export interface SapAdeHealthResponse {

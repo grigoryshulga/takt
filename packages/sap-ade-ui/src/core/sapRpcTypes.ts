@@ -83,6 +83,8 @@ export type SapAdeRpcErrorCode =
   | SapLandscapeErrorCode
   | "ATC_GATE_BLOCKED"
   | "SAP_ATC_UNAVAILABLE"
+  | "SAP_OPERATION_UNRESOLVED"
+  | "SAP_AGENT_REVIEW_NOT_FOUND"
   | (string & {});
 
 export type SapAdeRpcResponse<T> =
@@ -94,6 +96,7 @@ export type SapAdeRpcResponse<T> =
       readonly requiredScope?: string | undefined;
       readonly reviewState?: "stale" | "unknown" | undefined;
       readonly uncertain?: boolean | undefined;
+      readonly details?: JsonObject | undefined;
     };
 
 export type SapSecretBackend = "keychain" | "safeStorage" | "1password" | "file-0600" | "none";
@@ -768,6 +771,22 @@ export interface SapMethodPublishAttempt {
   readonly classVerified?: boolean | undefined;
   readonly diagnostic?: string | null | undefined;
   readonly requestId?: string | undefined;
+}
+
+export interface SapAgentReconcileReviewResult {
+  readonly state: PlanState | "confirmed" | "stale" | "unknown" | "dismissed" | (string & {});
+  readonly notSubmitted?: boolean | undefined;
+  readonly canPrepare?: boolean | undefined;
+  readonly requestId?: string | undefined;
+  readonly name?: string | undefined;
+  readonly method?: string | undefined;
+  readonly transport?: string | undefined;
+  readonly reconciled?: boolean | undefined;
+  readonly task?: string | null | undefined;
+  readonly sourceState?: string | undefined;
+  readonly syntaxVerified?: boolean | undefined;
+  readonly classVerified?: boolean | undefined;
+  readonly diagnostic?: string | null | undefined;
 }
 
 export interface SapSourcePublishPrepareRequest {
@@ -2738,7 +2757,7 @@ export interface SapRpcMethodMap {
   };
   readonly "sap.agent.reconcileReview": {
     readonly input: SapAgentReconcileRequest;
-    readonly output: SapMethodPublishAttempt;
+    readonly output: SapAgentReconcileReviewResult;
   };
 
   readonly "sap.operations.catalog": {

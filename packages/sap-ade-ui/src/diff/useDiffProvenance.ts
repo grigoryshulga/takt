@@ -213,6 +213,7 @@ export interface DiffProvenanceController {
   readonly openSource: () => void;
   readonly refresh: () => void;
   readonly markReconciled: (message?: string | undefined) => void;
+  readonly clearUncertain: (message?: string | undefined) => void;
   readonly recordReconcileDiagnostic: (message: string, code?: string | null | undefined) => void;
   readonly markMissing: (message?: string | undefined) => void;
 }
@@ -1306,6 +1307,20 @@ export function useDiffProvenance({
     [approvalId, identity, onDecisionSettled, workspaceId],
   );
 
+  const clearUncertain = useCallback(
+    (reconcileMessage?: string | undefined) => {
+      setStatus((current) => {
+        if (current !== "uncertain") return current;
+        return renderedDigest !== null ? "ready" : "initial";
+      });
+      setErrorCode(null);
+      if (reconcileMessage !== undefined) {
+        setMessage(reconcileMessage);
+      }
+    },
+    [renderedDigest],
+  );
+
   const recordReconcileDiagnostic = useCallback(
     (diagnosticMessage: string, code?: string | null | undefined) => {
       setMessage(diagnosticMessage);
@@ -1360,6 +1375,7 @@ export function useDiffProvenance({
     openSource,
     refresh,
     markReconciled,
+    clearUncertain,
     recordReconcileDiagnostic,
     markMissing,
   };

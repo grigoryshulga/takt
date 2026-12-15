@@ -8,6 +8,7 @@ import {
   planTransport,
   readDiffDocument,
   targetTone,
+  type AgentReview,
   type AvailableProfile,
   type BatchStep,
   type Collision,
@@ -827,4 +828,222 @@ export function toWhereUsedResult(result: SapWhereUsedResult): WhereUsedResult {
         : {}),
     })),
   };
+}
+
+export type BlockerKind = "operation_plan" | "method_publish" | "source_publish";
+
+export interface BlockerRef {
+  readonly kind: BlockerKind;
+  readonly id: string;
+  readonly workspaceId: string;
+  readonly title?: string | undefined;
+  readonly displayRef?: string | undefined;
+  readonly state?: string | undefined;
+  readonly diagnostic?: string | undefined;
+  readonly uncertainStepIndex?: number | undefined;
+}
+
+export interface ReconcileBannerState {
+  readonly message: string;
+  readonly blocker?: BlockerRef | undefined;
+}
+
+export type ReconcileTarget =
+  | {
+      readonly kind: "operation_plan";
+      readonly id: string;
+      readonly workspaceId: string;
+      readonly plan?: Plan | undefined;
+      readonly blocker?: BlockerRef | undefined;
+    }
+  | {
+      readonly kind: "method_publish";
+      readonly id: string;
+      readonly workspaceId: string;
+      readonly blocker?: BlockerRef | undefined;
+    }
+  | {
+      readonly kind: "source_publish";
+      readonly id: string;
+      readonly workspaceId: string;
+      readonly blocker?: BlockerRef | undefined;
+    }
+  | { readonly kind: "reload" };
+
+export function isUnresolvedOperationError(error: unknown): boolean {
+  return error instanceof SapRpcError && error.code === "SAP_OPERATION_UNRESOLVED";
+}
+
+function isBlockerKind(value: unknown): value is BlockerKind {
+  return value === "operation_plan" || value === "method_publish" || value === "source_publish";
+}
+
+function nonEmptyTrimmed(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+export function extractBlockerRef(error: unknown): BlockerRef | null {
+  if (!(error instanceof SapRpcError)) return null;
+  const details = asJsonObject(error.details);
+  const raw = asJsonObject(details?.blocker);
+  if (!raw) return null;
+  if (!isBlockerKind(raw.kind)) return null;
+  const id = nonEmptyTrimmed(raw.id);
+  const workspaceId = nonEmptyTrimmed(raw.workspaceId) ?? "";
+  if (!id) return null;
+  const title = nonEmptyTrimmed(raw.title);
+  const displayRef = nonEmptyTrimmed(raw.displayRef);
+  const state = nonEmptyTrimmed(raw.state);
+  const diagnostic = nonEmptyTrimmed(raw.diagnostic);
+  const uncertainStepIndex =
+    typeof raw.uncertainStepIndex === "number" && Number.isFinite(raw.uncertainStepIndex)
+      ? raw.uncertainStepIndex
+      : undefined;
+  return {
+    kind: raw.kind,
+    id,
+    workspaceId,
+    ...(title ? { title } : {}),
+    ...(displayRef ? { displayRef } : {}),
+    ...(state ? { state } : {}),
+    ...(diagnostic ? { diagnostic } : {}),
+    ...(uncertainStepIndex !== undefined ? { uncertainStepIndex } : {}),
+  };
+}
+
+const blockerStateLabels: Readonly<Record<string, string>> = {
+  unknown: "итог неизвестен",
+  submitted: "отправлено",
+  partial_stopped: "остановлено частично",
+  pending: "ожидает",
+};
+
+export function formatBlockerBannerMessage(
+  blocker: BlockerRef | null,
+  fallbackMessage: string,
+): string {
+  if (!blocker) {
+    return fallbackMessage.trim() || uncertainOutcomeMessage;
+  }
+  const refAndTitle = [blocker.displayRef, blocker.title].filter(Boolean).join(" · ");
+  const stateLabel = blocker.state ? (blockerStateLabels[blocker.state] ?? blocker.state) : "";
+  const headerBase = refAndTitle
+    ? `Блокирующая заявка ${refAndTitle}`
+    : "Есть незавершённая блокирующая заявка";
+  const header = stateLabel ? `${headerBase} (${stateLabel})` : headerBase;
+  const diagnostic = blocker.diagnostic?.trim();
+  return diagnostic ? `${header}: ${diagnostic}` : `${header}.`;
+}
+
+export function formatUncertainFailureMessage(error: unknown): string {
+  const detail = error instanceof Error ? error.message.trim() : "";
+  if (!detail || detail === uncertainOutcomeMessage) {
+    return uncertainOutcomeMessage;
+  }
+  return `${detail} ${uncertainOutcomeMessage}`;
+}
+
+export const defaultNotSubmittedReconcileMessage =
+  "Изменение не отправлялось в SAP. Можно выполнить проверку.";
+
+export function isPendingReconcileResult(result: {
+  readonly state: string;
+  readonly notSubmitted?: boolean | undefined;
+}): boolean {
+  return result.notSubmitted === true || result.state === "pending";
+}
+
+export function resolvePlanWorkspaceId(
+  plan: Plan,
+  currentWorkspaceId: string,
+  explicitWorkspaceId?: string | undefined,
+): string {
+  return explicitWorkspaceId || plan.scope?.workspaceId || currentWorkspaceId;
+}
+
+export function syntheticPlanFromBlocker(blocker: BlockerRef): Plan {
+  return {
+    id: blocker.id,
+    kind: "batch",
+    name: blocker.title ?? blocker.displayRef ?? blocker.id,
+    preview: {},
+    state: blocker.state === "submitted" ? "submitted" : "unknown",
+    scope: { workspaceId: blocker.workspaceId },
+    ...(blocker.displayRef ? { displayRef: blocker.displayRef } : {}),
+    ...(blocker.uncertainStepIndex !== undefined
+      ? { uncertainStepIndex: blocker.uncertainStepIndex }
+      : {}),
+  };
+}
+
+export function resolveReconcileTarget(input: {
+  readonly workspaceId: string;
+  readonly bannerBlocker?: BlockerRef | undefined;
+  readonly uncertainPlanIds: ReadonlySet<string>;
+  readonly plans: readonly Plan[] | null;
+  readonly reviewProposal?: AgentReview | undefined;
+}): ReconcileTarget {
+  const { workspaceId, bannerBlocker, uncertainPlanIds, plans, reviewProposal } = input;
+  if (bannerBlocker?.id) {
+    const targetWorkspaceId = bannerBlocker.workspaceId || workspaceId;
+    if (bannerBlocker.kind === "operation_plan") {
+      const matched =
+        targetWorkspaceId === workspaceId
+          ? (plans ?? []).find((candidate) => candidate.id === bannerBlocker.id)
+          : undefined;
+      return {
+        kind: "operation_plan",
+        id: bannerBlocker.id,
+        workspaceId: targetWorkspaceId,
+        ...(matched ? { plan: matched } : {}),
+        blocker: bannerBlocker,
+      };
+    }
+    if (bannerBlocker.kind === "method_publish") {
+      return {
+        kind: "method_publish",
+        id: bannerBlocker.id,
+        workspaceId: targetWorkspaceId,
+        blocker: bannerBlocker,
+      };
+    }
+    return {
+      kind: "source_publish",
+      id: bannerBlocker.id,
+      workspaceId: targetWorkspaceId,
+      blocker: bannerBlocker,
+    };
+  }
+
+  const localUncertain = (plans ?? []).find((candidate) => uncertainPlanIds.has(candidate.id));
+  if (localUncertain) {
+    return {
+      kind: "operation_plan",
+      id: localUncertain.id,
+      workspaceId,
+      plan: localUncertain,
+    };
+  }
+
+  const serverUncertain = (plans ?? []).find(
+    (candidate) => candidate.state === "unknown" || candidate.state === "submitted",
+  );
+  if (serverUncertain) {
+    return {
+      kind: "operation_plan",
+      id: serverUncertain.id,
+      workspaceId,
+      plan: serverUncertain,
+    };
+  }
+
+  if (reviewProposal) {
+    return {
+      kind: "method_publish",
+      id: reviewProposal.id,
+      workspaceId,
+    };
+  }
+
+  return { kind: "reload" };
 }

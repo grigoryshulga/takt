@@ -1,5 +1,10 @@
 // oxlint-disable effecttsgo/global-timers -- SAP ADE UI owns debounce and polling timers in the browser renderer, outside the Effect runtime.
-import type { DiffSnapshotPayload, InspectorViewDocument, TableViewDocument } from "./models";
+import type {
+  DiffSnapshotPayload,
+  InspectorViewDocument,
+  JsonObject,
+  TableViewDocument,
+} from "./models";
 import type {
   SapAdeHealthResponse,
   SapAdeRpcErrorCode,
@@ -84,6 +89,7 @@ export class SapRpcError extends Error {
   readonly httpStatus: number;
   readonly requiredScope: string | undefined;
   readonly reviewState: "stale" | "unknown" | undefined;
+  readonly details: JsonObject | undefined;
   /**
    * True only when the server deterministically rejected the call before
    * dispatching a SAP write. A lost socket or 5xx response must stay false so
@@ -97,6 +103,7 @@ export class SapRpcError extends Error {
     readonly httpStatus: number;
     readonly requiredScope?: string | undefined;
     readonly reviewState?: "stale" | "unknown" | undefined;
+    readonly details?: JsonObject | undefined;
     readonly deterministicRejection: boolean;
   }) {
     super(input.message);
@@ -105,6 +112,7 @@ export class SapRpcError extends Error {
     this.httpStatus = input.httpStatus;
     this.requiredScope = input.requiredScope;
     this.reviewState = input.reviewState;
+    this.details = input.details;
     this.deterministicRejection = input.deterministicRejection;
   }
 }
@@ -138,6 +146,14 @@ function asNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+const UNCERTAIN_RPC_CODES = new Set([
+  "invalid_json",
+  "network_error",
+  "timeout",
+  "http_error",
+  "auth_unavailable",
+]);
+
 function deterministicRejection(
   code: string,
   httpStatus: number,
@@ -145,10 +161,7 @@ function deterministicRejection(
   uncertain: boolean | undefined,
 ): boolean {
   if (reviewState === "unknown" || uncertain === true) return false;
-  if (code === "invalid_json" || code === "network_error" || code === "timeout") return false;
-  if (code === "rpc_error" || code === "worker_error") {
-    return httpStatus !== 0 && httpStatus !== 408 && httpStatus < 500;
-  }
+  if (UNCERTAIN_RPC_CODES.has(code)) return false;
   if (
     code === "auth_invalid" ||
     code === "insufficient_scope" ||
@@ -159,7 +172,7 @@ function deterministicRejection(
     return true;
   }
   if (httpStatus === 0 || httpStatus === 408 || httpStatus >= 500) return false;
-  return httpStatus >= 400 && httpStatus < 500;
+  return httpStatus >= 200 && httpStatus < 500;
 }
 
 function withQuery(url: string, query: Readonly<Record<string, string>> | undefined): string {
@@ -684,12 +697,14 @@ export function createSapApiClient(
       const code = normalizeErrorCode(envelope.code);
       const reviewState = envelope.reviewState;
       const uncertain = envelope.uncertain;
+      const details = isRecord(envelope.details) ? (envelope.details as JsonObject) : undefined;
       throw new SapRpcError({
         message: envelope.error || `Операция не выполнена (HTTP ${response.status}).`,
         code,
         httpStatus: response.status,
         ...(envelope.requiredScope ? { requiredScope: envelope.requiredScope } : {}),
         ...(reviewState ? { reviewState } : {}),
+        ...(details ? { details } : {}),
         deterministicRejection: deterministicRejection(
           code,
           response.status,
@@ -717,11 +732,13 @@ export function createSapApiClient(
       const reviewState =
         rawReviewState === "stale" || rawReviewState === "unknown" ? rawReviewState : undefined;
       const uncertain = payload.uncertain;
+      const details = isRecord(payload.details) ? (payload.details as JsonObject) : undefined;
       throw new SapRpcError({
         message: payload.error,
         code,
         httpStatus: response.status,
         ...(reviewState ? { reviewState } : {}),
+        ...(details ? { details } : {}),
         deterministicRejection: deterministicRejection(
           code,
           response.status,

@@ -264,13 +264,15 @@ export const SAP_ADE_HOST_OWNED_RPC_MANIFEST: readonly SapAdeRpcManifestEntry[] 
   { method: "sap.uiContext.set", access: "operate", stateful: false },
 ];
 
+const STATIC_STATEFUL_REVIEW_RPCS: ReadonlySet<string> = new Set([
+  "sap.agent.submitReview",
+  "sap.publish.submit",
+  "sap.source.submit",
+  "sap.diff.approve",
+]);
+
 export function isStaticStatefulReviewRpc(method: string): boolean {
-  return (
-    method.startsWith("sap.diff.") ||
-    method.startsWith("sap.agent.") ||
-    method.startsWith("sap.publish.") ||
-    method.startsWith("sap.source.")
-  );
+  return STATIC_STATEFUL_REVIEW_RPCS.has(method);
 }
 
 export function createStaticSapAdeRpcPolicy(): SapAdeRpcPolicyResolver {
@@ -284,6 +286,18 @@ export function createStaticSapAdeRpcPolicy(): SapAdeRpcPolicyResolver {
 
 const isValidRpcAccess = (value: unknown): value is SapAdeRpcAccess =>
   value === "read-only" || value === "operate";
+
+const NEVER_STATEFUL_RPCS: ReadonlySet<string> = new Set([
+  "sap.agent.prepareReview",
+  "sap.agent.reviewDiff",
+  "sap.agent.reconcileReview",
+  "sap.publish.prepare",
+  "sap.publish.diff",
+  "sap.publish.reconcile",
+  "sap.source.prepare",
+  "sap.source.diff",
+  "sap.source.reconcile",
+]);
 
 export function createDynamicSapAdeRpcPolicy(
   manifest: readonly SapAdeRpcManifestEntry[],
@@ -302,7 +316,7 @@ export function createDynamicSapAdeRpcPolicy(
     if (!isValidRpcAccess(entry.access)) return;
     entries.set(method, {
       access: entry.access,
-      stateful: entry.stateful === true,
+      stateful: entry.stateful === true && !NEVER_STATEFUL_RPCS.has(method),
     });
   };
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapUiNotification } from "../core/laneContracts";
-import { errorText, isUncertainFailure, uncertainOutcomeMessage } from "./worktreeHelpers";
+import { errorText, formatUncertainFailureMessage, isUncertainFailure } from "./worktreeHelpers";
 
 export interface WorktreeGuard {
   readonly signal: AbortSignal;
@@ -91,7 +91,7 @@ export function useWorktreeAction(
         if (!isCurrent()) return;
         if (isUncertainFailure(cause)) {
           options?.onUncertain?.();
-          setUncertain(uncertainOutcomeMessage);
+          setUncertain(formatUncertainFailureMessage(cause));
         } else {
           setError(errorText(cause));
         }

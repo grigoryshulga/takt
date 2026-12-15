@@ -49,6 +49,8 @@ import {
   WorktreeApprovalsTab,
   isSettledApprovalState,
   openWorkspaceApprovalDiff,
+  runAgentReviewPrepareFlow,
+  runAgentReviewReconcileFlow,
 } from "./WorktreeApprovalsTab";
 import {
   PublicationsHistorySection,
@@ -113,6 +115,13 @@ import {
   publishGate,
   rollbackGate,
   selectedChangesOf,
+  extractBlockerRef,
+  formatBlockerBannerMessage,
+  formatUncertainFailureMessage,
+  resolvePlanWorkspaceId,
+  resolveReconcileTarget,
+  syntheticPlanFromBlocker,
+  type BlockerRef,
 } from "./worktreeHelpers";
 
 const devProfile: TargetProfile = { client: "100", label: "DEV", system: "erp-dev-100" };
@@ -1275,7 +1284,9 @@ describe("round-2 regressions", () => {
     );
     expect(html).toContain('data-slot="sap-card-progress-overlay"');
     expect(html).toContain("Проверка предложения агента...");
-    expect(html).toContain("CLAS ZCL_ORDER_PROCESSOR");
+    expect(html).toContain("Подготовка diff и проверка в SAP");
+    expect(html).not.toContain("Объект");
+    expect(html).not.toContain("CLAS ZCL_ORDER_PROCESSOR");
     expect(html).toContain("opacity-45");
     expect(html).toContain("disabled");
   });
@@ -4185,5 +4196,331 @@ describe("v1.2.4 PR numbering, withdraw/supersedes, and zero-object cards", () =
     expect(html).not.toContain("ZTAB_MUST_NOT_APPEAR");
     expect(html.replace(/<[^>]+>/g, " ")).not.toContain("100");
     expect(html).not.toMatch(/border-l-[234]/);
+  });
+});
+
+describe("Issue #73: reconcile banner, blocker routing, and uncertain diagnostics", () => {
+  it("parses details.blocker and formats banner text without ABAP object names", () => {
+    const error = new SapRpcError({
+      message: "Сначала сверьте заявку #42.",
+      code: "SAP_OPERATION_UNRESOLVED",
+      httpStatus: 200,
+      deterministicRejection: true,
+      details: {
+        blocker: {
+          kind: "operation_plan",
+          id: "plan-blocker-42",
+          workspaceId: "ws-other",
+          title: "Обновление расчёта скидок",
+          displayRef: "PR#42",
+          state: "unknown",
+          diagnostic: "Ответ от SAP не получен после отправки.",
+          uncertainStepIndex: 1,
+        },
+      },
+    });
+
+    const blocker = extractBlockerRef(error);
+    expect(blocker).toEqual({
+      kind: "operation_plan",
+      id: "plan-blocker-42",
+      workspaceId: "ws-other",
+      title: "Обновление расчёта скидок",
+      displayRef: "PR#42",
+      state: "unknown",
+      diagnostic: "Ответ от SAP не получен после отправки.",
+      uncertainStepIndex: 1,
+    });
+
+    const bannerText = formatBlockerBannerMessage(blocker, error.message);
+    expect(bannerText).toContain("PR#42");
+    expect(bannerText).toContain("Обновление расчёта скидок");
+    expect(bannerText).toContain("Ответ от SAP не получен после отправки.");
+    expect(bannerText).not.toContain("CLAS");
+    expect(bannerText).not.toContain("ZCL_");
+    expect(bannerText).not.toContain("100");
+  });
+
+  it("preserves cause.message on real uncertain failures instead of swallowing diagnostics", () => {
+    const error = new SapRpcError({
+      message: "Таймаут активации в DEV: проверьте запрос.",
+      code: "timeout",
+      httpStatus: 0,
+      deterministicRejection: false,
+    });
+    const message = formatUncertainFailureMessage(error);
+    expect(message).toContain("Таймаут активации в DEV: проверьте запрос.");
+    expect(message).toContain("Сверьте состояние в SAP и CTS.");
+  });
+
+  it("prioritizes blocker > uncertainPlans > server unknown/submitted plans > reviewProposal", () => {
+    const blocker: BlockerRef = {
+      kind: "operation_plan",
+      id: "plan-blocker",
+      workspaceId: "ws-other",
+      title: "Блокирующая заявка",
+    };
+    const localPlan: Plan = {
+      id: "plan-local-uncertain",
+      name: "sap_publish_batch",
+      preview: {},
+      state: "pending",
+      steps: [],
+    };
+    const serverUnknownPlan: Plan = {
+      id: "plan-server-unknown",
+      name: "sap_publish_batch",
+      preview: {},
+      state: "unknown",
+      steps: [],
+    };
+    const review = {
+      id: "rev-new",
+      kind: "review" as const,
+      state: "pending" as const,
+      title: "Новая заявка",
+      description: "",
+      transport: "DEVK900123",
+    };
+
+    expect(
+      resolveReconcileTarget({
+        workspaceId: "ws-current",
+        bannerBlocker: blocker,
+        uncertainPlanIds: new Set([localPlan.id]),
+        plans: [localPlan, serverUnknownPlan],
+        reviewProposal: review,
+      }),
+    ).toEqual({
+      kind: "operation_plan",
+      id: "plan-blocker",
+      workspaceId: "ws-other",
+      blocker,
+    });
+
+    expect(
+      resolveReconcileTarget({
+        workspaceId: "ws-current",
+        bannerBlocker: undefined,
+        uncertainPlanIds: new Set([localPlan.id]),
+        plans: [localPlan, serverUnknownPlan],
+        reviewProposal: review,
+      }),
+    ).toEqual({
+      kind: "operation_plan",
+      id: "plan-local-uncertain",
+      workspaceId: "ws-current",
+      plan: localPlan,
+    });
+
+    expect(
+      resolveReconcileTarget({
+        workspaceId: "ws-current",
+        bannerBlocker: undefined,
+        uncertainPlanIds: new Set(),
+        plans: [serverUnknownPlan],
+        reviewProposal: review,
+      }),
+    ).toEqual({
+      kind: "operation_plan",
+      id: "plan-server-unknown",
+      workspaceId: "ws-current",
+      plan: serverUnknownPlan,
+    });
+
+    expect(
+      resolveReconcileTarget({
+        workspaceId: "ws-current",
+        bannerBlocker: undefined,
+        uncertainPlanIds: new Set(),
+        plans: [],
+        reviewProposal: review,
+      }),
+    ).toEqual({
+      kind: "method_publish",
+      id: "rev-new",
+      workspaceId: "ws-current",
+    });
+  });
+
+  it("opens Diff SAP on AgentReview Проверить without a false reconcile banner", async () => {
+    const calls: Array<{ readonly method: string; readonly params: unknown }> = [];
+    const openedDiffs: DiffSnapshotPayload[] = [];
+    const rawText = writeDiffDocument(
+      {
+        version: 1,
+        files: [
+          {
+            added: 2,
+            deleted: 1,
+            object: { name: "ZCL_DEMO", type: "CLAS" },
+            path: "src/zcl_demo.clas.abap",
+            status: "modified",
+          },
+        ],
+        warnings: [],
+        approval: {
+          canApprove: true,
+          id: "rev-1",
+          kind: "method",
+          systemLabel: "DEV",
+          transport: "DEVK900123",
+        },
+        reviewDigest: "a".repeat(64),
+        target: { name: "ZCL_DEMO", type: "CLAS" },
+        token: "tok-rev-1",
+        workspaceId: "ws-1",
+      },
+      "--- a/src/zcl_demo.clas.abap\n+++ b/src/zcl_demo.clas.abap\n@@ -1,1 +1,1 @@\n-a\n+b\n",
+    );
+    const client: SapApiClient = {
+      environmentId: "env-1",
+      getHealth: () => Promise.reject(new Error("unused")),
+      subscribeEvents: () => () => {},
+      request: (async (method: string, params: unknown) => {
+        calls.push({ method, params });
+        if (method === "sap.agent.prepareReview") {
+          return {
+            id: "preview-1",
+            name: "ZCL_DEMO",
+            method: "RUN",
+            transport: "DEVK900123",
+            system: "DEV",
+            client: "100",
+            user: "DEVUSER",
+            taskBefore: null,
+            patch: "",
+            source: "",
+            truncated: false,
+            from: "sap",
+          };
+        }
+        if (method === "sap.agent.reviewDiff") {
+          return {
+            path: "/tmp/diff.txt",
+            token: "tok-rev-1",
+            reviewDigest: "a".repeat(64),
+            canApprove: true,
+          };
+        }
+        if (method === "sap.diff.readSnapshot") {
+          return { rawText, state: "pending" };
+        }
+        throw new Error(`Unexpected RPC ${method}`);
+      }) as SapApiClient["request"],
+    };
+
+    const store = createSapStore();
+    const result = await runAgentReviewPrepareFlow({
+      client,
+      workspaceId: "ws-1",
+      reviewId: "rev-1",
+      transport: "DEVK900123",
+      signal: new AbortController().signal,
+      store,
+      onOpenDiff: (payload) => openedDiffs.push(payload),
+    });
+
+    expect(result.ok).toBe(true);
+    expect(openedDiffs).toHaveLength(1);
+    expect(calls.map((c) => c.method)).toEqual([
+      "sap.agent.prepareReview",
+      "sap.agent.reviewDiff",
+      "sap.diff.readSnapshot",
+    ]);
+  });
+
+  it("preserves blocker workspaceId on cross-worktree operation_plan retry and supports method/source blockers", () => {
+    const blocker: BlockerRef = {
+      kind: "operation_plan",
+      id: "plan-blocker-42",
+      workspaceId: "ws-other",
+      title: "Обновление класса",
+      displayRef: "PR#42",
+      state: "unknown",
+    };
+    const synthetic = syntheticPlanFromBlocker(blocker);
+    expect(resolvePlanWorkspaceId(synthetic, "ws-current")).toBe("ws-other");
+    expect(resolvePlanWorkspaceId(synthetic, "ws-current", "ws-explicit")).toBe("ws-explicit");
+
+    expect(
+      resolveReconcileTarget({
+        workspaceId: "ws-current",
+        bannerBlocker: {
+          kind: "method_publish",
+          id: "rev-blocker",
+          workspaceId: "ws-other",
+        },
+        uncertainPlanIds: new Set(),
+        plans: [],
+      }),
+    ).toEqual({
+      kind: "method_publish",
+      id: "rev-blocker",
+      workspaceId: "ws-other",
+      blocker: {
+        kind: "method_publish",
+        id: "rev-blocker",
+        workspaceId: "ws-other",
+      },
+    });
+
+    expect(
+      resolveReconcileTarget({
+        workspaceId: "ws-current",
+        bannerBlocker: {
+          kind: "source_publish",
+          id: "PROG:ZTEST_REP",
+          workspaceId: "ws-other",
+        },
+        uncertainPlanIds: new Set(),
+        plans: [],
+      }),
+    ).toEqual({
+      kind: "source_publish",
+      id: "PROG:ZTEST_REP",
+      workspaceId: "ws-other",
+      blocker: {
+        kind: "source_publish",
+        id: "PROG:ZTEST_REP",
+        workspaceId: "ws-other",
+      },
+    });
+  });
+
+  it("clears reconcile banner and returns diagnostic when reconcileReview responds pending/notSubmitted", async () => {
+    let bannerCleared = false;
+    const client: SapApiClient = {
+      environmentId: "env-1",
+      getHealth: () => Promise.reject(new Error("unused")),
+      subscribeEvents: () => () => {},
+      request: (async (method: string) => {
+        if (method === "sap.agent.reconcileReview") {
+          return {
+            state: "pending",
+            notSubmitted: true,
+            canPrepare: true,
+            requestId: "rev-1",
+            diagnostic: "Изменение не отправлялось в SAP, можно выполнить проверку.",
+          };
+        }
+        throw new Error(`Unexpected RPC ${method}`);
+      }) as SapApiClient["request"],
+    };
+
+    const outcome = await runAgentReviewReconcileFlow({
+      client,
+      workspaceId: "ws-1",
+      reviewId: "rev-1",
+      signal: new AbortController().signal,
+      onClearBanner: () => {
+        bannerCleared = true;
+      },
+    });
+
+    expect(bannerCleared).toBe(true);
+    expect(outcome.clearedBanner).toBe(true);
+    expect(outcome.settled).toBe(false);
+    expect(outcome.message).toBe("Изменение не отправлялось в SAP, можно выполнить проверку.");
   });
 });
