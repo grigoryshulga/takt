@@ -1795,4 +1795,147 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
 
     useSapStore.getState().disposeWorkspace(workspaceId);
   });
+
+  it("renders icon-only back button with aria-label/tooltip, overflow-hidden identity, and truncatable transport badge in SapDiffToolbar", () => {
+    const htmlWithLabel = renderToStaticMarkup(
+      <SapDiffToolbar
+        activeHunk={0}
+        backLabel="Ожидающие"
+        busy={false}
+        canExpandContext={false}
+        canNavigateBack
+        canNavigateForward={false}
+        canOpenSource
+        canRefresh
+        canToggleSidebar
+        compareBase="GIT"
+        environmentTone="dev"
+        expandContext={false}
+        fileCount={3}
+        findOpen={false}
+        hunkCount={9}
+        layout="unified"
+        lineNumbers
+        matchCount={0}
+        onBack={noop}
+        onCompareBaseChange={noop}
+        onExpandContextChange={noop}
+        onExportPatch={noop}
+        onFindOpenChange={noop}
+        onLayoutChange={noop}
+        onLineNumbersChange={noop}
+        onNavigateBack={noop}
+        onNavigateForward={noop}
+        onNextHunk={noop}
+        onOpenSource={noop}
+        onPreviousHunk={noop}
+        onQueryChange={noop}
+        onRefresh={noop}
+        onSidebarOpenChange={noop}
+        onWrapChange={noop}
+        query=""
+        sidebarOpen={false}
+        title="CLAS ZCL_VERY_LONG_OBJECT_NAME_FOR_NARROW_TOOLBAR"
+        totalAdded={30}
+        totalDeleted={22}
+        transport="S4DK900142"
+        wrap={false}
+      />,
+    );
+
+    const backButtonMatch = htmlWithLabel.match(
+      /<button[^>]*data-slot="sap-diff-toolbar-back"[^>]*>.*?<\/button>/u,
+    );
+    expect(backButtonMatch).not.toBeNull();
+    const backButtonHtml = backButtonMatch![0];
+    expect(backButtonHtml).toContain('aria-label="Ожидающие"');
+    expect(backButtonHtml.replace(/<[^>]+>/g, "").trim()).toBe("");
+    expect(htmlWithLabel.replace(/<[^>]+>/g, " ")).not.toContain("Ожидающие");
+
+    const subheaderMatch = htmlWithLabel.match(/<div[^>]*data-surface-subheader[^>]*>/u);
+    expect(subheaderMatch?.[0]).toContain("min-w-0");
+    expect(subheaderMatch?.[0]).toContain("overflow-hidden");
+
+    const identityMatch = htmlWithLabel.match(
+      /<div[^>]*data-slot="sap-diff-toolbar-identity"[^>]*>/u,
+    );
+    expect(identityMatch?.[0]).toContain("min-w-0");
+    expect(identityMatch?.[0]).toContain("overflow-hidden");
+
+    expect(htmlWithLabel).toContain('data-slot="sap-diff-toolbar-transport"');
+    expect(htmlWithLabel).toContain("S4DK900142");
+    expect(htmlWithLabel).toContain("Файлы (3)");
+    expect(htmlWithLabel).toContain("база:");
+
+    const overflowWithSidebar = buildDiffToolbarOverflowItems({
+      busy: false,
+      canExpandContext: true,
+      canOpenSource: true,
+      canRefresh: true,
+      canToggleSidebar: true,
+      expandContext: false,
+      fileCount: 3,
+      lineNumbers: true,
+      onExpandContextChange: noop,
+      onExportPatch: noop,
+      onLineNumbersChange: noop,
+      onOpenSource: noop,
+      onRefresh: noop,
+      onToggleFind: noop,
+      onToggleSidebar: noop,
+      onWrapChange: noop,
+      showFind: false,
+      sidebarOpen: true,
+      wrap: false,
+    });
+    expect(overflowWithSidebar.find((item) => item.id === "toggle-sidebar")).toMatchObject({
+      checked: true,
+      group: "view",
+      label: "Дерево файлов (3)",
+    });
+
+    const htmlDefaultBack = renderToStaticMarkup(
+      <SapDiffToolbar
+        activeHunk={0}
+        busy={false}
+        canExpandContext={false}
+        canOpenSource={false}
+        canRefresh={false}
+        canToggleSidebar={false}
+        environmentTone="dev"
+        expandContext={false}
+        fileCount={1}
+        findOpen={false}
+        hunkCount={1}
+        layout="unified"
+        lineNumbers
+        matchCount={0}
+        onBack={noop}
+        onExpandContextChange={noop}
+        onExportPatch={noop}
+        onFindOpenChange={noop}
+        onLayoutChange={noop}
+        onLineNumbersChange={noop}
+        onNextHunk={noop}
+        onOpenSource={noop}
+        onPreviousHunk={noop}
+        onQueryChange={noop}
+        onRefresh={noop}
+        onSidebarOpenChange={noop}
+        onWrapChange={noop}
+        query=""
+        sidebarOpen={false}
+        title="ZCL_DEFAULT_BACK"
+        totalAdded={1}
+        totalDeleted={0}
+        wrap={false}
+      />,
+    );
+    const defaultBackMatch = htmlDefaultBack.match(
+      /<button[^>]*data-slot="sap-diff-toolbar-back"[^>]*>.*?<\/button>/u,
+    );
+    expect(defaultBackMatch?.[0]).toContain('aria-label="Назад"');
+    expect(defaultBackMatch?.[0].replace(/<[^>]+>/g, "").trim()).toBe("");
+    expect(htmlDefaultBack.replace(/<[^>]+>/g, " ")).not.toContain("Назад");
+  });
 });

@@ -826,18 +826,23 @@ export function SapRightPanel({
           />
         ) : surface === "operations" ? (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            <div className={SAP_SURFACE_SUBHEADER_CLASS} data-surface-subheader>
+            <div
+              className={cn(SAP_SURFACE_SUBHEADER_CLASS, "overflow-hidden")}
+              data-surface-subheader
+            >
               <SapButton
-                className="shrink-0 px-2"
+                className="max-w-44 shrink-0 px-2"
                 onClick={() => useSapStore.getState().goBack(workspaceId)}
                 size="xs"
                 variant="ghost"
               >
                 <ArrowLeftIcon aria-hidden className="size-3.5" />
-                <span>{backLabel || "Назад"}</span>
+                <span className="truncate">{backLabel || "Назад"}</span>
               </SapButton>
               <span aria-hidden className="h-4 w-px shrink-0 bg-border/70" />
-              <span className="truncate font-medium text-foreground text-xs">Инструменты SAP</span>
+              <span className="min-w-0 truncate font-medium text-foreground text-xs">
+                Инструменты SAP
+              </span>
             </div>
             <SapOperationsPane
               attachable={attachable}
