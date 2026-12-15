@@ -78,9 +78,7 @@ test(
       }
 
       await expect(screen.getByText(sapMock.label, { exact: true }).first()).toBeVisible();
-      expect(sapMock.requests.some((entry) => entry.userAgent.includes("Go-http-client"))).toBe(
-        true,
-      );
+      expect(sapMock.requests.some((entry) => entry.userAgent.includes("takt/"))).toBe(true);
 
       // 2. Bind profile to the project and confirm autoAttachWorktrees turns on.
       await t3.open("/settings/projects");
@@ -215,9 +213,7 @@ test(
       await app.screenshot("sap-workbench-approvals");
 
       expect(sapMock.unhandledRequests).toEqual([]);
-      expect(sapMock.requests.some((entry) => entry.userAgent.includes("Go-http-client"))).toBe(
-        true,
-      );
+      expect(sapMock.requests.some((entry) => entry.userAgent.includes("takt/"))).toBe(true);
     } finally {
       await cleanupSapProfile(sapRpc, { label: sapMock.label });
       await sapMock.close();
