@@ -257,6 +257,7 @@ function InlineDiffCommentCard(props: {
                 commitEdit();
               } else if (event.key === "Escape") {
                 event.preventDefault();
+                event.stopPropagation();
                 setEditing(false);
               }
             }}
@@ -321,6 +322,7 @@ function InlineDiffCommentComposer(props: {
             submit();
           } else if (event.key === "Escape") {
             event.preventDefault();
+            event.stopPropagation();
             props.onCancel();
           }
         }}
@@ -483,34 +485,42 @@ function DiffRow({
         fileDiff={file.fileDiff}
         options={options}
         selectedLines={selectedLines}
-        {...(lineAnnotations.length > 0 ? { lineAnnotations } : {})}
-        {...(enableComments || lineAnnotations.length > 0
-          ? {
-              renderAnnotation: (annotation) => (
-                <div className="px-2 py-1 font-sans">
-                  {annotation.metadata.comments.map((comment) => (
-                    <InlineDiffCommentCard
-                      comment={comment}
-                      key={comment.id}
-                      onDelete={enableComments ? onDeleteComment : undefined}
-                      onUpdate={enableComments ? onUpdateComment : undefined}
-                    />
-                  ))}
-                  {enableComments &&
-                  annotation.metadata.hasDraft &&
-                  fileDraft &&
-                  onSaveComment &&
-                  onCancelDraft ? (
-                    <InlineDiffCommentComposer
-                      anchor={fileDraft}
-                      onCancel={onCancelDraft}
-                      onSave={onSaveComment}
-                    />
-                  ) : null}
-                </div>
-              ),
-            }
-          : {})}
+        lineAnnotations={lineAnnotations}
+        renderAnnotation={(annotation) => {
+          const hasDraft =
+            enableComments &&
+            annotation.metadata.hasDraft &&
+            Boolean(fileDraft) &&
+            Boolean(onSaveComment) &&
+            Boolean(onCancelDraft);
+          if (annotation.metadata.comments.length === 0 && !hasDraft) {
+            return null;
+          }
+          return (
+            <div
+              className="px-2 py-1 font-sans"
+              onClick={(event) => event.stopPropagation()}
+              onMouseDown={(event) => event.stopPropagation()}
+              onPointerDown={(event) => event.stopPropagation()}
+            >
+              {annotation.metadata.comments.map((comment) => (
+                <InlineDiffCommentCard
+                  comment={comment}
+                  key={comment.id}
+                  onDelete={enableComments ? onDeleteComment : undefined}
+                  onUpdate={enableComments ? onUpdateComment : undefined}
+                />
+              ))}
+              {hasDraft && fileDraft && onSaveComment && onCancelDraft ? (
+                <InlineDiffCommentComposer
+                  anchor={fileDraft}
+                  onCancel={onCancelDraft}
+                  onSave={onSaveComment}
+                />
+              ) : null}
+            </div>
+          );
+        }}
       />
     </section>
   );
