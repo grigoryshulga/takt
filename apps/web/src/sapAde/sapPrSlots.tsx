@@ -1,0 +1,713 @@
+/* oxlint-disable t3code/no-untranslated-copy -- SAP ADE uses fixed Russian domain copy outside T3Code's i18n catalog */
+import type {
+  EnvironmentId,
+  PullRequestDetail,
+  PullRequestRef,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
+import {
+  SapPrCommitsTab,
+  SapPrHeaderProgressBadge,
+  SapPrMergeStatusBanner,
+  SapPrRowProgressPill,
+  SapTargetBadge,
+  normalizeSapEnvironment,
+  selectActiveJobForPr,
+  selectSapPrByNumber,
+  useAsyncAction,
+  useSapStore,
+  type SapBackgroundJob,
+  type SapPullRequest,
+} from "@sap-ade/ui";
+import { AlertTriangleIcon, CheckIcon, LayersIcon, LoaderCircleIcon } from "lucide-react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from "react";
+
+import type { ThreadPr } from "../components/ThreadStatusIndicators";
+import { ThreadDetailsControl } from "../components/chat/ThreadDetailsControl";
+import { preloadPullRequestDetailPanel } from "../components/chat/rightPanelSurfacePreload";
+import { PullRequestGlyph } from "../components/pullRequest/pullRequestIcons";
+import type { EnvironmentPullRequestEntry } from "../components/pullRequest/pullRequestList.logic";
+import { cn } from "../lib/utils";
+import type { PullRequestDetailTab } from "../rightPanelStore";
+
+const loadSapPrActions = () => import("./sapPrActions");
+
+const SAP_PR_PROVIDER = "sap-ade";
+const SAP_PR_HOST = "sap-pr.local";
+
+export const COMMITS_TAB_LABEL = "Commits";
+
+function isSapPrProvider(provider: string | null | undefined): boolean {
+  return provider === SAP_PR_PROVIDER;
+}
+
+function isSapPrHost(host: string | null | undefined): boolean {
+  return typeof host === "string" && host.toLowerCase() === SAP_PR_HOST;
+}
+
+function isSapPrUrl(url: string | null | undefined): boolean {
+  return typeof url === "string" && /^https?:\/\/sap-pr\.local\//i.test(url.trim());
+}
+
+function resolveCanonicalSapEnv(raw: string | null | undefined): "DEV" | "TEST" | "PRD" {
+  const normalized = normalizeSapEnvironment(raw ?? "DEV");
+  if (normalized === "TEST" || normalized === "PRD") return normalized;
+  return "DEV";
+}
+
+function makeEnvProfile(env: "DEV" | "TEST" | "PRD") {
+  return {
+    id: env.toLowerCase(),
+    system: env,
+    client: "",
+    label: env,
+  };
+}
+
+function resolveTransportCode(pr: SapPullRequest | null): string | undefined {
+  const candidates = [
+    pr?.resolvedTransport,
+    pr?.transport,
+    pr?.mergeJob?.createdTransport,
+    pr?.mergeJob?.transport,
+    pr?.lastMergeJob?.createdTransport,
+    pr?.lastMergeJob?.transport,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string") continue;
+    const trimmed = candidate.trim().toUpperCase();
+    if (trimmed.length > 0 && !trimmed.startsWith("$")) return trimmed;
+  }
+  return undefined;
+}
+
+function extractSyntheticRepoFromUrl(url: string | null | undefined): string | undefined {
+  if (!url) return undefined;
+  try {
+    const parsed = new URL(url.trim());
+    if (parsed.hostname.toLowerCase() !== SAP_PR_HOST) return undefined;
+    const match = /^\/(.+?)\/pull\/[1-9]\d*(?:\/.*)?$/i.exec(parsed.pathname);
+    return match?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
+function isChecksRunning(pr: SapPullRequest | null, job: SapBackgroundJob | null): boolean {
+  if (job?.kind === "pr_checks" && (job.state === "queued" || job.state === "running")) {
+    return true;
+  }
+  return Boolean(
+    pr?.checks?.some((check) => check.status === "running" || check.status === "pending"),
+  );
+}
+
+export function hasCommitsTab(detail: Pick<PullRequestDetail, "provider"> | null): boolean {
+  return isSapPrProvider(detail?.provider);
+}
+
+interface SapPrDetailBannerSlotProps {
+  readonly environmentId: EnvironmentId;
+  readonly detail: PullRequestDetail | null;
+  readonly threadRef?: ScopedThreadRef | null | undefined;
+  readonly onRefresh?: (() => void) | undefined;
+  readonly onSelectPullRequest?: ((reference: PullRequestRef) => void) | undefined;
+}
+
+function SapPrDetailBannerSlot({
+  environmentId,
+  detail,
+  threadRef = null,
+  onRefresh,
+  onSelectPullRequest,
+}: SapPrDetailBannerSlotProps) {
+  const isSap = isSapPrProvider(detail?.provider);
+  const repository = isSap ? detail?.repository : undefined;
+  const prNumber = isSap ? detail?.number : undefined;
+
+  const pr = useSapStore((state) =>
+    isSap && prNumber !== undefined ? selectSapPrByNumber(state, prNumber, { repository }) : null,
+  );
+  const activeJob = useSapStore((state) =>
+    isSap && prNumber !== undefined
+      ? selectActiveJobForPr(state, {
+          prId: pr?.id,
+          repository,
+          profileId: pr?.profileId,
+          prNumber,
+        })
+      : null,
+  );
+
+  const hydratedKeyRef = useRef<string | null>(null);
+  const hydrationKey =
+    isSap && repository && prNumber !== undefined
+      ? `${environmentId}:${repository}#${prNumber}`
+      : "";
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cold-hydrates SAP PR detail and jobs into sapStore once per PR key
+  useEffect(() => {
+    if (!isSap || !repository || prNumber === undefined || !hydrationKey) return;
+    if (hydratedKeyRef.current === hydrationKey) return;
+    hydratedKeyRef.current = hydrationKey;
+    const current = selectSapPrByNumber(useSapStore.getState(), prNumber, { repository });
+    if (current && current.commits.length > 0) return;
+    void loadSapPrActions().then((a) => a.hydrateSapPrDetail(environmentId, repository, prNumber));
+  }, [environmentId, hydrationKey, isSap, prNumber, repository]);
+
+  const prevSignalRef = useRef<{
+    readonly key: string;
+    readonly state: SapPullRequest["state"] | undefined;
+    readonly checksActive: boolean;
+  } | null>(null);
+
+  const checksActive = isChecksRunning(pr, activeJob);
+  const signalKey = isSap && detail ? `${environmentId}:${detail.repository}#${detail.number}` : "";
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronizes native pullRequestEnvironment when sapStore observes a meaningful PR lifecycle or check transition
+  useEffect(() => {
+    if (!isSap || !detail || !pr) return;
+    const prev = prevSignalRef.current;
+    prevSignalRef.current = { key: signalKey, state: pr.state, checksActive };
+    if (!prev || prev.key !== signalKey) return;
+    const stateTransitioned = prev.state !== undefined && prev.state !== pr.state;
+    const checksSettled = prev.checksActive && !checksActive;
+    if (!stateTransitioned && !checksSettled) return;
+    const reference: PullRequestRef = {
+      projectId: detail.projectId,
+      host: SAP_PR_HOST,
+      repository: detail.repository,
+      number: detail.number,
+    };
+    void loadSapPrActions()
+      .then((a) => a.invalidateNativePullRequest(environmentId, reference))
+      .then(() => onRefresh?.());
+  }, [checksActive, detail, environmentId, isSap, onRefresh, pr, signalKey]);
+
+  if (!isSap || !detail || !pr) return null;
+
+  const reference: PullRequestRef = {
+    projectId: detail.projectId,
+    host: SAP_PR_HOST,
+    repository: detail.repository,
+    number: detail.number,
+  };
+
+  return (
+    <div className="col-span-2 min-w-0">
+      <SapPrMergeStatusBanner
+        activeJob={activeJob}
+        className="[&>*:last-child]:border-b-0"
+        onAcceptSapState={async (target) => {
+          const { acceptSapPrState } = await loadSapPrActions();
+          await acceptSapPrState({ environmentId, pr: target, reference, threadRef });
+          onRefresh?.();
+        }}
+        onDetachDependency={async (target) => {
+          const { detachSapPrDependency } = await loadSapPrActions();
+          await detachSapPrDependency({ environmentId, pr: target, reference, threadRef });
+          onRefresh?.();
+        }}
+        onFixWithAgent={async (target) => {
+          const { fixSapPrWithAgent } = await loadSapPrActions();
+          await fixSapPrWithAgent({ environmentId, pr: target, threadRef });
+        }}
+        onMerge={async (target) => {
+          const { mergeSapPr } = await loadSapPrActions();
+          await mergeSapPr({ environmentId, pr: target, reference, threadRef });
+          onRefresh?.();
+        }}
+        onOpenParentPr={
+          onSelectPullRequest
+            ? (parentPrNumber) =>
+                onSelectPullRequest({
+                  projectId: detail.projectId,
+                  host: SAP_PR_HOST,
+                  repository: detail.repository,
+                  number: parentPrNumber,
+                })
+            : undefined
+        }
+        onOpenTransport={(trkorr) => {
+          void loadSapPrActions().then((a) =>
+            a.openSapPrTransport({
+              environmentId,
+              trkorr,
+              threadRef,
+              cwd: detail.workspaceRoot,
+            }),
+          );
+        }}
+        onRebindDependency={async (target) => {
+          const { rebindSapPrDependency } = await loadSapPrActions();
+          await rebindSapPrDependency({ environmentId, pr: target, reference, threadRef });
+          onRefresh?.();
+        }}
+        onRecheck={async (target) => {
+          const { recheckSapPr } = await loadSapPrActions();
+          await recheckSapPr({ environmentId, pr: target, reference, threadRef });
+          onRefresh?.();
+        }}
+        onReconcile={async (target) => {
+          const { reconcileSapPr } = await loadSapPrActions();
+          await reconcileSapPr({ environmentId, pr: target, reference, threadRef });
+          onRefresh?.();
+        }}
+        onResumeMerge={async (target) => {
+          const { resumeSapPrMerge } = await loadSapPrActions();
+          await resumeSapPrMerge({ environmentId, pr: target, reference, threadRef });
+          onRefresh?.();
+        }}
+        pr={pr}
+      />
+    </div>
+  );
+}
+
+export function banner(
+  environmentId: EnvironmentId,
+  detail: PullRequestDetail | null,
+  threadRef: ScopedThreadRef | null,
+  onRefresh: () => void,
+  onSelectPullRequest?: (reference: PullRequestRef) => void,
+): ReactNode {
+  if (!isSapPrProvider(detail?.provider)) return null;
+  return (
+    <SapPrDetailBannerSlot
+      detail={detail}
+      environmentId={environmentId}
+      onRefresh={onRefresh}
+      onSelectPullRequest={onSelectPullRequest}
+      threadRef={threadRef}
+    />
+  );
+}
+
+interface SapPrHeaderBadgeSlotProps {
+  readonly env: EnvironmentId;
+  readonly detail: PullRequestDetail | null;
+  readonly thread?: ScopedThreadRef | null | undefined;
+}
+
+function SapPrHeaderBadgeContent({
+  env,
+  detail,
+  thread = null,
+}: {
+  readonly env: EnvironmentId;
+  readonly detail: PullRequestDetail;
+  readonly thread?: ScopedThreadRef | null | undefined;
+}) {
+  const pr = useSapStore((state) =>
+    selectSapPrByNumber(state, detail.number, { repository: detail.repository }),
+  );
+  const activeJob = useSapStore((state) =>
+    selectActiveJobForPr(state, {
+      prId: pr?.id,
+      repository: detail.repository,
+      profileId: pr?.profileId,
+      prNumber: detail.number,
+    }),
+  );
+  if (!pr) return null;
+
+  const hasFailedChecks = Boolean(
+    pr.checks?.some((c) => c.status === "failure" || c.status === "action-required"),
+  );
+  const checksRunning = isChecksRunning(pr, activeJob);
+  if ((pr.state === "open" && !checksRunning && !hasFailedChecks) || pr.state === "closed") {
+    return null;
+  }
+
+  const reference: PullRequestRef = {
+    projectId: detail.projectId,
+    host: SAP_PR_HOST,
+    repository: detail.repository,
+    number: detail.number,
+  };
+  return (
+    <SapPrHeaderProgressBadge
+      className="[&_[data-slot=sap-pr-stack-layer]]:hidden"
+      job={activeJob}
+      onActionClick={
+        pr.state === "needs_attention"
+          ? async (target, action) => {
+              if (action === "resume") {
+                const { resumeSapPrMerge } = await loadSapPrActions();
+                await resumeSapPrMerge({
+                  environmentId: env,
+                  pr: target,
+                  reference,
+                  threadRef: thread,
+                });
+              }
+            }
+          : undefined
+      }
+      pr={pr}
+    />
+  );
+}
+
+export function HeaderBadge({ env, detail, thread = null }: SapPrHeaderBadgeSlotProps) {
+  if (!isSapPrProvider(detail?.provider) || !detail) return null;
+  return <SapPrHeaderBadgeContent detail={detail} env={env} thread={thread} />;
+}
+
+interface SapPrDetailCommitsSlotProps {
+  readonly environmentId: EnvironmentId;
+  readonly detail: PullRequestDetail | null;
+  readonly active: boolean;
+  readonly selectedCommitOid: string | null;
+  readonly onOpenCommit: (oid: string) => void;
+}
+
+function SapPrDetailCommitsSlot({
+  environmentId,
+  detail,
+  active,
+  selectedCommitOid,
+  onOpenCommit,
+}: SapPrDetailCommitsSlotProps) {
+  const isSap = isSapPrProvider(detail?.provider);
+  const repository = isSap ? detail?.repository : undefined;
+  const prNumber = isSap ? detail?.number : undefined;
+
+  const pr = useSapStore((state) =>
+    isSap && prNumber !== undefined ? selectSapPrByNumber(state, prNumber, { repository }) : null,
+  );
+  const [settledKey, setSettledKey] = useState<string | null>(null);
+  const hydratedKeyRef = useRef<string | null>(null);
+  const currentKey =
+    isSap && repository && prNumber !== undefined ? `${repository}#${prNumber}` : "";
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads SAP PR commits once per PR key on cold open of the Commits tab
+  useEffect(() => {
+    if (!isSap || !repository || prNumber === undefined || !currentKey) return;
+    if (hydratedKeyRef.current === currentKey) return;
+    hydratedKeyRef.current = currentKey;
+    const existing = selectSapPrByNumber(useSapStore.getState(), prNumber, { repository });
+    if (existing && existing.commits.length > 0) return;
+    let cancelled = false;
+    void loadSapPrActions()
+      .then((a) => a.hydrateSapPrDetail(environmentId, repository, prNumber))
+      .finally(() => {
+        if (!cancelled) {
+          setSettledKey(currentKey);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentKey, environmentId, isSap, prNumber, repository]);
+
+  if (!isSap || !detail) return null;
+
+  const loading = settledKey !== currentKey && (pr?.commits.length ?? 0) === 0;
+
+  return (
+    <div
+      className={cn("absolute inset-0 overflow-y-auto", !active && "invisible")}
+      data-slot="sap-pr-commits-container"
+    >
+      <SapPrCommitsTab
+        commits={pr?.commits ?? []}
+        loading={loading}
+        onSelectCommitDiff={(commit) => onOpenCommit(commit.oid)}
+        selectedCommitOid={selectedCommitOid}
+      />
+    </div>
+  );
+}
+
+export function commits(
+  environmentId: EnvironmentId,
+  detail: PullRequestDetail | null,
+  tab: PullRequestDetailTab,
+  selectedCommitOid: string | null,
+  onOpenCommit: (oid: string) => void,
+): ReactNode {
+  if (!isSapPrProvider(detail?.provider)) return null;
+  return (
+    <SapPrDetailCommitsSlot
+      active={tab === "commits"}
+      detail={detail}
+      environmentId={environmentId}
+      onOpenCommit={onOpenCommit}
+      selectedCommitOid={selectedCommitOid}
+    />
+  );
+}
+
+export function RowStatus({ entry }: { readonly entry: EnvironmentPullRequestEntry }) {
+  const isSap = isSapPrProvider(entry.provider) || isSapPrHost(entry.host);
+  if (!isSap) return null;
+  return (
+    <SapPrRowProgressPill
+      className={entry.stack ? "[&_[data-slot=sap-pr-stack-layer]]:hidden" : undefined}
+      prNumber={entry.number}
+      repository={entry.repository}
+    />
+  );
+}
+
+function SapPrRowMetaContent({ entry }: { readonly entry: EnvironmentPullRequestEntry }) {
+  const pr = useSapStore((state) =>
+    selectSapPrByNumber(state, entry.number, { repository: entry.repository }),
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- singleflight cold hydration of workspace SAP PRs when /pull-requests opens
+  useEffect(() => {
+    if (pr !== null) return;
+    void loadSapPrActions().then((a) => a.hydrateWorkspaceSapPrs(entry.environmentId));
+  }, [entry.environmentId, pr]);
+
+  const env = resolveCanonicalSapEnv(pr?.baseEnv ?? entry.baseBranch);
+  const transport = resolveTransportCode(pr);
+
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1.5" data-slot="sap-pr-row-meta">
+      <SapTargetBadge hideDot profile={makeEnvProfile(env)} />
+      {transport ? (
+        <span
+          className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums"
+          data-slot="sap-pr-row-transport"
+        >
+          {transport}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+export function RowMeta({ entry }: { readonly entry: EnvironmentPullRequestEntry }) {
+  if (!isSapPrProvider(entry.provider) && !isSapPrHost(entry.host)) return null;
+  return <SapPrRowMetaContent entry={entry} />;
+}
+
+export interface SapThreadPrRowInput {
+  readonly environmentId: EnvironmentId;
+  readonly pr: ThreadPr;
+  readonly number: number;
+  readonly reference: PullRequestRef | null;
+  readonly detail: PullRequestDetail | null;
+  readonly onOpen: (event: ReactMouseEvent<HTMLElement>) => void;
+  readonly onActed?: (() => void) | undefined;
+}
+
+function SapThreadPrRowContent({
+  environmentId,
+  pr,
+  number,
+  reference,
+  detail,
+  onOpen,
+  onActed,
+}: SapThreadPrRowInput) {
+  const repository =
+    detail?.repository ?? reference?.repository ?? extractSyntheticRepoFromUrl(pr?.url);
+  const sapPr = useSapStore((state) =>
+    selectSapPrByNumber(state, number, repository ? { repository } : undefined),
+  );
+  const activeJob = useSapStore((state) =>
+    selectActiveJobForPr(state, {
+      prId: sapPr?.id,
+      repository,
+      profileId: sapPr?.profileId,
+      prNumber: number,
+    }),
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cold-hydrates SAP PR into sapStore when thread details render before a PR list fetch
+  useEffect(() => {
+    if (sapPr !== null || !repository) return;
+    void loadSapPrActions().then((a) => a.hydrateSapPrDetail(environmentId, repository, number));
+  }, [environmentId, number, repository, sapPr]);
+
+  const resumeAction = useAsyncAction(async (target: SapPullRequest) => {
+    const { resumeSapPrMerge } = await loadSapPrActions();
+    await resumeSapPrMerge({
+      environmentId,
+      pr: target,
+      reference: reference ?? undefined,
+    });
+    onActed?.();
+  });
+
+  const effectiveState = sapPr?.state ?? detail?.state ?? pr?.state ?? "open";
+  const title = (sapPr?.title ?? detail?.title ?? pr?.title ?? `SAP PR #${number}`).trim();
+  const env = resolveCanonicalSapEnv(sapPr?.baseEnv ?? detail?.baseBranch);
+  const membership = sapPr?.stack?.membership;
+  const stackBadge =
+    membership && membership.totalInChain > 1
+      ? `${membership.depth}/${membership.totalInChain}`
+      : null;
+
+  const completedSteps = activeJob?.completedSteps ?? sapPr?.mergeJob?.completedSteps ?? 0;
+  const totalSteps = activeJob?.totalSteps ?? sapPr?.mergeJob?.totalSteps ?? 0;
+  const remainingSteps =
+    sapPr?.reconcileReport?.remainingSteps?.length ??
+    sapPr?.lastReconcile?.remainingSteps?.length ??
+    Math.max(0, totalSteps - completedSteps);
+
+  const statusIcon =
+    effectiveState === "merged" ? (
+      <PullRequestGlyph.merged aria-hidden className="size-4 shrink-0 text-success-foreground" />
+    ) : effectiveState === "needs_attention" ? (
+      <AlertTriangleIcon aria-hidden className="size-4 shrink-0 text-warning-foreground" />
+    ) : effectiveState === "closed" ? (
+      <PullRequestGlyph.closed aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+    ) : (
+      <PullRequestGlyph.pullRequest aria-hidden className="size-4 shrink-0 text-foreground" />
+    );
+
+  return (
+    <div
+      className="pb-1.5"
+      data-pr-number={number}
+      data-pr-state={effectiveState}
+      data-slot="sap-thread-pr-row"
+    >
+      <ThreadDetailsControl
+        aria-label={`SAP PR #${number}: ${title}`}
+        onAuxClick={onOpen}
+        onClick={onOpen}
+        onFocus={preloadPullRequestDetailPanel}
+        onPointerEnter={preloadPullRequestDetailPanel}
+        part="title"
+        size="sm"
+        type="button"
+        variant="ghost"
+      >
+        {statusIcon}
+        <span className="line-clamp-2 min-w-0 flex-1 whitespace-normal text-left leading-4.5">
+          {title}
+        </span>
+      </ThreadDetailsControl>
+
+      <div className="flex h-5 min-w-0 items-center gap-1.5 ps-9 pe-2.5 text-xs text-muted-foreground">
+        <span aria-hidden className="shrink-0 tabular-nums">
+          #{number}
+        </span>
+        {stackBadge ? (
+          <span
+            className="inline-flex shrink-0 items-center gap-0.5 text-2xs text-muted-foreground tabular-nums"
+            data-slot="sap-thread-pr-stack"
+          >
+            <LayersIcon aria-hidden className="size-3 shrink-0" />
+            <span>{stackBadge}</span>
+          </span>
+        ) : null}
+        <SapTargetBadge hideDot profile={makeEnvProfile(env)} />
+        {effectiveState === "open" ? (
+          <span className="truncate text-2xs text-muted-foreground">Открыт</span>
+        ) : null}
+        <span className="flex-1" />
+
+        {effectiveState === "merging" ? (
+          <span
+            className="inline-flex shrink-0 items-center gap-1 font-medium text-info-foreground text-xs tabular-nums"
+            data-slot="sap-thread-pr-status"
+          >
+            <LoaderCircleIcon
+              aria-hidden
+              className="size-3 shrink-0 visible-animate-spin motion-reduce:animate-pulse"
+            />
+            <span>{totalSteps > 0 ? `${completedSteps}/${totalSteps}` : "Публикация"}</span>
+          </span>
+        ) : effectiveState === "reconciling" ? (
+          <span
+            className="inline-flex shrink-0 items-center gap-1 font-medium text-info-foreground text-xs"
+            data-slot="sap-thread-pr-status"
+          >
+            <LoaderCircleIcon
+              aria-hidden
+              className="size-3 shrink-0 visible-animate-spin motion-reduce:animate-pulse"
+            />
+            <span>Сверка</span>
+          </span>
+        ) : effectiveState === "merged" ? (
+          <span
+            className="inline-flex shrink-0 items-center gap-1 font-medium text-success-foreground text-xs"
+            data-slot="sap-thread-pr-status"
+          >
+            <CheckIcon aria-hidden className="size-3 shrink-0" />
+            <span>Опубликовано</span>
+          </span>
+        ) : effectiveState === "needs_attention" ? (
+          sapPr && remainingSteps > 0 ? (
+            <button
+              aria-busy={resumeAction.pending || undefined}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-warning-foreground text-xs tabular-nums hover:underline focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-64"
+              data-slot="sap-thread-pr-resume"
+              disabled={resumeAction.pending}
+              onClick={() => void resumeAction.run(sapPr)}
+              type="button"
+            >
+              {resumeAction.pending ? (
+                <>
+                  <LoaderCircleIcon
+                    aria-hidden
+                    className="size-3 shrink-0 visible-animate-spin motion-reduce:animate-pulse"
+                  />
+                  <span>Доливаем…</span>
+                </>
+              ) : (
+                <span>{`Долить (${remainingSteps})`}</span>
+              )}
+            </button>
+          ) : (
+            <span
+              className="inline-flex shrink-0 items-center gap-1 font-medium text-warning-foreground text-xs"
+              data-slot="sap-thread-pr-status"
+            >
+              <AlertTriangleIcon aria-hidden className="size-3 shrink-0" />
+              <span>Внимание</span>
+            </span>
+          )
+        ) : effectiveState === "open" ? (
+          <button
+            className="shrink-0 cursor-pointer font-medium text-primary text-xs hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+            data-slot="sap-thread-pr-open"
+            onClick={onOpen}
+            type="button"
+          >
+            Открыть
+          </button>
+        ) : (
+          <span className="shrink-0 text-xs text-muted-foreground" data-slot="sap-thread-pr-status">
+            Закрыт
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function renderSapThreadPrRow(input: SapThreadPrRowInput): ReactNode {
+  const isSap =
+    isSapPrProvider(input.detail?.provider) ||
+    isSapPrHost(input.reference?.host) ||
+    isSapPrUrl(input.detail?.url) ||
+    isSapPrUrl(input.pr?.url);
+  if (!isSap) return null;
+  return <SapThreadPrRowContent {...input} />;
+}
+
+export function threadRow(
+  environmentId: EnvironmentId,
+  pr: ThreadPr,
+  number: number,
+  reference: PullRequestRef | null,
+  detail: PullRequestDetail | null,
+  onOpen: (event: ReactMouseEvent<HTMLElement>) => void,
+  onActed?: () => void,
+): ReactNode {
+  return renderSapThreadPrRow({ environmentId, pr, number, reference, detail, onOpen, onActed });
+}

@@ -358,7 +358,7 @@ export function readSapActiveThreadId(environmentId: EnvironmentId): string | nu
   return appAtomRegistry.get(sapActiveThreadAtom(environmentId));
 }
 
-function readSapAdeConnection(environmentId: EnvironmentId): SapConnectionConfig | null {
+export function readSapAdeConnection(environmentId: EnvironmentId): SapConnectionConfig | null {
   return appAtomRegistry.get(sapAdeConnectionAtom(environmentId));
 }
 
@@ -1007,11 +1007,18 @@ export function SapSubagentBadge(props: {
   );
 }
 
+let registeredSapRouter: AnyRouter | null = null;
+
+export function readRegisteredSapRouter(): AnyRouter | null {
+  return registeredSapRouter;
+}
+
 export function startSapNotifications(
   registry: AtomRegistry.AtomRegistry,
   router: AnyRouter,
 ): () => void {
-  return startSapNotificationsWithAdapter(registry, router, {
+  registeredSapRouter = router;
+  const stop = startSapNotificationsWithAdapter(registry, router, {
     readConnection: readSapAdeConnection,
     isEnabled: (reg, envId) => {
       const result = reg.get(sapAdeHealthAtom(envId));
@@ -1029,6 +1036,10 @@ export function startSapNotifications(
       return { _tag: result._tag === "Success" ? ("Success" as const) : ("Failure" as const) };
     },
   });
+  return () => {
+    if (registeredSapRouter === router) registeredSapRouter = null;
+    stop();
+  };
 }
 
 export function SapSettingsNavSlot(props: {

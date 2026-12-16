@@ -29,6 +29,7 @@ import {
 import { PullRequestPrivateMark } from "./PullRequestDetailLayout";
 import { PullRequestLabelChip, PullRequestReviewDecisionGlyph } from "./pullRequestPresentation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import * as sapPr from "~/sapAde/sapPrSlots";
 
 const LABEL_SLOTS = [
   { overflow: "@xl/pr-row-meta:hidden" },
@@ -208,6 +209,7 @@ function PullRequestRowImpl({
                 deletions={entry.deletions}
                 className="font-mono"
               />
+              <sapPr.RowStatus entry={entry} />
             </>
           }
           metaClassName="@container/pr-row-meta"
@@ -251,6 +253,7 @@ function PullRequestRowImpl({
                 <span className="min-w-0 max-w-32 truncate">{environmentLabel}</span>
               ) : null}
               {entry.labels.length > 0 ? <PullRequestRowLabels labels={entry.labels} /> : null}
+              <sapPr.RowMeta entry={entry} />
             </>
           }
           updatedAt={entry.updatedAt}

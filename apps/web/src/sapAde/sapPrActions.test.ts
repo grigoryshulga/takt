@@ -1,0 +1,427 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- Isolates SAP PR action helpers, link interception, and Zero Human Proxying without booting host toast/router/connection subsystems.
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  selectActiveJobForPr,
+  selectSapPrByNumber,
+  useSapStore,
+  type SapApiClient,
+  type SapBackgroundJob,
+  type SapConnectionConfig,
+  type SapPullRequest,
+} from "@sap-ade/ui";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { useComposerDraftStore } from "../composerDraftStore";
+import { useRightPanelStore } from "../rightPanelStore";
+
+const mocks = vi.hoisted(() => ({
+  toastAdd: vi.fn(),
+  dispatchSapLink: vi.fn(),
+  readThreadShell: vi.fn(),
+  readProjects: vi.fn(),
+  registeredRouterNavigate: vi.fn(),
+}));
+
+vi.mock(import("../components/ui/toast"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  toastManager: {
+    add: mocks.toastAdd,
+    close: vi.fn(),
+  } as never,
+}));
+
+vi.mock(import("./sapLinks"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  dispatchSapLink: mocks.dispatchSapLink,
+}));
+
+vi.mock(import("../state/entities"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  readThreadShell: mocks.readThreadShell,
+  readProjects: mocks.readProjects,
+}));
+
+vi.mock(import("../sapAde"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  readRegisteredSapRouter: () => ({ navigate: mocks.registeredRouterNavigate }) as never,
+  readSapActiveWorkspaceId: () => "ws-1",
+}));
+
+import {
+  acceptSapPrState,
+  detachSapPrDependency,
+  fixSapPrWithAgent,
+  hydrateSapPrDetail,
+  hydrateWorkspaceSapPrs,
+  invalidateNativePullRequest,
+  mergeSapPr,
+  openSapPrTransport,
+  recheckSapPr,
+  reconcileSapPr,
+  resetSapPrActionsCachesForTests,
+  resumeSapPrMerge,
+  tryOpenSyntheticSapUrl,
+} from "./sapPrActions";
+
+const envId = EnvironmentId.make("env-1");
+const projectId = ProjectId.make("proj-1");
+const threadId = ThreadId.make("thread-1");
+const threadRef = scopeThreadRef(envId, threadId);
+
+const connection: SapConnectionConfig = {
+  environmentId: envId,
+  httpBaseUrl: "http://127.0.0.1:4100",
+};
+
+function makePr(overrides: Partial<SapPullRequest> = {}): SapPullRequest {
+  return {
+    id: "pr-1",
+    number: 2,
+    repository: "sap-pr/dev-main",
+    workspaceId: "ws-1",
+    profileId: "dev-main",
+    baseEnv: "DEV",
+    title: "Добавить проверку sy-subrc",
+    state: "open",
+    commits: [],
+    createdAt: "2026-12-16T08:00:00.000Z",
+    updatedAt: "2026-12-16T08:10:00.000Z",
+    ...overrides,
+  };
+}
+
+function makeJob(overrides: Partial<SapBackgroundJob> = {}): SapBackgroundJob {
+  return {
+    id: "job-1",
+    kind: "pr_merge",
+    workspaceId: "ws-1",
+    profileId: "dev-main",
+    prId: "pr-1",
+    prNumber: 2,
+    commitOid: "8f3a1c2",
+    state: "running",
+    phase: "executing",
+    label: "Запись в SAP (2/5)",
+    completedSteps: 2,
+    totalSteps: 5,
+    pct: 40,
+    startedAt: "2026-12-16T08:09:00.000Z",
+    updatedAt: "2026-12-16T08:10:00.000Z",
+    ...overrides,
+  };
+}
+
+describe("sapPrActions", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetSapPrActionsCachesForTests();
+    useSapStore.setState({ sapPrByKey: {}, jobsById: {} });
+    useRightPanelStore.setState({ byThreadKey: {} });
+    useComposerDraftStore.setState({ draftsByThreadKey: {} });
+    mocks.readThreadShell.mockReturnValue({
+      id: threadId,
+      projectId,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+    });
+    mocks.readProjects.mockReturnValue([{ id: projectId, environmentId: envId }]);
+  });
+
+  it("executes unmount-safe mergeSapPr and resumeSapPrMerge with human panel/sap caller and no AbortSignal", async () => {
+    const prMerge = vi.fn().mockResolvedValue({
+      jobId: "job-1",
+      pr: makePr({ state: "merging" }),
+      job: makeJob(),
+    });
+    const prResumeMerge = vi.fn().mockResolvedValue({
+      jobId: "job-2",
+      pr: makePr({ state: "merging" }),
+      job: makeJob({ id: "job-2", phase: "resuming", completedSteps: 3 }),
+    });
+    const invalidateNative = vi.fn().mockResolvedValue(undefined);
+    const client = {
+      environmentId: envId,
+      request: vi.fn(),
+      getHealth: vi.fn(),
+      subscribeEvents: vi.fn(),
+      prMerge,
+      prResumeMerge,
+    } as unknown as SapApiClient;
+
+    await mergeSapPr({
+      environmentId: envId,
+      pr: makePr(),
+      threadRef,
+      deps: {
+        readConnection: () => connection,
+        createClient: () => client,
+        invalidateNative,
+      },
+    });
+
+    expect(prMerge).toHaveBeenCalledTimes(1);
+    const [, mergeOpts] = prMerge.mock.calls[0]!;
+    expect(mergeOpts).toEqual({
+      caller: {
+        surface: "panel",
+        contributionId: "sap",
+        workspaceId: "ws-1",
+        threadId,
+      },
+    });
+    expect("signal" in (mergeOpts as Record<string, unknown>)).toBe(false);
+    expect(
+      selectSapPrByNumber(useSapStore.getState(), 2, { repository: "sap-pr/dev-main" })?.state,
+    ).toBe("merging");
+    expect(selectActiveJobForPr(useSapStore.getState(), { prId: "pr-1" })?.id).toBe("job-1");
+    expect(invalidateNative).toHaveBeenCalledTimes(1);
+
+    await resumeSapPrMerge({
+      environmentId: envId,
+      pr: makePr({ state: "needs_attention" }),
+      threadRef,
+      deps: {
+        readConnection: () => connection,
+        createClient: () => client,
+        invalidateNative,
+      },
+    });
+
+    expect(prResumeMerge).toHaveBeenCalledTimes(1);
+    const [, resumeOpts] = prResumeMerge.mock.calls[0]!;
+    expect(resumeOpts).toEqual({
+      caller: {
+        surface: "panel",
+        contributionId: "sap",
+        workspaceId: "ws-1",
+        threadId,
+      },
+    });
+    expect("signal" in (resumeOpts as Record<string, unknown>)).toBe(false);
+    expect(selectActiveJobForPr(useSapStore.getState(), { prId: "pr-1" })?.id).toBe("job-2");
+  });
+
+  it("supports acceptSapPrState, reconcileSapPr, recheckSapPr, and detachSapPrDependency", async () => {
+    const request = vi.fn().mockImplementation(async (method: string) => {
+      if (method === "sap.pr.acceptSapState") return { pr: makePr({ state: "merged" }) };
+      if (method === "sap.pr.reconcile") return { pr: makePr({ state: "reconciling" }) };
+      if (method === "sap.pr.recheck") return { pr: makePr({ state: "open" }) };
+      if (method === "sap.pr.update") return { pr: makePr({ dependsOnNumber: undefined }) };
+      return {};
+    });
+    const invalidateNative = vi.fn().mockResolvedValue(undefined);
+    const client = {
+      environmentId: envId,
+      request,
+      getHealth: vi.fn(),
+      subscribeEvents: vi.fn(),
+    } as unknown as SapApiClient;
+    const deps = {
+      readConnection: () => connection,
+      createClient: () => client,
+      invalidateNative,
+    };
+
+    await acceptSapPrState({ environmentId: envId, pr: makePr(), deps });
+    await reconcileSapPr({ environmentId: envId, pr: makePr(), deps });
+    await recheckSapPr({ environmentId: envId, pr: makePr(), deps });
+    await detachSapPrDependency({ environmentId: envId, pr: makePr(), deps });
+
+    expect(request.mock.calls.map((c) => c[0])).toEqual([
+      "sap.pr.acceptSapState",
+      "sap.pr.reconcile",
+      "sap.pr.recheck",
+      "sap.pr.update",
+    ]);
+    expect(request.mock.calls[3]![1]).toMatchObject({ dependsOn: null });
+  });
+
+  it("sends structured fixSapPrWithAgent directly to threadEnvironment.startTurn without writing composer drafts", async () => {
+    const sendTurn = vi.fn().mockResolvedValue({ _tag: "Success" as const });
+    const pr = makePr({
+      state: "needs_attention",
+      reconcileReport: {
+        checkedAt: "2026-12-16T08:10:00.000Z",
+        conflictReason: "Ошибка активации ABAP",
+        recordedSteps: [{ id: "s1", label: "Запись ZCL_ORDER" }],
+        remainingSteps: [{ id: "s2", label: "Активация ZCL_ORDER" }],
+      },
+      checks: [
+        {
+          id: "atc",
+          name: "ATC Gate",
+          status: "failure",
+          summary: "2 ошибки приоритета 1",
+        },
+      ],
+    });
+
+    const res = await fixSapPrWithAgent({
+      environmentId: envId,
+      pr,
+      threadRef,
+      deps: {
+        hasOperateScope: () => true,
+        sendTurn,
+      },
+    });
+
+    expect(res).toEqual({ ok: true });
+    expect(sendTurn).toHaveBeenCalledTimes(1);
+    const sentText = sendTurn.mock.calls[0]![0].input.message.text as string;
+    expect(sentText).toContain("SAP PR #2");
+    expect(sentText).toContain("Ошибка активации ABAP");
+    expect(sentText).toContain("Активация ZCL_ORDER");
+    expect(sentText).toContain("ATC Gate");
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "").toBe("");
+  });
+
+  it("shows toast and skips startTurn when fixSapPrWithAgent has no linked thread or lacks scope", async () => {
+    const sendTurn = vi.fn();
+    const missing = await fixSapPrWithAgent({
+      environmentId: envId,
+      pr: makePr({ workspaceId: "ws-unlinked" }),
+      threadRef: null,
+      deps: { hasOperateScope: () => true, sendTurn },
+    });
+    expect(missing).toEqual({ ok: false, reason: "missing_thread" });
+    expect(sendTurn).not.toHaveBeenCalled();
+    expect(mocks.toastAdd).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "warning", title: "Связанный тред не найден" }),
+    );
+
+    const forbidden = await fixSapPrWithAgent({
+      environmentId: envId,
+      pr: makePr(),
+      threadRef,
+      deps: { hasOperateScope: () => false, sendTurn },
+    });
+    expect(forbidden).toEqual({ ok: false, reason: "forbidden" });
+    expect(sendTurn).not.toHaveBeenCalled();
+    expect(mocks.toastAdd).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "error", title: "Недостаточно прав" }),
+    );
+  });
+
+  it("intercepts synthetic sap-pr.local and sap-transport.local URLs and leaves GitHub/GitLab URLs untouched", () => {
+    const handledPr = tryOpenSyntheticSapUrl(
+      "https://sap-pr.local/sap-pr/dev-main/pull/42",
+      threadRef,
+    );
+    expect(handledPr).toBe(true);
+    const panelState = Object.values(useRightPanelStore.getState().byThreadKey)[0];
+    expect(panelState?.isOpen).toBe(true);
+    expect(panelState?.surfaces[0]).toMatchObject({
+      kind: "pull-request",
+      host: "sap-pr.local",
+      repository: "sap-pr/dev-main",
+      number: 42,
+    });
+
+    const handledNoThread = tryOpenSyntheticSapUrl(
+      "https://sap-pr.local/sap-pr/dev-main/pull/7",
+      null,
+    );
+    expect(handledNoThread).toBe(true);
+    expect(mocks.registeredRouterNavigate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: "/pull-requests",
+      }),
+    );
+
+    const handledTransport = tryOpenSyntheticSapUrl(
+      "https://sap-transport.local/transports/DEVK904812",
+      threadRef,
+    );
+    expect(handledTransport).toBe(true);
+    expect(mocks.dispatchSapLink).toHaveBeenCalledWith(
+      { kind: "transport", trkorr: "DEVK904812", tab: "transports" },
+      expect.objectContaining({ environmentId: envId, threadRef }),
+    );
+
+    const handledRepo = tryOpenSyntheticSapUrl("https://sap-pr.local/sap-pr/dev-main", threadRef);
+    expect(handledRepo).toBe(true);
+
+    const handledBareTransport = tryOpenSyntheticSapUrl("https://sap-transport.local/", threadRef);
+    expect(handledBareTransport).toBe(true);
+
+    expect(tryOpenSyntheticSapUrl("https://github.com/org/repo/pull/1", threadRef)).toBe(false);
+    expect(
+      tryOpenSyntheticSapUrl(
+        "https://gitlab.example.com/team/repo/-/merge_requests/142",
+        threadRef,
+      ),
+    ).toBe(false);
+  });
+
+  it("opens CTS transport inside Takt via openSapPrTransport", () => {
+    openSapPrTransport({
+      environmentId: envId,
+      trkorr: "devk904812",
+      threadRef,
+      cwd: "/workspace",
+    });
+    expect(mocks.dispatchSapLink).toHaveBeenCalledWith(
+      { kind: "transport", trkorr: "DEVK904812", tab: "transports" },
+      expect.objectContaining({ environmentId: envId, threadRef, cwd: "/workspace" }),
+    );
+  });
+
+  it("deduplicates concurrent hydrateSapPrDetail, hydrateWorkspaceSapPrs, and rapid invalidateNativePullRequest calls", async () => {
+    let resolveGet!: (value: { pr: SapPullRequest }) => void;
+    let resolveList!: (value: { prs: SapPullRequest[] }) => void;
+    const request = vi.fn().mockImplementation((method: string) => {
+      if (method === "sap.pr.get") {
+        return new Promise((resolve) => {
+          resolveGet = resolve;
+        });
+      }
+      if (method === "sap.pr.list") {
+        return new Promise((resolve) => {
+          resolveList = resolve;
+        });
+      }
+      return Promise.resolve({ jobs: [makeJob()] });
+    });
+    const client = {
+      environmentId: envId,
+      request,
+      getHealth: vi.fn(),
+      subscribeEvents: vi.fn(),
+    } as unknown as SapApiClient;
+    const deps = {
+      readConnection: () => connection,
+      createClient: () => client,
+    };
+
+    const p1 = hydrateSapPrDetail(envId, "sap-pr/dev-main", 2, { deps });
+    const p2 = hydrateSapPrDetail(envId, "sap-pr/dev-main", 2, { deps });
+    resolveGet({ pr: makePr() });
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1?.number).toBe(2);
+    expect(r2?.number).toBe(2);
+    expect(request.mock.calls.filter((c) => c[0] === "sap.pr.get")).toHaveLength(1);
+
+    const w1 = hydrateWorkspaceSapPrs(envId, "ws-1", { deps });
+    const w2 = hydrateWorkspaceSapPrs(envId, "ws-1", { deps });
+    resolveList({ prs: [makePr({ number: 5, id: "pr-5" })] });
+    await Promise.all([w1, w2]);
+    expect(request.mock.calls.filter((c) => c[0] === "sap.pr.list")).toHaveLength(1);
+    expect(selectSapPrByNumber(useSapStore.getState(), 5)?.id).toBe("pr-5");
+
+    const invalidateNative = vi.fn().mockResolvedValue(undefined);
+    const ref = {
+      projectId,
+      host: "sap-pr.local",
+      repository: "sap-pr/dev-main",
+      number: 2,
+    };
+    await Promise.all([
+      invalidateNativePullRequest(envId, ref, { deps: { invalidateNative } }),
+      invalidateNativePullRequest(envId, ref, { deps: { invalidateNative } }),
+    ]);
+    await invalidateNativePullRequest(envId, ref, { deps: { invalidateNative } });
+    expect(invalidateNative).toHaveBeenCalledTimes(1);
+  });
+});
