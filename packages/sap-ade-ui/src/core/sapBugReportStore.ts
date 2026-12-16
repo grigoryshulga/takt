@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/global-date -- SAP ADE UI store records browser wall-clock timestamps outside the Effect runtime.
 import { create } from "zustand";
 import { sanitizeBugReportEnvironment } from "../bugreport/bugReportModel";
 import type {

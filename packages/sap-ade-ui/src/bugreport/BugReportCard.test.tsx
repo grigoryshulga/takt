@@ -136,7 +136,7 @@ describe("BugReportCard & BugReportAutoBanner", () => {
 
     expect(html).toContain('data-state="failed"');
     expect(html).toContain("Не удалось отправить отчёт");
-    expect(html).toContain("GitLab CLI (glab) не авторизован — выполните");
+    expect(html).toContain("GitLab CLI (glab) не авторизован. Выполните");
     expect(html).toContain("glab auth login --hostname gitlab.example.com");
     expect(html).toContain("или проверьте подключение к VPN");
     expect(html).toContain("Отклонить");

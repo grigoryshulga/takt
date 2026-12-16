@@ -1,5 +1,6 @@
 import { ArrowUpRightIcon, CheckCircle2Icon, SettingsIcon } from "lucide-react";
 import type { BugReportRecord } from "../core/models";
+import { SapTooltip } from "../core/ui/SapTooltip";
 import { cn } from "../core/ui/cn";
 import {
   formatBugReportIssueLabel,
@@ -58,15 +59,16 @@ export function BugReportAutoBanner({
           </a>
         ) : null}
         {onOpenSettings ? (
-          <button
-            aria-label="Настройки отправки отчётов об ошибках"
-            className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md border border-border/70 bg-background/60 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            onClick={onOpenSettings}
-            title="Настройки"
-            type="button"
-          >
-            <SettingsIcon aria-hidden className="size-3.5" />
-          </button>
+          <SapTooltip label="Настройки">
+            <button
+              aria-label="Настройки отправки отчётов об ошибках"
+              className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md border border-border/70 bg-background/60 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              onClick={onOpenSettings}
+              type="button"
+            >
+              <SettingsIcon aria-hidden className="size-3.5" />
+            </button>
+          </SapTooltip>
         ) : null}
       </div>
     </div>

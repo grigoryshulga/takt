@@ -13,7 +13,7 @@ import {
   type SapWebSocketLike,
 } from "./sapApiClient";
 import { writeDiffDocument, type DiffDocumentMetadata } from "./models";
-import type { SapAdePushTopic, SapServerEvent } from "./sapRpcTypes";
+import type { SapServerEvent } from "./sapRpcTypes";
 
 interface FetchCall {
   readonly url: string;

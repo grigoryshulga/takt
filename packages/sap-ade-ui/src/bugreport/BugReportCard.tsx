@@ -248,11 +248,9 @@ export function BugReportCard({
         <div className="space-y-1.5">
           <div className="font-semibold text-sm text-foreground">{record.draft.title}</div>
           {bodyLines.length > 0 ? (
-            <div className="space-y-0.5 text-muted-foreground text-xs leading-relaxed">
-              {bodyLines.map((line, index) => (
-                <p key={index}>{line}</p>
-              ))}
-            </div>
+            <p className="whitespace-pre-line text-muted-foreground text-xs leading-relaxed">
+              {bodyLines.join("\n")}
+            </p>
           ) : null}
         </div>
 

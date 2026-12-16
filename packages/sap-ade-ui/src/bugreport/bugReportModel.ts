@@ -164,7 +164,7 @@ export function describeBugReportFailure(
   switch (record.errorCode) {
     case "glab_not_authenticated":
       return {
-        prefix: "GitLab CLI (glab) не авторизован — выполните",
+        prefix: "GitLab CLI (glab) не авторизован. Выполните",
         command: formatGlabAuthCommand(cleanHost),
         suffix: "или проверьте подключение к VPN",
       };
@@ -173,7 +173,7 @@ export function describeBugReportFailure(
         prefix:
           record.hint ??
           record.error ??
-          "GitLab CLI (glab) не установлен — установите glab и повторите отправку.",
+          "GitLab CLI (glab) не установлен. Установите glab и повторите отправку.",
       };
     case "not_configured":
       return {
@@ -185,7 +185,7 @@ export function describeBugReportFailure(
         prefix:
           record.hint ??
           record.error ??
-          "Проект GitLab недоступен — проверьте путь проекта и права доступа в glab.",
+          "Проект GitLab недоступен. Проверьте путь проекта и права доступа в glab.",
       };
     case "network_error":
     case "timeout":
@@ -193,21 +193,21 @@ export function describeBugReportFailure(
         prefix:
           record.hint ??
           record.error ??
-          "Не удалось связаться с GitLab — проверьте подключение к VPN и повторите отправку.",
+          "Не удалось связаться с GitLab. Проверьте подключение к VPN и повторите отправку.",
       };
     case "rate_limited":
       return {
         prefix:
           record.hint ??
           record.error ??
-          "Превышен лимит отправки отчётов — повторите попытку чуть позже.",
+          "Превышен лимит отправки отчётов. Повторите попытку чуть позже.",
       };
     default:
       return {
         prefix:
           record.hint ??
           record.error ??
-          "Не удалось отправить отчёт через локальный glab — проверьте авторизацию или VPN.",
+          "Не удалось отправить отчёт через локальный glab. Проверьте авторизацию или VPN.",
       };
   }
 }

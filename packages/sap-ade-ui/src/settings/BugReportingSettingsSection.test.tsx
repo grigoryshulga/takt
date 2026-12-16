@@ -147,26 +147,24 @@ describe("BugReportingSettingsSection", () => {
     },
   ];
 
-  for (const testCase of statusCases) {
-    it(`describes and renders checkGlab status=${testCase.status}`, () => {
-      const presentation = describeGlabCheckResult(testCase.result, "gitlab.example.com");
-      expect(presentation.tone).toBe(testCase.expectedTone);
-      expect(presentation.title).toBe(testCase.expectedText);
+  it.each(statusCases)("describes and renders checkGlab status=$status", (testCase) => {
+    const presentation = describeGlabCheckResult(testCase.result, "gitlab.example.com");
+    expect(presentation.tone).toBe(testCase.expectedTone);
+    expect(presentation.title).toBe(testCase.expectedText);
 
-      const html = renderToStaticMarkup(
-        <BugReportingSettingsSection
-          config={{ mode: "consent", gitlabHost: "gitlab.example.com", gitlabProject: "team/takt" }}
-          initialCheckResult={testCase.result}
-          onCheckGlab={noopCheck}
-          onSave={noopSave}
-        />,
-      );
-      expect(html).toContain(`data-status="${testCase.status}"`);
-      expect(html).toContain(testCase.expectedText);
-      if (testCase.expectedExtra) {
-        expect(html).toContain(testCase.expectedExtra);
-      }
-      expect(html).not.toMatch(/border-l-[234]/);
-    });
-  }
+    const html = renderToStaticMarkup(
+      <BugReportingSettingsSection
+        config={{ mode: "consent", gitlabHost: "gitlab.example.com", gitlabProject: "team/takt" }}
+        initialCheckResult={testCase.result}
+        onCheckGlab={noopCheck}
+        onSave={noopSave}
+      />,
+    );
+    expect(html).toContain(`data-status="${testCase.status}"`);
+    expect(html).toContain(testCase.expectedText);
+    if (testCase.expectedExtra) {
+      expect(html).toContain(testCase.expectedExtra);
+    }
+    expect(html).not.toMatch(/border-l-[234]/);
+  });
 });
