@@ -6,6 +6,19 @@
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-16 (T3 Code 0.1.16)
+
+### Improved
+
+- **Сворачиваемые карточки MCP App (`takt!141`, `takt-core!91`, `#75`):** интерактивные виджеты в ленте чата получили единую рамку `1px`, единственную кнопку «На весь экран» и сворачивание без перезагрузки `iframe`.
+- **Навык ABAP 7.02 в локальном режиме (`takt!144`, `takt!149`, `takt-core!93`, `takt-skills!31`, `#77`):** `abap-coding` очищен от внешних CLI-ссылок и материализуется в `.agents/skills/` как в worktree, так и в локальном режиме.
+
+### Fixed
+
+- **Доставка виджетов на Antigravity (`takt-core!97`, `takt!153`, `#75`):** добавлен `resourceUri` в `tools/list` для `sap_table_data` и `sap_dataset_*`, а подавление fallback-карточек приведено к `showWidget === true`.
+- **Транспортные задачи и диагностика (`takt!142`, `takt-core!92`, `takt-skills!30`, `#76`):** добавлена preflight-валидация `OPERATION_UNSUPPORTED` с терминальным статусом `failed_preflight` и подсказкой перехода в `SE09`/`SE10`.
+- **Стабильность SAP PR, sidecar и E2E (`takt-core!96`, `takt!152`, `takt!154`):** исправлена изоляция списков PR по профилям, обновление вкладки коммитов, startup recovery sidecar и изоляция профилей в E2E.
+
 ## [1.3.0] - 2026-12-16 (T3 Code 0.1.16)
 
 ### Added

@@ -3,7 +3,7 @@
 export const ABAP_CODING_SKILL_BUNDLE_SHA256 =
   "38695d3af0cf5e21d526111071b082f5d73646459eb394382f014ba665193669";
 
-export const ABAP_CODING_SKILL_VERSION = "1.3.0";
+export const ABAP_CODING_SKILL_VERSION = "1.3.1";
 
 export const ABAP_CODING_SKILL_FILES: Readonly<Record<string, string>> = {
   "SKILL.md":
