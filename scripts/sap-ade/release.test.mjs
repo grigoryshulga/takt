@@ -2,6 +2,7 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeTest from "node:test";
 
 import {
+  buildTagPushCommands,
   bumpPatchVersion,
   formatReleaseTag,
   insertChangelogEntry,
@@ -78,4 +79,20 @@ NodeTest.test("insertChangelogEntry inserts right below Unreleased and rejects d
     "new release should appear before older releases",
   );
   NodeAssert.throws(() => insertChangelogEntry(updated, entry, "0.5.1"));
+});
+
+NodeTest.test("buildTagPushCommands pushes only the release tag without main", () => {
+  const tag = "sap-ade-v1.3.2-t3.0.1.16";
+  const notesPath = "/tmp/docs/sap-ade/releases/1.3.2.md";
+  const commands = buildTagPushCommands(tag, notesPath);
+
+  NodeAssert.deepEqual(commands, [
+    ["tag", "-a", tag, "-F", notesPath],
+    ["push", "origin", tag],
+    ["push", "github", tag],
+  ]);
+
+  const githubPush = commands.find((args) => args[0] === "push" && args[1] === "github");
+  NodeAssert.ok(githubPush);
+  NodeAssert.equal(githubPush.includes("main"), false);
 });
