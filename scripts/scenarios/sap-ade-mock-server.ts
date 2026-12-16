@@ -12,6 +12,22 @@ export interface SapMockRequestLog {
   readonly status: number;
 }
 
+export interface SapMockWriteBarrier {
+  readonly entered: Promise<void>;
+  readonly release: () => void;
+}
+
+export interface SapMockWriteMatcher {
+  readonly objectName?: string;
+  readonly timeoutMs?: number;
+}
+
+export interface SapMockFaultOptions {
+  readonly objectName?: string;
+  readonly skipCount?: number;
+  readonly message?: string;
+}
+
 export interface SapMockServer {
   readonly baseUrl: string;
   readonly port: number;
@@ -22,7 +38,18 @@ export interface SapMockServer {
   readonly secondaryTransport: string;
   readonly requests: ReadonlyArray<SapMockRequestLog>;
   readonly unhandledRequests: ReadonlyArray<SapMockRequestLog>;
+  readonly pauseNextWrite: (matcher?: SapMockWriteMatcher) => SapMockWriteBarrier;
+  readonly failNextActivationOnce: (options?: SapMockFaultOptions) => void;
+  readonly getObjectLines: (name: string) => ReadonlyArray<string> | undefined;
   readonly close: () => Promise<void>;
+}
+
+interface MockTransportObjectRecord {
+  readonly pgmid: string;
+  readonly type: string;
+  readonly name: string;
+  readonly devclass: string;
+  readonly description: string;
 }
 
 interface MockTransportRecord {
@@ -32,13 +59,7 @@ interface MockTransportRecord {
   readonly user: string;
   readonly text: string;
   readonly trfunction: "K" | "S";
-  readonly objects: ReadonlyArray<{
-    readonly pgmid: string;
-    readonly type: string;
-    readonly name: string;
-    readonly devclass: string;
-    readonly description: string;
-  }>;
+  readonly objects: MockTransportObjectRecord[];
 }
 
 interface MockObjectRecord {
@@ -47,11 +68,11 @@ interface MockObjectRecord {
   readonly name: string;
   readonly devclass: string;
   readonly description: string;
-  readonly lines?: ReadonlyArray<string>;
+  lines?: ReadonlyArray<string>;
 }
 
 const etagFor = (lines: ReadonlyArray<string>): string =>
-  NodeCrypto.createHash("sha256").update(lines.join("\n")).digest("hex").slice(0, 16).toUpperCase();
+  `"${NodeCrypto.createHash("sha256").update(lines.join("\n")).digest("hex")}"`;
 
 export const MOCK_CLASS_SOURCE = [
   "CLASS zcl_order_service DEFINITION PUBLIC FINAL CREATE PUBLIC.",
@@ -382,6 +403,9 @@ export interface SapMockServerOptions {
   readonly label?: string;
   readonly systemId?: string;
   readonly client?: string;
+  readonly transportPrefix?: string;
+  readonly primaryTransport?: string;
+  readonly secondaryTransport?: string;
   readonly whereUsedDelayMs?: number;
 }
 
@@ -392,8 +416,127 @@ export async function startSapMockServer(
   const client = options.client ?? "100";
   const label = options.label ?? "ERP DEV 100";
   const whereUsedDelayMs = Math.max(0, options.whereUsedDelayMs ?? 0);
-  const primaryTransport = "RD0K900101";
-  const secondaryTransport = "RD0K900102";
+  const transportPrefix = (options.transportPrefix ?? "RD0K900").toUpperCase();
+  const primaryTransport = (options.primaryTransport ?? `${transportPrefix}101`).toUpperCase();
+  const secondaryTransport = (options.secondaryTransport ?? `${transportPrefix}102`).toUpperCase();
+
+  const objects: MockObjectRecord[] = MOCK_OBJECTS.map((object) => ({
+    ...object,
+    ...(object.lines ? { lines: [...object.lines] } : {}),
+  }));
+
+  interface PendingWriteBarrier {
+    readonly objectName?: string;
+    readonly onEntered: () => void;
+    readonly armTimeout: () => void;
+    readonly gate: Promise<void>;
+    readonly release: () => void;
+  }
+
+  interface PendingActivationFault {
+    readonly objectName?: string;
+    remainingSkips: number;
+    readonly message: string;
+  }
+
+  let closed = false;
+  const writeBarriers: PendingWriteBarrier[] = [];
+  const activationFaults: PendingActivationFault[] = [];
+  const activeReleases = new Set<() => void>();
+  const activeTimers = new Set<ReturnType<typeof setTimeout>>();
+
+  const pauseNextWrite = (matcher: SapMockWriteMatcher = {}): SapMockWriteBarrier => {
+    let resolveEntered!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      resolveEntered = resolve;
+    });
+    let resolveGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      resolveGate = resolve;
+    });
+    let gateTimer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutMs = matcher.timeoutMs ?? 60_000;
+    const entry: PendingWriteBarrier = {
+      ...(matcher.objectName ? { objectName: matcher.objectName.trim().toUpperCase() } : {}),
+      onEntered: resolveEntered,
+      armTimeout: () => {
+        if (closed || gateTimer !== undefined || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+          return;
+        }
+        gateTimer = setTimeout(() => {
+          if (gateTimer !== undefined) {
+            activeTimers.delete(gateTimer);
+            gateTimer = undefined;
+          }
+          entry.release();
+        }, timeoutMs);
+        activeTimers.add(gateTimer);
+      },
+      gate,
+      release: () => {
+        const queuedIndex = writeBarriers.indexOf(entry);
+        if (queuedIndex >= 0) {
+          writeBarriers.splice(queuedIndex, 1);
+        }
+        if (gateTimer !== undefined) {
+          clearTimeout(gateTimer);
+          activeTimers.delete(gateTimer);
+          gateTimer = undefined;
+        }
+        activeReleases.delete(entry.release);
+        resolveGate();
+      },
+    };
+    activeReleases.add(entry.release);
+    writeBarriers.push(entry);
+    return { entered, release: entry.release };
+  };
+
+  const failNextActivationOnce = (fault: SapMockFaultOptions = {}): void => {
+    activationFaults.push({
+      ...(fault.objectName ? { objectName: fault.objectName.trim().toUpperCase() } : {}),
+      remainingSkips: Math.max(0, fault.skipCount ?? 0),
+      message: fault.message ?? "Mock SAP activation failed",
+    });
+  };
+
+  const takeMatchingBarrier = (objectName: string): PendingWriteBarrier | undefined => {
+    const upper = objectName.toUpperCase();
+    const index = writeBarriers.findIndex(
+      (entry) => entry.objectName === undefined || entry.objectName === upper,
+    );
+    if (index < 0) return undefined;
+    return writeBarriers.splice(index, 1)[0];
+  };
+
+  const takeMatchingActivationFault = (objectName: string): PendingActivationFault | undefined => {
+    const upper = objectName.toUpperCase();
+    const index = activationFaults.findIndex(
+      (entry) => entry.objectName === undefined || entry.objectName === upper,
+    );
+    if (index < 0) return undefined;
+    const entry = activationFaults[index]!;
+    if (entry.remainingSkips > 0) {
+      entry.remainingSkips -= 1;
+      return undefined;
+    }
+    return activationFaults.splice(index, 1)[0];
+  };
+
+  const addObjectToTransport = (trkorr: string, object: MockObjectRecord): void => {
+    const record = transports.get(trkorr.toUpperCase());
+    if (!record) return;
+    if (record.objects.some((entry) => entry.type === object.type && entry.name === object.name)) {
+      return;
+    }
+    record.objects.push({
+      pgmid: "R3TR",
+      type: object.type,
+      name: object.name,
+      devclass: object.devclass,
+      description: object.description,
+    });
+  };
 
   const transports = new Map<string, MockTransportRecord>([
     [
@@ -405,7 +548,7 @@ export async function startSapMockServer(
         user: "DEVUSER",
         text: "Orders service workbench v0.8.0",
         trfunction: "K",
-        objects: MOCK_OBJECTS.map((object) => ({
+        objects: objects.map((object) => ({
           pgmid: "R3TR",
           type: object.type,
           name: object.name,
@@ -451,6 +594,7 @@ export async function startSapMockServer(
       const sapSystem = String(req.headers["x-sap-system"] ?? "");
 
       const send = (status: number, body: unknown) => {
+        if (closed || res.writableEnded || res.destroyed) return;
         const entry: SapMockRequestLog = {
           method,
           pathname: url.pathname,
@@ -499,7 +643,7 @@ export async function startSapMockServer(
             return send(400, { detail: "Invalid JSON body" });
           }
           createdSeq += 1;
-          const trkorr = `RD0K900${createdSeq}`;
+          const trkorr = `${transportPrefix}${createdSeq}`;
           const text = payload.text?.trim() || "Created transport";
           const record: MockTransportRecord = {
             trkorr,
@@ -522,23 +666,49 @@ export async function startSapMockServer(
       }
 
       const transportObjectsMatch = /^\/api\/ide\/transports\/([^/]+)\/objects$/.exec(url.pathname);
-      if (method === "GET" && transportObjectsMatch) {
+      if (transportObjectsMatch) {
         const number = decodeURIComponent(transportObjectsMatch[1] ?? "").toUpperCase();
         const record = transports.get(number);
         if (!record) return send(404, { detail: `Transport ${number} not found` });
-        return send(
-          200,
-          record.objects.map((object) => ({
-            pgmid: object.pgmid,
-            object: object.type,
-            type: object.type,
-            objName: object.name,
-            name: object.name,
-            devclass: object.devclass,
-            packageName: object.devclass,
-            description: object.description,
-          })),
-        );
+        if (method === "GET") {
+          return send(
+            200,
+            record.objects.map((object) => ({
+              pgmid: object.pgmid,
+              object: object.type,
+              type: object.type,
+              objName: object.name,
+              name: object.name,
+              devclass: object.devclass,
+              packageName: object.devclass,
+              description: object.description,
+            })),
+          );
+        }
+        if (method === "POST") {
+          let payload: { type?: string; name?: string } = {};
+          try {
+            payload = JSON.parse(bodyText) as { type?: string; name?: string };
+          } catch {
+            return send(400, { detail: "Invalid JSON body" });
+          }
+          const reqType = normalizeObjectTypeForLookup(String(payload.type ?? ""));
+          const reqName = String(payload.name ?? "")
+            .trim()
+            .toUpperCase();
+          const found = objects.find((object) => object.name === reqName);
+          addObjectToTransport(
+            number,
+            found ?? {
+              type: (reqType as MockObjectRecord["type"]) || "CLAS",
+              apiType: reqType === "PROG" ? "REPORT" : "CLASS",
+              name: reqName,
+              devclass: "ZPKG_ORDERS",
+              description: reqName,
+            },
+          );
+          return send(200, { status: "ADDED", trkorr: number, type: reqType, name: reqName });
+        }
       }
 
       const transportHeaderMatch = /^\/api\/ide\/transports\/([^/]+)$/.exec(url.pathname);
@@ -561,10 +731,12 @@ export async function startSapMockServer(
         const q = url.searchParams.get("q") ?? url.searchParams.get("query") ?? "*";
         const typeFilter = (url.searchParams.get("type") ?? "").trim().toUpperCase();
         const max = Number(url.searchParams.get("max") ?? url.searchParams.get("limit") ?? 100);
-        const matched = MOCK_OBJECTS.filter((object) => {
-          if (typeFilter && object.type !== typeFilter) return false;
-          return matchesMask(object.name, q);
-        }).slice(0, Number.isFinite(max) && max > 0 ? max : 100);
+        const matched = objects
+          .filter((object) => {
+            if (typeFilter && object.type !== typeFilter) return false;
+            return matchesMask(object.name, q);
+          })
+          .slice(0, Number.isFinite(max) && max > 0 ? max : 100);
         return send(
           200,
           matched.map((object) => ({
@@ -576,6 +748,32 @@ export async function startSapMockServer(
         );
       }
 
+      // Class part source read (`GET /api/ide/source/CLASS/{name}/part/{part}`)
+      const classPartMatch = /^\/api\/ide\/source\/([^/]+)\/([^/]+)\/part\/([^/]+)$/.exec(
+        url.pathname,
+      );
+      if (method === "GET" && classPartMatch) {
+        const reqType = decodeURIComponent(classPartMatch[1] ?? "").toUpperCase();
+        const reqName = decodeURIComponent(classPartMatch[2] ?? "").toUpperCase();
+        const reqPart = decodeURIComponent(classPartMatch[3] ?? "");
+        const normalized = normalizeObjectTypeForLookup(reqType);
+        const found = objects.find(
+          (object) => object.name === reqName && object.type === normalized,
+        );
+        if (!found) {
+          return send(404, {
+            detail: `Class part ${reqType} ${reqName} ${reqPart} not found`,
+          });
+        }
+        return send(200, {
+          type: found.apiType,
+          name: found.name,
+          part: reqPart,
+          lines: [],
+          etag: etagFor([]),
+        });
+      }
+
       // Class method source read
       const methodSourceMatch = /^\/api\/ide\/source\/([^/]+)\/([^/]+)\/method\/([^/]+)$/.exec(
         url.pathname,
@@ -585,7 +783,7 @@ export async function startSapMockServer(
         const reqName = decodeURIComponent(methodSourceMatch[2] ?? "").toUpperCase();
         const reqMethod = decodeURIComponent(methodSourceMatch[3] ?? "").toUpperCase();
         const normalized = normalizeObjectTypeForLookup(reqType);
-        const found = MOCK_OBJECTS.find(
+        const found = objects.find(
           (object) => object.name === reqName && object.type === normalized && object.lines,
         );
         if (!found || !found.lines) {
@@ -611,7 +809,7 @@ export async function startSapMockServer(
         const reqType = decodeURIComponent(historySourceMatch[1] ?? "").toUpperCase();
         const reqName = decodeURIComponent(historySourceMatch[2] ?? "").toUpperCase();
         const normalized = normalizeObjectTypeForLookup(reqType);
-        const found = MOCK_OBJECTS.find(
+        const found = objects.find(
           (object) => object.name === reqName && object.type === normalized && object.lines,
         );
         if (!found || !found.lines) {
@@ -641,7 +839,7 @@ export async function startSapMockServer(
         const reqType = decodeURIComponent(historyListMatch[1] ?? "").toUpperCase();
         const reqName = decodeURIComponent(historyListMatch[2] ?? "").toUpperCase();
         const normalized = normalizeObjectTypeForLookup(reqType);
-        const found = MOCK_OBJECTS.find(
+        const found = objects.find(
           (object) => object.name === reqName && object.type === normalized,
         );
         if (!found) {
@@ -674,23 +872,140 @@ export async function startSapMockServer(
         });
       }
 
-      // Source read
+      // Syntax check (buffer or repository)
+      const checkMatch = /^\/api\/ide\/check\/([^/]+)\/([^/]+)$/.exec(url.pathname);
+      if (method === "POST" && checkMatch) {
+        let parsed: { lines?: unknown } = {};
+        if (bodyText.trim().length > 0) {
+          try {
+            parsed = JSON.parse(bodyText) as { lines?: unknown };
+          } catch {
+            return send(400, { detail: "Invalid JSON body" });
+          }
+        }
+        const checkedSource = Array.isArray(parsed.lines) ? "BUFFER" : "REPOSITORY";
+        return send(200, {
+          subrc: 0,
+          status: "OK",
+          checkedSource,
+          errors: [],
+          warnings: [],
+        });
+      }
+
+      // Source read & write
       const sourceMatch = /^\/api\/ide\/source\/([^/]+)\/([^/]+)$/.exec(url.pathname);
-      if (method === "GET" && sourceMatch) {
+      if (sourceMatch) {
         const reqType = decodeURIComponent(sourceMatch[1] ?? "").toUpperCase();
         const reqName = decodeURIComponent(sourceMatch[2] ?? "").toUpperCase();
         const normalized = normalizeObjectTypeForLookup(reqType);
-        const found = MOCK_OBJECTS.find(
+        const found = objects.find(
           (object) => object.name === reqName && object.type === normalized && object.lines,
         );
-        if (!found || !found.lines) {
-          return send(404, { detail: `Source ${reqType} ${reqName} not found` });
+        if (method === "GET") {
+          if (!found || !found.lines) {
+            return send(404, { detail: `Source ${reqType} ${reqName} not found` });
+          }
+          return send(200, {
+            type: found.apiType,
+            name: found.name,
+            lines: [...found.lines],
+            etag: etagFor(found.lines),
+          });
+        }
+        if (method === "PUT") {
+          if (!found || !found.lines) {
+            return send(404, { detail: `Source ${reqType} ${reqName} not found` });
+          }
+          let parsed: { lines?: ReadonlyArray<string>; transport?: string } = {};
+          try {
+            parsed = JSON.parse(bodyText) as typeof parsed;
+          } catch {
+            return send(400, { detail: "Invalid JSON body" });
+          }
+          if (!Array.isArray(parsed.lines)) {
+            return send(400, { detail: "Expected lines array in PUT /api/ide/source body" });
+          }
+          const currentEtag = etagFor(found.lines);
+          const ifMatch = String(req.headers["if-match"] ?? "").trim();
+          if (ifMatch && ifMatch !== "*" && ifMatch !== "new" && ifMatch !== currentEtag) {
+            return send(412, {
+              detail: `ETag mismatch for ${found.name}: expected ${ifMatch}, got ${currentEtag}`,
+              etag: currentEtag,
+            });
+          }
+          const nextLines = parsed.lines.map((line) => String(line));
+          const nextEtag = etagFor(nextLines);
+          const requestedTransport =
+            typeof parsed.transport === "string" && parsed.transport.trim().length > 0
+              ? parsed.transport.trim().toUpperCase()
+              : String(req.headers["x-sap-transport"] ?? "")
+                  .trim()
+                  .toUpperCase();
+
+          const finishWrite = () => {
+            const fault = takeMatchingActivationFault(found.name);
+            if (fault) {
+              return send(200, {
+                type: found.apiType,
+                name: found.name,
+                status: "WRITTEN_ACTIVE",
+                etag: nextEtag,
+                activation: {
+                  name: found.name,
+                  status: "ACTIVATION_FAILED",
+                  errors: [{ message: fault.message }],
+                },
+              });
+            }
+            found.lines = nextLines;
+            if (requestedTransport) {
+              addObjectToTransport(requestedTransport, found);
+            }
+            return send(200, {
+              type: found.apiType,
+              name: found.name,
+              status: "WRITTEN_ACTIVE",
+              etag: nextEtag,
+              activation: {
+                name: found.name,
+                status: "ACTIVATED",
+                errors: [],
+              },
+            });
+          };
+
+          const barrier = takeMatchingBarrier(found.name);
+          if (barrier) {
+            barrier.onEntered();
+            barrier.armTimeout();
+            res.once("close", barrier.release);
+            void barrier.gate.then(() => {
+              if (closed || res.writableEnded || res.destroyed) return;
+              finishWrite();
+            });
+            return;
+          }
+          return finishWrite();
+        }
+      }
+
+      // Explicit object activation
+      const activateMatch = /^\/api\/ide\/activate\/([^/]+)\/([^/]+)$/.exec(url.pathname);
+      if (method === "POST" && activateMatch) {
+        const reqName = decodeURIComponent(activateMatch[2] ?? "").toUpperCase();
+        const fault = takeMatchingActivationFault(reqName);
+        if (fault) {
+          return send(200, {
+            name: reqName,
+            status: "ACTIVATION_FAILED",
+            errors: [{ message: fault.message }],
+          });
         }
         return send(200, {
-          type: found.apiType,
-          name: found.name,
-          lines: [...found.lines],
-          etag: etagFor(found.lines),
+          name: reqName,
+          status: "ACTIVATED",
+          errors: [],
         });
       }
 
@@ -789,7 +1104,12 @@ export async function startSapMockServer(
           ],
         };
         if (whereUsedDelayMs > 0) {
-          setTimeout(() => send(200, payload), whereUsedDelayMs);
+          const timer = setTimeout(() => {
+            activeTimers.delete(timer);
+            if (closed || res.writableEnded || res.destroyed) return;
+            send(200, payload);
+          }, whereUsedDelayMs);
+          activeTimers.add(timer);
           return;
         }
         return send(200, payload);
@@ -915,7 +1235,7 @@ export async function startSapMockServer(
         if (tableName === "TADIR") {
           return send(200, {
             name: "TADIR",
-            rows: MOCK_OBJECTS.map((object) => ({
+            rows: objects.map((object) => ({
               PGMID: "R3TR",
               OBJECT: object.type,
               OBJ_NAME: object.name,
@@ -924,15 +1244,98 @@ export async function startSapMockServer(
           });
         }
         if (tableName === "E070") {
-          return send(200, {
-            name: "E070",
-            rows: [...transports.values()].map((item) => ({
+          const where = url.searchParams.get("where") ?? "";
+          const trMatches = [...where.matchAll(/(?:TRKORR|STRKORR)\s*=\s*'([^']+)'/gi)].map((m) =>
+            (m[1] ?? "").trim().toUpperCase(),
+          );
+          const filterSet = new Set(trMatches.filter(Boolean));
+          const allRows: Array<Record<string, string>> = [];
+          for (const item of transports.values()) {
+            const taskNumber = `${item.trkorr.slice(0, -1)}${((Number(item.trkorr.slice(-1)) + 5) % 10).toString()}`;
+            const headerRow = {
               TRKORR: item.trkorr,
               STRKORR: item.strkorr,
               TRFUNCTION: item.trfunction,
               TRSTATUS: item.status,
               AS4USER: item.user,
-            })),
+              TARSYSTEM: "DEV",
+              AS4DATE: "20261216",
+              AS4TIME: "101500",
+            };
+            const taskRow = {
+              TRKORR: taskNumber,
+              STRKORR: item.trkorr,
+              TRFUNCTION: "S",
+              TRSTATUS: item.status,
+              AS4USER: item.user,
+              TARSYSTEM: "",
+              AS4DATE: "20261216",
+              AS4TIME: "101501",
+            };
+            if (filterSet.size === 0 || filterSet.has(item.trkorr)) {
+              allRows.push(headerRow);
+              if (item.trfunction === "K") {
+                allRows.push(taskRow);
+              }
+            }
+          }
+          return send(200, {
+            name: "E070",
+            fields: [
+              "TRKORR",
+              "TRFUNCTION",
+              "TRSTATUS",
+              "TARSYSTEM",
+              "AS4USER",
+              "AS4DATE",
+              "AS4TIME",
+              "STRKORR",
+            ],
+            rows: allRows,
+          });
+        }
+        if (tableName === "E07T") {
+          const where = url.searchParams.get("where") ?? "";
+          const trMatches = [...where.matchAll(/TRKORR\s*=\s*'([^']+)'/gi)].map((m) =>
+            (m[1] ?? "").trim().toUpperCase(),
+          );
+          const filterSet = new Set(trMatches.filter(Boolean));
+          const rows = [...transports.values()]
+            .filter((item) => filterSet.size === 0 || filterSet.has(item.trkorr))
+            .map((item) => ({
+              TRKORR: item.trkorr,
+              LANGU: "E",
+              AS4TEXT: item.text,
+            }));
+          return send(200, {
+            name: "E07T",
+            fields: ["TRKORR", "LANGU", "AS4TEXT"],
+            rows,
+          });
+        }
+        if (tableName === "E071") {
+          const where = url.searchParams.get("where") ?? "";
+          const trMatches = [...where.matchAll(/TRKORR\s*=\s*'([^']+)'/gi)].map((m) =>
+            (m[1] ?? "").trim().toUpperCase(),
+          );
+          const filterSet = new Set(trMatches.filter(Boolean));
+          const rows: Array<Record<string, string>> = [];
+          for (const item of transports.values()) {
+            if (filterSet.size > 0 && !filterSet.has(item.trkorr)) continue;
+            for (const obj of item.objects) {
+              rows.push({
+                TRKORR: item.trkorr,
+                PGMID: obj.pgmid,
+                OBJECT: obj.type,
+                OBJ_NAME: obj.name,
+                LOCKFLAG: "X",
+              });
+            }
+          }
+          return send(200, {
+            name: "E071",
+            fields: ["TRKORR", "PGMID", "OBJECT", "OBJ_NAME", "LOCKFLAG"],
+            rows,
           });
         }
         const table = MOCK_TABLES[tableName];
@@ -972,21 +1375,27 @@ export async function startSapMockServer(
         const response = (parsed.objects ?? []).map((item) => {
           const name = String(item.name ?? "").toUpperCase();
           const type = String(item.type ?? "").toUpperCase();
-          const found = MOCK_OBJECTS.find((object) => object.name === name);
+          const found = objects.find((object) => object.name === name);
+          const matchingTransports = [...transports.values()].filter((tr) =>
+            tr.objects.some((obj) => obj.name === name),
+          );
+          const matchedTransport =
+            matchingTransports.find((tr) => tr.trkorr === primaryTransport) ??
+            matchingTransports[0] ??
+            transports.get(primaryTransport);
+          const entries = (matchedTransport ? [matchedTransport] : []).map((tr) => ({
+            trkorr: tr.trkorr,
+            task: null,
+            owner: tr.user,
+            modifiable: tr.status === "D",
+            part: null,
+          }));
           return {
             type,
             name,
             packageName: found?.devclass ?? "ZPKG_ORDERS",
             supported: true,
-            entries: [
-              {
-                trkorr: primaryTransport,
-                task: null,
-                owner: "DEVUSER",
-                modifiable: true,
-                part: null,
-              },
-            ],
+            entries,
           };
         });
         return send(200, response);
@@ -1011,12 +1420,14 @@ export async function startSapMockServer(
         const pkgName = decodeURIComponent(suffix.split("/")[0] ?? "").toUpperCase();
         return send(200, {
           name: pkgName,
-          objects: MOCK_OBJECTS.filter((object) => object.devclass === pkgName).map((object) => ({
-            type: object.type,
-            name: object.name,
-            devclass: object.devclass,
-            description: object.description,
-          })),
+          objects: objects
+            .filter((object) => object.devclass === pkgName)
+            .map((object) => ({
+              type: object.type,
+              name: object.name,
+              devclass: object.devclass,
+              description: object.description,
+            })),
           limitReached: false,
         });
       }
@@ -1208,6 +1619,26 @@ export async function startSapMockServer(
     secondaryTransport,
     requests,
     unhandledRequests,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    pauseNextWrite,
+    failNextActivationOnce,
+    getObjectLines: (name: string) => {
+      const found = objects.find((object) => object.name === name.trim().toUpperCase());
+      return found?.lines ? [...found.lines] : undefined;
+    },
+    close: () => {
+      closed = true;
+      for (const timer of activeTimers) {
+        clearTimeout(timer);
+      }
+      activeTimers.clear();
+      writeBarriers.length = 0;
+      activationFaults.length = 0;
+      const releases = Array.from(activeReleases);
+      for (const release of releases) {
+        release();
+      }
+      server.closeAllConnections();
+      return new Promise<void>((resolve) => server.close(() => resolve()));
+    },
   };
 }
