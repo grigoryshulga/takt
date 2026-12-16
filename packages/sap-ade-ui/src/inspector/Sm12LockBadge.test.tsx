@@ -110,5 +110,8 @@ describe("Sm12LockBadge", () => {
     expect(html).toContain("Активация заблокирована до снятия блокировки");
     expect(html).not.toContain("100");
     expect(html).not.toMatch(/border-l-[234]|emerald|amber|rose|\bQAS\b/);
+    expect(html).toContain("dropdown-glass");
+    expect(html).not.toContain("shadow-lg");
+    expect(html).not.toContain("animate-spin");
   });
 });

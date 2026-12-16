@@ -14,7 +14,8 @@ import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapInput, SapSearchInput } from "../core/ui/SapInput";
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapSelect } from "../core/ui/SapSelect";
-import { SapSkeleton } from "../core/ui/SapSkeleton";
+import { SapInspectorTabSkeleton } from "../core/ui/SapSkeleton";
+import { useDelayedLoading } from "../core/ui/useDelayedLoading";
 
 const matchLimits = [
   { value: "50", label: "50 совпадений" },
@@ -53,6 +54,7 @@ export interface RepositoryCodeSearchTabProps {
   readonly suggestedPackages: readonly string[];
   readonly defaultPackages?: readonly string[] | undefined;
   readonly readProfileId?: string | null | undefined;
+  readonly openingSourceKey?: string | null | undefined;
   readonly onOpenSourceInEditor: (group: SourceGroup, line?: number | undefined) => void;
 }
 
@@ -106,6 +108,7 @@ export function RepositoryCodeSearchTab({
   suggestedPackages,
   defaultPackages,
   readProfileId,
+  openingSourceKey,
   onOpenSourceInEditor,
 }: RepositoryCodeSearchTabProps) {
   const isReadOnlyOverride = Boolean(readProfileId);
@@ -133,6 +136,7 @@ export function RepositoryCodeSearchTab({
       : emptyResult,
   );
   const [selectedKey, setSelectedKey] = useState("");
+  const showDelayedSkeleton = useDelayedLoading(result.pending);
   const [checkingOut, setCheckingOut] = useState("");
   const [checkout, setCheckout] = useState<{
     readonly objectName: string;
@@ -267,7 +271,7 @@ export function RepositoryCodeSearchTab({
   }
 
   async function checkoutGroup(group: SourceGroup) {
-    if (checkingOut) return;
+    if (checkingOut || controllers.current.has("checkout")) return;
     const controller = new AbortController();
     controllers.current.get("checkout")?.abort();
     controllers.current.set("checkout", controller);
@@ -329,7 +333,9 @@ export function RepositoryCodeSearchTab({
           value={query}
         />
         <SapButton
-          disabled={!query.trim() || packages.length === 0}
+          disabled={!query.trim() || packages.length === 0 || result.pending}
+          pending={result.pending}
+          pendingLabel="Ищем…"
           size="default"
           type="submit"
           variant="default"
@@ -402,15 +408,25 @@ export function RepositoryCodeSearchTab({
         </div>
       ) : null}
 
-      {result.pending ? <SapSkeleton className="h-3 w-40" label="Ищем по исходникам SAP" /> : null}
+      {(result.pending && groups.length === 0) || (showDelayedSkeleton && groups.length > 0) ? (
+        <SapInspectorTabSkeleton count={groups.length > 0 ? 3 : 5} label="Ищем по исходникам SAP" />
+      ) : null}
 
       {result.error ? (
         <SapAlert
           action={
-            <SapButton onClick={() => void find()} size="xs" variant="outline">
+            <SapButton
+              disabled={result.pending}
+              onClick={() => void find()}
+              pending={result.pending}
+              pendingLabel="Повторяем…"
+              size="xs"
+              variant="outline"
+            >
               Повторить
             </SapButton>
           }
+          size="compact"
           title="Поиск по коду не выполнен"
           tone="danger"
         >
@@ -428,6 +444,7 @@ export function RepositoryCodeSearchTab({
               size="icon-sm"
             />
           }
+          size="compact"
           title="Действие не выполнено"
           tone="danger"
         >
@@ -445,6 +462,7 @@ export function RepositoryCodeSearchTab({
               size="icon-sm"
             />
           }
+          size="compact"
           title={
             checkout.outcome.status === "ready"
               ? `Выгрузка в worktree · ${checkout.objectName}`
@@ -513,18 +531,23 @@ export function RepositoryCodeSearchTab({
                             void checkoutGroup(group);
                           }}
                           onDoubleClick={(event) => event.stopPropagation()}
+                          pending={checkingOut === group.key}
+                          pendingLabel="Добавляем…"
                           size="xs"
                           variant="ghost"
                         >
-                          {checkingOut === group.key ? "Добавляем…" : "В worktree"}
+                          В worktree
                         </SapButton>
                       ) : null}
                       <SapButton
+                        disabled={Boolean(openingSourceKey)}
                         onClick={(event) => {
                           event.stopPropagation();
                           onOpenSourceInEditor(group, firstLine);
                         }}
                         onDoubleClick={(event) => event.stopPropagation()}
+                        pending={openingSourceKey === group.key}
+                        pendingLabel="Открываем…"
                         size="xs"
                         variant="outline"
                       >
@@ -540,7 +563,9 @@ export function RepositoryCodeSearchTab({
                         (Number.isSafeInteger(match.line) ? (match.line as number) + 1 : undefined);
                       return (
                         <button
-                          className="flex min-w-0 cursor-pointer items-baseline gap-2 rounded-xs px-1 py-0.5 text-left font-mono text-2xs transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                          aria-busy={openingSourceKey === group.key || undefined}
+                          className="flex min-w-0 cursor-pointer items-baseline gap-2 rounded-xs px-1 py-0.5 text-left font-mono text-2xs transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60"
+                          disabled={Boolean(openingSourceKey)}
                           key={`${group.key}:${String(line ?? "x")}:${String(match.text ?? "").slice(0, 48)}`}
                           onClick={() => onOpenSourceInEditor(group, line)}
                           onDoubleClick={() => onOpenSourceInEditor(group, line)}

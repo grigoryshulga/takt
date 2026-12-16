@@ -91,7 +91,7 @@ export function AtcSummaryCard({
   return (
     <div
       className={cn(
-        "flex min-w-0 flex-col overflow-hidden rounded-xl border border-border/70 bg-card text-card-foreground",
+        "flex min-w-0 flex-col overflow-hidden rounded-[var(--control-radius)] border border-border/70 bg-card text-card-foreground",
         className,
       )}
       data-slot="sap-atc-summary-card"
@@ -209,6 +209,8 @@ export function AtcSummaryCard({
               data-slot="sap-atc-summary-fix-p1"
               disabled={busy}
               onClick={() => onFixP1(actionableFindings)}
+              pending={busy}
+              pendingLabel="Отправка…"
               size="xs"
               variant="default"
             >

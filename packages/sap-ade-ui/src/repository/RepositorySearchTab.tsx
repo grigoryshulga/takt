@@ -52,11 +52,12 @@ import {
 } from "../core/ui/SapObjectActionMenu";
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapPagination } from "../core/ui/SapPagination";
-import { SapSkeleton } from "../core/ui/SapSkeleton";
+import { SapTreeListSkeleton } from "../core/ui/SapSkeleton";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { ChangePackageDialog, type ChangePackageTarget } from "../worktree/ChangePackageDialog";
 import { cn } from "../core/ui/cn";
 import { copyToClipboard } from "../core/ui/fileActions";
+import { useDelayedLoading } from "../core/ui/useDelayedLoading";
 import {
   emptyPackageBrowserState,
   loadPackageChildren,
@@ -716,6 +717,7 @@ function SearchResultRow({
                 onOpenPackage(entry);
               }}
               onDoubleClick={(event) => event.stopPropagation()}
+              pending={pendingAction === `package:${entry.name}`}
               size="icon-sm"
             />
           ) : source ? (
@@ -728,6 +730,7 @@ function SearchResultRow({
                 onOpenSource(entry);
               }}
               onDoubleClick={(event) => event.stopPropagation()}
+              pending={pendingAction === `source:${objectType}:${entry.name}`}
               size="icon-sm"
             />
           ) : structure ? (
@@ -752,6 +755,7 @@ function SearchResultRow({
                 onOpenTable(entry);
               }}
               onDoubleClick={(event) => event.stopPropagation()}
+              pending={pendingAction === `table:${entry.name}`}
               size="icon-sm"
             />
           ) : null}
@@ -966,6 +970,7 @@ export function PackageContentsView({
             icon={RefreshCwIcon}
             label="Обновить содержимое пакета"
             onClick={onRefresh}
+            pending={state.pending}
             size="icon-sm"
           />
         </div>
@@ -1000,10 +1005,18 @@ export function PackageContentsView({
       {state.error ? (
         <SapAlert
           action={
-            <SapButton onClick={onRefresh} size="xs" variant="outline">
+            <SapButton
+              disabled={state.pending}
+              onClick={onRefresh}
+              pending={state.pending}
+              pendingLabel="Повторяем…"
+              size="xs"
+              variant="outline"
+            >
               Повторить
             </SapButton>
           }
+          size="compact"
           title="Не удалось загрузить пакет"
           tone="danger"
         >
@@ -1011,9 +1024,7 @@ export function PackageContentsView({
         </SapAlert>
       ) : null}
 
-      {state.pending ? (
-        <SapSkeleton className="h-3 w-44" label="Загружаем содержимое пакета" />
-      ) : null}
+      {state.pending ? <SapTreeListSkeleton label="Загружаем содержимое пакета" /> : null}
 
       {!state.pending && !state.error && state.entries.length === 0 ? (
         <SapEmptyState compact title="Пакет пуст" />
@@ -1136,6 +1147,7 @@ export function RepositorySearchTab({
         },
   );
   const [offset, setOffset] = useState(() => (shouldUseCache ? (cached?.offset ?? 0) : 0));
+  const showDelayedSearchSkeleton = useDelayedLoading(search.pending);
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
@@ -1177,7 +1189,7 @@ export function RepositorySearchTab({
   };
 
   async function runAction(key: string, task: (signal: AbortSignal) => Promise<void>) {
-    if (pendingAction) return;
+    if (pendingAction || controllers.current.has("action")) return;
     const controller = track("action");
     setPendingAction(key);
     setActionError(null);
@@ -1588,7 +1600,14 @@ export function RepositorySearchTab({
           placeholder="Имя или маска, например cl:zcl_order"
           value={mask}
         />
-        <SapButton disabled={!trimmed} size="default" type="submit" variant="default">
+        <SapButton
+          disabled={!trimmed || search.pending}
+          pending={search.pending}
+          pendingLabel="Ищем…"
+          size="default"
+          type="submit"
+          variant="default"
+        >
           Найти
         </SapButton>
       </form>
@@ -1642,6 +1661,7 @@ export function RepositorySearchTab({
               size="icon-sm"
             />
           }
+          size="compact"
           title="Действие не выполнено"
           tone="danger"
         >
@@ -1659,6 +1679,7 @@ export function RepositorySearchTab({
               size="icon-sm"
             />
           }
+          size="compact"
           title={
             checkoutResult.outcome.status === "ready"
               ? `Выгрузка в worktree · ${checkoutResult.objectName}`
@@ -1723,10 +1744,18 @@ export function RepositorySearchTab({
           {search.error ? (
             <SapAlert
               action={
-                <SapButton onClick={() => void run(search.query)} size="xs" variant="outline">
+                <SapButton
+                  disabled={search.pending}
+                  onClick={() => void run(search.query)}
+                  pending={search.pending}
+                  pendingLabel="Повторяем…"
+                  size="xs"
+                  variant="outline"
+                >
                   Повторить
                 </SapButton>
               }
+              size="compact"
               title="Поиск не выполнен"
               tone="danger"
             >
@@ -1734,7 +1763,10 @@ export function RepositorySearchTab({
             </SapAlert>
           ) : null}
 
-          {search.pending ? <SapSkeleton className="h-3 w-44" label="Ищем объекты SAP" /> : null}
+          {(search.pending && page.length === 0) ||
+          (showDelayedSearchSkeleton && page.length > 0) ? (
+            <SapTreeListSkeleton count={page.length > 0 ? 4 : 6} label="Ищем объекты SAP" />
+          ) : null}
 
           {!search.pending && search.entries.length === 0 && search.query && !search.error ? (
             <SapEmptyState compact title="Нет совпадений" />

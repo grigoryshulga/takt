@@ -167,8 +167,11 @@ export function Sm12LockBadge({
       ? `Заблокировано вами · ${transaction}`
       : "Заблокировано вами";
 
+  const canManualRefresh =
+    Boolean(client) && !isControlled && Boolean(objectType.trim() && objectName.trim());
+
   const handleManualRefresh = () => {
-    if (!client) return;
+    if (!canManualRefresh || loading) return;
     setLoading(true);
     setManualRefreshCount((count) => count + 1);
   };
@@ -200,7 +203,7 @@ export function Sm12LockBadge({
       {open ? (
         <div
           aria-label="Детали блокировки SM12"
-          className="absolute top-full right-0 z-50 mt-1.5 w-[300px] rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-lg"
+          className="dropdown-glass absolute top-full right-0 z-50 mt-1.5 w-[300px] rounded-lg border border-border/80 p-3 text-popover-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]"
           data-lock-ownership={ownership}
           data-slot="sm12-lock-popover"
           role="dialog"
@@ -269,16 +272,18 @@ export function Sm12LockBadge({
                 ? "Активация заблокирована до снятия блокировки"
                 : "Закройте режим редактирования в SAP GUI перед активацией из Takt."}
             </p>
-            {client ? (
+            {canManualRefresh ? (
               <SapButton
                 className="shrink-0"
                 data-slot="sm12-lock-refresh"
                 disabled={loading}
                 onClick={handleManualRefresh}
+                pending={loading}
+                pendingLabel="Проверяем…"
                 size="xs"
                 variant="outline"
               >
-                <RefreshCwIcon aria-hidden className={cn(loading && "animate-spin")} />
+                <RefreshCwIcon aria-hidden />
                 Обновить
               </SapButton>
             ) : null}

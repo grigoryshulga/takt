@@ -2347,7 +2347,7 @@ describe("inspector lane", () => {
       const dumpsText = dumpsHtml.replace(/<[^>]+>/g, " ");
       expect(dumpsHtml).toContain('data-slot="sap-env-switcher"');
       expect(dumpsHtml).toContain('data-slot="sap-dumps-env-status"');
-      expect(dumpsText).toContain("PROD · Ограниченный доступ · отправка в чат вручную");
+      expect(dumpsText).toContain("PRD · Ограниченный доступ · отправка в чат вручную");
       expect(dumpsText).toContain("В чат");
       expect(dumpsText).not.toContain("110");
       expect(dumpsText).not.toContain("220");
@@ -2370,7 +2370,7 @@ describe("inspector lane", () => {
     }
   });
 
-  it("renders SapCardProgressOverlay in AbapUnitPane while pending without layout-shifting skeleton", () => {
+  it("renders SapPhasedProgressBar in AbapUnitPane while pending without layout-shifting skeleton", () => {
     const pendingHtml = renderToStaticMarkup(
       <SapInspectorPane
         client={stubClient()}
@@ -2385,11 +2385,10 @@ describe("inspector lane", () => {
       />,
     );
 
-    expect(pendingHtml).toContain('data-slot="sap-card-progress-overlay"');
-    expect(pendingHtml).toContain("Запуск ABAP Unit...");
+    expect(pendingHtml).toContain('data-slot="sap-unit-progress"');
+    expect(pendingHtml).toContain('data-slot="sap-phased-progress"');
+    expect(pendingHtml).toContain("Выполняются тесты ABAP Unit");
     expect(pendingHtml).toContain("CLAS ZCL_ORDER_PROCESSOR · режим A");
-    expect(pendingHtml).toContain("Выполнение модульных тестов...");
-    expect(pendingHtml).toContain('data-mode="indeterminate"');
     expect(pendingHtml).not.toContain('data-slot="sap-skeleton"');
   });
 
@@ -2899,5 +2898,78 @@ describe("inspector lane", () => {
       frame: effectiveStack[0]!,
     });
     expect(openLocalFile).toHaveBeenCalledWith("src/zcl_demo_service.clas.abap", 42);
+  });
+
+  it("MR-10A: renders proportional skeletons, pending labels, compact alerts, and flat cards across ST22, Inspector, and UnitSummaryCard", () => {
+    const dumpsLoadingHtml = renderToStaticMarkup(
+      <SapDumpsListPane client={stubClient()} nav={stubNav()} workspaceId="ws-dumps-loading" />,
+    );
+    expect(dumpsLoadingHtml).toContain('data-slot="sap-inspector-tab-skeleton"');
+    expect(dumpsLoadingHtml).toContain('aria-busy="true"');
+    expect(dumpsLoadingHtml).toContain("Ищем…");
+    expect(dumpsLoadingHtml).not.toContain("animate-spin");
+    expect(dumpsLoadingHtml).not.toContain("rounded-xl");
+
+    const dumpLoadingHtml = renderToStaticMarkup(
+      <SapDumpPane
+        client={stubClient()}
+        date="20261214"
+        nav={stubNav()}
+        time="150000"
+        user="DEMOUSER"
+        workspaceId="ws-dump-loading"
+      />,
+    );
+    expect(dumpLoadingHtml).toContain('data-slot="sap-inspector-tab-skeleton"');
+    expect(dumpLoadingHtml).not.toContain("animate-spin");
+    expect(dumpLoadingHtml).not.toContain("rounded-xl");
+
+    const fmLoadingHtml = renderToStaticMarkup(
+      <SapInspectorPane
+        client={stubClient()}
+        document={{ viewKind: "fm", objectType: "FUNC", objectName: "Z_DEMO_FM" }}
+        nav={stubNav()}
+        workspaceId="ws-fm-loading"
+      />,
+    );
+    expect(fmLoadingHtml).toContain('data-slot="sap-inspector-tab-skeleton"');
+    expect(fmLoadingHtml).not.toContain("rounded-xl");
+
+    const whereUsedLoadingHtml = renderToStaticMarkup(
+      <SapInspectorPane
+        client={stubClient()}
+        document={{ viewKind: "whereUsed", objectType: "CLAS", objectName: "ZCL_DEMO" }}
+        nav={stubNav()}
+        workspaceId="ws-wu-loading"
+      />,
+    );
+    expect(whereUsedLoadingHtml).toContain('data-slot="sap-inspector-tab-skeleton"');
+    expect(whereUsedLoadingHtml).not.toContain("animate-spin");
+
+    const unitCardHtml = renderToStaticMarkup(
+      <UnitSummaryCard
+        busy
+        objectName="ZCL_DEMO"
+        onFixFailed={() => {}}
+        result={{
+          type: "CLAS",
+          name: "ZCL_DEMO",
+          passed: false,
+          testsFound: true,
+          failureCount: 1,
+          summary: { total: 2, passed: 1, failed: 1, skipped: 0, durationMs: 42 },
+          testClasses: [
+            {
+              name: "LTC_DEMO",
+              methods: [{ name: "test_fail", status: "failed", message: "boom" }],
+            },
+          ],
+        }}
+      />,
+    );
+    expect(unitCardHtml).toContain("rounded-[var(--control-radius)]");
+    expect(unitCardHtml).not.toContain("rounded-xl");
+    expect(unitCardHtml).toContain('aria-busy="true"');
+    expect(unitCardHtml).toContain("Отправка…");
   });
 });

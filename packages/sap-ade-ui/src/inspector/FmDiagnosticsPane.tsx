@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { loadDiffSnapshotPayload, SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import {
@@ -15,7 +15,7 @@ import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
-import { SapSkeleton } from "../core/ui/SapSkeleton";
+import { SapInspectorTabSkeleton } from "../core/ui/SapSkeleton";
 
 const statToneClass: Readonly<Record<FmDiagnosticsStat["tone"], string>> = {
   ok: "text-success-foreground",
@@ -208,9 +208,20 @@ function FmDiagnosticsBody({
   const [confirmRevert, setConfirmRevert] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [actionPending, setActionPending] = useState(false);
+  const actionPendingRef = useRef(false);
+  const mountedRef = useRef(true);
   const [actionError, setActionError] = useState("");
   const [stale, setStale] = useState(false);
   const [uncertain, setUncertain] = useState(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount lifetime so long-running SE37 actions do not update state after unmount
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      actionPendingRef.current = false;
+    };
+  }, []);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads SE37 buffer diagnostics for the inspected function module from the RPC service
   useEffect(() => {
@@ -249,7 +260,7 @@ function FmDiagnosticsBody({
   };
 
   const prepare = async (kind: "revert" | "delete") => {
-    if (actionPending) return;
+    if (actionPendingRef.current) return;
     const etag = kind === "revert" ? gating.revertEtag : gating.deleteEtag;
     if (!etag) return;
     const viewId = document.viewId;
@@ -258,6 +269,7 @@ function FmDiagnosticsBody({
       setActionError("Представление SE37 устарело. Откройте его заново из панели SAP.");
       return;
     }
+    actionPendingRef.current = true;
     setActionPending(true);
     setActionError("");
     try {
@@ -291,10 +303,12 @@ function FmDiagnosticsBody({
           }).catch(() => null);
           return isCurrent() ? payload : null;
         });
+      if (!mountedRef.current) return;
       if (prepared) nav.openDiff(prepared);
       setStale(false);
       setUncertain(false);
     } catch (cause) {
+      if (!mountedRef.current) return;
       const risk = classifyFmActionError(cause);
       if (risk === "uncertain") {
         setUncertain(true);
@@ -312,24 +326,35 @@ function FmDiagnosticsBody({
         );
       }
     } finally {
-      setConfirmRevert(false);
-      setConfirmDelete(false);
-      setActionPending(false);
+      actionPendingRef.current = false;
+      if (mountedRef.current) {
+        setConfirmRevert(false);
+        setConfirmDelete(false);
+        setActionPending(false);
+      }
     }
   };
 
   if (pending) {
-    return <SapSkeleton className="h-3 w-48" label="Читаем диагностику SE37" />;
+    return <SapInspectorTabSkeleton label="Читаем диагностику SE37" />;
   }
 
   if (error) {
     return (
       <SapAlert
         action={
-          <SapButton onClick={refresh} size="xs" variant="outline">
+          <SapButton
+            disabled={pending}
+            onClick={refresh}
+            pending={pending}
+            pendingLabel="Обновляем…"
+            size="xs"
+            variant="outline"
+          >
             Обновить диагностику
           </SapButton>
         }
+        size="compact"
         title="Диагностика недоступна"
         tone="danger"
       >
@@ -360,7 +385,14 @@ function FmDiagnosticsBody({
 
       <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
         {stale || uncertain ? (
-          <SapButton onClick={refresh} size="xs" variant="outline">
+          <SapButton
+            disabled={pending}
+            onClick={refresh}
+            pending={pending}
+            pendingLabel="Обновляем…"
+            size="xs"
+            variant="outline"
+          >
             Обновить диагностику
           </SapButton>
         ) : null}
@@ -368,6 +400,8 @@ function FmDiagnosticsBody({
           <SapButton
             disabled={actionPending}
             onClick={() => setConfirmRevert(true)}
+            pending={actionPending && confirmRevert}
+            pendingLabel="Подготовка…"
             size="xs"
             variant="destructive-outline"
           >
@@ -378,6 +412,8 @@ function FmDiagnosticsBody({
           <SapButton
             disabled={actionPending}
             onClick={() => setConfirmDelete(true)}
+            pending={actionPending && confirmDelete}
+            pendingLabel="Подготовка…"
             size="xs"
             variant="destructive-outline"
           >
@@ -387,13 +423,13 @@ function FmDiagnosticsBody({
       </div>
 
       {uncertain ? (
-        <SapAlert title="Итог операции неизвестен" tone="warning">
+        <SapAlert size="compact" title="Итог операции неизвестен" tone="warning">
           {uncertainMessage}
         </SapAlert>
       ) : null}
 
       {actionError && !uncertain ? (
-        <SapAlert title="Изменение не подготовлено" tone="danger">
+        <SapAlert size="compact" title="Изменение не подготовлено" tone="danger">
           {actionError}
         </SapAlert>
       ) : null}
@@ -408,13 +444,18 @@ function FmDiagnosticsBody({
         ) : null}
 
         {diagnostics.active?.inactive === true ? (
-          <SapAlert className="mb-2" title="В SAP лежит черновик" tone="warning">
+          <SapAlert className="mb-2" size="compact" title="В SAP лежит черновик" tone="warning">
             Активная версия отличается от неактивного черновика. Сброс откроет Diff SAP.
           </SapAlert>
         ) : null}
 
         {diagnostics.inactive?.unavailable === true ? (
-          <SapAlert className="mb-2" title="Неактивная версия недоступна" tone="warning">
+          <SapAlert
+            className="mb-2"
+            size="compact"
+            title="Неактивная версия недоступна"
+            tone="warning"
+          >
             Сервер не смог прочитать неактивный черновик функционального модуля.
           </SapAlert>
         ) : null}

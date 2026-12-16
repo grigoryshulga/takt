@@ -2,6 +2,7 @@ import {
   ArrowUpRightIcon,
   ChevronDownIcon,
   ChevronUpIcon,
+  LoaderCircleIcon,
   PlayIcon,
   ShieldCheckIcon,
   SparklesIcon,
@@ -23,10 +24,10 @@ import { useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
-import { SapCardProgressOverlay } from "../core/ui/SapCardProgressOverlay";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
+import { SapPhasedProgressBar } from "../core/ui/SapPhasedProgressBar";
 import { SapSelect } from "../core/ui/SapSelect";
-import { cn } from "../core/ui/cn";
+import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 import {
   buildAtcFixActionEvent,
   extractAtcCheckId,
@@ -144,9 +145,15 @@ export function AtcChecksPane({
   const checkAbortRef = useRef<AbortController | null>(null);
   const openAbortRef = useRef<AbortController | null>(null);
   const autoRanRef = useRef(Boolean(initialResult));
+  const runningRef = useRef(false);
+  const fixingRef = useRef(false);
+  const openingRef = useRef(false);
+  const mountedRef = useRef(true);
 
   const runCheck = useCallback(
     async (variantOverride?: string) => {
+      if (runningRef.current) return;
+      runningRef.current = true;
       checkAbortRef.current?.abort();
       const controller = new AbortController();
       checkAbortRef.current = controller;
@@ -177,6 +184,7 @@ export function AtcChecksPane({
         if (controller.signal.aborted) return;
         setErrorState(formatAtcErrorMessage(cause));
       } finally {
+        runningRef.current = false;
         if (!controller.signal.aborted) setRunning(false);
       }
     },
@@ -254,23 +262,28 @@ export function AtcChecksPane({
     workspaceId,
   ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight ATC RPCs on unmount
-  useEffect(
-    () => () => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight ATC RPCs and resets lock refs on unmount
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       variantsAbortRef.current?.abort();
       checkAbortRef.current?.abort();
       openAbortRef.current?.abort();
-    },
-    [],
-  );
+      runningRef.current = false;
+      fixingRef.current = false;
+      openingRef.current = false;
+    };
+  }, []);
 
   const openFindingSource = useCallback(
     async (finding: SapAtcFinding, rowKey: string) => {
       const targetName = finding.objectName.trim().toUpperCase();
       const targetType = finding.objectType.trim().toUpperCase() || "CLAS";
       const line = finding.line > 0 ? finding.line : undefined;
-      if (!targetName) return;
+      if (!targetName || openingRef.current) return;
 
+      openingRef.current = true;
       openAbortRef.current?.abort();
       const controller = new AbortController();
       openAbortRef.current = controller;
@@ -323,6 +336,7 @@ export function AtcChecksPane({
 
         nav.openObjectDefinition({ type: targetType, name: targetName });
       } finally {
+        openingRef.current = false;
         if (!controller.signal.aborted) setOpeningKey("");
       }
     },
@@ -331,7 +345,8 @@ export function AtcChecksPane({
 
   const dispatchFix = useCallback(
     async (findingsToFix: readonly SapAtcFinding[], key: string) => {
-      if (findingsToFix.length === 0) return;
+      if (findingsToFix.length === 0 || fixingRef.current) return;
+      fixingRef.current = true;
       setFixingKey(key);
       try {
         const environment = normalizeSapLandscapeEnv(result?.env, profile);
@@ -346,7 +361,7 @@ export function AtcChecksPane({
           event,
           useSapStore.getState().agentDeliveryMode,
         );
-        if (outcome.status === "sent") {
+        if (mountedRef.current && outcome.status === "sent") {
           nav.notify?.({
             title: "Замечания ATC переданы агенту",
             body: `Отправлено замечаний: ${findingsToFix.length}`,
@@ -354,7 +369,8 @@ export function AtcChecksPane({
           });
         }
       } finally {
-        setFixingKey("");
+        fixingRef.current = false;
+        if (mountedRef.current) setFixingKey("");
       }
     },
     [nav, profile, result, scope, selectedVariant],
@@ -406,12 +422,13 @@ export function AtcChecksPane({
       data-slot="sap-atc-checks-pane"
     >
       <div
-        className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-border/60 border-b px-3.5 py-2.5"
+        className={cn(SAP_SURFACE_SUBHEADER_CLASS, "justify-between gap-2 overflow-hidden")}
         data-slot="sap-atc-header"
+        data-surface-subheader
       >
-        <div className="flex min-w-0 items-center gap-2">
-          <ShieldCheckIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-          <h2 className="truncate font-semibold text-foreground text-sm">ATC проверки</h2>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <ShieldCheckIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+          <h2 className="truncate font-semibold text-foreground text-xs">ATC проверки</h2>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
@@ -428,12 +445,13 @@ export function AtcChecksPane({
           <SapButton
             data-slot="sap-atc-run-button"
             disabled={running}
-            loading={running}
             onClick={() => void runCheck()}
+            pending={running}
+            pendingLabel="Проверяем…"
             size="compact"
             variant="default"
           >
-            {!running ? <PlayIcon aria-hidden className="size-3.5" /> : null}
+            <PlayIcon aria-hidden className="size-3.5" />
             <span>Запустить</span>
           </SapButton>
         </div>
@@ -509,14 +527,26 @@ export function AtcChecksPane({
         </div>
       </div>
 
-      <div className="relative min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
+      {running ? (
         <div
-          className={cn(
-            "min-h-full",
-            !result && running && "min-h-[200px]",
-            running && "pointer-events-none select-none opacity-45",
-          )}
+          className="shrink-0 border-border/60 border-b bg-background px-3.5 py-2.5"
+          data-slot="sap-atc-progress"
         >
+          <SapPhasedProgressBar
+            label={`Проверка ATC (${selectedVariant || "DEFAULT"})…`}
+            pct={35}
+            phase="checking_atc"
+            rightLabel={targetLabel}
+            state="running"
+            steps={[]}
+            tone="info"
+            variant="detail"
+          />
+        </div>
+      ) : null}
+
+      <div className="relative min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
+        <div className={cn("min-h-full", running && "pointer-events-none select-none opacity-60")}>
           {errorState ? (
             <div className="p-3.5">
               <SapAlert
@@ -524,26 +554,29 @@ export function AtcChecksPane({
                   <SapButton
                     disabled={running}
                     onClick={() => void runCheck()}
+                    pending={running}
+                    pendingLabel="Проверяем…"
                     size="xs"
                     variant="outline"
                   >
                     Повторить
                   </SapButton>
                 }
+                size="compact"
                 title={errorState.title}
                 tone={errorState.unavailable ? "warning" : "danger"}
               >
                 {errorState.message}
               </SapAlert>
             </div>
-          ) : !result && running ? (
-            <div aria-hidden className="min-h-[200px]" />
-          ) : !result ? (
+          ) : !result && running ? null : !result ? (
             <SapEmptyState
               action={
                 <SapButton
                   disabled={running}
                   onClick={() => void runCheck()}
+                  pending={running}
+                  pendingLabel="Проверяем…"
                   size="sm"
                   variant="default"
                 >
@@ -606,17 +639,25 @@ export function AtcChecksPane({
                           {finding.priority}
                         </SapBadge>
                         <button
-                          className="group/loc inline-flex min-w-0 cursor-pointer items-center gap-1 truncate font-mono font-medium text-foreground text-xs outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                          aria-busy={openingKey === rowKey || undefined}
+                          className="group/loc inline-flex min-w-0 cursor-pointer items-center gap-1 truncate font-mono font-medium text-foreground text-xs outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60"
                           data-slot="sap-atc-finding-location"
-                          disabled={openingKey === rowKey}
+                          disabled={openingKey !== ""}
                           onClick={() => void openFindingSource(finding, rowKey)}
                           type="button"
                         >
                           <span className="truncate">{location}</span>
-                          <ArrowUpRightIcon
-                            aria-hidden
-                            className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/loc:opacity-100"
-                          />
+                          {openingKey === rowKey ? (
+                            <LoaderCircleIcon
+                              aria-hidden
+                              className="size-3 shrink-0 text-muted-foreground sap-spinner"
+                            />
+                          ) : (
+                            <ArrowUpRightIcon
+                              aria-hidden
+                              className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/loc:opacity-100"
+                            />
+                          )}
                         </button>
                       </div>
 
@@ -625,8 +666,9 @@ export function AtcChecksPane({
                           <SapButton
                             data-slot="sap-atc-fix-with-agent"
                             disabled={fixingKey !== ""}
-                            loading={fixingKey === "bulk"}
                             onClick={() => void dispatchFix(bulkFixFindings, "bulk")}
+                            pending={fixingKey === "bulk"}
+                            pendingLabel="Отправка…"
                             size="xs"
                             variant="outline"
                           >
@@ -637,8 +679,9 @@ export function AtcChecksPane({
                           <SapButton
                             data-slot="sap-atc-fix-single"
                             disabled={fixingKey !== ""}
-                            loading={fixingKey === rowKey}
                             onClick={() => void dispatchFix([finding], rowKey)}
+                            pending={fixingKey === rowKey}
+                            pendingLabel="Отправка…"
                             size="xs"
                             variant="ghost-muted"
                           >
@@ -647,8 +690,10 @@ export function AtcChecksPane({
                         ) : (
                           <SapButton
                             data-slot="sap-atc-open-code"
-                            disabled={openingKey === rowKey}
+                            disabled={openingKey !== ""}
                             onClick={() => void openFindingSource(finding, rowKey)}
+                            pending={openingKey === rowKey}
+                            pendingLabel="Открываем…"
                             size="xs"
                             variant="ghost-muted"
                           >
@@ -682,13 +727,6 @@ export function AtcChecksPane({
             </ul>
           )}
         </div>
-        {running ? (
-          <SapCardProgressOverlay
-            status="Проверка синтаксиса и правил..."
-            subtitle={`Проверка синтаксиса и правил · ${targetLabel}`}
-            title={`Запуск ATC (${selectedVariant || "DEFAULT"})...`}
-          />
-        ) : null}
       </div>
 
       {result && filteredFindings.length > 0 ? (

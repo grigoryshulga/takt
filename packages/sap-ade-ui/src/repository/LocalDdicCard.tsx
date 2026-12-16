@@ -173,7 +173,7 @@ export function LocalDdicCard({
 
   if (!parsed.ok) {
     return (
-      <SapAlert title="Не удалось разобрать локальный DDIC XML" tone="danger">
+      <SapAlert size="compact" title="Не удалось разобрать локальный DDIC XML" tone="danger">
         {parsed.error}
       </SapAlert>
     );
@@ -227,7 +227,7 @@ export function LocalDdicCard({
               <span aria-hidden className="h-4 w-px shrink-0 bg-border/70" />
             </>
           ) : null}
-          <SapBadge className="font-mono uppercase" size="sm" variant="outline">
+          <SapBadge className="font-mono" size="sm" variant="outline">
             {obj.kind}
           </SapBadge>
           <span className="min-w-0 truncate font-mono font-semibold text-foreground text-xs">
@@ -612,7 +612,7 @@ function NestedLocalDdicPreview({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <CornerDownRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-          <SapBadge className="font-mono uppercase" size="sm" variant="outline">
+          <SapBadge className="font-mono" size="sm" variant="outline">
             {obj.kind}
           </SapBadge>
           <span className="font-mono font-semibold text-foreground text-xs">{name}</span>

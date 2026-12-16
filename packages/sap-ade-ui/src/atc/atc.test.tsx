@@ -644,4 +644,41 @@ describe("AtcChecksPane, AtcSummaryCard, SapViewSurfacePane, and BatchApprovalCa
     );
     expect(thresholdOnlyHtml).toContain("Исправить P1–P2 (5)");
   });
+
+  it("MR-10A: renders AtcChecksPane with unified subheader, pending labels, and flat AtcSummaryCard without rounded-xl", () => {
+    const paneHtml = renderToStaticMarkup(
+      <AtcChecksPane
+        autoRun={false}
+        client={stubClient()}
+        initialResult={SAMPLE_RESULT}
+        initialVariant="Z_TAKT_STRICT"
+        nav={stubNav()}
+        profile={DEV_PROFILE}
+        scopeKind="transport"
+        trkorr="E01K900142"
+        workspaceId="ws-atc-flat"
+      />,
+    );
+    expect(paneHtml).toContain("data-surface-subheader");
+    expect(paneHtml).toContain("Проверяем…");
+    expect(paneHtml).toContain("Отправка…");
+    expect(paneHtml).not.toContain("rounded-xl");
+    expect(paneHtml).not.toMatch(
+      /border-l-[234]|(?:emerald|amber|rose|green|red|yellow)-\d{2,3}|\bQAS\b/,
+    );
+
+    const cardHtml = renderToStaticMarkup(
+      <AtcSummaryCard
+        busy
+        onFixP1={noop}
+        onOpenAll={noop}
+        profile={DEV_PROFILE}
+        result={SAMPLE_RESULT}
+      />,
+    );
+    expect(cardHtml).toContain("rounded-[var(--control-radius)]");
+    expect(cardHtml).not.toContain("rounded-xl");
+    expect(cardHtml).toContain('aria-busy="true"');
+    expect(cardHtml).toContain("Отправка…");
+  });
 });

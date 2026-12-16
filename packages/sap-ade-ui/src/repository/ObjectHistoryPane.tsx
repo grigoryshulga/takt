@@ -6,6 +6,7 @@ import {
   DownloadIcon,
   ExternalLinkIcon,
   HistoryIcon,
+  LoaderCircleIcon,
   RefreshCwIcon,
   UnfoldVerticalIcon,
   WrapTextIcon,
@@ -26,7 +27,7 @@ import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
-import { SapSkeleton } from "../core/ui/SapSkeleton";
+import { SapDiffSkeleton, SapInspectorTabSkeleton } from "../core/ui/SapSkeleton";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
@@ -363,12 +364,12 @@ export function ObjectHistoryHeader({
           ) : null}
           {onRefresh ? (
             <SapIconButton
-              className={loading ? "[&_svg]:animate-spin" : undefined}
               disabled={loading}
               icon={RefreshCwIcon}
               label="Обновить историю"
               onClick={onRefresh}
-              size="icon-sm"
+              pending={loading}
+              size="icon-xs"
             />
           ) : null}
         </div>
@@ -832,7 +833,7 @@ function ObjectHistoryWorkspace({
                 size="icon-sm"
               />
             }
-            className="px-2.5 py-1.5 text-xs"
+            size="compact"
             tone={exportNotice.tone}
           >
             <span className="break-all font-mono text-2xs">{exportNotice.message}</span>
@@ -841,20 +842,23 @@ function ObjectHistoryWorkspace({
       ) : null}
 
       {listLoading ? (
-        <div className="flex flex-col gap-2.5 p-3">
-          <SapSkeleton className="h-10 w-full" label="Читаем историю версий SAP" shape="card" />
-          <SapSkeleton className="h-14 w-full" shape="card" />
-          <SapSkeleton className="h-14 w-full" shape="card" />
-          <SapSkeleton className="h-14 w-full" shape="card" />
-        </div>
+        <SapInspectorTabSkeleton label="Читаем историю версий SAP" />
       ) : listError ? (
         <div className="p-3">
           <SapAlert
             action={
-              <SapButton onClick={onReload} size="xs" variant="outline">
+              <SapButton
+                disabled={listLoading}
+                onClick={onReload}
+                pending={listLoading}
+                pendingLabel="Повторяем…"
+                size="xs"
+                variant="outline"
+              >
                 Повторить
               </SapButton>
             }
+            size="compact"
             title="Не удалось загрузить историю"
             tone="danger"
           >
@@ -1018,9 +1022,10 @@ function ObjectHistoryWorkspace({
                     <div className="flex shrink-0 items-center gap-1">
                       <SapTooltip label="Выгрузить версию">
                         <button
+                          aria-busy={isExporting || undefined}
                           aria-label={`Выгрузить версию ${version.trkorr || version.at}`}
                           className={cn(
-                            "inline-flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground transition-opacity hover:bg-background/80 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring",
+                            "inline-flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground transition-opacity hover:bg-background/80 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                             isExporting ? "opacity-100" : "opacity-0 group-hover:opacity-100",
                           )}
                           disabled={exportingAt !== null}
@@ -1030,10 +1035,11 @@ function ObjectHistoryWorkspace({
                           }}
                           type="button"
                         >
-                          <DownloadIcon
-                            aria-hidden
-                            className={cn("size-3", isExporting && "animate-pulse")}
-                          />
+                          {isExporting ? (
+                            <LoaderCircleIcon aria-hidden className="size-3 sap-spinner" />
+                          ) : (
+                            <DownloadIcon aria-hidden className="size-3" />
+                          )}
                         </button>
                       </SapTooltip>
 
@@ -1107,8 +1113,9 @@ function ObjectHistoryWorkspace({
             <div className="mt-2 px-1 pb-1">
               <SapButton
                 className="w-full"
-                loading={loadingMore}
                 onClick={handleLoadMore}
+                pending={loadingMore}
+                pendingLabel="Загружаем…"
                 size="xs"
                 variant="outline"
               >
@@ -1206,8 +1213,12 @@ function ObjectHistoryWorkspace({
                   !diffError &&
                   (diffTotals.added > 0 || diffTotals.deleted > 0) ? (
                     <span className="ml-1 inline-flex shrink-0 items-center gap-1 font-mono text-2xs tabular-nums">
-                      <span className="text-success-foreground">+{diffTotals.added}</span>
-                      <span className="text-error-foreground">-{diffTotals.deleted}</span>
+                      <span className="text-[var(--color-diff-addition-foreground)]">
+                        +{diffTotals.added}
+                      </span>
+                      <span className="text-[var(--color-diff-deletion-foreground)]">
+                        -{diffTotals.deleted}
+                      </span>
                     </span>
                   ) : null}
                 </>
@@ -1300,27 +1311,25 @@ function ObjectHistoryWorkspace({
           {/* Diff content */}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             {diffLoading ? (
-              <div className="flex flex-col gap-2.5 p-4">
-                <SapSkeleton
-                  className="h-5 w-64"
-                  label="Сравниваем выбранные версии SAP"
-                  shape="block"
-                />
-                <SapSkeleton className="h-28 w-full" shape="card" />
-                <SapSkeleton className="h-28 w-full" shape="card" />
+              <div className="p-4">
+                <SapDiffSkeleton label="Сравниваем выбранные версии SAP" />
               </div>
             ) : diffError ? (
               <div className="p-4">
                 <SapAlert
                   action={
                     <SapButton
+                      disabled={diffLoading}
                       onClick={() => setCompareNonce((value) => value + 1)}
+                      pending={diffLoading}
+                      pendingLabel="Повторяем…"
                       size="xs"
                       variant="outline"
                     >
                       Повторить
                     </SapButton>
                   }
+                  size="compact"
                   title="Не удалось сравнить версии"
                   tone="danger"
                 >
@@ -1329,7 +1338,7 @@ function ObjectHistoryWorkspace({
               </div>
             ) : parsedState?.error ? (
               <div className="p-4">
-                <SapAlert title="Снимок сравнения недоступен" tone="danger">
+                <SapAlert size="compact" title="Снимок сравнения недоступен" tone="danger">
                   {parsedState.error}
                 </SapAlert>
               </div>
