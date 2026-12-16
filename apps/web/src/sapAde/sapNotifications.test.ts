@@ -1,7 +1,7 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- Isolates SAP notification presenter and WS Zero Human Proxying without booting host toast/settings/audio subsystems.
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { useSapStore } from "@sap-ade/ui";
+import { useSapBugReportStore, useSapStore } from "@sap-ade/ui";
 import type { AnyRouter } from "@tanstack/react-router";
 import type { AtomRegistry } from "effect/reactivity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -712,6 +712,245 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
 
       stop2();
       stop1();
+    } finally {
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        value: originalStorage,
+      });
+    }
+  });
+
+  it("handles sap.bugReport.pending/submitted/updated: updates store, dispatches agentSignal without dupes, and shows auto-mode floating toast with issue link and Settings action", async () => {
+    resetSapBindingsStoreForTests();
+    resetSapAgentDeduplicator();
+    useSapBugReportStore.setState({ byEnvironmentId: {} });
+    toastAddMock.mockClear();
+    toastCloseMock.mockClear();
+    getSettingsMock.mockReturnValue({
+      notificationMode: "desktop-sound",
+      inAppNotificationsEnabled: true,
+    });
+
+    const envId = EnvironmentId.make("env-bug-report");
+    const targetThreadId = ThreadId.make("thread-bug-1");
+    const otherThreadId = ThreadId.make("thread-other");
+    const bugNavigateMock = vi.fn(async () => {});
+    const bugRouter = {
+      state: {
+        matches: [{ params: { environmentId: envId, threadId: otherThreadId } }],
+      },
+      navigate: bugNavigateMock,
+    } as unknown as AnyRouter;
+
+    Object.defineProperty(globalThis, "document", {
+      value: { visibilityState: "visible", hasFocus: () => true },
+      configurable: true,
+    });
+    const openSpy = vi.fn();
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        open: openSpy,
+        focus: vi.fn(),
+      },
+      configurable: true,
+    });
+
+    const memoryStorage = new Map<string, string>();
+    const originalStorage = globalThis.localStorage;
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) => memoryStorage.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          memoryStorage.set(key, String(value));
+        },
+        removeItem: (key: string) => {
+          memoryStorage.delete(key);
+        },
+        key: (index: number) => [...memoryStorage.keys()][index] ?? null,
+        get length() {
+          return memoryStorage.size;
+        },
+      },
+    });
+
+    try {
+      const wsInstances: FakeBindingsWs[] = [];
+      setSapBindingsStoreDepsForTests({
+        fetch: async () =>
+          new Response(JSON.stringify({ ok: true, data: {} }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        createWebSocket: (url) => {
+          const ws = new FakeBindingsWs(url);
+          wsInstances.push(ws);
+          return ws;
+        },
+      });
+
+      const sendTurn = vi.fn(async (_args: unknown) => ({ _tag: "Success" as const }));
+      const fetchBugReports = vi.fn(async () => ({
+        reports: [],
+        pendingCount: 0,
+        config: {
+          mode: "auto" as const,
+          gitlabHost: "gitlab.example.com",
+          gitlabProject: "team/takt",
+        },
+      }));
+
+      const registry = {
+        get: vi.fn((atom: unknown) => {
+          if (atom === environmentSummaries.environmentIdsAtom) return [envId];
+          return [
+            {
+              id: targetThreadId,
+              worktreePath: "/worktrees/bug-wt",
+              archivedAt: null,
+              status: "idle",
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+            },
+          ];
+        }),
+        subscribe: vi.fn(() => () => {}),
+      } as unknown as AtomRegistry.AtomRegistry;
+
+      const adapter = {
+        readConnection: () => ({
+          environmentId: envId,
+          httpBaseUrl: "http://127.0.0.1:3773",
+        }),
+        isEnabled: () => true,
+        subscribeEnabled: () => () => {},
+        sendTurn,
+        fetchBugReports,
+      };
+
+      const stop = startSapNotificationsWithAdapter(registry, bugRouter, adapter);
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+
+      expect(fetchBugReports).toHaveBeenCalledTimes(1);
+      expect(useSapBugReportStore.getState().byEnvironmentId[envId]?.config).toEqual({
+        mode: "auto",
+        gitlabHost: "gitlab.example.com",
+        gitlabProject: "team/takt",
+      });
+
+      const ws = wsInstances[0]!;
+      // 1. Auto-mode submitted event -> store + floating toast with issue link & Settings button
+      ws.emit({
+        type: "event",
+        topic: "sap.bugReport.submitted",
+        payload: {
+          reportId: "rep-auto-74",
+          status: "submitted",
+          mode: "auto",
+          threadId: targetThreadId,
+          workspaceId: "ws-bug",
+          title: "Таймаут активации класса",
+          component: "sidecar",
+          severity: "high",
+          issueIid: 74,
+          issueUrl: "https://gitlab.example.com/team/takt/-/issues/74",
+          metadata: {
+            taktVersion: "1.2.6",
+            sidecarVersion: "1.2.6",
+            os: "Linux x86_64",
+            environment: "DEV",
+          },
+        },
+        timestamp: 300,
+      });
+
+      expect(
+        useSapBugReportStore.getState().byEnvironmentId[envId]?.reportsById["rep-auto-74"]?.status,
+      ).toBe("submitted");
+      expect(toastAddMock).toHaveBeenCalledTimes(1);
+      const autoToast = toastAddMock.mock.calls[0]?.[0] as unknown as {
+        type: string;
+        title: string;
+        description: string;
+        actionProps: { children: string; onClick: () => void };
+        data: {
+          actionLayout: string;
+          secondaryActionProps: { children: string; onClick: () => void };
+        };
+      };
+      expect(autoToast.type).toBe("success");
+      expect(autoToast.title).toBe("Отчёт об ошибке отправлен автоматически");
+      expect(autoToast.description).toBe("Локальный шлюз, Таймаут активации класса");
+      expect(autoToast.data.secondaryActionProps.children).toBe("takt #74 ↗");
+      expect(autoToast.data.actionLayout).toBe("stacked-end");
+      expect(autoToast.actionProps.children).toBe("Настройки");
+
+      autoToast.data.secondaryActionProps.onClick();
+      expect(openSpy).toHaveBeenCalledWith(
+        "https://gitlab.example.com/team/takt/-/issues/74",
+        "_blank",
+        "noopener,noreferrer",
+      );
+      autoToast.actionProps.onClick();
+      expect(bugNavigateMock).toHaveBeenCalledWith({ to: "/settings/sap" });
+
+      // 2. Updated event with agentSignal -> Zero Human Proxying without duplicate delivery
+      const updatedPayload = {
+        reportId: "rep-consent-75",
+        status: "submitted",
+        mode: "consent",
+        threadId: targetThreadId,
+        workspaceId: "ws-bug",
+        title: "Ошибка preflight",
+        issueIid: 75,
+        issueUrl: "https://gitlab.example.com/team/takt/-/issues/75",
+        agentSignal: "Разработчик подтвердил и отправил отчёт #75.",
+        metadata: { taktVersion: "1.2.6", sidecarVersion: "1.2.6", os: "Linux x86_64" },
+      };
+      ws.emit({
+        type: "event",
+        topic: "sap.bugReport.updated",
+        payload: updatedPayload,
+        timestamp: 301,
+      });
+      ws.emit({
+        type: "event",
+        topic: "sap.bugReport.updated",
+        payload: updatedPayload,
+        timestamp: 302,
+      });
+
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      expect(sendTurn).toHaveBeenCalledTimes(1);
+      const sent = sendTurn.mock.calls[0]?.[0] as
+        | { input: { message: { text: string } } }
+        | undefined;
+      expect(sent?.input.message.text).toBe("Разработчик подтвердил и отправил отчёт #75.");
+
+      // 3. Pending event in consent mode while viewing another thread -> notification toast
+      toastAddMock.mockClear();
+      ws.emit({
+        type: "event",
+        topic: "sap.bugReport.pending",
+        payload: {
+          reportId: "rep-consent-76",
+          status: "pending_consent",
+          mode: "consent",
+          threadId: targetThreadId,
+          workspaceId: "ws-bug",
+          title: "Сбой публикации батча",
+          component: "publish",
+          severity: "high",
+          metadata: { taktVersion: "1.2.6", sidecarVersion: "1.2.6", os: "Linux x86_64" },
+        },
+        timestamp: 303,
+      });
+      expect(useSapBugReportStore.getState().byEnvironmentId[envId]?.pendingCount).toBe(1);
+      expect(toastAddMock).toHaveBeenCalledTimes(1);
+
+      stop();
     } finally {
       Object.defineProperty(globalThis, "localStorage", {
         configurable: true,

@@ -14,15 +14,15 @@ import {
 } from "./rpcPolicy.ts";
 
 describe("SAP ADE RPC policy", () => {
-  it("covers exactly the 141 seam RPCs", () => {
-    expect(SAP_ADE_RPC_METHODS).toHaveLength(141);
-    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(141);
+  it("covers exactly the 147 seam RPCs", () => {
+    expect(SAP_ADE_RPC_METHODS).toHaveLength(147);
+    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(147);
   });
 
   it("splits the allowlist from the mutations with no overlap", () => {
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(61);
-    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(80);
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(141);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(64);
+    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(83);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(147);
     for (const method of SAP_ADE_READ_ONLY_RPC_METHODS) {
       expect(SAP_ADE_OPERATE_RPC_METHODS.has(method)).toBe(false);
       expect(isSapAdeRpcMethod(method)).toBe(true);
@@ -43,6 +43,26 @@ describe("SAP ADE RPC policy", () => {
     expect(classifySapAdeRpc("sap.settingsSetDefault")).toBe("operate");
     expect(classifySapAdeRpc("sap.settingsSetAdapter")).toBe("operate");
     expect(classifySapAdeRpc("sap.settingsSetAgentMcp")).toBe("operate");
+    expect(classifySapAdeRpc("sap.settingsSetBugReporting")).toBe("operate");
+  });
+
+  it("classifies v1.2.6 bug reporting RPCs into read-only vs operate", () => {
+    expect(classifySapAdeRpc("sap.bugReports.list")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.bugReports.get")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.bugReports.checkGlab")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.bugReports.confirm")).toBe("operate");
+    expect(classifySapAdeRpc("sap.bugReports.reject")).toBe("operate");
+    expect(classifySapAdeRpc("sap.settingsSetBugReporting")).toBe("operate");
+    for (const method of [
+      "sap.bugReports.list",
+      "sap.bugReports.get",
+      "sap.bugReports.checkGlab",
+      "sap.bugReports.confirm",
+      "sap.bugReports.reject",
+      "sap.settingsSetBugReporting",
+    ]) {
+      expect(isSapAdeRpcMethod(method)).toBe(true);
+    }
   });
 
   it("classifies review and write RPCs as operate", () => {

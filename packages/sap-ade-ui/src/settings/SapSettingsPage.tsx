@@ -70,6 +70,9 @@ import {
 import { SapSettingsScopeBar } from "./SapSettingsScopeBar";
 import { SapSyncSection } from "./SapSyncSection";
 import { SapWorkflowSettingsSections } from "./SapWorkflowSettingsSections";
+import { BugReportingSettingsSection } from "./BugReportingSettingsSection";
+import { useSapBugReportStore } from "../core/sapBugReportStore";
+import type { BugReportingConfig } from "../core/models";
 import {
   SecretProtectionBanner,
   credentialStoragePolicy,
@@ -1819,6 +1822,60 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
               profileArchitecturePath={selectedProfile?.architecturePath}
               ui={effectiveUi}
               workflow={effectiveWorkflow}
+            />
+
+            <BugReportingSettingsSection
+              key={activeConnection.environmentId}
+              config={snapshot.bugReporting}
+              disabled={Boolean(pending) || !client}
+              onCheckGlab={async (params) => {
+                if (!client) {
+                  return {
+                    ok: false,
+                    status: "network_error",
+                    message: "Нет активного подключения к окружению SAP.",
+                  };
+                }
+                return await client.request("sap.bugReports.checkGlab", params);
+              }}
+              onSave={async (next: BugReportingConfig) => {
+                if (!client) return;
+                setError("");
+                try {
+                  const res = await client.request("sap.settingsSetBugReporting", {
+                    revision: snapshot.revision,
+                    mode: next.mode,
+                    ...(next.gitlabHost !== undefined ? { gitlabHost: next.gitlabHost } : {}),
+                    ...(next.gitlabProject !== undefined
+                      ? { gitlabProject: next.gitlabProject }
+                      : {}),
+                  });
+                  const nextConfig = res.bugReporting ?? next;
+                  if (res.snapshot) {
+                    setSnapshot(res.snapshot);
+                  } else {
+                    setSnapshot((current) =>
+                      current
+                        ? {
+                            ...current,
+                            revision:
+                              typeof res.revision === "number" ? res.revision : current.revision,
+                            bugReporting: nextConfig,
+                          }
+                        : current,
+                    );
+                  }
+                  useSapBugReportStore
+                    .getState()
+                    .setConfig(activeConnection.environmentId, nextConfig);
+                } catch (err) {
+                  setError(
+                    err instanceof Error
+                      ? err.message
+                      : "Не удалось сохранить настройки отправки отчётов об ошибках.",
+                  );
+                }
+              }}
             />
 
             <SapFoldedSettingsSection

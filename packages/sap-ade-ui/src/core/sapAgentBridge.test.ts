@@ -99,6 +99,42 @@ describe("sapAgentBridge (Zero Human Proxying bus)", () => {
     expect(normalizeSapLandscapeEnv({ system: "DEV", client: "800" })).toBe("DEV");
   });
 
+  it("formats bug_report_decision via agentSignal and derives a deterministic dedup key", () => {
+    const submittedEvent: SapAgentActionEvent = {
+      kind: "bug_report_decision",
+      reportId: "rep-42",
+      status: "submitted",
+      title: "Таймаут активации",
+      issueIid: 74,
+      issueUrl: "https://gitlab.example.com/team/takt/-/issues/74",
+      agentSignal: "Разработчик отправил отчёт об ошибке (issue #74). Продолжай работу.",
+      explicit: true,
+    };
+    expect(formatSapAgentActionMessage(submittedEvent)).toBe(
+      "Разработчик отправил отчёт об ошибке (issue #74). Продолжай работу.",
+    );
+    expect(resolveSapActionRoute(submittedEvent, "draft")).toBe("send");
+    expect(resolveSapActionRoute({ ...submittedEvent, explicit: false }, "errors_only")).toBe(
+      "send",
+    );
+    const key1 = deriveSapAgentActionEventKey(submittedEvent, "text-a");
+    const key2 = deriveSapAgentActionEventKey(submittedEvent, "text-b");
+    expect(key1).toBe("bug_report_decision:rep-42:submitted:74");
+    expect(key2).toBe(key1);
+
+    const rejectedEvent: SapAgentActionEvent = {
+      kind: "bug_report_decision",
+      reportId: "rep-42",
+      status: "rejected",
+      reason: "Не актуально",
+      agentSignal: "Разработчик отклонил отчёт об ошибке.",
+      explicit: true,
+    };
+    expect(deriveSapAgentActionEventKey(rejectedEvent, "")).toBe(
+      "bug_report_decision:rep-42:rejected:",
+    );
+  });
+
   it("formats compact structured messages for confirm, reject+comments, collisions, ST22, unit, and ATC", () => {
     const confirmedText = formatSapAgentActionMessage({
       kind: "batch_confirmed",

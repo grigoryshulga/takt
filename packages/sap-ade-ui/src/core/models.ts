@@ -1,4 +1,211 @@
 // oxlint-disable effecttsgo/global-date -- SAP ADE UI shows wall-clock times in the browser renderer, outside the Effect runtime.
+export type BugReportingMode = "off" | "consent" | "auto";
+
+export interface BugReportingConfig {
+  readonly mode: BugReportingMode;
+  readonly gitlabHost?: string | undefined;
+  readonly gitlabProject?: string | undefined;
+  /** @deprecated Legacy HTTP proxy URL; prefer gitlabHost + gitlabProject via local glab CLI. */
+  readonly endpointUrl?: string | undefined;
+}
+
+export type BugReportErrorCode =
+  | "not_configured"
+  | "glab_not_installed"
+  | "glab_not_authenticated"
+  | "project_inaccessible"
+  | "network_error"
+  | "timeout"
+  | "rate_limited";
+
+export type BugReportCheckGlabStatus = "ok" | BugReportErrorCode;
+
+export interface SapBugReportCheckGlabParams {
+  readonly gitlabHost?: string | undefined;
+  readonly gitlabProject?: string | undefined;
+}
+
+export interface SapBugReportCheckGlabResult {
+  readonly ok: boolean;
+  readonly status: BugReportCheckGlabStatus;
+  readonly username?: string | undefined;
+  readonly gitlabHost?: string | undefined;
+  readonly gitlabProject?: string | undefined;
+  readonly message?: string | undefined;
+  readonly hint?: string | undefined;
+}
+
+export type BugReportSeverity = "low" | "medium" | "high" | "critical";
+
+export type BugReportComponent = "ui" | "sidecar" | "mcp" | "publish" | "ddic" | "other";
+
+export type BugReportStatus =
+  | "disabled"
+  | "pending_consent"
+  | "submitted"
+  | "rejected"
+  | "deduplicated"
+  | "rate_limited"
+  | "failed";
+
+export interface BugReportMetadata {
+  readonly taktVersion: string;
+  readonly sidecarVersion: string;
+  readonly os: string;
+  readonly environment?: SapEnvironment | "" | undefined;
+}
+
+export interface BugReportDraft {
+  readonly title: string;
+  readonly summary: string;
+  readonly stepsToReproduce: string;
+  readonly expected: string;
+  readonly actual: string;
+  readonly severity: BugReportSeverity;
+  readonly component: BugReportComponent;
+  readonly errorDetails?: string | undefined;
+}
+
+export interface BugReportRecord {
+  readonly reportId: string;
+  readonly status: BugReportStatus;
+  readonly mode: BugReportingMode;
+  readonly fingerprint: string;
+  readonly draft: BugReportDraft;
+  readonly metadata: BugReportMetadata;
+  readonly redactionsApplied: readonly string[];
+  readonly redactionCount?: number | undefined;
+  readonly issueId?: number | undefined;
+  readonly issueIid?: number | undefined;
+  readonly issueUrl?: string | undefined;
+  readonly deduplicated?: boolean | undefined;
+  readonly error?: string | undefined;
+  readonly errorCode?: BugReportErrorCode | undefined;
+  readonly hint?: string | undefined;
+  readonly rejectionReason?: string | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly threadId?: string | undefined;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly submittedAt?: string | undefined;
+}
+
+export interface SapBugReportInput {
+  readonly title: string;
+  readonly summary: string;
+  readonly stepsToReproduce: string;
+  readonly expected: string;
+  readonly actual: string;
+  readonly severity: BugReportSeverity;
+  readonly component: BugReportComponent;
+  readonly errorDetails?: string | undefined;
+}
+
+export interface SapBugReportResult {
+  readonly ok: boolean;
+  readonly status: BugReportStatus;
+  readonly mode: BugReportingMode;
+  readonly reportId?: string | undefined;
+  readonly fingerprint?: string | undefined;
+  readonly draft?: BugReportDraft | undefined;
+  readonly metadata?: BugReportMetadata | undefined;
+  readonly redactionsApplied?: readonly string[] | undefined;
+  readonly redactionCount?: number | undefined;
+  readonly issueId?: number | undefined;
+  readonly issueIid?: number | undefined;
+  readonly issueUrl?: string | undefined;
+  readonly deduplicated?: boolean | undefined;
+  readonly retryAfterSeconds?: number | undefined;
+  readonly error?: string | undefined;
+  readonly errorCode?: BugReportErrorCode | undefined;
+  readonly hint?: string | undefined;
+  readonly message?: string | undefined;
+}
+
+export interface SapBugReportConfirmParams {
+  readonly reportId: string;
+  readonly title?: string | undefined;
+  readonly summary?: string | undefined;
+  readonly stepsToReproduce?: string | undefined;
+  readonly expected?: string | undefined;
+  readonly actual?: string | undefined;
+  readonly errorDetails?: string | undefined;
+}
+
+export interface SapBugReportConfirmResult {
+  readonly ok: boolean;
+  readonly status: BugReportStatus;
+  readonly reportId: string;
+  readonly issueId?: number | undefined;
+  readonly issueIid?: number | undefined;
+  readonly issueUrl?: string | undefined;
+  readonly deduplicated?: boolean | undefined;
+  readonly retryAfterSeconds?: number | undefined;
+  readonly error?: string | undefined;
+  readonly errorCode?: BugReportErrorCode | undefined;
+  readonly hint?: string | undefined;
+  readonly message?: string | undefined;
+  readonly reason?: string | undefined;
+  readonly agentSignal?: string | undefined;
+  readonly record?: BugReportRecord | undefined;
+}
+
+export interface SapBugReportRejectParams {
+  readonly reportId: string;
+  readonly reason?: string | undefined;
+}
+
+export interface SapBugReportRejectResult {
+  readonly ok: boolean;
+  readonly status: BugReportStatus;
+  readonly reportId: string;
+  readonly issueId?: number | undefined;
+  readonly issueIid?: number | undefined;
+  readonly issueUrl?: string | undefined;
+  readonly deduplicated?: boolean | undefined;
+  readonly retryAfterSeconds?: number | undefined;
+  readonly error?: string | undefined;
+  readonly errorCode?: BugReportErrorCode | undefined;
+  readonly hint?: string | undefined;
+  readonly message?: string | undefined;
+  readonly reason?: string | undefined;
+  readonly agentSignal?: string | undefined;
+  readonly record?: BugReportRecord | undefined;
+}
+
+export interface SapBugReportListResult {
+  readonly reports: readonly BugReportRecord[];
+  readonly pendingCount: number;
+  readonly config: BugReportingConfig;
+}
+
+export interface SapBugReportEvent {
+  readonly reportId: string;
+  readonly status: BugReportStatus;
+  readonly mode: BugReportingMode;
+  readonly fingerprint?: string | undefined;
+  readonly title?: string | undefined;
+  readonly component?: BugReportComponent | undefined;
+  readonly severity?: BugReportSeverity | undefined;
+  readonly draft?: BugReportDraft | undefined;
+  readonly metadata: BugReportMetadata;
+  readonly redactionsApplied?: readonly string[] | undefined;
+  readonly redactionCount?: number | undefined;
+  readonly issueId?: number | undefined;
+  readonly issueIid?: number | undefined;
+  readonly issueUrl?: string | undefined;
+  readonly deduplicated?: boolean | undefined;
+  readonly error?: string | undefined;
+  readonly errorCode?: BugReportErrorCode | undefined;
+  readonly hint?: string | undefined;
+  readonly reason?: string | undefined;
+  readonly agentSignal?: string | undefined;
+  readonly createdAt?: string | undefined;
+  readonly updatedAt?: string | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly threadId?: string | undefined;
+}
+
 export type JsonValue =
   | string
   | number
@@ -984,6 +1191,7 @@ export interface Snapshot {
   readonly defaultGit: GitChoice | null;
   readonly legacyCount: number;
   readonly legacyError: string | null;
+  readonly bugReporting?: BugReportingConfig | undefined;
 }
 
 export interface BoundProfile {

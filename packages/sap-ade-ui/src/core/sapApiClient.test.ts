@@ -13,7 +13,7 @@ import {
   type SapWebSocketLike,
 } from "./sapApiClient";
 import { writeDiffDocument, type DiffDocumentMetadata } from "./models";
-import type { SapAdePushTopic, SapServerEvent } from "./sapRpcTypes";
+import type { SapServerEvent } from "./sapRpcTypes";
 
 interface FetchCall {
   readonly url: string;
@@ -1032,7 +1032,7 @@ describe("sapApiClient WebSocket", () => {
     expect(confirmOperationTimeoutMs(10)).toBe(600_000);
   });
 
-  it("ignores sap.bugReport.* WebSocket frames safely without dropping valid events", async () => {
+  it("parses sap.bugReport.* WebSocket frames into typed SapServerEvent payloads and ignores malformed ones safely", async () => {
     FakeSocket.instances = [];
     const events: SapServerEvent[] = [];
     const client = createSapApiClient(connection, {
@@ -1042,27 +1042,105 @@ describe("sapApiClient WebSocket", () => {
     await flushMicrotasks();
     const socket = FakeSocket.instances[0]!;
 
-    const ignoredTopics = [
-      "sap.bugReport.pending",
-      "sap.bugReport.updated",
-      "sap.bugReport.submitted",
-    ] as const satisfies readonly SapAdePushTopic[];
-
-    for (const [index, topic] of ignoredTopics.entries()) {
-      socket.emit({
-        type: "event",
-        topic,
-        payload: {
-          workspaceId: "w1",
-          reportId: `rep-${index + 1}`,
-          status: topic.replace("sap.bugReport.", ""),
-          mode: "confirm",
-        },
-        timestamp: 40 + index,
-      });
-    }
-
+    // Malformed frame missing reportId is ignored safely
+    socket.emit({
+      type: "event",
+      topic: "sap.bugReport.pending",
+      payload: { workspaceId: "w1", status: "pending_consent", mode: "consent" },
+      timestamp: 39,
+    });
     expect(events).toEqual([]);
+
+    socket.emit({
+      type: "event",
+      topic: "sap.bugReport.pending",
+      payload: {
+        workspaceId: "w1",
+        threadId: "t1",
+        reportId: "rep-1",
+        status: "pending_consent",
+        mode: "consent",
+        title: "Таймаут активации класса",
+        component: "sidecar",
+        severity: "high",
+        metadata: {
+          taktVersion: "1.2.6",
+          sidecarVersion: "1.2.6",
+          os: "Linux x86_64",
+          environment: "DEV",
+        },
+        redactionsApplied: ["secrets"],
+      },
+      timestamp: 40,
+    });
+
+    socket.emit({
+      type: "event",
+      topic: "sap.bugReport.submitted",
+      payload: {
+        workspaceId: "w1",
+        reportId: "rep-2",
+        status: "submitted",
+        mode: "auto",
+        title: "Автоотчёт",
+        component: "sidecar",
+        severity: "medium",
+        issueIid: 74,
+        issueUrl: "https://gitlab.example.com/team/takt/-/issues/74",
+        metadata: {
+          taktVersion: "1.2.6",
+          sidecarVersion: "1.2.6",
+          os: "Linux x86_64",
+          environment: "DEV",
+        },
+      },
+      timestamp: 41,
+    });
+
+    socket.emit({
+      type: "event",
+      topic: "sap.bugReport.updated",
+      payload: {
+        workspaceId: "w1",
+        reportId: "rep-1",
+        status: "failed",
+        mode: "consent",
+        error: "glab not authenticated",
+        errorCode: "glab_not_authenticated",
+        hint: "glab auth login --hostname gitlab.example.com",
+        agentSignal: "Bug report failed",
+        metadata: { taktVersion: "1.2.6", sidecarVersion: "1.2.6", os: "Linux x86_64" },
+      },
+      timestamp: 42,
+    });
+
+    expect(events).toHaveLength(3);
+    expect(events[0]).toMatchObject({
+      topic: "sap.bugReport.pending",
+      reportId: "rep-1",
+      status: "pending_consent",
+      mode: "consent",
+      workspaceId: "w1",
+      threadId: "t1",
+      component: "sidecar",
+      severity: "high",
+    });
+    expect(events[1]).toMatchObject({
+      topic: "sap.bugReport.submitted",
+      reportId: "rep-2",
+      status: "submitted",
+      mode: "auto",
+      issueIid: 74,
+      issueUrl: "https://gitlab.example.com/team/takt/-/issues/74",
+    });
+    expect(events[2]).toMatchObject({
+      topic: "sap.bugReport.updated",
+      reportId: "rep-1",
+      status: "failed",
+      errorCode: "glab_not_authenticated",
+      hint: "glab auth login --hostname gitlab.example.com",
+      agentSignal: "Bug report failed",
+    });
 
     socket.emit({
       type: "event",
@@ -1070,9 +1148,48 @@ describe("sapApiClient WebSocket", () => {
       payload: { workspaceId: "w1", pendingApprovals: 1 },
       timestamp: 43,
     });
-    expect(events).toEqual([
-      { topic: "sap.status.changed", workspaceId: "w1", pendingApprovals: 1 },
-    ]);
+    expect(events[3]).toEqual({
+      topic: "sap.status.changed",
+      workspaceId: "w1",
+      pendingApprovals: 1,
+    });
     unsubscribe();
+  });
+
+  it("exposes typed bug-reporting helper methods on SapApiClient", async () => {
+    const calls: Array<{ url: string; body: unknown }> = [];
+    const fetchMock: typeof fetch = async (input, init) => {
+      const url = String(input);
+      calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      return new Response(JSON.stringify({ ok: true, data: { ok: true } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const client = createSapApiClient(connection, { fetch: fetchMock });
+    await client.settingsSetBugReporting!({
+      revision: 2,
+      mode: "consent",
+      gitlabHost: "gitlab.example.com",
+      gitlabProject: "team/takt",
+    });
+    await client.bugReportsList!({});
+    await client.bugReportsGet!({ reportId: "rep-1" });
+    await client.bugReportsConfirm!({ reportId: "rep-1" });
+    await client.bugReportsReject!({ reportId: "rep-1", reason: "dup" });
+    await client.bugReportsCheckGlab!({
+      gitlabHost: "gitlab.example.com",
+      gitlabProject: "team/takt",
+    });
+
+    expect(calls.map((c) => new URL(c.url).pathname)).toEqual([
+      "/api/sap-ade/rpc/sap.settingsSetBugReporting",
+      "/api/sap-ade/rpc/sap.bugReports.list",
+      "/api/sap-ade/rpc/sap.bugReports.get",
+      "/api/sap-ade/rpc/sap.bugReports.confirm",
+      "/api/sap-ade/rpc/sap.bugReports.reject",
+      "/api/sap-ade/rpc/sap.bugReports.checkGlab",
+    ]);
   });
 });

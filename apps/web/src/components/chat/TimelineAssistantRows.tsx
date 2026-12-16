@@ -22,6 +22,7 @@ import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
 import { SapMcpAppFrame } from "../../sapAde/SapMcpAppFrame";
+import { SapBugReportChatSlot } from "../../sapAde/SapBugReportChatSlot";
 import { isSapAdeMcpApp } from "../../sapAde/sapMcpApps";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
@@ -49,6 +50,11 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
       ? gt`(empty response)`
       : text;
+  const latestRunId = ctx.runs.at(-1)?.id;
+  const rowRunId = row.projectedItem?.item.runId ?? row.message.runId ?? null;
+  const isLatestRunTerminalRow =
+    (row.showAssistantMeta || Boolean(row.message.streaming)) &&
+    (latestRunId !== undefined ? rowRunId === latestRunId : Boolean(row.message.streaming));
 
   return (
     <>
@@ -108,6 +114,13 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             message={row.message}
             showCopyButton={row.showAssistantCopyButton}
             copyStreaming={row.assistantCopyStreaming}
+          />
+        ) : null}
+        {isLatestRunTerminalRow ? (
+          <SapBugReportChatSlot
+            environmentId={ctx.activeThreadEnvironmentId}
+            isLatestRunTerminalRow={isLatestRunTerminalRow}
+            threadRef={ctx.threadRef}
           />
         ) : null}
       </div>
@@ -206,6 +219,11 @@ export function AssistantMetaTimelineRow({
 }: {
   row: Extract<TimelineRow, { kind: "assistant-meta" }>;
 }) {
+  const ctx = use(TimelineRowCtx);
+  const latestRunId = ctx.runs.at(-1)?.id;
+  const rowRunId = row.projectedItem?.item.runId ?? row.message.runId ?? null;
+  const isLatestRunMetaRow = latestRunId !== undefined && rowRunId === latestRunId;
+
   return (
     <div className="px-1">
       <AssistantMessageMeta
@@ -216,6 +234,13 @@ export function AssistantMetaTimelineRow({
         copyStreaming={row.assistantCopyStreaming}
         alwaysVisible
       />
+      {isLatestRunMetaRow ? (
+        <SapBugReportChatSlot
+          environmentId={ctx.activeThreadEnvironmentId}
+          isLatestRunTerminalRow={isLatestRunMetaRow}
+          threadRef={ctx.threadRef}
+        />
+      ) : null}
     </div>
   );
 }

@@ -62,6 +62,12 @@ describe("profileReadOnly", () => {
     expect(isReadOnlyProfileOverrideMethod("sap.operations.confirm")).toBe(false);
     expect(isReadOnlyProfileOverrideMethod("sap.publish.submit")).toBe(false);
     expect(isReadOnlyProfileOverrideMethod("sap.repository.checkout")).toBe(false);
+    expect(isReadOnlyProfileOverrideMethod("sap.bugReports.list")).toBe(false);
+    expect(isReadOnlyProfileOverrideMethod("sap.bugReports.get")).toBe(false);
+    expect(isReadOnlyProfileOverrideMethod("sap.bugReports.checkGlab")).toBe(false);
+    expect(isReadOnlyProfileOverrideMethod("sap.bugReports.confirm")).toBe(false);
+    expect(isReadOnlyProfileOverrideMethod("sap.bugReports.reject")).toBe(false);
+    expect(isReadOnlyProfileOverrideMethod("sap.settingsSetBugReporting")).toBe(false);
   });
 
   it("rejects unknown or unverified profiles", async () => {

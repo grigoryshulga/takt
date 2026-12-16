@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
+import type { BugReportingConfig } from "@sap-ade/core/ports";
 import { createSapAdeSecretStore, type SapAdeNativeSecretStore } from "./ports/secretStore.ts";
 import { createSapAdeSettingsPort } from "./ports/settingsJson.ts";
 import { createSapAdeProjectSettingsStore } from "./projectSettings.ts";
@@ -56,6 +57,7 @@ interface TestEnvironmentHarness {
     revision: number;
     timeoutSeconds: number;
     defaultGit: { readonly projectId: string; readonly baseBranch: string } | null;
+    bugReporting?: BugReportingConfig;
     profiles: Map<string, SapSyncProfile>;
   };
   readonly settings: ReturnType<typeof createSapAdeSettingsPort>;
@@ -72,6 +74,7 @@ function createEnvironmentHarness(
     readonly agentMcp?: boolean;
     readonly mcpRoleProfile?: "full" | "read-only" | "abap-author" | "cts-ops";
     readonly defaultGit?: { readonly projectId: string; readonly baseBranch: string } | null;
+    readonly bugReporting?: BugReportingConfig;
     readonly profiles?: readonly SapSyncProfile[];
     readonly now?: () => string;
   } = {},
@@ -105,6 +108,7 @@ function createEnvironmentHarness(
     revision: initial.revision ?? 1,
     timeoutSeconds: initial.timeoutSeconds ?? 45,
     defaultGit: initial.defaultGit ?? null,
+    ...(initial.bugReporting !== undefined ? { bugReporting: initial.bugReporting } : {}),
     profiles: new Map((initial.profiles ?? []).map((profile) => [profile.id, profile])),
   };
 
@@ -113,6 +117,7 @@ function createEnvironmentHarness(
       revision: state.revision,
       timeoutSeconds: state.timeoutSeconds,
       defaultGit: state.defaultGit,
+      ...(state.bugReporting !== undefined ? { bugReporting: state.bugReporting } : {}),
       profiles: [...state.profiles.values()],
     }),
     saveProfile: async (profile) => {
@@ -144,6 +149,7 @@ function createEnvironmentHarness(
     saveGlobalAdapter: async (input) => {
       if (input.timeoutSeconds !== undefined) state.timeoutSeconds = input.timeoutSeconds;
       if (input.defaultGit !== undefined) state.defaultGit = input.defaultGit;
+      if (input.bugReporting !== undefined) state.bugReporting = input.bugReporting;
       state.revision += 1;
       return { revision: state.revision };
     },
@@ -1017,6 +1023,56 @@ describe("sapSyncBridge", () => {
       atcGateThreshold: "p3",
       atcGateAction: "warn",
       atcGateMode: "warn",
+    });
+  });
+
+  it("round-trips bugReporting (mode, gitlabHost, gitlabProject) across Settings Sync without secrets or userinfo", async () => {
+    const source = createEnvironmentHarness("source-bug-report", {
+      bugReporting: {
+        mode: "consent",
+        gitlabHost: "https://user:supersecret@gitlab.example.com/group",
+        gitlabProject: "/team/takt/",
+      },
+    });
+    const exported = await source.bridge.exportSnapshot();
+    expect(exported.snapshot.settings.bugReporting).toEqual({
+      mode: "consent",
+      gitlabHost: "gitlab.example.com",
+      gitlabProject: "team/takt",
+    });
+    expect(JSON.stringify(exported.snapshot)).not.toContain("supersecret");
+
+    const digestConsent = exported.snapshot.digest;
+    const digestAuto = computeSapSyncDigest({
+      ...exported.snapshot,
+      settings: {
+        ...exported.snapshot.settings,
+        bugReporting: {
+          mode: "auto",
+          gitlabHost: "gitlab.example.com",
+          gitlabProject: "team/takt",
+        },
+      },
+    });
+    expect(digestAuto).not.toBe(digestConsent);
+
+    const target = createEnvironmentHarness("target-bug-report", {
+      bugReporting: { mode: "off" },
+    });
+    const imported = await target.bridge.importSnapshot({
+      snapshot: exported.snapshot,
+      strategy: "prefer-incoming",
+    });
+    expect(imported.changed).toBe(true);
+    expect(imported.snapshot.settings.bugReporting).toEqual({
+      mode: "consent",
+      gitlabHost: "gitlab.example.com",
+      gitlabProject: "team/takt",
+    });
+    expect(target.state.bugReporting).toEqual({
+      mode: "consent",
+      gitlabHost: "gitlab.example.com",
+      gitlabProject: "team/takt",
     });
   });
 });

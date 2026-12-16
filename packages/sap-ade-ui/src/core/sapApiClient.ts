@@ -5,6 +5,7 @@ import type {
   JsonObject,
   TableViewDocument,
 } from "./models";
+import { parseSapBugReportEvent } from "./sapBugReportStore";
 import type {
   SapAdeHealthResponse,
   SapAdeRpcErrorCode,
@@ -81,6 +82,30 @@ export interface SapApiClient {
   ): Promise<SapRpcMethodMap[M]["output"]>;
   getHealth(options?: SapRequestOptions): Promise<SapAdeHealthResponse>;
   subscribeEvents(listener: (event: SapServerEvent) => void): () => void;
+  settingsSetBugReporting?: (
+    params: SapRpcMethodMap["sap.settingsSetBugReporting"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.settingsSetBugReporting"]["output"]>;
+  bugReportsList?: (
+    params?: SapRpcMethodMap["sap.bugReports.list"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.bugReports.list"]["output"]>;
+  bugReportsGet?: (
+    params: SapRpcMethodMap["sap.bugReports.get"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.bugReports.get"]["output"]>;
+  bugReportsConfirm?: (
+    params: SapRpcMethodMap["sap.bugReports.confirm"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.bugReports.confirm"]["output"]>;
+  bugReportsReject?: (
+    params: SapRpcMethodMap["sap.bugReports.reject"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.bugReports.reject"]["output"]>;
+  bugReportsCheckGlab?: (
+    params?: SapRpcMethodMap["sap.bugReports.checkGlab"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.bugReports.checkGlab"]["output"]>;
 }
 
 // oxlint-disable-next-line effecttsgo/extends-native-error -- the UI client is plain TypeScript without an Effect failure channel.
@@ -473,6 +498,12 @@ function parseServerEvent(frame: SapAdeWsServerFrame): SapServerEvent | null {
         ...(unresolvedTransportCreation !== undefined ? { unresolvedTransportCreation } : {}),
         ...(typeof canOperate === "boolean" ? { canOperate } : {}),
       };
+    }
+    case "sap.bugReport.pending":
+    case "sap.bugReport.updated":
+    case "sap.bugReport.submitted": {
+      const parsed = parseSapBugReportEvent(frame.topic, payload);
+      return parsed ? { topic: frame.topic, ...parsed } : null;
     }
     case "sap.notification": {
       const message = asString(payload.message) ?? asString(payload.body);
@@ -891,6 +922,14 @@ export function createSapApiClient(
     request,
     getHealth,
     subscribeEvents,
+    settingsSetBugReporting: (params, options) =>
+      request("sap.settingsSetBugReporting", params, options),
+    bugReportsList: (params = {}, options) => request("sap.bugReports.list", params, options),
+    bugReportsGet: (params, options) => request("sap.bugReports.get", params, options),
+    bugReportsConfirm: (params, options) => request("sap.bugReports.confirm", params, options),
+    bugReportsReject: (params, options) => request("sap.bugReports.reject", params, options),
+    bugReportsCheckGlab: (params = {}, options) =>
+      request("sap.bugReports.checkGlab", params, options),
   };
 }
 
