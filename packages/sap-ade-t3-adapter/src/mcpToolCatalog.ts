@@ -549,7 +549,7 @@ const tool = (
 });
 
 /**
- * Baseline 41 SAP agent tool definitions used for MCP role-profile classification.
+ * Baseline 42 SAP agent tool definitions used for MCP role-profile classification.
  * Runtime MCP `tools/list` (including per-tool `outputSchema`) comes dynamically from the Go sidecar (`sap-ade-sidecar host`).
  */
 export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
@@ -1704,12 +1704,39 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
       _meta: { ui: { visibility: ["app"] } },
     },
   ),
+  tool(
+    "sap_report_bug",
+    "Report a sanitized bug in Takt / SAP ADE to GitLab via local glab CLI (respects off / consent / auto mode).",
+    objectSchema(
+      {
+        title: text(200),
+        summary: text(2000, undefined, { allowControls: true }),
+        stepsToReproduce: text(4000, undefined, { allowControls: true }),
+        expected: text(2000, undefined, { allowControls: true }),
+        actual: text(2000, undefined, { allowControls: true }),
+        severity: {
+          type: "string",
+          enum: ["low", "medium", "high", "critical"],
+        },
+        component: {
+          type: "string",
+          enum: ["ui", "sidecar", "mcp", "publish", "ddic", "other"],
+        },
+        errorDetails: text(4000, undefined, { allowControls: true }),
+      },
+      ["title", "summary", "stepsToReproduce", "expected", "actual", "severity", "component"],
+    ),
+    true,
+  ),
 ];
 
+const ALWAYS_READ_ONLY_SAFE_TOOLS: ReadonlySet<string> = new Set(["sap_report_bug"]);
+
 const isReadOnlyTool = (entry: SapAdeAgentToolDefinition): boolean =>
-  typeof entry.annotations === "object" &&
-  entry.annotations !== null &&
-  (entry.annotations as { readonly readOnlyHint?: unknown }).readOnlyHint === true;
+  ALWAYS_READ_ONLY_SAFE_TOOLS.has(entry.name) ||
+  (typeof entry.annotations === "object" &&
+    entry.annotations !== null &&
+    (entry.annotations as { readonly readOnlyHint?: unknown }).readOnlyHint === true);
 
 /**
  * Dynamic MCP passthrough tool annotations; kept separate from the 41 static baseline tools
@@ -1765,6 +1792,7 @@ export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
     ...SAP_ADE_PASSTHROUGH_TOOLS.filter(
       (name) => SAP_ADE_PASSTHROUGH_TOOL_ANNOTATIONS[name]?.readOnlyHint === true,
     ),
+    "sap_report_bug",
   ]),
   "abap-author": new Set([
     "sap_task_context",
@@ -1798,6 +1826,7 @@ export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
     "sap_ui_dataset_aggregate",
     "sap_ui_dataset_export",
     "sap_ui_benchmark_rerun",
+    "sap_report_bug",
     ...SAP_ADE_PASSTHROUGH_TOOLS,
   ]),
   "cts-ops": new Set([
@@ -1824,6 +1853,7 @@ export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
     "sap_transport_import_history",
     "sap_get_object_versions",
     "sap_get_object_diff",
+    "sap_report_bug",
   ]),
 });
 

@@ -589,6 +589,8 @@ const buildRuntimeSyncBridge = (runtime: SapAdeRuntime, caller: RpcCaller, signa
         return nextRev !== undefined ? { revision: nextRev } : undefined;
       },
       saveGlobalAdapter: async (input) => {
+        let nextRevision: number | undefined;
+        let workingRevision = input.revision;
         if (input.agentMcp !== undefined) {
           await runtime.goHost
             .rpcCall("sap.settingsSetAgentMcp", { enabled: input.agentMcp }, caller, signal)
@@ -598,29 +600,56 @@ const buildRuntimeSyncBridge = (runtime: SapAdeRuntime, caller: RpcCaller, signa
           const res = await runtime.goHost
             .rpcCall(
               "sap.settingsSetAdapter",
-              { revision: input.revision, timeoutSeconds: input.timeoutSeconds },
+              { revision: workingRevision, timeoutSeconds: input.timeoutSeconds },
               caller,
               signal,
             )
             .catch(() => null);
           if (res?.ok && isPlainRecord(res.data) && typeof res.data.revision === "number") {
-            return { revision: res.data.revision };
+            workingRevision = res.data.revision;
+            nextRevision = res.data.revision;
           }
         }
         if (input.defaultGit !== undefined && input.defaultGit !== null) {
           const res = await runtime.goHost
             .rpcCall(
               "sap.settingsSetDefault",
-              { revision: input.revision, git: input.defaultGit },
+              { revision: workingRevision, git: input.defaultGit },
               caller,
               signal,
             )
             .catch(() => null);
           if (res?.ok && isPlainRecord(res.data) && typeof res.data.revision === "number") {
-            return { revision: res.data.revision };
+            workingRevision = res.data.revision;
+            nextRevision = res.data.revision;
           }
         }
-        return undefined;
+        if (input.bugReporting !== undefined) {
+          const res = await runtime.goHost
+            .rpcCall(
+              "sap.settingsSetBugReporting",
+              {
+                revision: workingRevision,
+                mode: input.bugReporting.mode,
+                ...(input.bugReporting.gitlabHost !== undefined
+                  ? { gitlabHost: input.bugReporting.gitlabHost }
+                  : {}),
+                ...(input.bugReporting.gitlabProject !== undefined
+                  ? { gitlabProject: input.bugReporting.gitlabProject }
+                  : {}),
+                ...(input.bugReporting.endpointUrl !== undefined
+                  ? { endpointUrl: input.bugReporting.endpointUrl }
+                  : {}),
+              },
+              caller,
+              signal,
+            )
+            .catch(() => null);
+          if (res?.ok && isPlainRecord(res.data) && typeof res.data.revision === "number") {
+            nextRevision = res.data.revision;
+          }
+        }
+        return nextRevision !== undefined ? { revision: nextRevision } : undefined;
       },
     },
   });
@@ -1306,7 +1335,7 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
               refreshGoMcpBridge?.();
             }
           }
-          publish(topic as SapAdePushTopic, payload);
+          publish(topic as SapAdePushTopic, redactSapPayload(payload));
         },
         onUiNotify: (params) => {
           publish("sap.notification", {
@@ -2310,6 +2339,11 @@ const invokeSapAdeRpc = async (
         enabled,
       });
     }
+    return outcome;
+  }
+
+  if (method === "sap.settingsSetBugReporting") {
+    publishTo(runtime.pubsub, "sap.settings.changed", { scope: "bugReporting" });
     return outcome;
   }
 

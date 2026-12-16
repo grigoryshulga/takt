@@ -22,6 +22,7 @@ import {
   type BranchOverlapReason,
   type BranchOverlapSeverity,
   type BranchOverlapTransition,
+  type BugReportStatus,
   type Collision,
 } from "./models";
 import type { WorkspaceSapSlice } from "./sapStore";
@@ -235,6 +236,17 @@ export type SapAgentActionEvent =
       readonly variant?: string | undefined;
       readonly findings: readonly SapAtcFindingSummary[];
       readonly markdown?: string | undefined;
+    })
+  | (SapAgentActionBase & {
+      readonly kind: "bug_report_decision";
+      readonly reportId: string;
+      readonly status: BugReportStatus;
+      readonly title?: string | undefined;
+      readonly issueIid?: number | undefined;
+      readonly issueUrl?: string | undefined;
+      readonly reason?: string | undefined;
+      readonly error?: string | undefined;
+      readonly agentSignal: string;
     })
   | (SapAgentActionBase & {
       readonly kind: "custom";
@@ -566,6 +578,25 @@ export function formatSapAgentActionMessage(event: SapAgentActionEvent): string 
         environment: event.environment,
       });
     }
+    case "bug_report_decision": {
+      const signal = event.agentSignal.trim();
+      if (signal) return signal;
+      const issuePart = event.issueIid !== undefined ? ` (#${event.issueIid})` : "";
+      if (event.status === "submitted" || event.status === "deduplicated") {
+        return `Отчёт об ошибке отправлен${issuePart}.`;
+      }
+      if (event.status === "rejected") {
+        return event.reason?.trim()
+          ? `Отчёт об ошибке отклонён разработчиком: ${event.reason.trim()}.`
+          : "Отчёт об ошибке отклонён разработчиком.";
+      }
+      if (event.status === "failed" || event.status === "rate_limited") {
+        return event.error?.trim()
+          ? `Не удалось отправить отчёт об ошибке: ${event.error.trim()}.`
+          : "Не удалось отправить отчёт об ошибке.";
+      }
+      return "";
+    }
     case "custom":
       return event.markdown.trim();
   }
@@ -586,6 +617,7 @@ export function isErrorOrActionEvent(event: SapAgentActionEvent): boolean {
     case "st22_analyze":
     case "unit_fix":
     case "atc_fix":
+    case "bug_report_decision":
       return true;
     case "reconcile_report":
       return event.explicit === true || event.summary?.status !== "match";
@@ -647,6 +679,8 @@ export function deriveSapAgentActionEventKey(
       return `transport_bound:${normalizeSapTransportCode(event.transport)}:${suffix}`;
     case "atc_fix":
       return `atc_fix:${objectTypeCode(event.objectType)}:${event.objectName.trim().toUpperCase()}:${suffix}`;
+    case "bug_report_decision":
+      return `bug_report_decision:${event.reportId}:${event.status}:${event.issueIid ?? ""}`;
     case "custom":
       return `custom:${suffix}`;
   }

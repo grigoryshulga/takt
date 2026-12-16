@@ -411,9 +411,20 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
               { jsonrpc: "2.0", id: 10, method: "tools/list" },
               { "x-sap-ade-mcp-profile": profile },
             )) as { readonly result: { readonly tools: ReadonlyArray<SapAdeAgentToolDefinition> } };
-            const expectedKnownNames = filterSapAdeAgentTools(knownFullTools, profile).map(
-              (entry) => entry.name,
-            );
+            const bugReportTool = knownFullTools.find((entry) => entry.name === "sap_report_bug");
+            const bugReportIsReadOnlyInBinary =
+              (bugReportTool?.annotations as { readonly readOnlyHint?: boolean } | undefined)
+                ?.readOnlyHint === true;
+            const expectedKnownNames = filterSapAdeAgentTools(knownFullTools, profile)
+              .filter(
+                (entry) =>
+                  !(
+                    profile === "read-only" &&
+                    entry.name === "sap_report_bug" &&
+                    !bugReportIsReadOnlyInBinary
+                  ),
+              )
+              .map((entry) => entry.name);
             const actualKnownNames = profiledList.result.tools
               .filter((entry) => catalogNames.has(entry.name))
               .map((entry) => entry.name);

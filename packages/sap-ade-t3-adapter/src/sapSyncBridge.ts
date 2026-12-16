@@ -4,6 +4,8 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import type {
+  BugReportingConfig,
+  BugReportingMode,
   EnvPolicyConfig,
   SapAdeMcpRoleProfile,
   SapAtcGateMode,
@@ -67,6 +69,7 @@ export interface SapSyncGlobalSettings {
   readonly mcpRoleProfile: SapAdeMcpRoleProfile;
   readonly mcpSpillThresholdBytes?: number | undefined;
   readonly defaultGit: { readonly projectId: string; readonly baseBranch: string } | null;
+  readonly bugReporting?: BugReportingConfig | undefined;
 }
 
 export interface SapSyncProjectSetting {
@@ -163,6 +166,7 @@ export interface SapSyncProfileStore {
     readonly revision: number;
     readonly timeoutSeconds: number;
     readonly defaultGit: { readonly projectId: string; readonly baseBranch: string } | null;
+    readonly bugReporting?: BugReportingConfig | undefined;
     readonly profiles: readonly SapSyncProfile[];
     readonly policies?: EnvPolicyConfig | undefined;
     readonly updatedAt?: string | undefined;
@@ -181,6 +185,7 @@ export interface SapSyncProfileStore {
     readonly agentMcp?: boolean | undefined;
     readonly timeoutSeconds?: number | undefined;
     readonly defaultGit?: { readonly projectId: string; readonly baseBranch: string } | null;
+    readonly bugReporting?: BugReportingConfig | undefined;
     readonly revision: number;
   }) => Promise<{ readonly revision?: number | undefined } | void>;
 }
@@ -606,6 +611,91 @@ export const normalizeSapSyncProfile = (raw: unknown): SapSyncProfile | null => 
   };
 };
 
+const sanitizeGitlabHost = (raw: unknown): string | undefined => {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return undefined;
+  try {
+    const parsed = new URL(
+      /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`,
+    );
+    const host = parsed.host.trim();
+    return host.length > 0 ? host : undefined;
+  } catch {
+    const withoutScheme = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
+    const withoutAuth = withoutScheme.includes("@")
+      ? withoutScheme.slice(withoutScheme.lastIndexOf("@") + 1)
+      : withoutScheme;
+    const hostOnly = (withoutAuth.split(/[/?#]/)[0] ?? "").trim();
+    return hostOnly.length > 0 ? hostOnly : undefined;
+  }
+};
+
+const sanitizeGitlabProject = (raw: unknown): string | undefined => {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return undefined;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) || trimmed.includes("@")) {
+    try {
+      const parsed = new URL(
+        /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`,
+      );
+      const cleanedPath = parsed.pathname.replace(/^\/+|\/+$/g, "").trim();
+      return cleanedPath.length > 0 ? cleanedPath : undefined;
+    } catch {
+      const afterAt = trimmed.includes("@") ? trimmed.slice(trimmed.lastIndexOf("@") + 1) : trimmed;
+      const slashIdx = afterAt.indexOf("/");
+      const pathPart = slashIdx >= 0 ? afterAt.slice(slashIdx + 1) : afterAt;
+      const cleaned = pathPart
+        .split(/[?#]/)[0]
+        ?.replace(/^\/+|\/+$/g, "")
+        .trim();
+      return cleaned && cleaned.length > 0 ? cleaned : undefined;
+    }
+  }
+  const cleaned = trimmed
+    .split(/[?#]/)[0]
+    ?.replace(/^\/+|\/+$/g, "")
+    .trim();
+  return cleaned && cleaned.length > 0 ? cleaned : undefined;
+};
+
+const sanitizeLegacyEndpointUrl = (raw: unknown): string | undefined => {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+    parsed.username = "";
+    parsed.password = "";
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
+};
+
+const normalizeBugReportingMode = (raw: unknown): BugReportingMode => {
+  if (raw === "consent" || raw === "auto" || raw === "off") return raw;
+  return "off";
+};
+
+export const normalizeBugReportingConfig = (raw: unknown): BugReportingConfig | undefined => {
+  if (!isPlainRecord(raw)) return undefined;
+  const mode = normalizeBugReportingMode(raw.mode);
+  const gitlabHost = sanitizeGitlabHost(raw.gitlabHost);
+  const gitlabProject = sanitizeGitlabProject(raw.gitlabProject);
+  const endpointUrl = sanitizeLegacyEndpointUrl(raw.endpointUrl);
+  return {
+    mode,
+    ...(gitlabHost !== undefined ? { gitlabHost } : {}),
+    ...(gitlabProject !== undefined ? { gitlabProject } : {}),
+    ...(endpointUrl !== undefined ? { endpointUrl } : {}),
+  };
+};
+
 export const normalizeSapSyncGlobalSettings = (raw: unknown): SapSyncGlobalSettings => {
   const rec = isPlainRecord(raw) ? raw : {};
   const agentMcp =
@@ -623,6 +713,7 @@ export const normalizeSapSyncGlobalSettings = (raw: unknown): SapSyncGlobalSetti
       ? Math.floor(rawSpill)
       : SAP_ADE_DEFAULT_MCP_SPILL_THRESHOLD_BYTES;
   const defaultGit = normalizeGitChoice(rec.defaultGit);
+  const bugReporting = normalizeBugReportingConfig(rec.bugReporting);
 
   return {
     agentMcp,
@@ -630,6 +721,7 @@ export const normalizeSapSyncGlobalSettings = (raw: unknown): SapSyncGlobalSetti
     mcpRoleProfile,
     mcpSpillThresholdBytes,
     defaultGit,
+    ...(bugReporting !== undefined ? { bugReporting } : {}),
   };
 };
 
@@ -853,12 +945,14 @@ export async function exportSapSyncSnapshot(
   const revision = Math.max(1, profileState.revision, meta.revision);
   const updatedAt = meta.updatedAt || profileState.updatedAt || nowIso(deps.now);
 
+  const normalizedBugReporting = normalizeBugReportingConfig(profileState.bugReporting);
   const settings: SapSyncGlobalSettings = {
     agentMcp: settingsValues.agentMcp,
     timeoutSeconds: profileState.timeoutSeconds || DEFAULT_TIMEOUT_SECONDS,
     mcpRoleProfile: settingsValues.mcpRoleProfile,
     mcpSpillThresholdBytes: settingsValues.mcpSpillThresholdBytes,
     defaultGit: profileState.defaultGit,
+    ...(normalizedBugReporting !== undefined ? { bugReporting: normalizedBugReporting } : {}),
   };
 
   const profiles = profileState.profiles
@@ -936,6 +1030,7 @@ export async function importSapSyncSnapshot(
     "mcpRoleProfile",
     "mcpSpillThresholdBytes",
     "defaultGit",
+    "bugReporting",
   ] as const) {
     const localVal = current.settings[field];
     const incomingVal = incoming.settings[field];
@@ -1290,6 +1385,9 @@ export async function importSapSyncSnapshot(
           agentMcp: finalSettings.agentMcp,
           timeoutSeconds: finalSettings.timeoutSeconds,
           defaultGit: finalSettings.defaultGit,
+          ...(finalSettings.bugReporting !== undefined
+            ? { bugReporting: finalSettings.bugReporting }
+            : {}),
           revision: revisionBefore,
         });
         if (res && typeof res.revision === "number" && res.revision > revisionAfter) {
@@ -1606,6 +1704,7 @@ export function extractSanitizedProfilesFromSettingsPayload(data: unknown): {
   readonly revision: number;
   readonly timeoutSeconds: number;
   readonly defaultGit: { readonly projectId: string; readonly baseBranch: string } | null;
+  readonly bugReporting?: BugReportingConfig | undefined;
   readonly profiles: readonly SapSyncProfile[];
 } {
   if (!isPlainRecord(data)) {
@@ -1627,13 +1726,20 @@ export function extractSanitizedProfilesFromSettingsPayload(data: unknown): {
       ? Math.floor(data.timeoutSeconds)
       : DEFAULT_TIMEOUT_SECONDS;
   const defaultGit = normalizeGitChoice(data.defaultGit);
+  const bugReporting = normalizeBugReportingConfig(data.bugReporting);
   const rawProfiles = Array.isArray(data.profiles) ? data.profiles : [];
   const profiles = rawProfiles
     .map((entry) => normalizeSapSyncProfile(entry))
     .filter((entry): entry is SapSyncProfile => entry !== null)
     .toSorted((a, b) => a.id.localeCompare(b.id));
 
-  return { revision, timeoutSeconds, defaultGit, profiles };
+  return {
+    revision,
+    timeoutSeconds,
+    defaultGit,
+    ...(bugReporting !== undefined ? { bugReporting } : {}),
+    profiles,
+  };
 }
 
 export function formatSyncError(error: unknown, fallback: string): string {

@@ -1744,7 +1744,40 @@ export type BugReportingMode = "off" | "consent" | "auto";
 /** Persistent, secret-free bug reporting settings. */
 export interface BugReportingConfig {
   readonly mode: BugReportingMode;
+  readonly gitlabHost?: string;
+  readonly gitlabProject?: string;
+  /** @deprecated Legacy HTTP proxy URL; prefer gitlabHost + gitlabProject via local glab CLI. */
   readonly endpointUrl?: string;
+}
+
+/** Structured error codes for bug report submission and glab diagnostics. */
+export type BugReportErrorCode =
+  | "not_configured"
+  | "glab_not_installed"
+  | "glab_not_authenticated"
+  | "project_inaccessible"
+  | "network_error"
+  | "timeout"
+  | "rate_limited";
+
+/** Diagnostic status returned by `sap.bugReports.checkGlab`. */
+export type BugReportCheckGlabStatus = "ok" | BugReportErrorCode;
+
+/** Input parameters for `sap.bugReports.checkGlab`. */
+export interface SapBugReportCheckGlabParams {
+  readonly gitlabHost?: string;
+  readonly gitlabProject?: string;
+}
+
+/** Response contract for `sap.bugReports.checkGlab`. */
+export interface SapBugReportCheckGlabResult {
+  readonly ok: boolean;
+  readonly status: BugReportCheckGlabStatus;
+  readonly username?: string;
+  readonly gitlabHost?: string;
+  readonly gitlabProject?: string;
+  readonly message?: string;
+  readonly hint?: string;
 }
 
 /** Impact severity for a bug report. */
@@ -1771,7 +1804,7 @@ export interface BugReportMetadata {
   readonly environment?: SapEnvironment | "";
 }
 
-/** Sanitized bug report draft safe for developer review in UI and HTTP POST to proxy. */
+/** Sanitized bug report draft safe for developer review in UI and submission via local glab CLI. */
 export interface BugReportDraft {
   readonly title: string;
   readonly summary: string;
@@ -1798,6 +1831,8 @@ export interface BugReportRecord {
   readonly issueUrl?: string;
   readonly deduplicated?: boolean;
   readonly error?: string;
+  readonly errorCode?: BugReportErrorCode;
+  readonly hint?: string;
   readonly rejectionReason?: string;
   readonly workspaceId?: string;
   readonly threadId?: string;
@@ -1835,10 +1870,12 @@ export interface SapBugReportResult {
   readonly deduplicated?: boolean;
   readonly retryAfterSeconds?: number;
   readonly error?: string;
+  readonly errorCode?: BugReportErrorCode;
+  readonly hint?: string;
   readonly message?: string;
 }
 
-/** Input parameters for `sap.bugReports.confirm` (with optional user edits before re-sanitization and POST). */
+/** Input parameters for `sap.bugReports.confirm` (with optional user edits before re-sanitization and submission). */
 export interface SapBugReportConfirmParams {
   readonly reportId: string;
   readonly title?: string;
@@ -1849,10 +1886,48 @@ export interface SapBugReportConfirmParams {
   readonly errorDetails?: string;
 }
 
+/** Response contract for `sap.bugReports.confirm`. */
+export interface SapBugReportConfirmResult {
+  readonly ok: boolean;
+  readonly status: BugReportStatus;
+  readonly reportId: string;
+  readonly issueId?: number;
+  readonly issueIid?: number;
+  readonly issueUrl?: string;
+  readonly deduplicated?: boolean;
+  readonly retryAfterSeconds?: number;
+  readonly error?: string;
+  readonly errorCode?: BugReportErrorCode;
+  readonly hint?: string;
+  readonly message?: string;
+  readonly reason?: string;
+  readonly agentSignal?: string;
+  readonly record?: BugReportRecord;
+}
+
 /** Input parameters for `sap.bugReports.reject`. */
 export interface SapBugReportRejectParams {
   readonly reportId: string;
   readonly reason?: string;
+}
+
+/** Response contract for `sap.bugReports.reject`. */
+export interface SapBugReportRejectResult {
+  readonly ok: boolean;
+  readonly status: BugReportStatus;
+  readonly reportId: string;
+  readonly issueId?: number;
+  readonly issueIid?: number;
+  readonly issueUrl?: string;
+  readonly deduplicated?: boolean;
+  readonly retryAfterSeconds?: number;
+  readonly error?: string;
+  readonly errorCode?: BugReportErrorCode;
+  readonly hint?: string;
+  readonly message?: string;
+  readonly reason?: string;
+  readonly agentSignal?: string;
+  readonly record?: BugReportRecord;
 }
 
 /** Response contract for `sap.bugReports.list`. */
@@ -1880,6 +1955,8 @@ export interface SapBugReportEvent {
   readonly issueUrl?: string;
   readonly deduplicated?: boolean;
   readonly error?: string;
+  readonly errorCode?: BugReportErrorCode;
+  readonly hint?: string;
   readonly reason?: string;
   readonly agentSignal?: string;
   readonly createdAt?: string;

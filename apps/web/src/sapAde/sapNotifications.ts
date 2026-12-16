@@ -3,11 +3,18 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
+  createSapApiClient,
   deriveSapAgentActionEventKey,
+  formatBugReportIssueLabel,
+  localizeBugReportComponent,
   normalizeSapLandscapeEnv,
+  parseSapBugReportEvent,
+  useSapBugReportStore,
   useSapStore,
+  validateSafeIssueUrl,
   WORKTREE_COLLISION_DEDUP_WINDOW_MS,
   type SapAgentActionEvent,
+  type SapBugReportListResult,
   type SapConnectionConfig,
 } from "@sap-ade/ui";
 import type { AnyRouter } from "@tanstack/react-router";
@@ -51,16 +58,22 @@ export interface SapNotificationAdapter {
     readonly environmentId: EnvironmentId;
     readonly input: StartThreadTurnInput;
   }) => Promise<{ readonly _tag: "Success" | "Failure" }>;
+  readonly fetchBugReports?: (
+    environmentId: EnvironmentId,
+    connection: SapConnectionConfig,
+  ) => Promise<SapBugReportListResult>;
 }
 
 export interface SapNotificationPayload {
   readonly environmentId: EnvironmentId;
   readonly workspaceId?: string | undefined;
+  readonly threadId?: ThreadId | undefined;
   readonly worktreePath?: string | undefined;
   readonly title: string;
   readonly body: string;
   readonly tone: "info" | "success" | "warning" | "error";
   readonly kind?: "approval" | "general" | undefined;
+  readonly actionLabel?: string | undefined;
 }
 
 const COLLISION_DEDUP_STORAGE_PREFIX = "takt:sap:collision-dedup:";
@@ -110,6 +123,19 @@ function releaseCrossTabCollisionLease(storageKey: string): void {
   } catch {
     // Ignore storage access failures.
   }
+}
+
+function isOnActiveThreadRoute(
+  router: AnyRouter,
+  environmentId: EnvironmentId,
+  threadId: ThreadId | null,
+): boolean {
+  if (threadId === null) return false;
+  const params = (router.state.matches.at(-1)?.params ?? {}) as {
+    readonly environmentId?: EnvironmentId;
+    readonly threadId?: ThreadId;
+  };
+  return params.environmentId === environmentId && params.threadId === threadId;
 }
 
 function asString(value: unknown): string | undefined {
@@ -214,12 +240,14 @@ export function createSapNotificationPresenter(
   const present = (input: SapNotificationPayload): void => {
     const settings = getClientSettings();
     const { notificationMode: mode, inAppNotificationsEnabled } = settings;
-    const threadId = resolveThreadIdForWorkspace(
-      registry,
-      input.environmentId,
-      input.workspaceId,
-      input.worktreePath,
-    );
+    const threadId =
+      input.threadId ??
+      resolveThreadIdForWorkspace(
+        registry,
+        input.environmentId,
+        input.workspaceId,
+        input.worktreePath,
+      );
     const focused = document.visibilityState === "visible" && document.hasFocus();
 
     if (focused) {
@@ -238,7 +266,7 @@ export function createSapNotificationPresenter(
         ...(threadId !== null || input.workspaceId
           ? {
               actionProps: {
-                children: "Открыть публикацию",
+                children: input.actionLabel ?? "Открыть публикацию",
                 onClick: () => {
                   toastManager.close(toastId);
                   openApprovalsForTarget(router, input.environmentId, threadId, input.workspaceId);
@@ -321,7 +349,167 @@ export function startSapNotificationsWithAdapter(
     }
   };
 
+  const hydrateBugReports = (environmentId: EnvironmentId, connection: SapConnectionConfig) => {
+    const loader = adapter.fetchBugReports
+      ? adapter.fetchBugReports(environmentId, connection)
+      : createSapApiClient(connection).request("sap.bugReports.list", {});
+    void loader
+      .then((result) => {
+        if (result && Array.isArray(result.reports)) {
+          useSapBugReportStore.getState().hydrate(environmentId, result);
+        }
+      })
+      .catch(() => {
+        // Ignore when sidecar does not support bugReports.list yet or is offline.
+      });
+  };
+
   const handleWsEvent = (environmentId: EnvironmentId, event: SapRawWsEvent) => {
+    if (
+      event.topic === "sap.bugReport.pending" ||
+      event.topic === "sap.bugReport.updated" ||
+      event.topic === "sap.bugReport.submitted"
+    ) {
+      const parsed = parseSapBugReportEvent(event.topic, event.payload);
+      if (!parsed) return;
+      const record = useSapBugReportStore.getState().upsertFromEvent(environmentId, parsed);
+      const envConfig = useSapBugReportStore.getState().byEnvironmentId[environmentId]?.config;
+
+      const threads = registry.get(environmentThreadShells.environmentThreadsAtom(environmentId));
+      let targetThread = parsed.threadId
+        ? threads.find((thread) => thread.id === parsed.threadId)
+        : undefined;
+      if (!targetThread && parsed.workspaceId) {
+        const fallbackThreadId = resolveThreadIdForWorkspace(
+          registry,
+          environmentId,
+          parsed.workspaceId,
+          undefined,
+        );
+        if (fallbackThreadId !== null) {
+          targetThread = threads.find((thread) => thread.id === fallbackThreadId);
+        }
+      }
+
+      if (parsed.agentSignal && targetThread && targetThread.archivedAt === null) {
+        const actionEvent: SapAgentActionEvent = {
+          kind: "bug_report_decision",
+          reportId: parsed.reportId,
+          status: parsed.status,
+          ...(record.draft.title ? { title: record.draft.title } : {}),
+          ...(parsed.issueIid !== undefined ? { issueIid: parsed.issueIid } : {}),
+          ...(parsed.issueUrl ? { issueUrl: parsed.issueUrl } : {}),
+          ...(parsed.reason ? { reason: parsed.reason } : {}),
+          ...(parsed.error ? { error: parsed.error } : {}),
+          agentSignal: parsed.agentSignal,
+          explicit: true,
+        };
+        const eventKey = deriveSapAgentActionEventKey(actionEvent, "");
+        const lease = acquireCrossTabCollisionLease(environmentId, targetThread.id, eventKey);
+        if (lease.acquired) {
+          void dispatchSapActionToAgent(
+            scopeThreadRef(environmentId, targetThread.id),
+            actionEvent,
+            {
+              workspaceId: parsed.workspaceId,
+              threadShell: targetThread,
+              ...(adapter.sendTurn
+                ? { sendTurn: (input) => adapter.sendTurn!({ environmentId, input }) }
+                : {}),
+              allowComposerFallback: false,
+            },
+          ).then((result) => {
+            if (
+              result.status === "context_only" &&
+              (result.reason === "dispatch_failed" ||
+                result.reason === "dispatch_error" ||
+                result.reason === "thread_not_ready")
+            ) {
+              releaseCrossTabCollisionLease(lease.storageKey);
+            }
+          });
+        }
+      }
+
+      if (event.topic === "sap.bugReport.submitted" && parsed.mode === "auto") {
+        const settings = getClientSettings();
+        if (settings.inAppNotificationsEnabled) {
+          const safeUrl = validateSafeIssueUrl(record.issueUrl);
+          const issueLabel = formatBugReportIssueLabel(
+            record.issueIid,
+            envConfig?.gitlabProject,
+            safeUrl,
+          );
+          const componentLabel = localizeBugReportComponent(record.draft.component);
+          const description = record.draft.title
+            ? `${componentLabel}, ${record.draft.title}`
+            : componentLabel;
+          const toastId = toastManager.add({
+            type: "success",
+            title: "Отчёт об ошибке отправлен автоматически",
+            description,
+            actionProps: {
+              children: "Настройки",
+              onClick: () => {
+                toastManager.close(toastId);
+                void router.navigate({ to: "/settings/sap" });
+              },
+            },
+            data: {
+              actionLayout: "stacked-end",
+              actionVariant: "outline",
+              ...(safeUrl
+                ? {
+                    secondaryActionProps: {
+                      children: `${issueLabel} ↗`,
+                      className:
+                        "border-emerald-600/30 bg-emerald-600/10 font-mono text-emerald-700 hover:bg-emerald-600/18 dark:border-emerald-400/30 dark:bg-emerald-400/12 dark:text-emerald-300 dark:hover:bg-emerald-400/20",
+                      onClick: () => {
+                        toastManager.close(toastId);
+                        window.open(safeUrl, "_blank", "noopener,noreferrer");
+                      },
+                    },
+                    secondaryActionVariant: "outline",
+                  }
+                : {}),
+            },
+          });
+        }
+        return;
+      }
+
+      if (event.topic === "sap.bugReport.pending" && parsed.mode === "consent") {
+        const targetThreadId = targetThread?.id ?? null;
+        const focused =
+          typeof document !== "undefined" &&
+          document.visibilityState === "visible" &&
+          document.hasFocus();
+        const alreadyViewingThread =
+          focused && isOnActiveThreadRoute(router, environmentId, targetThreadId);
+        if (!alreadyViewingThread) {
+          presenter.present({
+            environmentId,
+            workspaceId: parsed.workspaceId,
+            ...(targetThreadId ? { threadId: targetThreadId } : {}),
+            title: "SAP ADE · Отчёт об ошибке",
+            body: record.draft.title || "Ожидает подтверждения отправки отчёта об ошибке",
+            tone: "warning",
+            kind: "approval",
+            actionLabel: "Открыть отчёт",
+          });
+        }
+      }
+      return;
+    }
+
+    if (event.topic === "sap.settings.changed") {
+      const connection = adapter.readConnection(environmentId);
+      if (connection) {
+        hydrateBugReports(environmentId, connection);
+      }
+      return;
+    }
+
     if (event.topic === "sap.collision.ownershipChanged") {
       const transition = event.payload.transition;
       const severity = event.payload.severity;
@@ -558,6 +746,7 @@ export function startSapNotificationsWithAdapter(
       return;
     }
     if (envWatchers.has(environmentId)) return;
+    hydrateBugReports(environmentId, connection);
     const unsubEvents = subscribeSapEnvironmentEvents(environmentId, connection, (event) =>
       handleWsEvent(environmentId, event),
     );
@@ -580,6 +769,7 @@ export function startSapNotificationsWithAdapter(
       healthWatchers.delete(envId);
       envWatchers.get(envId)?.();
       envWatchers.delete(envId);
+      useSapBugReportStore.getState().clearEnvironment(envId);
     }
 
     for (const envId of envIds) {

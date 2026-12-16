@@ -12,6 +12,16 @@ import type {
   BranchOverlapSeverity,
   BranchOverlapTransition,
   BridgeStatus,
+  BugReportCheckGlabStatus,
+  BugReportComponent,
+  BugReportDraft,
+  BugReportErrorCode,
+  BugReportingConfig,
+  BugReportingMode,
+  BugReportMetadata,
+  BugReportRecord,
+  BugReportSeverity,
+  BugReportStatus,
   Checkout,
   ClassOverview,
   Collision,
@@ -37,6 +47,16 @@ import type {
   RecoveryReview,
   SapAtcGateAction,
   SapAtcGateThreshold,
+  SapBugReportCheckGlabParams,
+  SapBugReportCheckGlabResult,
+  SapBugReportConfirmParams,
+  SapBugReportConfirmResult,
+  SapBugReportEvent,
+  SapBugReportInput,
+  SapBugReportListResult,
+  SapBugReportRejectParams,
+  SapBugReportRejectResult,
+  SapBugReportResult,
   SapEnvCapabilities,
   SapEnvironment,
   SapLandscapeErrorCode,
@@ -197,9 +217,37 @@ export interface SapCollisionOwnershipChangedEvent extends BranchOverlapOwnerMet
 
 export type BranchOverlapOwnershipChangedEvent = SapCollisionOwnershipChangedEvent;
 
+export type {
+  BugReportCheckGlabStatus,
+  BugReportComponent,
+  BugReportDraft,
+  BugReportErrorCode,
+  BugReportingConfig,
+  BugReportingMode,
+  BugReportMetadata,
+  BugReportRecord,
+  BugReportSeverity,
+  BugReportStatus,
+  SapBugReportCheckGlabParams,
+  SapBugReportCheckGlabResult,
+  SapBugReportConfirmParams,
+  SapBugReportConfirmResult,
+  SapBugReportEvent,
+  SapBugReportInput,
+  SapBugReportListResult,
+  SapBugReportRejectParams,
+  SapBugReportRejectResult,
+  SapBugReportResult,
+};
+
+export interface SapBugReportServerEvent extends SapBugReportEvent {
+  readonly topic: "sap.bugReport.pending" | "sap.bugReport.updated" | "sap.bugReport.submitted";
+}
+
 export type SapServerEvent =
   | SapOperationProgressEvent
   | SapCollisionOwnershipChangedEvent
+  | SapBugReportServerEvent
   | {
       readonly topic: "sap.operations.changed";
       readonly workspaceId?: string | undefined;
@@ -3399,6 +3447,7 @@ export interface SapSyncGlobalSettings {
   readonly mcpRoleProfile: SapAdeMcpRoleProfile;
   readonly mcpSpillThresholdBytes?: number | undefined;
   readonly defaultGit: { readonly projectId: string; readonly baseBranch: string } | null;
+  readonly bugReporting?: BugReportingConfig | undefined;
 }
 
 export interface SapSyncProjectSetting {
@@ -3490,6 +3539,35 @@ export interface SapSyncImportResult {
   readonly snapshot: SapSyncSnapshot;
 }
 
+export interface SapSettingsSetBugReportingParams {
+  readonly revision?: number | undefined;
+  readonly mode: BugReportingMode;
+  readonly gitlabHost?: string | undefined;
+  readonly gitlabProject?: string | undefined;
+  readonly endpointUrl?: string | undefined;
+}
+
+export interface SapSettingsSetBugReportingResult {
+  readonly revision?: number | undefined;
+  readonly bugReporting?: BugReportingConfig | undefined;
+  readonly snapshot?: Snapshot | undefined;
+}
+
+export interface SapBugReportsListParams {
+  readonly workspaceId?: string | undefined;
+  readonly threadId?: string | undefined;
+  readonly status?: BugReportStatus | undefined;
+  readonly limit?: number | undefined;
+}
+
+export interface SapBugReportsGetParams {
+  readonly reportId: string;
+}
+
+export interface SapBugReportsGetResult {
+  readonly report: BugReportRecord | null;
+}
+
 export interface SapRpcMethodMap {
   readonly "sap.sync.exportSnapshot": {
     readonly input: SapSyncExportParams;
@@ -3498,5 +3576,29 @@ export interface SapRpcMethodMap {
   readonly "sap.sync.importSnapshot": {
     readonly input: SapSyncImportParams;
     readonly output: SapSyncImportResult;
+  };
+  readonly "sap.settingsSetBugReporting": {
+    readonly input: SapSettingsSetBugReportingParams;
+    readonly output: SapSettingsSetBugReportingResult;
+  };
+  readonly "sap.bugReports.list": {
+    readonly input: SapBugReportsListParams;
+    readonly output: SapBugReportListResult;
+  };
+  readonly "sap.bugReports.get": {
+    readonly input: SapBugReportsGetParams;
+    readonly output: SapBugReportsGetResult;
+  };
+  readonly "sap.bugReports.confirm": {
+    readonly input: SapBugReportConfirmParams;
+    readonly output: SapBugReportConfirmResult;
+  };
+  readonly "sap.bugReports.reject": {
+    readonly input: SapBugReportRejectParams;
+    readonly output: SapBugReportRejectResult;
+  };
+  readonly "sap.bugReports.checkGlab": {
+    readonly input: SapBugReportCheckGlabParams;
+    readonly output: SapBugReportCheckGlabResult;
   };
 }

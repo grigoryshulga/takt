@@ -44,6 +44,21 @@ export {
   type SapWorkflowSettingsSectionsProps,
 } from "./SapWorkflowSettingsSections";
 export {
+  BugReportingSettingsSection,
+  type BugReportingSettingsSectionProps,
+} from "./BugReportingSettingsSection";
+export {
+  BUG_REPORTING_MODE_ITEMS,
+  DEFAULT_BUG_REPORTING_CONFIG,
+  bugReportingModeDescription,
+  describeGlabCheckResult,
+  formatGlabAuthCommand,
+  normalizeBugReportingMode,
+  sanitizeGitlabHostInput,
+  sanitizeGitlabProjectInput,
+  type GlabStatusPresentation,
+} from "./bugReportingSettingsModel";
+export {
   MAX_AUTO_SETTLE_RC,
   createAutoSettleCoordinator,
   evaluateAutoSettleForGroup,

@@ -36,6 +36,8 @@ import {
   splitOperationPayload,
 } from "../core/models";
 import { selectWorkspaceSlice, useSapStore, type SapStore } from "../core/sapStore";
+import { selectActionableBugReports, useSapBugReportStore } from "../core/sapBugReportStore";
+import { BugReportCard } from "../bugreport/BugReportCard";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
@@ -1879,8 +1881,93 @@ export function WorktreeApprovalsTab({
   const reconciliationInspection = reconciliationPlan
     ? (inspections[reconciliationPlan.id] ?? null)
     : null;
+  const bugReportSlice = useSapBugReportStore(
+    (state) => state.byEnvironmentId[client.environmentId],
+  );
+  const actionableBugReports = bugReportSlice
+    ? selectActionableBugReports(
+        { byEnvironmentId: { [client.environmentId]: bugReportSlice } },
+        client.environmentId,
+        workspace.workspaceId,
+      )
+    : [];
+  const [busyBugReportId, setBusyBugReportId] = useState<string | null>(null);
+
+  const confirmBugReport = useCallback(
+    async (reportId: string) => {
+      setBusyBugReportId(reportId);
+      try {
+        const result = client.bugReportsConfirm
+          ? await client.bugReportsConfirm({ reportId })
+          : await client.request("sap.bugReports.confirm", { reportId });
+        useSapBugReportStore.getState().applyConfirmResult(client.environmentId, result);
+        if (result.agentSignal?.trim()) {
+          void dispatchSapAgentActionViaNav(nav, {
+            kind: "bug_report_decision",
+            reportId,
+            status: result.status,
+            ...(result.issueIid !== undefined ? { issueIid: result.issueIid } : {}),
+            ...(result.issueUrl ? { issueUrl: result.issueUrl } : {}),
+            ...(result.error ? { error: result.error } : {}),
+            agentSignal: result.agentSignal,
+            explicit: true,
+          });
+        }
+      } catch (err) {
+        useSapBugReportStore.getState().applyConfirmResult(client.environmentId, {
+          ok: false,
+          status: "failed",
+          reportId,
+          error: err instanceof Error ? err.message : "Не удалось отправить отчёт.",
+          errorCode: "network_error",
+        });
+      } finally {
+        setBusyBugReportId((current) => (current === reportId ? null : current));
+      }
+    },
+    [client, nav],
+  );
+
+  const rejectBugReport = useCallback(
+    async (reportId: string) => {
+      setBusyBugReportId(reportId);
+      try {
+        const result = client.bugReportsReject
+          ? await client.bugReportsReject({ reportId })
+          : await client.request("sap.bugReports.reject", { reportId });
+        useSapBugReportStore.getState().applyRejectResult(client.environmentId, result);
+        useSapBugReportStore.getState().dismissReport(client.environmentId, reportId);
+        if (result.agentSignal?.trim()) {
+          void dispatchSapAgentActionViaNav(nav, {
+            kind: "bug_report_decision",
+            reportId,
+            status: result.status,
+            ...(result.reason ? { reason: result.reason } : {}),
+            agentSignal: result.agentSignal,
+            explicit: true,
+          });
+        }
+      } catch (err) {
+        useSapBugReportStore.getState().applyRejectResult(client.environmentId, {
+          ok: false,
+          status: "failed",
+          reportId,
+          error: err instanceof Error ? err.message : "Не удалось отклонить отчёт.",
+          errorCode: "network_error",
+        });
+      } finally {
+        setBusyBugReportId((current) => (current === reportId ? null : current));
+      }
+    },
+    [client, nav],
+  );
+
   const hasPendingItems =
-    visible.length > 0 || Boolean(transportProposal) || Boolean(reviewProposal) || Boolean(attempt);
+    visible.length > 0 ||
+    Boolean(transportProposal) ||
+    Boolean(reviewProposal) ||
+    Boolean(attempt) ||
+    actionableBugReports.length > 0;
   const hasCardOverlayBusy = Boolean(
     busyId &&
     ((transportProposal && busyId === transportProposal.id) ||
@@ -2206,6 +2293,22 @@ export function WorktreeApprovalsTab({
             submitting={submittingId === reviewProposal.id}
             transports={transports.filter((transport) => transport.status === "D")}
           />
+        ) : null}
+
+        {actionableBugReports.length > 0 ? (
+          <div className="flex flex-col gap-2" data-slot="sap-approvals-bug-reports">
+            {actionableBugReports.map((record) => (
+              <BugReportCard
+                busy={busyBugReportId === record.reportId}
+                gitlabHost={bugReportSlice?.config.gitlabHost}
+                gitlabProject={bugReportSlice?.config.gitlabProject}
+                key={record.reportId}
+                onConfirm={(id) => void confirmBugReport(id)}
+                onReject={(id) => void rejectBugReport(id)}
+                record={record}
+              />
+            ))}
+          </div>
         ) : null}
 
         {plans === null ? (
