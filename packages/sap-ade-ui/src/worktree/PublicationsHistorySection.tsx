@@ -12,7 +12,7 @@ import {
   RefreshCwIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { BatchStep, JsonValue, Plan, TargetProfile, Workspace } from "../core/models";
 import {
@@ -50,12 +50,11 @@ import {
   buildSummaryTransports,
 } from "./publicationsSummaryModel";
 import { TransportStmsBadge } from "./TransportStmsBadge";
+import { useClampedOverflow } from "./useClampedOverflow";
 import { operationTarget, operationTransport } from "./worktreeHelpers";
 
 const UNSUPPORTED_HISTORY_RPC_PATTERN =
   /unknown sap ade rpc method|method not found|not_found|\b404\b/i;
-
-const LONG_ERROR_THRESHOLD = 140;
 
 export interface PublicationStatusMeta {
   readonly label: string;
@@ -512,6 +511,40 @@ function formatDiffStatsInline(
   );
 }
 
+function PublicationErrorMessage({ message }: { readonly message: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const handleOverflowCleared = useCallback(() => {
+    setExpanded(false);
+  }, []);
+  const { ref, isOverflowing } = useClampedOverflow<HTMLParagraphElement>({
+    text: message,
+    expanded,
+    clampClassName: "line-clamp-2",
+    onOverflowCleared: handleOverflowCleared,
+  });
+
+  return (
+    <div
+      className="my-0.5 rounded-md border border-error/40 px-2.5 py-1.5 font-mono text-2xs text-destructive-foreground leading-relaxed"
+      data-slot="sap-publication-error"
+    >
+      <p className={cn("whitespace-pre-wrap break-words", !expanded && "line-clamp-2")} ref={ref}>
+        {message}
+      </p>
+      {isOverflowing ? (
+        <button
+          aria-expanded={expanded}
+          className="mt-1 cursor-pointer font-sans font-medium text-2xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+          onClick={() => setExpanded((current) => !current)}
+          type="button"
+        >
+          {expanded ? "Свернуть" : "Подробнее"}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export interface PublicationsHistorySectionProps {
   readonly view?: "all" | "confirmed" | "summary" | undefined;
   readonly history: SapPublicationsHistoryResult | null;
@@ -562,7 +595,6 @@ export function PublicationsHistorySection({
   const [expandedStepIds, setExpandedStepIds] = useState<ReadonlySet<string>>(
     () => new Set(initialExpandedStepIds ?? []),
   );
-  const [expandedErrorIds, setExpandedErrorIds] = useState<ReadonlySet<string>>(() => new Set());
   const [expandedDescIds, setExpandedDescIds] = useState<ReadonlySet<string>>(() => new Set());
   const [expandedObjectKeys, setExpandedObjectKeys] = useState<ReadonlySet<string>>(
     () => new Set(initialExpandedObjectKeys ?? []),
@@ -1234,9 +1266,6 @@ export function PublicationsHistorySection({
                 const hasSteps = entrySteps.length > 0 && !isAgentTerminal;
                 const stepsExpanded = expandedStepIds.has(entry.id);
                 const errorMessage = entry.errorMessage?.trim() ?? "";
-                const isLongError =
-                  errorMessage.length > LONG_ERROR_THRESHOLD || errorMessage.includes("\n");
-                const errorExpanded = expandedErrorIds.has(entry.id);
                 const descExpanded = expandedDescIds.has(entry.id);
                 const diffBusy = busyDiffPlanId === entry.diffPlanId;
                 const supersededBusy = Boolean(supersededBy && busyDiffPlanId === supersededBy);
@@ -1349,28 +1378,7 @@ export function PublicationsHistorySection({
                     ) : null}
 
                     {errorMessage ? (
-                      <div
-                        className="my-0.5 rounded-md border border-error/40 px-2.5 py-1.5 font-mono text-2xs text-destructive-foreground leading-relaxed"
-                        data-slot="sap-publication-error"
-                      >
-                        <p
-                          className={cn(
-                            "break-words",
-                            !errorExpanded ? "line-clamp-2" : "whitespace-pre-wrap",
-                          )}
-                        >
-                          {errorMessage}
-                        </p>
-                        {isLongError ? (
-                          <button
-                            className="mt-1 cursor-pointer font-sans font-medium text-2xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
-                            onClick={() => toggleId(setExpandedErrorIds, entry.id)}
-                            type="button"
-                          >
-                            {errorExpanded ? "Свернуть" : "Подробнее"}
-                          </button>
-                        ) : null}
-                      </div>
+                      <PublicationErrorMessage key={errorMessage} message={errorMessage} />
                     ) : null}
 
                     {hasActionRow ? (
