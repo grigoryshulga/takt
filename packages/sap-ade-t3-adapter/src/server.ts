@@ -1826,6 +1826,34 @@ const healthRoute = (runtime: SapAdeRuntime) =>
     }),
   );
 
+interface MaterializableWorkspaceCandidate {
+  readonly kind?: string | undefined;
+  readonly hostId?: string | undefined;
+}
+
+export const isMaterializableWorkspace = (
+  candidate: MaterializableWorkspaceCandidate | null | undefined,
+): boolean =>
+  candidate !== null &&
+  candidate !== undefined &&
+  (candidate.kind === "worktree" || candidate.kind === "repo") &&
+  (candidate.hostId === undefined || candidate.hostId === "local");
+
+export const isMaterializableSapContextWorkspace = (
+  ws: MaterializableWorkspaceCandidate | null,
+  workspaceData: Record<string, unknown> | null,
+): boolean => {
+  if (ws !== null) return isMaterializableWorkspace(ws);
+  if (workspaceData === null) return false;
+  if (workspaceData.hostId !== undefined && typeof workspaceData.hostId !== "string") {
+    return false;
+  }
+  return isMaterializableWorkspace({
+    kind: typeof workspaceData.kind === "string" ? workspaceData.kind : undefined,
+    hostId: typeof workspaceData.hostId === "string" ? workspaceData.hostId : undefined,
+  });
+};
+
 const resolveWorkspaceRef = async (
   runtime: SapAdeRuntime,
   workspaceId: string | undefined,
@@ -1833,6 +1861,7 @@ const resolveWorkspaceRef = async (
   readonly id: string;
   readonly path?: string | undefined;
   readonly kind?: string | undefined;
+  readonly hostId?: string | undefined;
   readonly projectId?: string | undefined;
   readonly branch?: string | null | undefined;
 } | null> => {
@@ -2547,7 +2576,7 @@ const invokeSapAdeRpc = async (
     const ws = await resolveWorkspaceRef(runtime, rawWorkspaceId);
     if (ws !== null) {
       runtime.projectSettings.clearWorktreeDetached(ws.id, ws.path);
-      if (ws.kind === "worktree" && ws.path !== undefined) {
+      if (isMaterializableWorkspace(ws) && ws.path !== undefined) {
         await materializeSapWorktreeSkill(ws.path).catch(() => undefined);
       }
     } else if (rawWorkspaceId !== undefined) {
@@ -2658,7 +2687,7 @@ const invokeSapAdeRpc = async (
     if (
       classifySapContextBinding(data) === "bound" &&
       effectiveWorktreePath !== undefined &&
-      (workspaceData?.kind === "worktree" || ws?.kind === "worktree")
+      isMaterializableSapContextWorkspace(ws, workspaceData)
     ) {
       await materializeSapWorktreeSkill(effectiveWorktreePath).catch(() => undefined);
     }
