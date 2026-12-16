@@ -251,15 +251,22 @@ export const appendSapPullRequestProjects = Effect.fn(
   }
 
   const resolveProfiles = bridge.resolveProfilesForWorkspace;
-  for (const project of rawShells) {
-    if (filter.projectId !== undefined && project.id !== filter.projectId) continue;
-    if (filter.projectIds !== undefined && !filter.projectIds.includes(project.id)) continue;
+  const candidateShells = rawShells.filter(
+    (project) =>
+      (filter.projectId === undefined || project.id === filter.projectId) &&
+      (filter.projectIds === undefined || filter.projectIds.includes(project.id)),
+  );
+  const resolvedByShell = yield* Effect.forEach(
+    candidateShells,
+    (project) =>
+      safeBridgeCall(
+        () => resolveProfiles({ projectId: project.id, workspaceRoot: project.workspaceRoot }),
+        [],
+      ).pipe(Effect.map((profiles) => ({ project, profiles }))),
+    { concurrency: 8 },
+  );
 
-    const profiles = yield* safeBridgeCall(
-      () => resolveProfiles({ projectId: project.id, workspaceRoot: project.workspaceRoot }),
-      [],
-    );
-
+  for (const { project, profiles } of resolvedByShell) {
     for (const entry of profiles) {
       const repository = sapPrRepositoryForProfile(entry.profileId);
       if (repository.length === 0) continue;
@@ -453,17 +460,22 @@ export const wrapPullRequestService = Effect.fnUntraced(function* (
     const shells = yield* projects.listShells().pipe(Effect.orElseSucceed(() => []));
     const wanted = profileId.trim().toLowerCase();
     const matched: Array<ProjectId> = [];
-    for (const shell of shells) {
-      const profiles = yield* safeBridgeCall(
-        () =>
-          resolveProfiles({
-            projectId: shell.id,
-            workspaceRoot: shell.workspaceRoot,
-          }),
-        [],
-      );
+    const resolvedByShell = yield* Effect.forEach(
+      shells,
+      (shell) =>
+        safeBridgeCall(
+          () =>
+            resolveProfiles({
+              projectId: shell.id,
+              workspaceRoot: shell.workspaceRoot,
+            }),
+          [],
+        ).pipe(Effect.map((profiles) => ({ shellId: shell.id, profiles }))),
+      { concurrency: 8 },
+    );
+    for (const { shellId, profiles } of resolvedByShell) {
       if (profiles.some((entry) => entry.profileId.trim().toLowerCase() === wanted)) {
-        matched.push(shell.id);
+        matched.push(shellId);
       }
     }
     return matched;
@@ -548,34 +560,44 @@ export const wrapPullRequestService = Effect.fnUntraced(function* (
     const { repository, profileId, prNumber } = extractEventIdentity(next.event);
     const program = Effect.gen(function* () {
       if (disposed || next.generation !== bridgeGeneration) return;
-      const projectIds = yield* findMatchingProjectIds(next.bridge, profileId);
-      if (disposed || next.generation !== bridgeGeneration) return;
-      if (projectIds.length > 0 && repository !== null && prNumber !== null) {
-        for (const projectId of projectIds) {
-          yield* base.invalidate(
-            {
-              reference: {
-                projectId,
-                host: SAP_PR_HOST,
-                repository,
-                number: prNumber,
-              },
-            },
-            { notifyReaders: true },
-          );
-        }
-      } else {
+      let projectIds: ReadonlyArray<ProjectId> | undefined;
+      if (next.shouldAutoLink) {
+        // PR creation/updates/terminal jobs change listing membership and state; unscoped
+        // invalidation bumps `listingsEpoch` immediately before workspace discovery runs.
         yield* base.invalidate({}, { notifyReaders: true });
+      } else {
+        projectIds = yield* findMatchingProjectIds(next.bridge, profileId);
+        if (disposed || next.generation !== bridgeGeneration) return;
+        if (projectIds.length > 0 && repository !== null && prNumber !== null) {
+          for (const projectId of projectIds) {
+            yield* base.invalidate(
+              {
+                reference: {
+                  projectId,
+                  host: SAP_PR_HOST,
+                  repository,
+                  number: prNumber,
+                },
+              },
+              { notifyReaders: true },
+            );
+          }
+        } else {
+          yield* base.invalidate({}, { notifyReaders: true });
+        }
       }
 
       if (next.shouldAutoLink && repository !== null && prNumber !== null) {
+        const resolvedProjectIds =
+          projectIds ?? (yield* findMatchingProjectIds(next.bridge, profileId));
+        if (disposed || next.generation !== bridgeGeneration) return;
         yield* syncPrToThread(
           next.bridge,
           next.generation,
           next.event,
           repository,
           prNumber,
-          projectIds,
+          resolvedProjectIds,
         );
       }
     }).pipe(
