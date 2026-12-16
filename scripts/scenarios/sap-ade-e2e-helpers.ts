@@ -294,30 +294,101 @@ export async function seedSapProfileAndAttachThread(
     const workspaceId = await attachThreadWorktreeToProfile(sapRpc, thread, profileId);
     return { profileId, profileLabel, workspaceId };
   } catch (error) {
-    await cleanupSapProfile(sapRpc, { id: profileId });
+    await cleanupSapProfile(sapRpc, {
+      id: profileId,
+      threadId: thread.threadId,
+      workspaceId: thread.worktreePath,
+    }).catch(() => {});
     throw error;
   }
 }
 
+async function detachWorkspacesForProfile(
+  sapRpc: SapRpcFn,
+  profileId: string,
+  caller: JsonObject,
+  options?: {
+    readonly threadId?: string | undefined;
+    readonly workspaceId?: string | undefined;
+  },
+): Promise<number> {
+  const seenWorkspaceIds = new Set<string>();
+  let detachedCount = 0;
+  const detachOne = async (workspaceId: string) => {
+    const trimmed = workspaceId.trim();
+    if (trimmed.length === 0 || seenWorkspaceIds.has(trimmed)) return;
+    seenWorkspaceIds.add(trimmed);
+    const detachCaller: JsonObject = {
+      surface: options?.threadId ? "panel" : "settings",
+      contributionId: "sap",
+      workspaceId: trimmed,
+      ...(options?.threadId ? { threadId: options.threadId } : {}),
+    };
+    try {
+      await sapRpc(
+        "sap.settingsDetach",
+        { workspaceId: trimmed, profileId, confirmed: true },
+        detachCaller,
+      );
+      detachedCount += 1;
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause ?? "");
+      if (!/not_found|not found|not bound|not attached|не привязан|не найден/i.test(message)) {
+        throw cause;
+      }
+    }
+  };
+
+  const summary = await sapRpc("sap.bindings.summary", {}, caller);
+  if (typeof summary === "object" && summary !== null && !Array.isArray(summary)) {
+    const wanted = profileId.trim().toLowerCase();
+    for (const [pathKey, rawEntry] of Object.entries(summary as Record<string, unknown>)) {
+      if (typeof rawEntry !== "object" || rawEntry === null || Array.isArray(rawEntry)) continue;
+      const entry = rawEntry as Record<string, unknown>;
+      const entryProfileId = typeof entry.profileId === "string" ? entry.profileId.trim() : "";
+      if (entryProfileId.toLowerCase() !== wanted) continue;
+      const workspaceId =
+        typeof entry.workspaceId === "string" && entry.workspaceId.trim().length > 0
+          ? entry.workspaceId.trim()
+          : pathKey.trim();
+      await detachOne(workspaceId);
+    }
+  }
+  if (options?.workspaceId && seenWorkspaceIds.size === 0) {
+    await detachOne(options.workspaceId);
+  }
+  return detachedCount;
+}
+
 export async function cleanupSapProfile(
   sapRpc: SapRpcFn,
-  profileIdOrLabel: { readonly id?: string | undefined; readonly label?: string | undefined },
+  profileIdOrLabel: {
+    readonly id?: string | undefined;
+    readonly label?: string | undefined;
+    readonly threadId?: string | undefined;
+    readonly workspaceId?: string | undefined;
+  },
 ): Promise<void> {
   const caller: JsonObject = { surface: "settings", contributionId: "sap" };
+  let lastError: unknown;
   for (let attempt = 0; attempt < 10; attempt += 1) {
-    let snapshot: SettingsSnapshotShape;
-    try {
-      snapshot = await sapRpc<SettingsSnapshotShape>("sap.settings", {}, caller);
-    } catch {
-      return;
-    }
+    let snapshot = await sapRpc<SettingsSnapshotShape>("sap.settings", {}, caller);
     const target = snapshot.profiles.find(
       (profile) =>
         (profileIdOrLabel.id !== undefined && profile.id === profileIdOrLabel.id) ||
         (profileIdOrLabel.label !== undefined && profile.label === profileIdOrLabel.label),
     );
     if (!target) return;
+
     try {
+      const detachedCount = await detachWorkspacesForProfile(sapRpc, target.id, caller, {
+        threadId: profileIdOrLabel.threadId,
+        workspaceId: profileIdOrLabel.workspaceId,
+      });
+      if (detachedCount > 0) {
+        snapshot = await sapRpc<SettingsSnapshotShape>("sap.settings", {}, caller);
+        if (!snapshot.profiles.some((profile) => profile.id === target.id)) return;
+      }
       await sapRpc(
         "sap.settingsDeleteProfile",
         { id: target.id, revision: snapshot.revision, confirmed: true },
@@ -325,11 +396,21 @@ export async function cleanupSapProfile(
       );
       return;
     } catch (cause) {
+      lastError = cause;
       const message = cause instanceof Error ? cause.message : String(cause ?? "");
       if (/not_found|not found/i.test(message)) return;
-      if (!isRevisionConflictError(cause)) return;
+      if (!isRevisionConflictError(cause)) {
+        throw new Error(
+          `Failed to delete SAP profile "${target.id}"${target.label ? ` (${target.label})` : ""}: ${message}`,
+          { cause },
+        );
+      }
     }
   }
+  throw new Error(
+    `Failed to delete SAP profile (${profileIdOrLabel.id ?? profileIdOrLabel.label ?? "unknown"}) after revision retries`,
+    { cause: lastError },
+  );
 }
 
 export function createSapUiHelpers(browser: Browser, screen: TestFixtures["screen"]) {

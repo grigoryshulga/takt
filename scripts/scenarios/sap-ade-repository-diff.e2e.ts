@@ -24,7 +24,10 @@ test(
       createSapUiHelpers(browser, screen);
     let savedProfileId: string | undefined;
     let savedProfileLabel: string | undefined;
+    let savedThreadId: string | undefined;
+    let savedWorkspaceId: string | undefined;
 
+    let testFailed = false;
     try {
       const projectPath = await t3.project("sap-orders-repo", {
         "src/zcl_order_service.clas.abap": LOCAL_MODIFIED_CLASS_SOURCE,
@@ -35,11 +38,13 @@ test(
         "Orders SAP Repository",
         app.baseUrl ?? "",
       );
+      savedThreadId = thread.threadId;
       await t3.open(thread);
 
       const attached = await seedSapProfileAndAttachThread(sapRpc, sapMock, thread);
       savedProfileId = attached.profileId;
       savedProfileLabel = attached.profileLabel;
+      savedWorkspaceId = attached.workspaceId;
 
       await openSapPanel();
       await browser.locator('[data-slot="sap-header-repository-button"]').tap();
@@ -110,12 +115,22 @@ test(
 
       expect(sapMock.unhandledRequests).toEqual([]);
       expect(sapMock.requests.some((entry) => entry.userAgent.includes("takt/"))).toBe(true);
+    } catch (error) {
+      testFailed = true;
+      throw error;
     } finally {
-      await cleanupSapProfile(sapRpc, {
-        id: savedProfileId,
-        label: savedProfileLabel ?? sapMock.label,
-      });
-      await sapMock.close();
+      try {
+        await cleanupSapProfile(sapRpc, {
+          id: savedProfileId,
+          label: savedProfileLabel ?? sapMock.label,
+          threadId: savedThreadId,
+          workspaceId: savedWorkspaceId,
+        }).catch((cleanupError) => {
+          if (!testFailed) throw cleanupError;
+        });
+      } finally {
+        await sapMock.close();
+      }
     }
   },
 );

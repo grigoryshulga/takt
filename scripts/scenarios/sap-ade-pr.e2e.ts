@@ -299,6 +299,7 @@ test(
       await installBrowserErrorTrap(browser);
     };
 
+    let testFailed = false;
     try {
       const projectPath = await t3.project("sap-pr-v130-e2e", {
         "src/zcl_order_service.clas.abap": `${MOCK_CLASS_SOURCE.join("\n")}\n`,
@@ -939,18 +940,30 @@ test(
       expect(sapMock.unhandledRequests).toEqual([]);
       await drainDiagnostics();
       expect(collectedErrors).toEqual([]);
+    } catch (error) {
+      testFailed = true;
+      throw error;
     } finally {
-      mcpClient?.close();
-      if (panelCaller && workspaceId) {
-        for (const prId of [...createdPrIds].reverse()) {
-          await sapRpc("sap.pr.close", { prId, workspaceId }, panelCaller).catch(() => {});
+      try {
+        mcpClient?.close();
+        if (panelCaller && workspaceId) {
+          for (const prId of [...createdPrIds].reverse()) {
+            await sapRpc("sap.pr.close", { prId, workspaceId }, panelCaller).catch(() => {});
+          }
         }
+        await resetPrWritingStyle(sapRpc).catch(() => {});
+        if (profileId) {
+          await cleanupSapProfile(sapRpc, {
+            id: profileId,
+            threadId: panelCaller?.threadId,
+            workspaceId,
+          }).catch((cleanupError) => {
+            if (!testFailed) throw cleanupError;
+          });
+        }
+      } finally {
+        await sapMock.close();
       }
-      await resetPrWritingStyle(sapRpc).catch(() => {});
-      if (profileId) {
-        await cleanupSapProfile(sapRpc, { id: profileId }).catch(() => {});
-      }
-      await sapMock.close();
     }
   },
 );
