@@ -187,7 +187,7 @@ function InspectorSession({
       : profile;
 
   const openSource = async (target?: InspectorOpenSourceTarget) => {
-    if (busy || !objectName) return;
+    if (busy || requestController.current !== null || !objectName) return;
     const method = typeof target === "string" ? target : target?.method;
     const part = typeof target === "object" ? target?.part : undefined;
     const line = typeof target === "object" ? target?.line : undefined;
@@ -389,6 +389,8 @@ function InspectorSession({
             <SapButton
               disabled={busy}
               onClick={() => void openSource()}
+              pending={busy}
+              pendingLabel="Открываем…"
               size="xs"
               variant="outline"
             >
@@ -420,7 +422,7 @@ function InspectorSession({
           data-slot="sap-inspector-env-status"
         >
           {targetEnv === "PRD"
-            ? "PROD · Ограниченный доступ · только чтение"
+            ? "PRD · Ограниченный доступ · только чтение"
             : "TEST · Только чтение · просмотр кода и структуры"}
         </div>
       ) : null}
@@ -442,6 +444,7 @@ function InspectorSession({
             onOpenSource={(target) => void openSource(target)}
             onOpenUnit={openUnit}
             onSendToChat={(text) => nav.insertChatReference(text)}
+            openingSource={busy}
             reloadToken={reloadToken}
             targetEnv={targetEnv}
             viewKey={viewKey}
@@ -472,8 +475,8 @@ function InspectorSession({
                 : undefined
             }
             onOpenSource={(target) => void openSource(target)}
-            onSendToChat={(text) => {
-              void dispatchSapAgentActionViaNav(
+            onSendToChat={(text) =>
+              dispatchSapAgentActionViaNav(
                 nav,
                 {
                   kind: "unit_fix",
@@ -484,8 +487,9 @@ function InspectorSession({
                   explicit: true,
                 },
                 useSapStore.getState().agentDeliveryMode,
-              );
-            }}
+              )
+            }
+            openingSource={busy}
             reloadToken={reloadToken}
             workspaceId={workspaceId}
           />

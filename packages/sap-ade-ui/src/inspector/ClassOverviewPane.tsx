@@ -49,7 +49,7 @@ import { SapCardProgressOverlay } from "../core/ui/SapCardProgressOverlay";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapSearchInput } from "../core/ui/SapInput";
 import { SapSelect } from "../core/ui/SapSelect";
-import { SapSkeleton } from "../core/ui/SapSkeleton";
+import { SapInspectorTabSkeleton } from "../core/ui/SapSkeleton";
 import { SapTabs, type SapTabItem } from "../core/ui/SapTabs";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { cn } from "../core/ui/cn";
@@ -131,6 +131,7 @@ export interface ClassOverviewPaneProps {
   readonly onOpenSource: (target?: InspectorOpenSourceTarget) => void;
   readonly onOpenUnit: () => void;
   readonly onSendToChat?: ((text: string) => void) | undefined;
+  readonly openingSource?: boolean | undefined;
   readonly initialTab?: OverviewPaneTabId | undefined;
 }
 
@@ -286,6 +287,7 @@ export function ClassOverviewPane({
   onOpenSource,
   onOpenUnit,
   onSendToChat,
+  openingSource = false,
   initialTab,
 }: ClassOverviewPaneProps) {
   const [nonce, setNonce] = useState(0);
@@ -303,6 +305,7 @@ export function ClassOverviewPane({
       onOpenUnit={onOpenUnit}
       onRetry={() => setNonce((value) => value + 1)}
       onSendToChat={onSendToChat}
+      openingSource={openingSource}
       skipInitialFetch={
         document.overview !== undefined && targetEnv === "DEV" && reloadToken === 0 && nonce === 0
       }
@@ -329,6 +332,7 @@ function ClassOverviewBody({
   onOpenSource,
   onOpenUnit,
   onSendToChat,
+  openingSource = false,
   onRetry,
   skipInitialFetch,
   initialTab,
@@ -548,7 +552,7 @@ function ClassOverviewBody({
   }, [selectedMethodName, isInterface, selectedMethodIsAbstract]);
 
   if (pending) {
-    return <SapSkeleton className="h-3 w-48" label="Читаем структуру класса SAP" />;
+    return <SapInspectorTabSkeleton label="Читаем структуру класса SAP" />;
   }
 
   if (error) {
@@ -559,6 +563,7 @@ function ClassOverviewBody({
             Повторить
           </SapButton>
         }
+        size="compact"
         title="Не удалось прочитать класс"
         tone="danger"
       >
@@ -809,7 +814,14 @@ function ClassOverviewBody({
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-1">
-            <SapButton onClick={() => onOpenSource()} size="xs" variant="outline">
+            <SapButton
+              disabled={openingSource}
+              onClick={() => onOpenSource()}
+              pending={openingSource}
+              pendingLabel="Открываем…"
+              size="xs"
+              variant="outline"
+            >
               <Code2Icon aria-hidden />
               Весь код
             </SapButton>
@@ -818,6 +830,7 @@ function ClassOverviewBody({
                   <SapTooltip key={part.id} label={part.description}>
                     <SapButton
                       className="font-mono text-2xs"
+                      disabled={openingSource}
                       onClick={() => onOpenSource({ part: part.id })}
                       size="xs"
                       variant="ghost"
@@ -1173,8 +1186,10 @@ function ClassOverviewBody({
                         {openable ? (
                           <SapTooltip label={`Открыть код метода ${member.name}`}>
                             <button
+                              aria-busy={openingSource || undefined}
                               aria-label={`Открыть код метода ${member.name}`}
-                              className="inline-flex h-5 cursor-pointer items-center gap-0.5 rounded border border-border/60 bg-background/70 px-1.5 text-3xs text-foreground opacity-80 outline-none transition-opacity hover:bg-background hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
+                              className="inline-flex h-5 cursor-pointer items-center gap-0.5 rounded border border-border/60 bg-background/70 px-1.5 text-3xs text-foreground opacity-80 outline-none transition-opacity hover:bg-background hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50"
+                              disabled={openingSource}
                               onClick={(event) => {
                                 event.stopPropagation();
                                 onOpenSource(member.name);
@@ -1247,7 +1262,10 @@ function ClassOverviewBody({
                   <div className="flex shrink-0 flex-wrap items-center gap-1">
                     {canOpenMethodSource(objectType, selectedMember) ? (
                       <SapButton
+                        disabled={openingSource}
                         onClick={() => onOpenSource(selectedMember.name)}
+                        pending={openingSource}
+                        pendingLabel="Открываем…"
                         size="xs"
                         variant="outline"
                       >
@@ -1306,6 +1324,7 @@ function ClassOverviewBody({
                         ? document.highlightLine
                         : undefined
                     }
+                    key={`${objectName}:${selectedMethodName}`}
                     methodName={selectedMethodName}
                     nav={nav}
                     objectName={objectName}
@@ -1493,15 +1512,15 @@ function ClassOverviewBody({
                   );
                 })}
               </div>
+            ) : relationsLoading ? (
+              <SapInspectorTabSkeleton count={3} label="Ищем связи в SEOMETAREL…" />
             ) : (
               <div className="p-6 text-center text-muted-foreground text-xs">
-                {relationsLoading
-                  ? "Ищем связи в SEOMETAREL…"
-                  : relations.length > 0
-                    ? "Совпадений по поиску нет."
-                    : isInterface
-                      ? "Реализующих классов не найдено."
-                      : "Классов-наследников не найдено."}
+                {relations.length > 0
+                  ? "Совпадений по поиску нет."
+                  : isInterface
+                    ? "Реализующих классов не найдено."
+                    : "Классов-наследников не найдено."}
               </div>
             )}
           </div>

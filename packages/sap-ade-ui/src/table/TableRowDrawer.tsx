@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { abapRowValue, cellText, returnedFields, type TableSnapshot } from "../core/models";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { copyToClipboard } from "../core/ui/fileActions";
+import { useAsyncAction } from "../core/ui/useAsyncAction";
 
 export function formatAbapWhereCondition(fieldname: string, rawValue: unknown): string {
   const field = fieldname.trim().toUpperCase();
@@ -14,17 +15,32 @@ export function formatAbapWhereCondition(fieldname: string, rawValue: unknown): 
 export interface TableRowDrawerProps {
   readonly snapshot: TableSnapshot;
   readonly row: Readonly<Record<string, unknown>>;
+  readonly pending?: boolean | undefined;
   readonly onClose: () => void;
   readonly onFilterWhere?: ((whereClause: string) => void) | undefined;
 }
 
-export function TableRowDrawer({ snapshot, row, onClose, onFilterWhere }: TableRowDrawerProps) {
-  const [copied, setCopied] = useState<{
-    readonly row: Readonly<Record<string, unknown>>;
-    readonly kind: "abap" | "tsv";
-  } | null>(null);
+export function TableRowDrawer({
+  snapshot,
+  row,
+  pending = false,
+  onClose,
+  onFilterWhere,
+}: TableRowDrawerProps) {
   const fields = returnedFields(snapshot);
-  const copiedKind = copied?.row === row ? copied.kind : "";
+  const [filteringClause, setFilteringClause] = useState<string | null>(null);
+
+  const copyAbapAction = useAsyncAction(async () => {
+    const ok = await copyToClipboard(abapRowValue(fields, row));
+    if (!ok) throw new Error("copy failed");
+  });
+
+  const copyTsvAction = useAsyncAction(async () => {
+    const ok = await copyToClipboard(
+      fields.map((field) => String(row[field.fieldname] ?? "")).join("\t"),
+    );
+    if (!ok) throw new Error("copy failed");
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the row drawer from a global Escape key listener while it is mounted
   useEffect(() => {
@@ -34,18 +50,6 @@ export function TableRowDrawer({ snapshot, row, onClose, onFilterWhere }: TableR
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
-
-  const copyAbap = async () => {
-    const ok = await copyToClipboard(abapRowValue(fields, row));
-    setCopied(ok ? { row, kind: "abap" } : null);
-  };
-
-  const copyTsv = async () => {
-    const ok = await copyToClipboard(
-      fields.map((field) => String(row[field.fieldname] ?? "")).join("\t"),
-    );
-    setCopied(ok ? { row, kind: "tsv" } : null);
-  };
 
   return (
     <aside
@@ -60,11 +64,29 @@ export function TableRowDrawer({ snapshot, row, onClose, onFilterWhere }: TableR
           {fields.length > 0 ? `${fields.length} полей` : ""}
         </span>
         <div className="flex shrink-0 items-center gap-1">
-          <SapButton onClick={() => void copyAbap()} size="xs" variant="ghost">
-            {copiedKind === "abap" ? "ABAP скопирован" : "ABAP VALUE"}
+          <SapButton
+            actionStatus={copyAbapAction.status}
+            errorLabel="Ошибка"
+            onClick={() => void copyAbapAction.run()}
+            pending={copyAbapAction.pending}
+            pendingLabel="Копируем…"
+            size="xs"
+            successLabel="ABAP скопирован"
+            variant="ghost"
+          >
+            ABAP VALUE
           </SapButton>
-          <SapButton onClick={() => void copyTsv()} size="xs" variant="outline">
-            {copiedKind === "tsv" ? "Строка скопирована" : "Копировать TSV"}
+          <SapButton
+            actionStatus={copyTsvAction.status}
+            errorLabel="Ошибка"
+            onClick={() => void copyTsvAction.run()}
+            pending={copyTsvAction.pending}
+            pendingLabel="Копируем…"
+            size="xs"
+            successLabel="Строка скопирована"
+            variant="outline"
+          >
+            Копировать TSV
           </SapButton>
           <SapIconButton icon={XIcon} label="Закрыть строку" onClick={onClose} size="icon-sm" />
         </div>
@@ -87,9 +109,14 @@ export function TableRowDrawer({ snapshot, row, onClose, onFilterWhere }: TableR
                   {onFilterWhere ? (
                     <SapIconButton
                       className="size-5 opacity-60 transition-opacity hover:opacity-100 focus-visible:opacity-100"
+                      disabled={pending}
                       icon={FilterIcon}
                       label={`Фильтр WHERE: ${clause}`}
-                      onClick={() => onFilterWhere(clause)}
+                      onClick={() => {
+                        setFilteringClause(clause);
+                        onFilterWhere(clause);
+                      }}
+                      pending={pending && filteringClause === clause}
                       size="icon-sm"
                     />
                   ) : null}

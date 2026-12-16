@@ -415,4 +415,26 @@ describe("table lane", () => {
       useSapStore.getState().disposeWorkspace(wsId);
     }
   });
+
+  it("MR-10A: renders single-row SE16 subheader with SapAlert compact, CLS=0 pending labels, and flat invariants", () => {
+    const html = renderToStaticMarkup(
+      <SapTablePane
+        client={stubClient()}
+        document={tableDocument}
+        nav={stubNav()}
+        workspaceId="ws-se16-flat"
+      />,
+    );
+
+    expect(html).toContain("data-surface-subheader");
+    expect(html).toContain('data-slot="sap-table-header"');
+    expect(html).toContain("@min-[600px]/table-toolbar:h-10");
+    expect(html).toContain("@min-[600px]/table-toolbar:flex-nowrap");
+    expect(html).toContain('data-size="compact"');
+    expect(html).toContain("Выполняем…");
+    expect(html).not.toContain("rounded-xl");
+    expect(html).not.toMatch(
+      /border-l-[234]|(?:emerald|amber|rose|green|red|yellow)-\d{2,3}|\bQAS\b/,
+    );
+  });
 });

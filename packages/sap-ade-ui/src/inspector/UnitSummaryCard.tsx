@@ -127,6 +127,8 @@ export function UnitSummaryCard({
               data-slot="sap-unit-summary-fix"
               disabled={busy}
               onClick={() => onFixFailed(failedMethods)}
+              pending={busy}
+              pendingLabel="Отправка…"
               size="xs"
               variant="default"
             >
@@ -153,7 +155,7 @@ export function UnitSummaryCard({
   return (
     <div
       className={cn(
-        "flex min-w-0 flex-col overflow-hidden rounded-xl border border-border/70 bg-card text-card-foreground",
+        "flex min-w-0 flex-col overflow-hidden rounded-[var(--control-radius)] border border-border/70 bg-card text-card-foreground",
         className,
       )}
       data-compact="false"
@@ -291,6 +293,8 @@ export function UnitSummaryCard({
               data-slot="sap-unit-summary-fix"
               disabled={busy}
               onClick={() => onFixFailed(failedMethods)}
+              pending={busy}
+              pendingLabel="Отправка…"
               size="xs"
               variant="default"
             >

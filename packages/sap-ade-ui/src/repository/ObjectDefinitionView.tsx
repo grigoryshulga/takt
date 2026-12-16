@@ -13,7 +13,8 @@ import { SapKeyValue } from "../core/ui/SapKeyValue";
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapPagination } from "../core/ui/SapPagination";
 import { SapSelect } from "../core/ui/SapSelect";
-import { SapSkeleton } from "../core/ui/SapSkeleton";
+import { SapInspectorTabSkeleton } from "../core/ui/SapSkeleton";
+import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 import { LocalDdicCard } from "./LocalDdicCard";
 import { pageOffset } from "./repositoryModel";
 
@@ -328,33 +329,35 @@ export function ObjectDefinitionView(props: ObjectDefinitionViewProps) {
 
   if (props.localXml) {
     return (
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden p-2.5">
-        <div className="flex shrink-0 items-center gap-1.5">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <div className={cn(SAP_SURFACE_SUBHEADER_CLASS, "gap-1.5")} data-surface-subheader>
           <SapButton onClick={props.onClose} size="xs" variant="ghost">
             <ArrowLeftIcon aria-hidden />
             Назад
           </SapButton>
         </div>
-        <LocalDdicCard
-          className="min-h-0 flex-1"
-          env={props.localXml.env}
-          filePath={props.localXml.filePath}
-          nav={props.nav}
-          onNavigateObject={props.onNavigateObject}
-          onOpenSe16={
-            props.onOpenTable ??
-            (props.nav?.openTable
-              ? (tableName) =>
-                  props.nav?.openTable({
-                    tableName,
-                    ...(props.profileId ? { profileId: props.profileId } : {}),
-                  })
-              : undefined)
-          }
-          packageName={props.localXml.packageName}
-          relatedFiles={props.localXml.relatedFiles}
-          xml={props.localXml.content}
-        />
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-2.5">
+          <LocalDdicCard
+            className="min-h-0 flex-1"
+            env={props.localXml.env}
+            filePath={props.localXml.filePath}
+            nav={props.nav}
+            onNavigateObject={props.onNavigateObject}
+            onOpenSe16={
+              props.onOpenTable ??
+              (props.nav?.openTable
+                ? (tableName) =>
+                    props.nav?.openTable({
+                      tableName,
+                      ...(props.profileId ? { profileId: props.profileId } : {}),
+                    })
+                : undefined)
+            }
+            packageName={props.localXml.packageName}
+            relatedFiles={props.localXml.relatedFiles}
+            xml={props.localXml.content}
+          />
+        </div>
       </div>
     );
   }
@@ -386,7 +389,7 @@ export function ObjectDefinitionView(props: ObjectDefinitionViewProps) {
     <DefinitionBody
       client={props.client}
       initialDetails={props.initialDetails}
-      key={`${props.workspaceId}:${objectType}:${activeTarget.name}:${props.profileId ?? ""}:${nonce}`}
+      key={`${props.workspaceId}:${objectType}:${activeTarget.name}:${props.profileId ?? ""}:${language}:${nonce}`}
       language={language}
       nav={props.nav}
       onClose={handleClose}
@@ -563,7 +566,10 @@ function DefinitionBody({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      <div className="flex shrink-0 min-w-0 items-center gap-1.5 border-border/60 border-b bg-background px-2.5 py-1.5">
+      <div
+        className={cn(SAP_SURFACE_SUBHEADER_CLASS, "gap-1.5 overflow-hidden")}
+        data-surface-subheader
+      >
         <SapButton onClick={onClose} size="xs" variant="ghost">
           <ArrowLeftIcon aria-hidden />
           Назад
@@ -611,6 +617,7 @@ function DefinitionBody({
             <SapSelect
               ariaLabel="Язык сообщений"
               className="w-44"
+              disabled={pending}
               onValueChange={(value) => {
                 if (value === "custom") {
                   setLanguageMode("custom");
@@ -639,8 +646,10 @@ function DefinitionBody({
                   value={languageDraft}
                 />
                 <SapButton
-                  disabled={!draftValid}
+                  disabled={!draftValid || pending}
                   onClick={submitLanguage}
+                  pending={pending}
+                  pendingLabel="Загружаем…"
                   size="sm"
                   variant="outline"
                 >
@@ -651,15 +660,23 @@ function DefinitionBody({
           </div>
         ) : null}
 
-        {pending ? <SapSkeleton className="h-3 w-44" label="Читаем определение из SAP" /> : null}
+        {pending ? <SapInspectorTabSkeleton label="Читаем определение из SAP" /> : null}
 
         {error ? (
           <SapAlert
             action={
-              <SapButton onClick={onReload} size="xs" variant="outline">
+              <SapButton
+                disabled={pending}
+                onClick={onReload}
+                pending={pending}
+                pendingLabel="Повторяем…"
+                size="xs"
+                variant="outline"
+              >
                 Повторить
               </SapButton>
             }
+            size="compact"
             title="Не удалось прочитать объект"
             tone="danger"
           >

@@ -31,6 +31,7 @@ import { SapButton } from "../core/ui/SapButton";
 import { SapCardProgressOverlay } from "../core/ui/SapCardProgressOverlay";
 import { SapField, SapInput, SapSearchInput } from "../core/ui/SapInput";
 import { SapModal } from "../core/ui/SapModal";
+import { SapInspectorTabSkeleton } from "../core/ui/SapSkeleton";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { cn } from "../core/ui/cn";
 
@@ -1252,8 +1253,9 @@ export function DescriptionsDirtyBar({ controller }: DescriptionsDirtyBarProps) 
         </SapButton>
         <SapButton
           disabled={busy}
-          loading={state.phase === "preparing"}
           onClick={() => void prepareSave()}
+          pending={state.phase === "preparing"}
+          pendingLabel="Подготовка…"
           size="xs"
           variant="accent"
         >
@@ -1283,6 +1285,7 @@ export function DescriptionsSaveBanner({ result, onDismiss }: DescriptionsSaveBa
             </SapButton>
           ) : undefined
         }
+        size="compact"
         title={allVerified ? "Описания сохранены и проверены" : "Описания сохранены в DEV"}
         tone={allVerified ? "success" : "warning"}
       >
@@ -1344,7 +1347,7 @@ export function DescriptionsPreviewBody({
       ) : null}
 
       {actionError ? (
-        <SapAlert title="Ошибка сохранения описаний" tone="danger">
+        <SapAlert size="compact" title="Ошибка сохранения описаний" tone="danger">
           {actionError}
         </SapAlert>
       ) : null}
@@ -1410,13 +1413,11 @@ export function DescriptionsPreviewBody({
               </div>
               <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
                 <div className="rounded border border-border/50 bg-muted/30 px-2 py-1 text-muted-foreground">
-                  <span className="mr-1 font-mono text-3xs uppercase opacity-70">Было:</span>
+                  <span className="mr-1 font-mono text-3xs opacity-70">Было:</span>
                   <span>{change.before || "-"}</span>
                 </div>
                 <div className="rounded border border-success/40 bg-success/8 px-2 py-1 text-foreground">
-                  <span className="mr-1 font-mono text-3xs uppercase text-success-foreground">
-                    Стало:
-                  </span>
+                  <span className="mr-1 font-mono text-3xs text-success-foreground">Стало:</span>
                   <span>{change.after || "-"}</span>
                 </div>
               </div>
@@ -1455,8 +1456,9 @@ export function DescriptionsPreviewModal({ controller }: DescriptionsPreviewModa
           </SapButton>
           <SapButton
             disabled={saving}
-            loading={saving}
             onClick={() => void confirmSave()}
+            pending={saving}
+            pendingLabel="Сохраняем…"
             size="sm"
             variant="accent"
           >
@@ -1587,10 +1589,18 @@ export function ClassDescriptionsEditor({
       {state.readError ? (
         <SapAlert
           action={
-            <SapButton onClick={() => void controller.reload()} size="xs" variant="outline">
+            <SapButton
+              disabled={state.loading}
+              onClick={() => void controller.reload()}
+              pending={state.loading}
+              pendingLabel="Повторяем…"
+              size="xs"
+              variant="outline"
+            >
               Повторить
             </SapButton>
           }
+          size="compact"
           title="Не удалось загрузить описания"
           tone="danger"
         >
@@ -1599,7 +1609,7 @@ export function ClassDescriptionsEditor({
       ) : null}
 
       {state.actionError && state.phase !== "preview" ? (
-        <SapAlert title="Не удалось подготовить сохранение" tone="danger">
+        <SapAlert size="compact" title="Не удалось подготовить сохранение" tone="danger">
           {state.actionError}
         </SapAlert>
       ) : null}
@@ -1611,28 +1621,26 @@ export function ClassDescriptionsEditor({
 
       {editability.globalReadOnlyReason ? (
         <div data-slot="descriptions-readonly-alert">
-          <SapAlert title="Режим только чтения" tone="info">
+          <SapAlert size="compact" title="Режим только чтения" tone="info">
             {editability.globalReadOnlyReason}
           </SapAlert>
         </div>
       ) : !editability.canEditClassTexts && editability.classTextsReadOnlyReason ? (
         <div data-slot="descriptions-capability-alert">
-          <SapAlert title="Ограничение возможностей бриджа" tone="warning">
+          <SapAlert size="compact" title="Ограничение возможностей бриджа" tone="warning">
             {editability.classTextsReadOnlyReason}
           </SapAlert>
         </div>
       ) : !editability.canEditParameterTexts && editability.parameterTextsReadOnlyReason ? (
         <div data-slot="descriptions-capability-alert">
-          <SapAlert title="Ограничение возможностей бриджа" tone="warning">
+          <SapAlert size="compact" title="Ограничение возможностей бриджа" tone="warning">
             {editability.parameterTextsReadOnlyReason}
           </SapAlert>
         </div>
       ) : null}
 
       {state.loading && !data ? (
-        <div className="rounded-lg border border-border/60 bg-card/30 p-4 text-muted-foreground text-xs">
-          Загружаем описания {objectName}…
-        </div>
+        <SapInspectorTabSkeleton count={4} label={`Загружаем описания ${objectName}…`} />
       ) : data ? (
         <>
           {showClassCard ? (

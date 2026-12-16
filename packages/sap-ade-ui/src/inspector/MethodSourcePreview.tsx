@@ -1,6 +1,5 @@
-// oxlint-disable effecttsgo/global-timers -- SAP ADE UI owns debounce and polling timers in the browser renderer, outside the Effect runtime.
 import { File } from "@pierre/diffs/react";
-import { CheckIcon, CopyIcon, ListTreeIcon } from "lucide-react";
+import { CopyIcon, ListTreeIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { loadAbaplintEngine, type AbaplintClient } from "../abaplint/abaplintClient";
 import type { AbaplintOutlineNode, AbaplintVirtualFile } from "../abaplint/abaplintTypes";
@@ -12,9 +11,10 @@ import { useSapCodeThemes } from "../core/SapCodeThemeContext";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
-import { SapSkeleton } from "../core/ui/SapSkeleton";
+import { SapInspectorTabSkeleton } from "../core/ui/SapSkeleton";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { copyToClipboard } from "../core/ui/fileActions";
+import { useAsyncAction } from "../core/ui/useAsyncAction";
 import { AbapBreadcrumbsBar } from "../navigation/AbapBreadcrumbsBar";
 import { AbapOutlinePopover } from "../navigation/AbapOutlinePopover";
 import {
@@ -135,7 +135,6 @@ export function MethodSourcePreview({
   highlightLine,
   FileComponent = File,
 }: MethodSourcePreviewProps) {
-  const [copiedKey, setCopiedKey] = useState("");
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [outlineState, setOutlineState] = useState<{
     readonly key: string;
@@ -330,24 +329,20 @@ export function MethodSourcePreview({
     [jumpToOutlineLine],
   );
 
+  const copyAction = useAsyncAction(
+    async () => {
+      if (!readyCode) return;
+      const ok = await copyToClipboard(readyCode);
+      if (!ok) throw new Error("copy failed");
+    },
+    { resetDelayMs: 1500 },
+  );
+
   if (state.status === "idle") {
     return null;
   }
 
-  const copyKey = `${objectName}:${methodName}:${readyCode.length}`;
-  const copied = copiedKey === copyKey;
   const lineCount = readyLines.length;
-
-  const handleCopy = () => {
-    if (!readyCode) return;
-    void copyToClipboard(readyCode).then((ok) => {
-      if (!ok) return;
-      setCopiedKey(copyKey);
-      setTimeout(() => {
-        setCopiedKey((current) => (current === copyKey ? "" : current));
-      }, 1500);
-    });
-  };
 
   return (
     <div
@@ -389,14 +384,19 @@ export function MethodSourcePreview({
             </SapTooltip>
             <SapTooltip label="Копировать исходный код метода">
               <SapButton
+                actionStatus={copyAction.status}
                 aria-label="Копировать исходный код метода"
                 className="shrink-0"
-                onClick={handleCopy}
+                errorLabel="Ошибка"
+                onClick={() => void copyAction.run()}
+                pending={copyAction.pending}
+                pendingLabel="Копируем…"
                 size="xs"
+                successLabel="Скопировано"
                 variant="ghost"
               >
-                {copied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
-                {copied ? "Скопировано" : "Копировать"}
+                <CopyIcon aria-hidden />
+                Копировать
               </SapButton>
             </SapTooltip>
           </div>
@@ -405,10 +405,10 @@ export function MethodSourcePreview({
 
       {state.status === "loading" ? (
         <div
-          className="rounded-lg border border-border/60 bg-code/60 px-3 py-2.5"
+          className="rounded-[var(--control-radius)] border border-border/60 bg-code/60"
           data-slot="method-source-loading"
         >
-          <SapSkeleton className="h-3 w-48" label={`Загружаем код метода ${methodName}`} />
+          <SapInspectorTabSkeleton count={4} label={`Загружаем код метода ${methodName}`} />
         </div>
       ) : null}
 
@@ -428,6 +428,7 @@ export function MethodSourcePreview({
               Повторить
             </SapButton>
           }
+          size="compact"
           title="Не удалось загрузить код метода"
           tone="danger"
         >

@@ -19,10 +19,11 @@ import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapEnvSwitcher, useLandscapeEnvironments } from "../core/ui/SapEnvSwitcher";
 import { SapInput } from "../core/ui/SapInput";
-import { SapSkeleton } from "../core/ui/SapSkeleton";
+import { SapInspectorTabSkeleton } from "../core/ui/SapSkeleton";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { SapTabs } from "../core/ui/SapTabs";
 import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
+import { useDelayedLoading } from "../core/ui/useDelayedLoading";
 import { buildFallbackDumpMarkdown } from "./SapDumpPane";
 
 const UNSUPPORTED_DUMPS_RPC_PATTERN =
@@ -113,6 +114,7 @@ export function SapDumpsListPane({
   const landscapeEnvs = useLandscapeEnvironments(client, slice?.workspace?.profile ?? null);
   const [targetEnv, setTargetEnv] = useState<SapEnvironment>(initialTargetEnv);
   const [sendingDumpKey, setSendingDumpKey] = useState<string | null>(null);
+  const sendingDumpRef = useRef<string | null>(null);
   const [dateInput, setDateInput] = useState(() => sapDateToIso(initialDate));
   const [programInput, setProgramInput] = useState(initialProgram);
   const [userInput, setUserInput] = useState(() => normalizeDumpUserFilter(initialUser));
@@ -123,9 +125,21 @@ export function SapDumpsListPane({
   }));
   const [result, setResult] = useState<SapDumpsListResult | null>(initialResult ?? null);
   const [loading, setLoading] = useState(initialResult === undefined);
+  const showDelayedSkeleton = useDelayedLoading(loading);
   const [error, setError] = useState("");
   const [reloadNonce, setReloadNonce] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
+  const sendAbortRef = useRef<AbortController | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight ST22 chat dispatch on unmount
+  useEffect(
+    () => () => {
+      sendAbortRef.current?.abort();
+      sendAbortRef.current = null;
+      sendingDumpRef.current = null;
+    },
+    [],
+  );
 
   const load = useCallback(
     async (filter: { readonly date: string; readonly program: string; readonly user: string }) => {
@@ -218,7 +232,11 @@ export function SapDumpsListPane({
 
   const sendDumpToChat = async (item: SapDumpListItem) => {
     const dumpKey = `${item.id}:${item.date}:${item.time}:${item.user}`;
-    if (sendingDumpKey !== null) return;
+    if (sendingDumpRef.current !== null) return;
+    sendAbortRef.current?.abort();
+    const controller = new AbortController();
+    sendAbortRef.current = controller;
+    sendingDumpRef.current = dumpKey;
     setSendingDumpKey(dumpKey);
     try {
       let markdown = `## ST22 Dump [${formatEnvLabel(targetEnv)}]: ${item.runtimeError}${item.exception ? ` (${item.exception})` : ""}\n- Объект / программа: ${item.objectType && item.objectName ? `${item.objectType} ${item.objectName}` : item.program}\n- Пользователь: ${item.user} · ${formatDumpDateDisplay(item.date)} ${formatSapTimeColon(item.time)}${item.summary || item.title ? `\n\n${item.summary || item.title}` : ""}`;
@@ -235,16 +253,20 @@ export function SapDumpsListPane({
             includeSnap: true,
           },
           {
+            signal: controller.signal,
             timeoutMs: 30_000,
             caller: { surface: "editor", contributionId: "sap-inspect", workspaceId },
           },
         );
+        if (controller.signal.aborted) return;
         if (detail.available) {
           markdown = detail.agentMarkdown.trim() || buildFallbackDumpMarkdown(detail);
         }
       } catch {
+        if (controller.signal.aborted) return;
         // Fall back to summary markdown when detailed read is unavailable.
       }
+      if (controller.signal.aborted) return;
       await dispatchSapAgentActionViaNav(
         nav,
         {
@@ -266,7 +288,11 @@ export function SapDumpsListPane({
         useSapStore.getState().agentDeliveryMode,
       );
     } finally {
-      setSendingDumpKey(null);
+      if (sendAbortRef.current === controller) {
+        sendAbortRef.current = null;
+        sendingDumpRef.current = null;
+        setSendingDumpKey(null);
+      }
     }
   };
 
@@ -276,6 +302,14 @@ export function SapDumpsListPane({
   const defaultUser = normalizeDumpUserFilter(result?.defaultUser);
   const isAllUsers = appliedFilter.user === "";
   const isMyUsers = Boolean(defaultUser) && appliedFilter.user === defaultUser;
+  const allCount = result?.available && isAllUsers ? items.length : undefined;
+  const myCount = result?.available
+    ? isMyUsers
+      ? items.length
+      : isAllUsers && defaultUser
+        ? items.filter((item) => item.user.trim().toUpperCase() === defaultUser).length
+        : undefined
+    : undefined;
   const unavailableMessage =
     result && !result.available
       ? result.error?.trim() || "Список дампов ST22 недоступен в текущей системе."
@@ -313,11 +347,11 @@ export function SapDumpsListPane({
             value={targetEnv}
           />
           <SapIconButton
-            className={loading ? "[&_svg]:animate-spin" : undefined}
             disabled={loading}
             icon={RefreshCwIcon}
             label="Обновить список дампов ST22"
             onClick={() => setReloadNonce((n) => n + 1)}
+            pending={loading}
             size="icon-xs"
           />
         </div>
@@ -335,7 +369,7 @@ export function SapDumpsListPane({
           data-slot="sap-dumps-env-status"
         >
           {targetEnv === "PRD"
-            ? "PROD · Ограниченный доступ · отправка в чат вручную"
+            ? "PRD · Ограниченный доступ · отправка в чат вручную"
             : "TEST · Только чтение · дампы ST22"}
         </div>
       ) : null}
@@ -370,12 +404,18 @@ export function SapDumpsListPane({
             ariaLabel="Быстрый фильтр по пользователю"
             dataSlot="sap-dumps-user-toggle"
             items={[
-              { id: "all", label: "Все", disabled: loading },
+              {
+                id: "all",
+                label: "Все",
+                badge: allCount,
+                disabled: loading,
+              },
               {
                 id: "mine",
                 label: "Мои",
                 ariaLabel: `Мои (${defaultUser})`,
                 tooltip: `Только мои дампы (${defaultUser})`,
+                badge: myCount,
                 disabled: loading,
               },
             ]}
@@ -385,21 +425,35 @@ export function SapDumpsListPane({
             value={isMyUsers ? "mine" : isAllUsers ? "all" : ""}
           />
         ) : null}
-        <SapButton disabled={loading} size="xs" type="submit" variant="outline">
+        <SapButton
+          disabled={loading}
+          pending={loading}
+          pendingLabel="Ищем…"
+          size="xs"
+          type="submit"
+          variant="outline"
+        >
           <SearchIcon aria-hidden className="size-3" />
           Найти
         </SapButton>
       </form>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3.5 py-3">
-        {loading && !result ? (
-          <SapSkeleton className="h-3 w-48" label="Загружаем дампы ST22" />
+        {(loading && !result) || (showDelayedSkeleton && Boolean(result)) ? (
+          <SapInspectorTabSkeleton count={result ? 3 : 5} label="Загружаем дампы ST22" />
         ) : null}
 
         {error ? (
           <SapAlert
             action={
-              <SapButton onClick={() => setReloadNonce((n) => n + 1)} size="xs" variant="outline">
+              <SapButton
+                disabled={loading}
+                onClick={() => setReloadNonce((n) => n + 1)}
+                pending={loading}
+                pendingLabel="Повторяем…"
+                size="xs"
+                variant="outline"
+              >
                 Повторить
               </SapButton>
             }
@@ -414,7 +468,14 @@ export function SapDumpsListPane({
         {unavailableMessage ? (
           <SapAlert
             action={
-              <SapButton onClick={() => setReloadNonce((n) => n + 1)} size="xs" variant="outline">
+              <SapButton
+                disabled={loading}
+                onClick={() => setReloadNonce((n) => n + 1)}
+                pending={loading}
+                pendingLabel="Повторяем…"
+                size="xs"
+                variant="outline"
+              >
                 Повторить
               </SapButton>
             }
@@ -497,8 +558,9 @@ export function SapDumpsListPane({
                     className="mt-0.5 shrink-0"
                     data-slot="sap-dump-send-chat"
                     disabled={sendingDumpKey !== null}
-                    loading={sendingDumpKey === dumpKey}
                     onClick={() => void sendDumpToChat(item)}
+                    pending={sendingDumpKey === dumpKey}
+                    pendingLabel="Отправка…"
                     size="xs"
                     variant="outline"
                   >

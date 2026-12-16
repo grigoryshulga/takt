@@ -1,4 +1,3 @@
-// oxlint-disable effecttsgo/global-timers -- SAP ADE UI owns debounce and polling timers in the browser renderer, outside the Effect runtime.
 import {
   ArrowUpRightIcon,
   BugIcon,
@@ -6,6 +5,7 @@ import {
   CircleIcon,
   CopyIcon,
   DownloadIcon,
+  LoaderCircleIcon,
   MessageSquareShareIcon,
   RefreshCwIcon,
   XIcon,
@@ -37,12 +37,13 @@ import {
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
-import { SapCardProgressOverlay } from "../core/ui/SapCardProgressOverlay";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapSearchInput } from "../core/ui/SapInput";
+import { SapPhasedProgressBar } from "../core/ui/SapPhasedProgressBar";
 import { SapSelect } from "../core/ui/SapSelect";
 import { cn } from "../core/ui/cn";
 import { copyToClipboard, downloadTextFile } from "../core/ui/fileActions";
+import { useAsyncAction } from "../core/ui/useAsyncAction";
 
 export const abapUnitRunModes = [
   { value: "A", label: "Все тесты (A)" },
@@ -96,9 +97,10 @@ export interface AbapUnitPaneProps {
   readonly client: SapApiClient;
   readonly document: InspectorViewDocument;
   readonly reloadToken: number;
-  readonly onSendToChat?: ((text: string) => void) | undefined;
+  readonly onSendToChat?: ((text: string) => void | Promise<unknown>) | undefined;
   readonly onOpenSource?: ((target: AbapUnitOpenSourceTarget) => void) | undefined;
   readonly onCheckSt22?: (() => void) | undefined;
+  readonly openingSource?: boolean | undefined;
 }
 
 function errorText(cause: unknown): string {
@@ -504,6 +506,7 @@ export function AbapUnitPane({
   onSendToChat,
   onOpenSource,
   onCheckSt22,
+  openingSource = false,
 }: AbapUnitPaneProps) {
   const [mode, setMode] = useState<string>(document.runMode ?? "A");
   const [nonce, setNonce] = useState(0);
@@ -523,6 +526,7 @@ export function AbapUnitPane({
       onOpenSource={onOpenSource}
       onRetry={() => setNonce((value) => value + 1)}
       onSendToChat={onSendToChat}
+      openingSource={openingSource}
       skipInitialFetch={document.unit !== undefined && reloadToken === 0 && nonce === 0}
       workspaceId={workspaceId}
     />
@@ -536,9 +540,10 @@ interface AbapUnitBodyProps {
   readonly mode: string;
   readonly onModeChange: (mode: string) => void;
   readonly onRetry: () => void;
-  readonly onSendToChat?: ((text: string) => void) | undefined;
+  readonly onSendToChat?: ((text: string) => void | Promise<unknown>) | undefined;
   readonly onOpenSource?: ((target: AbapUnitOpenSourceTarget) => void) | undefined;
   readonly onCheckSt22?: (() => void) | undefined;
+  readonly openingSource?: boolean | undefined;
   readonly skipInitialFetch: boolean;
 }
 
@@ -552,6 +557,7 @@ function AbapUnitBody({
   onSendToChat,
   onOpenSource,
   onCheckSt22,
+  openingSource = false,
   skipInitialFetch,
 }: AbapUnitBodyProps) {
   const objectType = objectTypeCode(document.objectType ?? "CLAS");
@@ -564,8 +570,6 @@ function AbapUnitBody({
   const [filter, setFilter] = useState("");
   const [onlyFailed, setOnlyFailed] = useState(false);
   const [expandedOverrides, setExpandedOverrides] = useState<Readonly<Record<string, boolean>>>({});
-  const [copied, setCopied] = useState(false);
-  const [sentFailedToChat, setSentFailedToChat] = useState(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs the SAP ABAP Unit runner for the inspected object from the RPC service
   useEffect(() => {
@@ -633,7 +637,7 @@ function AbapUnitBody({
     setExpandedOverrides((prev) => ({ ...prev, [method.key]: !current }));
   };
 
-  const exportText = () => {
+  const exportTextAction = useAsyncAction(async () => {
     const text = [
       `ABAP Unit ${objectName}`,
       verdict.text,
@@ -642,30 +646,31 @@ function AbapUnitBody({
       ...allMethods.map(methodPlainText),
     ].join("\n");
     downloadTextFile({ filename: `${objectName}-abap-unit.txt`, text });
-  };
+  });
 
-  const copyForAgent = async () => {
-    const ok = await copyToClipboard(
-      [`ABAP Unit ${objectName}: ${verdict.text}`, ...allMethods.map(methodPlainText)].join("\n"),
-    );
-    setCopied(ok);
-    if (ok) {
-      setTimeout(() => setCopied(false), 1800);
-    }
-  };
+  const copyForAgentAction = useAsyncAction(
+    async () => {
+      const ok = await copyToClipboard(
+        [`ABAP Unit ${objectName}: ${verdict.text}`, ...allMethods.map(methodPlainText)].join("\n"),
+      );
+      if (!ok) throw new Error("copy failed");
+    },
+    { resetDelayMs: 1800 },
+  );
 
-  const sendFailedToChat = () => {
-    if (!onSendToChat || failedMethods.length === 0) return;
-    onSendToChat(
-      formatFailedUnitTestsChatMessage(
-        objectType,
-        objectName,
-        failedMethods.map(normalizedMethodToLegacyTest),
-      ),
-    );
-    setSentFailedToChat(true);
-    setTimeout(() => setSentFailedToChat(false), 1800);
-  };
+  const sendFailedToChatAction = useAsyncAction(
+    async () => {
+      if (!onSendToChat || failedMethods.length === 0) return;
+      await onSendToChat(
+        formatFailedUnitTestsChatMessage(
+          objectType,
+          objectName,
+          failedMethods.map(normalizedMethodToLegacyTest),
+        ),
+      );
+    },
+    { resetDelayMs: 1800 },
+  );
 
   const durationText = formatUnitDurationMs(summary.durationMs);
   const hasFailures = failedMethods.length > 0 || summary.failed > 0 || verdict.tone === "fail";
@@ -747,16 +752,19 @@ function AbapUnitBody({
           <SapSelect
             ariaLabel="Режим ABAP Unit"
             className="w-36"
+            disabled={pending}
             onValueChange={onModeChange}
             options={abapUnitRunModes}
+            size="compact"
             value={mode}
           />
 
           <SapButton
             data-slot="sap-unit-rerun"
             disabled={pending}
-            loading={pending}
             onClick={onRetry}
+            pending={pending}
+            pendingLabel="Запускаем…"
             size="xs"
             variant="outline"
           >
@@ -794,36 +802,45 @@ function AbapUnitBody({
 
           {onSendToChat && failedMethods.length > 0 ? (
             <SapButton
+              actionStatus={sendFailedToChatAction.status}
               data-slot="sap-unit-send-chat"
-              onClick={sendFailedToChat}
+              errorLabel="Ошибка"
+              onClick={() => void sendFailedToChatAction.run()}
+              pending={sendFailedToChatAction.pending}
+              pendingLabel="Отправка…"
               size="xs"
+              successLabel="Отправлено в чат"
               variant="outline"
             >
-              {sentFailedToChat ? (
-                <>
-                  <CheckIcon aria-hidden className="size-3" />
-                  Отправлено в чат
-                </>
-              ) : (
-                <>
-                  <MessageSquareShareIcon aria-hidden className="size-3" />
-                  Отправить упавшие в чат
-                </>
-              )}
+              <MessageSquareShareIcon aria-hidden className="size-3" />
+              Отправить упавшие в чат
             </SapButton>
           ) : null}
 
           {allMethods.length > 0 ? (
             <>
-              <SapButton onClick={() => void copyForAgent()} size="xs" variant="ghost">
-                {copied ? (
-                  <CheckIcon aria-hidden className="size-3" />
-                ) : (
-                  <CopyIcon aria-hidden className="size-3" />
-                )}
-                {copied ? "Скопировано" : "Для агента"}
+              <SapButton
+                actionStatus={copyForAgentAction.status}
+                errorLabel="Ошибка"
+                onClick={() => void copyForAgentAction.run()}
+                pending={copyForAgentAction.pending}
+                pendingLabel="Копируем…"
+                size="xs"
+                successLabel="Скопировано"
+                variant="ghost"
+              >
+                <CopyIcon aria-hidden className="size-3" />
+                Для агента
               </SapButton>
-              <SapButton onClick={exportText} size="xs" variant="ghost">
+              <SapButton
+                actionStatus={exportTextAction.status}
+                onClick={() => void exportTextAction.run()}
+                pending={exportTextAction.pending}
+                pendingLabel="Экспорт…"
+                size="xs"
+                successLabel=".txt"
+                variant="ghost"
+              >
                 <DownloadIcon aria-hidden className="size-3" />
                 .txt
               </SapButton>
@@ -832,20 +849,46 @@ function AbapUnitBody({
         </div>
       ) : null}
 
+      {pending ? (
+        <div
+          className="shrink-0 rounded-[var(--control-radius)] border border-border/60 bg-card/40 px-3 py-2"
+          data-slot="sap-unit-progress"
+        >
+          <SapPhasedProgressBar
+            label="Выполняются тесты ABAP Unit…"
+            pct={35}
+            phase="executing"
+            rightLabel={`${objectType} ${objectName} · режим ${mode}`}
+            state="running"
+            steps={[]}
+            tone="info"
+            variant="detail"
+          />
+        </div>
+      ) : null}
+
       <div className="relative flex min-h-[200px] min-w-0 flex-1 flex-col">
         <div
           className={cn(
             "flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-y-auto pr-0.5",
-            pending && "pointer-events-none select-none opacity-45",
+            pending && "pointer-events-none select-none opacity-60",
           )}
         >
           {error ? (
             <SapAlert
               action={
-                <SapButton disabled={pending} onClick={onRetry} size="xs" variant="outline">
+                <SapButton
+                  disabled={pending}
+                  onClick={onRetry}
+                  pending={pending}
+                  pendingLabel="Запускаем…"
+                  size="xs"
+                  variant="outline"
+                >
                   Перезапустить
                 </SapButton>
               }
+              size="compact"
               title="ABAP Unit не выполнен"
               tone="danger"
             >
@@ -854,13 +897,17 @@ function AbapUnitBody({
           ) : null}
 
           {normalized.warning ? (
-            <SapAlert title="Предупреждение ABAP Unit" tone="warning">
+            <SapAlert size="compact" title="Предупреждение ABAP Unit" tone="warning">
               {normalized.warning}
             </SapAlert>
           ) : null}
 
           {!error && normalized.message && allMethods.length === 0 ? (
-            <SapAlert title={verdict.text} tone={verdict.tone === "fail" ? "danger" : "info"}>
+            <SapAlert
+              size="compact"
+              title={verdict.text}
+              tone={verdict.tone === "fail" ? "danger" : "info"}
+            >
               {normalized.message}
             </SapAlert>
           ) : null}
@@ -1036,8 +1083,10 @@ function AbapUnitBody({
 
                               {onOpenSource ? (
                                 <button
-                                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-[var(--control-radius)] border border-border/70 bg-background px-2 py-0.5 font-mono text-2xs text-foreground tabular-nums outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                                  aria-busy={openingSource || undefined}
+                                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-[var(--control-radius)] border border-border/70 bg-background px-2 py-0.5 font-mono text-2xs text-foreground tabular-nums outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60"
                                   data-slot="sap-unit-open-source"
+                                  disabled={openingSource}
                                   onClick={() =>
                                     onOpenSource(
                                       buildOpenSourceTarget(method, objectType, objectName),
@@ -1046,7 +1095,14 @@ function AbapUnitBody({
                                   type="button"
                                 >
                                   <span>{jumpLabel}</span>
-                                  <ArrowUpRightIcon aria-hidden className="size-3 shrink-0" />
+                                  {openingSource ? (
+                                    <LoaderCircleIcon
+                                      aria-hidden
+                                      className="size-3 shrink-0 sap-spinner"
+                                    />
+                                  ) : (
+                                    <ArrowUpRightIcon aria-hidden className="size-3 shrink-0" />
+                                  )}
                                 </button>
                               ) : null}
                             </div>
@@ -1060,15 +1116,6 @@ function AbapUnitBody({
             </section>
           ))}
         </div>
-
-        {pending ? (
-          <SapCardProgressOverlay
-            monoSubtitle
-            status="Выполнение модульных тестов..."
-            subtitle={`${objectType} ${objectName} · режим ${mode}`}
-            title="Запуск ABAP Unit..."
-          />
-        ) : null}
       </div>
     </div>
   );

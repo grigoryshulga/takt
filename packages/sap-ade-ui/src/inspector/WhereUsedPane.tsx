@@ -1,4 +1,4 @@
-import { CopyIcon, ExternalLinkIcon, Loader2Icon } from "lucide-react";
+import { CopyIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import {
@@ -18,9 +18,11 @@ import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapSearchInput } from "../core/ui/SapInput";
 import { sapObjectToneClass } from "../core/ui/SapObjectIcon";
 import { SapSelect } from "../core/ui/SapSelect";
-import { SapSkeleton } from "../core/ui/SapSkeleton";
+import { SapInspectorTabSkeleton } from "../core/ui/SapSkeleton";
 import { cn } from "../core/ui/cn";
 import { copyToClipboard } from "../core/ui/fileActions";
+import { useAsyncAction } from "../core/ui/useAsyncAction";
+import { useDelayedLoading } from "../core/ui/useDelayedLoading";
 
 const contextOptions = [
   { value: "1", label: "±1 строка" },
@@ -206,8 +208,9 @@ function WhereUsedBody({
   const [filter, setFilter] = useState("");
   const [selectedKey, setSelectedKey] = useState("");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [actionError, setActionError] = useState("");
-  const [copied, setCopied] = useState(false);
+  const showDelayedSkeleton = useDelayedLoading(pending);
   const actionController = useRef<AbortController | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight SAP editor open when the pane unmounts
@@ -215,6 +218,7 @@ function WhereUsedBody({
     () => () => {
       actionController.current?.abort();
       actionController.current = null;
+      busyRef.current = false;
     },
     [],
   );
@@ -270,21 +274,25 @@ function WhereUsedBody({
   const selected = visible.find((entry) => entryKey(entry) === selectedKey) ?? visible[0];
   const lines = selected?.snippet ? snippetLines(selected.snippet, selected.line) : [];
 
-  const copyForAgent = async (entry: WhereUsedEntry) => {
-    const targetName = whereUsedEntryLabel(entry);
-    const text = [
-      `Использование ${objectName} в ${targetName}:${entry.line ?? "?"}`,
-      ...(entry.evidenceStatus ? [`Доказательство: ${entry.evidenceStatus}`] : []),
-      ...(entry.sourceReadError ? [`Ошибка чтения: ${entry.sourceReadError}`] : []),
-      ...(entry.snippet
-        ? snippetLines(entry.snippet, entry.line).map((line) => `${line.number}: ${line.text}`)
-        : []),
-    ].join("\n");
-    setCopied(await copyToClipboard(text));
-  };
+  const copyForAgentAction = useAsyncAction(
+    async (entry: WhereUsedEntry) => {
+      const targetName = whereUsedEntryLabel(entry);
+      const text = [
+        `Использование ${objectName} в ${targetName}:${entry.line ?? "?"}`,
+        ...(entry.evidenceStatus ? [`Доказательство: ${entry.evidenceStatus}`] : []),
+        ...(entry.sourceReadError ? [`Ошибка чтения: ${entry.sourceReadError}`] : []),
+        ...(entry.snippet
+          ? snippetLines(entry.snippet, entry.line).map((line) => `${line.number}: ${line.text}`)
+          : []),
+      ].join("\n");
+      const ok = await copyToClipboard(text);
+      if (!ok) throw new Error("copy failed");
+    },
+    { resetDelayMs: 1800 },
+  );
 
   const openInEditor = async (entry: WhereUsedEntry, explicitLine?: number | undefined) => {
-    if (busy) return;
+    if (busyRef.current) return;
     const targetName = whereUsedEntryLabel(entry);
     if (!targetName) return;
     const targetLine =
@@ -292,6 +300,7 @@ function WhereUsedBody({
     actionController.current?.abort();
     const controller = new AbortController();
     actionController.current = controller;
+    busyRef.current = true;
     setBusy(true);
     setActionError("");
     try {
@@ -358,6 +367,7 @@ function WhereUsedBody({
     } finally {
       if (actionController.current === controller) {
         actionController.current = null;
+        busyRef.current = false;
         setBusy(false);
       }
     }
@@ -369,6 +379,7 @@ function WhereUsedBody({
         <SapSelect
           ariaLabel="Строк контекста"
           className="w-28"
+          disabled={pending}
           onValueChange={(value) => onContextChange(Number(value))}
           options={contextOptions}
           size="compact"
@@ -377,6 +388,7 @@ function WhereUsedBody({
         <SapSelect
           ariaLabel="Лимит связей"
           className="w-28"
+          disabled={pending}
           onValueChange={(value) => onMaxResultsChange(Number(value))}
           options={connectionOptions}
           size="compact"
@@ -388,28 +400,30 @@ function WhereUsedBody({
         </span>
       </div>
 
-      {pending ? (
-        <div className="flex min-w-0 flex-col gap-2.5">
-          <div
-            className="flex min-w-0 items-center gap-2 text-muted-foreground text-xs"
-            role="status"
-          >
-            <Loader2Icon aria-hidden className="size-3.5 shrink-0 animate-spin" />
-            <span className="min-w-0 truncate">
-              {objectName ? `Ищем использования ${objectName} в SAP…` : "Ищем использования в SAP…"}
-            </span>
-          </div>
-          <SapSkeleton className="h-3 w-48" />
-        </div>
+      {(pending && entries.length === 0) || (showDelayedSkeleton && entries.length > 0) ? (
+        <SapInspectorTabSkeleton
+          count={entries.length > 0 ? 3 : 5}
+          label={
+            objectName ? `Ищем использования ${objectName} в SAP…` : "Ищем использования в SAP…"
+          }
+        />
       ) : null}
 
       {error ? (
         <SapAlert
           action={
-            <SapButton onClick={onRetry} size="xs" variant="outline">
+            <SapButton
+              disabled={pending}
+              onClick={onRetry}
+              pending={pending}
+              pendingLabel="Повторяем…"
+              size="xs"
+              variant="outline"
+            >
               Повторить
             </SapButton>
           }
+          size="compact"
           title="Не удалось найти использования"
           tone="danger"
         >
@@ -418,7 +432,7 @@ function WhereUsedBody({
       ) : null}
 
       {actionError ? (
-        <SapAlert title="Действие не выполнено" tone="danger">
+        <SapAlert size="compact" title="Действие не выполнено" tone="danger">
           {actionError}
         </SapAlert>
       ) : null}
@@ -456,7 +470,7 @@ function WhereUsedBody({
                       key={key}
                       onClick={() => {
                         setSelectedKey(key);
-                        setCopied(false);
+                        copyForAgentAction.reset();
                       }}
                       onDoubleClick={() => void openInEditor(entry)}
                       type="button"
@@ -508,16 +522,23 @@ function WhereUsedBody({
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                     <SapButton
-                      onClick={() => void copyForAgent(selected)}
+                      actionStatus={copyForAgentAction.status}
+                      errorLabel="Ошибка"
+                      onClick={() => void copyForAgentAction.run(selected)}
+                      pending={copyForAgentAction.pending}
+                      pendingLabel="Копируем…"
                       size="xs"
+                      successLabel="Скопировано"
                       variant="ghost"
                     >
                       <CopyIcon aria-hidden className="size-3" />
-                      {copied ? "Скопировано" : "Для агента"}
+                      Для агента
                     </SapButton>
                     <SapButton
                       disabled={busy}
                       onClick={() => void openInEditor(selected)}
+                      pending={busy}
+                      pendingLabel="Открываем…"
                       size="xs"
                       variant="outline"
                     >
@@ -531,11 +552,13 @@ function WhereUsedBody({
                   <pre className="min-w-0 overflow-x-auto rounded-[var(--control-radius)] border border-border/60 bg-code p-2.5 font-mono text-2xs tabular-nums">
                     {lines.map((line) => (
                       <button
+                        aria-busy={busy || undefined}
                         className={cn(
-                          "flex w-full cursor-pointer items-baseline gap-2.5 rounded-sm px-1.5 py-0.5 text-left transition-colors hover:bg-accent/50",
+                          "flex w-full cursor-pointer items-baseline gap-2.5 rounded-sm px-1.5 py-0.5 text-left outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60",
                           line.highlight && "bg-accent font-medium text-foreground",
                         )}
                         data-highlighted={line.highlight ? "true" : undefined}
+                        disabled={busy}
                         key={line.number}
                         onClick={() => void openInEditor(selected, line.number)}
                         type="button"
@@ -564,7 +587,7 @@ function WhereUsedBody({
                   </p>
                 ) : null}
                 {selected.sourceReadError ? (
-                  <SapAlert title="Исходник не прочитан" tone="warning">
+                  <SapAlert size="compact" title="Исходник не прочитан" tone="warning">
                     {selected.sourceReadError}
                   </SapAlert>
                 ) : null}

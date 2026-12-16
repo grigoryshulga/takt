@@ -348,5 +348,11 @@ describe("ObjectHistoryPane", () => {
     );
     expect(emptyHtml).toContain("Объект не выбран");
     expect(emptyHtml).toContain("Назад");
+    expect(html).toContain('data-slot="sap-inspector-tab-skeleton"');
+    expect(html).not.toContain("animate-spin");
+    expect(html).not.toContain("rounded-xl");
+    expect(html).not.toMatch(
+      /border-l-[234]|(?:emerald|amber|rose|green|red|yellow)-\d{2,3}|\bQAS\b/,
+    );
   });
 });

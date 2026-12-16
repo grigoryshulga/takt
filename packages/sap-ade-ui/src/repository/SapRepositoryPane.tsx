@@ -10,6 +10,7 @@ import {
   useAvailableReadProfiles,
 } from "../core/ui/SapReadProfileSwitcher";
 import { SapTabs } from "../core/ui/SapTabs";
+import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 import { ObjectDefinitionView } from "./ObjectDefinitionView";
 import { RepositoryCodeSearchTab } from "./RepositoryCodeSearchTab";
 import { RepositorySearchTab, openRepositoryObjectSource } from "./RepositorySearchTab";
@@ -56,6 +57,7 @@ function RepositorySession({
   } | null>(inspectObject ?? null);
   const [worktreePackages, setWorktreePackages] = useState<readonly string[]>([]);
   const [error, setError] = useState("");
+  const [openingSourceKey, setOpeningSourceKey] = useState<string | null>(null);
   const availableProfiles = useAvailableReadProfiles(client, workspaceId);
   const sourceController = useRef<AbortController | null>(null);
   const sourcePending = useRef(false);
@@ -107,16 +109,23 @@ function RepositorySession({
     () => () => {
       sourceController.current?.abort();
       sourceController.current = null;
+      sourcePending.current = false;
     },
     [],
   );
 
-  const openSource = async (objectType: string, objectName: string, line?: number | undefined) => {
+  const openSource = async (
+    objectType: string,
+    objectName: string,
+    line?: number | undefined,
+    sourceKey?: string | undefined,
+  ) => {
     if (sourcePending.current) return;
     sourceController.current?.abort();
     const controller = new AbortController();
     sourceController.current = controller;
     sourcePending.current = true;
+    setOpeningSourceKey(sourceKey ?? `${objectType}:${objectName}`);
     setError("");
     try {
       await openRepositoryObjectSource(
@@ -145,12 +154,13 @@ function RepositorySession({
       if (sourceController.current === controller) {
         sourceController.current = null;
         sourcePending.current = false;
+        setOpeningSourceKey(null);
       }
     }
   };
 
   const openSourceInEditor = (group: SourceGroup, line?: number | undefined) =>
-    openSource(group.objectType, group.objectName, line);
+    openSource(group.objectType, group.objectName, line, group.key);
 
   const openEntry = (entry: RepoEntry) => {
     setSelected(entry);
@@ -190,7 +200,10 @@ function RepositorySession({
         />
       ) : (
         <>
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-border/60 border-b bg-background px-3 py-1.5">
+          <div
+            className={cn(SAP_SURFACE_SUBHEADER_CLASS, "justify-between gap-2 overflow-hidden")}
+            data-surface-subheader
+          >
             <div className="flex min-w-0 items-center gap-1.5">
               {nav.goBack ? (
                 <SapButton
@@ -223,7 +236,7 @@ function RepositorySession({
 
           {error ? (
             <div className="shrink-0 px-3.5 pt-2.5">
-              <SapAlert title="Действие не выполнено" tone="danger">
+              <SapAlert size="compact" title="Действие не выполнено" tone="danger">
                 {error}
               </SapAlert>
             </div>
@@ -248,6 +261,7 @@ function RepositorySession({
                 defaultPackages={worktreePackages}
                 nav={nav}
                 onOpenSourceInEditor={openSourceInEditor}
+                openingSourceKey={openingSourceKey}
                 readProfileId={effectiveReadProfileId}
                 suggestedPackages={suggestions}
                 workspaceId={workspaceId}

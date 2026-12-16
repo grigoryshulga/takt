@@ -1267,4 +1267,25 @@ describe("repository lane", () => {
     expect(openedTables).toHaveLength(1);
     expect(openedTables[0]).toMatchObject({ tableName: "ZDEMO_TABLE", viewId: "table-1" });
   });
+
+  it("MR-10A: renders SapRepositoryPane with unified subheader, tree skeleton, and pending labels without rounded-xl", () => {
+    const html = renderToStaticMarkup(
+      <SapRepositoryPane
+        attachable={null}
+        client={stubClient()}
+        initialQuery="ZCL_*"
+        nav={stubNav()}
+        visible
+        workspace={null}
+        workspaceId="ws-repo-flat"
+      />,
+    );
+    expect(html).toContain("data-surface-subheader");
+    expect(html).toContain('data-slot="sap-tree-list-skeleton"');
+    expect(html).toContain("Ищем…");
+    expect(html).not.toContain("rounded-xl");
+    expect(html).not.toMatch(
+      /border-l-[234]|(?:emerald|amber|rose|green|red|yellow)-\d{2,3}|\bQAS\b/,
+    );
+  });
 });

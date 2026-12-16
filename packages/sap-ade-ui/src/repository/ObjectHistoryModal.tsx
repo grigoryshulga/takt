@@ -10,7 +10,7 @@ import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapKeyValue } from "../core/ui/SapKeyValue";
 import { SapModal } from "../core/ui/SapModal";
 import { SapPagination } from "../core/ui/SapPagination";
-import { SapSkeleton } from "../core/ui/SapSkeleton";
+import { SapInspectorTabSkeleton } from "../core/ui/SapSkeleton";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { pageOffset } from "./repositoryModel";
 const historyPageSize = 20;
@@ -82,12 +82,14 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
   const [exported, setExported] = useState("");
   const [offset, setOffset] = useState(0);
   const actionController = useRef<AbortController | null>(null);
+  const actionInFlightRef = useRef(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight SAP version action when the modal closes
   useEffect(
     () => () => {
       actionController.current?.abort();
       actionController.current = null;
+      actionInFlightRef.current = false;
     },
     [],
   );
@@ -139,7 +141,8 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
   const disabled = pending || action !== null;
 
   const act = async (kind: "export" | "compare", version: SapHistoryVersion) => {
-    if (disabled) return;
+    if (disabled || actionInFlightRef.current) return;
+    actionInFlightRef.current = true;
     actionController.current?.abort();
     const controller = new AbortController();
     actionController.current = controller;
@@ -190,23 +193,32 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
     } finally {
       if (actionController.current === controller) {
         actionController.current = null;
+        actionInFlightRef.current = false;
         setAction(null);
       }
     }
   };
 
   if (pending) {
-    return <SapSkeleton className="h-3 w-48" label="Читаем историю версий SAP" />;
+    return <SapInspectorTabSkeleton label="Читаем историю версий SAP" />;
   }
 
   if (error) {
     return (
       <SapAlert
         action={
-          <SapButton onClick={onReload} size="xs" variant="outline">
+          <SapButton
+            disabled={pending}
+            onClick={onReload}
+            pending={pending}
+            pendingLabel="Повторяем…"
+            size="xs"
+            variant="outline"
+          >
             Повторить
           </SapButton>
         }
+        size="compact"
         title="Не удалось прочитать историю версий"
         tone="danger"
       >
@@ -292,22 +304,26 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
             <SapButton
               disabled={disabled}
               onClick={() => void act("export", selected)}
+              pending={action === "export"}
+              pendingLabel="Выгружаем…"
               size="sm"
               variant="ghost"
             >
-              {action === "export" ? "Выгружаем…" : "Выгрузить"}
+              Выгрузить
             </SapButton>
             <SapButton
               disabled={disabled}
               onClick={() => void act("compare", selected)}
+              pending={action === "compare"}
+              pendingLabel="Сравниваем…"
               size="sm"
               variant="default"
             >
-              {action === "compare" ? "Сравниваем…" : "Сравнить"}
+              Сравнить
             </SapButton>
           </div>
           {actionError ? (
-            <SapAlert title="Операция с версией не выполнена" tone="danger">
+            <SapAlert size="compact" title="Операция с версией не выполнена" tone="danger">
               {actionError}
             </SapAlert>
           ) : null}

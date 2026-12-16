@@ -79,9 +79,9 @@ export function normalizeAtcPriority(value: unknown): SapAtcPriority {
 }
 
 function normalizeAtcEnv(value: unknown): "DEV" | "TEST" | "PRD" {
-  const upper = cleanString(value).toUpperCase();
-  if (upper === "PRD" || upper === "PROD") return "PRD";
-  if (upper === "TEST" || upper === "QAS" || upper === "QA") return "TEST";
+  const normalized = normalizeSapLandscapeEnv(cleanString(value));
+  if (normalized === "PROD") return "PRD";
+  if (normalized === "TEST") return "TEST";
   return "DEV";
 }
 

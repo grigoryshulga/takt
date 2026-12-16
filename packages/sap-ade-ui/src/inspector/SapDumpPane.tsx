@@ -1,4 +1,3 @@
-// oxlint-disable effecttsgo/global-timers -- SAP ADE UI owns debounce and polling timers in the browser renderer, outside the Effect runtime.
 import {
   ArrowUpRightIcon,
   CheckIcon,
@@ -6,6 +5,7 @@ import {
   ChevronRightIcon,
   CopyIcon,
   FileTextIcon,
+  LoaderCircleIcon,
   RefreshCwIcon,
   SparklesIcon,
 } from "lucide-react";
@@ -26,10 +26,12 @@ import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { sapObjectToneClass } from "../core/ui/SapObjectIcon";
-import { SapSkeleton } from "../core/ui/SapSkeleton";
+import { SapInspectorTabSkeleton } from "../core/ui/SapSkeleton";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 import { copyToClipboard } from "../core/ui/fileActions";
+import { useAsyncAction } from "../core/ui/useAsyncAction";
+import { useDelayedLoading } from "../core/ui/useDelayedLoading";
 
 const UNSUPPORTED_DUMPS_RPC_PATTERN =
   /unknown sap ade rpc method|method not found|not_found|\b404\b/i;
@@ -356,9 +358,11 @@ export function SapDumpPane({
 }: SapDumpPaneProps) {
   const [detail, setDetail] = useState<SapDumpDetailResult | null>(initialDetail ?? null);
   const [loading, setLoading] = useState(initialDetail === undefined);
+  const showDelayedSkeleton = useDelayedLoading(loading);
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
   const [openingFrameKey, setOpeningFrameKey] = useState<string | null>(null);
+  const openingFrameRef = useRef<string | null>(null);
   const [selectedFrameIndex, setSelectedFrameIndex] = useState<number | null>(() => {
     const def = initialDetail
       ? resolveDefaultDumpFrame(resolveEffectiveDumpStack(initialDetail))
@@ -366,8 +370,6 @@ export function SapDumpPane({
     return def ? def.index : null;
   });
   const [stackOpen, setStackOpen] = useState(true);
-  const [sendingToAgent, setSendingToAgent] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
   const loadAbortRef = useRef<AbortController | null>(null);
   const openAbortRef = useRef<AbortController | null>(null);
@@ -377,6 +379,7 @@ export function SapDumpPane({
     () => () => {
       openAbortRef.current?.abort();
       openAbortRef.current = null;
+      openingFrameRef.current = null;
     },
     [],
   );
@@ -436,12 +439,13 @@ export function SapDumpPane({
       method: string | null | undefined,
       line: number | null | undefined,
     ) => {
-      if (!object || openingFrameKey !== null) return;
+      if (!object || openingFrameRef.current !== null) return;
       const targetLine =
         typeof line === "number" && Number.isFinite(line) && line > 0 ? line : undefined;
       openAbortRef.current?.abort();
       const controller = new AbortController();
       openAbortRef.current = controller;
+      openingFrameRef.current = key;
       setOpeningFrameKey(key);
       setActionError("");
       try {
@@ -469,11 +473,12 @@ export function SapDumpPane({
       } finally {
         if (openAbortRef.current === controller) {
           openAbortRef.current = null;
+          openingFrameRef.current = null;
           setOpeningFrameKey(null);
         }
       }
     },
-    [client, nav, openingFrameKey, profileId, workspaceId],
+    [client, nav, profileId, workspaceId],
   );
 
   const openStackFrame = (frame: SapDumpStackFrame) => {
@@ -505,44 +510,39 @@ export function SapDumpPane({
       })
     : "";
 
-  const handleSendToAgent = async () => {
-    if (!detail || !agentMarkdown || sendingToAgent) return;
-    setSendingToAgent(true);
-    try {
-      await dispatchSapAgentActionViaNav(
-        nav,
-        {
-          kind: "st22_analyze",
-          eventKey: `st22_analyze:${detail.date}:${detail.time}:${detail.user}:${selectedFrame?.index ?? 0}`,
-          dump: {
-            date: detail.date,
-            time: detail.time,
-            user: detail.user,
-            runtimeError: detail.runtimeError,
-            exception: detail.exception,
-            program: detail.program,
-            objectType: detail.objectType,
-            objectName: detail.objectName,
-          },
-          markdown: agentMarkdown,
-          environment: effectiveEnv,
-          explicit: true,
+  const sendToAgentAction = useAsyncAction(async () => {
+    if (!detail || !agentMarkdown) return;
+    await dispatchSapAgentActionViaNav(
+      nav,
+      {
+        kind: "st22_analyze",
+        eventKey: `st22_analyze:${detail.date}:${detail.time}:${detail.user}:${selectedFrame?.index ?? 0}`,
+        dump: {
+          date: detail.date,
+          time: detail.time,
+          user: detail.user,
+          runtimeError: detail.runtimeError,
+          exception: detail.exception,
+          program: detail.program,
+          objectType: detail.objectType,
+          objectName: detail.objectName,
         },
-        useSapStore.getState().agentDeliveryMode,
-      );
-    } finally {
-      setSendingToAgent(false);
-    }
-  };
+        markdown: agentMarkdown,
+        environment: effectiveEnv,
+        explicit: true,
+      },
+      useSapStore.getState().agentDeliveryMode,
+    );
+  });
 
-  const handleCopyMarkdown = async () => {
-    if (!agentMarkdown) return;
-    const ok = await copyToClipboard(agentMarkdown);
-    if (ok) {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    }
-  };
+  const copyMarkdownAction = useAsyncAction(
+    async () => {
+      if (!agentMarkdown) return;
+      const ok = await copyToClipboard(agentMarkdown);
+      if (!ok) throw new Error("copy failed");
+    },
+    { resetDelayMs: 1800 },
+  );
 
   const handleOpenActiveLine = () => {
     if (selectedFrame) {
@@ -602,35 +602,48 @@ export function SapDumpPane({
           </span>
           {detail?.available ? (
             <SapIconButton
-              icon={copied ? CheckIcon : CopyIcon}
-              label={copied ? "Скопировано" : "Скопировать выжимку дампа"}
-              onClick={() => void handleCopyMarkdown()}
-              size="icon-sm"
+              icon={copyMarkdownAction.status === "success" ? CheckIcon : CopyIcon}
+              label={
+                copyMarkdownAction.status === "success"
+                  ? "Скопировано"
+                  : "Скопировать выжимку дампа"
+              }
+              onClick={() => void copyMarkdownAction.run()}
+              pending={copyMarkdownAction.pending}
+              size="icon-xs"
             />
           ) : null}
           <SapIconButton
-            className={loading ? "[&_svg]:animate-spin" : undefined}
             disabled={loading}
             icon={RefreshCwIcon}
             label="Обновить дамп ST22"
             onClick={() => setReloadNonce((n) => n + 1)}
-            size="icon-sm"
+            pending={loading}
+            size="icon-xs"
           />
         </div>
       </div>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto px-3.5 py-3">
-        {loading && !detail ? (
-          <SapSkeleton className="h-3 w-48" label="Загружаем детали дампа ST22" />
+        {(loading && !detail) || (showDelayedSkeleton && Boolean(detail)) ? (
+          <SapInspectorTabSkeleton count={detail ? 3 : 5} label="Загружаем детали дампа ST22" />
         ) : null}
 
         {error ? (
           <SapAlert
             action={
-              <SapButton onClick={() => setReloadNonce((n) => n + 1)} size="xs" variant="outline">
+              <SapButton
+                disabled={loading}
+                onClick={() => setReloadNonce((n) => n + 1)}
+                pending={loading}
+                pendingLabel="Повторяем…"
+                size="xs"
+                variant="outline"
+              >
                 Повторить
               </SapButton>
             }
+            size="compact"
             title="Не удалось прочитать дамп ST22"
             tone="warning"
           >
@@ -639,13 +652,13 @@ export function SapDumpPane({
         ) : null}
 
         {actionError ? (
-          <SapAlert title="Не удалось открыть код" tone="warning">
+          <SapAlert size="compact" title="Не удалось открыть код" tone="warning">
             {actionError}
           </SapAlert>
         ) : null}
 
         {detail && !detail.available ? (
-          <SapAlert title="Дамп недоступен" tone="warning">
+          <SapAlert size="compact" title="Дамп недоступен" tone="warning">
             {detail.error?.trim() || "Подробные данные дампа ST22 недоступны в SAP."}
           </SapAlert>
         ) : null}
@@ -710,6 +723,7 @@ export function SapDumpPane({
 
                       return (
                         <button
+                          aria-busy={frameBusy || undefined}
                           className={cn(
                             "group flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-[var(--control-radius)] border px-2 py-1.5 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60",
                             isSelected
@@ -760,16 +774,22 @@ export function SapDumpPane({
                                 {`L${frame.line}`}
                               </span>
                             ) : null}
-                            <ArrowUpRightIcon
-                              aria-hidden
-                              className={cn(
-                                "size-3 transition-opacity",
-                                isSelected
-                                  ? "opacity-100 text-foreground"
-                                  : "opacity-0 text-muted-foreground group-hover:opacity-100",
-                                frameBusy && "opacity-40",
-                              )}
-                            />
+                            {frameBusy ? (
+                              <LoaderCircleIcon
+                                aria-hidden
+                                className="size-3 shrink-0 text-muted-foreground sap-spinner"
+                              />
+                            ) : (
+                              <ArrowUpRightIcon
+                                aria-hidden
+                                className={cn(
+                                  "size-3 transition-opacity",
+                                  isSelected
+                                    ? "opacity-100 text-foreground"
+                                    : "opacity-0 text-muted-foreground group-hover:opacity-100",
+                                )}
+                              />
+                            )}
                           </div>
                         </button>
                       );
@@ -783,38 +803,53 @@ export function SapDumpPane({
               <section className="flex flex-col gap-1.5" data-slot="sap-dump-source">
                 <h3 className="font-semibold text-foreground text-2xs">Выдержка исходного кода</h3>
                 <pre className="min-w-0 overflow-x-auto rounded-[var(--control-radius)] border border-border/60 bg-code p-2.5 font-mono text-2xs tabular-nums">
-                  {detail.sourceExtract.map((srcLine) => (
-                    <button
-                      className={cn(
-                        "flex w-full cursor-pointer items-baseline gap-2.5 rounded-sm px-1.5 py-0.5 text-left leading-4 transition-colors hover:bg-accent/50",
-                        srcLine.highlight &&
-                          "bg-error-surface font-medium text-error-foreground hover:bg-error-surface",
-                      )}
-                      data-active-line={srcLine.highlight ? "true" : undefined}
-                      key={srcLine.line}
-                      onClick={() =>
-                        void openCodeAtLine(
-                          `src:${srcLine.line}`,
-                          crashFrame ? resolveDumpFrameSourceTarget(crashFrame) : primaryObject,
-                          crashFrame?.method,
-                          srcLine.line,
-                        )
-                      }
-                      type="button"
-                    >
-                      <span
+                  {detail.sourceExtract.map((srcLine) => {
+                    const lineKey = `src:${srcLine.line}`;
+                    const lineBusy = openingFrameKey === lineKey;
+                    return (
+                      <button
+                        aria-busy={lineBusy || undefined}
                         className={cn(
-                          "inline-block w-10 shrink-0 select-none text-right tabular-nums",
-                          srcLine.highlight
-                            ? "font-medium text-error-foreground"
-                            : "text-placeholder",
+                          "flex w-full cursor-pointer items-baseline gap-2.5 rounded-sm px-1.5 py-0.5 text-left leading-4 outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60",
+                          srcLine.highlight &&
+                            "bg-error-surface font-medium text-error-foreground hover:bg-error-surface",
                         )}
+                        data-active-line={srcLine.highlight ? "true" : undefined}
+                        disabled={openingFrameKey !== null}
+                        key={srcLine.line}
+                        onClick={() =>
+                          void openCodeAtLine(
+                            lineKey,
+                            crashFrame ? resolveDumpFrameSourceTarget(crashFrame) : primaryObject,
+                            crashFrame?.method,
+                            srcLine.line,
+                          )
+                        }
+                        type="button"
                       >
-                        {srcLine.highlight ? `→ ${srcLine.line}` : srcLine.line}
-                      </span>
-                      <span className="min-w-0 whitespace-pre">{srcLine.text}</span>
-                    </button>
-                  ))}
+                        <span
+                          className={cn(
+                            "inline-block w-10 shrink-0 select-none text-right tabular-nums",
+                            srcLine.highlight
+                              ? "font-medium text-error-foreground"
+                              : "text-placeholder",
+                          )}
+                        >
+                          {lineBusy ? (
+                            <LoaderCircleIcon
+                              aria-hidden
+                              className="inline size-3 text-muted-foreground sap-spinner"
+                            />
+                          ) : srcLine.highlight ? (
+                            `→ ${srcLine.line}`
+                          ) : (
+                            srcLine.line
+                          )}
+                        </span>
+                        <span className="min-w-0 whitespace-pre">{srcLine.text}</span>
+                      </button>
+                    );
+                  })}
                 </pre>
               </section>
             ) : null}
@@ -911,6 +946,8 @@ export function SapDumpPane({
                 data-slot="sap-dump-open-code"
                 disabled={openingFrameKey !== null}
                 onClick={handleOpenActiveLine}
+                pending={openingFrameKey !== null}
+                pendingLabel="Открываем…"
                 size="xs"
                 variant="outline"
               >
@@ -918,14 +955,19 @@ export function SapDumpPane({
               </SapButton>
             ) : null}
             <SapButton
+              actionStatus={sendToAgentAction.status}
               data-slot="sap-dump-send-agent"
-              disabled={sendingToAgent || !agentMarkdown}
-              onClick={() => void handleSendToAgent()}
+              disabled={sendToAgentAction.pending || !agentMarkdown}
+              errorLabel="Ошибка"
+              onClick={() => void sendToAgentAction.run()}
+              pending={sendToAgentAction.pending}
+              pendingLabel="Отправка…"
               size="xs"
+              successLabel="Отправлено"
               variant="default"
             >
               <SparklesIcon aria-hidden className="size-3" />
-              {sendingToAgent ? "Отправка…" : "Разобрать с агентом"}
+              Разобрать с агентом
             </SapButton>
           </div>
         </div>
