@@ -42,6 +42,7 @@ import {
 } from "./mcpSeam.ts";
 import {
   filterSapAdeAgentToolsForCatalog,
+  isSapAdeForbiddenAgentTool,
   isSapAdeToolAllowedInCatalog,
   parseSapAdeMcpRoleProfile,
   resolveSapAdeMcpRoleProfile,
@@ -81,8 +82,17 @@ import {
   SAP_ADE_HOST_OWNED_RPC_MANIFEST,
   SAP_ADE_REQUIRED_OPERATE_SCOPE,
   createDynamicSapAdeRpcPolicy,
+  isAgentCallerSurface,
+  isSapAdeHumanOnlyRpc,
   type SapAdeRpcPolicyResolver,
 } from "./rpcPolicy.ts";
+import { createSapPrBridge, registerActiveSapPrBridge } from "./prBridge.ts";
+import {
+  DEFAULT_SAP_PR_WRITING_STYLE,
+  normalizeSapPrWritingStyle,
+  resolveEffectiveSapPrWritingStyle,
+  sanitizeSapPrWritingStyle,
+} from "./prWritingStyle.ts";
 import { resolveSapAdeSidecar, type SapAdeSidecarResolution } from "./sidecarPath.ts";
 import {
   createSapAdeUiContextStore,
@@ -428,7 +438,22 @@ const handleProjectSettingsSet = async (
   if (params.ui !== undefined && !isPlainRecord(params.ui)) {
     return { error: "Укажите корректные настройки интерфейса (ui)." };
   }
-  const hasWorkflowOrUiUpdate = params.workflow !== undefined || params.ui !== undefined;
+  let normalizedPrWritingStyle: ReturnType<typeof normalizeSapPrWritingStyle> | undefined;
+  if (params.prWritingStyle !== undefined) {
+    try {
+      normalizedPrWritingStyle = normalizeSapPrWritingStyle(params.prWritingStyle);
+    } catch (error) {
+      return {
+        error: redactSapSecrets(
+          error instanceof Error ? error.message : "Укажите корректные настройки стиля SAP PR.",
+        ),
+      };
+    }
+  }
+  const hasWorkflowOrUiUpdate =
+    params.workflow !== undefined ||
+    params.ui !== undefined ||
+    normalizedPrWritingStyle !== undefined;
   if (params.isSapRepository !== undefined && typeof params.isSapRepository !== "boolean") {
     return { error: "Укажите корректное значение флага SAP-репозитория (isSapRepository)." };
   }
@@ -472,6 +497,9 @@ const handleProjectSettingsSet = async (
         ? {}
         : { workflow: params.workflow as Partial<SapWorkflowSettings> }),
       ...(params.ui === undefined ? {} : { ui: params.ui as Partial<SapUiPreferences> }),
+      ...(normalizedPrWritingStyle === undefined
+        ? {}
+        : { prWritingStyle: normalizedPrWritingStyle }),
     });
     publishTo(runtime.pubsub, "sap.settings.changed", {
       key: "projectSettings",
@@ -646,6 +674,25 @@ const buildRuntimeSyncBridge = (runtime: SapAdeRuntime, caller: RpcCaller, signa
             )
             .catch(() => null);
           if (res?.ok && isPlainRecord(res.data) && typeof res.data.revision === "number") {
+            workingRevision = res.data.revision;
+            nextRevision = res.data.revision;
+          }
+        }
+        if (input.prWritingStyle !== undefined) {
+          const res = await runtime.goHost
+            .rpcCall(
+              "sap.settingsSetPrWritingStyle",
+              {
+                revision: workingRevision,
+                mode: input.prWritingStyle.mode,
+                customInstructions: input.prWritingStyle.customInstructions,
+              },
+              caller,
+              signal,
+            )
+            .catch(() => null);
+          if (res?.ok && isPlainRecord(res.data) && typeof res.data.revision === "number") {
+            workingRevision = res.data.revision;
             nextRevision = res.data.revision;
           }
         }
@@ -1226,8 +1273,29 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
     yield* Effect.logWarning(message, { configuredEngine: env.SAP_ADE_ENGINE });
   }
 
+  const topicListeners = new Set<
+    (topic: SapAdePushTopic, payload: Record<string, unknown>) => void
+  >();
+  let topicListenersDisposed = false;
+  const subscribeTopic = (
+    listener: (topic: SapAdePushTopic, payload: Record<string, unknown>) => void,
+  ): (() => void) => {
+    if (topicListenersDisposed) return () => {};
+    topicListeners.add(listener);
+    return () => {
+      topicListeners.delete(listener);
+    };
+  };
   const publish = (topic: SapAdePushTopic, payload: Record<string, unknown>) => {
     publishTo(pubsub, topic, payload);
+    if (topicListenersDisposed) return;
+    for (const listener of topicListeners) {
+      try {
+        listener(topic, payload);
+      } catch {
+        // Isolate subscriber errors so push fan-out stays resilient.
+      }
+    }
   };
   const publishEditorEvent = (topic: SapAdePushTopic, payload: Record<string, unknown>) => {
     const deferred = deferredEditorEventsStore.getStore();
@@ -1536,11 +1604,16 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
     getRoleProfile: effectiveRoleProfile,
     publish,
   });
+  const prBridge = createSapPrBridge({
+    goHost,
+    subscribeTopic,
+  });
   yield* Effect.acquireRelease(
     Effect.sync(() => {
       registerActiveSapAdeMcpBridge(bridge);
       syncAntigravityPlugins(isSapAdeMcpEnabled());
       registerActiveSapTransportTrackerBridge(transportTrackerBridge);
+      registerActiveSapPrBridge(prBridge);
       refreshGoMcpBridge = () => {
         registerActiveSapAdeMcpBridge(buildBridge());
         syncAntigravityPlugins(isSapAdeMcpEnabled());
@@ -1551,6 +1624,9 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
         refreshGoMcpBridge = undefined;
         registerActiveSapAdeMcpBridge(undefined);
         registerActiveSapTransportTrackerBridge(null);
+        registerActiveSapPrBridge(null);
+        topicListenersDisposed = true;
+        topicListeners.clear();
         cleanupAntigravitySapAdeMcpPlugins(host.stateDir);
       }),
   );
@@ -2281,6 +2357,13 @@ const invokeSapAdeRpc = async (
 ): Promise<SapAdeRpcExecutionOutcome> => {
   const params = isPlainRecord(rawParams) ? rawParams : {};
 
+  if (isSapAdeHumanOnlyRpc(method) && isAgentCallerSurface(caller)) {
+    return {
+      code: "ADR_0003_HUMAN_APPROVAL_REQUIRED",
+      error: `ADR-0003: "${method}" requires direct human confirmation and cannot be invoked by an agent caller.`,
+    };
+  }
+
   if (method === "sap.projectSettings.get") {
     return await handleProjectSettingsGet(runtime, rawParams);
   }
@@ -2319,9 +2402,77 @@ const invokeSapAdeRpc = async (
     return await handleSyncImportSnapshot(runtime, rawParams, caller, signal);
   }
 
-  let outcome = await executeCoreRpc(runtime, method, rawParams, caller, signal);
+  let validatedPrWritingStyle: ReturnType<typeof normalizeSapPrWritingStyle> | undefined;
+  let coreParams: unknown = rawParams;
+  if (method === "sap.settingsSetPrWritingStyle") {
+    try {
+      validatedPrWritingStyle = normalizeSapPrWritingStyle({
+        mode: params.mode,
+        customInstructions: params.customInstructions,
+      });
+    } catch (error) {
+      return {
+        error: redactSapSecrets(
+          error instanceof Error ? error.message : "Invalid prWritingStyle configuration.",
+        ),
+      };
+    }
+    coreParams = {
+      ...(params.revision === undefined ? {} : { revision: params.revision }),
+      mode: validatedPrWritingStyle.mode,
+      customInstructions: validatedPrWritingStyle.customInstructions,
+    };
+  }
+
+  let outcome = await executeCoreRpc(runtime, method, coreParams, caller, signal);
 
   if (outcome.error !== undefined) return outcome;
+
+  const resolveWritingStyleForRpc = async (
+    sapConfig: ReturnType<typeof sanitizeSapPrWritingStyle>,
+  ) => {
+    const inherited =
+      runtime.host.getSourceControlWritingStyle === undefined
+        ? null
+        : await Effect.runPromise(
+            runtime.host.getSourceControlWritingStyle().pipe(Effect.orElseSucceed(() => null)),
+          );
+    return resolveEffectiveSapPrWritingStyle(sapConfig, inherited);
+  };
+
+  if (method === "sap.settingsSetPrWritingStyle") {
+    publishTo(runtime.pubsub, "sap.settings.changed", { scope: "prWritingStyle" });
+    if (isPlainRecord(outcome.data) && validatedPrWritingStyle !== undefined) {
+      const effectivePrWritingStyle = await resolveWritingStyleForRpc(validatedPrWritingStyle);
+      return {
+        ...outcome,
+        data: {
+          ...outcome.data,
+          prWritingStyle: validatedPrWritingStyle,
+          effectivePrWritingStyle,
+        },
+      };
+    }
+    return outcome;
+  }
+
+  if (
+    method === "sap.settings" &&
+    isPlainRecord(outcome.data) &&
+    runtime.host.getSourceControlWritingStyle !== undefined
+  ) {
+    const sapConfig =
+      outcome.data.prWritingStyle !== undefined
+        ? sanitizeSapPrWritingStyle(outcome.data.prWritingStyle)
+        : DEFAULT_SAP_PR_WRITING_STYLE;
+    return {
+      ...outcome,
+      data: {
+        ...outcome.data,
+        effectivePrWritingStyle: await resolveWritingStyleForRpc(sapConfig),
+      },
+    };
+  }
 
   if (method === "sap.settingsSetAgentMcp") {
     const data = isPlainRecord(outcome.data) ? outcome.data : undefined;
@@ -2411,11 +2562,30 @@ const invokeSapAdeRpc = async (
   }
 
   if (method === "sap.context" && isPlainRecord(outcome.data)) {
+    const enrichContextWithWritingStyle = async (
+      contextData: Record<string, unknown>,
+      projectPrWritingStyle?: ReturnType<typeof sanitizeSapPrWritingStyle>,
+    ): Promise<Record<string, unknown>> => {
+      if (runtime.host.getSourceControlWritingStyle === undefined) return contextData;
+      const sapConfig =
+        projectPrWritingStyle?.mode === "custom"
+          ? projectPrWritingStyle
+          : contextData.prWritingStyle !== undefined
+            ? sanitizeSapPrWritingStyle(contextData.prWritingStyle)
+            : DEFAULT_SAP_PR_WRITING_STYLE;
+      return {
+        ...contextData,
+        effectivePrWritingStyle: await resolveWritingStyleForRpc(sapConfig),
+      };
+    };
     let data = outcome.data;
     let workspaceData = isPlainRecord(data.workspace) ? data.workspace : null;
     const attachableData = isPlainRecord(data.attachable) ? data.attachable : null;
     if (workspaceData === null && attachableData === null && data.workspaceId === null) {
-      return outcome;
+      return {
+        ...outcome,
+        data: await enrichContextWithWritingStyle(data),
+      };
     }
     const wsId =
       (typeof workspaceData?.id === "string" ? workspaceData.id : undefined) ??
@@ -2487,14 +2657,24 @@ const invokeSapAdeRpc = async (
     }
 
     const issues = await resolveLinkedIssues(runtime, callerThreadId, effectiveWorktreePath);
-    if (issues.length === 0 && workspaceData === null) return outcome;
+    const projectStyleConfig =
+      ws?.projectId !== undefined
+        ? runtime.projectSettings.get({ projectId: ws.projectId }).prWritingStyle
+        : undefined;
+    if (issues.length === 0 && workspaceData === null) {
+      return {
+        ...outcome,
+        data: await enrichContextWithWritingStyle(data, projectStyleConfig),
+      };
+    }
+    const baseData: Record<string, unknown> = {
+      ...data,
+      issues,
+      ...(workspaceData === null ? {} : { workspace: { ...workspaceData, issues } }),
+    };
     return {
       ...outcome,
-      data: {
-        ...data,
-        issues,
-        ...(workspaceData === null ? {} : { workspace: { ...workspaceData, issues } }),
-      },
+      data: await enrichContextWithWritingStyle(baseData, projectStyleConfig),
     };
   }
 
@@ -2901,21 +3081,32 @@ const dispatchMcp = async (
 
   const activeProfile = resolveRequestMcpRoleProfile(runtime, identity);
 
-  if (message.method === "tools/call" && activeProfile !== "full") {
+  if (message.method === "tools/call") {
     const params = isPlainRecord(message.params) ? message.params : {};
-    if (typeof params.name !== "string") {
-      return isNotification
-        ? null
-        : jsonRpcError(message.id, -32602, "tools/call requires a tool name.");
-    }
-    if (!isSapAdeToolAllowedInCatalog(params.name, runtime.mcpTools, activeProfile)) {
+    if (typeof params.name === "string" && isSapAdeForbiddenAgentTool(params.name)) {
       return isNotification
         ? null
         : jsonRpcError(
             message.id,
             -32602,
-            `Tool "${params.name}" is not available in the "${activeProfile}" MCP profile.`,
+            `ADR-0003: Tool "${params.name}" is forbidden for MCP agents and requires direct human confirmation.`,
           );
+    }
+    if (activeProfile !== "full") {
+      if (typeof params.name !== "string") {
+        return isNotification
+          ? null
+          : jsonRpcError(message.id, -32602, "tools/call requires a tool name.");
+      }
+      if (!isSapAdeToolAllowedInCatalog(params.name, runtime.mcpTools, activeProfile)) {
+        return isNotification
+          ? null
+          : jsonRpcError(
+              message.id,
+              -32602,
+              `Tool "${params.name}" is not available in the "${activeProfile}" MCP profile.`,
+            );
+      }
     }
   }
   const mcpIdentity: GoHostMcpIdentity = {

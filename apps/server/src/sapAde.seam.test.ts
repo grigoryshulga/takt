@@ -2444,3 +2444,80 @@ it.effect("triggers auto-grouping from linkSapTransportIssue and linkTransportJi
     ]);
   }).pipe(Effect.ensuring(cleanupStateDir(stateDir)));
 });
+
+it.effect(
+  "reads sourceControlWritingStyle from ServerSettingsService, resolves inherit/custom/fallback styles, and exposes SapPrBridge seam",
+  () => {
+    const stateDir = tempStateDir();
+    return Effect.gen(function* () {
+      const customServerSettings: ServerSettings = {
+        ...settings,
+        sourceControlWritingStyle: {
+          mode: "custom",
+          customInstructions: "Write PR bodies in Russian with a Verification section.",
+          followChangeRequestTemplates: true,
+        },
+      };
+      const deps = Layer.mergeAll(
+        hostDeps({ stateDir }),
+        Layer.mock(ServerSettingsModule.ServerSettingsService)({
+          getSettings: Effect.succeed(customServerSettings),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          findThread: () => Effect.succeed(null),
+          getShellSnapshot: () => Effect.succeed(snapshotWith([])),
+        }),
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          streamDomainEvents: Stream.empty,
+        }),
+      );
+
+      const inherited = yield* Effect.gen(function* () {
+        const host = yield* SapAdeHttp.SapAdeHostServices;
+        return yield* host.getSourceControlWritingStyle!();
+      }).pipe(Effect.provide(SapAde.hostServicesLayer.pipe(Layer.provide(deps))));
+
+      expect(inherited).toEqual({
+        mode: "custom",
+        customInstructions: "Write PR bodies in Russian with a Verification section.",
+        followChangeRequestTemplates: true,
+      });
+
+      expect(
+        SapAde.resolveSapPrWritingStyleForHost(
+          { mode: "inherit", customInstructions: "" },
+          inherited,
+        ),
+      ).toEqual({
+        mode: "inherit",
+        source: "inherited",
+        instructions: "Write PR bodies in Russian with a Verification section.",
+        customInstructions: "",
+        inheritedMode: "custom",
+      });
+
+      expect(
+        SapAde.resolveSapPrWritingStyleForHost(
+          { mode: "custom", customInstructions: "SAP-only custom style" },
+          inherited,
+        ),
+      ).toEqual({
+        mode: "custom",
+        source: "custom",
+        instructions: "SAP-only custom style",
+        customInstructions: "SAP-only custom style",
+      });
+
+      expect(
+        SapAde.resolveSapPrWritingStyleForHost({ mode: "inherit", customInstructions: "" }, null),
+      ).toEqual({
+        mode: "inherit",
+        source: "none",
+        instructions: "",
+        customInstructions: "",
+      });
+
+      expect(typeof SapAde.getActiveSapPrBridge).toBe("function");
+    }).pipe(Effect.ensuring(cleanupStateDir(stateDir)));
+  },
+);

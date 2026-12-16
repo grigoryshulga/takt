@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   SAP_ADE_HOST_OWNED_RPC_MANIFEST,
+  SAP_ADE_HUMAN_ONLY_PR_RPC_METHODS,
   SAP_ADE_OPERATE_RPC_METHODS,
   SAP_ADE_READ_ONLY_RPC_METHODS,
   SAP_ADE_RPC_METHODS,
@@ -9,20 +10,22 @@ import {
   classifySapAdeRpc,
   createDynamicSapAdeRpcPolicy,
   createStaticSapAdeRpcPolicy,
+  isAgentCallerSurface,
+  isSapAdeHumanOnlyRpc,
   isSapAdeRpcMethod,
   isStaticStatefulReviewRpc,
 } from "./rpcPolicy.ts";
 
 describe("SAP ADE RPC policy", () => {
-  it("covers exactly the 147 seam RPCs", () => {
-    expect(SAP_ADE_RPC_METHODS).toHaveLength(147);
-    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(147);
+  it("covers exactly the 165 seam RPCs", () => {
+    expect(SAP_ADE_RPC_METHODS).toHaveLength(165);
+    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(165);
   });
 
   it("splits the allowlist from the mutations with no overlap", () => {
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(64);
-    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(83);
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(147);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(70);
+    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(95);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(165);
     for (const method of SAP_ADE_READ_ONLY_RPC_METHODS) {
       expect(SAP_ADE_OPERATE_RPC_METHODS.has(method)).toBe(false);
       expect(isSapAdeRpcMethod(method)).toBe(true);
@@ -370,5 +373,64 @@ describe("SAP ADE RPC policy", () => {
       expect(policy.classify(key)).toBe("unknown");
       expect(policy.isStateful(key)).toBe(false);
     }
+  });
+
+  it("classifies all 18 v1.3.0 SAP PR, Jobs, and prWritingStyle RPCs and enforces ADR-0003 human-only classification", () => {
+    const readOnlyV130 = [
+      "sap.pr.list",
+      "sap.pr.get",
+      "sap.pr.activity",
+      "sap.pr.diff",
+      "sap.pr.diffFileContents",
+      "sap.jobs.list",
+    ];
+    const operateV130 = [
+      "sap.pr.recheck",
+      "sap.pr.update",
+      "sap.pr.comment",
+      "sap.pr.submitReview",
+      "sap.pr.replyThread",
+      "sap.pr.resolveThread",
+      "sap.pr.close",
+      "sap.pr.merge",
+      "sap.pr.reconcile",
+      "sap.pr.resumeMerge",
+      "sap.pr.acceptSapState",
+      "sap.settingsSetPrWritingStyle",
+    ];
+
+    for (const method of readOnlyV130) {
+      expect(classifySapAdeRpc(method)).toBe("read-only");
+      expect(isSapAdeRpcMethod(method)).toBe(true);
+      expect(isSapAdeHumanOnlyRpc(method)).toBe(false);
+    }
+    for (const method of operateV130) {
+      expect(classifySapAdeRpc(method)).toBe("operate");
+      expect(isSapAdeRpcMethod(method)).toBe(true);
+    }
+
+    expect(SAP_ADE_HUMAN_ONLY_PR_RPC_METHODS).toEqual(
+      new Set(["sap.pr.merge", "sap.pr.reconcile", "sap.pr.resumeMerge", "sap.pr.acceptSapState"]),
+    );
+    for (const method of SAP_ADE_HUMAN_ONLY_PR_RPC_METHODS) {
+      expect(isSapAdeHumanOnlyRpc(method)).toBe(true);
+      expect(isStaticStatefulReviewRpc(method)).toBe(false);
+    }
+    expect(isSapAdeHumanOnlyRpc("sap.pr.comment")).toBe(false);
+    expect(isSapAdeHumanOnlyRpc("sap.pr.update")).toBe(false);
+
+    // Dynamic policy must never mark async sap.pr.merge as a legacy stateful diff review RPC.
+    const dynamic = createDynamicSapAdeRpcPolicy([
+      { method: "sap.pr.merge", access: "operate", stateful: true },
+      { method: "sap.pr.reconcile", access: "operate", stateful: true },
+    ]);
+    expect(dynamic.isStateful("sap.pr.merge")).toBe(false);
+    expect(dynamic.isStateful("sap.pr.reconcile")).toBe(false);
+
+    expect(isAgentCallerSurface({ surface: "agent" })).toBe(true);
+    expect(isAgentCallerSurface({ surface: "AGENT" })).toBe(true);
+    expect(isAgentCallerSurface({ surface: "panel" })).toBe(false);
+    expect(isAgentCallerSurface({ surface: "settings" })).toBe(false);
+    expect(isAgentCallerSurface(null)).toBe(false);
   });
 });

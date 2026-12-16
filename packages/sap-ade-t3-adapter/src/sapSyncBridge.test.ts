@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
-import type { BugReportingConfig } from "@sap-ade/core/ports";
+import type { BugReportingConfig, SapPrWritingStyleConfig } from "@sap-ade/core/ports";
 import { createSapAdeSecretStore, type SapAdeNativeSecretStore } from "./ports/secretStore.ts";
 import { createSapAdeSettingsPort } from "./ports/settingsJson.ts";
 import { createSapAdeProjectSettingsStore } from "./projectSettings.ts";
@@ -14,6 +14,7 @@ import {
   computeSapSyncDigest,
   containsPlaintextSecretKeys,
   createSapSyncBridge,
+  extractSanitizedProfilesFromSettingsPayload,
   filterInternalProjectSettings,
   isInternalProjectSettingId,
   isServiceSyncKey,
@@ -58,6 +59,7 @@ interface TestEnvironmentHarness {
     timeoutSeconds: number;
     defaultGit: { readonly projectId: string; readonly baseBranch: string } | null;
     bugReporting?: BugReportingConfig;
+    prWritingStyle?: SapPrWritingStyleConfig;
     profiles: Map<string, SapSyncProfile>;
   };
   readonly settings: ReturnType<typeof createSapAdeSettingsPort>;
@@ -75,6 +77,7 @@ function createEnvironmentHarness(
     readonly mcpRoleProfile?: "full" | "read-only" | "abap-author" | "cts-ops";
     readonly defaultGit?: { readonly projectId: string; readonly baseBranch: string } | null;
     readonly bugReporting?: BugReportingConfig;
+    readonly prWritingStyle?: SapPrWritingStyleConfig;
     readonly profiles?: readonly SapSyncProfile[];
     readonly now?: () => string;
   } = {},
@@ -109,6 +112,7 @@ function createEnvironmentHarness(
     timeoutSeconds: initial.timeoutSeconds ?? 45,
     defaultGit: initial.defaultGit ?? null,
     ...(initial.bugReporting !== undefined ? { bugReporting: initial.bugReporting } : {}),
+    ...(initial.prWritingStyle !== undefined ? { prWritingStyle: initial.prWritingStyle } : {}),
     profiles: new Map((initial.profiles ?? []).map((profile) => [profile.id, profile])),
   };
 
@@ -118,6 +122,7 @@ function createEnvironmentHarness(
       timeoutSeconds: state.timeoutSeconds,
       defaultGit: state.defaultGit,
       ...(state.bugReporting !== undefined ? { bugReporting: state.bugReporting } : {}),
+      ...(state.prWritingStyle !== undefined ? { prWritingStyle: state.prWritingStyle } : {}),
       profiles: [...state.profiles.values()],
     }),
     saveProfile: async (profile) => {
@@ -150,6 +155,7 @@ function createEnvironmentHarness(
       if (input.timeoutSeconds !== undefined) state.timeoutSeconds = input.timeoutSeconds;
       if (input.defaultGit !== undefined) state.defaultGit = input.defaultGit;
       if (input.bugReporting !== undefined) state.bugReporting = input.bugReporting;
+      if (input.prWritingStyle !== undefined) state.prWritingStyle = input.prWritingStyle;
       state.revision += 1;
       return { revision: state.revision };
     },
@@ -1074,5 +1080,126 @@ describe("sapSyncBridge", () => {
       gitlabHost: "gitlab.example.com",
       gitlabProject: "team/takt",
     });
+  });
+
+  it("round-trips global and per-project prWritingStyle with conflict detection, dryRun, digest, and secret protection", async () => {
+    const source = createEnvironmentHarness("source-pr-style", {
+      prWritingStyle: {
+        mode: "custom",
+        customInstructions: "Use concise Russian PR summaries.",
+      },
+    });
+    source.projectSettings.set({
+      projectId: "proj-pr-style",
+      workspaceRoot: source.dir,
+      isSapRepository: true,
+      defaultProfileId: "prof-dev",
+      autoAttachWorktrees: true,
+      prWritingStyle: {
+        mode: "custom",
+        customInstructions: "Include CTS transport section.",
+      },
+    });
+
+    const exported = await source.bridge.exportSnapshot({ includeProjectSettings: true });
+    expect(exported.snapshot.settings.prWritingStyle).toEqual({
+      mode: "custom",
+      customInstructions: "Use concise Russian PR summaries.",
+    });
+    expect(
+      exported.snapshot.projectSettings.find((p) => p.projectId === "proj-pr-style")
+        ?.prWritingStyle,
+    ).toEqual({
+      mode: "custom",
+      customInstructions: "Include CTS transport section.",
+    });
+
+    const digestCustom = exported.snapshot.digest;
+    const digestInherit = computeSapSyncDigest({
+      ...exported.snapshot,
+      settings: {
+        ...exported.snapshot.settings,
+        prWritingStyle: { mode: "inherit", customInstructions: "" },
+      },
+    });
+    expect(digestInherit).not.toBe(digestCustom);
+
+    const target = createEnvironmentHarness("target-pr-style", {
+      prWritingStyle: { mode: "inherit", customInstructions: "" },
+    });
+    target.projectSettings.set({
+      projectId: "proj-pr-style",
+      workspaceRoot: target.dir,
+      isSapRepository: true,
+      defaultProfileId: "prof-dev",
+      autoAttachWorktrees: true,
+      prWritingStyle: { mode: "inherit", customInstructions: "" },
+    });
+
+    // Dry-run reports conflicts without mutating target state.
+    const dryRun = await target.bridge.importSnapshot({
+      snapshot: exported.snapshot,
+      strategy: "prefer-incoming",
+      dryRun: true,
+    });
+    expect(dryRun.changed).toBe(true);
+    expect(dryRun.conflicts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ scope: "settings", field: "prWritingStyle" }),
+        expect.objectContaining({
+          scope: "projectSetting",
+          id: "proj-pr-style",
+          field: "prWritingStyle",
+        }),
+      ]),
+    );
+    expect(target.state.prWritingStyle).toEqual({ mode: "inherit", customInstructions: "" });
+
+    // Real import applies both global and per-project prWritingStyle.
+    const imported = await target.bridge.importSnapshot({
+      snapshot: exported.snapshot,
+      strategy: "prefer-incoming",
+    });
+    expect(imported.changed).toBe(true);
+    expect(target.state.prWritingStyle).toEqual({
+      mode: "custom",
+      customInstructions: "Use concise Russian PR summaries.",
+    });
+    expect(target.projectSettings.get({ projectId: "proj-pr-style" }).prWritingStyle).toEqual({
+      mode: "custom",
+      customInstructions: "Include CTS transport section.",
+    });
+
+    // Incoming snapshot with embedded secret in prWritingStyle must be rejected.
+    const maliciousSnapshot: SapSyncSnapshot = {
+      ...exported.snapshot,
+      settings: {
+        ...exported.snapshot.settings,
+        prWritingStyle: {
+          mode: "custom",
+          customInstructions: "Authorization: Bearer super_secret_token_999",
+        },
+      },
+    };
+    await expect(
+      target.bridge.importSnapshot({
+        snapshot: maliciousSnapshot,
+        strategy: "prefer-incoming",
+      }),
+    ).rejects.toThrow(/Plaintext secret fields are forbidden/i);
+
+    // Raw settings payload with embedded secret is redacted during extraction.
+    const extracted = extractSanitizedProfilesFromSettingsPayload({
+      revision: 4,
+      timeoutSeconds: 45,
+      defaultGit: null,
+      prWritingStyle: {
+        mode: "custom",
+        customInstructions: "Authorization: Bearer raw_disk_secret_123",
+      },
+      profiles: [],
+    });
+    expect(extracted.prWritingStyle?.customInstructions).not.toContain("raw_disk_secret_123");
+    expect(extracted.prWritingStyle?.customInstructions).toContain("[redacted]");
   });
 });

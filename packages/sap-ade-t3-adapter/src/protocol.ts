@@ -1,4 +1,4 @@
-import type { SapUiTopic } from "@sap-ade/core/ports";
+import type { SapPrWritingStyleConfig, SapUiTopic } from "@sap-ade/core/ports";
 
 export const SAP_ADE_API_BASE = "/api/sap-ade" as const;
 export const SAP_ADE_HEALTH_PATH = "/api/sap-ade/health" as const;
@@ -39,6 +39,16 @@ export type SapAdeRpcErrorCode =
   | "SAP_ATC_UNAVAILABLE"
   | "SAP_OPERATION_UNRESOLVED"
   | "SAP_AGENT_REVIEW_NOT_FOUND"
+  | "ADR_0003_HUMAN_APPROVAL_REQUIRED"
+  | "SAP_PR_TARGET_AMBIGUOUS"
+  | "SAP_PR_DEPENDENCY_CYCLE"
+  | "SAP_PR_PARENT_NOT_FOUND"
+  | "SAP_PR_CROSS_PROFILE_DEPENDENCY"
+  | "SAP_PR_PARENT_CLOSED"
+  | "SAP_PR_PARENT_NOT_MERGED"
+  | "SAP_PR_NOT_FOUND"
+  | "SAP_PR_INVALID_STATE"
+  | "SAP_PR_INVALID_BASE_ENV"
   | (string & {});
 
 /** POST /api/sap-ade/rpc/:method response body (mirrors worker/main.mjs handle() envelope). */
@@ -162,6 +172,7 @@ export interface SapProjectSettings {
   readonly autoAttachWorktrees: boolean;
   readonly workflow?: SapWorkflowSettings | undefined;
   readonly ui?: SapUiPreferences | undefined;
+  readonly prWritingStyle?: SapPrWritingStyleConfig | undefined;
   readonly updatedAt: string | null;
 }
 
@@ -178,6 +189,7 @@ export interface SapProjectSettingsSetParams {
   readonly autoAttachWorktrees: boolean;
   readonly workflow?: Partial<SapWorkflowSettings> | undefined;
   readonly ui?: Partial<SapUiPreferences> | undefined;
+  readonly prWritingStyle?: SapPrWritingStyleConfig | undefined;
 }
 
 export type SapAdeEventTopic = SapAdePushTopic;

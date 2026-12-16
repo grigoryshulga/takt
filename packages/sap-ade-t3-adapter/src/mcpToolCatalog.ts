@@ -60,6 +60,11 @@ const batchTransport = text(20, "^(?:[A-Za-z0-9]+|\\$NEW_TRANSPORT)$", {
     'Existing Workbench TRKORR or "$NEW_TRANSPORT" when creating a new transport as step 1.',
 });
 
+const prTransport = text(32, "^(?:[A-Za-z0-9]+|\\$NEW_TRANSPORT|\\$INHERIT_PARENT_TRANSPORT)$", {
+  description:
+    'Existing Workbench TRKORR, "$NEW_TRANSPORT", or "$INHERIT_PARENT_TRANSPORT" for stacked SAP PRs.',
+});
+
 const createTransport = {
   ...objectSchema(
     {
@@ -549,7 +554,7 @@ const tool = (
 });
 
 /**
- * Baseline 42 SAP agent tool definitions used for MCP role-profile classification.
+ * Baseline 47 SAP agent tool definitions used for MCP role-profile classification.
  * Runtime MCP `tools/list` (including per-tool `outputSchema`) comes dynamically from the Go sidecar (`sap-ade-sidecar host`).
  */
 export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
@@ -1728,6 +1733,137 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
     ),
     true,
   ),
+  // SAP Pull Request v1.3.0 tools (ADR-0003: sap_pr_merge is intentionally absent — human-only UI/RPC)
+  tool(
+    "sap_pr_commit",
+    "Commit local ABAP/DDIC changes or catalog steps to an open SAP Pull Request (or open a new / stacked SAP PR) for human review. Never merges into SAP.",
+    objectSchema(
+      {
+        commitTitle: text(200, undefined, {
+          description: "Concise commit title summarizing this iteration.",
+        }),
+        commitBody: text(4000, undefined, {
+          allowControls: true,
+          description: "Optional detailed commit body explaining what changed and why.",
+        }),
+        prTitle: text(200, undefined, {
+          description: "Optional SAP PR title (used when creating a new PR or updating title).",
+        }),
+        prBody: text(8000, undefined, {
+          allowControls: true,
+          description: "Optional SAP PR description in Markdown.",
+        }),
+        prNumber: integer(1, 1_000_000),
+        createNew: {
+          type: "boolean",
+          description: "Create a brand-new SAP PR instead of appending a commit to the open PR.",
+        },
+        dependsOn: integer(1, 1_000_000),
+        steps: {
+          type: "array",
+          minItems: 1,
+          maxItems: 25,
+          items: { type: "object" },
+        },
+        paths: listOf(512, undefined, 50),
+        transport: prTransport,
+        createTransport,
+        dryRun: { type: "boolean" },
+      },
+      ["commitTitle"],
+    ),
+    false,
+    wrapSapAdeToolOutputSchema({
+      properties: {
+        prId: { type: "string" },
+        prNumber: { type: "integer", minimum: 1 },
+        commitOid: { type: "string" },
+        state: { type: "string" },
+        created: { type: "boolean" },
+        dryRun: { type: "boolean" },
+      },
+    }),
+  ),
+  tool(
+    "sap_pr_status",
+    "Inspect SAP Pull Requests, commits, checks, review threads, and active background jobs for the bound worktree.",
+    objectSchema({
+      prNumber: integer(1, 1_000_000),
+      includeClosed: { type: "boolean" },
+      includeJobs: { type: "boolean" },
+    }),
+    true,
+    wrapSapAdeToolOutputSchema({
+      properties: {
+        prs: { type: "array", items: { type: "object" } },
+        pr: { type: "object" },
+        jobs: { type: "array", items: { type: "object" } },
+      },
+    }),
+  ),
+  tool(
+    "sap_pr_update",
+    "Update metadata on an open SAP Pull Request (title, body, draft flag, transport, or stack parent dependency).",
+    objectSchema(
+      {
+        prNumber: integer(1, 1_000_000),
+        prTitle: text(200),
+        prBody: text(8000, undefined, { allowControls: true }),
+        isDraft: { type: "boolean" },
+        transport: {
+          anyOf: [prTransport, { type: "null" }],
+        },
+        dependsOn: {
+          anyOf: [integer(1, 1_000_000), { type: "null" }],
+        },
+      },
+      ["prNumber"],
+    ),
+    false,
+    wrapSapAdeToolOutputSchema({
+      properties: {
+        pr: { type: "object" },
+      },
+    }),
+  ),
+  tool(
+    "sap_pr_reply",
+    "Reply to an inline review thread on an SAP Pull Request, optionally referencing a fix commitOid and resolving the thread.",
+    objectSchema(
+      {
+        prNumber: integer(1, 1_000_000),
+        threadId: text(128),
+        body: text(4000, undefined, { allowControls: true }),
+        resolve: { type: "boolean" },
+        commitOid: text(128),
+      },
+      ["prNumber", "threadId", "body"],
+    ),
+    false,
+    wrapSapAdeToolOutputSchema({
+      properties: {
+        thread: { type: "object" },
+        comment: { type: "object" },
+      },
+    }),
+  ),
+  tool(
+    "sap_pr_close",
+    "Close an open SAP Pull Request without merging it into SAP.",
+    objectSchema(
+      {
+        prNumber: integer(1, 1_000_000),
+        reason: text(1000, undefined, { allowControls: true }),
+      },
+      ["prNumber"],
+    ),
+    false,
+    wrapSapAdeToolOutputSchema({
+      properties: {
+        pr: { type: "object" },
+      },
+    }),
+  ),
 ];
 
 const ALWAYS_READ_ONLY_SAFE_TOOLS: ReadonlySet<string> = new Set(["sap_report_bug"]);
@@ -1827,6 +1963,11 @@ export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
     "sap_ui_dataset_export",
     "sap_ui_benchmark_rerun",
     "sap_report_bug",
+    "sap_pr_commit",
+    "sap_pr_status",
+    "sap_pr_update",
+    "sap_pr_reply",
+    "sap_pr_close",
     ...SAP_ADE_PASSTHROUGH_TOOLS,
   ]),
   "cts-ops": new Set([
@@ -1854,6 +1995,7 @@ export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
     "sap_get_object_versions",
     "sap_get_object_diff",
     "sap_report_bug",
+    "sap_pr_status",
   ]),
 });
 
@@ -1880,10 +2022,17 @@ export const resolveSapAdeMcpRoleProfile = (
   return parsed;
 };
 
+/** ADR-0003: Human-only operations that must never be exposed to or callable by MCP agents. */
+export const SAP_ADE_FORBIDDEN_AGENT_TOOLS: ReadonlySet<string> = new Set(["sap_pr_merge"]);
+
+export const isSapAdeForbiddenAgentTool = (toolName: string): boolean =>
+  SAP_ADE_FORBIDDEN_AGENT_TOOLS.has(toolName);
+
 export const isSapAdeToolAllowedInProfile = (
   toolName: string,
   profile: SapAdeMcpRoleProfile = DEFAULT_SAP_ADE_MCP_ROLE_PROFILE,
 ): boolean => {
+  if (isSapAdeForbiddenAgentTool(toolName)) return false;
   if (profile === "full") return true;
   return SAP_ADE_MCP_ROLE_PROFILE_TOOLS[profile].has(toolName);
 };
@@ -1892,19 +2041,21 @@ export const filterSapAdeAgentTools = <T extends { readonly name: string }>(
   tools: ReadonlyArray<T>,
   profile: SapAdeMcpRoleProfile = DEFAULT_SAP_ADE_MCP_ROLE_PROFILE,
 ): ReadonlyArray<T> => {
-  if (profile === "full") return tools;
+  const safeTools = tools.filter((entry) => !isSapAdeForbiddenAgentTool(entry.name));
+  if (profile === "full") return safeTools;
   const allowed = SAP_ADE_MCP_ROLE_PROFILE_TOOLS[profile];
-  return tools.filter((entry) => allowed.has(entry.name));
+  return safeTools.filter((entry) => allowed.has(entry.name));
 };
 
 export const filterSapAdeAgentToolsForCatalog = <T extends SapAdeAgentToolDefinition>(
   tools: ReadonlyArray<T>,
   profile: SapAdeMcpRoleProfile = DEFAULT_SAP_ADE_MCP_ROLE_PROFILE,
 ): ReadonlyArray<T> => {
-  if (profile === "full") return tools;
-  if (profile === "read-only") return tools.filter(isReadOnlyTool);
+  const safeTools = tools.filter((entry) => !isSapAdeForbiddenAgentTool(entry.name));
+  if (profile === "full") return safeTools;
+  if (profile === "read-only") return safeTools.filter(isReadOnlyTool);
   const allowed = SAP_ADE_MCP_ROLE_PROFILE_TOOLS[profile];
-  return tools.filter((entry) => allowed.has(entry.name));
+  return safeTools.filter((entry) => allowed.has(entry.name));
 };
 
 export const isSapAdeToolAllowedInCatalog = (
@@ -1912,6 +2063,7 @@ export const isSapAdeToolAllowedInCatalog = (
   tools: ReadonlyArray<SapAdeAgentToolDefinition>,
   profile: SapAdeMcpRoleProfile = DEFAULT_SAP_ADE_MCP_ROLE_PROFILE,
 ): boolean => {
+  if (isSapAdeForbiddenAgentTool(toolName)) return false;
   const passthrough = getPassthroughToolAnnotations(toolName);
   if (profile === "full") {
     if (tools.length === 0) return true;

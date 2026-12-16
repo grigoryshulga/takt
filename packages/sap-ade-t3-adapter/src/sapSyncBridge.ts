@@ -11,6 +11,7 @@ import type {
   SapAtcGateMode,
   SapEnvCapabilities,
   SapEnvironment,
+  SapPrWritingStyleConfig,
   SecretStorePort,
 } from "@sap-ade/core/ports";
 
@@ -18,6 +19,11 @@ import { normalizeSyncAtcGatePolicy, resolveSapAtcGatePolicy } from "./atcGatePo
 import type { SapAtcGateAction, SapAtcGateThreshold } from "./protocol.ts";
 import { parseSapAdeMcpRoleProfile } from "./mcpToolCatalog.ts";
 import { redactSapSecrets } from "./ports/eventBus.ts";
+import {
+  DEFAULT_SAP_PR_WRITING_STYLE,
+  containsEmbeddedSapSecret,
+  sanitizeSapPrWritingStyleForSync,
+} from "./prWritingStyle.ts";
 import {
   SAP_ADE_DEFAULT_MCP_SPILL_THRESHOLD_BYTES,
   SAP_ADE_SETTINGS_DEFAULTS,
@@ -70,6 +76,7 @@ export interface SapSyncGlobalSettings {
   readonly mcpSpillThresholdBytes?: number | undefined;
   readonly defaultGit: { readonly projectId: string; readonly baseBranch: string } | null;
   readonly bugReporting?: BugReportingConfig | undefined;
+  readonly prWritingStyle?: SapPrWritingStyleConfig | undefined;
 }
 
 export interface SapSyncProjectSetting {
@@ -84,6 +91,7 @@ export interface SapSyncProjectSetting {
   readonly architecturePath?: string | undefined;
   readonly allowedNamespaces?: readonly string[] | undefined;
   readonly policy?: EnvPolicyConfig | undefined;
+  readonly prWritingStyle?: SapPrWritingStyleConfig | undefined;
   readonly updatedAt?: string | undefined;
 }
 
@@ -167,6 +175,7 @@ export interface SapSyncProfileStore {
     readonly timeoutSeconds: number;
     readonly defaultGit: { readonly projectId: string; readonly baseBranch: string } | null;
     readonly bugReporting?: BugReportingConfig | undefined;
+    readonly prWritingStyle?: SapPrWritingStyleConfig | undefined;
     readonly profiles: readonly SapSyncProfile[];
     readonly policies?: EnvPolicyConfig | undefined;
     readonly updatedAt?: string | undefined;
@@ -186,6 +195,7 @@ export interface SapSyncProfileStore {
     readonly timeoutSeconds?: number | undefined;
     readonly defaultGit?: { readonly projectId: string; readonly baseBranch: string } | null;
     readonly bugReporting?: BugReportingConfig | undefined;
+    readonly prWritingStyle?: SapPrWritingStyleConfig | undefined;
     readonly revision: number;
   }) => Promise<{ readonly revision?: number | undefined } | void>;
 }
@@ -388,6 +398,14 @@ export function containsPlaintextSecretKeys(value: unknown, prefix = ""): readon
     for (const [key, child] of Object.entries(node)) {
       const nextPath = path.length > 0 ? `${path}.${key}` : key;
       if (FORBIDDEN_SECRET_KEYS.has(key.toLowerCase())) {
+        found.push(nextPath);
+        continue;
+      }
+      if (
+        key === "customInstructions" &&
+        typeof child === "string" &&
+        containsEmbeddedSapSecret(child)
+      ) {
         found.push(nextPath);
         continue;
       }
@@ -714,6 +732,7 @@ export const normalizeSapSyncGlobalSettings = (raw: unknown): SapSyncGlobalSetti
       : SAP_ADE_DEFAULT_MCP_SPILL_THRESHOLD_BYTES;
   const defaultGit = normalizeGitChoice(rec.defaultGit);
   const bugReporting = normalizeBugReportingConfig(rec.bugReporting);
+  const prWritingStyle = sanitizeSapPrWritingStyleForSync(rec.prWritingStyle);
 
   return {
     agentMcp,
@@ -722,6 +741,7 @@ export const normalizeSapSyncGlobalSettings = (raw: unknown): SapSyncGlobalSetti
     mcpSpillThresholdBytes,
     defaultGit,
     ...(bugReporting !== undefined ? { bugReporting } : {}),
+    ...(prWritingStyle !== undefined ? { prWritingStyle } : {}),
   };
 };
 
@@ -750,6 +770,7 @@ export const normalizeSapSyncProjectSetting = (raw: unknown): SapSyncProjectSett
       : undefined;
   const allowedNamespaces = normalizeStringList(raw.allowedNamespaces);
   const policy = sanitizeSapSyncPolicies(raw.policy);
+  const prWritingStyle = sanitizeSapPrWritingStyleForSync(raw.prWritingStyle);
   const updatedAt =
     typeof raw.updatedAt === "string" && raw.updatedAt.trim().length > 0
       ? raw.updatedAt.trim()
@@ -765,6 +786,7 @@ export const normalizeSapSyncProjectSetting = (raw: unknown): SapSyncProjectSett
     ...(architecturePath !== undefined ? { architecturePath } : {}),
     ...(allowedNamespaces !== undefined ? { allowedNamespaces } : {}),
     ...(policy !== undefined ? { policy } : {}),
+    ...(prWritingStyle !== undefined ? { prWritingStyle } : {}),
     ...(updatedAt !== undefined ? { updatedAt } : {}),
   };
 };
@@ -881,6 +903,7 @@ const readProjectSettingsList = (
         workflow.architectureRulesPath.trim().length > 0
           ? workflow.architectureRulesPath.trim()
           : undefined;
+      const prWritingStyle = sanitizeSapPrWritingStyleForSync(entry.prWritingStyle);
       const updatedAt =
         typeof entry.updatedAt === "string" && entry.updatedAt.trim().length > 0
           ? entry.updatedAt.trim()
@@ -892,6 +915,7 @@ const readProjectSettingsList = (
         ...atcPolicy,
         ...(defaultCheckVariant !== undefined ? { defaultCheckVariant } : {}),
         ...(architecturePath !== undefined ? { architecturePath } : {}),
+        ...(prWritingStyle !== undefined ? { prWritingStyle } : {}),
         ...(updatedAt !== undefined ? { updatedAt } : {}),
       });
     }
@@ -946,6 +970,7 @@ export async function exportSapSyncSnapshot(
   const updatedAt = meta.updatedAt || profileState.updatedAt || nowIso(deps.now);
 
   const normalizedBugReporting = normalizeBugReportingConfig(profileState.bugReporting);
+  const normalizedPrWritingStyle = sanitizeSapPrWritingStyleForSync(profileState.prWritingStyle);
   const settings: SapSyncGlobalSettings = {
     agentMcp: settingsValues.agentMcp,
     timeoutSeconds: profileState.timeoutSeconds || DEFAULT_TIMEOUT_SECONDS,
@@ -953,6 +978,7 @@ export async function exportSapSyncSnapshot(
     mcpSpillThresholdBytes: settingsValues.mcpSpillThresholdBytes,
     defaultGit: profileState.defaultGit,
     ...(normalizedBugReporting !== undefined ? { bugReporting: normalizedBugReporting } : {}),
+    ...(normalizedPrWritingStyle !== undefined ? { prWritingStyle: normalizedPrWritingStyle } : {}),
   };
 
   const profiles = profileState.profiles
@@ -1031,6 +1057,7 @@ export async function importSapSyncSnapshot(
     "mcpSpillThresholdBytes",
     "defaultGit",
     "bugReporting",
+    "prWritingStyle",
   ] as const) {
     const localVal = current.settings[field];
     const incomingVal = incoming.settings[field];
@@ -1271,6 +1298,7 @@ export async function importSapSyncSnapshot(
     "architecturePath",
     "allowedNamespaces",
     "policy",
+    "prWritingStyle",
   ] as const;
 
   for (const incomingProject of incoming.projectSettings) {
@@ -1388,6 +1416,11 @@ export async function importSapSyncSnapshot(
           ...(finalSettings.bugReporting !== undefined
             ? { bugReporting: finalSettings.bugReporting }
             : {}),
+          ...(finalSettings.prWritingStyle !== undefined
+            ? { prWritingStyle: finalSettings.prWritingStyle }
+            : current.settings.prWritingStyle !== undefined
+              ? { prWritingStyle: DEFAULT_SAP_PR_WRITING_STYLE }
+              : {}),
           revision: revisionBefore,
         });
         if (res && typeof res.revision === "number" && res.revision > revisionAfter) {
@@ -1444,6 +1477,11 @@ export async function importSapSyncSnapshot(
             ? { architectureRulesPath: project.architecturePath }
             : {}),
         },
+        ...(project.prWritingStyle !== undefined
+          ? { prWritingStyle: project.prWritingStyle }
+          : existing.prWritingStyle !== undefined
+            ? { prWritingStyle: DEFAULT_SAP_PR_WRITING_STYLE }
+            : {}),
       });
     }
 
@@ -1705,6 +1743,7 @@ export function extractSanitizedProfilesFromSettingsPayload(data: unknown): {
   readonly timeoutSeconds: number;
   readonly defaultGit: { readonly projectId: string; readonly baseBranch: string } | null;
   readonly bugReporting?: BugReportingConfig | undefined;
+  readonly prWritingStyle?: SapPrWritingStyleConfig | undefined;
   readonly profiles: readonly SapSyncProfile[];
 } {
   if (!isPlainRecord(data)) {
@@ -1727,6 +1766,7 @@ export function extractSanitizedProfilesFromSettingsPayload(data: unknown): {
       : DEFAULT_TIMEOUT_SECONDS;
   const defaultGit = normalizeGitChoice(data.defaultGit);
   const bugReporting = normalizeBugReportingConfig(data.bugReporting);
+  const prWritingStyle = sanitizeSapPrWritingStyleForSync(data.prWritingStyle);
   const rawProfiles = Array.isArray(data.profiles) ? data.profiles : [];
   const profiles = rawProfiles
     .map((entry) => normalizeSapSyncProfile(entry))
@@ -1738,6 +1778,7 @@ export function extractSanitizedProfilesFromSettingsPayload(data: unknown): {
     timeoutSeconds,
     defaultGit,
     ...(bugReporting !== undefined ? { bugReporting } : {}),
+    ...(prWritingStyle !== undefined ? { prWritingStyle } : {}),
     profiles,
   };
 }

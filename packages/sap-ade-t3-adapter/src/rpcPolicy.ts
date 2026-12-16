@@ -1,7 +1,7 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 
 /**
- * 147 seam RPCs (141 core + host-owned `projectSettings.{get,set}`,
+ * 165 seam RPCs (159 core + host-owned `projectSettings.{get,set}`,
  * `uiContext.{get,set}`, and `sync.{exportSnapshot,importSnapshot}`),
  * classified before core dispatch.
  */
@@ -51,6 +51,7 @@ export const SAP_ADE_RPC_METHODS = [
   "sap.history.export",
   "sap.history.list",
   "sap.hover.decode",
+  "sap.jobs.list",
   "sap.local.allDiff",
   "sap.local.diff",
   "sap.local.format",
@@ -88,6 +89,22 @@ export const SAP_ADE_RPC_METHODS = [
   "sap.policy.approveRelaxation",
   "sap.policy.rejectRelaxation",
   "sap.policy.status",
+  "sap.pr.acceptSapState",
+  "sap.pr.activity",
+  "sap.pr.close",
+  "sap.pr.comment",
+  "sap.pr.diff",
+  "sap.pr.diffFileContents",
+  "sap.pr.get",
+  "sap.pr.list",
+  "sap.pr.merge",
+  "sap.pr.recheck",
+  "sap.pr.reconcile",
+  "sap.pr.replyThread",
+  "sap.pr.resolveThread",
+  "sap.pr.resumeMerge",
+  "sap.pr.submitReview",
+  "sap.pr.update",
   "sap.prepareTransportExport",
   "sap.projectSettings.get",
   "sap.projectSettings.set",
@@ -118,6 +135,7 @@ export const SAP_ADE_RPC_METHODS = [
   "sap.settingsSetAgentMcp",
   "sap.settingsSetBugReporting",
   "sap.settingsSetDefault",
+  "sap.settingsSetPrWritingStyle",
   "sap.settingsTest",
   "sap.source.diff",
   "sap.source.prepare",
@@ -220,6 +238,12 @@ export const SAP_ADE_READ_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
   "sap.descriptions.read",
   "sap.diff.readSnapshot",
   "sap.bindings.summary",
+  "sap.jobs.list",
+  "sap.pr.list",
+  "sap.pr.get",
+  "sap.pr.activity",
+  "sap.pr.diff",
+  "sap.pr.diffFileContents",
   "sap.projectSettings.get",
   "sap.sync.exportSnapshot",
   "sap.uiContext.get",
@@ -238,11 +262,31 @@ export type SapAdeRpcAccess = "read-only" | "operate";
 
 export const SAP_ADE_REQUIRED_OPERATE_SCOPE = AuthOrchestrationOperateScope;
 
-/** `unknown` is a method outside the 147; the HTTP seam answers it with 404. */
+/** `unknown` is a method outside the 165; the HTTP seam answers it with 404. */
 export function classifySapAdeRpc(method: string): SapAdeRpcAccess | "unknown" {
   if (SAP_ADE_READ_ONLY_RPC_METHODS.has(method)) return "read-only";
   if (SAP_ADE_OPERATE_RPC_METHODS.has(method)) return "operate";
   return "unknown";
+}
+
+/**
+ * ADR-0003: Human-only SAP PR lifecycle mutations that an agent caller must NEVER invoke.
+ */
+export const SAP_ADE_HUMAN_ONLY_PR_RPC_METHODS: ReadonlySet<string> = new Set([
+  "sap.pr.merge",
+  "sap.pr.reconcile",
+  "sap.pr.resumeMerge",
+  "sap.pr.acceptSapState",
+]);
+
+export function isSapAdeHumanOnlyRpc(method: string): boolean {
+  return SAP_ADE_HUMAN_ONLY_PR_RPC_METHODS.has(method);
+}
+
+export function isAgentCallerSurface(caller: unknown): boolean {
+  if (typeof caller !== "object" || caller === null) return false;
+  const surface = (caller as { readonly surface?: unknown }).surface;
+  return typeof surface === "string" && surface.trim().toLowerCase() === "agent";
 }
 
 export const isSapAdeRpcMethod = (method: string): method is SapAdeRpcMethod =>
@@ -306,6 +350,10 @@ const NEVER_STATEFUL_RPCS: ReadonlySet<string> = new Set([
   "sap.source.prepare",
   "sap.source.diff",
   "sap.source.reconcile",
+  "sap.pr.merge",
+  "sap.pr.reconcile",
+  "sap.pr.resumeMerge",
+  "sap.pr.acceptSapState",
 ]);
 
 export function createDynamicSapAdeRpcPolicy(
