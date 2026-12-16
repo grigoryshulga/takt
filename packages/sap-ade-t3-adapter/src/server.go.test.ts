@@ -14,6 +14,7 @@ import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import { HttpRouter, HttpServer } from "effect/http";
 import type * as NetAddress from "effect/net/NetAddress";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";
@@ -37,6 +38,8 @@ import {
 } from "./mcpToolCatalog.ts";
 import { canonicalWorkspacePath, workspaceIdForPath } from "./ports/workspaceT3.ts";
 import {
+  isMaterializableSapContextWorkspace,
+  isMaterializableWorkspace,
   makeSapAdeHttpLayer,
   resolveSapAdeEngineMode,
   type SapAdeGoHostLaunchOverride,
@@ -154,6 +157,9 @@ const handleRpcCall = (params) => {
     return { ok: true, data: { state: "unknown", message: "Uncertain SAP state" } };
   }
   if (method === "sap.context") {
+    if (rpcParams.mockBoundWorkspace && typeof rpcParams.mockBoundWorkspace === "object") {
+      return { ok: true, data: rpcParams.mockBoundWorkspace };
+    }
     const wsId =
       typeof caller.workspaceId === "string" && caller.workspaceId.startsWith("wt:")
         ? caller.workspaceId
@@ -473,6 +479,23 @@ rl.on("line", (line) => {
   });
 });
 `;
+
+const runGit = (cwd: string, args: ReadonlyArray<string>): string =>
+  NodeChildProcess.execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+
+const initGitRepo = (dir: string): void => {
+  runGit(dir, ["init", "-b", "main"]);
+  runGit(dir, ["config", "user.email", "test@example.com"]);
+  runGit(dir, ["config", "user.name", "Test User"]);
+  NodeFS.writeFileSync(NodePath.join(dir, ".gitignore"), "node_modules/\n", "utf8");
+  NodeFS.writeFileSync(NodePath.join(dir, "README.md"), "# Test Repo\n", "utf8");
+  runGit(dir, ["add", "."]);
+  runGit(dir, ["commit", "-m", "initial"]);
+};
 
 const tempDirs: string[] = [];
 const disposers: Array<() => Promise<void>> = [];
@@ -1943,6 +1966,311 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
       workspaceId: wsDelayedId,
       threadId: "thread-go-delayed",
     });
+  });
+
+  it("materializes managed skills on manual attach and bound context for local repo threads without auto-attaching or leaking on unbound/detached/non-local workspaces", async () => {
+    const stateDir = makeRoot();
+    const projectRoot = makeRoot();
+    initGitRepo(projectRoot);
+    const canonicalProject = canonicalWorkspacePath(projectRoot);
+    const projectWsId = workspaceIdForPath(canonicalProject);
+    const goHost = writeMockDaemon(stateDir);
+
+    const threads: SapAdeThreadRecord[] = [
+      {
+        id: "thread-local-repo" as ThreadId,
+        projectId: "project-1" as ProjectId,
+        title: "Local repo thread",
+        branch: "main",
+        worktreePath: null,
+        archivedAt: null,
+        deletedAt: null,
+      },
+    ];
+
+    const host: SapAdeHostServicesShape = {
+      ...makeHost({ projectRoot, threads }),
+      stateDir,
+      secretsDir: stateDir,
+    };
+    const built = makeGoHandler({ host, options: { goHost } });
+    await built.ready();
+
+    const worktreeSkillPath = NodePath.join(
+      canonicalProject,
+      ".agents",
+      "skills",
+      "sap-worktree",
+      "SKILL.md",
+    );
+    const abapSkillPath = NodePath.join(
+      canonicalProject,
+      ".agents",
+      "skills",
+      "abap-coding",
+      "SKILL.md",
+    );
+    const abapNamingPath = NodePath.join(
+      canonicalProject,
+      ".agents",
+      "skills",
+      "abap-coding",
+      "references",
+      "naming.md",
+    );
+    const repoCaller = {
+      surface: "panel",
+      contributionId: "sap",
+      workspaceId: projectRoot,
+      threadId: "thread-local-repo",
+    };
+
+    // 1. Even with autoAttachWorktrees enabled, repo workspaces (kind: "repo") are not auto-attached
+    //    and unbound sap.context does not materialize skills.
+    const setRes = await built.handler(
+      rpcRequest("sap.projectSettings.set", {
+        params: {
+          projectId: "project-1",
+          isSapRepository: true,
+          defaultProfileId: "prof-dev-100",
+          autoAttachWorktrees: true,
+        },
+      }),
+    );
+    expect(setRes.status).toBe(200);
+
+    const unboundRes = await built.handler(
+      rpcRequest("sap.context", {
+        params: {
+          workspaceRoot: projectRoot,
+          projectId: "project-1",
+          threadId: "thread-local-repo",
+        },
+        caller: repoCaller,
+      }),
+    );
+    expect(unboundRes.status).toBe(200);
+    expect(await unboundRes.json()).toMatchObject({
+      ok: true,
+      data: { workspaceId: projectWsId },
+    });
+    expect(NodeFS.existsSync(worktreeSkillPath)).toBe(false);
+    expect(NodeFS.existsSync(abapSkillPath)).toBe(false);
+    const stateAfterUnbound = (await (
+      await built.handler(rpcRequest("sap.test.getState", {}))
+    ).json()) as { data: { attachCalls: Array<unknown> } };
+    expect(stateAfterUnbound.data.attachCalls).toHaveLength(0);
+    expect(runGit(canonicalProject, ["status", "--porcelain"])).toBe("");
+
+    // 2. Manual sap.attach on kind: "repo" materializes both managed skills cleanly without dirtying git status.
+    const attachRes = await built.handler(
+      rpcRequest("sap.attach", {
+        params: { workspaceId: projectWsId, profileId: "prof-dev-100" },
+        caller: repoCaller,
+      }),
+    );
+    expect(attachRes.status).toBe(200);
+    expect(await attachRes.json()).toMatchObject({
+      ok: true,
+      data: {
+        attached: true,
+        workspaceId: projectWsId,
+        profile: { id: "prof-dev-100" },
+      },
+    });
+    expect(NodeFS.existsSync(worktreeSkillPath)).toBe(true);
+    expect(NodeFS.existsSync(abapSkillPath)).toBe(true);
+    expect(NodeFS.existsSync(abapNamingPath)).toBe(true);
+    expect(NodeFS.readFileSync(NodePath.join(canonicalProject, ".gitignore"), "utf8")).toBe(
+      "node_modules/\n",
+    );
+    expect(runGit(canonicalProject, ["status", "--porcelain"])).toBe("");
+
+    // 3. Bound sap.context on kind: "repo" heals deleted managed skill files.
+    NodeFS.unlinkSync(worktreeSkillPath);
+    NodeFS.unlinkSync(abapSkillPath);
+    NodeFS.unlinkSync(abapNamingPath);
+    const boundRes = await built.handler(
+      rpcRequest("sap.context", {
+        params: { workspaceRoot: projectRoot, threadId: "thread-local-repo" },
+        caller: repoCaller,
+      }),
+    );
+    expect(boundRes.status).toBe(200);
+    expect(NodeFS.existsSync(worktreeSkillPath)).toBe(true);
+    expect(NodeFS.existsSync(abapSkillPath)).toBe(true);
+    expect(NodeFS.existsSync(abapNamingPath)).toBe(true);
+    expect(runGit(canonicalProject, ["status", "--porcelain"])).toBe("");
+
+    // 4. Detached sap.context (after sap.settingsDetach or detached: true) does not re-materialize deleted skills.
+    NodeFS.unlinkSync(worktreeSkillPath);
+    NodeFS.unlinkSync(abapSkillPath);
+    NodeFS.unlinkSync(abapNamingPath);
+    const detachRes = await built.handler(
+      rpcRequest("sap.settingsDetach", {
+        params: { workspaceId: projectWsId, profileId: "prof-dev-100", confirmed: true },
+        caller: repoCaller,
+      }),
+    );
+    expect(detachRes.status).toBe(200);
+    const detachedRes = await built.handler(
+      rpcRequest("sap.context", {
+        params: { workspaceRoot: projectRoot, threadId: "thread-local-repo" },
+        caller: repoCaller,
+      }),
+    );
+    expect(detachedRes.status).toBe(200);
+    expect(await detachedRes.json()).toMatchObject({
+      ok: true,
+      data: { workspaceId: projectWsId, detached: true },
+    });
+    expect(NodeFS.existsSync(worktreeSkillPath)).toBe(false);
+    expect(NodeFS.existsSync(abapSkillPath)).toBe(false);
+    expect(NodeFS.existsSync(abapNamingPath)).toBe(false);
+
+    const explicitDetachedRes = await built.handler(
+      rpcRequest("sap.context", {
+        params: {
+          mockBoundWorkspace: {
+            workspaceId: projectWsId,
+            detached: true,
+            profile: { id: "prof-dev-100", system: "dev-100", client: "100" },
+            workspace: {
+              id: projectWsId,
+              path: canonicalProject,
+              kind: "repo",
+              hostId: "local",
+            },
+          },
+        },
+        caller: repoCaller,
+      }),
+    );
+    expect(explicitDetachedRes.status).toBe(200);
+    expect(NodeFS.existsSync(worktreeSkillPath)).toBe(false);
+    expect(NodeFS.existsSync(abapSkillPath)).toBe(false);
+    expect(NodeFS.existsSync(abapNamingPath)).toBe(false);
+
+    // 5. Non-materializable workspace payloads in sap.context never materialize skills on disk,
+    //    while a local repo control payload via the same path does materialize cleanly.
+    const positiveControlDir = makeRoot();
+    initGitRepo(positiveControlDir);
+    const positiveRes = await built.handler(
+      rpcRequest("sap.context", {
+        params: {
+          mockBoundWorkspace: {
+            workspaceId: "wt:local-repo-control",
+            bound: true,
+            profile: { id: "prof-dev-100", system: "dev-100", client: "100" },
+            workspace: {
+              id: "wt:local-repo-control",
+              path: positiveControlDir,
+              kind: "repo",
+              hostId: "local",
+            },
+          },
+        },
+      }),
+    );
+    expect(positiveRes.status).toBe(200);
+    expect(
+      NodeFS.existsSync(
+        NodePath.join(positiveControlDir, ".agents", "skills", "sap-worktree", "SKILL.md"),
+      ),
+    ).toBe(true);
+    expect(
+      NodeFS.existsSync(
+        NodePath.join(positiveControlDir, ".agents", "skills", "abap-coding", "SKILL.md"),
+      ),
+    ).toBe(true);
+    expect(runGit(positiveControlDir, ["status", "--porcelain"])).toBe("");
+
+    const nonMaterializableCases = [
+      { kind: "remote", hostId: "local" },
+      { kind: "folder", hostId: "local" },
+      { kind: "repo", hostId: "ssh-host" },
+      { kind: "worktree", hostId: "ssh-host" },
+    ] as const;
+
+    for (const [index, entry] of nonMaterializableCases.entries()) {
+      const targetDir = makeRoot();
+      initGitRepo(targetDir);
+      const mockWsId = `wt:non-materializable-${index}`;
+      const res = await built.handler(
+        rpcRequest("sap.context", {
+          params: {
+            mockBoundWorkspace: {
+              workspaceId: mockWsId,
+              bound: true,
+              profile: { id: "prof-dev-100", system: "dev-100", client: "100" },
+              workspace: {
+                id: mockWsId,
+                path: targetDir,
+                kind: entry.kind,
+                hostId: entry.hostId,
+              },
+            },
+          },
+        }),
+      );
+      expect(res.status).toBe(200);
+      expect(NodeFS.existsSync(NodePath.join(targetDir, ".agents"))).toBe(false);
+    }
+  });
+
+  it("enforces local worktree/repo guard and prioritizes host catalog ws over workspaceData", () => {
+    expect(isMaterializableWorkspace({ kind: "worktree", hostId: "local" })).toBe(true);
+    expect(isMaterializableWorkspace({ kind: "repo", hostId: "local" })).toBe(true);
+    expect(isMaterializableWorkspace({ kind: "worktree" })).toBe(true);
+    expect(isMaterializableWorkspace({ kind: "repo" })).toBe(true);
+
+    expect(isMaterializableWorkspace({ kind: "remote", hostId: "local" })).toBe(false);
+    expect(isMaterializableWorkspace({ kind: "folder", hostId: "local" })).toBe(false);
+    expect(isMaterializableWorkspace({ kind: "unknown", hostId: "local" })).toBe(false);
+    expect(isMaterializableWorkspace({ kind: "repo", hostId: "ssh-host" })).toBe(false);
+    expect(isMaterializableWorkspace({ kind: "worktree", hostId: "ssh-host" })).toBe(false);
+    expect(isMaterializableWorkspace({ kind: "worktree", hostId: "wsl" })).toBe(false);
+    expect(isMaterializableWorkspace({ kind: "repo", hostId: "" })).toBe(false);
+    expect(isMaterializableWorkspace(null)).toBe(false);
+    expect(isMaterializableWorkspace(undefined)).toBe(false);
+
+    // When host catalog ws is non-materializable, workspaceData.kind === "worktree" cannot bypass it.
+    expect(
+      isMaterializableSapContextWorkspace(
+        { kind: "remote", hostId: "local" },
+        { kind: "worktree", hostId: "local" },
+      ),
+    ).toBe(false);
+    expect(
+      isMaterializableSapContextWorkspace(
+        { kind: "worktree", hostId: "ssh-host" },
+        { kind: "worktree", hostId: "local" },
+      ),
+    ).toBe(false);
+    expect(
+      isMaterializableSapContextWorkspace(
+        { kind: "folder", hostId: "local" },
+        { kind: "worktree", hostId: "local" },
+      ),
+    ).toBe(false);
+
+    // Local host catalog ws succeeds; null ws falls back to workspaceData validation.
+    expect(
+      isMaterializableSapContextWorkspace(
+        { kind: "repo", hostId: "local" },
+        { kind: "remote", hostId: "ssh-host" },
+      ),
+    ).toBe(true);
+    expect(isMaterializableSapContextWorkspace(null, { kind: "repo", hostId: "local" })).toBe(true);
+    expect(isMaterializableSapContextWorkspace(null, { kind: "remote", hostId: "local" })).toBe(
+      false,
+    );
+    expect(isMaterializableSapContextWorkspace(null, { kind: "repo", hostId: "ssh-host" })).toBe(
+      false,
+    );
+    expect(isMaterializableSapContextWorkspace(null, { kind: "repo", hostId: null })).toBe(false);
+    expect(isMaterializableSapContextWorkspace(null, { kind: "repo", hostId: 123 })).toBe(false);
+    expect(isMaterializableSapContextWorkspace(null, null)).toBe(false);
   });
 });
 

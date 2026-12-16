@@ -38,7 +38,7 @@ You are working inside a Git worktree bound to an SAP system through the `sap-ad
 ## 3. Standard Edit, SAP PR & Verification Loop
 
 1. **Check out:** Run `sap_checkout` to pull an existing SAP object into this worktree and record its Git baseline. Pass `transport` only when you want to verify the object already belongs to that linked transport.
-2. **Edit locally:** Modify the checked-out local ABAP source file(s) in the worktree, following the local [`.agents/skills/abap-coding/SKILL.md`](.agents/skills/abap-coding/SKILL.md) (`abap-coding` skill) conventions for classic ABAP 7.02.
+2. **Edit locally:** Modify the checked-out local ABAP source file(s) in the worktree, following the local [`.agents/skills/abap-coding/SKILL.md`](../abap-coding/SKILL.md) (`abap-coding` skill) conventions for classic ABAP 7.02.
 3. **Format:** Run `sap_format` on the edited paths (`write: false` by default; pass `write: true` to format atomically in place).
 4. **Syntax-check in SAP buffer:** Run `sap_check` (`CLASS` checks the full class and its local parts; `INTERFACE`, `REPORT`, `INCLUDE`, and `FUNCTION` check their file). Fix syntax errors before committing. For multi-file dependent edits that only compile together, commit them together in one `sap_pr_commit`.
 5. **Follow `prWritingStyle`:** Read `prWritingStyle` / `effectivePrWritingStyle` from `sap_task_context` or `sap_pr_status` and follow those instructions when writing `prTitle`, `prBody`, `commitTitle`, and `commitBody`.
@@ -86,7 +86,7 @@ The legacy v1.2.x proposal tools are **deprecated aliases** kept only for backwa
 
 ## 5. ABAP 7.02 Compatibility
 
-Unless the target system is confirmed to run a newer ABAP release, write ABAP 7.02-compatible code (avoid 7.40+ syntax such as inline `DATA(...)` declarations, `VALUE #(...)`, `NEW`, `REDUCE`, `CORRESPONDING #(...)`, `CONV`, and `|...|` string templates) and verify with `sap_format` + `sap_check`. For detailed classic ABAP 7.02 writing and review conventions (naming, classes, Open SQL, control flow, and error handling), consult the local [`.agents/skills/abap-coding/SKILL.md`](.agents/skills/abap-coding/SKILL.md) (`abap-coding` skill) and its `references/*.md` files.
+Unless the target system is confirmed to run a newer ABAP release, write ABAP 7.02-compatible code (avoid 7.40+ syntax such as inline `DATA(...)` declarations, `VALUE #(...)`, `NEW`, `REDUCE`, `CORRESPONDING #(...)`, `CONV`, and `|...|` string templates) and verify with `sap_format` + `sap_check`. For detailed classic ABAP 7.02 writing and review conventions (naming, classes, Open SQL, control flow, and error handling), consult the local [`.agents/skills/abap-coding/SKILL.md`](../abap-coding/SKILL.md) (`abap-coding` skill) and its `references/*.md` files.
 
 ## 6. Interactive `sap://` Deep Links
 
