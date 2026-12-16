@@ -625,6 +625,7 @@ export type AuditEventOutcome =
   | "pending"
   | "unknown"
   | "partial_stopped"
+  | "failed_preflight"
   | "dry_run";
 
 export interface AuditTargetRef {
