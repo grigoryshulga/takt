@@ -42,6 +42,15 @@ export interface ExtractSapMcpAppSummaryInput {
   readonly fallbackEnv?: SapMcpAppEnv | undefined;
 }
 
+interface SummaryContext {
+  readonly meta: SapMcpAppMetadata;
+  readonly data: Record<string, unknown> | undefined;
+  readonly args: Record<string, unknown> | undefined;
+  readonly env: SapMcpAppEnv | undefined;
+  readonly isLoading: boolean;
+  readonly hasError: boolean;
+}
+
 const CANONICAL_STMS_ENVS: ReadonlyArray<SapMcpAppEnv> = ["DEV", "TEST", "PRD"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -90,25 +99,62 @@ export function formatIntRu(n: number): string {
 export function normalizeSapMcpAppEnv(raw: unknown): SapMcpAppEnv | undefined {
   const text = asNonEmptyString(raw);
   if (!text) return undefined;
-  const upper = text.toUpperCase();
-  if (
-    upper === "PRD" ||
-    upper === "PROD" ||
-    upper === "PRODUCTION" ||
-    /\b(?:PRD|PROD|PRODUCTION)\b/.test(upper)
-  ) {
+  const tokens = text
+    .toUpperCase()
+    .split(/[^A-Z0-9]+/)
+    .filter(Boolean);
+  if (tokens.some((t) => t === "PRD" || t === "PROD" || t === "PRODUCTION")) {
     return "PRD";
   }
-  if (
-    upper === "TEST" ||
-    upper === "TST" ||
-    upper === "STAGING" ||
-    /\b(?:TEST|TST|STAGING)\b/.test(upper)
-  ) {
+  if (tokens.some((t) => t === "TEST" || t === "TST" || t === "STAGING")) {
     return "TEST";
   }
-  if (upper === "DEV" || upper === "DEVELOPMENT" || /\b(?:DEV|DEVELOPMENT)\b/.test(upper)) {
+  if (tokens.some((t) => t === "DEV" || t === "DEVELOPMENT")) {
     return "DEV";
+  }
+  return undefined;
+}
+
+function buildSummary(
+  ctx: SummaryContext,
+  fields: {
+    readonly title: string;
+    readonly subtitle?: string | undefined;
+    readonly tone: SapMcpAppHeaderTone;
+    readonly status: SapMcpAppStatusBadge;
+    readonly showEnvBadge?: boolean | undefined;
+  },
+): SapMcpAppSummary {
+  return {
+    title: fields.title,
+    ...(fields.subtitle !== undefined ? { subtitle: fields.subtitle } : {}),
+    env: ctx.env,
+    showEnvBadge: fields.showEnvBadge ?? ctx.env !== undefined,
+    tone: fields.tone,
+    status: fields.status,
+  };
+}
+
+function resolveCommonPendingOrError(
+  ctx: SummaryContext,
+  title: string,
+  subtitle?: string,
+): SapMcpAppSummary | undefined {
+  if (ctx.isLoading) {
+    return buildSummary(ctx, {
+      title,
+      subtitle,
+      tone: "loading",
+      status: { kind: "loading", label: "Загрузка..." },
+    });
+  }
+  if (ctx.hasError) {
+    return buildSummary(ctx, {
+      title,
+      subtitle,
+      tone: "error",
+      status: { kind: "error", label: "Ошибка" },
+    });
   }
   return undefined;
 }
@@ -292,13 +338,9 @@ function extractStmsStages(
 
 function extractTableOrExplorerSummary(
   kind: "table-preview" | "data-explorer",
-  meta: SapMcpAppMetadata,
-  data: Record<string, unknown> | undefined,
-  args: Record<string, unknown> | undefined,
-  env: SapMcpAppEnv | undefined,
-  isLoading: boolean,
-  hasError: boolean,
+  ctx: SummaryContext,
 ): SapMcpAppSummary {
+  const { data, args, meta } = ctx;
   const metadata = data && isRecord(data.metadata) ? data.metadata : undefined;
   const customTitle = asNonEmptyString(data?.title) ?? asNonEmptyString(args?.title);
   const rawTable =
@@ -352,53 +394,27 @@ function extractTableOrExplorerSummary(
     }
   }
 
-  if (isLoading) {
-    return {
-      title,
-      subtitle,
-      env,
-      showEnvBadge: env !== undefined,
-      tone: "loading",
-      status: { kind: "loading", label: "Загрузка..." },
-    };
-  }
-  if (hasError) {
-    return {
-      title,
-      subtitle,
-      env,
-      showEnvBadge: env !== undefined,
-      tone: "error",
-      status: { kind: "error", label: "Ошибка" },
-    };
-  }
+  const pendingOrError = resolveCommonPendingOrError(ctx, title, subtitle);
+  if (pendingOrError) return pendingOrError;
+
   if (isExplicitlyTruncated) {
-    return {
+    return buildSummary(ctx, {
       title,
       subtitle,
-      env,
-      showEnvBadge: env !== undefined,
       tone: "warning",
       status: { kind: "warning", label: "Обрезано" },
-    };
+    });
   }
-  return {
+  return buildSummary(ctx, {
     title,
     subtitle,
-    env,
-    showEnvBadge: env !== undefined,
     tone: "neutral",
     status: { kind: "ready", label: "Готово" },
-  };
+  });
 }
 
-function extractTransportStatusSummary(
-  data: Record<string, unknown> | undefined,
-  args: Record<string, unknown> | undefined,
-  env: SapMcpAppEnv | undefined,
-  isLoading: boolean,
-  hasError: boolean,
-): SapMcpAppSummary {
+function extractTransportStatusSummary(ctx: SummaryContext): SapMcpAppSummary {
+  const { data, args } = ctx;
   const trkorr = resolveTransportNumber(data, args);
   const title = trkorr ? `Транспорт ${trkorr}` : "Статус транспорта";
 
@@ -416,57 +432,31 @@ function extractTransportStatusSummary(
       ? `${formatIntRu(objectCount)} ${pluralizeRu(objectCount, "объект", "объекта", "объектов")}`
       : undefined;
 
-  if (isLoading) {
-    return {
-      title,
-      subtitle,
-      env,
-      showEnvBadge: env !== undefined,
-      tone: "loading",
-      status: { kind: "loading", label: "Загрузка..." },
-    };
-  }
-  if (hasError) {
-    return {
-      title,
-      subtitle,
-      env,
-      showEnvBadge: env !== undefined,
-      tone: "error",
-      status: { kind: "error", label: "Ошибка" },
-    };
-  }
+  const pendingOrError = resolveCommonPendingOrError(ctx, title, subtitle);
+  if (pendingOrError) return pendingOrError;
 
   const stages = extractStmsStages(data);
   if (stages !== undefined) {
     const hasStageError = stages.some((stage) => stage.status === "error");
-    return {
+    return buildSummary(ctx, {
       title,
       subtitle,
-      env,
       showEnvBadge: false,
       tone: hasStageError ? "error" : "neutral",
       status: { kind: "stms", stages },
-    };
+    });
   }
 
-  return {
+  return buildSummary(ctx, {
     title,
     subtitle,
-    env,
-    showEnvBadge: env !== undefined,
     tone: "neutral",
     status: { kind: "ready", label: "Готово" },
-  };
+  });
 }
 
-function extractBenchmarkSummary(
-  data: Record<string, unknown> | undefined,
-  args: Record<string, unknown> | undefined,
-  env: SapMcpAppEnv | undefined,
-  isLoading: boolean,
-  hasError: boolean,
-): SapMcpAppSummary {
+function extractBenchmarkSummary(ctx: SummaryContext): SapMcpAppSummary {
+  const { data, args } = ctx;
   const title =
     asNonEmptyString(data?.title) ?? asNonEmptyString(args?.title) ?? "Бенчмарк SQL-запроса";
 
@@ -518,72 +508,23 @@ function extractBenchmarkSummary(
         : `${formatIntRu(winnerMs)} мс`
       : undefined;
 
-  if (isLoading) {
-    return {
-      title,
-      subtitle,
-      env,
-      showEnvBadge: env !== undefined,
-      tone: "loading",
-      status: { kind: "loading", label: "Загрузка..." },
-    };
-  }
-  if (hasError) {
-    return {
-      title,
-      subtitle,
-      env,
-      showEnvBadge: env !== undefined,
-      tone: "error",
-      status: { kind: "error", label: "Ошибка" },
-    };
-  }
+  const pendingOrError = resolveCommonPendingOrError(ctx, title, subtitle);
+  if (pendingOrError) return pendingOrError;
 
-  return {
+  return buildSummary(ctx, {
     title,
     subtitle,
-    env,
-    showEnvBadge: env !== undefined,
     tone: "neutral",
     status: isFaster ? { kind: "faster", label: "Быстрее" } : { kind: "ready", label: "Готово" },
-  };
+  });
 }
 
-function extractAtcReportSummary(
-  data: Record<string, unknown> | undefined,
-  env: SapMcpAppEnv | undefined,
-  isLoading: boolean,
-  hasError: boolean,
-): SapMcpAppSummary {
+function extractAtcReportSummary(ctx: SummaryContext): SapMcpAppSummary {
+  const { data } = ctx;
   const title = "Отчёт ATC Gate";
 
-  if (isLoading) {
-    return {
-      title,
-      env,
-      showEnvBadge: env !== undefined,
-      tone: "loading",
-      status: { kind: "loading", label: "Загрузка..." },
-    };
-  }
-  if (hasError) {
-    return {
-      title,
-      env,
-      showEnvBadge: env !== undefined,
-      tone: "error",
-      status: { kind: "error", label: "Ошибка" },
-    };
-  }
-  if (data?.spilled === true || data?.truncated === true) {
-    return {
-      title,
-      env,
-      showEnvBadge: env !== undefined,
-      tone: "warning",
-      status: { kind: "warning", label: "Обрезано" },
-    };
-  }
+  const pendingOrError = resolveCommonPendingOrError(ctx, title);
+  if (pendingOrError) return pendingOrError;
 
   let p1 = 0;
   let p2 = 0;
@@ -600,44 +541,41 @@ function extractAtcReportSummary(
     }
   }
 
+  // Error (P1 findings) takes precedence over warning (spilled/truncated or P2).
   if (p1 > 0) {
     const p1Text = `${formatIntRu(p1)} ${pluralizeRu(p1, "ошибка", "ошибки", "ошибок")} P1`;
     const label = p2 > 0 ? `${p1Text}, ${formatIntRu(p2)} P2` : p1Text;
-    return {
+    return buildSummary(ctx, {
       title,
-      env,
-      showEnvBadge: env !== undefined,
       tone: "error",
       status: { kind: "error", label },
-    };
+    });
+  }
+  if (data?.spilled === true || data?.truncated === true) {
+    return buildSummary(ctx, {
+      title,
+      tone: "warning",
+      status: { kind: "warning", label: "Обрезано" },
+    });
   }
   if (p2 > 0) {
     const label = `${formatIntRu(p2)} ${pluralizeRu(p2, "предупреждение", "предупреждения", "предупреждений")} P2`;
-    return {
+    return buildSummary(ctx, {
       title,
-      env,
-      showEnvBadge: env !== undefined,
       tone: "warning",
       status: { kind: "warning", label },
-    };
+    });
   }
 
-  return {
+  return buildSummary(ctx, {
     title,
-    env,
-    showEnvBadge: env !== undefined,
     tone: "neutral",
     status: { kind: "ready", label: "Готово" },
-  };
+  });
 }
 
-function extractPublishBatchSummary(
-  data: Record<string, unknown> | undefined,
-  args: Record<string, unknown> | undefined,
-  env: SapMcpAppEnv | undefined,
-  isLoading: boolean,
-  hasError: boolean,
-): SapMcpAppSummary {
+function extractPublishBatchSummary(ctx: SummaryContext): SapMcpAppSummary {
+  const { data, args } = ctx;
   const trkorr = resolveTransportNumber(data, args);
   // Strictly aggregate only: never leak ABAP object names or types into the header.
   const title = trkorr ? `Пакет публикации ${trkorr}` : "Пакет публикации";
@@ -656,117 +594,81 @@ function extractPublishBatchSummary(
       ? `${formatIntRu(count)} ${pluralizeRu(count, "объект", "объекта", "объектов")}`
       : undefined;
 
-  if (isLoading) {
-    return {
-      title,
-      subtitle,
-      env,
-      showEnvBadge: env !== undefined,
-      tone: "loading",
-      status: { kind: "loading", label: "Загрузка..." },
-    };
-  }
+  const pendingOrError = resolveCommonPendingOrError(ctx, title, subtitle);
+  if (pendingOrError) return pendingOrError;
 
   const planState = asNonEmptyString(data?.state)?.toLowerCase();
-  if (hasError || planState === "failed" || planState === "error") {
-    return {
+  if (planState === "failed" || planState === "error") {
+    return buildSummary(ctx, {
       title,
       subtitle,
-      env,
-      showEnvBadge: env !== undefined,
       tone: "error",
       status: { kind: "error", label: "Ошибка" },
-    };
+    });
   }
   if (planState === "dismissed") {
-    return {
+    return buildSummary(ctx, {
       title,
       subtitle,
-      env,
-      showEnvBadge: env !== undefined,
       tone: "warning",
       status: { kind: "warning", label: "Отклонён" },
-    };
+    });
   }
   if (planState === "pending") {
-    return {
+    return buildSummary(ctx, {
       title,
       subtitle,
-      env,
-      showEnvBadge: env !== undefined,
       tone: "warning",
       status: { kind: "warning", label: "Ожидает" },
-    };
+    });
   }
 
-  return {
+  return buildSummary(ctx, {
     title,
     subtitle,
-    env,
-    showEnvBadge: env !== undefined,
     tone: "neutral",
     status: { kind: "ready", label: "Готово" },
-  };
+  });
 }
 
 export function extractSapMcpAppSummary(input: ExtractSapMcpAppSummaryInput): SapMcpAppSummary {
   const args = isRecord(input.toolInput) ? input.toolInput : undefined;
   const data = extractResultPayload(input.toolResult);
-  const env = resolveEnv(data, args, input.fallbackEnv);
-  const isLoading = input.isLoading === true;
-  const hasError =
-    input.isAssetError === true ||
-    input.navigatedAway === true ||
-    input.toolResult?.isError === true;
+  const ctx: SummaryContext = {
+    meta: input.meta,
+    data,
+    args,
+    env: resolveEnv(data, args, input.fallbackEnv),
+    isLoading: input.isLoading === true,
+    hasError:
+      input.isAssetError === true ||
+      input.navigatedAway === true ||
+      input.toolResult?.isError === true,
+  };
 
   switch (input.meta.kind) {
     case "table-preview":
     case "data-explorer":
-      return extractTableOrExplorerSummary(
-        input.meta.kind,
-        input.meta,
-        data,
-        args,
-        env,
-        isLoading,
-        hasError,
-      );
+      return extractTableOrExplorerSummary(input.meta.kind, ctx);
     case "transport-status":
-      return extractTransportStatusSummary(data, args, env, isLoading, hasError);
+      return extractTransportStatusSummary(ctx);
     case "benchmark":
-      return extractBenchmarkSummary(data, args, env, isLoading, hasError);
+      return extractBenchmarkSummary(ctx);
     case "atc-report":
-      return extractAtcReportSummary(data, env, isLoading, hasError);
+      return extractAtcReportSummary(ctx);
     case "publish-batch":
-      return extractPublishBatchSummary(data, args, env, isLoading, hasError);
+      return extractPublishBatchSummary(ctx);
     default: {
       const title =
         asNonEmptyString(data?.title) ?? asNonEmptyString(args?.title) ?? input.meta.title;
-      if (isLoading) {
-        return {
+      return (
+        resolveCommonPendingOrError(ctx, title) ??
+        buildSummary(ctx, {
           title,
-          env,
-          showEnvBadge: env !== undefined,
-          tone: "loading",
-          status: { kind: "loading", label: "Загрузка..." },
-        };
-      }
-      if (hasError) {
-        return {
-          title,
-          env,
-          showEnvBadge: env !== undefined,
-          tone: "error",
-          status: { kind: "error", label: "Ошибка" },
-        };
-      }
-      return {
-        title,
-        env,
-        showEnvBadge: env !== undefined,
-        tone: "neutral",
-        status: { kind: "ready", label: "Готово" },
-      };
+          tone: "neutral",
+          status: { kind: "ready", label: "Готово" },
+        })
+      );
     }
   }
 }

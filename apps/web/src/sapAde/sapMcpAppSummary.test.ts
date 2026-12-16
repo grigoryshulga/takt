@@ -22,11 +22,14 @@ describe("sapMcpAppSummary", () => {
     expect(formatIntRu(1234567)).toBe("1\u00A0234\u00A0567");
 
     expect(normalizeSapMcpAppEnv("dev")).toBe("DEV");
+    expect(normalizeSapMcpAppEnv("DEV_100")).toBe("DEV");
     expect(normalizeSapMcpAppEnv("development")).toBe("DEV");
     expect(normalizeSapMcpAppEnv("test")).toBe("TEST");
+    expect(normalizeSapMcpAppEnv("TEST_200")).toBe("TEST");
     expect(normalizeSapMcpAppEnv("tst")).toBe("TEST");
     expect(normalizeSapMcpAppEnv("staging")).toBe("TEST");
     expect(normalizeSapMcpAppEnv("prod")).toBe("PRD");
+    expect(normalizeSapMcpAppEnv("ERP_PRD")).toBe("PRD");
     expect(normalizeSapMcpAppEnv("production")).toBe("PRD");
     expect(normalizeSapMcpAppEnv("unknown-env")).toBeUndefined();
   });
@@ -255,6 +258,17 @@ describe("sapMcpAppSummary", () => {
     });
     expect(clean.tone).toBe("neutral");
     expect(clean.status).toEqual({ kind: "ready", label: "Готово" });
+
+    // Error (P1) takes precedence over warning (truncated).
+    const truncatedWithP1 = extractSapMcpAppSummary({
+      meta,
+      toolResult: {
+        content: [],
+        structuredContent: { env: "DEV", truncated: true, summary: { p1: 1, p2: 0, p3: 0 } },
+      },
+    });
+    expect(truncatedWithP1.tone).toBe("error");
+    expect(truncatedWithP1.status).toEqual({ kind: "error", label: "1 ошибка P1" });
   });
 
   it("summarizes publish-batch with aggregate count only and never exposes ABAP object names", () => {

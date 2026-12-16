@@ -8,7 +8,36 @@ import {
 import { injectMcpAppDocumentBootstrap, MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
+
+function makeProjectedMcpApp(
+  sourceItemId: string,
+  attachmentId: string,
+  resourceUri: string,
+  tool = "sap_table_data",
+): OrchestrationV2ProjectedTurnItem {
+  return {
+    sourceThreadId: "thread-1",
+    sourceItemId,
+    item: {
+      id: sourceItemId,
+      type: "dynamic_tool",
+      toolName: `sap-ade.${tool}`,
+      status: "completed",
+      ordinal: 1,
+      runId: "run-1",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      output: {
+        [MCP_APP_OUTPUT_KEY]: {
+          attachmentId,
+          server: "sap-ade",
+          tool,
+          resourceUri,
+        },
+      },
+    },
+  } as unknown as OrchestrationV2ProjectedTurnItem;
+}
 
 import "~/index.css";
 import { render } from "../../test/render";
@@ -799,34 +828,6 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
   });
 
   it("collapses earlier SAP MCP App cards by default with lazy asset loading and preserves iframe state across toggle", async () => {
-    const makeProjected = (
-      sourceItemId: string,
-      attachmentId: string,
-      resourceUri: string,
-      tool: string,
-    ): OrchestrationV2ProjectedTurnItem =>
-      ({
-        sourceThreadId: "thread-1",
-        sourceItemId,
-        item: {
-          id: sourceItemId,
-          type: "dynamic_tool",
-          toolName: `sap-ade.${tool}`,
-          status: "completed",
-          ordinal: 1,
-          runId: "run-1",
-          createdAt: "2026-01-01T00:00:00.000Z",
-          output: {
-            [MCP_APP_OUTPUT_KEY]: {
-              attachmentId,
-              server: "sap-ade",
-              tool,
-              resourceUri,
-            },
-          },
-        },
-      }) as unknown as OrchestrationV2ProjectedTurnItem;
-
     setup(
       injectMcpAppDocumentBootstrap(
         `<div id="alive" data-alive="initial">alive</div>
@@ -839,6 +840,9 @@ addEventListener("message", (event) => {
     parent.postMessage({ marked: true }, "*");
   } else if (event.data === "read-alive") {
     parent.postMessage({ aliveValue: document.getElementById("alive").dataset.alive }, "*");
+  } else if (event.data?.setHeight !== undefined) {
+    parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: event.data.setHeight } }, "*");
+    parent.postMessage({ resizedSent: true }, "*");
   } else if (event.data?.id === "init") {
     parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} }, "*");
   }
@@ -850,8 +854,13 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     );
 
     mocks.visibleTurnItems = [
-      makeProjected("item-old", "att-old", "ui://sap-ade/table-preview", "sap_table_data"),
-      makeProjected("item-latest", "att-latest", "ui://sap-ade/benchmark", "sap_query_benchmark"),
+      makeProjectedMcpApp("item-old", "att-old", "ui://sap-ade/table-preview", "sap_table_data"),
+      makeProjectedMcpApp(
+        "item-latest",
+        "att-latest",
+        "ui://sap-ade/benchmark",
+        "sap_query_benchmark",
+      ),
     ];
     mocks.turnItemDetailById["item-old"] = {
       item: {
@@ -892,6 +901,8 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
       );
 
       // Earlier card is collapsed by default: 36px header, no iframe, no asset fetch.
+      const headerEl = screen.container.querySelector<HTMLElement>("[data-sap-mcp-app-header]")!;
+      await expect.element(headerEl).toHaveStyle({ height: "36px" });
       const toggleBtn = screen.container.querySelector(
         '[data-slot="sap-mcp-app-toggle"]',
       ) as HTMLButtonElement;
@@ -939,10 +950,27 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
       frame.contentWindow!.postMessage("mark-alive", "*");
       await marked;
 
-      // Collapse and re-expand -> same iframe instance, no reload, internal state preserved.
-      toggleBtn.click();
+      // Collapse via keyboard Enter, send size-changed while collapsed (must be ignored), then re-expand via Space.
+      toggleBtn.focus();
+      await userEvent.keyboard("{Enter}");
       await expect.element(toggleBtn).toHaveAttribute("aria-expanded", "false");
-      toggleBtn.click();
+
+      const bodyWrapper = screen.container.querySelector<HTMLElement>("[data-sap-mcp-app-body]")!;
+      const heightBeforeCollapsedResize = bodyWrapper.style.height;
+      const resizedSent = new Promise<void>((resolve) => {
+        const l = (ev: MessageEvent) => {
+          if (ev.data?.resizedSent) {
+            removeEventListener("message", l);
+            resolve();
+          }
+        };
+        addEventListener("message", l);
+      });
+      frame.contentWindow!.postMessage({ setHeight: 555 }, "*");
+      await resizedSent;
+      expect(bodyWrapper.style.height).toBe(heightBeforeCollapsedResize);
+
+      await userEvent.keyboard(" ");
       await expect.element(toggleBtn).toHaveAttribute("aria-expanded", "true");
 
       const frameAfter = screen.container.querySelector("iframe") as HTMLIFrameElement;
@@ -966,37 +994,10 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
   });
 
   it("auto-collapses previous widget on new arrival unless manually pinned, and persists manual toggle across remount", async () => {
-    const makeProjected = (
-      sourceItemId: string,
-      attachmentId: string,
-      resourceUri: string,
-    ): OrchestrationV2ProjectedTurnItem =>
-      ({
-        sourceThreadId: "thread-1",
-        sourceItemId,
-        item: {
-          id: sourceItemId,
-          type: "dynamic_tool",
-          toolName: "sap-ade.sap_table_data",
-          status: "completed",
-          ordinal: 1,
-          runId: "run-1",
-          createdAt: "2026-01-01T00:00:00.000Z",
-          output: {
-            [MCP_APP_OUTPUT_KEY]: {
-              attachmentId,
-              server: "sap-ade",
-              tool: "sap_table_data",
-              resourceUri,
-            },
-          },
-        },
-      }) as unknown as OrchestrationV2ProjectedTurnItem;
-
     setup(injectMcpAppDocumentBootstrap("<div>ok</div>", DOCUMENT_PROOF));
-    const itemA = makeProjected("item-a", "att-a", "ui://sap-ade/table-preview");
-    const itemB = makeProjected("item-b", "att-b", "ui://sap-ade/table-preview");
-    const itemC = makeProjected("item-c", "att-c", "ui://sap-ade/table-preview");
+    const itemA = makeProjectedMcpApp("item-a", "att-a", "ui://sap-ade/table-preview");
+    const itemB = makeProjectedMcpApp("item-b", "att-b", "ui://sap-ade/table-preview");
+    const itemC = makeProjectedMcpApp("item-c", "att-c", "ui://sap-ade/table-preview");
     mocks.visibleTurnItems = [itemA];
 
     const elementA = (
@@ -1042,46 +1043,28 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
   });
 
   it("renders error, warning/truncated, loading, and STMS header states accurately and opens fullscreen from collapsed state", async () => {
-    const makeProjected = (
-      sourceItemId: string,
-      attachmentId: string,
-      resourceUri: string,
-      tool: string,
-    ): OrchestrationV2ProjectedTurnItem =>
-      ({
-        sourceThreadId: "thread-1",
-        sourceItemId,
-        item: {
-          id: sourceItemId,
-          type: "dynamic_tool",
-          toolName: `sap-ade.${tool}`,
-          status: "completed",
-          ordinal: 1,
-          runId: "run-1",
-          createdAt: "2026-01-01T00:00:00.000Z",
-          output: {
-            [MCP_APP_OUTPUT_KEY]: {
-              attachmentId,
-              server: "sap-ade",
-              tool,
-              resourceUri,
-            },
-          },
-        },
-      }) as unknown as OrchestrationV2ProjectedTurnItem;
-
     setup(injectMcpAppDocumentBootstrap("<div>widget</div>", DOCUMENT_PROOF));
     mocks.visibleTurnItems = [
-      makeProjected("item-atc", "att-atc", "ui://sap-ade/atc-report", "sap_atc_check"),
-      makeProjected("item-trunc", "att-trunc", "ui://sap-ade/table-preview", "sap_table_data"),
-      makeProjected("item-load", "att-load", "ui://sap-ade/data-explorer", "sap_dataset_fetch"),
-      makeProjected(
+      makeProjectedMcpApp("item-atc", "att-atc", "ui://sap-ade/atc-report", "sap_atc_check"),
+      makeProjectedMcpApp(
+        "item-trunc",
+        "att-trunc",
+        "ui://sap-ade/table-preview",
+        "sap_table_data",
+      ),
+      makeProjectedMcpApp(
+        "item-load",
+        "att-load",
+        "ui://sap-ade/data-explorer",
+        "sap_dataset_fetch",
+      ),
+      makeProjectedMcpApp(
         "item-stms",
         "att-stms",
         "ui://sap-ade/transport-status",
         "sap_transport_status",
       ),
-      makeProjected("item-tail", "att-tail", "ui://sap-ade/benchmark", "sap_query_benchmark"),
+      makeProjectedMcpApp("item-tail", "att-tail", "ui://sap-ade/benchmark", "sap_query_benchmark"),
     ];
 
     mocks.turnItemDetailById["item-atc"] = {
@@ -1258,38 +1241,10 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
   });
 
   it("keeps SapPrCardNativeFrame uncollapsible and does not let it displace the latest iframe widget", async () => {
-    const makeProjected = (
-      sourceItemId: string,
-      attachmentId: string,
-      resourceUri: string,
-      tool: string,
-    ): OrchestrationV2ProjectedTurnItem =>
-      ({
-        sourceThreadId: "thread-1",
-        sourceItemId,
-        item: {
-          id: sourceItemId,
-          type: "dynamic_tool",
-          toolName: `sap-ade.${tool}`,
-          status: "completed",
-          ordinal: 1,
-          runId: "run-1",
-          createdAt: "2026-01-01T00:00:00.000Z",
-          output: {
-            [MCP_APP_OUTPUT_KEY]: {
-              attachmentId,
-              server: "sap-ade",
-              tool,
-              resourceUri,
-            },
-          },
-        },
-      }) as unknown as OrchestrationV2ProjectedTurnItem;
-
     setup(injectMcpAppDocumentBootstrap("<div>table</div>", DOCUMENT_PROOF));
     mocks.visibleTurnItems = [
-      makeProjected("item-tbl", "att-tbl", "ui://sap-ade/table-preview", "sap_table_data"),
-      makeProjected("item-pr", "att-pr", "ui://sap-ade/sap-pr-card", "sap_pr_create"),
+      makeProjectedMcpApp("item-tbl", "att-tbl", "ui://sap-ade/table-preview", "sap_table_data"),
+      makeProjectedMcpApp("item-pr", "att-pr", "ui://sap-ade/sap-pr-card", "sap_pr_create"),
     ];
 
     await using screen = await render(

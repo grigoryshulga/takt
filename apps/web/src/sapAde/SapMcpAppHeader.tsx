@@ -16,6 +16,7 @@ import {
   Truck,
 } from "lucide-react";
 
+import { Button } from "~/components/ui/button";
 import { cn } from "~/lib/utils";
 import type { SapMcpAppKind } from "./sapMcpApps";
 import type {
@@ -48,23 +49,23 @@ const ENV_DOT_CLASSES: Readonly<Record<SapMcpAppEnv, string>> = {
 };
 
 const STMS_BADGE_CLASSES: Readonly<Record<SapMcpAppStmsStageStatus, string>> = {
-  ok: "border-transparent bg-[var(--sap-env-dev-surface)] text-[var(--sap-env-dev-fg)]",
+  ok: "border-transparent bg-success/12 text-success-foreground dark:bg-success/18",
   warning: "border-transparent bg-[var(--sap-env-test-surface)] text-[var(--sap-env-test-fg)]",
-  error: "border-transparent bg-[var(--error-surface)] text-[var(--error-foreground)]",
+  error: "border-transparent bg-error-surface text-error-foreground",
   pending: "border-transparent bg-muted/70 text-muted-foreground",
 };
 
 const STMS_DOT_CLASSES: Readonly<Record<SapMcpAppStmsStageStatus, string>> = {
-  ok: "bg-[var(--sap-env-dev)]",
+  ok: "bg-success",
   warning: "bg-[var(--sap-env-test)]",
-  error: "bg-[var(--error)]",
+  error: "bg-error",
   pending: "bg-muted-foreground/50",
 };
 
-export function getSapMcpAppOuterBorderColor(tone: SapMcpAppHeaderTone): string | undefined {
-  if (tone === "error") return "color-mix(in srgb, var(--error) 35%, var(--border))";
-  if (tone === "warning") return "color-mix(in srgb, var(--warning) 35%, var(--border))";
-  return undefined;
+export function getSapMcpAppOuterBorderClass(tone: SapMcpAppHeaderTone): string {
+  if (tone === "error") return "border-error/35";
+  if (tone === "warning") return "border-warning/35";
+  return "border-border";
 }
 
 function KindIcon({
@@ -155,7 +156,10 @@ function StatusIndicator({ status }: { readonly status: SapMcpAppStatusBadge }) 
           data-slot="sap-mcp-app-status"
           data-status-kind="loading"
         >
-          <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin" />
+          <Loader2
+            aria-hidden
+            className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none"
+          />
           <span>{status.label}</span>
         </span>
       );
@@ -215,23 +219,22 @@ export function SapMcpAppHeader({
         ? "bg-warning-surface"
         : "bg-transparent hover:bg-muted/40";
 
-  const dividerColor =
+  const expandedDividerClass =
     summary.tone === "error"
-      ? "color-mix(in srgb, var(--error) 28%, var(--border))"
+      ? "border-b border-b-error/30"
       : summary.tone === "warning"
-        ? "color-mix(in srgb, var(--warning) 28%, var(--border))"
-        : undefined;
+        ? "border-b border-b-warning/30"
+        : "border-b border-border/70";
 
   return (
     <div
       className={cn(
         "relative flex h-9 items-center gap-1 px-2.5 transition-colors select-none",
         headerBgClass,
-        expanded && "border-b border-border/70",
+        expanded && expandedDividerClass,
       )}
       data-sap-mcp-app-header=""
       data-sap-mcp-app-tone={summary.tone}
-      style={expanded && dividerColor ? { borderBottomColor: dividerColor } : undefined}
     >
       <button
         aria-expanded={expanded}
@@ -262,18 +265,19 @@ export function SapMcpAppHeader({
       </button>
 
       {canFullscreen && !isLoading ? (
-        <button
+        <Button
           aria-label="На весь экран"
-          className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           data-slot="sap-mcp-app-fullscreen"
           onClick={(event) => {
             event.stopPropagation();
             onFullscreen();
           }}
+          size="icon-xs"
           type="button"
+          variant="ghost-muted"
         >
           <Maximize2 aria-hidden className="size-3.5" />
-        </button>
+        </Button>
       ) : null}
 
       {isLoading ? (
@@ -282,15 +286,8 @@ export function SapMcpAppHeader({
           className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden bg-border/60"
           data-slot="sap-mcp-app-loading-bar"
         >
-          <span
-            className="block h-full"
-            style={{
-              width: "40%",
-              background: "var(--info, var(--sap-env-dev))",
-              animation:
-                "sap-card-progress-indeterminate 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite",
-            }}
-          />
+          {/* oxlint-disable-next-line shadcn/no-unknown-classes -- defined in packages/sap-ade-ui/src/styles/sap-ade.css with prefers-reduced-motion support */}
+          <span className="sap-card-progress-indeterminate block h-full bg-info" />
         </span>
       ) : null}
     </div>

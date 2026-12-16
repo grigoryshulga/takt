@@ -69,7 +69,7 @@ import {
   sapMcpAppCollapseStore,
   useSapMcpAppCollapseOverride,
 } from "~/sapAde/sapMcpAppCollapseStore";
-import { getSapMcpAppOuterBorderColor, SapMcpAppHeader } from "~/sapAde/SapMcpAppHeader";
+import { getSapMcpAppOuterBorderClass, SapMcpAppHeader } from "~/sapAde/SapMcpAppHeader";
 import { extractSapMcpAppSummary, normalizeSapMcpAppEnv } from "~/sapAde/sapMcpAppSummary";
 import { readThreadShell, useTimelineVisibleTurnItems } from "~/state/entities";
 import { mcpAppEnvironment } from "~/state/mcpApps";
@@ -92,6 +92,20 @@ const isMcpAppHostRefusal = Schema.is(McpAppHostRefusal);
 
 const fullscreenSupported =
   typeof HTMLElement !== "undefined" && "popover" in HTMLElement.prototype;
+
+function canEnterFullscreenNow(
+  doc: Document,
+  currentBox: HTMLDivElement | null,
+  awaitingUser: boolean | undefined,
+): boolean {
+  const otherFullscreen = doc.querySelector("[data-mcp-app-fullscreen]");
+  return (
+    fullscreenSupported &&
+    awaitingUser !== true &&
+    !isConfirmDialogActive() &&
+    (otherFullscreen === null || otherFullscreen === currentBox)
+  );
+}
 
 const PAGE_ACTIVATION_MS = 5_000;
 
@@ -826,17 +840,15 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
         if (result._tag !== "Success") throw commandFailure(result);
       },
       requestDisplayMode: async (mode) => {
-        const otherFullscreen = document.querySelector("[data-mcp-app-fullscreen]");
+        const current = readLive();
+        const doc = boxRef.current?.ownerDocument ?? document;
         if (
           mode === "fullscreen" &&
-          (!fullscreenSupported ||
+          (!canEnterFullscreenNow(doc, boxRef.current, current.props.awaitingUser) ||
             !isFrameUserActivated() ||
-            performance.now() - lastPageInputAt < PAGE_ACTIVATION_MS ||
-            readLive().props.awaitingUser === true ||
-            isConfirmDialogActive() ||
-            (otherFullscreen !== null && otherFullscreen !== boxRef.current))
+            performance.now() - lastPageInputAt < PAGE_ACTIVATION_MS)
         ) {
-          return readLive().displayMode;
+          return current.displayMode;
         }
         if (mode === "inline") {
           setInlineSync();
@@ -941,7 +953,7 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
     navigatedAway,
     fallbackEnv,
   });
-  const outerBorderColor = getSapMcpAppOuterBorderColor(summary.tone);
+  const outerBorderClass = getSapMcpAppOuterBorderClass(summary.tone);
   const canOpenFullscreen = fullscreenSupported && props.awaitingUser !== true && !fullscreen;
 
   const handleToggle = () => {
@@ -953,13 +965,8 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
   };
 
   const handleHeaderFullscreen = () => {
-    const otherFullscreen = document.querySelector("[data-mcp-app-fullscreen]");
-    if (
-      !fullscreenSupported ||
-      props.awaitingUser === true ||
-      isConfirmDialogActive() ||
-      (otherFullscreen !== null && otherFullscreen !== boxRef.current)
-    ) {
+    const doc = boxRef.current?.ownerDocument ?? document;
+    if (!canEnterFullscreenNow(doc, boxRef.current, props.awaitingUser)) {
       return;
     }
     if (!hasBeenExpanded) {
@@ -972,8 +979,7 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
     <div
       data-sap-mcp-app-kind={meta.kind}
       data-sap-mcp-app-expanded={expanded ? "true" : "false"}
-      className="overflow-hidden rounded-lg border border-border bg-card"
-      style={outerBorderColor ? { borderColor: outerBorderColor } : undefined}
+      className={cn("overflow-hidden rounded-lg border bg-card", outerBorderClass)}
     >
       <SapMcpAppHeader
         canFullscreen={canOpenFullscreen}
