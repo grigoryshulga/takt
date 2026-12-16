@@ -14,6 +14,7 @@ import {
   type ResolveLinkTargetInput,
 } from "./browserLinkTarget";
 import { isBrowserSettingsReadError, openUrlInPreview } from "./openFileInPreview";
+import { tryOpenSyntheticSapUrl } from "~/sapAde/sapPrActions";
 import { useOpenInSystemBrowser } from "./useOpenInSystemBrowser";
 
 const NO_MODIFIER = { metaKey: false, ctrlKey: false } as const;
@@ -30,6 +31,7 @@ export function useOpenLink(threadRef: ScopedThreadRef | null | undefined): (
   const openInSystemBrowser = useOpenInSystemBrowser(threadRef?.environmentId ?? null);
   return async (url, options = {}) => {
     const targetThreadRef = options.threadRef ?? threadRef;
+    if (tryOpenSyntheticSapUrl(url, targetThreadRef)) return;
     const target = resolveLinkTarget({
       url,
       event: options.event ?? NO_MODIFIER,

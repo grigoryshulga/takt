@@ -191,6 +191,7 @@ import { guideRunKey, useGuideRunStore } from "./guide/guideRunStore";
 import { useReviewGuideWriter } from "./guide/useReviewGuideWriter";
 
 import { changeRequestTermKind, type ChangeRequestTermKind } from "./changeRequestTerm";
+import * as sapPr from "~/sapAde/sapPrSlots";
 
 const actionFailureLabels = (term: ChangeRequestTermKind): Record<PullRequestAction, string> => ({
   merge: m(
@@ -306,6 +307,7 @@ const TABS: ReadonlyArray<{ value: PullRequestDetailTab; label: string | Msg }> 
   { value: "summary", label: msg({ context: "pull request tab" })`Summary` },
   { value: "guide", label: msg({ context: "pull request tab" })`Guide` },
   { value: "timeline", label: msg({ context: "pull request tab" })`Timeline` },
+  { value: "commits", label: sapPr.COMMITS_TAB_LABEL },
   { value: "code", label: msg({ context: "pull request tab" })`Code` },
 ];
 
@@ -524,7 +526,9 @@ export function PullRequestDetailPanel({
   } = usePullRequestDetail(environmentId, reference, matchingListEntry, { loadActivity });
   const codeTabAvailable = detail === null || detail.capabilities.diff;
   const isTabAvailable = (value: PullRequestDetailTab) =>
-    (value !== "code" || codeTabAvailable) && (value !== "guide" || reviewGuidesEnabled);
+    (value !== "code" || codeTabAvailable) &&
+    (value !== "guide" || reviewGuidesEnabled) &&
+    (value !== "commits" || sapPr.hasCommitsTab(detail));
   // An unavailable tab falls back without overwriting the saved selection.
   const tab = isTabAvailable(requestedTab) ? requestedTab : "summary";
   const selectTab = (next: PullRequestDetailTab) => {
@@ -1864,6 +1868,7 @@ export function PullRequestDetailPanel({
                   onApproved={refreshDetail}
                 />
               ) : null}
+              <sapPr.HeaderBadge env={environmentId} detail={detail} thread={threadRef} />
               <PullRequestPrimaryAction
                 mergeBlockedReason={mergeBlockedReason}
                 pullRequestKey={pullRequestKey}
@@ -2196,6 +2201,7 @@ export function PullRequestDetailPanel({
             </Alert>
           </div>
         ) : null}
+        {sapPr.banner(environmentId, detail, threadRef, refreshDetail, onSelectPullRequest)}
         {detail ? (
           <PullRequestDetailTabBar
             tabs={visibleTabs}
@@ -2479,6 +2485,9 @@ export function PullRequestDetailPanel({
                 )}
               </div>
             ) : null}
+            {mountedTabs.has("commits")
+              ? sapPr.commits(environmentId, detail, tab, selectedCodeCommitOid, openCommit)
+              : null}
             {mountedTabs.has("code") ? (
               <div className={cn("absolute inset-0", tab !== "code" && "invisible")}>
                 <Suspense

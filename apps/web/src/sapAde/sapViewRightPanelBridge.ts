@@ -21,6 +21,10 @@ export function readSapBoundWorkspaceId(threadRef: ScopedThreadRef): string | un
   return threadKeyWorkspaces.get(scopedThreadKey(rightPanelHostRef(threadRef)));
 }
 
+export function readSapBoundThreadRef(workspaceId: string): ScopedThreadRef | undefined {
+  return workspaceThreadRefs.get(workspaceId);
+}
+
 export function openSapViewRightPanelTab(
   ref: ScopedThreadRef,
   viewKey: string,

@@ -1,0 +1,504 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- Isolates SAP PR native UI seams in PullRequestDetailPanel, PullRequestRow, and ThreadDetailsPrRow without booting a live server.
+import {
+  EnvironmentId,
+  ProjectId,
+  SourceControlProviderKind,
+  type PullRequestDetail,
+  type PullRequestRef,
+} from "@t3tools/contracts";
+import { useSapStore, type SapBackgroundJob, type SapPullRequest } from "@sap-ade/ui";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+import { act, render } from "../../test/render";
+
+const harness = vi.hoisted(() => ({
+  detailAtom: null as Atom.Atom<AsyncResult.AsyncResult<PullRequestDetail, unknown>> | null,
+  resumeMerge: vi.fn(),
+  acceptSapState: vi.fn(),
+  fixWithAgent: vi.fn(),
+  openTransport: vi.fn(),
+  hydrateDetail: vi.fn(),
+  hydrateWorkspace: vi.fn(),
+  invalidateNative: vi.fn(),
+}));
+
+vi.mock(import("./sapPrActions"), () => ({
+  mergeSapPr: vi.fn(),
+  resumeSapPrMerge: harness.resumeMerge,
+  acceptSapPrState: harness.acceptSapState,
+  reconcileSapPr: vi.fn(),
+  recheckSapPr: vi.fn(),
+  detachSapPrDependency: vi.fn(),
+  rebindSapPrDependency: vi.fn(),
+  fixSapPrWithAgent: harness.fixWithAgent,
+  openSapPrTransport: harness.openTransport,
+  hydrateSapPrDetail: harness.hydrateDetail,
+  hydrateWorkspaceSapPrs: harness.hydrateWorkspace,
+  invalidateNativePullRequest: harness.invalidateNative,
+  tryOpenSyntheticSapUrl: vi.fn(() => false),
+  resetSapPrActionsCachesForTests: vi.fn(),
+}));
+
+vi.mock(import("~/hooks/useHandleNewThread"), () => ({
+  useNewThreadHandler: (() => vi.fn()) as never,
+}));
+vi.mock(import("~/state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentScope: () => true,
+  readEnvironmentScope: () => true,
+}));
+vi.mock(import("~/state/sourceControlActions"), async (original) => ({
+  ...(await original()),
+  usePreparePullRequestThreadAction: (() => ({
+    isAllowed: true,
+    run: vi.fn(),
+    error: null,
+  })) as never,
+}));
+vi.mock(import("~/state/usePullRequestStack"), async (original) => ({
+  ...(await original()),
+  usePullRequestStack: (() => ({
+    data: null,
+    isFresh: true,
+    isPending: false,
+    error: null,
+    refresh: vi.fn(),
+  })) as never,
+}));
+vi.mock(import("~/state/use-atom-command"), async (original) => ({
+  ...(await original()),
+  useAtomCommand: (() => vi.fn().mockResolvedValue({ _tag: "Success", value: undefined })) as never,
+}));
+vi.mock(import("~/state/pullRequests"), async (original) => {
+  const actual = await original();
+  const { AsyncResult: AR, Atom: At } = await import("effect/reactivity");
+  const idle = At.make(AR.initial<never, never>(false));
+  const allowed = At.make(true);
+  const fallbackDetailAtom = At.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
+    AR.initial(true),
+  );
+  return {
+    ...actual,
+    pullRequestEnvironment: {
+      ...actual.pullRequestEnvironment,
+      detail: (() => harness.detailAtom ?? fallbackDetailAtom) as never,
+      activity: (() => idle) as never,
+      checks: (() => idle) as never,
+      diff: (() => idle) as never,
+      changeBreakdown: (() => idle) as never,
+      linkedThreads: (() => idle) as never,
+      update: {
+        ...actual.pullRequestEnvironment.update,
+        permissionAtom: () => allowed,
+      },
+    },
+  };
+});
+
+import { PullRequestDetailPanel } from "~/components/pullRequest/PullRequestDetailPanel";
+import { PullRequestRow } from "~/components/pullRequest/PullRequestRow";
+import type { EnvironmentPullRequestEntry } from "~/components/pullRequest/pullRequestList.logic";
+import { renderSapThreadPrRow } from "./sapPrSlots";
+
+const environmentId = EnvironmentId.make("env-sap");
+const projectId = ProjectId.make("proj-sap");
+
+function makeDetail(overrides: Partial<PullRequestDetail> = {}): PullRequestDetail {
+  return {
+    provider: SourceControlProviderKind.make("sap-ade"),
+    projectId,
+    projectTitle: "SAP Project",
+    workspaceRoot: "/workspace",
+    repository: "sap-pr/dev-main",
+    number: 2,
+    title: "Добавить проверку sy-subrc и fallback",
+    body: "Описание SAP PR",
+    url: "https://sap-pr.local/sap-pr/dev-main/pull/2",
+    author: { login: "agent", name: "Агент", avatarUrl: null },
+    viewer: "dev",
+    state: "open",
+    isDraft: false,
+    headBranch: "sap-pr-2",
+    baseBranch: "DEV",
+    headSha: "8f3a1c2",
+    changedFiles: 2,
+    additions: 42,
+    deletions: 8,
+    createdAt: "2026-12-16T08:00:00.000Z",
+    updatedAt: "2026-12-16T08:10:00.000Z",
+    mergedAt: null,
+    closedAt: null,
+    mergeability: "mergeable",
+    checks: [],
+    reviewers: [],
+    labels: [],
+    capabilities: {
+      diff: true,
+      comment: true,
+      search: true,
+      actions: ["merge", "close"],
+      mergeMethods: ["merge"],
+      review: { verdicts: ["comment"], inlineComment: true, reply: true, resolve: true },
+      reviewers: { request: false, listCandidates: false },
+      edit: { changeRequest: true, comment: true },
+      stacks: false,
+      stackActions: false,
+      stackAutoMerge: false,
+    },
+    mergeCapabilities: {
+      merge: true,
+      squash: false,
+      rebase: false,
+    },
+    viewerPermissions: {
+      actions: ["merge", "close"],
+      comment: true,
+      resolve: true,
+      verdicts: ["comment"],
+      requestReviewers: false,
+    },
+    ...overrides,
+  };
+}
+
+function makeSapPr(overrides: Partial<SapPullRequest> = {}): SapPullRequest {
+  return {
+    id: "pr-2",
+    number: 2,
+    repository: "sap-pr/dev-main",
+    workspaceId: "ws-1",
+    profileId: "dev-main",
+    baseEnv: "DEV",
+    title: "Добавить проверку sy-subrc и fallback",
+    state: "open",
+    commits: [
+      {
+        oid: "8f3a1c2deadbeef",
+        seq: 2,
+        title: "Добавить fallback при отсутствии записи",
+        author: { kind: "agent", name: "Агент" },
+        timestamp: "2026-12-16T08:21:00.000Z",
+        additions: 16,
+        deletions: 2,
+        changedFiles: 1,
+        touchedObjects: [{ objectType: "CLAS", objectName: "ZCL_WM_PICKING_ORDER" }],
+      },
+    ],
+    createdAt: "2026-12-16T08:00:00.000Z",
+    updatedAt: "2026-12-16T08:21:00.000Z",
+    ...overrides,
+  };
+}
+
+function makeMergeJob(overrides: Partial<SapBackgroundJob> = {}): SapBackgroundJob {
+  return {
+    id: "job-merge-2",
+    kind: "pr_merge",
+    workspaceId: "ws-1",
+    profileId: "dev-main",
+    prId: "pr-2",
+    prNumber: 2,
+    commitOid: "8f3a1c2",
+    state: "running",
+    phase: "executing",
+    label: "Публикация в SAP (2 из 5)",
+    completedSteps: 2,
+    totalSteps: 5,
+    pct: 40,
+    startedAt: "2026-12-16T08:20:00.000Z",
+    updatedAt: "2026-12-16T08:21:00.000Z",
+    ...overrides,
+  };
+}
+
+function makeRowEntry(
+  overrides: Partial<EnvironmentPullRequestEntry> = {},
+): EnvironmentPullRequestEntry {
+  return {
+    environmentId,
+    provider: SourceControlProviderKind.make("sap-ade"),
+    projectId,
+    projectTitle: "SAP Project",
+    host: "sap-pr.local",
+    repository: "sap-pr/dev-main",
+    number: 2,
+    title: "Проверка sy-subrc и fallback",
+    url: "https://sap-pr.local/sap-pr/dev-main/pull/2",
+    state: "open",
+    isDraft: false,
+    headBranch: "sap-pr-2",
+    baseBranch: "DEV",
+    updatedAt: "2026-12-16T08:24:00.000Z",
+    author: { login: "agent", name: "Агент", avatarUrl: null },
+    mergeability: "mergeable",
+    additions: 42,
+    deletions: 8,
+    labels: [],
+    visibility: "public",
+    ...overrides,
+  } as EnvironmentPullRequestEntry;
+}
+
+function resetHarness(): void {
+  vi.clearAllMocks();
+  harness.hydrateDetail.mockResolvedValue(null);
+  harness.hydrateWorkspace.mockResolvedValue([]);
+  harness.invalidateNative.mockResolvedValue(undefined);
+  useSapStore.setState({ sapPrByKey: {}, jobsById: {} });
+}
+
+describe("sapPrSlots native UI seams", () => {
+  it("renders SAP PR banner states, header badge, and Commits tab in PullRequestDetailPanel without affecting GitHub PRs", async () => {
+    resetHarness();
+    const sapPr = makeSapPr({
+      state: "needs_attention",
+      resolvedTransport: "DEVK904812",
+      reconcileReport: {
+        checkedAt: "2026-12-16T08:21:00.000Z",
+        conflictReason: "ошибка активации ABAP",
+        recordedSteps: [{ id: "1" }, { id: "2" }, { id: "3" }],
+        remainingSteps: [{ id: "4" }, { id: "5" }],
+      },
+    });
+    useSapStore.getState().hydratePrs([sapPr]);
+    harness.detailAtom = Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
+      AsyncResult.success(makeDetail()),
+    );
+
+    const reference: PullRequestRef = {
+      projectId,
+      host: "sap-pr.local",
+      repository: "sap-pr/dev-main",
+      number: 2,
+    };
+
+    await using screen = await render(
+      <div className="h-[720px] w-[960px]">
+        <PullRequestDetailPanel
+          environmentId={environmentId}
+          getShortcutContext={() => ({}) as never}
+          reference={reference}
+          shortcutsEnabled={false}
+        />
+      </div>,
+    );
+
+    await expect.element(screen.getByText("Долить оставшиеся (2)")).toBeVisible();
+    await expect.element(screen.getByText("Принять состояние SAP")).toBeVisible();
+    await expect.element(screen.getByText("Исправить с агентом")).toBeVisible();
+    expect(document.querySelector('[data-slot="sap-pr-header-progress-badge"]')).not.toBeNull();
+
+    // Open Commits tab and verify SapPrCommitsTab renders and triggers Code tab scope on click.
+    const commitsTabButton = screen.getByRole("button", { name: "Commits" });
+    await expect.element(commitsTabButton).toBeVisible();
+    await userEvent.click(commitsTabButton);
+
+    await expect.element(screen.getByText("Добавить fallback при отсутствии записи")).toBeVisible();
+    await expect.element(screen.getByText("ZCL_WM_PICKING_ORDER")).toBeVisible();
+    await userEvent.click(screen.getByText("Diff коммита"));
+    await expect
+      .element(screen.getByRole("button", { name: "Code" }))
+      .toHaveAttribute("aria-pressed", "true");
+
+    // Transition to merged state with transport link.
+    await act(async () => {
+      useSapStore.getState().hydratePrs([
+        makeSapPr({
+          state: "merged",
+          resolvedTransport: "DEVK904812",
+        }),
+      ]);
+    });
+    const transportBtn = page.getByText("DEVK904812");
+    await expect.element(transportBtn).toBeVisible();
+    await userEvent.click(transportBtn);
+    expect(harness.openTransport).toHaveBeenCalledWith(
+      expect.objectContaining({ environmentId, trkorr: "DEVK904812" }),
+    );
+  });
+
+  it("does not render Commits tab or SAP PR slots for GitHub/GitLab pull requests", async () => {
+    resetHarness();
+    harness.detailAtom = Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
+      AsyncResult.success(
+        makeDetail({
+          provider: SourceControlProviderKind.make("github"),
+          repository: "owner/repo",
+          url: "https://github.com/owner/repo/pull/10",
+          number: 10,
+        }),
+      ),
+    );
+
+    await using screen = await render(
+      <PullRequestDetailPanel
+        environmentId={environmentId}
+        getShortcutContext={() => ({}) as never}
+        reference={{ projectId, host: "github.com", repository: "owner/repo", number: 10 }}
+        shortcutsEnabled={false}
+      />,
+    );
+
+    await expect.element(screen.getByRole("button", { name: "Summary" })).toBeVisible();
+    expect(document.querySelector('[data-slot="sap-pr-merge-status-banner"]')).toBeNull();
+    expect(document.querySelector('[data-slot="sap-pr-header-progress-badge"]')).toBeNull();
+    expect(screen.getByRole("button", { name: "Commits" }).query()).toBeNull();
+  });
+
+  it("renders DEV badge, transport, and live progress pill in PullRequestRow for SAP PR and keeps GitLab MR untouched", async () => {
+    resetHarness();
+    useSapStore.getState().hydratePrs([
+      makeSapPr({
+        state: "merging",
+        resolvedTransport: "DEVK904812",
+      }),
+    ]);
+    useSapStore.getState().hydrateJobs([makeMergeJob()]);
+
+    const sapEntry = makeRowEntry();
+    const gitlabEntry = makeRowEntry({
+      provider: SourceControlProviderKind.make("gitlab"),
+      host: "gitlab.example.com",
+      repository: "team/warehouse",
+      number: 142,
+      title: "Обновить парсер маршрутов",
+      url: "https://gitlab.example.com/team/warehouse/-/merge_requests/142",
+    });
+
+    await using screen = await render(
+      <div>
+        <PullRequestRow
+          entry={sapEntry}
+          hostActions={new Set()}
+          onActed={vi.fn()}
+          onSelect={vi.fn()}
+          selected={false}
+          showProjectTitle={false}
+          showProvider={false}
+        />
+        <PullRequestRow
+          entry={gitlabEntry}
+          hostActions={new Set()}
+          onActed={vi.fn()}
+          onSelect={vi.fn()}
+          selected={false}
+          showProjectTitle={false}
+          showProvider={false}
+        />
+      </div>,
+    );
+
+    await expect.element(screen.getByText("DEV")).toBeVisible();
+    await expect.element(screen.getByText("DEVK904812")).toBeVisible();
+    await expect.element(screen.getByText("Публикация 2/5")).toBeVisible();
+    expect(document.querySelectorAll('[data-slot="sap-pr-row-progress-pill"]')).toHaveLength(1);
+    expect(document.querySelectorAll('[data-slot="sap-pr-row-meta"]')).toHaveLength(1);
+    expect(document.body.textContent).not.toContain("ZCL_WM_PICKING_ORDER");
+  });
+
+  it("renders SAP PR thread rows with stack badge and double-click-locked resume button, returning null for GitLab MR", async () => {
+    resetHarness();
+    let resolveResume!: () => void;
+    harness.resumeMerge.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveResume = resolve;
+        }),
+    );
+
+    useSapStore.getState().hydratePrs([
+      makeSapPr({
+        id: "pr-3",
+        number: 3,
+        title: "Активация отчёта инвентаризации",
+        state: "needs_attention",
+        stack: {
+          base: "DEV",
+          membership: {
+            prId: "pr-3",
+            rootPrId: "pr-2",
+            depth: 2,
+            totalInChain: 2,
+            parentPrNumber: 2,
+            blockedByParent: false,
+          },
+          layers: [],
+        },
+        reconcileReport: {
+          checkedAt: "2026-12-16T08:21:00.000Z",
+          conflictReason: "ошибка активации",
+          recordedSteps: [{ id: "1" }, { id: "2" }, { id: "3" }],
+          remainingSteps: [{ id: "4" }, { id: "5" }],
+        },
+      }),
+    ]);
+
+    const gitlabResult = renderSapThreadPrRow({
+      environmentId,
+      pr: {
+        number: 142,
+        title: "GitLab MR",
+        url: "https://gitlab.example.com/team/warehouse/-/merge_requests/142",
+        baseRef: "main",
+        headRef: "feat/routes",
+        state: "open",
+      },
+      number: 142,
+      reference: {
+        projectId,
+        host: "gitlab.example.com",
+        repository: "team/warehouse",
+        number: 142,
+      },
+      detail: null,
+      onOpen: vi.fn(),
+    });
+    expect(gitlabResult).toBeNull();
+
+    const onOpen = vi.fn();
+    const onActed = vi.fn();
+    await using screen = await render(
+      <div>
+        {renderSapThreadPrRow({
+          environmentId,
+          pr: {
+            number: 3,
+            title: "Активация отчёта инвентаризации",
+            url: "https://sap-pr.local/sap-pr/dev-main/pull/3",
+            baseRef: "DEV",
+            headRef: "sap-pr-3",
+            state: "open",
+          },
+          number: 3,
+          reference: {
+            projectId,
+            host: "sap-pr.local",
+            repository: "sap-pr/dev-main",
+            number: 3,
+          },
+          detail: makeDetail({ number: 3, title: "Активация отчёта инвентаризации" }),
+          onOpen,
+          onActed,
+        })}
+      </div>,
+    );
+
+    await expect.element(screen.getByText("2/2")).toBeVisible();
+    await expect.element(screen.getByText("DEV")).toBeVisible();
+    const resumeBtn = screen.getByRole("button", { name: "Долить (2)" });
+    await expect.element(resumeBtn).toBeVisible();
+
+    await userEvent.click(resumeBtn);
+    await expect.element(screen.getByText("Доливаем…")).toBeVisible();
+    expect(harness.resumeMerge).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveResume();
+    });
+    expect(onActed).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).not.toContain("ZCL_WM_PICKING_ORDER");
+  });
+});
