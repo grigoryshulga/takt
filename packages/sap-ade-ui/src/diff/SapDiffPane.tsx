@@ -1,5 +1,4 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-random -- SAP ADE UI shows wall-clock times in the browser renderer, outside the Effect runtime.
-// oxlint-disable effecttsgo/global-timers -- debounces the operations list revalidation with browser timers.
 import { ArrowLeftIcon, Code2Icon, HistoryIcon, LockIcon } from "lucide-react";
 import {
   useCallback,
@@ -38,16 +37,14 @@ import {
 } from "../core/models";
 import { loadDiffSnapshotPayload } from "../core/sapApiClient";
 import type { SapOperationProgressEvent } from "../core/sapRpcTypes";
-import {
-  normalizeTerminalApprovalState,
-  selectWorkspaceSlice,
-  useSapStore,
-} from "../core/sapStore";
+import { selectWorkspaceSlice, type WorkspaceSapSlice, useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { useLandscapeEnvironments } from "../core/ui/SapEnvSwitcher";
+import { SapDiffSkeleton } from "../core/ui/SapSkeleton";
+import { useDelayedLoading } from "../core/ui/useDelayedLoading";
 import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 import { downloadTextFile } from "../core/ui/fileActions";
 import { ReconciliationModal } from "../worktree/ReconciliationModal";
@@ -246,6 +243,44 @@ export function buildDiffDecisionActionEvent(input: {
   };
 }
 
+export type DiffPlanStoreStatus =
+  | { readonly kind: "active" }
+  | { readonly kind: "agent_terminal"; readonly plan: Plan }
+  | { readonly kind: "settled" }
+  | { readonly kind: "unknown" };
+
+/**
+ * Resolves the status of an open operation Diff directly from `useSapStore` so
+ * `sap.operations.changed` / `sap.status.changed` bursts do not trigger redundant
+ * `sap.operations.list` RPCs.
+ */
+export function resolveDiffPlanStoreStatus(
+  slice:
+    | Pick<
+        WorkspaceSapSlice,
+        "unresolvedPlans" | "orphanedRecoveryPlans" | "terminalPlansById" | "settledApprovalStates"
+      >
+    | null
+    | undefined,
+  operationApprovalId: string | undefined,
+): DiffPlanStoreStatus {
+  if (!operationApprovalId || !slice) return { kind: "unknown" };
+  if (
+    slice.unresolvedPlans.some((plan) => plan.id === operationApprovalId) ||
+    slice.orphanedRecoveryPlans.some((plan) => plan.id === operationApprovalId)
+  ) {
+    return { kind: "active" };
+  }
+  const terminalPlan = slice.terminalPlansById[operationApprovalId];
+  if (terminalPlan && isAgentTerminalProposal(terminalPlan)) {
+    return { kind: "agent_terminal", plan: terminalPlan };
+  }
+  if (slice.settledApprovalStates[operationApprovalId] || terminalPlan) {
+    return { kind: "settled" };
+  }
+  return { kind: "unknown" };
+}
+
 export function SapDiffPane(props: SapDiffPaneProps) {
   const parsedState = useMemo(() => {
     if (!props.payload) return null;
@@ -424,6 +459,7 @@ function DiffWorkspace({
   const [compareBase, setCompareBase] = useState<SapDiffCompareBase>("GIT");
   const [compareParsed, setCompareParsed] = useState<ParsedDiffPayload | null>(null);
   const [compareBusy, setCompareBusy] = useState(false);
+  const showCompareSkeleton = useDelayedLoading(compareBusy);
   const [compareError, setCompareError] = useState("");
   const [crossEnvTarget, setCrossEnvTarget] = useState<SapEnvironment | null>(null);
   const [wrap, setWrap] = useState(false);
@@ -756,16 +792,40 @@ function DiffWorkspace({
     [operationApprovalId, workspaceId],
   );
 
-  const approvalKnownOnServer = useMemo(
-    () =>
-      Boolean(operationApprovalId) &&
-      ((slice?.unresolvedPlans ?? []).some((plan) => plan.id === operationApprovalId) ||
-        (slice?.orphanedRecoveryPlans ?? []).some((plan) => plan.id === operationApprovalId)),
-    [operationApprovalId, slice?.orphanedRecoveryPlans, slice?.unresolvedPlans],
-  );
-  const pendingApprovals = slice?.reportedPendingApprovals;
+  const sliceUnresolvedPlans = slice?.unresolvedPlans;
+  const sliceOrphanedRecoveryPlans = slice?.orphanedRecoveryPlans;
+  const sliceTerminalPlansById = slice?.terminalPlansById;
+  const sliceSettledApprovalStates = slice?.settledApprovalStates;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revalidates a diff whose proposal left unresolvedPlans, switching to read-only if superseded/withdrawn or marking missing otherwise
+  const storePlanStatus = useMemo(
+    () =>
+      resolveDiffPlanStoreStatus(
+        sliceUnresolvedPlans &&
+          sliceOrphanedRecoveryPlans &&
+          sliceTerminalPlansById &&
+          sliceSettledApprovalStates
+          ? {
+              unresolvedPlans: sliceUnresolvedPlans,
+              orphanedRecoveryPlans: sliceOrphanedRecoveryPlans,
+              terminalPlansById: sliceTerminalPlansById,
+              settledApprovalStates: sliceSettledApprovalStates,
+            }
+          : null,
+        operationApprovalId,
+      ),
+    [
+      operationApprovalId,
+      sliceOrphanedRecoveryPlans,
+      sliceSettledApprovalStates,
+      sliceTerminalPlansById,
+      sliceUnresolvedPlans,
+    ],
+  );
+  const approvalKnownOnServer = storePlanStatus.kind === "active";
+  const pendingApprovals = slice?.reportedPendingApprovals;
+  const fallbackCheckedApprovalIdRef = useRef<string | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reacts to sapStore plan status without refetching sap.operations.list on every event
   useEffect(() => {
     const previousPending = lastPendingApprovalsRef.current;
     lastPendingApprovalsRef.current = pendingApprovals;
@@ -773,7 +833,6 @@ function DiffWorkspace({
     wasKnownOnServerRef.current = approvalKnownOnServer;
     if (!operationApprovalId || parsed.approval?.canApprove !== true) return;
     if (
-      isAgentTerminalPlan ||
       provenance.missing ||
       provenance.busy ||
       provenance.uncertain ||
@@ -781,6 +840,32 @@ function DiffWorkspace({
     ) {
       return;
     }
+
+    if (storePlanStatus.kind === "agent_terminal") {
+      if (!sliceSettledApprovalStates?.[operationApprovalId]) {
+        useSapStore
+          .getState()
+          .markApprovalSettled(
+            workspaceId,
+            operationApprovalId,
+            storePlanStatus.plan.supersededBy?.trim() ? "superseded" : "withdrawn",
+          );
+      }
+      return;
+    }
+    if (isAgentTerminalPlan) return;
+
+    if (storePlanStatus.kind === "active") {
+      fallbackCheckedApprovalIdRef.current = null;
+      return;
+    }
+    if (storePlanStatus.kind === "settled") {
+      if (wasKnown || previousPending !== undefined) {
+        markMissingRef.current(missingApprovalDiffMessage);
+      }
+      return;
+    }
+
     const droppedFromKnownPlans = wasKnown && !approvalKnownOnServer;
     const droppedToZeroPending =
       pendingApprovals === 0 &&
@@ -788,19 +873,44 @@ function DiffWorkspace({
       previousPending !== 0 &&
       !approvalKnownOnServer;
     if (!droppedFromKnownPlans && !droppedToZeroPending) return;
+    if (fallbackCheckedApprovalIdRef.current === operationApprovalId) return;
+
     let cancelled = false;
     void client
       .request("sap.operations.list", { workspaceId })
       .then((plans) => {
         if (cancelled) return;
+        fallbackCheckedApprovalIdRef.current = operationApprovalId;
+        const latestGuard = provenanceGuardRef.current;
+        if (
+          latestGuard.busy ||
+          latestGuard.missing ||
+          latestGuard.uncertain ||
+          latestGuard.status === "decided"
+        ) {
+          return;
+        }
         const matchedPlan = Array.isArray(plans)
           ? plans.find((plan) => plan.id === operationApprovalId)
           : undefined;
         if (applyMatchedAgentTerminalPlan(matchedPlan)) return;
-        markMissingRef.current();
+        if (
+          Array.isArray(plans) &&
+          !isApprovalMissingFromServer({
+            approvalId: operationApprovalId,
+            kind: "operation",
+            operationIds: unresolvedOperationIds(plans),
+          })
+        ) {
+          return;
+        }
+        markMissingRef.current(missingApprovalDiffMessage);
       })
       .catch(() => {
-        if (!cancelled) markMissingRef.current();
+        if (!cancelled) {
+          fallbackCheckedApprovalIdRef.current = operationApprovalId;
+          markMissingRef.current(missingApprovalDiffMessage);
+        }
       });
     return () => {
       cancelled = true;
@@ -817,75 +927,8 @@ function DiffWorkspace({
     provenance.missing,
     provenance.status,
     provenance.uncertain,
-    workspaceId,
-  ]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revalidates the open diff against sap.operations.list when SAP operations change
-  useEffect(() => {
-    if (!operationApprovalId || parsed.approval?.canApprove !== true) return;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let controller: AbortController | null = null;
-    const verify = () => {
-      if (timer !== null) clearTimeout(timer);
-      timer = setTimeout(() => {
-        timer = null;
-        const guard = provenanceGuardRef.current;
-        if (guard.busy || guard.missing || guard.uncertain || guard.status === "decided") return;
-        controller?.abort();
-        const current = new AbortController();
-        controller = current;
-        void client
-          .request("sap.operations.list", { workspaceId }, { signal: current.signal })
-          .then((plans) => {
-            if (current.signal.aborted || !Array.isArray(plans)) return;
-            const latestGuard = provenanceGuardRef.current;
-            if (
-              latestGuard.busy ||
-              latestGuard.missing ||
-              latestGuard.uncertain ||
-              latestGuard.status === "decided"
-            ) {
-              return;
-            }
-            const matchedPlan = plans.find((plan) => plan.id === operationApprovalId);
-            if (applyMatchedAgentTerminalPlan(matchedPlan)) {
-              return;
-            }
-            if (
-              !isApprovalMissingFromServer({
-                approvalId: operationApprovalId,
-                kind: "operation",
-                operationIds: unresolvedOperationIds(plans),
-              })
-            ) {
-              return;
-            }
-            const terminalState = normalizeTerminalApprovalState(matchedPlan?.state);
-            if (terminalState) {
-              useSapStore
-                .getState()
-                .markApprovalSettled(workspaceId, operationApprovalId, terminalState);
-            }
-            markMissingRef.current(missingApprovalDiffMessage);
-          })
-          .catch(() => undefined);
-      }, 60);
-    };
-    const unsubscribe = client.subscribeEvents((event) => {
-      if (event.topic !== "sap.operations.changed" && event.topic !== "sap.status.changed") return;
-      if (event.workspaceId && event.workspaceId !== workspaceId) return;
-      verify();
-    });
-    return () => {
-      if (timer !== null) clearTimeout(timer);
-      controller?.abort();
-      unsubscribe();
-    };
-  }, [
-    applyMatchedAgentTerminalPlan,
-    client,
-    operationApprovalId,
-    parsed.approval?.canApprove,
+    sliceSettledApprovalStates,
+    storePlanStatus,
     workspaceId,
   ]);
 
@@ -1827,36 +1870,42 @@ function DiffWorkspace({
             total={parsed.files.length}
           />
         ) : null}
-        <SapDiffCodeView
-          activeDraftAnchor={isTerminalReadOnly ? null : activeDraftAnchor}
-          activeHunkTarget={activeHunkTarget}
-          activeMatchIndex={boundedActiveMatch}
-          client={client}
-          comments={comments}
-          enableComments={!isTerminalReadOnly && requiredPaths.length > 0}
-          expandContext={effectiveExpandContext}
-          files={codeViewFiles}
-          hiddenPaths={hiddenPaths}
-          hunkNavNonce={hunkNavNonce}
-          layout={effectiveLayout}
-          lineNumbers={lineNumbers}
-          nav={nav}
-          onCancelDraft={isTerminalReadOnly ? undefined : () => setActiveDraftAnchor(null)}
-          onDeleteComment={isTerminalReadOnly ? undefined : handleDeleteComment}
-          onRendered={provenance.markRendered}
-          onSaveComment={isTerminalReadOnly ? undefined : handleSaveComment}
-          onStartComment={isTerminalReadOnly ? undefined : handleStartComment}
-          onUpdateComment={isTerminalReadOnly ? undefined : handleUpdateComment}
-          originTitle={title}
-          query={query}
-          readOnly={isTerminalReadOnly}
-          requiredPaths={requiredPaths}
-          reviewDetails={parsed.document.reviewDetails}
-          searchMatches={searchMatches}
-          targetEnv={compareBase === "GIT" ? "DEV" : compareBase}
-          workspaceId={workspaceId}
-          wrap={wrap}
-        />
+        {compareBusy && showCompareSkeleton ? (
+          <div className="min-w-0 flex-1 overflow-y-auto p-3" data-slot="sap-diff-compare-loading">
+            <SapDiffSkeleton count={8} label="Загрузка сравнения кода" />
+          </div>
+        ) : (
+          <SapDiffCodeView
+            activeDraftAnchor={isTerminalReadOnly ? null : activeDraftAnchor}
+            activeHunkTarget={activeHunkTarget}
+            activeMatchIndex={boundedActiveMatch}
+            client={client}
+            comments={comments}
+            enableComments={!isTerminalReadOnly && requiredPaths.length > 0}
+            expandContext={effectiveExpandContext}
+            files={codeViewFiles}
+            hiddenPaths={hiddenPaths}
+            hunkNavNonce={hunkNavNonce}
+            layout={effectiveLayout}
+            lineNumbers={lineNumbers}
+            nav={nav}
+            onCancelDraft={isTerminalReadOnly ? undefined : () => setActiveDraftAnchor(null)}
+            onDeleteComment={isTerminalReadOnly ? undefined : handleDeleteComment}
+            onRendered={provenance.markRendered}
+            onSaveComment={isTerminalReadOnly ? undefined : handleSaveComment}
+            onStartComment={isTerminalReadOnly ? undefined : handleStartComment}
+            onUpdateComment={isTerminalReadOnly ? undefined : handleUpdateComment}
+            originTitle={title}
+            query={query}
+            readOnly={isTerminalReadOnly}
+            requiredPaths={requiredPaths}
+            reviewDetails={parsed.document.reviewDetails}
+            searchMatches={searchMatches}
+            targetEnv={compareBase === "GIT" ? "DEV" : compareBase}
+            workspaceId={workspaceId}
+            wrap={wrap}
+          />
+        )}
       </div>
 
       {parsed.approval &&

@@ -252,7 +252,7 @@ function stubClient(
 }
 
 describe("TransportDetailPane & transport view routing (#60)", () => {
-  it("renders metadata, pure DEV/TEST/PROD STMS pills (no RC digits, no clients, no QAS), Modifiable/Released badges, and zero thick left borders", () => {
+  it("renders metadata, pure DEV/TEST/PRD STMS pills (no RC digits, no clients, no QAS), Modifiable/Released badges, and zero thick left borders", () => {
     const html = renderToStaticMarkup(
       <TransportDetailPane
         client={stubClient()}
@@ -275,13 +275,13 @@ describe("TransportDetailPane & transport view routing (#60)", () => {
     expect(html).toContain("Запустить ATC");
     expect(html).toContain("Привязать к worktree");
 
-    // Pure STMS route pills: DEV -> TEST -> PROD, no RC digits, no clients, no QAS
+    // Pure STMS route pills: DEV -> TEST -> PRD, no RC digits, no clients, no QAS
     const pills = [
       ...html.matchAll(
         /data-slot="sap-stms-route-pill"[^>]*>.*?<span class="sap-cap-trim">([^<]*)<\/span><\/span>/g,
       ),
     ].map((match) => match[1]?.trim());
-    expect(pills).toEqual(["DEV", "TEST", "PROD"]);
+    expect(pills).toEqual(["DEV", "TEST", "PRD"]);
     for (const label of pills) {
       expect(label).not.toMatch(/[048]/);
       expect(label).not.toContain("100");

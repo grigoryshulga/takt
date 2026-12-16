@@ -28,6 +28,8 @@ import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCard } from "../core/ui/SapCard";
 import { SapCollapsible } from "../core/ui/SapCollapsible";
+import { SapTreeListSkeleton } from "../core/ui/SapSkeleton";
+import { useDelayedLoading } from "../core/ui/useDelayedLoading";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapInput } from "../core/ui/SapInput";
 import { SapKeyValue } from "../core/ui/SapKeyValue";
@@ -458,8 +460,12 @@ export function OperationsPlansTab({
     });
   };
 
+  const showPlansSkeleton = useDelayedLoading(loading);
+
   if (loading) {
-    return <SapEmptyState compact title="Загрузка планов…" />;
+    return showPlansSkeleton ? (
+      <SapTreeListSkeleton className="p-3" count={5} label="Загрузка планов операций" />
+    ) : null;
   }
 
   const impact = selected ? destructiveImpact(selected) : undefined;
@@ -475,14 +481,20 @@ export function OperationsPlansTab({
         <span className="font-mono text-2xs text-muted-foreground tabular-nums">
           {plans?.length ? `${plans.length}` : ""}
         </span>
-        <SapButton disabled={refreshing} onClick={onRefresh} size="xs" variant="ghost">
-          <RefreshCwIcon aria-hidden className={refreshing ? "animate-spin" : undefined} />
+        <SapButton
+          onClick={onRefresh}
+          pending={refreshing}
+          pendingLabel="Обновляем…"
+          size="xs"
+          variant="ghost"
+        >
+          <RefreshCwIcon aria-hidden />
           Обновить
         </SapButton>
       </div>
 
       <div className="flex min-h-0 min-w-0 flex-1">
-        <ul className="w-56 shrink-0 space-y-0.5 overflow-y-auto border-border/60 border-r bg-background p-1">
+        <ul className="w-56 shrink-0 divide-y divide-border/50 overflow-y-auto border-border/60 border-r bg-background p-1">
           {plans?.length === 0 ? (
             <li className="px-2 py-3 text-muted-foreground text-xs">Планов пока нет.</li>
           ) : (

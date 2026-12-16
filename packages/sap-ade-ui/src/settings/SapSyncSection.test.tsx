@@ -327,7 +327,7 @@ describe("takt #62 native SAP settings sync UX (Figma 7.1 & 7.2)", () => {
     );
 
     expect(popoverHtml).toContain("Mixed");
-    expect(popoverHtml).toContain("dialog-glass");
+    expect(popoverHtml).toContain("dropdown-glass");
     expect(popoverHtml).toContain("ATC проверка");
     expect(popoverHtml).toContain("dev-host");
     expect(popoverHtml).toContain("(текущее)");

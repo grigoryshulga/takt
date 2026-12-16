@@ -167,13 +167,14 @@ const SAMPLE_INSPECT: SapTransportsInspectResult = {
 };
 
 describe("Canonical STMS route badges and TransportInspectorCard (#48)", () => {
-  it("builds canonical DEV -> TEST -> PROD route with color-only pills and zero RC digits or QAS in labels", () => {
+  it("builds canonical DEV -> TEST -> PRD route with color-only pills and zero RC digits or QAS in labels", () => {
     expect(normalizeStmsDisplayEnv("QAS")).toBe("TEST");
-    expect(normalizeStmsDisplayEnv("PRD")).toBe("PROD");
+    expect(normalizeStmsDisplayEnv("PRD")).toBe("PRD");
+    expect(normalizeStmsDisplayEnv("PROD")).toBe("PRD");
     expect(normalizeStmsDisplayEnv("DEV")).toBe("DEV");
 
     const badges = buildCanonicalStmsRoute({ route: SAMPLE_INSPECT.route });
-    expect(badges.map((b) => b.label)).toEqual(["DEV", "TEST", "PROD"]);
+    expect(badges.map((b) => b.label)).toEqual(["DEV", "TEST", "PRD"]);
     expect(badges.map((b) => b.tone)).toEqual(["ok", "warning", "pending"]);
     expect(badges[0]?.tooltip).toContain("RC 0");
     expect(badges[1]?.tooltip).toContain("RC 4");
@@ -182,10 +183,9 @@ describe("Canonical STMS route badges and TransportInspectorCard (#48)", () => {
     const html = renderToStaticMarkup(<TransportStmsRouteBadges route={SAMPLE_INSPECT.route} />);
     expect(html).toContain(">DEV<");
     expect(html).toContain(">TEST<");
-    expect(html).toContain(">PROD<");
-    // Hard invariants: zero QAS, zero PRD label, zero numeric RC digits inside pill text
+    expect(html).toContain(">PRD<");
+    // Hard invariants: zero QAS, zero numeric RC digits inside pill text
     expect(html).not.toContain("QAS");
-    expect(html).not.toContain(">PRD<");
     expect(html).not.toContain("RC=");
     expect(html).not.toMatch(/data-slot="sap-stms-route-pill"[^>]*>[^<]*[048]/);
   });
@@ -260,7 +260,7 @@ describe("Canonical STMS route badges and TransportInspectorCard (#48)", () => {
     expect(html).toContain('data-slot="sap-cts-collapsed-atc"');
     expect(html).toContain(">DEV<");
     expect(html).toContain(">TEST<");
-    expect(html).toContain(">PROD<");
+    expect(html).toContain(">PRD<");
     expect(html).not.toMatch(/border-l-[234]/);
   });
 

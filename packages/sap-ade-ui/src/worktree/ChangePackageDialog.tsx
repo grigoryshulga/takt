@@ -669,8 +669,9 @@ export function ChangePackageDialog({
       {!completedResult ? (
         <SapButton
           disabled={!canPreview}
-          loading={previewLoading}
           onClick={() => void runPreview()}
+          pending={previewLoading}
+          pendingLabel="Проверяем…"
           size="sm"
           variant="outline"
         >
@@ -680,8 +681,9 @@ export function ChangePackageDialog({
       ) : null}
       <SapButton
         disabled={!canExecute || Boolean(completedResult)}
-        loading={submitting}
         onClick={() => void handleExecute()}
+        pending={submitting}
+        pendingLabel="Переносим…"
         size="sm"
         variant="default"
       >

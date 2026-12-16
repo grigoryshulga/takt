@@ -351,8 +351,9 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <SapButton
                   disabled={disabled || catalogLoading}
-                  loading={catalogLoading}
                   onClick={props.onLoadCatalog}
+                  pending={catalogLoading}
+                  pendingLabel="Загружаем…"
                   size="xs"
                   variant="outline"
                 >
@@ -579,8 +580,9 @@ export function ProfileEditorForm(props: ProfileEditorFormProps) {
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
             <SapButton
               disabled={disabled || saveNeedsStorage || testBusy}
-              loading={testBusy}
               onClick={props.onTest}
+              pending={testBusy}
+              pendingLabel="Проверяем…"
               size="sm"
               variant="outline"
             >

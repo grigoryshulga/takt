@@ -234,6 +234,33 @@ export async function fetchWorkspacePackageTree(
   );
 }
 
+export const WORKTREE_PACKAGES_POLL_TTL_MS = 90_000;
+
+export function isWorktreeDocumentVisible(): boolean {
+  return typeof document === "undefined" || document.visibilityState === "visible";
+}
+
+export function shouldRefreshPackagesOnPoll(
+  lastFetchedAt: number | null,
+  now: number,
+  ttlMs: number = WORKTREE_PACKAGES_POLL_TTL_MS,
+): boolean {
+  if (lastFetchedAt === null) return true;
+  return now - lastFetchedAt >= ttlMs;
+}
+
+export function shouldRefreshTransportsOnOperationsChanged(input: {
+  readonly activeTab: string;
+  readonly transportKey: string;
+  readonly lastLoadedTransportKey: string | null;
+}): boolean {
+  return (
+    input.activeTab === "transports" ||
+    input.lastLoadedTransportKey === null ||
+    input.transportKey !== input.lastLoadedTransportKey
+  );
+}
+
 export function useWorktreeData({
   client,
   workspaceId,
@@ -265,9 +292,20 @@ export function useWorktreeData({
   const packagesReqSeq = useRef(0);
   const transportsReqSeq = useRef(0);
   const localListReqSeq = useRef(0);
+  const packagesFetchedAtRef = useRef<number | null>(null);
+  const lastLoadedTransportKeyRef = useRef<string | null>(null);
+  const lastLoadedTransportGenRef = useRef<number | null>(null);
   const transportKey = (workspace?.transports ?? []).join(",");
+  const activeTabRef = useRef(activeTab);
+  const transportKeyRef = useRef(transportKey);
   const bound = workspace !== null;
   const sliceGeneration = useSapStore((state) => state.byWorkspaceId[workspaceId]?.generation ?? 0);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latest activeTab/transportKey visible to event listeners without tearing down subscriptions
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+    transportKeyRef.current = transportKey;
+  }, [activeTab, transportKey]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount lifecycle across StrictMode/Activity re-mounts
   useEffect(() => attachMountRef(mounted), []);
@@ -288,6 +326,8 @@ export function useWorktreeData({
       setTransportsLoading(false);
       await guarded("transports", async () => {});
       if (mounted.current && transportsReqSeq.current === reqId) {
+        lastLoadedTransportKeyRef.current = transportKey;
+        lastLoadedTransportGenRef.current = sliceGeneration;
         setTransports([]);
         setTransportsError("");
       }
@@ -321,6 +361,8 @@ export function useWorktreeData({
           }),
         );
         if (!isCurrent() || !mounted.current) return;
+        lastLoadedTransportKeyRef.current = transportKey;
+        lastLoadedTransportGenRef.current = sliceGeneration;
         setTransports(loaded.filter((item): item is SapTransportDetails => item !== undefined));
         setTransportsError(failures.join(" "));
       });
@@ -333,7 +375,7 @@ export function useWorktreeData({
         setTransportsLoading(false);
       }
     }
-  }, [bound, client, guarded, transportKey, workspaceId]);
+  }, [bound, client, guarded, sliceGeneration, transportKey, workspaceId]);
 
   const refreshPackages = useCallback(async () => {
     if (!bound) return;
@@ -402,6 +444,8 @@ export function useWorktreeData({
         }
         setPackageTransport(resolved);
         setPackageFailures(failures);
+        // oxlint-disable-next-line effecttsgo/global-date -- browser-side TTL timestamp for 15s polling throttle
+        packagesFetchedAtRef.current = Date.now();
       });
     } catch (error) {
       if (mounted.current && packagesReqSeq.current === reqId) {
@@ -478,12 +522,19 @@ export function useWorktreeData({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads bound SAP transports from the RPC service (and restarts after store generation bumps)
   useEffect(() => {
     if (!bound || sliceGeneration < 0) return;
-    // oxlint-disable-next-line react/set-state-in-effect -- the effect starts the RPC read that owns this state
-    void refreshTransports();
+    if (
+      activeTab === "transports" ||
+      lastLoadedTransportKeyRef.current === null ||
+      lastLoadedTransportKeyRef.current !== transportKey ||
+      lastLoadedTransportGenRef.current !== sliceGeneration
+    ) {
+      void refreshTransports();
+    }
     if (activeTab === "objects" || activeTab === "local") {
+      // oxlint-disable-next-line react/set-state-in-effect -- the effect starts the RPC read that owns this state
       void refreshPackages();
     }
-  }, [activeTab, bound, refreshPackages, refreshTransports, sliceGeneration]);
+  }, [activeTab, bound, refreshPackages, refreshTransports, sliceGeneration, transportKey]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- recovers if an initial Objects or Transports load was aborted before populating data
   useEffect(() => {
@@ -546,7 +597,15 @@ export function useWorktreeData({
         if (!mounted.current) return;
         void refreshObjectChanges();
         void refreshLocalList({ force: true });
-        void refreshTransports();
+        if (
+          shouldRefreshTransportsOnOperationsChanged({
+            activeTab: activeTabRef.current,
+            transportKey: transportKeyRef.current,
+            lastLoadedTransportKey: lastLoadedTransportKeyRef.current,
+          })
+        ) {
+          void refreshTransports();
+        }
         void refreshCollisions();
       }, 50);
     });
@@ -564,20 +623,54 @@ export function useWorktreeData({
     workspaceId,
   ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps visible worktree status in sync with SAP every 15 seconds
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps visible worktree status in sync with SAP every 15 seconds while the document is visible
   useEffect(() => {
     if (!bound || !visible) return;
-    const timer = setInterval(() => {
+    const runPollTick = () => {
+      if (!isWorktreeDocumentVisible()) return;
       void refreshObjectChanges();
       void refreshCollisions();
       if (activeTab === "summary") {
         void refreshLocalList();
       } else if (activeTab === "objects" || activeTab === "local") {
-        void refreshPackages();
+        // oxlint-disable-next-line effecttsgo/global-date -- browser-side TTL comparison for 15s polling throttle
+        if (shouldRefreshPackagesOnPoll(packagesFetchedAtRef.current, Date.now())) {
+          void refreshPackages();
+        }
         void refreshLocalList();
       }
-    }, 15_000);
-    return () => clearInterval(timer);
+    };
+
+    let timer: ReturnType<typeof setInterval> | null = isWorktreeDocumentVisible()
+      ? setInterval(runPollTick, 15_000)
+      : null;
+    let wasHidden = !isWorktreeDocumentVisible();
+    const handleVisibilityChange = () => {
+      const nowVisible = isWorktreeDocumentVisible();
+      if (!nowVisible) {
+        wasHidden = true;
+        if (timer !== null) {
+          clearInterval(timer);
+          timer = null;
+        }
+        return;
+      }
+      if (!wasHidden) return;
+      wasHidden = false;
+      if (timer !== null) clearInterval(timer);
+      runPollTick();
+      timer = setInterval(runPollTick, 15_000);
+    };
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+    }
+    return () => {
+      if (timer !== null) clearInterval(timer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+      }
+    };
   }, [
     activeTab,
     bound,

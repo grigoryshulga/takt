@@ -276,8 +276,14 @@ export function BridgeStatusCard({
     <SapCard className={cn("border-border/60 bg-card/40", className)} padding="sm">
       <SapCardHeader
         actions={
-          <SapButton disabled={loading} onClick={load} size="xs" variant="ghost">
-            <RefreshCwIcon aria-hidden className={loading ? "animate-spin" : undefined} />
+          <SapButton
+            onClick={load}
+            pending={loading && !installOpen}
+            pendingLabel="Обновляем…"
+            size="xs"
+            variant="ghost"
+          >
+            <RefreshCwIcon aria-hidden />
             Обновить
           </SapButton>
         }
@@ -285,11 +291,15 @@ export function BridgeStatusCard({
       />
       <div className="mt-2.5 space-y-2 border-border/50 border-t pt-2.5">
         {error ? (
-          <SapAlert title="Мост SAP недоступен" tone="danger">
+          <SapAlert size="compact" title="Мост SAP недоступен" tone="danger">
             {error}
           </SapAlert>
         ) : null}
-        {message ? <SapAlert tone="success">{message}</SapAlert> : null}
+        {message ? (
+          <SapAlert size="compact" tone="success">
+            {message}
+          </SapAlert>
+        ) : null}
         {!view ? (
           <p className="text-muted-foreground text-xs">
             {loading ? "Проверяем мост SAP." : "Статус моста не загружен."}
@@ -339,8 +349,9 @@ export function BridgeStatusCard({
                     <div className="flex flex-wrap items-center gap-1.5">
                       <SapButton
                         disabled={loading || !/^[A-Z0-9]{1,20}$/u.test(transport.trim())}
-                        loading={loading}
                         onClick={prepareInstall}
+                        pending={loading}
+                        pendingLabel="Устанавливаем…"
                         size="sm"
                         variant="default"
                       >

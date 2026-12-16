@@ -377,6 +377,7 @@ export function TransportDetailPane({
   const [actionOverlay, setActionOverlay] = useState<SapCardProgressOverlayProps | null>(
     initialActionOverlay,
   );
+  const [pendingAction, setPendingAction] = useState<"stms" | "atc" | "bind" | null>(null);
   const [boundLocally, setBoundLocally] = useState(false);
   const [expandedTasks, setExpandedTasks] = useState<Readonly<Record<string, boolean>>>(() => {
     if (initialExpandedTasks) return initialExpandedTasks;
@@ -606,7 +607,12 @@ export function TransportDetailPane({
   };
 
   const handleRefreshStms = () => {
-    void loadTransportData(true, true);
+    setPendingAction("stms");
+    void loadTransportData(true, true).finally(() => {
+      if (mountedRef.current) {
+        setPendingAction((current) => (current === "stms" ? null : current));
+      }
+    });
   };
 
   const handleRunAtc = async () => {
@@ -615,6 +621,7 @@ export function TransportDetailPane({
     const controller = new AbortController();
     actionAbortRef.current = controller;
     setActionError("");
+    setPendingAction("atc");
     setActionOverlay({
       title: "Запускаем ATC…",
       subtitle: normalizedTrkorr,
@@ -637,6 +644,7 @@ export function TransportDetailPane({
     } finally {
       if (mountedRef.current && !controller.signal.aborted) {
         setActionOverlay(null);
+        setPendingAction((current) => (current === "atc" ? null : current));
       }
     }
   };
@@ -647,6 +655,7 @@ export function TransportDetailPane({
     const controller = new AbortController();
     actionAbortRef.current = controller;
     setActionError("");
+    setPendingAction("bind");
     setActionOverlay({
       title: "Привязываем запрос к worktree…",
       subtitle: normalizedTrkorr,
@@ -671,6 +680,7 @@ export function TransportDetailPane({
     } finally {
       if (mountedRef.current && !controller.signal.aborted) {
         setActionOverlay(null);
+        setPendingAction((current) => (current === "bind" ? null : current));
       }
     }
   };
@@ -833,12 +843,15 @@ export function TransportDetailPane({
               action={
                 <SapButton
                   onClick={() => void loadTransportData(false, false)}
+                  pending={loading}
+                  pendingLabel="Загружаем…"
                   size="xs"
                   variant="outline"
                 >
                   Повторить
                 </SapButton>
               }
+              size="compact"
               title="Не удалось загрузить CTS-запрос"
               tone="danger"
             >
@@ -847,7 +860,7 @@ export function TransportDetailPane({
           ) : (
             <>
               <section
-                className="flex flex-col gap-2 rounded-lg border border-border/70 bg-card/55 px-3 py-2.5"
+                className="flex flex-col gap-2 rounded-[var(--control-radius)] border border-border/60 bg-card/40 px-3 py-2.5"
                 data-slot="sap-cts-detail-meta"
               >
                 <div className="flex min-w-0 items-baseline justify-between gap-2">
@@ -893,6 +906,8 @@ export function TransportDetailPane({
                   data-slot="sap-cts-detail-refresh-stms"
                   disabled={busy}
                   onClick={handleRefreshStms}
+                  pending={pendingAction === "stms"}
+                  pendingLabel="Обновляем…"
                   size="xs"
                   variant="outline"
                 >
@@ -905,6 +920,8 @@ export function TransportDetailPane({
                   data-slot="sap-cts-detail-run-atc"
                   disabled={busy}
                   onClick={() => void handleRunAtc()}
+                  pending={pendingAction === "atc"}
+                  pendingLabel="Запускаем…"
                   size="xs"
                   variant="outline"
                 >
@@ -916,6 +933,8 @@ export function TransportDetailPane({
                   data-slot="sap-cts-detail-bind"
                   disabled={busy || isBoundToWorktree}
                   onClick={() => void handleBindTransport()}
+                  pending={pendingAction === "bind"}
+                  pendingLabel="Привязываем…"
                   size="xs"
                   variant="outline"
                 >

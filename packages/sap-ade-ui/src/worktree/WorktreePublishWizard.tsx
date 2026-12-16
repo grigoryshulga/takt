@@ -171,6 +171,20 @@ export function WorktreePublishWizard({
     action.clear();
   };
 
+  const [activeAction, setActiveAction] = useState<
+    "prepare" | "diff" | "submit" | "reconcile" | null
+  >(null);
+
+  const runWizardAction = <T,>(
+    kind: "prepare" | "diff" | "submit" | "reconcile",
+    fn: () => Promise<T>,
+  ) => {
+    setActiveAction(kind);
+    return fn().finally(() => {
+      setActiveAction((current) => (current === kind ? null : current));
+    });
+  };
+
   const prepare = () =>
     action.run(async ({ isCurrent, signal }) => {
       if (modifiable.length === 0) {
@@ -538,7 +552,7 @@ export function WorktreePublishWizard({
         <p className="mt-2 text-2xs text-muted-foreground">Состояние пакета: {batchState}</p>
       ) : null}
       {proof && !proof.canApprove ? (
-        <SapAlert className="mt-2" tone="warning">
+        <SapAlert className="mt-2" size="compact" tone="warning">
           Сравнение неполное. Проверьте изменения перед подтверждением.
         </SapAlert>
       ) : null}
@@ -546,7 +560,9 @@ export function WorktreePublishWizard({
       <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5 border-border/50 border-t pt-2">
         <SapButton
           disabled={busy || uncertain || routes.some((route) => !route.transport)}
-          onClick={() => void prepare()}
+          onClick={() => void runWizardAction("prepare", prepare)}
+          pending={busy && activeAction === "prepare"}
+          pendingLabel="Проверяем…"
           size="xs"
           variant="outline"
         >
@@ -554,7 +570,9 @@ export function WorktreePublishWizard({
         </SapButton>
         <SapButton
           disabled={busy || (!plan && !prepared)}
-          onClick={() => void openDiff()}
+          onClick={() => void runWizardAction("diff", openDiff)}
+          pending={busy && activeAction === "diff"}
+          pendingLabel="Diff…"
           size="xs"
           variant="outline"
         >
@@ -562,14 +580,23 @@ export function WorktreePublishWizard({
         </SapButton>
         <SapButton
           disabled={!gate.canSubmit}
-          onClick={() => void submit()}
+          onClick={() => void runWizardAction("submit", submit)}
+          pending={busy && activeAction === "submit"}
+          pendingLabel="Публикуем…"
           size="xs"
           variant={isPrdProfile(profile) ? "destructive" : "default"}
         >
           Подтвердить в SAP
         </SapButton>
         {uncertain || result || batchState ? (
-          <SapButton disabled={busy} onClick={() => void reconcile()} size="xs" variant="ghost">
+          <SapButton
+            disabled={busy}
+            onClick={() => void runWizardAction("reconcile", reconcile)}
+            pending={busy && activeAction === "reconcile"}
+            pendingLabel="Сверяем…"
+            size="xs"
+            variant="ghost"
+          >
             Сверить
           </SapButton>
         ) : null}

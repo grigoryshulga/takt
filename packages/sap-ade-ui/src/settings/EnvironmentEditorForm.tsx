@@ -321,8 +321,9 @@ export function EnvironmentEditorForm({
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
             <SapButton
               disabled={disabled || saveNeedsStorage || testBusy}
-              loading={testBusy}
               onClick={onTest}
+              pending={testBusy}
+              pendingLabel="Проверяем…"
               size="sm"
               variant="outline"
             >

@@ -1523,7 +1523,7 @@ export function WorktreeTransportsTab({
         ) : null}
 
         {attempt ? (
-          <SapAlert title="Создание приостановлено до проверки SAP" tone="warning">
+          <SapAlert size="compact" title="Создание приостановлено до проверки SAP" tone="warning">
             <div className="flex flex-col gap-1.5">
               <span>
                 {attempt.number
@@ -1544,6 +1544,8 @@ export function WorktreeTransportsTab({
                   <SapButton
                     disabled={action.busy}
                     onClick={() => void bindFromRecovery(attempt.number ?? "")}
+                    pending={action.busy}
+                    pendingLabel="Сверяем…"
                     size="xs"
                   >
                     Сверить с SAP и CTS
@@ -1630,6 +1632,8 @@ export function WorktreeTransportsTab({
               <SapButton
                 disabled={action.busy || sapSearch?.loading}
                 onClick={() => void runSapTextSearch(effectiveFilter, ownerFilter)}
+                pending={Boolean(sapSearch?.loading)}
+                pendingLabel="Ищем…"
                 size="xs"
                 variant="outline"
               >

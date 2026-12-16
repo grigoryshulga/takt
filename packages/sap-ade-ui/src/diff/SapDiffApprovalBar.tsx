@@ -293,8 +293,9 @@ export function SapDiffApprovalBar({
               {uncertain && onReconcile ? (
                 <SapButton
                   disabled={busy || reconcileBusy}
-                  loading={reconcileBusy}
                   onClick={onReconcile}
+                  pending={reconcileBusy}
+                  pendingLabel="Сверяем…"
                   size="sm"
                   variant="default"
                 >
@@ -305,8 +306,9 @@ export function SapDiffApprovalBar({
               {stale && !missing && onRefresh && !uncertain && !isMethodApproval ? (
                 <SapButton
                   disabled={busy || refreshBusy}
-                  loading={refreshBusy}
                   onClick={onRefresh}
+                  pending={refreshBusy}
+                  pendingLabel="Обновляем…"
                   size="sm"
                   variant="outline"
                 >
@@ -317,8 +319,9 @@ export function SapDiffApprovalBar({
               {!uncertain ? (
                 <SapButton
                   disabled={!gate.canApprove || busy || stale || missing}
-                  loading={busy}
                   onClick={onApprove}
+                  pending={busy}
+                  pendingLabel="Публикуем…"
                   size="sm"
                   variant={destructive ? "destructive" : "accent"}
                 >
@@ -339,8 +342,9 @@ export function SapDiffApprovalBar({
               {isApprovedSuccess && onRunUnit ? (
                 <SapButton
                   disabled={unitBusy}
-                  loading={unitBusy}
                   onClick={onRunUnit}
+                  pending={unitBusy}
+                  pendingLabel="Запускаем…"
                   size="xs"
                   variant="outline"
                 >
@@ -351,8 +355,9 @@ export function SapDiffApprovalBar({
               {isApprovedSuccess && onOpenPostDeploySource ? (
                 <SapButton
                   disabled={sourceOpenBusy}
-                  loading={sourceOpenBusy}
                   onClick={onOpenPostDeploySource}
+                  pending={sourceOpenBusy}
+                  pendingLabel="Открываем…"
                   size="xs"
                   variant="outline"
                 >
@@ -363,8 +368,9 @@ export function SapDiffApprovalBar({
               {isApprovedSuccess && onNextApproval && nextApprovalCount > 0 ? (
                 <SapButton
                   disabled={nextApprovalBusy}
-                  loading={nextApprovalBusy}
                   onClick={onNextApproval}
+                  pending={nextApprovalBusy}
+                  pendingLabel="Открываем…"
                   size="xs"
                   variant="default"
                 >

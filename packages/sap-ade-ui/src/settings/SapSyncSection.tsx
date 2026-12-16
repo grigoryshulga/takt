@@ -291,6 +291,8 @@ export function SapSyncSection({
               <SapButton
                 disabled={isDisabled}
                 onClick={handleExportSnapshot}
+                pending={busy === "export"}
+                pendingLabel="Экспорт…"
                 size="xs"
                 variant="outline"
               >
@@ -300,6 +302,8 @@ export function SapSyncSection({
               <SapButton
                 disabled={isDisabled}
                 onClick={() => handleImport(true)}
+                pending={busy === "preview"}
+                pendingLabel="Проверяем…"
                 size="xs"
                 variant="outline"
               >
@@ -309,6 +313,8 @@ export function SapSyncSection({
               <SapButton
                 disabled={isDisabled}
                 onClick={() => handleImport(false)}
+                pending={busy === "apply"}
+                pendingLabel="Применяем…"
                 size="xs"
                 variant="default"
               >

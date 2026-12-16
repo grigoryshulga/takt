@@ -406,7 +406,7 @@ export function TransportInspectorCard({
     return (
       <div
         className={cn(
-          "min-w-0 overflow-hidden rounded-xl border border-border/70 bg-card/50 transition-colors hover:bg-card/85",
+          "min-w-0 overflow-hidden rounded-[var(--control-radius)] border border-border/60 bg-card/40 transition-colors hover:bg-card/70",
           className,
         )}
         data-cts-own={effectiveIsOwn ? "true" : "false"}
@@ -514,7 +514,7 @@ export function TransportInspectorCard({
   return (
     <div
       className={cn(
-        "min-w-0 overflow-hidden rounded-xl border border-border/75 bg-card text-card-foreground",
+        "min-w-0 overflow-hidden rounded-[var(--control-radius)] border border-border/60 bg-card/40 text-card-foreground",
         className,
       )}
       data-cts-own={effectiveIsOwn ? "true" : "false"}

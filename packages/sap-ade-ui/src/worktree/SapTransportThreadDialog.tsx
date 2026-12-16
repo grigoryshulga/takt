@@ -908,7 +908,7 @@ function SapTransportThreadDialogInner({
       ) : null}
 
       {submitError ? (
-        <SapAlert title="Не удалось создать тред SAP" tone="danger">
+        <SapAlert size="compact" title="Не удалось создать тред SAP" tone="danger">
           {submitError}
         </SapAlert>
       ) : null}
@@ -919,8 +919,9 @@ function SapTransportThreadDialogInner({
         </SapButton>
         <SapButton
           disabled={!canSubmit}
-          loading={submitting}
           onClick={() => void handleSubmit()}
+          pending={submitting}
+          pendingLabel="Создаём…"
           size="sm"
           variant="default"
         >

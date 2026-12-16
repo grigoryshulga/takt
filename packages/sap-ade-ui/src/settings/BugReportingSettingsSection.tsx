@@ -1,4 +1,3 @@
-import { Loader2Icon } from "lucide-react";
 import { useState, type KeyboardEvent } from "react";
 import type {
   BugReportingConfig,
@@ -8,6 +7,7 @@ import type {
 import { SapButton } from "../core/ui/SapButton";
 import { SapInput } from "../core/ui/SapInput";
 import { SapTabs } from "../core/ui/SapTabs";
+import { useAsyncAction } from "../core/ui/useAsyncAction";
 import { cn } from "../core/ui/cn";
 import {
   BUG_REPORTING_MODE_ITEMS,
@@ -35,9 +35,9 @@ export interface BugReportingSettingsSectionProps {
 function statusBoxClass(tone: "idle" | "ok" | "warning" | "error"): string {
   switch (tone) {
     case "warning":
-      return "border-amber-500/35 bg-amber-500/8 dark:border-amber-400/35 dark:bg-amber-400/10";
+      return "border-warning/35 bg-warning-surface";
     case "error":
-      return "border-destructive/35 bg-destructive/8 dark:border-destructive/40 dark:bg-destructive/10";
+      return "border-error/35 bg-error-surface";
     case "ok":
     case "idle":
       return "border-border/70 bg-background/60";
@@ -47,11 +47,11 @@ function statusBoxClass(tone: "idle" | "ok" | "warning" | "error"): string {
 function statusDotClass(tone: "idle" | "ok" | "warning" | "error"): string {
   switch (tone) {
     case "ok":
-      return "bg-emerald-600 dark:bg-emerald-400";
+      return "bg-success";
     case "warning":
-      return "bg-amber-600 dark:bg-amber-400";
+      return "bg-warning";
     case "error":
-      return "bg-destructive";
+      return "bg-error";
     case "idle":
       return "bg-muted-foreground/50";
   }
@@ -71,7 +71,6 @@ export function BugReportingSettingsSection({
 
   const [hostDraft, setHostDraft] = useState<string | null>(null);
   const [projectDraft, setProjectDraft] = useState<string | null>(null);
-  const [checking, setChecking] = useState(false);
   const [checkResult, setCheckResult] = useState<SapBugReportCheckGlabResult | null>(
     initialCheckResult,
   );
@@ -113,16 +112,15 @@ export function BugReportingSettingsSection({
     }
   };
 
-  const handleCheckGlab = async () => {
+  const checkGlabAction = useAsyncAction(async () => {
     const cleanHost = sanitizeGitlabHostInput(effectiveHost);
     const cleanProject = sanitizeGitlabProjectInput(effectiveProject);
-    setChecking(true);
+    let result: SapBugReportCheckGlabResult;
     try {
-      const result = await onCheckGlab({
+      result = await onCheckGlab({
         ...(cleanHost ? { gitlabHost: cleanHost } : {}),
         ...(cleanProject ? { gitlabProject: cleanProject } : {}),
       });
-      setCheckResult(result);
     } catch (error) {
       setCheckResult({
         ok: false,
@@ -131,10 +129,14 @@ export function BugReportingSettingsSection({
         ...(cleanProject ? { gitlabProject: cleanProject } : {}),
         message: error instanceof Error ? error.message : "Не удалось проверить glab.",
       });
-    } finally {
-      setChecking(false);
+      throw error;
     }
-  };
+    setCheckResult(result);
+    if (!result.ok) {
+      throw new Error(result.message ?? "Нет входа в glab");
+    }
+    return result;
+  });
 
   const statusView = describeGlabCheckResult(checkResult, effectiveHost);
 
@@ -229,9 +231,9 @@ export function BugReportingSettingsSection({
                 className={cn(
                   "font-medium",
                   statusView.tone === "warning"
-                    ? "text-amber-800 dark:text-amber-300"
+                    ? "text-warning-foreground"
                     : statusView.tone === "error"
-                      ? "text-destructive"
+                      ? "text-error-foreground"
                       : "text-foreground",
                 )}
               >
@@ -258,15 +260,19 @@ export function BugReportingSettingsSection({
             </div>
 
             <SapButton
-              disabled={checking || disabled}
+              actionStatus={checkGlabAction.status}
+              disabled={disabled}
+              errorLabel="Нет входа"
               onClick={() => {
-                void handleCheckGlab();
+                void checkGlabAction.run();
               }}
+              pending={checkGlabAction.pending}
+              pendingLabel="Проверяем…"
               size="sm"
+              successLabel="Подключён"
               type="button"
               variant="outline"
             >
-              {checking ? <Loader2Icon aria-hidden className="size-3.5 animate-spin" /> : null}
               Проверить
             </SapButton>
           </div>

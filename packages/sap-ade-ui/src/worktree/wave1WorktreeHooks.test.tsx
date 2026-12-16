@@ -4,6 +4,15 @@ import type { Workspace } from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { SapAdeThreadIssueSummary } from "../core/wave1Contracts";
 import { TransportAddView, formatJiraTransportDescription } from "./TransportAddView";
+import {
+  WORKTREE_PACKAGES_POLL_TTL_MS,
+  isWorktreeDocumentVisible,
+  shouldRefreshPackagesOnPoll,
+  shouldRefreshTransportsOnOperationsChanged,
+} from "./useWorktreeChanges";
+import { planPostConfirmRefreshes } from "./WorktreeApprovalsTab";
+import { TransportStmsBadge, clearStmsImportHistoryCache } from "./TransportStmsBadge";
+import { TransportExportProgress } from "./TransportExportProgress";
 
 function createStubClient(
   handler: (method: string, params: unknown) => Promise<unknown> = () =>
@@ -92,5 +101,101 @@ describe("TransportAddView Jira pre-fill", () => {
       />,
     );
     expect(html).toContain('value="SAP-200: Explicit linked issue"');
+  });
+});
+
+describe("MR-10B Zone B Refetch Storm mitigation (P1.6a, P1.6c, P2.10)", () => {
+  it("P1.6a: planPostConfirmRefreshes suppresses manual refetch cascade and refreshes transports only on createdTransport", () => {
+    expect(planPostConfirmRefreshes({ state: "confirmed" })).toEqual({
+      refreshObjectChanges: false,
+      refreshLocalList: false,
+      refreshShellMetrics: false,
+      reloadApprovals: false,
+      refreshTransports: false,
+    });
+    expect(
+      planPostConfirmRefreshes({ state: "confirmed", createdTransport: "DEVK900123" }),
+    ).toEqual({
+      refreshObjectChanges: false,
+      refreshLocalList: false,
+      refreshShellMetrics: false,
+      reloadApprovals: false,
+      refreshTransports: true,
+    });
+  });
+
+  it("P1.6c: shouldRefreshTransportsOnOperationsChanged skips transport RPC when transports tab is inactive and TR set is unchanged", () => {
+    expect(
+      shouldRefreshTransportsOnOperationsChanged({
+        activeTab: "objects",
+        transportKey: "DEVK900100,DEVK900101",
+        lastLoadedTransportKey: "DEVK900100,DEVK900101",
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldRefreshTransportsOnOperationsChanged({
+        activeTab: "transports",
+        transportKey: "DEVK900100,DEVK900101",
+        lastLoadedTransportKey: "DEVK900100,DEVK900101",
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldRefreshTransportsOnOperationsChanged({
+        activeTab: "objects",
+        transportKey: "DEVK900100,DEVK900102",
+        lastLoadedTransportKey: "DEVK900100,DEVK900101",
+      }),
+    ).toBe(true);
+  });
+
+  it("P2.10: shouldRefreshPackagesOnPoll respects TTL and isWorktreeDocumentVisible pauses when hidden", () => {
+    const t0 = 1_000_000;
+    expect(shouldRefreshPackagesOnPoll(null, t0)).toBe(true);
+    expect(shouldRefreshPackagesOnPoll(t0, t0 + 15_000)).toBe(false);
+    expect(shouldRefreshPackagesOnPoll(t0, t0 + WORKTREE_PACKAGES_POLL_TTL_MS - 1)).toBe(false);
+    expect(shouldRefreshPackagesOnPoll(t0, t0 + WORKTREE_PACKAGES_POLL_TTL_MS)).toBe(true);
+
+    const originalDocument = globalThis.document;
+    try {
+      Object.defineProperty(globalThis, "document", {
+        configurable: true,
+        value: { visibilityState: "hidden" },
+      });
+      expect(isWorktreeDocumentVisible()).toBe(false);
+
+      Object.defineProperty(globalThis, "document", {
+        configurable: true,
+        value: { visibilityState: "visible" },
+      });
+      expect(isWorktreeDocumentVisible()).toBe(true);
+    } finally {
+      Object.defineProperty(globalThis, "document", {
+        configurable: true,
+        value: originalDocument,
+      });
+    }
+  });
+});
+
+describe("MR-10B loading states & visual invariants", () => {
+  it("TransportStmsBadge renders without raw Tailwind colors or thick left borders", () => {
+    clearStmsImportHistoryCache();
+    const html = renderToStaticMarkup(
+      <TransportStmsBadge client={createStubClient()} transport="DEVK900123" workspaceId="ws-1" />,
+    );
+    expect(html).not.toContain("STMS …");
+    expect(html).not.toMatch(/\b(?:emerald|amber|rose|green|red|yellow)-\d{2,3}\b/);
+    expect(html).not.toMatch(/\bborder-l-[234]\b/);
+  });
+
+  it("TransportExportProgress uses unified SapPhasedProgressBar card variant", () => {
+    const html = renderToStaticMarkup(
+      <TransportExportProgress done={2} number="DEVK900123" total={5} />,
+    );
+    expect(html).toContain('data-slot="sap-phased-progress"');
+    expect(html).toContain('data-variant="card"');
+    expect(html).toContain("40%");
   });
 });

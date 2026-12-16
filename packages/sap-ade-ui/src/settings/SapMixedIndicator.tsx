@@ -48,7 +48,7 @@ export function SapMixedValuesPopoverContent({
   return (
     <div
       aria-label={`Различающиеся значения: ${mixed.title}`}
-      className="dialog-glass absolute top-full left-0 z-[130] mt-1.5 w-76 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border/60 text-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] sm:w-84 dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]"
+      className="dropdown-glass absolute top-full left-0 z-[130] mt-1.5 w-76 max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border border-border/60 text-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] sm:w-84 dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]"
       data-sap-mixed-popover={mixed.fieldKey}
       data-slot="sap-mixed-popover"
       role="dialog"

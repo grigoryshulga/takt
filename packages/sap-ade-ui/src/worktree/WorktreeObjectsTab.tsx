@@ -1424,8 +1424,9 @@ export function WorktreeObjectsTab({
               {hasLocalChanges ? (
                 <SapButton
                   disabled={action.busy}
-                  loading={action.busy && busyTask?.kind === "all-diff"}
                   onClick={() => void openAllLocalDiff()}
+                  pending={action.busy && busyTask?.kind === "all-diff"}
+                  pendingLabel="Diff…"
                   size="xs"
                   variant="outline"
                 >

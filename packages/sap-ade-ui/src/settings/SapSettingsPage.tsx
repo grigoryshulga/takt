@@ -1642,8 +1642,15 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
   }));
 
   const refreshAction = (
-    <SapButton disabled={Boolean(pending)} onClick={refresh} size="xs" variant="ghost">
-      <RefreshCwIcon aria-hidden className={pending ? "animate-spin" : undefined} />
+    <SapButton
+      disabled={Boolean(pending)}
+      onClick={refresh}
+      pending={Boolean(pending)}
+      pendingLabel="Обновляем…"
+      size="xs"
+      variant="ghost"
+    >
+      <RefreshCwIcon aria-hidden />
       Обновить
     </SapButton>
   );

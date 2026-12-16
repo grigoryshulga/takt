@@ -166,5 +166,7 @@ describe("BugReportingSettingsSection", () => {
       expect(html).toContain(testCase.expectedExtra);
     }
     expect(html).not.toMatch(/border-l-[234]/);
+    expect(html).not.toMatch(/\b(?:emerald|amber|rose|green|red|yellow)-\d{2,3}\b/);
+    expect(html).toContain("Проверяем…");
   });
 });

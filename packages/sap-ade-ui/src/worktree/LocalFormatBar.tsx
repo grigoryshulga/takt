@@ -27,27 +27,35 @@ export function LocalFormatBar({
   const [indentSize, setIndentSize] = useState("2");
   const [keywordCase, setKeywordCase] = useState("preserve");
   const [result, setResult] = useState<SapLocalFormatResult | null>(null);
+  const [activeMode, setActiveMode] = useState<"preview" | "apply" | null>(null);
 
-  const format = (write: boolean) =>
-    action.run(async ({ isCurrent, signal }) => {
-      const next = await client.request(
-        "sap.local.format",
-        {
-          workspaceId,
-          paths: [path],
-          write,
-          indentSize: Number(indentSize),
-          keywordCase:
-            keywordCase === "upper" ? "upper" : keywordCase === "lower" ? "lower" : "preserve",
-          includeDiff: !write,
-        },
-        { signal },
-      );
-      if (!isCurrent()) return;
-      setResult(next);
-      if (write) onApplied();
-      return write ? "Формат записан в файл." : formatResultLabel(next);
-    });
+  const format = (write: boolean) => {
+    const mode = write ? "apply" : "preview";
+    setActiveMode(mode);
+    return action
+      .run(async ({ isCurrent, signal }) => {
+        const next = await client.request(
+          "sap.local.format",
+          {
+            workspaceId,
+            paths: [path],
+            write,
+            indentSize: Number(indentSize),
+            keywordCase:
+              keywordCase === "upper" ? "upper" : keywordCase === "lower" ? "lower" : "preserve",
+            includeDiff: !write,
+          },
+          { signal },
+        );
+        if (!isCurrent()) return;
+        setResult(next);
+        if (write) onApplied();
+        return write ? "Формат записан в файл." : formatResultLabel(next);
+      })
+      .finally(() => {
+        setActiveMode((current) => (current === mode ? null : current));
+      });
+  };
 
   return (
     <SapCard padding="sm">
@@ -90,22 +98,30 @@ export function LocalFormatBar({
         <SapButton
           disabled={action.busy}
           onClick={() => void format(false)}
+          pending={action.busy && activeMode === "preview"}
+          pendingLabel="Проверяем…"
           size="xs"
           variant="outline"
         >
           Предпросмотр
         </SapButton>
-        <SapButton disabled={action.busy} onClick={() => void format(true)} size="xs">
+        <SapButton
+          disabled={action.busy}
+          onClick={() => void format(true)}
+          pending={action.busy && activeMode === "apply"}
+          pendingLabel="Форматируем…"
+          size="xs"
+        >
           Применить
         </SapButton>
       </div>
       {action.error ? (
-        <SapAlert className="mt-2" title="Формат не выполнен" tone="danger">
+        <SapAlert className="mt-2" size="compact" title="Формат не выполнен" tone="danger">
           {action.error}
         </SapAlert>
       ) : null}
       {action.notice ? (
-        <SapAlert className="mt-2" tone="success">
+        <SapAlert className="mt-2" size="compact" tone="success">
           {action.notice}
         </SapAlert>
       ) : null}
