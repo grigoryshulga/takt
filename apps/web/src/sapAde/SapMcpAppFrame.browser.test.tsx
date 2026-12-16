@@ -1,11 +1,18 @@
 /* oxlint-disable t3code/no-mock-soup-in-tests -- Browser test isolates iframe host bridge commands, asset URLs, confirm dialogs, and sap:// dispatch without a live SAP server */
-import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
-import { injectMcpAppDocumentBootstrap } from "@t3tools/shared/mcpApp";
+import {
+  EnvironmentId,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2ProjectedTurnItem,
+} from "@t3tools/contracts";
+import { injectMcpAppDocumentBootstrap, MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
+import { useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../test/render";
+import { sapMcpAppCollapseStore } from "./sapMcpAppCollapseStore";
 
 const DOCUMENT_PROOF = "sap-document-proof";
 
@@ -17,6 +24,28 @@ const mocks = vi.hoisted(() => ({
   toolCalls: [] as Array<{ readonly name: string; readonly arguments: unknown }>,
   updateModelContextCalls: [] as Array<unknown>,
   dispatchedLinks: [] as Array<unknown>,
+  assetUrlCalls: [] as Array<{
+    readonly environmentId: string | null;
+    readonly attachmentId: string;
+  }>,
+  visibleTurnItems: [] as Array<OrchestrationV2ProjectedTurnItem>,
+  visibleTurnListeners: new Set<() => void>(),
+  setVisibleTurnItems(next: Array<OrchestrationV2ProjectedTurnItem>) {
+    this.visibleTurnItems = next;
+    for (const listener of this.visibleTurnListeners) listener();
+  },
+  turnItemDetailById: {} as Record<
+    string,
+    {
+      readonly isPending?: boolean;
+      readonly item?: {
+        readonly type: "dynamic_tool";
+        readonly status?: string;
+        readonly input?: unknown;
+        readonly output?: { readonly result?: unknown };
+      };
+    }
+  >,
   readOnlyByTool: {
     sap_ui_dataset_page: true,
     sap_ui_dataset_export: true,
@@ -26,6 +55,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 const setup = (html: string, proof: string | null = DOCUMENT_PROOF) => {
+  sapMcpAppCollapseStore.clear();
   mocks.html = html;
   mocks.proof = proof ?? undefined;
   mocks.confirmResult = true;
@@ -33,6 +63,9 @@ const setup = (html: string, proof: string | null = DOCUMENT_PROOF) => {
   mocks.toolCalls = [];
   mocks.updateModelContextCalls = [];
   mocks.dispatchedLinks = [];
+  mocks.assetUrlCalls = [];
+  mocks.visibleTurnItems = [];
+  mocks.turnItemDetailById = {};
 };
 
 vi.mock(import("~/confirmDialog"), () => ({
@@ -88,13 +121,60 @@ vi.mock(import("~/state/use-atom-command"), () => ({
     }) as never,
 }));
 
+vi.mock(import("~/state/entities"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useTimelineVisibleTurnItems: () =>
+      useSyncExternalStore(
+        (listener) => {
+          mocks.visibleTurnListeners.add(listener);
+          return () => {
+            mocks.visibleTurnListeners.delete(listener);
+          };
+        },
+        () => mocks.visibleTurnItems,
+        () => mocks.visibleTurnItems,
+      ),
+  };
+});
+
+vi.mock(import("~/state/queries"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useTurnItemDetail: (params) => {
+      const entry = params ? mocks.turnItemDetailById[params.itemId] : undefined;
+      if (!entry) {
+        return { data: undefined, isPending: false } as never;
+      }
+      return {
+        data: entry.item ? { item: entry.item } : undefined,
+        isPending: Boolean(entry.isPending),
+      } as never;
+    },
+  };
+});
+
 vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
-  useLongLivedAssetUrl: () => ({
-    _tag: "Success",
-    url: `data:text/html,${encodeURIComponent(mocks.html)}`,
-    ...(mocks.proof === undefined ? {} : { mcpAppDocumentProof: mocks.proof }),
-    expiresAt: Date.now() + 60 * 60_000,
-  }),
+  useLongLivedAssetUrl: ((
+    environmentId: string | null,
+    resource: { readonly attachmentId?: string },
+  ) => {
+    mocks.assetUrlCalls.push({
+      environmentId,
+      attachmentId: resource.attachmentId ?? "",
+    });
+    if (environmentId === null) {
+      return { _tag: "Idle" };
+    }
+    return {
+      _tag: "Success",
+      url: `data:text/html,${encodeURIComponent(mocks.html)}`,
+      ...(mocks.proof === undefined ? {} : { mcpAppDocumentProof: mocks.proof }),
+      expiresAt: Date.now() + 60 * 60_000,
+    };
+  }) as never,
 }));
 
 import { SapMcpAppFrame } from "./SapMcpAppFrame";
@@ -234,9 +314,12 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     );
 
     const frame = screen.getByTitle("SAP Data Explorer").element() as HTMLIFrameElement;
-    const container = frame.parentElement!.parentElement!;
-    await expect.element(container).toHaveStyle({
+    const bodyContainer = frame.parentElement!.parentElement!;
+    const outerCard = bodyContainer.parentElement!;
+    await expect.element(bodyContainer).toHaveStyle({
       height: "420px",
+    });
+    await expect.element(outerCard).toHaveStyle({
       borderTopWidth: "1px",
       borderLeftWidth: "1px",
     });
@@ -247,6 +330,10 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
       "--color-background-success": expect.any(String),
       "--color-text-primary": expect.any(String),
       "--font-mono": expect.any(String),
+      "--sap-host-app-padding": "0px",
+      "--sap-host-card-border": "0",
+      "--sap-host-card-radius": "0px",
+      "--sap-host-chrome": "1",
     });
     expect(mocks.toolCalls.map((call) => call.name)).toEqual([
       "sap_ui_dataset_page",
@@ -709,5 +796,538 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     });
     expect(document.querySelector("[data-mcp-app-fullscreen]")).toBeNull();
     await expect.element(container).toHaveStyle({ height: "210px" });
+  });
+
+  it("collapses earlier SAP MCP App cards by default with lazy asset loading and preserves iframe state across toggle", async () => {
+    const makeProjected = (
+      sourceItemId: string,
+      attachmentId: string,
+      resourceUri: string,
+      tool: string,
+    ): OrchestrationV2ProjectedTurnItem =>
+      ({
+        sourceThreadId: "thread-1",
+        sourceItemId,
+        item: {
+          id: sourceItemId,
+          type: "dynamic_tool",
+          toolName: `sap-ade.${tool}`,
+          status: "completed",
+          ordinal: 1,
+          runId: "run-1",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          output: {
+            [MCP_APP_OUTPUT_KEY]: {
+              attachmentId,
+              server: "sap-ade",
+              tool,
+              resourceUri,
+            },
+          },
+        },
+      }) as unknown as OrchestrationV2ProjectedTurnItem;
+
+    setup(
+      injectMcpAppDocumentBootstrap(
+        `<div id="alive" data-alive="initial">alive</div>
+<script>
+window.__loadCounter = (window.__loadCounter || 0) + 1;
+parent.postMessage({ booted: window.__loadCounter }, "*");
+addEventListener("message", (event) => {
+  if (event.data === "mark-alive") {
+    document.getElementById("alive").dataset.alive = "preserved";
+    parent.postMessage({ marked: true }, "*");
+  } else if (event.data === "read-alive") {
+    parent.postMessage({ aliveValue: document.getElementById("alive").dataset.alive }, "*");
+  } else if (event.data?.id === "init") {
+    parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} }, "*");
+  }
+});
+parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
+</script>`,
+        DOCUMENT_PROOF,
+      ),
+    );
+
+    mocks.visibleTurnItems = [
+      makeProjected("item-old", "att-old", "ui://sap-ade/table-preview", "sap_table_data"),
+      makeProjected("item-latest", "att-latest", "ui://sap-ade/benchmark", "sap_query_benchmark"),
+    ];
+    mocks.turnItemDetailById["item-old"] = {
+      item: {
+        type: "dynamic_tool",
+        status: "completed",
+        input: { table: "ZT_WM_PICK", targetEnv: "DEV" },
+        output: {
+          result: {
+            content: [],
+            structuredContent: { name: "ZT_WM_PICK", rows: Array.from({ length: 42 }, () => ({})) },
+          },
+        },
+      },
+    };
+
+    let bootCount = 0;
+    const onBoot = (event: MessageEvent) => {
+      if (event.data?.booted) bootCount += 1;
+    };
+    addEventListener("message", onBoot);
+
+    try {
+      await using screen = await render(
+        <SapMcpAppFrame
+          environmentId={EnvironmentId.make("env-1")}
+          threadId={ThreadId.make("thread-1")}
+          conversationThreadId={ThreadId.make("thread-1")}
+          itemId={TurnItemId.make("item-old")}
+          revision="1"
+          app={{
+            attachmentId: "att-old",
+            server: "sap-ade",
+            tool: "sap_table_data",
+            resourceUri: "ui://sap-ade/table-preview",
+          }}
+          onSendMessage={undefined}
+        />,
+      );
+
+      // Earlier card is collapsed by default: 36px header, no iframe, no asset fetch.
+      const toggleBtn = screen.container.querySelector(
+        '[data-slot="sap-mcp-app-toggle"]',
+      ) as HTMLButtonElement;
+      expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+      expect(screen.container.querySelector("iframe")).toBeNull();
+      expect(
+        mocks.assetUrlCalls.filter(
+          (call) => call.attachmentId === "att-old" && call.environmentId !== null,
+        ),
+      ).toHaveLength(0);
+      expect(screen.container.textContent).toContain("Таблица ZT_WM_PICK");
+      expect(screen.container.textContent).toContain("42 строки");
+
+      // No nested <button> inside <button>.
+      expect(screen.container.querySelector("button button")).toBeNull();
+
+      // Expand -> mounts iframe once.
+      const booted = new Promise<void>((resolve) => {
+        const l = (ev: MessageEvent) => {
+          if (ev.data?.booted) {
+            removeEventListener("message", l);
+            resolve();
+          }
+        };
+        addEventListener("message", l);
+      });
+      toggleBtn.click();
+      await booted;
+      expect(bootCount).toBe(1);
+
+      const frame = screen.container.querySelector("iframe") as HTMLIFrameElement;
+      expect(frame).not.toBeNull();
+      expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+
+      // Mark JS/DOM state inside iframe.
+      const marked = new Promise<void>((resolve) => {
+        const l = (ev: MessageEvent) => {
+          if (ev.data?.marked) {
+            removeEventListener("message", l);
+            resolve();
+          }
+        };
+        addEventListener("message", l);
+      });
+      frame.contentWindow!.postMessage("mark-alive", "*");
+      await marked;
+
+      // Collapse and re-expand -> same iframe instance, no reload, internal state preserved.
+      toggleBtn.click();
+      await expect.element(toggleBtn).toHaveAttribute("aria-expanded", "false");
+      toggleBtn.click();
+      await expect.element(toggleBtn).toHaveAttribute("aria-expanded", "true");
+
+      const frameAfter = screen.container.querySelector("iframe") as HTMLIFrameElement;
+      expect(frameAfter).toBe(frame);
+      expect(bootCount).toBe(1);
+
+      const aliveValue = new Promise<string>((resolve) => {
+        const l = (ev: MessageEvent) => {
+          if (ev.data?.aliveValue) {
+            removeEventListener("message", l);
+            resolve(ev.data.aliveValue as string);
+          }
+        };
+        addEventListener("message", l);
+      });
+      frameAfter.contentWindow!.postMessage("read-alive", "*");
+      expect(await aliveValue).toBe("preserved");
+    } finally {
+      removeEventListener("message", onBoot);
+    }
+  });
+
+  it("auto-collapses previous widget on new arrival unless manually pinned, and persists manual toggle across remount", async () => {
+    const makeProjected = (
+      sourceItemId: string,
+      attachmentId: string,
+      resourceUri: string,
+    ): OrchestrationV2ProjectedTurnItem =>
+      ({
+        sourceThreadId: "thread-1",
+        sourceItemId,
+        item: {
+          id: sourceItemId,
+          type: "dynamic_tool",
+          toolName: "sap-ade.sap_table_data",
+          status: "completed",
+          ordinal: 1,
+          runId: "run-1",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          output: {
+            [MCP_APP_OUTPUT_KEY]: {
+              attachmentId,
+              server: "sap-ade",
+              tool: "sap_table_data",
+              resourceUri,
+            },
+          },
+        },
+      }) as unknown as OrchestrationV2ProjectedTurnItem;
+
+    setup(injectMcpAppDocumentBootstrap("<div>ok</div>", DOCUMENT_PROOF));
+    const itemA = makeProjected("item-a", "att-a", "ui://sap-ade/table-preview");
+    const itemB = makeProjected("item-b", "att-b", "ui://sap-ade/table-preview");
+    const itemC = makeProjected("item-c", "att-c", "ui://sap-ade/table-preview");
+    mocks.visibleTurnItems = [itemA];
+
+    const elementA = (
+      <SapMcpAppFrame
+        environmentId={EnvironmentId.make("env-1")}
+        threadId={ThreadId.make("thread-1")}
+        conversationThreadId={ThreadId.make("thread-1")}
+        itemId={TurnItemId.make("item-a")}
+        revision="1"
+        app={{
+          attachmentId: "att-a",
+          server: "sap-ade",
+          tool: "sap_table_data",
+          resourceUri: "ui://sap-ade/table-preview",
+        }}
+        onSendMessage={undefined}
+      />
+    );
+
+    const screen1 = await render(elementA);
+    const toggle1 = screen1.container.querySelector(
+      '[data-slot="sap-mcp-app-toggle"]',
+    ) as HTMLButtonElement;
+    expect(toggle1.getAttribute("aria-expanded")).toBe("true");
+
+    // New widget arrives -> itemA auto-collapses because user did not manually pin it.
+    mocks.setVisibleTurnItems([itemA, itemB]);
+    await expect.element(toggle1).toHaveAttribute("aria-expanded", "false");
+
+    // User manually expands itemA -> stays expanded when itemC arrives.
+    toggle1.click();
+    await expect.element(toggle1).toHaveAttribute("aria-expanded", "true");
+    mocks.setVisibleTurnItems([itemA, itemB, itemC]);
+    await expect.element(toggle1).toHaveAttribute("aria-expanded", "true");
+
+    // Simulate LegendList virtualization: unmount and remount preserves manual override.
+    await screen1.unmount();
+    await using screen2 = await render(elementA);
+    const toggle2 = screen2.container.querySelector(
+      '[data-slot="sap-mcp-app-toggle"]',
+    ) as HTMLButtonElement;
+    expect(toggle2.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("renders error, warning/truncated, loading, and STMS header states accurately and opens fullscreen from collapsed state", async () => {
+    const makeProjected = (
+      sourceItemId: string,
+      attachmentId: string,
+      resourceUri: string,
+      tool: string,
+    ): OrchestrationV2ProjectedTurnItem =>
+      ({
+        sourceThreadId: "thread-1",
+        sourceItemId,
+        item: {
+          id: sourceItemId,
+          type: "dynamic_tool",
+          toolName: `sap-ade.${tool}`,
+          status: "completed",
+          ordinal: 1,
+          runId: "run-1",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          output: {
+            [MCP_APP_OUTPUT_KEY]: {
+              attachmentId,
+              server: "sap-ade",
+              tool,
+              resourceUri,
+            },
+          },
+        },
+      }) as unknown as OrchestrationV2ProjectedTurnItem;
+
+    setup(injectMcpAppDocumentBootstrap("<div>widget</div>", DOCUMENT_PROOF));
+    mocks.visibleTurnItems = [
+      makeProjected("item-atc", "att-atc", "ui://sap-ade/atc-report", "sap_atc_check"),
+      makeProjected("item-trunc", "att-trunc", "ui://sap-ade/table-preview", "sap_table_data"),
+      makeProjected("item-load", "att-load", "ui://sap-ade/data-explorer", "sap_dataset_fetch"),
+      makeProjected(
+        "item-stms",
+        "att-stms",
+        "ui://sap-ade/transport-status",
+        "sap_transport_status",
+      ),
+      makeProjected("item-tail", "att-tail", "ui://sap-ade/benchmark", "sap_query_benchmark"),
+    ];
+
+    mocks.turnItemDetailById["item-atc"] = {
+      item: {
+        type: "dynamic_tool",
+        status: "completed",
+        output: {
+          result: {
+            content: [],
+            structuredContent: { env: "DEV", summary: { p1: 2, p2: 1, p3: 0 } },
+          },
+        },
+      },
+    };
+    mocks.turnItemDetailById["item-trunc"] = {
+      item: {
+        type: "dynamic_tool",
+        status: "completed",
+        output: {
+          result: {
+            content: [],
+            structuredContent: {
+              name: "MARA",
+              env: "DEV",
+              shownRows: 200,
+              totalRows: 14820,
+              truncated: true,
+            },
+          },
+        },
+      },
+    };
+    mocks.turnItemDetailById["item-load"] = {
+      isPending: true,
+      item: {
+        type: "dynamic_tool",
+        status: "running",
+        input: { title: "Сверка данных с TEST", targetEnv: "TEST" },
+      },
+    };
+    mocks.turnItemDetailById["item-stms"] = {
+      item: {
+        type: "dynamic_tool",
+        status: "completed",
+        output: {
+          result: {
+            content: [],
+            structuredContent: {
+              transport: "DEVK904812",
+              env: "DEV",
+              result: { objectCount: 3 },
+              stms: {
+                systems: [
+                  { role: "DEV", maxRc: 0, status: "ok" },
+                  { role: "TEST", maxRc: 4, status: "warning" },
+                  { role: "PRD", maxRc: null, status: "pending" },
+                ],
+              },
+            },
+          },
+        },
+      },
+    };
+
+    await using screen = await render(
+      <div className="flex flex-col gap-2">
+        <SapMcpAppFrame
+          environmentId={EnvironmentId.make("env-1")}
+          threadId={ThreadId.make("thread-1")}
+          conversationThreadId={ThreadId.make("thread-1")}
+          itemId={TurnItemId.make("item-atc")}
+          revision="1"
+          app={{
+            attachmentId: "att-atc",
+            server: "sap-ade",
+            tool: "sap_atc_check",
+            resourceUri: "ui://sap-ade/atc-report",
+          }}
+          onSendMessage={undefined}
+        />
+        <SapMcpAppFrame
+          environmentId={EnvironmentId.make("env-1")}
+          threadId={ThreadId.make("thread-1")}
+          conversationThreadId={ThreadId.make("thread-1")}
+          itemId={TurnItemId.make("item-trunc")}
+          revision="1"
+          app={{
+            attachmentId: "att-trunc",
+            server: "sap-ade",
+            tool: "sap_table_data",
+            resourceUri: "ui://sap-ade/table-preview",
+          }}
+          onSendMessage={undefined}
+        />
+        <SapMcpAppFrame
+          environmentId={EnvironmentId.make("env-1")}
+          threadId={ThreadId.make("thread-1")}
+          conversationThreadId={ThreadId.make("thread-1")}
+          itemId={TurnItemId.make("item-load")}
+          revision="1"
+          app={{
+            attachmentId: "att-load",
+            server: "sap-ade",
+            tool: "sap_dataset_fetch",
+            resourceUri: "ui://sap-ade/data-explorer",
+          }}
+          onSendMessage={undefined}
+        />
+        <SapMcpAppFrame
+          environmentId={EnvironmentId.make("env-1")}
+          threadId={ThreadId.make("thread-1")}
+          conversationThreadId={ThreadId.make("thread-1")}
+          itemId={TurnItemId.make("item-stms")}
+          revision="1"
+          app={{
+            attachmentId: "att-stms",
+            server: "sap-ade",
+            tool: "sap_transport_status",
+            resourceUri: "ui://sap-ade/transport-status",
+          }}
+          onSendMessage={undefined}
+        />
+      </div>,
+    );
+
+    // 1. Error card (ATC Gate): uniform 1px border, error tone.
+    const atcCard = screen.container.querySelector<HTMLElement>(
+      '[data-sap-mcp-app-kind="atc-report"]',
+    )!;
+    await expect.element(atcCard).toHaveStyle({ borderLeftWidth: "1px", borderTopWidth: "1px" });
+    expect(atcCard.querySelector('[data-sap-mcp-app-tone="error"]')).not.toBeNull();
+    expect(atcCard.textContent).toContain("2 ошибки P1, 1 P2");
+
+    // 2. Warning/truncated card.
+    const truncCard = screen.container.querySelector('[data-sap-mcp-app-kind="table-preview"]')!;
+    expect(truncCard.querySelector('[data-sap-mcp-app-tone="warning"]')).not.toBeNull();
+    expect(truncCard.textContent).toContain("Таблица MARA (выборка)");
+    expect(truncCard.textContent).toContain("200 из 14\u00A0820");
+    expect(truncCard.textContent).toContain("Обрезано");
+
+    // 3. Loading card: bottom progress bar, colored dot on TEST badge, NO fullscreen button.
+    const loadCard = screen.container.querySelector('[data-sap-mcp-app-kind="data-explorer"]')!;
+    expect(loadCard.querySelector('[data-sap-mcp-app-tone="loading"]')).not.toBeNull();
+    expect(loadCard.querySelector('[data-slot="sap-mcp-app-loading-bar"]')).not.toBeNull();
+    expect(loadCard.querySelector('[data-slot="sap-mcp-app-env-dot"]')).not.toBeNull();
+    expect(loadCard.querySelector('[data-slot="sap-mcp-app-fullscreen"]')).toBeNull();
+
+    // 4. STMS transport card: DEV/TEST/PRD pills with NO RC digits in text, RC in title, no duplicate env badge.
+    const stmsCard = screen.container.querySelector('[data-sap-mcp-app-kind="transport-status"]')!;
+    expect(stmsCard.querySelector('[data-slot="sap-mcp-app-env-badge"]')).toBeNull();
+    const stages = Array.from(stmsCard.querySelectorAll('[data-slot="sap-mcp-app-stms-stage"]'));
+    expect(stages.map((el) => el.textContent?.trim())).toEqual(["DEV", "TEST", "PRD"]);
+    expect(stages[0]?.getAttribute("title")).toContain("RC 0");
+    expect(stages[1]?.getAttribute("title")).toContain("RC 4");
+
+    // 5. Fullscreen directly from collapsed state -> mounts iframe, opens fullscreen, exit keeps card collapsed with live iframe.
+    const fsBtn = atcCard.querySelector(
+      '[data-slot="sap-mcp-app-fullscreen"]',
+    ) as HTMLButtonElement;
+    expect(atcCard.querySelector("iframe")).toBeNull();
+    fsBtn.click();
+    await expect.poll(() => atcCard.querySelector("iframe")).not.toBeNull();
+    await expect.poll(() => document.querySelector("[data-mcp-app-fullscreen]")).not.toBeNull();
+
+    const exitBtn = atcCard.querySelector(
+      'button[aria-label="Exit full screen"]',
+    ) as HTMLButtonElement;
+    exitBtn.click();
+    await expect.poll(() => document.querySelector("[data-mcp-app-fullscreen]")).toBeNull();
+    expect(
+      atcCard.querySelector('[data-slot="sap-mcp-app-toggle"]')?.getAttribute("aria-expanded"),
+    ).toBe("false");
+    expect(atcCard.querySelector("iframe")).not.toBeNull();
+  });
+
+  it("keeps SapPrCardNativeFrame uncollapsible and does not let it displace the latest iframe widget", async () => {
+    const makeProjected = (
+      sourceItemId: string,
+      attachmentId: string,
+      resourceUri: string,
+      tool: string,
+    ): OrchestrationV2ProjectedTurnItem =>
+      ({
+        sourceThreadId: "thread-1",
+        sourceItemId,
+        item: {
+          id: sourceItemId,
+          type: "dynamic_tool",
+          toolName: `sap-ade.${tool}`,
+          status: "completed",
+          ordinal: 1,
+          runId: "run-1",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          output: {
+            [MCP_APP_OUTPUT_KEY]: {
+              attachmentId,
+              server: "sap-ade",
+              tool,
+              resourceUri,
+            },
+          },
+        },
+      }) as unknown as OrchestrationV2ProjectedTurnItem;
+
+    setup(injectMcpAppDocumentBootstrap("<div>table</div>", DOCUMENT_PROOF));
+    mocks.visibleTurnItems = [
+      makeProjected("item-tbl", "att-tbl", "ui://sap-ade/table-preview", "sap_table_data"),
+      makeProjected("item-pr", "att-pr", "ui://sap-ade/sap-pr-card", "sap_pr_create"),
+    ];
+
+    await using screen = await render(
+      <div className="flex flex-col gap-2">
+        <SapMcpAppFrame
+          environmentId={EnvironmentId.make("env-1")}
+          threadId={ThreadId.make("thread-1")}
+          conversationThreadId={ThreadId.make("thread-1")}
+          itemId={TurnItemId.make("item-tbl")}
+          revision="1"
+          app={{
+            attachmentId: "att-tbl",
+            server: "sap-ade",
+            tool: "sap_table_data",
+            resourceUri: "ui://sap-ade/table-preview",
+          }}
+          onSendMessage={undefined}
+        />
+        <SapMcpAppFrame
+          environmentId={EnvironmentId.make("env-1")}
+          threadId={ThreadId.make("thread-1")}
+          conversationThreadId={ThreadId.make("thread-1")}
+          itemId={TurnItemId.make("item-pr")}
+          revision="1"
+          app={{
+            attachmentId: "att-pr",
+            server: "sap-ade",
+            tool: "sap_pr_create",
+            resourceUri: "ui://sap-ade/sap-pr-card",
+          }}
+          onSendMessage={undefined}
+        />
+      </div>,
+    );
+
+    const tableCard = screen.container.querySelector('[data-sap-mcp-app-kind="table-preview"]')!;
+    const prCard = screen.container.querySelector('[data-sap-mcp-app-kind="sap-pr-card"]')!;
+    expect(tableCard.getAttribute("data-sap-mcp-app-expanded")).toBe("true");
+    expect(prCard.querySelector("[data-sap-mcp-app-header]")).toBeNull();
   });
 });

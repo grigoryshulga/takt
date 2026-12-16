@@ -190,6 +190,10 @@ export function buildSapMcpAppStyleVariables(theme: HtmlRenderTheme): Record<str
   if (!base["--color-background-info"] && infoSurface && infoSurface.trim() !== "") {
     merged["--color-background-info"] = infoSurface;
   }
+  merged["--sap-host-app-padding"] = "0px";
+  merged["--sap-host-card-border"] = "0";
+  merged["--sap-host-card-radius"] = "0px";
+  merged["--sap-host-chrome"] = "1";
   return merged;
 }
 
