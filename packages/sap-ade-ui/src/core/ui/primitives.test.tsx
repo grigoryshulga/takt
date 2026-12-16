@@ -97,10 +97,12 @@ describe("foundation primitives", () => {
 
     expect(targetLabel({ system: "DEV", client: "100" })).toBe("DEV");
     expect(targetLabel({ system: "QAS", client: "200" })).toBe("TEST");
-    expect(targetLabel({ system: "PRD", client: "300" })).toBe("PROD");
+    expect(targetLabel({ system: "PRD", client: "300" })).toBe("PRD");
     expect(targetLabel({ system: "DEV", client: "100", label: "DEV/100" })).toBe("DEV");
+    expect(targetLabel({ system: "DEV", client: "100", label: "DEV 100" })).toBe("DEV");
+    expect(targetLabel({ system: "PRD", client: "300", label: "PRD (300)" })).toBe("PRD");
     expect(targetTitle({ system: "DEV", client: "100" })).toBe("DEV");
-    expect(targetTitle({ system: "PRD", client: "300" })).toBe("PROD");
+    expect(targetTitle({ system: "PRD", client: "300" })).toBe("PRD");
     expect(targetTitle({ system: "DEV", client: "100", label: "ERP DEV" })).toBe("ERP DEV · DEV");
 
     expect(devHtml).toContain('data-sap-env="dev"');
@@ -111,7 +113,7 @@ describe("foundation primitives", () => {
     expect(testHtml).toContain(">TEST<");
     expect(testHtml).not.toContain("/200");
     expect(prdHtml).toContain('data-sap-env="prd"');
-    expect(prdHtml).toContain(">PROD<");
+    expect(prdHtml).toContain(">PRD<");
     expect(prdHtml).not.toContain("/300");
     expect(`${devHtml}${testHtml}${prdHtml}`).not.toContain("QAS");
 

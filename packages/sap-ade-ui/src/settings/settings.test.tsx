@@ -560,10 +560,10 @@ describe("takt #47 landscape settings & workflow sections", () => {
         testBusy={false}
       />,
     );
-    expect(html).toContain("Контур PROD");
+    expect(html).toContain("Контур PRD");
     expect(html).toContain("Клиент");
     expect(html).toContain("330");
-    expect(html).toContain("Удалить контур PROD");
+    expect(html).toContain("Удалить контур PRD");
     expect(html).not.toContain("QAS");
   });
 

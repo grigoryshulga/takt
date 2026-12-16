@@ -9,13 +9,20 @@ import {
   localizeBugReportComponent,
   normalizeSapLandscapeEnv,
   parseSapBugReportEvent,
+  selectSapPrById,
+  selectSapPrByNumber,
   useSapBugReportStore,
   useSapStore,
   validateSafeIssueUrl,
   WORKTREE_COLLISION_DEDUP_WINDOW_MS,
   type SapAgentActionEvent,
+  type SapBackgroundJob,
   type SapBugReportListResult,
   type SapConnectionConfig,
+  type SapJobsListResult,
+  type SapPrListResult,
+  type SapPrReview,
+  type SapPullRequest,
 } from "@sap-ade/ui";
 import type { AnyRouter } from "@tanstack/react-router";
 import type { AtomRegistry } from "effect/reactivity";
@@ -62,6 +69,14 @@ export interface SapNotificationAdapter {
     environmentId: EnvironmentId,
     connection: SapConnectionConfig,
   ) => Promise<SapBugReportListResult>;
+  readonly fetchPrs?: (
+    environmentId: EnvironmentId,
+    connection: SapConnectionConfig,
+  ) => Promise<SapPrListResult>;
+  readonly fetchJobs?: (
+    environmentId: EnvironmentId,
+    connection: SapConnectionConfig,
+  ) => Promise<SapJobsListResult>;
 }
 
 export interface SapNotificationPayload {
@@ -510,6 +525,256 @@ export function startSapNotificationsWithAdapter(
       return;
     }
 
+    if (event.topic === "sap.ws.ready") {
+      if (event.payload.reconnected === true || !hydratedPrEnvs.has(environmentId)) {
+        const connection = adapter.readConnection(environmentId);
+        if (connection) {
+          hydratePrsAndJobs(environmentId, connection);
+        }
+      }
+      return;
+    }
+
+    if (event.topic === "sap.job.changed") {
+      const rawJob = event.payload.job;
+      if (rawJob && typeof rawJob === "object" && !Array.isArray(rawJob)) {
+        const job = rawJob as SapBackgroundJob;
+        if (typeof job.id === "string" && job.id.length > 0) {
+          useSapStore.getState().applyJobEvent({
+            job,
+            workspaceId: asString(event.payload.workspaceId) ?? job.workspaceId,
+            prId: asString(event.payload.prId) ?? job.prId,
+            prNumber: asNumber(event.payload.prNumber) ?? job.prNumber,
+          });
+        }
+      }
+      return;
+    }
+
+    if (event.topic === "sap.pr.mergeProgress") {
+      const jobId = asString(event.payload.jobId);
+      const prId = asString(event.payload.prId);
+      const state = asString(event.payload.state);
+      const progress = event.payload.progress;
+      if (
+        jobId &&
+        prId &&
+        state &&
+        progress &&
+        typeof progress === "object" &&
+        !Array.isArray(progress)
+      ) {
+        const record = progress as Record<string, unknown>;
+        useSapStore.getState().applyMergeProgressEvent({
+          jobId,
+          prId,
+          prNumber: asNumber(event.payload.prNumber),
+          workspaceId: asString(event.payload.workspaceId),
+          state: state as SapBackgroundJob["state"],
+          progress: {
+            phase: asString(record.phase) ?? "executing",
+            completedSteps: asNumber(record.completedSteps) ?? 0,
+            totalSteps: asNumber(record.totalSteps) ?? 0,
+            label: asString(record.label) ?? "",
+            pct: asNumber(record.pct) ?? 0,
+            ...(Array.isArray(record.stepStates)
+              ? {
+                  stepStates: record.stepStates.filter(
+                    (item): item is string => typeof item === "string",
+                  ),
+                }
+              : {}),
+          },
+        });
+      }
+      return;
+    }
+
+    if (event.topic === "sap.pr.changed") {
+      const rawPr =
+        event.payload.pr && typeof event.payload.pr === "object" && !Array.isArray(event.payload.pr)
+          ? (event.payload.pr as SapPullRequest)
+          : undefined;
+      const prId = asString(event.payload.prId) ?? rawPr?.id;
+      if (!prId) return;
+      const prNumber = asNumber(event.payload.prNumber) ?? rawPr?.number;
+      const workspaceId = asString(event.payload.workspaceId) ?? rawPr?.workspaceId;
+      const nextState = (asString(event.payload.state) ?? rawPr?.state) as
+        | SapPullRequest["state"]
+        | undefined;
+      const reason = asString(event.payload.reason);
+
+      const storeBefore = useSapStore.getState();
+      const previousPr = selectSapPrById(storeBefore, prId);
+      const explicitStateField = asString(event.payload.state);
+
+      useSapStore.getState().applyPrEvent({
+        prId,
+        ...(rawPr ? { pr: rawPr } : {}),
+        ...(prNumber !== undefined ? { prNumber } : {}),
+        ...(workspaceId ? { workspaceId } : {}),
+        ...(nextState ? { state: nextState } : {}),
+        ...(reason ? { reason } : {}),
+      });
+
+      const resolvedWorkspaceId = workspaceId ?? previousPr?.workspaceId;
+      const worktreePath = rawPr?.worktreePath ?? previousPr?.worktreePath;
+      const targetThreadId = resolveThreadIdForWorkspace(
+        registry,
+        environmentId,
+        resolvedWorkspaceId,
+        worktreePath,
+      );
+      if (targetThreadId === null) return;
+      const threads = registry.get(environmentThreadShells.environmentThreadsAtom(environmentId));
+      const targetThread = threads.find((thread) => thread.id === targetThreadId);
+      if (!targetThread || targetThread.archivedAt !== null) return;
+
+      const sendPrActionToAgent = (actionEvent: SapAgentActionEvent) => {
+        const eventKey = deriveSapAgentActionEventKey(actionEvent, "");
+        const lease = acquireCrossTabCollisionLease(
+          environmentId,
+          targetThread.id,
+          eventKey,
+          30_000,
+        );
+        if (!lease.acquired) return;
+        void dispatchSapActionToAgent(scopeThreadRef(environmentId, targetThread.id), actionEvent, {
+          ...(resolvedWorkspaceId ? { workspaceId: resolvedWorkspaceId } : {}),
+          threadShell: targetThread,
+          ...(adapter.sendTurn
+            ? { sendTurn: (input) => adapter.sendTurn!({ environmentId, input }) }
+            : {}),
+          allowComposerFallback: false,
+        }).then((result) => {
+          if (
+            result.status === "context_only" &&
+            (result.reason === "dispatch_failed" ||
+              result.reason === "dispatch_error" ||
+              result.reason === "thread_not_ready")
+          ) {
+            releaseCrossTabCollisionLease(lease.storageKey);
+          }
+        });
+      };
+
+      if (
+        (nextState === "merged" || nextState === "needs_attention" || nextState === "closed") &&
+        ((previousPr !== null && previousPr.state !== nextState) ||
+          (previousPr === null && explicitStateField !== undefined))
+      ) {
+        sendPrActionToAgent({
+          kind: "sap_pr_state_changed",
+          prId,
+          ...(prNumber !== undefined ? { prNumber } : {}),
+          state: nextState,
+          title: rawPr?.title ?? previousPr?.title,
+          transport: rawPr?.resolvedTransport ?? rawPr?.transport ?? previousPr?.resolvedTransport,
+          reason:
+            reason ??
+            rawPr?.reconcileReport?.conflictReason ??
+            rawPr?.lastReconcile?.conflictReason ??
+            rawPr?.mergeJob?.errorMessage,
+          explicit: true,
+        });
+      }
+
+      if (previousPr !== null && rawPr?.checks && rawPr.checks.length > 0) {
+        const prevFailedIds = new Set(
+          (previousPr?.checks ?? [])
+            .filter((c) => c.status === "failure" || c.status === "action-required")
+            .map((c) => c.id ?? c.kind ?? c.name ?? ""),
+        );
+        const newlyFailedRequired = rawPr.checks.filter(
+          (c) =>
+            (c.required === true || c.blocking === true) &&
+            (c.status === "failure" || c.status === "action-required") &&
+            !prevFailedIds.has(c.id ?? c.kind ?? c.name ?? ""),
+        );
+        if (newlyFailedRequired.length > 0) {
+          sendPrActionToAgent({
+            kind: "sap_pr_checks_failed",
+            prId,
+            ...(prNumber !== undefined ? { prNumber } : {}),
+            failedChecks: newlyFailedRequired.map((c) => ({
+              name: c.name ?? c.kind ?? "check",
+              summary: c.summary ?? c.description,
+            })),
+            explicit: true,
+          });
+        }
+      }
+      return;
+    }
+
+    if (event.topic === "sap.pr.reviewSubmitted") {
+      const prId = asString(event.payload.prId);
+      const rawReview = event.payload.review;
+      if (!prId || !rawReview || typeof rawReview !== "object" || Array.isArray(rawReview)) {
+        return;
+      }
+      const review = rawReview as SapPrReview;
+      const prNumber = asNumber(event.payload.prNumber);
+      const storedPr =
+        selectSapPrById(useSapStore.getState(), prId) ??
+        (prNumber !== undefined && asString(event.payload.workspaceId)
+          ? selectSapPrByNumber(useSapStore.getState(), prNumber, {
+              workspaceId: asString(event.payload.workspaceId),
+            })
+          : null);
+      const workspaceId = asString(event.payload.workspaceId) ?? storedPr?.workspaceId;
+      const targetThreadId = resolveThreadIdForWorkspace(
+        registry,
+        environmentId,
+        workspaceId,
+        storedPr?.worktreePath,
+      );
+      if (targetThreadId === null) return;
+      const threads = registry.get(environmentThreadShells.environmentThreadsAtom(environmentId));
+      const targetThread = threads.find((thread) => thread.id === targetThreadId);
+      if (!targetThread || targetThread.archivedAt !== null) return;
+
+      const actionEvent: SapAgentActionEvent = {
+        kind: "sap_pr_review_submitted",
+        prId,
+        ...(prNumber !== undefined ? { prNumber } : storedPr ? { prNumber: storedPr.number } : {}),
+        verdict: review.verdict,
+        ...(review.body ? { body: review.body } : {}),
+        ...(review.id ? { reviewId: review.id } : {}),
+        ...(review.comments && review.comments.length > 0
+          ? {
+              inlineComments: review.comments.map((item) => ({
+                path: item.path,
+                line: item.line,
+                body: item.body,
+              })),
+            }
+          : {}),
+        explicit: true,
+      };
+      const eventKey = deriveSapAgentActionEventKey(actionEvent, "");
+      const lease = acquireCrossTabCollisionLease(environmentId, targetThread.id, eventKey, 30_000);
+      if (!lease.acquired) return;
+      void dispatchSapActionToAgent(scopeThreadRef(environmentId, targetThread.id), actionEvent, {
+        ...(workspaceId ? { workspaceId } : {}),
+        threadShell: targetThread,
+        ...(adapter.sendTurn
+          ? { sendTurn: (input) => adapter.sendTurn!({ environmentId, input }) }
+          : {}),
+        allowComposerFallback: false,
+      }).then((result) => {
+        if (
+          result.status === "context_only" &&
+          (result.reason === "dispatch_failed" ||
+            result.reason === "dispatch_error" ||
+            result.reason === "thread_not_ready")
+        ) {
+          releaseCrossTabCollisionLease(lease.storageKey);
+        }
+      });
+      return;
+    }
+
     if (event.topic === "sap.collision.ownershipChanged") {
       const transition = event.payload.transition;
       const severity = event.payload.severity;
@@ -737,6 +1002,33 @@ export function startSapNotificationsWithAdapter(
     }
   };
 
+  const hydratedPrEnvs = new Set<EnvironmentId>();
+
+  const hydratePrsAndJobs = (environmentId: EnvironmentId, connection: SapConnectionConfig) => {
+    const fetchPrs =
+      adapter.fetchPrs ??
+      ((_envId: EnvironmentId, conn: SapConnectionConfig) =>
+        createSapApiClient(conn).request("sap.pr.list", { includeClosed: true }));
+    const fetchJobs =
+      adapter.fetchJobs ??
+      ((_envId: EnvironmentId, conn: SapConnectionConfig) =>
+        createSapApiClient(conn).request("sap.jobs.list", { includeFinished: true }));
+
+    void Promise.all([fetchPrs(environmentId, connection), fetchJobs(environmentId, connection)])
+      .then(([prsRes, jobsRes]) => {
+        hydratedPrEnvs.add(environmentId);
+        if (Array.isArray(prsRes?.prs) && prsRes.prs.length > 0) {
+          useSapStore.getState().hydratePrs(prsRes.prs);
+        }
+        if (Array.isArray(jobsRes?.jobs) && jobsRes.jobs.length > 0) {
+          useSapStore.getState().hydrateJobs(jobsRes.jobs);
+        }
+      })
+      .catch(() => {
+        // Best-effort startup/reconnect hydration; retried on WS ready.
+      });
+  };
+
   const syncEnvironmentWatcher = (environmentId: EnvironmentId) => {
     const enabled = adapter.isEnabled(registry, environmentId);
     const connection = enabled ? adapter.readConnection(environmentId) : null;
@@ -747,6 +1039,7 @@ export function startSapNotificationsWithAdapter(
     }
     if (envWatchers.has(environmentId)) return;
     hydrateBugReports(environmentId, connection);
+    hydratePrsAndJobs(environmentId, connection);
     const unsubEvents = subscribeSapEnvironmentEvents(environmentId, connection, (event) =>
       handleWsEvent(environmentId, event),
     );

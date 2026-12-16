@@ -174,6 +174,57 @@ html[data-theme-id="takt-classic"] {
   animation: sap-card-progress-indeterminate 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
+/* Unified Takt v1.3.0 loading primitives: calm shimmer (4-6% contrast), 750ms linear spinner,
+   and low-specificity default subheader height so T3Code inline mode (h-7) always wins. */
+@layer base {
+  :where([data-sap-panel-surface] [data-surface-subheader]) {
+    height: calc(var(--spacing, 0.25rem) * 10);
+    min-height: calc(var(--spacing, 0.25rem) * 10);
+  }
+}
+
+@keyframes sap-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+.sap-shimmer {
+  background-color: color-mix(in srgb, var(--foreground) 5%, var(--background));
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--foreground) 4%, transparent) 0%,
+    color-mix(in srgb, var(--foreground) 8%, transparent) 50%,
+    color-mix(in srgb, var(--foreground) 4%, transparent) 100%
+  );
+  background-size: 200% 100%;
+  animation: sap-shimmer 1.6s ease-in-out infinite;
+}
+
+@keyframes sap-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes sap-reduced-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+.sap-spinner {
+  color: currentColor;
+  animation: sap-spin 750ms linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .sap-progress-fill {
     transition: none;
@@ -192,5 +243,14 @@ html[data-theme-id="takt-classic"] {
 
   .sap-approval-wiggle {
     animation: none;
+  }
+
+  .sap-shimmer {
+    animation: none;
+    background-image: none;
+  }
+
+  .sap-spinner {
+    animation: sap-reduced-pulse 1.6s ease-in-out infinite;
   }
 }

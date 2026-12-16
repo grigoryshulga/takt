@@ -146,7 +146,7 @@ export interface SapDumpActionSummary {
 interface SapAgentActionBase {
   readonly eventKey?: string | undefined;
   readonly explicit?: boolean | undefined;
-  readonly environment?: SapLandscapeEnv | undefined;
+  readonly environment?: SapLandscapeEnv | "PRD" | undefined;
 }
 
 export type SapAgentActionEvent =
@@ -249,6 +249,39 @@ export type SapAgentActionEvent =
       readonly agentSignal: string;
     })
   | (SapAgentActionBase & {
+      readonly kind: "sap_pr_review_submitted";
+      readonly prId: string;
+      readonly prNumber?: number | undefined;
+      readonly verdict: "comment" | "approve" | "request-changes";
+      readonly body?: string | undefined;
+      readonly inlineComments?:
+        | readonly {
+            readonly path: string;
+            readonly line: number;
+            readonly body: string;
+          }[]
+        | undefined;
+      readonly reviewId?: string | undefined;
+    })
+  | (SapAgentActionBase & {
+      readonly kind: "sap_pr_state_changed";
+      readonly prId: string;
+      readonly prNumber?: number | undefined;
+      readonly state: "merged" | "needs_attention" | "closed";
+      readonly title?: string | undefined;
+      readonly transport?: string | undefined;
+      readonly reason?: string | undefined;
+    })
+  | (SapAgentActionBase & {
+      readonly kind: "sap_pr_checks_failed";
+      readonly prId: string;
+      readonly prNumber?: number | undefined;
+      readonly failedChecks: readonly {
+        readonly name: string;
+        readonly summary?: string | undefined;
+      }[];
+    })
+  | (SapAgentActionBase & {
       readonly kind: "custom";
       readonly title?: string | undefined;
       readonly markdown: string;
@@ -322,7 +355,7 @@ export interface SapUiModelContext {
 
 export const WORKTREE_COLLISION_DEDUP_WINDOW_MS = 60_000;
 
-function envTag(env: SapLandscapeEnv | undefined): string {
+function envTag(env: SapLandscapeEnv | "PRD" | undefined): string {
   return env ? `[${env}] ` : "";
 }
 
@@ -413,7 +446,7 @@ function formatCollisionLine(collision: Collision): string {
 
 export function formatWorktreeCollisionMessage(
   collisions: readonly Collision[],
-  environment?: SapLandscapeEnv | undefined,
+  environment?: SapLandscapeEnv | "PRD" | undefined,
 ): string {
   if (collisions.length === 0) return "";
   const header = `${envTag(environment)}Обнаружено пересечение с другой веткой (${collisions.length}). Проверь пересекающиеся объекты перед продолжением правок:`;
@@ -431,7 +464,7 @@ export function formatAtcFindingsChatMessage(input: {
   readonly packageName?: string | undefined;
   readonly variant?: string | undefined;
   readonly findings: readonly SapAtcFindingSummary[];
-  readonly environment?: SapLandscapeEnv | undefined;
+  readonly environment?: SapLandscapeEnv | "PRD" | undefined;
 }): string {
   const trkorr = normalizeSapTransportCode(input.trkorr);
   const pkg = input.packageName?.trim().toUpperCase() ?? "";
@@ -597,6 +630,56 @@ export function formatSapAgentActionMessage(event: SapAgentActionEvent): string 
       }
       return "";
     }
+    case "sap_pr_review_submitted": {
+      const ref =
+        event.prNumber !== undefined
+          ? `[PR#${event.prNumber}](sap://pr/${event.prNumber})`
+          : `SAP PR (${event.prId})`;
+      const verdictText =
+        event.verdict === "approve"
+          ? "одобрено"
+          : event.verdict === "request-changes"
+            ? "запрошены правки"
+            : "оставлен комментарий";
+      const lines: string[] = [`Ревью ${ref}: ${verdictText}.`];
+      if (event.body?.trim()) {
+        lines.push(event.body.trim());
+      }
+      if (event.inlineComments && event.inlineComments.length > 0) {
+        for (const item of event.inlineComments) {
+          lines.push(`- ${item.path}:${item.line}: ${item.body.trim()}`);
+        }
+      }
+      return lines.join("\n");
+    }
+    case "sap_pr_state_changed": {
+      const ref =
+        event.prNumber !== undefined
+          ? `[PR#${event.prNumber}](sap://pr/${event.prNumber})`
+          : `SAP PR (${event.prId})`;
+      const titleSuffix = event.title?.trim() ? ` «${event.title.trim()}»` : "";
+      if (event.state === "merged") {
+        const trSuffix = event.transport?.trim() ? ` (транспорт ${event.transport.trim()})` : "";
+        return `SAP ${ref}${titleSuffix} опубликован в SAP${trSuffix}.`;
+      }
+      if (event.state === "needs_attention") {
+        const reasonSuffix = event.reason?.trim() ? `: ${event.reason.trim()}` : "";
+        return `SAP ${ref}${titleSuffix} требует внимания${reasonSuffix}.`;
+      }
+      const reasonSuffix = event.reason?.trim() ? `: ${event.reason.trim()}` : "";
+      return `SAP ${ref}${titleSuffix} закрыт без публикации${reasonSuffix}.`;
+    }
+    case "sap_pr_checks_failed": {
+      if (event.failedChecks.length === 0) return "";
+      const ref =
+        event.prNumber !== undefined
+          ? `[PR#${event.prNumber}](sap://pr/${event.prNumber})`
+          : `SAP PR (${event.prId})`;
+      const items = event.failedChecks
+        .map((item) => (item.summary?.trim() ? `${item.name} (${item.summary.trim()})` : item.name))
+        .join(", ");
+      return `Не пройдены обязательные проверки ${ref}: ${items}.`;
+    }
     case "custom":
       return event.markdown.trim();
   }
@@ -618,7 +701,11 @@ export function isErrorOrActionEvent(event: SapAgentActionEvent): boolean {
     case "unit_fix":
     case "atc_fix":
     case "bug_report_decision":
+    case "sap_pr_review_submitted":
+    case "sap_pr_checks_failed":
       return true;
+    case "sap_pr_state_changed":
+      return event.state === "needs_attention" || event.explicit === true;
     case "reconcile_report":
       return event.explicit === true || event.summary?.status !== "match";
     case "transport_bound":
@@ -681,6 +768,15 @@ export function deriveSapAgentActionEventKey(
       return `atc_fix:${objectTypeCode(event.objectType)}:${event.objectName.trim().toUpperCase()}:${suffix}`;
     case "bug_report_decision":
       return `bug_report_decision:${event.reportId}:${event.status}:${event.issueIid ?? ""}`;
+    case "sap_pr_review_submitted":
+      return `sap_pr_review_submitted:${event.prId}:${event.reviewId ?? event.verdict}:${suffix}`;
+    case "sap_pr_state_changed":
+      return `sap_pr_state_changed:${event.prId}:${event.state}:${suffix}`;
+    case "sap_pr_checks_failed":
+      return `sap_pr_checks_failed:${event.prId}:${event.failedChecks
+        .map((item) => item.name)
+        .sort()
+        .join(",")}:${suffix}`;
     case "custom":
       return `custom:${suffix}`;
   }

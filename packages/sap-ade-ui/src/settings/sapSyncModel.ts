@@ -66,6 +66,7 @@ export type SapSettingFieldKey =
   | "concurrentEditMode"
   | "diffAndSe16"
   | "collapsePublicationSteps"
+  | "prWritingStyle"
   | "agentMcp"
   | "timeoutSeconds";
 
@@ -346,6 +347,16 @@ export function computeSapMixedFields(
       displayValue: `${env.snapshot.timeoutSeconds} с`,
       canonicalKey: String(env.snapshot.timeoutSeconds),
     })),
+    buildFieldState("prWritingStyle", "Инструкции для текстов SAP PR", environments, (env) => {
+      const style = env.snapshot.prWritingStyle;
+      const mode = style?.mode === "custom" ? "custom" : "inherit";
+      const text = (style?.customInstructions ?? "").trim();
+      return {
+        displayValue:
+          mode === "custom" ? `Свои (${Array.from(text).length} симв.)` : "Наследовать общие",
+        canonicalKey: `${mode}:${text}`,
+      };
+    }),
   ];
 
   const result: Partial<Record<SapSettingFieldKey, SapMixedFieldState>> = {};

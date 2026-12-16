@@ -57,11 +57,11 @@ describe("SapEnvSwitcher", () => {
     });
     expect(se16Prod).toEqual({
       env: "PRD",
-      label: "PROD",
+      label: "PRD",
       available: false,
       configured: true,
       capabilityAllowed: false,
-      disabledReason: "SE16 в PROD отключён в настройках ландшафта.",
+      disabledReason: "SE16 в PRD отключён в настройках ландшафта.",
     });
 
     const st22Prod = evaluateSapEnvAvailability({
@@ -70,7 +70,7 @@ describe("SapEnvSwitcher", () => {
       capability: "st22Dumps",
     });
     expect(st22Prod.available).toBe(true);
-    expect(st22Prod.label).toBe("PROD");
+    expect(st22Prod.label).toBe("PRD");
 
     const unconfiguredTest = evaluateSapEnvAvailability({
       env: "TEST",
@@ -92,11 +92,11 @@ describe("SapEnvSwitcher", () => {
     );
     expect(html).toContain(">DEV<");
     expect(html).toContain(">TEST<");
-    expect(html).toContain(">PROD<");
+    expect(html).toContain(">PRD<");
     expect(html).toContain('data-env-option="TEST"');
     expect(html).toContain('data-active="true"');
     expect(html).toContain('data-env-option="PRD" data-locked="true" disabled=""');
-    expect(html).toContain("SE16 в PROD отключён в настройках ландшафта.");
+    expect(html).toContain("SE16 в PRD отключён в настройках ландшафта.");
     const visibleText = html.replace(/<[^>]+>/g, " ");
     expect(html).not.toContain("QAS");
     expect(visibleText).not.toContain("100");
@@ -118,7 +118,7 @@ describe("SapEnvSwitcher", () => {
     expect(html).toContain("база:");
     expect(html).toContain(">Git<");
     expect(html).toContain(">TEST<");
-    expect(html).toContain(">PROD<");
+    expect(html).toContain(">PRD<");
     expect(html).not.toContain(">DEV<");
     expect(html).toContain('data-env-option="PRD" data-locked="true" disabled=""');
   });

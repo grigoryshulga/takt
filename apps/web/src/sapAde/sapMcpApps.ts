@@ -20,6 +20,7 @@ export type SapMcpAppKind =
   | "transport-status"
   | "publish-batch"
   | "atc-report"
+  | "sap-pr-card"
   | "generic";
 
 export interface SapMcpAppMetadata {
@@ -55,7 +56,21 @@ const SAP_MCP_APP_CATALOG: Readonly<
     title: "SAP ATC Report",
     kind: "atc-report",
   },
+  "ui://sap-ade/sap-pr-card": {
+    title: "SAP Pull Request",
+    kind: "sap-pr-card",
+  },
 });
+
+export const SAP_PR_CARD_RESOURCE_URI = "ui://sap-ade/sap-pr-card" as const;
+
+export function isSapPrCardMcpApp(
+  app: Pick<McpAppReference, "resourceUri"> | null | undefined,
+): boolean {
+  if (typeof app?.resourceUri !== "string") return false;
+  const normalized = app.resourceUri.split(/[?#]/, 1)[0] ?? app.resourceUri;
+  return normalized === SAP_PR_CARD_RESOURCE_URI;
+}
 
 export const SAP_APP_ONLY_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "sap_ui_dataset_page",

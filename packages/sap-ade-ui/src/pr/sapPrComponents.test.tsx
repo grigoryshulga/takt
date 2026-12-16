@@ -1,0 +1,384 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vite-plus/test";
+import type { SapBackgroundJob, SapPullRequest } from "../core/sapRpcTypes";
+import {
+  DEFAULT_SAP_UI_PREFERENCES,
+  DEFAULT_SAP_WORKFLOW_SETTINGS,
+  useSapStore,
+} from "../core/sapStore";
+import { SapWorkflowSettingsSections } from "../settings/SapWorkflowSettingsSections";
+import { SapPrChatAnchorCard } from "./SapPrChatAnchorCard";
+import { SapPrCommitsTab } from "./SapPrCommitsTab";
+import { SapPrMergeStatusBanner } from "./SapPrMergeStatusBanner";
+import { SapPrHeaderProgressBadge, SapPrRowProgressPill } from "./SapPrProgressPills";
+
+const RAW_TAILWIND_COLORS = /\b(?:emerald|amber|rose|green|red|yellow)-\d{2,3}\b/;
+const THICK_LEFT_BORDER = /\bborder-l-[234]\b/;
+
+function makePr(overrides: Partial<SapPullRequest> = {}): SapPullRequest {
+  return {
+    id: "pr-id-2",
+    number: 2,
+    repository: "sap-pr/dev-main",
+    workspaceId: "ws-1",
+    profileId: "dev-main",
+    baseEnv: "DEV",
+    title: "Добавить проверку sy-subrc и fallback в комплектации",
+    state: "open",
+    resolvedTransport: "DEVK904812",
+    additions: 42,
+    deletions: 8,
+    createdAt: "2026-12-16T08:10:00.000Z",
+    updatedAt: "2026-12-16T08:24:00.000Z",
+    commits: [
+      {
+        oid: "4c91e0b111111111111111111111111111111111",
+        seq: 1,
+        title: "Уточнить WHERE-фильтр по ключу склада lgnum",
+        author: { kind: "agent", name: "Агент" },
+        timestamp: "2026-12-16T08:08:00.000Z",
+        additions: 26,
+        deletions: 6,
+        changedFiles: 2,
+        touchedObjects: [
+          { objectType: "CLAS", objectName: "ZCL_WM_PICKING_ORDER" },
+          { objectType: "TABL", objectName: "ZT_WM_PICK" },
+        ],
+      },
+      {
+        oid: "8f3a1c2222222222222222222222222222222222",
+        seq: 2,
+        title: "Добавить fallback при отсутствии записи в zt_wm_pick",
+        body: "Учтены замечания ревью по проверке sy-subrc.",
+        author: { kind: "agent", name: "Агент" },
+        timestamp: "2026-12-16T08:21:00.000Z",
+        additions: 16,
+        deletions: 2,
+        changedFiles: 1,
+        touchedObjects: [{ objectType: "CLAS", objectName: "ZCL_WM_PICKING_ORDER" }],
+      },
+    ],
+    stack: {
+      base: "DEV",
+      layers: [
+        { prId: "pr-id-1", prNumber: 1, title: "Таблица и домен", state: "open", depth: 1 },
+        {
+          prId: "pr-id-2",
+          prNumber: 2,
+          title: "Проверка sy-subrc",
+          state: "open",
+          depth: 2,
+          isCurrent: true,
+        },
+      ],
+      membership: {
+        prId: "pr-id-2",
+        rootPrId: "pr-id-1",
+        depth: 2,
+        totalInChain: 2,
+        parentPrId: "pr-id-1",
+        parentPrNumber: 1,
+        parentState: "open",
+        blockedByParent: true,
+      },
+    },
+    ...overrides,
+  };
+}
+
+function makeJob(overrides: Partial<SapBackgroundJob> = {}): SapBackgroundJob {
+  return {
+    id: "job-merge-2",
+    kind: "pr_merge",
+    workspaceId: "ws-1",
+    profileId: "dev-main",
+    prId: "pr-id-2",
+    prNumber: 2,
+    commitOid: "8f3a1c2222222222222222222222222222222222",
+    state: "running",
+    phase: "executing",
+    label: "Запись в SAP, шаг 2 из 5",
+    completedSteps: 2,
+    totalSteps: 5,
+    pct: 40,
+    startedAt: "2026-12-16T08:23:00.000Z",
+    updatedAt: "2026-12-16T08:24:00.000Z",
+    ...overrides,
+  };
+}
+
+describe("SAP PR flat UI components", () => {
+  it("SapPrChatAnchorCard: renders all states with 0 ABAP objects, 0 mandants, timestamp in header, and uniform 1px border", () => {
+    const openHtml = renderToStaticMarkup(
+      <SapPrChatAnchorCard onOpenPr={() => {}} pr={makePr()} />,
+    );
+    const mergingHtml = renderToStaticMarkup(
+      <SapPrChatAnchorCard
+        activeJob={makeJob()}
+        onOpenPr={() => {}}
+        pr={makePr({ state: "merging" })}
+      />,
+    );
+    const reconcilingHtml = renderToStaticMarkup(
+      <SapPrChatAnchorCard pr={makePr({ state: "reconciling" })} />,
+    );
+    const mergedHtml = renderToStaticMarkup(
+      <SapPrChatAnchorCard pr={makePr({ state: "merged" })} unlockedChildNumbers={[3]} />,
+    );
+    const attentionHtml = renderToStaticMarkup(
+      <SapPrChatAnchorCard
+        pr={makePr({
+          state: "needs_attention",
+          reconcileReport: {
+            checkedAt: "2026-12-16T08:28:00.000Z",
+            recordedSteps: [{}, {}, {}],
+            remainingSteps: [{}, {}],
+            conflictReason: "ошибка активации ABAP",
+          },
+        })}
+      />,
+    );
+    const closedHtml = renderToStaticMarkup(
+      <SapPrChatAnchorCard pr={makePr({ state: "closed" })} />,
+    );
+
+    expect(openHtml).toContain("PR#2");
+    expect(openHtml).toContain("2/2");
+    expect(openHtml).toContain("2 коммита");
+    expect(openHtml).toContain("зависит от PR#1");
+    expect(openHtml).toContain("Открыть PR");
+    expect(openHtml).toContain('data-slot="sap-pr-card-timestamp"');
+    expect(openHtml).toContain(">DEV<");
+
+    expect(mergingHtml).toContain("Публикация 2/5");
+    expect(mergingHtml).toContain("DEVK904812");
+    expect(mergingHtml).toContain("Можно безопасно переключать треды");
+    expect(mergingHtml).toContain("40%");
+
+    expect(reconcilingHtml).toContain("Сверка с SAP…");
+    expect(reconcilingHtml).toContain("Проверяем фактическое состояние объектов и CTS");
+
+    expect(mergedHtml).toContain("Опубликовано");
+    expect(mergedHtml).toContain("DEVK904812");
+    expect(mergedHtml).toContain("разблокирован PR#3");
+
+    expect(attentionHtml).toContain("Требует внимания");
+    expect(attentionHtml).toContain("Записано 3 из 5, ошибка активации ABAP");
+
+    expect(closedHtml).toContain("Закрыт");
+
+    const allHtml = `${openHtml}${mergingHtml}${reconcilingHtml}${mergedHtml}${attentionHtml}${closedHtml}`;
+    expect(allHtml).not.toContain("ZCL_WM_PICKING_ORDER");
+    expect(allHtml).not.toContain("ZT_WM_PICK");
+    expect(allHtml).not.toContain("CLAS");
+    expect(allHtml).not.toContain("TABL");
+    expect(allHtml).not.toContain("QAS");
+    expect(allHtml).not.toContain("/100");
+    expect(allHtml).not.toMatch(RAW_TAILWIND_COLORS);
+    expect(allHtml).not.toMatch(THICK_LEFT_BORDER);
+  });
+
+  it("SapPrMergeStatusBanner: renders merging, reconciling, resuming, zero-mutation retry, needs_attention, merged, stack, and checks banners", () => {
+    const mergingHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner activeJob={makeJob()} pr={makePr({ state: "merging" })} />,
+    );
+    const resumingHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        activeJob={makeJob({
+          phase: "resuming",
+          completedSteps: 3,
+          resumeAttempt: 2,
+          maxResumeAttempts: 3,
+        })}
+        pr={makePr({ state: "merging" })}
+      />,
+    );
+    const reconcilingHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner pr={makePr({ state: "reconciling" })} />,
+    );
+    const zeroMutationHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onMerge={() => {}}
+        pr={makePr({
+          state: "open",
+          mergeJob: {
+            jobId: "j1",
+            state: "failed",
+            completedSteps: 0,
+            totalSteps: 5,
+            resumeAttempt: 3,
+            maxResumeAttempts: 3,
+          },
+          reconcileReport: {
+            checkedAt: "2026-12-16T08:25:00.000Z",
+            recordedSteps: [],
+            outcome: "zero_mutations",
+          },
+        })}
+      />,
+    );
+    const attentionHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onAcceptSapState={() => {}}
+        onFixWithAgent={() => {}}
+        onResumeMerge={() => {}}
+        pr={makePr({
+          state: "needs_attention",
+          reconcileReport: {
+            checkedAt: "2026-12-16T08:28:00.000Z",
+            recordedSteps: [{ label: "Шаг 1" }, { label: "Шаг 2" }, { label: "Шаг 3" }],
+            remainingSteps: [{ label: "Шаг 4" }, { label: "Шаг 5" }],
+            conflictReason: "ошибка активации ABAP",
+          },
+        })}
+      />,
+    );
+    const mergedHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        childPrNumbers={[3]}
+        onOpenTransport={() => {}}
+        pr={makePr({ state: "merged" })}
+      />,
+    );
+    const parentClosedHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onDetachDependency={() => {}}
+        onRebindDependency={() => {}}
+        pr={makePr({
+          state: "open",
+          stack: {
+            base: "DEV",
+            layers: [],
+            membership: {
+              prId: "pr-id-2",
+              rootPrId: "pr-id-1",
+              depth: 2,
+              totalInChain: 2,
+              parentPrNumber: 1,
+              parentState: "closed",
+              blockedByParent: true,
+            },
+          },
+        })}
+      />,
+    );
+    const checksFailedHtml = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onRecheck={() => {}}
+        pr={makePr({
+          state: "open",
+          checks: [
+            { kind: "preflight", status: "success" },
+            { kind: "atc", status: "failure", summary: "2 ошибки" },
+          ],
+        })}
+      />,
+    );
+
+    expect(mergingHtml).toContain("Можно безопасно переключать треды и закрывать вкладку");
+    expect(resumingHtml).toContain("Продолжаем публикацию (3/5 · попытка 2/3)");
+    expect(reconcilingHtml).toContain("Сверка с SAP и CTS…");
+    expect(zeroMutationHtml).toContain("SAP недоступен (попытки 3/3)");
+    expect(zeroMutationHtml).toContain("Опубликовать в SAP");
+    expect(attentionHtml).toContain("Записано: 3 · Осталось: 2");
+    expect(attentionHtml).toContain("Долить оставшиеся (2)");
+    expect(attentionHtml).toContain("Исправить с агентом");
+    expect(attentionHtml).toContain("Принять состояние SAP");
+    expect(mergedHtml).toContain("Опубликовано в DEV");
+    expect(mergedHtml).toContain("DEVK904812");
+    expect(mergedHtml).toContain("Разблокирован дочерний PR #3");
+    expect(parentClosedHtml).toContain("Родительский PR #1 закрыт без публикации");
+    expect(parentClosedHtml).toContain("Отвязать зависимость");
+    expect(checksFailedHtml).toContain("Не пройдена 1 из 2: ATC Gate (2 ошибки)");
+    expect(checksFailedHtml).toContain("Перепроверить");
+
+    const allHtml = `${mergingHtml}${resumingHtml}${reconcilingHtml}${zeroMutationHtml}${attentionHtml}${mergedHtml}${parentClosedHtml}${checksFailedHtml}`;
+    expect(allHtml).not.toMatch(RAW_TAILWIND_COLORS);
+    expect(allHtml).not.toMatch(THICK_LEFT_BORDER);
+  });
+
+  it("SapPrCommitsTab: renders chronological commits with 7-char OID, diff tokens, and ABAP objects", () => {
+    const html = renderToStaticMarkup(
+      <SapPrCommitsTab commits={makePr().commits} onSelectCommitDiff={() => {}} />,
+    );
+    expect(html).toContain("8f3a1c2");
+    expect(html).toContain("4c91e0b");
+    expect(html).toContain("ZCL_WM_PICKING_ORDER");
+    expect(html).toContain("ZT_WM_PICK");
+    expect(html).toContain("--color-diff-addition-foreground");
+    expect(html).toContain("--color-diff-deletion-foreground");
+    expect(html).toContain("Diff коммита");
+    expect(html).not.toMatch(RAW_TAILWIND_COLORS);
+    expect(html).not.toMatch(THICK_LEFT_BORDER);
+
+    const emptyHtml = renderToStaticMarkup(<SapPrCommitsTab commits={[]} />);
+    expect(emptyHtml).toContain("Коммитов пока нет");
+  });
+
+  it("SapPrProgressPills: reads live PR/job from useSapStore and never leaks ABAP objects or mandants", () => {
+    const pr = makePr({ state: "merging" });
+    const job = makeJob();
+    useSapStore.getState().hydratePrs([pr]);
+    useSapStore.getState().hydrateJobs([job]);
+
+    const rowHtml = renderToStaticMarkup(<SapPrRowProgressPill job={job} pr={pr} />);
+    const headerHtml = renderToStaticMarkup(
+      <SapPrHeaderProgressBadge job={job} onActionClick={() => {}} pr={pr} />,
+    );
+
+    expect(rowHtml).toContain("Публикация 2/5");
+    expect(rowHtml).toContain("2/2");
+    expect(headerHtml).toContain("2/5");
+    expect(headerHtml).toContain("2/2");
+
+    const combined = `${rowHtml}${headerHtml}`;
+    expect(combined).not.toContain("ZCL_WM_PICKING_ORDER");
+    expect(combined).not.toContain("ZT_WM_PICK");
+    expect(combined).not.toContain("/100");
+    expect(combined).not.toMatch(RAW_TAILWIND_COLORS);
+  });
+
+  it("SapWorkflowSettingsSections: renders sapPrWritingStyle section in inherit and custom modes", () => {
+    const inheritHtml = renderToStaticMarkup(
+      <SapWorkflowSettingsSections
+        atcVariants={[]}
+        disabled={false}
+        effectivePrWritingStyle={{
+          mode: "inherit",
+          source: "inherited",
+          instructions: "Пиши кратко на русском.",
+          customInstructions: "",
+        }}
+        onUiChange={() => {}}
+        onWorkflowChange={() => {}}
+        prWritingStyle={{ mode: "inherit", customInstructions: "" }}
+        ui={DEFAULT_SAP_UI_PREFERENCES}
+        workflow={DEFAULT_SAP_WORKFLOW_SETTINGS}
+      />,
+    );
+    expect(inheritHtml).toContain("Инструкции для текстов SAP PR");
+    expect(inheritHtml).toContain("Наследовать общие");
+    expect(inheritHtml).toContain("Свои для SAP PR");
+    expect(inheritHtml).toContain("Пиши кратко на русском.");
+    expect(inheritHtml).toContain("Settings Sync (без секретов)");
+
+    const customHtml = renderToStaticMarkup(
+      <SapWorkflowSettingsSections
+        atcVariants={[]}
+        disabled={false}
+        onSavePrWritingStyle={() => {}}
+        onUiChange={() => {}}
+        onWorkflowChange={() => {}}
+        prWritingStyle={{
+          mode: "custom",
+          customInstructions: "Всегда указывай результаты ABAP Unit.",
+        }}
+        ui={DEFAULT_SAP_UI_PREFERENCES}
+        workflow={DEFAULT_SAP_WORKFLOW_SETTINGS}
+      />,
+    );
+    expect(customHtml).toContain("37 / 4000");
+    expect(customHtml).toContain("Сохранить");
+    expect(customHtml).toContain("Сбросить");
+  });
+});

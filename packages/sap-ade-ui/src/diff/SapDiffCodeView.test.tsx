@@ -1513,7 +1513,7 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
     expect(visibleText).toContain("база:");
     expect(visibleText).toContain("Git");
     expect(visibleText).toContain("TEST");
-    expect(visibleText).toContain("PROD");
+    expect(visibleText).toContain("PRD");
     expect(html).toContain('data-env-option="PRD" data-locked="true" disabled=""');
     expect(visibleText).not.toContain("110");
     expect(visibleText).not.toContain("220");
@@ -1521,7 +1521,7 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
     expect(html).not.toContain("QAS");
 
     expect(formatSapLandscapeError({ code: "LANDSCAPE_CAPABILITY_DENIED" }, "PRD")).toContain(
-      "Операция в контуре PROD отключена",
+      "Операция в контуре PRD отключена",
     );
     expect(formatSapLandscapeError({ code: "LANDSCAPE_ENV_NOT_CONFIGURED" }, "TEST")).toContain(
       "Контур TEST не настроен",

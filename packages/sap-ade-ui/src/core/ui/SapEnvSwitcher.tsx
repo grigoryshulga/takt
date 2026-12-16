@@ -41,7 +41,7 @@ export type SapLandscapeEnvironmentsMap = Readonly<
 
 export interface SapEnvOptionAvailability {
   readonly env: SapEnvironment;
-  readonly label: "DEV" | "TEST" | "PROD";
+  readonly label: "DEV" | "TEST" | "PRD";
   readonly available: boolean;
   readonly configured: boolean;
   readonly capabilityAllowed: boolean;

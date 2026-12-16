@@ -356,10 +356,17 @@ function handleWsFrame(entry: EnvironmentBindingsEntry, rawData: unknown): void 
   if (parsed.type === "ping") return;
   if (parsed.type === "ready") {
     entry.reconnectAttempt = 0;
-    if (entry.wsConnectedOnce && entry.summaryListeners.size > 0) {
+    const reconnected = entry.wsConnectedOnce;
+    if (reconnected && entry.summaryListeners.size > 0) {
       scheduleSummaryRefresh(entry);
     }
     entry.wsConnectedOnce = true;
+    const readyEvent: SapRawWsEvent = {
+      topic: "sap.ws.ready",
+      payload: { reconnected, canOperate: parsed.canOperate === true },
+      ...(typeof parsed.timestamp === "number" ? { timestamp: parsed.timestamp } : {}),
+    };
+    for (const listener of entry.eventListeners) listener(readyEvent);
     return;
   }
   if (parsed.type !== "event" || typeof parsed.topic !== "string") return;
