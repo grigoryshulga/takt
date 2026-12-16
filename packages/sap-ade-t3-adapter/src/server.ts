@@ -86,7 +86,11 @@ import {
   isSapAdeHumanOnlyRpc,
   type SapAdeRpcPolicyResolver,
 } from "./rpcPolicy.ts";
-import { createSapPrBridge, registerActiveSapPrBridge } from "./prBridge.ts";
+import {
+  createSapPrBridge,
+  createSapPrWorkspaceProfileResolver,
+  registerActiveSapPrBridge,
+} from "./prBridge.ts";
 import {
   DEFAULT_SAP_PR_WRITING_STYLE,
   normalizeSapPrWritingStyle,
@@ -1614,6 +1618,13 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
   const prBridge = createSapPrBridge({
     goHost,
     subscribeTopic,
+    resolveProfilesForWorkspace: createSapPrWorkspaceProfileResolver({
+      goHost,
+      projectSettings,
+      workspace,
+      host,
+      subscribeTopic,
+    }),
   });
   yield* Effect.acquireRelease(
     Effect.sync(() => {

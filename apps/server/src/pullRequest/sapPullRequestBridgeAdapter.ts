@@ -606,7 +606,10 @@ export function createSapPullRequestBridgeAdapter(
   deps: SapPullRequestBridgeAdapterDeps,
 ): SapPullRequestBridge {
   const isMcp = deps.isMcpInvocation ?? isCurrentFiberMcpInvocation;
-  const resolveProfiles = deps.resolveProfilesForWorkspace ?? resolveDefaultProfilesForWorkspace;
+  const resolveProfiles =
+    deps.resolveProfilesForWorkspace ??
+    deps.prBridge.resolveProfilesForWorkspace ??
+    resolveDefaultProfilesForWorkspace;
   const getViewerLogin = deps.getViewerLogin ?? resolveDefaultViewerLogin;
   const getAuthStatus = deps.getAuthStatus ?? resolveDefaultAuthStatus;
 

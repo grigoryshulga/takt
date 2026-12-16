@@ -873,3 +873,86 @@ it.effect(
       unsub();
     }),
 );
+
+it.effect(
+  "invalidates cached PullRequestService.list entries when sap.pr.changed reports a newly created SAP PR",
+  () =>
+    Effect.gen(function* () {
+      const projectA = makeProjectShell({
+        id: "proj-list-a",
+        title: "SAP List A",
+        workspaceRoot: "/work/sap-list-a",
+      });
+      const projectB = makeProjectShell({
+        id: "proj-list-b",
+        title: "SAP List B",
+        workspaceRoot: "/work/sap-list-b",
+      });
+
+      const prA = makeSapPr({
+        id: "pr-a-1",
+        number: 1,
+        profileId: "prof-a",
+        title: "Existing PR A",
+      });
+      const prB = makeSapPr({
+        id: "pr-b-1",
+        number: 1,
+        profileId: "prof-b",
+        title: "Fresh PR B",
+      });
+
+      const stub = createStubSapBridge({
+        prs: [prA],
+        profilesByProject: {
+          "proj-list-a": ["prof-a"],
+          "proj-list-b": ["prof-b"],
+        },
+      });
+      registerActiveSapPullRequestBridge(stub.bridge);
+
+      yield* Effect.gen(function* () {
+        const service = yield* PullRequestService.PullRequestService;
+
+        // Prime PullRequestService.listCache with only PR A.
+        const before = yield* service.list({ state: "open" });
+        expect(before.entries.map((entry) => entry.repository)).toEqual(["sap-pr/prof-a"]);
+
+        // Subscribe to refresh events, then create PR B and emit sap.pr.changed.
+        const refreshReceived = yield* Deferred.make<PullRequestRefreshEvent>();
+        const refreshFiber = yield* service.subscribeRefreshEvents.pipe(
+          Stream.runHead,
+          Effect.flatMap((event) =>
+            Option.isSome(event) ? Deferred.succeed(refreshReceived, event.value) : Effect.void,
+          ),
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+
+        stub.setPrs([prA, prB]);
+        stub.emit({
+          type: "sap.pr.changed",
+          repository: "sap-pr/prof-b",
+          profileId: "prof-b",
+          prId: "pr-b-1",
+          prNumber: 1,
+          state: "open",
+          pr: prB,
+        });
+
+        yield* Deferred.await(refreshReceived);
+        yield* Fiber.await(refreshFiber);
+
+        // Immediately re-listing within LIST_CACHE_TTL must return PR B (listingsEpoch bumped).
+        const after = yield* service.list({ state: "open" });
+        expect(after.entries.map((entry) => entry.repository).toSorted()).toEqual([
+          "sap-pr/prof-a",
+          "sap-pr/prof-b",
+        ]);
+      }).pipe(
+        Effect.provide(
+          makePullRequestTestLayer([projectA, projectB], [makeSapPullRequestProvider()]),
+        ),
+      );
+    }).pipe(Effect.ensuring(cleanupGlobals)),
+);

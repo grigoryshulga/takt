@@ -42,7 +42,16 @@ import type {
   SapPrUpdateResult,
 } from "@sap-ade/core/ports";
 
+import * as Effect from "effect/Effect";
+
 import type { SapAdeGoHostClient } from "./goHostClient.ts";
+import type { SapAdeHostServicesShape } from "./hostServices.ts";
+import {
+  canonicalWorkspacePath,
+  workspaceIdForPath,
+  type SapAdeWorkspacePort,
+} from "./ports/workspaceT3.ts";
+import type { SapAdeProjectSettingsStore } from "./projectSettings.ts";
 import type { SapAdePushTopic, SapAdeRpcErrorCode } from "./protocol.ts";
 import { isAgentCallerSurface } from "./rpcPolicy.ts";
 
@@ -78,6 +87,20 @@ export interface SapPrBridgeCallOptions {
   readonly signal?: AbortSignal | undefined;
 }
 
+export interface SapPrWorkspaceProfileRef {
+  readonly profileId: string;
+}
+
+export interface SapPrWorkspaceProfileResolverDeps {
+  readonly goHost: Pick<SapAdeGoHostClient, "rpcCall">;
+  readonly projectSettings: SapAdeProjectSettingsStore;
+  readonly workspace: SapAdeWorkspacePort;
+  readonly host: SapAdeHostServicesShape;
+  readonly subscribeTopic?:
+    | ((listener: (topic: SapAdePushTopic, payload: Record<string, unknown>) => void) => () => void)
+    | undefined;
+}
+
 export interface SapPrBridgeDeps {
   readonly goHost: Pick<SapAdeGoHostClient, "rpcCall">;
   readonly subscribeTopic: (
@@ -85,6 +108,12 @@ export interface SapPrBridgeDeps {
   ) => () => void;
   readonly defaultCaller?: RpcCaller | undefined;
   readonly isAgentCaller?: (() => boolean) | undefined;
+  readonly resolveProfilesForWorkspace?:
+    | ((input: {
+        readonly projectId?: string | undefined;
+        readonly workspaceRoot: string;
+      }) => Promise<ReadonlyArray<SapPrWorkspaceProfileRef>>)
+    | undefined;
 }
 
 export class SapPrBridgeError extends Error {
@@ -160,9 +189,195 @@ export interface SapPrBridge {
     options?: SapPrBridgeCallOptions,
   ): Promise<SapPrAcceptSapStateResult>;
   subscribePrEvents(listener: (event: SapPrBridgeEvent) => void): () => void;
+  readonly resolveProfilesForWorkspace?:
+    | ((input: {
+        readonly projectId?: string | undefined;
+        readonly workspaceRoot: string;
+      }) => Promise<ReadonlyArray<SapPrWorkspaceProfileRef>>)
+    | undefined;
 }
 
 const DEFAULT_PANEL_CALLER: RpcCaller = { surface: "panel", contributionId: "sap" };
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const trimmedString = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
+
+const extractActiveProfileIds = (data: unknown): Map<string, string> | null => {
+  if (!isPlainRecord(data)) return null;
+  const rawProfiles = data.profiles;
+  const ids = new Map<string, string>();
+  if (Array.isArray(rawProfiles)) {
+    for (const item of rawProfiles) {
+      if (!isPlainRecord(item)) continue;
+      const id = trimmedString(item.id) || trimmedString(item.profileId);
+      if (id.length > 0) ids.set(id.toLowerCase(), id);
+    }
+    return ids;
+  }
+  if (isPlainRecord(rawProfiles)) {
+    for (const [key, item] of Object.entries(rawProfiles)) {
+      const id =
+        (isPlainRecord(item) ? trimmedString(item.id) || trimmedString(item.profileId) : "") ||
+        key.trim();
+      if (id.length > 0) ids.set(id.toLowerCase(), id);
+    }
+    return ids;
+  }
+  return null;
+};
+
+/**
+ * Resolves exact SAP profile IDs bound to a project without collapsing distinct profiles that
+ * share the same SAP system/client scope. Coalesces concurrent in-flight snapshot reads.
+ */
+export function createSapPrWorkspaceProfileResolver(
+  deps: SapPrWorkspaceProfileResolverDeps,
+): NonNullable<SapPrBridge["resolveProfilesForWorkspace"]> {
+  interface WorkspaceProfileSnapshot {
+    readonly activeProfileIds: ReadonlyMap<string, string> | null;
+    readonly workspaces: ReadonlyArray<{
+      readonly id: string;
+      readonly projectId?: string | undefined;
+      readonly path?: string | undefined;
+    }>;
+    readonly activeThreads: ReadonlyArray<{
+      readonly projectId: string;
+      readonly deletedAt: string | null;
+      readonly archivedAt: string | null;
+      readonly worktreePath: string | null;
+    }>;
+    readonly bindingsSummary: Readonly<Record<string, unknown>> | null;
+  }
+
+  let inFlightSnapshot: Promise<WorkspaceProfileSnapshot> | null = null;
+  deps.subscribeTopic?.((topic) => {
+    if (
+      topic === "sap.settings.changed" ||
+      topic === "sap.binding.changed" ||
+      topic === "sap.pr.changed"
+    ) {
+      inFlightSnapshot = null;
+    }
+  });
+
+  const readSnapshot = (): Promise<WorkspaceProfileSnapshot> => {
+    if (inFlightSnapshot !== null) return inFlightSnapshot;
+    const promise = Promise.all([
+      deps.goHost
+        .rpcCall("sap.settings", {}, DEFAULT_PANEL_CALLER)
+        .catch(() => ({ ok: false as const, code: "rpc_error" as const, error: "" })),
+      deps.workspace.listWorkspaces().catch(() => ({ workspaces: [], truncated: false })),
+      Effect.runPromise(
+        deps.host.listActiveThreads().pipe(Effect.catchCause(() => Effect.succeed([]))),
+      ),
+      deps.goHost
+        .rpcCall("sap.bindings.summary", {}, DEFAULT_PANEL_CALLER)
+        .catch(() => ({ ok: false as const, code: "rpc_error" as const, error: "" })),
+    ])
+      .then(([settingsRes, workspacesRes, activeThreads, summaryRes]): WorkspaceProfileSnapshot => {
+        const activeProfileIds = settingsRes.ok ? extractActiveProfileIds(settingsRes.data) : null;
+        const bindingsSummary =
+          summaryRes.ok && isPlainRecord(summaryRes.data) ? summaryRes.data : null;
+        return {
+          activeProfileIds,
+          workspaces: workspacesRes.workspaces,
+          activeThreads,
+          bindingsSummary,
+        };
+      })
+      .finally(() => {
+        if (inFlightSnapshot === promise) {
+          inFlightSnapshot = null;
+        }
+      });
+    inFlightSnapshot = promise;
+    return promise;
+  };
+
+  return async (input) => {
+    const snapshot = await readSnapshot();
+    const seen = new Set<string>();
+    const resolved: Array<SapPrWorkspaceProfileRef> = [];
+
+    const addProfileId = (rawProfileId: string | null | undefined) => {
+      const profileId = trimmedString(rawProfileId);
+      if (profileId.length === 0) return;
+      const normalized = profileId.toLowerCase();
+      let canonicalId = profileId;
+      if (snapshot.activeProfileIds !== null) {
+        const matched = snapshot.activeProfileIds.get(normalized);
+        if (matched === undefined) return;
+        canonicalId = matched;
+      }
+      if (seen.has(normalized)) return;
+      seen.add(normalized);
+      resolved.push({ profileId: canonicalId });
+    };
+
+    const projectConfig = deps.projectSettings.get({
+      projectId: input.projectId,
+      workspaceRoot: input.workspaceRoot,
+    });
+    if (projectConfig.defaultProfileId !== null) {
+      addProfileId(projectConfig.defaultProfileId);
+    }
+
+    if (snapshot.bindingsSummary !== null) {
+      const projectPaths = new Set<string>();
+      const projectWorkspaceIds = new Set<string>();
+      const trimmedRoot = trimmedString(input.workspaceRoot);
+      if (trimmedRoot.length > 0) {
+        const canonicalRoot = canonicalWorkspacePath(trimmedRoot);
+        projectPaths.add(canonicalRoot);
+        projectWorkspaceIds.add(workspaceIdForPath(canonicalRoot));
+      }
+      if (input.projectId !== undefined) {
+        for (const ws of snapshot.workspaces) {
+          if (ws.projectId !== input.projectId) continue;
+          if (ws.id.trim().length > 0) {
+            projectWorkspaceIds.add(ws.id);
+          }
+          const trimmedPath = trimmedString(ws.path);
+          if (trimmedPath.length > 0) {
+            const canonical = canonicalWorkspacePath(trimmedPath);
+            projectPaths.add(canonical);
+            projectWorkspaceIds.add(workspaceIdForPath(canonical));
+          }
+        }
+        for (const thread of snapshot.activeThreads) {
+          if (
+            thread.projectId !== input.projectId ||
+            thread.deletedAt !== null ||
+            thread.archivedAt !== null ||
+            thread.worktreePath === null
+          ) {
+            continue;
+          }
+          const trimmedWorktree = trimmedString(thread.worktreePath);
+          if (trimmedWorktree.length === 0) continue;
+          const canonical = canonicalWorkspacePath(trimmedWorktree);
+          projectPaths.add(canonical);
+          projectWorkspaceIds.add(workspaceIdForPath(canonical));
+        }
+      }
+
+      for (const [pathKey, rawEntry] of Object.entries(snapshot.bindingsSummary)) {
+        if (!isPlainRecord(rawEntry)) continue;
+        const wsId = trimmedString(rawEntry.workspaceId);
+        const trimmedKey = trimmedString(pathKey);
+        const matchesPath =
+          trimmedKey.length > 0 && projectPaths.has(canonicalWorkspacePath(trimmedKey));
+        const matchesWsId = wsId.length > 0 && projectWorkspaceIds.has(wsId);
+        if (!matchesPath && !matchesWsId) continue;
+        addProfileId(trimmedString(rawEntry.profileId));
+      }
+    }
+
+    return resolved;
+  };
+}
 
 const toSapPrBridgeEvent = (
   topic: SapAdePushTopic,
@@ -265,6 +480,10 @@ export function createSapPrBridge(deps: SapPrBridgeDeps): SapPrBridge {
       invoke<SapPrResumeMergeResult>("sap.pr.resumeMerge", params, options, true),
     acceptSapState: (params, options) =>
       invoke<SapPrAcceptSapStateResult>("sap.pr.acceptSapState", params, options, true),
+
+    ...(deps.resolveProfilesForWorkspace === undefined
+      ? {}
+      : { resolveProfilesForWorkspace: deps.resolveProfilesForWorkspace }),
 
     subscribePrEvents(listener: (event: SapPrBridgeEvent) => void): () => void {
       let active = true;

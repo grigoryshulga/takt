@@ -67,6 +67,14 @@ interface SapPublicationsHistoryOutput {
 const ABAP_OBJECT_LEAK_PATTERN =
   /\b(?:CLAS|PROG|TABL|STRU)\s+Z[A-Z0-9_]+|\bZCL_ORDER_SERVICE\b|\bZREP_ORDER_LIST\b/i;
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function prRowNamePattern(title: string, repository: string): RegExp {
+  return new RegExp(`(?=.*${escapeRegExp(title)})(?=.*${escapeRegExp(repository)})`, "s");
+}
+
 async function installBrowserErrorTrap(browser: Browser): Promise<void> {
   await browser.evaluate(() => {
     const win = globalThis as unknown as {
@@ -264,6 +272,16 @@ test(
     const { openSapPanel } = createSapUiHelpers(browser, screen);
 
     let profileId: string | undefined;
+    let workspaceId: string | undefined;
+    let panelCaller:
+      | {
+          readonly surface: "panel";
+          readonly contributionId: "sap";
+          readonly workspaceId: string;
+          readonly threadId: string;
+        }
+      | undefined;
+    const createdPrIds: Array<string> = [];
     let mcpClient: SapMcpClient | undefined;
     const collectedErrors: string[] = [];
     const collectedOpenedUrls: string[] = [];
@@ -281,6 +299,7 @@ test(
       await installBrowserErrorTrap(browser);
     };
 
+    let testFailed = false;
     try {
       const projectPath = await t3.project("sap-pr-v130-e2e", {
         "src/zcl_order_service.clas.abap": `${MOCK_CLASS_SOURCE.join("\n")}\n`,
@@ -306,8 +325,9 @@ test(
 
       const attached = await seedSapProfileAndAttachThread(sapRpc, sapMock, thread);
       profileId = attached.profileId;
-      const workspaceId = attached.workspaceId;
-      const panelCaller = {
+      const prRepository = `sap-pr/${profileId}`;
+      workspaceId = attached.workspaceId;
+      panelCaller = {
         surface: "panel",
         contributionId: "sap",
         workspaceId,
@@ -400,6 +420,7 @@ test(
       });
       expect(pr1Commit1.prNumber).toBeGreaterThan(0);
       expect(pr1Commit1.commit.oid.length).toBeGreaterThanOrEqual(7);
+      createdPrIds.push(pr1Commit1.prId);
 
       // Commit 2 on PR #1
       const pr1Commit2Source =
@@ -421,35 +442,43 @@ test(
 
       // Open /pull-requests and inspect PullRequestRow
       await navigateAndTrap("/pull-requests");
-      const pr1Row = screen.getByRole("button", /Обновить генерацию номера заказа/).first();
+      const pr1Row = screen
+        .getByRole("button", prRowNamePattern("Обновить генерацию номера заказа", prRepository))
+        .first();
       await expect(pr1Row).toBeVisible({ timeout: 45_000 });
 
       const readPrRowSnapshot = async (titleSubstring: string) =>
-        (await browser.evaluate((needle: JsonValue) => {
-          const textNeedle = typeof needle === "string" ? needle : "";
-          const buttons = Array.from(document.querySelectorAll('button, [role="button"]'));
-          const row = buttons.find((el) => (el.textContent ?? "").includes(textNeedle));
-          if (!row) {
+        (await browser.evaluate(
+          (args: JsonValue) => {
+            const { title, repo } = args as { readonly title: string; readonly repo: string };
+            const buttons = Array.from(document.querySelectorAll('button, [role="button"]'));
+            const row = buttons.find((el) => {
+              const text = el.textContent ?? "";
+              return text.includes(title) && text.includes(repo);
+            });
+            if (!row) {
+              return {
+                found: false,
+                text: "",
+                badgeText: "",
+                pillState: "",
+                pillText: "",
+              } as unknown as JsonValue;
+            }
+            const badge = row.querySelector(
+              '[data-slot="sap-pr-row-meta"] [data-slot="sap-target-badge"]',
+            );
+            const pill = row.querySelector('[data-slot="sap-pr-row-progress-pill"]');
             return {
-              found: false,
-              text: "",
-              badgeText: "",
-              pillState: "",
-              pillText: "",
+              found: true,
+              text: (row as HTMLElement).innerText ?? row.textContent ?? "",
+              badgeText: (badge?.textContent ?? "").trim(),
+              pillState: pill?.getAttribute("data-pr-state") ?? "",
+              pillText: (pill?.textContent ?? "").trim(),
             } as unknown as JsonValue;
-          }
-          const badge = row.querySelector(
-            '[data-slot="sap-pr-row-meta"] [data-slot="sap-target-badge"]',
-          );
-          const pill = row.querySelector('[data-slot="sap-pr-row-progress-pill"]');
-          return {
-            found: true,
-            text: (row as HTMLElement).innerText ?? row.textContent ?? "",
-            badgeText: (badge?.textContent ?? "").trim(),
-            pillState: pill?.getAttribute("data-pr-state") ?? "",
-            pillText: (pill?.textContent ?? "").trim(),
-          } as unknown as JsonValue;
-        }, titleSubstring)) as {
+          },
+          { title: titleSubstring, repo: prRepository },
+        )) as {
           readonly found: boolean;
           readonly text: string;
           readonly badgeText: string;
@@ -579,7 +608,7 @@ test(
 
         await navigateAndTrap("/pull-requests");
         const pr1RowDuringMerge = screen
-          .getByRole("button", /Обновить генерацию номера заказа/)
+          .getByRole("button", prRowNamePattern("Обновить генерацию номера заказа", prRepository))
           .first();
         await expect(pr1RowDuringMerge).toBeVisible({ timeout: 30_000 });
         let mergingRowSnap = { found: false, text: "", badgeText: "", pillState: "", pillText: "" };
@@ -718,6 +747,7 @@ test(
         transport: sapMock.primaryTransport,
       });
       expect(pr2.prNumber).toBeGreaterThan(pr1Commit1.prNumber);
+      createdPrIds.push(pr2.prId);
 
       const pr3ReportSource = pr2ReportSource.replace("Created order:", "Created stacked order:");
       NodeFS.writeFileSync(reportFilePath, pr3ReportSource, "utf8");
@@ -732,6 +762,7 @@ test(
         transport: sapMock.primaryTransport,
       });
       expect(pr3.prNumber).toBeGreaterThan(pr2.prNumber);
+      createdPrIds.push(pr3.prId);
 
       // Inspect child PR #3 -> stack layer 2/2 and blocked banner
       await navigateAndTrap("/pull-requests");
@@ -741,7 +772,9 @@ test(
       if ((await refreshPrsBtn.count()) > 0) {
         await refreshPrsBtn.first().tap();
       }
-      const pr3Row = prRegion.getByRole("button", /Дочерний PR стека: вывод отчёта/).first();
+      const pr3Row = prRegion
+        .getByRole("button", prRowNamePattern("Дочерний PR стека: вывод отчёта", prRepository))
+        .first();
       await expect(pr3Row).toBeVisible({ timeout: 45_000 });
       await expect(pr3Row).toContainText("2/2");
       await pr3Row.tap();
@@ -758,7 +791,12 @@ test(
         message: "Ошибка активации 2-го шага (E2E fault injection)",
       });
 
-      const pr2Row = prRegion.getByRole("button", /Родительский PR стека: сервис и отчёт/).first();
+      const pr2Row = prRegion
+        .getByRole(
+          "button",
+          prRowNamePattern("Родительский PR стека: сервис и отчёт", prRepository),
+        )
+        .first();
       await expect(pr2Row).toBeVisible({ timeout: 30_000 });
       await pr2Row.tap();
       await triggerHumanMergeInDetailPanel(browser);
@@ -902,13 +940,30 @@ test(
       expect(sapMock.unhandledRequests).toEqual([]);
       await drainDiagnostics();
       expect(collectedErrors).toEqual([]);
+    } catch (error) {
+      testFailed = true;
+      throw error;
     } finally {
-      mcpClient?.close();
-      await resetPrWritingStyle(sapRpc);
-      if (profileId) {
-        await cleanupSapProfile(sapRpc, { id: profileId });
+      try {
+        mcpClient?.close();
+        if (panelCaller && workspaceId) {
+          for (const prId of [...createdPrIds].reverse()) {
+            await sapRpc("sap.pr.close", { prId, workspaceId }, panelCaller).catch(() => {});
+          }
+        }
+        await resetPrWritingStyle(sapRpc).catch(() => {});
+        if (profileId) {
+          await cleanupSapProfile(sapRpc, {
+            id: profileId,
+            threadId: panelCaller?.threadId,
+            workspaceId,
+          }).catch((cleanupError) => {
+            if (!testFailed) throw cleanupError;
+          });
+        }
+      } finally {
+        await sapMock.close();
       }
-      await sapMock.close();
     }
   },
 );

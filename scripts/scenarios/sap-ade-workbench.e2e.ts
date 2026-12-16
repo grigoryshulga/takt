@@ -24,7 +24,10 @@ test(
     const sapMock = await startSapMockServer({ label: "ERP DEV 100 Workbench" });
     const sapRpc = createBrowserSapRpc(browser);
     const { openSapPanel } = createSapUiHelpers(browser, screen);
+    let savedThreadId: string | undefined;
+    let savedWorkspaceId: string | undefined;
 
+    let testFailed = false;
     try {
       const projectPath = await t3.project("sap-orders-workbench", {
         "src/zcl_order_service.clas.abap": LOCAL_MODIFIED_CLASS_SOURCE,
@@ -106,6 +109,8 @@ test(
 
       // 3. Create a worktree thread -> automatic worktree attachment happens via autoAttachWorktrees.
       const thread = await createWorktreeThread(projectPath, "Orders SAP Workbench");
+      savedThreadId = thread.threadId;
+      savedWorkspaceId = thread.worktreePath;
       await t3.open(thread);
 
       let workspaceId = "";
@@ -214,9 +219,21 @@ test(
 
       expect(sapMock.unhandledRequests).toEqual([]);
       expect(sapMock.requests.some((entry) => entry.userAgent.includes("takt/"))).toBe(true);
+    } catch (error) {
+      testFailed = true;
+      throw error;
     } finally {
-      await cleanupSapProfile(sapRpc, { label: sapMock.label });
-      await sapMock.close();
+      try {
+        await cleanupSapProfile(sapRpc, {
+          label: sapMock.label,
+          threadId: savedThreadId,
+          workspaceId: savedWorkspaceId,
+        }).catch((cleanupError) => {
+          if (!testFailed) throw cleanupError;
+        });
+      } finally {
+        await sapMock.close();
+      }
     }
   },
 );

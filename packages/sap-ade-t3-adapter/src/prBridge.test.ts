@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import type { RpcCaller } from "@sap-ade/core/ports";
+import * as Effect from "effect/Effect";
 
 import type { SapAdeGoHostClient } from "./goHostClient.ts";
 import {
   SAP_PR_EVENT_TOPICS,
   SapPrBridgeError,
   createSapPrBridge,
+  createSapPrWorkspaceProfileResolver,
   getActiveSapPrBridge,
   registerActiveSapPrBridge,
   type SapPrBridgeEvent,
@@ -195,5 +197,80 @@ describe("SapPrBridge", () => {
     expect(getActiveSapPrBridge()).toBe(bridge);
     registerActiveSapPrBridge(null);
     expect(getActiveSapPrBridge()).toBeNull();
+  });
+
+  it("resolves distinct profiles sharing the same SAP system, filters deleted profiles, and coalesces concurrent lookups", async () => {
+    const rpcCall = vi.fn<SapAdeGoHostClient["rpcCall"]>(async (method) => {
+      if (method === "sap.settings") {
+        return {
+          ok: true,
+          data: {
+            revision: 3,
+            profiles: [
+              { id: "prof-a", system: "dev-100", client: "100" },
+              { id: "prof-b", system: "dev-100", client: "100" },
+            ],
+          },
+        };
+      }
+      if (method === "sap.bindings.summary") {
+        return {
+          ok: true,
+          data: {
+            "/work/proj-a/wt-1": {
+              workspaceId: "ws-a-1",
+              profileId: "prof-a",
+              systemId: "dev-100",
+            },
+            "/work/proj-b/wt-1": {
+              workspaceId: "ws-b-1",
+              profileId: "prof-b",
+              systemId: "dev-100",
+            },
+            "/work/proj-deleted/wt-1": {
+              workspaceId: "ws-del-1",
+              profileId: "prof-deleted",
+              systemId: "dev-100",
+            },
+          },
+        };
+      }
+      return { ok: true, data: {} };
+    });
+
+    const resolveProfiles = createSapPrWorkspaceProfileResolver({
+      goHost: { rpcCall },
+      projectSettings: {
+        get: () => ({ defaultProfileId: null }),
+      } as never,
+      workspace: {
+        listWorkspaces: async () => ({
+          workspaces: [
+            { id: "ws-a-1", projectId: "proj-a", path: "/work/proj-a/wt-1" },
+            { id: "ws-b-1", projectId: "proj-b", path: "/work/proj-b/wt-1" },
+            { id: "ws-del-1", projectId: "proj-deleted", path: "/work/proj-deleted/wt-1" },
+          ],
+          truncated: false,
+        }),
+      } as never,
+      host: {
+        listActiveThreads: () => Effect.succeed([]),
+      } as never,
+    });
+
+    const [projA, projB, projDeleted] = await Promise.all([
+      resolveProfiles({ projectId: "proj-a", workspaceRoot: "/work/proj-a" }),
+      resolveProfiles({ projectId: "proj-b", workspaceRoot: "/work/proj-b" }),
+      resolveProfiles({ projectId: "proj-deleted", workspaceRoot: "/work/proj-deleted" }),
+    ]);
+
+    expect(projA).toEqual([{ profileId: "prof-a" }]);
+    expect(projB).toEqual([{ profileId: "prof-b" }]);
+    expect(projDeleted).toEqual([]);
+
+    const settingsCalls = rpcCall.mock.calls.filter(([method]) => method === "sap.settings");
+    const summaryCalls = rpcCall.mock.calls.filter(([method]) => method === "sap.bindings.summary");
+    expect(settingsCalls).toHaveLength(1);
+    expect(summaryCalls).toHaveLength(1);
   });
 });

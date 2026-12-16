@@ -37,6 +37,8 @@ test(
     } = createSapUiHelpers(browser, screen);
     let savedProfileId: string | undefined;
     let savedProfileLabel: string | undefined;
+    let savedThreadId: string | undefined;
+    let savedWorkspaceId: string | undefined;
     const collectedErrors: string[] = [];
 
     const installErrorCollector = async () => {
@@ -93,6 +95,7 @@ test(
       }
     };
 
+    let testFailed = false;
     try {
       // Initialize project with 2 git commits on zcl_order_service.clas.abap so ObjectHistoryPane renders versions & diff.
       const projectPath = await t3.project("sap-orders-views", {
@@ -106,12 +109,14 @@ test(
       );
 
       const thread = await createProjectThread(projectPath, "Orders SAP Views", app.baseUrl ?? "");
+      savedThreadId = thread.threadId;
       await t3.open(thread);
       await installErrorCollector();
 
       const attached = await seedSapProfileAndAttachThread(sapRpc, sapMock, thread);
       savedProfileId = attached.profileId;
       savedProfileLabel = attached.profileLabel;
+      savedWorkspaceId = attached.workspaceId;
 
       // 1. Open SAP panel -> Repository -> search Z*.
       await openSapPanel();
@@ -244,12 +249,22 @@ test(
       await assertNoRawSapJsonTab();
       expect(sapMock.unhandledRequests).toEqual([]);
       expect(sapMock.requests.some((entry) => entry.userAgent.includes("takt/"))).toBe(true);
+    } catch (error) {
+      testFailed = true;
+      throw error;
     } finally {
-      await cleanupSapProfile(sapRpc, {
-        id: savedProfileId,
-        label: savedProfileLabel ?? sapMock.label,
-      });
-      await sapMock.close();
+      try {
+        await cleanupSapProfile(sapRpc, {
+          id: savedProfileId,
+          label: savedProfileLabel ?? sapMock.label,
+          threadId: savedThreadId,
+          workspaceId: savedWorkspaceId,
+        }).catch((cleanupError) => {
+          if (!testFailed) throw cleanupError;
+        });
+      } finally {
+        await sapMock.close();
+      }
     }
   },
 );
