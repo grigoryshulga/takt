@@ -1,5 +1,6 @@
 import type { ExportReport } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
+import { SapPhasedProgressBar } from "../core/ui/SapPhasedProgressBar";
 
 export interface TransportExportProgressProps {
   readonly number: string;
@@ -36,7 +37,7 @@ export function TransportExportProgress({
       report.warnings > 0;
     const summary = reportSummary(report) || "Нет исходников для выгрузки";
     return incomplete ? (
-      <SapAlert title={`Выгрузка ${number}`} tone="warning">
+      <SapAlert size="compact" title={`Выгрузка ${number}`} tone="warning">
         <div className="flex flex-col gap-0.5">
           <span>{summary}</span>
           {report.notes.map((note) => (
@@ -63,24 +64,16 @@ export function TransportExportProgress({
       ? `Выгружаем ${number} · ${done} из ${total}`
       : `Читаем состав ${number} для выгрузки`;
   return (
-    <div className="flex flex-col gap-1 rounded-[var(--control-radius)] border border-border/60 bg-card/40 p-2">
-      <div className="flex items-center justify-between gap-2 text-muted-foreground text-xs">
-        <span className="truncate font-mono">{label}</span>
-        <span className="font-mono tabular-nums">{percent}%</span>
-      </div>
-      <div
-        aria-label={label}
-        aria-valuemax={100}
-        aria-valuemin={0}
-        aria-valuenow={percent}
-        className="sap-progress-track h-1.5 w-full overflow-hidden rounded-full bg-muted"
-        role="progressbar"
-      >
-        <div
-          className="sap-progress-fill h-full rounded-full bg-primary transition-[width] duration-150"
-          style={{ width: `${percent}%` }}
-        />
-      </div>
+    <div className="rounded-[var(--control-radius)] border border-border/60 bg-card/40 px-2.5 py-2">
+      <SapPhasedProgressBar
+        completedSteps={done}
+        label={label}
+        pct={percent}
+        phase="executing"
+        state="running"
+        totalSteps={total}
+        variant="card"
+      />
     </div>
   );
 }

@@ -6,6 +6,7 @@ import { dispatchSapAgentActionViaNav, normalizeSapLandscapeEnv } from "../core/
 import { useSapStore, type WorkspaceSapSlice } from "../core/sapStore";
 import { SapButton } from "../core/ui/SapButton";
 import { SapLogoIcon } from "../core/ui/SapLogoIcon";
+import { useAsyncAction } from "../core/ui/useAsyncAction";
 import { CollisionRadarBanner } from "./CollisionRadarBanner";
 import { useWorktreeData } from "./useWorktreeChanges";
 import { WorktreeApprovalsTab } from "./WorktreeApprovalsTab";
@@ -59,6 +60,10 @@ function SapWorktreeContent({
     workspaceId,
   });
 
+  const refreshAction = useAsyncAction(async () => {
+    await nav.refreshShellMetrics();
+  });
+
   if (!workspace) {
     if (attachable) {
       return (
@@ -90,7 +95,16 @@ function SapWorktreeContent({
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <SapButton onClick={() => void nav.refreshShellMetrics()} size="sm" variant="outline">
+            <SapButton
+              actionStatus={refreshAction.status}
+              errorLabel="Ошибка"
+              onClick={() => void refreshAction.run()}
+              pending={refreshAction.pending}
+              pendingLabel="Обновляем…"
+              size="sm"
+              successLabel="Обновлено"
+              variant="outline"
+            >
               <RefreshCwIcon aria-hidden />
               Обновить
             </SapButton>

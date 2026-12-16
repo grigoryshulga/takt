@@ -688,6 +688,7 @@ export function PublicationsHistorySection({
               />
             ) : undefined
           }
+          size="compact"
           title="История публикаций"
           tone="warning"
         >
@@ -953,7 +954,6 @@ export function PublicationsHistorySection({
                             {showCumulativeDiff ? (
                               <SapButton
                                 className="h-5 px-1.5 text-2xs"
-                                disabled={cumulativeBusy}
                                 onClick={() =>
                                   onOpenObjectDiff?.({
                                     object: obj,
@@ -962,6 +962,7 @@ export function PublicationsHistorySection({
                                     busyKey: cumulativeKey,
                                   })
                                 }
+                                pending={cumulativeBusy}
                                 size="xs"
                                 variant="outline"
                               >
@@ -1112,7 +1113,6 @@ export function PublicationsHistorySection({
                                           <SapButton
                                             className="h-5 px-1.5 text-2xs"
                                             data-slot="sap-state-baseline-diff"
-                                            disabled={busyObjectDiffKey === baselineDiffKey}
                                             onClick={() =>
                                               onOpenObjectDiff?.({
                                                 object: obj,
@@ -1121,6 +1121,7 @@ export function PublicationsHistorySection({
                                                 busyKey: baselineDiffKey,
                                               })
                                             }
+                                            pending={busyObjectDiffKey === baselineDiffKey}
                                             size="xs"
                                             variant="ghost"
                                           >
@@ -1130,7 +1131,6 @@ export function PublicationsHistorySection({
                                         <SapButton
                                           className="h-5 px-1.5 text-2xs"
                                           data-slot="sap-state-step-diff"
-                                          disabled={busyObjectDiffKey === stepDiffKey}
                                           onClick={() =>
                                             onOpenObjectDiff?.({
                                               object: obj,
@@ -1140,6 +1140,7 @@ export function PublicationsHistorySection({
                                               busyKey: stepDiffKey,
                                             })
                                           }
+                                          pending={busyObjectDiffKey === stepDiffKey}
                                           size="xs"
                                           variant="outline"
                                         >
@@ -1214,7 +1215,7 @@ export function PublicationsHistorySection({
               </div>
             )
           ) : (
-            <div className="flex flex-col gap-2.5">
+            <div className="divide-y divide-border/50 overflow-hidden rounded-[var(--control-radius)] border border-border/60 bg-card/40">
               {filteredEntries.map((entry) => {
                 const statusMeta = resolvePublicationEntryStatusMeta(entry.status);
                 const entrySteps = Array.isArray(entry.steps) ? entry.steps : [];
@@ -1250,7 +1251,7 @@ export function PublicationsHistorySection({
 
                 return (
                   <article
-                    className="flex min-w-0 flex-col gap-2 rounded-[var(--control-radius)] border border-border/60 bg-card/40 px-3.5 py-3"
+                    className="flex min-w-0 flex-col gap-2 px-3 py-2.5"
                     data-slot="sap-publication-entry"
                     data-status={
                       supersededBy ? "superseded" : withdrawnByAgent ? "withdrawn" : entry.status
@@ -1274,10 +1275,10 @@ export function PublicationsHistorySection({
                         ) : null}
                         {supersededBy ? (
                           <SapBadge
-                            className="shrink-0 border border-info/35 bg-info/8 text-info-foreground dark:bg-info/16"
+                            className="shrink-0"
                             data-slot="sap-publication-status-badge"
                             size="sm"
-                            variant="outline"
+                            variant="info"
                           >
                             {supersededByRef
                               ? `Заменён на ${supersededByRef}`
@@ -1285,10 +1286,10 @@ export function PublicationsHistorySection({
                           </SapBadge>
                         ) : withdrawnByAgent ? (
                           <SapBadge
-                            className="shrink-0 border border-warning/35 bg-warning-surface text-warning-foreground"
+                            className="shrink-0"
                             data-slot="sap-publication-status-badge"
                             size="sm"
-                            variant="outline"
+                            variant="warning"
                           >
                             Отозван агентом
                           </SapBadge>
@@ -1427,8 +1428,9 @@ export function PublicationsHistorySection({
                           {entry.diffAvailable && entry.diffPlanId ? (
                             <SapButton
                               className="h-6 px-2 text-2xs"
-                              disabled={diffBusy}
                               onClick={() => onOpenDiff(entry.diffPlanId!)}
+                              pending={diffBusy}
+                              pendingLabel="Diff…"
                               size="xs"
                               variant="outline"
                             >
@@ -1440,8 +1442,9 @@ export function PublicationsHistorySection({
                             <SapButton
                               className="h-6 px-2 text-2xs"
                               data-slot="sap-publication-open-superseded"
-                              disabled={supersededBusy}
                               onClick={() => onOpenDiff(supersededBy)}
+                              pending={supersededBusy}
+                              pendingLabel="Открываем…"
                               size="xs"
                               variant="outline"
                             >

@@ -162,9 +162,7 @@ export function LandscapeProfileCard({
                       configured ? ENV_DOT_CLASS[env] : "bg-muted-foreground/35",
                     )}
                   />
-                  <span className="font-semibold text-foreground text-xs tracking-wide">
-                    {label}
-                  </span>
+                  <span className="font-semibold text-foreground text-xs">{label}</span>
                   <span className="min-w-0 truncate font-mono text-2xs text-muted-foreground">
                     {formatEnvMeta(configured ? config : null)}
                   </span>

@@ -3393,7 +3393,8 @@ describe("Publications history and removal of task-close header controls (Issue 
     const uncachedHtml = renderToStaticMarkup(
       <TransportStmsBadge client={stubClient} transport="RD0K900123" workspaceId="ws-stms" />,
     );
-    expect(uncachedHtml).toContain("STMS -");
+    expect(uncachedHtml).toContain('data-stms-state="loading"');
+    expect(uncachedHtml).toContain('data-slot="sap-skeleton"');
     expect(uncachedHtml).toContain('aria-label="Обновить статус STMS для RD0K900123"');
     expect(uncachedHtml).not.toContain('data-slot="sap-alert"');
 

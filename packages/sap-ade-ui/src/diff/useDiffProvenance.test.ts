@@ -2,7 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 import { computeRenderedDiffDigest } from "../core/provenance";
 import { writeDiffDocument, type DiffDocumentMetadata } from "../core/models";
 import { SapRpcError } from "../core/sapApiClient";
-import { applyMethodReconcileResult, buildDiffDecisionActionEvent } from "./SapDiffPane";
+import {
+  applyMethodReconcileResult,
+  buildDiffDecisionActionEvent,
+  resolveDiffPlanStoreStatus,
+} from "./SapDiffPane";
 import { formatSapAgentActionMessage } from "../core/sapAgentBridge";
 import {
   buildDiffDecisionOutcomeInfo,
@@ -882,5 +886,97 @@ describe("v1.2.5 diff approval outcome forwarding", () => {
     expect(formatSapAgentActionMessage(event)).toBe(
       "[DEV] Подтверждено в SAP: [PR#7](sap://diff/plan-7?kind=operation) · запрос [DEVK900123](sap://transport/DEVK900123)",
     );
+  });
+});
+
+describe("resolveDiffPlanStoreStatus (P1.6b — zero sap.operations.list storm)", () => {
+  const basePlan = {
+    id: "plan-1",
+    kind: "batch" as const,
+    name: "sap_propose_publish_batch",
+    state: "pending" as const,
+    preview: { summary: "" },
+  };
+
+  it("returns active when plan is in unresolvedPlans or orphanedRecoveryPlans", () => {
+    expect(
+      resolveDiffPlanStoreStatus(
+        {
+          unresolvedPlans: [basePlan],
+          orphanedRecoveryPlans: [],
+          terminalPlansById: {},
+          settledApprovalStates: {},
+        },
+        "plan-1",
+      ),
+    ).toEqual({ kind: "active" });
+
+    expect(
+      resolveDiffPlanStoreStatus(
+        {
+          unresolvedPlans: [],
+          orphanedRecoveryPlans: [
+            {
+              ...basePlan,
+              orphaned: true,
+              routeProven: true,
+              scope: { workspaceId: "ws-1" },
+              summary: "",
+            },
+          ],
+          terminalPlansById: {},
+          settledApprovalStates: {},
+        },
+        "plan-1",
+      ),
+    ).toEqual({ kind: "active" });
+  });
+
+  it("returns agent_terminal when plan is superseded or withdrawn in terminalPlansById", () => {
+    const supersededPlan = {
+      ...basePlan,
+      state: "dismissed" as const,
+      supersededBy: "plan-2",
+      supersededByRef: "PR#2",
+    };
+    expect(
+      resolveDiffPlanStoreStatus(
+        {
+          unresolvedPlans: [],
+          orphanedRecoveryPlans: [],
+          terminalPlansById: { "plan-1": supersededPlan },
+          settledApprovalStates: {},
+        },
+        "plan-1",
+      ),
+    ).toEqual({ kind: "agent_terminal", plan: supersededPlan });
+  });
+
+  it("returns settled when plan is marked settled in settledApprovalStates without triggering RPC", () => {
+    expect(
+      resolveDiffPlanStoreStatus(
+        {
+          unresolvedPlans: [],
+          orphanedRecoveryPlans: [],
+          terminalPlansById: {},
+          settledApprovalStates: { "plan-1": "confirmed" },
+        },
+        "plan-1",
+      ),
+    ).toEqual({ kind: "settled" });
+  });
+
+  it("returns unknown only when store has no record of the plan", () => {
+    expect(
+      resolveDiffPlanStoreStatus(
+        {
+          unresolvedPlans: [],
+          orphanedRecoveryPlans: [],
+          terminalPlansById: {},
+          settledApprovalStates: {},
+        },
+        "plan-1",
+      ),
+    ).toEqual({ kind: "unknown" });
   });
 });

@@ -1,6 +1,7 @@
 import {
   AlertTriangleIcon,
   CheckIcon,
+  LoaderCircleIcon,
   PackageIcon,
   RefreshCwIcon,
   ShieldCheckIcon,
@@ -507,21 +508,11 @@ export function BatchApprovalCard({
   const statusBadge =
     plan.state === "pending" ? (
       supersedesId ? (
-        <SapBadge
-          className="border border-info/35 bg-info/8 text-info-foreground dark:bg-info/16"
-          data-slot="sap-batch-status-badge"
-          size="sm"
-          variant="outline"
-        >
+        <SapBadge data-slot="sap-batch-status-badge" size="sm" variant="info">
           {supersedesRef ? `Обновлён взамен ${supersedesRef}` : "Обновлён"}
         </SapBadge>
       ) : (
-        <SapBadge
-          className="border border-warning/35 bg-warning-surface text-warning-foreground"
-          data-slot="sap-batch-status-badge"
-          size="sm"
-          variant="outline"
-        >
+        <SapBadge data-slot="sap-batch-status-badge" size="sm" variant="warning">
           Ожидает подтверждения
         </SapBadge>
       )
@@ -592,8 +583,9 @@ export function BatchApprovalCard({
         ) : null}
         <SapButton
           disabled={busy || isChecking}
-          loading={isChecking}
           onClick={onDiff}
+          pending={isChecking}
+          pendingLabel="Diff…"
           size="sm"
           variant="outline"
         >
@@ -602,6 +594,8 @@ export function BatchApprovalCard({
         <SapButton
           disabled={busy || !gate.canConfirm}
           onClick={onConfirm}
+          pending={isSubmitting}
+          pendingLabel="Публикуем…"
           size="sm"
           title={gate.canConfirm ? undefined : "Сначала откройте Diff для проверки изменений"}
           variant={isDangerPrimary ? "destructive" : "accent"}
@@ -623,7 +617,14 @@ export function BatchApprovalCard({
         Закрыть
       </SapButton>
       {recovery.canPrepareRemaining ? (
-        <SapButton disabled={busy} onClick={onPrepareRemaining} size="sm" variant="outline">
+        <SapButton
+          disabled={busy}
+          onClick={onPrepareRemaining}
+          pending={busy}
+          pendingLabel="Подготовка…"
+          size="sm"
+          variant="outline"
+        >
           <RefreshCwIcon aria-hidden className="size-3" />
           Повторить с упавшего шага ({recovery.remaining})
         </SapButton>
@@ -704,10 +705,7 @@ export function BatchApprovalCard({
               data-slot="sap-batch-preflight-status"
             >
               {isChecking ? (
-                <span
-                  aria-hidden
-                  className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-border/80 border-t-primary motion-reduce:animate-none"
-                />
+                <LoaderCircleIcon aria-hidden className="size-3 shrink-0 sap-spinner" />
               ) : (
                 <span aria-hidden>•</span>
               )}
@@ -732,13 +730,17 @@ export function BatchApprovalCard({
           ) : null}
 
           {orphaned && !routeProven ? (
-            <SapAlert tone="warning">
+            <SapAlert size="compact" tone="warning">
               Выберите исходный профиль SAP для подтверждения шлюза.
             </SapAlert>
           ) : null}
 
           {plan.destructiveWarning ? (
-            <SapAlert title="Удаление столбцов может привести к потере данных" tone="danger">
+            <SapAlert
+              size="compact"
+              title="Удаление столбцов может привести к потере данных"
+              tone="danger"
+            >
               {plan.destructiveWarning}
             </SapAlert>
           ) : null}
@@ -812,6 +814,7 @@ export function BatchApprovalCard({
 
           {plan.state === "partial_stopped" && recovery.failed ? (
             <SapAlert
+              size="compact"
               title={`Шаг ${recovery.failed.index + 1} (${failedName}) не выполнен`}
               tone="warning"
             >
@@ -870,7 +873,13 @@ export function BatchApprovalCard({
                         onCheckedChange={onCheckedChange}
                       />
                       <div className="flex justify-end">
-                        <SapButton disabled={busy || !checked} onClick={onResolve} size="sm">
+                        <SapButton
+                          disabled={busy || !checked}
+                          onClick={onResolve}
+                          pending={busy}
+                          pendingLabel="Завершаем…"
+                          size="sm"
+                        >
                           Завершить сверку
                         </SapButton>
                       </div>
@@ -881,6 +890,8 @@ export function BatchApprovalCard({
                 <SapButton
                   disabled={busy || argsMissing}
                   onClick={onInspect}
+                  pending={busy}
+                  pendingLabel="Сверяем…"
                   size="sm"
                   variant="outline"
                 >

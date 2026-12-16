@@ -25,6 +25,8 @@ import { SapCollapsible } from "../core/ui/SapCollapsible";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapSearchInput } from "../core/ui/SapInput";
 import { SapSelect } from "../core/ui/SapSelect";
+import { SapTreeListSkeleton } from "../core/ui/SapSkeleton";
+import { useDelayedLoading } from "../core/ui/useDelayedLoading";
 import { operationErrorMessage as errorMessage } from "./errorText";
 
 const PAGE_SIZE = 50;
@@ -99,7 +101,10 @@ function normalizePolicyStatus(status: EnvPolicyStatus): EnvPolicyStatus {
   const rawEnvs = status.effectivePolicy.environments as unknown as Readonly<
     Record<string, EnvPolicyRuleSet | undefined>
   >;
-  const testRules = rawEnvs.TEST ?? rawEnvs.QAS ?? rawEnvs.DEV!;
+  const legacyQaRules = Object.entries(rawEnvs).find(([key]) =>
+    key.trim().toUpperCase().startsWith("QA"),
+  )?.[1];
+  const testRules = rawEnvs.TEST ?? legacyQaRules ?? rawEnvs.DEV!;
   const environments: Readonly<Record<SapEnvironment, EnvPolicyRuleSet>> = {
     DEV: rawEnvs.DEV ?? testRules,
     TEST: testRules,
@@ -622,6 +627,7 @@ export function OperationsHistoryTab({
   };
 
   const loading = events === null || refreshing;
+  const showHistorySkeleton = useDelayedLoading(events === null);
   const visibleEvents = events ?? [];
 
   return (
@@ -647,8 +653,14 @@ export function OperationsHistoryTab({
             placeholder="Поиск по объекту, операции, треду или CTS"
             value={search}
           />
-          <SapButton disabled={loading} onClick={() => loadHistory()} size="xs" variant="ghost">
-            <RefreshCwIcon aria-hidden className={loading ? "animate-spin" : undefined} />
+          <SapButton
+            onClick={() => loadHistory()}
+            pending={loading}
+            pendingLabel="Обновляем…"
+            size="xs"
+            variant="ghost"
+          >
+            <RefreshCwIcon aria-hidden />
             Обновить
           </SapButton>
         </div>
@@ -718,7 +730,7 @@ export function OperationsHistoryTab({
       </div>
 
       {error ? (
-        <SapAlert title="Ошибка журнала действий" tone="danger">
+        <SapAlert size="compact" title="Ошибка журнала действий" tone="danger">
           {error}
         </SapAlert>
       ) : null}
@@ -746,7 +758,9 @@ export function OperationsHistoryTab({
       </div>
 
       {events === null ? (
-        <SapEmptyState compact title="Загрузка истории действий…" />
+        showHistorySkeleton ? (
+          <SapTreeListSkeleton count={5} label="Загрузка истории действий" />
+        ) : null
       ) : visibleEvents.length === 0 ? (
         <SapEmptyState compact title="Событий аудита пока нет" />
       ) : (

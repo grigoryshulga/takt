@@ -11,6 +11,8 @@ import { SapCheckbox } from "../core/ui/SapCheckbox";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapInput } from "../core/ui/SapInput";
 import { SapKeyValue } from "../core/ui/SapKeyValue";
+import { SapTreeListSkeleton } from "../core/ui/SapSkeleton";
+import { useDelayedLoading } from "../core/ui/useDelayedLoading";
 import { cn } from "../core/ui/cn";
 import { operationErrorMessage as errorMessage } from "./errorText";
 
@@ -253,18 +255,28 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
     });
   };
 
+  const showRecoverySkeleton = useDelayedLoading(plans === null);
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <div className="flex shrink-0 items-center justify-end gap-2 border-border/60 border-b bg-background px-2.5 py-1">
-        <SapButton disabled={busy} onClick={load} size="xs" variant="ghost">
-          <RefreshCwIcon aria-hidden className={busy ? "animate-spin" : undefined} />
+        <SapButton
+          onClick={load}
+          pending={busy}
+          pendingLabel="Обновляем…"
+          size="xs"
+          variant="ghost"
+        >
+          <RefreshCwIcon aria-hidden />
           Обновить
         </SapButton>
       </div>
       <div className="flex min-h-0 min-w-0 flex-1">
         <div className="w-56 shrink-0 overflow-y-auto border-border/60 border-r bg-background p-1">
           {plans === null ? (
-            <p className="px-2 py-3 text-muted-foreground text-xs">Загрузка…</p>
+            showRecoverySkeleton ? (
+              <SapTreeListSkeleton count={4} label="Загрузка журнала восстановления" />
+            ) : null
           ) : plans.length === 0 ? (
             <SapEmptyState compact title="Журнал пуст" />
           ) : (
@@ -362,6 +374,8 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
                     <SapButton
                       disabled={busy || !discardConfirmed || !canDiscardRecovery(selected)}
                       onClick={discard}
+                      pending={busy}
+                      pendingLabel="Удаляем…"
                       size="sm"
                       variant="destructive"
                     >
@@ -389,6 +403,8 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
                         busy || Boolean(selected.recoveryArgsFileRequired && !argsFile.trim())
                       }
                       onClick={inspect}
+                      pending={busy && !boundReview}
+                      pendingLabel="Сверяем…"
                       size="sm"
                       variant="outline"
                     >
@@ -413,6 +429,8 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
                         <SapButton
                           disabled={busy || !canDismissRecovery(selected, boundReview, reconciled)}
                           onClick={dismiss}
+                          pending={busy && Boolean(boundReview)}
+                          pendingLabel="Завершаем…"
                           size="sm"
                           variant="outline"
                         >

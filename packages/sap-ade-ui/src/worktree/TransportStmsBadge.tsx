@@ -16,7 +16,9 @@ import type {
 } from "../core/sapRpcTypes";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
+import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { SapTooltip } from "../core/ui/SapTooltip";
+import { useAsyncAction } from "../core/ui/useAsyncAction";
 import { cn } from "../core/ui/cn";
 
 export const STMS_CACHE_TTL_MS = 300_000;
@@ -87,13 +89,9 @@ export function isStmsUnsupportedError(cause: unknown): boolean {
 
 export type StmsVisualTone = "ok" | "warning" | "error" | "pending";
 
-export type CanonicalStmsDisplayEnv = "DEV" | "TEST" | "PROD";
+export type CanonicalStmsDisplayEnv = "DEV" | "TEST" | "PRD";
 
-export const CANONICAL_STMS_ROUTE_ENVS: readonly CanonicalStmsDisplayEnv[] = [
-  "DEV",
-  "TEST",
-  "PROD",
-];
+export const CANONICAL_STMS_ROUTE_ENVS: readonly CanonicalStmsDisplayEnv[] = ["DEV", "TEST", "PRD"];
 
 export interface CanonicalStmsRouteBadge {
   readonly env: CanonicalStmsDisplayEnv;
@@ -114,15 +112,14 @@ export function normalizeStmsDisplayEnv(raw: string | null | undefined): Canonic
     .trim()
     .toUpperCase();
   if (upper === "PRD" || upper === "PROD" || upper.includes("PROD") || /\bPRD\b/.test(upper)) {
-    return "PROD";
+    return "PRD";
   }
   if (
     upper === "TEST" ||
     upper === "TST" ||
-    upper === "QA" ||
-    upper === "QAS" ||
+    upper.startsWith("QA") ||
     upper.includes("TEST") ||
-    /\b(?:QAS|TST|QA)\b/.test(upper)
+    /\b(?:TST|QA[A-Z0-9]?)\b/.test(upper)
   ) {
     return "TEST";
   }
@@ -140,7 +137,12 @@ export function formatCanonicalStmsStageTooltip(stage: {
 }): string {
   const parts: string[] = [stage.env];
   const sys = stage.system.trim().toUpperCase();
-  if (sys && sys !== stage.env && sys !== "QAS") {
+  const isAliasOfStage =
+    !sys ||
+    sys === stage.env ||
+    (stage.env === "TEST" && sys.startsWith("QA")) ||
+    (stage.env === "PRD" && sys === "PROD");
+  if (!isAliasOfStage) {
     parts.push(sys);
   }
   if (stage.capabilityBlocked) {
@@ -285,8 +287,8 @@ export interface TransportStmsRouteBadgesProps {
 }
 
 /**
- * Canonical DEV -> TEST -> PROD route indicator.
- * STRICT INVARIANT: pills render ONLY pure env labels (`DEV`, `TEST`, `PROD`) — status is encoded
+ * Canonical DEV -> TEST -> PRD route indicator.
+ * STRICT INVARIANT: pills render ONLY pure env labels (`DEV`, `TEST`, `PRD`) — status is encoded
  * strictly via semantic color tokens, while RC / timestamps / capability notes stay in tooltips.
  */
 export function TransportStmsRouteBadges({
@@ -299,7 +301,7 @@ export function TransportStmsRouteBadges({
 
   return (
     <div
-      aria-label="Маршрут STMS: DEV → TEST → PROD"
+      aria-label="Маршрут STMS: DEV → TEST → PRD"
       className={cn("inline-flex shrink-0 items-center gap-1 font-mono text-3xs", className)}
       data-slot="sap-stms-route"
     >
@@ -406,14 +408,15 @@ function unavailableResult(
 
 function normalizeStmsRole(role: string): string {
   const upper = role.trim().toUpperCase();
-  if (upper === "QAS") return "TEST";
-  if (upper === "PRD") return "PROD";
+  if (upper.startsWith("QA")) return "TEST";
+  if (upper === "PROD") return "PRD";
   return role;
 }
 
 function normalizeStmsSystemName(system: string): string {
   const upper = system.trim().toUpperCase();
-  if (upper === "QAS") return "TEST";
+  if (upper.startsWith("QA")) return "TEST";
+  if (upper === "PROD") return "PRD";
   return system;
 }
 
@@ -515,7 +518,9 @@ export function TransportStmsBadge({
   const [result, setResult] = useState<SapTransportImportHistoryResult | null>(() =>
     trackable ? getCachedStmsImportHistory(workspaceId, normalizedTransport) : null,
   );
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(
+    () => trackable && getCachedStmsImportHistory(workspaceId, normalizedTransport) === null,
+  );
   const [expanded, setExpanded] = useState(false);
   const mountedRef = useRef(true);
   const requestSeqRef = useRef(0);
@@ -529,25 +534,34 @@ export function TransportStmsBadge({
   }, []);
 
   const load = useCallback(
-    async (refresh: boolean) => {
-      if (!trackable || !workspaceId) return;
+    async (refresh: boolean): Promise<SapTransportImportHistoryResult | null> => {
+      if (!trackable || !workspaceId) return null;
       const seq = ++requestSeqRef.current;
       if (!refresh) {
         const cached = getCachedStmsImportHistory(workspaceId, normalizedTransport);
         if (cached) {
           setResult(cached);
           setLoading(false);
-          return;
+          return cached;
         }
       }
       setLoading(true);
       const next = await fetchStmsImportHistory(client, workspaceId, normalizedTransport, refresh);
-      if (!mountedRef.current || requestSeqRef.current !== seq) return;
+      if (!mountedRef.current || requestSeqRef.current !== seq) return next;
       setResult(next);
       setLoading(false);
+      return next;
     },
     [client, normalizedTransport, trackable, workspaceId],
   );
+
+  const refreshAction = useAsyncAction(async () => {
+    const next = await load(true);
+    if (!next || !next.available) {
+      throw new Error(next?.error ?? "История пролива STMS недоступна.");
+    }
+    return next;
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads STMS import chain once per open using the 5-minute client cache (no polling)
   useEffect(() => {
@@ -558,6 +572,7 @@ export function TransportStmsBadge({
 
   if (!trackable) return null;
 
+  const isBusy = loading || refreshAction.pending;
   const systems = result?.available && !result.local ? result.systems : [];
   const available = Boolean(result?.available && !result.local && systems.length > 0);
   const unavailableTooltip =
@@ -567,8 +582,10 @@ export function TransportStmsBadge({
     ? systems
         .map((sys) => {
           const rcPart = sys.maxRc !== null ? `RC=${sys.maxRc}` : "ожидает";
-          const rolePart = sys.role ? ` (${sys.role})` : "";
-          return `${sys.system}${rolePart}: ${rcPart}`;
+          const envLabel = normalizeStmsDisplayEnv(sys.role || sys.system);
+          const sysPart =
+            sys.system && sys.system.toUpperCase() !== envLabel ? ` (${sys.system})` : "";
+          return `${envLabel}${sysPart}: ${rcPart}`;
         })
         .join(" → ")
     : unavailableTooltip;
@@ -580,14 +597,14 @@ export function TransportStmsBadge({
       data-transport={normalizedTransport}
     >
       <div className="inline-flex flex-wrap items-center gap-1">
-        {loading && !result ? (
-          <span
-            className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-3xs text-muted-foreground"
+        {isBusy && !result ? (
+          <div
+            className="inline-flex items-center gap-1"
             data-slot="sap-stms-badge"
             data-stms-state="loading"
           >
-            STMS …
-          </span>
+            <SapSkeleton className="h-4.5 w-24" label="Загрузка статуса STMS" shape="pill" />
+          </div>
         ) : available ? (
           <SapTooltip label={`STMS: ${chainTooltip}. Нажмите для подробностей.`}>
             <button
@@ -601,6 +618,7 @@ export function TransportStmsBadge({
               <span className="font-semibold text-muted-foreground">STMS</span>
               {systems.map((sys, idx) => {
                 const tone = resolveStmsSystemTone(sys);
+                const envLabel = normalizeStmsDisplayEnv(sys.role || sys.system);
                 return (
                   <Fragment key={`${sys.system}:${sys.role}`}>
                     {idx > 0 ? (
@@ -611,14 +629,19 @@ export function TransportStmsBadge({
                     ) : null}
                     <span
                       className={cn(
-                        "inline-flex items-center gap-0.5 rounded-xs border px-1 py-px font-medium leading-none tabular-nums",
+                        "inline-flex items-center gap-1 rounded-xs border px-1 py-px font-medium leading-none",
                         SYSTEM_PILL_CLASSES[tone],
                       )}
                       data-slot="sap-stms-system-pill"
+                      data-stms-env={envLabel}
                       data-stms-system={sys.system}
                       data-stms-tone={tone}
                     >
-                      <span>{sys.system}</span>
+                      <span
+                        aria-hidden
+                        className={cn("size-1.5 shrink-0 rounded-full", SYSTEM_DOT_CLASSES[tone])}
+                      />
+                      <span>{envLabel}</span>
                     </span>
                   </Fragment>
                 );
@@ -643,18 +666,17 @@ export function TransportStmsBadge({
         )}
 
         <SapIconButton
-          className={loading ? "[&_svg]:animate-spin" : undefined}
-          disabled={loading}
           icon={RefreshCwIcon}
           label={`Обновить статус STMS для ${normalizedTransport}`}
-          onClick={() => void load(true)}
+          onClick={() => void refreshAction.run()}
+          pending={isBusy}
           size="icon-xs"
         />
       </div>
 
       {expanded && available ? (
         <div
-          className="flex flex-col gap-2 rounded-lg border border-border/60 bg-card/80 p-2.5 text-2xs"
+          className="flex flex-col gap-2 rounded-lg border border-border/60 bg-card/40 p-2.5 text-2xs"
           data-slot="sap-stms-details"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -669,12 +691,16 @@ export function TransportStmsBadge({
             </div>
             <div className="flex shrink-0 items-center gap-1">
               <SapButton
-                disabled={loading}
-                onClick={() => void load(true)}
+                actionStatus={refreshAction.status}
+                errorLabel="Ошибка"
+                onClick={() => void refreshAction.run()}
+                pending={isBusy}
+                pendingLabel="Обновляем…"
                 size="xs"
+                successLabel="Обновлено"
                 variant="outline"
               >
-                <RefreshCwIcon aria-hidden className={cn("size-3", loading && "animate-spin")} />
+                <RefreshCwIcon aria-hidden className="size-3" />
                 Обновить
               </SapButton>
               <SapIconButton

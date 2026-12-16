@@ -28,8 +28,9 @@ import {
   type SapLandscapeEnvironmentsMap,
 } from "../core/ui/SapEnvSwitcher";
 import { SapModal } from "../core/ui/SapModal";
-import { SapSkeleton } from "../core/ui/SapSkeleton";
+import { SapDiffSkeleton } from "../core/ui/SapSkeleton";
 import { SapTooltip } from "../core/ui/SapTooltip";
+import { useDelayedLoading } from "../core/ui/useDelayedLoading";
 import { cn } from "../core/ui/cn";
 import { SapCodeNavigationTooltip } from "../navigation/SapCodeNavigationTooltip";
 import {
@@ -420,6 +421,7 @@ export function CrossEnvDiffPane({
 
   const identicalSourceText =
     result && result.identical && result.source.exists ? result.source.source : "";
+  const showDiffSkeleton = useDelayedLoading(loading && !result);
 
   return (
     <div
@@ -555,14 +557,12 @@ export function CrossEnvDiffPane({
             data-slot="cross-env-refresh-button"
             disabled={loading}
             onClick={() => setReloadNonce((n) => n + 1)}
+            pending={loading}
             size="xs"
             title="Обновить сравнение"
             variant="ghost"
           >
-            <RefreshCwIcon
-              aria-hidden="true"
-              className={cn("size-3.5", loading && "animate-spin")}
-            />
+            <RefreshCwIcon aria-hidden="true" className="size-3.5" />
           </SapButton>
         </div>
       </div>
@@ -580,16 +580,24 @@ export function CrossEnvDiffPane({
         ref={containerRef}
       >
         {loading && !result ? (
-          <div className="flex flex-col gap-2" data-slot="cross-env-loading">
-            <SapSkeleton className="h-6 w-2/3" />
-            <SapSkeleton className="h-32 w-full" />
-            <SapSkeleton className="h-24 w-full" />
-          </div>
+          showDiffSkeleton ? (
+            <div data-slot="cross-env-loading">
+              <SapDiffSkeleton count={6} label="Загрузка сравнения контуров" />
+            </div>
+          ) : (
+            <div data-slot="cross-env-loading" />
+          )
         ) : error ? (
           <div data-slot="cross-env-error">
             <SapAlert
               action={
-                <SapButton onClick={() => setReloadNonce((n) => n + 1)} size="xs" variant="outline">
+                <SapButton
+                  onClick={() => setReloadNonce((n) => n + 1)}
+                  pending={loading}
+                  pendingLabel="Загружаем…"
+                  size="xs"
+                  variant="outline"
+                >
                   Повторить
                 </SapButton>
               }
@@ -770,7 +778,7 @@ export function CrossEnvCompareButton({
 
       {open ? (
         <div
-          className="absolute top-full right-0 z-50 mt-1.5 min-w-[210px] rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-md"
+          className="dropdown-glass absolute top-full right-0 z-50 mt-1.5 min-w-[210px] rounded-lg border border-border/60 p-1.5 text-popover-foreground shadow-md"
           data-slot="cross-env-compare-menu"
           role="menu"
         >

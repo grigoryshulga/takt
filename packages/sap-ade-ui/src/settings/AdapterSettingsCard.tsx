@@ -204,8 +204,9 @@ export function AdapterSettingsCard({
                 />
                 <SapButton
                   disabled={busy !== null || Boolean(timeoutProblem) || unchanged}
-                  loading={busy === "adapter"}
                   onClick={saveAdapter}
+                  pending={busy === "adapter"}
+                  pendingLabel="Сохраняем…"
                   size="sm"
                   variant="default"
                 >

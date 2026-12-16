@@ -20,7 +20,9 @@ import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapField, SapSearchInput } from "../core/ui/SapInput";
 import { SapPagination } from "../core/ui/SapPagination";
 import { SapSelect } from "../core/ui/SapSelect";
+import { SapTreeListSkeleton } from "../core/ui/SapSkeleton";
 import { SapTabs } from "../core/ui/SapTabs";
+import { useDelayedLoading } from "../core/ui/useDelayedLoading";
 import { cn } from "../core/ui/cn";
 import { SchemaArgumentForm } from "./SchemaArgumentForm";
 import { operationErrorMessage as errorMessage } from "./errorText";
@@ -223,8 +225,12 @@ export function OperationsCatalogTab({
     })();
   };
 
+  const showCatalogSkeleton = useDelayedLoading(tools === null);
+
   if (tools === null) {
-    return <SapEmptyState compact title="Загрузка каталога…" />;
+    return showCatalogSkeleton ? (
+      <SapTreeListSkeleton className="p-3" count={6} label="Загрузка каталога операций" />
+    ) : null;
   }
 
   return (

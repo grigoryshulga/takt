@@ -1,12 +1,5 @@
 // oxlint-disable effecttsgo/global-date -- SAP ADE UI shows wall-clock times in the browser renderer, outside the Effect runtime.
-import {
-  ArrowLeftIcon,
-  BugIcon,
-  LoaderCircleIcon,
-  RefreshCwIcon,
-  SearchIcon,
-  SettingsIcon,
-} from "lucide-react";
+import { ArrowLeftIcon, BugIcon, RefreshCwIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadDiffSnapshotPayload, type SapConnectionConfig } from "../core/sapApiClient";
 import type {
@@ -58,7 +51,9 @@ import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapTabs } from "../core/ui/SapTabs";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
+import { SapTreeListSkeleton } from "../core/ui/SapSkeleton";
 import { SapTooltip } from "../core/ui/SapTooltip";
+import { useDelayedLoading } from "../core/ui/useDelayedLoading";
 import { SapDiffPane } from "../diff/index";
 import { SapOperationsPane } from "../operations/index";
 import { SapRepositoryPane } from "../repository/index";
@@ -503,6 +498,11 @@ export function SapRightPanel({
     onForward: handleHistoryForward,
   });
 
+  const isInitialContextLoading = Boolean(
+    workspaceId && slice?.loadingContext && !slice.workspace && !slice.attachable,
+  );
+  const showPanelContextSkeleton = useDelayedLoading(isInitialContextLoading);
+
   if (!workspaceId) {
     return (
       <div className="flex h-full min-h-0 flex-col bg-background text-foreground" hidden={!visible}>
@@ -747,16 +747,11 @@ export function SapRightPanel({
               </button>
             </SapTooltip>
           ) : null}
-          {slice?.loadingContext ? (
-            <LoaderCircleIcon
-              aria-label="Загрузка SAP"
-              className="size-3.5 shrink-0 animate-spin text-muted-foreground"
-            />
-          ) : null}
           <SapIconButton
             icon={RefreshCwIcon}
             label="Обновить SAP"
             onClick={reload}
+            pending={Boolean(slice?.loadingContext)}
             size="icon-xs"
           />
           <SapIconButton
@@ -772,7 +767,13 @@ export function SapRightPanel({
         <div className="shrink-0 px-2 pt-2">
           <SapAlert
             action={
-              <SapButton onClick={reload} size="xs" variant="outline">
+              <SapButton
+                onClick={reload}
+                pending={Boolean(slice?.loadingContext)}
+                pendingLabel="Обновляем…"
+                size="xs"
+                variant="outline"
+              >
                 Повторить
               </SapButton>
             }
@@ -794,22 +795,28 @@ export function SapRightPanel({
           }
           hidden={surface !== "worktree"}
         >
-          <SapWorktreePane
-            activeTab={slice?.worktreeTab ?? "pending"}
-            attachable={attachable}
-            client={client}
-            key={workspaceId}
-            nav={nav}
-            objectFilter={slice?.worktreeObjectFilter ?? ""}
-            onOnlyChangedChange={(value) =>
-              useSapStore.getState().setWorktreeOnlyChanged(workspaceId, value)
-            }
-            onlyChanged={slice?.worktreeOnlyChanged ?? false}
-            refreshNonce={healthNonce}
-            visible={visible && surface === "worktree"}
-            workspace={workspace}
-            workspaceId={workspaceId}
-          />
+          {isInitialContextLoading ? (
+            showPanelContextSkeleton ? (
+              <SapTreeListSkeleton className="p-3" count={6} label="Загрузка рабочей области SAP" />
+            ) : null
+          ) : (
+            <SapWorktreePane
+              activeTab={slice?.worktreeTab ?? "pending"}
+              attachable={attachable}
+              client={client}
+              key={workspaceId}
+              nav={nav}
+              objectFilter={slice?.worktreeObjectFilter ?? ""}
+              onOnlyChangedChange={(value) =>
+                useSapStore.getState().setWorktreeOnlyChanged(workspaceId, value)
+              }
+              onlyChanged={slice?.worktreeOnlyChanged ?? false}
+              refreshNonce={healthNonce}
+              visible={visible && surface === "worktree"}
+              workspace={workspace}
+              workspaceId={workspaceId}
+            />
+          )}
         </div>
         {surface === "diff" ? (
           <SapDiffPane

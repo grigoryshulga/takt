@@ -465,6 +465,34 @@ type ConfirmTarget =
   | { readonly kind: "transport-creation"; readonly id: "transport-creation" }
   | null;
 
+export interface PostConfirmRefreshPlan {
+  readonly refreshObjectChanges: boolean;
+  readonly refreshLocalList: boolean;
+  readonly refreshShellMetrics: boolean;
+  readonly reloadApprovals: boolean;
+  readonly refreshTransports: boolean;
+}
+
+/**
+ * Determines which targeted client refreshes to invoke after `sap.operations.confirm`.
+ * Relies on `optimisticallyRemoveApproval` + `sap.operations.changed` + singleflight
+ * instead of firing a redundant manual refetch cascade; only refreshes transports
+ * immediately when confirm actually created a new TR.
+ */
+export function planPostConfirmRefreshes(input: {
+  readonly state: string | null | undefined;
+  readonly createdTransport?: string | null | undefined;
+}): PostConfirmRefreshPlan {
+  const hasCreatedTransport = Boolean(input.createdTransport?.trim());
+  return {
+    refreshObjectChanges: false,
+    refreshLocalList: false,
+    refreshShellMetrics: false,
+    reloadApprovals: false,
+    refreshTransports: hasCreatedTransport,
+  };
+}
+
 export function WorktreeApprovalsTab({
   workspaceId,
   workspace,
@@ -517,7 +545,7 @@ export function WorktreeApprovalsTab({
   const loadAbort = useRef<AbortController | null>(null);
 
   const optimisticallyRemoveApproval = useCallback(
-    (id: string) => {
+    (id: string, state?: string | undefined) => {
       if (!id) return;
       const nextClosed = new Set(closedRef.current);
       nextClosed.add(id);
@@ -528,7 +556,7 @@ export function WorktreeApprovalsTab({
       setPlans((current) => (current ? current.filter((plan) => plan.id !== id) : current));
       suppressStoreReloadRef.current = true;
       try {
-        useSapStore.getState().markApprovalSettled(workspaceId, id);
+        useSapStore.getState().markApprovalSettled(workspaceId, id, state);
       } finally {
         suppressStoreReloadRef.current = false;
       }
@@ -1056,17 +1084,15 @@ export function WorktreeApprovalsTab({
         if (!isCurrent()) return;
         clearEvidence(plan.id);
         if (isSettledApprovalState(result.state)) {
-          optimisticallyRemoveApproval(plan.id);
+          optimisticallyRemoveApproval(plan.id, result.state);
         }
-        if (result.state === "confirmed") {
-          void data.refreshObjectChanges();
-          void data.refreshLocalList?.({ force: true });
+        const postRefresh = planPostConfirmRefreshes({
+          state: result.state,
+          createdTransport: result.createdTransport,
+        });
+        if (postRefresh.refreshTransports) {
+          void data.refreshTransports();
         }
-        await nav.refreshShellMetrics();
-        if (result.createdTransport) {
-          await data.refreshTransports();
-        }
-        await load();
         if (result.state === "confirmed" || result.state === "partial_stopped") {
           const isPartial = result.state === "partial_stopped";
           const summary = proposalSummary(plan);

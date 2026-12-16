@@ -62,16 +62,27 @@ export function LocalRollbackView({
   const [offset, setOffset] = useState(0);
   const [confirming, setConfirming] = useState(false);
   const [restored, setRestored] = useState<number | null>(null);
+  const [activeAction, setActiveAction] = useState<"prepare" | "apply" | null>(null);
   const setActionError = action.setError;
   const gate = rollbackGate(preview);
 
-  const prepare = () =>
-    action.run(async ({ isCurrent, signal }) => {
-      const next = await client.request("sap.local.rollback.preview", { workspaceId }, { signal });
-      if (!isCurrent()) return;
-      setPreview(next);
-      setOffset(0);
-    });
+  const prepare = () => {
+    setActiveAction("prepare");
+    return action
+      .run(async ({ isCurrent, signal }) => {
+        const next = await client.request(
+          "sap.local.rollback.preview",
+          { workspaceId },
+          { signal },
+        );
+        if (!isCurrent()) return;
+        setPreview(next);
+        setOffset(0);
+      })
+      .finally(() => {
+        setActiveAction((current) => (current === "prepare" ? null : current));
+      });
+  };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the rollback preview and file actions for this worktree
   useEffect(() => {
@@ -104,18 +115,23 @@ export function LocalRollbackView({
     if (!preview?.id || !gate.canApply) return;
     const previewId = preview.id;
     setConfirming(false);
-    void action.run(async ({ isCurrent, signal }) => {
-      const result = await client.request(
-        "sap.local.rollback.apply",
-        { workspaceId, previewId },
-        { signal },
-      );
-      if (!isCurrent()) return;
-      setRestored(result.total);
-      setPreview(null);
-      onApplied();
-      return `Откат завершён · файлов: ${result.total}`;
-    });
+    setActiveAction("apply");
+    void action
+      .run(async ({ isCurrent, signal }) => {
+        const result = await client.request(
+          "sap.local.rollback.apply",
+          { workspaceId, previewId },
+          { signal },
+        );
+        if (!isCurrent()) return;
+        setRestored(result.total);
+        setPreview(null);
+        onApplied();
+        return `Откат завершён · файлов: ${result.total}`;
+      })
+      .finally(() => {
+        setActiveAction((current) => (current === "apply" ? null : current));
+      });
   };
 
   return (
@@ -129,12 +145,12 @@ export function LocalRollbackView({
         </SapButton>
       </div>
       {action.error ? (
-        <SapAlert className="mt-2" title="Откат не выполнен" tone="danger">
+        <SapAlert className="mt-2" size="compact" title="Откат не выполнен" tone="danger">
           {action.error}
         </SapAlert>
       ) : null}
       {action.notice ? (
-        <SapAlert className="mt-2" tone={restored !== null ? "success" : "info"}>
+        <SapAlert className="mt-2" size="compact" tone={restored !== null ? "success" : "info"}>
           {action.notice}
         </SapAlert>
       ) : null}
@@ -154,6 +170,8 @@ export function LocalRollbackView({
           <SapButton
             disabled={action.busy}
             onClick={() => void prepare()}
+            pending={action.busy && activeAction === "prepare"}
+            pendingLabel="Проверяем…"
             size="xs"
             variant="outline"
           >
@@ -163,6 +181,8 @@ export function LocalRollbackView({
         <SapButton
           disabled={action.busy || !gate.canApply}
           onClick={() => setConfirming(true)}
+          pending={action.busy && activeAction === "apply"}
+          pendingLabel="Откатываем…"
           size="xs"
           variant="destructive"
         >
