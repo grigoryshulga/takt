@@ -27,6 +27,10 @@ import type {
   SapAdeWorkspaceDomainEvent,
 } from "@sap-ade/t3-adapter";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import {
+  getActiveSapPullRequestBridge,
+  registerActiveSapPullRequestBridge,
+} from "@t3tools/source-control-sap";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -48,6 +52,12 @@ import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
+import { createSapPullRequestBridgeAdapter } from "./pullRequest/sapPullRequestBridgeAdapter.ts";
+import {
+  getActiveSapPullRequestThreadLinker,
+  registerActiveSapPullRequestThreadLinker,
+  type SapPullRequestThreadLinker,
+} from "./pullRequest/sapPullRequestCoexistence.ts";
 
 const isoOrNull = (value: string | DateTime.Utc | null): string | null =>
   value === null ? null : typeof value === "string" ? value : DateTime.formatIso(value);
@@ -812,6 +822,112 @@ export const hostServicesLayer = Layer.effect(
   }),
 );
 
+export const sapPullRequestBridgeLifecycleLayer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    let commandSeq = 0;
+
+    const linker: SapPullRequestThreadLinker = {
+      linkAndSync: Effect.fn("SapAde.sapPullRequestThreadLinker.linkAndSync")(function* (input) {
+        const snapshot = yield* projections
+          .getShellSnapshot()
+          .pipe(Effect.orElseSucceed(() => null));
+        if (snapshot === null) return false;
+
+        const activeThreads = snapshot.threads.filter(
+          (candidate) => candidate.deletedAt === null && candidate.archivedAt === null,
+        );
+
+        let target = undefined;
+        if (input.worktreePath !== undefined && input.worktreePath.trim().length > 0) {
+          const expectedPath = SapAdeHttp.canonicalWorkspacePath(input.worktreePath);
+          target = activeThreads.find(
+            (candidate) =>
+              candidate.worktreePath !== null &&
+              SapAdeHttp.canonicalWorkspacePath(candidate.worktreePath) === expectedPath,
+          );
+        }
+        if (target === undefined && input.branch !== undefined && input.branch.trim().length > 0) {
+          const expectedBranch = input.branch.trim();
+          const allowedProjectIds =
+            input.projectIds !== undefined && input.projectIds.length > 0
+              ? new Set(input.projectIds)
+              : input.projectId !== undefined
+                ? new Set([input.projectId])
+                : null;
+          target = activeThreads.find(
+            (candidate) =>
+              candidate.branch === expectedBranch &&
+              (allowedProjectIds === null || allowedProjectIds.has(candidate.projectId)),
+          );
+        }
+        if (target === undefined) return false;
+
+        const normalizedHost = input.host.trim().toLowerCase();
+        const normalizedRepository = input.repository.trim().toLowerCase();
+        const dismissed = target.pullRequests?.some(
+          (link) =>
+            link.source === "stack-dismissed" &&
+            link.host.trim().toLowerCase() === normalizedHost &&
+            link.repository.trim().toLowerCase() === normalizedRepository &&
+            link.number === input.number,
+        );
+        if (dismissed === true) return true;
+
+        const seq = ++commandSeq;
+        const commandBase = `sap-pr:${input.repository}:${input.number}:${target.id}`;
+        const linked = yield* orchestrator
+          .dispatch({
+            type: "thread.pull-request.link",
+            commandId: CommandId.make(`${commandBase}:link:${input.snapshot.syncedAt}:${seq}`),
+            threadId: target.id,
+            host: input.host,
+            repository: input.repository,
+            number: input.number,
+            url: input.url,
+            source: "created",
+          })
+          .pipe(Effect.isSuccess);
+        if (!linked) return false;
+
+        return yield* orchestrator
+          .dispatch({
+            type: "thread.pull-request-link.sync",
+            commandId: CommandId.make(`${commandBase}:sync:${input.snapshot.syncedAt}:${seq}`),
+            threadId: target.id,
+            host: input.host,
+            repository: input.repository,
+            number: input.number,
+            url: input.url,
+            snapshot: input.snapshot,
+            stack: input.stack,
+          })
+          .pipe(Effect.isSuccess);
+      }),
+    };
+
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const prBridge = SapAdeHttp.getActiveSapPrBridge();
+        const adapter = prBridge === null ? null : createSapPullRequestBridgeAdapter({ prBridge });
+        registerActiveSapPullRequestBridge(adapter);
+        registerActiveSapPullRequestThreadLinker(linker);
+        return adapter;
+      }),
+      (adapter) =>
+        Effect.sync(() => {
+          if (getActiveSapPullRequestBridge() === adapter) {
+            registerActiveSapPullRequestBridge(null);
+          }
+          if (getActiveSapPullRequestThreadLinker() === linker) {
+            registerActiveSapPullRequestThreadLinker(null);
+          }
+        }),
+    );
+  }),
+);
+
 export const makeLayer = <E, R>(
   projectionStoreLayer: Layer.Layer<ProjectionStore.ProjectionStoreV2, E, R>,
 ) =>
@@ -819,8 +935,8 @@ export const makeLayer = <E, R>(
     Effect.flatMap(FeatureFlags.FeatureFlags, (flags) =>
       flags.sapAde
         ? Effect.succeed(
-            SapAdeHttp.layer.pipe(
-              Layer.provide(hostServicesLayer),
+            sapPullRequestBridgeLifecycleLayer.pipe(
+              Layer.provideMerge(SapAdeHttp.layer.pipe(Layer.provide(hostServicesLayer))),
               Layer.provide(projectionStoreLayer),
             ),
           )

@@ -186,9 +186,13 @@ export type SapPrEvent =
       readonly type: "sap.pr.changed";
       readonly repository?: string | undefined;
       readonly profileId?: string | undefined;
+      readonly workspaceId?: string | undefined;
+      readonly worktreePath?: string | undefined;
+      readonly branch?: string | undefined;
       readonly prId?: string | undefined;
       readonly prNumber?: number | undefined;
       readonly state?: SapPrState | undefined;
+      readonly pr?: SapPullRequestRecord | undefined;
     }
   | {
       readonly type: "sap.job.changed";
@@ -204,6 +208,11 @@ export type SapPrEvent =
       readonly phase?: string | undefined;
       readonly pct?: number | undefined;
     };
+
+export interface SapWorkspaceProfileRef {
+  readonly profileId: string;
+  readonly workspaceId?: string | undefined;
+}
 
 export interface SapPrListResult {
   readonly items: ReadonlyArray<SapPullRequestRecord>;
@@ -341,17 +350,38 @@ export interface SapPullRequestBridge {
     readonly prNumber?: number | undefined;
     readonly includeFinished?: boolean | undefined;
   }) => Promise<ReadonlyArray<SapBackgroundJob>>;
+  readonly resolveProfilesForWorkspace?: (input: {
+    readonly projectId?: string | undefined;
+    readonly workspaceRoot: string;
+  }) => Promise<ReadonlyArray<SapWorkspaceProfileRef>>;
   readonly subscribePrEvents?: (listener: (event: SapPrEvent) => void) => () => void;
 }
 
 let activeBridge: SapPullRequestBridge | null = null;
+const activeBridgeListeners = new Set<(bridge: SapPullRequestBridge | null) => void>();
 
 export function registerActiveSapPullRequestBridge(bridge: SapPullRequestBridge | null): void {
   activeBridge = bridge;
+  for (const listener of Array.from(activeBridgeListeners)) {
+    try {
+      listener(bridge);
+    } catch {
+      // Isolate listener errors so sibling subscribers still observe bridge lifecycle changes.
+    }
+  }
 }
 
 export function getActiveSapPullRequestBridge(): SapPullRequestBridge | null {
   return activeBridge;
+}
+
+export function subscribeActiveSapPullRequestBridge(
+  listener: (bridge: SapPullRequestBridge | null) => void,
+): () => void {
+  activeBridgeListeners.add(listener);
+  return () => {
+    activeBridgeListeners.delete(listener);
+  };
 }
 
 export function normalizeSapPrEnvTier(raw?: string | null): SapPrEnvTier {

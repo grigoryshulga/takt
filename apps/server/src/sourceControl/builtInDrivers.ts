@@ -55,6 +55,7 @@ const DRIVERS: Readonly<Record<string, DriverImport>> = {
   forgejo: () => import("@t3tools/source-control-forgejo/server/driver"),
   bitbucket: () => import("@t3tools/source-control-bitbucket/server/driver"),
   "azure-devops": () => import("@t3tools/source-control-azure-devops/server/driver"),
+  "sap-ade": () => import("@t3tools/source-control-sap/server/driver"),
 };
 
 /** Drivers offered only while their feature flag is on. */

@@ -36,16 +36,23 @@ import type {
   StandaloneIssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
+import {
+  SAP_PR_HOST,
+  getActiveSapPullRequestBridge,
+  registerActiveSapPullRequestBridge,
+} from "@t3tools/source-control-sap";
 import * as SapAdeHttp from "@sap-ade/t3-adapter";
 import type { SapAdeHostServicesShape, SapAdeWorkspaceDomainEvent } from "@sap-ade/t3-adapter";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServer } from "effect/http";
 import type * as NetAddress from "effect/net/NetAddress";
@@ -68,6 +75,10 @@ import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
 import * as SapAde from "./sapAde.ts";
+import {
+  getActiveSapPullRequestThreadLinker,
+  registerActiveSapPullRequestThreadLinker,
+} from "./pullRequest/sapPullRequestCoexistence.ts";
 import * as SecretResolverCore from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ServerSettingsModule from "./serverSettings.ts";
 
@@ -2519,5 +2530,247 @@ it.effect(
 
       expect(typeof SapAde.getActiveSapPrBridge).toBe("function");
     }).pipe(Effect.ensuring(cleanupStateDir(stateDir)));
+  },
+);
+
+it.effect(
+  "bridges SapPrBridge lifecycle into SapPullRequestBridge, auto-links PR to thread by worktreePath, and cleans up on teardown",
+  () => {
+    const stateDir = tempStateDir();
+    return Effect.gen(function* () {
+      const dispatched: Array<unknown> = [];
+      const threadId = ThreadId.make("thread-sap-pr-link");
+      const projectId = ProjectId.make("proj-sap-pr-link");
+      const worktreePath = NodePath.join(stateDir, "wt-sap-pr");
+      NodeFS.mkdirSync(worktreePath, { recursive: true });
+
+      const thread = {
+        id: threadId,
+        projectId,
+        title: "SAP PR thread",
+        branch: "feat/sap-pr-1",
+        worktreePath,
+        createdAt: "2026-07-02T09:00:00.000Z",
+        updatedAt: "2026-07-02T09:00:00.000Z",
+        archivedAt: null,
+        deletedAt: null,
+        lastVisitedAt: null,
+        lineage: "root",
+        latestTurn: null,
+        modelSelection: null,
+        runtimeMode: "auto",
+        interactionMode: "default",
+        session: null,
+        activities: [],
+        proposedPlans: [],
+        checkpoints: [],
+      } as unknown as OrchestrationV2AppThread;
+
+      let emittedToBridge: ((event: SapAdeHttp.SapPrBridgeEvent) => void) | null = null;
+      const fakeSapPrBridge: SapAdeHttp.SapPrBridge = {
+        listPrs: async () => ({
+          prs: [
+            {
+              id: "pr-10",
+              number: 10,
+              repository: "sap-pr/dev-erp",
+              workspaceId: "ws-10",
+              worktreePath,
+              profileId: "dev-erp",
+              baseEnv: "DEV",
+              title: "SAP PR #10",
+              body: "Fix ABAP FM",
+              state: "open",
+              isDraft: false,
+              headCommitOid: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              commits: [],
+              checks: [],
+              createdAt: "2026-07-02T09:00:00.000Z",
+              updatedAt: "2026-07-02T10:00:00.000Z",
+            },
+          ],
+          items: [
+            {
+              id: "pr-10",
+              number: 10,
+              repository: "sap-pr/dev-erp",
+              workspaceId: "ws-10",
+              worktreePath,
+              profileId: "dev-erp",
+              baseEnv: "DEV",
+              title: "SAP PR #10",
+              body: "Fix ABAP FM",
+              state: "open",
+              isDraft: false,
+              headCommitOid: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              commits: [],
+              checks: [],
+              createdAt: "2026-07-02T09:00:00.000Z",
+              updatedAt: "2026-07-02T10:00:00.000Z",
+            },
+          ],
+        }),
+        getPr: async () => ({
+          pr: {
+            id: "pr-10",
+            number: 10,
+            repository: "sap-pr/dev-erp",
+            workspaceId: "ws-10",
+            worktreePath,
+            profileId: "dev-erp",
+            baseEnv: "DEV",
+            title: "SAP PR #10",
+            body: "Fix ABAP FM",
+            state: "open",
+            isDraft: false,
+            headCommitOid: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            commits: [],
+            checks: [],
+            createdAt: "2026-07-02T09:00:00.000Z",
+            updatedAt: "2026-07-02T10:00:00.000Z",
+          },
+        }),
+        getActivity: async () => ({ entries: [] }),
+        getDiff: async () => ({ patch: "" }),
+        getDiffFileContents: async () => ({
+          path: "src/zcl.clas.abap",
+          beforeContent: "",
+          afterContent: "",
+        }),
+        listJobs: async () => ({ jobs: [] }),
+        recheck: async () => ({ jobId: "job-1" }),
+        updatePr: async () => {
+          throw new Error("unused");
+        },
+        comment: async () => {
+          throw new Error("unused");
+        },
+        submitReview: async () => {
+          throw new Error("unused");
+        },
+        replyThread: async () => {
+          throw new Error("unused");
+        },
+        resolveThread: async () => {
+          throw new Error("unused");
+        },
+        close: async () => {
+          throw new Error("unused");
+        },
+        merge: async () => ({ jobId: "job-merge-10" }),
+        reconcile: async () => ({ jobId: "job-rec-10" }),
+        resumeMerge: async () => ({ jobId: "job-res-10" }),
+        acceptSapState: async () => {
+          throw new Error("unused");
+        },
+        subscribePrEvents: (listener) => {
+          emittedToBridge = listener;
+          return () => {
+            emittedToBridge = null;
+          };
+        },
+      };
+
+      SapAdeHttp.registerActiveSapPrBridge(fakeSapPrBridge);
+
+      const deps = Layer.mergeAll(
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          findThread: () => Effect.succeed(null),
+          getShellSnapshot: () => Effect.succeed(snapshotWith([thread])),
+        }),
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          streamDomainEvents: Stream.empty,
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command);
+              return { sequence: dispatched.length, storedEvents: [] };
+            }),
+        }),
+      );
+
+      const lifecycleScope = yield* Scope.make();
+      yield* Layer.buildWithScope(
+        SapAde.sapPullRequestBridgeLifecycleLayer.pipe(Layer.provide(deps)),
+        lifecycleScope,
+      );
+
+      const activeBridge = getActiveSapPullRequestBridge();
+      expect(activeBridge).not.toBeNull();
+      const listed = yield* Effect.promise(() =>
+        activeBridge!.listPrs({ cwd: "", repository: "sap-pr/dev-erp" }),
+      );
+      expect(listed.items).toHaveLength(1);
+      expect(listed.items[0]?.number).toBe(10);
+
+      let receivedEventType: string | null = null;
+      const unsub = activeBridge!.subscribePrEvents!((ev) => {
+        receivedEventType = ev.type;
+      });
+      expect(emittedToBridge).not.toBeNull();
+      emittedToBridge!({
+        topic: "sap.pr.changed",
+        payload: {
+          repository: "sap-pr/dev-erp",
+          profileId: "dev-erp",
+          prId: "pr-10",
+          prNumber: 10,
+          state: "open",
+        },
+      });
+      expect(receivedEventType).toBe("sap.pr.changed");
+      unsub();
+
+      const linker = getActiveSapPullRequestThreadLinker();
+      expect(linker).not.toBeNull();
+      yield* linker!.linkAndSync({
+        host: SAP_PR_HOST,
+        repository: "sap-pr/dev-erp",
+        number: 10,
+        url: `https://${SAP_PR_HOST}/sap-pr/dev-erp/pull/10`,
+        profileId: "dev-erp",
+        projectId,
+        worktreePath,
+        snapshot: {
+          state: "open",
+          title: "SAP PR #10",
+          headBranch: "sap-pr/10",
+          baseBranch: "DEV",
+          isDraft: false,
+          updatedAt: "2026-07-02T10:00:00.000Z",
+          syncedAt: "2026-07-02T10:01:00.000Z",
+        },
+        stack: null,
+      });
+
+      expect(dispatched).toHaveLength(2);
+      expect(dispatched[0]).toMatchObject({
+        type: "thread.pull-request.link",
+        threadId,
+        host: SAP_PR_HOST,
+        repository: "sap-pr/dev-erp",
+        number: 10,
+        source: "created",
+      });
+      expect(dispatched[1]).toMatchObject({
+        type: "thread.pull-request-link.sync",
+        threadId,
+        host: SAP_PR_HOST,
+        repository: "sap-pr/dev-erp",
+        number: 10,
+        stack: null,
+      });
+
+      yield* Scope.close(lifecycleScope, Exit.void);
+      expect(getActiveSapPullRequestBridge()).toBeNull();
+      expect(getActiveSapPullRequestThreadLinker()).toBeNull();
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          SapAdeHttp.registerActiveSapPrBridge(null);
+          registerActiveSapPullRequestBridge(null);
+          registerActiveSapPullRequestThreadLinker(null);
+        }).pipe(Effect.andThen(cleanupStateDir(stateDir))),
+      ),
+    );
   },
 );

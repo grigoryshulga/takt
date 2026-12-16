@@ -3,8 +3,8 @@
 
 // Baseline 62-line SAP ADE runtime seam (-1 index.css moved to Takt theme exempt, +6 Takt copy,
 // +3 ThreadSubagentsPanel #42, +3 AntigravityAdapterV2 #57,
-// +4 ClaudeAdapterV2.ts widget suppression seam #41).
-export const UPSTREAM_LINE_BUDGET = 77;
+// +4 ClaudeAdapterV2.ts widget suppression seam #41, +38 v1.3.0 SAP PR provider/coexistence seam).
+export const UPSTREAM_LINE_BUDGET = 115;
 
 export const GENERATED_FILES = new Set(["pnpm-lock.yaml", "apps/web/src/routeTree.gen.ts"]);
 
