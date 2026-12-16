@@ -1573,185 +1573,210 @@ describe("AntigravityAdapterV2 MCP Apps", () => {
       }).pipe(Effect.scoped, Effect.provide(layerSession)),
   );
 
-  it.live(
-    "suppresses MCP App widget fallback for suppressWidget and non-materialized dataset tools",
-    () =>
-      Effect.gen(function* () {
-        const mcpServer = yield* makeLoopbackHttpMcpServer([
-          {
-            name: "sap_dataset_fetch",
-            description: "Fetch SAP dataset",
-            inputSchema: { type: "object" },
-            _meta: { ui: { resourceUri: "ui://sap-ade/data-explorer" } },
-          },
-          {
-            name: "sap_dataset_query",
-            description: "Query SAP dataset",
-            inputSchema: { type: "object" },
-            _meta: { ui: { resourceUri: "ui://sap-ade/data-explorer" } },
-          },
-          {
-            name: "sap_dataset_compose",
-            description: "Compose SAP dataset",
-            inputSchema: { type: "object" },
-            _meta: { ui: { resourceUri: "ui://sap-ade/data-explorer" } },
-          },
-        ]);
-        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  it.live("enforces opt-in showWidget fallback and suppressWidget across MCP App tools", () =>
+    Effect.gen(function* () {
+      const mcpServer = yield* makeLoopbackHttpMcpServer([
+        {
+          name: "sap_dataset_fetch",
+          description: "Fetch SAP dataset",
+          inputSchema: { type: "object" },
+          _meta: { ui: { resourceUri: "ui://sap-ade/data-explorer" } },
+        },
+        {
+          name: "sap_dataset_query",
+          description: "Query SAP dataset",
+          inputSchema: { type: "object" },
+          _meta: { ui: { resourceUri: "ui://sap-ade/data-explorer" } },
+        },
+        {
+          name: "sap_dataset_compose",
+          description: "Compose SAP dataset",
+          inputSchema: { type: "object" },
+          _meta: { ui: { resourceUri: "ui://sap-ade/data-explorer" } },
+        },
+        {
+          name: "sap_propose_publish_batch",
+          description: "Propose publish batch",
+          inputSchema: { type: "object" },
+          _meta: { ui: { resourceUri: "ui://sap-ade/benchmark" } },
+        },
+      ]);
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
 
-        const instanceId = ProviderInstanceId.make("antigravity-mcp-apps-suppress");
-        const threadId = ThreadId.make("thread-ag-mcp-suppress");
-        const providerSessionId = ProviderSessionId.make("session-ag-mcp-suppress");
+      const instanceId = ProviderInstanceId.make("antigravity-mcp-apps-suppress");
+      const threadId = ThreadId.make("thread-ag-mcp-suppress");
+      const providerSessionId = ProviderSessionId.make("session-ag-mcp-suppress");
 
-        yield* registerMcpSession({
-          mcpSessions,
-          threadId,
-          providerSessionId,
-          instanceId,
-          servers: [
-            {
-              name: "sap-ade",
-              transport: { type: "http", url: mcpServer.url, headers: [] },
-            },
-          ],
-        });
+      yield* registerMcpSession({
+        mcpSessions,
+        threadId,
+        providerSessionId,
+        instanceId,
+        servers: [
+          {
+            name: "sap-ade",
+            transport: { type: "http", url: mcpServer.url, headers: [] },
+          },
+        ],
+      });
 
-        const adapter = yield* makeHarnessAdapter({
-          instanceId,
-          onPrompt: (_request, emit) =>
-            Effect.gen(function* () {
-              const cases: ReadonlyArray<{
-                readonly id: string;
-                readonly tool: string;
-                readonly args: Record<string, unknown>;
-                readonly meta?: Record<string, unknown>;
-              }> = [
-                {
-                  id: "call-fetch-suppressed",
-                  tool: "sap_dataset_fetch",
-                  args: { table: "VBAK", suppressWidget: true },
+      const adapter = yield* makeHarnessAdapter({
+        instanceId,
+        onPrompt: (_request, emit) =>
+          Effect.gen(function* () {
+            const cases: ReadonlyArray<{
+              readonly id: string;
+              readonly tool: string;
+              readonly args: Record<string, unknown>;
+              readonly meta?: Record<string, unknown>;
+            }> = [
+              {
+                id: "call-table-default",
+                tool: "sap_table_data",
+                args: { table: "T001" },
+              },
+              {
+                id: "call-fetch-suppressed",
+                tool: "sap_dataset_fetch",
+                args: { table: "VBAK", showWidget: true, suppressWidget: true },
+              },
+              {
+                id: "call-fetch-show",
+                tool: "sap_dataset_fetch",
+                args: { table: "VBAK", showWidget: true },
+              },
+              {
+                id: "call-query-materialize-silent",
+                tool: "sap_dataset_query",
+                args: { datasetId: "ds_1", sql: "SELECT * FROM t", materialize: true },
+              },
+              {
+                id: "call-query-materialized",
+                tool: "sap_dataset_query",
+                args: { datasetId: "ds_1", sql: "SELECT * FROM t", materialize: true },
+                meta: { ui: { resourceUri: "ui://sap-ade/data-explorer" } },
+              },
+              {
+                id: "call-query-materialized-suppressed",
+                tool: "sap_dataset_query",
+                args: {
+                  datasetId: "ds_1",
+                  sql: "SELECT * FROM t",
+                  materialize: true,
+                  showWidget: true,
+                  suppressWidget: true,
                 },
-                {
-                  id: "call-fetch-default",
-                  tool: "sap_dataset_fetch",
-                  args: { table: "VBAK" },
+                meta: { ui: { resourceUri: "ui://sap-ade/data-explorer" } },
+              },
+              {
+                id: "call-compose-no-materialize",
+                tool: "sap_dataset_compose",
+                args: {
+                  sql: "SELECT * FROM a JOIN b",
+                  showWidget: true,
+                  materialize: false,
                 },
-                {
-                  id: "call-query-default",
-                  tool: "sap_dataset_query",
-                  args: { datasetId: "ds_1", sql: "SELECT COUNT(*) FROM t" },
+              },
+              {
+                id: "call-compose-show",
+                tool: "sap_dataset_compose",
+                args: { sql: "SELECT * FROM a JOIN b", showWidget: true },
+              },
+              {
+                id: "call-publish-batch-default",
+                tool: "sap_propose_publish_batch",
+                args: { transport: "DEVK900001" },
+              },
+            ];
+
+            for (const entry of cases) {
+              yield* emit({
+                sessionUpdate: "tool_call",
+                toolCallId: entry.id,
+                title: `MCP Tool ${entry.tool}`,
+                kind: "other",
+                status: "completed",
+                rawInput: {
+                  ServerName: "sap-ade",
+                  ToolName: entry.tool,
+                  Arguments: entry.args,
                 },
-                {
-                  id: "call-query-materialized",
-                  tool: "sap_dataset_query",
-                  args: { datasetId: "ds_1", sql: "SELECT * FROM t", materialize: true },
-                  meta: { ui: { resourceUri: "ui://sap-ade/data-explorer" } },
-                },
-                {
-                  id: "call-query-materialized-suppressed",
-                  tool: "sap_dataset_query",
-                  args: {
-                    datasetId: "ds_1",
-                    sql: "SELECT * FROM t",
-                    materialize: true,
-                    suppressWidget: true,
+                rawOutput: {
+                  result: {
+                    content: [{ type: "text", text: `ok:${entry.id}` }],
+                    structuredContent: { id: entry.id },
+                    ...(entry.meta === undefined ? {} : { _meta: entry.meta }),
                   },
                 },
-                {
-                  id: "call-compose-no-materialize",
-                  tool: "sap_dataset_compose",
-                  args: { sql: "SELECT * FROM a JOIN b", materialize: false },
-                },
-                {
-                  id: "call-compose-default",
-                  tool: "sap_dataset_compose",
-                  args: { sql: "SELECT * FROM a JOIN b" },
-                },
-              ];
+              });
+            }
+          }),
+      });
 
-              for (const entry of cases) {
-                yield* emit({
-                  sessionUpdate: "tool_call",
-                  toolCallId: entry.id,
-                  title: `MCP Tool ${entry.tool}`,
-                  kind: "other",
-                  status: "completed",
-                  rawInput: {
-                    ServerName: "sap-ade",
-                    ToolName: entry.tool,
-                    Arguments: entry.args,
-                  },
-                  rawOutput: {
-                    result: {
-                      content: [{ type: "text", text: `ok:${entry.id}` }],
-                      structuredContent: { id: entry.id },
-                      ...(entry.meta === undefined ? {} : { _meta: entry.meta }),
-                    },
-                  },
-                });
-              }
-            }),
-        });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const session = yield* adapter.openSession({
+        providerSessionId,
+        threadId,
+        modelSelection: { instanceId, model: "gemini-test-low" },
+        runtimePolicy,
+      });
+      const providerThread = yield* session.ensureThread({
+        threadId,
+        modelSelection: { instanceId, model: "gemini-test-low" },
+        runtimePolicy,
+      });
+      const events = yield* runTurnAndCollectEvents({
+        session,
+        providerThread,
+        threadId,
+        instanceId,
+        runtimePolicy,
+        ordinal: 1,
+        text: "Run dataset tools with suppression flags",
+      });
 
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd: process.cwd(),
-        });
-        const session = yield* adapter.openSession({
-          providerSessionId,
-          threadId,
-          modelSelection: { instanceId, model: "gemini-test-low" },
-          runtimePolicy,
-        });
-        const providerThread = yield* session.ensureThread({
-          threadId,
-          modelSelection: { instanceId, model: "gemini-test-low" },
-          runtimePolicy,
-        });
-        const events = yield* runTurnAndCollectEvents({
-          session,
-          providerThread,
-          threadId,
-          instanceId,
-          runtimePolicy,
-          ordinal: 1,
-          text: "Run dataset tools with suppression flags",
-        });
+      const itemsByCallId = new Map(
+        events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "dynamic_tool" &&
+          event.turnItem.status === "completed" &&
+          event.turnItem.nativeItemRef !== null
+            ? [[event.turnItem.nativeItemRef.nativeId, event.turnItem] as const]
+            : [],
+        ),
+      );
 
-        const itemsByCallId = new Map(
-          events.flatMap((event) =>
-            event.type === "turn_item.updated" &&
-            event.turnItem.type === "dynamic_tool" &&
-            event.turnItem.status === "completed" &&
-            event.turnItem.nativeItemRef !== null
-              ? [[event.turnItem.nativeItemRef.nativeId, event.turnItem] as const]
-              : [],
-          ),
-        );
+      const itemFor = (id: string) => {
+        const item = itemsByCallId.get(id);
+        assert.isDefined(item, `Missing completed turn item for ${id}`);
+        return item!;
+      };
 
-        const itemFor = (id: string) => {
-          const item = itemsByCallId.get(id);
-          assert.isDefined(item, `Missing completed turn item for ${id}`);
-          return item!;
-        };
-
-        assert.isUndefined(mcpAppFromToolItem(itemFor("call-fetch-suppressed")));
-        assert.equal(
-          mcpAppFromToolItem(itemFor("call-fetch-default"))?.resourceUri,
-          "ui://sap-ade/data-explorer",
-        );
-        assert.isUndefined(mcpAppFromToolItem(itemFor("call-query-default")));
-        assert.equal(
-          mcpAppFromToolItem(itemFor("call-query-materialized"))?.resourceUri,
-          "ui://sap-ade/data-explorer",
-        );
-        assert.isUndefined(mcpAppFromToolItem(itemFor("call-query-materialized-suppressed")));
-        assert.isUndefined(mcpAppFromToolItem(itemFor("call-compose-no-materialize")));
-        assert.equal(
-          mcpAppFromToolItem(itemFor("call-compose-default"))?.resourceUri,
-          "ui://sap-ade/data-explorer",
-        );
-      }).pipe(Effect.scoped, Effect.provide(layerSession)),
+      assert.isUndefined(mcpAppFromToolItem(itemFor("call-table-default")));
+      assert.isUndefined(mcpAppFromToolItem(itemFor("call-fetch-suppressed")));
+      assert.equal(
+        mcpAppFromToolItem(itemFor("call-fetch-show"))?.resourceUri,
+        "ui://sap-ade/data-explorer",
+      );
+      assert.isUndefined(mcpAppFromToolItem(itemFor("call-query-materialize-silent")));
+      assert.equal(
+        mcpAppFromToolItem(itemFor("call-query-materialized"))?.resourceUri,
+        "ui://sap-ade/data-explorer",
+      );
+      assert.isUndefined(mcpAppFromToolItem(itemFor("call-query-materialized-suppressed")));
+      assert.isUndefined(mcpAppFromToolItem(itemFor("call-compose-no-materialize")));
+      assert.equal(
+        mcpAppFromToolItem(itemFor("call-compose-show"))?.resourceUri,
+        "ui://sap-ade/data-explorer",
+      );
+      assert.equal(
+        mcpAppFromToolItem(itemFor("call-publish-batch-default"))?.resourceUri,
+        "ui://sap-ade/benchmark",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerSession)),
   );
 });
