@@ -1,3 +1,4 @@
+import type { SapInheritedWritingStyle } from "@sap-ade/core/ports";
 import type { AuthEnvironmentScope, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
@@ -107,6 +108,8 @@ export interface SapAdeHostServicesShape {
     readonly transportId?: string | undefined;
     readonly transportTitle?: string | undefined;
   }) => Effect.Effect<boolean>;
+  /** Reads T3 Code's global source-control writing style for SAP PR style inheritance. */
+  readonly getSourceControlWritingStyle?: () => Effect.Effect<SapInheritedWritingStyle | null>;
 }
 
 export class SapAdeHostServices extends Context.Service<

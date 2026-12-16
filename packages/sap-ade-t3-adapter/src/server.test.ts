@@ -22,6 +22,7 @@ import {
   type SapAdeThreadRecord,
 } from "./hostServices.ts";
 import { getActiveSapAdeMcpBridge, registerActiveSapAdeMcpBridge } from "./mcpSeam.ts";
+import { getActiveSapPrBridge, type SapPrBridgeEvent } from "./prBridge.ts";
 import {
   SAP_ADE_AGENT_TOOLS,
   SAP_ADE_PASSTHROUGH_TOOLS,
@@ -64,7 +65,11 @@ rl.on("line", (line) => {
           { method: "sap.agent.prepareReview", access: "operate", stateful: false },
           { method: "sap.agent.reconcileReview", access: "operate", stateful: false },
           { method: "sap.agent.submitReview", access: "operate", stateful: true },
+          { method: "sap.settings", access: "read-only", stateful: false },
+          { method: "sap.settingsSetPrWritingStyle", access: "operate", stateful: false },
+          { method: "sap.pr.merge", access: "operate", stateful: false },
           { method: "sap.test.emitProgress", access: "operate", stateful: false },
+          { method: "sap.test.emitPrEvents", access: "operate", stateful: false },
         ],
         mcpTools: tools,
       },
@@ -201,6 +206,57 @@ rl.on("line", (line) => {
           },
         },
       });
+      return;
+    }
+    if (method === "sap.settings") {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          ok: true,
+          data: {
+            revision: 3,
+            prWritingStyle: { mode: "inherit", customInstructions: "" },
+            profiles: [],
+          },
+        },
+      });
+      return;
+    }
+    if (method === "sap.settingsSetPrWritingStyle") {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          ok: true,
+          data: {
+            revision: 4,
+            prWritingStyle: {
+              mode: rpcParams.mode,
+              customInstructions: rpcParams.customInstructions ?? "",
+            },
+          },
+        },
+      });
+      return;
+    }
+    if (method === "sap.pr.merge") {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { ok: true, data: { jobId: "job-merge-1" } },
+      });
+      return;
+    }
+    if (method === "sap.test.emitPrEvents") {
+      for (const ev of rpcParams.events ?? []) {
+        send({
+          jsonrpc: "2.0",
+          method: "ui.event",
+          params: { topic: ev.topic, payload: ev.payload ?? {} },
+        });
+      }
+      send({ jsonrpc: "2.0", id: msg.id, result: { ok: true, data: { emitted: true } } });
       return;
     }
     if (method === "sap.test.emitProgress") {
@@ -831,14 +887,14 @@ describe("SAP ADE HTTP layer", () => {
 
     // tools/list across all 4 profiles
     const fullList = await callMcp({ jsonrpc: "2.0", id: 1, method: "tools/list" }, "full");
-    expect(fullList.result?.tools).toHaveLength(62);
+    expect(fullList.result?.tools).toHaveLength(67);
 
     const readOnlyList = await callMcp(
       { jsonrpc: "2.0", id: 2, method: "tools/list" },
       "read-only",
     );
     const readOnlyNames = new Set(readOnlyList.result?.tools?.map((entry) => entry.name) ?? []);
-    expect(readOnlyNames.size).toBe(49);
+    expect(readOnlyNames.size).toBe(50);
     expect(readOnlyNames.has("sap_context_pack")).toBe(true);
     expect(readOnlyNames.has("sap_report_bug")).toBe(true);
     expect(readOnlyNames.has("sap_list_dumps")).toBe(true);
@@ -851,14 +907,14 @@ describe("SAP ADE HTTP layer", () => {
       "abap-author",
     );
     const authorNames = new Set(authorList.result?.tools?.map((entry) => entry.name) ?? []);
-    expect(authorNames.size).toBe(52);
+    expect(authorNames.size).toBe(57);
     for (const name of SAP_ADE_PASSTHROUGH_TOOLS) {
       expect(authorNames.has(name)).toBe(true);
     }
 
     const ctsList = await callMcp({ jsonrpc: "2.0", id: 4, method: "tools/list" }, "cts-ops");
     const ctsNames = new Set(ctsList.result?.tools?.map((entry) => entry.name) ?? []);
-    expect(ctsNames.size).toBe(24);
+    expect(ctsNames.size).toBe(25);
     expect(ctsNames.has("sap_system_info")).toBe(true);
     expect(ctsNames.has("sap_transport_import_history")).toBe(true);
     expect(ctsNames.has("sap_get_object_versions")).toBe(true);
@@ -1423,5 +1479,168 @@ describe("SAP ADE RPC envelopes & projectSettings", () => {
     expect(draftBody.ok).toBe(true);
     expect(draftBody.data.receivedWorkspaceId).toMatch(/^wt:/u);
     expect(draftBody.data.receivedWorkspaceRoot).toBe(canonicalWorkspacePath(projectRoot));
+  });
+
+  it("validates sap.settingsSetPrWritingStyle, enriches effectivePrWritingStyle, enforces ADR-0003 on sap.pr.merge, and forwards PR/Job push topics to SapPrBridge", async () => {
+    const projectRoot = makeRoot();
+    const baseHost = makeHost({ authenticated: true, canOperate: true, projectRoot });
+    const hostWithWritingStyle: SapAdeHostServicesShape = {
+      ...baseHost,
+      getSourceControlWritingStyle: () =>
+        Effect.succeed({
+          mode: "custom",
+          customInstructions: "Inherited T3 Code PR writing style.",
+          followChangeRequestTemplates: true,
+        }),
+    };
+    const built = makeHandler({ enabled: true, host: hostWithWritingStyle });
+    await built.ready();
+
+    // 1. sap.settings enriches effectivePrWritingStyle from host.getSourceControlWritingStyle
+    const settingsRes = await built.handler(rpcRequest("sap.settings", { params: {} }));
+    expect(settingsRes.status).toBe(200);
+    expect(await settingsRes.json()).toMatchObject({
+      ok: true,
+      data: {
+        effectivePrWritingStyle: {
+          mode: "inherit",
+          source: "inherited",
+          instructions: "Inherited T3 Code PR writing style.",
+          inheritedMode: "custom",
+        },
+      },
+    });
+
+    // 2. sap.context enriches effectivePrWritingStyle without injecting workspace/profile keys on unbound payload
+    const ctxRes = await built.handler(rpcRequest("sap.context", { params: {} }));
+    const ctxBody = (await ctxRes.json()) as { ok: boolean; data: Record<string, unknown> };
+    expect(ctxBody.ok).toBe(true);
+    expect(ctxBody.data.bound).toBe(false);
+    expect(ctxBody.data.workspace).toBeUndefined();
+    expect(ctxBody.data.profile).toBeUndefined();
+    expect(ctxBody.data.effectivePrWritingStyle).toMatchObject({
+      mode: "inherit",
+      source: "inherited",
+      instructions: "Inherited T3 Code PR writing style.",
+    });
+
+    // 3. sap.settingsSetPrWritingStyle rejects secrets deterministically at adapter boundary
+    const badStyleRes = await built.handler(
+      rpcRequest("sap.settingsSetPrWritingStyle", {
+        params: {
+          mode: "custom",
+          customInstructions: "Authorization: Bearer secret_token_12345",
+        },
+      }),
+    );
+    expect(badStyleRes.status).toBe(200);
+    expect(await badStyleRes.json()).toMatchObject({
+      ok: false,
+      code: "rpc_error",
+    });
+
+    // 4. sap.settingsSetPrWritingStyle succeeds for valid custom style and returns effectivePrWritingStyle
+    const okStyleRes = await built.handler(
+      rpcRequest("sap.settingsSetPrWritingStyle", {
+        params: {
+          revision: 3,
+          mode: "custom",
+          customInstructions: "SAP PR custom instructions.",
+        },
+      }),
+    );
+    expect(okStyleRes.status).toBe(200);
+    expect(await okStyleRes.json()).toMatchObject({
+      ok: true,
+      data: {
+        revision: 4,
+        prWritingStyle: { mode: "custom", customInstructions: "SAP PR custom instructions." },
+        effectivePrWritingStyle: {
+          mode: "custom",
+          source: "custom",
+          instructions: "SAP PR custom instructions.",
+        },
+      },
+    });
+
+    // 5. ADR-0003: agent surface caller is blocked on sap.pr.merge, human panel caller succeeds
+    const blockedMergeRes = await built.handler(
+      rpcRequest("sap.pr.merge", {
+        params: { prNumber: 9 },
+        caller: { surface: "agent" as unknown as "panel", contributionId: "sap" },
+      }),
+    );
+    expect(blockedMergeRes.status).toBe(200);
+    expect(await blockedMergeRes.json()).toMatchObject({
+      ok: false,
+      code: "ADR_0003_HUMAN_APPROVAL_REQUIRED",
+    });
+
+    const allowedMergeRes = await built.handler(
+      rpcRequest("sap.pr.merge", {
+        params: { prNumber: 9 },
+        caller: { surface: "panel", contributionId: "sap" },
+      }),
+    );
+    expect(allowedMergeRes.status).toBe(200);
+    expect(await allowedMergeRes.json()).toMatchObject({
+      ok: true,
+      data: { jobId: "job-merge-1" },
+    });
+
+    // 6. Active SapPrBridge receives all 4 PR/Job push topics emitted by Go sidecar
+    const prBridge = getActiveSapPrBridge();
+    expect(prBridge).not.toBeNull();
+    const receivedEvents: SapPrBridgeEvent[] = [];
+    const unsubscribe = prBridge!.subscribePrEvents((event) => {
+      receivedEvents.push(event);
+    });
+    const emitRes = await built.handler(
+      rpcRequest("sap.test.emitPrEvents", {
+        params: {
+          events: [
+            { topic: "sap.pr.changed", payload: { prId: "pr-9", prNumber: 9 } },
+            { topic: "sap.job.changed", payload: { prId: "pr-9", job: { id: "j-1" } } },
+            { topic: "sap.pr.mergeProgress", payload: { prId: "pr-9", jobId: "j-1" } },
+            { topic: "sap.pr.reviewSubmitted", payload: { prId: "pr-9", prNumber: 9 } },
+          ],
+        },
+      }),
+    );
+    expect(emitRes.status).toBe(200);
+    expect(receivedEvents.map((entry) => entry.topic)).toEqual([
+      "sap.pr.changed",
+      "sap.job.changed",
+      "sap.pr.mergeProgress",
+      "sap.pr.reviewSubmitted",
+    ]);
+    unsubscribe();
+
+    // 7. ADR-0003: MCP tools/call rejects sap_pr_merge even in the "full" profile
+    const bridge = getActiveSapAdeMcpBridge();
+    expect(bridge).toBeDefined();
+    const forbiddenMcpRes = await built.handler(
+      new Request("http://localhost/mcp/sap-ade", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${bridge!.token}`,
+          "x-sap-ade-worktree-root": projectRoot,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 99,
+          method: "tools/call",
+          params: { name: "sap_pr_merge", arguments: { prNumber: 9 } },
+        }),
+      }),
+    );
+    expect(forbiddenMcpRes.status).toBe(200);
+    expect(await forbiddenMcpRes.json()).toMatchObject({
+      error: {
+        code: -32602,
+        message: expect.stringContaining("ADR-0003"),
+      },
+    });
   });
 });

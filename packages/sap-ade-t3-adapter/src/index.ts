@@ -31,6 +31,8 @@ export * from "./ports/uiBridge.ts";
 export * from "./ports/editorHost.ts";
 export * from "./ports/eventBus.ts";
 export * from "./transportTrackerBridge.ts";
+export * from "./prBridge.ts";
+export * from "./prWritingStyle.ts";
 export * from "./threadAutoGrouping.ts";
 export * from "./uiContextStore.ts";
 export * from "./sapSyncBridge.ts";

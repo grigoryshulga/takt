@@ -4,6 +4,13 @@ import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
 import { classifySapContextBinding, createSapAdeProjectSettingsStore } from "./projectSettings.ts";
+import {
+  DEFAULT_SAP_PR_WRITING_STYLE,
+  MAX_SAP_PR_WRITING_STYLE_RUNES,
+  normalizeSapPrWritingStyle,
+  resolveEffectiveSapPrWritingStyle,
+  sanitizeSapPrWritingStyle,
+} from "./prWritingStyle.ts";
 import { canonicalWorkspacePath } from "./ports/workspaceT3.ts";
 import { makeTestTempDir } from "./testing/tempDir.ts";
 
@@ -303,5 +310,152 @@ describe("classifySapContextBinding", () => {
     expect(classifySapContextBinding({ workspace: { profile: { id: "p1" } } })).toBe("bound");
     expect(classifySapContextBinding({ detached: true })).toBe("detached");
     expect(classifySapContextBinding({ workspace: { detached: true } })).toBe("detached");
+  });
+});
+
+describe("SapPrWritingStyle validation, persistence, and inherit resolution", () => {
+  it("accepts 4000 Cyrillic code points, rejects 4001, rejects NUL/ESC and embedded secrets, and allows normal prose", () => {
+    const cyrillic4000 = "Ж".repeat(MAX_SAP_PR_WRITING_STYLE_RUNES);
+    expect(
+      normalizeSapPrWritingStyle({ mode: "custom", customInstructions: `  ${cyrillic4000}\r\n` }),
+    ).toEqual({
+      mode: "custom",
+      customInstructions: cyrillic4000,
+    });
+
+    const cyrillic4001 = "Ж".repeat(MAX_SAP_PR_WRITING_STYLE_RUNES + 1);
+    expect(() =>
+      normalizeSapPrWritingStyle({ mode: "custom", customInstructions: cyrillic4001 }),
+    ).toThrow(/4000/);
+
+    expect(() =>
+      normalizeSapPrWritingStyle({ mode: "custom", customInstructions: "ok\u0000bad" }),
+    ).toThrow(/NUL|ESC/i);
+    expect(() =>
+      normalizeSapPrWritingStyle({ mode: "custom", customInstructions: "ok\u001b[31m" }),
+    ).toThrow(/NUL|ESC/i);
+
+    const secretPayloads = [
+      "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload",
+      "Use glpat-abcdef1234567890 for calls",
+      "Connect to https://admin:supersecret@sap.example.local/adt",
+      "-----BEGIN RSA PRIVATE KEY-----\nabc",
+      "sap-password=MySecretPassword123",
+      "PRIVATE-TOKEN: tok_9876543210",
+    ];
+    for (const payload of secretPayloads) {
+      expect(() =>
+        normalizeSapPrWritingStyle({ mode: "custom", customInstructions: payload }),
+      ).toThrow(/secret|token|credential/i);
+    }
+
+    // Normal technical prose must NOT trigger false positives.
+    const safeProse = [
+      "Authorization: verify AUTHORITY-CHECK for every RFC endpoint.",
+      "password: never include raw values in PR descriptions or logs.",
+      "Mention secret handling and token rotation rules without real values.",
+    ].join("\n");
+    expect(normalizeSapPrWritingStyle({ mode: "custom", customInstructions: safeProse })).toEqual({
+      mode: "custom",
+      customInstructions: safeProse,
+    });
+  });
+
+  it("persists prWritingStyle per project and falls back safely for malformed legacy storage", () => {
+    const dir = makeDir();
+    const filePath = NodePath.join(dir, "project-settings.json");
+    const store = createSapAdeProjectSettingsStore({ filePath });
+
+    const saved = store.set({
+      projectId: "proj-style",
+      workspaceRoot: dir,
+      isSapRepository: true,
+      defaultProfileId: "prof-dev",
+      autoAttachWorktrees: true,
+      prWritingStyle: {
+        mode: "custom",
+        customInstructions: "Write SAP PR titles in Russian with Jira key prefix.",
+      },
+    });
+    expect(saved.prWritingStyle).toEqual({
+      mode: "custom",
+      customInstructions: "Write SAP PR titles in Russian with Jira key prefix.",
+    });
+
+    const reloaded = createSapAdeProjectSettingsStore({ filePath });
+    expect(reloaded.get({ projectId: "proj-style" }).prWritingStyle).toEqual({
+      mode: "custom",
+      customInstructions: "Write SAP PR titles in Russian with Jira key prefix.",
+    });
+
+    // Corrupt on-disk prWritingStyle must fall back to DEFAULT_SAP_PR_WRITING_STYLE without crashing.
+    const rawDoc = JSON.parse(NodeFS.readFileSync(filePath, "utf8")) as Record<string, unknown>;
+    const projectsById = rawDoc.projectsById as Record<string, Record<string, unknown>>;
+    projectsById["proj-style"]!.prWritingStyle = { mode: "broken", customInstructions: 123 };
+    NodeFS.writeFileSync(filePath, JSON.stringify(rawDoc), "utf8");
+
+    reloaded.reload();
+    expect(reloaded.get({ projectId: "proj-style" }).prWritingStyle).toEqual(
+      DEFAULT_SAP_PR_WRITING_STYLE,
+    );
+    expect(sanitizeSapPrWritingStyle(null)).toEqual(DEFAULT_SAP_PR_WRITING_STYLE);
+  });
+
+  it("resolves effective writing style across custom, inherited, secret-redacted, and empty fallbacks", () => {
+    expect(
+      resolveEffectiveSapPrWritingStyle(
+        { mode: "custom", customInstructions: "SAP-specific style" },
+        { mode: "custom", customInstructions: "Global T3 style" },
+      ),
+    ).toEqual({
+      mode: "custom",
+      source: "custom",
+      instructions: "SAP-specific style",
+      customInstructions: "SAP-specific style",
+    });
+
+    expect(
+      resolveEffectiveSapPrWritingStyle(
+        { mode: "inherit", customInstructions: "" },
+        { mode: "custom", customInstructions: "Use Russian bullet points." },
+      ),
+    ).toEqual({
+      mode: "inherit",
+      source: "inherited",
+      instructions: "Use Russian bullet points.",
+      customInstructions: "",
+      inheritedMode: "custom",
+    });
+
+    expect(
+      resolveEffectiveSapPrWritingStyle(
+        { mode: "inherit", customInstructions: "" },
+        { mode: "repo_conventions", customInstructions: "" },
+      ),
+    ).toEqual({
+      mode: "inherit",
+      source: "none",
+      instructions: "",
+      customInstructions: "",
+      inheritedMode: "repo_conventions",
+    });
+
+    const redacted = resolveEffectiveSapPrWritingStyle(
+      { mode: "inherit", customInstructions: "" },
+      {
+        mode: "custom",
+        customInstructions: [
+          "Authorization: Bearer supersecret123456",
+          "glpat-abcdef1234567890",
+          "sap_password=MySecretPassword123",
+          "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----",
+        ].join("\n"),
+      },
+    );
+    expect(redacted.instructions).not.toContain("supersecret123456");
+    expect(redacted.instructions).not.toContain("glpat-abcdef1234567890");
+    expect(redacted.instructions).not.toContain("MySecretPassword123");
+    expect(redacted.instructions).not.toContain("BEGIN RSA PRIVATE KEY");
+    expect(redacted.instructions).toContain("[redacted]");
   });
 });

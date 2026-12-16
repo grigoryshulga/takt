@@ -251,6 +251,21 @@ export const hostServicesLayer = Layer.effect(
         Effect.orElseSucceed(() => false),
       );
 
+    const getSourceControlWritingStyle: NonNullable<
+      SapAdeHostServicesShape["getSourceControlWritingStyle"]
+    > = () =>
+      settings.getSettings.pipe(
+        Effect.map((current) => {
+          const style = current.sourceControlWritingStyle;
+          return {
+            mode: style.mode,
+            customInstructions: style.customInstructions,
+            followChangeRequestTemplates: style.followChangeRequestTemplates,
+          };
+        }),
+        Effect.orElseSucceed(() => null),
+      );
+
     const checkServerSecretStoreAvailable = () => {
       const directory = secretStore.directory;
       const probeDirectory =
@@ -790,6 +805,7 @@ export const hostServicesLayer = Layer.effect(
       linkTransportJiraIssue,
       linkSapTransportIssue,
       syncSapThreadAutoGroup,
+      getSourceControlWritingStyle,
     };
 
     return services;
@@ -813,3 +829,6 @@ export const makeLayer = <E, R>(
   );
 
 export const layer = makeLayer(ProjectionStore.layer);
+
+export const getActiveSapPrBridge = SapAdeHttp.getActiveSapPrBridge;
+export const resolveSapPrWritingStyleForHost = SapAdeHttp.resolveEffectiveSapPrWritingStyle;

@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import type { SapPrWritingStyleConfig } from "@sap-ade/core/ports";
 import type {
   SapAbapUnitGateModeSetting,
   SapAutoGroupModeSetting,
@@ -19,6 +20,7 @@ import type {
 } from "./protocol.ts";
 import { resolveSapAtcGatePolicy } from "./atcGatePolicy.ts";
 import { canonicalWorkspacePath } from "./ports/workspaceT3.ts";
+import { normalizeSapPrWritingStyle, sanitizeSapPrWritingStyle } from "./prWritingStyle.ts";
 
 const PROJECT_SETTINGS_SCHEMA_VERSION = 1 as const;
 
@@ -52,6 +54,7 @@ interface StoredProjectEntry {
   readonly autoAttachWorktrees: boolean;
   readonly workflow?: SapWorkflowSettings | undefined;
   readonly ui?: SapUiPreferences | undefined;
+  readonly prWritingStyle?: SapPrWritingStyleConfig | undefined;
   readonly updatedAt: string;
 }
 
@@ -221,6 +224,8 @@ const parseProjectEntry = (raw: unknown): StoredProjectEntry | null => {
     ? normalizeSapWorkflowSettings(raw.workflow)
     : undefined;
   const ui = isPlainRecord(raw.ui) ? normalizeSapUiPreferences(raw.ui) : undefined;
+  const prWritingStyle =
+    raw.prWritingStyle !== undefined ? sanitizeSapPrWritingStyle(raw.prWritingStyle) : undefined;
   return {
     projectId,
     workspaceRoot,
@@ -229,6 +234,7 @@ const parseProjectEntry = (raw: unknown): StoredProjectEntry | null => {
     autoAttachWorktrees: raw.autoAttachWorktrees === true,
     ...(workflow === undefined ? {} : { workflow }),
     ...(ui === undefined ? {} : { ui }),
+    ...(prWritingStyle === undefined ? {} : { prWritingStyle }),
     updatedAt: typeof raw.updatedAt === "string" && raw.updatedAt.length > 0 ? raw.updatedAt : "",
   };
 };
@@ -411,6 +417,7 @@ export function createSapAdeProjectSettingsStore(
         autoAttachWorktrees: matched.autoAttachWorktrees,
         ...(matched.workflow === undefined ? {} : { workflow: matched.workflow }),
         ...(matched.ui === undefined ? {} : { ui: matched.ui }),
+        ...(matched.prWritingStyle === undefined ? {} : { prWritingStyle: matched.prWritingStyle }),
         updatedAt: matched.updatedAt || null,
       };
     },
@@ -439,6 +446,10 @@ export function createSapAdeProjectSettingsStore(
         input.ui !== undefined
           ? normalizeSapUiPreferences(input.ui, existing?.ui ?? DEFAULT_SAP_UI_PREFERENCES)
           : existing?.ui;
+      const mergedPrWritingStyle =
+        input.prWritingStyle !== undefined
+          ? normalizeSapPrWritingStyle(input.prWritingStyle)
+          : existing?.prWritingStyle;
       const entry: StoredProjectEntry = {
         projectId: resolvedProjectId,
         workspaceRoot: resolvedWorkspaceRoot,
@@ -447,6 +458,7 @@ export function createSapAdeProjectSettingsStore(
         autoAttachWorktrees: input.autoAttachWorktrees === true,
         ...(mergedWorkflow === undefined ? {} : { workflow: mergedWorkflow }),
         ...(mergedUi === undefined ? {} : { ui: mergedUi }),
+        ...(mergedPrWritingStyle === undefined ? {} : { prWritingStyle: mergedPrWritingStyle }),
         updatedAt: nowIso(),
       };
       if (resolvedProjectId !== null) {
@@ -464,6 +476,7 @@ export function createSapAdeProjectSettingsStore(
         autoAttachWorktrees: entry.autoAttachWorktrees,
         ...(entry.workflow === undefined ? {} : { workflow: entry.workflow }),
         ...(entry.ui === undefined ? {} : { ui: entry.ui }),
+        ...(entry.prWritingStyle === undefined ? {} : { prWritingStyle: entry.prWritingStyle }),
         updatedAt: entry.updatedAt,
       };
     },

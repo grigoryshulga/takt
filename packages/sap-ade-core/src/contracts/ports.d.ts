@@ -811,7 +811,11 @@ export type SapUiTopic =
   | "sap.collision.ownershipChanged"
   | "sap.bugReport.pending"
   | "sap.bugReport.updated"
-  | "sap.bugReport.submitted";
+  | "sap.bugReport.submitted"
+  | "sap.job.changed"
+  | "sap.pr.changed"
+  | "sap.pr.mergeProgress"
+  | "sap.pr.reviewSubmitted";
 
 export type BranchOverlapSeverity = "warning" | "error";
 
@@ -1580,6 +1584,7 @@ export interface SapSyncGlobalSettings {
   readonly mcpSpillThresholdBytes?: number;
   readonly defaultGit: { readonly projectId: string; readonly baseBranch: string } | null;
   readonly bugReporting?: BugReportingConfig;
+  readonly prWritingStyle?: SapPrWritingStyleConfig;
 }
 
 /** Deterministic, secret-free sync representation of per-project SAP settings. */
@@ -1595,6 +1600,7 @@ export interface SapSyncProjectSetting {
   readonly architecturePath?: string;
   readonly allowedNamespaces?: readonly string[];
   readonly policy?: EnvPolicyConfig;
+  readonly prWritingStyle?: SapPrWritingStyleConfig;
   readonly updatedAt?: string;
 }
 
@@ -2373,4 +2379,737 @@ export interface SapUIDatasetExportResult {
   readonly totalFiltered: number;
   readonly truncated: boolean;
   readonly elapsedMs: number;
+}
+
+/** Mode for SAP Pull Request writing style instructions. */
+export type SapPrWritingStyleMode = "inherit" | "custom";
+
+/** Persisted SAP Pull Request writing style configuration. */
+export interface SapPrWritingStyleConfig {
+  readonly mode: SapPrWritingStyleMode;
+  readonly customInstructions: string;
+}
+
+/** Input parameters for `sap.settingsSetPrWritingStyle`. */
+export interface SapSettingsSetPrWritingStyleParams {
+  readonly revision?: number;
+  readonly mode: SapPrWritingStyleMode;
+  readonly customInstructions?: string;
+}
+
+/** Host source-control writing style mode inherited when SAP mode is `"inherit"`. */
+export type SapInheritedWritingStyleMode = "repo_conventions" | "conventional_commits" | "custom";
+
+/** Host source-control writing style snapshot read from T3 Code settings. */
+export interface SapInheritedWritingStyle {
+  readonly mode: SapInheritedWritingStyleMode;
+  readonly customInstructions: string;
+  readonly followChangeRequestTemplates?: boolean;
+}
+
+/** Resolved effective PR writing style after combining SAP config with host settings. */
+export interface SapEffectivePrWritingStyle {
+  readonly mode: SapPrWritingStyleMode;
+  readonly source: "custom" | "inherited" | "none";
+  readonly instructions: string;
+  readonly customInstructions: string;
+  readonly inheritedMode?: SapInheritedWritingStyleMode;
+}
+
+/** Target SAP landscape environment for an SAP Pull Request (`DEV`, `TEST`, or `PRD`; never client numbers). */
+export type SapPrBaseEnv = "DEV" | "TEST" | "PRD";
+
+/** Lifecycle status of an SAP Pull Request. */
+export type SapPrStatus =
+  | "open"
+  | "merging"
+  | "reconciling"
+  | "merged"
+  | "needs_attention"
+  | "closed";
+
+/** Alias for `SapPrStatus` used across source-control contracts. */
+export type SapPrState = SapPrStatus;
+
+/** Well-known check names evaluated on an SAP Pull Request. */
+export type SapPrCheckName =
+  | "preflight"
+  | "syntax"
+  | "atc"
+  | "architecture"
+  | "worktree_overlap"
+  | "stack_dependency"
+  | "transport"
+  | (string & {});
+
+/** Status of a single check on an SAP Pull Request. */
+export type SapPrCheckState =
+  | "pending"
+  | "running"
+  | "success"
+  | "warning"
+  | "failure"
+  | "skipped"
+  | "neutral"
+  | "cancelled"
+  | "action-required";
+
+/** Actor metadata for SAP PR commits, comments, reviews, and activity entries. */
+export interface SapPrActor {
+  readonly kind?: "user" | "agent" | "system";
+  readonly id?: string;
+  readonly login?: string;
+  readonly name?: string | null;
+  readonly avatarUrl?: string | null;
+  readonly isBot?: boolean;
+}
+
+/**
+ * Touched SAP repository object reference.
+ * Only for Diff/Commits views — never render on PR cards or PR list rows.
+ */
+export interface SapPrObjectRef {
+  readonly pgmid?: string;
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly objectKey?: string;
+  readonly methods?: readonly string[];
+  readonly paths?: readonly string[];
+  readonly package?: string;
+  readonly packageName?: string;
+}
+
+/** Check evaluation record on an SAP Pull Request. */
+export interface SapPrCheck {
+  readonly id?: string;
+  readonly kind?: SapPrCheckName;
+  readonly name?: SapPrCheckName;
+  readonly status: SapPrCheckState;
+  readonly summary?: string;
+  readonly description?: string;
+  readonly reason?: string;
+  readonly blocking?: boolean;
+  readonly required?: boolean;
+  readonly url?: string;
+  readonly log?: string;
+  readonly rerunnable?: boolean;
+  readonly commitOid?: string;
+  readonly updatedAt?: string;
+  readonly details?: Readonly<Record<string, unknown>>;
+}
+
+/** Per-step execution status inside an SAP PR merge/prepare job. */
+export type SapPrStepState =
+  | "pending"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "skipped"
+  | (string & {});
+
+/** Commit snapshot recorded in an SAP Pull Request. */
+export interface SapPrCommit {
+  readonly oid: string;
+  readonly parentOid?: string;
+  readonly contentHash?: string;
+  readonly seq?: number;
+  readonly message?: string;
+  readonly title?: string;
+  readonly body?: string;
+  readonly author?: SapPrActor;
+  readonly createdAt?: string;
+  readonly timestamp?: string;
+  readonly beforeFiles?: Readonly<Record<string, string>>;
+  readonly afterFiles?: Readonly<Record<string, string>>;
+  readonly touchedObjects?: readonly SapPrObjectRef[];
+  readonly steps?: readonly Readonly<Record<string, unknown>>[];
+  readonly additions: number;
+  readonly deletions: number;
+  readonly changedFiles: number;
+}
+
+/** Review verdict submitted on an SAP Pull Request. */
+export type SapPrReviewVerdict = "comment" | "approve" | "request-changes";
+
+/** Inline review comment input attached to `sap.pr.submitReview`. */
+export interface SapPrReviewInlineInput {
+  readonly path: string;
+  readonly line: number;
+  readonly side?: "LEFT" | "RIGHT" | "left" | "right";
+  readonly body: string;
+}
+
+/** Issue comment or inline thread comment on an SAP Pull Request. */
+export interface SapPrComment {
+  readonly id: string;
+  readonly kind?: "issue-comment" | "review-comment" | "review";
+  readonly author?: SapPrActor;
+  readonly body: string;
+  readonly createdAt: string;
+  readonly updatedAt?: string;
+  readonly editedAt?: string;
+  readonly path?: string;
+  readonly reviewState?: SapPrReviewVerdict;
+}
+
+/** Review submission record on an SAP Pull Request. */
+export interface SapPrReview {
+  readonly id?: string;
+  readonly verdict: SapPrReviewVerdict;
+  readonly body?: string;
+  readonly author?: SapPrActor;
+  readonly commitOid?: string;
+  readonly createdAt?: string;
+  readonly comments?: readonly SapPrReviewInlineInput[];
+}
+
+/** Inline review thread on an SAP Pull Request diff. */
+export interface SapPrThread {
+  readonly id: string;
+  readonly path: string;
+  readonly line?: number;
+  readonly side?: "LEFT" | "RIGHT" | "left" | "right";
+  readonly commitOid?: string;
+  readonly resolved?: boolean;
+  readonly isResolved?: boolean;
+  readonly isOutdated?: boolean;
+  readonly canResolve?: boolean;
+  readonly resolvedBy?: SapPrActor | string;
+  readonly resolvedAt?: string;
+  readonly comments: readonly SapPrComment[];
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+/** Alias for `SapPrThread`. */
+export type SapPrReviewThread = SapPrThread;
+
+/** Timeline entry returned by `sap.pr.activity`. */
+export interface SapPrActivityEntry {
+  readonly id: string;
+  readonly kind:
+    | "commit"
+    | "comment"
+    | "review"
+    | "thread"
+    | "status"
+    | "merge"
+    | "reconcile"
+    | (string & {});
+  readonly actor?: SapPrActor;
+  readonly createdAt: string;
+  readonly summary?: string;
+  readonly body?: string;
+  readonly commitOid?: string;
+  readonly threadId?: string;
+  readonly details?: Readonly<Record<string, unknown>>;
+}
+
+/** Single layer in an SAP PR dependency stack. */
+export interface SapPrStackLayer {
+  readonly prId: string;
+  readonly prNumber: number;
+  readonly title: string;
+  readonly state: SapPrStatus;
+  readonly depth: number;
+  readonly dependsOn?: string;
+  readonly isCurrent?: boolean;
+}
+
+/** Membership metadata of an SAP PR within a dependency stack. */
+export interface SapPrStackMembership {
+  readonly prId: string;
+  readonly rootPrId: string;
+  readonly depth: number;
+  readonly totalInChain: number;
+  readonly parentPrId?: string;
+  readonly parentPrNumber?: number;
+  readonly parentState?: SapPrStatus;
+  readonly childPrIds?: readonly string[];
+  readonly blockedByParent: boolean;
+}
+
+/** Stack topology summary for an SAP Pull Request. */
+export interface SapPrStackInfo {
+  readonly base: SapPrBaseEnv;
+  readonly layers: readonly SapPrStackLayer[];
+  readonly membership?: SapPrStackMembership;
+}
+
+/** Human-signed ADR-0003 merge approval grant bound to a specific commit content hash. */
+export interface SapPrMergeApprovalGrant {
+  readonly id: string;
+  readonly prId: string;
+  readonly commitOid: string;
+  readonly contentHash: string;
+  readonly profileId: string;
+  readonly approvedBy?: SapPrActor | string;
+  readonly approvedAt: string;
+  readonly expiresAt?: string;
+  readonly revoked?: boolean;
+  readonly revokedReason?: string;
+}
+
+/** Summary of the most recent merge job attached to an SAP Pull Request. */
+export interface SapPrMergeJob {
+  readonly jobId: string;
+  readonly commitOid?: string;
+  readonly state: SapJobStatus | (string & {});
+  readonly phase?: SapJobPhase;
+  readonly label?: string;
+  readonly completedSteps?: number;
+  readonly totalSteps?: number;
+  readonly pct?: number;
+  readonly resumeAttempt?: number;
+  readonly maxResumeAttempts?: number;
+  readonly transport?: string;
+  readonly createdTransport?: string;
+  readonly startedAt?: string;
+  readonly finishedAt?: string;
+  readonly errorCode?: string;
+  readonly errorMessage?: string;
+}
+
+/** Reconciliation report comparing local SAP PR commit against live SAP system state. */
+export interface SapPrReconcileReport {
+  readonly checkedAt: string;
+  readonly commitOid?: string;
+  readonly inSync?: boolean;
+  readonly outcome?: string;
+  readonly driftedObjects?: readonly SapPrObjectRef[];
+  readonly recordedSteps?: readonly Readonly<Record<string, unknown>>[];
+  readonly remainingSteps?: readonly Readonly<Record<string, unknown>>[];
+  readonly conflictReason?: string;
+  readonly summary?: string;
+  readonly details?: Readonly<Record<string, unknown>>;
+}
+
+/** Full SAP Pull Request model synchronized with `sidecar/internal/sappr/types.go`. */
+export interface SapPullRequest {
+  readonly schemaVersion?: number;
+  readonly id: string;
+  readonly number: number;
+  readonly repository?: string;
+  readonly workspaceId: string;
+  readonly worktreePath?: string;
+  readonly branch?: string;
+  readonly profileId: string;
+  readonly baseEnv: SapPrBaseEnv;
+  readonly title: string;
+  readonly body?: string;
+  readonly state: SapPrStatus;
+  readonly isDraft?: boolean;
+  readonly dependsOn?: string;
+  readonly dependsOnPrId?: string;
+  readonly dependsOnNumber?: number;
+  readonly requestedTransport?: string;
+  readonly transport?: string;
+  readonly resolvedTransport?: string;
+  readonly baseBaseline?: Readonly<Record<string, string>>;
+  readonly headCommitOid?: string;
+  readonly commits: readonly SapPrCommit[];
+  readonly checks?: readonly SapPrCheck[];
+  readonly comments?: readonly SapPrComment[];
+  readonly reviewThreads?: readonly SapPrThread[];
+  readonly activeJobId?: string;
+  readonly approvalGrant?: SapPrMergeApprovalGrant;
+  readonly lastMergeJob?: SapPrMergeJob;
+  readonly mergeJob?: SapPrMergeJob;
+  readonly lastReconcile?: SapPrReconcileReport;
+  readonly reconcileReport?: SapPrReconcileReport;
+  readonly stack?: SapPrStackInfo;
+  readonly author?: SapPrActor;
+  readonly mergedBy?: SapPrActor;
+  readonly additions?: number;
+  readonly deletions?: number;
+  readonly changedFiles?: number;
+  readonly reviewDecision?: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly mergedAt?: string;
+  readonly closedAt?: string;
+  readonly legacyPlanIds?: readonly string[];
+}
+
+/** Background job category managed by `sidecar/internal/jobs`. */
+export type SapJobKind = "pr_merge" | "pr_reconcile" | "pr_checks" | "pr_commit_prepare";
+
+/** Lifecycle status of a background SAP job. */
+export type SapJobStatus = "queued" | "running" | "succeeded" | "failed" | "superseded";
+
+/** Execution phase of a background SAP job. */
+export type SapJobPhase =
+  | "preflight"
+  | "executing"
+  | "activating"
+  | "reconciling"
+  | "resuming"
+  | "syncing_checkpoints"
+  | "checking_atc"
+  | "checking_syntax"
+  | "preparing_commit"
+  | (string & {});
+
+/** Progress snapshot for a running SAP background job. */
+export interface SapJobProgress {
+  readonly phase: SapJobPhase;
+  readonly completedSteps: number;
+  readonly totalSteps: number;
+  readonly label: string;
+  readonly pct: number;
+  readonly stepStates?: readonly SapPrStepState[];
+}
+
+/** Telemetry metric for a single phase of a background job. */
+export interface SapJobPhaseMetric {
+  readonly phase: string;
+  readonly durationMs: number;
+  readonly httpCalls?: number;
+  readonly waves?: number;
+  readonly cacheHits?: number;
+  readonly cacheMisses?: number;
+  readonly startedAt?: string;
+  readonly finishedAt?: string;
+}
+
+/** Background job record returned by `sap.jobs.list` and job push events. */
+export interface SapBackgroundJob {
+  readonly id: string;
+  readonly kind: SapJobKind;
+  readonly workspaceId: string;
+  readonly profileId: string;
+  readonly prId: string;
+  readonly prNumber: number;
+  readonly commitOid: string;
+  readonly state: SapJobStatus;
+  readonly phase: SapJobPhase;
+  readonly label: string;
+  readonly completedSteps: number;
+  readonly totalSteps: number;
+  readonly pct: number;
+  readonly stepStates?: readonly SapPrStepState[];
+  readonly resumeAttempt?: number;
+  readonly maxResumeAttempts?: number;
+  readonly nextRetryAt?: string;
+  readonly createdTransport?: string;
+  readonly errorCode?: string;
+  readonly errorMessage?: string;
+  readonly phaseStats?: readonly SapJobPhaseMetric[];
+  readonly startedAt: string;
+  readonly updatedAt: string;
+  readonly finishedAt?: string;
+}
+
+/** Input parameters for `sap.pr.list`. */
+export interface SapPrListParams {
+  readonly workspaceId?: string;
+  readonly profileId?: string;
+  readonly state?: SapPrStatus | "all";
+  readonly states?: readonly SapPrStatus[];
+  readonly includeClosed?: boolean;
+  readonly search?: string;
+  readonly limit?: number;
+}
+
+/** Response contract for `sap.pr.list`. */
+export interface SapPrListResult {
+  readonly prs: readonly SapPullRequest[];
+  readonly total?: number;
+}
+
+/** Input parameters for `sap.pr.get`. */
+export interface SapPrGetParams {
+  readonly prId?: string;
+  readonly prNumber?: number;
+  readonly workspaceId?: string;
+}
+
+/** Response contract for `sap.pr.get`. */
+export interface SapPrGetResult {
+  readonly pr: SapPullRequest;
+}
+
+/** Input parameters for `sap.pr.activity`. */
+export interface SapPrActivityParams {
+  readonly prId?: string;
+  readonly prNumber?: number;
+  readonly workspaceId?: string;
+  readonly limit?: number;
+}
+
+/** Response contract for `sap.pr.activity`. */
+export interface SapPrActivityResult {
+  readonly prId?: string;
+  readonly prNumber?: number;
+  readonly entries: readonly SapPrActivityEntry[];
+}
+
+/** Input parameters for `sap.pr.diff`. */
+export interface SapPrDiffParams {
+  readonly prId?: string;
+  readonly prNumber?: number;
+  readonly workspaceId?: string;
+  readonly commitOid?: string;
+}
+
+/** Response contract for `sap.pr.diff`. */
+export interface SapPrDiffResult {
+  readonly prId?: string;
+  readonly prNumber?: number;
+  readonly commitOid?: string;
+  readonly patch: string;
+  readonly files?: readonly {
+    readonly path: string;
+    readonly oldPath?: string;
+    readonly status?: "added" | "modified" | "deleted" | "renamed" | (string & {});
+    readonly additions?: number;
+    readonly deletions?: number;
+    readonly patch?: string;
+  }[];
+  readonly additions?: number;
+  readonly deletions?: number;
+  readonly changedFiles?: number;
+}
+
+/** Input parameters for `sap.pr.diffFileContents`. */
+export interface SapPrDiffFileContentsParams {
+  readonly prId?: string;
+  readonly prNumber?: number;
+  readonly workspaceId?: string;
+  readonly path: string;
+  readonly commitOid?: string;
+}
+
+/** Response contract for `sap.pr.diffFileContents`. */
+export interface SapPrDiffFileContentsResult {
+  readonly path: string;
+  readonly commitOid?: string;
+  readonly beforeContent: string;
+  readonly afterContent: string;
+  readonly binary?: boolean;
+  readonly truncated?: boolean;
+}
+
+/** Input parameters for `sap.jobs.list`. */
+export interface SapJobsListParams {
+  readonly workspaceId?: string;
+  readonly profileId?: string;
+  readonly prId?: string;
+  readonly prNumber?: number;
+  readonly kind?: SapJobKind;
+  readonly state?: SapJobStatus | "active" | "all";
+  readonly includeFinished?: boolean;
+  readonly limit?: number;
+}
+
+/** Response contract for `sap.jobs.list`. */
+export interface SapJobsListResult {
+  readonly jobs: readonly SapBackgroundJob[];
+}
+
+/** Input parameters for `sap.pr.recheck`. */
+export interface SapPrRecheckParams {
+  readonly prId?: string;
+  readonly prNumber?: number;
+  readonly workspaceId?: string;
+  readonly checks?: readonly SapPrCheckName[];
+}
+
+/** Response contract for `sap.pr.recheck`. */
+export interface SapPrRecheckResult {
+  readonly pr?: SapPullRequest;
+  readonly jobId?: string;
+  readonly job?: SapBackgroundJob;
+  readonly checks?: readonly SapPrCheck[];
+}
+
+/** Input parameters for `sap.pr.update`. */
+export interface SapPrUpdateParams {
+  readonly prId?: string;
+  readonly prNumber?: number;
+  readonly workspaceId?: string;
+  readonly title?: string;
+  readonly body?: string;
+  readonly isDraft?: boolean;
+  readonly transport?: string | null;
+  readonly dependsOn?: number | string | null;
+}
+
+/** Response contract for `sap.pr.update`. */
+export interface SapPrUpdateResult {
+  readonly pr: SapPullRequest;
+}
+
+/** Input parameters for `sap.pr.comment`. */
+export interface SapPrCommentParams {
+  readonly prId?: string;
+  readonly prNumber?: number;
+  readonly workspaceId?: string;
+  readonly body: string;
+}
+
+/** Response contract for `sap.pr.comment`. */
+export interface SapPrCommentResult {
+  readonly comment: SapPrComment;
+  readonly pr?: SapPullRequest;
+}
+
+/** Input parameters for `sap.pr.submitReview`. */
+export interface SapPrSubmitReviewParams {
+  readonly prId?: string;
+  readonly prNumber?: number;
+  readonly workspaceId?: string;
+  readonly verdict: SapPrReviewVerdict;
+  readonly body?: string;
+  readonly commitOid?: string;
+  readonly comments?: readonly SapPrReviewInlineInput[];
+}
+
+/** Response contract for `sap.pr.submitReview`. */
+export interface SapPrSubmitReviewResult {
+  readonly review: SapPrReview;
+  readonly threads?: readonly SapPrThread[];
+  readonly pr?: SapPullRequest;
+}
+
+/** Input parameters for `sap.pr.replyThread`. */
+export interface SapPrReplyThreadParams {
+  readonly prId?: string;
+  readonly prNumber?: number;
+  readonly workspaceId?: string;
+  readonly threadId: string;
+  readonly body: string;
+  readonly resolve?: boolean;
+  readonly commitOid?: string;
+}
+
+/** Response contract for `sap.pr.replyThread`. */
+export interface SapPrReplyThreadResult {
+  readonly thread: SapPrThread;
+  readonly comment?: SapPrComment;
+  readonly pr?: SapPullRequest;
+}
+
+/** Input parameters for `sap.pr.resolveThread`. */
+export interface SapPrResolveThreadParams {
+  readonly prId?: string;
+  readonly prNumber?: number;
+  readonly workspaceId?: string;
+  readonly threadId: string;
+  readonly resolved: boolean;
+}
+
+/** Response contract for `sap.pr.resolveThread`. */
+export interface SapPrResolveThreadResult {
+  readonly thread: SapPrThread;
+  readonly pr?: SapPullRequest;
+}
+
+/** Input parameters for `sap.pr.close`. */
+export interface SapPrCloseParams {
+  readonly prId?: string;
+  readonly prNumber?: number;
+  readonly workspaceId?: string;
+  readonly reason?: string;
+}
+
+/** Response contract for `sap.pr.close`. */
+export interface SapPrCloseResult {
+  readonly pr: SapPullRequest;
+}
+
+/** Input parameters for human-only `sap.pr.merge` (ADR-0003). */
+export interface SapPrMergeParams {
+  readonly prId?: string;
+  readonly prNumber?: number;
+  readonly workspaceId?: string;
+  readonly expectedHeadCommitOid?: string;
+  readonly transport?: string;
+  readonly force?: boolean;
+}
+
+/** Response contract for `sap.pr.merge`. */
+export interface SapPrMergeResult {
+  readonly jobId: string;
+  readonly job?: SapBackgroundJob;
+  readonly pr?: SapPullRequest;
+}
+
+/** Input parameters for human-only `sap.pr.reconcile` (ADR-0003). */
+export interface SapPrReconcileParams {
+  readonly prId?: string;
+  readonly prNumber?: number;
+  readonly workspaceId?: string;
+}
+
+/** Response contract for `sap.pr.reconcile`. */
+export interface SapPrReconcileResult {
+  readonly jobId?: string;
+  readonly job?: SapBackgroundJob;
+  readonly report?: SapPrReconcileReport;
+  readonly pr?: SapPullRequest;
+}
+
+/** Input parameters for human-only `sap.pr.resumeMerge` (ADR-0003). */
+export interface SapPrResumeMergeParams {
+  readonly prId?: string;
+  readonly prNumber?: number;
+  readonly workspaceId?: string;
+  readonly fromStep?: number;
+}
+
+/** Response contract for `sap.pr.resumeMerge`. */
+export interface SapPrResumeMergeResult {
+  readonly jobId: string;
+  readonly job?: SapBackgroundJob;
+  readonly pr?: SapPullRequest;
+}
+
+/** Input parameters for human-only `sap.pr.acceptSapState` (ADR-0003). */
+export interface SapPrAcceptSapStateParams {
+  readonly prId?: string;
+  readonly prNumber?: number;
+  readonly workspaceId?: string;
+  readonly reason?: string;
+}
+
+/** Response contract for `sap.pr.acceptSapState`. */
+export interface SapPrAcceptSapStateResult {
+  readonly pr: SapPullRequest;
+}
+
+/** Push payload emitted on `"sap.job.changed"`. */
+export interface SapJobChangedEvent {
+  readonly job: SapBackgroundJob;
+  readonly workspaceId?: string;
+  readonly prId?: string;
+  readonly prNumber?: number;
+}
+
+/** Push payload emitted on `"sap.pr.changed"`. */
+export interface SapPrChangedEvent {
+  readonly pr?: SapPullRequest;
+  readonly prId: string;
+  readonly prNumber?: number;
+  readonly workspaceId?: string;
+  readonly state?: SapPrStatus;
+  readonly reason?: string;
+}
+
+/** Push payload emitted on `"sap.pr.mergeProgress"`. */
+export interface SapPrMergeProgressEvent {
+  readonly jobId: string;
+  readonly prId: string;
+  readonly prNumber?: number;
+  readonly workspaceId?: string;
+  readonly state: SapJobStatus;
+  readonly progress: SapJobProgress;
+}
+
+/** Push payload emitted on `"sap.pr.reviewSubmitted"`. */
+export interface SapPrReviewSubmittedEvent {
+  readonly prId: string;
+  readonly prNumber?: number;
+  readonly workspaceId?: string;
+  readonly review: SapPrReview;
 }

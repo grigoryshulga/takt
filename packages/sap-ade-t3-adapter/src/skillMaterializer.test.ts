@@ -51,11 +51,24 @@ describe("SAP ADE $sap-worktree skill materializer", () => {
     const sourceMarkdown = NodeFS.readFileSync(sourcePath, "utf8").replace(/\r\n/g, "\n");
     expect(SAP_WORKTREE_SKILL_CONTENT).toBe(sourceMarkdown);
     expect(sourceMarkdown).toContain(SAP_WORKTREE_SKILL_MARKER);
-    expect(SAP_WORKTREE_SKILL_MARKER).toBe("<!-- sap-ade-managed-skill: v6 -->");
+    expect(SAP_WORKTREE_SKILL_MARKER).toBe("<!-- sap-ade-managed-skill: v7 -->");
     expect(sourceMarkdown).toContain("sap_context_pack");
     expect(sourceMarkdown).toContain(".sap-ade/refs/");
     expect(sourceMarkdown).toContain("commit: false");
     expect(sourceMarkdown).toContain("Batch-first");
+    expect(sourceMarkdown).toContain("sap_pr_commit");
+    expect(sourceMarkdown).toContain("sap_pr_status");
+    expect(sourceMarkdown).toContain("sap_pr_update");
+    expect(sourceMarkdown).toContain("sap_pr_reply");
+    expect(sourceMarkdown).toContain("sap_pr_close");
+    expect(sourceMarkdown).toContain("createNew");
+    expect(sourceMarkdown).toContain("dependsOn");
+    expect(sourceMarkdown).toContain("$INHERIT_PARENT_TRANSPORT");
+    expect(sourceMarkdown).toContain("prWritingStyle");
+    expect(sourceMarkdown).toContain("sap://pr/");
+    expect(sourceMarkdown).toContain("ADR-0003");
+    expect(sourceMarkdown).toContain("sap_pr_merge` does not exist");
+    expect(sourceMarkdown).toContain("deprecated alias");
     expect(sourceMarkdown).toContain("sap_propose_publish_batch");
     expect(sourceMarkdown).toContain("createTransport");
     expect(sourceMarkdown).toContain("$NEW_TRANSPORT");
@@ -63,6 +76,7 @@ describe("SAP ADE $sap-worktree skill materializer", () => {
     expect(sourceMarkdown).toContain("sap_write_class_part");
     expect(sourceMarkdown).toContain("sap_activate");
     expect(sourceMarkdown).toContain("Partial resume");
+    expect(sourceMarkdown).not.toMatch(/\bQAS\b/);
   });
 
   it("materializes SKILL.md in a standard git repo while keeping git status empty and .gitignore untouched", async () => {
