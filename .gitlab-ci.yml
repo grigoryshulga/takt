@@ -227,6 +227,7 @@ sap-ade:gates:
   script:
     - node scripts/sap-ade/check-seam-budget.mjs --base "$SAP_ADE_BASE_TAG" --json
     - node scripts/sap-ade/verify-desktop-packaging.mjs --json
+    - node packages/sap-ade-t3-adapter/scripts/sync-skills.mjs --check
     - node --test scripts/sap-ade/*.test.mjs
 
 # SAP ADE typecheck, package tests, seam tests, lint, format, and scoped knip.
