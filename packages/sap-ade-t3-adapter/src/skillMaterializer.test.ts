@@ -77,7 +77,10 @@ describe("SAP ADE managed skills materializer", () => {
     expect(SAP_WORKTREE_SKILL_CONTENT).toBe(sourceMarkdown);
     expect(sourceMarkdown).toContain(SAP_WORKTREE_SKILL_MARKER);
     expect(SAP_WORKTREE_SKILL_MARKER).toBe("<!-- sap-ade-managed-skill: v8 -->");
-    expect(sourceMarkdown).toContain(".agents/skills/abap-coding/SKILL.md");
+    expect(sourceMarkdown).toContain(
+      "[`.agents/skills/abap-coding/SKILL.md`](../abap-coding/SKILL.md)",
+    );
+    expect(sourceMarkdown).not.toContain("](.agents/skills/abap-coding/SKILL.md)");
     expect(sourceMarkdown).toContain("sap_context_pack");
     expect(sourceMarkdown).toContain(".sap-ade/refs/");
     expect(sourceMarkdown).toContain("commit: false");
