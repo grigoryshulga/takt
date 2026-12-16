@@ -63,7 +63,15 @@ import {
   parseSapOpenLinkRequest,
   SAP_MCP_APP_MAX_DOWNLOAD_BYTES,
 } from "~/sapAde/sapMcpApps";
-import { readThreadShell } from "~/state/entities";
+import {
+  isLatestCollapsibleSapMcpApp,
+  makeSapMcpAppCollapseKey,
+  sapMcpAppCollapseStore,
+  useSapMcpAppCollapseOverride,
+} from "~/sapAde/sapMcpAppCollapseStore";
+import { getSapMcpAppOuterBorderClass, SapMcpAppHeader } from "~/sapAde/SapMcpAppHeader";
+import { extractSapMcpAppSummary, normalizeSapMcpAppEnv } from "~/sapAde/sapMcpAppSummary";
+import { readThreadShell, useTimelineVisibleTurnItems } from "~/state/entities";
 import { mcpAppEnvironment } from "~/state/mcpApps";
 import { useTurnItemDetail } from "~/state/queries";
 import { useEnvironmentQuery } from "~/state/query";
@@ -84,6 +92,20 @@ const isMcpAppHostRefusal = Schema.is(McpAppHostRefusal);
 
 const fullscreenSupported =
   typeof HTMLElement !== "undefined" && "popover" in HTMLElement.prototype;
+
+function canEnterFullscreenNow(
+  doc: Document,
+  currentBox: HTMLDivElement | null,
+  awaitingUser: boolean | undefined,
+): boolean {
+  const otherFullscreen = doc.querySelector("[data-mcp-app-fullscreen]");
+  return (
+    fullscreenSupported &&
+    awaitingUser !== true &&
+    !isConfirmDialogActive() &&
+    (otherFullscreen === null || otherFullscreen === currentBox)
+  );
+}
 
 const PAGE_ACTIVATION_MS = 5_000;
 
@@ -344,11 +366,42 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
   const [closed, setClosed] = useState(false);
   const [documentId, setDocumentId] = useState(randomUUID);
 
+  const resolvedThreadRef =
+    props.threadRef ?? scopeThreadRef(props.environmentId, props.conversationThreadId);
+  const visibleTurnItems = useTimelineVisibleTurnItems(resolvedThreadRef);
+  const isLatest = isLatestCollapsibleSapMcpApp(visibleTurnItems, {
+    itemId: props.itemId,
+    attachmentId: app.attachmentId,
+  });
+  const collapseKey = makeSapMcpAppCollapseKey({
+    environmentId: props.environmentId,
+    conversationThreadId: props.conversationThreadId,
+    itemId: props.itemId,
+    attachmentId: app.attachmentId,
+  });
+  const manualOverride = useSapMcpAppCollapseOverride(collapseKey);
+  const expanded = manualOverride !== undefined ? manualOverride : isLatest;
+  const [hasBeenExpanded, setHasBeenExpanded] = useState(() => expanded);
+  if ((expanded || displayMode === "fullscreen") && !hasBeenExpanded) {
+    setHasBeenExpanded(true);
+  }
+
+  const fallbackEnv = useSapStore((state) => {
+    const wsId = state.activeWorkspaceId;
+    if (!wsId) return undefined;
+    const profile = state.byWorkspaceId[wsId]?.workspace?.profile;
+    if (!profile) return undefined;
+    return normalizeSapMcpAppEnv(`${profile.system} ${profile.label ?? ""}`);
+  });
+
   const attachBox = (box: HTMLDivElement) => {
     boxRef.current = box;
-    setWidth(box.clientWidth);
+    if (box.clientWidth > 0) setWidth(box.clientWidth);
     const stopResize = observeResize(box, ([entry]) => {
-      if (entry) setWidth(Math.round(entry.contentRect.width));
+      if (entry) {
+        const nextWidth = Math.round(entry.contentRect.width);
+        if (nextWidth > 0) setWidth(nextWidth);
+      }
       if (fullscreenSupported && box.matches(":popover-open")) {
         hostRef.current?.updateHostContext();
       }
@@ -369,7 +422,10 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
     mcpAppDocumentId: documentId,
   };
   const [appDocument, setAppDocument] = useState<{ src: string; proof: string } | null>(null);
-  const asset = useLongLivedAssetUrl(appDocument === null ? props.environmentId : null, resource);
+  const asset = useLongLivedAssetUrl(
+    hasBeenExpanded && appDocument === null ? props.environmentId : null,
+    resource,
+  );
   if (appDocument === null && asset._tag === "Success" && asset.mcpAppDocumentProof !== undefined) {
     const url = new URL(asset.url);
     url.searchParams.set(MCP_APP_COLOR_SCHEME_PARAM, theme.appearance);
@@ -419,6 +475,7 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
     readResource,
     updateModelContext,
     displayMode,
+    expanded,
     toolDefinition,
   }));
   const hostRef = useRef<McpAppHost | null>(null);
@@ -783,17 +840,15 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
         if (result._tag !== "Success") throw commandFailure(result);
       },
       requestDisplayMode: async (mode) => {
-        const otherFullscreen = document.querySelector("[data-mcp-app-fullscreen]");
+        const current = readLive();
+        const doc = boxRef.current?.ownerDocument ?? document;
         if (
           mode === "fullscreen" &&
-          (!fullscreenSupported ||
+          (!canEnterFullscreenNow(doc, boxRef.current, current.props.awaitingUser) ||
             !isFrameUserActivated() ||
-            performance.now() - lastPageInputAt < PAGE_ACTIVATION_MS ||
-            readLive().props.awaitingUser === true ||
-            isConfirmDialogActive() ||
-            (otherFullscreen !== null && otherFullscreen !== boxRef.current))
+            performance.now() - lastPageInputAt < PAGE_ACTIVATION_MS)
         ) {
-          return readLive().displayMode;
+          return current.displayMode;
         }
         if (mode === "inline") {
           setInlineSync();
@@ -813,8 +868,12 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
         });
       },
       onSizeChanged: (size) => {
-        if (readLive().displayMode === "fullscreen") return;
-        if (size.height !== undefined) setHeight(clampMcpAppHeight(size.height));
+        const current = readLive();
+        if (current.displayMode === "fullscreen") return;
+        if (!current.expanded) return;
+        if (size.height !== undefined && size.height > 0) {
+          setHeight(clampMcpAppHeight(size.height));
+        }
       },
     });
     hostRef.current = host;
@@ -837,7 +896,7 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
   useEffect(() => {
     if (toolCall !== undefined) hostRef.current?.setToolCall(toolCall);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Each new document needs the call.
-  }, [toolCall, appDocument]);
+  }, [toolCall, appDocument, hasBeenExpanded]);
 
   if (closed) {
     return (
@@ -853,6 +912,8 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
           onClick={() => {
             setAppDocument(null);
             setDocumentId(randomUUID());
+            setHasBeenExpanded(true);
+            sapMcpAppCollapseStore.set(collapseKey, true);
             setClosed(false);
           }}
         >
@@ -877,67 +938,120 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
   }
 
   const fullscreen = displayMode === "fullscreen";
+  const isItemInProgress =
+    storedItem?.status === "pending" ||
+    storedItem?.status === "running" ||
+    storedItem?.status === "waiting";
+  const isAssetLoading = hasBeenExpanded && appDocument === null && asset._tag !== "Failure";
+  const isLoading = detail.isPending || isItemInProgress || isAssetLoading;
+  const summary = extractSapMcpAppSummary({
+    meta,
+    toolInput: toolCall?.arguments,
+    toolResult: toolCall?.result,
+    isLoading,
+    isAssetError: hasBeenExpanded && appDocument === null && asset._tag === "Failure",
+    navigatedAway,
+    fallbackEnv,
+  });
+  const outerBorderClass = getSapMcpAppOuterBorderClass(summary.tone);
+  const canOpenFullscreen = fullscreenSupported && props.awaitingUser !== true && !fullscreen;
+
+  const handleToggle = () => {
+    const next = !expanded;
+    sapMcpAppCollapseStore.set(collapseKey, next);
+    if (next && !hasBeenExpanded) {
+      setHasBeenExpanded(true);
+    }
+  };
+
+  const handleHeaderFullscreen = () => {
+    const doc = boxRef.current?.ownerDocument ?? document;
+    if (!canEnterFullscreenNow(doc, boxRef.current, props.awaitingUser)) {
+      return;
+    }
+    if (!hasBeenExpanded) {
+      setHasBeenExpanded(true);
+    }
+    setDisplayMode("fullscreen");
+  };
+
   return (
     <div
       data-sap-mcp-app-kind={meta.kind}
-      className="box-content overflow-hidden rounded-lg border border-border"
-      style={{ height }}
+      data-sap-mcp-app-expanded={expanded ? "true" : "false"}
+      className={cn("overflow-hidden rounded-lg border bg-card", outerBorderClass)}
     >
-      <div
-        ref={attachBox}
-        {...(fullscreenSupported
-          ? { popover: "auto" as const, onToggle: onBoxToggle, onBlur: onBoxBlur }
-          : {})}
-        data-mcp-app-fullscreen={fullscreen ? "" : undefined}
-        className={cn(
-          "relative size-full overflow-hidden",
-          fullscreen
-            ? "fixed inset-0 m-0 flex h-dvh max-h-none w-dvw max-w-none flex-col border-0 bg-background p-0"
-            : "block! static! m-0 border-0 bg-transparent p-0 text-inherit",
-        )}
-        style={fullscreen ? { paddingTop: nativeTitlebarHeight } : undefined}
-      >
-        {fullscreen ? (
+      <SapMcpAppHeader
+        canFullscreen={canOpenFullscreen}
+        expanded={expanded}
+        kind={meta.kind}
+        onFullscreen={handleHeaderFullscreen}
+        onToggle={handleToggle}
+        summary={summary}
+      />
+      {hasBeenExpanded ? (
+        <div
+          className={cn(!expanded && !fullscreen && "hidden")}
+          data-sap-mcp-app-body=""
+          style={fullscreen ? undefined : { height }}
+        >
           <div
-            ref={attachFullscreenChrome}
-            className="flex h-10 shrink-0 items-center justify-between border-border border-b px-3 text-sm"
+            ref={attachBox}
+            {...(fullscreenSupported
+              ? { popover: "auto" as const, onToggle: onBoxToggle, onBlur: onBoxBlur }
+              : {})}
+            data-mcp-app-fullscreen={fullscreen ? "" : undefined}
+            className={cn(
+              "relative size-full overflow-hidden",
+              fullscreen
+                ? "fixed inset-0 m-0 flex h-dvh max-h-none w-dvw max-w-none flex-col border-0 bg-background p-0"
+                : "block! static! m-0 border-0 bg-transparent p-0 text-inherit",
+            )}
+            style={fullscreen ? { paddingTop: nativeTitlebarHeight } : undefined}
           >
-            <span className="truncate font-medium">{meta.title}</span>
-            <Button
-              aria-label={gt`Exit full screen`}
-              size="icon-sm"
-              variant="ghost"
-              onClick={setInlineSync}
-            >
-              <Minimize2Icon className="size-4" />
-            </Button>
+            {fullscreen ? (
+              <div
+                ref={attachFullscreenChrome}
+                className="flex h-10 shrink-0 items-center justify-between border-border border-b px-3 text-sm"
+              >
+                <span className="truncate font-medium">{summary.title || meta.title}</span>
+                <Button
+                  aria-label={gt`Exit full screen`}
+                  size="icon-sm"
+                  variant="ghost"
+                  onClick={setInlineSync}
+                >
+                  <Minimize2Icon className="size-4" />
+                </Button>
+              </div>
+            ) : null}
+            {navigatedAway ? (
+              <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
+                <T>
+                  The <Var>{meta.title}</Var> app left its page and was stopped
+                </T>
+              </p>
+            ) : appDocument !== null ? (
+              <iframe
+                ref={attachFrame}
+                src={appDocument.src}
+                referrerPolicy="no-referrer"
+                title={meta.title}
+                sandbox="allow-scripts allow-forms"
+                allow={mcpAppAllowAttribute(app.permissions)}
+                className={cn("block w-full border-0", fullscreen ? "min-h-0 flex-1" : "h-full")}
+                style={{ colorScheme: theme.appearance }}
+              />
+            ) : asset._tag === "Failure" ? (
+              <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
+                <T>
+                  Unable to load the <Var>{meta.title}</Var> app
+                </T>
+              </p>
+            ) : null}
           </div>
-        ) : null}
-        {navigatedAway ? (
-          <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
-            <T>
-              The <Var>{meta.title}</Var> app left its page and was stopped
-            </T>
-          </p>
-        ) : appDocument !== null ? (
-          <iframe
-            ref={attachFrame}
-            src={appDocument.src}
-            referrerPolicy="no-referrer"
-            title={meta.title}
-            sandbox="allow-scripts allow-forms"
-            allow={mcpAppAllowAttribute(app.permissions)}
-            className={cn("block w-full border-0", fullscreen ? "min-h-0 flex-1" : "h-full")}
-            style={{ colorScheme: theme.appearance }}
-          />
-        ) : asset._tag === "Failure" ? (
-          <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
-            <T>
-              Unable to load the <Var>{meta.title}</Var> app
-            </T>
-          </p>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 }

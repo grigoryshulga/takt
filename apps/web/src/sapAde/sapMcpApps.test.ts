@@ -117,6 +117,13 @@ describe("sapMcpApps", () => {
       darkVars["--color-background-primary"],
     );
     expect(lightVars["--color-text-primary"]).not.toBe(darkVars["--color-text-primary"]);
+
+    for (const vars of [lightVars, darkVars]) {
+      expect(vars["--sap-host-app-padding"]).toBe("0px");
+      expect(vars["--sap-host-card-border"]).toBe("0");
+      expect(vars["--sap-host-card-radius"]).toBe("0px");
+      expect(vars["--sap-host-chrome"]).toBe("1");
+    }
   });
 
   it("parses large (>256 KiB) ui/download-file payloads and enforces the 25 MiB decoded limit", () => {
