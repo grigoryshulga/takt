@@ -10,13 +10,13 @@
     },
     {
       "name": "Setup Worktree",
-      "command": "node scripts/setup-worktree.ts",
+      "command": "node scripts/sap-ade/setup-worktree.mjs",
       "icon": "configure",
       "runOnWorktreeCreate": true
     },
     {
       "name": "SAP ADE: Checks",
-      "command": "mkdir -p /var/tmp/sap-testtmp && TMPDIR=/var/tmp/sap-testtmp node --test scripts/sap-ade/*.test.mjs && node scripts/sap-ade/verify-desktop-packaging.mjs && pnpm --filter @sap-ade/core test && pnpm --filter @sap-ade/t3-adapter test && pnpm --filter @sap-ade/ui test && pnpm exec vp lint --report-unused-disable-directives scripts/sap-ade packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui",
+      "command": "node scripts/sap-ade/verify.mjs --full",
       "icon": "test"
     },
     {
