@@ -307,7 +307,8 @@ describe("table lane", () => {
     expect(paneHtml).toContain("WHERE");
     expect(paneHtml).toContain('aria-label="Фильтр строк"');
     expect(paneHtml).toContain("Выполнить");
-    expect(paneHtml).toContain("@min-[600px]/table-toolbar:flex-nowrap");
+    expect(paneHtml).toContain("flex-wrap");
+    expect(paneHtml).not.toContain("flex-nowrap");
     expect(paneHtml).toContain('data-slot="sap-tabs"');
     expect(paneHtml).toContain("focus-within:ring-2 focus-within:ring-inset");
     expect(paneHtml).not.toContain("ring-[3px]");
@@ -428,8 +429,11 @@ describe("table lane", () => {
 
     expect(html).toContain("data-surface-subheader");
     expect(html).toContain('data-slot="sap-table-header"');
-    expect(html).toContain("@min-[600px]/table-toolbar:h-10");
-    expect(html).toContain("@min-[600px]/table-toolbar:flex-nowrap");
+    expect(html).toContain("h-auto");
+    expect(html).toContain("in-data-[preview-panel-mode=inline]:h-auto");
+    expect(html).toContain("flex-wrap");
+    expect(html).not.toContain("in-data-[preview-panel-mode=inline]:h-7");
+    expect(html).not.toContain("flex-nowrap");
     expect(html).toContain('data-size="compact"');
     expect(html).toContain("Выполняем…");
     expect(html).not.toContain("rounded-xl");

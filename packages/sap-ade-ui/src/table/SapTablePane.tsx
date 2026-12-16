@@ -365,12 +365,12 @@ function TableSession({
       <div
         className={cn(
           SAP_SURFACE_SUBHEADER_CLASS,
-          "h-auto min-h-10 flex-wrap gap-x-1.5 gap-y-1.5 py-1.5 @min-[600px]/table-toolbar:h-10 @min-[600px]/table-toolbar:flex-nowrap @min-[600px]/table-toolbar:py-0",
+          "h-auto min-h-10 flex-wrap gap-x-1.5 gap-y-1.5 py-1.5 in-data-[preview-panel-mode=inline]:mb-0 in-data-[preview-panel-mode=inline]:h-auto in-data-[preview-panel-mode=inline]:min-h-10 in-data-[preview-panel-mode=inline]:border-b-border/60",
         )}
         data-slot="sap-table-header"
         data-surface-subheader
       >
-        <div className="flex min-w-0 shrink-0 items-center gap-1.5">
+        <div className="flex max-w-full min-w-0 shrink-0 items-center gap-1.5">
           <SapObjectIcon type={structureOnly ? "STRU" : "TABL"} />
           <span className="max-w-44 min-w-0 truncate font-semibold font-mono text-foreground text-xs">
             {hideTitle
@@ -433,7 +433,7 @@ function TableSession({
               placeholder="Фильтр строк…"
               size="compact"
               value={filter}
-              wrapperClassName="min-w-0 flex-1 @min-[600px]/table-toolbar:hidden @min-[920px]/table-toolbar:inline-flex @min-[920px]/table-toolbar:w-32 @min-[920px]/table-toolbar:flex-none @min-[1120px]/table-toolbar:w-40 shrink-0"
+              wrapperClassName="min-w-28 flex-1 @min-[920px]/table-toolbar:w-32 @min-[920px]/table-toolbar:flex-none @min-[1120px]/table-toolbar:w-40"
             />
             <SapSelect
               ariaLabel="Лимит строк"
@@ -468,11 +468,11 @@ function TableSession({
             placeholder="Фильтр полей…"
             size="compact"
             value={filter}
-            wrapperClassName="min-w-0 flex-1"
+            wrapperClassName="min-w-28 flex-1"
           />
         )}
 
-        <div className="ml-auto flex shrink-0 items-center gap-1">
+        <div className="ml-auto flex max-w-full min-w-0 flex-wrap items-center justify-end gap-1">
           {effectiveMode === "struct" ? null : (
             <>
               <SapButton
