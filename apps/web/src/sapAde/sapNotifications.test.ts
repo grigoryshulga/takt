@@ -958,4 +958,193 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
       });
     }
   });
+
+  it("hydrates PRs/jobs on startup + WS reconnect and dispatches SAP PR Zero Human Proxying events once without composer fallback", async () => {
+    const envId = EnvironmentId.make("env-pr-zhip");
+    const targetThreadId = ThreadId.make("thread-pr-1");
+    const router = {
+      state: { matches: [] },
+      navigate: vi.fn(async () => {}),
+    } as unknown as AnyRouter;
+
+    Object.defineProperty(globalThis, "document", {
+      value: { visibilityState: "visible", hasFocus: () => true },
+      configurable: true,
+    });
+    Object.defineProperty(globalThis, "window", {
+      value: { addEventListener: vi.fn(), removeEventListener: vi.fn(), focus: vi.fn() },
+      configurable: true,
+    });
+
+    const memoryStorage = new Map<string, string>();
+    const originalStorage = globalThis.localStorage;
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) => memoryStorage.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          memoryStorage.set(key, String(value));
+        },
+        removeItem: (key: string) => {
+          memoryStorage.delete(key);
+        },
+        key: (index: number) => [...memoryStorage.keys()][index] ?? null,
+        get length() {
+          return memoryStorage.size;
+        },
+      },
+    });
+
+    try {
+      const wsInstances: FakeBindingsWs[] = [];
+      setSapBindingsStoreDepsForTests({
+        fetch: async () =>
+          new Response(JSON.stringify({ ok: true, data: {} }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        createWebSocket: (url) => {
+          const ws = new FakeBindingsWs(url);
+          wsInstances.push(ws);
+          return ws;
+        },
+      });
+
+      const sendTurn = vi.fn(async (_args: unknown) => ({ _tag: "Success" as const }));
+      const fetchPrs = vi.fn(async () => ({
+        prs: [
+          {
+            id: "pr-zhip-7",
+            number: 7,
+            repository: "sap-pr/dev",
+            workspaceId: "ws-pr-1",
+            worktreePath: "/worktrees/pr-wt",
+            profileId: "dev",
+            baseEnv: "DEV" as const,
+            title: "Добавить проверку sy-subrc",
+            state: "open" as const,
+            commits: [],
+            createdAt: "2026-12-16T08:00:00.000Z",
+            updatedAt: "2026-12-16T08:05:00.000Z",
+          },
+        ],
+      }));
+      const fetchJobs = vi.fn(async () => ({ jobs: [] }));
+
+      const registry = {
+        get: vi.fn((atom: unknown) => {
+          if (atom === environmentSummaries.environmentIdsAtom) return [envId];
+          return [
+            {
+              id: targetThreadId,
+              worktreePath: "/worktrees/pr-wt",
+              archivedAt: null,
+              status: "idle",
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+            },
+          ];
+        }),
+        subscribe: vi.fn(() => () => {}),
+      } as unknown as AtomRegistry.AtomRegistry;
+
+      const stop = startSapNotificationsWithAdapter(registry, router, {
+        readConnection: () => ({ environmentId: envId, httpBaseUrl: "http://127.0.0.1:3773" }),
+        isEnabled: () => true,
+        subscribeEnabled: () => () => {},
+        sendTurn,
+        fetchBugReports: vi.fn(async () => ({
+          reports: [],
+          pendingCount: 0,
+          config: { mode: "off" as const },
+        })),
+        fetchPrs,
+        fetchJobs,
+      });
+
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      expect(fetchPrs).toHaveBeenCalledTimes(1);
+      expect(fetchJobs).toHaveBeenCalledTimes(1);
+
+      const ws = wsInstances[0]!;
+      // First ready (already hydrated) -> no duplicate fetch; second ready (reconnected) -> re-hydrates
+      ws.emit({ type: "ready", canOperate: true, timestamp: 1 });
+      ws.emit({ type: "ready", canOperate: true, timestamp: 2 });
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      expect(fetchPrs).toHaveBeenCalledTimes(2);
+      expect(fetchJobs).toHaveBeenCalledTimes(2);
+
+      // Review submitted -> delivered via Zero Human Proxying once (duplicate deduped by lease)
+      const reviewPayload = {
+        prId: "pr-zhip-7",
+        prNumber: 7,
+        workspaceId: "ws-pr-1",
+        review: {
+          id: "rev-1",
+          verdict: "request-changes",
+          body: "Добавь обработку пустого iv_lgnum.",
+        },
+      };
+      ws.emit({
+        type: "event",
+        topic: "sap.pr.reviewSubmitted",
+        payload: reviewPayload,
+        timestamp: 3,
+      });
+      ws.emit({
+        type: "event",
+        topic: "sap.pr.reviewSubmitted",
+        payload: reviewPayload,
+        timestamp: 4,
+      });
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      expect(sendTurn).toHaveBeenCalledTimes(1);
+      const sentReview = sendTurn.mock.calls[0]?.[0] as
+        | { input: { message: { text: string } } }
+        | undefined;
+      expect(sentReview?.input.message.text).toContain("sap://pr/7");
+      expect(sentReview?.input.message.text).toContain("запрошены правки");
+
+      // State transition open -> merged updates store and delivers once
+      ws.emit({
+        type: "event",
+        topic: "sap.pr.changed",
+        payload: {
+          prId: "pr-zhip-7",
+          prNumber: 7,
+          workspaceId: "ws-pr-1",
+          state: "merged",
+          pr: {
+            id: "pr-zhip-7",
+            number: 7,
+            repository: "sap-pr/dev",
+            workspaceId: "ws-pr-1",
+            worktreePath: "/worktrees/pr-wt",
+            profileId: "dev",
+            baseEnv: "DEV",
+            title: "Добавить проверку sy-subrc",
+            state: "merged",
+            resolvedTransport: "DEVK904812",
+            commits: [],
+            createdAt: "2026-12-16T08:00:00.000Z",
+            updatedAt: "2026-12-16T08:20:00.000Z",
+          },
+        },
+        timestamp: 5,
+      });
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      expect(sendTurn).toHaveBeenCalledTimes(2);
+      const sentMerged = sendTurn.mock.calls[1]?.[0] as
+        | { input: { message: { text: string } } }
+        | undefined;
+      expect(sentMerged?.input.message.text).toContain("DEVK904812");
+
+      stop();
+    } finally {
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        value: originalStorage,
+      });
+    }
+  });
 });

@@ -81,7 +81,15 @@ export interface SapApiClient {
     options?: SapRequestOptions,
   ): Promise<SapRpcMethodMap[M]["output"]>;
   getHealth(options?: SapRequestOptions): Promise<SapAdeHealthResponse>;
-  subscribeEvents(listener: (event: SapServerEvent) => void): () => void;
+  subscribeEvents(
+    listener: (event: SapServerEvent) => void,
+    options?: {
+      readonly onReady?: (info: {
+        readonly reconnected: boolean;
+        readonly canOperate: boolean;
+      }) => void;
+    },
+  ): () => void;
   settingsSetBugReporting?: (
     params: SapRpcMethodMap["sap.settingsSetBugReporting"]["input"],
     options?: SapRequestOptions,
@@ -106,6 +114,80 @@ export interface SapApiClient {
     params?: SapRpcMethodMap["sap.bugReports.checkGlab"]["input"],
     options?: SapRequestOptions,
   ) => Promise<SapRpcMethodMap["sap.bugReports.checkGlab"]["output"]>;
+  jobsList?: (
+    params?: SapRpcMethodMap["sap.jobs.list"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.jobs.list"]["output"]>;
+  prList?: (
+    params?: SapRpcMethodMap["sap.pr.list"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.pr.list"]["output"]>;
+  prGet?: (
+    params: SapRpcMethodMap["sap.pr.get"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.pr.get"]["output"]>;
+  prActivity?: (
+    params: SapRpcMethodMap["sap.pr.activity"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.pr.activity"]["output"]>;
+  prDiff?: (
+    params: SapRpcMethodMap["sap.pr.diff"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.pr.diff"]["output"]>;
+  prDiffFileContents?: (
+    params: SapRpcMethodMap["sap.pr.diffFileContents"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.pr.diffFileContents"]["output"]>;
+  prRecheck?: (
+    params: SapRpcMethodMap["sap.pr.recheck"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.pr.recheck"]["output"]>;
+  prUpdate?: (
+    params: SapRpcMethodMap["sap.pr.update"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.pr.update"]["output"]>;
+  prComment?: (
+    params: SapRpcMethodMap["sap.pr.comment"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.pr.comment"]["output"]>;
+  prSubmitReview?: (
+    params: SapRpcMethodMap["sap.pr.submitReview"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.pr.submitReview"]["output"]>;
+  prReplyThread?: (
+    params: SapRpcMethodMap["sap.pr.replyThread"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.pr.replyThread"]["output"]>;
+  prResolveThread?: (
+    params: SapRpcMethodMap["sap.pr.resolveThread"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.pr.resolveThread"]["output"]>;
+  prClose?: (
+    params: SapRpcMethodMap["sap.pr.close"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.pr.close"]["output"]>;
+  /** Unmount-safe: ignores any caller AbortSignal so background merge survives tab unmount. */
+  prMerge?: (
+    params: SapRpcMethodMap["sap.pr.merge"]["input"],
+    options?: Omit<SapRequestOptions, "signal">,
+  ) => Promise<SapRpcMethodMap["sap.pr.merge"]["output"]>;
+  prReconcile?: (
+    params: SapRpcMethodMap["sap.pr.reconcile"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.pr.reconcile"]["output"]>;
+  /** Unmount-safe: ignores any caller AbortSignal so background resume survives tab unmount. */
+  prResumeMerge?: (
+    params: SapRpcMethodMap["sap.pr.resumeMerge"]["input"],
+    options?: Omit<SapRequestOptions, "signal">,
+  ) => Promise<SapRpcMethodMap["sap.pr.resumeMerge"]["output"]>;
+  prAcceptSapState?: (
+    params: SapRpcMethodMap["sap.pr.acceptSapState"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.pr.acceptSapState"]["output"]>;
+  settingsSetPrWritingStyle?: (
+    params: SapRpcMethodMap["sap.settingsSetPrWritingStyle"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.settingsSetPrWritingStyle"]["output"]>;
 }
 
 // oxlint-disable-next-line effecttsgo/extends-native-error -- the UI client is plain TypeScript without an Effect failure channel.
@@ -178,6 +260,96 @@ const UNCERTAIN_RPC_CODES = new Set([
   "http_error",
   "auth_unavailable",
 ]);
+
+/** Read-only RPC methods eligible for in-flight singleflight deduplication (never mutations). */
+const SINGLEFLIGHT_READ_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
+  "sap.context",
+  "sap.settings",
+  "sap.settingsBranches",
+  "sap.creationOptions",
+  "sap.attachmentOptions",
+  "sap.audit.list",
+  "sap.atc.variants",
+  "sap.operations.catalog",
+  "sap.operations.read",
+  "sap.operations.list",
+  "sap.operations.recovery.list",
+  "sap.operations.recovery.inspect",
+  "sap.package.info",
+  "sap.policy.status",
+  "sap.bridge.status",
+  "sap.bugReports.list",
+  "sap.bugReports.get",
+  "sap.repository.children",
+  "sap.repository.search",
+  "sap.repository.source",
+  "sap.objectDetails",
+  "sap.whereUsed",
+  "sap.sourceSearch",
+  "sap.classOverview",
+  "sap.table.data",
+  "sap.history.list",
+  "sap.publications.history",
+  "sap.local.list",
+  "sap.local.uncommitted",
+  "sap.local.objectChanges",
+  "sap.locks.status",
+  "sap.collisions",
+  "sap.transport",
+  "sap.transport.importHistory",
+  "sap.transportPackages",
+  "sap.transports.inspect",
+  "sap.transports.search",
+  "sap.transports.trackerScopes",
+  "sap.transports.trackerList",
+  "sap.transports.trackerGet",
+  "sap.dumps.list",
+  "sap.dumps.read",
+  "sap.workspacePackages",
+  "sap.transportOptions",
+  "sap.bindings.summary",
+  "sap.projectSettings.get",
+  "sap.uiContext.get",
+  "sap.jobs.list",
+  "sap.pr.list",
+  "sap.pr.get",
+  "sap.pr.activity",
+  "sap.pr.diff",
+  "sap.pr.diffFileContents",
+]);
+
+/** Background merge launch RPCs that return `{ jobId }` quickly and must never be aborted on unmount. */
+const UNMOUNT_SAFE_RPC_METHODS: ReadonlySet<string> = new Set([
+  "sap.pr.merge",
+  "sap.pr.resumeMerge",
+]);
+
+export function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value) ?? "undefined";
+  }
+  if (typeof (value as { readonly toJSON?: unknown }).toJSON === "function") {
+    return stableStringify((value as { toJSON(): unknown }).toJSON());
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableStringify(item)).join(",")}]`;
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).sort();
+  const parts: string[] = [];
+  for (const key of keys) {
+    const entry = record[key];
+    if (entry === undefined) continue;
+    parts.push(`${JSON.stringify(key)}:${stableStringify(entry)}`);
+  }
+  return `{${parts.join(",")}}`;
+}
+
+interface InFlightSingleflightEntry {
+  readonly controller: AbortController;
+  waiters: number;
+  readonly promise: Promise<unknown>;
+}
 
 function deterministicRejection(
   code: string,
@@ -505,6 +677,93 @@ function parseServerEvent(frame: SapAdeWsServerFrame): SapServerEvent | null {
       const parsed = parseSapBugReportEvent(frame.topic, payload);
       return parsed ? { topic: frame.topic, ...parsed } : null;
     }
+    case "sap.job.changed": {
+      if (!isRecord(payload.job)) return null;
+      const job =
+        payload.job as unknown as SapRpcMethodMap["sap.jobs.list"]["output"]["jobs"][number];
+      if (!asString(job.id)) return null;
+      const workspaceId = asString(payload.workspaceId) ?? asString(job.workspaceId);
+      const prId = asString(payload.prId) ?? asString(job.prId);
+      const prNumber = asNumber(payload.prNumber) ?? asNumber(job.prNumber);
+      return {
+        topic: frame.topic,
+        job,
+        ...(workspaceId ? { workspaceId } : {}),
+        ...(prId ? { prId } : {}),
+        ...(prNumber !== undefined ? { prNumber } : {}),
+      };
+    }
+    case "sap.pr.changed": {
+      const pr = isRecord(payload.pr)
+        ? (payload.pr as unknown as SapRpcMethodMap["sap.pr.get"]["output"]["pr"])
+        : undefined;
+      const prId = asString(payload.prId) ?? asString(pr?.id);
+      if (!prId) return null;
+      const prNumber = asNumber(payload.prNumber) ?? asNumber(pr?.number);
+      const workspaceId = asString(payload.workspaceId) ?? asString(pr?.workspaceId);
+      const state = asString(payload.state) ?? asString(pr?.state);
+      const reason = asString(payload.reason);
+      return {
+        topic: frame.topic,
+        prId,
+        ...(pr ? { pr } : {}),
+        ...(prNumber !== undefined ? { prNumber } : {}),
+        ...(workspaceId ? { workspaceId } : {}),
+        ...(state
+          ? { state: state as SapRpcMethodMap["sap.pr.get"]["output"]["pr"]["state"] }
+          : {}),
+        ...(reason ? { reason } : {}),
+      };
+    }
+    case "sap.pr.mergeProgress": {
+      const jobId = asString(payload.jobId);
+      const prId = asString(payload.prId);
+      const state = asString(payload.state);
+      const progress = isRecord(payload.progress) ? payload.progress : null;
+      if (!jobId || !prId || !state || !progress) return null;
+      const phase = asString(progress.phase) ?? "executing";
+      const completedSteps = asNumber(progress.completedSteps) ?? 0;
+      const totalSteps = asNumber(progress.totalSteps) ?? 0;
+      const label = asString(progress.label) ?? "";
+      const pct = asNumber(progress.pct) ?? 0;
+      const prNumber = asNumber(payload.prNumber);
+      const workspaceId = asString(payload.workspaceId);
+      const stepStates = Array.isArray(progress.stepStates)
+        ? progress.stepStates.filter((item): item is string => typeof item === "string")
+        : undefined;
+      return {
+        topic: frame.topic,
+        jobId,
+        prId,
+        state: state as SapRpcMethodMap["sap.jobs.list"]["output"]["jobs"][number]["state"],
+        progress: {
+          phase,
+          completedSteps,
+          totalSteps,
+          label,
+          pct,
+          ...(stepStates ? { stepStates } : {}),
+        },
+        ...(prNumber !== undefined ? { prNumber } : {}),
+        ...(workspaceId ? { workspaceId } : {}),
+      };
+    }
+    case "sap.pr.reviewSubmitted": {
+      const prId = asString(payload.prId);
+      if (!prId || !isRecord(payload.review)) return null;
+      const review =
+        payload.review as unknown as SapRpcMethodMap["sap.pr.submitReview"]["output"]["review"];
+      if (!asString(review.verdict)) return null;
+      const prNumber = asNumber(payload.prNumber);
+      const workspaceId = asString(payload.workspaceId);
+      return {
+        topic: frame.topic,
+        prId,
+        review,
+        ...(prNumber !== undefined ? { prNumber } : {}),
+        ...(workspaceId ? { workspaceId } : {}),
+      };
+    }
     case "sap.notification": {
       const message = asString(payload.message) ?? asString(payload.body);
       if (!message) return null;
@@ -662,27 +921,25 @@ export function createSapApiClient(
     return payload as unknown as SapAdeHealthResponse;
   }
 
-  async function request<M extends keyof SapRpcMethodMap>(
+  const inFlightReadRequests = new Map<string, InFlightSingleflightEntry>();
+
+  async function executeRequest<M extends keyof SapRpcMethodMap>(
     method: M,
     params: SapRpcMethodMap[M]["input"],
-    options?: SapRequestOptions,
+    effectiveSignal: AbortSignal | undefined,
+    timeoutMs: number,
+    caller: SapCallerContext,
+    callerWorkspaceId: string | undefined,
+    callerThreadId: string | undefined,
   ): Promise<SapRpcMethodMap[M]["output"]> {
-    const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const url = withQuery(
       `${base}/api/sap-ade/rpc/${encodeURIComponent(String(method))}`,
       config.query,
     );
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
-    const signal = options?.signal
-      ? AbortSignal.any([options.signal, timeoutSignal])
+    const signal = effectiveSignal
+      ? AbortSignal.any([effectiveSignal, timeoutSignal])
       : timeoutSignal;
-    const caller: SapCallerContext = options?.caller ?? {
-      surface: "panel",
-      contributionId: "sap",
-    };
-    const focusedWorkspaceId = config.getFocusedWorkspaceId?.() ?? "";
-    const callerWorkspaceId = caller.workspaceId ?? (focusedWorkspaceId || undefined);
-    const callerThreadId = caller.threadId ?? (config.getFocusedThreadId?.() || undefined);
 
     const response = await fetchWithAuthRetry({
       method: "POST",
@@ -701,7 +958,7 @@ export function createSapApiClient(
           ...(callerThreadId ? { threadId: callerThreadId } : {}),
         },
       }),
-      ...(options === undefined ? {} : { options }),
+      ...(effectiveSignal ? { options: { signal: effectiveSignal } } : {}),
     });
 
     let payload: unknown = null;
@@ -801,7 +1058,110 @@ export function createSapApiClient(
     });
   }
 
+  async function request<M extends keyof SapRpcMethodMap>(
+    method: M,
+    params: SapRpcMethodMap[M]["input"],
+    options?: SapRequestOptions,
+  ): Promise<SapRpcMethodMap[M]["output"]> {
+    const methodName = String(method);
+    const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const caller: SapCallerContext = options?.caller ?? {
+      surface: "panel",
+      contributionId: "sap",
+    };
+    const focusedWorkspaceId = config.getFocusedWorkspaceId?.() ?? "";
+    const callerWorkspaceId = caller.workspaceId ?? (focusedWorkspaceId || undefined);
+    const callerThreadId = caller.threadId ?? (config.getFocusedThreadId?.() || undefined);
+
+    // Background merge/resume launch RPCs must survive tab unmount.
+    const callerSignal = UNMOUNT_SAFE_RPC_METHODS.has(methodName) ? undefined : options?.signal;
+
+    if (!SINGLEFLIGHT_READ_ONLY_RPC_METHODS.has(methodName)) {
+      return executeRequest(
+        method,
+        params,
+        callerSignal,
+        timeoutMs,
+        caller,
+        callerWorkspaceId,
+        callerThreadId,
+      );
+    }
+
+    if (callerSignal?.aborted) {
+      throw callerSignal.reason;
+    }
+
+    const key = `${methodName}\0${stableStringify(params ?? {})}\0${callerWorkspaceId ?? ""}\0${callerThreadId ?? ""}`;
+    let entry = inFlightReadRequests.get(key);
+    if (!entry) {
+      const controller = new AbortController();
+      const promise = executeRequest(
+        method,
+        params,
+        controller.signal,
+        timeoutMs,
+        caller,
+        callerWorkspaceId,
+        callerThreadId,
+      ).finally(() => {
+        if (inFlightReadRequests.get(key) === entry) {
+          inFlightReadRequests.delete(key);
+        }
+      });
+      entry = { controller, waiters: 0, promise };
+      inFlightReadRequests.set(key, entry);
+    }
+
+    const activeEntry = entry;
+    activeEntry.waiters += 1;
+
+    if (!callerSignal) {
+      return (activeEntry.promise as Promise<SapRpcMethodMap[M]["output"]>).finally(() => {
+        activeEntry.waiters = Math.max(0, activeEntry.waiters - 1);
+      });
+    }
+
+    return new Promise<SapRpcMethodMap[M]["output"]>((resolve, reject) => {
+      let settled = false;
+      const cleanupWaiter = () => {
+        callerSignal.removeEventListener("abort", onAbort);
+        activeEntry.waiters = Math.max(0, activeEntry.waiters - 1);
+      };
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        cleanupWaiter();
+        if (activeEntry.waiters === 0) {
+          if (inFlightReadRequests.get(key) === activeEntry) {
+            inFlightReadRequests.delete(key);
+          }
+          activeEntry.controller.abort(callerSignal.reason);
+        }
+        reject(callerSignal.reason);
+      };
+      callerSignal.addEventListener("abort", onAbort, { once: true });
+      (activeEntry.promise as Promise<SapRpcMethodMap[M]["output"]>).then(
+        (value) => {
+          if (settled) return;
+          settled = true;
+          cleanupWaiter();
+          resolve(value);
+        },
+        (error) => {
+          if (settled) return;
+          settled = true;
+          cleanupWaiter();
+          reject(error);
+        },
+      );
+    });
+  }
+
   const eventListeners = new Set<(event: SapServerEvent) => void>();
+  const readyListeners = new Set<
+    (info: { readonly reconnected: boolean; readonly canOperate: boolean }) => void
+  >();
   let eventLifecycle: AbortController | null = null;
   let eventSocket: SapWebSocketLike | null = null;
   let cancelEventReconnect: (() => void) | null = null;
@@ -855,11 +1215,15 @@ export function createSapApiClient(
     if (frame.type === "ping") return;
     if (frame.type === "ready") {
       eventAttempt = 0;
-      if (eventConnected) {
+      const reconnected = eventConnected;
+      if (reconnected) {
         emitEvent({ topic: "sap.binding.changed" });
         emitEvent({ topic: "sap.operations.changed" });
       }
       eventConnected = true;
+      for (const onReady of readyListeners) {
+        onReady({ reconnected, canOperate: frame.canOperate === true });
+      }
       return;
     }
     if (frame.type !== "event") return;
@@ -908,11 +1272,21 @@ export function createSapApiClient(
     void connectEventStream();
   };
 
-  function subscribeEvents(listener: (event: SapServerEvent) => void): () => void {
+  function subscribeEvents(
+    listener: (event: SapServerEvent) => void,
+    options?: {
+      readonly onReady?: (info: {
+        readonly reconnected: boolean;
+        readonly canOperate: boolean;
+      }) => void;
+    },
+  ): () => void {
     eventListeners.add(listener);
+    if (options?.onReady) readyListeners.add(options.onReady);
     startEventStream();
     return () => {
       eventListeners.delete(listener);
+      if (options?.onReady) readyListeners.delete(options.onReady);
       if (eventListeners.size === 0) stopEventStream();
     };
   }
@@ -930,6 +1304,25 @@ export function createSapApiClient(
     bugReportsReject: (params, options) => request("sap.bugReports.reject", params, options),
     bugReportsCheckGlab: (params = {}, options) =>
       request("sap.bugReports.checkGlab", params, options),
+    jobsList: (params = {}, options) => request("sap.jobs.list", params, options),
+    prList: (params = {}, options) => request("sap.pr.list", params, options),
+    prGet: (params, options) => request("sap.pr.get", params, options),
+    prActivity: (params, options) => request("sap.pr.activity", params, options),
+    prDiff: (params, options) => request("sap.pr.diff", params, options),
+    prDiffFileContents: (params, options) => request("sap.pr.diffFileContents", params, options),
+    prRecheck: (params, options) => request("sap.pr.recheck", params, options),
+    prUpdate: (params, options) => request("sap.pr.update", params, options),
+    prComment: (params, options) => request("sap.pr.comment", params, options),
+    prSubmitReview: (params, options) => request("sap.pr.submitReview", params, options),
+    prReplyThread: (params, options) => request("sap.pr.replyThread", params, options),
+    prResolveThread: (params, options) => request("sap.pr.resolveThread", params, options),
+    prClose: (params, options) => request("sap.pr.close", params, options),
+    prMerge: (params, options) => request("sap.pr.merge", params, options),
+    prReconcile: (params, options) => request("sap.pr.reconcile", params, options),
+    prResumeMerge: (params, options) => request("sap.pr.resumeMerge", params, options),
+    prAcceptSapState: (params, options) => request("sap.pr.acceptSapState", params, options),
+    settingsSetPrWritingStyle: (params, options) =>
+      request("sap.settingsSetPrWritingStyle", params, options),
   };
 }
 

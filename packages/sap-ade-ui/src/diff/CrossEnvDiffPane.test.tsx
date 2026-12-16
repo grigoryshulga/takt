@@ -106,7 +106,7 @@ describe("CrossEnvDiffPane", () => {
     expect(html).toContain("-3");
     expect(html).toContain("DEV");
     expect(html).toContain("TEST");
-    expect(html).toContain("PROD");
+    expect(html).toContain("PRD");
     expect(html).toContain("Unified");
     expect(html).toContain("Split");
     expect(html).toContain("TEST → DEV");
@@ -136,7 +136,7 @@ describe("CrossEnvDiffPane", () => {
     );
 
     expect(html).toContain('data-diff-style="split"');
-    expect(html).toContain("PROD → DEV");
+    expect(html).toContain("PRD → DEV");
     expect(html).toContain('data-target-env="PRD"');
   });
 
@@ -205,7 +205,7 @@ describe("CrossEnvDiffPane", () => {
     );
 
     expect(html).toContain('data-slot="cross-env-missing-banner"');
-    expect(html).toContain("Объект отсутствует в PROD (есть в DEV).");
+    expect(html).toContain("Объект отсутствует в PRD (есть в DEV).");
     expect(html).toContain('data-slot="cross-env-diff-viewer"');
     expect(capturedFileDiffs).toHaveLength(1);
     expect(html).not.toMatch(/\b300\b|\bQAS\b/);
@@ -252,7 +252,7 @@ describe("CrossEnvDiffPane", () => {
     expect(html).toContain("Сравнить DEV со средой");
     expect(html).toContain("TEST");
     expect(html).toContain("Только чтение");
-    expect(html).toContain("PROD");
+    expect(html).toContain("PRD");
     expect(html).toContain("Ограничено");
     expect(html).not.toMatch(/\bQAS\b|border-l-[234]|emerald|amber|rose/);
   });

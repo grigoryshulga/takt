@@ -423,14 +423,17 @@ function stripLandscapeClient(raw: string): string {
   return raw
     .trim()
     .replace(/\s*\/\s*\d{3}\b/g, "")
+    .replace(/\s*\(\s*\d{3}\s*\)/g, "")
+    .replace(/(?:\s+\d{3})(?=\s|$)/g, "")
     .replace(/\s*\(\s*\)/g, "")
+    .replace(/\s{2,}/g, " ")
     .trim();
 }
 
 function normalizeLandscapeSystem(system: string): string {
   const cleaned = stripLandscapeClient(system);
   if (!cleaned) return "";
-  if (prdPattern.test(cleaned)) return "PROD";
+  if (prdPattern.test(cleaned)) return "PRD";
   if (testPattern.test(cleaned)) return "TEST";
   if (devPattern.test(cleaned)) return "DEV";
   return cleaned;
@@ -441,8 +444,8 @@ function normalizeLandscapeDisplay(raw: string): string {
   if (!cleaned) return "";
   const upper = cleaned.toUpperCase();
   if (upper === "QAS") return "TEST";
-  if (upper === "PRD") return "PROD";
-  return cleaned.replace(/\bQAS\b/gi, "TEST");
+  if (upper === "PROD" || upper === "PRD") return "PRD";
+  return cleaned.replace(/\bQAS\b/gi, "TEST").replace(/\bPROD\b/gi, "PRD");
 }
 
 export function targetTone(system: string): TargetTone {
@@ -3389,8 +3392,8 @@ export function normalizeTableDocument(
 
 export type SapEnvironment = "DEV" | "TEST" | "PRD";
 
-export function formatEnvLabel(env: SapEnvironment): "DEV" | "TEST" | "PROD" {
-  return env === "PRD" ? "PROD" : env;
+export function formatEnvLabel(env: SapEnvironment): "DEV" | "TEST" | "PRD" {
+  return env;
 }
 
 export function defaultEnvCapabilities(env: SapEnvironment): SapEnvCapabilities {

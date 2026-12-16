@@ -22,6 +22,66 @@ export {
   type SapEnvSwitcherProps,
   type SapLandscapeEnvironmentsMap,
 } from "./core/ui/SapEnvSwitcher";
+export { SapAlert, type SapAlertProps, type SapAlertTone } from "./core/ui/SapAlert";
+export { SapBadge, type SapBadgeProps } from "./core/ui/SapBadge";
+export {
+  SapButton,
+  SapIconButton,
+  type SapButtonProps,
+  type SapIconButtonProps,
+} from "./core/ui/SapButton";
+export {
+  SapCard,
+  SapCardHeader,
+  type SapCardHeaderProps,
+  type SapCardProps,
+  type SapCardTone,
+} from "./core/ui/SapCard";
+export { SapEmptyState, type SapEmptyStateProps } from "./core/ui/SapEmptyState";
+export {
+  SapField,
+  SapInput,
+  SapSearchInput,
+  SapTextarea,
+  type SapFieldProps,
+  type SapInputProps,
+  type SapSearchInputProps,
+  type SapTextareaProps,
+} from "./core/ui/SapInput";
+export {
+  SapPhasedProgressBar,
+  type SapPhasedProgressBarProps,
+  type SapPhasedProgressStep,
+  type SapPhasedProgressVariant,
+} from "./core/ui/SapPhasedProgressBar";
+export { SapSelect, type SapSelectOption, type SapSelectProps } from "./core/ui/SapSelect";
+export {
+  SapDiffSkeleton,
+  SapInspectorTabSkeleton,
+  SapPrCommitsSkeleton,
+  SapPrListSkeleton,
+  SapSkeleton,
+  SapTableGridSkeleton,
+  SapTreeListSkeleton,
+  type SapSkeletonPresetProps,
+  type SapSkeletonProps,
+} from "./core/ui/SapSkeleton";
+export {
+  SapTabPanel,
+  SapTabs,
+  type SapTabBadgeTone,
+  type SapTabItem,
+  type SapTabPanelProps,
+  type SapTabsProps,
+} from "./core/ui/SapTabs";
+export { SapTargetBadge, type SapTargetBadgeProps } from "./core/ui/SapTargetBadge";
+export {
+  useAsyncAction,
+  type SapAsyncActionStatus,
+  type UseAsyncActionOptions,
+  type UseAsyncActionReturn,
+} from "./core/ui/useAsyncAction";
+export { useDelayedLoading, type UseDelayedLoadingOptions } from "./core/ui/useDelayedLoading";
 export { SapLogoIcon } from "./core/ui/SapLogoIcon";
 export {
   DEFAULT_SAP_CODE_THEMES,
@@ -122,7 +182,12 @@ export type {
 } from "./core/laneContracts";
 
 export type { SapApiClient, SapConnectionConfig } from "./core/sapApiClient";
-export { createSapApiClient, loadDiffSnapshotPayload, SapRpcError } from "./core/sapApiClient";
+export {
+  createSapApiClient,
+  loadDiffSnapshotPayload,
+  SapRpcError,
+  stableStringify,
+} from "./core/sapApiClient";
 export {
   defaultEnvAccessMode,
   defaultEnvCapabilities,
@@ -158,17 +223,38 @@ export type {
 } from "./core/models";
 export {
   createSapStore,
+  sapPrStoreKey,
+  sapPrStoreKeyForPr,
+  selectActiveJobForPr,
   selectCanNavigateBack,
   selectCanNavigateForward,
+  selectJobsForPr,
+  selectLatestJobForPr,
   selectNavigationHistory,
   selectNextNavigationLabel,
   selectPreviousNavigationLabel,
+  selectSapPrById,
+  selectSapPrByKey,
+  selectSapPrByNumber,
+  selectSapPrsForWorkspace,
   useSapStore,
   type OperationsTab,
   type SapDiffFallback,
   type SapSurfaceMode,
   type WorkspaceSapSlice,
 } from "./core/sapStore";
+export {
+  SapPrChatAnchorCard,
+  SapPrCommitsTab,
+  SapPrHeaderProgressBadge,
+  SapPrMergeStatusBanner,
+  SapPrRowProgressPill,
+  type SapPrChatAnchorCardProps,
+  type SapPrCommitsTabProps,
+  type SapPrHeaderProgressBadgeProps,
+  type SapPrMergeStatusBannerProps,
+  type SapPrProgressLookupProps,
+} from "./pr/index";
 export {
   ATC_SUPPORTED_OBJECT_TYPES,
   AtcChecksPane,
@@ -565,5 +651,80 @@ export type {
   SapBugReportsListParams,
   SapSettingsSetBugReportingParams,
   SapSettingsSetBugReportingResult,
+  SapBackgroundJob,
+  SapEffectivePrWritingStyle,
+  SapInheritedWritingStyle,
+  SapInheritedWritingStyleMode,
+  SapJobChangedEvent,
+  SapJobKind,
+  SapJobPhase,
+  SapJobPhaseMetric,
+  SapJobProgress,
+  SapJobStatus,
+  SapJobsListParams,
+  SapJobsListResult,
+  SapPrAcceptSapStateParams,
+  SapPrAcceptSapStateResult,
+  SapPrActivityEntry,
+  SapPrActivityParams,
+  SapPrActivityResult,
+  SapPrActor,
+  SapPrBaseEnv,
+  SapPrChangedEvent,
+  SapPrCheck,
+  SapPrCheckName,
+  SapPrCheckState,
+  SapPrCloseParams,
+  SapPrCloseResult,
+  SapPrComment,
+  SapPrCommentParams,
+  SapPrCommentResult,
+  SapPrCommit,
+  SapPrDiffFileContentsParams,
+  SapPrDiffFileContentsResult,
+  SapPrDiffParams,
+  SapPrDiffResult,
+  SapPrGetParams,
+  SapPrGetResult,
+  SapPrListParams,
+  SapPrListResult,
+  SapPrMergeApprovalGrant,
+  SapPrMergeJob,
+  SapPrMergeParams,
+  SapPrMergeProgressEvent,
+  SapPrMergeResult,
+  SapPrObjectRef,
+  SapPrRecheckParams,
+  SapPrRecheckResult,
+  SapPrReconcileParams,
+  SapPrReconcileReport,
+  SapPrReconcileResult,
+  SapPrReplyThreadParams,
+  SapPrReplyThreadResult,
+  SapPrResolveThreadParams,
+  SapPrResolveThreadResult,
+  SapPrResumeMergeParams,
+  SapPrResumeMergeResult,
+  SapPrReview,
+  SapPrReviewInlineInput,
+  SapPrReviewSubmittedEvent,
+  SapPrReviewThread,
+  SapPrReviewVerdict,
+  SapPrStackInfo,
+  SapPrStackLayer,
+  SapPrStackMembership,
+  SapPrState,
+  SapPrStatus,
+  SapPrStepState,
+  SapPrSubmitReviewParams,
+  SapPrSubmitReviewResult,
+  SapPrThread,
+  SapPrUpdateParams,
+  SapPrUpdateResult,
+  SapPrWritingStyleConfig,
+  SapPrWritingStyleMode,
+  SapPullRequest,
+  SapSettingsSetPrWritingStyleParams,
+  SapSettingsSetPrWritingStyleResult,
 } from "./core/sapRpcTypes";
 export type * from "./core/wave1Contracts";

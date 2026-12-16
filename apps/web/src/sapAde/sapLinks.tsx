@@ -8,6 +8,7 @@ import {
   normalizeAbapIncludeName,
   normalizeInspectorDocument,
   normalizeTableDocument,
+  selectSapPrByNumber,
   useSapStore,
   type DiffSnapshotPayload,
   type InspectorViewDocument,
@@ -17,6 +18,7 @@ import {
   type SapCallerSurface,
   type SapConnectionConfig,
   type SapContributionId,
+  type SapPullRequest,
   type SapUiNotification,
   type TableViewDocument,
 } from "@sap-ade/ui";
@@ -34,7 +36,9 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { PullRequestGlyph } from "../components/pullRequest/pullRequestIcons";
 import { useRightPanelStore } from "../rightPanelStore";
+import { readThreadShell } from "../state/entities";
 import { findSapBindingByWorktreePath } from "./sapBindingsStore";
 import { bindSapWorkspaceThread } from "./sapViewRightPanelBridge";
 
@@ -95,6 +99,11 @@ export type SapParsedLink =
       readonly kind: "search";
       readonly query: string;
       readonly profile?: string | undefined;
+    }
+  | {
+      readonly kind: "pr";
+      readonly prNumber: number;
+      readonly profileId?: string | undefined;
     };
 
 export interface SapLinkDispatchContext {
@@ -353,6 +362,37 @@ export function parseSapUri(href: string): SapParsedLink | null {
       const query = safeDecode(rest)?.trim();
       if (!query) return null;
       return { kind: "search", query, ...(profile ? { profile } : {}) };
+    }
+    case "pr": {
+      const segments = rest
+        .split("/")
+        .map((part) => part.trim())
+        .filter((part) => part.length > 0);
+      if (segments.length === 1) {
+        const rawNumber = safeDecode(segments[0]!)?.trim();
+        if (!rawNumber || !/^[1-9]\d*$/.test(rawNumber)) return null;
+        const prNumber = Number.parseInt(rawNumber, 10);
+        if (!Number.isSafeInteger(prNumber) || prNumber <= 0) return null;
+        return {
+          kind: "pr",
+          prNumber,
+          ...(profile ? { profileId: profile } : {}),
+        };
+      }
+      if (segments.length === 2) {
+        const rawProfileId = safeDecode(segments[0]!)?.trim();
+        const rawNumber = safeDecode(segments[1]!)?.trim();
+        if (!rawProfileId || hasPathTraversal(rawProfileId)) return null;
+        if (!rawNumber || !/^[1-9]\d*$/.test(rawNumber)) return null;
+        const prNumber = Number.parseInt(rawNumber, 10);
+        if (!Number.isSafeInteger(prNumber) || prNumber <= 0) return null;
+        return {
+          kind: "pr",
+          prNumber,
+          profileId: rawProfileId,
+        };
+      }
+      return null;
     }
     default:
       return null;
@@ -1081,6 +1121,59 @@ export async function dispatchSapLink(
         });
         return;
       }
+      case "pr": {
+        let pr: SapPullRequest | null = selectSapPrByNumber(
+          useSapStore.getState(),
+          parsed.prNumber,
+          {
+            ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+            workspaceId,
+          },
+        );
+        if (!pr) {
+          pr = selectSapPrByNumber(
+            useSapStore.getState(),
+            parsed.prNumber,
+            parsed.profileId ? { profileId: parsed.profileId } : undefined,
+          );
+        }
+        if (!pr) {
+          try {
+            const fetched = await client.request(
+              "sap.pr.get",
+              { prNumber: parsed.prNumber, workspaceId },
+              { caller: makeCaller("sap") },
+            );
+            if (fetched?.pr) {
+              pr = fetched.pr;
+              useSapStore.getState().hydratePrs([fetched.pr]);
+            }
+          } catch {
+            // Fall back to deterministic synthetic repository target below.
+          }
+        }
+        const resolvedProfileId = pr?.profileId || parsed.profileId || "default";
+        const repository = pr?.repository || `sap-pr/${resolvedProfileId}`;
+        const url = `https://sap-pr.local/${repository}/pull/${parsed.prNumber}`;
+        if (context.threadRef) {
+          const shell = readThreadShell(context.threadRef);
+          const projectId = shell?.projectId;
+          if (projectId) {
+            useRightPanelStore.getState().openPullRequest(context.threadRef, {
+              ...(context.environmentId ? { environmentId: context.environmentId } : {}),
+              projectId,
+              host: "sap-pr.local",
+              repository,
+              number: parsed.prNumber,
+              url,
+            });
+            return;
+          }
+        }
+        openMainSapSurface();
+        store.navigateWorktreeTab(workspaceId, "pending", "");
+        return;
+      }
     }
   } catch (error) {
     const message =
@@ -1112,6 +1205,8 @@ function formatDefaultLabel(parsed: SapParsedLink): string {
       return `SAP ${parsed.tab}`;
     case "search":
       return `Поиск ${parsed.query}${profileSuffix}`;
+    case "pr":
+      return `SAP PR #${parsed.prNumber}`;
   }
 }
 
@@ -1134,6 +1229,8 @@ function SapLinkIcon(props: { readonly kind: SapParsedLink["kind"] }) {
       return <FolderGit2Icon aria-hidden className={className} />;
     case "search":
       return <SearchIcon aria-hidden className={className} />;
+    case "pr":
+      return <PullRequestGlyph.pullRequest aria-hidden className={className} />;
     case "object":
       return <DatabaseIcon aria-hidden className={className} />;
   }

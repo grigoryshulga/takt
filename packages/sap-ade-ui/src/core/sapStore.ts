@@ -28,8 +28,14 @@ import {
   type SapPanelTab,
 } from "./models";
 import type {
+  SapBackgroundJob,
   SapContextRequest,
   SapContextResult,
+  SapJobChangedEvent,
+  SapJobKind,
+  SapPrChangedEvent,
+  SapPrMergeProgressEvent,
+  SapPullRequest,
   SapUiPreferences,
   SapWorkflowSettings,
 } from "./sapRpcTypes";
@@ -397,10 +403,22 @@ function writeStoredWorkflowSettings(settings: SapWorkflowSettings): void {
 export interface SapStoreState {
   readonly activeWorkspaceId: string | null;
   readonly byWorkspaceId: Readonly<Record<string, WorkspaceSapSlice>>;
+  /** Global SAP Pull Requests keyed by `sapPrStoreKey(repository, number)` (survives tab unmount). */
+  readonly sapPrByKey: Readonly<Record<string, SapPullRequest>>;
+  /** Global SAP background jobs keyed by `job.id` (survives tab unmount). */
+  readonly jobsById: Readonly<Record<string, SapBackgroundJob>>;
   readonly agentDeliveryMode: SapAgentDeliveryMode;
   readonly autoNotifyChat: boolean;
   readonly uiPreferences: SapUiPreferences;
   readonly workflowSettings: SapWorkflowSettings;
+  hydratePrs(
+    prs: readonly SapPullRequest[],
+    scope?: { readonly workspaceId?: string | undefined; readonly repository?: string | undefined },
+  ): void;
+  hydrateJobs(jobs: readonly SapBackgroundJob[]): void;
+  applyPrEvent(event: SapPrChangedEvent): void;
+  applyJobEvent(event: SapJobChangedEvent): void;
+  applyMergeProgressEvent(event: SapPrMergeProgressEvent): void;
   setAgentDeliveryMode(mode: SapAgentDeliveryMode): void;
   setAutoNotifyChat(enabled: boolean): void;
   setUiPreferences(patch: Partial<SapUiPreferences>): void;
@@ -884,10 +902,272 @@ export function createSapStore() {
     return {
       activeWorkspaceId: null,
       byWorkspaceId: {},
+      sapPrByKey: {},
+      jobsById: {},
       agentDeliveryMode: initialDeliveryMode,
       autoNotifyChat: initialDeliveryMode !== "draft",
       uiPreferences: initialUiPreferences,
       workflowSettings: initialWorkflowSettings,
+
+      hydratePrs(prs, _scope) {
+        if (prs.length === 0) return;
+        set((state) => {
+          let changed = false;
+          const nextByKey: Record<string, SapPullRequest> = { ...state.sapPrByKey };
+          for (const pr of prs) {
+            const key = sapPrStoreKeyForPr(pr);
+            const existing = nextByKey[key];
+            if (existing && isTimestampStrictlyNewer(existing.updatedAt, pr.updatedAt)) {
+              continue;
+            }
+            const preserveLiveJob =
+              existing &&
+              !isTimestampStrictlyNewer(pr.updatedAt, existing.updatedAt) &&
+              existing.activeJobId &&
+              !pr.activeJobId &&
+              isActiveJobState(state.jobsById[existing.activeJobId]?.state);
+            nextByKey[key] = preserveLiveJob
+              ? {
+                  ...pr,
+                  activeJobId: existing.activeJobId,
+                  ...(existing.mergeJob && !pr.mergeJob ? { mergeJob: existing.mergeJob } : {}),
+                }
+              : pr;
+            changed = true;
+          }
+          return changed ? { ...state, sapPrByKey: nextByKey } : state;
+        });
+      },
+
+      hydrateJobs(jobs) {
+        if (jobs.length === 0) return;
+        set((state) => {
+          let changed = false;
+          const nextJobs: Record<string, SapBackgroundJob> = { ...state.jobsById };
+          for (const job of jobs) {
+            if (!job.id) continue;
+            const existing = nextJobs[job.id];
+            if (existing) {
+              const existingTerminal = isTerminalJobState(existing.state);
+              const incomingTerminal = isTerminalJobState(job.state);
+              if (existingTerminal && !incomingTerminal) continue;
+              if (
+                !(incomingTerminal && !existingTerminal) &&
+                isTimestampStrictlyNewer(existing.updatedAt, job.updatedAt)
+              ) {
+                continue;
+              }
+            }
+            nextJobs[job.id] = job;
+            changed = true;
+          }
+          return changed ? { ...state, jobsById: nextJobs } : state;
+        });
+      },
+
+      applyPrEvent(event) {
+        set((state) => {
+          if (event.pr) {
+            const key = sapPrStoreKeyForPr(event.pr);
+            const existing = state.sapPrByKey[key];
+            if (existing && isTimestampStrictlyNewer(existing.updatedAt, event.pr.updatedAt)) {
+              return state;
+            }
+            return {
+              ...state,
+              sapPrByKey: {
+                ...state.sapPrByKey,
+                [key]: event.pr,
+              },
+            };
+          }
+          const matchedKey = findPrKeyByIdOrNumber(state.sapPrByKey, {
+            prId: event.prId,
+            prNumber: event.prNumber,
+            workspaceId: event.workspaceId,
+          });
+          if (!matchedKey || !event.state) return state;
+          const existing = state.sapPrByKey[matchedKey];
+          if (!existing || existing.state === event.state) return state;
+          return {
+            ...state,
+            sapPrByKey: {
+              ...state.sapPrByKey,
+              [matchedKey]: {
+                ...existing,
+                state: event.state,
+              },
+            },
+          };
+        });
+      },
+
+      applyJobEvent(event) {
+        const job = event.job;
+        if (!job?.id) return;
+        set((state) => {
+          const existingJob = state.jobsById[job.id];
+          if (existingJob) {
+            const existingTerminal = isTerminalJobState(existingJob.state);
+            const incomingTerminal = isTerminalJobState(job.state);
+            if (existingTerminal && !incomingTerminal) return state;
+            if (
+              !(incomingTerminal && !existingTerminal) &&
+              isTimestampStrictlyNewer(existingJob.updatedAt, job.updatedAt)
+            ) {
+              return state;
+            }
+          }
+          const nextJobsById = {
+            ...state.jobsById,
+            [job.id]: job,
+          };
+          const matchedPrKey = findPrKeyByIdOrNumber(state.sapPrByKey, {
+            prId: event.prId ?? job.prId,
+            prNumber: event.prNumber ?? job.prNumber,
+            workspaceId: event.workspaceId ?? job.workspaceId,
+            profileId: job.profileId,
+          });
+          if (!matchedPrKey) {
+            return { ...state, jobsById: nextJobsById };
+          }
+          const existingPr = state.sapPrByKey[matchedPrKey];
+          if (!existingPr) {
+            return { ...state, jobsById: nextJobsById };
+          }
+          const isRunning = isActiveJobState(job.state);
+          const nextActiveJobId = isRunning
+            ? job.id
+            : existingPr.activeJobId === job.id
+              ? undefined
+              : existingPr.activeJobId;
+          const nextMergeJob =
+            job.kind === "pr_merge" || job.kind === "pr_reconcile"
+              ? {
+                  jobId: job.id,
+                  commitOid: job.commitOid,
+                  state: job.state,
+                  phase: job.phase,
+                  label: job.label,
+                  completedSteps: job.completedSteps,
+                  totalSteps: job.totalSteps,
+                  pct: job.pct,
+                  ...(job.resumeAttempt !== undefined ? { resumeAttempt: job.resumeAttempt } : {}),
+                  ...(job.maxResumeAttempts !== undefined
+                    ? { maxResumeAttempts: job.maxResumeAttempts }
+                    : {}),
+                  ...(job.createdTransport ? { createdTransport: job.createdTransport } : {}),
+                  startedAt: job.startedAt,
+                  ...(job.finishedAt ? { finishedAt: job.finishedAt } : {}),
+                  ...(job.errorCode ? { errorCode: job.errorCode } : {}),
+                  ...(job.errorMessage ? { errorMessage: job.errorMessage } : {}),
+                }
+              : existingPr.mergeJob;
+          return {
+            ...state,
+            jobsById: nextJobsById,
+            sapPrByKey: {
+              ...state.sapPrByKey,
+              [matchedPrKey]: {
+                ...existingPr,
+                activeJobId: nextActiveJobId,
+                ...(nextMergeJob ? { mergeJob: nextMergeJob } : {}),
+                ...(job.createdTransport && !existingPr.resolvedTransport
+                  ? { resolvedTransport: job.createdTransport }
+                  : {}),
+              },
+            },
+          };
+        });
+      },
+
+      applyMergeProgressEvent(event) {
+        if (!event.jobId || !event.prId) return;
+        set((state) => {
+          const existingJob = state.jobsById[event.jobId];
+          if (
+            existingJob &&
+            isTerminalJobState(existingJob.state) &&
+            !isTerminalJobState(event.state)
+          ) {
+            return state;
+          }
+          const mergedJob: SapBackgroundJob = {
+            id: event.jobId,
+            kind: existingJob?.kind ?? "pr_merge",
+            workspaceId: event.workspaceId ?? existingJob?.workspaceId ?? "",
+            profileId: existingJob?.profileId ?? "",
+            prId: event.prId,
+            prNumber: event.prNumber ?? existingJob?.prNumber ?? 0,
+            commitOid: existingJob?.commitOid ?? "",
+            state: event.state,
+            phase: event.progress.phase,
+            label: event.progress.label,
+            completedSteps: event.progress.completedSteps,
+            totalSteps: event.progress.totalSteps,
+            pct: event.progress.pct,
+            ...(event.progress.stepStates
+              ? { stepStates: event.progress.stepStates }
+              : existingJob?.stepStates
+                ? { stepStates: existingJob.stepStates }
+                : {}),
+            ...(existingJob?.resumeAttempt !== undefined
+              ? { resumeAttempt: existingJob.resumeAttempt }
+              : {}),
+            ...(existingJob?.maxResumeAttempts !== undefined
+              ? { maxResumeAttempts: existingJob.maxResumeAttempts }
+              : {}),
+            ...(existingJob?.createdTransport
+              ? { createdTransport: existingJob.createdTransport }
+              : {}),
+            startedAt: existingJob?.startedAt ?? "",
+            // Never stamp client wall-clock into updatedAt so authoritative server timestamps always win.
+            updatedAt: existingJob?.updatedAt ?? "",
+          };
+          const nextJobsById = {
+            ...state.jobsById,
+            [event.jobId]: mergedJob,
+          };
+          const matchedPrKey = findPrKeyByIdOrNumber(state.sapPrByKey, {
+            prId: event.prId,
+            prNumber: event.prNumber,
+            workspaceId: event.workspaceId,
+          });
+          if (!matchedPrKey) {
+            return { ...state, jobsById: nextJobsById };
+          }
+          const existingPr = state.sapPrByKey[matchedPrKey];
+          if (!existingPr) {
+            return { ...state, jobsById: nextJobsById };
+          }
+          const isRunning = isActiveJobState(event.state);
+          return {
+            ...state,
+            jobsById: nextJobsById,
+            sapPrByKey: {
+              ...state.sapPrByKey,
+              [matchedPrKey]: {
+                ...existingPr,
+                activeJobId: isRunning
+                  ? event.jobId
+                  : existingPr.activeJobId === event.jobId
+                    ? undefined
+                    : existingPr.activeJobId,
+                mergeJob: {
+                  ...existingPr.mergeJob,
+                  jobId: event.jobId,
+                  state: event.state,
+                  phase: event.progress.phase,
+                  label: event.progress.label,
+                  completedSteps: event.progress.completedSteps,
+                  totalSteps: event.progress.totalSteps,
+                  pct: event.progress.pct,
+                },
+              },
+            },
+          };
+        });
+      },
 
       setAgentDeliveryMode(mode) {
         writeAgentDeliveryModePreference(mode);
@@ -1961,4 +2241,197 @@ export function selectNextNavigationLabel(
   return (
     nextNavigationEntry(selectWorkspaceSlice(state, workspaceId)?.navigationHistory)?.label ?? null
   );
+}
+
+function normalizeSapPrRepository(repositoryOrProfile: string): string {
+  const trimmed = repositoryOrProfile.trim();
+  if (!trimmed) return "sap-pr/default";
+  return trimmed.startsWith("sap-pr/") ? trimmed : `sap-pr/${trimmed}`;
+}
+
+/** Canonical store key for an SAP Pull Request (`sap-pr/<profileId>#<number>`). */
+export function sapPrStoreKey(repositoryOrProfile: string, prNumber: number): string {
+  return `${normalizeSapPrRepository(repositoryOrProfile)}#${prNumber}`;
+}
+
+export function sapPrStoreKeyForPr(
+  pr: Pick<SapPullRequest, "repository" | "profileId" | "number">,
+): string {
+  return sapPrStoreKey(pr.repository || pr.profileId || "default", pr.number);
+}
+
+function isTimestampStrictlyNewer(
+  candidateIso: string | undefined,
+  baselineIso: string | undefined,
+): boolean {
+  if (!candidateIso || !baselineIso) return false;
+  const candidateMs = Date.parse(candidateIso);
+  const baselineMs = Date.parse(baselineIso);
+  if (!Number.isFinite(candidateMs) || !Number.isFinite(baselineMs)) return false;
+  return candidateMs > baselineMs;
+}
+
+function isActiveJobState(state: SapBackgroundJob["state"] | undefined): boolean {
+  return state === "queued" || state === "running";
+}
+
+function isTerminalJobState(state: SapBackgroundJob["state"] | undefined): boolean {
+  return state === "succeeded" || state === "failed" || state === "superseded";
+}
+
+function findPrKeyByIdOrNumber(
+  sapPrByKey: Readonly<Record<string, SapPullRequest>>,
+  lookup: {
+    readonly prId?: string | undefined;
+    readonly prNumber?: number | undefined;
+    readonly workspaceId?: string | undefined;
+    readonly profileId?: string | undefined;
+  },
+): string | null {
+  if (lookup.prId) {
+    for (const [key, pr] of Object.entries(sapPrByKey)) {
+      if (pr.id === lookup.prId) return key;
+    }
+    // Never fall back to unscoped prNumber when prId is known (PR numbers are per-profile).
+    return null;
+  }
+  if (typeof lookup.prNumber === "number" && Number.isFinite(lookup.prNumber)) {
+    for (const [key, pr] of Object.entries(sapPrByKey)) {
+      if (pr.number !== lookup.prNumber) continue;
+      if (lookup.workspaceId && pr.workspaceId !== lookup.workspaceId) continue;
+      if (lookup.profileId && pr.profileId !== lookup.profileId) continue;
+      return key;
+    }
+  }
+  return null;
+}
+
+export function selectSapPrByKey(state: SapStoreState, key: string): SapPullRequest | null {
+  return state.sapPrByKey[key] ?? null;
+}
+
+export function selectSapPrById(
+  state: SapStoreState,
+  prId: string | null | undefined,
+): SapPullRequest | null {
+  if (!prId) return null;
+  for (const pr of Object.values(state.sapPrByKey)) {
+    if (pr.id === prId) return pr;
+  }
+  return null;
+}
+
+export function selectSapPrByNumber(
+  state: SapStoreState,
+  prNumber: number,
+  filter?: {
+    readonly repository?: string | undefined;
+    readonly profileId?: string | undefined;
+    readonly workspaceId?: string | undefined;
+  },
+): SapPullRequest | null {
+  const normalizedRepo = filter?.repository
+    ? normalizeSapPrRepository(filter.repository)
+    : undefined;
+  if (normalizedRepo) {
+    const direct = state.sapPrByKey[sapPrStoreKey(normalizedRepo, prNumber)];
+    if (direct && (!filter?.workspaceId || direct.workspaceId === filter.workspaceId)) {
+      return direct;
+    }
+  }
+  if (filter?.profileId) {
+    const byProfile = state.sapPrByKey[sapPrStoreKey(filter.profileId, prNumber)];
+    if (byProfile && (!filter?.workspaceId || byProfile.workspaceId === filter.workspaceId)) {
+      return byProfile;
+    }
+  }
+  for (const pr of Object.values(state.sapPrByKey)) {
+    if (pr.number !== prNumber) continue;
+    if (filter?.workspaceId && pr.workspaceId !== filter.workspaceId) continue;
+    if (filter?.profileId && pr.profileId !== filter.profileId) continue;
+    if (
+      normalizedRepo &&
+      normalizeSapPrRepository(pr.repository || pr.profileId) !== normalizedRepo
+    ) {
+      continue;
+    }
+    return pr;
+  }
+  return null;
+}
+
+/** Returns PRs for a workspace. Wrap with `useShallow` when subscribing via `useSapStore`. */
+export function selectSapPrsForWorkspace(
+  state: SapStoreState,
+  workspaceId: string | null | undefined,
+): readonly SapPullRequest[] {
+  if (!workspaceId) return [];
+  return Object.values(state.sapPrByKey)
+    .filter((pr) => pr.workspaceId === workspaceId)
+    .sort((left, right) => right.number - left.number);
+}
+
+/** Returns jobs for a PR. Wrap with `useShallow` when subscribing via `useSapStore`. */
+export function selectJobsForPr(
+  state: SapStoreState,
+  prId: string | null | undefined,
+): readonly SapBackgroundJob[] {
+  if (!prId) return [];
+  return Object.values(state.jobsById)
+    .filter((job) => job.prId === prId)
+    .sort((left, right) => {
+      const leftMs = Date.parse(left.updatedAt || left.startedAt);
+      const rightMs = Date.parse(right.updatedAt || right.startedAt);
+      if (Number.isFinite(leftMs) && Number.isFinite(rightMs) && leftMs !== rightMs) {
+        return rightMs - leftMs;
+      }
+      return right.id.localeCompare(left.id);
+    });
+}
+
+export function selectLatestJobForPr(
+  state: SapStoreState,
+  prId: string | null | undefined,
+  kind?: SapJobKind | undefined,
+): SapBackgroundJob | null {
+  const jobs = selectJobsForPr(state, prId);
+  if (!kind) return jobs[0] ?? null;
+  return jobs.find((job) => job.kind === kind) ?? null;
+}
+
+export function selectActiveJobForPr(
+  state: SapStoreState,
+  prIdOrRef:
+    | string
+    | {
+        readonly prId?: string | undefined;
+        readonly repository?: string | undefined;
+        readonly profileId?: string | undefined;
+        readonly prNumber?: number | undefined;
+      }
+    | null
+    | undefined,
+): SapBackgroundJob | null {
+  if (!prIdOrRef) return null;
+  const pr =
+    typeof prIdOrRef === "string"
+      ? selectSapPrById(state, prIdOrRef)
+      : prIdOrRef.prId
+        ? selectSapPrById(state, prIdOrRef.prId)
+        : prIdOrRef.prNumber !== undefined
+          ? selectSapPrByNumber(state, prIdOrRef.prNumber, {
+              repository: prIdOrRef.repository,
+              profileId: prIdOrRef.profileId,
+            })
+          : null;
+  const prId = typeof prIdOrRef === "string" ? prIdOrRef : (prIdOrRef.prId ?? pr?.id);
+  if (pr?.activeJobId) {
+    const active = state.jobsById[pr.activeJobId];
+    if (active && (active.state === "queued" || active.state === "running")) {
+      return active;
+    }
+  }
+  if (!prId) return null;
+  const jobs = selectJobsForPr(state, prId);
+  return jobs.find((job) => job.state === "queued" || job.state === "running") ?? null;
 }

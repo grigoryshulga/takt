@@ -1,0 +1,162 @@
+import type {
+  SapBackgroundJob,
+  SapPrBaseEnv,
+  SapPrCheck,
+  SapPrCommit,
+  SapPullRequest,
+} from "../core/sapRpcTypes";
+
+/** Normalizes any base environment label to canonical `DEV` / `TEST` / `PRD` (never QAS or mandant). */
+export function formatSapPrEnv(env: string | undefined): SapPrBaseEnv {
+  const upper = (env ?? "DEV").trim().toUpperCase();
+  if (upper.includes("PRD") || upper.includes("PROD")) return "PRD";
+  if (upper.includes("TEST") || upper.includes("QAS") || upper.includes("QA")) return "TEST";
+  return "DEV";
+}
+
+export function formatSapPrTime(iso: string | undefined): string {
+  if (!iso) return "";
+  const timestamp = Date.parse(iso);
+  if (!Number.isFinite(timestamp)) return "";
+  // oxlint-disable-next-line effecttsgo/global-date -- Browser UI wall-clock HH:MM display outside Effect runtime.
+  const date = new Date(timestamp);
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${hours}:${minutes}`;
+}
+
+export function formatCommitCountRu(count: number): string {
+  const abs = Math.abs(Math.trunc(count));
+  const mod100 = abs % 100;
+  const mod10 = abs % 10;
+  if (mod100 >= 11 && mod100 <= 14) return `${abs} коммитов`;
+  if (mod10 === 1) return `${abs} коммит`;
+  if (mod10 >= 2 && mod10 <= 4) return `${abs} коммита`;
+  return `${abs} коммитов`;
+}
+
+export function resolvePrDiffTotals(
+  pr: Pick<SapPullRequest, "additions" | "deletions" | "commits">,
+): {
+  readonly additions: number;
+  readonly deletions: number;
+} {
+  if (typeof pr.additions === "number" || typeof pr.deletions === "number") {
+    return {
+      additions: pr.additions ?? 0,
+      deletions: pr.deletions ?? 0,
+    };
+  }
+  let additions = 0;
+  let deletions = 0;
+  for (const commit of pr.commits) {
+    additions += commit.additions ?? 0;
+    deletions += commit.deletions ?? 0;
+  }
+  return { additions, deletions };
+}
+
+export function resolvePrTransportCode(
+  pr: Pick<SapPullRequest, "resolvedTransport" | "transport" | "requestedTransport" | "mergeJob">,
+  job?: SapBackgroundJob | null,
+): string | undefined {
+  const candidates = [
+    job?.createdTransport,
+    pr.resolvedTransport,
+    pr.mergeJob?.createdTransport,
+    pr.mergeJob?.transport,
+    pr.transport,
+    pr.requestedTransport,
+  ];
+  for (const raw of candidates) {
+    const trimmed = raw?.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith("$")) continue;
+    return trimmed;
+  }
+  return undefined;
+}
+
+export function summarizePrChecks(checks: readonly SapPrCheck[] | undefined): {
+  readonly total: number;
+  readonly completed: number;
+  readonly running: number;
+  readonly failed: readonly SapPrCheck[];
+  readonly hasActive: boolean;
+} {
+  if (!checks || checks.length === 0) {
+    return { total: 0, completed: 0, running: 0, failed: [], hasActive: false };
+  }
+  let completed = 0;
+  let running = 0;
+  const failed: SapPrCheck[] = [];
+  for (const check of checks) {
+    if (check.status === "pending" || check.status === "running") {
+      running += 1;
+    } else {
+      completed += 1;
+      if (check.status === "failure" || check.status === "action-required") {
+        failed.push(check);
+      }
+    }
+  }
+  return {
+    total: checks.length,
+    completed,
+    running,
+    failed,
+    hasActive: running > 0,
+  };
+}
+
+export function formatCheckDisplayName(check: SapPrCheck): string {
+  const key = (check.kind ?? check.name ?? "").trim().toLowerCase();
+  switch (key) {
+    case "preflight":
+      return "Preflight и ETag";
+    case "syntax":
+      return "Синтаксис";
+    case "atc":
+      return "ATC Gate";
+    case "architecture":
+      return "Архитектура";
+    case "worktree_overlap":
+      return "Пересечения";
+    case "stack_dependency":
+      return "Порядок стека";
+    case "transport":
+      return "Транспорт CTS";
+    default:
+      return check.name ?? check.kind ?? "Проверка";
+  }
+}
+
+export function formatStackLayerBadge(pr: Pick<SapPullRequest, "stack">): string | null {
+  const membership = pr.stack?.membership;
+  if (!membership || membership.totalInChain <= 1) return null;
+  return `${membership.depth}/${membership.totalInChain}`;
+}
+
+export function resolveCommitTitle(commit: SapPrCommit): string {
+  const title = commit.title?.trim();
+  if (title) return title;
+  const firstLine = commit.message?.split("\n", 1)[0]?.trim();
+  return firstLine || `Коммит ${commit.oid.slice(0, 7)}`;
+}
+
+export function resolveCommitBody(commit: SapPrCommit): string {
+  if (commit.body?.trim()) return commit.body.trim();
+  if (!commit.message) return "";
+  const lines = commit.message.split("\n");
+  if (lines.length <= 1) return "";
+  return lines.slice(1).join("\n").trim();
+}
+
+export function resolveActorDisplayName(actor: SapPrCommit["author"] | undefined): string {
+  if (!actor) return "Агент";
+  if (actor.name?.trim()) return actor.name.trim();
+  if (actor.login?.trim()) return actor.login.trim();
+  if (actor.kind === "agent" || actor.isBot) return "Агент";
+  if (actor.kind === "system") return "Система";
+  return "Разработчик";
+}

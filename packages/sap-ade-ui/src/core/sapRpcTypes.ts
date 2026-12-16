@@ -156,7 +156,11 @@ export type SapAdePushTopic =
   | "sap.notification"
   | "sap.bugReport.pending"
   | "sap.bugReport.updated"
-  | "sap.bugReport.submitted";
+  | "sap.bugReport.submitted"
+  | "sap.job.changed"
+  | "sap.pr.changed"
+  | "sap.pr.mergeProgress"
+  | "sap.pr.reviewSubmitted";
 
 export type SapAdeWsServerFrame =
   | { readonly type: "ready"; readonly canOperate: boolean; readonly timestamp: number }
@@ -248,6 +252,10 @@ export type SapServerEvent =
   | SapOperationProgressEvent
   | SapCollisionOwnershipChangedEvent
   | SapBugReportServerEvent
+  | (SapJobChangedEvent & { readonly topic: "sap.job.changed" })
+  | (SapPrChangedEvent & { readonly topic: "sap.pr.changed" })
+  | (SapPrMergeProgressEvent & { readonly topic: "sap.pr.mergeProgress" })
+  | (SapPrReviewSubmittedEvent & { readonly topic: "sap.pr.reviewSubmitted" })
   | {
       readonly topic: "sap.operations.changed";
       readonly workspaceId?: string | undefined;
@@ -389,6 +397,8 @@ export type SapNavigationTakeResult = "approvals" | "refresh" | "settings" | nul
 export interface SapSettingsSnapshot extends Snapshot {
   readonly protection?: SapSecretProtection | undefined;
   readonly adapterExecutable?: string | undefined;
+  readonly prWritingStyle?: SapPrWritingStyleConfig | undefined;
+  readonly effectivePrWritingStyle?: SapEffectivePrWritingStyle | undefined;
 }
 
 export interface SapSettingsCatalogResult {
@@ -3257,6 +3267,24 @@ export const SAP_RPC_METHODS = [
   "sap.descriptions.read",
   "sap.descriptions.prepare",
   "sap.descriptions.save",
+  "sap.jobs.list",
+  "sap.pr.list",
+  "sap.pr.get",
+  "sap.pr.activity",
+  "sap.pr.diff",
+  "sap.pr.diffFileContents",
+  "sap.pr.recheck",
+  "sap.pr.update",
+  "sap.pr.comment",
+  "sap.pr.submitReview",
+  "sap.pr.replyThread",
+  "sap.pr.resolveThread",
+  "sap.pr.close",
+  "sap.pr.merge",
+  "sap.pr.reconcile",
+  "sap.pr.resumeMerge",
+  "sap.pr.acceptSapState",
+  "sap.settingsSetPrWritingStyle",
 ] as const satisfies readonly (keyof SapRpcMethodMap)[];
 
 export type SapRpcMethod = (typeof SAP_RPC_METHODS)[number];
@@ -3448,6 +3476,7 @@ export interface SapSyncGlobalSettings {
   readonly mcpSpillThresholdBytes?: number | undefined;
   readonly defaultGit: { readonly projectId: string; readonly baseBranch: string } | null;
   readonly bugReporting?: BugReportingConfig | undefined;
+  readonly prWritingStyle?: SapPrWritingStyleConfig | undefined;
 }
 
 export interface SapSyncProjectSetting {
@@ -3601,4 +3630,741 @@ export interface SapRpcMethodMap {
     readonly input: SapBugReportCheckGlabParams;
     readonly output: SapBugReportCheckGlabResult;
   };
+  readonly "sap.jobs.list": {
+    readonly input: SapJobsListParams;
+    readonly output: SapJobsListResult;
+  };
+  readonly "sap.pr.list": {
+    readonly input: SapPrListParams;
+    readonly output: SapPrListResult;
+  };
+  readonly "sap.pr.get": {
+    readonly input: SapPrGetParams;
+    readonly output: SapPrGetResult;
+  };
+  readonly "sap.pr.activity": {
+    readonly input: SapPrActivityParams;
+    readonly output: SapPrActivityResult;
+  };
+  readonly "sap.pr.diff": {
+    readonly input: SapPrDiffParams;
+    readonly output: SapPrDiffResult;
+  };
+  readonly "sap.pr.diffFileContents": {
+    readonly input: SapPrDiffFileContentsParams;
+    readonly output: SapPrDiffFileContentsResult;
+  };
+  readonly "sap.pr.recheck": {
+    readonly input: SapPrRecheckParams;
+    readonly output: SapPrRecheckResult;
+  };
+  readonly "sap.pr.update": {
+    readonly input: SapPrUpdateParams;
+    readonly output: SapPrUpdateResult;
+  };
+  readonly "sap.pr.comment": {
+    readonly input: SapPrCommentParams;
+    readonly output: SapPrCommentResult;
+  };
+  readonly "sap.pr.submitReview": {
+    readonly input: SapPrSubmitReviewParams;
+    readonly output: SapPrSubmitReviewResult;
+  };
+  readonly "sap.pr.replyThread": {
+    readonly input: SapPrReplyThreadParams;
+    readonly output: SapPrReplyThreadResult;
+  };
+  readonly "sap.pr.resolveThread": {
+    readonly input: SapPrResolveThreadParams;
+    readonly output: SapPrResolveThreadResult;
+  };
+  readonly "sap.pr.close": {
+    readonly input: SapPrCloseParams;
+    readonly output: SapPrCloseResult;
+  };
+  readonly "sap.pr.merge": {
+    readonly input: SapPrMergeParams;
+    readonly output: SapPrMergeResult;
+  };
+  readonly "sap.pr.reconcile": {
+    readonly input: SapPrReconcileParams;
+    readonly output: SapPrReconcileResult;
+  };
+  readonly "sap.pr.resumeMerge": {
+    readonly input: SapPrResumeMergeParams;
+    readonly output: SapPrResumeMergeResult;
+  };
+  readonly "sap.pr.acceptSapState": {
+    readonly input: SapPrAcceptSapStateParams;
+    readonly output: SapPrAcceptSapStateResult;
+  };
+  readonly "sap.settingsSetPrWritingStyle": {
+    readonly input: SapSettingsSetPrWritingStyleParams;
+    readonly output: SapSettingsSetPrWritingStyleResult;
+  };
+}
+
+export type SapPrWritingStyleMode = "inherit" | "custom";
+
+export interface SapPrWritingStyleConfig {
+  readonly mode: SapPrWritingStyleMode;
+  readonly customInstructions: string;
+}
+
+export interface SapSettingsSetPrWritingStyleParams {
+  readonly revision?: number | undefined;
+  readonly mode: SapPrWritingStyleMode;
+  readonly customInstructions?: string | undefined;
+}
+
+export interface SapSettingsSetPrWritingStyleResult {
+  readonly revision?: number | undefined;
+  readonly prWritingStyle?: SapPrWritingStyleConfig | undefined;
+  readonly effectivePrWritingStyle?: SapEffectivePrWritingStyle | undefined;
+  readonly snapshot?: SapSettingsSnapshot | undefined;
+}
+
+export type SapInheritedWritingStyleMode = "repo_conventions" | "conventional_commits" | "custom";
+
+export interface SapInheritedWritingStyle {
+  readonly mode: SapInheritedWritingStyleMode;
+  readonly customInstructions: string;
+  readonly followChangeRequestTemplates?: boolean | undefined;
+}
+
+export interface SapEffectivePrWritingStyle {
+  readonly mode: SapPrWritingStyleMode;
+  readonly source: "custom" | "inherited" | "none";
+  readonly instructions: string;
+  readonly customInstructions: string;
+  readonly inheritedMode?: SapInheritedWritingStyleMode | undefined;
+}
+
+export type SapPrBaseEnv = "DEV" | "TEST" | "PRD";
+
+export type SapPrStatus =
+  | "open"
+  | "merging"
+  | "reconciling"
+  | "merged"
+  | "needs_attention"
+  | "closed";
+
+export type SapPrState = SapPrStatus;
+
+export type SapPrCheckName =
+  | "preflight"
+  | "syntax"
+  | "atc"
+  | "architecture"
+  | "worktree_overlap"
+  | "stack_dependency"
+  | "transport"
+  | (string & {});
+
+export type SapPrCheckState =
+  | "pending"
+  | "running"
+  | "success"
+  | "warning"
+  | "failure"
+  | "skipped"
+  | "neutral"
+  | "cancelled"
+  | "action-required";
+
+export interface SapPrActor {
+  readonly kind?: "user" | "agent" | "system" | undefined;
+  readonly id?: string | undefined;
+  readonly login?: string | undefined;
+  readonly name?: string | null | undefined;
+  readonly avatarUrl?: string | null | undefined;
+  readonly isBot?: boolean | undefined;
+}
+
+export interface SapPrObjectRef {
+  readonly pgmid?: string | undefined;
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly objectKey?: string | undefined;
+  readonly methods?: readonly string[] | undefined;
+  readonly paths?: readonly string[] | undefined;
+  readonly package?: string | undefined;
+  readonly packageName?: string | undefined;
+}
+
+export interface SapPrCheck {
+  readonly id?: string | undefined;
+  readonly kind?: SapPrCheckName | undefined;
+  readonly name?: SapPrCheckName | undefined;
+  readonly status: SapPrCheckState;
+  readonly summary?: string | undefined;
+  readonly description?: string | undefined;
+  readonly reason?: string | undefined;
+  readonly blocking?: boolean | undefined;
+  readonly required?: boolean | undefined;
+  readonly url?: string | undefined;
+  readonly log?: string | undefined;
+  readonly rerunnable?: boolean | undefined;
+  readonly commitOid?: string | undefined;
+  readonly updatedAt?: string | undefined;
+  readonly details?: Readonly<Record<string, unknown>> | undefined;
+}
+
+export type SapPrStepState =
+  | "pending"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "skipped"
+  | (string & {});
+
+export interface SapPrCommit {
+  readonly oid: string;
+  readonly parentOid?: string | undefined;
+  readonly contentHash?: string | undefined;
+  readonly seq?: number | undefined;
+  readonly message?: string | undefined;
+  readonly title?: string | undefined;
+  readonly body?: string | undefined;
+  readonly author?: SapPrActor | undefined;
+  readonly createdAt?: string | undefined;
+  readonly timestamp?: string | undefined;
+  readonly beforeFiles?: Readonly<Record<string, string>> | undefined;
+  readonly afterFiles?: Readonly<Record<string, string>> | undefined;
+  readonly touchedObjects?: readonly SapPrObjectRef[] | undefined;
+  readonly steps?: readonly Readonly<Record<string, unknown>>[] | undefined;
+  readonly additions: number;
+  readonly deletions: number;
+  readonly changedFiles: number;
+}
+
+export type SapPrReviewVerdict = "comment" | "approve" | "request-changes";
+
+export interface SapPrReviewInlineInput {
+  readonly path: string;
+  readonly line: number;
+  readonly side?: "LEFT" | "RIGHT" | "left" | "right" | undefined;
+  readonly body: string;
+}
+
+export interface SapPrComment {
+  readonly id: string;
+  readonly kind?: "issue-comment" | "review-comment" | "review" | undefined;
+  readonly author?: SapPrActor | undefined;
+  readonly body: string;
+  readonly createdAt: string;
+  readonly updatedAt?: string | undefined;
+  readonly editedAt?: string | undefined;
+  readonly path?: string | undefined;
+  readonly reviewState?: SapPrReviewVerdict | undefined;
+}
+
+export interface SapPrReview {
+  readonly id?: string | undefined;
+  readonly verdict: SapPrReviewVerdict;
+  readonly body?: string | undefined;
+  readonly author?: SapPrActor | undefined;
+  readonly commitOid?: string | undefined;
+  readonly createdAt?: string | undefined;
+  readonly comments?: readonly SapPrReviewInlineInput[] | undefined;
+}
+
+export interface SapPrThread {
+  readonly id: string;
+  readonly path: string;
+  readonly line?: number | undefined;
+  readonly side?: "LEFT" | "RIGHT" | "left" | "right" | undefined;
+  readonly commitOid?: string | undefined;
+  readonly resolved?: boolean | undefined;
+  readonly isResolved?: boolean | undefined;
+  readonly isOutdated?: boolean | undefined;
+  readonly canResolve?: boolean | undefined;
+  readonly resolvedBy?: SapPrActor | string | undefined;
+  readonly resolvedAt?: string | undefined;
+  readonly comments: readonly SapPrComment[];
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export type SapPrReviewThread = SapPrThread;
+
+export interface SapPrActivityEntry {
+  readonly id: string;
+  readonly kind:
+    | "commit"
+    | "comment"
+    | "review"
+    | "thread"
+    | "status"
+    | "merge"
+    | "reconcile"
+    | (string & {});
+  readonly actor?: SapPrActor | undefined;
+  readonly createdAt: string;
+  readonly summary?: string | undefined;
+  readonly body?: string | undefined;
+  readonly commitOid?: string | undefined;
+  readonly threadId?: string | undefined;
+  readonly details?: Readonly<Record<string, unknown>> | undefined;
+}
+
+export interface SapPrStackLayer {
+  readonly prId: string;
+  readonly prNumber: number;
+  readonly title: string;
+  readonly state: SapPrStatus;
+  readonly depth: number;
+  readonly dependsOn?: string | undefined;
+  readonly isCurrent?: boolean | undefined;
+}
+
+export interface SapPrStackMembership {
+  readonly prId: string;
+  readonly rootPrId: string;
+  readonly depth: number;
+  readonly totalInChain: number;
+  readonly parentPrId?: string | undefined;
+  readonly parentPrNumber?: number | undefined;
+  readonly parentState?: SapPrStatus | undefined;
+  readonly childPrIds?: readonly string[] | undefined;
+  readonly blockedByParent: boolean;
+}
+
+export interface SapPrStackInfo {
+  readonly base: SapPrBaseEnv;
+  readonly layers: readonly SapPrStackLayer[];
+  readonly membership?: SapPrStackMembership | undefined;
+}
+
+export interface SapPrMergeApprovalGrant {
+  readonly id: string;
+  readonly prId: string;
+  readonly commitOid: string;
+  readonly contentHash: string;
+  readonly profileId: string;
+  readonly approvedBy?: SapPrActor | string | undefined;
+  readonly approvedAt: string;
+  readonly expiresAt?: string | undefined;
+  readonly revoked?: boolean | undefined;
+  readonly revokedReason?: string | undefined;
+}
+
+export interface SapPrMergeJob {
+  readonly jobId: string;
+  readonly commitOid?: string | undefined;
+  readonly state: SapJobStatus | (string & {});
+  readonly phase?: SapJobPhase | undefined;
+  readonly label?: string | undefined;
+  readonly completedSteps?: number | undefined;
+  readonly totalSteps?: number | undefined;
+  readonly pct?: number | undefined;
+  readonly resumeAttempt?: number | undefined;
+  readonly maxResumeAttempts?: number | undefined;
+  readonly transport?: string | undefined;
+  readonly createdTransport?: string | undefined;
+  readonly startedAt?: string | undefined;
+  readonly finishedAt?: string | undefined;
+  readonly errorCode?: string | undefined;
+  readonly errorMessage?: string | undefined;
+}
+
+export interface SapPrReconcileReport {
+  readonly checkedAt: string;
+  readonly commitOid?: string | undefined;
+  readonly inSync?: boolean | undefined;
+  readonly outcome?: string | undefined;
+  readonly driftedObjects?: readonly SapPrObjectRef[] | undefined;
+  readonly recordedSteps?: readonly Readonly<Record<string, unknown>>[] | undefined;
+  readonly remainingSteps?: readonly Readonly<Record<string, unknown>>[] | undefined;
+  readonly conflictReason?: string | undefined;
+  readonly summary?: string | undefined;
+  readonly details?: Readonly<Record<string, unknown>> | undefined;
+}
+
+export interface SapPullRequest {
+  readonly schemaVersion?: number | undefined;
+  readonly id: string;
+  readonly number: number;
+  readonly repository?: string | undefined;
+  readonly workspaceId: string;
+  readonly worktreePath?: string | undefined;
+  readonly branch?: string | undefined;
+  readonly profileId: string;
+  readonly baseEnv: SapPrBaseEnv;
+  readonly title: string;
+  readonly body?: string | undefined;
+  readonly state: SapPrStatus;
+  readonly isDraft?: boolean | undefined;
+  readonly dependsOn?: string | undefined;
+  readonly dependsOnPrId?: string | undefined;
+  readonly dependsOnNumber?: number | undefined;
+  readonly requestedTransport?: string | undefined;
+  readonly transport?: string | undefined;
+  readonly resolvedTransport?: string | undefined;
+  readonly baseBaseline?: Readonly<Record<string, string>> | undefined;
+  readonly headCommitOid?: string | undefined;
+  readonly commits: readonly SapPrCommit[];
+  readonly checks?: readonly SapPrCheck[] | undefined;
+  readonly comments?: readonly SapPrComment[] | undefined;
+  readonly reviewThreads?: readonly SapPrThread[] | undefined;
+  readonly activeJobId?: string | undefined;
+  readonly approvalGrant?: SapPrMergeApprovalGrant | undefined;
+  readonly lastMergeJob?: SapPrMergeJob | undefined;
+  readonly mergeJob?: SapPrMergeJob | undefined;
+  readonly lastReconcile?: SapPrReconcileReport | undefined;
+  readonly reconcileReport?: SapPrReconcileReport | undefined;
+  readonly stack?: SapPrStackInfo | undefined;
+  readonly author?: SapPrActor | undefined;
+  readonly mergedBy?: SapPrActor | undefined;
+  readonly additions?: number | undefined;
+  readonly deletions?: number | undefined;
+  readonly changedFiles?: number | undefined;
+  readonly reviewDecision?: string | undefined;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly mergedAt?: string | undefined;
+  readonly closedAt?: string | undefined;
+  readonly legacyPlanIds?: readonly string[] | undefined;
+}
+
+export type SapJobKind = "pr_merge" | "pr_reconcile" | "pr_checks" | "pr_commit_prepare";
+
+export type SapJobStatus = "queued" | "running" | "succeeded" | "failed" | "superseded";
+
+export type SapJobPhase =
+  | "preflight"
+  | "executing"
+  | "activating"
+  | "reconciling"
+  | "resuming"
+  | "syncing_checkpoints"
+  | "checking_atc"
+  | "checking_syntax"
+  | "preparing_commit"
+  | (string & {});
+
+export interface SapJobProgress {
+  readonly phase: SapJobPhase;
+  readonly completedSteps: number;
+  readonly totalSteps: number;
+  readonly label: string;
+  readonly pct: number;
+  readonly stepStates?: readonly SapPrStepState[] | undefined;
+}
+
+export interface SapJobPhaseMetric {
+  readonly phase: string;
+  readonly durationMs: number;
+  readonly httpCalls?: number | undefined;
+  readonly waves?: number | undefined;
+  readonly cacheHits?: number | undefined;
+  readonly cacheMisses?: number | undefined;
+  readonly startedAt?: string | undefined;
+  readonly finishedAt?: string | undefined;
+}
+
+export interface SapBackgroundJob {
+  readonly id: string;
+  readonly kind: SapJobKind;
+  readonly workspaceId: string;
+  readonly profileId: string;
+  readonly prId: string;
+  readonly prNumber: number;
+  readonly commitOid: string;
+  readonly state: SapJobStatus;
+  readonly phase: SapJobPhase;
+  readonly label: string;
+  readonly completedSteps: number;
+  readonly totalSteps: number;
+  readonly pct: number;
+  readonly stepStates?: readonly SapPrStepState[] | undefined;
+  readonly resumeAttempt?: number | undefined;
+  readonly maxResumeAttempts?: number | undefined;
+  readonly nextRetryAt?: string | undefined;
+  readonly createdTransport?: string | undefined;
+  readonly errorCode?: string | undefined;
+  readonly errorMessage?: string | undefined;
+  readonly phaseStats?: readonly SapJobPhaseMetric[] | undefined;
+  readonly startedAt: string;
+  readonly updatedAt: string;
+  readonly finishedAt?: string | undefined;
+}
+
+export interface SapPrListParams {
+  readonly workspaceId?: string | undefined;
+  readonly profileId?: string | undefined;
+  readonly state?: SapPrStatus | "all" | undefined;
+  readonly states?: readonly SapPrStatus[] | undefined;
+  readonly includeClosed?: boolean | undefined;
+  readonly search?: string | undefined;
+  readonly limit?: number | undefined;
+}
+
+export interface SapPrListResult {
+  readonly prs: readonly SapPullRequest[];
+  readonly total?: number | undefined;
+}
+
+export interface SapPrGetParams {
+  readonly prId?: string | undefined;
+  readonly prNumber?: number | undefined;
+  readonly workspaceId?: string | undefined;
+}
+
+export interface SapPrGetResult {
+  readonly pr: SapPullRequest;
+}
+
+export interface SapPrActivityParams {
+  readonly prId?: string | undefined;
+  readonly prNumber?: number | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly limit?: number | undefined;
+}
+
+export interface SapPrActivityResult {
+  readonly prId?: string | undefined;
+  readonly prNumber?: number | undefined;
+  readonly entries: readonly SapPrActivityEntry[];
+}
+
+export interface SapPrDiffParams {
+  readonly prId?: string | undefined;
+  readonly prNumber?: number | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly commitOid?: string | undefined;
+}
+
+export interface SapPrDiffResult {
+  readonly prId?: string | undefined;
+  readonly prNumber?: number | undefined;
+  readonly commitOid?: string | undefined;
+  readonly patch: string;
+  readonly files?:
+    | readonly {
+        readonly path: string;
+        readonly oldPath?: string | undefined;
+        readonly status?: "added" | "modified" | "deleted" | "renamed" | (string & {}) | undefined;
+        readonly additions?: number | undefined;
+        readonly deletions?: number | undefined;
+        readonly patch?: string | undefined;
+      }[]
+    | undefined;
+  readonly additions?: number | undefined;
+  readonly deletions?: number | undefined;
+  readonly changedFiles?: number | undefined;
+}
+
+export interface SapPrDiffFileContentsParams {
+  readonly prId?: string | undefined;
+  readonly prNumber?: number | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly path: string;
+  readonly commitOid?: string | undefined;
+}
+
+export interface SapPrDiffFileContentsResult {
+  readonly path: string;
+  readonly commitOid?: string | undefined;
+  readonly beforeContent: string;
+  readonly afterContent: string;
+  readonly binary?: boolean | undefined;
+  readonly truncated?: boolean | undefined;
+}
+
+export interface SapJobsListParams {
+  readonly workspaceId?: string | undefined;
+  readonly profileId?: string | undefined;
+  readonly prId?: string | undefined;
+  readonly prNumber?: number | undefined;
+  readonly kind?: SapJobKind | undefined;
+  readonly state?: SapJobStatus | "active" | "all" | undefined;
+  readonly includeFinished?: boolean | undefined;
+  readonly limit?: number | undefined;
+}
+
+export interface SapJobsListResult {
+  readonly jobs: readonly SapBackgroundJob[];
+}
+
+export interface SapPrRecheckParams {
+  readonly prId?: string | undefined;
+  readonly prNumber?: number | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly checks?: readonly SapPrCheckName[] | undefined;
+}
+
+export interface SapPrRecheckResult {
+  readonly pr?: SapPullRequest | undefined;
+  readonly jobId?: string | undefined;
+  readonly job?: SapBackgroundJob | undefined;
+  readonly checks?: readonly SapPrCheck[] | undefined;
+}
+
+export interface SapPrUpdateParams {
+  readonly prId?: string | undefined;
+  readonly prNumber?: number | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly title?: string | undefined;
+  readonly body?: string | undefined;
+  readonly isDraft?: boolean | undefined;
+  readonly transport?: string | null | undefined;
+  readonly dependsOn?: number | string | null | undefined;
+}
+
+export interface SapPrUpdateResult {
+  readonly pr: SapPullRequest;
+}
+
+export interface SapPrCommentParams {
+  readonly prId?: string | undefined;
+  readonly prNumber?: number | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly body: string;
+}
+
+export interface SapPrCommentResult {
+  readonly comment: SapPrComment;
+  readonly pr?: SapPullRequest | undefined;
+}
+
+export interface SapPrSubmitReviewParams {
+  readonly prId?: string | undefined;
+  readonly prNumber?: number | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly verdict: SapPrReviewVerdict;
+  readonly body?: string | undefined;
+  readonly commitOid?: string | undefined;
+  readonly comments?: readonly SapPrReviewInlineInput[] | undefined;
+}
+
+export interface SapPrSubmitReviewResult {
+  readonly review: SapPrReview;
+  readonly threads?: readonly SapPrThread[] | undefined;
+  readonly pr?: SapPullRequest | undefined;
+}
+
+export interface SapPrReplyThreadParams {
+  readonly prId?: string | undefined;
+  readonly prNumber?: number | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly threadId: string;
+  readonly body: string;
+  readonly resolve?: boolean | undefined;
+  readonly commitOid?: string | undefined;
+}
+
+export interface SapPrReplyThreadResult {
+  readonly thread: SapPrThread;
+  readonly comment?: SapPrComment | undefined;
+  readonly pr?: SapPullRequest | undefined;
+}
+
+export interface SapPrResolveThreadParams {
+  readonly prId?: string | undefined;
+  readonly prNumber?: number | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly threadId: string;
+  readonly resolved: boolean;
+}
+
+export interface SapPrResolveThreadResult {
+  readonly thread: SapPrThread;
+  readonly pr?: SapPullRequest | undefined;
+}
+
+export interface SapPrCloseParams {
+  readonly prId?: string | undefined;
+  readonly prNumber?: number | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly reason?: string | undefined;
+}
+
+export interface SapPrCloseResult {
+  readonly pr: SapPullRequest;
+}
+
+export interface SapPrMergeParams {
+  readonly prId?: string | undefined;
+  readonly prNumber?: number | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly expectedHeadCommitOid?: string | undefined;
+  readonly transport?: string | undefined;
+  readonly force?: boolean | undefined;
+}
+
+export interface SapPrMergeResult {
+  readonly jobId: string;
+  readonly job?: SapBackgroundJob | undefined;
+  readonly pr?: SapPullRequest | undefined;
+}
+
+export interface SapPrReconcileParams {
+  readonly prId?: string | undefined;
+  readonly prNumber?: number | undefined;
+  readonly workspaceId?: string | undefined;
+}
+
+export interface SapPrReconcileResult {
+  readonly jobId?: string | undefined;
+  readonly job?: SapBackgroundJob | undefined;
+  readonly report?: SapPrReconcileReport | undefined;
+  readonly pr?: SapPullRequest | undefined;
+}
+
+export interface SapPrResumeMergeParams {
+  readonly prId?: string | undefined;
+  readonly prNumber?: number | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly fromStep?: number | undefined;
+}
+
+export interface SapPrResumeMergeResult {
+  readonly jobId: string;
+  readonly job?: SapBackgroundJob | undefined;
+  readonly pr?: SapPullRequest | undefined;
+}
+
+export interface SapPrAcceptSapStateParams {
+  readonly prId?: string | undefined;
+  readonly prNumber?: number | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly reason?: string | undefined;
+}
+
+export interface SapPrAcceptSapStateResult {
+  readonly pr: SapPullRequest;
+}
+
+export interface SapJobChangedEvent {
+  readonly job: SapBackgroundJob;
+  readonly workspaceId?: string | undefined;
+  readonly prId?: string | undefined;
+  readonly prNumber?: number | undefined;
+}
+
+export interface SapPrChangedEvent {
+  readonly pr?: SapPullRequest | undefined;
+  readonly prId: string;
+  readonly prNumber?: number | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly state?: SapPrStatus | undefined;
+  readonly reason?: string | undefined;
+}
+
+export interface SapPrMergeProgressEvent {
+  readonly jobId: string;
+  readonly prId: string;
+  readonly prNumber?: number | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly state: SapJobStatus;
+  readonly progress: SapJobProgress;
+}
+
+export interface SapPrReviewSubmittedEvent {
+  readonly prId: string;
+  readonly prNumber?: number | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly review: SapPrReview;
 }

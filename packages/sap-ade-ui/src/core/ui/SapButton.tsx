@@ -1,9 +1,10 @@
 import { cva, type VariantProps } from "class-variance-authority";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
-import { LoaderCircleIcon } from "lucide-react";
+import { AlertCircleIcon, CheckIcon, LoaderCircleIcon } from "lucide-react";
 import { cn } from "./cn";
 import { SapTooltip } from "./SapTooltip";
+import type { SapAsyncActionStatus } from "./useAsyncAction";
 
 const buttonVariants = cva(
   "[--control-icon-color:currentColor] [&_svg]:-mx-0.5 relative inline-flex shrink-0 cursor-pointer select-none items-center justify-center gap-2 whitespace-nowrap rounded-[var(--control-radius)] border font-medium text-base outline-none transition-[box-shadow,background-color,border-color,color,scale] [&:not([aria-haspopup]):not(:disabled):not([aria-disabled=true])]:will-change-[scale] [&:active:not([aria-haspopup]):not(:disabled)]:scale-[0.97] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--control-radius)-1px)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 aria-disabled:cursor-not-allowed aria-disabled:opacity-64 sm:text-sm [&_svg:not([class*='text-'])]:text-[var(--control-icon-color)] [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
@@ -54,6 +55,13 @@ const buttonVariants = cva(
   },
 );
 
+const ACTION_STATUS_CLASSES: Readonly<Record<"success" | "error", string>> = {
+  success:
+    "[--control-icon-color:currentColor] border-success/32 bg-success/8 text-success-foreground shadow-none hover:bg-success/12 dark:bg-success/16 dark:hover:bg-success/20",
+  error:
+    "[--control-icon-color:currentColor] border-error/32 bg-error/8 text-error-foreground shadow-none hover:bg-error/12 dark:bg-error/16 dark:hover:bg-error/20",
+};
+
 export interface SapButtonProps
   extends
     Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className" | "children">,
@@ -61,6 +69,12 @@ export interface SapButtonProps
   readonly className?: string | undefined;
   readonly children?: ReactNode | undefined;
   readonly loading?: boolean | undefined;
+  readonly pending?: boolean | undefined;
+  readonly pendingLabel?: string | undefined;
+  readonly actionStatus?: SapAsyncActionStatus | undefined;
+  readonly statusLabel?: string | undefined;
+  readonly successLabel?: string | undefined;
+  readonly errorLabel?: string | undefined;
 }
 
 export function SapButton({
@@ -69,20 +83,109 @@ export function SapButton({
   className,
   children,
   loading = false,
+  pending = false,
+  pendingLabel,
+  actionStatus,
+  statusLabel,
+  successLabel,
+  errorLabel,
   disabled,
   type = "button",
   ...props
 }: SapButtonProps) {
+  const isPending = Boolean(loading || pending || actionStatus === "pending");
+  const isSuccess = !isPending && actionStatus === "success";
+  const isError = !isPending && actionStatus === "error";
+  const effectiveStatus: SapAsyncActionStatus = isPending
+    ? "pending"
+    : isSuccess
+      ? "success"
+      : isError
+        ? "error"
+        : "idle";
+
+  const resolvedSuccessLabel = successLabel ?? statusLabel;
+  const resolvedErrorLabel = errorLabel ?? statusLabel;
+  const usesStackedLabel =
+    pendingLabel !== undefined ||
+    resolvedSuccessLabel !== undefined ||
+    resolvedErrorLabel !== undefined ||
+    isPending;
+
   return (
     <button
-      className={cn(buttonVariants({ size, variant }), className)}
+      aria-busy={isPending || undefined}
+      className={cn(
+        buttonVariants({ size, variant }),
+        isSuccess && ACTION_STATUS_CLASSES.success,
+        isError && ACTION_STATUS_CLASSES.error,
+        className,
+      )}
+      data-action-status={effectiveStatus}
       data-slot="sap-button"
-      disabled={disabled || loading}
+      disabled={disabled || isPending}
       type={type}
       {...props}
     >
-      {loading ? <LoaderCircleIcon aria-hidden className="size-3.5 animate-spin" /> : null}
-      {children}
+      {usesStackedLabel ? (
+        <span className="inline-grid items-center justify-items-center">
+          <span
+            aria-hidden={effectiveStatus !== "idle" || undefined}
+            className={cn(
+              "inline-flex items-center justify-center gap-1.5 [grid-area:1/1]",
+              effectiveStatus !== "idle" && "invisible",
+            )}
+          >
+            {children}
+          </span>
+          {pendingLabel !== undefined ? (
+            <span
+              aria-hidden={!isPending || undefined}
+              className={cn(
+                "inline-flex items-center justify-center gap-1.5 [grid-area:1/1]",
+                !isPending && "invisible",
+              )}
+            >
+              <LoaderCircleIcon aria-hidden className="size-3.5 sap-spinner" />
+              <span>{pendingLabel}</span>
+            </span>
+          ) : isPending ? (
+            <span className="inline-flex items-center justify-center [grid-area:1/1]">
+              <LoaderCircleIcon aria-hidden className="size-3.5 sap-spinner" />
+            </span>
+          ) : null}
+          {resolvedSuccessLabel !== undefined ? (
+            <span
+              aria-hidden={!isSuccess || undefined}
+              className={cn(
+                "inline-flex items-center justify-center gap-1.5 [grid-area:1/1]",
+                !isSuccess && "invisible",
+              )}
+            >
+              <CheckIcon aria-hidden className="size-3.5" />
+              <span>{resolvedSuccessLabel}</span>
+            </span>
+          ) : null}
+          {resolvedErrorLabel !== undefined ? (
+            <span
+              aria-hidden={!isError || undefined}
+              className={cn(
+                "inline-flex items-center justify-center gap-1.5 [grid-area:1/1]",
+                !isError && "invisible",
+              )}
+            >
+              <AlertCircleIcon aria-hidden className="size-3.5" />
+              <span>{resolvedErrorLabel}</span>
+            </span>
+          ) : null}
+        </span>
+      ) : (
+        <>
+          {isSuccess ? <CheckIcon aria-hidden className="size-3.5" /> : null}
+          {isError ? <AlertCircleIcon aria-hidden className="size-3.5" /> : null}
+          {children}
+        </>
+      )}
     </button>
   );
 }
@@ -95,6 +198,7 @@ export interface SapIconButtonProps
   readonly icon: LucideIcon;
   readonly className?: string | undefined;
   readonly loading?: boolean | undefined;
+  readonly pending?: boolean | undefined;
 }
 
 export function SapIconButton({
@@ -104,21 +208,28 @@ export function SapIconButton({
   size = "icon",
   className,
   loading = false,
+  pending = false,
   disabled,
   type = "button",
   ...props
 }: SapIconButtonProps) {
+  const isPending = Boolean(loading || pending);
   return (
     <SapTooltip label={label}>
       <button
+        aria-busy={isPending || undefined}
         aria-label={label}
         className={cn(buttonVariants({ size, variant }), className)}
         data-slot="sap-icon-button"
-        disabled={disabled || loading}
+        disabled={disabled || isPending}
         type={type}
         {...props}
       >
-        {loading ? <LoaderCircleIcon aria-hidden className="animate-spin" /> : <Icon aria-hidden />}
+        {isPending ? (
+          <LoaderCircleIcon aria-hidden className="sap-spinner" />
+        ) : (
+          <Icon aria-hidden />
+        )}
       </button>
     </SapTooltip>
   );

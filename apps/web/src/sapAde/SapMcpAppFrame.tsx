@@ -41,6 +41,16 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { cn, randomUUID } from "~/lib/utils";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
+import {
+  SapPrChatAnchorCard,
+  SapPrListSkeleton,
+  selectActiveJobForPr,
+  selectSapPrById,
+  selectSapPrByNumber,
+  useDelayedLoading,
+  useSapStore,
+  type SapPullRequest,
+} from "@sap-ade/ui";
 import { createSapLinkDispatchContext } from "~/sapAde";
 import { dispatchSapLink, isSapMarkdownHref, parseSapUri } from "~/sapAde/sapLinks";
 import {
@@ -48,6 +58,7 @@ import {
   canAutoSaveSapDownload,
   decodeSapDownloadResource,
   getSapMcpAppMetadata,
+  isSapPrCardMcpApp,
   parseSapDownloadFileRequest,
   parseSapOpenLinkRequest,
   SAP_MCP_APP_MAX_DOWNLOAD_BYTES,
@@ -96,7 +107,7 @@ function saveBlob(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-export function SapMcpAppFrame(props: {
+interface SapMcpAppFrameProps {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly conversationThreadId: ThreadId;
@@ -108,7 +119,215 @@ export function SapMcpAppFrame(props: {
   readonly onSendMessage: ((text: string) => Promise<void>) | undefined;
   readonly awaitingUser?: boolean;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
-}) {
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function asNonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function asPositiveNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+function parseFallbackSapPr(
+  toolResult: McpAppCallToolResult | undefined,
+  toolArgs: unknown,
+): {
+  readonly pr: SapPullRequest | null;
+  readonly prId?: string | undefined;
+  readonly prNumber?: number | undefined;
+  readonly profileId?: string | undefined;
+} {
+  const candidates: unknown[] = [];
+  if (isPlainObject(toolResult)) {
+    const structured = (toolResult as { readonly structuredContent?: unknown }).structuredContent;
+    if (isPlainObject(structured)) {
+      if (isPlainObject(structured.pr)) candidates.push(structured.pr);
+      candidates.push(structured);
+    }
+    const content = (toolResult as { readonly content?: unknown }).content;
+    if (Array.isArray(content)) {
+      for (const block of content) {
+        if (isPlainObject(block) && block.type === "text" && typeof block.text === "string") {
+          try {
+            const parsed = JSON.parse(block.text) as unknown;
+            if (isPlainObject(parsed)) {
+              if (isPlainObject(parsed.pr)) candidates.push(parsed.pr);
+              candidates.push(parsed);
+            }
+          } catch {
+            // Non-JSON text block; ignore.
+          }
+        }
+      }
+    }
+  }
+  if (isPlainObject(toolArgs)) {
+    candidates.push(toolArgs);
+  }
+
+  for (const candidate of candidates) {
+    if (!isPlainObject(candidate)) continue;
+    const number = asPositiveNumber(candidate.number) ?? asPositiveNumber(candidate.prNumber);
+    const id = asNonEmptyString(candidate.id) ?? asNonEmptyString(candidate.prId);
+    const profileId = asNonEmptyString(candidate.profileId);
+    const title = asNonEmptyString(candidate.title) ?? asNonEmptyString(candidate.prTitle);
+    if (number !== undefined && (id || title)) {
+      const stateRaw = asNonEmptyString(candidate.state);
+      const state =
+        stateRaw === "open" ||
+        stateRaw === "merging" ||
+        stateRaw === "reconciling" ||
+        stateRaw === "merged" ||
+        stateRaw === "needs_attention" ||
+        stateRaw === "closed"
+          ? stateRaw
+          : "open";
+      const baseEnvRaw = asNonEmptyString(candidate.baseEnv)?.toUpperCase();
+      const baseEnv =
+        baseEnvRaw === "PRD" || baseEnvRaw === "PROD"
+          ? "PRD"
+          : baseEnvRaw === "TEST" || baseEnvRaw === "QAS"
+            ? "TEST"
+            : "DEV";
+      const pr: SapPullRequest = {
+        ...(candidate as unknown as SapPullRequest),
+        id: id ?? `pr-${number}`,
+        number,
+        profileId: profileId ?? "default",
+        workspaceId: asNonEmptyString(candidate.workspaceId) ?? "",
+        baseEnv,
+        // oxlint-disable-next-line t3code/no-untranslated-copy -- SAP PR technical fallback identifier
+        title: title ?? `SAP PR #${number}`,
+        state,
+        commits: Array.isArray(candidate.commits)
+          ? (candidate.commits as SapPullRequest["commits"])
+          : [],
+        createdAt: asNonEmptyString(candidate.createdAt) ?? new Date().toISOString(),
+        updatedAt: asNonEmptyString(candidate.updatedAt) ?? new Date().toISOString(),
+      };
+      return { pr, prId: pr.id, prNumber: pr.number, profileId: pr.profileId };
+    }
+    if (id || number !== undefined) {
+      return {
+        pr: null,
+        ...(id ? { prId: id } : {}),
+        ...(number !== undefined ? { prNumber: number } : {}),
+        ...(profileId ? { profileId } : {}),
+      };
+    }
+  }
+  return { pr: null };
+}
+
+function SapPrCardNativeFrame(props: SapMcpAppFrameProps) {
+  const detail = useTurnItemDetail({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    itemId: props.itemId,
+    revision: props.revision,
+  });
+  const storedItem = detail.data?.item;
+  const toolCall =
+    storedItem?.type === "dynamic_tool"
+      ? {
+          arguments: storedItem.input,
+          result: (storedItem.output as { readonly result?: unknown } | undefined)?.result as
+            | McpAppCallToolResult
+            | undefined,
+        }
+      : undefined;
+
+  const fallback = parseFallbackSapPr(toolCall?.result, toolCall?.arguments);
+
+  const livePr = useSapStore((state) => {
+    if (fallback.prId) {
+      const byId = selectSapPrById(state, fallback.prId);
+      if (byId) return byId;
+    }
+    if (fallback.prNumber !== undefined) {
+      return selectSapPrByNumber(state, fallback.prNumber, {
+        profileId: fallback.profileId,
+      });
+    }
+    return null;
+  });
+
+  const resolvedPr = livePr ?? fallback.pr;
+  const showSkeleton = useDelayedLoading(!resolvedPr && detail.isPending, {
+    delayMs: 150,
+    minVisibleMs: 300,
+  });
+  const activeJob = useSapStore((state) =>
+    resolvedPr
+      ? selectActiveJobForPr(state, {
+          prId: resolvedPr.id,
+          repository: resolvedPr.repository,
+          profileId: resolvedPr.profileId,
+          prNumber: resolvedPr.number,
+        })
+      : null,
+  );
+
+  if (!resolvedPr) {
+    if (showSkeleton) {
+      return (
+        <div
+          className="overflow-hidden rounded-lg border border-border/60"
+          data-sap-mcp-app-kind="sap-pr-card"
+        >
+          <SapPrListSkeleton className="border-y-0" count={1} />
+        </div>
+      );
+    }
+    if (detail.isPending) {
+      return <div data-sap-mcp-app-kind="sap-pr-card" />;
+    }
+    return (
+      <div
+        className="rounded-lg border border-border/60 bg-card/40 px-3 py-2 text-muted-foreground text-xs"
+        data-sap-mcp-app-kind="sap-pr-card"
+      >
+        <T>SAP Pull Request details are unavailable.</T>
+      </div>
+    );
+  }
+
+  const handleOpenPr = (pr: SapPullRequest) => {
+    const uri = pr.profileId
+      ? `sap://pr/${encodeURIComponent(pr.profileId)}/${pr.number}`
+      : `sap://pr/${pr.number}`;
+    const parsed = parseSapUri(uri);
+    if (!parsed) return;
+    const targetThreadRef =
+      props.threadRef ?? scopeThreadRef(props.environmentId, props.conversationThreadId);
+    const context = createSapLinkDispatchContext({
+      environmentId: props.environmentId,
+      threadRef: targetThreadRef,
+      cwd: props.cwd,
+    });
+    void dispatchSapLink(parsed, context);
+  };
+
+  return (
+    <div data-sap-mcp-app-kind="sap-pr-card">
+      <SapPrChatAnchorCard activeJob={activeJob} onOpenPr={handleOpenPr} pr={resolvedPr} />
+    </div>
+  );
+}
+
+export function SapMcpAppFrame(props: SapMcpAppFrameProps) {
+  if (isSapPrCardMcpApp(props.app)) {
+    return <SapPrCardNativeFrame {...props} />;
+  }
+  return <SapMcpAppIframeFrame {...props} />;
+}
+
+function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
   const { app } = props;
   const meta = getSapMcpAppMetadata(app);
   const gt = useGT();

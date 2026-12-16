@@ -9,15 +9,20 @@ import type {
   SapAutoSettleTriggerSetting,
   SapConcurrentEditMode,
   SapDiffDefaultLayout,
+  SapEffectivePrWritingStyle,
+  SapPrWritingStyleConfig,
+  SapPrWritingStyleMode,
   SapSe16DefaultRowLimit,
   SapUiPreferences,
   SapWorkflowSettings,
 } from "../core/sapRpcTypes";
+import { SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapSwitch } from "../core/ui/SapCheckbox";
-import { SapInput } from "../core/ui/SapInput";
+import { SapInput, SapTextarea } from "../core/ui/SapInput";
 import { SapSelect } from "../core/ui/SapSelect";
 import { SapTabs } from "../core/ui/SapTabs";
+import { useAsyncAction } from "../core/ui/useAsyncAction";
 import {
   ATC_ACTION_ITEMS,
   ATC_THRESHOLD_OPTIONS,
@@ -71,6 +76,37 @@ const SE16_ROW_LIMIT_OPTIONS = [
   { value: "500", label: "SE16: 500 строк" },
 ] as const;
 
+const PR_WRITING_STYLE_MAX_RUNES = 4000;
+
+const PR_WRITING_STYLE_MODE_ITEMS = [
+  { id: "inherit", label: "Наследовать общие" },
+  { id: "custom", label: "Свои для SAP PR" },
+] as const;
+
+const EMBEDDED_SECRET_PATTERNS: readonly RegExp[] = [
+  /\bauthorization\s*:\s*bearer\s+[A-Za-z0-9._~+/=-]{6,}/iu,
+  /\bauthorization\s*:\s*basic\s+[A-Za-z0-9+/=]{8,}/iu,
+  /\bprivate-token\s*:\s*[A-Za-z0-9._~+/=-]{6,}/iu,
+  /\bglpat-[A-Za-z0-9_-]{8,}\b/u,
+  /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@:]+:[^\s/@]+@(?=[^\s/]+)/iu,
+  /-----BEGIN\s+[A-Z0-9 ]*PRIVATE KEY-----/u,
+  /\b(?:sap[-_]?password|password|passwd|api[-_]?key|access[-_]?token|client[-_]?secret)\s*=\s*(?!["']?(?:never|do\s+not|redacted|placeholder|<|\{\{|\$))["']?[A-Za-z0-9._~+/!@#$%^&*()-]{6,}["']?/iu,
+];
+
+function validatePrWritingStyleInstructions(raw: string): string | null {
+  if (raw.includes("\u0000") || raw.includes("\u001b")) {
+    return "Инструкции не должны содержать управляющие символы (NUL/ESC).";
+  }
+  const runeCount = Array.from(raw).length;
+  if (runeCount > PR_WRITING_STYLE_MAX_RUNES) {
+    return `Превышен лимит длины: ${runeCount} из ${PR_WRITING_STYLE_MAX_RUNES} символов.`;
+  }
+  if (EMBEDDED_SECRET_PATTERNS.some((pattern) => pattern.test(raw))) {
+    return "Инструкции не должны содержать пароли, токены или приватные ключи.";
+  }
+  return null;
+}
+
 export interface SapWorkflowSettingsSectionsProps {
   readonly workflow: SapWorkflowSettings;
   readonly ui: SapUiPreferences;
@@ -89,6 +125,12 @@ export interface SapWorkflowSettingsSectionsProps {
   readonly onAtcVariantCommit?: ((variant: string) => void) | undefined;
   readonly onUiChange: (patch: Partial<SapUiPreferences>) => void;
   readonly onOpenArchitectureRules?: ((path: string) => void) | undefined;
+  readonly prWritingStyle?: SapPrWritingStyleConfig | undefined;
+  readonly effectivePrWritingStyle?: SapEffectivePrWritingStyle | undefined;
+  readonly onSavePrWritingStyle?:
+    | ((next: SapPrWritingStyleConfig) => Promise<void> | void)
+    | undefined;
+  readonly onOpenGeneralPrSettings?: (() => void) | undefined;
 }
 
 export function SapWorkflowSettingsSections({
@@ -107,8 +149,96 @@ export function SapWorkflowSettingsSections({
   onAtcVariantCommit,
   onUiChange,
   onOpenArchitectureRules,
+  prWritingStyle,
+  effectivePrWritingStyle,
+  onSavePrWritingStyle,
+  onOpenGeneralPrSettings,
 }: SapWorkflowSettingsSectionsProps) {
   const [archPathOpen, setArchPathOpen] = useState(false);
+  const persistedStyleMode: SapPrWritingStyleMode = prWritingStyle?.mode ?? "inherit";
+  const persistedStyleText = prWritingStyle?.customInstructions ?? "";
+  const [styleModeDraft, setStyleModeDraft] = useState<SapPrWritingStyleMode>(persistedStyleMode);
+  const [styleTextDraft, setStyleTextDraft] = useState<string>(persistedStyleText);
+  const [styleSaveError, setStyleSaveError] = useState<string>("");
+  const [lastSyncedStyleKey, setLastSyncedStyleKey] = useState<string>(
+    `${persistedStyleMode}\0${persistedStyleText}`,
+  );
+  const currentStyleKey = `${persistedStyleMode}\0${persistedStyleText}`;
+  if (currentStyleKey !== lastSyncedStyleKey) {
+    setLastSyncedStyleKey(currentStyleKey);
+    setStyleModeDraft(persistedStyleMode);
+    setStyleTextDraft(persistedStyleText);
+    setStyleSaveError("");
+  }
+
+  const styleRuneCount = Array.from(styleTextDraft).length;
+  const styleValidationError =
+    styleModeDraft === "custom" ? validatePrWritingStyleInstructions(styleTextDraft) : null;
+  const styleIsDirty =
+    styleModeDraft !== persistedStyleMode ||
+    (styleModeDraft === "custom" && styleTextDraft.trim() !== persistedStyleText.trim());
+
+  const saveStyleAction = useAsyncAction(async (next: SapPrWritingStyleConfig) => {
+    setStyleSaveError("");
+    try {
+      await onSavePrWritingStyle?.(next);
+    } catch (cause) {
+      const msg =
+        cause instanceof Error && cause.message
+          ? cause.message
+          : "Не удалось сохранить инструкции для SAP PR.";
+      setStyleSaveError(msg);
+      throw cause;
+    }
+  });
+
+  const resetStyleAction = useAsyncAction(async () => {
+    setStyleSaveError("");
+    try {
+      await onSavePrWritingStyle?.({
+        mode: "inherit",
+        customInstructions: "",
+      });
+      setStyleModeDraft("inherit");
+      setStyleTextDraft("");
+    } catch (cause) {
+      const msg =
+        cause instanceof Error && cause.message
+          ? cause.message
+          : "Не удалось сбросить инструкции для SAP PR.";
+      setStyleSaveError(msg);
+      throw cause;
+    }
+  });
+
+  const handleStyleModeChange = (nextMode: SapPrWritingStyleMode) => {
+    setStyleModeDraft(nextMode);
+    setStyleSaveError("");
+    if (nextMode === "inherit" && onSavePrWritingStyle && persistedStyleMode !== "inherit") {
+      void saveStyleAction.run({
+        mode: "inherit",
+        customInstructions: persistedStyleText,
+      });
+    }
+  };
+
+  const handleSaveCustomStyle = () => {
+    if (!onSavePrWritingStyle || styleValidationError) return;
+    void saveStyleAction.run({
+      mode: styleModeDraft,
+      customInstructions: styleTextDraft.replace(/\r\n?/g, "\n").trim(),
+    });
+  };
+
+  const handleResetCustomStyle = () => {
+    if (onSavePrWritingStyle) {
+      void resetStyleAction.run();
+      return;
+    }
+    setStyleModeDraft("inherit");
+    setStyleTextDraft("");
+    setStyleSaveError("");
+  };
 
   const atcPolicy = resolveAtcGatePolicy(workflow);
   const isAtcOff = atcPolicy.atcGateThreshold === "off";
@@ -435,6 +565,135 @@ export function SapWorkflowSettingsSections({
           title="Сворачивать шаги публикации"
           titleAction={renderMixed("collapsePublicationSteps")}
         />
+      </SapSettingsSection>
+
+      <SapSettingsSection title="Инструкции для текстов SAP PR">
+        <SapSettingsRow
+          control={
+            <SapTabs
+              ariaLabel="Источник правил оформления заголовка и тела SAP PR"
+              items={
+                disabled || saveStyleAction.pending
+                  ? PR_WRITING_STYLE_MODE_ITEMS.map((item) => ({ ...item, disabled: true }))
+                  : PR_WRITING_STYLE_MODE_ITEMS
+              }
+              onValueChange={(id) => handleStyleModeChange(id as SapPrWritingStyleMode)}
+              selectionMode="toggle"
+              size="sm"
+              value={styleModeDraft}
+            />
+          }
+          description="Источник правил оформления заголовка и тела SAP PR."
+          title="Стиль заголовков и описаний"
+          titleAction={renderMixed("prWritingStyle")}
+        >
+          <div className="flex flex-col gap-2 pt-2" data-slot="sap-pr-writing-style-editor">
+            {styleModeDraft === "inherit" ? (
+              <div className="flex flex-col gap-2 rounded-[var(--control-radius)] border border-border/60 bg-background/60 px-3 py-2 text-xs">
+                {effectivePrWritingStyle?.source === "inherited" &&
+                effectivePrWritingStyle.instructions ? (
+                  <p className="whitespace-pre-wrap text-foreground leading-relaxed">
+                    {effectivePrWritingStyle.instructions}
+                  </p>
+                ) : (
+                  <p className="text-muted-foreground">
+                    Используются общие инструкции оформления PR из настроек T3Code.
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-2xs text-muted-foreground">
+                  <span>Синхронизируется через Settings Sync (без секретов)</span>
+                  {onOpenGeneralPrSettings ? (
+                    <SapButton onClick={onOpenGeneralPrSettings} size="xs" variant="ghost">
+                      <span>Общие настройки PR</span>
+                      <ArrowUpRightIcon aria-hidden className="size-3" />
+                    </SapButton>
+                  ) : null}
+                </div>
+              </div>
+            ) : (
+              <>
+                <SapTextarea
+                  aria-label="Свои инструкции для текстов SAP PR"
+                  disabled={disabled || saveStyleAction.pending}
+                  invalid={Boolean(styleValidationError)}
+                  onChange={(event) => {
+                    setStyleTextDraft(event.currentTarget.value);
+                    setStyleSaveError("");
+                  }}
+                  placeholder="Пиши заголовок SAP PR в повелительном наклонении на русском. В описании указывай затронутый бизнес-процесс, результаты ABAP Unit и статус проверки ATC."
+                  rows={4}
+                  value={styleTextDraft}
+                />
+
+                {styleValidationError ? (
+                  <SapAlert size="compact" tone="danger">
+                    {styleValidationError}
+                  </SapAlert>
+                ) : null}
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
+                    <span>Синхронизируется через Settings Sync (без секретов)</span>
+                    <span
+                      className={
+                        styleRuneCount > PR_WRITING_STYLE_MAX_RUNES
+                          ? "font-mono text-error-foreground tabular-nums"
+                          : "font-mono tabular-nums"
+                      }
+                      data-slot="sap-pr-writing-style-counter"
+                    >
+                      {`${styleRuneCount} / ${PR_WRITING_STYLE_MAX_RUNES}`}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <SapButton
+                      actionStatus={resetStyleAction.status}
+                      disabled={
+                        disabled ||
+                        saveStyleAction.pending ||
+                        resetStyleAction.pending ||
+                        (!styleIsDirty && persistedStyleMode === "inherit")
+                      }
+                      errorLabel="Ошибка"
+                      onClick={handleResetCustomStyle}
+                      pending={resetStyleAction.pending}
+                      pendingLabel="Сбрасываем…"
+                      size="xs"
+                      successLabel="Сброшено"
+                      variant="outline"
+                    >
+                      Сбросить
+                    </SapButton>
+                    <SapButton
+                      actionStatus={saveStyleAction.status}
+                      disabled={
+                        disabled ||
+                        resetStyleAction.pending ||
+                        !onSavePrWritingStyle ||
+                        Boolean(styleValidationError) ||
+                        !styleIsDirty
+                      }
+                      errorLabel="Ошибка"
+                      onClick={handleSaveCustomStyle}
+                      pending={saveStyleAction.pending}
+                      pendingLabel="Сохраняем…"
+                      size="xs"
+                      successLabel="Сохранено"
+                      variant="default"
+                    >
+                      Сохранить
+                    </SapButton>
+                  </div>
+                </div>
+              </>
+            )}
+            {styleSaveError ? (
+              <SapAlert size="compact" tone="danger">
+                {styleSaveError}
+              </SapAlert>
+            ) : null}
+          </div>
+        </SapSettingsRow>
       </SapSettingsSection>
     </>
   );

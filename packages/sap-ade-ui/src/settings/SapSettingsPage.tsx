@@ -965,6 +965,46 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
         return;
       }
 
+      if (fieldKey === "prWritingStyle") {
+        const nextStyle = sourceState.snapshot.prWritingStyle ?? {
+          mode: "inherit" as const,
+          customInstructions: "",
+        };
+        await Promise.all(
+          targets.map(async (env) => {
+            const targetClient = getClientForEnvironment(env);
+            const state = orderedEnvStates.find((item) => item.environmentId === env.environmentId);
+            if (!targetClient || !state) return;
+            const res = await targetClient.request("sap.settingsSetPrWritingStyle", {
+              revision: state.snapshot.revision,
+              mode: nextStyle.mode,
+              customInstructions: nextStyle.customInstructions,
+            });
+            const updatedSnapshot = res.snapshot ?? {
+              ...state.snapshot,
+              ...(res.revision !== undefined ? { revision: res.revision } : {}),
+              prWritingStyle: res.prWritingStyle ?? nextStyle,
+              ...(res.effectivePrWritingStyle
+                ? { effectivePrWritingStyle: res.effectivePrWritingStyle }
+                : {}),
+            };
+            if (env.environmentId === activeConnection.environmentId) {
+              setSnapshot(updatedSnapshot);
+            }
+            setEnvStatesById((current) => {
+              const existing = current[env.environmentId];
+              if (!existing) return current;
+              return {
+                ...current,
+                [env.environmentId]: { ...existing, snapshot: updatedSnapshot },
+              };
+            });
+          }),
+        );
+        setMessage("Инструкции для текстов SAP PR применены ко всем окружениям.");
+        return;
+      }
+
       const workflowPatch = ((): Partial<SapWorkflowSettings> => {
         switch (fieldKey) {
           case "atcCheck": {
@@ -1811,14 +1851,74 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
               atcDefaultVariant={atcDefaultVariant}
               atcVariants={atcVariants}
               disabled={Boolean(pending)}
+              effectivePrWritingStyle={snapshot.effectivePrWritingStyle}
               mixedBusyField={mixedBusyField}
               mixedFields={mixedFields}
               onApplyMixedToAll={handleApplyMixedToAll}
-              onResetMixed={handleResetMixed}
-              onSelectScopeEnvironment={handleSelectEnvironmentScope}
               onAtcVariantCommit={handleAtcVariantCommit}
+              onResetMixed={handleResetMixed}
+              onSavePrWritingStyle={async (next) => {
+                if (!client) return;
+                setError("");
+                const applyToTargets =
+                  selectedEnvironmentId === SAP_SCOPE_ALL_ENVIRONMENTS &&
+                  scopeEnvironments.length > 1
+                    ? scopeEnvironments.filter((env) => env.online !== false && env.connection)
+                    : [
+                        {
+                          environmentId: activeConnection.environmentId,
+                          label: activeConnection.environmentId,
+                          connection: activeConnection,
+                        },
+                      ];
+                await Promise.all(
+                  applyToTargets.map(async (env) => {
+                    const targetClient =
+                      env.environmentId === activeConnection.environmentId
+                        ? client
+                        : getClientForEnvironment(env);
+                    if (!targetClient) return;
+                    const envSnapshot =
+                      env.environmentId === activeConnection.environmentId
+                        ? snapshot
+                        : envStatesById[env.environmentId]?.snapshot;
+                    const res = await targetClient.request("sap.settingsSetPrWritingStyle", {
+                      ...(envSnapshot ? { revision: envSnapshot.revision } : {}),
+                      mode: next.mode,
+                      customInstructions: next.customInstructions,
+                    });
+                    const updatedSnapshot =
+                      res.snapshot ??
+                      (envSnapshot
+                        ? {
+                            ...envSnapshot,
+                            ...(res.revision !== undefined ? { revision: res.revision } : {}),
+                            prWritingStyle: res.prWritingStyle ?? next,
+                            ...(res.effectivePrWritingStyle
+                              ? { effectivePrWritingStyle: res.effectivePrWritingStyle }
+                              : {}),
+                          }
+                        : undefined);
+                    if (updatedSnapshot) {
+                      if (env.environmentId === activeConnection.environmentId) {
+                        setSnapshot(updatedSnapshot);
+                      }
+                      setEnvStatesById((current) => {
+                        const existing = current[env.environmentId];
+                        if (!existing) return current;
+                        return {
+                          ...current,
+                          [env.environmentId]: { ...existing, snapshot: updatedSnapshot },
+                        };
+                      });
+                    }
+                  }),
+                );
+              }}
+              onSelectScopeEnvironment={handleSelectEnvironmentScope}
               onUiChange={handleUiChange}
               onWorkflowChange={handleWorkflowChange}
+              prWritingStyle={snapshot.prWritingStyle}
               profileArchitecturePath={selectedProfile?.architecturePath}
               ui={effectiveUi}
               workflow={effectiveWorkflow}
