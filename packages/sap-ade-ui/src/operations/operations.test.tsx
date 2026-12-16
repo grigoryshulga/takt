@@ -16,7 +16,7 @@ import {
 } from "../diff/renderedProofRegistry";
 import { BridgeStatusView } from "./BridgeStatusCard";
 import { canDiscardRecovery, canDismissRecovery } from "./OperationsRecoveryTab";
-import { canConfirmPlan, canSelectPlan } from "./OperationsPlansTab";
+import { OperationsPlansTab, canConfirmPlan, canSelectPlan } from "./OperationsPlansTab";
 import { filterOperations } from "./OperationsCatalogTab";
 
 const tools: readonly Tool[] = [
@@ -264,5 +264,122 @@ describe("bridge status", () => {
     });
     expect(bridge.plan.id).toBe("plan-1");
     expect(bridge.review?.token).toBe("tok-1");
+  });
+});
+
+describe("OperationsPlansTab failed_preflight and unknown state fallback (#76)", () => {
+  const stubNav = {
+    openDiff: () => {},
+    openLocalFile: () => {},
+    openRepository: () => {},
+    openWorktreeTab: () => {},
+    refreshShellMetrics: async () => {},
+  } as unknown as Parameters<typeof OperationsPlansTab>[0]["nav"];
+
+  const stubClient = createSapApiClient({
+    environmentId: "test",
+    httpBaseUrl: "https://t3.example",
+  });
+
+  const devProfile = {
+    id: "dev",
+    label: "DEV",
+    system: "DEV",
+    client: "100",
+  } as unknown as Parameters<typeof OperationsPlansTab>[0]["profile"];
+
+  it("renders failed_preflight plan with error badge, structured error details, and without Confirm button", () => {
+    const failedPlan: Plan = {
+      id: "plan-fp",
+      name: "sap_create_transport_task",
+      state: "failed_preflight",
+      preview: { parentTransport: "DEVK900100" },
+      error: {
+        code: "OPERATION_UNSUPPORTED",
+        message: "Создание задачи в запросе не поддерживается текущим шлюзом.",
+        detail: "Целевой запрос DEVK900100 не позволяет автоматическое создание подзадачи.",
+        nextAction: "Создайте задачу разработки вручную в SE09.",
+        phase: "preflight",
+        status: 400,
+        mutationMayHaveOccurred: false,
+      },
+    };
+
+    const html = renderToStaticMarkup(
+      <OperationsPlansTab
+        client={stubClient}
+        initialSelectedId="plan-fp"
+        loading={false}
+        nav={stubNav}
+        onRefresh={() => {}}
+        plans={[failedPlan]}
+        profile={devProfile}
+        refreshing={false}
+        workspaceId="ws-1"
+      />,
+    );
+
+    expect(html).toContain("Ошибка проверки");
+    expect(html).toContain("OPERATION_UNSUPPORTED");
+    expect(html).toContain("Создание задачи в запросе не поддерживается текущим шлюзом.");
+    expect(html).toContain(
+      "Целевой запрос DEVK900100 не позволяет автоматическое создание подзадачи.",
+    );
+    expect(html).toContain("Создайте задачу разработки вручную в SE09.");
+    expect(html).not.toContain(">Подтвердить<");
+    expect(html).not.toContain("Повторить с упавшего шага");
+    expect(html).toContain("bg-error-surface");
+  });
+
+  it("falls back safely on an unknown future plan state without throwing", () => {
+    const futurePlan = {
+      id: "plan-future",
+      name: "sap_write_source",
+      state: "future_state" as Plan["state"],
+      preview: {},
+    } satisfies Plan;
+
+    const html = renderToStaticMarkup(
+      <OperationsPlansTab
+        client={stubClient}
+        initialSelectedId="plan-future"
+        loading={false}
+        nav={stubNav}
+        onRefresh={() => {}}
+        plans={[futurePlan]}
+        profile={devProfile}
+        refreshing={false}
+        workspaceId="ws-1"
+      />,
+    );
+
+    expect(html).toContain("future_state");
+    expect(html).not.toContain(">Подтвердить<");
+
+    const partialErrorPlan: Plan = {
+      id: "plan-partial-err",
+      name: "sap_write_source",
+      state: "partial_stopped",
+      preview: {},
+      error: {
+        code: "ACTIVATION_FAILED",
+        message: "Ошибка активации класса.",
+      },
+    };
+    const partialHtml = renderToStaticMarkup(
+      <OperationsPlansTab
+        client={stubClient}
+        initialSelectedId="plan-partial-err"
+        loading={false}
+        nav={stubNav}
+        onRefresh={() => {}}
+        plans={[partialErrorPlan]}
+        profile={devProfile}
+        refreshing={false}
+        workspaceId="ws-1"
+      />,
+    );
+    expect(partialHtml).toContain("Ошибка (ACTIVATION_FAILED)");
+    expect(partialHtml).not.toContain("Ошибка проверки (ACTIVATION_FAILED)");
   });
 });

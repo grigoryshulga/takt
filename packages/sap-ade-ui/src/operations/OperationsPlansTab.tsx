@@ -13,13 +13,16 @@ import {
   batchStepAfter,
   batchStepStatus,
   destructiveImpact,
+  getPlanOutcome,
   hasDeferredDiff,
   operationName,
+  parsePlanErrorFields,
   planDescription,
-  planOutcomes,
   planTransport,
   targetTone,
   type Plan,
+  type PlanOutcomeTone,
+  type PlanState,
   type Profile,
   type RecoveryReview,
 } from "../core/models";
@@ -81,6 +84,62 @@ function PlanPreview({
   );
 }
 
+function planOutcomeBadgeVariant(
+  tone: PlanOutcomeTone,
+): "error" | "success" | "warning" | "outline" {
+  if (tone === "danger") return "error";
+  if (tone === "success") return "success";
+  if (tone === "warning") return "warning";
+  return "outline";
+}
+
+function formatPlanErrorText(error: Plan["error"]): string {
+  if (typeof error === "string" && error.trim()) return error.trim();
+  const fields = parsePlanErrorFields(error);
+  if (fields) {
+    const primary = fields.message || fields.detail;
+    const base = [fields.code ? `[${fields.code}]` : "", primary].filter(Boolean).join(" ");
+    if (base && fields.nextAction && !base.includes(fields.nextAction)) {
+      return `${base} ${fields.nextAction}`;
+    }
+    if (base) return base;
+    if (fields.nextAction) return fields.nextAction;
+  }
+  return "Ошибка проверки до записи в SAP.";
+}
+
+function StructuredPlanError({
+  error,
+  state,
+}: {
+  readonly error: NonNullable<Plan["error"]>;
+  readonly state: PlanState;
+}) {
+  const fields = typeof error === "string" ? null : parsePlanErrorFields(error);
+  if (fields && (fields.message || fields.detail || fields.nextAction)) {
+    const { code, message, detail, nextAction } = fields;
+    const baseTitle = state === "failed_preflight" ? "Ошибка проверки" : "Ошибка";
+    return (
+      <SapAlert title={code ? `${baseTitle} (${code})` : baseTitle} tone="danger">
+        <div className="flex flex-col gap-1">
+          {message ? <span>{message}</span> : null}
+          {detail && detail !== message ? (
+            <span className="text-muted-foreground">{detail}</span>
+          ) : null}
+          {nextAction && !message.includes(nextAction) && !detail.includes(nextAction) ? (
+            <span className="font-medium">{nextAction}</span>
+          ) : null}
+        </div>
+      </SapAlert>
+    );
+  }
+  return (
+    <pre className="max-h-40 overflow-auto rounded-lg border border-border/60 bg-code p-2.5 font-mono text-2xs leading-5 tabular-nums">
+      {typeof error === "string" ? error : JSON.stringify(error, null, 2)}
+    </pre>
+  );
+}
+
 export interface OperationsPlansTabProps {
   readonly client: SapApiClient;
   readonly workspaceId: string;
@@ -90,6 +149,7 @@ export interface OperationsPlansTabProps {
   readonly refreshing: boolean;
   readonly profile: Profile;
   readonly onRefresh: () => void;
+  readonly initialSelectedId?: string | null | undefined;
 }
 
 export function OperationsPlansTab({
@@ -101,9 +161,10 @@ export function OperationsPlansTab({
   refreshing,
   profile,
   onRefresh,
+  initialSelectedId = null,
 }: OperationsPlansTabProps) {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selectedIdRef = useRef<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
+  const selectedIdRef = useRef<string | null>(initialSelectedId);
   const [preview, setPreview] = useState<{ planId: string; plan: Plan } | null>(null);
   const [uncertainIds, setUncertainIds] = useState<ReadonlySet<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
@@ -272,7 +333,10 @@ export function OperationsPlansTab({
         if (!isActive(targetPlanId, signal)) return;
         clearRenderedProof(workspaceId, confirmToken);
         forgetPlanDiffToken(workspaceId, targetPlanId);
-        if (result.state === "unknown") {
+        if (result.state === "failed_preflight") {
+          removeUncertain(targetPlanId);
+          setError(formatPlanErrorText(result.error));
+        } else if (result.state === "unknown") {
           addUncertain(targetPlanId);
           const errObj =
             result.error && typeof result.error === "object" && !Array.isArray(result.error)
@@ -284,7 +348,7 @@ export function OperationsPlansTab({
           setMessage(detail || "Итог операции неизвестен. Проверьте состояние в SAP и CTS.");
         } else {
           removeUncertain(targetPlanId);
-          setMessage(`План SAP: ${planOutcomes[result.state].label}.`);
+          setMessage(`План SAP: ${getPlanOutcome(result.state).label}.`);
         }
         onRefresh();
       } catch (failure) {
@@ -326,7 +390,7 @@ export function OperationsPlansTab({
         forgetPlanDiffToken(workspaceId, targetPlanId);
         removeUncertain(targetPlanId);
         setConfirmDismiss(false);
-        setMessage(`План SAP: ${planOutcomes[result.state].label}.`);
+        setMessage(`План SAP: ${getPlanOutcome(result.state).label}.`);
         onRefresh();
       } catch (failure) {
         if (isActive(targetPlanId, signal)) {
@@ -399,7 +463,7 @@ export function OperationsPlansTab({
         );
         if (!isActive(targetPlanId, signal)) return;
         removeUncertain(targetPlanId);
-        setMessage(`Сверка завершена: ${planOutcomes[result.state].label}.`);
+        setMessage(`Сверка завершена: ${getPlanOutcome(result.state).label}.`);
         setRecoveryReview(null);
         setReconciliationModalOpen(false);
         setReconciled(false);
@@ -519,17 +583,9 @@ export function OperationsPlansTab({
                       </span>
                       <SapBadge
                         size="sm"
-                        variant={
-                          planOutcomes[plan.state].tone === "danger"
-                            ? "error"
-                            : planOutcomes[plan.state].tone === "success"
-                              ? "success"
-                              : planOutcomes[plan.state].tone === "warning"
-                                ? "warning"
-                                : "outline"
-                        }
+                        variant={planOutcomeBadgeVariant(getPlanOutcome(plan.state).tone)}
                       >
-                        {planOutcomes[plan.state].label}
+                        {getPlanOutcome(plan.state).label}
                       </SapBadge>
                     </span>
                     <span className="min-w-0 truncate text-2xs text-muted-foreground">
@@ -567,14 +623,12 @@ export function OperationsPlansTab({
                   <SapBadge
                     size="sm"
                     variant={
-                      selected.state === "unknown"
-                        ? "error"
-                        : selected.state === "pending"
-                          ? "warning"
-                          : "outline"
+                      selected.state === "pending"
+                        ? "warning"
+                        : planOutcomeBadgeVariant(getPlanOutcome(selected.state).tone)
                     }
                   >
-                    {planOutcomes[selected.state].label}
+                    {getPlanOutcome(selected.state).label}
                   </SapBadge>
                 </div>
                 <SapKeyValue
@@ -662,12 +716,8 @@ export function OperationsPlansTab({
                     </span>
                   </SapAlert>
                 ) : null}
-                {selected.error !== undefined ? (
-                  <pre className="max-h-40 overflow-auto rounded-lg border border-border/60 bg-code p-2.5 font-mono text-2xs leading-5 tabular-nums">
-                    {typeof selected.error === "string"
-                      ? selected.error
-                      : JSON.stringify(selected.error, null, 2)}
-                  </pre>
+                {selected.error !== undefined && selected.error !== null ? (
+                  <StructuredPlanError error={selected.error} state={selected.state} />
                 ) : null}
                 {deferredDiff && selected.state === "pending" ? (
                   <SapButton disabled={busy} onClick={loadPreview} size="sm" variant="outline">

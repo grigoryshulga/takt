@@ -249,6 +249,7 @@ export {
   SapPrHeaderProgressBadge,
   SapPrMergeStatusBanner,
   SapPrRowProgressPill,
+  hasFatalUnsupportedPrError,
   type SapPrChatAnchorCardProps,
   type SapPrCommitsTabProps,
   type SapPrHeaderProgressBadgeProps,

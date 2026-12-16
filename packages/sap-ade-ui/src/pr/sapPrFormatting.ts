@@ -1,3 +1,4 @@
+import { isFatalUnsupportedPrErrorCode } from "../core/models";
 import type {
   SapBackgroundJob,
   SapPrBaseEnv,
@@ -159,4 +160,45 @@ export function resolveActorDisplayName(actor: SapPrCommit["author"] | undefined
   if (actor.kind === "agent" || actor.isBot) return "Агент";
   if (actor.kind === "system") return "Система";
   return "Разработчик";
+}
+
+export function hasFatalUnsupportedPrError(
+  pr: Pick<SapPullRequest, "reconcileReport" | "lastReconcile" | "mergeJob" | "lastMergeJob">,
+  activeJob?: Pick<SapBackgroundJob, "errorCode"> | null | undefined,
+): boolean {
+  return (
+    isFatalUnsupportedPrErrorCode(pr.reconcileReport?.conflictReason) ||
+    isFatalUnsupportedPrErrorCode(pr.lastReconcile?.conflictReason) ||
+    isFatalUnsupportedPrErrorCode(pr.mergeJob?.errorCode) ||
+    isFatalUnsupportedPrErrorCode(pr.lastMergeJob?.errorCode) ||
+    isFatalUnsupportedPrErrorCode(activeJob?.errorCode)
+  );
+}
+
+export function resolvePrAttentionReason(
+  pr: Pick<SapPullRequest, "reconcileReport" | "lastReconcile" | "mergeJob" | "lastMergeJob">,
+  activeJob?: Pick<SapBackgroundJob, "errorCode" | "errorMessage"> | null | undefined,
+  fallback = "обнаружено расхождение при публикации",
+): string {
+  const reconcileReport = pr.reconcileReport ?? pr.lastReconcile;
+  const mergeJob = pr.mergeJob ?? pr.lastMergeJob;
+  if (hasFatalUnsupportedPrError(pr, activeJob)) {
+    return (
+      pr.reconcileReport?.summary ||
+      pr.lastReconcile?.summary ||
+      pr.mergeJob?.errorMessage ||
+      pr.lastMergeJob?.errorMessage ||
+      activeJob?.errorMessage ||
+      reconcileReport?.conflictReason ||
+      fallback
+    );
+  }
+  return (
+    reconcileReport?.conflictReason ||
+    reconcileReport?.summary ||
+    mergeJob?.errorMessage ||
+    pr.lastMergeJob?.errorMessage ||
+    activeJob?.errorMessage ||
+    fallback
+  );
 }

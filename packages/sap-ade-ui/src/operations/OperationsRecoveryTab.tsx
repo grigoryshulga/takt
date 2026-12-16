@@ -2,7 +2,7 @@ import { RefreshCwIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { RecoveryPlan, RecoveryReview } from "../core/models";
-import { operationName, planDescription, planOutcomes } from "../core/models";
+import { getPlanOutcome, operationName, planDescription } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
@@ -63,7 +63,7 @@ function RecoveryRow({
             {operationName(plan.name)}
           </span>
           <SapBadge size="sm" variant={plan.orphaned ? "warning" : "outline"}>
-            {plan.orphaned ? "Worktree удалено" : planOutcomes[plan.state].label}
+            {plan.orphaned ? "Worktree удалено" : getPlanOutcome(plan.state).label}
           </SapBadge>
         </span>
         <span className="min-w-0 truncate text-2xs text-muted-foreground">
@@ -338,7 +338,7 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
                     {operationName(selected.name)}
                   </span>
                   <SapBadge size="sm" variant={selected.orphaned ? "warning" : "outline"}>
-                    {selected.orphaned ? "Worktree удалено" : planOutcomes[selected.state].label}
+                    {selected.orphaned ? "Worktree удалено" : getPlanOutcome(selected.state).label}
                   </SapBadge>
                 </div>
                 <SapKeyValue

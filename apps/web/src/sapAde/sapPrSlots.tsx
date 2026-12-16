@@ -11,6 +11,7 @@ import {
   SapPrMergeStatusBanner,
   SapPrRowProgressPill,
   SapTargetBadge,
+  hasFatalUnsupportedPrError,
   normalizeSapEnvironment,
   selectActiveJobForPr,
   selectSapPrByNumber,
@@ -331,12 +332,13 @@ function SapPrHeaderBadgeContent({
     repository: detail.repository,
     number: detail.number,
   };
+  const fatalUnsupported = hasFatalUnsupportedPrError(pr, activeJob);
   return (
     <SapPrHeaderProgressBadge
       className="[&_[data-slot=sap-pr-stack-layer]]:hidden"
       job={activeJob}
       onActionClick={
-        pr.state === "needs_attention"
+        pr.state === "needs_attention" && !fatalUnsupported
           ? async (target, action) => {
               if (action === "resume") {
                 const { resumeSapPrMerge } = await loadSapPrActions();
@@ -641,7 +643,7 @@ function SapThreadPrRowContent({
             <span>Опубликовано</span>
           </span>
         ) : effectiveState === "needs_attention" ? (
-          sapPr && remainingSteps > 0 ? (
+          sapPr && remainingSteps > 0 && !hasFatalUnsupportedPrError(sapPr, activeJob) ? (
             <button
               aria-busy={resumeAction.pending || undefined}
               className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-warning-foreground text-xs tabular-nums hover:underline focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-64"

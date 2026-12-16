@@ -7,3 +7,4 @@ export {
   type SapPrHeaderProgressBadgeProps,
   type SapPrProgressLookupProps,
 } from "./SapPrProgressPills";
+export { hasFatalUnsupportedPrError } from "./sapPrFormatting";

@@ -20,10 +20,10 @@ import {
   asJsonObject,
   batchTransport,
   formatProposalHeaderTimestamp,
+  getPlanOutcome,
   isNewTransportSentinel,
   objectTypeCode,
   operationName,
-  planOutcomes,
   proposalSummary,
 } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
@@ -315,7 +315,7 @@ function resolveCardTone(input: {
 }): "default" | "danger" | "warning" {
   if (input.danger) return "danger";
   if (input.orphaned) return input.routeProven ? "warning" : "danger";
-  const tone = planOutcomes[input.state].tone;
+  const tone = getPlanOutcome(input.state).tone;
   if (tone === "danger") return "danger";
   if (tone === "warning") return "warning";
   return "default";
@@ -521,9 +521,9 @@ export function BatchApprovalCard({
         className="shrink-0"
         data-slot="sap-batch-status-badge"
         size="sm"
-        variant={stateBadgeVariant[planOutcomes[plan.state].tone]}
+        variant={stateBadgeVariant[getPlanOutcome(plan.state).tone]}
       >
-        {planOutcomes[plan.state].label}
+        {getPlanOutcome(plan.state).label}
       </SapBadge>
     );
 
@@ -531,6 +531,7 @@ export function BatchApprovalCard({
     Boolean(archDiagnostics && archDiagnostics.errors > 0) ||
     Boolean(atcGate?.violatingFindings?.length) ||
     plan.state === "partial_stopped" ||
+    plan.state === "failed_preflight" ||
     uncertain;
 
   const preflightLabel = isChecking
@@ -539,11 +540,13 @@ export function BatchApprovalCard({
       ? "Ошибки архитектуры"
       : atcGate?.violatingFindings?.length
         ? "Предупреждения ATC"
-        : plan.state === "partial_stopped"
-          ? "Остановлено"
-          : uncertain
-            ? "Требуется сверка"
-            : "Preflight пройден";
+        : plan.state === "failed_preflight"
+          ? "Ошибка проверки"
+          : plan.state === "partial_stopped"
+            ? "Остановлено"
+            : uncertain
+              ? "Требуется сверка"
+              : "Preflight пройден";
 
   const hasDiffStats = Boolean(
     plan.diffStats && (plan.diffStats.added > 0 || plan.diffStats.deleted > 0),

@@ -8,7 +8,11 @@ import {
 } from "../core/sapStore";
 import { cn } from "../core/ui/cn";
 import { useAsyncAction } from "../core/ui/useAsyncAction";
-import { formatStackLayerBadge, summarizePrChecks } from "./sapPrFormatting";
+import {
+  formatStackLayerBadge,
+  hasFatalUnsupportedPrError,
+  summarizePrChecks,
+} from "./sapPrFormatting";
 
 export interface SapPrProgressLookupProps {
   readonly pr?: SapPullRequest | null | undefined;
@@ -223,6 +227,7 @@ export function SapPrHeaderProgressBadge({
 
   const descriptor = describePrProgress(pr, job);
   const stackBadge = formatStackLayerBadge(pr);
+  const fatalUnsupported = hasFatalUnsupportedPrError(pr, job);
   const remainingSteps =
     pr.reconcileReport?.remainingSteps?.length ?? pr.lastReconcile?.remainingSteps?.length ?? 0;
 
@@ -257,7 +262,7 @@ export function SapPrHeaderProgressBadge({
       </span>
 
       {onActionClick ? (
-        pr.state === "needs_attention" && remainingSteps > 0 ? (
+        pr.state === "needs_attention" && remainingSteps > 0 && !fatalUnsupported ? (
           <button
             aria-busy={resumeAction.pending || undefined}
             className="inline-flex cursor-pointer items-center gap-1 font-medium text-warning-foreground text-xs hover:underline focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-64"

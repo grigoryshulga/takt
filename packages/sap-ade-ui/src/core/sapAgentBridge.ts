@@ -152,7 +152,7 @@ interface SapAgentActionBase {
 export type SapAgentActionEvent =
   | (SapAgentActionBase & {
       readonly kind: "batch_confirmed";
-      readonly state?: "confirmed" | "partial_stopped" | undefined;
+      readonly state?: "confirmed" | "partial_stopped" | "failed_preflight" | undefined;
       readonly proposalId?: string | undefined;
       readonly displayRef?: string | undefined;
       readonly title?: string | undefined;
@@ -505,7 +505,11 @@ export function formatSapAgentActionMessage(event: SapAgentActionEvent): string 
   switch (event.kind) {
     case "batch_confirmed": {
       const status: ApprovalChatStatus =
-        event.state === "partial_stopped" ? "partial_stopped" : "confirmed";
+        event.state === "partial_stopped"
+          ? "partial_stopped"
+          : event.state === "failed_preflight"
+            ? "failed_preflight"
+            : "confirmed";
       const headline = `${prefix}${formatApprovalChatMessage({
         status,
         displayRef: event.displayRef,
@@ -690,6 +694,7 @@ export function isErrorOrActionEvent(event: SapAgentActionEvent): boolean {
     case "batch_confirmed":
       return (
         event.state === "partial_stopped" ||
+        event.state === "failed_preflight" ||
         (event.syntaxErrors?.length ?? 0) > 0 ||
         (event.activationErrors?.length ?? 0) > 0
       );

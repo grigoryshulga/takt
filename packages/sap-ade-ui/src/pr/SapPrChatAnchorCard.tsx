@@ -9,6 +9,7 @@ import {
   formatSapPrEnv,
   formatSapPrTime,
   formatStackLayerBadge,
+  resolvePrAttentionReason,
   resolvePrDiffTotals,
   resolvePrTransportCode,
   summarizePrChecks,
@@ -199,14 +200,11 @@ export function SapPrChatAnchorCard({
     pr.reconcileReport?.remainingSteps?.length ?? pr.lastReconcile?.remainingSteps?.length ?? 0;
   const totalForAttention =
     recordedCount + remainingCount > 0 ? recordedCount + remainingCount : totalSteps;
-  const attentionReason =
-    pr.reconcileReport?.conflictReason ||
-    pr.lastReconcile?.conflictReason ||
-    pr.reconcileReport?.summary ||
-    pr.lastReconcile?.summary ||
-    pr.mergeJob?.errorMessage ||
-    activeJob?.errorMessage ||
-    "требуется проверка состояния в SAP";
+  const attentionReason = resolvePrAttentionReason(
+    pr,
+    activeJob,
+    "требуется проверка состояния в SAP",
+  );
 
   return (
     <article
