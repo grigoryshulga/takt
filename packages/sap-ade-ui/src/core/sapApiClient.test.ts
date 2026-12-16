@@ -837,6 +837,35 @@ describe("sapApiClient WebSocket", () => {
         task: "DEVK900101",
       },
     ]);
+
+    socket.emit({
+      type: "event",
+      topic: "sap.operations.progress",
+      payload: {
+        workspaceId: "w1",
+        planId: "plan-8",
+        kind: "operation",
+        phase: "settled",
+        state: "failed_preflight",
+        stepIndex: 0,
+        totalSteps: 1,
+        pct: 100,
+        errorMessage: "Операция не поддерживается.",
+      },
+      timestamp: 12,
+    });
+    expect(events.at(-1)).toEqual({
+      topic: "sap.operations.progress",
+      workspaceId: "w1",
+      planId: "plan-8",
+      kind: "operation",
+      phase: "settled",
+      state: "failed_preflight",
+      stepIndex: 0,
+      totalSteps: 1,
+      pct: 100,
+      errorMessage: "Операция не поддерживается.",
+    });
     unsubscribe();
   });
 

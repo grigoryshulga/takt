@@ -539,7 +539,8 @@ export type PlanState =
   | "confirmed"
   | "unknown"
   | "dismissed"
-  | "partial_stopped";
+  | "partial_stopped"
+  | "failed_preflight";
 
 export interface PlanScope {
   readonly workspaceId: string;
@@ -779,6 +780,13 @@ const fieldLabels: Readonly<Record<string, string>> = {
   exceptions: "Исключения",
 };
 
+export type PlanOutcomeTone = "accent" | "warning" | "success" | "danger" | "neutral";
+
+export interface PlanOutcome {
+  readonly label: string;
+  readonly tone: PlanOutcomeTone;
+}
+
 export const planOutcomes = {
   pending: { label: "Ожидает подтверждения", tone: "accent" },
   submitted: { label: "Отправлено в SAP", tone: "warning" },
@@ -786,10 +794,75 @@ export const planOutcomes = {
   unknown: { label: "Требуется сверка", tone: "danger" },
   dismissed: { label: "Отклонено", tone: "neutral" },
   partial_stopped: { label: "Остановлено", tone: "warning" },
-} as const;
+  failed_preflight: { label: "Ошибка проверки", tone: "danger" },
+} as const satisfies Readonly<Record<PlanState, PlanOutcome>>;
+
+export function getPlanOutcome(state: string | null | undefined): PlanOutcome {
+  const trimmed = typeof state === "string" ? state.trim() : "";
+  if (trimmed && Object.hasOwn(planOutcomes, trimmed)) {
+    return planOutcomes[trimmed as PlanState];
+  }
+  return { label: trimmed || "Неизвестно", tone: "neutral" };
+}
+
+const FATAL_SAP_PRE_MUTATION_CODES: ReadonlySet<string> = new Set([
+  "OPERATION_UNSUPPORTED",
+  "CREATION_UNSUPPORTED",
+  "ACTIVATION_UNSUPPORTED",
+  "BUFFER_CHECK_UNSUPPORTED",
+  "LANDSCAPE_WRITE_FORBIDDEN",
+  "CLASS_NOT_TRANSPORTABLE",
+  "INVALID_ARGUMENTS",
+  "INVALID_TARGET",
+  "INVALID_SOURCE",
+  "INVALID_DDIC_DEFINITION",
+  "INVALID_DDIC_KIND",
+  "INVALID_PATH",
+  "INVALID_ETAG",
+]);
+
+const FATAL_UNSUPPORTED_PR_ERROR_CODES: ReadonlySet<string> = new Set([
+  "OPERATION_UNSUPPORTED",
+  "CREATION_UNSUPPORTED",
+  "ACTIVATION_UNSUPPORTED",
+  "LANDSCAPE_WRITE_FORBIDDEN",
+]);
+
+export function isFatalPreMutationCode(code?: string | null): boolean {
+  const normalized = typeof code === "string" ? code.trim().toUpperCase() : "";
+  return normalized.length > 0 && FATAL_SAP_PRE_MUTATION_CODES.has(normalized);
+}
+
+export function isFatalUnsupportedPrErrorCode(code?: string | null): boolean {
+  const normalized = typeof code === "string" ? code.trim().toUpperCase() : "";
+  return normalized.length > 0 && FATAL_UNSUPPORTED_PR_ERROR_CODES.has(normalized);
+}
 
 export function asJsonObject(value: JsonValue | undefined): JsonObject | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
+}
+
+interface ParsedPlanErrorFields {
+  readonly code: string;
+  readonly message: string;
+  readonly detail: string;
+  readonly nextAction: string;
+}
+
+export function parsePlanErrorFields(error: Plan["error"]): ParsedPlanErrorFields | null {
+  if (typeof error === "string") {
+    const trimmed = error.trim();
+    return trimmed ? { code: "", message: trimmed, detail: "", nextAction: "" } : null;
+  }
+  const record = asJsonObject(error);
+  if (!record) return null;
+  const trim = (value: JsonValue | undefined) => (typeof value === "string" ? value.trim() : "");
+  const code = trim(record.code);
+  const message = trim(record.message);
+  const detail = trim(record.detail);
+  const nextAction = trim(record.nextAction);
+  if (!code && !message && !detail && !nextAction) return null;
+  return { code, message, detail, nextAction };
 }
 
 export const NEW_TRANSPORT_SENTINEL = "$NEW_TRANSPORT";
@@ -3556,6 +3629,7 @@ export type AuditEventOutcome =
   | "pending"
   | "unknown"
   | "partial_stopped"
+  | "failed_preflight"
   | "dry_run";
 
 export interface AuditTargetRef {

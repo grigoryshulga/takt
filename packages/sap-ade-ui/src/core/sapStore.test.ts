@@ -6,17 +6,22 @@ import {
   writeAutoNotifyChatPreference,
 } from "./chatBridge";
 import type { SapApiClient, SapRequestOptions } from "./sapApiClient";
-import type {
-  InspectorViewDocument,
-  Plan,
-  RecoveryPlan,
-  TableViewDocument,
-  Workspace,
+import {
+  getPlanOutcome,
+  isFatalPreMutationCode,
+  isFatalUnsupportedPrErrorCode,
+  planOutcomes,
+  type InspectorViewDocument,
+  type Plan,
+  type RecoveryPlan,
+  type TableViewDocument,
+  type Workspace,
 } from "./models";
 import type { SapContextResult } from "./sapRpcTypes";
 import {
   createSapStore,
   normalizeContextPayload,
+  normalizeTerminalApprovalState,
   selectBackLabel,
   selectCanGoBack,
   selectEnvironmentTone,
@@ -1036,5 +1041,54 @@ describe("sapViews canonical descriptors, parsing, and reload hydration", () => 
         params: { workspaceId: "ws-1", kind: "class", name: "ZCL_ORDER", objectType: "CLAS" },
       },
     ]);
+  });
+});
+
+describe("failed_preflight outcomes, terminal state, and fatal error helpers (#76)", () => {
+  it("resolves failed_preflight and safely falls back on unknown or prototype keys", () => {
+    expect(planOutcomes.failed_preflight).toEqual({
+      label: "Ошибка проверки",
+      tone: "danger",
+    });
+    expect(getPlanOutcome("failed_preflight")).toEqual({
+      label: "Ошибка проверки",
+      tone: "danger",
+    });
+    expect(getPlanOutcome("future_state")).toEqual({
+      label: "future_state",
+      tone: "neutral",
+    });
+    expect(getPlanOutcome("toString")).toEqual({
+      label: "toString",
+      tone: "neutral",
+    });
+    expect(getPlanOutcome("  ")).toEqual({
+      label: "Неизвестно",
+      tone: "neutral",
+    });
+    expect(getPlanOutcome(null)).toEqual({
+      label: "Неизвестно",
+      tone: "neutral",
+    });
+  });
+
+  it("classifies fatal pre-mutation and unsupported PR error codes case-insensitively", () => {
+    expect(isFatalPreMutationCode(" operation_unsupported ")).toBe(true);
+    expect(isFatalPreMutationCode("LANDSCAPE_WRITE_FORBIDDEN")).toBe(true);
+    expect(isFatalPreMutationCode("INVALID_ETAG")).toBe(true);
+    expect(isFatalPreMutationCode("HTTP_503")).toBe(false);
+    expect(isFatalPreMutationCode(null)).toBe(false);
+
+    expect(isFatalUnsupportedPrErrorCode(" operation_unsupported ")).toBe(true);
+    expect(isFatalUnsupportedPrErrorCode("CREATION_UNSUPPORTED")).toBe(true);
+    expect(isFatalUnsupportedPrErrorCode("ACTIVATION_UNSUPPORTED")).toBe(true);
+    expect(isFatalUnsupportedPrErrorCode("LANDSCAPE_WRITE_FORBIDDEN")).toBe(true);
+    expect(isFatalUnsupportedPrErrorCode("INVALID_ETAG")).toBe(false);
+    expect(isFatalUnsupportedPrErrorCode(undefined)).toBe(false);
+  });
+
+  it("normalizes failed_preflight in normalizeTerminalApprovalState", () => {
+    expect(normalizeTerminalApprovalState("failed_preflight")).toBe("failed_preflight");
+    expect(normalizeTerminalApprovalState(" FAILED_PREFLIGHT ")).toBe("failed_preflight");
   });
 });

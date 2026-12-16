@@ -501,4 +501,55 @@ describe("sapPrSlots native UI seams", () => {
     expect(onActed).toHaveBeenCalledTimes(1);
     expect(document.body.textContent).not.toContain("ZCL_WM_PICKING_ORDER");
   });
+
+  it("renders static Внимание (not button) and hides Долить for needs_attention with OPERATION_UNSUPPORTED (#76)", async () => {
+    resetHarness();
+    useSapStore.getState().hydratePrs([
+      makeSapPr({
+        id: "pr-4",
+        number: 4,
+        title: "Создание задачи в запросе",
+        state: "needs_attention",
+        reconcileReport: {
+          checkedAt: "2026-12-16T08:21:00.000Z",
+          conflictReason: "OPERATION_UNSUPPORTED",
+          summary: "Операция не поддерживается шлюзом; создайте задачу вручную.",
+          recordedSteps: [],
+          remainingSteps: [{ id: "1" }, { id: "2" }],
+        },
+      }),
+    ]);
+
+    await using screen = await render(
+      <div>
+        {renderSapThreadPrRow({
+          environmentId,
+          pr: {
+            number: 4,
+            title: "Создание задачи в запросе",
+            url: "https://sap-pr.local/sap-pr/dev-main/pull/4",
+            baseRef: "DEV",
+            headRef: "sap-pr-4",
+            state: "open",
+          },
+          number: 4,
+          reference: {
+            projectId,
+            host: "sap-pr.local",
+            repository: "sap-pr/dev-main",
+            number: 4,
+          },
+          detail: makeDetail({ number: 4, title: "Создание задачи в запросе" }),
+          onOpen: vi.fn(),
+        })}
+      </div>,
+    );
+
+    const statusBadge = document.querySelector('[data-slot="sap-thread-pr-status"]');
+    expect(statusBadge).not.toBeNull();
+    expect(statusBadge?.tagName).toBe("SPAN");
+    expect(statusBadge?.textContent).toContain("Внимание");
+    expect(document.querySelector('[data-slot="sap-thread-pr-resume"]')).toBeNull();
+    expect(screen.container.textContent).not.toContain("Долить");
+  });
 });

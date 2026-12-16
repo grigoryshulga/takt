@@ -62,6 +62,7 @@ const OUTCOME_META: Readonly<
   error: { label: "Ошибка", variant: "error" },
   unknown: { label: "Сверка", variant: "warning" },
   partial_stopped: { label: "Остановлено", variant: "warning" },
+  failed_preflight: { label: "Ошибка проверки", variant: "error" },
 };
 
 const DECISION_META: Readonly<

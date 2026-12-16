@@ -183,7 +183,8 @@ export type TerminalApprovalState =
   | "confirmed"
   | "dismissed"
   | "superseded"
-  | "withdrawn";
+  | "withdrawn"
+  | "failed_preflight";
 
 export function normalizeTerminalApprovalState(
   state: string | null | undefined,
@@ -194,6 +195,7 @@ export function normalizeTerminalApprovalState(
   if (normalized === "confirmed") return "confirmed";
   if (normalized === "superseded") return "superseded";
   if (normalized === "withdrawn") return "withdrawn";
+  if (normalized === "failed_preflight") return "failed_preflight";
   if (
     normalized === "dismissed" ||
     normalized === "cancelled" ||

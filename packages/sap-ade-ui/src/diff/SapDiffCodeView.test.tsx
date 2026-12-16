@@ -2201,4 +2201,104 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
       ),
     ).toContain('disabled=""');
   });
+
+  it("renders failed_preflight terminal banner in danger tone without Confirm button when settled or matched in store (#76)", () => {
+    const patch = [
+      "diff --git a/zcl_order.abap b/zcl_order.abap",
+      "--- a/zcl_order.abap",
+      "+++ b/zcl_order.abap",
+      "@@ -1,1 +1,1 @@",
+      "-old line",
+      "+new line",
+      "",
+    ].join("\n");
+    const workspaceId = "ws-fp-diff";
+    useSapStore.getState().disposeWorkspace(workspaceId);
+    useSapStore.getState().applyStatusPatch(workspaceId, { pendingApprovals: 1 });
+    useSapStore.getState().markApprovalSettled(workspaceId, "plan-fp-reopen", "failed_preflight");
+
+    const fpMeta: DiffDocumentMetadata = {
+      version: 1,
+      files: [{ added: 1, deleted: 1, path: "zcl_order.abap", status: "modified" }],
+      warnings: [],
+      title: "Создание задачи",
+      reviewDigest: "d".repeat(64),
+      target: { type: "CLAS", name: "ZCL_ORDER" },
+      token: "tok-fp-reopen",
+      workspaceId,
+      approval: {
+        id: "plan-fp-reopen",
+        kind: "operation",
+        environmentTone: "dev",
+        systemLabel: "DEV/100",
+        transport: "DEVK900100",
+        canApprove: true,
+      },
+    };
+    const client = {
+      environmentId: "env-1",
+      getHealth: () => Promise.reject(new Error("unused")),
+      subscribeEvents: () => () => {},
+      request: async () => ({ state: "pending" }),
+    } as unknown as SapApiClient;
+    const nav = { openLocalFile: noop } as unknown as Parameters<typeof SapDiffPane>[0]["nav"];
+
+    const reopenedHtml = renderToStaticMarkup(
+      <SapDiffPane
+        client={client}
+        nav={nav}
+        payload={{
+          ...fpMeta,
+          rawText: writeDiffDocument(fpMeta, patch),
+          state: "failed_preflight",
+        }}
+        visible
+        workspaceId={workspaceId}
+      />,
+    );
+
+    expect(reopenedHtml).toContain('data-slot="sap-diff-readonly-banner"');
+    expect(reopenedHtml).toContain('data-terminal-state="failed_preflight"');
+    expect(reopenedHtml).toContain("Ошибка проверки до записи в SAP");
+    expect(reopenedHtml).toContain("bg-error-surface");
+    expect(reopenedHtml).not.toContain("Батч опубликован");
+    expect(reopenedHtml).not.toContain("Подтвердить в SAP");
+    expect(reopenedHtml).not.toMatch(/border-l-[234]/);
+
+    const settledSlice = useSapStore.getState().byWorkspaceId[workspaceId];
+    expect(settledSlice?.settledApprovalStates["plan-fp-reopen"]).toBe("failed_preflight");
+    expect(
+      resolveTerminalDiffBatchState({
+        settledApprovalState: settledSlice?.settledApprovalStates["plan-fp-reopen"],
+      }),
+    ).toBe("failed_preflight");
+    expect(
+      resolveTerminalDiffBatchState({
+        matchedPlanState: "failed_preflight",
+      }),
+    ).toBe("failed_preflight");
+    expect(formatTerminalDiffBanner("failed_preflight")).toMatchObject({
+      state: "failed_preflight",
+      tone: "danger",
+    });
+
+    const settledBarHtml = renderToStaticMarkup(
+      <SapDiffApprovalBar
+        approval={fpMeta.approval}
+        busy={false}
+        decisionAction="approve"
+        errorCode="OPERATION_UNSUPPORTED"
+        gate={{ canApprove: false, canReject: false, reason: "" }}
+        message="Создание задачи не поддерживается."
+        onApprove={noop}
+        onReject={noop}
+        outcome={{ message: "Создание задачи не поддерживается.", tone: "danger" }}
+        stale={false}
+        status="decided"
+        uncertain={false}
+      />,
+    );
+    expect(settledBarHtml).toContain("OPERATION_UNSUPPORTED");
+    expect(settledBarHtml).not.toContain("Подтвердить в SAP");
+  });
 });

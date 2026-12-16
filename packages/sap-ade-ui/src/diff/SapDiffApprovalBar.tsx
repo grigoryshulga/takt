@@ -129,7 +129,9 @@ export function SapDiffApprovalBar({
       (isApprovedSuccess &&
         (onRunUnit || onOpenPostDeploySource || (onNextApproval && nextApprovalCount > 0))),
     );
-  const showErrorCodeBadge = Boolean(errorCode && (uncertain || status === "error"));
+  const showErrorCodeBadge = Boolean(
+    errorCode && (uncertain || status === "error" || outcome?.tone === "danger"),
+  );
   const showStatusBadges =
     stale || uncertain || missing || showErrorCodeBadge || Boolean(approval?.syntaxSummary);
 

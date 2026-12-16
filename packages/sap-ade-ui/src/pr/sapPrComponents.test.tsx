@@ -10,6 +10,7 @@ import { SapWorkflowSettingsSections } from "../settings/SapWorkflowSettingsSect
 import { SapPrChatAnchorCard } from "./SapPrChatAnchorCard";
 import { SapPrCommitsTab } from "./SapPrCommitsTab";
 import { SapPrMergeStatusBanner } from "./SapPrMergeStatusBanner";
+import { hasFatalUnsupportedPrError } from "./sapPrFormatting";
 import { SapPrHeaderProgressBadge, SapPrRowProgressPill } from "./SapPrProgressPills";
 
 const RAW_TAILWIND_COLORS = /\b(?:emerald|amber|rose|green|red|yellow)-\d{2,3}\b/;
@@ -380,5 +381,112 @@ describe("SAP PR flat UI components", () => {
     expect(customHtml).toContain("37 / 4000");
     expect(customHtml).toContain("Сохранить");
     expect(customHtml).toContain("Сбросить");
+  });
+
+  it("hides Долить and shows summary instead of raw OPERATION_UNSUPPORTED in needs_attention PR banner and header pill (#76)", () => {
+    const viaConflictReason = makePr({
+      state: "needs_attention",
+      reconcileReport: {
+        checkedAt: "2026-12-16T08:28:00.000Z",
+        recordedSteps: [],
+        remainingSteps: [{ label: "Шаг 1" }, { label: "Шаг 2" }],
+        conflictReason: "OPERATION_UNSUPPORTED",
+        summary: "Создание задачи разработки не поддерживается текущим шлюзом.",
+      },
+    });
+    const viaLastMergeJob = makePr({
+      state: "needs_attention",
+      lastMergeJob: {
+        jobId: "job-fatal-1",
+        state: "failed",
+        completedSteps: 0,
+        totalSteps: 2,
+        errorCode: "CREATION_UNSUPPORTED",
+        errorMessage: "Автоматическое создание объекта не поддерживается.",
+      },
+      reconcileReport: {
+        checkedAt: "2026-12-16T08:28:00.000Z",
+        recordedSteps: [],
+        remainingSteps: [{ label: "Шаг 1" }, { label: "Шаг 2" }],
+      },
+    });
+
+    const banner1 = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onAcceptSapState={() => {}}
+        onFixWithAgent={() => {}}
+        onReconcile={() => {}}
+        onResumeMerge={() => {}}
+        pr={viaConflictReason}
+      />,
+    );
+    expect(banner1).toContain("Создание задачи разработки не поддерживается текущим шлюзом.");
+    expect(banner1).not.toContain("OPERATION_UNSUPPORTED");
+    expect(banner1).not.toContain("Долить оставшиеся");
+    expect(banner1).toContain("Исправить с агентом");
+    expect(banner1).toContain("Перепроверить SAP");
+    expect(banner1).not.toMatch(RAW_TAILWIND_COLORS);
+    expect(banner1).not.toMatch(THICK_LEFT_BORDER);
+
+    const banner2 = renderToStaticMarkup(
+      <SapPrMergeStatusBanner
+        onFixWithAgent={() => {}}
+        onResumeMerge={() => {}}
+        pr={viaLastMergeJob}
+      />,
+    );
+    expect(banner2).toContain("Автоматическое создание объекта не поддерживается.");
+    expect(banner2).not.toContain("Долить оставшиеся");
+
+    const headerPillHtml = renderToStaticMarkup(
+      <SapPrHeaderProgressBadge onActionClick={() => {}} pr={viaConflictReason} />,
+    );
+    expect(headerPillHtml.match(/Внимание/g) ?? []).toHaveLength(1);
+    expect(headerPillHtml).not.toContain("Долить");
+    expect(headerPillHtml).not.toContain("<button");
+
+    const viaLastReconcile = makePr({
+      state: "needs_attention",
+      lastReconcile: {
+        checkedAt: "2026-12-16T08:28:00.000Z",
+        recordedSteps: [],
+        remainingSteps: [{ label: "Шаг 1" }],
+        conflictReason: "ACTIVATION_UNSUPPORTED",
+      },
+    });
+    const viaMergeJob = makePr({
+      state: "needs_attention",
+      mergeJob: {
+        jobId: "job-merge-fatal",
+        state: "failed",
+        completedSteps: 0,
+        totalSteps: 1,
+        errorCode: "LANDSCAPE_WRITE_FORBIDDEN",
+      },
+    });
+    const activeFatalJob: SapBackgroundJob = {
+      id: "job-active-fatal",
+      kind: "pr_merge",
+      workspaceId: "ws-1",
+      profileId: "dev-main",
+      prId: "pr-id-2",
+      prNumber: 2,
+      commitOid: "abc1234",
+      state: "failed",
+      phase: "preflight",
+      label: "Preflight failed",
+      completedSteps: 0,
+      totalSteps: 1,
+      pct: 0,
+      startedAt: "2026-12-16T08:28:00.000Z",
+      updatedAt: "2026-12-16T08:28:00.000Z",
+      errorCode: "OPERATION_UNSUPPORTED",
+    };
+    expect(hasFatalUnsupportedPrError(viaLastReconcile)).toBe(true);
+    expect(hasFatalUnsupportedPrError(viaMergeJob)).toBe(true);
+    expect(hasFatalUnsupportedPrError(makePr({ state: "needs_attention" }), activeFatalJob)).toBe(
+      true,
+    );
+    expect(hasFatalUnsupportedPrError(makePr({ state: "needs_attention" }))).toBe(false);
   });
 });

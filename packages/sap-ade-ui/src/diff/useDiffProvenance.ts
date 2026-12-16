@@ -9,6 +9,7 @@ import type { SapDiffDecisionResult } from "../core/sapRpcTypes";
 import { confirmOperationTimeoutMs, SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import {
   isAgentTerminalProposal,
+  isFatalPreMutationCode,
   orderedDiffFiles,
   pickProposalLifecycleFields,
   readDiffDocument,
@@ -38,8 +39,18 @@ import { isStaleActionError } from "../worktree/worktreeHelpers";
 export const uncertainDiffMessage = "Итог операции неизвестен. Проверьте состояние в SAP и CTS.";
 export const partialStoppedDiffMessage =
   "Загрузка остановлена до изменения. Проверьте оставшиеся объекты в «Публикации».";
+export const failedPreflightDiffMessage = "Ошибка проверки до записи в SAP.";
 export const missingApprovalDiffMessage =
   "Заявка на публикацию больше не существует на сервере. Карточка удалена.";
+
+function appendNextAction(message: string, nextAction?: string | undefined): string {
+  const base = message.trim();
+  const action = nextAction?.trim() ?? "";
+  if (!action) return base;
+  if (!base) return action;
+  if (base.toLowerCase().includes(action.toLowerCase())) return base;
+  return `${base} ${action}`;
+}
 
 export function shouldAutoCloseDiffAfterDecision(state: string): boolean {
   return state === "confirmed" || state === "rejected" || state === "dismissed";
@@ -92,7 +103,8 @@ export function resolveTerminalDiffBatchState(input: {
     payloadTerminal === "rejected" ||
     payloadTerminal === "dismissed" ||
     payloadTerminal === "superseded" ||
-    payloadTerminal === "withdrawn"
+    payloadTerminal === "withdrawn" ||
+    payloadTerminal === "failed_preflight"
   ) {
     return payloadTerminal;
   }
@@ -125,6 +137,15 @@ export function formatTerminalDiffBanner(
       ...(reason ? { reason } : {}),
       tone: "warning",
       readOnlyBadge: "Только чтение",
+    };
+  }
+  if (state === "failed_preflight") {
+    return {
+      state,
+      label: "Ошибка проверки до записи в SAP: просмотр только для чтения",
+      ...(reason ? { reason } : {}),
+      tone: "danger",
+      readOnlyBadge: "Ошибка проверки",
     };
   }
   if (state === "rejected") {
@@ -562,6 +583,7 @@ export function evaluateDiffGate(input: {
   readonly hasIdentity: boolean;
   readonly busy: boolean;
   readonly settled: boolean;
+  readonly fatalError?: boolean | undefined;
   readonly uncertain?: boolean | undefined;
   readonly missing?: boolean | undefined;
   readonly approvalKind?: DiffApproval["kind"] | undefined;
@@ -585,6 +607,9 @@ export function evaluateDiffGate(input: {
   }
   if (input.settled) {
     return { canApprove: false, canReject: false, reason: "" };
+  }
+  if (input.fatalError) {
+    return { canApprove: false, canReject: !input.busy, reason: "" };
   }
   if (input.stale) {
     return {
@@ -619,6 +644,7 @@ export function classifyDecisionState(
   state: string,
   action: "approve" | "reject",
   message?: string | undefined,
+  nextAction?: string | undefined,
 ): DecisionTransition {
   if (state === "confirmed") {
     return {
@@ -634,6 +660,14 @@ export function classifyDecisionState(
       settled: true,
       status: "decided",
       tone: "success",
+    };
+  }
+  if (state === "failed_preflight") {
+    return {
+      message: appendNextAction(message?.trim() || failedPreflightDiffMessage, nextAction),
+      settled: true,
+      status: "decided",
+      tone: "danger",
     };
   }
   if (state === "partial_stopped") {
@@ -666,6 +700,7 @@ export function classifyDecisionError(error: unknown): {
   readonly retryAllowed: boolean;
   readonly message: string;
   readonly errorCode?: string | undefined;
+  readonly nextAction?: string | undefined;
 } {
   if (isMissingDiffApprovalError(error)) {
     return {
@@ -685,10 +720,15 @@ export function classifyDecisionError(error: unknown): {
   }
   if (error instanceof SapRpcError) {
     if (error.deterministicRejection && error.reviewState !== "unknown") {
+      const nextAction =
+        typeof error.details?.nextAction === "string" && error.details.nextAction.trim()
+          ? error.details.nextAction.trim()
+          : undefined;
       return {
         message: error.message || "Не удалось выполнить действие.",
         ...(errorCode ? { errorCode } : {}),
-        retryAllowed: true,
+        ...(nextAction ? { nextAction } : {}),
+        retryAllowed: !isFatalPreMutationCode(errorCode),
         status: "error",
       };
     }
@@ -853,6 +893,8 @@ export interface DiffDecisionOutcomeInfo {
   readonly action: "approve" | "reject";
   readonly state: string;
   readonly message: string;
+  readonly errorCode?: string | undefined;
+  readonly nextAction?: string | undefined;
   readonly createdTransport?: string | undefined;
   readonly transport?: string | undefined;
   readonly displayRef?: string | undefined;
@@ -863,13 +905,18 @@ export function buildDiffDecisionOutcomeInfo(
   result: SapDiffDecisionResult,
   message: string,
 ): DiffDecisionOutcomeInfo {
+  const errorCode = result.errorCode?.trim() || undefined;
+  const nextAction = result.nextAction?.trim() || undefined;
+  const resolvedMessage = appendNextAction(message, nextAction);
   const createdTransport = result.createdTransport?.trim() || undefined;
   const transport = result.transport?.trim() || undefined;
   const displayRef = result.displayRef?.trim() || undefined;
   return {
     action,
     state: result.state,
-    message,
+    message: resolvedMessage,
+    ...(errorCode ? { errorCode } : {}),
+    ...(nextAction ? { nextAction } : {}),
     ...(createdTransport ? { createdTransport } : {}),
     ...(transport ? { transport } : {}),
     ...(displayRef ? { displayRef } : {}),
@@ -888,6 +935,7 @@ export interface UseDiffProvenanceOptions {
         readonly action: "approve" | "reject";
         readonly message: string;
         readonly errorCode?: string | undefined;
+        readonly nextAction?: string | undefined;
       }) => void)
     | undefined;
   readonly onApprovalMissing?: ((message: string) => void) | undefined;
@@ -914,6 +962,7 @@ export function useDiffProvenance({
   const [reportedStale, setReportedStale] = useState(false);
   const [refreshedFresh, setRefreshedFresh] = useState(false);
   const [missing, setMissing] = useState(false);
+  const [fatalError, setFatalError] = useState(false);
   const startedRef = useRef(false);
   const startedByRef = useRef<AbortController | null>(null);
   const renderedDigestRef = useRef<string | null>(null);
@@ -1157,13 +1206,19 @@ export function useDiffProvenance({
             },
           );
           if (!mountedRef.current || controller.signal.aborted) return;
-          const transition = classifyDecisionState(result.state, action, result.message);
+          const transition = classifyDecisionState(
+            result.state,
+            action,
+            result.message,
+            result.nextAction,
+          );
           if (transition.status === "decided") {
             const outcomeInfo = buildDiffDecisionOutcomeInfo(action, result, transition.message);
             setStatus("decided");
             setDecisionAction(action);
+            if (outcomeInfo.errorCode) setErrorCode(outcomeInfo.errorCode);
             setOutcome({
-              message: transition.message,
+              message: outcomeInfo.message,
               tone: transition.tone ?? "success",
               ...(outcomeInfo.createdTransport
                 ? { createdTransport: outcomeInfo.createdTransport }
@@ -1173,7 +1228,11 @@ export function useDiffProvenance({
             });
             clearRenderedProof(workspaceId, identity.token);
             if (transition.settled) {
-              if (shouldAutoCloseDiffAfterDecision(result.state) && approvalId) {
+              if (
+                (shouldAutoCloseDiffAfterDecision(result.state) ||
+                  result.state === "failed_preflight") &&
+                approvalId
+              ) {
                 useSapStore
                   .getState()
                   .markApprovalSettled(
@@ -1213,7 +1272,7 @@ export function useDiffProvenance({
             }
             return;
           }
-          setMessage(failure.message);
+          setMessage(appendNextAction(failure.message, failure.nextAction));
           setErrorCode(failure.errorCode ?? null);
           if (failure.status === "stale") {
             if (action === "reject") {
@@ -1223,12 +1282,17 @@ export function useDiffProvenance({
             setReportedStale(true);
             setRefreshedFresh(false);
             setStatus("stale");
-          } else if (failure.retryAllowed) {
+          } else if (failure.status === "error") {
             setStatus("error");
+            if (!failure.retryAllowed) {
+              setFatalError(true);
+              clearRenderedProof(workspaceId, identity.token);
+            }
             onDecisionError?.({
               action,
-              message: failure.message,
+              message: appendNextAction(failure.message, failure.nextAction),
               ...(failure.errorCode ? { errorCode: failure.errorCode } : {}),
+              ...(failure.nextAction ? { nextAction: failure.nextAction } : {}),
             });
           } else {
             setStatus("uncertain");
@@ -1387,6 +1451,7 @@ export function useDiffProvenance({
     approvalKind: parsed.approval?.kind,
     busy,
     canApprove: parsed.approval?.canApprove === true,
+    fatalError,
     hasApproval: Boolean(parsed.approval),
     hasIdentity: Boolean(identity),
     missing,

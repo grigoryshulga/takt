@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  SapRpcError,
   confirmOperationTimeoutMs,
   loadDiffSnapshotPayload,
   type SapApiClient,
@@ -34,6 +35,7 @@ import type {
 import { useWorktreeAction } from "./useWorktreeAction";
 import {
   errorText,
+  extractFailedPreflightMessage,
   isPrdProfile,
   isUncertainState,
   localFileName,
@@ -313,6 +315,14 @@ export function WorktreePublishWizard({
           onPublished();
           setProof(null);
           setDiffOpened(false);
+          if (confirmed.state === "failed_preflight") {
+            throw new SapRpcError({
+              message: extractFailedPreflightMessage(confirmed.error),
+              code: "FAILED_PREFLIGHT",
+              httpStatus: 400,
+              deterministicRejection: true,
+            });
+          }
           if (confirmed.state !== "confirmed" && isUncertainState(confirmed.state)) {
             return uncertainOutcomeMessage;
           }

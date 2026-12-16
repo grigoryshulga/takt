@@ -230,6 +230,21 @@ describe("sapAgentBridge (Zero Human Proxying bus)", () => {
 
     expect(resolveSapActionRoute(errorConfirm, "errors_only")).toBe("send");
     expect(resolveSapActionRoute(rejectEvent, "errors_only")).toBe("send");
+
+    const failedPreflightEvent: SapAgentActionEvent = {
+      kind: "batch_confirmed",
+      state: "failed_preflight",
+      proposalId: "p2",
+      title: "Создание задачи",
+      detail: "[OPERATION_UNSUPPORTED] Операция не поддерживается.",
+      environment: "DEV",
+    };
+    expect(resolveSapActionRoute(failedPreflightEvent, "errors_only")).toBe("send");
+    const preflightText = formatSapAgentActionMessage(failedPreflightEvent);
+    expect(preflightText).toContain("[DEV] Ошибка проверки до записи в SAP:");
+    expect(preflightText).toContain("[OPERATION_UNSUPPORTED]");
+    expect(preflightText).not.toContain("Подтверждено в SAP");
+    expect(preflightText).not.toContain("Загрузка остановлена (частично)");
   });
 
   it("deduplicates repeated events within window and allows retry after failure", () => {

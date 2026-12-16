@@ -2,9 +2,10 @@ import {
   asJsonObject,
   formatTarget,
   formatTransportLine,
+  getPlanOutcome,
   isNewTransportSentinel,
   operationName,
-  planOutcomes,
+  parsePlanErrorFields,
   planTransport,
   readDiffDocument,
   targetTone,
@@ -305,6 +306,16 @@ export function isUncertainState(state: string | null | undefined): boolean {
   return state !== null && state !== undefined && uncertainStates.has(state);
 }
 
+export function extractFailedPreflightMessage(error: Plan["error"]): string {
+  const fields = parsePlanErrorFields(error);
+  if (!fields) return "Ошибка проверки до записи в SAP";
+  const primary = fields.message || fields.detail;
+  if (primary && fields.nextAction && !primary.includes(fields.nextAction)) {
+    return `${primary} ${fields.nextAction}`;
+  }
+  return primary || fields.nextAction || "Ошибка проверки до записи в SAP";
+}
+
 export function publishGate(
   proof: ApprovalProof | null,
   diffOpened: boolean,
@@ -328,7 +339,7 @@ export function operationConfirmGate(
   proof: ApprovalProof | null,
 ): { readonly canConfirm: boolean; readonly reason: string } {
   if (plan.state !== "pending") {
-    return { canConfirm: false, reason: planOutcomes[plan.state].label };
+    return { canConfirm: false, reason: getPlanOutcome(plan.state).label };
   }
   if (!proof?.token || !proof.reviewDigest) {
     return {
@@ -943,6 +954,7 @@ const blockerStateLabels: Readonly<Record<string, string>> = {
   unknown: "итог неизвестен",
   submitted: "отправлено",
   partial_stopped: "остановлено частично",
+  failed_preflight: "ошибка проверки",
   pending: "ожидает",
 };
 

@@ -194,7 +194,13 @@ export interface SapOperationProgressEvent {
     | "step_failed"
     | "step_unknown"
     | "settled";
-  readonly state: "submitting" | "confirmed" | "partial_stopped" | "unknown" | "error";
+  readonly state:
+    | "submitting"
+    | "confirmed"
+    | "partial_stopped"
+    | "failed_preflight"
+    | "unknown"
+    | "error";
   readonly stepIndex: number;
   readonly totalSteps: number;
   readonly objectName?: string | undefined;
@@ -1124,6 +1130,8 @@ export interface SapDiffDecisionRequest extends SapDiffActionRequest {
 export interface SapDiffDecisionResult {
   readonly state: string;
   readonly message?: string | undefined;
+  readonly errorCode?: string | undefined;
+  readonly nextAction?: string | undefined;
   readonly failedStepIndex?: number | undefined;
   readonly task?: string | undefined;
   readonly createdTransport?: string | undefined;

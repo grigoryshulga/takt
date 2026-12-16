@@ -30,7 +30,7 @@ import type {
 import {
   batchTransport,
   destructiveImpact,
-  planOutcomes,
+  getPlanOutcome,
   proposalSummary,
   relativeTimeRu,
   splitOperationPayload,
@@ -76,6 +76,7 @@ import {
   errorText,
   extractBlockerRef,
   extractTransportDescriptionChange,
+  extractFailedPreflightMessage,
   formatBlockerBannerMessage,
   formatUncertainFailureMessage,
   isPendingReconcileResult,
@@ -232,6 +233,7 @@ const receiptLabels: Readonly<Record<ApprovalChatStatus, string>> = {
   confirmed: "Подтверждено в SAP",
   rejected: "Отклонено",
   partial_stopped: "Остановлено частично",
+  failed_preflight: "Ошибка проверки",
   transport_bound: "Запрос привязан",
   reconciled: "Сверка завершена",
 };
@@ -239,7 +241,47 @@ const receiptLabels: Readonly<Record<ApprovalChatStatus, string>> = {
 const isRecoveryPlan = (plan: Plan): plan is RecoveryPlan => "routeProven" in plan;
 
 export const isSettledApprovalState = (state: string | undefined): boolean =>
-  state === "confirmed" || state === "dismissed" || state === "rejected";
+  state === "confirmed" ||
+  state === "dismissed" ||
+  state === "rejected" ||
+  state === "failed_preflight";
+
+export { extractFailedPreflightMessage };
+
+export function handleOperationConfirmFailureOutcome(input: {
+  readonly planId: string;
+  readonly resultState: string;
+  readonly resultError: Plan["error"];
+  readonly optimisticallyRemoveApproval: (id: string, state?: string | undefined) => void;
+  readonly addUncertainPlan: (id: string) => void;
+  readonly setReconcileBanner: (banner: ReconcileBannerState | null) => void;
+  readonly setActionError: (error: WorktreeActionErrorState | null) => void;
+  readonly notify?: SapLaneNavigation["notify"] | undefined;
+}): string | undefined {
+  if (isSettledApprovalState(input.resultState)) {
+    input.optimisticallyRemoveApproval(input.planId, input.resultState);
+  }
+  if (input.resultState === "failed_preflight") {
+    const preflightMessage = extractFailedPreflightMessage(input.resultError);
+    input.setActionError({
+      kind: "pre_send",
+      title: "Ошибка проверки до записи в SAP",
+      message: preflightMessage,
+    });
+    input.notify?.({
+      title: "Ошибка проверки до записи в SAP",
+      body: preflightMessage,
+      tone: "error",
+    });
+    return undefined;
+  }
+  if (input.resultState === "unknown" || input.resultState === "submitted") {
+    input.addUncertainPlan(input.planId);
+    input.setReconcileBanner({ message: uncertainOutcomeMessage });
+    return uncertainOutcomeMessage;
+  }
+  return `Состояние: ${input.resultState}.`;
+}
 
 const unresolved = (plan: Plan): boolean =>
   plan.state === "pending" ||
@@ -1083,9 +1125,6 @@ export function WorktreeApprovalsTab({
         }
         if (!isCurrent()) return;
         clearEvidence(plan.id);
-        if (isSettledApprovalState(result.state)) {
-          optimisticallyRemoveApproval(plan.id, result.state);
-        }
         const postRefresh = planPostConfirmRefreshes({
           state: result.state,
           createdTransport: result.createdTransport,
@@ -1094,6 +1133,9 @@ export function WorktreeApprovalsTab({
           void data.refreshTransports();
         }
         if (result.state === "confirmed" || result.state === "partial_stopped") {
+          if (isSettledApprovalState(result.state)) {
+            optimisticallyRemoveApproval(plan.id, result.state);
+          }
           const isPartial = result.state === "partial_stopped";
           const summary = proposalSummary(plan);
           const createdTransport =
@@ -1157,12 +1199,16 @@ export function WorktreeApprovalsTab({
             ? `Загрузка остановлена перед ошибкой. Запрос ${createdTransport} уже создан. Повторите с упавшего шага.`
             : "Загрузка остановлена перед ошибкой. Повторите с упавшего шага.";
         }
-        if (result.state === "unknown" || result.state === "submitted") {
-          setUncertainPlans((current) => new Set([...current, plan.id]));
-          setReconcileBanner({ message: uncertainOutcomeMessage });
-          return uncertainOutcomeMessage;
-        }
-        return `Состояние: ${result.state}.`;
+        return handleOperationConfirmFailureOutcome({
+          planId: plan.id,
+          resultState: result.state,
+          resultError: result.error,
+          optimisticallyRemoveApproval,
+          addUncertainPlan: (id) => setUncertainPlans((current) => new Set([...current, id])),
+          setReconcileBanner,
+          setActionError,
+          notify: nav.notify,
+        });
       },
       {
         submitting: true,
@@ -2500,7 +2546,7 @@ export function WorktreeApprovalsTab({
                       )}
                     </>
                   ) : plan.state === "unknown" || uncertainPlans.has(plan.id) ? null : (
-                    <SapBadgeState label={planOutcomes[plan.state].label} />
+                    <SapBadgeState label={getPlanOutcome(plan.state).label} />
                   )
                 }
                 age={age}

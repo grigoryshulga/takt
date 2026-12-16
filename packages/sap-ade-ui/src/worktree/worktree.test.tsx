@@ -48,6 +48,8 @@ import {
   TransportDescriptionPreviewBlock,
   WorktreeApprovalsTab,
   applyWorktreeActionFailure,
+  extractFailedPreflightMessage,
+  handleOperationConfirmFailureOutcome,
   isSettledApprovalState,
   openWorkspaceApprovalDiff,
   resolveWorktreeActionErrorPlacement,
@@ -3011,9 +3013,11 @@ describe("Publication tab live badge, optimistic settlement helpers, and Russian
     expect(isSettledApprovalState("confirmed")).toBe(true);
     expect(isSettledApprovalState("dismissed")).toBe(true);
     expect(isSettledApprovalState("rejected")).toBe(true);
+    expect(isSettledApprovalState("failed_preflight")).toBe(true);
     expect(isSettledApprovalState("partial_stopped")).toBe(false);
     expect(isSettledApprovalState("unknown")).toBe(false);
     expect(isSettledApprovalState("pending")).toBe(false);
+    expect(isUncertainState("failed_preflight")).toBe(false);
 
     const html = renderToStaticMarkup(
       <WorktreeApprovalsTab
@@ -4991,5 +4995,126 @@ describe("Issue #74: pre-send errors, stale ETag reset, and AgentReviewCard inli
       cardError: null,
       topError: general,
     });
+  });
+});
+
+describe("failed_preflight handling in WorktreeApprovalsTab, helpers, and cards (#76)", () => {
+  it("extracts failed_preflight error message and nextAction cleanly without partial_stopped hints", () => {
+    const formatted = extractFailedPreflightMessage({
+      code: "OPERATION_UNSUPPORTED",
+      message: "Создание задачи не поддерживается.",
+      detail: "Нет подходящей операции на шлюзе.",
+      nextAction: "Создайте задачу вручную в SE09.",
+    });
+    expect(formatted).toContain("Создание задачи не поддерживается.");
+    expect(formatted).toContain("Создайте задачу вручную в SE09.");
+    expect(formatted).not.toContain("Повторите с упавшего шага");
+
+    expect(extractFailedPreflightMessage("Сырой текст ошибки")).toBe("Сырой текст ошибки");
+    expect(extractFailedPreflightMessage({ detail: "Детали ошибки проверки" })).toBe(
+      "Детали ошибки проверки",
+    );
+    expect(extractFailedPreflightMessage(undefined)).toBe("Ошибка проверки до записи в SAP");
+  });
+
+  it("renders failed_preflight and unknown future states safely in MrApprovalCard, BatchApprovalCard, and operationConfirmGate", () => {
+    const failedPlan: Plan = {
+      id: "plan-fp-1",
+      name: "sap_create_transport_task",
+      state: "failed_preflight",
+      preview: {},
+    };
+    const futurePlan = {
+      id: "plan-future-1",
+      name: "sap_write_source",
+      state: "future_state" as Plan["state"],
+      preview: {},
+    } satisfies Plan;
+
+    expect(operationConfirmGate(failedPlan, null)).toEqual({
+      canConfirm: false,
+      reason: "Ошибка проверки",
+    });
+    expect(operationConfirmGate(futurePlan, null)).toEqual({
+      canConfirm: false,
+      reason: "future_state",
+    });
+
+    const mrHtml = renderToStaticMarkup(
+      <div>
+        <MrApprovalCard
+          planName="sap_create_transport_task"
+          state="failed_preflight"
+          title="Задача"
+        />
+        <MrApprovalCard
+          planName="sap_write_source"
+          state={"future_state" as Plan["state"]}
+          title="Будущее состояние"
+        />
+      </div>,
+    );
+    expect(mrHtml).toContain("Ошибка проверки");
+    expect(mrHtml).toContain('data-tone="danger"');
+    expect(mrHtml).toContain("future_state");
+
+    const batchHtml = renderToStaticMarkup(
+      <BatchApprovalCard
+        busy={false}
+        checked={false}
+        inspection={null}
+        onCheckedChange={() => {}}
+        onCloseBatch={() => {}}
+        onConfirm={() => {}}
+        onDiff={() => {}}
+        onInspect={() => {}}
+        onPrepareRemaining={() => {}}
+        onResolve={() => {}}
+        onStartReject={() => {}}
+        plan={{ ...failedPlan, kind: "batch", steps: [] }}
+        profile={devProfile}
+        proof={null}
+      />,
+    );
+    expect(batchHtml).toContain("Ошибка проверки");
+    expect(batchHtml).toContain('data-tone="danger"');
+    expect(batchHtml).not.toContain("Preflight пройден");
+  });
+
+  it("handles confirm failed_preflight outcome without uncertainPlans, reconcileBanner, or partial_stopped copy", () => {
+    const removed: Array<{ id: string; state?: string | undefined }> = [];
+    const uncertain: string[] = [];
+    const banners: Array<unknown> = [];
+    const actionErrors: Array<WorktreeActionErrorState | null> = [];
+    const notifications: Array<unknown> = [];
+
+    const notice = handleOperationConfirmFailureOutcome({
+      planId: "plan-fp-confirm",
+      resultState: "failed_preflight",
+      resultError: {
+        code: "OPERATION_UNSUPPORTED",
+        message: "Создание задачи не поддерживается.",
+        nextAction: "Создайте задачу вручную в SE09.",
+      },
+      optimisticallyRemoveApproval: (id, state) => removed.push({ id, state }),
+      addUncertainPlan: (id) => uncertain.push(id),
+      setReconcileBanner: (banner) => banners.push(banner),
+      setActionError: (err) => actionErrors.push(err),
+      notify: (n) => notifications.push(n),
+    });
+
+    expect(notice).toBeUndefined();
+    expect(removed).toEqual([{ id: "plan-fp-confirm", state: "failed_preflight" }]);
+    expect(uncertain).toEqual([]);
+    expect(banners).toEqual([]);
+    expect(actionErrors).toEqual([
+      {
+        kind: "pre_send",
+        title: "Ошибка проверки до записи в SAP",
+        message: "Создание задачи не поддерживается. Создайте задачу вручную в SE09.",
+      },
+    ]);
+    expect(actionErrors[0]?.message).not.toContain("Повторите с упавшего шага");
+    expect(notifications).toHaveLength(1);
   });
 });

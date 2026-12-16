@@ -48,6 +48,7 @@ export type ApprovalChatStatus =
   | "confirmed"
   | "rejected"
   | "partial_stopped"
+  | "failed_preflight"
   | "transport_bound"
   | "reconciled";
 
@@ -67,6 +68,7 @@ const statusPrefix: Readonly<Record<ApprovalChatStatus, string>> = {
   confirmed: "Подтверждено в SAP",
   rejected: "Отклонено без записи в SAP",
   partial_stopped: "Загрузка остановлена (частично)",
+  failed_preflight: "Ошибка проверки до записи в SAP",
   transport_bound: "Запрос привязан к worktree",
   reconciled: "Сверка с SAP и CTS завершена",
 };

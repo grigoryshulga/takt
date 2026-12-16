@@ -462,6 +462,7 @@ function parseServerEvent(frame: SapAdeWsServerFrame): SapServerEvent | null {
         (state !== "submitting" &&
           state !== "confirmed" &&
           state !== "partial_stopped" &&
+          state !== "failed_preflight" &&
           state !== "unknown" &&
           state !== "error") ||
         stepIndex === undefined ||

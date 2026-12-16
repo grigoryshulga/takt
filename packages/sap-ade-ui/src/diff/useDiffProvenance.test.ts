@@ -5,6 +5,8 @@ import { SapRpcError } from "../core/sapApiClient";
 import {
   applyMethodReconcileResult,
   buildDiffDecisionActionEvent,
+  buildDiffDecisionErrorActionEvent,
+  buildDiffDecisionOutcomeChatEvent,
   resolveDiffPlanStoreStatus,
 } from "./SapDiffPane";
 import { formatSapAgentActionMessage } from "../core/sapAgentBridge";
@@ -978,5 +980,125 @@ describe("resolveDiffPlanStoreStatus (P1.6b — zero sap.operations.list storm)"
         "plan-1",
       ),
     ).toEqual({ kind: "unknown" });
+  });
+});
+
+describe("failed_preflight and fatal pre-mutation handling in Diff provenance (#76)", () => {
+  it("classifies failed_preflight as decided/settled/danger without auto-closing Diff and forwards errorCode/nextAction without duplication", () => {
+    expect(shouldAutoCloseDiffAfterDecision("failed_preflight")).toBe(false);
+
+    const transition = classifyDecisionState(
+      "failed_preflight",
+      "approve",
+      "Создание задачи не поддерживается.",
+      "Создайте задачу вручную в SE09.",
+    );
+    expect(transition).toEqual({
+      status: "decided",
+      settled: true,
+      tone: "danger",
+      message: "Создание задачи не поддерживается. Создайте задачу вручную в SE09.",
+    });
+
+    // Does not duplicate nextAction when already included in message.
+    const outcome = buildDiffDecisionOutcomeInfo(
+      "approve",
+      {
+        state: "failed_preflight",
+        message: "Создание задачи не поддерживается.",
+        errorCode: "OPERATION_UNSUPPORTED",
+        nextAction: "Создайте задачу вручную в SE09.",
+      },
+      transition.message,
+    );
+    expect(outcome).toEqual({
+      action: "approve",
+      state: "failed_preflight",
+      message: "Создание задачи не поддерживается. Создайте задачу вручную в SE09.",
+      errorCode: "OPERATION_UNSUPPORTED",
+      nextAction: "Создайте задачу вручную в SE09.",
+    });
+    expect(outcome.message.match(/Создайте задачу вручную в SE09\./g)).toHaveLength(1);
+  });
+
+  it("disables retry for fatal pre-mutation error codes in classifyDecisionError", () => {
+    const fatal = classifyDecisionError(
+      new SapRpcError({
+        deterministicRejection: true,
+        code: "OPERATION_UNSUPPORTED",
+        httpStatus: 400,
+        message: "Операция не поддерживается.",
+        details: { nextAction: "Создайте задачу вручную в SE09." },
+      }),
+    );
+    expect(fatal).toEqual({
+      status: "error",
+      retryAllowed: false,
+      errorCode: "OPERATION_UNSUPPORTED",
+      message: "Операция не поддерживается.",
+      nextAction: "Создайте задачу вручную в SE09.",
+    });
+  });
+
+  it("dispatches failed_preflight detail (not activationErrors or confirmed) from SapDiffPane decision handlers", () => {
+    const approval = {
+      id: "plan-fp-diff",
+      kind: "operation" as const,
+      environmentTone: "dev" as const,
+      systemLabel: "DEV",
+      transport: "DEVK900100",
+      canApprove: true,
+    };
+
+    const errorEvent = buildDiffDecisionErrorActionEvent({
+      approval,
+      title: "Создание задачи",
+      target: { type: "OPERATION", name: "sap_create_transport_task" },
+      environment: "DEV",
+      fallbackDisplayRef: "OP#1",
+      errorCode: "OPERATION_UNSUPPORTED",
+      message: "Создание задачи не поддерживается.",
+      nextAction: "Создайте задачу вручную в SE09.",
+    });
+    expect(errorEvent.kind).toBe("batch_confirmed");
+    if (errorEvent.kind === "batch_confirmed") {
+      expect(errorEvent.state).toBe("failed_preflight");
+      expect(errorEvent.activationErrors).toBeUndefined();
+      expect(errorEvent.syntaxErrors).toBeUndefined();
+      expect(errorEvent.detail).toBe(
+        "[OPERATION_UNSUPPORTED] Создание задачи не поддерживается. Создайте задачу вручную в SE09.",
+      );
+    }
+    const errorChat = formatSapAgentActionMessage(errorEvent);
+    expect(errorChat).toContain("Ошибка проверки до записи в SAP");
+    expect(errorChat).toContain("[OPERATION_UNSUPPORTED]");
+    expect(errorChat).not.toContain("Активация:");
+    expect(errorChat).not.toContain("Загрузка остановлена (частично)");
+
+    const outcomeEvent = buildDiffDecisionOutcomeChatEvent({
+      action: "approve",
+      state: "failed_preflight",
+      outcomeMessage: "Создание задачи не поддерживается. Создайте задачу вручную в SE09.",
+      errorCode: "OPERATION_UNSUPPORTED",
+      nextAction: "Создайте задачу вручную в SE09.",
+      approval,
+      title: "Создание задачи",
+      target: { type: "OPERATION", name: "sap_create_transport_task" },
+      environment: "DEV",
+      fallbackDisplayRef: "OP#1",
+    });
+    expect(outcomeEvent.kind).toBe("batch_confirmed");
+    if (outcomeEvent.kind === "batch_confirmed") {
+      expect(outcomeEvent.state).toBe("failed_preflight");
+      expect(outcomeEvent.activationErrors).toBeUndefined();
+      expect(outcomeEvent.detail).toBe(
+        "[OPERATION_UNSUPPORTED] Создание задачи не поддерживается. Создайте задачу вручную в SE09.",
+      );
+    }
+    const outcomeChat = formatSapAgentActionMessage(outcomeEvent);
+    expect(outcomeChat).toContain("Ошибка проверки до записи в SAP");
+    expect(outcomeChat).not.toContain("Подтверждено в SAP");
+    expect(outcomeChat).not.toContain("Активация:");
+    expect(outcomeChat).not.toContain("Загрузка остановлена (частично)");
   });
 });

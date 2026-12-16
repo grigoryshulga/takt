@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { DiffStats, PlanState, TargetProfile } from "../core/models";
-import { operationName, planOutcomes } from "../core/models";
+import { getPlanOutcome, operationName } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import {
@@ -23,7 +23,7 @@ const stateVariant = {
 type BadgeVariant = (typeof stateVariant)[keyof typeof stateVariant];
 
 const toneOf = (state: PlanState): "default" | "danger" | "warning" => {
-  const tone = planOutcomes[state].tone;
+  const tone = getPlanOutcome(state).tone;
   if (tone === "danger") return "danger";
   if (tone === "warning") return "warning";
   return "default";
@@ -99,7 +99,7 @@ export function MrApprovalCard({
 }: MrApprovalCardProps) {
   const showStateBadge = Boolean(state && state !== "pending");
   const variant: BadgeVariant | undefined = state
-    ? stateVariant[planOutcomes[state].tone]
+    ? stateVariant[getPlanOutcome(state).tone]
     : undefined;
   const cardTone: "default" | "danger" | "warning" = danger
     ? "danger"
@@ -146,7 +146,7 @@ export function MrApprovalCard({
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {showStateBadge && state ? (
             <SapBadge className="shrink-0" size="sm" variant={variant}>
-              {planOutcomes[state].label}
+              {getPlanOutcome(state).label}
             </SapBadge>
           ) : null}
           <span className="min-w-0 truncate font-semibold text-foreground text-xs leading-snug">

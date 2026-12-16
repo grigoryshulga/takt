@@ -19,6 +19,8 @@ import { useAsyncAction } from "../core/ui/useAsyncAction";
 import {
   formatCheckDisplayName,
   formatSapPrEnv,
+  hasFatalUnsupportedPrError,
+  resolvePrAttentionReason,
   resolvePrTransportCode,
   summarizePrChecks,
 } from "./sapPrFormatting";
@@ -306,12 +308,8 @@ export function SapPrMergeStatusBanner({
       </div>,
     );
   } else if (pr.state === "needs_attention") {
-    const reason =
-      reconcileReport?.conflictReason ||
-      reconcileReport?.summary ||
-      mergeJob?.errorMessage ||
-      activeJob?.errorMessage ||
-      "обнаружено расхождение при публикации";
+    const fatalUnsupported = hasFatalUnsupportedPrError(pr, activeJob);
+    const reason = resolvePrAttentionReason(pr, activeJob);
     const preferAgentFix = isActivationOrCompileError(
       reason,
       mergeJob?.errorCode ?? activeJob?.errorCode,
@@ -397,7 +395,7 @@ export function SapPrMergeStatusBanner({
             </SapButton>
           ) : null}
 
-          {onResumeMerge && remainingCount > 0 ? (
+          {!fatalUnsupported && onResumeMerge && remainingCount > 0 ? (
             <SapButton
               actionStatus={resumeAction.status}
               onClick={() => void resumeAction.run()}

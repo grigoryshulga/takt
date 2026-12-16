@@ -22,6 +22,7 @@ import {
   formatEnvLabel,
   formatSapLandscapeError,
   isAgentTerminalProposal,
+  isFatalPreMutationCode,
   normalizeDiffEnvironmentTone,
   normalizeInspectorDocument,
   normalizeUnitObjectType,
@@ -227,7 +228,12 @@ export function buildDiffDecisionActionEvent(input: {
   }
   return {
     kind: "batch_confirmed",
-    state: status === "partial_stopped" ? "partial_stopped" : "confirmed",
+    state:
+      status === "partial_stopped"
+        ? "partial_stopped"
+        : status === "failed_preflight"
+          ? "failed_preflight"
+          : "confirmed",
     proposalId: approval?.id,
     ...(displayRef ? { displayRef } : {}),
     title,
@@ -241,6 +247,105 @@ export function buildDiffDecisionActionEvent(input: {
     environment,
     ...(input.explicit ? { explicit: true } : {}),
   };
+}
+
+function formatDecisionErrorDetail(
+  errorCode: string | undefined,
+  message: string | undefined,
+  nextAction: string | undefined,
+): string | undefined {
+  const code = errorCode?.trim().toUpperCase() || "";
+  const baseMessage = message?.trim() || "";
+  const trimmedNextAction = nextAction?.trim() || "";
+  const withNext =
+    trimmedNextAction && !baseMessage.toLowerCase().includes(trimmedNextAction.toLowerCase())
+      ? [baseMessage, trimmedNextAction].filter(Boolean).join(" ")
+      : baseMessage;
+  if (code && withNext) {
+    return withNext.includes(`[${code}]`) ? withNext : `[${code}] ${withNext}`;
+  }
+  if (code) return `[${code}]`;
+  return withNext || undefined;
+}
+
+export function buildDiffDecisionErrorActionEvent(input: {
+  readonly approval: DiffApproval | null | undefined;
+  readonly title: string;
+  readonly target: { readonly type: string; readonly name: string } | null;
+  readonly environment: SapLandscapeEnv | undefined;
+  readonly fallbackDisplayRef?: string | undefined;
+  readonly errorCode?: string | undefined;
+  readonly message: string;
+  readonly nextAction?: string | undefined;
+}): SapAgentActionEvent {
+  const detailLine =
+    formatDecisionErrorDetail(input.errorCode, input.message, input.nextAction) ?? input.message;
+  if (isFatalPreMutationCode(input.errorCode)) {
+    return buildDiffDecisionActionEvent({
+      status: "failed_preflight",
+      approval: input.approval,
+      title: input.title,
+      target: input.target,
+      environment: input.environment,
+      fallbackDisplayRef: input.fallbackDisplayRef,
+      detail: detailLine,
+    });
+  }
+  const isSyntax = input.errorCode?.includes("SYNTAX") || /синтаксис|syntax/i.test(input.message);
+  return buildDiffDecisionActionEvent({
+    status: "partial_stopped",
+    approval: input.approval,
+    title: input.title,
+    target: input.target,
+    environment: input.environment,
+    fallbackDisplayRef: input.fallbackDisplayRef,
+    ...(isSyntax ? { syntaxErrors: [detailLine] } : { activationErrors: [detailLine] }),
+  });
+}
+
+export function buildDiffDecisionOutcomeChatEvent(input: {
+  readonly action: "approve" | "reject";
+  readonly state: string;
+  readonly outcomeMessage: string;
+  readonly errorCode?: string | undefined;
+  readonly nextAction?: string | undefined;
+  readonly createdTransport?: string | undefined;
+  readonly transport?: string | undefined;
+  readonly displayRef?: string | undefined;
+  readonly attachedComments?: readonly SapDiffCommentDraft[] | undefined;
+  readonly approval: DiffApproval | null | undefined;
+  readonly title: string;
+  readonly target: { readonly type: string; readonly name: string } | null;
+  readonly environment: SapLandscapeEnv | undefined;
+  readonly fallbackDisplayRef?: string | undefined;
+}): SapAgentActionEvent {
+  const chatStatus: ApprovalChatStatus =
+    input.state === "failed_preflight"
+      ? "failed_preflight"
+      : input.state === "partial_stopped"
+        ? "partial_stopped"
+        : input.action === "reject" || input.state === "dismissed" || input.state === "rejected"
+          ? "rejected"
+          : "confirmed";
+  const detail =
+    chatStatus === "failed_preflight"
+      ? formatDecisionErrorDetail(input.errorCode, input.outcomeMessage, input.nextAction)
+      : chatStatus === "partial_stopped"
+        ? input.outcomeMessage
+        : undefined;
+  return buildDiffDecisionActionEvent({
+    status: chatStatus,
+    approval: input.approval,
+    title: input.title,
+    target: input.target,
+    environment: input.environment,
+    fallbackDisplayRef: input.fallbackDisplayRef,
+    detail,
+    attachedComments: input.attachedComments,
+    createdTransport: input.createdTransport,
+    transport: input.transport,
+    displayRef: input.displayRef,
+  });
 }
 
 export type DiffPlanStoreStatus =
@@ -643,16 +748,20 @@ function DiffWorkspace({
     nav,
     onApprovalMissing: handleApprovalMissing,
     onDecisionSettled: handleDecisionSettled,
-    onDecisionError: ({ action, message: errorMessage, errorCode }) => {
+    onDecisionError: ({ action, message: errorMessage, errorCode, nextAction }) => {
       if (action !== "approve") return;
-      const detailLine = errorCode ? `[${errorCode}] ${errorMessage}` : errorMessage;
-      const isSyntax = errorCode?.includes("SYNTAX") || /синтаксис|syntax/i.test(errorMessage);
       void dispatchSapAgentActionViaNav(
         nav,
-        buildDecisionActionEvent(
-          "partial_stopped",
-          isSyntax ? { syntaxErrors: [detailLine] } : { activationErrors: [detailLine] },
-        ),
+        buildDiffDecisionErrorActionEvent({
+          approval: parsed.approval,
+          title,
+          target: primaryTarget,
+          environment: diffEnvironment,
+          fallbackDisplayRef: effectiveDisplayRef,
+          errorCode,
+          message: errorMessage,
+          nextAction,
+        }),
         useSapStore.getState().agentDeliveryMode,
       );
     },
@@ -660,24 +769,29 @@ function DiffWorkspace({
       action,
       state,
       message: outcomeMessage,
+      errorCode,
+      nextAction,
       createdTransport,
       transport,
       displayRef,
     }) => {
-      const chatStatus: ApprovalChatStatus =
-        state === "partial_stopped"
-          ? "partial_stopped"
-          : action === "reject" || state === "dismissed" || state === "rejected"
-            ? "rejected"
-            : "confirmed";
-      const attachedComments =
-        chatStatus === "rejected" && comments.length > 0 ? comments : undefined;
-      const event = buildDecisionActionEvent(chatStatus, {
-        detail: chatStatus === "partial_stopped" ? outcomeMessage : undefined,
-        attachedComments,
+      const isRejected = action === "reject" || state === "dismissed" || state === "rejected";
+      const attachedComments = isRejected && comments.length > 0 ? comments : undefined;
+      const event = buildDiffDecisionOutcomeChatEvent({
+        action,
+        state,
+        outcomeMessage,
+        errorCode,
+        nextAction,
         createdTransport,
         transport,
         displayRef,
+        attachedComments,
+        approval: parsed.approval,
+        title,
+        target: primaryTarget,
+        environment: diffEnvironment,
+        fallbackDisplayRef: effectiveDisplayRef,
       });
       if (attachedComments) {
         setComments([]);
@@ -860,6 +974,9 @@ function DiffWorkspace({
       return;
     }
     if (storePlanStatus.kind === "settled") {
+      if (sliceSettledApprovalStates?.[operationApprovalId] === "failed_preflight") {
+        return;
+      }
       if (wasKnown || previousPending !== undefined) {
         markMissingRef.current(missingApprovalDiffMessage);
       }
@@ -1299,15 +1416,20 @@ function DiffWorkspace({
 
   const handleNotifyAgent = () => {
     const status: ApprovalChatStatus =
-      provenance.outcome?.tone === "warning"
-        ? "partial_stopped"
-        : provenance.decisionAction === "reject"
-          ? "rejected"
-          : "confirmed";
+      provenance.outcome?.tone === "danger" && provenance.decisionAction !== "reject"
+        ? "failed_preflight"
+        : provenance.outcome?.tone === "warning"
+          ? "partial_stopped"
+          : provenance.decisionAction === "reject"
+            ? "rejected"
+            : "confirmed";
     void dispatchSapAgentActionViaNav(
       nav,
       buildDecisionActionEvent(status, {
         explicit: true,
+        ...(status === "failed_preflight" && provenance.outcome?.message
+          ? { detail: provenance.outcome.message }
+          : {}),
         createdTransport:
           provenance.outcome?.createdTransport ?? effectiveLivePlan?.createdTransport ?? undefined,
         transport: provenance.outcome?.transport,
