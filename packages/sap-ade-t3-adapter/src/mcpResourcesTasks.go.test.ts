@@ -444,7 +444,27 @@ describe("Real Go sidecar MCP 2025-11-25 resources/* and tasks/* routing", () =>
                 "sap-worktree",
                 "SKILL.md",
               );
+              const materializedAbapSkillPath = NodePath.join(
+                worktreeRoot,
+                ".agents",
+                "skills",
+                "abap-coding",
+                "SKILL.md",
+              );
               expect(NodeFS.existsSync(materializedSkillPath)).toBe(true);
+              expect(NodeFS.existsSync(materializedAbapSkillPath)).toBe(true);
+              expect(
+                NodeFS.existsSync(
+                  NodePath.join(
+                    worktreeRoot,
+                    ".agents",
+                    "skills",
+                    "abap-coding",
+                    "references",
+                    "naming.md",
+                  ),
+                ),
+              ).toBe(true);
 
               const postMcp = async (
                 payload: Record<string, unknown>,

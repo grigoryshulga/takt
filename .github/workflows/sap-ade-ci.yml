@@ -68,6 +68,9 @@ jobs:
       - name: Desktop packaging
         run: node scripts/sap-ade/verify-desktop-packaging.mjs --json
 
+      - name: Managed skills sync check
+        run: node packages/sap-ade-t3-adapter/scripts/sync-skills.mjs --check
+
       - name: SAP ADE script tests
         run: mkdir -p /var/tmp/sap-testtmp && TMPDIR=/var/tmp/sap-testtmp node --test scripts/sap-ade/*.test.mjs
 

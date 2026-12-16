@@ -1324,11 +1324,14 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
         branch: "feat/sap",
       },
     });
-    // Unbound context must not materialize SKILL.md prematurely.
+    // Unbound context must not materialize managed skills prematurely.
     expect(
       NodeFS.existsSync(
         NodePath.join(worktreeDir, ".agents", "skills", "sap-worktree", "SKILL.md"),
       ),
+    ).toBe(false);
+    expect(
+      NodeFS.existsSync(NodePath.join(worktreeDir, ".agents", "skills", "abap-coding", "SKILL.md")),
     ).toBe(false);
 
     // 2. sap.attachmentOptions accepts raw path or canonical ID once focus matches.
@@ -1370,13 +1373,28 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
         transports: [],
       },
     });
+    const abapSkillPath = NodePath.join(
+      worktreeDir,
+      ".agents",
+      "skills",
+      "abap-coding",
+      "SKILL.md",
+    );
     expect(
       NodeFS.existsSync(
         NodePath.join(worktreeDir, ".agents", "skills", "sap-worktree", "SKILL.md"),
       ),
     ).toBe(true);
+    expect(NodeFS.existsSync(abapSkillPath)).toBe(true);
+    expect(
+      NodeFS.existsSync(
+        NodePath.join(worktreeDir, ".agents", "skills", "abap-coding", "references", "naming.md"),
+      ),
+    ).toBe(true);
 
-    // 4. Subsequent sap.context with exact web payload returns bound context and linked Jira issues.
+    // 4. Subsequent sap.context with exact web payload returns bound context, linked Jira issues,
+    //    and heals missing managed skills on already-bound worktrees.
+    NodeFS.unlinkSync(abapSkillPath);
     const boundRes = await built.handler(
       rpcRequest("sap.context", {
         params: { workspaceRoot: worktreeDir, threadId: "thread-wt" },
@@ -1389,6 +1407,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
       }),
     );
     expect(boundRes.status).toBe(200);
+    expect(NodeFS.existsSync(abapSkillPath)).toBe(true);
     expect(await boundRes.json()).toMatchObject({
       ok: true,
       data: {
@@ -1692,9 +1711,19 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
       profileId: "prof-go-dev",
     });
     const skillPath = NodePath.join(canonicalAuto, ".agents", "skills", "sap-worktree", "SKILL.md");
+    const abapAutoSkillPath = NodePath.join(
+      canonicalAuto,
+      ".agents",
+      "skills",
+      "abap-coding",
+      "SKILL.md",
+    );
     await expect.poll(() => NodeFS.existsSync(skillPath), { timeout: 3000 }).toBe(true);
+    await expect.poll(() => NodeFS.existsSync(abapAutoSkillPath), { timeout: 3000 }).toBe(true);
 
-    // 2. Repeated workspace.changed on already-bound worktree -> inspects sap.context and skips sap.attach.
+    // 2. Repeated workspace.changed on already-bound worktree -> inspects sap.context, skips sap.attach,
+    //    and migrates/restores missing abap-coding managed skill.
+    NodeFS.unlinkSync(abapAutoSkillPath);
     const contextCountBeforeRepeat = (await readGoState()).receivedRpcMethods.filter(
       (method) => method === "sap.context",
     ).length;
@@ -1712,6 +1741,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
         { timeout: 3000 },
       )
       .toBeGreaterThan(contextCountBeforeRepeat);
+    await expect.poll(() => NodeFS.existsSync(abapAutoSkillPath), { timeout: 3000 }).toBe(true);
     expect((await readGoState()).attachCalls).toHaveLength(1);
 
     // 3. Manual detach via sap.settingsDetach -> subsequent workspace.changed must NOT re-attach.

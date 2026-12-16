@@ -2,45 +2,160 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import { validateAbapCodingBundleObject } from "../../../scripts/sap-ade/skillsBundle.mjs";
+
 const packageRoot = NodePath.resolve(
   NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
   "..",
 );
-const skillSourcePath = NodePath.join(packageRoot, "skills", "sap-worktree", "SKILL.md");
-const generatedPath = NodePath.join(packageRoot, "src", "sapWorktreeSkill.generated.ts");
+const repoRoot = NodePath.resolve(packageRoot, "..", "..");
+
+const sapWorktreeSourcePath = NodePath.join(packageRoot, "skills", "sap-worktree", "SKILL.md");
+const sapWorktreeGeneratedPath = NodePath.join(packageRoot, "src", "sapWorktreeSkill.generated.ts");
+
+const abapCodingBundlePath = NodePath.join(
+  repoRoot,
+  "packages",
+  "sap-ade-core",
+  "skills",
+  "abap-coding.bundle.json",
+);
+const abapCodingGeneratedPath = NodePath.join(packageRoot, "src", "abapCodingSkill.generated.ts");
 
 const MARKER_PATTERN = /^<!-- sap-ade-managed-skill:[^\r\n]+-->$/m;
+const FRONTMATTER_PATTERN = /^---\n[\s\S]*?\n---(?:\n|$)/;
 
-const rawMarkdown = NodeFS.readFileSync(skillSourcePath, "utf8").replace(/\r\n/g, "\n");
-const markerMatch = MARKER_PATTERN.exec(rawMarkdown);
-if (!markerMatch) {
-  throw new Error(
-    `Missing managed skill marker (<!-- sap-ade-managed-skill: ... -->) in ${skillSourcePath}.`,
-  );
-}
-const marker = markerMatch[0];
+const insertManagedMarker = (markdown, marker) => {
+  const normalized = markdown.replace(/\r\n/g, "\n");
+  const frontmatterMatch = FRONTMATTER_PATTERN.exec(normalized);
+  if (frontmatterMatch) {
+    const header = frontmatterMatch[0].endsWith("\n")
+      ? frontmatterMatch[0]
+      : `${frontmatterMatch[0]}\n`;
+    const body = normalized.slice(frontmatterMatch[0].length).replace(/^\n+/, "");
+    return body.length > 0 ? `${header}\n${marker}\n\n${body}` : `${header}\n${marker}\n`;
+  }
+  const body = normalized.replace(/^\n+/, "");
+  return body.length > 0 ? `${marker}\n\n${body}` : `${marker}\n`;
+};
 
-const rendered = [
-  "// Generated from skills/sap-worktree/SKILL.md by scripts/sync-skills.mjs. Do not edit by hand.",
-  `export const SAP_WORKTREE_SKILL_MARKER = ${JSON.stringify(marker)};`,
-  "",
-  "export const SAP_WORKTREE_SKILL_CONTENT =",
-  `  ${JSON.stringify(rawMarkdown)};`,
-  "",
-].join("\n");
+const renderSapWorktreeSkill = () => {
+  const rawMarkdown = NodeFS.readFileSync(sapWorktreeSourcePath, "utf8").replace(/\r\n/g, "\n");
+  const markerMatch = MARKER_PATTERN.exec(rawMarkdown);
+  if (!markerMatch) {
+    throw new Error(
+      `Missing managed skill marker (<!-- sap-ade-managed-skill: ... -->) in ${sapWorktreeSourcePath}.`,
+    );
+  }
+  const marker = markerMatch[0];
+  const rendered = [
+    "// Generated from skills/sap-worktree/SKILL.md by scripts/sync-skills.mjs. Do not edit by hand.",
+    `export const SAP_WORKTREE_SKILL_MARKER = ${JSON.stringify(marker)};`,
+    "",
+    "export const SAP_WORKTREE_SKILL_CONTENT =",
+    `  ${JSON.stringify(rawMarkdown)};`,
+    "",
+  ].join("\n");
+  return { marker, rendered };
+};
+
+const formatTsStringLiteral = (value) => {
+  const doubleCount = (value.match(/"/g) ?? []).length;
+  const singleCount = (value.match(/'/g) ?? []).length;
+  const json = JSON.stringify(value);
+  if (doubleCount <= singleCount) {
+    return json;
+  }
+  const inner = json.slice(1, -1).replace(/\\(.)|'/g, (match, escaped) => {
+    if (match === "'") return "\\'";
+    if (escaped === '"') return '"';
+    return match;
+  });
+  return `'${inner}'`;
+};
+
+const renderAbapCodingSkill = () => {
+  if (!NodeFS.existsSync(abapCodingBundlePath)) {
+    throw new Error(
+      `Missing abap-coding bundle at ${abapCodingBundlePath}. Run: node scripts/sap-ade/sync-core.mjs --skills-only`,
+    );
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(NodeFS.readFileSync(abapCodingBundlePath, "utf8"));
+  } catch (error) {
+    throw new Error(
+      `Invalid JSON in ${abapCodingBundlePath}: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+  const bundle = validateAbapCodingBundleObject(parsed);
+
+  const fileLines = bundle.files.map((file) => {
+    const marker = `<!-- sap-ade-managed-skill: abap-coding sha256=${file.sha256.slice(0, 12)} -->`;
+    const contentWithMarker = insertManagedMarker(file.content, marker);
+    return `  ${JSON.stringify(file.path)}:\n    ${formatTsStringLiteral(contentWithMarker)},`;
+  });
+
+  const rendered = [
+    "// oxlint-disable t3code/no-em-dash-copy -- Verbatim Markdown generated from the abap-coding SSOT bundle.",
+    "// Generated from @sap-ade/core/skills/abap-coding.bundle.json by scripts/sync-skills.mjs. Do not edit by hand.",
+    `export const ABAP_CODING_SKILL_BUNDLE_SHA256 =`,
+    `  ${JSON.stringify(bundle.bundleSha256)};`,
+    "",
+    `export const ABAP_CODING_SKILL_VERSION = ${JSON.stringify(bundle.version)};`,
+    "",
+    "export const ABAP_CODING_SKILL_FILES: Readonly<Record<string, string>> = {",
+    ...fileLines,
+    "};",
+    "",
+  ].join("\n");
+
+  return {
+    version: bundle.version,
+    bundleSha256: bundle.bundleSha256,
+    fileCount: bundle.files.length,
+    rendered,
+  };
+};
+
+const sapWorktree = renderSapWorktreeSkill();
+const abapCoding = renderAbapCodingSkill();
 
 if (process.argv.includes("--check")) {
-  const current = NodeFS.existsSync(generatedPath)
-    ? NodeFS.readFileSync(generatedPath, "utf8")
+  const failures = [];
+  const currentSapWorktree = NodeFS.existsSync(sapWorktreeGeneratedPath)
+    ? NodeFS.readFileSync(sapWorktreeGeneratedPath, "utf8")
     : "";
-  if (current !== rendered) {
-    console.error(
-      "sapWorktreeSkill.generated.ts is out of sync with skills/sap-worktree/SKILL.md. Run: pnpm --filter @sap-ade/t3-adapter run skills:sync",
+  if (currentSapWorktree !== sapWorktree.rendered) {
+    failures.push(
+      "sapWorktreeSkill.generated.ts is out of sync with skills/sap-worktree/SKILL.md.",
     );
+  }
+
+  const currentAbapCoding = NodeFS.existsSync(abapCodingGeneratedPath)
+    ? NodeFS.readFileSync(abapCodingGeneratedPath, "utf8")
+    : "";
+  if (currentAbapCoding !== abapCoding.rendered) {
+    failures.push(
+      "abapCodingSkill.generated.ts is out of sync with packages/sap-ade-core/skills/abap-coding.bundle.json.",
+    );
+  }
+
+  if (failures.length > 0) {
+    for (const message of failures) {
+      console.error(message);
+    }
+    console.error("Run: pnpm --filter @sap-ade/t3-adapter run skills:sync");
     process.exit(1);
   }
-  console.log("sapWorktreeSkill.generated.ts matches skills/sap-worktree/SKILL.md.");
+  console.log(
+    `Managed skills are in sync (sap-worktree ${sapWorktree.marker}, abap-coding v${abapCoding.version} [${abapCoding.fileCount} files, bundle ${abapCoding.bundleSha256.slice(0, 12)}]).`,
+  );
 } else {
-  NodeFS.writeFileSync(generatedPath, rendered, "utf8");
-  console.log(`Generated ${NodePath.relative(packageRoot, generatedPath)} (${marker}).`);
+  NodeFS.writeFileSync(sapWorktreeGeneratedPath, sapWorktree.rendered, "utf8");
+  NodeFS.writeFileSync(abapCodingGeneratedPath, abapCoding.rendered, "utf8");
+  console.log(
+    `Generated ${NodePath.relative(packageRoot, sapWorktreeGeneratedPath)} (${sapWorktree.marker}) and ${NodePath.relative(packageRoot, abapCodingGeneratedPath)} (v${abapCoding.version}, ${abapCoding.fileCount} files).`,
+  );
 }

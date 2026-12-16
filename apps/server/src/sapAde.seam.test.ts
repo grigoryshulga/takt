@@ -1503,7 +1503,15 @@ it.live(
             "sap-worktree",
             "SKILL.md",
           );
+          const abapSkillPath = NodePath.join(
+            canonicalWt,
+            ".agents",
+            "skills",
+            "abap-coding",
+            "SKILL.md",
+          );
           expect(NodeFS.existsSync(skillPath)).toBe(true);
+          expect(NodeFS.existsSync(abapSkillPath)).toBe(true);
 
           socket.close();
         }),

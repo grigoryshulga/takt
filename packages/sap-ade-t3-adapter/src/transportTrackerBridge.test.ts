@@ -340,8 +340,12 @@ describe("createSapTransportTrackerBridge", () => {
     expect(openRes).toEqual({ status: "bound", attachedProfileId: "prof-erp-dev" });
     expect(attachCalls).toHaveLength(1);
     expect(bindCalls).toEqual([{ workspaceId: wsId, number: "RD0K900010" }]);
+    const abapSkillPath = NodePath.join(wtPath, ".agents", "skills", "abap-coding", "SKILL.md");
+    expect(NodeFS.existsSync(abapSkillPath)).toBe(true);
 
-    // Re-running sync for same transport is a strict idempotent no-op.
+    // Re-running sync for same transport is an idempotent no-op for SAP binding,
+    // while migrating/restoring missing managed skills for already-bound worktrees.
+    NodeFS.unlinkSync(abapSkillPath);
     const secondRes = await bridge.syncIssueTransportToSapWorkspace!({
       threadId: "thread-1",
       projectId: "proj-sap",
@@ -352,6 +356,7 @@ describe("createSapTransportTrackerBridge", () => {
     expect(secondRes).toEqual({ status: "already_bound" });
     expect(attachCalls).toHaveLength(1);
     expect(bindCalls).toHaveLength(1);
+    expect(NodeFS.existsSync(abapSkillPath)).toBe(true);
 
     // Read-only mode denies createTransport.
     roleProfile = "read-only";

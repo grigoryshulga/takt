@@ -1083,6 +1083,13 @@ const autoAttachNewWorktree = (
       }
       const status = classifySapContextBinding(contextResponse.data);
       if (status === "bound") {
+        await materializeSapWorktreeSkill(resolvedWorktreePath).catch((error) => {
+          deps.logWarning("SAP ADE skill materialization failed for bound worktree.", {
+            workspaceId: resolvedWorkspaceId,
+            profileId,
+            reason: redactSapSecrets(error instanceof Error ? error.message : String(error)),
+          });
+        });
         return "already_bound";
       }
       if (status === "detached") {

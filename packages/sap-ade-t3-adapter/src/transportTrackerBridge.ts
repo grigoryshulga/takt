@@ -905,6 +905,8 @@ export function createSapTransportTrackerBridge(
           threadId: input.threadId,
           profileId: scopeInfo.profileId,
         });
+      } else if (bindingStatus === "bound") {
+        await materializeSapWorktreeSkill(canonicalPath).catch(() => undefined);
       }
 
       const existingTransports = extractTransportsFromContext(contextResponse.data);
