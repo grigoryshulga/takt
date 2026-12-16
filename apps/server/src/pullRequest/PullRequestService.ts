@@ -109,6 +109,7 @@ import * as PullRequestReadCache from "./PullRequestReadCache.ts";
 import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import * as ViewedFiles from "./pullRequestViewedFiles.ts";
 import { toChangeBreakdown } from "./pullRequestChangeBreakdown.ts";
+import * as SapPr from "./sapPullRequestCoexistence.ts";
 
 export interface PullRequestMergeEvent extends PullRequestRef {
   readonly mergedAt: string;
@@ -1221,6 +1222,8 @@ export const make = Effect.gen(function* () {
         repositoryKey: canonicalKey,
       });
     }
+    const sap = { registry, supported, viewerRoots, projectIdsByRepoKey, reposByProjectId, seen };
+    yield* SapPr.appendSapPullRequestProjects(rawShells, filter, sap);
     const topologyAfter = yield* projects.topologyRevision;
     syncTopologyRevision(topologyAfter);
     const topologyStable = topologyBefore === topologyAfter;
@@ -5002,4 +5005,5 @@ export const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(PullRequestService, make);
+const wrapSap = SapPr.wrapPullRequestService;
+export const layer = Layer.effect(PullRequestService, make.pipe(Effect.flatMap(wrapSap)));

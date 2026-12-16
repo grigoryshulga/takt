@@ -16,6 +16,7 @@ export {
   parseSapPrProfileId,
   registerActiveSapPullRequestBridge,
   sapPrRepositoryForProfile,
+  subscribeActiveSapPullRequestBridge,
   type SapBackgroundJob,
   type SapBackgroundJobKind,
   type SapBackgroundJobState,
@@ -40,6 +41,7 @@ export {
   type SapPrState,
   type SapPullRequestBridge,
   type SapPullRequestRecord,
+  type SapWorkspaceProfileRef,
 } from "./server/bridge.ts";
 export {
   MAX_STACK_DEPTH,
