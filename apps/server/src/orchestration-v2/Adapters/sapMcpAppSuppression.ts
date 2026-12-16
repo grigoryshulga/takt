@@ -1,8 +1,11 @@
 import { mcpAppToolResourceUri } from "@t3tools/shared/mcpApp";
 import * as Predicate from "effect/Predicate";
 
-const DATASET_QUERY_TOOL = "sap_dataset_query";
-const DATASET_COMPOSE_TOOL = "sap_dataset_compose";
+const OPT_IN_SHOW_WIDGET_TOOLS = new Set(["sap_table_data", "sap_dataset_fetch"]);
+const OPT_IN_SHOW_WIDGET_MATERIALIZABLE_TOOLS = new Set([
+  "sap_dataset_compose",
+  "sap_dataset_query",
+]);
 
 function asRecord(value: unknown): Readonly<Record<string, unknown>> | undefined {
   return Predicate.isObject(value) && !Array.isArray(value)
@@ -34,12 +37,13 @@ export function shouldSkipMcpAppToolListFallback(
   toolInput: unknown,
 ): boolean {
   if (isMcpAppWidgetSuppressed(toolInput)) return true;
+  if (toolName === undefined) return false;
   const args = extractMcpToolArguments(toolInput);
-  if (toolName === DATASET_QUERY_TOOL) {
-    return args?.materialize !== true;
+  if (OPT_IN_SHOW_WIDGET_TOOLS.has(toolName)) {
+    return args?.showWidget !== true;
   }
-  if (toolName === DATASET_COMPOSE_TOOL) {
-    return args?.materialize === false;
+  if (OPT_IN_SHOW_WIDGET_MATERIALIZABLE_TOOLS.has(toolName)) {
+    return args?.showWidget !== true || args?.materialize === false;
   }
   return false;
 }
