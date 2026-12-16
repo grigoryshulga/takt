@@ -1,5 +1,7 @@
-// oxlint-disable effecttsgo/global-fetch, effecttsgo/node-builtin-import -- Browser-side fetch inside browser.evaluate runs in Chromium with session cookies; node:crypto generates unique profile labels per attempt.
+// oxlint-disable effecttsgo/global-fetch, effecttsgo/node-builtin-import -- Browser-side fetch inside browser.evaluate runs in Chromium with session cookies; node:crypto/fs/path manage isolated E2E fixtures.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import type { Browser } from "@e2e-dev/web";
 import { CommandId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -126,18 +128,32 @@ export const commitFileInRepo = (
     }),
   );
 
+export interface SapRpcRawResponse {
+  readonly ok: boolean;
+  readonly data?: unknown;
+  readonly error?: string;
+  readonly code?: string;
+  readonly httpStatus: number;
+}
+
+export type SapRpcRawFn = (
+  method: string,
+  params?: JsonObject,
+  caller?: JsonObject,
+) => Promise<SapRpcRawResponse>;
+
 export type SapRpcFn = <T = unknown>(
   method: string,
   params?: JsonObject,
   caller?: JsonObject,
 ) => Promise<T>;
 
-export function createBrowserSapRpc(browser: Browser): SapRpcFn {
-  return async <T = unknown>(
+export function createBrowserSapRpcRaw(browser: Browser): SapRpcRawFn {
+  return async (
     method: string,
     params: JsonObject = {},
     caller?: JsonObject,
-  ): Promise<T> => {
+  ): Promise<SapRpcRawResponse> => {
     const payload: JsonObject = caller ? { method, params, caller } : { method, params };
     const raw = await browser.evaluate(async (arg: JsonValue) => {
       const input = arg as {
@@ -163,16 +179,28 @@ export function createBrowserSapRpc(browser: Browser): SapRpcFn {
           ok: false,
           code: `http_${response.status}`,
           error: `Empty response body (HTTP ${response.status})`,
+          httpStatus: response.status,
         };
       }
-      return JSON.parse(text) as JsonValue;
+      const parsed = JSON.parse(text) as Record<string, JsonValue>;
+      return {
+        ...parsed,
+        ok: Boolean(parsed.ok),
+        httpStatus: response.status,
+      } as JsonValue;
     }, payload);
-    const result = raw as {
-      readonly ok?: boolean;
-      readonly data?: unknown;
-      readonly error?: string;
-      readonly code?: string;
-    } | null;
+    return raw as unknown as SapRpcRawResponse;
+  };
+}
+
+export function createBrowserSapRpc(browser: Browser): SapRpcFn {
+  const rawRpc = createBrowserSapRpcRaw(browser);
+  return async <T = unknown>(
+    method: string,
+    params: JsonObject = {},
+    caller?: JsonObject,
+  ): Promise<T> => {
+    const result = await rawRpc(method, params, caller);
     if (!result?.ok) {
       throw new Error(
         `SAP RPC ${method} failed (${result?.code ?? "error"}): ${result?.error ?? "unknown error"}`,
@@ -262,8 +290,13 @@ export async function seedSapProfileAndAttachThread(
   readonly workspaceId: string;
 }> {
   const { profileId, profileLabel } = await seedSapProfile(sapRpc, sapMock);
-  const workspaceId = await attachThreadWorktreeToProfile(sapRpc, thread, profileId);
-  return { profileId, profileLabel, workspaceId };
+  try {
+    const workspaceId = await attachThreadWorktreeToProfile(sapRpc, thread, profileId);
+    return { profileId, profileLabel, workspaceId };
+  } catch (error) {
+    await cleanupSapProfile(sapRpc, { id: profileId });
+    throw error;
+  }
 }
 
 export async function cleanupSapProfile(
@@ -347,5 +380,177 @@ export function createSapUiHelpers(browser: Browser, screen: TestFixtures["scree
     openObjectAction,
     sapViewSurface,
     assertNoRawSapJsonTab,
+  };
+}
+
+export interface SapMcpToolInfo {
+  readonly name: string;
+  readonly description?: string;
+}
+
+export interface SapMcpClient {
+  readonly listTools: () => Promise<ReadonlyArray<SapMcpToolInfo>>;
+  readonly callTool: <T = Record<string, unknown>>(
+    name: string,
+    args?: Record<string, unknown>,
+  ) => Promise<T>;
+  readonly close: () => void;
+}
+
+/**
+ * Connects directly to the running server's real `/mcp/sap-ade` endpoint using the
+ * materialized Antigravity plugin bridge descriptor for an isolated temporary probe profile.
+ */
+export async function createSapMcpClient(options: {
+  readonly sapRpc: SapRpcFn;
+  readonly worktreePath: string;
+  readonly threadId: string;
+}): Promise<SapMcpClient> {
+  const probeProfileDir = NodePath.join(
+    T3_HOME,
+    "userdata",
+    "providers",
+    "antigravity",
+    `e2e-sap-mcp-${NodeCrypto.randomUUID().slice(0, 8)}`,
+  );
+  NodeFS.mkdirSync(probeProfileDir, { recursive: true });
+
+  const cleanupProbe = () => {
+    try {
+      NodeFS.rmSync(probeProfileDir, { recursive: true, force: true });
+    } catch {
+      // Best-effort cleanup of probe directory.
+    }
+  };
+
+  let mcpUrl = "";
+  let mcpToken = "";
+  try {
+    const caller: JsonObject = { surface: "settings", contributionId: "sap" };
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const snapshot = await options.sapRpc<SettingsSnapshotShape>("sap.settings", {}, caller);
+      try {
+        await options.sapRpc(
+          "sap.settingsSetAgentMcp",
+          { revision: snapshot.revision, enabled: true },
+          caller,
+        );
+        lastError = undefined;
+        break;
+      } catch (cause) {
+        lastError = cause;
+        if (!isRevisionConflictError(cause)) throw cause;
+      }
+    }
+    if (lastError !== undefined) throw lastError;
+
+    const mcpConfigPath = NodePath.join(
+      probeProfileDir,
+      "config",
+      "plugins",
+      "sap-ade",
+      "mcp_config.json",
+    );
+    const parsed = JSON.parse(NodeFS.readFileSync(mcpConfigPath, "utf8")) as {
+      readonly mcpServers?: Readonly<
+        Record<string, { readonly env?: Readonly<Record<string, string>> }>
+      >;
+    };
+    const env = parsed.mcpServers?.["sap-ade"]?.env;
+    mcpUrl = env?.SAP_ADE_MCP_URL ?? "";
+    mcpToken = env?.SAP_ADE_MCP_TOKEN ?? "";
+    if (!mcpUrl || !mcpToken) {
+      throw new Error(`SAP ADE MCP bridge config missing URL/token in ${mcpConfigPath}`);
+    }
+  } finally {
+    cleanupProbe();
+  }
+
+  let requestId = 0;
+  let mcpSessionId: string | null = null;
+  const postMcp = async <T = unknown>(
+    method: string,
+    params?: Record<string, unknown>,
+  ): Promise<T> => {
+    requestId += 1;
+    const response = await fetch(mcpUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json",
+        authorization: `Bearer ${mcpToken}`,
+        "x-sap-ade-worktree-root": options.worktreePath,
+        "x-sap-ade-thread-id": options.threadId,
+        ...(mcpSessionId ? { "mcp-session-id": mcpSessionId } : {}),
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: requestId,
+        method,
+        ...(params === undefined ? {} : { params }),
+      }),
+    });
+    const nextSession = response.headers.get("mcp-session-id");
+    if (nextSession) mcpSessionId = nextSession;
+    const text = await response.text();
+    if (!response.ok) {
+      throw new Error(`SAP MCP ${method} HTTP ${response.status}: ${text}`);
+    }
+    const envelope = JSON.parse(text) as {
+      readonly result?: T;
+      readonly error?: { readonly code?: number; readonly message?: string };
+    };
+    if (envelope.error) {
+      throw new Error(
+        `SAP MCP ${method} error (${envelope.error.code ?? "err"}): ${envelope.error.message ?? "unknown"}`,
+      );
+    }
+    return envelope.result as T;
+  };
+
+  await postMcp("initialize", {
+    protocolVersion: "2025-11-25",
+    capabilities: {},
+    clientInfo: { name: "sap-ade-e2e", version: "1.3.0" },
+  });
+
+  return {
+    listTools: async () => {
+      const result = await postMcp<{ readonly tools?: ReadonlyArray<SapMcpToolInfo> }>(
+        "tools/list",
+        {},
+      );
+      return result.tools ?? [];
+    },
+    callTool: async <T = Record<string, unknown>>(
+      name: string,
+      args: Record<string, unknown> = {},
+    ): Promise<T> => {
+      const result = await postMcp<{
+        readonly structuredContent?: unknown;
+        readonly content?: ReadonlyArray<{ readonly type?: string; readonly text?: string }>;
+        readonly isError?: boolean;
+      }>("tools/call", { name, arguments: args });
+      if (result.isError) {
+        const errText =
+          result.content?.map((item) => item.text ?? "").join("\n") ||
+          JSON.stringify(result.structuredContent ?? result);
+        throw new Error(`SAP MCP tool ${name} returned error: ${errText}`);
+      }
+      if (result.structuredContent !== undefined) {
+        return result.structuredContent as T;
+      }
+      const firstText = result.content?.find((item) => typeof item.text === "string")?.text;
+      if (firstText) {
+        try {
+          return JSON.parse(firstText) as T;
+        } catch {
+          return { text: firstText } as unknown as T;
+        }
+      }
+      return {} as T;
+    },
+    close: cleanupProbe,
   };
 }
