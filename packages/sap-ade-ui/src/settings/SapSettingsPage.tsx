@@ -335,7 +335,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
   );
   const [healthExecutable, setHealthExecutable] = useState<string | undefined>(undefined);
   const [sidecarAvailable, setSidecarAvailable] = useState(false);
-  const [loading, setLoading] = useState(initialActiveEnvState === null);
+  const [loading, setLoading] = useState(props.initialEnvironmentStates === undefined);
   const settingsBannerScopeKey = `${selectedEnvironmentId}\0${selectedProjectId}`;
   const errorBanner = useScopedBanner(settingsBannerScopeKey);
   const error = errorBanner.value;
@@ -1761,7 +1761,15 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
             <SapSkeleton className="h-36" label="Загружаем настройки проверок" shape="card" />
           </div>
         ) : !snapshot ? (
-          <SapEmptyState title="Настройки недоступны" />
+          <div className="flex flex-col gap-6">
+            <SapEmptyState title="Настройки недоступны" />
+            <SapSettingsSection title="Диагностика">
+              <DiagnosticsSettingsRow
+                key={activeConnection.environmentId}
+                collect={client ? () => client.request("sap.diagnostics.collect", {}) : null}
+              />
+            </SapSettingsSection>
+          </div>
         ) : editor ? (
           <ProfileEditorForm
             branchSearch={branchSearch}

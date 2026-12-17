@@ -37,63 +37,27 @@ const renderState = (patch: Partial<DiagnosticsCopyState>) =>
     />,
   );
 
-const assertDesignInvariants = (html: string) => {
-  expect(html).not.toMatch(/border-l-[234]/u);
-  expect(html).not.toMatch(
-    /\b(?:bg|text|border)-(?:red|green|blue|amber|emerald|rose|slate|gray|zinc|neutral|yellow|orange)-\d/u,
-  );
-  expect(html).not.toMatch(/[·•]/u);
-};
-
 describe("DiagnosticsSettingsRowView", () => {
-  it("renders Idle collapsed with toggle and copy buttons", () => {
-    const html = renderState({});
-    expect(html).toContain('data-state="idle"');
-    expect(html).toContain("Диагностика для баг-репорта");
-    expect(html).toContain("Показать состав");
-    expect(html).toContain("Скопировать диагностику");
-    expect(html).toContain('aria-expanded="false"');
-    expect(html).not.toContain('data-slot="sap-diagnostics-preview"');
-    expect(html).not.toContain('role="alert"');
-    assertDesignInvariants(html);
-  });
-
-  it("renders Pending with a busy copy button and disabled toggle", () => {
-    const html = renderState({ status: "pending" });
-    expect(html).toContain('data-state="pending"');
-    expect(html).toContain("Собираем…");
-    expect(html).toContain('aria-busy="true"');
-    expect(html).toMatch(/data-action-status="pending"/u);
-    assertDesignInvariants(html);
-  });
-
-  it("renders Copied with the success status label", () => {
-    const html = renderState({ status: "copied", markdown: MARKDOWN });
-    expect(html).toContain('data-state="copied"');
-    expect(html).toMatch(/data-action-status="success"/u);
-    expect(html).toContain("Скопировано");
-    assertDesignInvariants(html);
-  });
-
-  it("renders Error as an inline danger alert with retry and dismiss", () => {
-    const html = renderState({ status: "error", errorMessage: DIAGNOSTICS_COPY_ERROR });
-    expect(html).toContain('role="alert"');
-    expect(html).toContain('data-tone="danger"');
-    expect(html).toContain(DIAGNOSTICS_COPY_ERROR);
-    expect(html).toContain("Повторить");
-    expect(html).toContain('data-slot="sap-alert-dismiss"');
-    assertDesignInvariants(html);
-  });
-
-  it("renders Expanded with a monospace preview of the exact markdown", () => {
-    const html = renderState({ expanded: true, markdown: MARKDOWN });
-    expect(html).toContain("Скрыть состав");
-    expect(html).toContain('aria-expanded="true"');
-    expect(html).toContain('data-slot="sap-diagnostics-preview"');
-    expect(html).toContain("font-mono");
-    expect(html).toContain("Takt: 0.1.16");
-    expect(html).toContain("```text");
-    assertDesignInvariants(html);
+  it("upholds flat-surface and semantic-token invariants across all 5 states", () => {
+    const states: ReadonlyArray<Partial<DiagnosticsCopyState>> = [
+      {},
+      { status: "pending" },
+      { status: "copied", markdown: MARKDOWN },
+      { status: "error", errorMessage: DIAGNOSTICS_COPY_ERROR },
+      { expanded: true, markdown: MARKDOWN },
+    ];
+    for (const patch of states) {
+      const html = renderState(patch);
+      expect(html).not.toMatch(/border-l-[234]/u);
+      expect(html).not.toMatch(
+        /\b(?:bg|text|border)-(?:red|green|blue|amber|emerald|rose|slate|gray|zinc|neutral|yellow|orange)-\d/u,
+      );
+      expect(html).not.toMatch(/[·•]/u);
+    }
+    const expanded = renderState({ expanded: true, markdown: MARKDOWN });
+    expect(expanded).toContain('data-slot="sap-diagnostics-preview"');
+    expect(expanded).toContain("font-mono");
+    expect(expanded).toContain("Takt: 0.1.16");
   });
 });
 

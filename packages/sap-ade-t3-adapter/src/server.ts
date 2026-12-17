@@ -20,6 +20,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 
 import {
   cleanupAntigravitySapAdeMcpPlugins,
@@ -2403,6 +2404,42 @@ const extractMcpBindTransportCandidate = (
 
 const DIAGNOSTICS_SETTINGS_TIMEOUT_MS = 3_000;
 
+const readPackageVersion = (filePath: string): string | undefined => {
+  try {
+    const raw = NodeFS.readFileSync(filePath, "utf8");
+    const parsed: unknown = JSON.parse(raw);
+    return isPlainRecord(parsed) ? nonEmptyString(parsed.version) : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const resolveHostAppVersion = (runtime: SapAdeRuntime): string => {
+  const fromEnv =
+    nonEmptyString(runtime.env.T3CODE_APP_VERSION) ??
+    nonEmptyString(runtime.env.APP_VERSION) ??
+    nonEmptyString(runtime.env.npm_package_version);
+  if (fromEnv !== undefined) return fromEnv;
+
+  const baseDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
+  const candidates = [
+    ...(runtime.host.resourcesPath
+      ? [
+          NodePath.join(runtime.host.resourcesPath, "package.json"),
+          NodePath.resolve(runtime.host.resourcesPath, "..", "package.json"),
+        ]
+      : []),
+    NodePath.resolve(baseDir, "../../../apps/desktop/package.json"),
+    NodePath.resolve(baseDir, "../../../apps/server/package.json"),
+    NodePath.resolve(baseDir, "../package.json"),
+  ];
+  for (const candidate of candidates) {
+    const version = readPackageVersion(candidate);
+    if (version !== undefined) return version;
+  }
+  return SAP_ADE_VERSION;
+};
+
 /** Host-owned, worktree-free diagnostics; every source degrades to an explicit "unavailable". */
 const handleDiagnosticsCollect = async (
   runtime: SapAdeRuntime,
@@ -2430,7 +2467,7 @@ const handleDiagnosticsCollect = async (
   const sidecarAvailable = runtime.sidecar.available && !runtime.goHost.exited;
   const report = buildSapDiagnosticsReport({
     generatedAt: DateTime.formatIso(DateTime.nowUnsafe()),
-    appVersion: runtime.env.T3CODE_APP_VERSION ?? runtime.env.APP_VERSION,
+    appVersion: resolveHostAppVersion(runtime),
     adapterVersion: SAP_ADE_VERSION,
     hostMode: runtime.host.mode === "desktop" ? "desktop" : "web",
     os: { platform: runtime.platform, release: NodeOS.release(), arch: runtime.arch },

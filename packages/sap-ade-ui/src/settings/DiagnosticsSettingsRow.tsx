@@ -11,11 +11,11 @@ import {
 } from "./diagnosticsCopyController";
 import { SapSettingsRow } from "./SettingsLayout";
 
-export const DIAGNOSTICS_ROW_TITLE = "Диагностика для баг-репорта";
-export const DIAGNOSTICS_ROW_DESCRIPTION =
+const DIAGNOSTICS_ROW_TITLE = "Диагностика для баг-репорта";
+const DIAGNOSTICS_ROW_DESCRIPTION =
   "Версия Takt, ОС, версия ядра и последние ошибки без секретов, токенов, доменов и мандантов.";
 
-export interface DiagnosticsSettingsRowViewProps {
+interface DiagnosticsSettingsRowViewProps {
   readonly state: DiagnosticsCopyState;
   readonly disabled?: boolean | undefined;
   readonly onCopy: () => void;

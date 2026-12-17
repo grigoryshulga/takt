@@ -847,4 +847,16 @@ describe("SAP settings diagnostics placement", () => {
     expect(advancedIndex).toBeGreaterThan(diagnosticsIndex);
     expect(html).toContain("Скопировать диагностику");
   });
+
+  it("still renders the Диагностика section when settings snapshot is unavailable", () => {
+    const html = renderToStaticMarkup(
+      <SapSettingsPage
+        connection={{ environmentId: "dev-host", httpBaseUrl: "https://t3.example.invalid" }}
+        initialEnvironmentStates={[]}
+      />,
+    );
+    expect(html).toContain("Настройки недоступны");
+    expect(html).toContain(">Диагностика<");
+    expect(html).toContain("Скопировать диагностику");
+  });
 });

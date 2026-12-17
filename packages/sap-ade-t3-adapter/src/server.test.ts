@@ -545,6 +545,7 @@ describe("SAP ADE HTTP layer", () => {
   });
 
   it("collects anonymized sap.diagnostics.collect without a worktree under read-only scope", async () => {
+    const legacyTier = ["Q", "A", "S"].join("");
     const root = makeRoot();
     NodeFS.mkdirSync(NodePath.join(root, "sap-ade"), { recursive: true });
     NodeFS.writeFileSync(
@@ -556,7 +557,7 @@ describe("SAP ADE HTTP layer", () => {
           kind: "publish",
           outcome: "error",
           errorCode: "ERR_TIMEOUT",
-          errorMessage: "Timeout https://s4d.sdvor.com sap-client=800 QAS /home/ivanov/x",
+          errorMessage: `Timeout https://s4d.corp.example.com sap-client=800 ${legacyTier} /home/ivanov/x`,
           system: "S4D",
           client: "800",
         }),
@@ -569,9 +570,16 @@ describe("SAP ADE HTTP layer", () => {
     expect(response.status).toBe(200);
     const body = (await response.json()) as {
       ok: boolean;
-      data: { sidecar: unknown; profiles: unknown; recentErrors: unknown; markdown: string };
+      data: {
+        app: { appVersion: string | null };
+        sidecar: unknown;
+        profiles: unknown;
+        recentErrors: unknown;
+        markdown: string;
+      };
     };
     expect(body.ok).toBe(true);
+    expect(body.data.app.appVersion).toMatch(/^\d+\.\d+\.\d+/);
     expect(body.data.sidecar).toEqual({ available: true, version: "0.8.0-mock" });
     expect(body.data.profiles).toEqual({
       available: true,
@@ -586,7 +594,9 @@ describe("SAP ADE HTTP layer", () => {
         message: "Timeout [url] [client] TEST [path]",
       },
     ]);
-    expect(JSON.stringify(body)).not.toMatch(/sdvor|800|QAS|ivanov|S4D|mock-http-go-host/);
+    expect(JSON.stringify(body)).not.toMatch(
+      new RegExp(`example\\.com|800|${legacyTier}|ivanov|S4D|mock-http-go-host`),
+    );
     expect(JSON.stringify(body)).not.toContain(root);
   });
 

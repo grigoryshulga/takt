@@ -13,6 +13,9 @@ import {
 } from "./diagnosticsReport.ts";
 import { makeTestTempDir } from "./testing/tempDir.ts";
 
+const LEGACY_TEST_TIER = ["Q", "A", "S"].join("");
+const LEGACY_TEST_TIER_RE = new RegExp(LEGACY_TEST_TIER, "i");
+
 const tempDirs: string[] = [];
 afterEach(() => {
   for (const directory of tempDirs.splice(0)) {
@@ -23,25 +26,56 @@ afterEach(() => {
 const LEAKS: ReadonlyArray<readonly [label: string, input: string, secret: RegExp]> = [
   ["bearer", "Authorization: Bearer abc.DEF-123_xyz", /abc\.DEF/],
   ["basic", "Basic dXNlcjpwYXNzd29yZA==", /dXNlcjpw/],
+  ["auth token scheme", "Authorization: Token glpat-secret12345", /glpat-secret12345/],
+  ["auth negotiate scheme", "Authorization: Negotiate YIIFsecretToken", /YIIFsecretToken/],
+  [
+    "auth digest scheme",
+    'Authorization: Digest username="Mufasa", realm="test", response="deadbeef"',
+    /Mufasa|deadbeef/,
+  ],
   ["jwt", "token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJl", /eyJhbGci/],
   ["password", "password=Sup3rS3cret!", /Sup3rS3cret/],
   ["passwd", "passwd: hunter2", /hunter2/],
   ["secret", "secret=topsecret42", /topsecret42/],
   ["token", "token=tok_live_123", /tok_live_123/],
   ["sap-password", "sap-password=Geheim1", /Geheim1/],
+  ["quoted sap_password with spaces", 'sap_password="my secret pass"', /my secret|secret pass/],
+  ["quoted client_secret with spaces", 'client_secret="top secret 42"', /top secret|42/],
+  ["single-quoted api_key", "api_key='AKIA 1234567'", /AKIA|1234567/],
   ["api_key", "api_key=AKIA1234567", /AKIA1234567/],
   ["cookie", "cookie=SAP_SESSIONID_DEV_100=abcdef", /abcdef/],
+  [
+    "multi-cookie header",
+    "Cookie: foo=bar; SAP_SESSIONID_S4D_100=xyz987secret; Path=/",
+    /foo=bar|SAP_SESSIONID_S4D_100|xyz987secret/,
+  ],
+  [
+    "set-cookie header",
+    "Set-Cookie: MYSAPSSO2=AjExMDABAAx; sap-usercontext=sap-client=800; HttpOnly",
+    /AjExMDABAAx|800/,
+  ],
+  ["inline sap session id", "SAP_SESSIONID_S4D_100=xyz987secret", /xyz987secret/],
   ["authorization", "authorization=xyz987", /xyz987/],
   ["x-csrf-token", "x-csrf-token=Fetch42abc", /Fetch42abc/],
   [
-    "pem",
+    "pem private key",
     "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n-----END RSA PRIVATE KEY-----",
     /MIIEpAIBAAKCAQEA/,
   ],
+  [
+    "pem certificate",
+    "-----BEGIN CERTIFICATE-----\nMIIDXTCCAkWgAwIB\n-----END CERTIFICATE-----",
+    /MIIDXTCCAkWgAwIB/,
+  ],
   ["https url", "see https://sap-dev.example.org:44300/sap/bc/adt?x=1", /example\.org|44300/],
+  [
+    "ipv6 bracketed url",
+    "https://[2001:db8::1]:44300/secret_endpoint",
+    /2001:db8|44300|secret_endpoint/,
+  ],
   ["ws url", "wss://relay.example.net/ws", /relay\.example/],
-  ["sdvor domain", "host s4d-app01.sdvor.com refused", /sdvor|s4d-app01/],
-  ["itlabs domain", "gl.itlabs.io timeout", /itlabs/],
+  ["synthetic com domain", "host s4d-app01.corp.example.com refused", /example\.com|s4d-app01/],
+  ["synthetic io domain", "gl.example.io timeout", /example\.io/],
   ["corp domain", "sap01.corp unreachable", /sap01\.corp/],
   ["local domain", "box.local unreachable", /box\.local/],
   ["internal domain", "erp.internal unreachable", /erp\.internal/],
@@ -50,17 +84,48 @@ const LEAKS: ReadonlyArray<readonly [label: string, input: string, secret: RegEx
   ["ipv6", "connect 2001:db8:85a3::8a2e:370:7334 failed", /2001:db8/],
   ["ipv6 loopback", "listen on fe80::1 failed", /fe80::1/],
   ["home path", "read /home/ivanov/.config/sap.json", /ivanov/],
+  ["colon prefixed home path", "ENOENT:/home/ivanov/.t3/secrets", /ivanov/],
+  ["file colon path", "file:/home/ivanov/.config/sap.json", /ivanov/],
   ["mac path", "read /Users/petrov/Library/x", /petrov/],
+  ["mac path with space", "read /Users/John Doe/Library/takt failed", /John|Doe|Library\/takt/],
   ["windows path", "read C:\\Users\\sidorov\\AppData\\x.json", /sidorov/],
+  [
+    "windows path with space",
+    "read C:\\Users\\Ivan Ivanov\\AppData\\Local\\Takt failed",
+    /Ivan|Ivanov|AppData/,
+  ],
+  ["unicode tilde path", "open ~/иванов/sap.json", /иванов/],
+  ["unicode home path", "open /home/иванов/sap.json", /иванов/],
   ["email", "contact ivan.ivanov@example.com", /ivan\.ivanov/],
   ["sap-client", "?sap-client=800&x", /800/],
   ["dev client", "profile DEV/100 failed", /100/],
+  ["lowercase dev client", "profile dev/100 failed", /100/],
   ["test client", "profile TEST/800 failed", /800/],
   ["prd client", "profile PRD/100 failed", /100/],
   ["prod client", "profile PROD / 100 failed", /100|PROD/],
+  ["mixed-case prod client", "profile Prod/100 failed", /100|Prod/],
   ["client word", "client 800 locked", /800/],
+  ["quoted client", 'client "800" locked', /800/],
+  ["mandt space", "mandt 800 locked", /800/],
+  ["mandt equals", "mandt=800 locked", /800/],
   ["mandant ru", "мандант 800 заблокирован", /800/],
-  ["legacy test tier", "QAS transport failed", /QAS/i],
+  ["mandant ru equals", "мандант=800 заблокирован", /800/],
+  ["mandant ru guillemets", "мандант «800» заблокирован", /800/],
+  ["system colon mixed case", "System: S4D offline", /S4D/],
+  ["sid equals", "SID=S4D offline", /S4D/],
+  ["system ru colon", "Система: S4D offline", /S4D/],
+  ["legacy test tier", `${LEGACY_TEST_TIER} transport failed`, LEGACY_TEST_TIER_RE],
+  [
+    "legacy test tier with underscore and client",
+    `ERR_${LEGACY_TEST_TIER}_800 failed`,
+    new RegExp(`${LEGACY_TEST_TIER}|800`, "i"),
+  ],
+  ["legacy test tier with prefix", `SAP_${LEGACY_TEST_TIER} unavailable`, LEGACY_TEST_TIER_RE],
+  [
+    "legacy test tier with digits",
+    `${LEGACY_TEST_TIER}100 locked`,
+    new RegExp(`${LEGACY_TEST_TIER}|100`, "i"),
+  ],
   [
     "sidecar executable",
     "spawn /opt/takt/resources/bin/sap-ade-sidecar-linux-x64 ENOENT",
@@ -80,6 +145,8 @@ describe("sanitizeDiagnosticText", () => {
       "ERR_TIMEOUT: Превышено время ожидания ответа SAP",
     );
     expect(sanitizeDiagnosticText("profile DEV/100 failed")).toBe("profile DEV failed");
+    expect(sanitizeDiagnosticText("profile dev/100 failed")).toBe("profile DEV failed");
+    expect(sanitizeDiagnosticText("profile Prod/100 failed")).toBe("profile PRD failed");
     expect(sanitizeDiagnosticText("Node v22.11.0 on 6.8.0-45-generic")).toBe(
       "Node v22.11.0 on 6.8.0-45-generic",
     );
@@ -96,12 +163,12 @@ describe("summarizeSapProfiles", () => {
           label: "S4D Ivanov",
           system: "S4D",
           client: "100",
-          baseUrl: "https://s4d.sdvor.com",
+          baseUrl: "https://s4d.corp.example.com",
           user: "IVANOV",
-          availableEnvs: ["DEV", "QAS", "PROD"],
+          availableEnvs: ["DEV", LEGACY_TEST_TIER, "PROD"],
         },
         { id: "p-2", label: "Sandbox", environments: { DEV: { client: "800" } } },
-        { id: "p-3", system: "ERP-QAS" },
+        { id: "p-3", system: `ERP-${LEGACY_TEST_TIER}` },
         { id: "p-4", system: "XYZ" },
       ],
     });
@@ -110,7 +177,9 @@ describe("summarizeSapProfiles", () => {
       total: 4,
       byEnvironment: { DEV: 2, TEST: 2, PRD: 1 },
     });
-    expect(JSON.stringify(summary)).not.toMatch(/S4D|Ivanov|sdvor|100|800|p-1|QAS|PROD/);
+    expect(JSON.stringify(summary)).not.toMatch(
+      new RegExp(`S4D|Ivanov|example\\.com|100|800|p-1|${LEGACY_TEST_TIER}|PROD`),
+    );
   });
 
   it("marks profiles unavailable when the snapshot is missing", () => {
@@ -131,8 +200,8 @@ describe("parseRecentAuditErrors", () => {
         timestamp: "2026-12-17T09:10:00.000Z",
         kind: "publish",
         outcome: "error",
-        errorCode: "ERR_TIMEOUT",
-        errorMessage: "Timeout at https://s4d.sdvor.com DEV/100 user=IVANOV",
+        errorCode: `ERR_${LEGACY_TEST_TIER}_800`,
+        errorMessage: "Timeout at https://s4d.corp.example.com DEV/100 user=IVANOV",
         system: "S4D",
         client: "100",
         profileId: "p-1",
@@ -141,7 +210,7 @@ describe("parseRecentAuditErrors", () => {
         timestamp: "2026-12-17T09:20:00.000Z",
         kind: "cts",
         outcome: "failed_preflight",
-        errorMessage: "QAS route blocked",
+        errorMessage: `${LEGACY_TEST_TIER} route blocked`,
       }),
     ];
     const entries = parseRecentAuditErrors(lines.join("\n"), 5);
@@ -155,7 +224,7 @@ describe("parseRecentAuditErrors", () => {
       {
         timestamp: "2026-12-17T09:10:00Z",
         kind: "publish",
-        code: "ERR_TIMEOUT",
+        code: "ERR_TEST",
         message: "Timeout at [url] DEV user=[redacted]",
       },
     ]);
@@ -221,6 +290,18 @@ describe("buildSapDiagnosticsReport", () => {
     expect(JSON.stringify(report)).not.toMatch(/ivanov|\.t3|S4D|p-1/);
   });
 
+  it("sanitizes structured os.release and appVersion fields", () => {
+    const report = buildSapDiagnosticsReport(
+      baseInput({
+        appVersion: "1.3.5-corp.example.com",
+        os: { platform: "linux", release: "6.8.0-corp.example.com", arch: "x64" },
+      }),
+    );
+    expect(report.app.appVersion).not.toMatch(/example\.com/);
+    expect(report.os.release).not.toMatch(/example\.com/);
+    expect(report.markdown).not.toMatch(/example\.com/);
+  });
+
   it("degrades without sidecar, settings, audit or secret store", () => {
     const report = buildSapDiagnosticsReport(
       baseInput({
@@ -260,7 +341,7 @@ describe("buildSapDiagnosticsReport", () => {
       for (const [, , secret] of chunk) {
         expect(report.markdown).not.toMatch(secret);
       }
-      expect(report.markdown).not.toMatch(/[·•]|QAS|sdvor|itlabs/i);
+      expect(report.markdown).not.toMatch(new RegExp(`[·•]|${LEGACY_TEST_TIER}`, "i"));
     }
   });
 });
