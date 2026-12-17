@@ -703,12 +703,10 @@ const cleanupLegacyManagedSkillDir = (
     return { status: "skipped_unsafe", changed: false };
   }
 
-  let removedManagedAny = false;
   let removedAny = false;
   for (const filePath of managedFiles) {
     try {
       NodeFS.unlinkSync(filePath);
-      removedManagedAny = true;
       removedAny = true;
     } catch (error) {
       if (!isNotFoundError(error)) {
@@ -759,7 +757,7 @@ const cleanupLegacyManagedSkillDir = (
   }
   if (preserved) {
     return {
-      status: removedManagedAny ? "partially_migrated" : "preserved_custom",
+      status: removedAny ? "partially_migrated" : "preserved_custom",
       changed: removedAny,
     };
   }
