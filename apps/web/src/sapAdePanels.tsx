@@ -44,6 +44,7 @@ import {
 } from "@sap-ade/ui";
 import { useEffect, useRef, useState } from "react";
 
+import { preloadPullRequestDetailPanel } from "./components/chat/rightPanelSurfacePreload";
 import { useOptionalSettingsScope } from "./components/settings/SettingsScopeContext";
 import {
   selectEnvironmentAxis,
@@ -74,7 +75,7 @@ import {
   subscribeSapEnvironmentEvents,
 } from "./sapAde/sapBindingsStore";
 import { appendSapTextToComposer, dispatchSapActionToAgent } from "./sapAde/sapChatBridge";
-import { readProjects, useThreadShell, useThreadShells } from "./state/entities";
+import { readProjects, readThreadShell, useThreadShell, useThreadShells } from "./state/entities";
 import { useEnvironments } from "./state/environments";
 import { localEnvironmentIdAtom } from "./state/primaryEnvironment";
 import { threadEnvironment } from "./state/threads";
@@ -466,6 +467,22 @@ export function SapRightPanelHost(props: {
           void navigate({
             to: "/$environmentId/$threadId",
             params: { environmentId: props.environmentId, threadId: targetThreadId },
+          });
+        }}
+        onOpenSapPr={(pr, opts) => {
+          useSapStore.getState().hydratePrs([pr]);
+          preloadPullRequestDetailPanel();
+          const resolvedProjectId = props.projectId ?? readThreadShell(props.threadRef)?.projectId;
+          if (!resolvedProjectId) return;
+          const repository = pr.repository || `sap-pr/${pr.profileId}`;
+          useRightPanelStore.getState().openPullRequest(props.threadRef, {
+            environmentId: props.environmentId,
+            projectId: resolvedProjectId,
+            host: "sap-pr.local",
+            repository,
+            number: pr.number,
+            url: `https://sap-pr.local/${repository}/pull/${pr.number}`,
+            ...(opts?.tab ? { detailTab: opts.tab } : {}),
           });
         }}
         onRequestMaximize={(maximized) => {

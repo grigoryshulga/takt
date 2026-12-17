@@ -9,6 +9,7 @@ import {
   SAP_PR_HOST,
   SAP_PR_PROVIDER_KIND,
   definition,
+  parseSapPrUri,
   parseSapPullRequestCommitUrl,
   parseSapPullRequestUrl,
   sapPullRequestCommitUrl,
@@ -69,6 +70,42 @@ describe("SAP PR shared definition", () => {
     expect(sapPullRequestUrl("sap-pr/dev-main", 1.5)).toBeNull();
     expect(sapPullRequestUrl("   ", 1)).toBeNull();
     expect(sapPullRequestUrl("../escape", 1)).toBeNull();
+  });
+
+  it("parses sap://pr/<n>, sap://pr/<profileId>/<n>, and ?profile= URIs strictly", () => {
+    expect(parseSapPrUri("sap://pr/42")).toEqual({ profileId: null, number: 42 });
+    expect(parseSapPrUri("SAP://PR/42")).toEqual({ profileId: null, number: 42 });
+    expect(parseSapPrUri("sap://pr/dev-main/42")).toEqual({ profileId: "dev-main", number: 42 });
+    expect(parseSapPrUri("sap://pr/42?profile=dev-main")).toEqual({
+      profileId: "dev-main",
+      number: 42,
+    });
+    expect(parseSapPrUri("sap://pr/sap-pr/dev-main/42")).toEqual({
+      profileId: "dev-main",
+      number: 42,
+    });
+    expect(parseSapPrUri("sap://pr/42?profile=sap-pr/dev-main")).toEqual({
+      profileId: "dev-main",
+      number: 42,
+    });
+
+    for (const invalid of [
+      "",
+      "https://sap-pr.local/sap-pr/dev-main/pull/42",
+      "sap://object/CLAS/ZCL_TEST",
+      "sap://pr/",
+      "sap://pr/0",
+      "sap://pr/-5",
+      "sap://pr/042",
+      "sap://pr/abc",
+      "sap://pr/../42",
+      "sap://pr/dev\\main/42",
+      "sap://pr/dev/extra/42",
+      "sap://pr/42\u0000",
+      "sap://pr/42?profile=../escape",
+    ]) {
+      expect(parseSapPrUri(invalid)).toBeNull();
+    }
   });
 
   it("builds and parses commit URLs strictly on sap-pr.local", () => {

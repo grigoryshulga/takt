@@ -4321,4 +4321,221 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     expect(JSON.stringify(lastCtx)).not.toContain("QAS");
     expect(testState.startTurnMock).toHaveBeenCalledTimes(1);
   });
+
+  it("renders open SAP PRs in Pending tab (PR-only without section headers, mixed with headers, error retry, Diff & Open PR actions, narrow Light/Dark)", async () => {
+    let mode: "pr-only" | "mixed" | "error" | "empty" = "pr-only";
+    const openPrs = [
+      {
+        id: "pr-42",
+        number: 42,
+        repository: "sap-pr/dev-erp",
+        workspaceId,
+        profileId: "dev-erp",
+        baseEnv: "DEV" as const,
+        title: "Проверка кредитного лимита в заказах",
+        body: "Скорректирована проверка доступного лимита при сохранении документа и обновлены модульные тесты.",
+        state: "open" as const,
+        resolvedTransport: "DEVK900123",
+        additions: 88,
+        deletions: 12,
+        commits: [],
+        createdAt: "2026-12-17T09:50:00.000Z",
+        updatedAt: "2026-12-17T10:01:00.000Z",
+      },
+      {
+        id: "pr-41",
+        number: 41,
+        repository: "sap-pr/dev-erp",
+        workspaceId,
+        profileId: "dev-erp",
+        baseEnv: "DEV" as const,
+        title: "Синхронизация статусов отгрузки со складом",
+        body: "Добавлена обработка повторной отправки подтверждений и защита от дублирования событий.",
+        state: "open" as const,
+        transport: "$NEW_TRANSPORT",
+        additions: 54,
+        deletions: 9,
+        commits: [],
+        createdAt: "2026-12-17T09:55:00.000Z",
+        updatedAt: "2026-12-17T10:05:00.000Z",
+      },
+    ];
+
+    using _env = createDxTestEnv((method) => {
+      if (method === "sap.context") {
+        return {
+          ok: true,
+          data: {
+            workspace: {
+              workspaceId,
+              profile: { id: "dev-erp", label: "DEV", system: "S4D", client: "100" },
+              transports: ["DEVK900123"],
+            },
+            attachable: null,
+            canOperate: true,
+          },
+        };
+      }
+      if (method === "sap.pr.list") {
+        if (mode === "error") {
+          return { ok: false, code: "INTERNAL_ERROR", error: "SAP PR backend unavailable" };
+        }
+        return {
+          ok: true,
+          data: { prs: mode === "empty" ? [] : openPrs },
+        };
+      }
+      if (method === "sap.operations.list") {
+        return {
+          ok: true,
+          data:
+            mode === "mixed"
+              ? [
+                  {
+                    id: "plan-standalone-1",
+                    name: "sap_write_source",
+                    state: "pending",
+                    summary: { title: "Обновить расчёт скидки в заказах" },
+                    preview: null,
+                  },
+                ]
+              : [],
+        };
+      }
+      if (method === "sap.operations.recovery.list") {
+        return { ok: true, data: [] };
+      }
+      if (method === "sap.publications.history") {
+        return { ok: true, data: { entries: [] } };
+      }
+      if (method === "sap.bridge.status") {
+        return { ok: true, data: { modules: [] } };
+      }
+      return defaultRpcData(method);
+    });
+
+    const openPullRequestSpy = vi.spyOn(useRightPanelStore.getState(), "openPullRequest");
+    try {
+      // 1. PR-only mode at narrow 390px width: no section headers, no middots, no border-l-[234], no $NEW_TRANSPORT
+      await using screen = await render(
+        <div className="h-[760px] w-[390px] bg-background text-foreground">
+          <SapRightPanelHost
+            environmentId={envId}
+            onOpenFile={() => {}}
+            projectId={projectId}
+            threadRef={threadRef}
+            visible
+            workspaceRoot="/tmp/wt-dx"
+          />
+        </div>,
+      );
+
+      await vi.waitFor(() => {
+        const cards = screen.container.querySelectorAll('[data-slot="sap-pr-pending-card"]');
+        expect(cards).toHaveLength(2);
+      });
+
+      expect(
+        screen.container.querySelector('[data-slot="sap-pending-section-heading"]'),
+      ).toBeNull();
+      expect(screen.container.textContent).toContain("Ожидающие");
+      expect(screen.container.textContent).toContain("2");
+      expect(screen.container.textContent).toContain("Проверка кредитного лимита в заказах");
+      expect(screen.container.textContent).toContain("DEVK900123");
+      expect(screen.container.textContent).toContain("Новый транспорт");
+      expect(screen.container.textContent).not.toContain("$NEW_TRANSPORT");
+      expect(screen.container.textContent).not.toContain("DEV/100");
+      expect(screen.container.textContent).not.toContain("QAS");
+      expect(screen.container.innerHTML).not.toMatch(/border-l-[234]/);
+      const firstCard = screen.container.querySelector<HTMLElement>(
+        '[data-slot="sap-pr-pending-card"]',
+      )!;
+      expect(firstCard.textContent).not.toMatch(/[·•]/);
+      expect(firstCard.scrollWidth).toBeLessThanOrEqual(firstCard.clientWidth + 1);
+
+      // Clicking Diff opens native PR tab on "code" without double-triggering card click
+      const diffBtn = firstCard.querySelector<HTMLButtonElement>(
+        '[data-slot="sap-pr-pending-diff-button"]',
+      )!;
+      await userEvent.click(diffBtn);
+      expect(openPullRequestSpy).toHaveBeenCalledTimes(1);
+      expect(openPullRequestSpy).toHaveBeenLastCalledWith(
+        threadRef,
+        expect.objectContaining({
+          host: "sap-pr.local",
+          repository: "sap-pr/dev-erp",
+          number: 42,
+          detailTab: "code",
+        }),
+      );
+
+      // Clicking "Открыть PR" opens native PR tab without double-triggering card click
+      openPullRequestSpy.mockClear();
+      const openBtn = firstCard.querySelector<HTMLButtonElement>(
+        '[data-slot="sap-pr-pending-open-button"]',
+      )!;
+      await userEvent.click(openBtn);
+      expect(openPullRequestSpy).toHaveBeenCalledTimes(1);
+      expect(openPullRequestSpy).toHaveBeenLastCalledWith(
+        threadRef,
+        expect.objectContaining({
+          host: "sap-pr.local",
+          repository: "sap-pr/dev-erp",
+          number: 42,
+        }),
+      );
+    } finally {
+      openPullRequestSpy.mockRestore();
+      useSapStore.getState().disposeWorkspace(workspaceId);
+    }
+
+    // 2. Mixed mode (PRs + standalone operation): both section headers appear in Dark theme
+    mode = "mixed";
+    await using mixedScreen = await render(
+      <div className="dark h-[760px] w-[390px] bg-background text-foreground">
+        <SapRightPanelHost
+          environmentId={envId}
+          onOpenFile={() => {}}
+          projectId={projectId}
+          threadRef={threadRef}
+          visible
+          workspaceRoot="/tmp/wt-dx"
+        />
+      </div>,
+    );
+
+    await vi.waitFor(() => {
+      const headings = mixedScreen.container.querySelectorAll(
+        '[data-slot="sap-pending-section-heading"]',
+      );
+      expect(headings).toHaveLength(2);
+    });
+    expect(mixedScreen.container.textContent).toContain("Запросы на публикацию");
+    expect(mixedScreen.container.textContent).toContain("Операции публикации");
+    expect(mixedScreen.container.textContent).toContain("Обновить расчёт скидки в заказах");
+    useSapStore.getState().disposeWorkspace(workspaceId);
+
+    // 3. Error mode: shows danger alert with retry button
+    mode = "error";
+    await using errorScreen = await render(
+      <div className="h-[760px] w-[390px] bg-background text-foreground">
+        <SapRightPanelHost
+          environmentId={envId}
+          onOpenFile={() => {}}
+          projectId={projectId}
+          threadRef={threadRef}
+          visible
+          workspaceRoot="/tmp/wt-dx"
+        />
+      </div>,
+    );
+
+    await vi.waitFor(() => {
+      expect(errorScreen.container.textContent).toContain(
+        "Не удалось загрузить запросы на публикацию",
+      );
+      expect(errorScreen.container.textContent).toContain("SAP PR backend unavailable");
+    });
+    useSapStore.getState().disposeWorkspace(workspaceId);
+  });
 });

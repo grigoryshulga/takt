@@ -35,6 +35,7 @@ import type {
   SapJobKind,
   SapPrChangedEvent,
   SapPrMergeProgressEvent,
+  SapPrStatus,
   SapPullRequest,
   SapUiPreferences,
   SapWorkflowSettings,
@@ -98,7 +99,8 @@ export type RequestChannel =
   | "inspector"
   | "diff"
   | "publish"
-  | "table";
+  | "table"
+  | "prs";
 
 export type OperationsTab = "catalog" | "plans" | "history" | "recovery" | "bridge";
 
@@ -911,13 +913,16 @@ export function createSapStore() {
       uiPreferences: initialUiPreferences,
       workflowSettings: initialWorkflowSettings,
 
-      hydratePrs(prs, _scope) {
-        if (prs.length === 0) return;
+      hydratePrs(prs, scope) {
+        const scopedWorkspaceId = scope?.workspaceId?.trim() || undefined;
+        if (prs.length === 0 && !scopedWorkspaceId) return;
         set((state) => {
           let changed = false;
           const nextByKey: Record<string, SapPullRequest> = { ...state.sapPrByKey };
+          const incomingKeys = new Set<string>();
           for (const pr of prs) {
             const key = sapPrStoreKeyForPr(pr);
+            incomingKeys.add(key);
             const existing = nextByKey[key];
             if (existing && isTimestampStrictlyNewer(existing.updatedAt, pr.updatedAt)) {
               continue;
@@ -936,6 +941,14 @@ export function createSapStore() {
                 }
               : pr;
             changed = true;
+          }
+          if (scopedWorkspaceId) {
+            for (const [key, existing] of Object.entries(nextByKey)) {
+              if (existing.workspaceId === scopedWorkspaceId && !incomingKeys.has(key)) {
+                delete nextByKey[key];
+                changed = true;
+              }
+            }
           }
           return changed ? { ...state, sapPrByKey: nextByKey } : state;
         });
@@ -2165,15 +2178,33 @@ export function selectPendingApprovalCount(
   state: SapStoreState,
   workspaceId: string | null,
 ): number {
+  if (!workspaceId) return 0;
   const slice = selectWorkspaceSlice(state, workspaceId);
-  if (!slice) return 0;
-  if (slice.reportedPendingApprovals !== null) return slice.reportedPendingApprovals;
-  return (
-    slice.activeAgentRequests +
-    slice.unresolvedTransportCreation +
-    slice.unresolvedPlans.length +
-    slice.orphanedRecoveryPlans.filter((plan) => plan.orphaned).length
-  );
+  const openPrs = selectOpenSapPrsForWorkspace(state, workspaceId, slice?.workspace?.profile.id);
+  if (!slice) return openPrs.length;
+  const coveredPlanIds = new Set<string>();
+  for (const pr of openPrs) {
+    for (const planId of pr.legacyPlanIds ?? []) {
+      coveredPlanIds.add(planId);
+    }
+  }
+  const unresolvedPlansCount = slice.unresolvedPlans.filter(
+    (plan) => !coveredPlanIds.has(plan.id),
+  ).length;
+  const totalOrphanedCount = slice.orphanedRecoveryPlans.filter((plan) => plan.orphaned).length;
+  const orphanedCount = slice.orphanedRecoveryPlans.filter(
+    (plan) => plan.orphaned && !coveredPlanIds.has(plan.id),
+  ).length;
+  const coveredInSliceCount =
+    slice.unresolvedPlans.length - unresolvedPlansCount + (totalOrphanedCount - orphanedCount);
+  const operationsCount =
+    slice.reportedPendingApprovals !== null
+      ? Math.max(0, slice.reportedPendingApprovals - coveredInSliceCount)
+      : slice.activeAgentRequests +
+        slice.unresolvedTransportCreation +
+        unresolvedPlansCount +
+        orphanedCount;
+  return operationsCount + openPrs.length;
 }
 
 export function selectConfirmedPublicationCount(
@@ -2360,6 +2391,33 @@ export function selectSapPrByNumber(
     return pr;
   }
   return null;
+}
+
+export function isPendingSapPrState(state: SapPrStatus | undefined): boolean {
+  return (
+    state === "open" ||
+    state === "merging" ||
+    state === "reconciling" ||
+    state === "needs_attention"
+  );
+}
+
+/** Returns open/pending SAP PRs for a workspace (and optional profile). Wrap with `useShallow` when subscribing via `useSapStore`. */
+export function selectOpenSapPrsForWorkspace(
+  state: SapStoreState,
+  workspaceId: string | null | undefined,
+  profileId?: string | null | undefined,
+): readonly SapPullRequest[] {
+  if (!workspaceId) return [];
+  const normalizedProfileId = profileId?.trim() || undefined;
+  return Object.values(state.sapPrByKey)
+    .filter(
+      (pr) =>
+        pr.workspaceId === workspaceId &&
+        (!normalizedProfileId || pr.profileId === normalizedProfileId) &&
+        isPendingSapPrState(pr.state),
+    )
+    .sort((left, right) => right.number - left.number);
 }
 
 /** Returns PRs for a workspace. Wrap with `useShallow` when subscribing via `useSapStore`. */

@@ -1152,7 +1152,13 @@ export async function dispatchSapLink(
             // Fall back to deterministic synthetic repository target below.
           }
         }
-        const resolvedProfileId = pr?.profileId || parsed.profileId || "default";
+        const workspaceProfileId =
+          useSapStore.getState().byWorkspaceId[workspaceId]?.workspace?.profile.id;
+        const rawResolvedProfileId =
+          pr?.profileId || parsed.profileId || workspaceProfileId || "default";
+        const resolvedProfileId = rawResolvedProfileId.toLowerCase().startsWith("sap-pr/")
+          ? rawResolvedProfileId.slice("sap-pr/".length)
+          : rawResolvedProfileId;
         const repository = pr?.repository || `sap-pr/${resolvedProfileId}`;
         const url = `https://sap-pr.local/${repository}/pull/${parsed.prNumber}`;
         if (context.threadRef) {

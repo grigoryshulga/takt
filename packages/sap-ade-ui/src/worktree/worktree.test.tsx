@@ -22,10 +22,13 @@ import {
 import type {
   SapLocalFileChange,
   SapPublicationsHistoryResult,
+  SapPullRequest,
   SapReviewDiffOpened,
   SapRollbackPreviewResult,
 } from "../core/sapRpcTypes";
 import { AgentReviewCard, WorktreeActionErrorAlert } from "./AgentReviewCard";
+import { PrPendingCard } from "./PrPendingCard";
+import { isSapPrListUnsupportedError, matchesSapPrFilter } from "./usePendingSapPrs";
 import { SapWorktreePane, resolveWorktreeApprovalsCount } from "./index";
 import {
   AttachmentPicker,
@@ -5293,5 +5296,115 @@ describe("Issue #78: clamped overflow measurement and SSR safety", () => {
     } finally {
       consoleErrorSpy.mockRestore();
     }
+  });
+});
+
+describe("Open SAP PRs in Pending tab (Issue #84)", () => {
+  const makePr = (overrides: Partial<SapPullRequest> = {}): SapPullRequest => ({
+    id: "pr-42",
+    number: 42,
+    repository: "sap-pr/dev-erp",
+    workspaceId: "ws-pr-84",
+    profileId: "dev-erp",
+    baseEnv: "DEV",
+    title: "Проверка кредитного лимита в заказах",
+    body: "Скорректирована проверка доступного лимита при сохранении документа.",
+    state: "open",
+    resolvedTransport: "DEVK900123",
+    additions: 88,
+    deletions: 12,
+    commits: [],
+    createdAt: "2026-12-17T09:45:00.000Z",
+    updatedAt: "2026-12-17T10:00:00.000Z",
+    ...overrides,
+  });
+
+  it("extends resolveWorktreeApprovalsCount with optional openSapPrCount while preserving 2-arg compatibility", () => {
+    const store = createSapStore();
+    store.getState().applyStatusPatch("ws-pr-84", { pendingApprovals: 1 });
+    const slice = store.getState().byWorkspaceId["ws-pr-84"] ?? null;
+    const ws: Workspace = {
+      workspaceId: "ws-pr-84",
+      profile: { id: "dev-erp", system: "S4D", client: "100", label: "DEV" },
+      transports: [],
+    };
+    expect(resolveWorktreeApprovalsCount(slice, ws)).toBe(1);
+    expect(resolveWorktreeApprovalsCount(slice, ws, 2)).toBe(3);
+  });
+
+  it("renders PrPendingCard cleanly with Takt Classic invariants and handles $NEW_TRANSPORT, draft, stack, merging, needs_attention", () => {
+    const html = renderToStaticMarkup(
+      <PrPendingCard onOpenDiff={() => {}} onOpenPr={() => {}} pr={makePr()} />,
+    );
+    expect(html).toContain("#42");
+    expect(html).toContain("Проверка кредитного лимита в заказах");
+    expect(html).toContain("SAP PR");
+    expect(html).toContain("DEV");
+    expect(html).toContain("DEVK900123");
+    expect(html).toContain("+88");
+    expect(html).toContain("-12");
+    expect(html).toContain("Diff");
+    expect(html).toContain("Открыть PR");
+    expect(html).not.toMatch(/border-l-[234]/);
+    expect(html).not.toMatch(/[·•]/);
+    expect(html).not.toContain("DEV/100");
+    expect(html).not.toContain("QAS");
+
+    // $NEW_TRANSPORT renders a human label and never leaks raw sentinel text.
+    const newTransportHtml = renderToStaticMarkup(
+      <PrPendingCard
+        onOpenDiff={() => {}}
+        onOpenPr={() => {}}
+        pr={makePr({
+          resolvedTransport: undefined,
+          transport: "$NEW_TRANSPORT",
+          isDraft: true,
+          dependsOnNumber: 40,
+          checks: [{ kind: "atc", status: "failure" }],
+        })}
+      />,
+    );
+    expect(newTransportHtml).toContain("Новый транспорт");
+    expect(newTransportHtml).toContain("Черновик");
+    expect(newTransportHtml).toContain("После #40");
+    expect(newTransportHtml).toContain("Ошибки проверок: 1");
+    expect(newTransportHtml).not.toContain("$NEW_TRANSPORT");
+
+    const attentionHtml = renderToStaticMarkup(
+      <PrPendingCard
+        onOpenDiff={() => {}}
+        onOpenPr={() => {}}
+        pr={makePr({
+          state: "needs_attention",
+          reconcileReport: { checkedAt: "2026-12-17T10:00:00.000Z", summary: "Нужна сверка CTS" },
+        })}
+      />,
+    );
+    expect(attentionHtml).toContain("Требует внимания");
+    expect(attentionHtml).toContain("Нужна сверка CTS");
+  });
+
+  it("filters PRs by number, title, branch, and transport and classifies unsupported sap.pr.list errors", () => {
+    const pr = makePr({ branch: "feat/credit-limit" });
+    expect(matchesSapPrFilter(pr, "")).toBe(true);
+    expect(matchesSapPrFilter(pr, "pr#42")).toBe(true);
+    expect(matchesSapPrFilter(pr, "#42")).toBe(true);
+    expect(matchesSapPrFilter(pr, "кредитного")).toBe(true);
+    expect(matchesSapPrFilter(pr, "credit-limit")).toBe(true);
+    expect(matchesSapPrFilter(pr, "devk900123")).toBe(true);
+    expect(matchesSapPrFilter(pr, "nonexistent")).toBe(false);
+
+    expect(
+      isSapPrListUnsupportedError(
+        new SapRpcError({
+          message: "unknown",
+          code: "METHOD_NOT_FOUND",
+          httpStatus: 404,
+          deterministicRejection: true,
+        }),
+      ),
+    ).toBe(true);
+    expect(isSapPrListUnsupportedError(new Error("Unknown RPC method: sap.pr.list"))).toBe(true);
+    expect(isSapPrListUnsupportedError(new Error("SAP backend timeout"))).toBe(false);
   });
 });

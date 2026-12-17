@@ -20,12 +20,15 @@ import {
 import type { SapContextResult } from "./sapRpcTypes";
 import {
   createSapStore,
+  isPendingSapPrState,
   normalizeContextPayload,
   normalizeTerminalApprovalState,
   selectBackLabel,
   selectCanGoBack,
   selectEnvironmentTone,
+  selectOpenSapPrsForWorkspace,
   selectPendingApprovalCount,
+  selectSapPrByNumber,
   type RequestChannel,
 } from "./sapStore";
 import {
@@ -297,6 +300,85 @@ describe("sapStore views and badges", () => {
       orphanedRecoveryPlans: [recoveryPlan("orphan-1"), recoveryPlan("route-proven-1", false)],
     });
     expect(selectPendingApprovalCount(store.getState(), "A")).toBe(1);
+  });
+
+  it("tracks pending SAP PR states, isolates workspace/profile, syncs scoped hydratePrs, and deduplicates legacyPlanIds", () => {
+    expect(isPendingSapPrState("open")).toBe(true);
+    expect(isPendingSapPrState("merging")).toBe(true);
+    expect(isPendingSapPrState("reconciling")).toBe(true);
+    expect(isPendingSapPrState("needs_attention")).toBe(true);
+    expect(isPendingSapPrState("merged")).toBe(false);
+    expect(isPendingSapPrState("closed")).toBe(false);
+    expect(isPendingSapPrState(undefined)).toBe(false);
+
+    const makePr = (overrides: Record<string, unknown>) => ({
+      id: "pr-1",
+      number: 1,
+      workspaceId: "ws-a",
+      profileId: "dev-a",
+      baseEnv: "DEV" as const,
+      title: "SAP PR",
+      state: "open" as const,
+      commits: [],
+      createdAt: "2026-12-10T10:00:00.000Z",
+      updatedAt: "2026-12-10T10:05:00.000Z",
+      ...overrides,
+    });
+
+    const store = createSapStore();
+    store.getState().setActiveWorkspace("ws-a");
+    store.getState().applyWorkspaceMutation("ws-a", {
+      ...workspace("ws-a"),
+      profile: { id: "dev-a", label: "DEV", system: "S4D", client: "100" },
+    });
+
+    store.getState().hydratePrs(
+      [
+        makePr({ id: "pr-10", number: 10, workspaceId: "ws-a", profileId: "dev-a", state: "open" }),
+        makePr({
+          id: "pr-12",
+          number: 12,
+          workspaceId: "ws-a",
+          profileId: "dev-a",
+          state: "merging",
+          legacyPlanIds: ["plan-dup"],
+        }),
+        makePr({
+          id: "pr-11",
+          number: 11,
+          workspaceId: "ws-a",
+          profileId: "dev-a",
+          state: "merged",
+        }),
+        makePr({
+          id: "pr-9",
+          number: 9,
+          workspaceId: "ws-a",
+          profileId: "other-prof",
+          state: "open",
+        }),
+        makePr({ id: "pr-99", number: 99, workspaceId: "ws-b", profileId: "dev-a", state: "open" }),
+      ],
+      { workspaceId: "ws-a" },
+    );
+
+    const openForWsA = selectOpenSapPrsForWorkspace(store.getState(), "ws-a", "dev-a");
+    expect(openForWsA.map((item) => item.number)).toEqual([12, 10]);
+
+    // Deduplicates legacyPlanIds against unresolvedPlans and preserves reportedPendingApprovals.
+    store.getState().patchWorkspaceMetrics("ws-a", {
+      unresolvedPlans: [plan("plan-dup"), plan("plan-standalone")],
+    });
+    expect(selectPendingApprovalCount(store.getState(), "ws-a")).toBe(3);
+
+    store.getState().applyStatusPatch("ws-a", { pendingApprovals: 2 });
+    expect(selectPendingApprovalCount(store.getState(), "ws-a")).toBe(3);
+    expect(store.getState().byWorkspaceId["ws-a"]?.reportedPendingApprovals).toBe(2);
+
+    // Scoped hydratePrs removes disappeared PRs for ws-a without touching ws-b.
+    store.getState().hydratePrs([], { workspaceId: "ws-a" });
+    expect(selectOpenSapPrsForWorkspace(store.getState(), "ws-a", "dev-a")).toEqual([]);
+    expect(selectSapPrByNumber(store.getState(), 99, { workspaceId: "ws-b" })?.id).toBe("pr-99");
   });
 
   it("clears route-scoped state when the bound profile route changes", () => {

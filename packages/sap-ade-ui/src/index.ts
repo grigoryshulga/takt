@@ -229,6 +229,7 @@ export type {
 } from "./core/models";
 export {
   createSapStore,
+  isPendingSapPrState,
   sapPrStoreKey,
   sapPrStoreKeyForPr,
   selectActiveJobForPr,
@@ -238,6 +239,7 @@ export {
   selectLatestJobForPr,
   selectNavigationHistory,
   selectNextNavigationLabel,
+  selectOpenSapPrsForWorkspace,
   selectPreviousNavigationLabel,
   selectSapPrById,
   selectSapPrByKey,

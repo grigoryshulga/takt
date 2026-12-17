@@ -95,6 +95,11 @@ describe("SAP ADE managed skills materializer", () => {
     expect(sourceMarkdown).toContain("$INHERIT_PARENT_TRANSPORT");
     expect(sourceMarkdown).toContain("prWritingStyle");
     expect(sourceMarkdown).toContain("sap://pr/");
+    expect(sourceMarkdown).toContain("SAP Worktree -> Publication -> Pending");
+    expect(sourceMarkdown).toContain("link_pull_request");
+    expect(sourceMarkdown).toContain(
+      "Never call `sap_propose_publish_batch` on top of an open SAP PR",
+    );
     expect(sourceMarkdown).toContain("ADR-0003");
     expect(sourceMarkdown).toContain("sap_pr_merge` does not exist");
     expect(sourceMarkdown).toContain("deprecated alias");

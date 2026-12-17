@@ -1,5 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { useSapStore, type SapApiClient, type SapConnectionConfig } from "@sap-ade/ui";
 import type { Nodes } from "hast";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -1381,5 +1381,82 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
     expect(migrated.byThreadKey[threadKey]?.activeSurfaceId).toBe(
       "sap-view:class:CLAS:ZCL_ORDER_PROC",
     );
+  });
+
+  it("falls back to workspace profile id for sap://pr/<N> when PR is not cached and strips duplicate sap-pr/ prefix", async () => {
+    const store = useSapStore.getState();
+    store.setActiveWorkspace("ws-pr-link");
+    store.applyWorkspaceMutation("ws-pr-link", {
+      workspaceId: "ws-pr-link",
+      profile: { id: "dev-erp", label: "DEV", system: "S4D", client: "100" },
+      transports: [],
+    });
+
+    const mockClient: SapApiClient = {
+      environmentId: envId,
+      getHealth: vi.fn(),
+      subscribeEvents: vi.fn(() => () => {}),
+      request: vi.fn(async () => {
+        throw new Error("not found");
+      }) as unknown as SapApiClient["request"],
+    };
+
+    const openPullRequestSpy = vi.spyOn(useRightPanelStore.getState(), "openPullRequest");
+    // Ensure thread shell has a projectId so openPullRequest is called.
+    const entities = await import("../state/entities");
+    const readThreadShellSpy = vi.spyOn(entities, "readThreadShell").mockReturnValue({
+      projectId: ProjectId.make("proj-pr-link"),
+    } as never);
+
+    try {
+      await dispatchSapLink(parseSapUri("sap://pr/42")!, {
+        environmentId: envId,
+        threadRef,
+        cwd: "/repo/wt-pr-link",
+        readConnection: () => connection,
+        readActiveWorkspaceId: () => "ws-pr-link",
+        readWorkspaceId: vi.fn(async () => "ws-pr-link"),
+        notify: vi.fn(),
+        createClient: () => mockClient,
+      });
+
+      expect(openPullRequestSpy).toHaveBeenCalledWith(
+        threadRef,
+        expect.objectContaining({
+          host: "sap-pr.local",
+          repository: "sap-pr/dev-erp",
+          number: 42,
+          url: "https://sap-pr.local/sap-pr/dev-erp/pull/42",
+        }),
+      );
+
+      openPullRequestSpy.mockClear();
+      await dispatchSapLink(
+        { kind: "pr", prNumber: 43, profileId: "sap-pr/dev-erp" },
+        {
+          environmentId: envId,
+          threadRef,
+          cwd: "/repo/wt-pr-link",
+          readConnection: () => connection,
+          readActiveWorkspaceId: () => "ws-pr-link",
+          readWorkspaceId: vi.fn(async () => "ws-pr-link"),
+          notify: vi.fn(),
+          createClient: () => mockClient,
+        },
+      );
+
+      expect(openPullRequestSpy).toHaveBeenCalledWith(
+        threadRef,
+        expect.objectContaining({
+          repository: "sap-pr/dev-erp",
+          number: 43,
+          url: "https://sap-pr.local/sap-pr/dev-erp/pull/43",
+        }),
+      );
+    } finally {
+      openPullRequestSpy.mockRestore();
+      readThreadShellSpy.mockRestore();
+      useSapStore.getState().disposeWorkspace("ws-pr-link");
+    }
   });
 });

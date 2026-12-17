@@ -34,7 +34,7 @@ export function SapTabButton({
   const storePending = useSapStore((state) => selectPendingApprovalCount(state, workspaceId));
   const pending = pendingCount ?? storePending;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads SAP context for the tab badge from the RPC service
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads SAP context and open SAP PRs for the tab badge from the RPC service
   useEffect(() => {
     if (!workspaceId) return;
     void useSapStore
@@ -45,6 +45,22 @@ export function SapTabButton({
         { workspaceRoot, projectId: projectId ?? undefined, threadId },
         "context",
       );
+    void useSapStore
+      .getState()
+      .runGuarded(workspaceId, "prs", async ({ signal, isCurrent }) => {
+        const result = await client.request(
+          "sap.pr.list",
+          { workspaceId, includeClosed: true },
+          { signal },
+        );
+        if (!isCurrent()) return;
+        if (Array.isArray(result?.prs)) {
+          useSapStore.getState().hydratePrs(result.prs, { workspaceId });
+        }
+      })
+      .catch(() => {
+        // Silently ignore unsupported RPC or transient errors on older sidecars.
+      });
   }, [client, workspaceId, workspaceRoot, projectId, threadId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the approval badge in step with the SAP ADE event stream
@@ -52,8 +68,36 @@ export function SapTabButton({
     if (!workspaceId) return;
     return client.subscribeEvents((event) => {
       if (event.workspaceId && event.workspaceId !== workspaceId) return;
+      const store = useSapStore.getState();
       if (event.topic === "sap.status.changed") {
-        useSapStore.getState().applyStatusPatch(workspaceId, event);
+        store.applyStatusPatch(workspaceId, event);
+        return;
+      }
+      if (event.topic === "sap.pr.changed") {
+        store.applyPrEvent(event);
+        if (!event.pr) {
+          void store
+            .runGuarded(workspaceId, "prs", async ({ signal, isCurrent }) => {
+              const result = await client.request(
+                "sap.pr.list",
+                { workspaceId, includeClosed: true },
+                { signal },
+              );
+              if (!isCurrent()) return;
+              if (Array.isArray(result?.prs)) {
+                useSapStore.getState().hydratePrs(result.prs, { workspaceId });
+              }
+            })
+            .catch(() => {});
+        }
+        return;
+      }
+      if (event.topic === "sap.pr.mergeProgress") {
+        store.applyMergeProgressEvent(event);
+        return;
+      }
+      if (event.topic === "sap.job.changed") {
+        store.applyJobEvent(event);
         return;
       }
       if (
@@ -61,14 +105,12 @@ export function SapTabButton({
         event.topic === "sap.agent.changed" ||
         event.topic === "sap.binding.changed"
       ) {
-        void useSapStore
-          .getState()
-          .loadWorkspaceContext(
-            client,
-            workspaceId,
-            { workspaceRoot, projectId: projectId ?? undefined, threadId },
-            "context",
-          );
+        void store.loadWorkspaceContext(
+          client,
+          workspaceId,
+          { workspaceRoot, projectId: projectId ?? undefined, threadId },
+          "context",
+        );
       }
     });
   }, [client, workspaceId, workspaceRoot, projectId, threadId]);

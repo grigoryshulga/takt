@@ -18,6 +18,7 @@ import {
   mapSapPrStateToPullRequestState,
   normalizeSapPrRepository,
   parseSapPrProfileId,
+  parseSapPrUri,
   resolveSapPrBranches,
   resolveSapPrStack,
   sapPrRepositoryForProfile,
@@ -37,8 +38,10 @@ import type * as Scope from "effect/Scope";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { normalizeThreadPullRequestKey } from "../sourceControl/threadPullRequests.ts";
 import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import type { PullRequestService, SupportedProject } from "./PullRequestService.ts";
+import type { ResolvedTarget } from "./pullRequestTarget.ts";
 
 const ADR_0003_MCP_MERGE_FORBIDDEN_DETAIL =
   "ADR-0003: публикацию SAP PR может запускать только человек из UI Takt.";
@@ -228,6 +231,156 @@ function buildThreadSnapshotAndStack(
 
   return { url, snapshot, stack };
 }
+
+function normalizeComparablePath(value: string | undefined): string {
+  return value ? value.trim().replaceAll("\\", "/").replace(/\/+$/u, "") : "";
+}
+
+function isOpenSapPrRecord(pr: SapPullRequestRecord): boolean {
+  return pr.state !== "merged" && pr.state !== "closed";
+}
+
+function extractExplicitProfileFromRepository(repository: string | undefined): string | null {
+  if (!repository) return null;
+  const trimmed = repository.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f\s\\]/u.test(trimmed) || trimmed.includes("..")) {
+    return null;
+  }
+  const fromPrefixed = parseSapPrProfileId(trimmed);
+  if (fromPrefixed) return fromPrefixed;
+  if (!trimmed.includes("/") && trimmed !== "." && trimmed !== "..") {
+    return trimmed;
+  }
+  return null;
+}
+
+function pickUniqueProfileId(records: ReadonlyArray<SapPullRequestRecord>): string | null {
+  const uniqueProfiles = new Set<string>();
+  for (const record of records) {
+    const profileId = record.profileId.trim();
+    if (profileId) uniqueProfiles.add(profileId);
+  }
+  if (uniqueProfiles.size === 1) {
+    return uniqueProfiles.values().next().value ?? null;
+  }
+  return null;
+}
+
+export const resolveSapPullRequestUrlTarget = Effect.fn(
+  "PullRequestService.sapCoexistence.resolveSapPullRequestUrlTarget",
+)(function* (
+  input: {
+    readonly url?: string | undefined;
+    readonly repository?: string | undefined;
+    readonly number?: number | undefined;
+    readonly host?: string | undefined;
+  },
+  project: OrchestrationProjectShell | undefined,
+): Effect.fn.Return<ResolvedTarget | "invalid" | null> {
+  if (input.url === undefined || !input.url.trim().toLowerCase().startsWith("sap://")) {
+    return null;
+  }
+
+  const parsed = parseSapPrUri(input.url);
+  if (parsed === null) {
+    return "invalid";
+  }
+
+  let profileId = parsed.profileId ?? extractExplicitProfileFromRepository(input.repository);
+
+  if (profileId === null) {
+    const bridge = getActiveSapPullRequestBridge();
+    if (bridge === null) {
+      return "invalid";
+    }
+    const workspaceRoot = project?.workspaceRoot ?? "";
+    const normalizedRoot = normalizeComparablePath(workspaceRoot);
+    const profiles =
+      project !== undefined && bridge.resolveProfilesForWorkspace !== undefined
+        ? yield* safeBridgeCall(
+            () =>
+              bridge.resolveProfilesForWorkspace!({
+                projectId: project.id,
+                workspaceRoot: project.workspaceRoot,
+              }),
+            [],
+          )
+        : [];
+
+    if (profiles.length === 1 && profiles[0]?.profileId.trim()) {
+      profileId = profiles[0].profileId.trim();
+    } else {
+      const candidateRecords: Array<SapPullRequestRecord> = [];
+      if (profiles.length > 1) {
+        const listed = yield* Effect.forEach(
+          profiles,
+          (entry) =>
+            safeBridgeCall(
+              () =>
+                bridge.listPrs({
+                  cwd: workspaceRoot,
+                  repository: sapPrRepositoryForProfile(entry.profileId),
+                  state: "all",
+                }),
+              { items: [] as ReadonlyArray<SapPullRequestRecord> },
+            ),
+          { concurrency: 4 },
+        );
+        for (const result of listed) {
+          for (const item of result.items) {
+            if (item.number === parsed.number) candidateRecords.push(item);
+          }
+        }
+      } else {
+        const listed = yield* safeBridgeCall(
+          () => bridge.listPrs({ cwd: workspaceRoot, repository: "", state: "all" }),
+          { items: [] as ReadonlyArray<SapPullRequestRecord> },
+        );
+        for (const item of listed.items) {
+          if (item.number === parsed.number) candidateRecords.push(item);
+        }
+      }
+
+      const openCandidates = candidateRecords.filter(isOpenSapPrRecord);
+      const rootMatches = (items: ReadonlyArray<SapPullRequestRecord>) =>
+        normalizedRoot.length > 0
+          ? items.filter((item) => normalizeComparablePath(item.worktreePath) === normalizedRoot)
+          : [];
+
+      const buckets: ReadonlyArray<ReadonlyArray<SapPullRequestRecord>> = [
+        rootMatches(openCandidates),
+        openCandidates,
+        rootMatches(candidateRecords),
+        candidateRecords,
+      ];
+      for (const bucket of buckets) {
+        if (bucket.length === 0) continue;
+        profileId = pickUniqueProfileId(bucket);
+        break;
+      }
+    }
+  }
+
+  if (!profileId) {
+    return "invalid";
+  }
+
+  const repository = sapPrRepositoryForProfile(profileId);
+  const url = sapPullRequestUrl(repository, parsed.number);
+  if (!repository || url === null) {
+    return "invalid";
+  }
+
+  return {
+    ...normalizeThreadPullRequestKey({
+      host: SAP_PR_HOST,
+      repository,
+      number: parsed.number,
+      url,
+    }),
+    url,
+  } satisfies ResolvedTarget;
+});
 
 export const appendSapPullRequestProjects = Effect.fn(
   "PullRequestService.sapCoexistence.appendSapPullRequestProjects",
