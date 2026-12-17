@@ -6,6 +6,33 @@
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-17 (T3 Code 0.1.16)
+
+### Added
+
+- feat(sap-ade): show open SAP PRs in Pending tab and support sap://pr URIs (#84)
+
+### Fixed
+
+- fix(sap-ade-ui): decouple shared abaplint syncFiles from hover abort and stabilize cold code-nav test
+- fix(sap-ade): stabilize web tests, guard ClassOverviewPane, add web-test CI and optimize gates
+- fix(sap-ade-ui): заменить подпись кнопки на «Опубликовать в SAP» (#85)
+- fix(sap-ade-ui): make SAP status and error banners dismissible and scope-aware
+- fix(sap-ade): preserve releaseTag in update metadata for release notes URL (#83)
+- fix(sap-ade): push only release tag to github without main
+- fix(sap-ade-ui): prevent SE16 filter toolbar from overlapping table rows
+- fix(ui): показывать «Подробнее» только при реальном переполнении текста ошибки (#78)
+
+### Changed
+
+- chore(sap-ade-core): sync rebuilt sidecar binaries for v1.3.2
+- chore(sap-ade-core): sync sidecar binaries and skills bundle (#84)
+- chore(sap-ade): align Takt repo skills with verify.mjs, repo-map, and tiered review (#82)
+- ci(ci): exclude non-linux bins, scope s3 cache push and add failure webhook
+- chore(sap-ade): add zero-dep worktree setup, verify orchestrator, and local AGENTS.md
+- chore(sap-ade): добавить дизайн-скиллы Takt для Figma (#82)
+- chore(sap-ade): добавить repo-скиллы Takt (.agents/skills) (#82)
+
 ## [1.3.1] - 2026-12-16 (T3 Code 0.1.16)
 
 ### Improved
