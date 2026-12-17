@@ -60,6 +60,155 @@ function collisionSignature(collision: Collision): string {
   ].join("|");
 }
 
+interface CollisionRadarErrorBannerProps {
+  readonly collisions: readonly Collision[];
+  readonly environment?: SapLandscapeEnv | undefined;
+  readonly resolveCollisionThread?:
+    | ((collision: Collision) => SapCollisionThreadTarget | null)
+    | undefined;
+  readonly onOpenThread?: ((threadId: string) => void) | undefined;
+}
+
+function CollisionRadarErrorBanner({
+  collisions,
+  environment,
+  resolveCollisionThread,
+  onOpenThread,
+}: CollisionRadarErrorBannerProps) {
+  const [collapsed, setCollapsed] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+
+  if (dismissed) return null;
+
+  return (
+    <div
+      className="flex min-w-0 flex-col gap-2 rounded-lg border border-destructive/35 bg-[color-mix(in_srgb,var(--destructive)_7%,var(--card))] px-3 py-2 shadow-xs/5 dark:bg-[color-mix(in_srgb,var(--destructive)_12%,var(--card))]"
+      data-slot="sap-collision-radar-error"
+      role="alert"
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-destructive" />
+          <span className="min-w-0 flex-1 font-medium text-destructive text-xs leading-snug">
+            Объект занят подготовленной публикацией
+          </span>
+          {collisions.length > 1 ? (
+            <SapBadge className="font-sans font-semibold" size="sm" variant="error">
+              {collisions.length}
+            </SapBadge>
+          ) : null}
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          <span
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-destructive/35 bg-[color-mix(in_srgb,var(--destructive)_8%,var(--card))] px-2 py-0.5 font-medium text-2xs text-destructive leading-none"
+            data-slot="sap-collision-agent-notified"
+          >
+            <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-destructive" />
+            <span>Агент уведомлён</span>
+          </span>
+          <SapIconButton
+            aria-controls="sap-collision-radar-error-body"
+            aria-expanded={!collapsed}
+            className="text-destructive/80 hover:bg-destructive/10 hover:text-destructive"
+            data-slot="sap-collision-toggle"
+            icon={collapsed ? ChevronRightIcon : ChevronDownIcon}
+            label={collapsed ? "Развернуть" : "Свернуть"}
+            onClick={() => setCollapsed((value) => !value)}
+            size="icon-xs"
+            variant="ghost"
+          />
+          <SapIconButton
+            className="text-destructive/80 hover:bg-destructive/10 hover:text-destructive"
+            data-slot="sap-collision-dismiss"
+            icon={XIcon}
+            label="Закрыть уведомление"
+            onClick={() => setDismissed(true)}
+            size="icon-xs"
+            variant="ghost"
+          />
+        </div>
+      </div>
+      {collapsed ? null : (
+        <ul
+          className="flex min-w-0 flex-col divide-y divide-destructive/15"
+          id="sap-collision-radar-error-body"
+        >
+          {collisions.map((collision) => {
+            const key = `${collision.objectKey ?? `${collision.objectType}:${collision.objectName}`}:${collision.ownerWorkspaceId ?? collision.siblingWorkspaceId}:${collision.ownerBatchId ?? ""}`;
+            const typeCode = objectTypeCode(collision.objectType);
+            const methodsLabel = collision.methods?.filter(Boolean).join(", ") ?? "";
+            const ownerLabel =
+              collision.ownerName?.trim() ||
+              collision.ownerBranch?.trim() ||
+              collision.siblingName.trim() ||
+              collision.siblingBranch?.trim() ||
+              "";
+            const contextSuffix = formatOwnerContext(collision, ownerLabel, environment);
+            const ownerText = ownerLabel
+              ? `закреплён за тредом «${ownerLabel}»${contextSuffix}`
+              : `закреплён за другим тредом${contextSuffix}`;
+            const directOwnerThreadId = collision.ownerThreadId?.trim() || "";
+            const resolvedTarget = resolveCollisionThread?.(collision) ?? null;
+            const targetThreadId = directOwnerThreadId || resolvedTarget?.threadId || "";
+            const targetTitle = resolvedTarget?.title || ownerLabel;
+
+            return (
+              <li
+                className="flex min-w-0 flex-col gap-1.5 py-1.5 first:pt-0 last:pb-0"
+                data-slot="sap-collision-radar-item"
+                key={key}
+              >
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <SapBadge
+                    className={cn(
+                      "font-mono font-semibold uppercase",
+                      typeCode === "CLAS" && "bg-[var(--sap-obj-clas-surface)]",
+                      sapObjectToneClass(collision.objectType),
+                    )}
+                    size="sm"
+                    variant="secondary"
+                  >
+                    {typeCode}
+                  </SapBadge>
+                  <span className="sap-cap-trim min-w-0 truncate font-medium font-mono text-2xs text-foreground leading-none">
+                    {collision.objectName}
+                  </span>
+                  {methodsLabel ? (
+                    <span className="sap-cap-trim min-w-0 truncate font-mono text-2xs text-muted-foreground leading-none">
+                      {`· ${methodsLabel}`}
+                    </span>
+                  ) : null}
+                  <span className="min-w-0 font-sans text-2xs text-foreground/90 leading-snug">
+                    {ownerText}
+                  </span>
+                </div>
+                {targetThreadId && onOpenThread ? (
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    <SapTooltip
+                      label={targetTitle ? `Открыть тред: ${targetTitle}` : "Открыть тред-владелец"}
+                    >
+                      <SapButton
+                        className="h-6 shrink-0 px-1.5 font-medium text-2xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        data-slot="sap-collision-open-thread"
+                        onClick={() => onOpenThread(targetThreadId)}
+                        size="xs"
+                        variant="ghost"
+                      >
+                        <span>Открыть тред</span>
+                        <ArrowUpRightIcon aria-hidden className="size-3" />
+                      </SapButton>
+                    </SapTooltip>
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function CollisionRadarBanner({
   collisions,
   environment,
@@ -69,11 +218,9 @@ export function CollisionRadarBanner({
 }: CollisionRadarBannerProps) {
   const errorCollisions = collisions.filter((collision) => collision.severity === "error");
   const warningCollisions = collisions.filter((collision) => collision.severity !== "error");
-  const errorSignature = errorCollisions.map(collisionSignature).sort().join(";;");
+  const errorKey = errorCollisions.map(collisionSignature).sort().join(";;");
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
-  const [dismissedErrorSignature, setDismissedErrorSignature] = useState<string | null>(null);
-  const [collapsedErrorSignature, setCollapsedErrorSignature] = useState<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the transient button feedback timer on unmount
@@ -83,16 +230,7 @@ export function CollisionRadarBanner({
     };
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forget prior dismiss/collapse state when the collision set changes
-  useEffect(() => {
-    setDismissedErrorSignature(null);
-    setCollapsedErrorSignature(null);
-  }, [errorSignature]);
-
   if (collisions.length === 0) return null;
-
-  const errorDismissed = errorCollisions.length > 0 && dismissedErrorSignature === errorSignature;
-  const errorCollapsed = errorCollisions.length > 0 && collapsedErrorSignature === errorSignature;
 
   const handleWarnAgent = async () => {
     if (!onWarnAgent || sending) return;
@@ -114,134 +252,14 @@ export function CollisionRadarBanner({
 
   return (
     <div className="flex shrink-0 flex-col gap-2 px-3 pt-2.5" data-slot="sap-collision-radar">
-      {errorCollisions.length > 0 && !errorDismissed ? (
-        <div
-          className="flex min-w-0 flex-col gap-2 rounded-lg border border-destructive/35 bg-[color-mix(in_srgb,var(--destructive)_7%,var(--card))] px-3 py-2 shadow-xs/5 dark:bg-[color-mix(in_srgb,var(--destructive)_12%,var(--card))]"
-          data-slot="sap-collision-radar-error"
-          role="alert"
-        >
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5">
-              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-destructive" />
-              <span className="min-w-0 flex-1 font-medium text-destructive text-xs leading-snug">
-                Объект занят подготовленной публикацией
-              </span>
-              {errorCollisions.length > 1 ? (
-                <SapBadge className="font-sans font-semibold" size="sm" variant="error">
-                  {errorCollisions.length}
-                </SapBadge>
-              ) : null}
-            </div>
-            <div className="ml-auto flex shrink-0 items-center gap-1">
-              <span
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-destructive/35 bg-[color-mix(in_srgb,var(--destructive)_8%,var(--card))] px-2 py-0.5 font-medium text-2xs text-destructive leading-none"
-                data-slot="sap-collision-agent-notified"
-              >
-                <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-destructive" />
-                <span>Агент уведомлён</span>
-              </span>
-              <SapIconButton
-                aria-controls="sap-collision-radar-error-body"
-                aria-expanded={!errorCollapsed}
-                className="text-destructive/80 hover:bg-destructive/10 hover:text-destructive"
-                data-slot="sap-collision-toggle"
-                icon={errorCollapsed ? ChevronRightIcon : ChevronDownIcon}
-                label={errorCollapsed ? "Развернуть" : "Свернуть"}
-                onClick={() => setCollapsedErrorSignature(errorCollapsed ? null : errorSignature)}
-                size="icon-xs"
-                variant="ghost"
-              />
-              <SapIconButton
-                className="text-destructive/80 hover:bg-destructive/10 hover:text-destructive"
-                data-slot="sap-collision-dismiss"
-                icon={XIcon}
-                label="Закрыть уведомление"
-                onClick={() => setDismissedErrorSignature(errorSignature)}
-                size="icon-xs"
-                variant="ghost"
-              />
-            </div>
-          </div>
-          {errorCollapsed ? null : (
-            <ul
-              className="flex min-w-0 flex-col divide-y divide-destructive/15"
-              id="sap-collision-radar-error-body"
-            >
-              {errorCollisions.map((collision) => {
-                const key = `${collision.objectKey ?? `${collision.objectType}:${collision.objectName}`}:${collision.ownerWorkspaceId ?? collision.siblingWorkspaceId}:${collision.ownerBatchId ?? ""}`;
-                const typeCode = objectTypeCode(collision.objectType);
-                const methodsLabel = collision.methods?.filter(Boolean).join(", ") ?? "";
-                const ownerLabel =
-                  collision.ownerName?.trim() ||
-                  collision.ownerBranch?.trim() ||
-                  collision.siblingName.trim() ||
-                  collision.siblingBranch?.trim() ||
-                  "";
-                const contextSuffix = formatOwnerContext(collision, ownerLabel, environment);
-                const ownerText = ownerLabel
-                  ? `закреплён за тредом «${ownerLabel}»${contextSuffix}`
-                  : `закреплён за другим тредом${contextSuffix}`;
-                const directOwnerThreadId = collision.ownerThreadId?.trim() || "";
-                const resolvedTarget = resolveCollisionThread?.(collision) ?? null;
-                const targetThreadId = directOwnerThreadId || resolvedTarget?.threadId || "";
-                const targetTitle = resolvedTarget?.title || ownerLabel;
-
-                return (
-                  <li
-                    className="flex min-w-0 flex-col gap-1.5 py-1.5 first:pt-0 last:pb-0"
-                    data-slot="sap-collision-radar-item"
-                    key={key}
-                  >
-                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                      <SapBadge
-                        className={cn(
-                          "font-mono font-semibold uppercase",
-                          typeCode === "CLAS" && "bg-[var(--sap-obj-clas-surface)]",
-                          sapObjectToneClass(collision.objectType),
-                        )}
-                        size="sm"
-                        variant="secondary"
-                      >
-                        {typeCode}
-                      </SapBadge>
-                      <span className="sap-cap-trim min-w-0 truncate font-medium font-mono text-2xs text-foreground leading-none">
-                        {collision.objectName}
-                      </span>
-                      {methodsLabel ? (
-                        <span className="sap-cap-trim min-w-0 truncate font-mono text-2xs text-muted-foreground leading-none">
-                          {`· ${methodsLabel}`}
-                        </span>
-                      ) : null}
-                      <span className="min-w-0 font-sans text-2xs text-foreground/90 leading-snug">
-                        {ownerText}
-                      </span>
-                    </div>
-                    {targetThreadId && onOpenThread ? (
-                      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                        <SapTooltip
-                          label={
-                            targetTitle ? `Открыть тред: ${targetTitle}` : "Открыть тред-владелец"
-                          }
-                        >
-                          <SapButton
-                            className="h-6 shrink-0 px-1.5 font-medium text-2xs text-destructive hover:bg-destructive/10 hover:text-destructive"
-                            data-slot="sap-collision-open-thread"
-                            onClick={() => onOpenThread(targetThreadId)}
-                            size="xs"
-                            variant="ghost"
-                          >
-                            <span>Открыть тред</span>
-                            <ArrowUpRightIcon aria-hidden className="size-3" />
-                          </SapButton>
-                        </SapTooltip>
-                      </div>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
+      {errorCollisions.length > 0 ? (
+        <CollisionRadarErrorBanner
+          collisions={errorCollisions}
+          environment={environment}
+          key={errorKey}
+          onOpenThread={onOpenThread}
+          resolveCollisionThread={resolveCollisionThread}
+        />
       ) : null}
       {warningCollisions.length > 0 ? (
         <div
