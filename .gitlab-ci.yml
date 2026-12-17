@@ -223,13 +223,13 @@ sap-ade:gates:
         '/packages/sap-ade-core/sidecar.lock.json' \
         '/packages/sap-ade-core/bin/.gitignore' \
         '/packages/sap-ade-core/bin/.gitkeep' \
-        '/packages/sap-ade-core/skills/abap-coding.bundle.json' \
+        '/packages/sap-ade-core/skills/takt-abap-coding.bundle.json' \
         '/packages/sap-ade-core/LICENSE' \
         '/packages/sap-ade-core/package.json' \
         '/packages/sap-ade-t3-adapter/scripts/sync-skills.mjs' \
-        '/packages/sap-ade-t3-adapter/skills/sap-worktree/SKILL.md' \
-        '/packages/sap-ade-t3-adapter/src/sapWorktreeSkill.generated.ts' \
-        '/packages/sap-ade-t3-adapter/src/abapCodingSkill.generated.ts' \
+        '/packages/sap-ade-t3-adapter/skills/takt-worktree/SKILL.md' \
+        '/packages/sap-ade-t3-adapter/src/taktWorktreeSkill.generated.ts' \
+        '/packages/sap-ade-t3-adapter/src/taktAbapCodingSkill.generated.ts' \
         '/packages/sap-ade-t3-adapter/src/sidecarPath.ts' \
         '/packages/sap-ade-t3-adapter/LICENSE' \
         '/packages/sap-ade-t3-adapter/package.json' \

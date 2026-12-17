@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Syncs TypeScript contract declarations (src/contracts/*.d.{ts,mts}), the abap-coding
+// Syncs TypeScript contract declarations (src/contracts/*.d.{ts,mts}), the takt-abap-coding
 // SSOT skills bundle, and sidecar.lock.json from takt-core into packages/sap-ade-core.
 // Sidecar binaries are never copied into Git; use ensure-sidecar.mjs to materialize them.
 import * as NodeChildProcess from "node:child_process";
@@ -24,8 +24,8 @@ import {
   serializeSidecarLock,
 } from "./sidecar-lock.mjs";
 import {
-  readAbapCodingBundleFromSkillsBundleDir,
-  serializeAbapCodingBundle,
+  readTaktAbapCodingBundleFromSkillsBundleDir,
+  serializeTaktAbapCodingBundle,
 } from "./skillsBundle.mjs";
 
 const repoRoot = NodePath.resolve(NodeURL.fileURLToPath(new URL("../..", import.meta.url)));
@@ -42,7 +42,7 @@ Options:
   --source <dir>                  Local takt-core checkout (or SAP_ADE_CORE_SOURCE).
   --dest <dir>                    Destination package directory (default: packages/sap-ade-core).
   --check                         Report drift without writing files.
-  --skills-only                   Sync only skills/abap-coding.bundle.json.
+  --skills-only                   Sync only skills/takt-abap-coding.bundle.json.
   --core-version <X.Y.Z>          Fetch sidecar manifest.json from GitLab GPR for this version.
   --publish-github-sidecar        Download 3 binaries + manifest + SHA256SUMS from GPR, verify
                                   against sidecar.lock.json, and upload to the GitHub prerelease
@@ -313,10 +313,15 @@ const cleanLegacyVendor = ({ legacyVendorDirectory, checkOnly }) => {
   }
 };
 
-const syncSkillsBundle = ({ skillsBundleDir, skillsBundleDestination, checkOnly }) => {
+const syncSkillsBundle = ({
+  skillsBundleDir,
+  skillsBundleDestination,
+  legacySkillsBundlePath,
+  checkOnly,
+}) => {
   let bundle;
   try {
-    bundle = readAbapCodingBundleFromSkillsBundleDir(skillsBundleDir);
+    bundle = readTaktAbapCodingBundleFromSkillsBundleDir(skillsBundleDir);
   } catch (error) {
     NodeProcess.stderr.write(
       `Invalid SAP ADE skills bundle at ${skillsBundleDir}: ${error instanceof Error ? error.message : String(error)}\n`,
@@ -324,7 +329,7 @@ const syncSkillsBundle = ({ skillsBundleDir, skillsBundleDestination, checkOnly 
     NodeProcess.exit(1);
   }
 
-  const expectedText = serializeAbapCodingBundle(bundle);
+  const expectedText = serializeTaktAbapCodingBundle(bundle);
   let currentText;
   try {
     currentText = NodeFS.readFileSync(skillsBundleDestination, "utf8");
@@ -333,10 +338,17 @@ const syncSkillsBundle = ({ skillsBundleDir, skillsBundleDestination, checkOnly 
   }
 
   if (currentText !== expectedText) {
-    changedFiles.push("skills/abap-coding.bundle.json");
+    changedFiles.push("skills/takt-abap-coding.bundle.json");
     if (!checkOnly) {
       NodeFS.mkdirSync(NodePath.dirname(skillsBundleDestination), { recursive: true });
       NodeFS.writeFileSync(skillsBundleDestination, expectedText, "utf8");
+    }
+  }
+
+  if (pathExistsOrSymlink(legacySkillsBundlePath)) {
+    removedFiles.push("skills/abap-coding.bundle.json");
+    if (!checkOnly) {
+      NodeFS.rmSync(legacySkillsBundlePath, { force: true });
     }
   }
 };
@@ -582,6 +594,11 @@ async function main(argv = NodeProcess.argv.slice(2), env = NodeProcess.env) {
   const skillsBundleDestination = NodePath.join(
     destinationRoot,
     "skills",
+    "takt-abap-coding.bundle.json",
+  );
+  const legacySkillsBundlePath = NodePath.join(
+    destinationRoot,
+    "skills",
     "abap-coding.bundle.json",
   );
   const lockDestination = NodePath.join(destinationRoot, "sidecar.lock.json");
@@ -598,6 +615,7 @@ async function main(argv = NodeProcess.argv.slice(2), env = NodeProcess.env) {
     syncSkillsBundle({
       skillsBundleDir,
       skillsBundleDestination,
+      legacySkillsBundlePath,
       checkOnly: config.checkOnly,
     });
   } else {
@@ -633,6 +651,7 @@ async function main(argv = NodeProcess.argv.slice(2), env = NodeProcess.env) {
       syncSkillsBundle({
         skillsBundleDir,
         skillsBundleDestination,
+        legacySkillsBundlePath,
         checkOnly: config.checkOnly,
       });
     }
@@ -671,7 +690,7 @@ async function main(argv = NodeProcess.argv.slice(2), env = NodeProcess.env) {
     }
     NodeProcess.stdout.write(
       config.skillsOnly
-        ? "SAP ADE skills bundle (abap-coding.bundle.json) is in sync.\n"
+        ? "SAP ADE skills bundle (takt-abap-coding.bundle.json) is in sync.\n"
         : "SAP ADE core (TS contracts, skills bundle, and sidecar lock) is in sync.\n",
     );
     return 0;

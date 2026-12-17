@@ -442,14 +442,14 @@ describe("Real Go sidecar MCP 2025-11-25 resources/* and tasks/* routing", () =>
                 worktreeRoot,
                 ".agents",
                 "skills",
-                "sap-worktree",
+                "takt-worktree",
                 "SKILL.md",
               );
               const materializedAbapSkillPath = NodePath.join(
                 worktreeRoot,
                 ".agents",
                 "skills",
-                "abap-coding",
+                "takt-abap-coding",
                 "SKILL.md",
               );
               expect(NodeFS.existsSync(materializedSkillPath)).toBe(true);
@@ -460,7 +460,7 @@ describe("Real Go sidecar MCP 2025-11-25 resources/* and tasks/* routing", () =>
                     worktreeRoot,
                     ".agents",
                     "skills",
-                    "abap-coding",
+                    "takt-abap-coding",
                     "references",
                     "naming.md",
                   ),
@@ -557,6 +557,10 @@ describe("Real Go sidecar MCP 2025-11-25 resources/* and tasks/* routing", () =>
               expect(uris).toContain("skill://takt/takt-workflow");
               expect(uris).toContain("skill://takt/takt-abap-coding");
               expect(uris).toContain("skill://takt/takt-investigation");
+              expect(uris).toHaveLength(23);
+              expect(uris.filter((uri) => uri.startsWith("skill://takt/"))).toHaveLength(16);
+              expect(uris.filter((uri) => uri.startsWith("ui://sap-ade/"))).toHaveLength(7);
+              expect(uris.some((uri) => uri.startsWith("skill://sap-ade/"))).toBe(false);
 
               const templatesResp = await postMcp(
                 { jsonrpc: "2.0", id: 21, method: "resources/templates/list", params: {} },
@@ -565,12 +569,16 @@ describe("Real Go sidecar MCP 2025-11-25 resources/* and tasks/* routing", () =>
               expect(templatesResp.status).toBe(200);
               const templatesBody = (await templatesResp.json()) as {
                 readonly result: {
-                  readonly resourceTemplates: ReadonlyArray<{ readonly uriTemplate: string }>;
+                  readonly resourceTemplates: ReadonlyArray<{
+                    readonly uriTemplate: string;
+                    readonly name?: string;
+                  }>;
                 };
               };
-              expect(templatesBody.result.resourceTemplates.map((t) => t.uriTemplate)).toContain(
-                "skill://takt/{slug}",
-              );
+              expect(templatesBody.result.resourceTemplates).toMatchObject([
+                { uriTemplate: "skill://takt/{slug}", name: "takt-skill" },
+                { uriTemplate: "skill://takt/{slug}/{path}", name: "takt-skill-file" },
+              ]);
 
               const toolsListResp = await postMcp(
                 { jsonrpc: "2.0", id: 22, method: "tools/list", params: {} },
@@ -644,7 +652,95 @@ describe("Real Go sidecar MCP 2025-11-25 resources/* and tasks/* routing", () =>
                 },
               });
 
-              // Missing resource URI propagates MCP -32002 Resource Not Found with data.uri.
+              // Canonical reads carry no _meta.
+              const readCanonicalAbapResp = await postMcp(
+                {
+                  jsonrpc: "2.0",
+                  id: 32,
+                  method: "resources/read",
+                  params: { uri: "skill://takt/takt-abap-coding" },
+                },
+                sessionHeaders,
+              );
+              expect(readCanonicalAbapResp.status).toBe(200);
+              const readCanonicalAbapBody = (await readCanonicalAbapResp.json()) as {
+                readonly result: {
+                  readonly contents: ReadonlyArray<{
+                    readonly uri: string;
+                    readonly mimeType: string;
+                    readonly text: string;
+                    readonly _meta?: unknown;
+                  }>;
+                };
+              };
+              expect(readCanonicalAbapBody.result.contents).toHaveLength(1);
+              expect(readCanonicalAbapBody.result.contents[0]).toMatchObject({
+                uri: "skill://takt/takt-abap-coding",
+                mimeType: "text/markdown",
+              });
+              expect(readCanonicalAbapBody.result.contents[0]?._meta).toBeUndefined();
+              const canonicalAbapText = readCanonicalAbapBody.result.contents[0]?.text;
+              expect(canonicalAbapText?.length ?? 0).toBeGreaterThan(100);
+
+              // Legacy skill://sap-ade aliases resolve to canonical content with echoed URI + _meta.
+              const readLegacyAbapResp = await postMcp(
+                {
+                  jsonrpc: "2.0",
+                  id: 33,
+                  method: "resources/read",
+                  params: { uri: "skill://sap-ade/abap-coding" },
+                },
+                sessionHeaders,
+              );
+              expect(readLegacyAbapResp.status).toBe(200);
+              const readLegacyAbapBody = (await readLegacyAbapResp.json()) as {
+                readonly result: {
+                  readonly contents: ReadonlyArray<{
+                    readonly uri: string;
+                    readonly mimeType: string;
+                    readonly text: string;
+                    readonly _meta?: Record<string, unknown>;
+                  }>;
+                };
+              };
+              expect(readLegacyAbapBody.result.contents).toHaveLength(1);
+              expect(readLegacyAbapBody.result.contents[0]).toMatchObject({
+                uri: "skill://sap-ade/abap-coding",
+                mimeType: "text/markdown",
+                _meta: {
+                  canonicalUri: "skill://takt/takt-abap-coding",
+                  deprecatedAlias: true,
+                },
+              });
+              expect(readLegacyAbapBody.result.contents[0]?.text).toBe(canonicalAbapText);
+
+              const readLegacyAbapRefResp = await postMcp(
+                {
+                  jsonrpc: "2.0",
+                  id: 34,
+                  method: "resources/read",
+                  params: { uri: "skill://sap-ade/abap-coding/references/naming.md" },
+                },
+                sessionHeaders,
+              );
+              expect(readLegacyAbapRefResp.status).toBe(200);
+              expect(await readLegacyAbapRefResp.json()).toMatchObject({
+                jsonrpc: "2.0",
+                id: 34,
+                result: {
+                  contents: [
+                    {
+                      uri: "skill://sap-ade/abap-coding/references/naming.md",
+                      _meta: {
+                        canonicalUri: "skill://takt/takt-abap-coding/references/naming.md",
+                        deprecatedAlias: true,
+                      },
+                    },
+                  ],
+                },
+              });
+
+              // Missing canonical, unknown legacy, and removed legacy files return -32002.
               const missingResResp = await postMcp(
                 {
                   jsonrpc: "2.0",
@@ -663,6 +759,32 @@ describe("Real Go sidecar MCP 2025-11-25 resources/* and tasks/* routing", () =>
                   data: { uri: "skill://takt/does-not-exist" },
                 },
               });
+
+              for (const [id, uri] of [
+                [41, "skill://sap-ade/sap-worktree"],
+                [42, "skill://sap-ade/abap-repo-setup"],
+                [43, "skill://sap-ade/does-not-exist"],
+                [44, "skill://sap-ade/abap-coding/references/formatting.md"],
+              ] as const) {
+                const legacyMissingResp = await postMcp(
+                  {
+                    jsonrpc: "2.0",
+                    id,
+                    method: "resources/read",
+                    params: { uri },
+                  },
+                  sessionHeaders,
+                );
+                expect(legacyMissingResp.status).toBe(200);
+                expect(await legacyMissingResp.json()).toMatchObject({
+                  jsonrpc: "2.0",
+                  id,
+                  error: {
+                    code: -32002,
+                    data: { uri },
+                  },
+                });
+              }
 
               // 3. Policy check: mutating tool with task parameter is still rejected in read-only profile.
               const deniedTaskResp = await postMcp(

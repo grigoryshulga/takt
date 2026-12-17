@@ -811,7 +811,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     ]);
     expect(
       NodeFS.existsSync(
-        NodePath.join(worktreeDir, ".agents", "skills", "sap-worktree", "SKILL.md"),
+        NodePath.join(worktreeDir, ".agents", "skills", "takt-worktree", "SKILL.md"),
       ),
     ).toBe(true);
 
@@ -1351,11 +1351,13 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     // Unbound context must not materialize managed skills prematurely.
     expect(
       NodeFS.existsSync(
-        NodePath.join(worktreeDir, ".agents", "skills", "sap-worktree", "SKILL.md"),
+        NodePath.join(worktreeDir, ".agents", "skills", "takt-worktree", "SKILL.md"),
       ),
     ).toBe(false);
     expect(
-      NodeFS.existsSync(NodePath.join(worktreeDir, ".agents", "skills", "abap-coding", "SKILL.md")),
+      NodeFS.existsSync(
+        NodePath.join(worktreeDir, ".agents", "skills", "takt-abap-coding", "SKILL.md"),
+      ),
     ).toBe(false);
 
     // 2. sap.attachmentOptions accepts raw path or canonical ID once focus matches.
@@ -1401,18 +1403,25 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
       worktreeDir,
       ".agents",
       "skills",
-      "abap-coding",
+      "takt-abap-coding",
       "SKILL.md",
     );
     expect(
       NodeFS.existsSync(
-        NodePath.join(worktreeDir, ".agents", "skills", "sap-worktree", "SKILL.md"),
+        NodePath.join(worktreeDir, ".agents", "skills", "takt-worktree", "SKILL.md"),
       ),
     ).toBe(true);
     expect(NodeFS.existsSync(abapSkillPath)).toBe(true);
     expect(
       NodeFS.existsSync(
-        NodePath.join(worktreeDir, ".agents", "skills", "abap-coding", "references", "naming.md"),
+        NodePath.join(
+          worktreeDir,
+          ".agents",
+          "skills",
+          "takt-abap-coding",
+          "references",
+          "naming.md",
+        ),
       ),
     ).toBe(true);
 
@@ -1734,19 +1743,25 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
       workspaceId: wsAutoId,
       profileId: "prof-go-dev",
     });
-    const skillPath = NodePath.join(canonicalAuto, ".agents", "skills", "sap-worktree", "SKILL.md");
+    const skillPath = NodePath.join(
+      canonicalAuto,
+      ".agents",
+      "skills",
+      "takt-worktree",
+      "SKILL.md",
+    );
     const abapAutoSkillPath = NodePath.join(
       canonicalAuto,
       ".agents",
       "skills",
-      "abap-coding",
+      "takt-abap-coding",
       "SKILL.md",
     );
     await expect.poll(() => NodeFS.existsSync(skillPath), { timeout: 3000 }).toBe(true);
     await expect.poll(() => NodeFS.existsSync(abapAutoSkillPath), { timeout: 3000 }).toBe(true);
 
     // 2. Repeated workspace.changed on already-bound worktree -> inspects sap.context, skips sap.attach,
-    //    and migrates/restores missing abap-coding managed skill.
+    //    and migrates/restores missing takt-abap-coding managed skill.
     NodeFS.unlinkSync(abapAutoSkillPath);
     const contextCountBeforeRepeat = (await readGoState()).receivedRpcMethods.filter(
       (method) => method === "sap.context",
@@ -2001,21 +2016,21 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
       canonicalProject,
       ".agents",
       "skills",
-      "sap-worktree",
+      "takt-worktree",
       "SKILL.md",
     );
     const abapSkillPath = NodePath.join(
       canonicalProject,
       ".agents",
       "skills",
-      "abap-coding",
+      "takt-abap-coding",
       "SKILL.md",
     );
     const abapNamingPath = NodePath.join(
       canonicalProject,
       ".agents",
       "skills",
-      "abap-coding",
+      "takt-abap-coding",
       "references",
       "naming.md",
     );
@@ -2176,12 +2191,12 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
     expect(positiveRes.status).toBe(200);
     expect(
       NodeFS.existsSync(
-        NodePath.join(positiveControlDir, ".agents", "skills", "sap-worktree", "SKILL.md"),
+        NodePath.join(positiveControlDir, ".agents", "skills", "takt-worktree", "SKILL.md"),
       ),
     ).toBe(true);
     expect(
       NodeFS.existsSync(
-        NodePath.join(positiveControlDir, ".agents", "skills", "abap-coding", "SKILL.md"),
+        NodePath.join(positiveControlDir, ".agents", "skills", "takt-abap-coding", "SKILL.md"),
       ),
     ).toBe(true);
     expect(runGit(positiveControlDir, ["status", "--porcelain"])).toBe("");

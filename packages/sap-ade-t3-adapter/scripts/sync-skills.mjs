@@ -2,7 +2,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { validateAbapCodingBundleObject } from "../../../scripts/sap-ade/skillsBundle.mjs";
+import { validateTaktAbapCodingBundleObject } from "../../../scripts/sap-ade/skillsBundle.mjs";
 
 const packageRoot = NodePath.resolve(
   NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
@@ -10,17 +10,25 @@ const packageRoot = NodePath.resolve(
 );
 const repoRoot = NodePath.resolve(packageRoot, "..", "..");
 
-const sapWorktreeSourcePath = NodePath.join(packageRoot, "skills", "sap-worktree", "SKILL.md");
-const sapWorktreeGeneratedPath = NodePath.join(packageRoot, "src", "sapWorktreeSkill.generated.ts");
+const taktWorktreeSourcePath = NodePath.join(packageRoot, "skills", "takt-worktree", "SKILL.md");
+const taktWorktreeGeneratedPath = NodePath.join(
+  packageRoot,
+  "src",
+  "taktWorktreeSkill.generated.ts",
+);
 
-const abapCodingBundlePath = NodePath.join(
+const taktAbapCodingBundlePath = NodePath.join(
   repoRoot,
   "packages",
   "sap-ade-core",
   "skills",
-  "abap-coding.bundle.json",
+  "takt-abap-coding.bundle.json",
 );
-const abapCodingGeneratedPath = NodePath.join(packageRoot, "src", "abapCodingSkill.generated.ts");
+const taktAbapCodingGeneratedPath = NodePath.join(
+  packageRoot,
+  "src",
+  "taktAbapCodingSkill.generated.ts",
+);
 
 const MARKER_PATTERN = /^<!-- sap-ade-managed-skill:[^\r\n]+-->$/m;
 const FRONTMATTER_PATTERN = /^---\n[\s\S]*?\n---(?:\n|$)/;
@@ -39,20 +47,20 @@ const insertManagedMarker = (markdown, marker) => {
   return body.length > 0 ? `${marker}\n\n${body}` : `${marker}\n`;
 };
 
-const renderSapWorktreeSkill = () => {
-  const rawMarkdown = NodeFS.readFileSync(sapWorktreeSourcePath, "utf8").replace(/\r\n/g, "\n");
+const renderTaktWorktreeSkill = () => {
+  const rawMarkdown = NodeFS.readFileSync(taktWorktreeSourcePath, "utf8").replace(/\r\n/g, "\n");
   const markerMatch = MARKER_PATTERN.exec(rawMarkdown);
   if (!markerMatch) {
     throw new Error(
-      `Missing managed skill marker (<!-- sap-ade-managed-skill: ... -->) in ${sapWorktreeSourcePath}.`,
+      `Missing managed skill marker (<!-- sap-ade-managed-skill: ... -->) in ${taktWorktreeSourcePath}.`,
     );
   }
   const marker = markerMatch[0];
   const rendered = [
-    "// Generated from skills/sap-worktree/SKILL.md by scripts/sync-skills.mjs. Do not edit by hand.",
-    `export const SAP_WORKTREE_SKILL_MARKER = ${JSON.stringify(marker)};`,
+    "// Generated from skills/takt-worktree/SKILL.md by scripts/sync-skills.mjs. Do not edit by hand.",
+    `export const TAKT_WORKTREE_SKILL_MARKER = ${JSON.stringify(marker)};`,
     "",
-    "export const SAP_WORKTREE_SKILL_CONTENT =",
+    "export const TAKT_WORKTREE_SKILL_CONTENT =",
     `  ${JSON.stringify(rawMarkdown)};`,
     "",
   ].join("\n");
@@ -74,38 +82,38 @@ const formatTsStringLiteral = (value) => {
   return `'${inner}'`;
 };
 
-const renderAbapCodingSkill = () => {
-  if (!NodeFS.existsSync(abapCodingBundlePath)) {
+const renderTaktAbapCodingSkill = () => {
+  if (!NodeFS.existsSync(taktAbapCodingBundlePath)) {
     throw new Error(
-      `Missing abap-coding bundle at ${abapCodingBundlePath}. Run: node scripts/sap-ade/sync-core.mjs --skills-only`,
+      `Missing takt-abap-coding bundle at ${taktAbapCodingBundlePath}. Run: node scripts/sap-ade/sync-core.mjs --skills-only`,
     );
   }
   let parsed;
   try {
-    parsed = JSON.parse(NodeFS.readFileSync(abapCodingBundlePath, "utf8"));
+    parsed = JSON.parse(NodeFS.readFileSync(taktAbapCodingBundlePath, "utf8"));
   } catch (error) {
     throw new Error(
-      `Invalid JSON in ${abapCodingBundlePath}: ${error instanceof Error ? error.message : String(error)}`,
+      `Invalid JSON in ${taktAbapCodingBundlePath}: ${error instanceof Error ? error.message : String(error)}`,
       { cause: error },
     );
   }
-  const bundle = validateAbapCodingBundleObject(parsed);
+  const bundle = validateTaktAbapCodingBundleObject(parsed);
 
   const fileLines = bundle.files.map((file) => {
-    const marker = `<!-- sap-ade-managed-skill: abap-coding sha256=${file.sha256.slice(0, 12)} -->`;
+    const marker = `<!-- sap-ade-managed-skill: takt-abap-coding sha256=${file.sha256.slice(0, 12)} -->`;
     const contentWithMarker = insertManagedMarker(file.content, marker);
     return `  ${JSON.stringify(file.path)}:\n    ${formatTsStringLiteral(contentWithMarker)},`;
   });
 
   const rendered = [
-    "// oxlint-disable t3code/no-em-dash-copy -- Verbatim Markdown generated from the abap-coding SSOT bundle.",
-    "// Generated from @sap-ade/core/skills/abap-coding.bundle.json by scripts/sync-skills.mjs. Do not edit by hand.",
-    `export const ABAP_CODING_SKILL_BUNDLE_SHA256 =`,
+    "// oxlint-disable t3code/no-em-dash-copy -- Verbatim Markdown generated from the takt-abap-coding SSOT bundle.",
+    "// Generated from @sap-ade/core/skills/takt-abap-coding.bundle.json by scripts/sync-skills.mjs. Do not edit by hand.",
+    `export const TAKT_ABAP_CODING_SKILL_BUNDLE_SHA256 =`,
     `  ${JSON.stringify(bundle.bundleSha256)};`,
     "",
-    `export const ABAP_CODING_SKILL_VERSION = ${JSON.stringify(bundle.version)};`,
+    `export const TAKT_ABAP_CODING_SKILL_VERSION = ${JSON.stringify(bundle.version)};`,
     "",
-    "export const ABAP_CODING_SKILL_FILES: Readonly<Record<string, string>> = {",
+    "export const TAKT_ABAP_CODING_SKILL_FILES: Readonly<Record<string, string>> = {",
     ...fileLines,
     "};",
     "",
@@ -119,26 +127,26 @@ const renderAbapCodingSkill = () => {
   };
 };
 
-const sapWorktree = renderSapWorktreeSkill();
-const abapCoding = renderAbapCodingSkill();
+const taktWorktree = renderTaktWorktreeSkill();
+const taktAbapCoding = renderTaktAbapCodingSkill();
 
 if (process.argv.includes("--check")) {
   const failures = [];
-  const currentSapWorktree = NodeFS.existsSync(sapWorktreeGeneratedPath)
-    ? NodeFS.readFileSync(sapWorktreeGeneratedPath, "utf8")
+  const currentTaktWorktree = NodeFS.existsSync(taktWorktreeGeneratedPath)
+    ? NodeFS.readFileSync(taktWorktreeGeneratedPath, "utf8")
     : "";
-  if (currentSapWorktree !== sapWorktree.rendered) {
+  if (currentTaktWorktree !== taktWorktree.rendered) {
     failures.push(
-      "sapWorktreeSkill.generated.ts is out of sync with skills/sap-worktree/SKILL.md.",
+      "taktWorktreeSkill.generated.ts is out of sync with skills/takt-worktree/SKILL.md.",
     );
   }
 
-  const currentAbapCoding = NodeFS.existsSync(abapCodingGeneratedPath)
-    ? NodeFS.readFileSync(abapCodingGeneratedPath, "utf8")
+  const currentTaktAbapCoding = NodeFS.existsSync(taktAbapCodingGeneratedPath)
+    ? NodeFS.readFileSync(taktAbapCodingGeneratedPath, "utf8")
     : "";
-  if (currentAbapCoding !== abapCoding.rendered) {
+  if (currentTaktAbapCoding !== taktAbapCoding.rendered) {
     failures.push(
-      "abapCodingSkill.generated.ts is out of sync with packages/sap-ade-core/skills/abap-coding.bundle.json.",
+      "taktAbapCodingSkill.generated.ts is out of sync with packages/sap-ade-core/skills/takt-abap-coding.bundle.json.",
     );
   }
 
@@ -150,12 +158,12 @@ if (process.argv.includes("--check")) {
     process.exit(1);
   }
   console.log(
-    `Managed skills are in sync (sap-worktree ${sapWorktree.marker}, abap-coding v${abapCoding.version} [${abapCoding.fileCount} files, bundle ${abapCoding.bundleSha256.slice(0, 12)}]).`,
+    `Managed skills are in sync (takt-worktree ${taktWorktree.marker}, takt-abap-coding v${taktAbapCoding.version} [${taktAbapCoding.fileCount} files, bundle ${taktAbapCoding.bundleSha256.slice(0, 12)}]).`,
   );
 } else {
-  NodeFS.writeFileSync(sapWorktreeGeneratedPath, sapWorktree.rendered, "utf8");
-  NodeFS.writeFileSync(abapCodingGeneratedPath, abapCoding.rendered, "utf8");
+  NodeFS.writeFileSync(taktWorktreeGeneratedPath, taktWorktree.rendered, "utf8");
+  NodeFS.writeFileSync(taktAbapCodingGeneratedPath, taktAbapCoding.rendered, "utf8");
   console.log(
-    `Generated ${NodePath.relative(packageRoot, sapWorktreeGeneratedPath)} (${sapWorktree.marker}) and ${NodePath.relative(packageRoot, abapCodingGeneratedPath)} (v${abapCoding.version}, ${abapCoding.fileCount} files).`,
+    `Generated ${NodePath.relative(packageRoot, taktWorktreeGeneratedPath)} (${taktWorktree.marker}) and ${NodePath.relative(packageRoot, taktAbapCodingGeneratedPath)} (v${taktAbapCoding.version}, ${taktAbapCoding.fileCount} files).`,
   );
 }

@@ -340,7 +340,13 @@ describe("createSapTransportTrackerBridge", () => {
     expect(openRes).toEqual({ status: "bound", attachedProfileId: "prof-erp-dev" });
     expect(attachCalls).toHaveLength(1);
     expect(bindCalls).toEqual([{ workspaceId: wsId, number: "RD0K900010" }]);
-    const abapSkillPath = NodePath.join(wtPath, ".agents", "skills", "abap-coding", "SKILL.md");
+    const abapSkillPath = NodePath.join(
+      wtPath,
+      ".agents",
+      "skills",
+      "takt-abap-coding",
+      "SKILL.md",
+    );
     expect(NodeFS.existsSync(abapSkillPath)).toBe(true);
 
     // Re-running sync for same transport is an idempotent no-op for SAP binding,

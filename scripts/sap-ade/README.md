@@ -20,7 +20,8 @@ node scripts/sap-ade/sync-core.mjs --source ../takt-core --publish-github-sideca
 
 `sync-core.mjs` mirrors the top-level TypeScript contract declarations
 (`src/*.d.ts`, `src/*.d.mts`) into `packages/sap-ade-core/src/contracts`, syncs
-`skills/abap-coding.bundle.json`, and writes `packages/sap-ade-core/sidecar.lock.json`
+`skills/takt-abap-coding.bundle.json` (removing the legacy
+`skills/abap-coding.bundle.json`), and writes `packages/sap-ade-core/sidecar.lock.json`
 from the takt-core manifest (local `bin/manifest.json` or GitLab GPR via
 `--core-version`). It never copies or commits sidecar binaries under `bin/*`,
 never creates `packages/sap-ade-core/vendor/`, and removes any legacy `vendor/`

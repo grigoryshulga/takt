@@ -1,18 +1,22 @@
-// Shared zero-dependency validator and loader for the SAP ADE abap-coding skills bundle.
+// Shared zero-dependency validator and loader for the Takt takt-abap-coding skills bundle.
 // Used by both scripts/sap-ade/sync-core.mjs and packages/sap-ade-t3-adapter/scripts/sync-skills.mjs.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-export const ABAP_CODING_SLUG = "abap-coding";
+export const TAKT_ABAP_CODING_SLUG = "takt-abap-coding";
 export const BUNDLE_FORMAT_VERSION = 1;
-export const EXPECTED_ABAP_CODING_FILE_COUNT = 9;
-export const SKILL_URI_PREFIX = `skill://sap-ade/${ABAP_CODING_SLUG}`;
+export const EXPECTED_TAKT_ABAP_CODING_FILE_COUNT = 9;
+export const TAKT_SKILL_URI_SCHEME = "skill://takt";
+export const SKILL_URI_PREFIX = `${TAKT_SKILL_URI_SCHEME}/${TAKT_ABAP_CODING_SLUG}`;
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const REFERENCE_PATH_RE = /^references\/[^/]+\.md$/;
 const FRONTMATTER_RE = /^---\n([\s\S]*?)\n---(?:\n|$)/;
-const FRONTMATTER_NAME_RE = /^name:\s*(?:"abap-coding"|abap-coding)\s*$/m;
+const FRONTMATTER_NAME_RE = new RegExp(
+  `^name:\\s*(?:"${TAKT_ABAP_CODING_SLUG}"|${TAKT_ABAP_CODING_SLUG})\\s*$`,
+  "m",
+);
 
 const FORBIDDEN_RELATIVE_PARTS = new Set([
   "formatting.md",
@@ -142,7 +146,7 @@ export const validateBundleFileContent = (relPath, content) => {
       throw new Error("SKILL.md must begin with valid YAML frontmatter (--- at byte 0).");
     }
     if (!FRONTMATTER_NAME_RE.test(match[1])) {
-      throw new Error(`SKILL.md frontmatter must declare name: ${ABAP_CODING_SLUG}.`);
+      throw new Error(`SKILL.md frontmatter must declare name: ${TAKT_ABAP_CODING_SLUG}.`);
     }
   }
   for (const check of FORBIDDEN_CONTENT_CHECKS) {
@@ -152,27 +156,30 @@ export const validateBundleFileContent = (relPath, content) => {
   }
 };
 
-export const validateAbapCodingBundleObject = (bundle) => {
+export const validateTaktAbapCodingBundleObject = (bundle) => {
   if (!bundle || typeof bundle !== "object" || Array.isArray(bundle)) {
-    throw new Error("abap-coding bundle must be a JSON object.");
+    throw new Error("takt-abap-coding bundle must be a JSON object.");
   }
   if (bundle.formatVersion !== BUNDLE_FORMAT_VERSION) {
     throw new Error(
-      `Unsupported abap-coding bundle formatVersion: ${String(bundle.formatVersion)}`,
+      `Unsupported takt-abap-coding bundle formatVersion: ${String(bundle.formatVersion)}`,
     );
   }
   if (typeof bundle.version !== "string" || bundle.version.trim().length === 0) {
-    throw new Error("Missing or invalid abap-coding bundle version.");
+    throw new Error("Missing or invalid takt-abap-coding bundle version.");
   }
   if (typeof bundle.bundleSha256 !== "string" || !SHA256_HEX_RE.test(bundle.bundleSha256)) {
-    throw new Error("Missing or invalid abap-coding bundleSha256.");
+    throw new Error("Missing or invalid takt-abap-coding bundleSha256.");
   }
-  if (bundle.slug !== ABAP_CODING_SLUG) {
-    throw new Error(`Unexpected abap-coding bundle slug: ${String(bundle.slug)}`);
+  if (bundle.slug !== TAKT_ABAP_CODING_SLUG) {
+    throw new Error(`Unexpected takt-abap-coding bundle slug: ${String(bundle.slug)}`);
   }
-  if (!Array.isArray(bundle.files) || bundle.files.length !== EXPECTED_ABAP_CODING_FILE_COUNT) {
+  if (
+    !Array.isArray(bundle.files) ||
+    bundle.files.length !== EXPECTED_TAKT_ABAP_CODING_FILE_COUNT
+  ) {
     throw new Error(
-      `Expected exactly ${EXPECTED_ABAP_CODING_FILE_COUNT} files in abap-coding bundle, got ${Array.isArray(bundle.files) ? bundle.files.length : typeof bundle.files}.`,
+      `Expected exactly ${EXPECTED_TAKT_ABAP_CODING_FILE_COUNT} files in takt-abap-coding bundle, got ${Array.isArray(bundle.files) ? bundle.files.length : typeof bundle.files}.`,
     );
   }
 
@@ -180,22 +187,22 @@ export const validateAbapCodingBundleObject = (bundle) => {
   for (let index = 0; index < bundle.files.length; index += 1) {
     const file = bundle.files[index];
     if (!file || typeof file !== "object" || Array.isArray(file)) {
-      throw new Error(`Invalid file entry at index ${index} in abap-coding bundle.`);
+      throw new Error(`Invalid file entry at index ${index} in takt-abap-coding bundle.`);
     }
     validateRelativeSkillFilePath(file.path);
     if (index === 0 && file.path !== "SKILL.md") {
-      throw new Error(`First file in abap-coding bundle must be SKILL.md, got ${file.path}.`);
+      throw new Error(`First file in takt-abap-coding bundle must be SKILL.md, got ${file.path}.`);
     }
     if (index > 0 && !file.path.startsWith("references/")) {
       throw new Error(`Expected references/*.md at index ${index}, got ${file.path}.`);
     }
     if (seenPaths.has(file.path)) {
-      throw new Error(`Duplicate file path in abap-coding bundle: ${file.path}`);
+      throw new Error(`Duplicate file path in takt-abap-coding bundle: ${file.path}`);
     }
     seenPaths.add(file.path);
     if (index > 1 && !(bundle.files[index - 1].path < file.path)) {
       throw new Error(
-        `References in abap-coding bundle must be strictly sorted lexicographically (${bundle.files[index - 1].path} >= ${file.path}).`,
+        `References in takt-abap-coding bundle must be strictly sorted lexicographically (${bundle.files[index - 1].path} >= ${file.path}).`,
       );
     }
 
@@ -263,7 +270,7 @@ const collectDiskFilesNoSymlinks = (rootDir, rootRealPath, startSegments) => {
   return found.sort();
 };
 
-export const readAbapCodingBundleFromSkillsBundleDir = (skillsBundleDir) => {
+export const readTaktAbapCodingBundleFromSkillsBundleDir = (skillsBundleDir) => {
   let rootStat;
   try {
     rootStat = NodeFS.lstatSync(skillsBundleDir);
@@ -303,6 +310,11 @@ export const readAbapCodingBundleFromSkillsBundleDir = (skillsBundleDir) => {
   if (typeof manifest.version !== "string" || manifest.version.trim().length === 0) {
     throw new Error("Missing or invalid version in skills-manifest.json.");
   }
+  if (manifest.uri_scheme !== undefined && manifest.uri_scheme !== TAKT_SKILL_URI_SCHEME) {
+    throw new Error(
+      `Unsupported skills-manifest.json uri_scheme: ${String(manifest.uri_scheme)}; expected ${TAKT_SKILL_URI_SCHEME}.`,
+    );
+  }
   if (typeof manifest.bundle_sha256 !== "string" || !SHA256_HEX_RE.test(manifest.bundle_sha256)) {
     throw new Error("Missing or invalid bundle_sha256 in skills-manifest.json.");
   }
@@ -316,19 +328,21 @@ export const readAbapCodingBundleFromSkillsBundleDir = (skillsBundleDir) => {
     );
   }
 
-  const abapCodingSkill = manifest.skills.find((skill) => skill?.slug === ABAP_CODING_SLUG);
-  if (!abapCodingSkill || !Array.isArray(abapCodingSkill.files)) {
-    throw new Error(`skills-manifest.json does not contain skill "${ABAP_CODING_SLUG}".`);
+  const taktAbapCodingSkill = manifest.skills.find(
+    (skill) => skill?.slug === TAKT_ABAP_CODING_SLUG,
+  );
+  if (!taktAbapCodingSkill || !Array.isArray(taktAbapCodingSkill.files)) {
+    throw new Error(`skills-manifest.json does not contain skill "${TAKT_ABAP_CODING_SLUG}".`);
   }
 
   const expectedDiskPaths = new Set();
   const files = [];
-  const skillPathPrefix = `skills/${ABAP_CODING_SLUG}/`;
+  const skillPathPrefix = `skills/${TAKT_ABAP_CODING_SLUG}/`;
 
-  for (const entry of abapCodingSkill.files) {
+  for (const entry of taktAbapCodingSkill.files) {
     if (typeof entry.path !== "string" || !entry.path.startsWith(skillPathPrefix)) {
       throw new Error(
-        `Unexpected file path in ${ABAP_CODING_SLUG} manifest entry: ${String(entry.path)}`,
+        `Unexpected file path in ${TAKT_ABAP_CODING_SLUG} manifest entry: ${String(entry.path)}`,
       );
     }
     const relPath = entry.path.slice(skillPathPrefix.length);
@@ -353,21 +367,23 @@ export const readAbapCodingBundleFromSkillsBundleDir = (skillsBundleDir) => {
 
   const actualDiskPaths = collectDiskFilesNoSymlinks(skillsBundleDir, rootRealPath, [
     "skills",
-    ABAP_CODING_SLUG,
+    TAKT_ABAP_CODING_SLUG,
   ]);
   for (const diskPath of actualDiskPaths) {
     if (!expectedDiskPaths.has(diskPath)) {
-      throw new Error(`Unexpected extra file in skillsbundle/${ABAP_CODING_SLUG}: ${diskPath}`);
+      throw new Error(
+        `Unexpected extra file in skillsbundle/${TAKT_ABAP_CODING_SLUG}: ${diskPath}`,
+      );
     }
   }
 
-  return validateAbapCodingBundleObject({
+  return validateTaktAbapCodingBundleObject({
     formatVersion: BUNDLE_FORMAT_VERSION,
     version: manifest.version,
     bundleSha256: manifest.bundle_sha256,
-    slug: ABAP_CODING_SLUG,
+    slug: TAKT_ABAP_CODING_SLUG,
     files,
   });
 };
 
-export const serializeAbapCodingBundle = (bundle) => `${JSON.stringify(bundle, null, 2)}\n`;
+export const serializeTaktAbapCodingBundle = (bundle) => `${JSON.stringify(bundle, null, 2)}\n`;

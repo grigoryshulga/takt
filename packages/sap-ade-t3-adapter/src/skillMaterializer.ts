@@ -4,35 +4,47 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import {
-  ABAP_CODING_SKILL_BUNDLE_SHA256,
-  ABAP_CODING_SKILL_FILES,
-  ABAP_CODING_SKILL_VERSION,
-} from "./abapCodingSkill.generated.ts";
+  TAKT_ABAP_CODING_SKILL_BUNDLE_SHA256,
+  TAKT_ABAP_CODING_SKILL_FILES,
+  TAKT_ABAP_CODING_SKILL_VERSION,
+} from "./taktAbapCodingSkill.generated.ts";
 import { defaultIsWslUncPath } from "./ports/workspaceT3.ts";
 import {
-  SAP_WORKTREE_SKILL_CONTENT,
-  SAP_WORKTREE_SKILL_MARKER,
-} from "./sapWorktreeSkill.generated.ts";
+  TAKT_WORKTREE_SKILL_CONTENT,
+  TAKT_WORKTREE_SKILL_MARKER,
+} from "./taktWorktreeSkill.generated.ts";
 
 export {
-  ABAP_CODING_SKILL_BUNDLE_SHA256,
-  ABAP_CODING_SKILL_FILES,
-  ABAP_CODING_SKILL_VERSION,
-  SAP_WORKTREE_SKILL_CONTENT,
-  SAP_WORKTREE_SKILL_MARKER,
+  TAKT_ABAP_CODING_SKILL_BUNDLE_SHA256,
+  TAKT_ABAP_CODING_SKILL_FILES,
+  TAKT_ABAP_CODING_SKILL_VERSION,
+  TAKT_WORKTREE_SKILL_CONTENT,
+  TAKT_WORKTREE_SKILL_MARKER,
 };
 
-export const SAP_WORKTREE_SKILL_MARKER_PREFIX = "<!-- sap-ade-managed-skill:";
+export const TAKT_WORKTREE_SKILL_MARKER_PREFIX = "<!-- sap-ade-managed-skill:";
 
 const MANAGED_SKILL_MARKER_LINE_RE = /^<!-- sap-ade-managed-skill:(?:(?!-->)[^\r\n])+-->$/;
 
 const EXCLUDE_ENTRIES = [
+  ".agents/skills/takt-worktree/",
+  ".agents/skills/takt-abap-coding/",
   ".agents/skills/sap-worktree/",
   ".agents/skills/abap-coding/",
   ".sap-ade/",
 ] as const;
 
-export type ManagedSkillSlug = "sap-worktree" | "abap-coding";
+export type ManagedSkillSlug = "takt-worktree" | "takt-abap-coding";
+
+export type LegacyManagedSkillSlug = "sap-worktree" | "abap-coding";
+
+export type LegacySkillMigrationStatus =
+  | "absent"
+  | "migrated"
+  | "partially_migrated"
+  | "preserved_custom"
+  | "skipped_unsafe"
+  | "error";
 
 export type ManagedSkillStatus =
   | "created"
@@ -47,10 +59,11 @@ export interface ManagedSkillMaterializationOutcome {
   readonly path: string;
 }
 
-export interface MaterializeSapWorktreeSkillResult {
+export interface MaterializeTaktWorktreeSkillsResult {
   readonly materialized: boolean;
   readonly skillPath: string;
   readonly skills: Readonly<Record<ManagedSkillSlug, ManagedSkillMaterializationOutcome>>;
+  readonly migratedLegacy: Readonly<Record<LegacyManagedSkillSlug, LegacySkillMigrationStatus>>;
 }
 
 interface InternalSkillOutcome extends ManagedSkillMaterializationOutcome {
@@ -70,8 +83,11 @@ const isWithin = (parent: string, child: string): boolean => {
   return child === parent || child.startsWith(prefix);
 };
 
+const TEMP_ARTIFACT_FILE_NAME_RE =
+  /^\..+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/i;
+
 const isTempArtifactFileName = (fileName: string): boolean =>
-  fileName.startsWith(".") && fileName.endsWith(".tmp");
+  TEMP_ARTIFACT_FILE_NAME_RE.test(fileName);
 
 /**
  * Checks whether a Markdown file begins with a managed-skill HTML comment marker as its
@@ -427,10 +443,10 @@ const materializeAbapCodingSkill = (
   worktreePath: string,
   worktreeRealPath: string,
 ): InternalSkillOutcome => {
-  const skillDirSegments = [".agents", "skills", "abap-coding"];
+  const skillDirSegments = [".agents", "skills", "takt-abap-coding"];
   const skillRootDir = NodePath.join(worktreePath, ...skillDirSegments);
   const skillMdPath = NodePath.join(skillRootDir, "SKILL.md");
-  const expectedSkillMd = ABAP_CODING_SKILL_FILES["SKILL.md"];
+  const expectedSkillMd = TAKT_ABAP_CODING_SKILL_FILES["SKILL.md"];
   if (expectedSkillMd === undefined) {
     return { status: "error", path: skillMdPath, changed: false };
   }
@@ -506,9 +522,9 @@ const materializeAbapCodingSkill = (
     } else if (referencesDirCheck !== "ok") {
       hadError = true;
     } else {
-      const expectedRelPaths = new Set(Object.keys(ABAP_CODING_SKILL_FILES));
+      const expectedRelPaths = new Set(Object.keys(TAKT_ABAP_CODING_SKILL_FILES));
 
-      for (const [relPath, expectedContent] of Object.entries(ABAP_CODING_SKILL_FILES)) {
+      for (const [relPath, expectedContent] of Object.entries(TAKT_ABAP_CODING_SKILL_FILES)) {
         if (relPath === "SKILL.md") continue;
         const targetPath = NodePath.join(skillRootDir, ...relPath.split("/"));
         const fileState = inspectSafeTargetFile(targetPath, worktreeRealPath);
@@ -572,30 +588,211 @@ const materializeAbapCodingSkill = (
   return { status, path: skillMdPath, changed: anyChanged };
 };
 
-/**
- * Materializes managed SAP ADE skills (`sap-worktree` and `abap-coding` with references)
- * idempotently inside `<worktreePath>/.agents/skills/` and keeps `git status` clean via
- * `.git/info/exclude` (never modifying `.gitignore`).
- */
-export async function materializeSapWorktreeSkill(
+const cleanupLegacyManagedSkillDir = (
   worktreePath: string,
-): Promise<MaterializeSapWorktreeSkillResult> {
-  const skillPath = NodePath.join(worktreePath, ".agents", "skills", "sap-worktree", "SKILL.md");
-  const abapCodingSkillPath = NodePath.join(
+  worktreeRealPath: string,
+  legacySlug: LegacyManagedSkillSlug,
+): { readonly status: LegacySkillMigrationStatus; readonly changed: boolean } => {
+  const legacyDir = NodePath.join(worktreePath, ".agents", "skills", legacySlug);
+  const dirCheck = ensureSafeDirectoryChain(
+    worktreePath,
+    worktreeRealPath,
+    [".agents", "skills", legacySlug],
+    false,
+  );
+  if (dirCheck === "missing") return { status: "absent", changed: false };
+  if (dirCheck === "unsafe") return { status: "skipped_unsafe", changed: false };
+  if (dirCheck === "error") return { status: "error", changed: false };
+
+  let preserved = false;
+  let hadUnsafe = false;
+  let hadError = false;
+  const managedFiles: Array<string> = [];
+  const tempFiles: Array<string> = [];
+  const directories: Array<string> = [];
+
+  const scan = (currentDir: string): void => {
+    let entries: ReadonlyArray<NodeFS.Dirent>;
+    try {
+      entries = NodeFS.readdirSync(currentDir, { withFileTypes: true });
+    } catch (error) {
+      if (!isNotFoundError(error)) {
+        hadError = true;
+      }
+      return;
+    }
+
+    for (const entry of entries) {
+      const fullPath = NodePath.join(currentDir, entry.name);
+      let stat: NodeFS.Stats;
+      try {
+        stat = NodeFS.lstatSync(fullPath);
+      } catch (error) {
+        if (!isNotFoundError(error)) {
+          hadError = true;
+        }
+        continue;
+      }
+
+      if (stat.isSymbolicLink()) {
+        hadUnsafe = true;
+        preserved = true;
+        continue;
+      }
+
+      let realPath: string;
+      try {
+        realPath = NodeFS.realpathSync(fullPath);
+      } catch {
+        hadUnsafe = true;
+        preserved = true;
+        continue;
+      }
+      if (!isWithin(worktreeRealPath, realPath)) {
+        hadUnsafe = true;
+        preserved = true;
+        continue;
+      }
+
+      if (stat.isDirectory()) {
+        scan(fullPath);
+        directories.push(fullPath);
+        continue;
+      }
+
+      if (!stat.isFile()) {
+        hadUnsafe = true;
+        preserved = true;
+        continue;
+      }
+
+      if (isTempArtifactFileName(entry.name)) {
+        tempFiles.push(fullPath);
+        continue;
+      }
+
+      if (!entry.name.endsWith(".md")) {
+        preserved = true;
+        continue;
+      }
+
+      let content: string;
+      try {
+        content = NodeFS.readFileSync(fullPath, "utf8");
+      } catch (error) {
+        if (!isNotFoundError(error)) {
+          hadError = true;
+        }
+        preserved = true;
+        continue;
+      }
+      if (isManagedSkillFile(content)) {
+        managedFiles.push(fullPath);
+      } else {
+        preserved = true;
+      }
+    }
+  };
+
+  scan(legacyDir);
+
+  if (hadError) {
+    return { status: "error", changed: false };
+  }
+  if (hadUnsafe) {
+    return { status: "skipped_unsafe", changed: false };
+  }
+
+  let removedAny = false;
+  for (const filePath of managedFiles) {
+    try {
+      NodeFS.unlinkSync(filePath);
+      removedAny = true;
+    } catch (error) {
+      if (!isNotFoundError(error)) {
+        hadError = true;
+      }
+    }
+  }
+  for (const filePath of tempFiles) {
+    try {
+      NodeFS.unlinkSync(filePath);
+      removedAny = true;
+    } catch (error) {
+      if (!isNotFoundError(error)) {
+        hadError = true;
+      }
+    }
+  }
+  for (const directoryPath of directories) {
+    try {
+      NodeFS.rmdirSync(directoryPath);
+    } catch (error) {
+      if (
+        !isNotFoundError(error) &&
+        !isErrorCode(error, "ENOTEMPTY") &&
+        !isErrorCode(error, "EEXIST")
+      ) {
+        hadError = true;
+      }
+    }
+  }
+
+  let removedLegacyDir = false;
+  if (!hadError && !preserved) {
+    try {
+      NodeFS.rmdirSync(legacyDir);
+      removedLegacyDir = true;
+    } catch (error) {
+      if (isNotFoundError(error)) {
+        removedLegacyDir = true;
+      } else {
+        hadError = true;
+      }
+    }
+  }
+
+  if (hadError) {
+    return { status: "error", changed: removedAny || removedLegacyDir };
+  }
+  if (preserved) {
+    return {
+      status: removedAny ? "partially_migrated" : "preserved_custom",
+      changed: removedAny,
+    };
+  }
+  if (removedLegacyDir) {
+    return { status: "migrated", changed: true };
+  }
+  return { status: "error", changed: removedAny };
+};
+
+/**
+ * Materializes managed Takt skills (`takt-worktree` and `takt-abap-coding` with references)
+ * idempotently inside `<worktreePath>/.agents/skills/`, keeps `git status` clean via
+ * `.git/info/exclude` (never modifying `.gitignore`), and safely removes legacy managed
+ * `sap-worktree` and `abap-coding` skill directories after the new skills are in place.
+ */
+export async function materializeTaktWorktreeSkills(
+  worktreePath: string,
+): Promise<MaterializeTaktWorktreeSkillsResult> {
+  const skillPath = NodePath.join(worktreePath, ".agents", "skills", "takt-worktree", "SKILL.md");
+  const taktAbapCodingSkillPath = NodePath.join(
     worktreePath,
     ".agents",
     "skills",
-    "abap-coding",
+    "takt-abap-coding",
     "SKILL.md",
   );
 
-  const unchangedResult = (): MaterializeSapWorktreeSkillResult => ({
+  const unchangedResult = (): MaterializeTaktWorktreeSkillsResult => ({
     materialized: false,
     skillPath,
     skills: {
-      "sap-worktree": { status: "unchanged", path: skillPath },
-      "abap-coding": { status: "unchanged", path: abapCodingSkillPath },
+      "takt-worktree": { status: "unchanged", path: skillPath },
+      "takt-abap-coding": { status: "unchanged", path: taktAbapCodingSkillPath },
     },
+    migratedLegacy: { "sap-worktree": "absent", "abap-coding": "absent" },
   });
 
   if (!worktreePath || defaultIsWslUncPath(worktreePath)) {
@@ -622,26 +819,54 @@ export async function materializeSapWorktreeSkill(
     }
   }
 
-  const sapWorktreeOutcome = materializeSingleFileSkill(
+  const taktWorktreeOutcome = materializeSingleFileSkill(
     worktreePath,
     worktreeRealPath,
-    "sap-worktree",
-    SAP_WORKTREE_SKILL_CONTENT,
+    "takt-worktree",
+    TAKT_WORKTREE_SKILL_CONTENT,
   );
-  const abapCodingOutcome = materializeAbapCodingSkill(worktreePath, worktreeRealPath);
+  const taktAbapCodingOutcome = materializeAbapCodingSkill(worktreePath, worktreeRealPath);
+
+  const newOutcomes = [taktWorktreeOutcome, taktAbapCodingOutcome];
+  const canCleanupLegacy = newOutcomes.every(
+    (outcome) => outcome.status !== "error" && outcome.status !== "skipped_unsafe",
+  );
+
+  let legacyWorktree: { readonly status: LegacySkillMigrationStatus; readonly changed: boolean };
+  let legacyAbap: { readonly status: LegacySkillMigrationStatus; readonly changed: boolean };
+  if (canCleanupLegacy) {
+    legacyWorktree = cleanupLegacyManagedSkillDir(worktreePath, worktreeRealPath, "sap-worktree");
+    legacyAbap = cleanupLegacyManagedSkillDir(worktreePath, worktreeRealPath, "abap-coding");
+  } else {
+    const blockedStatus: LegacySkillMigrationStatus = newOutcomes.some(
+      (outcome) => outcome.status === "error",
+    )
+      ? "error"
+      : "skipped_unsafe";
+    legacyWorktree = { status: blockedStatus, changed: false };
+    legacyAbap = { status: blockedStatus, changed: false };
+  }
 
   return {
-    materialized: sapWorktreeOutcome.changed || abapCodingOutcome.changed,
+    materialized:
+      taktWorktreeOutcome.changed ||
+      taktAbapCodingOutcome.changed ||
+      legacyWorktree.changed ||
+      legacyAbap.changed,
     skillPath,
     skills: {
-      "sap-worktree": {
-        status: sapWorktreeOutcome.status,
-        path: sapWorktreeOutcome.path,
+      "takt-worktree": {
+        status: taktWorktreeOutcome.status,
+        path: taktWorktreeOutcome.path,
       },
-      "abap-coding": {
-        status: abapCodingOutcome.status,
-        path: abapCodingOutcome.path,
+      "takt-abap-coding": {
+        status: taktAbapCodingOutcome.status,
+        path: taktAbapCodingOutcome.path,
       },
+    },
+    migratedLegacy: {
+      "sap-worktree": legacyWorktree.status,
+      "abap-coding": legacyAbap.status,
     },
   };
 }
