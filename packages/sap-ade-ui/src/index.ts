@@ -573,6 +573,7 @@ export {
   type SapNavigationHistoryControlsProps,
   type SapNavigationHistoryState,
   type SapNavigationRestoreHandlers,
+  type SapNavigationSurfaceSnapshot,
   type SapRichHoverCard,
   type UseNavigationHistoryShortcutsOptions,
   type UsePierreCodeNavigationOptions,

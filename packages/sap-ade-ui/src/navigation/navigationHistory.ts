@@ -2,11 +2,27 @@
 import { useEffect } from "react";
 import type { SapEnvironment } from "../core/models";
 
-export type SapNavigationEntryKind = "view" | "file" | "source" | "diff" | "ddic";
+export type SapNavigationEntryKind = "surface" | "view" | "file" | "source" | "diff" | "ddic";
+
+export interface SapNavigationSurfaceSnapshot {
+  readonly surface: "worktree" | "repository" | "operations";
+  readonly worktreeTab?: "pending" | "confirmed" | "summary" | undefined;
+  readonly worktreeObjectFilter?: string | undefined;
+  readonly worktreeOnlyChanged?: boolean | undefined;
+  readonly operationsInitialTab?:
+    | "catalog"
+    | "plans"
+    | "history"
+    | "recovery"
+    | "bridge"
+    | undefined;
+}
 
 export interface SapNavigationEntry {
   readonly id: string;
   readonly kind: SapNavigationEntryKind;
+  readonly surface?: SapNavigationSurfaceSnapshot | undefined;
+  readonly diffKey?: string | undefined;
   readonly viewKey?: string | undefined;
   readonly file?: string | undefined;
   readonly objectType?: string | undefined;
@@ -58,6 +74,24 @@ function normalizeScrollTop(value: number | undefined): number | undefined {
   return Math.max(0, Math.round(value));
 }
 
+function normalizeSurfaceSnapshot(
+  snapshot: SapNavigationSurfaceSnapshot | undefined,
+): SapNavigationSurfaceSnapshot | undefined {
+  if (!snapshot) return undefined;
+  const trimmedFilter = snapshot.worktreeObjectFilter?.trim();
+  return {
+    surface: snapshot.surface,
+    ...(snapshot.worktreeTab ? { worktreeTab: snapshot.worktreeTab } : {}),
+    ...(trimmedFilter ? { worktreeObjectFilter: trimmedFilter } : {}),
+    ...(snapshot.worktreeOnlyChanged !== undefined
+      ? { worktreeOnlyChanged: Boolean(snapshot.worktreeOnlyChanged) }
+      : {}),
+    ...(snapshot.operationsInitialTab
+      ? { operationsInitialTab: snapshot.operationsInitialTab }
+      : {}),
+  };
+}
+
 export function createEmptyNavigationHistory(): SapNavigationHistoryState {
   return { entries: [], index: -1 };
 }
@@ -94,15 +128,56 @@ export function nextNavigationEntry(
 export function isSameNavigationPosition(
   left: Pick<
     SapNavigationEntry,
-    "kind" | "viewKey" | "file" | "objectType" | "objectName" | "method" | "line" | "targetEnv"
+    | "kind"
+    | "surface"
+    | "diffKey"
+    | "viewKey"
+    | "file"
+    | "objectType"
+    | "objectName"
+    | "method"
+    | "line"
+    | "targetEnv"
   >,
   right: Pick<
     SapNavigationEntry,
-    "kind" | "viewKey" | "file" | "objectType" | "objectName" | "method" | "line" | "targetEnv"
+    | "kind"
+    | "surface"
+    | "diffKey"
+    | "viewKey"
+    | "file"
+    | "objectType"
+    | "objectName"
+    | "method"
+    | "line"
+    | "targetEnv"
   >,
 ): boolean {
+  if (left.kind !== right.kind) return false;
+  if (left.kind === "surface") {
+    if (!left.surface || !right.surface) return left.surface === right.surface;
+    return (
+      left.surface.surface === right.surface.surface &&
+      (left.surface.worktreeTab ?? "") === (right.surface.worktreeTab ?? "") &&
+      (left.surface.worktreeObjectFilter ?? "").trim() ===
+        (right.surface.worktreeObjectFilter ?? "").trim() &&
+      Boolean(left.surface.worktreeOnlyChanged) === Boolean(right.surface.worktreeOnlyChanged) &&
+      (left.surface.operationsInitialTab ?? "") === (right.surface.operationsInitialTab ?? "")
+    );
+  }
+  if (left.kind === "diff") {
+    const leftDiffKey = left.diffKey?.trim() ?? "";
+    const rightDiffKey = right.diffKey?.trim() ?? "";
+    if (leftDiffKey && rightDiffKey) {
+      return leftDiffKey === rightDiffKey;
+    }
+    return (
+      normalizeUpper(left.objectType) === normalizeUpper(right.objectType) &&
+      normalizeUpper(left.objectName) === normalizeUpper(right.objectName) &&
+      (left.targetEnv ?? "DEV") === (right.targetEnv ?? "DEV")
+    );
+  }
   return (
-    left.kind === right.kind &&
     (left.viewKey ?? "") === (right.viewKey ?? "") &&
     normalizePath(left.file) === normalizePath(right.file) &&
     normalizeUpper(left.objectType) === normalizeUpper(right.objectType) &&
@@ -121,9 +196,13 @@ export function pushNavigationEntry(
   const timestamp = input.timestamp ?? Date.now();
   const normalizedLine = normalizePositiveLine(input.line);
   const normalizedScroll = normalizeScrollTop(input.scrollTop);
+  const normalizedSurface = normalizeSurfaceSnapshot(input.surface);
+  const normalizedDiffKey = input.diffKey?.trim() || undefined;
   const entry: SapNavigationEntry = {
     id: input.id ?? nextNavigationEntryId(timestamp),
     kind: input.kind,
+    ...(normalizedSurface ? { surface: normalizedSurface } : {}),
+    ...(normalizedDiffKey ? { diffKey: normalizedDiffKey } : {}),
     ...(input.viewKey?.trim() ? { viewKey: input.viewKey.trim() } : {}),
     ...(input.file?.trim() ? { file: normalizePath(input.file) } : {}),
     ...(input.objectType?.trim() ? { objectType: normalizeUpper(input.objectType) } : {}),
@@ -139,8 +218,12 @@ export function pushNavigationEntry(
   const prefix = state.index >= 0 ? state.entries.slice(0, state.index + 1) : [];
   const current = prefix[prefix.length - 1];
   if (current && isSameNavigationPosition(current, entry)) {
+    const mergedDiffKey = entry.diffKey ?? current.diffKey;
+    const mergedSurface = entry.surface ?? current.surface;
     const merged: SapNavigationEntry = {
       ...current,
+      ...(mergedSurface ? { surface: mergedSurface } : {}),
+      ...(mergedDiffKey ? { diffKey: mergedDiffKey } : {}),
       label: entry.label,
       timestamp: entry.timestamp,
       ...(entry.scrollTop !== undefined ? { scrollTop: entry.scrollTop } : {}),
@@ -252,8 +335,9 @@ export function resolveNavigationHistoryKeyEvent(
 }
 
 export interface SapNavigationRestoreHandlers {
+  readonly openSurface?: ((surface: SapNavigationSurfaceSnapshot) => void) | undefined;
   readonly openLocalFile: (relativePath: string, line?: number | undefined) => void;
-  readonly openDiffSurface: () => void;
+  readonly openDiffSurface: (opts?: { readonly diffKey?: string | undefined }) => void;
   readonly openViewByKey: (
     viewKey: string,
     opts?: {
@@ -275,12 +359,16 @@ export function restoreSapNavigationEntry(
   entry: SapNavigationEntry,
   handlers: SapNavigationRestoreHandlers,
 ): void {
+  if (entry.kind === "surface" && entry.surface) {
+    handlers.openSurface?.(entry.surface);
+    return;
+  }
   if (entry.kind === "file" && entry.file) {
     handlers.openLocalFile(entry.file, entry.line);
     return;
   }
   if (entry.kind === "diff") {
-    handlers.openDiffSurface();
+    handlers.openDiffSurface(entry.diffKey ? { diffKey: entry.diffKey } : undefined);
     return;
   }
   if (entry.kind === "ddic" && entry.objectType && entry.objectName) {

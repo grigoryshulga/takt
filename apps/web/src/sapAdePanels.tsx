@@ -611,14 +611,18 @@ function SapViewPanelBody(props: {
     const store = useSapStore.getState();
     bindSapWorkspaceThread(workspaceId, threadRef);
     restoreSapNavigationEntry(entry, {
+      openSurface: (snapshot) => {
+        store.restoreNavigationSurface(workspaceId, snapshot);
+        useRightPanelStore.getState().open(threadRef, "sap");
+      },
       openLocalFile: (relativePath, line) => {
         openFileWithLine(relativePath, line);
         if (line !== undefined) {
           useRightPanelStore.getState().openFile(threadRef, relativePath, line);
         }
       },
-      openDiffSurface: () => {
-        store.setSurface(workspaceId, "diff");
+      openDiffSurface: (opts) => {
+        store.restoreNavigationDiff(workspaceId, opts?.diffKey);
         useRightPanelStore.getState().open(threadRef, "sap");
       },
       openViewByKey: (viewKey, opts) => {
@@ -721,7 +725,23 @@ function SapViewPanelBody(props: {
   const nav: SapLaneNavigation = {
     openDiff(payload) {
       if (!workspaceId) return;
-      useSapStore.getState().openDiff(workspaceId, payload);
+      const parsedOriginView = parseSapViewKey(props.descriptor.viewKey);
+      const originEntry =
+        parsedOriginView &&
+        (parsedOriginView.kind === "class" ||
+          parsedOriginView.kind === "fm" ||
+          parsedOriginView.kind === "table" ||
+          parsedOriginView.kind === "history" ||
+          parsedOriginView.kind === "transport")
+          ? {
+              kind: "view" as const,
+              viewKey: props.descriptor.viewKey,
+              label: props.descriptor.title,
+            }
+          : undefined;
+      useSapStore
+        .getState()
+        .openDiff(workspaceId, payload, originEntry ? { originEntry } : undefined);
       useRightPanelStore.getState().open(threadRef, "sap");
     },
     openInspector(document) {

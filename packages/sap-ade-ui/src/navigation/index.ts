@@ -53,6 +53,7 @@ export {
   type SapNavigationEntryKind,
   type SapNavigationHistoryState,
   type SapNavigationRestoreHandlers,
+  type SapNavigationSurfaceSnapshot,
   type UseNavigationHistoryShortcutsOptions,
 } from "./navigationHistory";
 export {

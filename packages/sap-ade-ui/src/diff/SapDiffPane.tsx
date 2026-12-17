@@ -402,6 +402,15 @@ export function SapDiffPane(props: SapDiffPaneProps) {
     }
   }, [props.payload]);
 
+  const effectiveBack =
+    props.nav.canNavigateBack && props.nav.navigateHistoryBack
+      ? props.nav.navigateHistoryBack
+      : props.onBack;
+  const effectiveBackLabel =
+    props.nav.canNavigateBack && props.nav.backHistoryLabel
+      ? props.nav.backHistoryLabel
+      : props.backLabel;
+
   if (!props.payload) {
     const fallback = props.fallback;
     const fallbackTarget = fallback?.target;
@@ -447,11 +456,11 @@ export function SapDiffPane(props: SapDiffPaneProps) {
 
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-background" hidden={!props.visible}>
-        {props.onBack ? (
+        {effectiveBack ? (
           <div className={SAP_SURFACE_SUBHEADER_CLASS} data-surface-subheader>
-            <SapButton onClick={props.onBack} size="xs" variant="ghost">
+            <SapButton onClick={effectiveBack} size="xs" variant="ghost">
               <ArrowLeftIcon aria-hidden className="size-3.5" />
-              <span>{props.backLabel ?? "Назад"}</span>
+              <span>{effectiveBackLabel ?? "Назад"}</span>
             </SapButton>
           </div>
         ) : null}
@@ -499,11 +508,11 @@ export function SapDiffPane(props: SapDiffPaneProps) {
   if (!parsedState || parsedState.error || !parsedState.parsed) {
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-background" hidden={!props.visible}>
-        {props.onBack ? (
+        {effectiveBack ? (
           <div className={SAP_SURFACE_SUBHEADER_CLASS} data-surface-subheader>
-            <SapButton onClick={props.onBack} size="xs" variant="ghost">
+            <SapButton onClick={effectiveBack} size="xs" variant="ghost">
               <ArrowLeftIcon aria-hidden className="size-3.5" />
-              <span>{props.backLabel ?? "Назад"}</span>
+              <span>{effectiveBackLabel ?? "Назад"}</span>
             </SapButton>
           </div>
         ) : null}
@@ -1203,10 +1212,14 @@ function DiffWorkspace({
     }
     if (isTypingTarget(event.target)) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.key === "Escape" && !findOpen && !query && onBack) {
-      event.preventDefault();
-      onBack();
-      return;
+    if (event.key === "Escape" && !findOpen && !query) {
+      const backAction =
+        nav.canNavigateBack && nav.navigateHistoryBack ? nav.navigateHistoryBack : onBack;
+      if (backAction) {
+        event.preventDefault();
+        backAction();
+        return;
+      }
     }
     const key = event.key.toLocaleLowerCase();
     if (key === "j" && activeBlock < hunkTargets.length - 1) {
