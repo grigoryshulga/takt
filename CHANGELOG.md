@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [1.3.3] - 2026-12-17 (T3 Code 0.1.16)
+
+### Added
+
+- feat(sap-ade-ui): add partial-write history card and reconciliation flow (#86)
+
+### Fixed
+
+- fix(sap-ade-ui): unify diff navigation history and remove duplicate back button
+
+### Changed
+
+- chore(sap-ade-core): sync rebuilt sidecar binaries and contracts for v1.3.3
+- docs(readme): translate and update README.md in Russian
+
 ## [1.3.2] - 2026-12-17 (T3 Code 0.1.16)
 
 ### Added
