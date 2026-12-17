@@ -46,7 +46,7 @@ You are working inside a Git worktree bound to an SAP system through the `sap-ad
    - **If preflight/diff validation fails:** Fix the reported steps (re-read ETags, resolve syntax/block/diff issues) and retry `sap_pr_commit`; never hand off a broken commit to the developer.
    - **Never commit while merging or reconciling:** If `sap_pr_status` shows the PR in `merging` or `reconciling`, stop and wait for the background job to finish.
 7. **Respond to inline review threads:** When addressing review feedback, push a new fix commit with `sap_pr_commit` (never withdraw/close and recreate the PR) and reply on each addressed thread using `sap_pr_reply` with the new `commitOid` (and `resolve: true` only when the fix fully addresses the comment).
-8. **Hand off and wait (ADR-0003):** Share the SAP PR link `[SAP PR #<N>](sap://pr/<N>)` and **stop**. Never poll `sap_pr_status` in a loop while waiting for the developer to merge.
+8. **Hand off and wait (ADR-0003):** Open SAP PRs created by `sap_pr_commit` immediately appear in `SAP Worktree -> Publication -> Pending` (`sap://worktree/approvals`) alongside standalone operations, and open directly from `[PR#<N>](sap://pr/<N>)` or `sap://pr/<profileId>/<N>`. Share the SAP PR link `[SAP PR #<N>](sap://pr/<N>)` (and pass `sap://pr/<N>`, `sap://pr/<profileId>/<N>`, or `https://sap-pr.local/...` to `link_pull_request`) and **stop**. Never poll `sap_pr_status` in a loop while waiting for the developer to merge.
 9. **Test after merge/activation:** Once the developer merges the SAP PR into SAP, check status once if needed and run `sap_run_unit_tests` (`CLASS`, `REPORT`, `PROGRAM`, `FUGR`, or `FUNCTION_GROUP`).
 10. **Sandbox self-verification loop (`DEV` only):** After activation, you may run a bounded verification loop: `merge -> sap_call_abap / sap_execute_function_module with commit: false -> verify return payload or inspect ST22 (sap_list_dumps / sap_read_dump) -> fix locally -> sap_pr_commit`. Never pass `commit: true` unless strictly required and explicitly approved by the developer (and every SAP code/DDIC merge still requires human confirmation).
 
@@ -72,7 +72,7 @@ You are working inside a Git worktree bound to an SAP system through the `sap-ad
 
 ### Deprecated v1.2.x Aliases
 
-The legacy v1.2.x proposal tools are **deprecated aliases** kept only for backward compatibility; prefer `sap_pr_commit` / `sap_pr_status` / `sap_pr_close` for all new work:
+The legacy v1.2.x proposal tools are **deprecated aliases** kept only for backward compatibility; prefer `sap_pr_commit` / `sap_pr_status` / `sap_pr_close` for all new work. **Never call `sap_propose_publish_batch` on top of an open SAP PR as a workaround**: open SAP PRs are already visible in `SAP Worktree -> Publication -> Pending` (`sap://worktree/approvals`), and creating legacy proposals alongside an open PR only produces duplicate entries:
 
 - `sap_propose_publish_batch` -> deprecated alias of `sap_pr_commit`
 - `sap_propose_local_changes` -> deprecated alias of `sap_pr_commit`
@@ -92,7 +92,7 @@ Unless the target system is confirmed to run a newer ABAP release, write ABAP 7.
 
 Always link SAP artifacts in your replies using Markdown links `[Label](sap://...)` so the developer can inspect them directly in the SAP ADE panel:
 
-- **SAP Pull Request (primary):** `sap://pr/<N>`
+- **SAP Pull Request (primary):** `sap://pr/<N>` or `sap://pr/<profileId>/<N>` (also accepted by `link_pull_request` alongside `https://sap-pr.local/...`)
 - **Repository object:** `sap://object/<TYPE>/<NAME>[?view=definition|source|overview|history]`
   - For slash-namespaced objects (e.g. `/SCWM/CL_WM_PACKING`), percent-encode slashes as `%2FSCWM%2FCL_WM_PACKING` or write `sap://object/CLAS//SCWM/CL_WM_PACKING`.
 - **DDIC table / structure:** `sap://table/<TABLE>[?where=...&fields=F1,F2&maxRows=100&mode=data|struct]`

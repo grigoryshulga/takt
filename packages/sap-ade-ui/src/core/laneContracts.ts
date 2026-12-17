@@ -1,5 +1,6 @@
 import type { SapAgentActionEvent, SapAgentDispatchResult } from "./sapAgentBridge";
 import type { SapApiClient, SapConnectionConfig } from "./sapApiClient";
+import type { SapPullRequest } from "./sapRpcTypes";
 import type { OperationsTab, SapDiffFallback } from "./sapStore";
 import type { SapAtcOpenTarget, SapTransportOpenTarget } from "./sapViews";
 import type { SapNavigationEntryInput } from "../navigation/navigationHistory";
@@ -63,6 +64,10 @@ export interface SapLaneNavigation {
   }): void;
   openAtc?(target: SapAtcOpenTarget): void;
   openTransport?(target: SapTransportOpenTarget): void;
+  openSapPr?(
+    pr: SapPullRequest,
+    opts?: { readonly tab?: "summary" | "code" | "commits" | undefined },
+  ): Promise<void> | void;
   closeSapView?(viewKey: string): void;
   openObjectDefinition(target: { readonly type: string; readonly name: string }): void;
   openWorktreeTab(

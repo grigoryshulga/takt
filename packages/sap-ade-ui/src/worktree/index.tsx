@@ -15,9 +15,11 @@ import { WorktreeAttachmentCard } from "./WorktreeAttachmentCard";
 export function resolveWorktreeApprovalsCount(
   slice: WorkspaceSapSlice | null,
   workspace: Workspace,
+  openSapPrCount = 0,
 ): number {
+  const safePrCount = Math.max(0, openSapPrCount);
   if (slice && slice.reportedPendingApprovals !== null) {
-    return slice.reportedPendingApprovals;
+    return slice.reportedPendingApprovals + safePrCount;
   }
   const agentRequests = workspace.agentRequests ?? [];
   const creationDeduplicated =
@@ -35,7 +37,8 @@ export function resolveWorktreeApprovalsCount(
     agentCount +
     creationCount +
     (slice?.unresolvedPlans.length ?? 0) +
-    (slice?.orphanedRecoveryPlans.filter((plan) => plan.orphaned).length ?? 0)
+    (slice?.orphanedRecoveryPlans.filter((plan) => plan.orphaned).length ?? 0) +
+    safePrCount
   );
 }
 

@@ -1,5 +1,11 @@
 // oxlint-disable effecttsgo/global-timers -- SAP ADE UI owns debounce and polling timers in the browser renderer, outside the Effect runtime.
-import { CheckIcon, MessageSquareShareIcon, RefreshCwIcon, XIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  MessageSquareShareIcon,
+  RefreshCwIcon,
+  XIcon,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   formatApprovalChatMessage,
@@ -58,6 +64,8 @@ import { isMissingDiffApprovalError, missingApprovalDiffMessage } from "../diff/
 import { AgentReviewCard, WorktreeActionErrorAlert } from "./AgentReviewCard";
 import { BatchApprovalCard } from "./BatchApprovalCard";
 import { MrApprovalCard } from "./MrApprovalCard";
+import { PrPendingCard } from "./PrPendingCard";
+import { usePendingSapPrs } from "./usePendingSapPrs";
 import { createObjectLaunchers } from "./objectLaunchers";
 import { countConfirmedEntries } from "./publicationsSummaryModel";
 import {
@@ -2052,12 +2060,29 @@ export function WorktreeApprovalsTab({
     [client, nav],
   );
 
-  const hasPendingItems =
+  const pendingPrs = usePendingSapPrs({
+    client,
+    workspaceId,
+    profileId: workspace.profile.id,
+    filter,
+    refreshNonce,
+  });
+
+  const hasOperations =
     visible.length > 0 ||
     Boolean(transportProposal) ||
     Boolean(reviewProposal) ||
     Boolean(attempt) ||
     actionableBugReports.length > 0;
+  const hasOpenPrs = pendingPrs.visiblePrs.length > 0;
+  const showSectionHeaders = hasOpenPrs && hasOperations;
+  const operationsSectionCount =
+    visible.length +
+    (transportProposal ? 1 : 0) +
+    (reviewProposal ? 1 : 0) +
+    (attempt ? 1 : 0) +
+    actionableBugReports.length;
+  const hasPendingItems = hasOpenPrs || hasOperations;
   const hasCardOverlayBusy = Boolean(
     busyId &&
     ((transportProposal && busyId === transportProposal.id) ||
@@ -2071,7 +2096,8 @@ export function WorktreeApprovalsTab({
     ? busyId.slice("object-diff:".length)
     : "";
   const showPendingSearch = Boolean(
-    onFilterChange && ((plans?.length ?? 0) >= 3 || filter.trim().length > 0),
+    onFilterChange &&
+    ((plans?.length ?? 0) + pendingPrs.allOpenPrs.length >= 3 || filter.trim().length > 0),
   );
 
   if (activeView === "confirmed") {
@@ -2284,6 +2310,55 @@ export function WorktreeApprovalsTab({
           <SapSkeleton className="h-6" label="Выполняем действие SAP" />
         ) : null}
 
+        {pendingPrs.error ? (
+          <SapAlert
+            action={
+              <SapButton
+                onClick={() => void pendingPrs.retry()}
+                pending={pendingPrs.loading}
+                pendingLabel="Обновляем…"
+                size="xs"
+                variant="outline"
+              >
+                Обновить
+              </SapButton>
+            }
+            size="compact"
+            title="Не удалось загрузить запросы на публикацию"
+            tone="danger"
+          >
+            {pendingPrs.error}
+          </SapAlert>
+        ) : null}
+
+        {hasOpenPrs ? (
+          <div className="flex flex-col gap-2.5" data-slot="sap-pending-prs-section">
+            {showSectionHeaders ? (
+              <PendingSectionHeading
+                count={pendingPrs.visiblePrs.length}
+                title="Запросы на публикацию"
+              />
+            ) : null}
+            {pendingPrs.visiblePrs.map((pr) => (
+              <PrPendingCard
+                key={pr.id || `pr-${pr.profileId}-${pr.number}`}
+                onOpenDiff={(selectedPr) => nav.openSapPr?.(selectedPr, { tab: "code" })}
+                onOpenPr={(selectedPr) => nav.openSapPr?.(selectedPr)}
+                onOpenTransport={(trkorr) =>
+                  nav.openTransport
+                    ? nav.openTransport({ trkorr })
+                    : nav.openWorktreeTab("transports", trkorr)
+                }
+                pr={pr}
+              />
+            ))}
+          </div>
+        ) : null}
+
+        {showSectionHeaders ? (
+          <PendingSectionHeading count={operationsSectionCount} title="Операции публикации" />
+        ) : null}
+
         {attempt ? (
           <SapAlert title="Создание приостановлено до проверки SAP" tone="warning">
             <div className="flex flex-col gap-1.5">
@@ -2429,9 +2504,15 @@ export function WorktreeApprovalsTab({
           </div>
         ) : null}
 
-        {plans === null ? (
+        {plans === null && !hasPendingItems && !pendingPrs.error ? (
           <SapSkeleton className="h-12" label="Загружаем публикации" />
-        ) : !hasPendingItems && receipts.length === 0 && !error && !topActionError ? (
+        ) : plans !== null &&
+          pendingPrs.loaded &&
+          !hasPendingItems &&
+          receipts.length === 0 &&
+          !error &&
+          !topActionError &&
+          !pendingPrs.error ? (
           <SapEmptyState compact title="Нет ожидающих публикаций" />
         ) : (
           visible.map((plan) => {
@@ -2757,4 +2838,27 @@ export function WorktreeApprovalsTab({
 
 function SapBadgeState({ label }: { label: string }) {
   return <span className="text-2xs text-muted-foreground">{label}</span>;
+}
+
+function PendingSectionHeading({
+  title,
+  count,
+}: {
+  readonly title: string;
+  readonly count: number;
+}) {
+  return (
+    <div
+      className="flex items-center justify-between gap-2 border-border/50 border-b pb-1 pt-0.5"
+      data-slot="sap-pending-section-heading"
+    >
+      <div className="flex min-w-0 items-center gap-1.5">
+        <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        <h3 className="truncate font-semibold text-foreground text-xs">{title}</h3>
+      </div>
+      <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
+        {count}
+      </span>
+    </div>
+  );
 }

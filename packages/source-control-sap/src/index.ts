@@ -3,10 +3,12 @@ export {
   SAP_PR_PROVIDER_KIND,
   SAP_PR_REPOSITORY_PREFIX,
   definition,
+  parseSapPrUri,
   parseSapPullRequestCommitUrl,
   parseSapPullRequestUrl,
   sapPullRequestCommitUrl,
   sapPullRequestUrl,
+  type ParsedSapPrUri,
 } from "./shared/definition.ts";
 export { sapLogoIconData } from "./shared/icon.ts";
 export {

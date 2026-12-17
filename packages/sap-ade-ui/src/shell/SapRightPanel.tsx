@@ -8,6 +8,7 @@ import type {
   SapUiNotification,
 } from "../core/laneContracts";
 import type { SapAgentActionEvent, SapAgentDispatchResult } from "../core/sapAgentBridge";
+import type { SapPullRequest } from "../core/sapRpcTypes";
 import {
   bridgeStatusView,
   normalizeInspectorDocument,
@@ -145,6 +146,12 @@ export interface SapRightPanelProps {
     | ((collision: Collision) => SapCollisionThreadTarget | null)
     | undefined;
   readonly onOpenThread?: ((threadId: string) => void) | undefined;
+  readonly onOpenSapPr?:
+    | ((
+        pr: SapPullRequest,
+        opts?: { readonly tab?: "summary" | "code" | "commits" | undefined },
+      ) => Promise<void> | void)
+    | undefined;
   readonly onRequestMaximize?: ((maximized: boolean) => void) | undefined;
 }
 
@@ -165,6 +172,7 @@ export function SapRightPanel({
   onDispatchAgentAction,
   resolveCollisionThread,
   onOpenThread,
+  onOpenSapPr,
   onRequestMaximize,
 }: SapRightPanelProps) {
   const client = useSapClient(connection);
@@ -230,9 +238,30 @@ export function SapRightPanel({
     useSapStore.getState().setActiveWorkspace(workspaceId);
   }, [workspaceId]);
 
+  const refreshPendingPrs = useCallback(() => {
+    if (!workspaceId) return;
+    void useSapStore
+      .getState()
+      .runGuarded(workspaceId, "prs", async ({ signal, isCurrent }) => {
+        const result = await client.request(
+          "sap.pr.list",
+          { workspaceId, includeClosed: true },
+          { signal },
+        );
+        if (!isCurrent()) return;
+        if (Array.isArray(result?.prs)) {
+          useSapStore.getState().hydratePrs(result.prs, { workspaceId });
+        }
+      })
+      .catch(() => {
+        // Silently ignore unsupported RPC or transient errors in shell-level badge prefetch.
+      });
+  }, [client, workspaceId]);
+
   const reload = (): Promise<void> => {
     if (!workspaceId) return Promise.resolve();
     setHealthNonce((current) => current + 1);
+    refreshPendingPrs();
     return useSapStore.getState().loadWorkspaceContext(client, workspaceId, {
       workspaceRoot,
       projectId: projectId ?? undefined,
@@ -282,7 +311,8 @@ export function SapRightPanel({
       projectId: projectId ?? undefined,
       threadId,
     });
-  }, [client, workspaceId, workspaceRoot, projectId, threadId]);
+    refreshPendingPrs();
+  }, [client, refreshPendingPrs, workspaceId, workspaceRoot, projectId, threadId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forwards the SAP ADE WebSocket event stream into the shell store
   useEffect(() => {
@@ -379,6 +409,18 @@ export function SapRightPanel({
         case "sap.status.changed":
           store.applyStatusPatch(workspaceId, event);
           break;
+        case "sap.pr.changed":
+          store.applyPrEvent(event);
+          if (!event.pr) {
+            refreshPendingPrs();
+          }
+          break;
+        case "sap.pr.mergeProgress":
+          store.applyMergeProgressEvent(event);
+          break;
+        case "sap.job.changed":
+          store.applyJobEvent(event);
+          break;
         case "sap.binding.changed":
         case "sap.operations.changed":
         case "sap.agent.changed":
@@ -399,7 +441,15 @@ export function SapRightPanel({
         }
       }
     });
-  }, [client, openLocalFileDeduplicated, workspaceId, workspaceRoot, projectId, threadId]);
+  }, [
+    client,
+    openLocalFileDeduplicated,
+    refreshPendingPrs,
+    workspaceId,
+    workspaceRoot,
+    projectId,
+    threadId,
+  ]);
 
   const restoreEntry = useCallback(
     (entry: SapNavigationEntry | null) => {
@@ -560,6 +610,7 @@ export function SapRightPanel({
     openTransport(target) {
       useSapStore.getState().openTransport(workspaceId, target);
     },
+    ...(onOpenSapPr ? { openSapPr: onOpenSapPr } : {}),
     closeSapView(viewKey) {
       useSapStore.getState().closeSapView(workspaceId, viewKey);
     },

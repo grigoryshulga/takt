@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { normalizeThreadPullRequestKey } from "../sourceControl/threadPullRequests.ts";
 import { pullRequestSyncKey } from "./pullRequestSyncKey.ts";
+import { resolveSapPullRequestUrlTarget } from "./sapPullRequestCoexistence.ts";
 
 export interface PullRequestTarget {
   readonly url?: string | undefined;
@@ -98,6 +99,9 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
   project: OrchestrationProjectShell | undefined,
 ) {
   if (input.url !== undefined) {
+    const sapTarget = yield* resolveSapPullRequestUrlTarget(input, project);
+    if (sapTarget === "invalid") return yield* new PullRequestUrlInvalidError({});
+    if (sapTarget !== null) return sapTarget;
     const parsed = sourceControlDefinitions.parseChangeRequestUrl(input.url)?.link;
     if (parsed === undefined) {
       const url = URL.parse(input.url);

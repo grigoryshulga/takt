@@ -55,6 +55,7 @@ import {
   registerActiveSapPullRequestThreadLinker,
   type SapPullRequestThreadLinkInput,
 } from "./sapPullRequestCoexistence.ts";
+import { resolveTarget } from "./pullRequestTarget.ts";
 
 const isPullRequestOperationError = Schema.is(PullRequestOperationError);
 
@@ -955,4 +956,86 @@ it.effect(
         ),
       );
     }).pipe(Effect.ensuring(cleanupGlobals)),
+);
+
+it.effect("resolves sap://pr/<profileId>/<n> and sap://pr/<n> targets for link_pull_request", () =>
+  Effect.gen(function* () {
+    const projectSingle = makeProjectShell({
+      id: "proj-uri-single",
+      title: "SAP URI Single",
+      workspaceRoot: "/work/sap-uri-single",
+    });
+    const projectMulti = makeProjectShell({
+      id: "proj-uri-multi",
+      title: "SAP URI Multi",
+      workspaceRoot: "/work/sap-uri-multi",
+    });
+
+    const pr10 = makeSapPr({
+      id: "pr-uri-10",
+      number: 10,
+      profileId: "prof-beta",
+      title: "Unique PR #10",
+      worktreePath: "/work/sap-uri-multi",
+      state: "open",
+    });
+    const prAmbiguousA = makeSapPr({
+      id: "pr-uri-20-a",
+      number: 20,
+      profileId: "prof-alpha",
+      title: "Ambiguous A",
+      state: "open",
+    });
+    const prAmbiguousB = makeSapPr({
+      id: "pr-uri-20-b",
+      number: 20,
+      profileId: "prof-beta",
+      title: "Ambiguous B",
+      state: "open",
+    });
+
+    const stub = createStubSapBridge({
+      prs: [pr10, prAmbiguousA, prAmbiguousB],
+      profilesByProject: {
+        "proj-uri-single": ["prof-only"],
+        "proj-uri-multi": ["prof-alpha", "prof-beta"],
+      },
+    });
+    registerActiveSapPullRequestBridge(stub.bridge);
+
+    // Explicit profileId in URI works without bridge profile lookup.
+    const explicit = yield* resolveTarget({ url: "sap://pr/dev-erp/42" }, projectSingle);
+    expect(explicit).toEqual({
+      host: SAP_PR_HOST,
+      repository: "sap-pr/dev-erp",
+      number: 42,
+      url: "https://sap-pr.local/sap-pr/dev-erp/pull/42",
+    });
+
+    // Short sap://pr/<n> resolves to the single bound profile of the project.
+    const single = yield* resolveTarget({ url: "sap://pr/7" }, projectSingle);
+    expect(single).toEqual({
+      host: SAP_PR_HOST,
+      repository: "sap-pr/prof-only",
+      number: 7,
+      url: "https://sap-pr.local/sap-pr/prof-only/pull/7",
+    });
+
+    // Multi-profile project resolves unambiguous open PR #10 via bridge.listPrs.
+    const multiUnambiguous = yield* resolveTarget({ url: "sap://pr/10" }, projectMulti);
+    expect(multiUnambiguous).toEqual({
+      host: SAP_PR_HOST,
+      repository: "sap-pr/prof-beta",
+      number: 10,
+      url: "https://sap-pr.local/sap-pr/prof-beta/pull/10",
+    });
+
+    // Ambiguous PR #20 across two profiles fails with PullRequestUrlInvalidError.
+    const ambiguousExit = yield* Effect.exit(resolveTarget({ url: "sap://pr/20" }, projectMulti));
+    expect(Exit.isFailure(ambiguousExit)).toBe(true);
+
+    // Invalid sap://pr/0 fails with PullRequestUrlInvalidError.
+    const invalidExit = yield* Effect.exit(resolveTarget({ url: "sap://pr/0" }, projectSingle));
+    expect(Exit.isFailure(invalidExit)).toBe(true);
+  }).pipe(Effect.ensuring(cleanupGlobals)),
 );
