@@ -574,7 +574,7 @@ export function WorktreePublishWizard({
       ) : null}
       {proof && !proof.canApprove ? (
         <SapAlert className="mt-2" size="compact" tone="warning">
-          Сравнение неполное. Проверьте изменения перед подтверждением.
+          Сравнение неполное. Проверьте изменения перед публикацией.
         </SapAlert>
       ) : null}
 
@@ -607,7 +607,7 @@ export function WorktreePublishWizard({
           size="xs"
           variant={isPrdProfile(profile) ? "destructive" : "default"}
         >
-          Подтвердить в SAP
+          Опубликовать в SAP
         </SapButton>
         {uncertain || result || batchState ? (
           <SapButton

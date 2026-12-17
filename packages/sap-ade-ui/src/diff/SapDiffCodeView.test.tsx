@@ -161,8 +161,8 @@ describe("SapDiffApprovalBar stale vs error rendering", () => {
     expect(staleHtml.match(/<button[^>]*>Отклонить<\/button>/u)?.[0]).not.toContain('disabled=""');
     expect(
       staleHtml.slice(
-        staleHtml.lastIndexOf("<button", staleHtml.indexOf("Подтвердить в SAP")),
-        staleHtml.indexOf("Подтвердить в SAP"),
+        staleHtml.lastIndexOf("<button", staleHtml.indexOf("Опубликовать в SAP")),
+        staleHtml.indexOf("Опубликовать в SAP"),
       ),
     ).toContain('disabled=""');
 
@@ -190,8 +190,8 @@ describe("SapDiffApprovalBar stale vs error rendering", () => {
     );
     expect(
       missingHtml.slice(
-        missingHtml.lastIndexOf("<button", missingHtml.indexOf("Подтвердить в SAP")),
-        missingHtml.indexOf("Подтвердить в SAP"),
+        missingHtml.lastIndexOf("<button", missingHtml.indexOf("Опубликовать в SAP")),
+        missingHtml.indexOf("Опубликовать в SAP"),
       ),
     ).toContain('disabled=""');
   });
@@ -542,7 +542,7 @@ describe("SapDiffApprovalBar error code, in-diff reconciliation, and post-deploy
     expect(html).toContain("READBACK_MISMATCH");
     expect(html).toContain("SAP сохранил исходник, но обратное чтение отличается.");
     expect(html).toContain("Сверить с SAP и CTS");
-    expect(html).not.toContain("Подтвердить в SAP");
+    expect(html).not.toContain("Опубликовать в SAP");
   });
 
   it("renders post-deploy action strip after successful approval and hides deploy actions after reject", () => {
@@ -2196,8 +2196,8 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
     expect(paneHtml).not.toContain("Обновите его из SAP");
     expect(
       paneHtml.slice(
-        paneHtml.lastIndexOf("<button", paneHtml.indexOf("Подтвердить в SAP")),
-        paneHtml.indexOf("Подтвердить в SAP"),
+        paneHtml.lastIndexOf("<button", paneHtml.indexOf("Опубликовать в SAP")),
+        paneHtml.indexOf("Опубликовать в SAP"),
       ),
     ).toContain('disabled=""');
   });
@@ -2262,7 +2262,7 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
     expect(reopenedHtml).toContain("Ошибка проверки до записи в SAP");
     expect(reopenedHtml).toContain("bg-error-surface");
     expect(reopenedHtml).not.toContain("Батч опубликован");
-    expect(reopenedHtml).not.toContain("Подтвердить в SAP");
+    expect(reopenedHtml).not.toContain("Опубликовать в SAP");
     expect(reopenedHtml).not.toMatch(/border-l-[234]/);
 
     const settledSlice = useSapStore.getState().byWorkspaceId[workspaceId];
@@ -2299,6 +2299,6 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
       />,
     );
     expect(settledBarHtml).toContain("OPERATION_UNSUPPORTED");
-    expect(settledBarHtml).not.toContain("Подтвердить в SAP");
+    expect(settledBarHtml).not.toContain("Опубликовать в SAP");
   });
 });
