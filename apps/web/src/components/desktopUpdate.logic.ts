@@ -31,18 +31,66 @@ function desktopReleaseRepositoryUrl(repository: string | undefined): string {
   return `https://github.com/${releaseRepository}/releases`;
 }
 
+function hasControlChar(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function normalizeDesktopUpdateReleaseTag(rawTag: string | null | undefined): string | null {
+  const cleaned = rawTag?.trim().replace(/^refs\/tags\//, "") ?? "";
+  if (
+    !cleaned ||
+    cleaned === "." ||
+    /[\s\\?#]/.test(cleaned) ||
+    hasControlChar(cleaned) ||
+    cleaned.includes("..") ||
+    cleaned.startsWith("/")
+  ) {
+    return null;
+  }
+  return cleaned;
+}
+
 /** The download RPC can beat the updater's downloadedVersion event; fall back to the requested version. */
-export function getDesktopUpdateDownloadedVersion(state: DesktopUpdateState): string | null {
+export function getDesktopUpdateDownloadedVersion(
+  state: Pick<DesktopUpdateState, "availableVersion" | "downloadedVersion">,
+): string | null {
   return state.downloadedVersion ?? state.availableVersion;
 }
 
 export function getDesktopUpdateReleaseUrl(
   version: string | null,
   repository: string | undefined = import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY,
+  releaseTag?: string | null,
 ): string | null {
+  const normalizedTag = normalizeDesktopUpdateReleaseTag(releaseTag);
+  if (normalizedTag) {
+    return `${desktopReleaseRepositoryUrl(repository)}/tag/${encodeURIComponent(normalizedTag)}`;
+  }
   const normalizedVersion = version?.trim();
   if (!normalizedVersion) return null;
   return `${desktopReleaseRepositoryUrl(repository)}/tag/v${encodeURIComponent(normalizedVersion)}`;
+}
+
+export function getDesktopUpdateReleaseUrlForState(
+  state: Pick<
+    DesktopUpdateState,
+    "availableVersion" | "downloadedVersion" | "releaseNotes" | "releaseTag"
+  >,
+  repository: string | undefined = import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY,
+): string | null {
+  const version = getDesktopUpdateDownloadedVersion(state);
+  if (!version) return null;
+  const matchingNoteTag = state.releaseNotes.find((note) => note.version === version)?.releaseTag;
+  const hasVersionConflict =
+    state.downloadedVersion !== null &&
+    state.availableVersion !== null &&
+    state.downloadedVersion !== state.availableVersion;
+  const stateTag = !hasVersionConflict ? state.releaseTag : undefined;
+  return getDesktopUpdateReleaseUrl(version, repository, matchingNoteTag ?? stateTag);
 }
 
 export function getDesktopUpdateReleaseHistoryUrl(

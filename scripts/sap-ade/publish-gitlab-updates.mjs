@@ -111,17 +111,35 @@ function extractManifestVersion(yamlText) {
   return match?.[1] ?? null;
 }
 
-// Strips existing releaseName/releaseNotes blocks before appending fresh YAML block scalars so
-// electron-updater GenericProvider exposes structured patch notes to DesktopUpdates.
-export function injectReleaseNotesIntoManifest(yamlText, { version, releaseNotes }) {
+export function normalizeReleaseTag(rawTag) {
+  const cleaned = String(rawTag ?? "")
+    .trim()
+    .replace(/^refs\/tags\//, "");
+  if (
+    !cleaned ||
+    cleaned === "." ||
+    /[\s\\?#\u0000-\u001f\u007f]/.test(cleaned) ||
+    cleaned.includes("..") ||
+    cleaned.startsWith("/")
+  ) {
+    return null;
+  }
+  return cleaned;
+}
+
+// Strips existing releaseTag/releaseName/releaseNotes blocks before injecting fresh YAML fields so
+// electron-updater GenericProvider exposes structured patch notes and exact release tags to DesktopUpdates.
+export function injectReleaseNotesIntoManifest(yamlText, { version, releaseTag, releaseNotes }) {
   const notes = String(releaseNotes ?? "")
     .replace(/\r\n/g, "\n")
     .trim();
-  if (!notes) return String(yamlText);
+  const normalizedTag = normalizeReleaseTag(releaseTag);
+  if (!notes && !normalizedTag) return String(yamlText);
 
   const lines = String(yamlText).replace(/\r\n/g, "\n").split("\n");
   const kept = [];
   let skippingBlock = false;
+  const stripPattern = notes ? /^(?:releaseTag|releaseName|releaseNotes):/ : /^releaseTag:/;
 
   for (const line of lines) {
     if (skippingBlock) {
@@ -130,7 +148,7 @@ export function injectReleaseNotesIntoManifest(yamlText, { version, releaseNotes
       }
       skippingBlock = false;
     }
-    if (/^(?:releaseName|releaseNotes):/.test(line)) {
+    if (stripPattern.test(line)) {
       skippingBlock = true;
       continue;
     }
@@ -141,6 +159,23 @@ export function injectReleaseNotesIntoManifest(yamlText, { version, releaseNotes
     kept.pop();
   }
 
+  if (!notes) {
+    const escapedTag = normalizedTag.replaceAll("'", "''");
+    const tagLine = `releaseTag: '${escapedTag}'`;
+    const insertIndex = kept.findIndex((line) => /^(?:releaseName|releaseNotes):/.test(line));
+    if (insertIndex >= 0) {
+      kept.splice(insertIndex, 0, tagLine);
+    } else {
+      kept.push(tagLine);
+    }
+    kept.push("");
+    return kept.join("\n");
+  }
+
+  if (normalizedTag) {
+    const escapedTag = normalizedTag.replaceAll("'", "''");
+    kept.push(`releaseTag: '${escapedTag}'`);
+  }
   const resolvedVersion = version ?? extractManifestVersion(yamlText);
   if (resolvedVersion) {
     const escapedName = `v${resolvedVersion}`.replaceAll("'", "''");
@@ -650,18 +685,21 @@ export async function publishArtifacts({
     NodePath.join(NodeOS.tmpdir(), "sap-ade-manifest-stage-"),
   );
   try {
+    const normalizedReleaseTag = normalizeReleaseTag(releaseTag);
     const manifestContents = {};
     const effectiveFiles = [];
 
     for (const file of files) {
       if (FEED_MANIFEST_FILES.has(file.name)) {
         const rawYaml = await NodeFS.promises.readFile(file.path, "utf8");
-        const enrichedYaml = releaseNotes
-          ? injectReleaseNotesIntoManifest(rawYaml, {
-              version: resolveBuildVersionFromRef(releaseTag ?? archiveVersion),
-              releaseNotes,
-            })
-          : rawYaml;
+        const enrichedYaml =
+          releaseNotes || normalizedReleaseTag
+            ? injectReleaseNotesIntoManifest(rawYaml, {
+                version: resolveBuildVersionFromRef(releaseTag ?? archiveVersion),
+                releaseTag: normalizedReleaseTag,
+                releaseNotes,
+              })
+            : rawYaml;
         manifestContents[file.name] = enrichedYaml;
         if (enrichedYaml !== rawYaml) {
           const stagedPath = NodePath.join(stagingDir, file.name);
@@ -749,6 +787,7 @@ export async function publishArtifacts({
       archiveVersion,
       channel: updateFeed ? channel : null,
       releaseNotesInjected: Boolean(releaseNotes?.trim()),
+      releaseTagInjected: Boolean(normalizedReleaseTag),
       gitlabReleaseAction,
       uploadedArchive,
       uploadedFeed,

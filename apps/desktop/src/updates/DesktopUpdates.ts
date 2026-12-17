@@ -86,9 +86,42 @@ const UpdateInfo = Schema.Struct({
   // Malformed notes must not block update-state decoding; normalizeDesktopUpdateReleaseNotes validates separately.
   releaseNotes: Schema.optional(Schema.Unknown),
   releaseName: Schema.optional(Schema.NullOr(Schema.String)),
+  releaseTag: Schema.optional(Schema.NullOr(Schema.String)),
+  tag: Schema.optional(Schema.NullOr(Schema.String)),
   releaseDate: Schema.optional(Schema.String),
   downloadedFile: Schema.optional(Schema.String),
 });
+
+function hasControlChar(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function normalizeReleaseTag(raw: string | null | undefined): string | undefined {
+  const cleaned = raw?.trim().replace(/^refs\/tags\//, "") ?? "";
+  if (
+    !cleaned ||
+    cleaned === "." ||
+    /[\s\\?#]/.test(cleaned) ||
+    hasControlChar(cleaned) ||
+    cleaned.includes("..") ||
+    cleaned.startsWith("/")
+  ) {
+    return undefined;
+  }
+  return cleaned;
+}
+
+function withReleaseTag(
+  state: DesktopUpdateState,
+  releaseTag: string | undefined,
+): DesktopUpdateState {
+  const { releaseTag: _previousReleaseTag, ...rest } = state;
+  return releaseTag === undefined ? rest : { ...rest, releaseTag };
+}
 
 const DownloadProgressInfo = Schema.Struct({
   percent: Schema.Number,
@@ -527,7 +560,8 @@ export const make = Effect.gen(function* () {
     Effect.map(Ref.get(releaseFloorRef), (floor) => {
       const buildChannel = desktopUpdateChannelOf(environment.appVersion);
       if (Option.isSome(floor) || buildChannel === state.channel) {
-        return reduceDesktopUpdateStateOnNoUpdate(state, checkedAt);
+        const next = reduceDesktopUpdateStateOnNoUpdate(state, checkedAt);
+        return next.downloadedVersion === null ? withReleaseTag(next, undefined) : next;
       }
       const blocked = channelBlockedReason(buildChannel);
       if (Option.isSome(blocked)) {
@@ -641,7 +675,8 @@ export const make = Effect.gen(function* () {
     const check = Effect.gen(function* () {
       // An offer stays on screen while re-checking, so finding it again changes nothing.
       if (!isOffered(state)) {
-        yield* setState(reduceDesktopUpdateStateOnCheckStart(state, yield* currentIsoTimestamp));
+        const next = reduceDesktopUpdateStateOnCheckStart(state, yield* currentIsoTimestamp);
+        yield* setState(next.downloadedVersion === null ? withReleaseTag(next, undefined) : next);
       }
       yield* logUpdaterInfo("checking for updates", { reason });
 
@@ -1221,7 +1256,14 @@ export const make = Effect.gen(function* () {
             yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
             return;
           }
-          if (isOffered(state) && state.availableVersion === info.version) return;
+          const releaseTag = normalizeReleaseTag(info.releaseTag) ?? normalizeReleaseTag(info.tag);
+          if (
+            isOffered(state) &&
+            state.availableVersion === info.version &&
+            (releaseTag === undefined || state.releaseTag === releaseTag)
+          ) {
+            return;
+          }
 
           const checkedAt = yield* currentIsoTimestamp;
           const { releaseNotes, omittedReleaseCount } = normalizeDesktopUpdateReleaseNotes(
@@ -1231,14 +1273,30 @@ export const make = Effect.gen(function* () {
             state.channel,
             info.releaseDate,
           );
+          const taggedReleaseNotes = releaseTag
+            ? releaseNotes.map((note) =>
+                note.version === info.version ? { ...note, releaseTag } : note,
+              )
+            : releaseNotes;
+          const nextState = reduceDesktopUpdateStateOnUpdateAvailable(
+            state,
+            info.version,
+            checkedAt,
+            taggedReleaseNotes,
+            omittedReleaseCount,
+          );
+          const resolvedReleaseTag =
+            state.downloadedVersion === info.version && releaseTag === undefined
+              ? state.releaseTag
+              : releaseTag;
+          const nextReleaseNotes =
+            releaseTag && nextState.releaseNotes === state.releaseNotes
+              ? nextState.releaseNotes.map((note) =>
+                  note.version === info.version ? { ...note, releaseTag } : note,
+                )
+              : nextState.releaseNotes;
           yield* setState(
-            reduceDesktopUpdateStateOnUpdateAvailable(
-              state,
-              info.version,
-              checkedAt,
-              releaseNotes,
-              omittedReleaseCount,
-            ),
+            withReleaseTag({ ...nextState, releaseNotes: nextReleaseNotes }, resolvedReleaseTag),
           );
           yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
           yield* logUpdaterInfo("update available", {
@@ -1351,6 +1409,7 @@ export const make = Effect.gen(function* () {
       Effect.flatMap(
         Effect.fn("desktop.updates.applyUpdateDownloaded")(function* (info) {
           const state = yield* Ref.get(updateStateRef);
+          const releaseTag = normalizeReleaseTag(info.releaseTag) ?? normalizeReleaseTag(info.tag);
           // A download can finish after its track switch moved on; never offer that build.
           if (!(yield* offerable(info.version, state))) {
             yield* logUpdaterInfo("ignoring download outside the selected channel or its floor", {
@@ -1359,14 +1418,26 @@ export const make = Effect.gen(function* () {
             });
             // Its progress events left the updater "downloading", which would block every check.
             if (state.status === "downloading") {
+              const next = reduceDesktopUpdateStateOnNoUpdate(state, yield* currentIsoTimestamp);
               yield* setState(
-                reduceDesktopUpdateStateOnNoUpdate(state, yield* currentIsoTimestamp),
+                next.status === "up-to-date" ? withReleaseTag(next, undefined) : next,
               );
             }
             return;
           }
           yield* Ref.set(downloadedFileRef, Option.fromNullishOr(info.downloadedFile));
-          yield* setState(reduceDesktopUpdateStateOnDownloadComplete(state, info.version));
+          const next = reduceDesktopUpdateStateOnDownloadComplete(state, info.version);
+          const resolvedReleaseTag =
+            releaseTag ??
+            (state.availableVersion === info.version || state.downloadedVersion === info.version
+              ? state.releaseTag
+              : undefined);
+          const releaseNotes = releaseTag
+            ? next.releaseNotes.map((note) =>
+                note.version === info.version ? { ...note, releaseTag } : note,
+              )
+            : next.releaseNotes;
+          yield* setState(withReleaseTag({ ...next, releaseNotes }, resolvedReleaseTag));
           yield* logUpdaterInfo("update downloaded", { version: info.version });
         }),
       ),
