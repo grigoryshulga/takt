@@ -15,32 +15,27 @@ NodeTest.describe("parseVerifyArgs", () => {
       runUi: false,
       json: false,
       base: "origin/main",
-      allowBinSync: false,
     });
   });
 
-  NodeTest.it("parses --full, --ui, --json, --base, and --allow-bin-sync", () => {
-    NodeAssert.deepEqual(
-      parseVerifyArgs(["--full", "--ui", "--json", "--base", "main", "--allow-bin-sync"]),
-      {
-        mode: "full",
-        runUi: true,
-        json: true,
-        base: "main",
-        allowBinSync: true,
-      },
-    );
+  NodeTest.it("parses --full, --ui, --json, and --base", () => {
+    NodeAssert.deepEqual(parseVerifyArgs(["--full", "--ui", "--json", "--base", "main"]), {
+      mode: "full",
+      runUi: true,
+      json: true,
+      base: "main",
+    });
     NodeAssert.deepEqual(parseVerifyArgs(["--ui", "--base=v0.1.16"]), {
       mode: "ui",
       runUi: true,
       json: false,
       base: "v0.1.16",
-      allowBinSync: false,
     });
   });
 
-  NodeTest.it("rejects unknown flags and missing --base value", () => {
+  NodeTest.it("rejects unknown flags including the removed --allow-bin-sync", () => {
     NodeAssert.throws(() => parseVerifyArgs(["--bogus"]), /Unknown option/);
+    NodeAssert.throws(() => parseVerifyArgs(["--allow-bin-sync"]), /Unknown option/);
     NodeAssert.throws(() => parseVerifyArgs(["--base"]), /--base requires/);
     NodeAssert.throws(() => parseVerifyArgs(["--base", "--json"]), /--base requires/);
   });
@@ -92,19 +87,75 @@ NodeTest.describe("classifyChangedPaths", () => {
 });
 
 NodeTest.describe("scanAddedDiffHygiene", () => {
-  NodeTest.it("blocks packages/sap-ade-core/bin/* unless --allow-bin-sync is set", () => {
-    const blocked = scanAddedDiffHygiene({
-      changedPaths: ["packages/sap-ade-core/bin/linux-x64/sap-ade-sidecar"],
-    });
-    NodeAssert.equal(blocked.ok, false);
-    NodeAssert.equal(blocked.violations[0].rule, "bin-sync");
+  NodeTest.it(
+    "blocks added, modified, or untracked packages/sap-ade-core/bin/* files but allows deletions and .gitkeep/.gitignore",
+    () => {
+      const blocked = scanAddedDiffHygiene({
+        changedPaths: ["packages/sap-ade-core/bin/linux-x64/sap-ade-sidecar"],
+      });
+      NodeAssert.equal(blocked.ok, false);
+      NodeAssert.equal(blocked.violations[0].rule, "bin-sync");
 
-    const allowed = scanAddedDiffHygiene({
-      changedPaths: ["packages/sap-ade-core/bin/linux-x64/sap-ade-sidecar"],
-      allowBinSync: true,
-    });
-    NodeAssert.equal(allowed.ok, true);
-  });
+      const untracked = scanAddedDiffHygiene({
+        untrackedFiles: [
+          { path: "packages/sap-ade-core/bin/linux-x64/sap-ade-sidecar", content: "" },
+        ],
+      });
+      NodeAssert.equal(untracked.ok, false);
+
+      const addedBinaryDiff = [
+        "diff --git a/packages/sap-ade-core/bin/linux-x64/sap-ade-sidecar b/packages/sap-ade-core/bin/linux-x64/sap-ade-sidecar",
+        "new file mode 100755",
+        "--- /dev/null",
+        "+++ b/packages/sap-ade-core/bin/linux-x64/sap-ade-sidecar",
+      ].join("\n");
+      NodeAssert.equal(scanAddedDiffHygiene({ diffText: addedBinaryDiff }).ok, false);
+
+      const deletedBinaryDiff = [
+        "diff --git a/packages/sap-ade-core/bin/linux-x64/sap-ade-sidecar b/packages/sap-ade-core/bin/linux-x64/sap-ade-sidecar",
+        "deleted file mode 100755",
+        "--- a/packages/sap-ade-core/bin/linux-x64/sap-ade-sidecar",
+        "+++ /dev/null",
+      ].join("\n");
+      const deletion = scanAddedDiffHygiene({
+        diffText: deletedBinaryDiff,
+        changedPaths: ["packages/sap-ade-core/bin/linux-x64/sap-ade-sidecar"],
+      });
+      NodeAssert.equal(deletion.ok, true, JSON.stringify(deletion.violations));
+
+      const binaryDeletion = scanAddedDiffHygiene({
+        diffText: [
+          "diff --git a/packages/sap-ade-core/bin/linux-x64/sap-ade-sidecar b/packages/sap-ade-core/bin/linux-x64/sap-ade-sidecar",
+          "deleted file mode 100755",
+          "Binary files a/packages/sap-ade-core/bin/linux-x64/sap-ade-sidecar and /dev/null differ",
+        ].join("\n"),
+        changedPaths: ["packages/sap-ade-core/bin/linux-x64/sap-ade-sidecar"],
+      });
+      NodeAssert.equal(binaryDeletion.ok, true, JSON.stringify(binaryDeletion.violations));
+
+      const deletionFromGitStatus = scanAddedDiffHygiene({
+        changedPaths: ["packages/sap-ade-core/bin/linux-x64/sap-ade-sidecar"],
+        deletedPaths: ["packages/sap-ade-core/bin/linux-x64/sap-ade-sidecar"],
+      });
+      NodeAssert.equal(deletionFromGitStatus.ok, true);
+
+      const allowedGitignoreDiff = [
+        "diff --git a/packages/sap-ade-core/bin/.gitignore b/packages/sap-ade-core/bin/.gitignore",
+        "new file mode 100644",
+        "--- /dev/null",
+        "+++ b/packages/sap-ade-core/bin/.gitignore",
+        "@@ -0,0 +1,3 @@",
+        "+*",
+        "+!.gitignore",
+        "+!.gitkeep",
+      ].join("\n");
+      const allowed = scanAddedDiffHygiene({
+        diffText: allowedGitignoreDiff,
+        changedPaths: ["packages/sap-ade-core/bin/.gitignore"],
+      });
+      NodeAssert.equal(allowed.ok, true, JSON.stringify(allowed.violations));
+    },
+  );
 
   NodeTest.it("flags border-l-[234] in UI paths and ignores +++ headers", () => {
     const diffText = [

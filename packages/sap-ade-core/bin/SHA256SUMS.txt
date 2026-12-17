@@ -1,5 +1,0 @@
-d90412df3b710d6baef2613d6cc4f641de81c8990e5e2fba04f7d37ffc0d49fd  darwin-arm64/sap-ade-sidecar
-f2f7078208e7e1129cd576638f7950079c7b579e19da801fafa320732c81f5ce  darwin-x64/sap-ade-sidecar
-cdcb9047a7cbfd2a9b0f0119cd82969ad5b9e7a550182383d3adfad1b0e722a7  linux-x64/sap-ade-sidecar
-701b35ce31441e418146570353426c434f6977cb088ceb73bd9a50c36013e36c  win32-arm64/sap-ade-sidecar.exe
-666cbe6aa865e568bc650355dee2fffd7db7cecc437722da72f954cc31737b5a  win32-x64/sap-ade-sidecar.exe

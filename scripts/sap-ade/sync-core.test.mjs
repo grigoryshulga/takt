@@ -2,20 +2,123 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
 import * as NodeURL from "node:url";
+
+import { buildGithubSidecarReleaseCommands } from "./sync-core.mjs";
 
 const SCRIPT_PATH = NodePath.resolve(
   NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
   "sync-core.mjs",
 );
 
-const runSync = (args) =>
+const runSync = (args, { env = {} } = {}) =>
   NodeChildProcess.spawnSync(process.execPath, [SCRIPT_PATH, ...args], {
     encoding: "utf8",
+    env: { ...process.env, ...env },
   });
+
+const runSyncAsync = (args, { env = {} } = {}) =>
+  new Promise((resolve) => {
+    const child = NodeChildProcess.spawn(process.execPath, [SCRIPT_PATH, ...args], {
+      env: { ...process.env, ...env },
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    child.on("close", (status) => resolve({ status, stdout, stderr }));
+  });
+
+const sha256Bytes = (bytes) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+
+const makeSidecarManifest = ({ version = "1.3.4", binaries = {} } = {}) => {
+  const targetFiles = {
+    "darwin-arm64": "sap-ade-sidecar-darwin-arm64",
+    "linux-x64": "sap-ade-sidecar-linux-x64",
+    "win32-x64": "sap-ade-sidecar-win32-x64.exe",
+  };
+  const targets = {};
+  for (const [target, packageFileName] of Object.entries(targetFiles)) {
+    const bytes = binaries[target] ?? Buffer.from(`sidecar-${target}-${version}`, "utf8");
+    const binaryName = target === "win32-x64" ? "sap-ade-sidecar.exe" : "sap-ade-sidecar";
+    targets[target] = {
+      file: `${target}/${binaryName}`,
+      packageFileName,
+      size: bytes.length,
+      sha256: sha256Bytes(bytes),
+    };
+  }
+  return {
+    manifest: {
+      schemaVersion: 1,
+      version,
+      sourceHash: "a".repeat(64),
+      targets: Object.fromEntries(
+        Object.entries(targets).map(([target, targetInfo]) => [
+          target,
+          {
+            file: targetInfo.file,
+            goos: target.split("-")[0] === "win32" ? "windows" : target.split("-")[0],
+            goarch: target.endsWith("x64") ? "amd64" : "arm64",
+            size: targetInfo.size,
+            sha256: targetInfo.sha256,
+          },
+        ]),
+      ),
+    },
+    targets,
+    binaries: Object.fromEntries(
+      Object.keys(targets).map((target) => [
+        target,
+        binaries[target] ?? Buffer.from(`sidecar-${target}-${version}`, "utf8"),
+      ]),
+    ),
+    packageFileNames: targetFiles,
+  };
+};
+
+const startServer = async (handler) => {
+  const server = NodeHttp.createServer(handler);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    throw new Error("Could not bind test HTTP server.");
+  }
+  return {
+    url: `http://127.0.0.1:${address.port}`,
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+};
+
+const createFakeGh = (rootDir, { viewExitCode = 1 } = {}) => {
+  const binDir = NodePath.join(rootDir, "bin");
+  NodeFS.mkdirSync(binDir, { recursive: true });
+  const logPath = NodePath.join(rootDir, "gh.log");
+  const ghPath = NodePath.join(binDir, "gh");
+  NodeFS.writeFileSync(
+    ghPath,
+    `#!/bin/sh
+printf '%s\\n' "$*" >> "$GH_LOG"
+if [ "$1" = "release" ] && [ "$2" = "view" ]; then
+  exit ${viewExitCode}
+fi
+exit 0
+`,
+    { mode: 0o755 },
+  );
+  NodeFS.chmodSync(ghPath, 0o755);
+  return { binDir, logPath };
+};
 
 const sha256 = (text) => NodeCrypto.createHash("sha256").update(text, "utf8").digest("hex");
 
@@ -100,12 +203,13 @@ const createSkillsBundleFixture = (rootDir, overrides = {}) => {
 };
 
 NodeTest.test(
-  "sync-core.mjs mirrors bin/ and src/*.d.{ts,mts} only and removes legacy vendor/ (without skillsbundle)",
+  "sync-core.mjs mirrors src/contracts, skills bundle, and sidecar.lock.json, leaves bin/ untouched, and removes legacy vendor/",
   () => {
     const tmp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "sap-ade-sync-core-"));
     try {
       const source = NodePath.join(tmp, "source-core");
       const dest = NodePath.join(tmp, "dest-core");
+      const fixture = makeSidecarManifest();
 
       NodeFS.mkdirSync(NodePath.join(source, "src", "ui-models"), { recursive: true });
       NodeFS.mkdirSync(NodePath.join(source, "bin", "linux-x64"), { recursive: true });
@@ -122,6 +226,10 @@ NodeTest.test(
         "export const ignored = true\n",
       );
       NodeFS.writeFileSync(
+        NodePath.join(source, "bin", "manifest.json"),
+        `${JSON.stringify(fixture.manifest, null, 2)}\n`,
+      );
+      NodeFS.writeFileSync(
         NodePath.join(source, "bin", "linux-x64", "sap-ade-sidecar"),
         "binary-v1",
         { mode: 0o755 },
@@ -131,10 +239,13 @@ NodeTest.test(
       NodeFS.writeFileSync(NodePath.join(dest, "vendor", "stale.mjs"), "export default 1;\n");
       NodeFS.mkdirSync(NodePath.join(dest, "bin"), { recursive: true });
       NodeFS.writeFileSync(NodePath.join(dest, "bin", ".gitkeep"), "");
+      NodeFS.writeFileSync(NodePath.join(dest, "bin", ".gitignore"), "*\n!.gitignore\n!.gitkeep\n");
+      NodeFS.writeFileSync(NodePath.join(dest, "bin", "keep.bin"), "untouched");
 
       const preCheck = runSync(["--source", source, "--dest", dest, "--check"]);
       NodeAssert.equal(preCheck.status, 1);
       NodeAssert.match(preCheck.stderr, /vendor\/stale\.mjs/);
+      NodeAssert.match(preCheck.stderr, /sidecar\.lock\.json/);
 
       const synced = runSync(["--source", source, "--dest", dest]);
       NodeAssert.equal(synced.status, 0, synced.stderr);
@@ -142,8 +253,12 @@ NodeTest.test(
       NodeAssert.equal(NodeFS.existsSync(NodePath.join(dest, "vendor")), false);
       NodeAssert.equal(NodeFS.existsSync(NodePath.join(dest, "bin", ".gitkeep")), true);
       NodeAssert.equal(
-        NodeFS.readFileSync(NodePath.join(dest, "bin", "linux-x64", "sap-ade-sidecar"), "utf8"),
-        "binary-v1",
+        NodeFS.readFileSync(NodePath.join(dest, "bin", "keep.bin"), "utf8"),
+        "untouched",
+      );
+      NodeAssert.equal(
+        NodeFS.existsSync(NodePath.join(dest, "bin", "linux-x64", "sap-ade-sidecar")),
+        false,
       );
       NodeAssert.equal(
         NodeFS.existsSync(NodePath.join(dest, "src", "contracts", "ports.d.ts")),
@@ -158,8 +273,38 @@ NodeTest.test(
         false,
       );
 
+      const lockPath = NodePath.join(dest, "sidecar.lock.json");
+      const lock = JSON.parse(NodeFS.readFileSync(lockPath, "utf8"));
+      NodeAssert.equal(lock.schemaVersion, 1);
+      NodeAssert.equal(lock.version, "1.3.4");
+      NodeAssert.equal(lock.sourceHash, "a".repeat(64));
+      NodeAssert.equal(lock.packageName, "takt-core-sidecar");
+      NodeAssert.equal(lock.gitlabProjectPath, "sap-agent-tools/takt-core");
+      NodeAssert.equal(lock.githubReleaseTag, "takt-core-sidecar-v1.3.4");
+      NodeAssert.deepEqual(Object.keys(lock.targets).sort(), [
+        "darwin-arm64",
+        "linux-x64",
+        "win32-x64",
+      ]);
+      for (const [target, targetInfo] of Object.entries(fixture.targets)) {
+        NodeAssert.deepEqual(lock.targets[target], {
+          file: targetInfo.file,
+          packageFileName: targetInfo.packageFileName,
+          sha256: targetInfo.sha256,
+          size: targetInfo.size,
+        });
+      }
+
       const postCheck = runSync(["--source", source, "--dest", dest, "--check"]);
       NodeAssert.equal(postCheck.status, 0, postCheck.stderr);
+
+      // Corrupting the lock fails --check.
+      const brokenLock = JSON.parse(JSON.stringify(lock));
+      delete brokenLock.targets["linux-x64"];
+      NodeFS.writeFileSync(lockPath, `${JSON.stringify(brokenLock, null, 2)}\n`);
+      const driftCheck = runSync(["--source", source, "--dest", dest, "--check"]);
+      NodeAssert.equal(driftCheck.status, 1);
+      NodeAssert.match(driftCheck.stderr, /sidecar\.lock\.json/);
     } finally {
       NodeFS.rmSync(tmp, { recursive: true, force: true });
     }
@@ -184,6 +329,7 @@ NodeTest.test(
       );
       NodeFS.mkdirSync(NodePath.join(dest, "vendor"), { recursive: true });
       NodeFS.writeFileSync(NodePath.join(dest, "vendor", "keep.mjs"), "export const keep = 1;\n");
+      NodeFS.writeFileSync(NodePath.join(dest, "sidecar.lock.json"), "keep-lock");
 
       const preCheck = runSync(["--source", source, "--dest", dest, "--skills-only", "--check"]);
       NodeAssert.equal(preCheck.status, 1);
@@ -213,6 +359,10 @@ NodeTest.test(
       NodeAssert.equal(
         NodeFS.readFileSync(NodePath.join(dest, "vendor", "keep.mjs"), "utf8"),
         "export const keep = 1;\n",
+      );
+      NodeAssert.equal(
+        NodeFS.readFileSync(NodePath.join(dest, "sidecar.lock.json"), "utf8"),
+        "keep-lock",
       );
 
       const postCheck = runSync(["--source", source, "--dest", dest, "--skills-only", "--check"]);
@@ -324,5 +474,267 @@ NodeTest.test(
     } finally {
       NodeFS.rmSync(tmp, { recursive: true, force: true });
     }
+  },
+);
+
+NodeTest.test("sync-core.mjs --core-version fetches manifest.json from GitLab GPR", async () => {
+  const tmp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "sap-ade-sync-core-gpr-"));
+  const requests = [];
+  const fixture = makeSidecarManifest({ version: "1.3.5" });
+  const server = await startServer((req, res) => {
+    requests.push({ url: req.url, headers: req.headers });
+    if (req.url.includes("/packages/generic/takt-core-sidecar/1.3.5/manifest.json")) {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(fixture.manifest));
+      return;
+    }
+    res.writeHead(404, { "content-type": "application/json" });
+    res.end(JSON.stringify({ message: "404 Not Found" }));
+  });
+  try {
+    const source = NodePath.join(tmp, "source-core");
+    const dest = NodePath.join(tmp, "dest-core");
+    NodeFS.mkdirSync(NodePath.join(source, "src"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(source, "src", "ports.d.ts"),
+      "export interface GprPort {\n  readonly id: string\n}\n",
+    );
+
+    const result = await runSyncAsync(
+      [
+        "--source",
+        source,
+        "--dest",
+        dest,
+        "--core-version",
+        "1.3.5",
+        "--gitlab-api-url",
+        `${server.url}/api/v4`,
+      ],
+      { env: { CI: "", GITLAB_TOKEN: "test-gitlab-token" } },
+    );
+    NodeAssert.equal(result.status, 0, result.stderr);
+    NodeAssert.equal(requests.length, 1);
+    NodeAssert.match(
+      decodeURIComponent(requests[0].url),
+      /projects\/sap-agent-tools\/takt-core\/packages\/generic\/takt-core-sidecar\/1\.3\.5\/manifest\.json$/,
+    );
+    NodeAssert.equal(requests[0].headers["private-token"], "test-gitlab-token");
+    const lock = JSON.parse(NodeFS.readFileSync(NodePath.join(dest, "sidecar.lock.json"), "utf8"));
+    NodeAssert.equal(lock.version, "1.3.5");
+    NodeAssert.equal(lock.githubReleaseTag, "takt-core-sidecar-v1.3.5");
+  } finally {
+    await server.close();
+    NodeFS.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+NodeTest.test(
+  "sync-core.mjs --publish-github-sidecar verifies GPR assets and uploads to GitHub prerelease",
+  async () => {
+    const tmp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "sap-ade-publish-github-"));
+    const fixture = makeSidecarManifest();
+    const server = await startServer((req, res) => {
+      const decoded = decodeURIComponent(req.url);
+      if (decoded.endsWith("/packages/generic/takt-core-sidecar/1.3.4/manifest.json")) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(fixture.manifest));
+        return;
+      }
+      if (decoded.endsWith("/packages/generic/takt-core-sidecar/1.3.4/SHA256SUMS.txt")) {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end("sums\n");
+        return;
+      }
+      for (const [target, packageFileName] of Object.entries(fixture.packageFileNames)) {
+        if (decoded.endsWith(`/packages/generic/takt-core-sidecar/1.3.4/${packageFileName}`)) {
+          res.writeHead(200, { "content-type": "application/octet-stream" });
+          res.end(fixture.binaries[target]);
+          return;
+        }
+      }
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end('{"message":"404 Not Found"}');
+    });
+    try {
+      const source = NodePath.join(tmp, "source-core");
+      const dest = NodePath.join(tmp, "dest-core");
+      NodeFS.mkdirSync(NodePath.join(source, "src"), { recursive: true });
+      NodeFS.mkdirSync(NodePath.join(source, "bin"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(source, "src", "ports.d.ts"),
+        "export interface PublishPort {\n  readonly id: string\n}\n",
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(source, "bin", "manifest.json"),
+        `${JSON.stringify(fixture.manifest, null, 2)}\n`,
+      );
+      const { binDir, logPath } = createFakeGh(tmp);
+
+      const result = await runSyncAsync(
+        [
+          "--source",
+          source,
+          "--dest",
+          dest,
+          "--publish-github-sidecar",
+          "--github-repo",
+          "owner/repo",
+          "--gitlab-api-url",
+          `${server.url}/api/v4`,
+        ],
+        {
+          env: {
+            CI: "",
+            GITLAB_TOKEN: "test-gitlab-token",
+            GH_LOG: logPath,
+            PATH: `${binDir}${NodePath.delimiter}${process.env.PATH ?? ""}`,
+          },
+        },
+      );
+      NodeAssert.equal(result.status, 0, result.stderr);
+      const log = NodeFS.readFileSync(logPath, "utf8");
+      NodeAssert.match(
+        log,
+        /release view takt-core-sidecar-v1\.3\.4 --repo owner\/repo --json assets/,
+      );
+      NodeAssert.match(
+        log,
+        /release create takt-core-sidecar-v1\.3\.4 --repo owner\/repo --prerelease/,
+      );
+      NodeAssert.match(
+        log,
+        /release upload takt-core-sidecar-v1\.3\.4 .*--repo owner\/repo --clobber/,
+      );
+      for (const name of [
+        "sap-ade-sidecar-darwin-arm64",
+        "sap-ade-sidecar-linux-x64",
+        "sap-ade-sidecar-win32-x64.exe",
+        "manifest.json",
+        "SHA256SUMS.txt",
+      ]) {
+        NodeAssert.ok(log.includes(name), `upload log should include ${name}`);
+      }
+    } finally {
+      await server.close();
+      NodeFS.rmSync(tmp, { recursive: true, force: true });
+    }
+  },
+);
+
+NodeTest.test(
+  "sync-core.mjs --publish-github-sidecar rejects a tampered GPR binary before uploading",
+  async () => {
+    const tmp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "sap-ade-publish-github-bad-"));
+    const fixture = makeSidecarManifest();
+    const server = await startServer((req, res) => {
+      const decoded = decodeURIComponent(req.url);
+      if (decoded.endsWith("/packages/generic/takt-core-sidecar/1.3.4/manifest.json")) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(fixture.manifest));
+        return;
+      }
+      for (const [target, packageFileName] of Object.entries(fixture.packageFileNames)) {
+        if (decoded.endsWith(`/packages/generic/takt-core-sidecar/1.3.4/${packageFileName}`)) {
+          const original = fixture.binaries[target];
+          const bytes =
+            target === "linux-x64"
+              ? Buffer.concat([Buffer.from("X", "utf8"), original.subarray(1)])
+              : original;
+          res.writeHead(200, { "content-type": "application/octet-stream" });
+          res.end(bytes);
+          return;
+        }
+      }
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end('{"message":"404 Not Found"}');
+    });
+    try {
+      const source = NodePath.join(tmp, "source-core");
+      const dest = NodePath.join(tmp, "dest-core");
+      NodeFS.mkdirSync(NodePath.join(source, "src"), { recursive: true });
+      NodeFS.mkdirSync(NodePath.join(source, "bin"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(source, "src", "ports.d.ts"),
+        "export interface BadPublishPort {\n  readonly id: string\n}\n",
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(source, "bin", "manifest.json"),
+        `${JSON.stringify(fixture.manifest, null, 2)}\n`,
+      );
+      const { binDir, logPath } = createFakeGh(tmp);
+
+      const result = await runSyncAsync(
+        [
+          "--source",
+          source,
+          "--dest",
+          dest,
+          "--publish-github-sidecar",
+          "--github-repo",
+          "owner/repo",
+          "--gitlab-api-url",
+          `${server.url}/api/v4`,
+        ],
+        {
+          env: {
+            CI: "",
+            GITLAB_TOKEN: "test-gitlab-token",
+            GH_LOG: logPath,
+            PATH: `${binDir}${NodePath.delimiter}${process.env.PATH ?? ""}`,
+          },
+        },
+      );
+      NodeAssert.equal(result.status, 1);
+      NodeAssert.match(result.stderr, /SHA-256 mismatch/);
+      NodeAssert.equal(NodeFS.existsSync(logPath), false);
+    } finally {
+      await server.close();
+      NodeFS.rmSync(tmp, { recursive: true, force: true });
+    }
+  },
+);
+
+NodeTest.test(
+  "buildGithubSidecarReleaseCommands is idempotent with --clobber and --prerelease",
+  () => {
+    const created = buildGithubSidecarReleaseCommands({
+      tag: "takt-core-sidecar-v1.3.4",
+      repo: "owner/repo",
+      releaseExists: false,
+      files: ["/tmp/a", "/tmp/b"],
+    });
+    NodeAssert.equal(created.length, 2);
+    NodeAssert.deepEqual(created[0], [
+      "release",
+      "create",
+      "takt-core-sidecar-v1.3.4",
+      "--repo",
+      "owner/repo",
+      "--prerelease",
+      "--title",
+      "takt-core-sidecar-v1.3.4",
+      "--notes",
+      "takt-core sidecar binaries (takt-core-sidecar-v1.3.4).",
+    ]);
+    NodeAssert.deepEqual(created[1], [
+      "release",
+      "upload",
+      "takt-core-sidecar-v1.3.4",
+      "/tmp/a",
+      "/tmp/b",
+      "--repo",
+      "owner/repo",
+      "--clobber",
+    ]);
+
+    const reused = buildGithubSidecarReleaseCommands({
+      tag: "takt-core-sidecar-v1.3.4",
+      repo: "owner/repo",
+      releaseExists: true,
+      files: ["/tmp/a"],
+    });
+    NodeAssert.equal(reused.length, 1);
+    NodeAssert.equal(reused[0][1], "upload");
   },
 );

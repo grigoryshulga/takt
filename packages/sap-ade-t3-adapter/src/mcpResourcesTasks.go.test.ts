@@ -62,6 +62,16 @@ const isSidecarAvailable = Effect.gen(function* () {
   return resolveSapAdeSidecar({ platform, arch, env }).available;
 });
 
+const skipWhenSidecarUnavailable = (available: boolean): boolean => {
+  if (available) return false;
+  if (NodeProcess.env.CI === "true" || NodeProcess.env.SAP_ADE_REQUIRE_SIDECAR === "1") {
+    throw new Error(
+      "SAP ADE sidecar binary is required when CI=true or SAP_ADE_REQUIRE_SIDECAR=1. Run: node scripts/sap-ade/ensure-sidecar.mjs --source auto",
+    );
+  }
+  return true;
+};
+
 const initGitWorktree = (dir: string): void => {
   const run = (args: ReadonlyArray<string>) => {
     const res = NodeChildProcess.spawnSync("git", args, { cwd: dir, encoding: "utf8" });
@@ -382,7 +392,7 @@ describe("Real Go sidecar MCP 2025-11-25 resources/* and tasks/* routing", () =>
     "routes initialize capabilities, resources/list, resources/read, and full tasks/* lifecycle over POST /mcp/sap-ade and mcp-stdio-bridge",
     () =>
       Effect.gen(function* () {
-        if (!(yield* isSidecarAvailable)) return;
+        if (skipWhenSidecarUnavailable(yield* isSidecarAvailable)) return;
 
         const outer = makeRoot();
         const projectRoot = NodePath.join(outer, "repo");
@@ -537,7 +547,7 @@ describe("Real Go sidecar MCP 2025-11-25 resources/* and tasks/* routing", () =>
                 error: { code: -32600 },
               });
 
-              // 2. resources/list & resources/read return the 3 embedded skills (sap-ade-workflow, abap-coding, abap-investigation).
+              // 2. resources/list & resources/read return the 3 embedded skills (takt-workflow, takt-abap-coding, takt-investigation).
               const resListResp = await postMcp(
                 { jsonrpc: "2.0", id: 2, method: "resources/list", params: {} },
                 sessionHeaders,
@@ -553,9 +563,9 @@ describe("Real Go sidecar MCP 2025-11-25 resources/* and tasks/* routing", () =>
                 };
               };
               const uris = resListBody.result.resources.map((entry) => entry.uri);
-              expect(uris).toContain("skill://sap-ade/sap-ade-workflow");
-              expect(uris).toContain("skill://sap-ade/abap-coding");
-              expect(uris).toContain("skill://sap-ade/abap-investigation");
+              expect(uris).toContain("skill://takt/takt-workflow");
+              expect(uris).toContain("skill://takt/takt-abap-coding");
+              expect(uris).toContain("skill://takt/takt-investigation");
 
               const templatesResp = await postMcp(
                 { jsonrpc: "2.0", id: 21, method: "resources/templates/list", params: {} },
@@ -568,7 +578,7 @@ describe("Real Go sidecar MCP 2025-11-25 resources/* and tasks/* routing", () =>
                 };
               };
               expect(templatesBody.result.resourceTemplates.map((t) => t.uriTemplate)).toContain(
-                "skill://sap-ade/{slug}",
+                "skill://takt/{slug}",
               );
 
               const toolsListResp = await postMcp(
@@ -599,7 +609,7 @@ describe("Real Go sidecar MCP 2025-11-25 resources/* and tasks/* routing", () =>
                   jsonrpc: "2.0",
                   id: 3,
                   method: "resources/read",
-                  params: { uri: "skill://sap-ade/sap-ade-workflow" },
+                  params: { uri: "skill://takt/takt-workflow" },
                 },
                 sessionHeaders,
               );
@@ -615,7 +625,7 @@ describe("Real Go sidecar MCP 2025-11-25 resources/* and tasks/* routing", () =>
               };
               expect(readWorkflowBody.result.contents).toHaveLength(1);
               expect(readWorkflowBody.result.contents[0]).toMatchObject({
-                uri: "skill://sap-ade/sap-ade-workflow",
+                uri: "skill://takt/takt-workflow",
                 mimeType: "text/markdown",
               });
               expect(readWorkflowBody.result.contents[0]?.text.length).toBeGreaterThan(100);
@@ -625,7 +635,7 @@ describe("Real Go sidecar MCP 2025-11-25 resources/* and tasks/* routing", () =>
                   jsonrpc: "2.0",
                   id: 31,
                   method: "resources/read",
-                  params: { uri: "skill://sap-ade/abap-investigation" },
+                  params: { uri: "skill://takt/takt-investigation" },
                 },
                 sessionHeaders,
               );
@@ -636,7 +646,7 @@ describe("Real Go sidecar MCP 2025-11-25 resources/* and tasks/* routing", () =>
                 result: {
                   contents: [
                     {
-                      uri: "skill://sap-ade/abap-investigation",
+                      uri: "skill://takt/takt-investigation",
                       mimeType: "text/markdown",
                     },
                   ],
@@ -649,7 +659,7 @@ describe("Real Go sidecar MCP 2025-11-25 resources/* and tasks/* routing", () =>
                   jsonrpc: "2.0",
                   id: 4,
                   method: "resources/read",
-                  params: { uri: "skill://sap-ade/does-not-exist" },
+                  params: { uri: "skill://takt/does-not-exist" },
                 },
                 sessionHeaders,
               );
@@ -659,7 +669,7 @@ describe("Real Go sidecar MCP 2025-11-25 resources/* and tasks/* routing", () =>
                 id: 4,
                 error: {
                   code: -32002,
-                  data: { uri: "skill://sap-ade/does-not-exist" },
+                  data: { uri: "skill://takt/does-not-exist" },
                 },
               });
 
@@ -794,7 +804,7 @@ describe("Real Go sidecar MCP 2025-11-25 resources/* and tasks/* routing", () =>
                 jsonrpc: "2.0",
                 id: 102,
                 method: "resources/read",
-                params: { uri: "skill://sap-ade/abap-coding" },
+                params: { uri: "skill://takt/takt-abap-coding" },
               });
               expect(stdioSkill).toMatchObject({
                 jsonrpc: "2.0",
@@ -802,7 +812,7 @@ describe("Real Go sidecar MCP 2025-11-25 resources/* and tasks/* routing", () =>
                 result: {
                   contents: [
                     {
-                      uri: "skill://sap-ade/abap-coding",
+                      uri: "skill://takt/takt-abap-coding",
                       mimeType: "text/markdown",
                     },
                   ],

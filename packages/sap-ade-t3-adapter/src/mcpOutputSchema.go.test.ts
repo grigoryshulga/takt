@@ -67,6 +67,16 @@ const isSidecarAvailable = Effect.gen(function* () {
   return resolveSapAdeSidecar({ platform, arch, env }).available;
 });
 
+const skipWhenSidecarUnavailable = (available: boolean): boolean => {
+  if (available) return false;
+  if (NodeProcess.env.CI === "true" || NodeProcess.env.SAP_ADE_REQUIRE_SIDECAR === "1") {
+    throw new Error(
+      "SAP ADE sidecar binary is required when CI=true or SAP_ADE_REQUIRE_SIDECAR=1. Run: node scripts/sap-ade/ensure-sidecar.mjs --source auto",
+    );
+  }
+  return true;
+};
+
 const initGitRepo = (directory: string): void => {
   const runGit = (args: ReadonlyArray<string>) => {
     const result = NodeChildProcess.spawnSync("git", args, {
@@ -284,7 +294,7 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
     "propagates outputSchema in tools/list across all role profiles and structuredContent in tools/call over POST /mcp/sap-ade",
     () =>
       Effect.gen(function* () {
-        if (!(yield* isSidecarAvailable)) return;
+        if (skipWhenSidecarUnavailable(yield* isSidecarAvailable)) return;
         yield* Effect.promise(async () => {
           const projectRoot = makeRoot();
           const stateDir = makeRoot();
@@ -502,7 +512,7 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
     "preserves outputSchema and inline structuredContent end-to-end through mcp-stdio-bridge.mjs",
     () =>
       Effect.gen(function* () {
-        if (!(yield* isSidecarAvailable)) return;
+        if (skipWhenSidecarUnavailable(yield* isSidecarAvailable)) return;
 
         const projectRoot = makeRoot();
         const stateDir = makeRoot();
@@ -625,7 +635,7 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
     "preserves spilled structuredContent envelopes end-to-end through mcp-stdio-bridge.mjs",
     () =>
       Effect.gen(function* () {
-        if (!(yield* isSidecarAvailable)) return;
+        if (skipWhenSidecarUnavailable(yield* isSidecarAvailable)) return;
 
         const projectRoot = makeRoot();
         const stateDir = makeRoot();

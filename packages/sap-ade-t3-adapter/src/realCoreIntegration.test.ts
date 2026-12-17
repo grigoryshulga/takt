@@ -16,6 +16,7 @@ import type * as NetAddress from "effect/net/NetAddress";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeProcess from "node:process";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
 import { SapAdeHostServices } from "./hostServices.ts";
@@ -48,6 +49,16 @@ const isSidecarAvailable = Effect.gen(function* () {
   const env = yield* HostProcess.Environment;
   return resolveSapAdeSidecar({ platform, arch, env }).available;
 });
+
+const skipWhenSidecarUnavailable = (available: boolean): boolean => {
+  if (available) return false;
+  if (NodeProcess.env.CI === "true" || NodeProcess.env.SAP_ADE_REQUIRE_SIDECAR === "1") {
+    throw new Error(
+      "SAP ADE sidecar binary is required when CI=true or SAP_ADE_REQUIRE_SIDECAR=1. Run: node scripts/sap-ade/ensure-sidecar.mjs --source auto",
+    );
+  }
+  return true;
+};
 
 const makeHost = (options: {
   readonly projectRoot: string;
@@ -117,7 +128,7 @@ describe("Real bundled Go sap-ade-sidecar integration", () => {
     "boots the real Go sidecar through SapAdeHttp with real sap.context, sap.settings, 25 real MCP tools, and fail-closed diff approval",
     () =>
       Effect.gen(function* () {
-        if (!(yield* isSidecarAvailable)) return;
+        if (skipWhenSidecarUnavailable(yield* isSidecarAvailable)) return;
         yield* Effect.promise(async () => {
           const projectRoot = makeRoot();
           const stateDir = makeRoot();
@@ -280,7 +291,7 @@ describe("Real bundled Go sap-ade-sidecar integration", () => {
 
   it.live("fails closed on PRD profile saves when T3Code ServerSecretStore is unavailable", () =>
     Effect.gen(function* () {
-      if (!(yield* isSidecarAvailable)) return;
+      if (skipWhenSidecarUnavailable(yield* isSidecarAvailable)) return;
       yield* Effect.promise(async () => {
         const projectRoot = makeRoot();
         const stateDir = makeRoot();
@@ -362,7 +373,7 @@ describe("Real bundled Go sap-ade-sidecar integration", () => {
 
   it.live("opens a real WebSocket and serves git-backed local-cache RPCs from the Go sidecar", () =>
     Effect.gen(function* () {
-      if (!(yield* isSidecarAvailable)) return;
+      if (skipWhenSidecarUnavailable(yield* isSidecarAvailable)) return;
 
       const projectRoot = makeRoot();
       const stateDir = makeRoot();

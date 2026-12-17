@@ -4,7 +4,7 @@ Go-only SAP ADE sidecar packaging and TypeScript host/protocol contracts (`src/i
 
 ## Boundaries & Invariants
 
-- Never hand-edit or commit binaries under `bin/*`; the release pipeline builds and syncs them (guarded by `verify.mjs` unless `--allow-bin-sync` is explicitly passed).
+- Never hand-edit or commit binaries under `bin/*`; only `.gitkeep` and `.gitignore` are tracked. Fetch or build one target locally with `node scripts/sap-ade/ensure-sidecar.mjs`; `verify.mjs` fails on any other `bin/*` change.
 - Keep `src/` free of corporate hostnames/domains and environment-specific 3-letter aliases.
 - Preserve host-agnostic contracts: no T3 Code runtime or UI imports inside `@sap-ade/core`.
 

@@ -440,9 +440,18 @@ NodeTest.test("verify-desktop-packaging.mjs passes on the real checkout", () => 
   NodeAssert.equal(result.status, 0, result.stderr);
   const report = parseJson(result.stdout);
   NodeAssert.equal(report.ok, true);
+  NodeAssert.equal(report.mode, "static");
   const names = report.checks.map((check) => check.name);
-  for (const platform of ["darwin-arm64", "darwin-x64", "linux-x64", "win32-arm64", "win32-x64"]) {
-    NodeAssert.ok(names.includes(`binary:${platform}`), `missing binary check for ${platform}`);
+  for (const name of [
+    "desktop-extra-resources",
+    "sidecar-bin-directory",
+    "binary:.gitkeep",
+    "binary:.gitignore",
+    "sidecar-no-tracked-binaries",
+    "sidecar-lock",
+    "sidecar-path-parity",
+  ]) {
+    NodeAssert.ok(names.includes(name), `missing static packaging check ${name}`);
   }
   for (const packageName of ["sap-ade-core", "sap-ade-t3-adapter", "sap-ade-ui"]) {
     NodeAssert.ok(
@@ -450,8 +459,10 @@ NodeTest.test("verify-desktop-packaging.mjs passes on the real checkout", () => 
       `missing license check for ${packageName}`,
     );
   }
-  NodeAssert.ok(names.includes("desktop-extra-resources"));
-  NodeAssert.ok(names.includes("sidecar-path-parity"));
+  NodeAssert.equal(
+    names.some((name) => name.startsWith("binary:") && !name.startsWith("binary:.")),
+    false,
+  );
 });
 
 NodeTest.test("check-seam-budget.mjs excludes files in EXEMPT_UPSTREAM_FILES with reasons", () => {

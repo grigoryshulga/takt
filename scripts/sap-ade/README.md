@@ -1,26 +1,55 @@
 # SAP ADE upstream sync and seam gates
 
-This directory keeps the SAP ADE fork reproducible. It syncs the Go sidecar
-binaries and TypeScript contracts from `sap-ade-core`, proves the upstream touch
-budget, verifies desktop packaging, and merges stable upstream T3 Code release tags.
+This directory keeps the SAP ADE fork reproducible. It syncs TypeScript
+contracts, the skills bundle, and the sidecar lockfile from `takt-core`, fetches
+one verified sidecar binary on demand, proves the upstream touch budget, verifies
+desktop packaging, and merges stable upstream T3 Code release tags.
 
 All scripts are Node ESM with no npm dependencies. Run them from the repository
 root.
 
-## Sync Go sidecar binaries and TS contracts
+## Sync TS contracts, skills bundle, and sidecar lock
 
 ```sh
 node scripts/sap-ade/sync-core.mjs
 node scripts/sap-ade/sync-core.mjs --check
 node scripts/sap-ade/sync-core.mjs --source ../sap-ade-core
+node scripts/sap-ade/sync-core.mjs --core-version 1.3.4
+node scripts/sap-ade/sync-core.mjs --source ../sap-ade-core --publish-github-sidecar
 ```
 
-`sync-core.mjs` mirrors the five `sap-ade-sidecar` binaries from `sap-ade-core/bin`
-into `packages/sap-ade-core/bin` and the top-level TypeScript contract declarations
-(`src/*.d.ts`, `src/*.d.mts`) into `packages/sap-ade-core/src/contracts`. It never
-creates `packages/sap-ade-core/vendor/` and removes any legacy `vendor/` directory.
-`--check` exits non-zero on drift without writing. `SAP_ADE_CORE_SOURCE` can point
-at the source checkout instead of `--source`.
+`sync-core.mjs` mirrors the top-level TypeScript contract declarations
+(`src/*.d.ts`, `src/*.d.mts`) into `packages/sap-ade-core/src/contracts`, syncs
+`skills/abap-coding.bundle.json`, and writes `packages/sap-ade-core/sidecar.lock.json`
+from the takt-core manifest (local `bin/manifest.json` or GitLab GPR via
+`--core-version`). It never copies or commits sidecar binaries under `bin/*`,
+never creates `packages/sap-ade-core/vendor/`, and removes any legacy `vendor/`
+directory. `--check` exits non-zero on drift without writing. `SAP_ADE_CORE_SOURCE`
+can point at the source checkout instead of `--source`. `--publish-github-sidecar`
+downloads the 3 target binaries + `manifest.json` + `SHA256SUMS.txt` from GitLab
+GPR, verifies their SHA-256 against `sidecar.lock.json`, and idempotently uploads
+them to the GitHub prerelease `takt-core-sidecar-v<version>` (`--clobber`).
+
+## Ensure one sidecar binary
+
+```sh
+node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source auto
+node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source gpr --json
+node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source github-release
+node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source cache --json
+node scripts/sap-ade/ensure-sidecar.mjs --source local-build
+```
+
+`ensure-sidecar.mjs` materializes exactly one supported target (`linux-x64`,
+`win32-x64`, `darwin-arm64`) at `packages/sap-ade-core/bin/<target>/sap-ade-sidecar[.exe]`.
+`--source auto` reuses an existing lock-verified binary, then the local cache
+(`~/.cache/takt/sidecar/<version>/<sha12>-<bin>` or `.ci-cache/sidecar/` in GitLab
+CI), then downloads from GitLab GPR and verifies size + SHA-256 atomically.
+`--source local-build` builds the host target via
+`takt-core/scripts/build-sidecar.mjs --target <host-target> --out-dir <dir>` (or
+uses `SAP_ADE_SIDECAR_PATH`) and checks `--version` without requiring the CI
+SHA-256. Binaries under `bin/*` remain ignored by Git except `.gitkeep` and
+`.gitignore`.
 
 ## Check the seam budget
 
@@ -44,15 +73,19 @@ a merge is uncommitted.
 ```sh
 node scripts/sap-ade/verify-desktop-packaging.mjs
 node scripts/sap-ade/verify-desktop-packaging.mjs --json
+node scripts/sap-ade/verify-desktop-packaging.mjs --require-binary --target linux-x64 --json
 ```
 
-Checks that `scripts/build-desktop-artifact.ts` stages
-`packages/sap-ade-core/bin` at `sap-ade/bin` in `extraResources`, that all five
-`sap-ade-sidecar` binaries exist with non-zero size and the executable bit on
-Unix, that `.gitkeep` is present, that `sidecarPath.ts` resolves the same
-`<resourcesPath>/sap-ade/bin/<platform>-<arch>` layout, and that every
-`@sap-ade/*` package ships `LICENSE`, `"license": "MIT"`, and a `repository`
-entry for `thirdPartyLicensesPlugin`.
+Static (default) mode checks that `scripts/build-desktop-artifact.ts` stages
+`packages/sap-ade-core/bin` at `sap-ade/bin` in `extraResources` for exactly the
+three supported targets (`linux-x64`, `win32-x64`, `darwin-arm64`), that only
+`.gitkeep` and `.gitignore` are tracked under `bin/*`, that `.gitignore` ignores
+all binaries, that `sidecar.lock.json` is consistent, that `sidecarPath.ts`
+resolves the same `<resourcesPath>/sap-ade/bin/<platform>-<arch>` layout, and
+that every `@sap-ade/*` package ships `LICENSE`, `"license": "MIT"`, and a
+`repository` entry for `thirdPartyLicensesPlugin`. `--require-binary [--target <p>-<a>]`
+additionally verifies one materialized binary's non-zero size and executable bit,
+and exact lock size + SHA-256 unless `--allow-local-build` is passed.
 
 ## Local Linux install
 

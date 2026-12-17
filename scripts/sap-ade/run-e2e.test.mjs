@@ -1,7 +1,11 @@
 import * as NodeAssert from "node:assert/strict";
 import * as NodeTest from "node:test";
 
-import { buildSapAdeE2eArgs, discoverSapAdeE2eSpecs } from "./run-e2e.mjs";
+import {
+  buildMissingSidecarMessage,
+  buildSapAdeE2eArgs,
+  discoverSapAdeE2eSpecs,
+} from "./run-e2e.mjs";
 
 const THREE_SPECS = [
   "scenarios/sap-ade-repository-diff.e2e.ts",
@@ -156,4 +160,20 @@ NodeTest.describe("buildSapAdeE2eArgs", () => {
     const sorted = [...discovered].sort((a, b) => a.localeCompare(b, "en"));
     NodeAssert.deepEqual(discovered, sorted);
   });
+});
+
+NodeTest.test("buildMissingSidecarMessage points at ensure-sidecar for the host target", () => {
+  const message = buildMissingSidecarMessage(
+    "/repo/packages/sap-ade-core/bin/linux-x64/sap-ade-sidecar",
+    {
+      platform: "linux",
+      arch: "x64",
+    },
+  );
+  NodeAssert.match(message, /requires the real compiled Go sidecar/);
+  NodeAssert.match(
+    message,
+    /node scripts\/sap-ade\/ensure-sidecar\.mjs --target linux-x64 --source auto/,
+  );
+  NodeAssert.match(message, /--source local-build/);
 });

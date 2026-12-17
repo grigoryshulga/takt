@@ -15,6 +15,7 @@ import { HttpRouter } from "effect/http";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
+import * as NodeProcess from "node:process";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
 import { SapAdeHostServices } from "./hostServices.ts";
@@ -46,6 +47,16 @@ const isSidecarAvailable = Effect.gen(function* () {
   const env = yield* HostProcess.Environment;
   return resolveSapAdeSidecar({ platform, arch, env }).available;
 });
+
+const skipWhenSidecarUnavailable = (available: boolean): boolean => {
+  if (available) return false;
+  if (NodeProcess.env.CI === "true" || NodeProcess.env.SAP_ADE_REQUIRE_SIDECAR === "1") {
+    throw new Error(
+      "SAP ADE sidecar binary is required when CI=true or SAP_ADE_REQUIRE_SIDECAR=1. Run: node scripts/sap-ade/ensure-sidecar.mjs --source auto",
+    );
+  }
+  return true;
+};
 
 const startMockSapPingServer = async (): Promise<{
   readonly baseUrl: string;
@@ -124,7 +135,7 @@ describe("SAP ADE audit.jsonl and monotonic envPolicy over HTTP/MCP (Go sidecar)
     "traces threadId into audit.jsonl and enforces monotonic PRD policy relaxation approval",
     () =>
       Effect.gen(function* () {
-        if (!(yield* isSidecarAvailable)) return;
+        if (skipWhenSidecarUnavailable(yield* isSidecarAvailable)) return;
         yield* Effect.promise(async () => {
           const mockSap = await startMockSapPingServer();
           disposers.push(mockSap.close);

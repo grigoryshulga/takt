@@ -19,6 +19,7 @@ const PACKAGING_PREFLIGHT = NodePath.join(
   "sap-ade",
   "verify-desktop-packaging.mjs",
 );
+const ENSURE_SIDECAR = NodePath.join(REPO_ROOT, "scripts", "sap-ade", "ensure-sidecar.mjs");
 
 const BUILD_CEILING = "2.39";
 const DEFAULT_TMP_BASE = "/var/tmp/sap-testtmp";
@@ -630,12 +631,58 @@ const createRunRoot = () => {
   return { runRoot, stageTmpDir, outDir };
 };
 
-const runPackagingPreflight = () => {
-  const result = NodeChildProcess.spawnSync(NodeProcess.execPath, [PACKAGING_PREFLIGHT, "--json"], {
-    cwd: REPO_ROOT,
-    encoding: "utf8",
-    maxBuffer: 32 * 1024 * 1024,
+const buildEnsureSidecarArgs = (target, source = "auto") => [
+  ENSURE_SIDECAR,
+  "--target",
+  target,
+  "--source",
+  source,
+];
+
+const buildPackagingPreflightArgs = (target) => [
+  PACKAGING_PREFLIGHT,
+  "--json",
+  "--require-binary",
+  "--target",
+  target,
+];
+
+const runEnsureSidecar = (arch, config) => {
+  const target = `linux-${arch}`;
+  let lastFailure;
+  for (const source of ["auto", "local-build"]) {
+    progress(config, `Ensuring SAP ADE sidecar ${target} (--source ${source})...`);
+    const result = NodeChildProcess.spawnSync(
+      NodeProcess.execPath,
+      buildEnsureSidecarArgs(target, source),
+      {
+        cwd: REPO_ROOT,
+        encoding: "utf8",
+        maxBuffer: 32 * 1024 * 1024,
+      },
+    );
+    if (result.status === 0) return;
+    lastFailure = result;
+    if (config.verbose && source === "auto" && result.stderr) {
+      NodeProcess.stderr.write(tail(result.stderr));
+    }
+  }
+  throw new InstallError(`Could not ensure SAP ADE sidecar for ${target}.`, {
+    stdoutTail: tail(lastFailure?.stdout),
+    stderrTail: tail(lastFailure?.stderr),
   });
+};
+
+const runPackagingPreflight = (arch) => {
+  const result = NodeChildProcess.spawnSync(
+    NodeProcess.execPath,
+    buildPackagingPreflightArgs(`linux-${arch}`),
+    {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+      maxBuffer: 32 * 1024 * 1024,
+    },
+  );
   if (result.status !== 0) {
     throw new InstallError("Desktop packaging preflight failed.", {
       stdoutTail: tail(result.stdout),
@@ -796,7 +843,10 @@ const describePlan = (config, paths) => {
   }
   const plan = [];
   if (config.prebuiltDir === undefined) {
-    plan.push("Run packaging preflight (verify-desktop-packaging.mjs)");
+    plan.push(`Ensure SAP ADE sidecar for linux-${config.arch} (ensure-sidecar.mjs)`);
+    plan.push(
+      `Run packaging preflight (verify-desktop-packaging.mjs --require-binary --target linux-${config.arch})`,
+    );
     plan.push(
       `Build Linux desktop --target dir --arch ${config.arch} into a per-run temp directory`,
     );
@@ -910,8 +960,9 @@ const main = async () => {
     }
 
     if (config.prebuiltDir === undefined) {
+      runEnsureSidecar(config.arch, config);
       progress(config, "Running desktop packaging preflight...");
-      runPackagingPreflight();
+      runPackagingPreflight(config.arch);
     }
 
     let runRoot;
@@ -974,6 +1025,8 @@ const runCli = () => {
 
 export {
   atomicSwapDirectory,
+  buildEnsureSidecarArgs,
+  buildPackagingPreflightArgs,
   compareVersions,
   installFromPrebuiltDir,
   isHostGlibcCeilingFailure,

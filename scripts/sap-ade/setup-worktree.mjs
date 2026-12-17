@@ -13,6 +13,7 @@ const DEFAULT_WORKTREE = NodePath.resolve(
   NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
   "../..",
 );
+const ENSURE_SIDECAR = NodePath.join(DEFAULT_WORKTREE, "scripts", "sap-ade", "ensure-sidecar.mjs");
 
 function defaultIsExecutable(filePath, platform = NodeProcess.platform) {
   try {
@@ -222,6 +223,47 @@ function linkProjectEnvFiles(projectRoot, worktree) {
   }
 }
 
+function bootstrapSidecar(worktree, env) {
+  const result = NodeChildProcess.spawnSync(
+    NodeProcess.execPath,
+    [ENSURE_SIDECAR, "--source", "auto", "--json"],
+    {
+      cwd: worktree,
+      env,
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+    },
+  );
+  if (result.error || result.status !== 0) {
+    let detail = result.error?.message ?? "";
+    if (!detail) {
+      try {
+        const parsed = JSON.parse(result.stdout || "{}");
+        if (typeof parsed.error === "string") detail = parsed.error;
+      } catch {
+        // Fall back to stderr text below.
+      }
+    }
+    if (!detail) {
+      detail = (result.stderr || result.stdout || "").trim().split("\n").slice(-3).join("\n");
+    }
+    NodeProcess.stderr.write(
+      `Sidecar bootstrap skipped: ${detail || "ensure-sidecar failed"}\n  Run later: node scripts/sap-ade/ensure-sidecar.mjs --source auto\n`,
+    );
+    return { ok: false, detail };
+  }
+  try {
+    const report = JSON.parse(result.stdout);
+    return {
+      ok: true,
+      source: typeof report.source === "string" ? report.source : undefined,
+      version: typeof report.version === "string" ? report.version : undefined,
+    };
+  } catch {
+    return { ok: true, source: undefined, version: undefined };
+  }
+}
+
 async function main() {
   const startedAt = Date.now();
   const worktree = DEFAULT_WORKTREE;
@@ -327,12 +369,16 @@ async function main() {
 
   warnIfCrossDeviceStore(worktree);
   linkProjectEnvFiles(projectRoot, worktree);
+  const sidecarResult = bootstrapSidecar(worktree, childEnv);
 
   const durationMs = Date.now() - startedAt;
   const summaryLines = [
     `installer: ${installer.command} (${installer.kind}, ${installer.source})`,
     `duration_ms: ${durationMs}`,
     ...(effectiveStoreDir ? [`pnpm_config_store_dir: ${effectiveStoreDir}`] : []),
+    sidecarResult.ok
+      ? `sidecar: ${sidecarResult.source ?? "ok"}${sidecarResult.version ? ` (${sidecarResult.version})` : ""}`
+      : "sidecar: skipped",
   ];
   doneSummary = `${summaryLines.join("\n")}\n`;
 }
