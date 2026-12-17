@@ -75,6 +75,7 @@ import {
   normalizePublicationsHistoryResult,
   type ObjectDiffRequest,
 } from "./PublicationsHistorySection";
+import type { PartialWriteResumedEvent } from "./PartialWriteHistoryCard";
 import { ReconciliationCardSummary, ReconciliationModal } from "./ReconciliationModal";
 import { formatResumeBatchStatus } from "./reconciliationModel";
 import type { WorktreeData } from "./useWorktreeChanges";
@@ -1439,6 +1440,43 @@ export function WorktreeApprovalsTab({
       return statusMessage;
     });
 
+  const handlePartialWriteResumed = useCallback(
+    async ({ sourceEntry, review, nextPlan }: PartialWriteResumedEvent) => {
+      await nav.refreshShellMetrics();
+      await load();
+      const count =
+        nextPlan.steps?.length ?? review.remainingStepCount ?? review.resumeStepCount ?? 0;
+      const transport =
+        batchTransport(nextPlan) ?? review.reconciledTransport ?? sourceEntry.transport ?? null;
+      const countLabel = count > 0 ? ` (${count})` : "";
+      const transportLabel =
+        transport && transport.trim().toUpperCase() !== "$TMP"
+          ? ` в запросе ${transport.trim()}`
+          : "";
+      setNotice(`Подготовлен повтор оставшихся шагов${countLabel}${transportLabel}.`);
+      if (!nextPlan.id) return;
+      try {
+        const opened = await openWorkspaceApprovalDiff(client, workspaceId, (options) =>
+          client.request("sap.operations.diff", { workspaceId, id: nextPlan.id }, options),
+        );
+        if (opened) {
+          if (mounted.current) {
+            const nextProof =
+              (opened.payload ? proofFromPayload(opened.payload) : null) ??
+              proofFromReviewDiff(opened.review);
+            if (nextProof) {
+              setProofs((current) => ({ ...current, [nextPlan.id]: nextProof }));
+            }
+          }
+          if (opened.payload) nav.openDiff(opened.payload);
+        }
+      } catch {
+        // Refreshed pending list already contains the newly prepared batch plan.
+      }
+    },
+    [client, load, nav, setNotice, workspaceId],
+  );
+
   const resolvePlan = (plan: Plan) =>
     act(plan.id, async (signal, isCurrent) => {
       const { effectiveWorkspaceId, isCrossWorktree, orphaned } = resolvePlanTarget(plan);
@@ -2128,6 +2166,7 @@ export function WorktreeApprovalsTab({
             nav={nav}
             onFilterChange={onFilterChange}
             onOpenDiff={(diffPlanId) => void openHistoryDiff(diffPlanId)}
+            onResumed={handlePartialWriteResumed}
             onRetry={() => void load()}
             view="confirmed"
             workspace={workspace}

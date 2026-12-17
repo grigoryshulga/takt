@@ -1580,6 +1580,8 @@ export interface SapPublicationsHistoryResult {
 
 export interface SapPublicationsSummary {
   readonly publishedCount: number;
+  readonly partialWriteCount?: number | undefined;
+  readonly cancelledCount?: number | undefined;
   readonly errorCount: number;
   readonly rejectedCount: number;
   readonly objectCount: number;
@@ -1634,18 +1636,35 @@ export interface SapPublicationHistoryStep {
   readonly objectName: string | null;
   readonly method: string | null;
   readonly blocks: readonly string[];
-  readonly status: "published" | "error" | "rejected" | "skipped" | "pending" | "unattempted";
+  readonly status:
+    | "published"
+    | "unknown"
+    | "unattempted"
+    | "cancelled"
+    | "error"
+    | "skipped"
+    | "rejected"
+    | "pending";
   readonly transport: string | null;
   readonly task: string | null;
   readonly localPath: string | null;
   readonly diffStats: SapPublicationStepDiffStats | null;
   readonly errorMessage: string | null;
+  readonly errorCode?: string | undefined;
+  readonly phase?: string | undefined;
+  readonly mutationMayHaveOccurred?: boolean | undefined;
 }
 
 export interface SapPublicationHistoryEntry extends ProposalLifecycleFields {
   readonly id: string;
   readonly kind: "operation" | "batch" | "method" | "source" | string;
-  readonly status: "published" | "error" | "rejected";
+  readonly status:
+    | "published"
+    | "partial_write_possible"
+    | "cancelled"
+    | "error"
+    | "rejected"
+    | "dismissed";
   readonly timestamp: string;
   readonly title: string;
   readonly description: string;
@@ -1661,6 +1680,15 @@ export interface SapPublicationHistoryEntry extends ProposalLifecycleFields {
   readonly diffAvailable: boolean;
   readonly diffStats: SapPublicationEntryDiffStats | null;
   readonly errorMessage: string | null;
+  readonly mutationMayHaveOccurred?: boolean | undefined;
+  readonly canReconcile?: boolean | undefined;
+  readonly canPrepareRemaining?: boolean | undefined;
+  readonly remainingStepCount?: number | undefined;
+  readonly uncertainStepIndex?: number | undefined;
+  readonly failedStepIndex?: number | undefined;
+  readonly cancelPhase?: string | undefined;
+  readonly errorCode?: string | undefined;
+  readonly dismissedUnknown?: boolean | undefined;
   readonly steps: readonly SapPublicationHistoryStep[];
 }
 

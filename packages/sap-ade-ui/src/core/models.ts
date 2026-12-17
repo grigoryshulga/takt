@@ -626,6 +626,7 @@ export interface Plan extends ProposalLifecycleFields {
   readonly transportPending?: boolean | undefined;
   readonly destructiveWarning?: string | undefined;
   readonly canPrepareRemaining?: boolean | undefined;
+  readonly dismissedUnknown?: boolean | undefined;
   readonly scope?: PlanScope | undefined;
 }
 
@@ -639,6 +640,51 @@ export interface RecoveryPlan extends Plan {
   readonly summary: JsonValue;
 }
 
+export type RecoveryVerdict = "matched" | "diverged" | "error";
+
+export type RecoveryStepVerdictStatus =
+  | "confirmed"
+  | "matched"
+  | "diverged"
+  | "not_applied"
+  | "unattempted"
+  | "error";
+
+export interface RecoveryStepVerdict {
+  readonly index: number;
+  readonly operation: string;
+  readonly title: string;
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly method?: string | undefined;
+  readonly localPath?: string | undefined;
+  readonly stepState: string;
+  readonly status: RecoveryStepVerdictStatus;
+  readonly sapExists?: boolean | undefined;
+  readonly ctsVerified?: boolean | undefined;
+  readonly transport?: string | undefined;
+  readonly task?: string | undefined;
+  readonly willResume: boolean;
+  readonly message?: string | undefined;
+}
+
+export interface RecoveryDiffItem {
+  readonly stepIndex: number;
+  readonly operation: string;
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly part?: string | undefined;
+  readonly method?: string | undefined;
+  readonly localPath?: string | undefined;
+  readonly sapSource: string;
+  readonly localSource: string;
+  readonly expectedSource?: string | undefined;
+  readonly unifiedDiff: string;
+  readonly added: number;
+  readonly deleted: number;
+  readonly truncated?: boolean | undefined;
+}
+
 export interface RecoveryReview {
   readonly token: string | null;
   readonly reads: JsonValue;
@@ -648,6 +694,13 @@ export interface RecoveryReview {
   readonly canResumeAfterReconcile?: boolean | undefined;
   readonly resumeFromStepIndex?: number | undefined;
   readonly resumeStepCount?: number | undefined;
+  readonly verdict?: RecoveryVerdict | undefined;
+  readonly errorMessage?: string | undefined;
+  readonly reconciledTransport?: string | undefined;
+  readonly reconciledTask?: string | undefined;
+  readonly remainingStepCount?: number | undefined;
+  readonly steps?: readonly RecoveryStepVerdict[] | undefined;
+  readonly diffs?: readonly RecoveryDiffItem[] | undefined;
 }
 
 export interface Draft {

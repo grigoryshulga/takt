@@ -14,14 +14,11 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapLaneNavigation } from "../core/laneContracts";
-import type { BatchStep, JsonValue, Plan, TargetProfile, Workspace } from "../core/models";
+import type { Plan, TargetProfile, Workspace } from "../core/models";
 import {
-  batchTransport,
   formatProposalHeaderTimestamp,
   isAgentTerminalProposal,
   operationName,
-  pickProposalLifecycleFields,
-  proposalSummary,
   relativeTimeRu,
 } from "../core/models";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
@@ -29,7 +26,6 @@ import type {
   SapLocalListResult,
   SapObjectChangeEntry,
   SapPublicationHistoryEntry,
-  SapPublicationHistoryStep,
   SapPublicationsHistoryResult,
   SapPublishedObjectState,
   SapPublishedObjectSummary,
@@ -44,6 +40,12 @@ import { SapObjectIcon } from "../core/ui/SapObjectIcon";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { cn } from "../core/ui/cn";
+import { PartialWriteHistoryCard, type PartialWriteResumedEvent } from "./PartialWriteHistoryCard";
+import {
+  buildFallbackHistoryEntry,
+  isCancelledEntry,
+  isPartialWriteEntry,
+} from "./partialWriteModel";
 import {
   buildSummaryMarkdown,
   buildSummaryObjects,
@@ -51,7 +53,6 @@ import {
 } from "./publicationsSummaryModel";
 import { TransportStmsBadge } from "./TransportStmsBadge";
 import { useClampedOverflow } from "./useClampedOverflow";
-import { operationTarget, operationTransport } from "./worktreeHelpers";
 
 const UNSUPPORTED_HISTORY_RPC_PATTERN =
   /unknown sap ade rpc method|method not found|not_found|\b404\b/i;
@@ -72,6 +73,8 @@ export interface ObjectDiffRequest {
 const CANONICAL_PUBLICATION_STATUS_META: Readonly<Record<string, PublicationStatusMeta>> = {
   published: { label: "Опубликовано", variant: "success" },
   confirmed: { label: "Опубликовано", variant: "success" },
+  partial_write_possible: { label: "Возможна частичная запись", variant: "warning" },
+  cancelled: { label: "Отменено", variant: "outline" },
   error: { label: "Ошибка", variant: "error" },
   failed: { label: "Ошибка", variant: "error" },
   failed_preflight: { label: "Ошибка", variant: "error" },
@@ -108,23 +111,6 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function errorMessageFromJson(value: JsonValue | undefined): string | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    return trimmed.length > 0 ? trimmed : null;
-  }
-  if (typeof value === "object" && !Array.isArray(value)) {
-    for (const key of ["message", "error", "detail", "reason"]) {
-      const candidate = value[key];
-      if (typeof candidate === "string" && candidate.trim().length > 0) {
-        return candidate.trim();
-      }
-    }
-  }
-  return null;
-}
-
 function formatRelativeTimestamp(raw: string | undefined): string {
   if (!raw) return "";
   const parsed = Date.parse(raw);
@@ -155,24 +141,6 @@ function isTrackableTransport(transport: string | null | undefined): transport i
   if (!transport) return false;
   const code = transport.trim();
   return code.length > 0 && code.toUpperCase() !== "$TMP";
-}
-
-function mapStepStateToHistoryStatus(
-  state: BatchStep["state"],
-): SapPublicationHistoryStep["status"] {
-  switch (state) {
-    case "confirmed":
-      return "published";
-    case "failed_preflight":
-    case "unknown":
-      return "error";
-    case "unattempted":
-      return "unattempted";
-    case "pending":
-    case "submitted":
-    default:
-      return "pending";
-  }
 }
 
 export function isPublicationsHistoryUnsupportedError(cause: unknown): boolean {
@@ -209,70 +177,10 @@ export function buildFallbackPublicationsHistory(
 ): SapPublicationsHistoryResult {
   const entries: SapPublicationHistoryEntry[] = [];
   for (const plan of plans) {
-    const rawState = String(plan.state);
-    let status: SapPublicationHistoryEntry["status"] | null = null;
-    if (rawState === "confirmed") status = "published";
-    else if (
-      rawState === "dismissed" ||
-      rawState === "rejected" ||
-      rawState === "superseded" ||
-      rawState === "withdrawn"
-    ) {
-      status = "rejected";
-    } else if (rawState === "failed_preflight" || rawState === "partial_stopped") {
-      status = "error";
+    const entry = buildFallbackHistoryEntry(plan);
+    if (entry) {
+      entries.push(entry);
     }
-    if (status === null) continue;
-
-    const summary = proposalSummary(plan);
-    const target = operationTarget(plan);
-    const transport = batchTransport(plan) ?? (operationTransport(plan) || null);
-    const steps: SapPublicationHistoryStep[] = (plan.steps ?? []).map((step) => ({
-      index: step.index,
-      operation: step.name,
-      title: operationName(step.name),
-      objectType: step.target?.type ?? null,
-      objectName: step.target?.name ?? null,
-      method: null,
-      blocks: [],
-      status: mapStepStateToHistoryStatus(step.state),
-      transport: step.resolvedTransport ?? step.transport ?? null,
-      task: null,
-      localPath: null,
-      diffStats: step.diffStats
-        ? { added: step.diffStats.added, deleted: step.diffStats.deleted }
-        : null,
-      errorMessage: errorMessageFromJson(step.error),
-    }));
-
-    entries.push({
-      id: plan.id,
-      kind: plan.kind === "batch" ? "batch" : "operation",
-      status,
-      timestamp: plan.createdAt ?? "",
-      title: summary.title ?? operationName(plan.name),
-      description: summary.description ?? "",
-      operation: plan.name,
-      objectType: target.type || null,
-      objectName: target.name || null,
-      method: null,
-      blocks: [],
-      transport,
-      task: plan.createdTask ?? null,
-      localPath: null,
-      diffPlanId: plan.id,
-      diffAvailable: false,
-      diffStats: plan.diffStats
-        ? {
-            added: plan.diffStats.added,
-            deleted: plan.diffStats.deleted,
-            fileCount: plan.diffStats.fileCount ?? 1,
-          }
-        : null,
-      errorMessage: errorMessageFromJson(plan.error),
-      steps,
-      ...pickProposalLifecycleFields(plan),
-    });
   }
 
   entries.sort((left, right) => {
@@ -396,8 +304,12 @@ export function buildFallbackPublicationsHistory(
   );
 
   const publishedCount = entries.filter((entry) => entry.status === "published").length;
+  const partialWriteCount = entries.filter((entry) => isPartialWriteEntry(entry)).length;
+  const cancelledCount = entries.filter((entry) => isCancelledEntry(entry)).length;
   const errorCount = entries.filter((entry) => entry.status === "error").length;
-  const rejectedCount = entries.filter((entry) => entry.status === "rejected").length;
+  const rejectedCount = entries.filter(
+    (entry) => entry.status === "rejected" || entry.status === "dismissed",
+  ).length;
   const system = workspace.profile.system;
   const clientNumber = workspace.profile.client;
   const branch = "";
@@ -435,6 +347,8 @@ export function buildFallbackPublicationsHistory(
     client: clientNumber,
     summary: {
       publishedCount,
+      partialWriteCount,
+      cancelledCount,
       errorCount,
       rejectedCount,
       objectCount: objects.length,
@@ -562,6 +476,7 @@ export interface PublicationsHistorySectionProps {
   readonly onOpenDiff: (diffPlanId: string) => void;
   readonly onOpenObjectDiff?: ((request: ObjectDiffRequest) => void) | undefined;
   readonly onOpenObjectSource?: ((object: SapPublishedObjectSummary) => void) | undefined;
+  readonly onResumed?: ((event: PartialWriteResumedEvent) => void | Promise<void>) | undefined;
   readonly onRetry?: (() => void) | undefined;
   readonly initialExpandedStepIds?: readonly string[] | undefined;
   readonly initialExpandedObjectKeys?: readonly string[] | undefined;
@@ -584,6 +499,7 @@ export function PublicationsHistorySection({
   onOpenDiff,
   onOpenObjectDiff,
   onOpenObjectSource,
+  onResumed,
   onRetry,
   initialExpandedStepIds,
   initialExpandedObjectKeys,
@@ -635,21 +551,35 @@ export function PublicationsHistorySection({
   }
 
   const confirmedEntries = entries.filter(
-    (entry) => entry.status === "published" || entry.status === "error",
+    (entry) =>
+      entry.status === "published" ||
+      isPartialWriteEntry(entry) ||
+      isCancelledEntry(entry) ||
+      entry.status === "error",
   );
-  const errorEntriesCount = confirmedEntries.filter((entry) => entry.status === "error").length;
+  const errorEntriesCount = confirmedEntries.filter(
+    (entry) => entry.status === "error" || isPartialWriteEntry(entry),
+  ).length;
   const rejectedEntriesCount = entries.filter(
-    (entry) => entry.status === "rejected" && !isAgentTerminalProposal(entry),
+    (entry) =>
+      (entry.status === "rejected" || entry.status === "dismissed") &&
+      !isPartialWriteEntry(entry) &&
+      !isAgentTerminalProposal(entry),
   ).length;
   const publishedCount =
     history?.summary.publishedCount ??
     entries.filter((entry) => entry.status === "published").length;
 
   const filteredEntries = entries.filter((entry) => {
-    if (entry.status === "rejected" && !isAgentTerminalProposal(entry) && !showRejected) {
+    if (
+      (entry.status === "rejected" || entry.status === "dismissed") &&
+      !isPartialWriteEntry(entry) &&
+      !isAgentTerminalProposal(entry) &&
+      !showRejected
+    ) {
       return false;
     }
-    if (onlyErrors && entry.status !== "error") return false;
+    if (onlyErrors && entry.status !== "error" && !isPartialWriteEntry(entry)) return false;
     return matchesEntryFilter(entry, query);
   });
 
@@ -1249,12 +1179,87 @@ export function PublicationsHistorySection({
           ) : (
             <div className="divide-y divide-border/50 overflow-hidden rounded-[var(--control-radius)] border border-border/60 bg-card/40">
               {filteredEntries.map((entry) => {
+                const isAgentTerminal = isAgentTerminalProposal(entry);
+
+                if (isPartialWriteEntry(entry) && !isAgentTerminal) {
+                  return (
+                    <PartialWriteHistoryCard
+                      busyDiffPlanId={busyDiffPlanId}
+                      client={client}
+                      entry={entry}
+                      envBadgeProfile={envBadgeProfile}
+                      initialExpanded={expandedStepIds.has(entry.id)}
+                      key={`${resolvedWorkspaceId}:${entry.id}`}
+                      nav={nav}
+                      onOpenDiff={onOpenDiff}
+                      onResumed={onResumed}
+                      workspace={workspace}
+                      workspaceId={resolvedWorkspaceId}
+                    />
+                  );
+                }
+
+                if (isCancelledEntry(entry) && !isAgentTerminal) {
+                  const headerTime = formatProposalHeaderTimestamp({
+                    withdrawnAt: entry.withdrawnAt,
+                    updatedAt: entry.updatedAt,
+                    timestamp: entry.timestamp,
+                    supersedes: entry.supersedes,
+                  });
+                  const cancelledHint =
+                    entry.errorMessage?.trim() ||
+                    "Отменено до начала записи в SAP. Изменений в системе нет.";
+                  return (
+                    <article
+                      className="flex min-w-0 flex-col gap-2 px-3 py-3"
+                      data-slot="sap-publication-entry"
+                      data-status="cancelled"
+                      key={entry.id}
+                    >
+                      <div
+                        className="flex min-w-0 items-center justify-between gap-2"
+                        data-slot="sap-publication-header"
+                      >
+                        <span className="min-w-0 flex-1 truncate font-medium text-foreground text-xs leading-4">
+                          {entry.title}
+                        </span>
+                        {headerTime ? (
+                          <SapTooltip label={headerTime.title}>
+                            <span
+                              className="shrink-0 text-2xs text-muted-foreground leading-none tabular-nums"
+                              data-slot="sap-publication-header-time"
+                            >
+                              {headerTime.label}
+                            </span>
+                          </SapTooltip>
+                        ) : null}
+                      </div>
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <SapBadge
+                          className="shrink-0"
+                          data-slot="sap-publication-status-badge"
+                          size="sm"
+                          variant="outline"
+                        >
+                          Отменено
+                        </SapBadge>
+                        {envBadgeProfile ? <SapTargetBadge profile={envBadgeProfile} /> : null}
+                      </div>
+                      <p
+                        className="min-w-0 break-words text-[11.5px] text-muted-foreground leading-4"
+                        data-slot="sap-publication-cancelled-hint"
+                      >
+                        {cancelledHint}
+                      </p>
+                    </article>
+                  );
+                }
+
                 const statusMeta = resolvePublicationEntryStatusMeta(entry.status);
                 const entrySteps = Array.isArray(entry.steps) ? entry.steps : [];
                 const displayRef = entry.displayRef?.trim() ?? "";
                 const supersededBy = entry.supersededBy?.trim() ?? "";
                 const supersededByRef = entry.supersededByRef?.trim() ?? "";
-                const isAgentTerminal = isAgentTerminalProposal(entry);
                 const withdrawnByAgent = !supersededBy && isAgentTerminal;
                 const withdrawReason = entry.withdrawReason?.trim() ?? "";
                 const headerTime = formatProposalHeaderTimestamp({
