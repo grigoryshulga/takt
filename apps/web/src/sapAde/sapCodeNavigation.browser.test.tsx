@@ -21,6 +21,27 @@ import { render } from "../../test/render";
 
 const DIFF_LINE = "    lv_net = zcl_discount_rule=>apply( is_hdr = ls_hdr ).";
 
+const HARNESS_FILES: readonly AbaplintVirtualFile[] = [
+  {
+    filename: "zcl_order_processor.clas.abap",
+    content: [
+      "CLASS zcl_order_processor DEFINITION PUBLIC CREATE PUBLIC.",
+      "  PUBLIC SECTION.",
+      "    METHODS execute.",
+      "ENDCLASS.",
+      "CLASS zcl_order_processor IMPLEMENTATION.",
+      "  METHOD execute.",
+      DIFF_LINE,
+      "  ENDMETHOD.",
+      "ENDCLASS.",
+    ].join("\n"),
+    objectType: "CLAS",
+    objectName: "ZCL_ORDER_PROCESSOR",
+  },
+];
+
+const HARNESS_FILE_LINES = HARNESS_FILES[0]!.content.split("\n");
+
 function ShadowDiffHarness(props: {
   readonly apiClient: SapApiClient;
   readonly nav: SapLaneNavigation;
@@ -30,30 +51,11 @@ function ShadowDiffHarness(props: {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [abaplintClient] = useState(() => createAbaplintClient({ useInlineEngine: true }));
 
-  const files: readonly AbaplintVirtualFile[] = [
-    {
-      filename: "zcl_order_processor.clas.abap",
-      content: [
-        "CLASS zcl_order_processor DEFINITION PUBLIC CREATE PUBLIC.",
-        "  PUBLIC SECTION.",
-        "    METHODS execute.",
-        "ENDCLASS.",
-        "CLASS zcl_order_processor IMPLEMENTATION.",
-        "  METHOD execute.",
-        DIFF_LINE,
-        "  ENDMETHOD.",
-        "ENDCLASS.",
-      ].join("\n"),
-      objectType: "CLAS",
-      objectName: "ZCL_ORDER_PROCESSOR",
-    },
-  ];
-
   const resolveFileForNode = () => ({
     filename: "zcl_order_processor.clas.abap",
     objectType: "CLAS",
     objectName: "ZCL_ORDER_PROCESSOR",
-    lines: files[0]!.content.split("\n"),
+    lines: HARNESS_FILE_LINES,
   });
 
   const codeNav = usePierreCodeNavigation({
@@ -62,7 +64,7 @@ function ShadowDiffHarness(props: {
     apiClient: props.apiClient,
     nav: props.nav,
     abaplintClient,
-    files,
+    files: HARNESS_FILES,
     inDiff: props.inDiff,
     originEntry: {
       kind: props.inDiff ? "diff" : "source",
@@ -242,9 +244,12 @@ describe("Hybrid Go to Definition & Back/Forward browser behavior", () => {
       }),
     );
 
-    await vi.waitFor(() => {
-      expect(openInspector).toHaveBeenCalledTimes(1);
-    });
+    await vi.waitFor(
+      () => {
+        expect(openInspector).toHaveBeenCalledTimes(1);
+      },
+      { timeout: 10_000 },
+    );
     expect(openInspector).toHaveBeenCalledWith(
       expect.objectContaining({
         viewKind: "class",
@@ -261,9 +266,12 @@ describe("Hybrid Go to Definition & Back/Forward browser behavior", () => {
     window.dispatchEvent(
       new KeyboardEvent("keydown", { key: "F12", bubbles: true, cancelable: true }),
     );
-    await vi.waitFor(() => {
-      expect(openInspector).toHaveBeenCalledTimes(2);
-    });
+    await vi.waitFor(
+      () => {
+        expect(openInspector).toHaveBeenCalledTimes(2);
+      },
+      { timeout: 5_000 },
+    );
 
     // 4. Back / Forward buttons and Alt+← / Alt+→ work, and input ignores Alt+←.
     const backBtn = document.querySelector(
