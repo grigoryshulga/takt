@@ -10,6 +10,7 @@ import type {
   SapPublishedObjectSummary,
   SapPublishedTransportSummary,
 } from "../core/sapRpcTypes";
+import { isPartialWriteEntry } from "./partialWriteModel";
 import { canonicalObjectKey, inferSapObjectFromPath } from "./unifiedObjectsModel";
 import { parseObjectKey } from "./worktreeHelpers";
 
@@ -396,8 +397,13 @@ export function buildSummaryTransports(input: {
 
 export function countConfirmedEntries(history: SapPublicationsHistoryResult | null): number {
   if (!history) return 0;
-  return history.entries.filter((entry) => entry.status === "published" || entry.status === "error")
-    .length;
+  return history.entries.filter(
+    (entry) =>
+      entry.status === "published" ||
+      isPartialWriteEntry(entry) ||
+      entry.status === "cancelled" ||
+      entry.status === "error",
+  ).length;
 }
 
 export function buildSummaryMarkdown(input: {

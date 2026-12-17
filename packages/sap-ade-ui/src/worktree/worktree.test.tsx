@@ -5408,3 +5408,146 @@ describe("Open SAP PRs in Pending tab (Issue #84)", () => {
     expect(isSapPrListUnsupportedError(new Error("SAP backend timeout"))).toBe(false);
   });
 });
+
+describe("Partial-write history card and clean cancel entries (Issue #86)", () => {
+  it("renders collapsed partial_write_possible card without ABAP names, calm cancelled card, and excludes cancelled from error filter count", () => {
+    const history: SapPublicationsHistoryResult = {
+      workspaceId: "ws-issue86",
+      worktreeName: "wt-issue86",
+      branch: "fix/issue86",
+      system: "DEV",
+      client: "100",
+      summary: {
+        publishedCount: 1,
+        partialWriteCount: 1,
+        cancelledCount: 1,
+        errorCount: 0,
+        rejectedCount: 0,
+        objectCount: 0,
+        objects: [],
+        transports: [],
+        markdown: "",
+      },
+      entries: [
+        {
+          id: "pw-1",
+          kind: "batch",
+          status: "partial_write_possible",
+          timestamp: "2026-12-17T09:48:00.000Z",
+          title: "Обновить расчёт скидки в заказах",
+          description: "",
+          operation: "sap_publish_batch",
+          objectType: "CLAS",
+          objectName: "ZCL_ORDER_DISCOUNT",
+          method: null,
+          blocks: [],
+          transport: "DEVK900184",
+          task: null,
+          localPath: null,
+          diffPlanId: "pw-1",
+          diffAvailable: false,
+          diffStats: null,
+          errorMessage: "Отменено на этапе записи. Нужна сверка с SAP и CTS.",
+          mutationMayHaveOccurred: true,
+          canReconcile: true,
+          remainingStepCount: 2,
+          steps: [
+            {
+              index: 0,
+              operation: "sap_create_transport",
+              title: "Создание запроса",
+              objectType: null,
+              objectName: null,
+              method: null,
+              blocks: [],
+              status: "published",
+              transport: "DEVK900184",
+              task: null,
+              localPath: null,
+              diffStats: null,
+              errorMessage: null,
+            },
+            {
+              index: 1,
+              operation: "sap_write_source",
+              title: "Запись изменений в DEV",
+              objectType: "CLAS",
+              objectName: "ZCL_ORDER_DISCOUNT",
+              method: null,
+              blocks: [],
+              status: "unknown",
+              transport: "DEVK900184",
+              task: null,
+              localPath: null,
+              diffStats: null,
+              errorMessage: null,
+            },
+          ],
+        },
+        {
+          id: "cancel-1",
+          kind: "operation",
+          status: "cancelled",
+          timestamp: "2026-12-17T09:00:00.000Z",
+          title: "Проверка прав доступа к таблице скидок",
+          description: "",
+          operation: "sap_write_source",
+          objectType: "CLAS",
+          objectName: "ZCL_DISCOUNT_AUTH",
+          method: null,
+          blocks: [],
+          transport: null,
+          task: null,
+          localPath: null,
+          diffPlanId: null,
+          diffAvailable: false,
+          diffStats: null,
+          errorMessage: "Отменено до начала записи в SAP. Изменений в системе нет.",
+          mutationMayHaveOccurred: false,
+          canReconcile: false,
+          steps: [],
+        },
+      ],
+    };
+
+    const noop = () => {};
+    const html = renderToStaticMarkup(
+      <PublicationsHistorySection
+        filter=""
+        history={history}
+        nav={{
+          openDiff: noop,
+          openInspector: noop,
+          openTable: noop,
+          openHistory: noop,
+          openObjectDefinition: noop,
+          openWorktreeTab: noop,
+          openOperations: noop,
+          openRepository: noop,
+          openLocalFile: noop,
+          openSettings: noop,
+          insertChatReference: noop,
+          requestMaximize: noop,
+          refreshShellMetrics: () => Promise.resolve(),
+        }}
+        onOpenDiff={() => {}}
+        view="confirmed"
+        workspaceId="ws-issue86"
+      />,
+    );
+
+    expect(html).toContain("Обновить расчёт скидки в заказах");
+    expect(html).toContain("Возможна частичная запись");
+    expect(html).toContain("DEVK900184");
+    expect(html).toContain("Отменено на этапе записи. Нужна сверка с SAP и CTS.");
+    expect(html).toContain("Проверка прав доступа к таблице скидок");
+    expect(html).toContain("Отменено");
+    expect(html).toContain("Отменено до начала записи в SAP. Изменений в системе нет.");
+    expect(html).toContain("Ошибки (1)");
+    expect(html).not.toContain("ZCL_ORDER_DISCOUNT");
+    expect(html).not.toContain("ZCL_DISCOUNT_AUTH");
+    expect(html).not.toContain('data-slot="sap-publication-error"');
+    expect(html).not.toMatch(/border-l-[234]/);
+    expect(html).not.toContain("DEV/100");
+  });
+});
