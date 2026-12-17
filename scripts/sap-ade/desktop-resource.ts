@@ -1,29 +1,31 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Build-script path helper for electron-builder extraResources.
 import * as NodePath from "node:path";
 
+type SapAdeDesktopPlatform = "mac" | "linux" | "win";
+
+const SAP_ADE_TARGETS = new Set(["darwin-arm64", "linux-x64", "win32-x64"]);
+
+const resolveTarget = (platform: SapAdeDesktopPlatform, arch: string): string => {
+  const target =
+    platform === "mac" ? `darwin-${arch}` : platform === "win" ? `win32-${arch}` : `linux-${arch}`;
+  if (!SAP_ADE_TARGETS.has(target)) {
+    throw new Error(`Unsupported SAP ADE desktop target: ${platform}/${arch}.`);
+  }
+  return target;
+};
+
 export function sapAdeExtraResource(
   repoRoot: string,
-  platform?: "mac" | "linux" | "win",
-  arch?: "arm64" | "x64" | "universal",
+  platform?: SapAdeDesktopPlatform,
+  arch?: string,
 ) {
-  const filter =
-    platform === "mac"
-      ? arch === "universal" || arch === undefined
-        ? ["darwin-arm64/**/*", "darwin-x64/**/*"]
-        : [`darwin-${arch}/**/*`]
-      : platform === "win"
-        ? arch === undefined
-          ? ["win32-arm64/**/*", "win32-x64/**/*"]
-          : [`win32-${arch}/**/*`]
-        : platform === "linux"
-          ? arch === undefined
-            ? ["linux-x64/**/*"]
-            : [`linux-${arch}/**/*`]
-          : ["**/*"];
-
+  if (platform === undefined || arch === undefined) {
+    throw new Error("SAP ADE desktop extraResources requires both platform and arch.");
+  }
+  const target = resolveTarget(platform, arch);
   return {
     from: NodePath.join(repoRoot, "packages", "sap-ade-core", "bin"),
     to: "sap-ade/bin",
-    filter,
+    filter: [`${target}/**/*`],
   };
 }

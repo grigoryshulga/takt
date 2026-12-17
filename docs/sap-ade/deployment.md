@@ -21,7 +21,7 @@ flowchart LR
   end
 
   subgraph Corporate["Корпоративный GitLab gl.sdvor.com/sap-agent-tools"]
-    Core["takt-core<br/>@sap-ade/core + embedded Go sidecar + bin/"]
+    Core["takt-core<br/>@sap-ade/core + 3-target Go sidecar + sidecar.lock.json"]
     Fork["takt<br/>origin / sap-ade/main"]
     Plugin["takt-orca-plugin<br/>Orca host adapter"]
     Toolkit["takt-skills<br/>ABAP skills + ABAP 7.02 formatter + abaplint"]
@@ -36,7 +36,7 @@ flowchart LR
   end
 
   T3 -->|"sync-upstream.mjs --tag v0.1.X"| Fork
-  Core -->|"sync-core.mjs --source ../sap-ade-core"| Fork
+  Core -->|"sync-core.mjs --source ../takt-core"| Fork
   Core -->|"sync"| Plugin
   Fork -->|"push"| Mirror
   Fork -->|"install-local-linux.mjs"| Install
@@ -48,7 +48,7 @@ flowchart LR
 | ---------------------------- | ------------------------------------------------------------------ | ------------------------- | --------------------------------------------------------------------- |
 | Основной форк T3 Code (Takt) | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/takt.git`             | `origin`                  | `sap-ade/main`, теги `sap-ade-v*` + базовый upstream-тег `v0.1.15`    |
 | Upstream T3 Code             | `https://github.com/pingdotgg/t3code.git`                          | `upstream` (только fetch) | релизные теги `v0.1.X` (`push` отключён: `DISABLED`)                  |
-| Ядро + встроенный Go-sidecar | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/takt-core.git`        | отдельный checkout        | `main`, теги `v*` (`src/`, `sidecar/`, `bin/`)                        |
+| Ядро + встроенный Go-sidecar | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/takt-core.git`        | отдельный checkout        | `main`, теги `v*` (`src/`, `sidecar/`, `scripts/build-sidecar.mjs`)   |
 | Orca-плагин                  | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/takt-orca-plugin.git` | отдельный checkout        | `master`, адаптер для Orca                                            |
 | Скиллы, форматтер и линтер   | `ssh://git@gl.sdvor.com:1251/sap-agent-tools/takt-skills.git`      | отдельный checkout        | `main`, теги `v*` (MCP-скиллы, `abap_formatter`, `abaplint` v702)     |
 | Приватное зеркало GitHub     | `git@github.com:grigoryshulga/takt.git` (PRIVATE)                  | `github`                  | `sap-ade/main`, `v0.1.15` (только ради Linux/macOS/Windows CI-сборок) |
@@ -67,19 +67,21 @@ flowchart LR
 
 `@sap-ade/core` — host-agnostic домен (worktree, журнал подтверждений записи
 ADR-0003, MCP-инструменты, `ui-models`) вместе со встроенным Go-sidecar
-(`sidecar/` + предсобранные бинари `bin/`). Go-sidecar **не является**
-самостоятельным продуктом и живёт исключительно внутри `sap-ade-core`.
+(`sidecar/` + 3 целевых бинаря `linux-x64`, `win32-x64`, `darwin-arm64`).
+Go-sidecar **не является** самостоятельным продуктом и живёт исключительно
+внутри `sap-ade-core`.
 
 Хосты (`t3code-sap-ade` и `sap-ade-orca-plugin`) потребляют `sap-ade-core`
-через воспроизводимый вендоринг:
+через воспроизводимый вендоринг контрактов, скиллов и `sidecar.lock.json`:
 
 ```sh
-node scripts/sap-ade/sync-core.mjs --source ../sap-ade-core
-node scripts/sap-ade/sync-core.mjs --source ../sap-ade-core --check
+node scripts/sap-ade/sync-core.mjs --source ../takt-core
+node scripts/sap-ade/sync-core.mjs --source ../takt-core --check
+node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source auto
 ```
 
-Вендоринг выбран намеренно: работает полностью офлайн и в GitHub Actions
-(без доступа по VPN к `gl.sdvor.com` и без проблем git submodules в worktrees).
+Бинари в Git не коммитятся: `ensure-sidecar.mjs` достаёт один нужный таргет из
+кэша, GitLab GPR, GitHub Release или собирает локально.
 
 Приватное GitHub-зеркало нужно **только** ради много-ОС GitHub Actions
 (macOS/Windows/Linux). `sap-ade-core`, `sap-ade-orca-plugin` и
@@ -100,24 +102,24 @@ node scripts/sap-ade/sync-core.mjs --source ../sap-ade-core --check
   - при любой публикации — полный ребрендинг и заметная пометка «unofficial».
 - `repository.url` в `packages/sap-ade-{core,t3-adapter,ui}/package.json` указывает на `https://gl.sdvor.com/sap-agent-tools/takt`.
 
-## 3. Сборка Go-sidecar в `sap-ade-core` и синхронизация ядра
+## 3. Сборка Go-sidecar в `takt-core` и синхронизация ядра
 
-Пересборка встроенного Go-sidecar под 5 обязательных целей
-(плюс `linux-arm64` опционально) выполняется в `../sap-ade-core`:
+Публикация 3 целевых бинарей (`linux-x64`, `win32-x64`, `darwin-arm64`)
+выполняется в `../takt-core`; локально собирается 1 таргет:
 
 ```sh
-cd ../sap-ade-core
-npm run build:sidecar:all
-# или точечно:
-# npm run build:sidecar -- --target linux-x64
+cd ../takt-core
+node scripts/build-sidecar.mjs --target linux-x64 --out-dir bin
 ```
 
-Перенос в форк:
+Перенос в форк (контракты, скиллы и `sidecar.lock.json`) и локальная
+материализация одного бинаря:
 
 ```sh
 cd /path/to/t3code-sap-ade
-node scripts/sap-ade/sync-core.mjs --source ../sap-ade-core
-node scripts/sap-ade/sync-core.mjs --source ../sap-ade-core --check
+node scripts/sap-ade/sync-core.mjs --source ../takt-core
+node scripts/sap-ade/sync-core.mjs --source ../takt-core --check
+node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source local-build --core-dir ../takt-core
 ```
 
 `--check` завершается ненулевым кодом при расхождении, не записывая файлы.

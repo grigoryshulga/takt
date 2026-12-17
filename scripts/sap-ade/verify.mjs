@@ -52,7 +52,6 @@ export function parseVerifyArgs(argv = []) {
   let hasFull = false;
   let hasUi = false;
   let json = false;
-  let allowBinSync = false;
   let base = DEFAULT_BASE_REF;
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -65,8 +64,6 @@ export function parseVerifyArgs(argv = []) {
       hasUi = true;
     } else if (arg === "--json") {
       json = true;
-    } else if (arg === "--allow-bin-sync") {
-      allowBinSync = true;
     } else if (arg === "--base") {
       const next = argv[i + 1];
       if (!next || next.startsWith("-")) {
@@ -91,7 +88,6 @@ export function parseVerifyArgs(argv = []) {
     runUi: hasUi,
     json,
     base,
-    allowBinSync,
   };
 }
 
@@ -227,43 +223,62 @@ function scanAddedLine(filePath, lineNumber, text, violations) {
   }
 }
 
+const ALLOWED_BIN_FILES = new Set([
+  "packages/sap-ade-core/bin/.gitignore",
+  "packages/sap-ade-core/bin/.gitkeep",
+]);
+
 export function scanAddedDiffHygiene({
   diffText = "",
   changedPaths = [],
   untrackedFiles = [],
-  allowBinSync = false,
+  deletedPaths = [],
 } = {}) {
   const violations = [];
   const reportedBinFiles = new Set();
 
   const recordBinViolation = (filePath) => {
-    if (allowBinSync || !filePath.startsWith("packages/sap-ade-core/bin/")) return;
+    if (!filePath.startsWith("packages/sap-ade-core/bin/")) return;
+    if (ALLOWED_BIN_FILES.has(filePath)) return;
     if (reportedBinFiles.has(filePath)) return;
     reportedBinFiles.add(filePath);
     violations.push({
       rule: "bin-sync",
       file: filePath,
       detail:
-        "Changes under packages/sap-ade-core/bin/* require --allow-bin-sync (normally built by release pipeline).",
+        "Files under packages/sap-ade-core/bin/* other than .gitkeep/.gitignore must not be added, modified, or left untracked (use scripts/sap-ade/ensure-sidecar.mjs).",
     });
   };
 
-  for (const rawPath of changedPaths) {
-    recordBinViolation(normalizeRelPath(rawPath));
-  }
-
+  const deletedBinPaths = new Set(deletedPaths.map((filePath) => normalizeRelPath(filePath)));
+  let pendingOldPath;
   let currentFile;
   let currentLine = 0;
 
   for (const rawLine of diffText.split(/\r?\n/)) {
     if (rawLine.startsWith("diff --git ")) {
       currentFile = undefined;
+      pendingOldPath = undefined;
       currentLine = 0;
+      continue;
+    }
+    const binaryDeletionMatch = rawLine.match(/^Binary files a\/(.+) and \/dev\/null differ$/);
+    if (binaryDeletionMatch) {
+      deletedBinPaths.add(normalizeRelPath(binaryDeletionMatch[1]));
+      continue;
+    }
+    if (rawLine.startsWith("--- ")) {
+      const target = rawLine.slice(4).trim();
+      pendingOldPath =
+        target === "/dev/null"
+          ? undefined
+          : normalizeRelPath(target.startsWith("a/") ? target.slice(2) : target);
       continue;
     }
     if (rawLine.startsWith("+++ ")) {
       const target = rawLine.slice(4).trim();
       if (target === "/dev/null") {
+        if (pendingOldPath) deletedBinPaths.add(pendingOldPath);
         currentFile = undefined;
       } else {
         currentFile = normalizeRelPath(target.startsWith("b/") ? target.slice(2) : target);
@@ -284,6 +299,12 @@ export function scanAddedDiffHygiene({
     } else if (!rawLine.startsWith("-") && !rawLine.startsWith("\\")) {
       currentLine += 1;
     }
+  }
+
+  for (const rawPath of changedPaths) {
+    const filePath = normalizeRelPath(rawPath);
+    if (deletedBinPaths.has(filePath)) continue;
+    recordBinViolation(filePath);
   }
 
   for (const file of untrackedFiles) {
@@ -365,6 +386,11 @@ function collectGitChanges(repoRoot, baseRef) {
   const mergeBase = runGit(["merge-base", baseRef, "HEAD"], repoRoot).trim();
 
   const trackedNames = runGit(["diff", "--name-only", mergeBase], repoRoot);
+  const deletedRaw = runGit(["diff", "--name-only", "--diff-filter=D", mergeBase], repoRoot);
+  const deletedPaths = deletedRaw
+    .split(/\r?\n/)
+    .map((line) => normalizeRelPath(line.trim()))
+    .filter((line) => line.length > 0);
   const untrackedRaw = runGit(["ls-files", "--others", "--exclude-standard"], repoRoot);
 
   const untrackedPaths = untrackedRaw
@@ -406,7 +432,7 @@ function collectGitChanges(repoRoot, baseRef) {
     }
   }
 
-  return { changedPaths, diffText, untrackedFiles };
+  return { changedPaths, diffText, untrackedFiles, deletedPaths };
 }
 
 function runCommand(command, args, { cwd, env, quiet }) {
@@ -520,7 +546,7 @@ function main() {
           diffText: gitChanges.diffText,
           changedPaths: gitChanges.changedPaths,
           untrackedFiles: gitChanges.untrackedFiles,
-          allowBinSync: options.allowBinSync,
+          deletedPaths: gitChanges.deletedPaths,
         });
         if (!hygiene.ok) {
           const first = hygiene.violations[0];

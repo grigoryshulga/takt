@@ -23,6 +23,7 @@ import { createSapAdeSqliteStorage } from "./ports/storageSqlite.ts";
 import { makeSapAdeHttpLayer } from "./server.ts";
 import { resolveSapAdeSidecar } from "./sidecarPath.ts";
 import { makeTestTempDir } from "./testing/tempDir.ts";
+import { skipWhenSidecarUnavailable } from "./testing/sidecarRequirement.ts";
 
 const tempDirs: string[] = [];
 const disposers: Array<() => Promise<void>> = [];
@@ -124,7 +125,7 @@ describe("SAP ADE audit.jsonl and monotonic envPolicy over HTTP/MCP (Go sidecar)
     "traces threadId into audit.jsonl and enforces monotonic PRD policy relaxation approval",
     () =>
       Effect.gen(function* () {
-        if (!(yield* isSidecarAvailable)) return;
+        if (skipWhenSidecarUnavailable(yield* isSidecarAvailable)) return;
         yield* Effect.promise(async () => {
           const mockSap = await startMockSapPingServer();
           disposers.push(mockSap.close);

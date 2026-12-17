@@ -11,8 +11,8 @@
   },
   "files": [
     "src",
-    "bin",
-    "skills"
+    "skills",
+    "sidecar.lock.json"
   ],
   "type": "module",
   "exports": {

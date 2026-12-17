@@ -24,6 +24,7 @@ import { getActiveSapAdeMcpBridge, registerActiveSapAdeMcpBridge } from "./mcpSe
 import { makeSapAdeHttpLayer } from "./server.ts";
 import { resolveSapAdeSidecar } from "./sidecarPath.ts";
 import { makeTestTempDir } from "./testing/tempDir.ts";
+import { skipWhenSidecarUnavailable } from "./testing/sidecarRequirement.ts";
 
 const tempDirs: string[] = [];
 const disposers: Array<() => Promise<void>> = [];
@@ -117,7 +118,7 @@ describe("Real bundled Go sap-ade-sidecar integration", () => {
     "boots the real Go sidecar through SapAdeHttp with real sap.context, sap.settings, 25 real MCP tools, and fail-closed diff approval",
     () =>
       Effect.gen(function* () {
-        if (!(yield* isSidecarAvailable)) return;
+        if (skipWhenSidecarUnavailable(yield* isSidecarAvailable)) return;
         yield* Effect.promise(async () => {
           const projectRoot = makeRoot();
           const stateDir = makeRoot();
@@ -280,7 +281,7 @@ describe("Real bundled Go sap-ade-sidecar integration", () => {
 
   it.live("fails closed on PRD profile saves when T3Code ServerSecretStore is unavailable", () =>
     Effect.gen(function* () {
-      if (!(yield* isSidecarAvailable)) return;
+      if (skipWhenSidecarUnavailable(yield* isSidecarAvailable)) return;
       yield* Effect.promise(async () => {
         const projectRoot = makeRoot();
         const stateDir = makeRoot();
@@ -362,7 +363,7 @@ describe("Real bundled Go sap-ade-sidecar integration", () => {
 
   it.live("opens a real WebSocket and serves git-backed local-cache RPCs from the Go sidecar", () =>
     Effect.gen(function* () {
-      if (!(yield* isSidecarAvailable)) return;
+      if (skipWhenSidecarUnavailable(yield* isSidecarAvailable)) return;
 
       const projectRoot = makeRoot();
       const stateDir = makeRoot();

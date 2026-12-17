@@ -15,7 +15,6 @@ Run quality gates, diff hygiene checks, risk-tiered review, and Russian MR publi
    - `--full`: full pass across all SAP ADE packages (`@sap-ade/core`, `@sap-ade/t3-adapter`, `@sap-ade/ui`), seam tests, and `scripts/sap-ade` tests.
    - `--json`: machine-readable JSON output.
    - `--base <ref>`: override the default `origin/main` base ref.
-   - `--allow-bin-sync`: allow `packages/sap-ade-core/bin/*` updates (only for core-sync MRs).
 
    For Markdown or files outside `verify.mjs` package targets (for example `.agents/skills/`), also run `pnpm exec vp fmt --check <paths>`. Use `pnpm exec vp ...` whenever invoking Vite+ directly.
 
@@ -25,17 +24,17 @@ Run quality gates, diff hygiene checks, risk-tiered review, and Russian MR publi
    _Done when:_ `ok: true`, `redZoneViolations` is empty, and upstream line count stays within budget (`0` added upstream lines for pure SAP ADE work).
 
 3. **Audit diff hygiene:** Supplement `verify.mjs --changed` hygiene checks by inspecting `git status` and `git diff --stat` / `git diff origin/main...HEAD` to confirm:
-   - `0` unintended files in `packages/sap-ade-core/bin/*` (allowed only in core-sync MRs with `--allow-bin-sync`).
+   - `0` added, modified, or untracked files under `packages/sap-ade-core/bin/*` other than `.gitkeep`/`.gitignore` (deleting previously tracked binaries is allowed; use `scripts/sap-ade/ensure-sidecar.mjs` locally).
    - `0` corporate domains, SAP SIDs, user logins, tokens, or Jira keys.
    - `0` thick left borders (`border-left-width > 1px`), legacy test-tier synonyms, or client numbers outside settings.
    - `0` committed plans, scratch notes, or PR-only screenshots/videos.
 
    _Done when:_ diff inspection confirms zero leaks, forbidden patterns, or stray artifacts.
 
-4. **Run risk-tiered `/code-review` on `antigravity/gemini-4-neon`:** Choose the tier matching the diff:
+4. **Run risk-tiered `/code-review` on `opencode` / `opencode-go/deepseek-v4.1-flash` (`variant: "high"`):** Choose the tier matching the diff:
    - **Tier 1** (`full-send PATCH`, up to ~50 lines in 1–2 files: config, CI, docs, skills, minor UI/tests): `1×` combined review (`thought_level: "medium"`) returning `## Standards` + `## Spec`.
    - **Tier 2** (atomic fix `<= 3` files in 1 package): `2×` parallel reviews (`thought_level: "medium"` — Standards + Spec).
-   - **Tier 3** (cross-module features, contracts, FSM, `> 3` files, UI + browser tests): `2×` parallel reviews (`thought_level: "high"`), with optional `1×` delta-review (`thought_level: "medium"`) on modified hunks after fixes.
+   - **Tier 3** (cross-module features, contracts, FSM, `> 3` files, UI + browser tests): `2×` parallel reviews (Standards & Hygiene + Spec Compliance) on `opencode` / `opencode-go/deepseek-v4.1-flash` (`variant: "high"`), with optional delta-review on modified hunks after fixes using the same model.
 
    Provide a **mandatory context packet** to every reviewer: 3–5 spec bullets, `git diff --stat origin/main...HEAD`, full `git diff` (when `<= 350` lines), an explicit instruction **not** to search for `docs/agents/issue-tracker.md` or re-run already passed tests, and a `<= 300`-word response limit. Address all valid findings and re-run affected checks.
 

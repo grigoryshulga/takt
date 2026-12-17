@@ -68,19 +68,10 @@ variables:
       else
         git remote set-url origin "$CI_REPOSITORY_URL"
       fi
-      if [ "${SPARSE_CHECKOUT_EXCLUDE_NON_LINUX_BINS:-0}" = "1" ]; then
-        git sparse-checkout set --no-cone \
-          '/*' \
-          '!/.repos/' \
-          '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a' \
-          '!/packages/sap-ade-core/bin/darwin-*/' \
-          '!/packages/sap-ade-core/bin/win32-*/'
-      else
-        git sparse-checkout set --no-cone \
-          '/*' \
-          '!/.repos/' \
-          '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
-      fi
+      git sparse-checkout set --no-cone \
+        '/*' \
+        '!/.repos/' \
+        '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
       if ! git rev-parse --verify "${CI_COMMIT_SHA}^{commit}" >/dev/null 2>&1; then
         git fetch --no-tags --filter=blob:none --depth=1 origin "$target_ref" \
           || git fetch --no-tags --filter=blob:none --depth=1 origin "$CI_COMMIT_SHA"
@@ -90,9 +81,6 @@ variables:
       fi
       git checkout -q -f "$CI_COMMIT_SHA"
       git clean -q -ffdx -e .ci-cache/ -e node_modules/ -e '**/node_modules/'
-      if [ "${SPARSE_CHECKOUT_EXCLUDE_NON_LINUX_BINS:-0}" = "1" ]; then
-        echo "Sparse checkout (SPARSE_CHECKOUT_EXCLUDE_NON_LINUX_BINS=1): packages/sap-ade-core/bin -> $(ls -1 packages/sap-ade-core/bin 2>/dev/null | tr '\n' ' ')"
-      fi
 
 # Three-tier lazy dependency setup:
 #   1. Warm runner node_modules/.sap-ade-lock-hash -> 0s restore, 0s pnpm install.
@@ -117,6 +105,7 @@ variables:
       policy: $S3_CACHE_POLICY
       paths:
         - .ci-cache/pnpm-home/
+        - .ci-cache/sidecar/
         - ".ci-cache/${CI_CACHE_SCOPE}/"
   before_script:
     - !reference [.sparse-checkout, script]
@@ -231,7 +220,9 @@ sap-ade:gates:
       git sparse-checkout set --no-cone \
         '/scripts/sap-ade/' \
         '/scripts/build-desktop-artifact.ts' \
-        '/packages/sap-ade-core/bin/' \
+        '/packages/sap-ade-core/sidecar.lock.json' \
+        '/packages/sap-ade-core/bin/.gitignore' \
+        '/packages/sap-ade-core/bin/.gitkeep' \
         '/packages/sap-ade-core/skills/abap-coding.bundle.json' \
         '/packages/sap-ade-core/LICENSE' \
         '/packages/sap-ade-core/package.json' \
@@ -312,7 +303,6 @@ sap-ade:test:
   variables:
     CI_CACHE_SCOPE: "test-v4"
     CI_CACHE_BUNDLE_NAME: "sap-ade-test"
-    SPARSE_CHECKOUT_EXCLUDE_NON_LINUX_BINS: "1"
     pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/test-v4/pnpm-store"
     pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/test-v4/pnpm-meta"
   script:
@@ -331,6 +321,9 @@ sap-ade:test:
         printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
         printf '%s' "$NODE_MODULES_STAMP" > node_modules/.sap-ade-lock-hash
       fi
+    - node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source gpr
+    - node scripts/sap-ade/verify-desktop-packaging.mjs --require-binary --target linux-x64 --json
+    - export SAP_ADE_REQUIRE_SIDECAR=1
     - vp run --parallel --filter @sap-ade/core --filter @sap-ade/t3-adapter --filter @sap-ade/ui typecheck
     # Only the Effect build of Oxlint knows the effecttsgo plugin, so lint runs through effect-tsgo.
     - effect-tsgo vp lint --report-unused-disable-directives scripts/sap-ade packages/sap-ade-core packages/sap-ade-t3-adapter packages/sap-ade-ui
@@ -439,7 +432,6 @@ sap-ade:web-test:
   variables:
     CI_CACHE_SCOPE: "web-test-v1"
     CI_CACHE_BUNDLE_NAME: "sap-ade-web-test"
-    SPARSE_CHECKOUT_EXCLUDE_NON_LINUX_BINS: "1"
     pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/web-test-v1/pnpm-store"
     pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/web-test-v1/pnpm-meta"
     PLAYWRIGHT_BROWSERS_PATH: "${CI_PROJECT_DIR}/.ci-cache/web-test-v1/ms-playwright"
@@ -591,7 +583,6 @@ sap-ade:e2e:
   variables:
     CI_CACHE_SCOPE: "e2e-v1"
     CI_CACHE_BUNDLE_NAME: "sap-ade-e2e"
-    SPARSE_CHECKOUT_EXCLUDE_NON_LINUX_BINS: "1"
     pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/e2e-v1/pnpm-store"
     pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/e2e-v1/pnpm-meta"
     PLAYWRIGHT_BROWSERS_PATH: "${CI_PROJECT_DIR}/.ci-cache/e2e-v1/ms-playwright"
@@ -618,6 +609,9 @@ sap-ade:e2e:
         printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
         printf '%s' "$NODE_MODULES_STAMP" > node_modules/.sap-ade-lock-hash
       fi
+    - node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source gpr
+    - node scripts/sap-ade/verify-desktop-packaging.mjs --require-binary --target linux-x64 --json
+    - export SAP_ADE_REQUIRE_SIDECAR=1
     - |
       if [ "${SAP_ADE_E2E_PREBAKED:-0}" != "1" ]; then
         scripts/node_modules/.bin/playwright-core install-deps chromium
@@ -721,6 +715,9 @@ sap-ade:package-linux:
         printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
         printf '%s' "$NODE_MODULES_STAMP" > node_modules/.sap-ade-lock-hash
       fi
+    - node scripts/sap-ade/ensure-sidecar.mjs --target linux-x64 --source gpr
+    - node scripts/sap-ade/verify-desktop-packaging.mjs --require-binary --target linux-x64 --json
+    - export SAP_ADE_REQUIRE_SIDECAR=1
     - |
       build_version=""
       if [ -n "${CI_COMMIT_TAG:-}" ]; then

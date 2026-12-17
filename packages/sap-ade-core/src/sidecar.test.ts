@@ -5,6 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeProcess from "node:process";
 import * as NodeURL from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -48,7 +49,16 @@ describe("@sap-ade/core Go-only contracts and bundled sidecar", () => {
       `${platform}-${arch}`,
       binName,
     );
-    if (!NodeFS.existsSync(sidecarPath)) return;
+    const sidecarRequired =
+      NodeProcess.env.CI === "true" || NodeProcess.env.SAP_ADE_REQUIRE_SIDECAR === "1";
+    if (!NodeFS.existsSync(sidecarPath)) {
+      if (sidecarRequired) {
+        throw new Error(
+          `SAP ADE sidecar binary is required when CI=true or SAP_ADE_REQUIRE_SIDECAR=1, but ${sidecarPath} is missing. Run: node scripts/sap-ade/ensure-sidecar.mjs --source auto`,
+        );
+      }
+      return;
+    }
 
     const beforeLines = ["CLASS ltc_demo DEFINITION FOR TESTING.", "ENDCLASS."];
     const afterLines = [

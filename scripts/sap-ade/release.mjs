@@ -16,6 +16,13 @@ import {
   DEFAULT_PACKAGE_NAME,
   resolveBuildVersionFromRef,
 } from "./publish-gitlab-updates.mjs";
+import {
+  SIDECAR_LOCK_RELATIVE_PATH,
+  SIDECAR_TARGETS,
+  SidecarLockError,
+  readSidecarLock,
+  resolveGithubRepo,
+} from "./sidecar-lock.mjs";
 
 const REPO_ROOT = NodePath.resolve(NodeURL.fileURLToPath(new URL("../..", import.meta.url)));
 const PUBLISH_SCRIPT = NodePath.join(REPO_ROOT, "scripts", "sap-ade", "publish-gitlab-updates.mjs");
@@ -466,6 +473,95 @@ export function buildTagPushCommands(tag, notesPath) {
   ];
 }
 
+export function validateReleaseSidecarLock(repoRoot = REPO_ROOT) {
+  const lockPath = NodePath.join(repoRoot, SIDECAR_LOCK_RELATIVE_PATH);
+  try {
+    return readSidecarLock(lockPath);
+  } catch (error) {
+    if (error instanceof SidecarLockError) {
+      throw new UsageError(`Invalid or missing sidecar lock (${lockPath}): ${error.message}`);
+    }
+    throw error;
+  }
+}
+
+export function verifySidecarGithubAssets(
+  lock,
+  {
+    githubRepo,
+    env = NodeProcess.env,
+    spawnGh = (args) =>
+      NodeChildProcess.spawnSync("gh", args, {
+        cwd: REPO_ROOT,
+        encoding: "utf8",
+        maxBuffer: 16 * 1024 * 1024,
+      }),
+  } = {},
+) {
+  if (!lock || typeof lock !== "object" || typeof lock.targets !== "object") {
+    throw new UsageError("Invalid sidecar lock passed to GitHub sidecar asset verification.");
+  }
+  const repo = resolveGithubRepo({ githubRepo, env });
+  const tag = lock.githubReleaseTag;
+  const result = spawnGh(["release", "view", tag, "--repo", repo, "--json", "assets"]);
+  if (result.error) {
+    throw new Error(`Failed to execute gh: ${result.error.message}`, { cause: result.error });
+  }
+  if (result.status !== 0) {
+    throw new Error(
+      `Could not verify GitHub release ${tag} in ${repo} (gh exited ${result.status}): ${(result.stderr || result.stdout || "").trim()}`,
+    );
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(result.stdout || "{}");
+  } catch (error) {
+    throw new Error(
+      `Invalid JSON from gh release view ${tag}: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+  const assets = Array.isArray(parsed.assets) ? parsed.assets : [];
+  const problems = [];
+  for (const target of SIDECAR_TARGETS) {
+    const targetLock = lock.targets[target];
+    if (!targetLock) {
+      problems.push(`lock target ${target} is missing`);
+      continue;
+    }
+    const asset = assets.find((entry) => entry && entry.name === targetLock.packageFileName);
+    if (!asset) {
+      problems.push(`missing asset ${targetLock.packageFileName}`);
+      continue;
+    }
+    if (typeof asset.size === "number" && asset.size !== targetLock.size) {
+      problems.push(
+        `asset ${asset.name} size mismatch (expected ${targetLock.size}, got ${asset.size})`,
+      );
+    }
+    if (typeof asset.digest === "string" && asset.digest.length > 0) {
+      const normalizedDigest = asset.digest.toLowerCase().replace(/^sha256:/, "");
+      if (normalizedDigest !== targetLock.sha256) {
+        problems.push(`asset ${asset.name} digest mismatch`);
+      }
+    }
+  }
+  if (problems.length > 0) {
+    throw new Error(
+      `GitHub release ${tag} in ${repo} does not have the required sidecar assets: ${problems.join("; ")}`,
+    );
+  }
+  return {
+    ok: true,
+    repo,
+    tag,
+    assets: SIDECAR_TARGETS.map((target) => ({
+      name: lock.targets[target].packageFileName,
+      size: lock.targets[target].size,
+    })),
+  };
+}
+
 async function runTag(config) {
   const dirty = runGit(["status", "--porcelain"]).stdout.trim();
   if (dirty) {
@@ -499,6 +595,21 @@ async function runTag(config) {
   const existingTag = runGit(["tag", "--list", tag]).stdout.trim();
   if (existingTag) {
     throw new UsageError(`Tag "${tag}" already exists locally.`);
+  }
+
+  const sidecarLock = validateReleaseSidecarLock();
+  if (config.dryRun) {
+    NodeProcess.stdout.write(
+      `[dry-run] Sidecar lock valid: v${sidecarLock.version} (${SIDECAR_TARGETS.join(", ")}).\n`,
+    );
+    NodeProcess.stdout.write(
+      `[dry-run] Would verify 3 sidecar assets in GitHub prerelease ${sidecarLock.githubReleaseTag}.\n`,
+    );
+  } else {
+    const sidecarCheck = verifySidecarGithubAssets(sidecarLock);
+    NodeProcess.stdout.write(
+      `Sidecar GitHub prerelease ${sidecarCheck.tag} verified (${sidecarCheck.assets.length} assets).\n`,
+    );
   }
 
   if (!config.dryRun) {

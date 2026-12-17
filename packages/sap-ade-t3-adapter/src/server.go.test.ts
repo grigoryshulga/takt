@@ -47,6 +47,7 @@ import {
 } from "./server.ts";
 import { resolveSapAdeSidecar } from "./sidecarPath.ts";
 import { makeTestTempDir } from "./testing/tempDir.ts";
+import { skipWhenSidecarUnavailable } from "./testing/sidecarRequirement.ts";
 
 const MOCK_GO_DAEMON_SOURCE = `
 import * as readline from "node:readline";
@@ -1521,7 +1522,7 @@ describe("SAP ADE HTTP layer (Go host engine)", () => {
           arch: hostArch,
           env: hostEnv,
         });
-        if (!realSidecar.available) return;
+        if (skipWhenSidecarUnavailable(realSidecar.available)) return;
 
         const projectRoot = makeRoot();
         const worktreeDir = NodePath.join(projectRoot, "wt-real");

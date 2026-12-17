@@ -39,6 +39,7 @@ import {
 import { makeSapAdeHttpLayer, type SapAdeHttpLayerOptions } from "./server.ts";
 import { resolveSapAdeSidecar } from "./sidecarPath.ts";
 import { makeTestTempDir } from "./testing/tempDir.ts";
+import { skipWhenSidecarUnavailable } from "./testing/sidecarRequirement.ts";
 
 const tempDirs: string[] = [];
 const disposers: Array<() => Promise<void>> = [];
@@ -284,7 +285,7 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
     "propagates outputSchema in tools/list across all role profiles and structuredContent in tools/call over POST /mcp/sap-ade",
     () =>
       Effect.gen(function* () {
-        if (!(yield* isSidecarAvailable)) return;
+        if (skipWhenSidecarUnavailable(yield* isSidecarAvailable)) return;
         yield* Effect.promise(async () => {
           const projectRoot = makeRoot();
           const stateDir = makeRoot();
@@ -502,7 +503,7 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
     "preserves outputSchema and inline structuredContent end-to-end through mcp-stdio-bridge.mjs",
     () =>
       Effect.gen(function* () {
-        if (!(yield* isSidecarAvailable)) return;
+        if (skipWhenSidecarUnavailable(yield* isSidecarAvailable)) return;
 
         const projectRoot = makeRoot();
         const stateDir = makeRoot();
@@ -625,7 +626,7 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
     "preserves spilled structuredContent envelopes end-to-end through mcp-stdio-bridge.mjs",
     () =>
       Effect.gen(function* () {
-        if (!(yield* isSidecarAvailable)) return;
+        if (skipWhenSidecarUnavailable(yield* isSidecarAvailable)) return;
 
         const projectRoot = makeRoot();
         const stateDir = makeRoot();

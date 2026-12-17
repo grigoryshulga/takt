@@ -163,12 +163,14 @@ jobs:
             platform: linux
             target: AppImage
             arch: x64
+            sidecar_target: linux-x64
             rust_target: x86_64-unknown-linux-gnu
           - label: Windows x64
             os: windows-2022
             platform: win
             target: nsis
             arch: x64
+            sidecar_target: win32-x64
             rust_target: x86_64-pc-windows-msvc
     steps:
       - name: Checkout
@@ -232,6 +234,16 @@ jobs:
       - name: Expose workspace CLI shims
         shell: bash
         run: echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
+
+      - name: Ensure SAP ADE sidecar
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sap-ade/ensure-sidecar.mjs --target ${{ matrix.sidecar_target }} --source github-release
+
+      - name: Verify SAP ADE sidecar packaging
+        shell: bash
+        run: node scripts/sap-ade/verify-desktop-packaging.mjs --require-binary --target ${{ matrix.sidecar_target }}
 
       # Embed the corporate GitLab Generic Package Registry rolling feed so
       # Linux (AppImage/.deb) and Windows (NSIS) auto-update from gl.sdvor.com.
@@ -369,6 +381,16 @@ jobs:
             sudo xcode-select -s "$candidate/Contents/Developer"
           fi
           xcodebuild -version
+
+      - name: Ensure SAP ADE sidecar
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sap-ade/ensure-sidecar.mjs --target darwin-arm64 --source github-release
+
+      - name: Verify SAP ADE sidecar packaging
+        shell: bash
+        run: node scripts/sap-ade/verify-desktop-packaging.mjs --require-binary --target darwin-arm64
 
       - name: Build desktop artifact
         shell: bash

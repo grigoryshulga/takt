@@ -16,6 +16,18 @@ const DEFAULT_MAX_WORKERS = 3;
 const LOW_CPU_MAX_WORKERS = 2;
 const LOW_CPU_CORE_THRESHOLD = 3;
 
+export function buildMissingSidecarMessage(
+  sidecarPath,
+  { platform = NodeProcess.platform, arch = NodeProcess.arch } = {},
+) {
+  return [
+    `SAP ADE E2E requires the real compiled Go sidecar at ${sidecarPath} (or SAP_ADE_SIDECAR_PATH).`,
+    `Fetch it with: node scripts/sap-ade/ensure-sidecar.mjs --target ${platform}-${arch} --source auto`,
+    `Or build it locally: node scripts/sap-ade/ensure-sidecar.mjs --target ${platform}-${arch} --source local-build`,
+    "",
+  ].join("\n");
+}
+
 const VALUE_FLAGS = new Set([
   "--config",
   "-c",
@@ -145,9 +157,7 @@ function main() {
   const sidecarPath = configuredSidecar ?? bundledSidecar;
 
   if (!NodeFS.existsSync(sidecarPath)) {
-    NodeProcess.stderr.write(
-      `SAP ADE E2E requires the real compiled Go sidecar at ${sidecarPath} (or SAP_ADE_SIDECAR_PATH).\n`,
-    );
+    NodeProcess.stderr.write(buildMissingSidecarMessage(sidecarPath, { platform, arch }));
     NodeProcess.exit(2);
   }
 
