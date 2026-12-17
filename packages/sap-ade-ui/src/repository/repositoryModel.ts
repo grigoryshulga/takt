@@ -77,6 +77,16 @@ const classTypes = new Set(["CLAS", "INTF"]);
 
 const unitTypes = new Set(["CLAS", "PROG", "FUGR"]);
 
+export const SUPPORTED_DDIC_DEFINITION_TYPES = new Set([
+  "TTYP",
+  "TABL",
+  "STRU",
+  "STRUCTURE",
+  "INTTAB",
+  "DTEL",
+  "DOMA",
+]);
+
 const viewableTypes = new Set([
   "TABL",
   "STRU",
@@ -106,6 +116,25 @@ export function isStructureObject(entry: RepoEntry): boolean {
     (rawType === "TABL" || normalizedType === "TABL") &&
     entry.name.trim().length > MAX_TRANSPARENT_TABLE_NAME_LENGTH
   );
+}
+
+export function isDdicDefinitionObject(entry: RepoEntry): boolean {
+  if (entry.isStructure === true) return true;
+  const rawType = entry.type.trim().toUpperCase();
+  const normalizedType = objectTypeCode(entry.type);
+  return (
+    SUPPORTED_DDIC_DEFINITION_TYPES.has(rawType) ||
+    SUPPORTED_DDIC_DEFINITION_TYPES.has(normalizedType)
+  );
+}
+
+export function resolveRepositoryRowAction(
+  entry: RepoEntry,
+): "package" | "code" | "definition" | null {
+  if (isPackageObject(entry)) return "package";
+  if (isSourceObject(entry)) return "code";
+  if (isDdicDefinitionObject(entry)) return "definition";
+  return null;
 }
 
 export function isTableObject(entry: RepoEntry): boolean {

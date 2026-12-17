@@ -1,3 +1,17 @@
+export { DdicDefinitionView, type DdicDefinitionViewProps } from "./DdicDefinitionView";
+export {
+  formatCountRu,
+  formatDdicAccessMode,
+  formatDdicFixedValueRange,
+  formatDdicKeyDef,
+  formatDdicKeyKind,
+  formatDdicKindLabel,
+  formatDdicLabelKind,
+  formatDdicLinkChipText,
+  formatDdicTabClass,
+  formatDdicTechnicalType,
+  isTransparentTable,
+} from "./ddicDefinitionModel";
 export { LocalDdicCard, type LocalDdicCardProps } from "./LocalDdicCard";
 export {
   ObjectDefinitionView,

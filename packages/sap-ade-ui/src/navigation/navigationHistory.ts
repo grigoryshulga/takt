@@ -177,6 +177,18 @@ export function isSameNavigationPosition(
       (left.targetEnv ?? "DEV") === (right.targetEnv ?? "DEV")
     );
   }
+  if (left.kind === "ddic") {
+    const leftViewKey = left.viewKey?.trim() ?? "";
+    const rightViewKey = right.viewKey?.trim() ?? "";
+    if (leftViewKey && rightViewKey) {
+      return leftViewKey === rightViewKey;
+    }
+    return (
+      normalizeUpper(left.objectType) === normalizeUpper(right.objectType) &&
+      normalizeUpper(left.objectName) === normalizeUpper(right.objectName) &&
+      (left.targetEnv ?? "DEV") === (right.targetEnv ?? "DEV")
+    );
+  }
   return (
     (left.viewKey ?? "") === (right.viewKey ?? "") &&
     normalizePath(left.file) === normalizePath(right.file) &&
@@ -219,11 +231,13 @@ export function pushNavigationEntry(
   const current = prefix[prefix.length - 1];
   if (current && isSameNavigationPosition(current, entry)) {
     const mergedDiffKey = entry.diffKey ?? current.diffKey;
+    const mergedViewKey = entry.viewKey ?? current.viewKey;
     const mergedSurface = entry.surface ?? current.surface;
     const merged: SapNavigationEntry = {
       ...current,
       ...(mergedSurface ? { surface: mergedSurface } : {}),
       ...(mergedDiffKey ? { diffKey: mergedDiffKey } : {}),
+      ...(mergedViewKey ? { viewKey: mergedViewKey } : {}),
       label: entry.label,
       timestamp: entry.timestamp,
       ...(entry.scrollTop !== undefined ? { scrollTop: entry.scrollTop } : {}),
@@ -371,18 +385,18 @@ export function restoreSapNavigationEntry(
     handlers.openDiffSurface(entry.diffKey ? { diffKey: entry.diffKey } : undefined);
     return;
   }
-  if (entry.kind === "ddic" && entry.objectType && entry.objectName) {
-    handlers.openObjectDefinition({
-      type: entry.objectType,
-      name: entry.objectName,
-    });
-    return;
-  }
   if (entry.viewKey) {
     handlers.openViewByKey(entry.viewKey, {
       ...(entry.method ? { method: entry.method } : {}),
       ...(entry.line !== undefined ? { line: entry.line } : {}),
       ...(entry.scrollTop !== undefined ? { scrollTop: entry.scrollTop } : {}),
+    });
+    return;
+  }
+  if (entry.kind === "ddic" && entry.objectType && entry.objectName) {
+    handlers.openObjectDefinition({
+      type: entry.objectType,
+      name: entry.objectName,
     });
     return;
   }

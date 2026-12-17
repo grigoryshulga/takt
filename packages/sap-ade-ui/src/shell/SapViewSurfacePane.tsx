@@ -21,7 +21,7 @@ import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 import { SapNavigationHistoryControls } from "../navigation/SapNavigationHistoryControls";
 import { AtcChecksPane } from "../atc/index";
 import { SapDumpPane, SapDumpsListPane, SapInspectorPane } from "../inspector/index";
-import { ObjectHistoryPane } from "../repository/index";
+import { ObjectDefinitionView, ObjectHistoryPane } from "../repository/index";
 import { SapTablePane } from "../table/index";
 import { TransportDetailPane } from "../worktree/TransportDetailPane";
 
@@ -38,6 +38,7 @@ export interface SapViewSurfacePaneProps {
 
 function viewNeedsHydration(view: SapOpenedView | null): boolean {
   if (view === null) return true;
+  if (view.kind === "ddic") return false;
   if (view.kind === "inspector") {
     const doc = view.document;
     if (doc.viewKind === "class") return doc.overview === undefined;
@@ -53,6 +54,7 @@ function descriptorObjectType(descriptor: SapViewDescriptor): string | null {
     case "history":
     case "unit":
     case "fm":
+    case "ddic":
       return descriptor.objectType;
     case "whereUsed":
       return descriptor.objectType ?? null;
@@ -83,6 +85,8 @@ function hydrationStatusMessage(descriptor: SapViewDescriptor): string {
       return `Загружаем ATC проверки для ${descriptor.trkorr ?? descriptor.packageName ?? descriptor.objectName ?? "SAP"}…`;
     case "transport":
       return `Загружаем CTS-запрос ${descriptor.trkorr}…`;
+    case "ddic":
+      return `Загружаем определение ${descriptor.objectName} из SAP…`;
     default:
       return "Загружаем представление SAP…";
   }
@@ -355,6 +359,34 @@ export function SapViewSurfacePane({
           trkorr={resolvedView.trkorr}
           viewKey={resolvedView.viewKey}
           workspace={resolvedWorkspace}
+          workspaceId={workspaceId}
+        />
+      ) : resolvedView.kind === "ddic" ? (
+        <ObjectDefinitionView
+          client={client}
+          initialDetails={resolvedView.initialDetails}
+          key={`${workspaceId}|${resolvedView.viewKey}|${resolvedView.revision}`}
+          nav={nav}
+          onClose={() => nav.closeSapView?.(resolvedView.viewKey)}
+          onNavigateObject={(next) =>
+            nav.openObjectDefinition({
+              ...next,
+              ...(resolvedView.profileId ? { profileId: resolvedView.profileId } : {}),
+            })
+          }
+          onOpenTable={(tableName) =>
+            nav.openTable({
+              tableName,
+              ...(resolvedView.profileId ? { profileId: resolvedView.profileId } : {}),
+            })
+          }
+          profile={
+            !resolvedView.profileId || resolvedView.profileId === resolvedWorkspace?.profile.id
+              ? resolvedWorkspace?.profile
+              : undefined
+          }
+          profileId={resolvedView.profileId}
+          target={resolvedView.target}
           workspaceId={workspaceId}
         />
       ) : (

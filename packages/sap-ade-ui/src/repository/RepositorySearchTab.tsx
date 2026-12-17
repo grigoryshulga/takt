@@ -76,6 +76,7 @@ import {
   entryFromObject,
   isClassObject,
   isCustomerFunction,
+  isDdicDefinitionObject,
   isDirectory,
   isPackageObject,
   isSourceObject,
@@ -85,6 +86,7 @@ import {
   pageOffset,
   repositoryPageSize,
   repositoryTypeOptions,
+  resolveRepositoryRowAction,
   type RepoEntry,
 } from "./repositoryModel";
 
@@ -561,13 +563,22 @@ export function buildRepositoryMenuGroups(
         onSelect: () => handlers.openTable(entry),
       });
     }
-    if (canViewDefinition(entry)) {
+    if (isDdicDefinitionObject(entry)) {
       inspectorItems.push({
         id: "definition",
         label: "Определение",
         icon: FileTextIcon,
         disabled,
         onSelect: () => handlers.onOpen(entry),
+      });
+    } else if (!pkg && !source) {
+      inspectorItems.push({
+        id: "definition-unsupported",
+        label: "Определение недоступно",
+        description: "Просмотр определения недоступен для этого типа объекта",
+        icon: FileTextIcon,
+        disabled: true,
+        onSelect: () => {},
       });
     }
   }
@@ -630,9 +641,7 @@ function SearchResultRow({
 }: SearchResultRowProps) {
   const objectType = objectTypeCode(entry.type);
   const pkg = isPackageObject(entry);
-  const source = isSourceObject(entry);
-  const structure = isStructureObject(entry);
-  const table = isTableObject(entry);
+  const rowAction = resolveRepositoryRowAction(entry);
   const reference = profile ? repositoryReference(entry, profile) : null;
   const metadata: SapObjectActionMetadataItem[] = [
     { label: "Пакет", value: entry.packageName, mono: true },
@@ -698,81 +707,54 @@ function SearchResultRow({
         </span>
       </button>
 
-      <div className="flex shrink-0 items-center gap-0.5">
-        <div
-          className={[
-            "flex items-center gap-0.5 transition-opacity",
-            selected || menuOpen
-              ? "opacity-100"
-              : "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100",
-          ].join(" ")}
-        >
-          {pkg ? (
-            <SapIconButton
-              disabled={Boolean(pendingAction)}
-              icon={FolderOpenIcon}
-              label="Содержимое пакета"
-              onClick={(event) => {
-                event.stopPropagation();
-                onOpenPackage(entry);
-              }}
-              onDoubleClick={(event) => event.stopPropagation()}
-              pending={pendingAction === `package:${entry.name}`}
-              size="icon-sm"
-            />
-          ) : source ? (
-            <SapIconButton
-              disabled={Boolean(pendingAction)}
-              icon={Code2Icon}
-              label="Открыть код"
-              onClick={(event) => {
-                event.stopPropagation();
-                onOpenSource(entry);
-              }}
-              onDoubleClick={(event) => event.stopPropagation()}
-              pending={pendingAction === `source:${objectType}:${entry.name}`}
-              size="icon-sm"
-            />
-          ) : structure ? (
-            <SapIconButton
-              disabled={Boolean(pendingAction)}
-              icon={FileTextIcon}
-              label="Открыть структуру"
-              onClick={(event) => {
-                event.stopPropagation();
-                onOpenDefinition(structureDefinitionEntry(entry));
-              }}
-              onDoubleClick={(event) => event.stopPropagation()}
-              size="icon-sm"
-            />
-          ) : table ? (
-            <SapIconButton
-              disabled={Boolean(pendingAction)}
-              icon={TableIcon}
-              label="Открыть таблицу"
-              onClick={(event) => {
-                event.stopPropagation();
-                onOpenTable(entry);
-              }}
-              onDoubleClick={(event) => event.stopPropagation()}
-              pending={pendingAction === `table:${entry.name}`}
-              size="icon-sm"
-            />
-          ) : null}
-          {source ? (
-            <SapIconButton
-              disabled={Boolean(pendingAction)}
-              icon={HistoryIcon}
-              label="История версий"
-              onClick={(event) => {
-                event.stopPropagation();
-                onOpenHistory({ type: objectType, name: entry.name });
-              }}
-              onDoubleClick={(event) => event.stopPropagation()}
-              size="icon-sm"
-            />
-          ) : null}
-        </div>
+      <div className="flex shrink-0 items-center gap-1">
+        {rowAction === "package" ? (
+          <SapIconButton
+            disabled={Boolean(pendingAction)}
+            icon={FolderOpenIcon}
+            label="Содержимое пакета"
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpenPackage(entry);
+            }}
+            onDoubleClick={(event) => event.stopPropagation()}
+            pending={pendingAction === `package:${entry.name}`}
+            size="icon-sm"
+          />
+        ) : rowAction === "code" ? (
+          <SapButton
+            aria-label="Открыть код"
+            className="shrink-0"
+            data-slot="sap-repo-row-action-code"
+            disabled={Boolean(pendingAction)}
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpenSource(entry);
+            }}
+            onDoubleClick={(event) => event.stopPropagation()}
+            pending={pendingAction === `source:${objectType}:${entry.name}`}
+            size="xs"
+            variant="outline"
+          >
+            Код
+          </SapButton>
+        ) : rowAction === "definition" ? (
+          <SapButton
+            aria-label="Открыть определение"
+            className="shrink-0"
+            data-slot="sap-repo-row-action-definition"
+            disabled={Boolean(pendingAction)}
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpenDefinition(isStructureObject(entry) ? structureDefinitionEntry(entry) : entry);
+            }}
+            onDoubleClick={(event) => event.stopPropagation()}
+            size="xs"
+            variant="outline"
+          >
+            Определение
+          </SapButton>
+        ) : null}
 
         <SapObjectActionMenu
           footerSlot={

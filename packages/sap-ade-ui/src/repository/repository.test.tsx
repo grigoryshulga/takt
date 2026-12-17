@@ -1,6 +1,23 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { groupSourceMatches, parseRepositoryQuery } from "../core/models";
+import {
+  groupSourceMatches,
+  normalizeDdicDefinition,
+  normalizeSapObjectDetails,
+  parseRepositoryQuery,
+} from "../core/models";
+import {
+  formatCountRu,
+  formatDdicAccessMode,
+  formatDdicFixedValueRange,
+  formatDdicKeyDef,
+  formatDdicKeyKind,
+  formatDdicLabelKind,
+  formatDdicTabClass,
+  formatDdicTechnicalType,
+  isTransparentTable,
+} from "./ddicDefinitionModel";
+import { DdicDefinitionView } from "./DdicDefinitionView";
 import { SapRpcError, createSapApiClient, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { Workspace } from "../core/models";
@@ -39,11 +56,13 @@ import {
   canOpenEntry,
   canViewDefinition,
   entryFromObject,
+  isDdicDefinitionObject,
   isDirectory,
   isPackageObject,
   isStructureObject,
   isTableObject,
   pageOffset,
+  resolveRepositoryRowAction,
   type RepoEntry,
 } from "./repositoryModel";
 
@@ -280,7 +299,8 @@ describe("repository lane", () => {
 
     expect(html).toContain("ZORDER_ID");
     expect(html).toContain("Назад");
-    expect(html).toContain("Элемент данных");
+    expect(html).toContain("DTEL");
+    expect(html).toContain('data-slot="ddic-definition-skeleton"');
   });
 
   it("parses every repository prefix shortcut", () => {
@@ -714,8 +734,7 @@ describe("repository lane", () => {
     expect(contentsHtml).toContain("ZCL_ORDER");
     expect(contentsHtml).toContain("ZORDER_HDR");
     expect(contentsHtml).toContain("Открыть код");
-    expect(contentsHtml).toContain("Открыть таблицу");
-    expect(contentsHtml).toContain("История версий");
+    expect(contentsHtml).toContain("Открыть определение");
     expect(contentsHtml).toContain("Достигнут лимит выдачи пакета.");
 
     const emptyHtml = renderToStaticMarkup(
@@ -1108,7 +1127,8 @@ describe("repository lane", () => {
       />,
     );
     expect(structRowHtml).toContain("ZDEMO_CONTEXT_STRUCT_S");
-    expect(structRowHtml).toContain("Открыть структуру");
+    expect(structRowHtml).toContain('data-slot="sap-repo-row-action-definition"');
+    expect(structRowHtml).toContain("Определение");
     expect(structRowHtml).not.toContain("Открыть таблицу");
     expect(structRowHtml).not.toContain("Данные таблицы");
 
@@ -1125,7 +1145,8 @@ describe("repository lane", () => {
       />,
     );
     expect(tableRowHtml).toContain("ZDEMO_TABLE");
-    expect(tableRowHtml).toContain("Открыть таблицу");
+    expect(tableRowHtml).toContain('data-slot="sap-repo-row-action-definition"');
+    expect(tableRowHtml).toContain("Определение");
     expect(tableRowHtml).not.toContain("Открыть структуру");
 
     const wsId = "test-ddic-search-rows";
@@ -1151,9 +1172,9 @@ describe("repository lane", () => {
       />,
     );
     expect(searchHtml).toContain("ZDEMO_CONTEXT_STRUCT_S");
-    expect(searchHtml).toContain("Открыть структуру");
+    expect(searchHtml).toContain('data-slot="sap-repo-row-action-definition"');
     expect(searchHtml).toContain("ZDEMO_TABLE");
-    expect(searchHtml).toContain("Открыть таблицу");
+    expect(searchHtml).toContain("Определение");
     useSapStore.getState().disposeWorkspace(wsId);
   });
 
@@ -1287,5 +1308,318 @@ describe("repository lane", () => {
     expect(html).not.toMatch(
       /border-l-[234]|(?:emerald|amber|rose|green|red|yellow)-\d{2,3}|\bQAS\b/,
     );
+  });
+
+  it("classifies repository row actions for source, DDIC, packages, and unsupported types with disabled menu explanation", () => {
+    const cls = entryFromObject({ type: "CLAS", name: "ZCL_ORDER_SERVICE" });
+    const ttyp = entryFromObject({ type: "TTYP", name: "ZTT_ORDER_ITEMS" });
+    const tabl = entryFromObject({ type: "TABL", name: "ZTAKT_ORDERS" });
+    const stru = entryFromObject({ type: "STRU", name: "ZST_ORDER_ITEM" });
+    const dtel = entryFromObject({ type: "DTEL", name: "ZDE_ORDER_STATUS" });
+    const doma = entryFromObject({ type: "DOMA", name: "ZDO_ORDER_STATUS" });
+    const pkg = entryFromObject({ type: "DEVC", name: "ZORDER_PKG" });
+    const tran = entryFromObject({ type: "TRAN", name: "ZORD01" });
+    const msag = entryFromObject({ type: "MSAG", name: "ZORDER_MSG" });
+
+    expect(resolveRepositoryRowAction(cls)).toBe("code");
+    expect(resolveRepositoryRowAction(ttyp)).toBe("definition");
+    expect(resolveRepositoryRowAction(tabl)).toBe("definition");
+    expect(resolveRepositoryRowAction(stru)).toBe("definition");
+    expect(resolveRepositoryRowAction(dtel)).toBe("definition");
+    expect(resolveRepositoryRowAction(doma)).toBe("definition");
+    expect(resolveRepositoryRowAction(pkg)).toBe("package");
+    expect(resolveRepositoryRowAction(tran)).toBeNull();
+    expect(resolveRepositoryRowAction(msag)).toBeNull();
+
+    expect(isDdicDefinitionObject(ttyp)).toBe(true);
+    expect(isDdicDefinitionObject(tran)).toBe(false);
+    expect(isDdicDefinitionObject(msag)).toBe(false);
+
+    const noop = () => {};
+    const handlers = {
+      openPackage: noop,
+      openSource: noop,
+      openDiff: noop,
+      openHistory: noop,
+      checkoutObject: noop,
+      openInspector: noop,
+      openTable: noop,
+      onOpen: noop,
+    };
+    const tranItems = buildRepositoryMenuGroups(tran, "", handlers).flatMap((g) => g.items);
+    expect(tranItems.find((i) => i.id === "definition-unsupported")).toMatchObject({
+      label: "Определение недоступно",
+      description: "Просмотр определения недоступен для этого типа объекта",
+      disabled: true,
+    });
+    const msagItems = buildRepositoryMenuGroups(msag, "", handlers).flatMap((g) => g.items);
+    expect(msagItems.find((i) => i.id === "definition-unsupported")?.disabled).toBe(true);
+
+    const wsId = "test-row-actions-visibility";
+    useSapStore.getState().patchRepositoryState(wsId, {
+      search: {
+        mask: "Z*",
+        type: "all",
+        typeGroup: "",
+        query: "Z*",
+        entries: [cls, ttyp, tran, msag],
+        limitReached: false,
+        offset: 0,
+      },
+    });
+    const html = renderToStaticMarkup(
+      <SapRepositoryPane
+        attachable={null}
+        client={stubClient()}
+        nav={stubNav()}
+        visible
+        workspace={workspace}
+        workspaceId={wsId}
+      />,
+    );
+    expect(html).toContain('data-slot="sap-repo-row-action-code"');
+    expect(html).toContain('data-slot="sap-repo-row-action-definition"');
+    expect(html).not.toContain("Недоступно");
+    expect(html).not.toContain("opacity-0 group-focus-within:opacity-100");
+    useSapStore.getState().disposeWorkspace(wsId);
+  });
+
+  it("normalizes SapDdicDefinition safely and handles invalid kinds and legacy fallback", () => {
+    expect(normalizeDdicDefinition(null)).toBeUndefined();
+    expect(normalizeDdicDefinition({ kind: "UNKNOWN" })).toBeUndefined();
+
+    const normalized = normalizeDdicDefinition({
+      kind: " ttyp ",
+      active: true,
+      tableType: {
+        accessMode: " STANDARD ",
+        rowTarget: { type: "stru", name: " zst_order_item " },
+        keyDef: "USER_DEFINED",
+        keyKind: "NON_UNIQUE",
+        keyFields: [
+          {
+            fieldName: " ORDER_ID ",
+            dataElement: "ZDE_ORDER_ID",
+            dataType: "CHAR",
+            length: 10,
+            decimals: -2,
+          },
+          { fieldName: "   " },
+        ],
+      },
+    });
+    expect(normalized).toEqual({
+      kind: "TTYP",
+      active: true,
+      tableType: {
+        accessMode: "STANDARD",
+        rowTarget: { type: "STRU", name: "ZST_ORDER_ITEM" },
+        keyDef: "USER_DEFINED",
+        keyKind: "NON_UNIQUE",
+        keyFields: [
+          { fieldName: "ORDER_ID", dataElement: "ZDE_ORDER_ID", dataType: "CHAR", length: 10 },
+        ],
+      },
+    });
+
+    const legacy = normalizeSapObjectDetails({
+      type: "DOMA",
+      name: "ZDO_LEGACY",
+      attributes: [{ label: " Тип ", value: " CHAR(10) " }],
+      sections: [
+        {
+          title: " Значения ",
+          entries: [{ name: "A", detail: "", description: "Active" }],
+          total: -5,
+        },
+      ],
+    });
+    expect(legacy.ddic).toBeUndefined();
+    expect(legacy.attributes).toEqual([{ label: "Тип", value: "CHAR(10)" }]);
+    expect(legacy.sections[0]?.total).toBe(1);
+  });
+
+  it("formats DDIC model values and renders all 5 DDIC kinds, states, and legacy fallback", () => {
+    expect(formatDdicAccessMode("STANDARD")).toBe("Стандартная (STANDARD)");
+    expect(formatDdicKeyDef("USER_DEFINED")).toBe("Заданный (USER_DEFINED)");
+    expect(formatDdicKeyKind("NON_UNIQUE")).toBe("Неуникальный");
+    expect(formatDdicTabClass("TRANSP")).toBe("Прозрачная таблица");
+    expect(formatDdicLabelKind("SHORT")).toBe("Краткая");
+    expect(formatDdicTechnicalType("CHAR", 10)).toBe("CHAR(10)");
+    expect(formatDdicTechnicalType("DEC", 13, 2)).toBe("DEC(13,2)");
+    expect(formatCountRu(1, "поле", "поля", "полей")).toBe("1 поле");
+    expect(formatCountRu(2, "поле", "поля", "полей")).toBe("2 поля");
+    expect(formatCountRu(5, "поле", "поля", "полей")).toBe("5 полей");
+    expect(formatDdicFixedValueRange({ low: "A", high: "Z" })).toBe("A–Z");
+    expect(isTransparentTable({ kind: "TABL", tabClass: "TRANSP" }, "TABL", false)).toBe(true);
+    expect(isTransparentTable({ kind: "STRU", tabClass: "INTTAB" }, "STRU", true)).toBe(false);
+
+    const nav = {
+      ...stubNav(),
+      navigateHistoryBack: () => {},
+      navigateHistoryForward: () => {},
+      canNavigateBack: true,
+      canNavigateForward: false,
+    };
+
+    const ttypHtml = renderToStaticMarkup(
+      <ObjectDefinitionView
+        client={stubClient()}
+        initialDetails={{
+          type: "TTYP",
+          name: "ZTT_ORDER_ITEMS",
+          packageName: "ZORDER_PKG",
+          description: "Позиции заказа клиента",
+          attributes: [],
+          sections: [],
+          ddic: {
+            kind: "TTYP",
+            active: true,
+            tableType: {
+              accessMode: "STANDARD",
+              rowTarget: { type: "STRU", name: "ZST_ORDER_ITEM" },
+              keyDef: "USER_DEFINED",
+              keyKind: "NON_UNIQUE",
+              keyFields: [
+                {
+                  fieldName: "ORDER_ID",
+                  dataElement: "ZDE_ORDER_ID",
+                  dataType: "CHAR",
+                  length: 10,
+                },
+              ],
+            },
+          },
+        }}
+        nav={nav}
+        onClose={() => {}}
+        profile={workspace.profile}
+        target={{ type: "TTYP", name: "ZTT_ORDER_ITEMS" }}
+        workspaceId="test"
+      />,
+    );
+    expect(ttypHtml).toContain("Свойства табличного типа");
+    expect(ttypHtml).toContain("STRU ZST_ORDER_ITEM");
+    expect(ttypHtml).toContain("Ключевые поля строки");
+    expect(ttypHtml).not.toContain('data-slot="object-definition-se16-button"');
+    expect(ttypHtml).toContain('data-slot="object-definition-where-used-button"');
+    expect(ttypHtml).not.toContain("DEV/100");
+
+    const tablHtml = renderToStaticMarkup(
+      <ObjectDefinitionView
+        client={stubClient()}
+        initialDetails={{
+          type: "TABL",
+          name: "ZTAKT_ORDERS",
+          packageName: "ZORDER_PKG",
+          description: "Заголовки заказов",
+          attributes: [],
+          sections: [],
+          ddic: {
+            kind: "TABL",
+            tabClass: "TRANSP",
+            deliveryClass: "A",
+            components: [
+              {
+                name: "ORDER_ID",
+                isKey: true,
+                isInclude: false,
+                dataElement: "ZDE_ORDER_ID",
+                typeTarget: { type: "DTEL", name: "ZDE_ORDER_ID" },
+                dataType: "CHAR",
+                length: 10,
+                description: "Номер заказа",
+              },
+            ],
+          },
+        }}
+        nav={nav}
+        onClose={() => {}}
+        profile={workspace.profile}
+        target={{ type: "TABL", name: "ZTAKT_ORDERS" }}
+        workspaceId="test"
+      />,
+    );
+    expect(tablHtml).toContain('data-slot="object-definition-se16-button"');
+    expect(tablHtml).toContain("Компоненты таблицы");
+    expect(tablHtml).toContain(">PK<");
+
+    const emptyDomaHtml = renderToStaticMarkup(
+      <ObjectDefinitionView
+        client={stubClient()}
+        initialDetails={{
+          type: "DOMA",
+          name: "ZDO_ORDER_NOTE",
+          packageName: "ZORDER_PKG",
+          description: "Произвольный комментарий",
+          attributes: [],
+          sections: [],
+          ddic: {
+            kind: "DOMA",
+            domain: {
+              dataType: "CHAR",
+              length: 60,
+              outputLength: 60,
+              lowercase: true,
+              signFlag: false,
+              fixedValues: [],
+            },
+          },
+        }}
+        nav={nav}
+        onClose={() => {}}
+        profile={workspace.profile}
+        target={{ type: "DOMA", name: "ZDO_ORDER_NOTE" }}
+        workspaceId="test"
+      />,
+    );
+    expect(emptyDomaHtml).toContain("Фиксированные значения не заданы");
+    expect(emptyDomaHtml).toContain("CHAR(60)");
+    expect(emptyDomaHtml).not.toContain("Открыть поиск");
+
+    const legacyHtml = renderToStaticMarkup(
+      <ObjectDefinitionView
+        client={stubClient()}
+        initialDetails={{
+          type: "DOMA",
+          name: "ZDO_LEGACY",
+          description: "Legacy domain",
+          attributes: [{ label: "Таблица значений", value: "ZTAKT_STATUS_T" }],
+          sections: [
+            {
+              title: "Фиксированные значения",
+              entries: [{ name: "NW", detail: "", description: "Новый" }],
+              total: 1,
+            },
+          ],
+        }}
+        nav={nav}
+        onClose={() => {}}
+        profile={workspace.profile}
+        target={{ type: "DOMA", name: "ZDO_LEGACY" }}
+        workspaceId="test"
+      />,
+    );
+    expect(legacyHtml).toContain("ZTAKT_STATUS_T");
+    expect(legacyHtml).toContain("Новый");
+    expect(legacyHtml).not.toContain("Фиксированные значения не заданы");
+
+    const errorHtml = renderToStaticMarkup(
+      <DdicDefinitionView
+        details={null}
+        error="Объект недоступен"
+        isStructure={false}
+        nav={nav}
+        onClose={() => {}}
+        onReload={() => {}}
+        pending={false}
+        profile={workspace.profile}
+        resolvedType="TABL"
+        target={{ type: "TABL", name: "ZTAKT_ORDERS" }}
+        workspaceId="test"
+      />,
+    );
+    expect(errorHtml).toContain("Не удалось загрузить определение DDIC");
+    expect(errorHtml).toContain("Повторить");
   });
 });

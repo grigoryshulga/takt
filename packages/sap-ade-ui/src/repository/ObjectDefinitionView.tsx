@@ -2,7 +2,12 @@ import { ArrowLeftIcon, ArrowUpRightIcon, Table2Icon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
-import { objectTypeCode, objectTypeName, type SapEnvironment } from "../core/models";
+import {
+  objectTypeCode,
+  objectTypeName,
+  type SapEnvironment,
+  type TargetProfile,
+} from "../core/models";
 import type { SapObjectDetails, SapObjectDetailsEntry } from "../core/sapRpcTypes";
 import { SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
@@ -15,6 +20,7 @@ import { SapPagination } from "../core/ui/SapPagination";
 import { SapSelect } from "../core/ui/SapSelect";
 import { SapInspectorTabSkeleton } from "../core/ui/SapSkeleton";
 import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
+import { DdicDefinitionView } from "./DdicDefinitionView";
 import { LocalDdicCard } from "./LocalDdicCard";
 import { pageOffset } from "./repositoryModel";
 
@@ -47,10 +53,23 @@ export interface ObjectDefinitionViewProps {
   readonly workspaceId: string;
   readonly client: SapApiClient;
   readonly target: { readonly type: string; readonly name: string };
+  readonly profile?: TargetProfile | undefined;
   readonly profileId?: string | null | undefined;
   readonly onClose: () => void;
   readonly nav?:
-    | Pick<SapLaneNavigation, "openObjectDefinition" | "openTable" | "openLocalFile">
+    | Pick<
+        SapLaneNavigation,
+        | "openObjectDefinition"
+        | "openTable"
+        | "openInspector"
+        | "openLocalFile"
+        | "navigateHistoryBack"
+        | "navigateHistoryForward"
+        | "canNavigateBack"
+        | "canNavigateForward"
+        | "backHistoryLabel"
+        | "forwardHistoryLabel"
+      >
     | undefined;
   readonly onNavigateObject?:
     | ((target: { readonly type: string; readonly name: string }) => void)
@@ -397,6 +416,7 @@ export function ObjectDefinitionView(props: ObjectDefinitionViewProps) {
       onNavigateObject={handleNavigate}
       onOpenTable={props.onOpenTable}
       onReload={() => setNonce((value) => value + 1)}
+      profile={props.profile}
       profileId={props.profileId}
       target={activeTarget}
       workspaceId={props.workspaceId}
@@ -420,6 +440,7 @@ function DefinitionBody({
   workspaceId,
   client,
   target,
+  profile,
   profileId,
   onClose,
   nav,
@@ -563,6 +584,29 @@ function DefinitionBody({
     setOffset(0);
     onLanguageChange(languageDraft);
   };
+
+  if (!isMessageClass) {
+    return (
+      <DdicDefinitionView
+        details={details}
+        detectAttributeTarget={detectAttributeDdicTarget}
+        detectEntryTarget={detectEntryDdicTarget}
+        error={error}
+        isStructure={isStructureObject}
+        nav={nav}
+        onClose={onClose}
+        onNavigateObject={onNavigateObject}
+        onOpenTable={onOpenTable}
+        onReload={onReload}
+        pending={pending}
+        profile={profile}
+        profileId={profileId}
+        resolvedType={resolvedType}
+        target={target}
+        workspaceId={workspaceId}
+      />
+    );
+  }
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">

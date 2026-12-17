@@ -58,6 +58,7 @@ import { useDelayedLoading } from "../core/ui/useDelayedLoading";
 import { SapDiffPane } from "../diff/index";
 import { SapOperationsPane } from "../operations/index";
 import { SapRepositoryPane } from "../repository/index";
+import { SUPPORTED_DDIC_DEFINITION_TYPES } from "../repository/repositoryModel";
 import { SapWorktreePane } from "../worktree/index";
 import { SapViewSurfacePane } from "./SapViewSurfacePane";
 import { useSapClient } from "./useSapClient";
@@ -466,34 +467,83 @@ export function SapRightPanel({
         openViewByKey: (viewKey, opts) => {
           const parsed = parseSapViewKey(viewKey);
           if (parsed?.kind === "class") {
-            store.openInspector(workspaceId, {
-              viewKind: "class",
-              objectType: parsed.objectType,
-              objectName: parsed.objectName,
-              ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
-              ...(opts?.method ? { initialMethod: opts.method } : {}),
-              ...(opts?.line !== undefined ? { highlightLine: opts.line } : {}),
-              ...(opts?.scrollTop !== undefined ? { scrollTop: opts.scrollTop } : {}),
-            });
+            store.openInspector(
+              workspaceId,
+              {
+                viewKind: "class",
+                objectType: parsed.objectType,
+                objectName: parsed.objectName,
+                ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+                ...(opts?.method ? { initialMethod: opts.method } : {}),
+                ...(opts?.line !== undefined ? { highlightLine: opts.line } : {}),
+                ...(opts?.scrollTop !== undefined ? { scrollTop: opts.scrollTop } : {}),
+              },
+              { skipHistory: true },
+            );
+            return;
+          }
+          if (parsed?.kind === "whereUsed") {
+            store.openInspector(
+              workspaceId,
+              {
+                viewKind: "whereUsed",
+                ...(parsed.objectType ? { objectType: parsed.objectType } : {}),
+                objectName: parsed.objectName,
+                ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+              },
+              { skipHistory: true },
+            );
+            return;
+          }
+          if (parsed?.kind === "unit") {
+            store.openInspector(
+              workspaceId,
+              {
+                viewKind: "unit",
+                objectType: parsed.objectType,
+                objectName: parsed.objectName,
+                ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+              },
+              { skipHistory: true },
+            );
             return;
           }
           if (parsed?.kind === "fm") {
-            store.openInspector(workspaceId, {
-              viewKind: "fm",
-              objectType: "FUNC",
-              objectName: parsed.functionName,
-              functionName: parsed.functionName,
-              ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
-              ...(opts?.line !== undefined ? { highlightLine: opts.line } : {}),
-              ...(opts?.scrollTop !== undefined ? { scrollTop: opts.scrollTop } : {}),
-            });
+            store.openInspector(
+              workspaceId,
+              {
+                viewKind: "fm",
+                objectType: "FUNC",
+                objectName: parsed.functionName,
+                functionName: parsed.functionName,
+                ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+                ...(opts?.line !== undefined ? { highlightLine: opts.line } : {}),
+                ...(opts?.scrollTop !== undefined ? { scrollTop: opts.scrollTop } : {}),
+              },
+              { skipHistory: true },
+            );
             return;
           }
           if (parsed?.kind === "table") {
-            store.openTable(workspaceId, {
-              tableName: parsed.tableName,
-              ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
-            });
+            store.openTable(
+              workspaceId,
+              {
+                tableName: parsed.tableName,
+                ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+              },
+              { skipHistory: true },
+            );
+            return;
+          }
+          if (parsed?.kind === "ddic") {
+            store.openDdicDefinition(
+              workspaceId,
+              { type: parsed.objectType, name: parsed.objectName },
+              {
+                ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+                skipHistory: true,
+              },
+            );
             return;
           }
           if (parsed?.kind === "history") {
@@ -514,14 +564,26 @@ export function SapRightPanel({
         openObjectDefinition: (target) => {
           const code = objectTypeCode(target.type);
           if (code === "CLAS" || code === "INTF") {
-            store.openInspector(workspaceId, {
-              viewKind: "class",
-              objectType: code,
-              objectName: target.name,
-              ...(target.method ? { initialMethod: target.method } : {}),
-              ...(target.line !== undefined ? { highlightLine: target.line } : {}),
-              ...(target.scrollTop !== undefined ? { scrollTop: target.scrollTop } : {}),
-            });
+            store.openInspector(
+              workspaceId,
+              {
+                viewKind: "class",
+                objectType: code,
+                objectName: target.name,
+                ...(target.method ? { initialMethod: target.method } : {}),
+                ...(target.line !== undefined ? { highlightLine: target.line } : {}),
+                ...(target.scrollTop !== undefined ? { scrollTop: target.scrollTop } : {}),
+              },
+              { skipHistory: true },
+            );
+            return;
+          }
+          if (SUPPORTED_DDIC_DEFINITION_TYPES.has(code)) {
+            store.openDdicDefinition(
+              workspaceId,
+              { type: code, name: target.name },
+              { skipHistory: true },
+            );
             return;
           }
           store.navigateRepository(workspaceId, {
@@ -624,7 +686,18 @@ export function SapRightPanel({
           viewKind: "class",
           objectType: code,
           objectName: target.name,
+          ...(target.profileId ? { profileId: target.profileId } : {}),
         });
+        return;
+      }
+      if (SUPPORTED_DDIC_DEFINITION_TYPES.has(code)) {
+        useSapStore
+          .getState()
+          .openDdicDefinition(
+            workspaceId,
+            { type: code, name: target.name },
+            target.profileId !== undefined ? { profileId: target.profileId } : undefined,
+          );
         return;
       }
       useSapStore.getState().navigateRepository(workspaceId, { inspectObject: target });
@@ -843,11 +916,11 @@ export function SapRightPanel({
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <div
           className={
-            surface === "worktree"
+            surface === "worktree" && !fallbackView
               ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
               : "hidden"
           }
-          hidden={surface !== "worktree"}
+          hidden={surface !== "worktree" || Boolean(fallbackView)}
         >
           {isInitialContextLoading ? (
             showPanelContextSkeleton ? (
@@ -866,13 +939,23 @@ export function SapRightPanel({
               }
               onlyChanged={slice?.worktreeOnlyChanged ?? false}
               refreshNonce={healthNonce}
-              visible={visible && surface === "worktree"}
+              visible={visible && surface === "worktree" && !fallbackView}
               workspace={workspace}
               workspaceId={workspaceId}
             />
           )}
         </div>
-        {surface === "diff" ? (
+        {fallbackView ? (
+          <SapViewSurfacePane
+            client={client}
+            nav={nav}
+            view={fallbackView}
+            viewKey={fallbackView.viewKey}
+            visible={visible}
+            workspace={workspace}
+            workspaceId={workspaceId}
+          />
+        ) : surface === "diff" ? (
           <SapDiffPane
             backLabel={backLabel ?? undefined}
             client={client}
@@ -924,17 +1007,6 @@ export function SapRightPanel({
             inspectObject={slice?.inspectObjectTarget}
             key={workspaceId}
             nav={nav}
-            visible={visible}
-            workspace={workspace}
-            workspaceId={workspaceId}
-          />
-        ) : null}
-        {fallbackView ? (
-          <SapViewSurfacePane
-            client={client}
-            nav={nav}
-            view={fallbackView}
-            viewKey={fallbackView.viewKey}
             visible={visible}
             workspace={workspace}
             workspaceId={workspaceId}

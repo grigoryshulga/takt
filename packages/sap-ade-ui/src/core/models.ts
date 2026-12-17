@@ -1,4 +1,19 @@
 // oxlint-disable effecttsgo/global-date -- SAP ADE UI shows wall-clock times in the browser renderer, outside the Effect runtime.
+import type {
+  SapDdicComponent,
+  SapDdicDataElementInfo,
+  SapDdicDefinition,
+  SapDdicDomainInfo,
+  SapDdicFieldLabel,
+  SapDdicFixedValue,
+  SapDdicKeyFieldInfo,
+  SapDdicKind,
+  SapDdicLinkTarget,
+  SapDdicTableTypeInfo,
+  SapObjectDetails,
+  SapObjectDetailsEntry,
+} from "./sapRpcTypes";
+
 export type BugReportingMode = "off" | "consent" | "auto";
 
 export interface BugReportingConfig {
@@ -3513,6 +3528,263 @@ export function normalizeTableDocument(
     ...raw,
     tableName: raw.tableName ?? raw.table ?? "",
     ...(viewId ? { viewId } : {}),
+  };
+}
+
+const VALID_DDIC_KINDS: ReadonlySet<string> = new Set<SapDdicKind>([
+  "TTYP",
+  "TABL",
+  "STRU",
+  "DTEL",
+  "DOMA",
+]);
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function cleanOptionalString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function cleanNonNegativeInt(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  const truncated = Math.trunc(value);
+  return truncated >= 0 ? truncated : undefined;
+}
+
+function normalizeDdicLinkTarget(raw: unknown): SapDdicLinkTarget | undefined {
+  if (!isRecord(raw)) return undefined;
+  const type = cleanOptionalString(raw.type)?.toUpperCase();
+  const name = cleanOptionalString(raw.name)?.toUpperCase();
+  if (!type || !name) return undefined;
+  return { type, name };
+}
+
+function normalizeDdicKeyField(raw: unknown): SapDdicKeyFieldInfo | null {
+  if (!isRecord(raw)) return null;
+  const fieldName = cleanOptionalString(raw.fieldName);
+  if (!fieldName) return null;
+  const dataElement = cleanOptionalString(raw.dataElement);
+  const dataType = cleanOptionalString(raw.dataType);
+  const length = cleanNonNegativeInt(raw.length);
+  const decimals = cleanNonNegativeInt(raw.decimals);
+  const description = cleanOptionalString(raw.description);
+  return {
+    fieldName,
+    ...(dataElement !== undefined ? { dataElement } : {}),
+    ...(dataType !== undefined ? { dataType } : {}),
+    ...(length !== undefined ? { length } : {}),
+    ...(decimals !== undefined ? { decimals } : {}),
+    ...(description !== undefined ? { description } : {}),
+  };
+}
+
+function normalizeDdicTableType(raw: unknown): SapDdicTableTypeInfo | undefined {
+  if (!isRecord(raw)) return undefined;
+  const accessMode = cleanOptionalString(raw.accessMode);
+  const rowType = cleanOptionalString(raw.rowType);
+  const rowKind = cleanOptionalString(raw.rowKind);
+  const rowTarget = normalizeDdicLinkTarget(raw.rowTarget);
+  const dataType = cleanOptionalString(raw.dataType);
+  const length = cleanNonNegativeInt(raw.length);
+  const decimals = cleanNonNegativeInt(raw.decimals);
+  const keyDef = cleanOptionalString(raw.keyDef);
+  const keyKind = cleanOptionalString(raw.keyKind);
+  const keyFields = Array.isArray(raw.keyFields)
+    ? raw.keyFields
+        .map(normalizeDdicKeyField)
+        .filter((item): item is SapDdicKeyFieldInfo => item !== null)
+    : [];
+  return {
+    ...(accessMode !== undefined ? { accessMode } : {}),
+    ...(rowType !== undefined ? { rowType } : {}),
+    ...(rowKind !== undefined ? { rowKind } : {}),
+    ...(rowTarget !== undefined ? { rowTarget } : {}),
+    ...(dataType !== undefined ? { dataType } : {}),
+    ...(length !== undefined ? { length } : {}),
+    ...(decimals !== undefined ? { decimals } : {}),
+    ...(keyDef !== undefined ? { keyDef } : {}),
+    ...(keyKind !== undefined ? { keyKind } : {}),
+    keyFields,
+  };
+}
+
+function normalizeDdicComponent(raw: unknown): SapDdicComponent | null {
+  if (!isRecord(raw)) return null;
+  const name = cleanOptionalString(raw.name);
+  if (!name) return null;
+  const kind = cleanOptionalString(raw.kind);
+  const dataElement = cleanOptionalString(raw.dataElement);
+  const typeTarget = normalizeDdicLinkTarget(raw.typeTarget);
+  const domainName = cleanOptionalString(raw.domainName);
+  const dataType = cleanOptionalString(raw.dataType);
+  const length = cleanNonNegativeInt(raw.length);
+  const decimals = cleanNonNegativeInt(raw.decimals);
+  const description = cleanOptionalString(raw.description);
+  return {
+    name,
+    isKey: raw.isKey === true,
+    isInclude: raw.isInclude === true,
+    ...(kind !== undefined ? { kind } : {}),
+    ...(dataElement !== undefined ? { dataElement } : {}),
+    ...(typeTarget !== undefined ? { typeTarget } : {}),
+    ...(domainName !== undefined ? { domainName } : {}),
+    ...(dataType !== undefined ? { dataType } : {}),
+    ...(length !== undefined ? { length } : {}),
+    ...(decimals !== undefined ? { decimals } : {}),
+    ...(description !== undefined ? { description } : {}),
+  };
+}
+
+function normalizeDdicFieldLabel(raw: unknown): SapDdicFieldLabel | null {
+  if (!isRecord(raw)) return null;
+  const kind = cleanOptionalString(raw.kind);
+  const text = cleanOptionalString(raw.text);
+  if (!kind || !text) return null;
+  const length = cleanNonNegativeInt(raw.length);
+  return {
+    kind,
+    ...(length !== undefined ? { length } : {}),
+    text,
+  };
+}
+
+function normalizeDdicDataElement(raw: unknown): SapDdicDataElementInfo | undefined {
+  if (!isRecord(raw)) return undefined;
+  const domainName = cleanOptionalString(raw.domainName);
+  const dataType = cleanOptionalString(raw.dataType);
+  const length = cleanNonNegativeInt(raw.length);
+  const decimals = cleanNonNegativeInt(raw.decimals);
+  const outputLength = cleanNonNegativeInt(raw.outputLength);
+  const searchHelp = cleanOptionalString(raw.searchHelp);
+  const memoryId = cleanOptionalString(raw.memoryId);
+  const refKind = cleanOptionalString(raw.refKind);
+  const labels = Array.isArray(raw.labels)
+    ? raw.labels
+        .map(normalizeDdicFieldLabel)
+        .filter((item): item is SapDdicFieldLabel => item !== null)
+    : [];
+  return {
+    ...(domainName !== undefined ? { domainName } : {}),
+    ...(dataType !== undefined ? { dataType } : {}),
+    ...(length !== undefined ? { length } : {}),
+    ...(decimals !== undefined ? { decimals } : {}),
+    ...(outputLength !== undefined ? { outputLength } : {}),
+    ...(searchHelp !== undefined ? { searchHelp } : {}),
+    ...(memoryId !== undefined ? { memoryId } : {}),
+    ...(refKind !== undefined ? { refKind } : {}),
+    labels,
+  };
+}
+
+function normalizeDdicFixedValue(raw: unknown): SapDdicFixedValue | null {
+  if (!isRecord(raw)) return null;
+  const low = typeof raw.low === "string" ? raw.low.trim() : "";
+  const high = cleanOptionalString(raw.high);
+  const description = cleanOptionalString(raw.description);
+  if (!low && !high && !description) return null;
+  return {
+    low,
+    ...(high !== undefined ? { high } : {}),
+    ...(description !== undefined ? { description } : {}),
+  };
+}
+
+function normalizeDdicDomain(raw: unknown): SapDdicDomainInfo | undefined {
+  if (!isRecord(raw)) return undefined;
+  const dataType = cleanOptionalString(raw.dataType);
+  const length = cleanNonNegativeInt(raw.length);
+  const decimals = cleanNonNegativeInt(raw.decimals);
+  const outputLength = cleanNonNegativeInt(raw.outputLength);
+  const conversionExit = cleanOptionalString(raw.conversionExit);
+  const valueTable = cleanOptionalString(raw.valueTable);
+  const fixedValues = Array.isArray(raw.fixedValues)
+    ? raw.fixedValues
+        .map(normalizeDdicFixedValue)
+        .filter((item): item is SapDdicFixedValue => item !== null)
+    : [];
+  return {
+    ...(dataType !== undefined ? { dataType } : {}),
+    ...(length !== undefined ? { length } : {}),
+    ...(decimals !== undefined ? { decimals } : {}),
+    ...(outputLength !== undefined ? { outputLength } : {}),
+    lowercase: raw.lowercase === true,
+    signFlag: raw.signFlag === true,
+    ...(conversionExit !== undefined ? { conversionExit } : {}),
+    ...(valueTable !== undefined ? { valueTable } : {}),
+    fixedValues,
+  };
+}
+
+export function normalizeDdicDefinition(raw: unknown): SapDdicDefinition | undefined {
+  if (!isRecord(raw)) return undefined;
+  const rawKind = cleanOptionalString(raw.kind)?.toUpperCase();
+  if (!rawKind || !VALID_DDIC_KINDS.has(rawKind)) return undefined;
+  const kind = rawKind as SapDdicKind;
+  const active = typeof raw.active === "boolean" ? raw.active : undefined;
+  const tabClass = cleanOptionalString(raw.tabClass);
+  const deliveryClass = cleanOptionalString(raw.deliveryClass);
+  const enhancementCategory = cleanOptionalString(raw.enhancementCategory);
+  const tableType = normalizeDdicTableType(raw.tableType);
+  const components = Array.isArray(raw.components)
+    ? raw.components
+        .map(normalizeDdicComponent)
+        .filter((item): item is SapDdicComponent => item !== null)
+    : undefined;
+  const dataElement = normalizeDdicDataElement(raw.dataElement);
+  const domain = normalizeDdicDomain(raw.domain);
+  return {
+    kind,
+    ...(active !== undefined ? { active } : {}),
+    ...(tabClass !== undefined ? { tabClass } : {}),
+    ...(deliveryClass !== undefined ? { deliveryClass } : {}),
+    ...(enhancementCategory !== undefined ? { enhancementCategory } : {}),
+    ...(tableType !== undefined ? { tableType } : {}),
+    ...(components !== undefined ? { components } : {}),
+    ...(dataElement !== undefined ? { dataElement } : {}),
+    ...(domain !== undefined ? { domain } : {}),
+  };
+}
+
+export function normalizeSapObjectDetails(raw: SapObjectDetails): SapObjectDetails {
+  const attributes = Array.isArray(raw.attributes)
+    ? raw.attributes.map((item) => ({
+        label: typeof item.label === "string" ? item.label.trim() : "",
+        value: typeof item.value === "string" ? item.value.trim() : "",
+      }))
+    : [];
+  const sections = Array.isArray(raw.sections)
+    ? raw.sections.map((section) => {
+        const entries = Array.isArray(section.entries)
+          ? section.entries.map((entry: SapObjectDetailsEntry) => ({
+              name: typeof entry.name === "string" ? entry.name.trim() : "",
+              detail: typeof entry.detail === "string" ? entry.detail.trim() : "",
+              description: typeof entry.description === "string" ? entry.description.trim() : "",
+            }))
+          : [];
+        return {
+          title: typeof section.title === "string" ? section.title.trim() : "",
+          entries,
+          total: cleanNonNegativeInt(section.total) ?? entries.length,
+        };
+      })
+    : [];
+  const ddic = normalizeDdicDefinition(raw.ddic);
+  const packageName = cleanOptionalString(raw.packageName);
+  const description = cleanOptionalString(raw.description);
+  const language = cleanOptionalString(raw.language);
+  return {
+    type: typeof raw.type === "string" ? raw.type.trim() : "",
+    name: typeof raw.name === "string" ? raw.name.trim() : "",
+    ...(packageName !== undefined ? { packageName } : {}),
+    ...(description !== undefined ? { description } : {}),
+    ...(language !== undefined ? { language } : {}),
+    attributes,
+    sections,
+    ...(ddic !== undefined ? { ddic } : {}),
   };
 }
 

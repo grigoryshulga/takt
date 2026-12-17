@@ -1263,6 +1263,97 @@ export interface SapObjectDetailsSection {
   readonly total: number;
 }
 
+export type SapDdicKind = "TTYP" | "TABL" | "STRU" | "DTEL" | "DOMA";
+
+export interface SapDdicLinkTarget {
+  readonly type: string;
+  readonly name: string;
+}
+
+export interface SapDdicKeyFieldInfo {
+  readonly fieldName: string;
+  readonly dataElement?: string | undefined;
+  readonly dataType?: string | undefined;
+  readonly length?: number | undefined;
+  readonly decimals?: number | undefined;
+  readonly description?: string | undefined;
+}
+
+export interface SapDdicTableTypeInfo {
+  readonly accessMode?: string | undefined;
+  readonly rowType?: string | undefined;
+  readonly rowKind?: string | undefined;
+  readonly rowTarget?: SapDdicLinkTarget | undefined;
+  readonly dataType?: string | undefined;
+  readonly length?: number | undefined;
+  readonly decimals?: number | undefined;
+  readonly keyDef?: string | undefined;
+  readonly keyKind?: string | undefined;
+  readonly keyFields: readonly SapDdicKeyFieldInfo[];
+}
+
+export interface SapDdicComponent {
+  readonly name: string;
+  readonly isKey: boolean;
+  readonly isInclude: boolean;
+  readonly kind?: string | undefined;
+  readonly dataElement?: string | undefined;
+  readonly typeTarget?: SapDdicLinkTarget | undefined;
+  readonly domainName?: string | undefined;
+  readonly dataType?: string | undefined;
+  readonly length?: number | undefined;
+  readonly decimals?: number | undefined;
+  readonly description?: string | undefined;
+}
+
+export interface SapDdicFieldLabel {
+  readonly kind: string;
+  readonly length?: number | undefined;
+  readonly text: string;
+}
+
+export interface SapDdicDataElementInfo {
+  readonly domainName?: string | undefined;
+  readonly dataType?: string | undefined;
+  readonly length?: number | undefined;
+  readonly decimals?: number | undefined;
+  readonly outputLength?: number | undefined;
+  readonly searchHelp?: string | undefined;
+  readonly memoryId?: string | undefined;
+  readonly refKind?: string | undefined;
+  readonly labels: readonly SapDdicFieldLabel[];
+}
+
+export interface SapDdicFixedValue {
+  readonly low: string;
+  readonly high?: string | undefined;
+  readonly description?: string | undefined;
+}
+
+export interface SapDdicDomainInfo {
+  readonly dataType?: string | undefined;
+  readonly length?: number | undefined;
+  readonly decimals?: number | undefined;
+  readonly outputLength?: number | undefined;
+  readonly lowercase: boolean;
+  readonly signFlag: boolean;
+  readonly conversionExit?: string | undefined;
+  readonly valueTable?: string | undefined;
+  readonly fixedValues: readonly SapDdicFixedValue[];
+}
+
+export interface SapDdicDefinition {
+  readonly kind: SapDdicKind;
+  readonly active?: boolean | undefined;
+  readonly tabClass?: string | undefined;
+  readonly deliveryClass?: string | undefined;
+  readonly enhancementCategory?: string | undefined;
+  readonly tableType?: SapDdicTableTypeInfo | undefined;
+  readonly components?: readonly SapDdicComponent[] | undefined;
+  readonly dataElement?: SapDdicDataElementInfo | undefined;
+  readonly domain?: SapDdicDomainInfo | undefined;
+}
+
 export interface SapObjectDetails {
   readonly type: string;
   readonly name: string;
@@ -1271,6 +1362,7 @@ export interface SapObjectDetails {
   readonly language?: string | undefined;
   readonly attributes: readonly SapObjectDetailsAttribute[];
   readonly sections: readonly SapObjectDetailsSection[];
+  readonly ddic?: SapDdicDefinition | undefined;
 }
 
 export interface SapHistoryListRequest {
