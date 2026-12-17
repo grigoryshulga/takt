@@ -3,7 +3,7 @@ import {
   ArrowUpRightIcon,
   CheckIcon,
   ChevronDownIcon,
-  ChevronUpIcon,
+  ChevronRightIcon,
   GitBranchIcon,
   SendIcon,
   TriangleAlertIcon,
@@ -14,7 +14,7 @@ import type { SapCollisionThreadTarget } from "../core/laneContracts";
 import { objectTypeCode, type Collision } from "../core/models";
 import type { SapLandscapeEnv } from "../core/sapAgentBridge";
 import { SapBadge } from "../core/ui/SapBadge";
-import { SapButton } from "../core/ui/SapButton";
+import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { sapObjectToneClass } from "../core/ui/SapObjectIcon";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { cn } from "../core/ui/cn";
@@ -53,9 +53,10 @@ function collisionSignature(collision: Collision): string {
   return [
     collision.objectKey ?? `${collision.objectType}:${collision.objectName}`,
     collision.ownerWorkspaceId ?? collision.siblingWorkspaceId ?? "",
+    collision.ownerBatchId ?? "",
     collision.ownerThreadId ?? "",
-    collision.ownerBatchId ?? collision.ownerBranch ?? "",
-    collision.ownerName ?? collision.siblingName ?? "",
+    collision.ownerBranch ?? "",
+    (collision.methods ?? []).filter(Boolean).join(","),
   ].join("|");
 }
 
@@ -66,6 +67,9 @@ export function CollisionRadarBanner({
   onOpenThread,
   onWarnAgent,
 }: CollisionRadarBannerProps) {
+  const errorCollisions = collisions.filter((collision) => collision.severity === "error");
+  const warningCollisions = collisions.filter((collision) => collision.severity !== "error");
+  const errorSignature = errorCollisions.map(collisionSignature).sort().join(";;");
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const [dismissedErrorSignature, setDismissedErrorSignature] = useState<string | null>(null);
@@ -79,11 +83,14 @@ export function CollisionRadarBanner({
     };
   }, []);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forget prior dismiss/collapse state when the collision set changes
+  useEffect(() => {
+    setDismissedErrorSignature(null);
+    setCollapsedErrorSignature(null);
+  }, [errorSignature]);
+
   if (collisions.length === 0) return null;
 
-  const errorCollisions = collisions.filter((collision) => collision.severity === "error");
-  const warningCollisions = collisions.filter((collision) => collision.severity !== "error");
-  const errorSignature = errorCollisions.map(collisionSignature).join(";;");
   const errorDismissed = errorCollisions.length > 0 && dismissedErrorSignature === errorSignature;
   const errorCollapsed = errorCollisions.length > 0 && collapsedErrorSignature === errorSignature;
 
@@ -113,10 +120,10 @@ export function CollisionRadarBanner({
           data-slot="sap-collision-radar-error"
           role="alert"
         >
-          <div className="flex min-w-0 items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
               <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-destructive" />
-              <span className="min-w-0 truncate font-medium text-destructive text-xs leading-snug">
+              <span className="min-w-0 flex-1 font-medium text-destructive text-xs leading-snug">
                 Объект занят подготовленной публикацией
               </span>
               {errorCollisions.length > 1 ? (
@@ -125,7 +132,7 @@ export function CollisionRadarBanner({
                 </SapBadge>
               ) : null}
             </div>
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="ml-auto flex shrink-0 items-center gap-1">
               <span
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-destructive/35 bg-[color-mix(in_srgb,var(--destructive)_8%,var(--card))] px-2 py-0.5 font-medium text-2xs text-destructive leading-none"
                 data-slot="sap-collision-agent-notified"
@@ -133,47 +140,33 @@ export function CollisionRadarBanner({
                 <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-destructive" />
                 <span>Агент уведомлён</span>
               </span>
-              <SapTooltip
-                label={errorCollapsed ? "Развернуть уведомление" : "Свернуть уведомление"}
-              >
-                <SapButton
-                  aria-expanded={!errorCollapsed}
-                  aria-label={errorCollapsed ? "Развернуть уведомление" : "Свернуть уведомление"}
-                  className="size-6 px-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                  data-slot="sap-collision-toggle"
-                  onClick={() =>
-                    setCollapsedErrorSignature((current) =>
-                      current === errorSignature ? null : errorSignature,
-                    )
-                  }
-                  size="icon-micro"
-                  title={errorCollapsed ? "Развернуть уведомление" : "Свернуть уведомление"}
-                  variant="ghost"
-                >
-                  {errorCollapsed ? (
-                    <ChevronDownIcon aria-hidden className="size-3.5" />
-                  ) : (
-                    <ChevronUpIcon aria-hidden className="size-3.5" />
-                  )}
-                </SapButton>
-              </SapTooltip>
-              <SapTooltip label="Закрыть уведомление">
-                <SapButton
-                  aria-label="Закрыть уведомление"
-                  className="size-6 px-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                  data-slot="sap-collision-dismiss"
-                  onClick={() => setDismissedErrorSignature(errorSignature)}
-                  size="icon-micro"
-                  title="Закрыть уведомление"
-                  variant="ghost"
-                >
-                  <XIcon aria-hidden className="size-3.5" />
-                </SapButton>
-              </SapTooltip>
+              <SapIconButton
+                aria-controls="sap-collision-radar-error-body"
+                aria-expanded={!errorCollapsed}
+                className="text-destructive/80 hover:bg-destructive/10 hover:text-destructive"
+                data-slot="sap-collision-toggle"
+                icon={errorCollapsed ? ChevronRightIcon : ChevronDownIcon}
+                label={errorCollapsed ? "Развернуть" : "Свернуть"}
+                onClick={() => setCollapsedErrorSignature(errorCollapsed ? null : errorSignature)}
+                size="icon-xs"
+                variant="ghost"
+              />
+              <SapIconButton
+                className="text-destructive/80 hover:bg-destructive/10 hover:text-destructive"
+                data-slot="sap-collision-dismiss"
+                icon={XIcon}
+                label="Закрыть уведомление"
+                onClick={() => setDismissedErrorSignature(errorSignature)}
+                size="icon-xs"
+                variant="ghost"
+              />
             </div>
           </div>
           {errorCollapsed ? null : (
-            <ul className="flex min-w-0 flex-col divide-y divide-destructive/15">
+            <ul
+              className="flex min-w-0 flex-col divide-y divide-destructive/15"
+              id="sap-collision-radar-error-body"
+            >
               {errorCollisions.map((collision) => {
                 const key = `${collision.objectKey ?? `${collision.objectType}:${collision.objectName}`}:${collision.ownerWorkspaceId ?? collision.siblingWorkspaceId}:${collision.ownerBatchId ?? ""}`;
                 const typeCode = objectTypeCode(collision.objectType);
