@@ -125,6 +125,6 @@ glab mr create --target-branch sap-ade/main --remove-source-branch --fill
 
 ## 7. Синхронизация зависимостей и зеркала
 
-- **Обновление `@sap-ade/core` + Go-sidecar:** в отдельной ветке `sync/core-<ver>` запустить `node scripts/sap-ade/sync-core.mjs --source ../sap-ade-core` и проверить `--check`, затем оформить MR.
+- **Обновление `@sap-ade/core` + Go-sidecar:** в отдельной ветке `sync/core-<ver>` запустить `node scripts/sap-ade/sync-core.mjs --source ../takt-core` и проверить `--check`, затем оформить MR.
 - **Обновление upstream T3 Code:** в отдельной ветке `sync/upstream-v0.1.X` запустить `node scripts/sap-ade/sync-upstream.mjs --tag v0.1.X`, обновить `SAP_ADE_BASE_TAG` в `.gitlab-ci.yml` и оформить MR.
 - **Приватное GitHub-зеркало (`github`):** используется только для multi-OS CI (Windows/macOS); синхронизируется автоматически на шаге `release.mjs tag` (или вручную `git push github sap-ade/main`).
