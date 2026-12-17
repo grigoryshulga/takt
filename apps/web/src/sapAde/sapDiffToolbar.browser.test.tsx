@@ -1,9 +1,16 @@
-import { SapDiffToolbar, type SapLandscapeEnvironmentsMap } from "@sap-ade/ui";
+import {
+  SapDiffToolbar,
+  SapRightPanel,
+  useSapStore,
+  type DiffSnapshotPayload,
+  type SapConnectionConfig,
+  type SapLandscapeEnvironmentsMap,
+} from "@sap-ade/ui";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../test/render";
+import { render, stubGlobal } from "../../test/render";
 import { TooltipProvider } from "../components/ui/tooltip";
 
 const compareEnvironments: SapLandscapeEnvironmentsMap = {
@@ -78,7 +85,8 @@ function assertHorizontalRowNonOverlapping(
   }
 }
 
-const WIDTH_CLASS_BY_PX: Readonly<Record<420 | 480 | 540 | 560 | 600 | 640, string>> = {
+const WIDTH_CLASS_BY_PX: Readonly<Record<360 | 420 | 480 | 540 | 560 | 600 | 640, string>> = {
+  360: "w-[360px]",
   420: "w-[420px]",
   480: "w-[480px]",
   540: "w-[540px]",
@@ -89,21 +97,28 @@ const WIDTH_CLASS_BY_PX: Readonly<Record<420 | 480 | 540 | 560 | 600 | 640, stri
 
 describe("SapDiffToolbar narrow-width Chromium geometry", () => {
   it.each([
-    { width: 420 as const, withNavHistory: false },
-    { width: 420 as const, withNavHistory: true },
-    { width: 480 as const, withNavHistory: false },
-    { width: 480 as const, withNavHistory: true },
-    { width: 540 as const, withNavHistory: true },
-    { width: 560 as const, withNavHistory: false },
-    { width: 560 as const, withNavHistory: true },
-    { width: 600 as const, withNavHistory: true },
-    { width: 640 as const, withNavHistory: false },
-    { width: 640 as const, withNavHistory: true },
+    { width: 360 as const, mode: "history" as const },
+    { width: 360 as const, mode: "empty-history" as const },
+    { width: 360 as const, mode: "standalone" as const },
+    { width: 420 as const, mode: "history" as const },
+    { width: 420 as const, mode: "empty-history" as const },
+    { width: 420 as const, mode: "standalone" as const },
+    { width: 480 as const, mode: "history" as const },
+    { width: 480 as const, mode: "standalone" as const },
+    { width: 540 as const, mode: "history" as const },
+    { width: 560 as const, mode: "history" as const },
+    { width: 560 as const, mode: "standalone" as const },
+    { width: 600 as const, mode: "history" as const },
+    { width: 640 as const, mode: "history" as const },
+    { width: 640 as const, mode: "standalone" as const },
   ])(
-    "maintains zero overlap and accessible controls at $width px (withNavHistory=$withNavHistory)",
-    async ({ width, withNavHistory }) => {
+    "maintains zero overlap and mutually exclusive nav controls at $width px (mode=$mode)",
+    async ({ width, mode }) => {
       const onBack = vi.fn();
+      const onNavigateBack = vi.fn();
+      const onNavigateForward = vi.fn();
       const noop = () => {};
+      const hasHistory = mode === "history" || mode === "empty-history";
 
       await using screen = await render(
         <TooltipProvider>
@@ -111,11 +126,11 @@ describe("SapDiffToolbar narrow-width Chromium geometry", () => {
             <SapDiffToolbar
               activeHunk={0}
               activeMatch={0}
-              backHistoryLabel="ZCL_PREVIOUS_OBJECT"
+              backHistoryLabel="Сводка"
               backLabel="Ожидающие"
               busy={false}
               canExpandContext
-              canNavigateBack={withNavHistory}
+              canNavigateBack={mode === "history"}
               canNavigateForward={false}
               canOpenSource
               canRefresh
@@ -137,8 +152,8 @@ describe("SapDiffToolbar narrow-width Chromium geometry", () => {
               onFindOpenChange={noop}
               onLayoutChange={noop}
               onLineNumbersChange={noop}
-              onNavigateBack={withNavHistory ? noop : undefined}
-              onNavigateForward={withNavHistory ? noop : undefined}
+              onNavigateBack={hasHistory ? onNavigateBack : undefined}
+              onNavigateForward={hasHistory ? onNavigateForward : undefined}
               onNextHunk={noop}
               onOpenSource={noop}
               onPreviousHunk={noop}
@@ -165,6 +180,12 @@ describe("SapDiffToolbar narrow-width Chromium geometry", () => {
       const secondary = screen.container.querySelector<HTMLElement>(
         '[data-slot="sap-diff-toolbar-secondary"]',
       );
+      const historyControls = screen.container.querySelector<HTMLElement>(
+        '[data-slot="sap-nav-history-controls"]',
+      );
+      const historyBackButton = screen.container.querySelector<HTMLButtonElement>(
+        '[data-slot="sap-nav-history-back"]',
+      );
       const backButton = screen.container.querySelector<HTMLButtonElement>(
         '[data-slot="sap-diff-toolbar-back"]',
       );
@@ -175,7 +196,6 @@ describe("SapDiffToolbar narrow-width Chromium geometry", () => {
       expect(subheader).not.toBeNull();
       expect(identity).not.toBeNull();
       expect(secondary).not.toBeNull();
-      expect(backButton).not.toBeNull();
       expect(overflowTrigger).not.toBeNull();
 
       const toolbarRect = subheader!.getBoundingClientRect();
@@ -211,12 +231,26 @@ describe("SapDiffToolbar narrow-width Chromium geometry", () => {
         `tools@${width}`,
       );
 
-      expect(backButton!.textContent?.trim()).toBe("");
-      expect(backButton!.getAttribute("aria-label")).toBe("Ожидающие");
-      expect(isElementVisible(backButton!)).toBe(true);
-
-      await userEvent.click(backButton!);
-      expect(onBack).toHaveBeenCalledTimes(1);
+      if (mode === "history") {
+        expect(historyControls).not.toBeNull();
+        expect(historyBackButton).not.toBeNull();
+        expect(backButton).toBeNull();
+        expect(isElementVisible(historyBackButton!)).toBe(true);
+        await userEvent.click(historyBackButton!);
+        expect(onNavigateBack).toHaveBeenCalledTimes(1);
+        expect(onBack).not.toHaveBeenCalled();
+      } else if (mode === "empty-history") {
+        expect(historyControls).toBeNull();
+        expect(backButton).toBeNull();
+      } else {
+        expect(historyControls).toBeNull();
+        expect(backButton).not.toBeNull();
+        expect(backButton!.textContent?.trim()).toBe("");
+        expect(backButton!.getAttribute("aria-label")).toBe("Назад: Ожидающие");
+        expect(isElementVisible(backButton!)).toBe(true);
+        await userEvent.click(backButton!);
+        expect(onBack).toHaveBeenCalledTimes(1);
+      }
 
       await userEvent.click(overflowTrigger!);
       const menu = page.getByRole("menu");
@@ -227,7 +261,7 @@ describe("SapDiffToolbar narrow-width Chromium geometry", () => {
     },
   );
 
-  it("shows tooltips for icon-only back button and truncated transport badge on hover", async () => {
+  it("shows tooltips for standalone back button and truncated transport badge on hover", async () => {
     await using screen = await render(
       <TooltipProvider>
         <div className="w-[480px] bg-background text-foreground">
@@ -282,7 +316,7 @@ describe("SapDiffToolbar narrow-width Chromium geometry", () => {
     await vi.waitFor(() => {
       const tooltip = document.querySelector<HTMLElement>('[data-slot="sap-tooltip"][data-open]');
       expect(tooltip).not.toBeNull();
-      expect(tooltip?.textContent).toBe("Ожидающие");
+      expect(tooltip?.textContent).toBe("Назад: Ожидающие");
     });
 
     const transportPill = screen.container.querySelector<HTMLElement>(
@@ -297,4 +331,297 @@ describe("SapDiffToolbar narrow-width Chromium geometry", () => {
       expect(tooltips.some((tip) => tip.textContent === "S4DK900142")).toBe(true);
     });
   });
+
+  it("navigates Summary -> Diff -> Back (Summary) -> Alt+ArrowRight (Diff) and handles Escape in SapRightPanel", async () => {
+    const workspaceId = "ws-issue80-diff-nav";
+    useSapStore.getState().disposeWorkspace(workspaceId);
+
+    class SilentWebSocket {
+      onopen: ((event: Event) => void) | null = null;
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      onclose: ((event: CloseEvent) => void) | null = null;
+      onerror: ((event: Event) => void) | null = null;
+      close() {}
+    }
+
+    using _ws = stubGlobal("WebSocket", SilentWebSocket as unknown as typeof WebSocket);
+    using _fetch = stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url =
+        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const prefix = "http://sap-issue80.test/api/sap-ade/rpc/";
+      const method = url.startsWith(prefix)
+        ? decodeURIComponent(url.slice(prefix.length).split("?")[0] ?? "")
+        : "";
+      let data: unknown = {};
+      if (method === "sap.context") {
+        data = {
+          workspace: {
+            workspaceId,
+            profile: { id: "dev", label: "DEV", system: "S4D", client: "100" },
+            transports: ["DEVK900123"],
+          },
+          attachable: null,
+          canOperate: true,
+        };
+      } else if (method === "sap.bridge.status") {
+        data = { modules: [] };
+      } else if (method === "sap.pr.list") {
+        data = { prs: [] };
+      } else if (method === "sap.local.list") {
+        data = {
+          files: [],
+          offset: 0,
+          pageSize: 50,
+          total: 0,
+          hasUncommitted: false,
+          uncommittedCount: 0,
+          enabled: true,
+          attempts: {},
+          classes: {},
+          sourceAttempts: {},
+          sources: {},
+        };
+      } else if (method === "sap.workspacePackages") {
+        data = {
+          total: 0,
+          incomplete: false,
+          hierarchyIncomplete: false,
+          pageSize: 50,
+          groupOffset: 0,
+          groupTotal: 0,
+          groups: [],
+          contents: null,
+          version: 1,
+          generation: 1,
+          failures: [],
+          stale: [],
+          summaries: [],
+        };
+      } else if (method === "sap.local.objectChanges") {
+        data = { objects: {}, uncommittedCount: 0 };
+      } else if (method === "sap.collisions") {
+        data = { collisions: [], scannedWorktrees: 1 };
+      } else if (method === "sap.operations.list" || method === "sap.operations.recovery.list") {
+        data = [];
+      }
+      return new Response(JSON.stringify({ ok: true, data }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+
+    const connection: SapConnectionConfig = {
+      httpBaseUrl: "http://sap-issue80.test",
+      environmentId: "env-issue80",
+    };
+
+    const patch = [
+      "diff --git a/zcl_order.clas.abap b/zcl_order.clas.abap",
+      "--- a/zcl_order.clas.abap",
+      "+++ b/zcl_order.clas.abap",
+      "@@ -1,2 +1,2 @@",
+      "-DATA lv_x TYPE i VALUE 1.",
+      "+DATA lv_x TYPE i VALUE 2.",
+      " RETURN.",
+      "",
+    ].join("\n");
+    const header = {
+      version: 1 as const,
+      title: "CLAS ZCL_ORDER",
+      target: { type: "CLAS", name: "ZCL_ORDER" },
+      files: [
+        {
+          path: "zcl_order.clas.abap",
+          object: { type: "CLAS", name: "ZCL_ORDER" },
+          added: 1,
+          deleted: 1,
+          status: "modified" as const,
+        },
+      ],
+      warnings: [],
+      workspaceId,
+    };
+    const diffPayload: DiffSnapshotPayload = {
+      ...header,
+      rawText: `${JSON.stringify(header, null, 2)}\n\n${patch}`,
+      contentDigest: "issue80-digest-1",
+    };
+
+    await using screen = await render(
+      <TooltipProvider>
+        <div className="h-[520px] w-[420px] bg-background text-foreground">
+          <SapRightPanel connection={connection} visible workspaceId={workspaceId} />
+        </div>
+      </TooltipProvider>,
+    );
+
+    try {
+      await vi.waitFor(() => {
+        expect(useSapStore.getState().byWorkspaceId[workspaceId]?.workspace).not.toBeNull();
+      });
+
+      // 1. Navigate to Сводка with filter, then open Diff.
+      useSapStore
+        .getState()
+        .navigateWorktreeTab(workspaceId, "summary", "ZCL_ORDER", { onlyChanged: true });
+      useSapStore.getState().openDiff(workspaceId, diffPayload);
+
+      await vi.waitFor(() => {
+        const toolbar = screen.container.querySelector('[data-slot="sap-diff-toolbar"]');
+        expect(toolbar).not.toBeNull();
+      });
+
+      // Only [ ← | → ] is rendered; no duplicate sap-diff-toolbar-back.
+      expect(screen.container.querySelector('[data-slot="sap-diff-toolbar-back"]')).toBeNull();
+      const backBtn = screen.container.querySelector<HTMLButtonElement>(
+        '[data-slot="sap-nav-history-back"]',
+      );
+      const forwardBtn = screen.container.querySelector<HTMLButtonElement>(
+        '[data-slot="sap-nav-history-forward"]',
+      );
+      expect(backBtn).not.toBeNull();
+      expect(backBtn!.disabled).toBe(false);
+      expect(backBtn!.getAttribute("aria-label")).toBe("Назад: Сводка (Alt+←)");
+      expect(forwardBtn?.disabled).toBe(true);
+
+      // 2. Click ← → returns to Сводка with filter restored and Forward active.
+      await userEvent.click(backBtn!);
+      await vi.waitFor(() => {
+        const slice = useSapStore.getState().byWorkspaceId[workspaceId];
+        expect(slice?.activeSurface).toBe("worktree");
+        expect(slice?.worktreeTab).toBe("summary");
+        expect(slice?.worktreeObjectFilter).toBe("ZCL_ORDER");
+        expect(slice?.worktreeOnlyChanged).toBe(true);
+      });
+
+      // 3. Alt+ArrowRight → returns to Diff.
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", altKey: true, bubbles: true }),
+      );
+      await vi.waitFor(() => {
+        expect(useSapStore.getState().byWorkspaceId[workspaceId]?.activeSurface).toBe("diff");
+        expect(screen.container.querySelector('[data-slot="sap-diff-toolbar"]')).not.toBeNull();
+      });
+
+      // 4. Open find bar via overflow menu, press Escape → closes find bar, stays in Diff.
+      const overflowTrigger = screen.container.querySelector<HTMLButtonElement>(
+        '[data-slot="sap-diff-toolbar-overflow-trigger"]',
+      )!;
+      await userEvent.click(overflowTrigger);
+      await userEvent.click(page.getByRole("menuitem", { name: /Найти в сравнении/u }));
+      const findInput = await vi.waitFor(() => {
+        const el = screen.container.querySelector<HTMLInputElement>("#sap-diff-find");
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      findInput.focus();
+      await userEvent.keyboard("{Escape}");
+      await vi.waitFor(() => {
+        expect(screen.container.querySelector("#sap-diff-find")).toBeNull();
+        expect(useSapStore.getState().byWorkspaceId[workspaceId]?.activeSurface).toBe("diff");
+      });
+
+      // 5. Press Escape on Diff workspace with find closed → moves navigationHistory back to Сводка, enabling Forward.
+      const diffFocusRoot = screen.container.querySelector<HTMLElement>(
+        '[data-slot="sap-diff-toolbar"]',
+      )?.parentElement;
+      expect(diffFocusRoot).not.toBeNull();
+      diffFocusRoot!.focus();
+      await userEvent.keyboard("{Escape}");
+      await vi.waitFor(() => {
+        const slice = useSapStore.getState().byWorkspaceId[workspaceId];
+        expect(slice?.activeSurface).toBe("worktree");
+        expect(slice?.worktreeTab).toBe("summary");
+        expect(slice?.navigationHistory.index).toBe(0);
+      });
+    } finally {
+      useSapStore.getState().disposeWorkspace(workspaceId);
+    }
+  });
+
+  it.each([
+    { theme: "light" as const, width: 360 as const },
+    { theme: "dark" as const, width: 360 as const },
+    { theme: "light" as const, width: 420 as const },
+    { theme: "dark" as const, width: 420 as const },
+  ])(
+    "renders cleanly in $theme theme at $width px with single history control",
+    async ({ theme, width }) => {
+      document.documentElement.classList.toggle("dark", theme === "dark");
+      try {
+        const noop = () => {};
+        await using screen = await render(
+          <TooltipProvider>
+            <div className={`${WIDTH_CLASS_BY_PX[width]} bg-background p-2 text-foreground`}>
+              <SapDiffToolbar
+                activeHunk={0}
+                backHistoryLabel="Сводка"
+                backLabel="Ожидающие"
+                busy={false}
+                canExpandContext
+                canNavigateBack
+                canNavigateForward={false}
+                canOpenSource
+                canRefresh
+                canToggleSidebar
+                compareBase="GIT"
+                compareEnvironments={compareEnvironments}
+                environmentTone="dev"
+                expandContext={false}
+                fileCount={3}
+                findOpen={false}
+                hunkCount={4}
+                layout="unified"
+                lineNumbers
+                matchCount={0}
+                onBack={noop}
+                onCompareBaseChange={noop}
+                onExpandContextChange={noop}
+                onExportPatch={noop}
+                onFindOpenChange={noop}
+                onLayoutChange={noop}
+                onLineNumbersChange={noop}
+                onNavigateBack={noop}
+                onNavigateForward={noop}
+                onNextHunk={noop}
+                onOpenSource={noop}
+                onPreviousHunk={noop}
+                onQueryChange={noop}
+                onRefresh={noop}
+                onSidebarOpenChange={noop}
+                onWrapChange={noop}
+                query=""
+                sidebarOpen={false}
+                title="CLAS ZCL_ORDER_PROCESSOR"
+                totalAdded={12}
+                totalDeleted={4}
+                transport="DEVK900123"
+                wrap={false}
+              />
+            </div>
+          </TooltipProvider>,
+        );
+
+        const subheader = screen.container.querySelector<HTMLElement>("[data-surface-subheader]")!;
+        const identity = screen.container.querySelector<HTMLElement>(
+          '[data-slot="sap-diff-toolbar-identity"]',
+        )!;
+        const secondary = screen.container.querySelector<HTMLElement>(
+          '[data-slot="sap-diff-toolbar-secondary"]',
+        )!;
+        expect(
+          screen.container.querySelector('[data-slot="sap-nav-history-controls"]'),
+        ).not.toBeNull();
+        expect(screen.container.querySelector('[data-slot="sap-diff-toolbar-back"]')).toBeNull();
+        expect(identity.getBoundingClientRect().right).toBeLessThanOrEqual(
+          secondary.getBoundingClientRect().left + 0.5,
+        );
+        expect(secondary.getBoundingClientRect().right).toBeLessThanOrEqual(
+          subheader.getBoundingClientRect().right + 0.5,
+        );
+      } finally {
+        document.documentElement.classList.remove("dark");
+      }
+    },
+  );
 });

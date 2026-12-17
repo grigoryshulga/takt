@@ -24,6 +24,7 @@ import {
   normalizeInspectorDocument,
   normalizeTableDocument,
   normalizeWorktreeTab,
+  readDiffDocument,
   targetTone,
   type SapPanelTab,
 } from "./models";
@@ -66,6 +67,7 @@ import {
   type SapNavigationEntry,
   type SapNavigationEntryInput,
   type SapNavigationHistoryState,
+  type SapNavigationSurfaceSnapshot,
 } from "../navigation/navigationHistory";
 import { resolveAtcGatePolicy } from "../settings/atcGatePolicy";
 
@@ -247,6 +249,7 @@ export interface WorkspaceSapSlice {
   readonly settledApprovalStates: Readonly<Record<string, TerminalApprovalState>>;
   readonly terminalPlansById: Readonly<Record<string, Plan>>;
   readonly activeDiff: DiffSnapshotPayload | null;
+  readonly diffHistoryByKey: Readonly<Record<string, DiffSnapshotPayload>>;
   readonly diffFallback: SapDiffFallback | null;
   readonly openViews: Readonly<Record<string, SapOpenedView>>;
   readonly lastOpenedViewKey: string | null;
@@ -460,8 +463,18 @@ export interface SapStoreState {
       readonly readProfileId?: string | null | undefined;
     },
   ): void;
-  openDiff(workspaceId: string, payload: DiffSnapshotPayload): void;
-  openDiffFallback(workspaceId: string, fallback: SapDiffFallback): void;
+  openDiff(
+    workspaceId: string,
+    payload: DiffSnapshotPayload,
+    opts?: { readonly originEntry?: SapNavigationEntryInput | undefined },
+  ): void;
+  openDiffFallback(
+    workspaceId: string,
+    fallback: SapDiffFallback,
+    opts?: { readonly originEntry?: SapNavigationEntryInput | undefined },
+  ): void;
+  restoreNavigationSurface(workspaceId: string, snapshot: SapNavigationSurfaceSnapshot): void;
+  restoreNavigationDiff(workspaceId: string, diffKey?: string | undefined): void;
   clearDiff(workspaceId: string): void;
   clearDiffApproval(workspaceId: string, approvalId: string): void;
   openSapView(
@@ -578,6 +591,7 @@ function emptySlice(workspaceId: string): WorkspaceSapSlice {
     settledApprovalStates: {},
     terminalPlansById: {},
     activeDiff: null,
+    diffHistoryByKey: {},
     diffFallback: null,
     openViews: {},
     lastOpenedViewKey: null,
@@ -760,6 +774,142 @@ function errorMessage(error: unknown): string {
 }
 
 const MAX_NAV_STACK = 16;
+const MAX_DIFF_HISTORY_CACHE = 8;
+
+function cacheDiffPayload(
+  cache: Readonly<Record<string, DiffSnapshotPayload>>,
+  key: string,
+  payload: DiffSnapshotPayload,
+): Readonly<Record<string, DiffSnapshotPayload>> {
+  const next: Record<string, DiffSnapshotPayload> = {};
+  for (const [existingKey, existingValue] of Object.entries(cache)) {
+    if (existingKey !== key) {
+      next[existingKey] = existingValue;
+    }
+  }
+  next[key] = payload;
+  const keys = Object.keys(next);
+  if (keys.length <= MAX_DIFF_HISTORY_CACHE) {
+    return next;
+  }
+  const trimmed: Record<string, DiffSnapshotPayload> = {};
+  for (const keepKey of keys.slice(keys.length - MAX_DIFF_HISTORY_CACHE)) {
+    const value = next[keepKey];
+    if (value) trimmed[keepKey] = value;
+  }
+  return trimmed;
+}
+
+function surfaceNavigationEntryForSlice(
+  slice: Pick<
+    WorkspaceSapSlice,
+    | "activeSurface"
+    | "worktreeTab"
+    | "worktreeObjectFilter"
+    | "worktreeOnlyChanged"
+    | "operationsInitialTab"
+  >,
+): SapNavigationEntryInput | null {
+  if (slice.activeSurface === "worktree") {
+    const tab = normalizeWorktreeTab(slice.worktreeTab);
+    return {
+      kind: "surface",
+      label: worktreeTabLabel(tab),
+      surface: {
+        surface: "worktree",
+        worktreeTab: tab,
+        ...(slice.worktreeObjectFilter.trim()
+          ? { worktreeObjectFilter: slice.worktreeObjectFilter.trim() }
+          : {}),
+        worktreeOnlyChanged: slice.worktreeOnlyChanged,
+      },
+    };
+  }
+  if (slice.activeSurface === "repository") {
+    return {
+      kind: "surface",
+      label: "Репозиторий",
+      surface: { surface: "repository" },
+    };
+  }
+  if (slice.activeSurface === "operations") {
+    return {
+      kind: "surface",
+      label: "Операции",
+      surface: {
+        surface: "operations",
+        operationsInitialTab: slice.operationsInitialTab,
+      },
+    };
+  }
+  return null;
+}
+
+function diffKeyForPayload(payload: DiffSnapshotPayload): string {
+  const digest = payload.contentDigest?.trim();
+  if (digest) return `digest:${digest}`;
+  const files = Array.isArray(payload.files) ? payload.files : [];
+  const rawText = typeof payload.rawText === "string" ? payload.rawText : "";
+  const parts = [
+    payload.viewId?.trim(),
+    payload.token?.trim(),
+    payload.reviewDigest?.trim(),
+    payload.approval?.id?.trim(),
+    payload.target?.type?.trim().toUpperCase(),
+    payload.target?.name?.trim().toUpperCase(),
+    payload.title?.trim(),
+    files[0]?.path?.trim(),
+  ].filter((part): part is string => Boolean(part));
+  const rawSuffix = `${rawText.length}:${rawText.slice(0, 80)}`;
+  return parts.length > 0 ? `${parts.join("|")}|${rawSuffix}` : `raw:${rawSuffix}`;
+}
+
+function diffNavigationEntryForPayload(
+  payload: DiffSnapshotPayload,
+  diffKey: string,
+): SapNavigationEntryInput {
+  const files = Array.isArray(payload.files) ? payload.files : [];
+  const rawText = typeof payload.rawText === "string" ? payload.rawText : "";
+  let target = payload.target?.name?.trim() ? payload.target : undefined;
+  let firstFileObject = files[0]?.object?.name?.trim() ? files[0]?.object : undefined;
+  let title = payload.title?.trim() || undefined;
+  let firstFilePath = files[0]?.path?.trim() || undefined;
+  let fileCount = files.length;
+
+  if (!target && !firstFileObject && !title && rawText) {
+    try {
+      const parsed = readDiffDocument(rawText);
+      const parsedFiles = Array.isArray(parsed.files) ? parsed.files : [];
+      if (parsed.target?.name?.trim()) target = parsed.target;
+      if (parsedFiles[0]?.object?.name?.trim()) firstFileObject = parsedFiles[0]?.object;
+      if (parsed.title?.trim()) title = parsed.title.trim();
+      if (!firstFilePath && parsedFiles[0]?.path?.trim()) {
+        firstFilePath = parsedFiles[0]?.path.trim();
+      }
+      if (fileCount === 0) fileCount = parsedFiles.length;
+    } catch {
+      // Ignore malformed diff text when deriving navigation metadata.
+    }
+  }
+
+  const objectType = target?.type?.trim() || firstFileObject?.type?.trim() || undefined;
+  const objectName = target?.name?.trim() || firstFileObject?.name?.trim() || undefined;
+  const label =
+    target?.name?.trim() ||
+    (fileCount === 1 ? firstFileObject?.name?.trim() : undefined) ||
+    title ||
+    firstFileObject?.name?.trim() ||
+    firstFilePath ||
+    "Diff SAP";
+
+  return {
+    kind: "diff",
+    diffKey,
+    ...(objectType ? { objectType } : {}),
+    ...(objectName ? { objectName } : {}),
+    label,
+  };
+}
 
 function worktreeTabLabel(tab: MainTab): string {
   switch (normalizeWorktreeTab(tab)) {
@@ -1378,10 +1528,25 @@ export function createSapStore() {
               : opts?.onlyChanged !== undefined
                 ? opts.onlyChanged
                 : slice.worktreeOnlyChanged;
+          const nextFilter = objectFilter !== undefined ? objectFilter : slice.worktreeObjectFilter;
+          let nextHistory = slice.navigationHistory;
+          if (slice.activeSurface === "diff" && slice.navigationHistory.entries.length > 0) {
+            const targetEntry = surfaceNavigationEntryForSlice({
+              activeSurface: "worktree",
+              worktreeTab: resolvedTab,
+              worktreeObjectFilter: nextFilter,
+              worktreeOnlyChanged: nextOnlyChanged,
+              operationsInitialTab: slice.operationsInitialTab,
+            });
+            if (targetEntry) {
+              nextHistory = pushNavigationEntry(nextHistory, targetEntry);
+            }
+          }
           return {
             ...slice,
             activeSurface: "worktree",
             navStack: [],
+            navigationHistory: nextHistory,
             worktreeTab: resolvedTab,
             worktreeOnlyChanged: nextOnlyChanged,
             ...(objectFilter !== undefined ? { worktreeObjectFilter: objectFilter } : {}),
@@ -1398,60 +1563,196 @@ export function createSapStore() {
       },
 
       navigateOperations(workspaceId, tab) {
-        updateSlice(workspaceId, (slice) => ({
-          ...slice,
-          activeSurface: "operations",
-          ...(slice.activeSurface !== "operations"
-            ? { navStack: pushNavEntry(slice.navStack, navEntryForSlice(slice)) }
-            : {}),
-          ...(tab ? { operationsInitialTab: tab } : {}),
-        }));
+        updateSlice(workspaceId, (slice) => {
+          const nextOperationsTab = tab ?? slice.operationsInitialTab;
+          let nextHistory = slice.navigationHistory;
+          if (slice.activeSurface === "diff" && slice.navigationHistory.entries.length > 0) {
+            const targetEntry = surfaceNavigationEntryForSlice({
+              activeSurface: "operations",
+              worktreeTab: slice.worktreeTab,
+              worktreeObjectFilter: slice.worktreeObjectFilter,
+              worktreeOnlyChanged: slice.worktreeOnlyChanged,
+              operationsInitialTab: nextOperationsTab,
+            });
+            if (targetEntry) {
+              nextHistory = pushNavigationEntry(nextHistory, targetEntry);
+            }
+          }
+          return {
+            ...slice,
+            activeSurface: "operations",
+            navigationHistory: nextHistory,
+            ...(slice.activeSurface !== "operations"
+              ? { navStack: pushNavEntry(slice.navStack, navEntryForSlice(slice)) }
+              : {}),
+            ...(tab ? { operationsInitialTab: tab } : {}),
+          };
+        });
       },
 
       navigateRepository(workspaceId, opts) {
-        updateSlice(workspaceId, (slice) => ({
-          ...slice,
-          activeSurface: "repository",
-          ...(slice.activeSurface !== "repository"
-            ? { navStack: pushNavEntry(slice.navStack, navEntryForSlice(slice)) }
-            : {}),
-          ...(opts?.query !== undefined ? { repositoryInitialQuery: opts.query } : {}),
-          ...(opts && "inspectObject" in opts
-            ? { inspectObjectTarget: opts.inspectObject ?? null }
-            : {}),
-          ...(opts && "readProfileId" in opts
-            ? {
-                repositoryState: {
-                  ...slice.repositoryState,
-                  readProfileId: opts.readProfileId ?? null,
-                },
-              }
-            : {}),
-        }));
+        updateSlice(workspaceId, (slice) => {
+          let nextHistory = slice.navigationHistory;
+          if (slice.activeSurface === "diff" && slice.navigationHistory.entries.length > 0) {
+            const targetEntry = surfaceNavigationEntryForSlice({
+              activeSurface: "repository",
+              worktreeTab: slice.worktreeTab,
+              worktreeObjectFilter: slice.worktreeObjectFilter,
+              worktreeOnlyChanged: slice.worktreeOnlyChanged,
+              operationsInitialTab: slice.operationsInitialTab,
+            });
+            if (targetEntry) {
+              nextHistory = pushNavigationEntry(nextHistory, targetEntry);
+            }
+          }
+          return {
+            ...slice,
+            activeSurface: "repository",
+            navigationHistory: nextHistory,
+            ...(slice.activeSurface !== "repository"
+              ? { navStack: pushNavEntry(slice.navStack, navEntryForSlice(slice)) }
+              : {}),
+            ...(opts?.query !== undefined ? { repositoryInitialQuery: opts.query } : {}),
+            ...(opts && "inspectObject" in opts
+              ? { inspectObjectTarget: opts.inspectObject ?? null }
+              : {}),
+            ...(opts && "readProfileId" in opts
+              ? {
+                  repositoryState: {
+                    ...slice.repositoryState,
+                    readProfileId: opts.readProfileId ?? null,
+                  },
+                }
+              : {}),
+          };
+        });
       },
 
-      openDiff(workspaceId, payload) {
-        updateSlice(workspaceId, (slice) => ({
-          ...slice,
-          activeSurface: "diff",
-          ...(slice.activeSurface !== "diff"
-            ? { navStack: pushNavEntry(slice.navStack, navEntryForSlice(slice)) }
-            : {}),
-          activeDiff: payload,
-          diffFallback: null,
-        }));
+      openDiff(workspaceId, payload, opts) {
+        updateSlice(workspaceId, (slice) => {
+          let nextDiffCache = slice.diffHistoryByKey;
+          let nextHistory = slice.navigationHistory;
+          const prevDiffKey = slice.activeDiff ? diffKeyForPayload(slice.activeDiff) : null;
+          if (slice.activeDiff && prevDiffKey) {
+            nextDiffCache = cacheDiffPayload(nextDiffCache, prevDiffKey, slice.activeDiff);
+          }
+          if (opts?.originEntry) {
+            nextHistory = pushNavigationEntry(nextHistory, opts.originEntry);
+          } else if (slice.activeSurface !== "diff") {
+            const originSurface = surfaceNavigationEntryForSlice(slice);
+            if (originSurface) {
+              nextHistory = pushNavigationEntry(nextHistory, originSurface);
+            }
+          } else if (nextHistory.entries.length === 0 && slice.activeDiff && prevDiffKey) {
+            nextHistory = pushNavigationEntry(
+              nextHistory,
+              diffNavigationEntryForPayload(slice.activeDiff, prevDiffKey),
+            );
+          }
+          const nextDiffKey = diffKeyForPayload(payload);
+          nextDiffCache = cacheDiffPayload(nextDiffCache, nextDiffKey, payload);
+          nextHistory = pushNavigationEntry(
+            nextHistory,
+            diffNavigationEntryForPayload(payload, nextDiffKey),
+          );
+          return {
+            ...slice,
+            activeSurface: "diff",
+            ...(slice.activeSurface !== "diff"
+              ? { navStack: pushNavEntry(slice.navStack, navEntryForSlice(slice)) }
+              : {}),
+            navigationHistory: nextHistory,
+            pendingNavigationScroll: null,
+            activeDiff: payload,
+            diffHistoryByKey: nextDiffCache,
+            diffFallback: null,
+          };
+        });
       },
 
-      openDiffFallback(workspaceId, fallback) {
-        updateSlice(workspaceId, (slice) => ({
-          ...slice,
-          activeSurface: "diff",
-          ...(slice.activeSurface !== "diff"
-            ? { navStack: pushNavEntry(slice.navStack, navEntryForSlice(slice)) }
-            : {}),
-          activeDiff: null,
-          diffFallback: fallback,
-        }));
+      openDiffFallback(workspaceId, fallback, opts) {
+        updateSlice(workspaceId, (slice) => {
+          let nextDiffCache = slice.diffHistoryByKey;
+          let nextHistory = slice.navigationHistory;
+          const prevDiffKey = slice.activeDiff ? diffKeyForPayload(slice.activeDiff) : null;
+          if (slice.activeDiff && prevDiffKey) {
+            nextDiffCache = cacheDiffPayload(nextDiffCache, prevDiffKey, slice.activeDiff);
+          }
+          if (opts?.originEntry) {
+            nextHistory = pushNavigationEntry(nextHistory, opts.originEntry);
+          } else if (slice.activeSurface !== "diff") {
+            const originSurface = surfaceNavigationEntryForSlice(slice);
+            if (originSurface) {
+              nextHistory = pushNavigationEntry(nextHistory, originSurface);
+            }
+          } else if (nextHistory.entries.length === 0 && slice.activeDiff && prevDiffKey) {
+            nextHistory = pushNavigationEntry(
+              nextHistory,
+              diffNavigationEntryForPayload(slice.activeDiff, prevDiffKey),
+            );
+          }
+          nextHistory = pushNavigationEntry(nextHistory, {
+            kind: "diff",
+            diffKey: `fallback:${fallback.id}`,
+            ...(fallback.target?.type ? { objectType: fallback.target.type } : {}),
+            ...(fallback.target?.name ? { objectName: fallback.target.name } : {}),
+            label: fallback.target?.name?.trim() || "Diff SAP",
+          });
+          return {
+            ...slice,
+            activeSurface: "diff",
+            ...(slice.activeSurface !== "diff"
+              ? { navStack: pushNavEntry(slice.navStack, navEntryForSlice(slice)) }
+              : {}),
+            navigationHistory: nextHistory,
+            pendingNavigationScroll: null,
+            activeDiff: null,
+            diffHistoryByKey: nextDiffCache,
+            diffFallback: fallback,
+          };
+        });
+      },
+
+      restoreNavigationSurface(workspaceId, snapshot) {
+        updateSlice(workspaceId, (slice) => {
+          const leavingDiff = slice.activeSurface === "diff";
+          return {
+            ...slice,
+            activeSurface: snapshot.surface,
+            ...(snapshot.surface === "worktree"
+              ? {
+                  worktreeTab: normalizeWorktreeTab(snapshot.worktreeTab ?? "pending"),
+                  worktreeObjectFilter: snapshot.worktreeObjectFilter ?? "",
+                  worktreeOnlyChanged: Boolean(snapshot.worktreeOnlyChanged),
+                  navStack: [],
+                }
+              : snapshot.surface === "repository"
+                ? { navStack: [] }
+                : snapshot.operationsInitialTab
+                  ? { operationsInitialTab: snapshot.operationsInitialTab }
+                  : {}),
+            ...(leavingDiff ? { diffFallback: null } : {}),
+          };
+        });
+      },
+
+      restoreNavigationDiff(workspaceId, diffKey) {
+        updateSlice(workspaceId, (slice) => {
+          const restoredDiff = diffKey ? slice.diffHistoryByKey[diffKey] : undefined;
+          const activeMatchesKey =
+            !diffKey ||
+            (slice.activeDiff !== null && diffKeyForPayload(slice.activeDiff) === diffKey);
+          return {
+            ...slice,
+            activeSurface: "diff",
+            ...(restoredDiff
+              ? { activeDiff: restoredDiff }
+              : !activeMatchesKey
+                ? { activeDiff: null }
+                : {}),
+            diffFallback: null,
+          };
+        });
       },
 
       clearDiff(workspaceId) {
@@ -1466,11 +1767,21 @@ export function createSapStore() {
       clearDiffApproval(workspaceId, approvalId) {
         if (!approvalId) return;
         updateSlice(workspaceId, (slice) => {
-          if (slice.activeDiff?.approval?.id !== approvalId) return slice;
+          const matchesActive = slice.activeDiff?.approval?.id === approvalId;
+          let cacheChanged = false;
+          const nextCache: Record<string, DiffSnapshotPayload> = {};
+          for (const [key, cached] of Object.entries(slice.diffHistoryByKey)) {
+            if (cached.approval?.id === approvalId) {
+              cacheChanged = true;
+            } else {
+              nextCache[key] = cached;
+            }
+          }
+          if (!matchesActive && !cacheChanged) return slice;
           return {
             ...slice,
-            activeDiff: null,
-            diffFallback: null,
+            ...(matchesActive ? { activeDiff: null, diffFallback: null } : {}),
+            ...(cacheChanged ? { diffHistoryByKey: nextCache } : {}),
           };
         });
       },
@@ -2124,6 +2435,7 @@ export function createSapStore() {
                   pendingNavigationScroll: null,
                   repositoryState: emptyRepositoryState(),
                   activeDiff: null,
+                  diffHistoryByKey: {},
                   openViews: {},
                   lastOpenedViewKey: null,
                   collisions: [],

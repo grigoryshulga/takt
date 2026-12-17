@@ -283,7 +283,15 @@ export function SapDiffToolbar({
   const showFind = findOpen || query.length > 0;
   const trimmedDisplayRef = displayRef?.trim() ?? "";
   const trimmedTransport = transport?.trim() ?? "";
-  const resolvedBackLabel = backLabel && backLabel.trim().length > 0 ? backLabel : "Назад";
+  const trimmedBackLabel = backLabel?.trim() ?? "";
+  const resolvedBackLabel = !trimmedBackLabel
+    ? "Назад"
+    : /^назад(?!\p{L})/iu.test(trimmedBackLabel)
+      ? trimmedBackLabel
+      : `Назад: ${trimmedBackLabel}`;
+  const hasHistoryControls = Boolean(onNavigateBack && onNavigateForward);
+  const showHistoryControls = hasHistoryControls && Boolean(canNavigateBack || canNavigateForward);
+  const showStandaloneBack = !hasHistoryControls && Boolean(onBack);
 
   const toggleFind = () => {
     if (showFind) {
@@ -332,7 +340,7 @@ export function SapDiffToolbar({
           className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden"
           data-slot="sap-diff-toolbar-identity"
         >
-          {onNavigateBack && onNavigateForward ? (
+          {showHistoryControls && onNavigateBack && onNavigateForward ? (
             <>
               <SapNavigationHistoryControls
                 backLabel={backHistoryLabel}
@@ -344,8 +352,7 @@ export function SapDiffToolbar({
               />
               <span aria-hidden className="h-4 w-px shrink-0 bg-border/70" />
             </>
-          ) : null}
-          {onBack ? (
+          ) : showStandaloneBack && onBack ? (
             <>
               <SapIconButton
                 className="shrink-0"

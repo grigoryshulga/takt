@@ -456,9 +456,12 @@ export function SapRightPanel({
       if (!entry || !workspaceId) return;
       const store = useSapStore.getState();
       restoreSapNavigationEntry(entry, {
+        openSurface: (snapshot) => {
+          store.restoreNavigationSurface(workspaceId, snapshot);
+        },
         openLocalFile: (relativePath, line) => openLocalFileDeduplicated(relativePath, line),
-        openDiffSurface: () => {
-          store.setSurface(workspaceId, "diff");
+        openDiffSurface: (opts) => {
+          store.restoreNavigationDiff(workspaceId, opts?.diffKey);
         },
         openViewByKey: (viewKey, opts) => {
           const parsed = parseSapViewKey(viewKey);

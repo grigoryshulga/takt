@@ -236,8 +236,9 @@ describe("navigationHistory", () => {
     ).toBeNull();
   });
 
-  it("restores file, diff, ddic, and view entries cleanly", () => {
+  it("restores file, surface, diff (with diffKey), ddic, and view entries cleanly", () => {
     const handlers = {
+      openSurface: vi.fn(),
       openLocalFile: vi.fn(),
       openDiffSurface: vi.fn(),
       openViewByKey: vi.fn(),
@@ -245,13 +246,44 @@ describe("navigationHistory", () => {
     };
 
     restoreSapNavigationEntry(
+      {
+        id: "0",
+        kind: "surface",
+        surface: {
+          surface: "worktree",
+          worktreeTab: "summary",
+          worktreeObjectFilter: "ZCL_ORDER",
+          worktreeOnlyChanged: true,
+        },
+        label: "Сводка",
+        timestamp: 0,
+      },
+      handlers,
+    );
+    expect(handlers.openSurface).toHaveBeenCalledWith({
+      surface: "worktree",
+      worktreeTab: "summary",
+      worktreeObjectFilter: "ZCL_ORDER",
+      worktreeOnlyChanged: true,
+    });
+
+    restoreSapNavigationEntry(
       { id: "1", kind: "file", file: "src/zcl_a.clas.abap", line: 18, label: "a", timestamp: 1 },
       handlers,
     );
     expect(handlers.openLocalFile).toHaveBeenCalledWith("src/zcl_a.clas.abap", 18);
 
-    restoreSapNavigationEntry({ id: "2", kind: "diff", label: "diff", timestamp: 2 }, handlers);
-    expect(handlers.openDiffSurface).toHaveBeenCalledTimes(1);
+    restoreSapNavigationEntry(
+      { id: "2", kind: "diff", diffKey: "digest:abc", label: "diff", timestamp: 2 },
+      handlers,
+    );
+    expect(handlers.openDiffSurface).toHaveBeenCalledWith({ diffKey: "digest:abc" });
+
+    restoreSapNavigationEntry(
+      { id: "2b", kind: "diff", label: "diff-no-key", timestamp: 2 },
+      handlers,
+    );
+    expect(handlers.openDiffSurface).toHaveBeenLastCalledWith(undefined);
 
     restoreSapNavigationEntry(
       {
@@ -286,5 +318,202 @@ describe("navigationHistory", () => {
       line: 25,
       scrollTop: 180,
     });
+  });
+
+  it("records surface -> diff -> back (restoring worktree filter) -> forward -> diff in sapStore", () => {
+    const store = createSapStore();
+    store.getState().setActiveWorkspace("ws-1");
+    store.getState().navigateWorktreeTab("ws-1", "summary", "ZCL_ORDER", { onlyChanged: true });
+
+    const diffA = {
+      version: 1 as const,
+      title: "ZCL_ORDER_PROCESSOR",
+      target: { type: "CLAS", name: "ZCL_ORDER_PROCESSOR" },
+      files: [
+        {
+          path: "src/zcl_order_processor.clas.abap",
+          object: { type: "CLAS", name: "ZCL_ORDER_PROCESSOR" },
+          added: 1,
+          deleted: 0,
+          status: "modified" as const,
+        },
+      ],
+      warnings: [],
+      rawText: "@@ -1 +1 @@\n-old\n+new\n",
+      contentDigest: "digest-a",
+    };
+
+    store.getState().openDiff("ws-1", diffA);
+
+    expect(selectCanNavigateBack(store.getState(), "ws-1")).toBe(true);
+    expect(selectCanNavigateForward(store.getState(), "ws-1")).toBe(false);
+    expect(selectPreviousNavigationLabel(store.getState(), "ws-1")).toBe("Сводка");
+
+    // Step back to surface entry and restore it without mutating navigationHistory.
+    const backEntry = store.getState().navigateHistoryBack("ws-1");
+    expect(backEntry?.kind).toBe("surface");
+    expect(backEntry?.label).toBe("Сводка");
+    expect(backEntry?.surface).toEqual({
+      surface: "worktree",
+      worktreeTab: "summary",
+      worktreeObjectFilter: "ZCL_ORDER",
+      worktreeOnlyChanged: true,
+    });
+    store.getState().restoreNavigationSurface("ws-1", backEntry!.surface!);
+
+    const afterBack = store.getState().byWorkspaceId["ws-1"];
+    expect(afterBack?.activeSurface).toBe("worktree");
+    expect(afterBack?.worktreeTab).toBe("summary");
+    expect(afterBack?.worktreeObjectFilter).toBe("ZCL_ORDER");
+    expect(afterBack?.worktreeOnlyChanged).toBe(true);
+    expect(selectCanNavigateForward(store.getState(), "ws-1")).toBe(true);
+    expect(selectNextNavigationLabel(store.getState(), "ws-1")).toBe("ZCL_ORDER_PROCESSOR");
+
+    // Step forward back to diff entry and restore exact diff snapshot.
+    const forwardEntry = store.getState().navigateHistoryForward("ws-1");
+    expect(forwardEntry?.kind).toBe("diff");
+    expect(forwardEntry?.label).toBe("ZCL_ORDER_PROCESSOR");
+    store.getState().restoreNavigationDiff("ws-1", forwardEntry?.diffKey);
+
+    const afterForward = store.getState().byWorkspaceId["ws-1"];
+    expect(afterForward?.activeSurface).toBe("diff");
+    expect(afterForward?.activeDiff).toEqual(diffA);
+    expect(selectCanNavigateBack(store.getState(), "ws-1")).toBe(true);
+    expect(selectCanNavigateForward(store.getState(), "ws-1")).toBe(false);
+  });
+
+  it("deduplicates diffOriginEntry without diffKey against the active diff entry", () => {
+    const store = createSapStore();
+    store.getState().setActiveWorkspace("ws-1");
+    store.getState().navigateWorktreeTab("ws-1", "pending");
+
+    const diffA = {
+      version: 1 as const,
+      title: "ZCL_ORDER_PROCESSOR",
+      target: { type: "CLAS", name: "ZCL_ORDER_PROCESSOR" },
+      files: [
+        {
+          path: "src/zcl_order_processor.clas.abap",
+          object: { type: "CLAS", name: "ZCL_ORDER_PROCESSOR" },
+          added: 1,
+          deleted: 0,
+          status: "modified" as const,
+        },
+      ],
+      warnings: [],
+      rawText: "@@ -1 +1 @@\n-old\n+new\n",
+      contentDigest: "digest-a",
+    };
+
+    store.getState().openDiff("ws-1", diffA);
+    const beforeCount = store.getState().byWorkspaceId["ws-1"]?.navigationHistory.entries.length;
+    expect(beforeCount).toBe(2);
+
+    // Simulate SapDiffCodeView pushing diffOriginEntry without diffKey before Go-to-Definition.
+    store.getState().pushNavigationHistory("ws-1", {
+      kind: "diff",
+      objectType: "CLAS",
+      objectName: "ZCL_ORDER_PROCESSOR",
+      targetEnv: "DEV",
+      label: "ZCL_ORDER_PROCESSOR",
+    });
+
+    const entries = store.getState().byWorkspaceId["ws-1"]?.navigationHistory.entries ?? [];
+    expect(entries).toHaveLength(2);
+    expect(entries[1]?.diffKey).toBe("digest:digest-a");
+  });
+
+  it("supports switching between two different diffs, evicts diff cache past 8, and records explicit leave from diff", () => {
+    const store = createSapStore();
+    store.getState().setActiveWorkspace("ws-1");
+    store.getState().navigateRepository("ws-1", { query: "ZCL_*" });
+
+    const diffA = {
+      version: 1 as const,
+      title: "ZCL_FIRST",
+      target: { type: "CLAS", name: "ZCL_FIRST" },
+      files: [],
+      warnings: [],
+      rawText: "@@ -1 +1 @@\n-a\n+b\n",
+      contentDigest: "digest-1",
+    };
+    const diffB = {
+      version: 1 as const,
+      title: "ZCL_SECOND",
+      target: { type: "CLAS", name: "ZCL_SECOND" },
+      files: [],
+      warnings: [],
+      rawText: "@@ -1 +1 @@\n-c\n+d\n",
+      contentDigest: "digest-2",
+    };
+
+    store.getState().openDiff("ws-1", diffA);
+    expect(selectPreviousNavigationLabel(store.getState(), "ws-1")).toBe("Репозиторий");
+
+    store.getState().openDiff("ws-1", diffB);
+    expect(selectPreviousNavigationLabel(store.getState(), "ws-1")).toBe("ZCL_FIRST");
+
+    // Step back from diffB to diffA and restore diffA from diffHistoryByKey.
+    const backToA = store.getState().navigateHistoryBack("ws-1");
+    expect(backToA?.label).toBe("ZCL_FIRST");
+    store.getState().restoreNavigationDiff("ws-1", backToA?.diffKey);
+    expect(store.getState().byWorkspaceId["ws-1"]?.activeDiff).toEqual(diffA);
+
+    // Step forward back to diffB.
+    const fwdToB = store.getState().navigateHistoryForward("ws-1");
+    expect(fwdToB?.label).toBe("ZCL_SECOND");
+    store.getState().restoreNavigationDiff("ws-1", fwdToB?.diffKey);
+    expect(store.getState().byWorkspaceId["ws-1"]?.activeDiff).toEqual(diffB);
+
+    // Explicit leave from diff to worktree summary pushes summary into history so Alt+Left returns to diffB.
+    store.getState().navigateWorktreeTab("ws-1", "summary");
+    expect(selectCanNavigateBack(store.getState(), "ws-1")).toBe(true);
+    expect(selectPreviousNavigationLabel(store.getState(), "ws-1")).toBe("ZCL_SECOND");
+
+    // Verify cache eviction keeps at most 8 diffs.
+    for (let i = 3; i <= 11; i += 1) {
+      store.getState().openDiff("ws-1", {
+        version: 1 as const,
+        title: `ZCL_${i}`,
+        target: { type: "CLAS", name: `ZCL_${i}` },
+        files: [],
+        warnings: [],
+        rawText: `@@ -1 +1 @@\n-${i}\n+${i}\n`,
+        contentDigest: `digest-${i}`,
+      });
+    }
+    const cacheKeys = Object.keys(store.getState().byWorkspaceId["ws-1"]?.diffHistoryByKey ?? {});
+    expect(cacheKeys).toHaveLength(8);
+    expect(cacheKeys).not.toContain("digest:digest-1");
+    expect(cacheKeys).toContain("digest:digest-11");
+
+    // Restoring an evicted diffKey does not keep an unrelated activeDiff.
+    store.getState().restoreNavigationDiff("ws-1", "digest:digest-1");
+    expect(store.getState().byWorkspaceId["ws-1"]?.activeDiff).toBeNull();
+
+    // clearDiffApproval prunes matching payloads from diffHistoryByKey.
+    store.getState().openDiff("ws-1", {
+      version: 1 as const,
+      title: "ZCL_APPROVAL",
+      target: { type: "CLAS", name: "ZCL_APPROVAL" },
+      approval: { id: "plan-clear-1", kind: "operation", canApprove: true, systemLabel: "DEV" },
+      files: [],
+      warnings: [],
+      rawText: "@@ -1 +1 @@\n-x\n+y\n",
+      contentDigest: "digest-approval-1",
+    });
+    expect(
+      store.getState().byWorkspaceId["ws-1"]?.diffHistoryByKey["digest:digest-approval-1"],
+    ).toBeDefined();
+    store.getState().clearDiffApproval("ws-1", "plan-clear-1");
+    expect(store.getState().byWorkspaceId["ws-1"]?.activeDiff).toBeNull();
+    expect(
+      store.getState().byWorkspaceId["ws-1"]?.diffHistoryByKey["digest:digest-approval-1"],
+    ).toBeUndefined();
+
+    // Route change clears diffHistoryByKey and navigationHistory.
+    store.getState().applyWorkspaceMutation("ws-1", null);
+    expect(store.getState().byWorkspaceId["ws-1"]?.diffHistoryByKey).toEqual({});
+    expect(store.getState().byWorkspaceId["ws-1"]?.navigationHistory.entries).toEqual([]);
   });
 });

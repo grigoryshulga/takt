@@ -1796,10 +1796,12 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
     useSapStore.getState().disposeWorkspace(workspaceId);
   });
 
-  it("renders icon-only back button with aria-label/tooltip, overflow-hidden identity, and truncatable transport badge in SapDiffToolbar", () => {
-    const htmlWithLabel = renderToStaticMarkup(
+  it("renders mutually exclusive history controls vs standalone back button in SapDiffToolbar", () => {
+    // 1. Active history mode: renders ONLY [ ← | → ] controls, never duplicate sap-diff-toolbar-back.
+    const htmlWithHistory = renderToStaticMarkup(
       <SapDiffToolbar
         activeHunk={0}
+        backHistoryLabel="Сводка"
         backLabel="Ожидающие"
         busy={false}
         canExpandContext={false}
@@ -1843,29 +1845,70 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
       />,
     );
 
-    const backButtonMatch = htmlWithLabel.match(
-      /<button[^>]*data-slot="sap-diff-toolbar-back"[^>]*>.*?<\/button>/u,
-    );
-    expect(backButtonMatch).not.toBeNull();
-    const backButtonHtml = backButtonMatch![0];
-    expect(backButtonHtml).toContain('aria-label="Ожидающие"');
-    expect(backButtonHtml.replace(/<[^>]+>/g, "").trim()).toBe("");
-    expect(htmlWithLabel.replace(/<[^>]+>/g, " ")).not.toContain("Ожидающие");
+    expect(htmlWithHistory).toContain('data-slot="sap-nav-history-controls"');
+    expect(htmlWithHistory).toContain('aria-label="Назад: Сводка (Alt+←)"');
+    expect(htmlWithHistory).not.toContain('data-slot="sap-diff-toolbar-back"');
 
-    const subheaderMatch = htmlWithLabel.match(/<div[^>]*data-surface-subheader[^>]*>/u);
+    const subheaderMatch = htmlWithHistory.match(/<div[^>]*data-surface-subheader[^>]*>/u);
     expect(subheaderMatch?.[0]).toContain("min-w-0");
     expect(subheaderMatch?.[0]).toContain("overflow-hidden");
 
-    const identityMatch = htmlWithLabel.match(
+    const identityMatch = htmlWithHistory.match(
       /<div[^>]*data-slot="sap-diff-toolbar-identity"[^>]*>/u,
     );
     expect(identityMatch?.[0]).toContain("min-w-0");
     expect(identityMatch?.[0]).toContain("overflow-hidden");
 
-    expect(htmlWithLabel).toContain('data-slot="sap-diff-toolbar-transport"');
-    expect(htmlWithLabel).toContain("S4DK900142");
-    expect(htmlWithLabel).toContain("Файлы (3)");
-    expect(htmlWithLabel).toContain("база:");
+    expect(htmlWithHistory).toContain('data-slot="sap-diff-toolbar-transport"');
+    expect(htmlWithHistory).toContain("S4DK900142");
+    expect(htmlWithHistory).toContain("Файлы (3)");
+    expect(htmlWithHistory).toContain("база:");
+
+    // 2. Empty history mode: renders neither [ ← | → ] nor sap-diff-toolbar-back.
+    const htmlEmptyHistory = renderToStaticMarkup(
+      <SapDiffToolbar
+        activeHunk={0}
+        backLabel="Ожидающие"
+        busy={false}
+        canExpandContext={false}
+        canNavigateBack={false}
+        canNavigateForward={false}
+        canOpenSource={false}
+        canRefresh={false}
+        canToggleSidebar={false}
+        environmentTone="dev"
+        expandContext={false}
+        fileCount={1}
+        findOpen={false}
+        hunkCount={1}
+        layout="unified"
+        lineNumbers
+        matchCount={0}
+        onBack={noop}
+        onExpandContextChange={noop}
+        onExportPatch={noop}
+        onFindOpenChange={noop}
+        onLayoutChange={noop}
+        onLineNumbersChange={noop}
+        onNavigateBack={noop}
+        onNavigateForward={noop}
+        onNextHunk={noop}
+        onOpenSource={noop}
+        onPreviousHunk={noop}
+        onQueryChange={noop}
+        onRefresh={noop}
+        onSidebarOpenChange={noop}
+        onWrapChange={noop}
+        query=""
+        sidebarOpen={false}
+        title="ZCL_EMPTY_HISTORY"
+        totalAdded={1}
+        totalDeleted={0}
+        wrap={false}
+      />,
+    );
+    expect(htmlEmptyHistory).not.toContain('data-slot="sap-nav-history-controls"');
+    expect(htmlEmptyHistory).not.toContain('data-slot="sap-diff-toolbar-back"');
 
     const overflowWithSidebar = buildDiffToolbarOverflowItems({
       busy: false,
@@ -1893,6 +1936,95 @@ describe("Diff Ctrl+F search, highlight, and j/k hunk navigation", () => {
       group: "view",
       label: "Дерево файлов (3)",
     });
+
+    // 3. Standalone onBack mode (without history handlers): renders single icon-only back button.
+    const htmlStandaloneLabeled = renderToStaticMarkup(
+      <SapDiffToolbar
+        activeHunk={0}
+        backLabel="Ожидающие"
+        busy={false}
+        canExpandContext={false}
+        canOpenSource={false}
+        canRefresh={false}
+        canToggleSidebar={false}
+        environmentTone="dev"
+        expandContext={false}
+        fileCount={1}
+        findOpen={false}
+        hunkCount={1}
+        layout="unified"
+        lineNumbers
+        matchCount={0}
+        onBack={noop}
+        onExpandContextChange={noop}
+        onExportPatch={noop}
+        onFindOpenChange={noop}
+        onLayoutChange={noop}
+        onLineNumbersChange={noop}
+        onNextHunk={noop}
+        onOpenSource={noop}
+        onPreviousHunk={noop}
+        onQueryChange={noop}
+        onRefresh={noop}
+        onSidebarOpenChange={noop}
+        onWrapChange={noop}
+        query=""
+        sidebarOpen={false}
+        title="ZCL_STANDALONE_BACK"
+        totalAdded={1}
+        totalDeleted={0}
+        wrap={false}
+      />,
+    );
+    const standaloneBackMatch = htmlStandaloneLabeled.match(
+      /<button[^>]*data-slot="sap-diff-toolbar-back"[^>]*>.*?<\/button>/u,
+    );
+    expect(standaloneBackMatch).not.toBeNull();
+    expect(standaloneBackMatch![0]).toContain('aria-label="Назад: Ожидающие"');
+    expect(standaloneBackMatch![0].replace(/<[^>]+>/g, "").trim()).toBe("");
+    expect(htmlStandaloneLabeled).not.toContain('data-slot="sap-nav-history-controls"');
+
+    // Cyrillic "Назад" / "Назад: Сводка" must not be double-prefixed.
+    const htmlAlreadyPrefixedBack = renderToStaticMarkup(
+      <SapDiffToolbar
+        activeHunk={0}
+        backLabel="Назад: Сводка"
+        busy={false}
+        canExpandContext={false}
+        canOpenSource={false}
+        canRefresh={false}
+        canToggleSidebar={false}
+        environmentTone="dev"
+        expandContext={false}
+        fileCount={1}
+        findOpen={false}
+        hunkCount={1}
+        layout="unified"
+        lineNumbers
+        matchCount={0}
+        onBack={noop}
+        onExpandContextChange={noop}
+        onExportPatch={noop}
+        onFindOpenChange={noop}
+        onLayoutChange={noop}
+        onLineNumbersChange={noop}
+        onNextHunk={noop}
+        onOpenSource={noop}
+        onPreviousHunk={noop}
+        onQueryChange={noop}
+        onRefresh={noop}
+        onSidebarOpenChange={noop}
+        onWrapChange={noop}
+        query=""
+        sidebarOpen={false}
+        title="ZCL_PREFIXED_BACK"
+        totalAdded={1}
+        totalDeleted={0}
+        wrap={false}
+      />,
+    );
+    expect(htmlAlreadyPrefixedBack).toContain('aria-label="Назад: Сводка"');
+    expect(htmlAlreadyPrefixedBack).not.toContain("Назад: Назад");
 
     const htmlDefaultBack = renderToStaticMarkup(
       <SapDiffToolbar
