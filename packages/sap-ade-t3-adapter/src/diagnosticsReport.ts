@@ -54,7 +54,7 @@ const SECRET_KEY_RE =
 const PRE_REDACT_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/-----BEGIN [A-Z0-9 ]+-----[\s\S]*?(?:-----END [A-Z0-9 ]+-----|$)/g, "[redacted-pem]"],
   [/\b(set-cookie|cookie)\s*:\s*[^\r\n]+/gi, "$1: [redacted]"],
-  [/\b(Authorization)\s*:\s*(Digest)\s+[^\r\n]+/gi, "$1: $2 [redacted]"],
+  [/\b(Authorization)\s*:\s*(Digest|OAuth|AWS4-HMAC-SHA256)\s+[^\r\n]+/gi, "$1: $2 [redacted]"],
   [/\b(Authorization)\s*:\s*([A-Za-z][A-Za-z0-9_-]*)\s+\S+/gi, "$1: $2 [redacted]"],
 ];
 
@@ -93,15 +93,15 @@ const DIAGNOSTIC_PATTERNS: ReadonlyArray<readonly [RegExp, string | ((match: str
     [/\b[A-Za-z]:[\\/][^\s"'`<>|]*/g, "[path]"],
     [/\\\\[^\s"'`<>|]+/g, "[path]"],
     [
-      /(?<![\p{L}\p{N}_.-/])\/(?:home|Users)\/(?:[^\s/"'`<>|]+(?: [^\s/"'`<>|]+){0,2}\/)+[^\s"'`<>|]*/giu,
+      /(?<![\p{L}\p{N}_./-])\/(?:home|Users)\/(?:[^\s/"'`<>|]+(?: [^\s/"'`<>|]+){0,2}\/)+[^\s"'`<>|]*/giu,
       "[path]",
     ],
-    [/(?<![\p{L}\p{N}_.-/])~\/[^\s"'`<>|]+/gu, "[path]"],
+    [/(?<![\p{L}\p{N}_./-])~\/[^\s"'`<>|]+/gu, "[path]"],
     [
-      /(?<![\p{L}\p{N}_.-/])\/(?:home|Users|root|var|etc|opt|tmp|mnt|srv)\b[^\s"'`<>|]*/gu,
+      /(?<![\p{L}\p{N}_./-])\/(?:home|Users|root|var|etc|opt|tmp|mnt|srv)\b[^\s"'`<>|]*/gu,
       "[path]",
     ],
-    [/(?<![\p{L}\p{N}_.-/])~?\/(?:[\p{L}\p{N}_.@~+-]+\/)+[\p{L}\p{N}_.@~+-]*/gu, "[path]"],
+    [/(?<![\p{L}\p{N}_./-])~?\/(?:[\p{L}\p{N}_.@~+-]+\/)+[\p{L}\p{N}_.@~+-]*/gu, "[path]"],
     [/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b/g, "[ip]"],
     [
       /(?<![\w:])(?=[0-9a-f:]*[0-9a-f])(?:(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{0,4}::(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{0,4})(?![\w:])/gi,
