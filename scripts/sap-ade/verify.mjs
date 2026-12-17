@@ -1,0 +1,716 @@
+#!/usr/bin/env node
+// Fail-fast local verification orchestrator for Takt (SAP ADE).
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeProcess from "node:process";
+import * as NodeURL from "node:url";
+
+const REPO_ROOT = NodePath.resolve(
+  NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
+  "../..",
+);
+const DEFAULT_BASE_REF = "origin/main";
+const DEFAULT_SEAM_BASE_TAG = "v0.1.16";
+const TEST_TMPDIR = "/var/tmp/sap-testtmp";
+
+const FULL_FMT_PATHS = [
+  "scripts/sap-ade",
+  "docs/sap-ade",
+  "packages/sap-ade-core",
+  "packages/sap-ade-t3-adapter",
+  "packages/sap-ade-ui",
+];
+
+const FULL_LINT_PATHS = [
+  "scripts/sap-ade",
+  "packages/sap-ade-core",
+  "packages/sap-ade-t3-adapter",
+  "packages/sap-ade-ui",
+];
+
+const SAP_ADE_PACKAGES = [
+  { name: "@sap-ade/core", dir: "packages/sap-ade-core" },
+  { name: "@sap-ade/t3-adapter", dir: "packages/sap-ade-t3-adapter" },
+  { name: "@sap-ade/ui", dir: "packages/sap-ade-ui" },
+];
+
+const LINTABLE_EXT_RE = /\.(?:[cm]?[jt]sx?)$/;
+const KNIP_EXT_RE = /\.(?:tsx?|json)$/;
+const FLAT_UI_BORDER_RE = /\bborder-l-(?:[234]\b|\[[234](?:px)?\])/;
+const CORP_DOMAIN_RE = /\b(?:[a-z0-9-]+\.)?(?:sdvor\.com|itlabs\.io)\b/i;
+const QAS_ALIAS_RE = /\b(?:QAS|qas)\b/;
+const REPO_METADATA_LINE_RE = /^\s*["']?repository["']?\s*:/;
+
+function normalizeRelPath(filePath) {
+  return filePath.replaceAll("\\", "/").replace(/^\.\//, "");
+}
+
+export function parseVerifyArgs(argv = []) {
+  let hasChanged = false;
+  let hasFull = false;
+  let hasUi = false;
+  let json = false;
+  let allowBinSync = false;
+  let base = DEFAULT_BASE_REF;
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--changed") {
+      hasChanged = true;
+    } else if (arg === "--full") {
+      hasFull = true;
+    } else if (arg === "--ui") {
+      hasUi = true;
+    } else if (arg === "--json") {
+      json = true;
+    } else if (arg === "--allow-bin-sync") {
+      allowBinSync = true;
+    } else if (arg === "--base") {
+      const next = argv[i + 1];
+      if (!next || next.startsWith("-")) {
+        throw new Error("--base requires a git ref value.");
+      }
+      base = next;
+      i += 1;
+    } else if (arg.startsWith("--base=")) {
+      const value = arg.slice("--base=".length).trim();
+      if (!value) {
+        throw new Error("--base requires a non-empty git ref value.");
+      }
+      base = value;
+    } else {
+      throw new Error(`Unknown option: ${arg}`);
+    }
+  }
+
+  const mode = hasFull ? "full" : hasUi && !hasChanged ? "ui" : "changed";
+  return {
+    mode,
+    runUi: hasUi,
+    json,
+    base,
+    allowBinSync,
+  };
+}
+
+export function classifyChangedPaths(rawPaths = [], { mode = "changed", runUi = false } = {}) {
+  const paths = [...new Set(rawPaths.map(normalizeRelPath).filter((p) => p.length > 0))].sort(
+    (a, b) => a.localeCompare(b, "en"),
+  );
+
+  if (mode === "full") {
+    return {
+      runScriptTests: true,
+      fmtTargets: [...FULL_FMT_PATHS],
+      lintTargets: [...FULL_LINT_PATHS],
+      typecheckPackages: SAP_ADE_PACKAGES.map((pkg) => pkg.name),
+      unitTestPackages: SAP_ADE_PACKAGES.map((pkg) => pkg.name),
+      runSeamTests: true,
+      runBrowserTests: runUi,
+      knipWorkspaces: SAP_ADE_PACKAGES.map((pkg) => pkg.dir),
+    };
+  }
+
+  if (mode === "ui") {
+    return {
+      runScriptTests: false,
+      fmtTargets: [],
+      lintTargets: [],
+      typecheckPackages: [],
+      unitTestPackages: ["@sap-ade/ui"],
+      runSeamTests: false,
+      runBrowserTests: true,
+      knipWorkspaces: [],
+    };
+  }
+
+  const runScriptTests = paths.some((p) => p.startsWith("scripts/sap-ade/"));
+  const fmtTargets = paths.filter(
+    (p) =>
+      p === "t3.json" ||
+      FULL_FMT_PATHS.some((prefix) => p === prefix || p.startsWith(`${prefix}/`)),
+  );
+  const lintTargets = paths.filter(
+    (p) =>
+      LINTABLE_EXT_RE.test(p) &&
+      FULL_LINT_PATHS.some((prefix) => p === prefix || p.startsWith(`${prefix}/`)),
+  );
+
+  const touchedPackages = SAP_ADE_PACKAGES.filter((pkg) =>
+    paths.some((p) => p === pkg.dir || p.startsWith(`${pkg.dir}/`)),
+  );
+
+  const typecheckPackages = touchedPackages.map((pkg) => pkg.name);
+  const unitTestPackageSet = new Set(touchedPackages.map((pkg) => pkg.name));
+  if (runUi) {
+    unitTestPackageSet.add("@sap-ade/ui");
+  }
+  const unitTestPackages = SAP_ADE_PACKAGES.map((pkg) => pkg.name).filter((name) =>
+    unitTestPackageSet.has(name),
+  );
+
+  const runSeamTests = paths.some(
+    (p) =>
+      p.startsWith("apps/server/") ||
+      p.startsWith("packages/shared/") ||
+      p.startsWith("packages/sap-ade-core/") ||
+      p.startsWith("packages/sap-ade-t3-adapter/"),
+  );
+
+  const knipWorkspaces = SAP_ADE_PACKAGES.filter((pkg) =>
+    paths.some((p) => p.startsWith(`${pkg.dir}/`) && KNIP_EXT_RE.test(p)),
+  ).map((pkg) => pkg.dir);
+
+  return {
+    runScriptTests,
+    fmtTargets,
+    lintTargets,
+    typecheckPackages,
+    unitTestPackages,
+    runSeamTests,
+    runBrowserTests: runUi,
+    knipWorkspaces,
+  };
+}
+
+function isFlatUiTarget(filePath) {
+  if (filePath.endsWith(".md")) {
+    return false;
+  }
+  return filePath.startsWith("packages/sap-ade-ui/") || filePath.startsWith("apps/web/");
+}
+
+function isCorpLeakTarget(filePath) {
+  if (
+    filePath === ".gitlab-ci.yml" ||
+    filePath.startsWith("docs/") ||
+    filePath.endsWith("/package.json") ||
+    filePath === "package.json" ||
+    filePath.endsWith("seam-budget-config.mjs")
+  ) {
+    return false;
+  }
+  return /^packages\/sap-ade-[^/]+\/src\//.test(filePath) || filePath.startsWith("apps/");
+}
+
+function scanAddedLine(filePath, lineNumber, text, violations) {
+  if (isFlatUiTarget(filePath) && FLAT_UI_BORDER_RE.test(text)) {
+    violations.push({
+      rule: "flat-ui-border",
+      file: filePath,
+      line: lineNumber,
+      detail: "Disallowed thick left border utility (border-l-[234]).",
+    });
+  }
+
+  if (isCorpLeakTarget(filePath) && !REPO_METADATA_LINE_RE.test(text)) {
+    const domainMatch = text.match(CORP_DOMAIN_RE);
+    if (domainMatch) {
+      violations.push({
+        rule: "corp-domain",
+        file: filePath,
+        line: lineNumber,
+        detail: `Disallowed corporate domain reference: ${domainMatch[0]}`,
+      });
+    }
+    const qasMatch = text.match(QAS_ALIAS_RE);
+    if (qasMatch) {
+      violations.push({
+        rule: "qas-alias",
+        file: filePath,
+        line: lineNumber,
+        detail: `Disallowed 3-letter QAS alias: ${qasMatch[0]}`,
+      });
+    }
+  }
+}
+
+export function scanAddedDiffHygiene({
+  diffText = "",
+  changedPaths = [],
+  untrackedFiles = [],
+  allowBinSync = false,
+} = {}) {
+  const violations = [];
+  const reportedBinFiles = new Set();
+
+  const recordBinViolation = (filePath) => {
+    if (allowBinSync || !filePath.startsWith("packages/sap-ade-core/bin/")) return;
+    if (reportedBinFiles.has(filePath)) return;
+    reportedBinFiles.add(filePath);
+    violations.push({
+      rule: "bin-sync",
+      file: filePath,
+      detail:
+        "Changes under packages/sap-ade-core/bin/* require --allow-bin-sync (normally built by release pipeline).",
+    });
+  };
+
+  for (const rawPath of changedPaths) {
+    recordBinViolation(normalizeRelPath(rawPath));
+  }
+
+  let currentFile;
+  let currentLine = 0;
+
+  for (const rawLine of diffText.split(/\r?\n/)) {
+    if (rawLine.startsWith("diff --git ")) {
+      currentFile = undefined;
+      currentLine = 0;
+      continue;
+    }
+    if (rawLine.startsWith("+++ ")) {
+      const target = rawLine.slice(4).trim();
+      if (target === "/dev/null") {
+        currentFile = undefined;
+      } else {
+        currentFile = normalizeRelPath(target.startsWith("b/") ? target.slice(2) : target);
+        recordBinViolation(currentFile);
+      }
+      continue;
+    }
+    if (rawLine.startsWith("@@ ")) {
+      const match = rawLine.match(/\+(\d+)/);
+      currentLine = match ? Number.parseInt(match[1], 10) : 0;
+      continue;
+    }
+    if (!currentFile) continue;
+
+    if (rawLine.startsWith("+") && !rawLine.startsWith("+++")) {
+      scanAddedLine(currentFile, currentLine, rawLine.slice(1), violations);
+      currentLine += 1;
+    } else if (!rawLine.startsWith("-") && !rawLine.startsWith("\\")) {
+      currentLine += 1;
+    }
+  }
+
+  for (const file of untrackedFiles) {
+    const filePath = normalizeRelPath(file.path);
+    recordBinViolation(filePath);
+    const lines = (file.content ?? "").split(/\r?\n/);
+    for (let i = 0; i < lines.length; i += 1) {
+      scanAddedLine(filePath, i + 1, lines[i], violations);
+    }
+  }
+
+  return {
+    ok: violations.length === 0,
+    violations,
+  };
+}
+
+function formatDuration(ms) {
+  if (ms < 1000) return `${ms}ms`;
+  return `${(ms / 1000).toFixed(2)}s`;
+}
+
+export function formatVerifySummary(steps, { ok, totalMs, mode }) {
+  const lines = [
+    `SAP ADE verify (${mode}): ${ok ? "PASS" : "FAIL"} (${formatDuration(totalMs)})`,
+    ...steps.map((step) => {
+      const suffix = step.status === "FAIL" && step.detail ? ` — ${step.detail}` : "";
+      return `  [${step.status}] ${step.name} (${formatDuration(step.durationMs)})${suffix}`;
+    }),
+  ];
+  return `${lines.join("\n")}\n`;
+}
+
+function readSeamBaseTag(repoRoot) {
+  const ciPath = NodePath.join(repoRoot, ".gitlab-ci.yml");
+  try {
+    const content = NodeFS.readFileSync(ciPath, "utf8");
+    const match = content.match(/^\s*SAP_ADE_BASE_TAG:\s*["']?([^"'\s#]+)["']?/m);
+    if (match?.[1]) {
+      return match[1];
+    }
+  } catch {
+    // Fall back to default base tag if .gitlab-ci.yml is unavailable.
+  }
+  return DEFAULT_SEAM_BASE_TAG;
+}
+
+function buildChildEnv(repoRoot) {
+  NodeFS.mkdirSync(TEST_TMPDIR, { recursive: true });
+  const pathParts = [
+    NodePath.join(repoRoot, "node_modules", ".bin"),
+    NodePath.join(NodeOS.homedir(), ".local", "bin"),
+    NodeProcess.env.PATH ?? "",
+  ].filter((part) => part.length > 0);
+  return {
+    ...NodeProcess.env,
+    PATH: pathParts.join(NodePath.delimiter),
+    TMPDIR: TEST_TMPDIR,
+  };
+}
+
+function runGit(args, repoRoot) {
+  const result = NodeChildProcess.spawnSync("git", args, {
+    cwd: repoRoot,
+    encoding: "utf8",
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  if (result.error) {
+    throw result.error;
+  }
+  if (result.status !== 0) {
+    throw new Error(`git ${args.join(" ")} failed: ${(result.stderr ?? "").trim()}`);
+  }
+  return result.stdout ?? "";
+}
+
+function collectGitChanges(repoRoot, baseRef) {
+  runGit(["rev-parse", "--verify", `${baseRef}^{commit}`], repoRoot);
+  const mergeBase = runGit(["merge-base", baseRef, "HEAD"], repoRoot).trim();
+
+  const trackedNames = runGit(["diff", "--name-only", mergeBase], repoRoot);
+  const untrackedRaw = runGit(["ls-files", "--others", "--exclude-standard"], repoRoot);
+
+  const untrackedPaths = untrackedRaw
+    .split(/\r?\n/)
+    .map((line) => normalizeRelPath(line.trim()))
+    .filter((line) => line.length > 0);
+
+  const changedPaths = [
+    ...new Set(
+      [trackedNames, untrackedRaw]
+        .join("\n")
+        .split(/\r?\n/)
+        .map((line) => normalizeRelPath(line.trim()))
+        .filter((line) => line.length > 0),
+    ),
+  ].sort((a, b) => a.localeCompare(b, "en"));
+
+  const diffText = runGit(["diff", "--unified=0", "--no-color", mergeBase], repoRoot);
+
+  const untrackedFiles = [];
+  for (const relPath of untrackedPaths) {
+    if (
+      !relPath.startsWith("packages/sap-ade-core/bin/") &&
+      !isFlatUiTarget(relPath) &&
+      !isCorpLeakTarget(relPath)
+    ) {
+      continue;
+    }
+    const absPath = NodePath.join(repoRoot, relPath);
+    try {
+      const stat = NodeFS.statSync(absPath);
+      if (!stat.isFile() || stat.size > 1_048_576) {
+        untrackedFiles.push({ path: relPath, content: "" });
+        continue;
+      }
+      untrackedFiles.push({ path: relPath, content: NodeFS.readFileSync(absPath, "utf8") });
+    } catch {
+      untrackedFiles.push({ path: relPath, content: "" });
+    }
+  }
+
+  return { changedPaths, diffText, untrackedFiles };
+}
+
+function runCommand(command, args, { cwd, env, quiet }) {
+  const result = NodeChildProcess.spawnSync(command, args, {
+    cwd,
+    env,
+    encoding: "utf8",
+    shell: NodeProcess.platform === "win32",
+    stdio: quiet ? "pipe" : "inherit",
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  if (result.error) {
+    return {
+      ok: false,
+      detail: result.error.message,
+      output: result.error.message,
+    };
+  }
+  if (result.status !== 0) {
+    const combined = `${result.stdout ?? ""}\n${result.stderr ?? ""}`.trim();
+    const firstLine = combined.split(/\r?\n/).find((line) => line.trim().length > 0);
+    return {
+      ok: false,
+      detail: firstLine ?? `${command} exited with code ${result.status}`,
+      output: combined,
+    };
+  }
+  return { ok: true, detail: "", output: `${result.stdout ?? ""}${result.stderr ?? ""}` };
+}
+
+function listScriptTests(repoRoot) {
+  const dir = NodePath.join(repoRoot, "scripts", "sap-ade");
+  return NodeFS.readdirSync(dir)
+    .filter((entry) => entry.endsWith(".test.mjs"))
+    .sort((a, b) => a.localeCompare(b, "en"))
+    .map((entry) => NodePath.join("scripts", "sap-ade", entry));
+}
+
+function existingPaths(repoRoot, relPaths) {
+  return relPaths.filter((relPath) => NodeFS.existsSync(NodePath.join(repoRoot, relPath)));
+}
+
+function runStep(name, fn) {
+  const startedAt = Date.now();
+  const result = fn();
+  return {
+    name,
+    status: result.status,
+    durationMs: Date.now() - startedAt,
+    detail: result.detail ?? "",
+  };
+}
+
+function main() {
+  let options;
+  try {
+    options = parseVerifyArgs(NodeProcess.argv.slice(2));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    NodeProcess.stderr.write(`${message}\n`);
+    NodeProcess.exit(2);
+  }
+
+  const startedAt = Date.now();
+  const env = buildChildEnv(REPO_ROOT);
+  const seamBaseTag = readSeamBaseTag(REPO_ROOT);
+  let gitChanges;
+  try {
+    gitChanges = collectGitChanges(REPO_ROOT, options.base);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (options.json) {
+      NodeProcess.stdout.write(
+        `${JSON.stringify({ ok: false, mode: options.mode, base: options.base, totalMs: Date.now() - startedAt, error: message, steps: [] }, null, 2)}\n`,
+      );
+    } else {
+      NodeProcess.stderr.write(`${message}\n`);
+    }
+    NodeProcess.exit(2);
+  }
+  const plan = classifyChangedPaths(gitChanges.changedPaths, {
+    mode: options.mode,
+    runUi: options.runUi,
+  });
+
+  const stepDefs = [
+    {
+      name: "gates",
+      run: () => {
+        const commands = [
+          [
+            NodeProcess.execPath,
+            ["scripts/sap-ade/check-seam-budget.mjs", "--base", seamBaseTag, "--json"],
+          ],
+          [
+            NodeProcess.execPath,
+            ["packages/sap-ade-t3-adapter/scripts/sync-skills.mjs", "--check"],
+          ],
+          [NodeProcess.execPath, ["scripts/sap-ade/verify-desktop-packaging.mjs", "--json"]],
+        ];
+        for (const [cmd, args] of commands) {
+          const res = runCommand(cmd, args, { cwd: REPO_ROOT, env, quiet: true });
+          if (!res.ok) {
+            if (!options.json && res.output) {
+              NodeProcess.stderr.write(`${res.output}\n`);
+            }
+            return { status: "FAIL", detail: res.detail };
+          }
+        }
+        const hygiene = scanAddedDiffHygiene({
+          diffText: gitChanges.diffText,
+          changedPaths: gitChanges.changedPaths,
+          untrackedFiles: gitChanges.untrackedFiles,
+          allowBinSync: options.allowBinSync,
+        });
+        if (!hygiene.ok) {
+          const first = hygiene.violations[0];
+          if (!options.json) {
+            for (const violation of hygiene.violations) {
+              const loc = violation.line ? `${violation.file}:${violation.line}` : violation.file;
+              NodeProcess.stderr.write(`[${violation.rule}] ${loc}: ${violation.detail}\n`);
+            }
+          }
+          return {
+            status: "FAIL",
+            detail: `${first.rule} in ${first.file}: ${first.detail}`,
+          };
+        }
+        return { status: "PASS" };
+      },
+    },
+    {
+      name: "script-tests",
+      run: () => {
+        if (!plan.runScriptTests) return { status: "SKIP" };
+        const testFiles = listScriptTests(REPO_ROOT);
+        if (testFiles.length === 0) return { status: "SKIP" };
+        const res = runCommand(NodeProcess.execPath, ["--test", ...testFiles], {
+          cwd: REPO_ROOT,
+          env,
+          quiet: options.json,
+        });
+        return res.ok ? { status: "PASS" } : { status: "FAIL", detail: res.detail };
+      },
+    },
+    {
+      name: "fmt",
+      run: () => {
+        const targets = existingPaths(REPO_ROOT, plan.fmtTargets);
+        if (targets.length === 0) return { status: "SKIP" };
+        const res = runCommand("vp", ["fmt", "--check", ...targets], {
+          cwd: REPO_ROOT,
+          env,
+          quiet: options.json,
+        });
+        return res.ok ? { status: "PASS" } : { status: "FAIL", detail: res.detail };
+      },
+    },
+    {
+      name: "lint",
+      run: () => {
+        const targets = existingPaths(REPO_ROOT, plan.lintTargets);
+        if (targets.length === 0) return { status: "SKIP" };
+        const res = runCommand(
+          "effect-tsgo",
+          ["vp", "lint", "--report-unused-disable-directives", ...targets],
+          { cwd: REPO_ROOT, env, quiet: options.json },
+        );
+        return res.ok ? { status: "PASS" } : { status: "FAIL", detail: res.detail };
+      },
+    },
+    {
+      name: "typecheck",
+      run: () => {
+        if (plan.typecheckPackages.length === 0) return { status: "SKIP" };
+        const filterArgs = plan.typecheckPackages.flatMap((pkg) => ["--filter", pkg]);
+        const res = runCommand("vp", ["run", "--parallel", ...filterArgs, "typecheck"], {
+          cwd: REPO_ROOT,
+          env,
+          quiet: options.json,
+        });
+        return res.ok ? { status: "PASS" } : { status: "FAIL", detail: res.detail };
+      },
+    },
+    {
+      name: "tests",
+      run: () => {
+        const commands = [];
+        if (plan.unitTestPackages.includes("@sap-ade/ui")) {
+          commands.push({
+            cwd: NodePath.join(REPO_ROOT, "packages", "sap-ade-ui"),
+            cmd: "vp",
+            args: ["test", "run", "--no-isolate", "--config", "./vitest.config.ts"],
+          });
+        }
+        if (plan.unitTestPackages.includes("@sap-ade/t3-adapter")) {
+          commands.push({
+            cwd: NodePath.join(REPO_ROOT, "packages", "sap-ade-t3-adapter"),
+            cmd: "vp",
+            args: ["test", "run", "--no-isolate", "--config", "../../vite.config.ts", "--dir", "."],
+          });
+        }
+        if (plan.unitTestPackages.includes("@sap-ade/core")) {
+          commands.push({
+            cwd: NodePath.join(REPO_ROOT, "packages", "sap-ade-core"),
+            cmd: "vp",
+            args: [
+              "test",
+              "run",
+              "--passWithNoTests",
+              "--config",
+              "../../vite.config.ts",
+              "--dir",
+              ".",
+            ],
+          });
+        }
+        if (plan.runSeamTests) {
+          commands.push({
+            cwd: REPO_ROOT,
+            cmd: "vp",
+            args: [
+              "test",
+              "run",
+              "apps/server/src/sapAde.seam.test.ts",
+              "packages/shared/src/FeatureFlags.test.ts",
+            ],
+          });
+        }
+        if (plan.runBrowserTests) {
+          commands.push({
+            cwd: NodePath.join(REPO_ROOT, "apps", "web"),
+            cmd: "vp",
+            args: ["test", "run", "--project", "browser", "src/sapAde"],
+          });
+        }
+        if (commands.length === 0) return { status: "SKIP" };
+        for (const item of commands) {
+          const res = runCommand(item.cmd, item.args, {
+            cwd: item.cwd,
+            env,
+            quiet: options.json,
+          });
+          if (!res.ok) {
+            return { status: "FAIL", detail: res.detail };
+          }
+        }
+        return { status: "PASS" };
+      },
+    },
+    {
+      name: "knip",
+      run: () => {
+        if (plan.knipWorkspaces.length === 0) return { status: "SKIP" };
+        const workspaceArgs = plan.knipWorkspaces.flatMap((ws) => ["--workspace", ws]);
+        const res = runCommand(
+          "knip",
+          [
+            "--config",
+            "scripts/sap-ade/knip.json",
+            "--include",
+            "files,dependencies",
+            "--no-config-hints",
+            ...workspaceArgs,
+          ],
+          { cwd: REPO_ROOT, env, quiet: options.json },
+        );
+        return res.ok ? { status: "PASS" } : { status: "FAIL", detail: res.detail };
+      },
+    },
+  ];
+
+  const results = [];
+  let failed = false;
+  for (const step of stepDefs) {
+    if (failed) {
+      results.push({ name: step.name, status: "SKIP", durationMs: 0, detail: "" });
+      continue;
+    }
+    const outcome = runStep(step.name, step.run);
+    results.push(outcome);
+    if (outcome.status === "FAIL") {
+      failed = true;
+    }
+  }
+
+  const totalMs = Date.now() - startedAt;
+  const ok = !failed;
+
+  if (options.json) {
+    NodeProcess.stdout.write(
+      `${JSON.stringify({ ok, mode: options.mode, base: options.base, totalMs, steps: results }, null, 2)}\n`,
+    );
+  } else {
+    NodeProcess.stdout.write(formatVerifySummary(results, { ok, totalMs, mode: options.mode }));
+  }
+
+  NodeProcess.exit(ok ? 0 : 1);
+}
+
+const isEntrypoint =
+  NodeProcess.argv[1] !== undefined &&
+  import.meta.url === NodeURL.pathToFileURL(NodePath.resolve(NodeProcess.argv[1])).href;
+
+if (isEntrypoint) {
+  main();
+}
