@@ -66,7 +66,7 @@ describe("CollisionRadarBanner (v1.2.1 layout 6.3)", () => {
     expect(html).not.toMatch(/border-l-[234]/);
   });
 
-  it("renders red error banner with uniform 1px border, owner details, agent badge, and Zero Human Proxying footer", () => {
+  it("renders red error banner with uniform 1px border, owner details, agent badge, and fold/close controls", () => {
     const html = renderToStaticMarkup(
       <CollisionRadarBanner
         collisions={[errorCollision]}
@@ -91,7 +91,13 @@ describe("CollisionRadarBanner (v1.2.1 layout 6.3)", () => {
     expect(html).toContain("активный батч в DEV");
     expect(html).toContain('data-slot="sap-collision-open-thread"');
     expect(html).toContain("Открыть тред");
-    expect(html).toContain("Zero Human Proxying · уведомление доставлено агенту");
+    expect(html).toContain('data-slot="sap-collision-toggle"');
+    expect(html).toContain('aria-label="Свернуть уведомление"');
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain('data-slot="sap-collision-dismiss"');
+    expect(html).toContain('aria-label="Закрыть уведомление"');
+    expect(html).not.toContain("Zero Human Proxying");
+    expect(html).not.toContain("уведомление доставлено агенту");
     expect(html).not.toContain("QAS");
   });
 

@@ -402,7 +402,9 @@ describe("Collision Radar", () => {
     expect(warningIdx).toBeGreaterThan(errorIdx);
     expect(html).toContain('data-slot="sap-collision-agent-notified"');
     expect(html).toContain("Агент уведомлён");
-    expect(html).toContain("Zero Human Proxying · уведомление доставлено агенту");
+    expect(html).not.toContain("Zero Human Proxying");
+    expect(html).toContain('data-slot="sap-collision-toggle"');
+    expect(html).toContain('data-slot="sap-collision-dismiss"');
     expect(html).not.toMatch(/border-l-[234]/);
   });
 });
