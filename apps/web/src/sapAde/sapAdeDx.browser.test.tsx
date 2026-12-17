@@ -632,7 +632,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     await vi.waitFor(() => {
       const prompt = useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "";
       expect(prompt).toContain("Подтверждено в SAP");
-      expect(prompt).toContain("sap://object/CLAS/ZCL_ORDER");
+      expect(prompt).toContain("sap://diff/plan-dx-1?kind=operation");
       expect(prompt).toContain("sap://transport/DEVK900123");
     });
 
@@ -663,9 +663,10 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     });
 
     await vi.waitFor(() => {
-      expect(document.body.textContent).toContain("LCL_TEST=>TEST_PASS");
-      expect(document.body.textContent).toContain("LCL_TEST=>TEST_FAIL");
-      expect(document.body.textContent).toContain("Только упавшие (1)");
+      expect(document.body.textContent).toContain("LCL_TEST");
+      expect(document.body.textContent).toContain("TEST_PASS");
+      expect(document.body.textContent).toContain("TEST_FAIL");
+      expect(document.body.textContent).toContain("Упавшие (1)");
       expect(document.body.textContent).toContain("Все тесты (A)");
     });
 
@@ -675,9 +676,9 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     expect(onlyFailedBtn).not.toBeNull();
     await userEvent.click(onlyFailedBtn!);
     await vi.waitFor(() => {
-      expect(document.body.textContent).not.toContain("LCL_TEST=>TEST_PASS");
-      expect(document.body.textContent).toContain("LCL_TEST=>TEST_FAIL");
-      expect(document.body.textContent).toContain("Перейти к строке :42");
+      expect(document.body.textContent).not.toContain("TEST_PASS");
+      expect(document.body.textContent).toContain("TEST_FAIL");
+      expect(document.body.textContent).toContain("ZCL_ORDER · L42");
     });
 
     useComposerDraftStore.getState().clearComposerContent(threadRef);
@@ -1886,7 +1887,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         const feed = screen.container.querySelector('[data-slot="sap-publications-feed"]');
         expect(feed).not.toBeNull();
         const btn = Array.from(feed!.querySelectorAll("button")).find(
-          (candidate) => candidate.textContent?.trim() === "Diff",
+          (candidate) => candidate.innerText.trim() === "Diff",
         );
         expect(btn).toBeDefined();
         return btn!;
@@ -2677,8 +2678,12 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
         '[data-slot="sap-dumps-user-toggle"] button',
       ),
     );
-    const allUsersBtn = toggleButtons.find((btn) => btn.textContent?.trim() === "Все")!;
-    const myUsersBtn = toggleButtons.find((btn) => btn.textContent?.trim() === "Мои")!;
+    const allUsersBtn = toggleButtons.find(
+      (btn) => btn.querySelector(":scope > span:first-child")?.textContent?.trim() === "Все",
+    )!;
+    const myUsersBtn = toggleButtons.find(
+      (btn) => btn.querySelector(":scope > span:first-child")?.textContent?.trim() === "Мои",
+    )!;
     expect(allUsersBtn.getAttribute("aria-pressed")).toBe("true");
     expect(myUsersBtn.getAttribute("aria-pressed")).toBe("false");
     expect(myUsersBtn.getAttribute("aria-label")).toContain("GSHULGA");
@@ -2724,21 +2729,12 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       expect(pane?.textContent).toContain(".sap-ade/context/st22-20261210-143025.md");
     });
 
-    // 3. Insert dump markdown to composer & 1-click "Отдать дамп агенту"
-    const insertDumpBtn = screen.container.querySelector<HTMLButtonElement>(
-      '[data-slot="sap-dump-insert-chat"]',
-    )!;
-    await userEvent.click(insertDumpBtn);
-    await vi.waitFor(() => {
-      const prompt = useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "";
-      expect(prompt).toContain("ST22 CX_SY_ZERODIVIDE");
-      expect(prompt).toContain(".sap-ade/context/st22-20261210-143025.md");
-    });
-
+    // 3. 1-click "Разобрать с агентом" from clean ST22 footer
     const sendDumpBtn = screen.container.querySelector<HTMLButtonElement>(
       '[data-slot="sap-dump-send-agent"]',
-    )!;
-    await userEvent.click(sendDumpBtn);
+    );
+    expect(sendDumpBtn).not.toBeNull();
+    await userEvent.click(sendDumpBtn!);
     await vi.waitFor(() => {
       expect(testState.startTurnMock).toHaveBeenCalledTimes(1);
       const arg = testState.startTurnMock.mock.calls[0]?.[0] as {
@@ -3796,7 +3792,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
 
       // Open Diff SAP for the deferred-upstream batch and verify bottom banner, unified default, collapsed sidebar, and sidebar badge.
       const reviewBtn = Array.from(screen.container.querySelectorAll("button")).find(
-        (btn) => btn.textContent?.trim() === "Diff",
+        (btn) => btn.innerText.trim() === "Diff",
       );
       expect(reviewBtn).toBeDefined();
       await userEvent.click(reviewBtn!);
@@ -4182,7 +4178,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
     const confirmedDiffBtn = await vi.waitFor(() => {
       const entry = screen.container.querySelector('[data-slot="sap-publication-entry"]');
       const btn = Array.from(entry?.querySelectorAll("button") ?? []).find(
-        (candidate) => candidate.textContent?.trim() === "Diff",
+        (candidate) => candidate.innerText.trim() === "Diff",
       );
       expect(btn).toBeDefined();
       return btn!;

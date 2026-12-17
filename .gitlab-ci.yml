@@ -193,7 +193,7 @@ variables:
       fi
 
 # Pure Node gates. No workspace install is required: the scripts only read the
-# sparse checkout (and the base tag for the seam budget).
+# minimal gate paths (and the base tag for the seam budget).
 # Skipped on sap-ade-v* tags because the tagged commit is already green on main.
 sap-ade:gates:
   stage: gates
@@ -209,22 +209,55 @@ sap-ade:gates:
     GIT_STRATEGY: none
   before_script:
     - apk add --no-cache git bash
-    - !reference [.sparse-checkout, script]
     - mkdir -p "$SAP_TEST_TMPDIR"
     - export TMPDIR="$SAP_TEST_TMPDIR"
     - |
-      if ! git merge-base "${SAP_ADE_BASE_TAG}" HEAD >/dev/null 2>&1; then
-        git fetch --no-tags --filter=blob:none --depth=1 origin "+refs/tags/${SAP_ADE_BASE_TAG}:refs/tags/${SAP_ADE_BASE_TAG}"
-        if [ -n "${CI_MERGE_REQUEST_REF_PATH:-}" ]; then
-          target_ref="${CI_MERGE_REQUEST_REF_PATH}"
-        elif [ -n "${CI_COMMIT_TAG:-}" ]; then
-          target_ref="refs/tags/${CI_COMMIT_TAG}"
-        elif [ -n "${CI_COMMIT_BRANCH:-}" ]; then
-          target_ref="refs/heads/${CI_COMMIT_BRANCH}"
-        else
-          target_ref="${CI_COMMIT_SHA}"
+      git config --global --add safe.directory "$CI_PROJECT_DIR" 2>/dev/null || true
+      if [ -n "${CI_MERGE_REQUEST_REF_PATH:-}" ]; then
+        target_ref="${CI_MERGE_REQUEST_REF_PATH}"
+      elif [ -n "${CI_COMMIT_TAG:-}" ]; then
+        target_ref="refs/tags/${CI_COMMIT_TAG}"
+      elif [ -n "${CI_COMMIT_BRANCH:-}" ]; then
+        target_ref="refs/heads/${CI_COMMIT_BRANCH}"
+      else
+        target_ref="${CI_COMMIT_SHA}"
+      fi
+      if [ ! -d .git ]; then
+        git init -q
+        git remote add origin "$CI_REPOSITORY_URL"
+      else
+        git remote set-url origin "$CI_REPOSITORY_URL"
+      fi
+      git sparse-checkout set --no-cone \
+        '/scripts/sap-ade/' \
+        '/scripts/build-desktop-artifact.ts' \
+        '/packages/sap-ade-core/bin/' \
+        '/packages/sap-ade-core/skills/abap-coding.bundle.json' \
+        '/packages/sap-ade-core/LICENSE' \
+        '/packages/sap-ade-core/package.json' \
+        '/packages/sap-ade-t3-adapter/scripts/sync-skills.mjs' \
+        '/packages/sap-ade-t3-adapter/skills/sap-worktree/SKILL.md' \
+        '/packages/sap-ade-t3-adapter/src/sapWorktreeSkill.generated.ts' \
+        '/packages/sap-ade-t3-adapter/src/abapCodingSkill.generated.ts' \
+        '/packages/sap-ade-t3-adapter/src/sidecarPath.ts' \
+        '/packages/sap-ade-t3-adapter/LICENSE' \
+        '/packages/sap-ade-t3-adapter/package.json' \
+        '/packages/sap-ade-ui/LICENSE' \
+        '/packages/sap-ade-ui/package.json'
+      if ! git rev-parse --verify "${CI_COMMIT_SHA}^{commit}" >/dev/null 2>&1 \
+         || ! git merge-base "${SAP_ADE_BASE_TAG}" "${CI_COMMIT_SHA}" >/dev/null 2>&1; then
+        git fetch --no-tags --filter=blob:none --depth=512 origin \
+          "$target_ref" "+refs/tags/${SAP_ADE_BASE_TAG}:refs/tags/${SAP_ADE_BASE_TAG}" \
+          || git fetch --no-tags --filter=blob:none --depth=512 origin \
+            "$CI_COMMIT_SHA" "+refs/tags/${SAP_ADE_BASE_TAG}:refs/tags/${SAP_ADE_BASE_TAG}"
+        if ! git rev-parse --verify "${CI_COMMIT_SHA}^{commit}" >/dev/null 2>&1; then
+          git fetch --no-tags --filter=blob:none --depth=512 origin "$CI_COMMIT_SHA"
         fi
-        depth=128
+      fi
+      git checkout -q -f "$CI_COMMIT_SHA"
+      git clean -q -ffdx -e .ci-cache/ -e node_modules/ -e '**/node_modules/'
+      if ! git merge-base "${SAP_ADE_BASE_TAG}" HEAD >/dev/null 2>&1; then
+        depth=512
         while ! git merge-base "${SAP_ADE_BASE_TAG}" HEAD >/dev/null 2>&1; do
           if [ "$depth" -gt 4096 ]; then
             git fetch --no-tags --filter=blob:none --unshallow origin "$target_ref" \
@@ -354,6 +387,125 @@ sap-ade:test:
               --upload-file "${part_dir}/manifest.txt" \
               "$CACHE_MANIFEST_URL" \
               && echo "Uploaded chunked cache bundle to GitLab GPR (${CACHE_STAMP_EXPECTED})" \
+              || echo "Cache manifest upload skipped"
+          else
+            echo "Cache bundle upload skipped"
+          fi
+          rm -rf "$part_dir"
+        fi
+      fi
+
+# Web SAP ADE unit + Chromium browser tests (`apps/web/src/sapAde/*.test.*`).
+# Runs in parallel with sap-ade:test (needs: []) so sap-ade:test stays lightweight.
+sap-ade:web-test:
+  extends: .pnpm-setup
+  image: $E2E_IMAGE
+  stage: test
+  needs: []
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
+      when: never
+    - if: '$CI_COMMIT_BRANCH == "main" && $REFRESH_CI_CACHE == "1"'
+      variables:
+        S3_CACHE_POLICY: "pull-push"
+    - if: $CI_COMMIT_BRANCH == "main"
+      changes:
+        - pnpm-lock.yaml
+        - pnpm-workspace.yaml
+        - package.json
+      variables:
+        S3_CACHE_POLICY: "pull-push"
+    - if: $CI_COMMIT_BRANCH == "main"
+      changes:
+        - apps/web/**/*
+        - packages/sap-ade-*/**/*
+        - packages/contracts/**/*
+        - packages/shared/**/*
+        - packages/client-runtime/**/*
+        - package.json
+        - pnpm-lock.yaml
+        - pnpm-workspace.yaml
+        - .gitlab-ci.yml
+    - changes:
+        - apps/web/**/*
+        - packages/sap-ade-*/**/*
+        - packages/contracts/**/*
+        - packages/shared/**/*
+        - packages/client-runtime/**/*
+        - package.json
+        - pnpm-lock.yaml
+        - pnpm-workspace.yaml
+        - .gitlab-ci.yml
+  variables:
+    CI_CACHE_SCOPE: "web-test-v1"
+    CI_CACHE_BUNDLE_NAME: "sap-ade-web-test"
+    SPARSE_CHECKOUT_EXCLUDE_NON_LINUX_BINS: "1"
+    pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/web-test-v1/pnpm-store"
+    pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/web-test-v1/pnpm-meta"
+    PLAYWRIGHT_BROWSERS_PATH: "${CI_PROJECT_DIR}/.ci-cache/web-test-v1/ms-playwright"
+  script:
+    - |
+      if [ "${SAP_ADE_E2E_PREBAKED:-0}" = "1" ] && [ -d /opt/ms-playwright ]; then
+        export PLAYWRIGHT_BROWSERS_PATH="/opt/ms-playwright"
+        export PATH="/opt/pnpm/bin:/opt/pnpm/node_modules/.bin:${PATH}"
+        echo "Using prebaked E2E image (skipping apt-get install-deps and browser download)"
+      else
+        mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
+      fi
+    - |
+      if [ "$NODE_MODULES_HIT" != "true" ] || [ ! -x apps/web/node_modules/.bin/playwright ]; then
+        pnpm install --frozen-lockfile --ignore-scripts --prefer-offline \
+          --filter @t3tools/monorepo \
+          --filter @t3tools/web... \
+          --filter @sap-ade/core... \
+          --filter @sap-ade/t3-adapter... \
+          --filter @sap-ade/ui...
+        printf '%s' "$CACHE_STAMP_EXPECTED" > "$CACHE_STAMP"
+        printf '%s' "$NODE_MODULES_STAMP" > node_modules/.sap-ade-lock-hash
+      fi
+    - |
+      if [ "${SAP_ADE_E2E_PREBAKED:-0}" != "1" ]; then
+        apps/web/node_modules/.bin/playwright install-deps chromium
+      fi
+    - |
+      if ! find "$PLAYWRIGHT_BROWSERS_PATH" -maxdepth 2 -name 'chromium_headless_shell*' -print -quit | grep -q .; then
+        apps/web/node_modules/.bin/playwright install --only-shell chromium
+      else
+        echo "Playwright chromium_headless_shell hit in cache — skipping install"
+      fi
+    - pnpm --filter @t3tools/web exec vp test run --project unit src/sapAde
+    - pnpm --filter @t3tools/web exec vp test run --project browser src/sapAde
+    - |
+      if [ -d "$pnpm_config_store_dir" ] && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ]; then
+        if ! curl -fsI --connect-timeout 5 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$CACHE_MANIFEST_URL" >/dev/null 2>&1; then
+          mkdir -p "${CI_PROJECT_DIR}/.ci-cache/${CI_CACHE_SCOPE}/ms-playwright"
+          part_dir="${TMPDIR}/ci-cache-parts-${CI_JOB_ID}"
+          rm -rf "$part_dir" && mkdir -p "$part_dir"
+          tar -cf - -C "${CI_PROJECT_DIR}/.ci-cache" \
+            pnpm-home "${CI_CACHE_SCOPE}/pnpm-store" "${CI_CACHE_SCOPE}/pnpm-meta" \
+            "${CI_CACHE_SCOPE}/ms-playwright" \
+            | gzip -1 \
+            | split -b 50m - "${part_dir}/part-"
+          upload_ok=1
+          : > "${part_dir}/manifest.txt"
+          for f in "${part_dir}"/part-*; do
+            name="$(basename "$f")"
+            if curl -fsS --connect-timeout 5 --max-time 120 \
+                 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+                 --upload-file "$f" \
+                 "${CACHE_BASE_URL}/${name}"; then
+              echo "$name" >> "${part_dir}/manifest.txt"
+            else
+              upload_ok=0
+              break
+            fi
+          done
+          if [ "$upload_ok" -eq 1 ]; then
+            curl -fsS --connect-timeout 5 --max-time 30 \
+              --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+              --upload-file "${part_dir}/manifest.txt" \
+              "$CACHE_MANIFEST_URL" \
+              && echo "Uploaded chunked web-test cache bundle to GitLab GPR (${CACHE_STAMP_EXPECTED})" \
               || echo "Cache manifest upload skipped"
           else
             echo "Cache bundle upload skipped"

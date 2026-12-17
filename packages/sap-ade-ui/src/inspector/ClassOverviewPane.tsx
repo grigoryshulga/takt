@@ -184,6 +184,21 @@ export type OverviewKeyAction =
   | { readonly type: "clear-search" }
   | null;
 
+export function resolveDescriptionsBadge(
+  changedCount: number,
+  data:
+    | {
+        readonly components?: readonly unknown[] | undefined;
+        readonly parameters?: readonly unknown[] | undefined;
+      }
+    | null
+    | undefined,
+): number | undefined {
+  if (changedCount > 0) return changedCount;
+  if (!data) return undefined;
+  return (data.components?.length ?? 0) + (data.parameters?.length ?? 0);
+}
+
 export function resolveOverviewKeyAction(input: {
   readonly key: string;
   readonly ctrlKey?: boolean | undefined;
@@ -581,12 +596,10 @@ function ClassOverviewBody({
   const interfaces = overviewInterfaces(overview);
   const relationsLabel = isInterface ? "Реализации" : "Наследники";
 
-  const descriptionsBadge =
-    descriptions.changedCount > 0
-      ? descriptions.changedCount
-      : descriptions.state.data
-        ? descriptions.state.data.components.length + descriptions.state.data.parameters.length
-        : undefined;
+  const descriptionsBadge = resolveDescriptionsBadge(
+    descriptions.changedCount,
+    descriptions.state.data,
+  );
 
   const tabItems: readonly SapTabItem[] = [
     { id: "methods", label: "Методы", badge: methodMembers.length },
