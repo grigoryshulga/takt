@@ -1,6 +1,6 @@
 import type { ReactElement, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import { createSapStore } from "../core/sapStore";
 import { SapTabButton } from "../shell/SapTabButton";
@@ -57,6 +57,11 @@ import {
   runAgentReviewReconcileFlow,
   type WorktreeActionErrorState,
 } from "./WorktreeApprovalsTab";
+import {
+  OVERFLOW_TOLERANCE_PX,
+  hasClampedOverflow,
+  measureClampedOverflow,
+} from "./useClampedOverflow";
 import {
   PublicationsHistorySection,
   buildFallbackPublicationsHistory,
@@ -5116,5 +5121,162 @@ describe("failed_preflight handling in WorktreeApprovalsTab, helpers, and cards 
     ]);
     expect(actionErrors[0]?.message).not.toContain("Повторите с упавшего шага");
     expect(notifications).toHaveLength(1);
+  });
+});
+
+describe("Issue #78: clamped overflow measurement and SSR safety", () => {
+  it("enforces OVERFLOW_TOLERANCE_PX = 1 for subpixel and fractional DPI scaling", () => {
+    expect(OVERFLOW_TOLERANCE_PX).toBe(1);
+    expect(hasClampedOverflow(100, 100)).toBe(false);
+    expect(hasClampedOverflow(101, 100)).toBe(false);
+    expect(hasClampedOverflow(102, 100)).toBe(true);
+  });
+
+  it("measures collapsed, hidden, and expanded cloned elements cleanly", () => {
+    expect(
+      measureClampedOverflow(null, { expanded: false, clampClassName: "line-clamp-2" }),
+    ).toBeNull();
+
+    const hiddenEl = { clientWidth: 0 } as unknown as HTMLElement;
+    expect(
+      measureClampedOverflow(hiddenEl, { expanded: false, clampClassName: "line-clamp-2" }),
+    ).toBeNull();
+
+    const collapsedOk = {
+      clientWidth: 320,
+      scrollHeight: 33,
+      clientHeight: 32,
+    } as unknown as HTMLElement;
+    expect(
+      measureClampedOverflow(collapsedOk, { expanded: false, clampClassName: "line-clamp-2" }),
+    ).toBe(false);
+
+    const collapsedOverflow = {
+      clientWidth: 320,
+      scrollHeight: 48,
+      clientHeight: 32,
+    } as unknown as HTMLElement;
+    expect(
+      measureClampedOverflow(collapsedOverflow, {
+        expanded: false,
+        clampClassName: "line-clamp-2",
+      }),
+    ).toBe(true);
+
+    const appended: unknown[] = [];
+    let removed = false;
+    const addedClasses: string[] = [];
+    const removedAttrs: string[] = [];
+    const setAttrs: Array<[string, string]> = [];
+    const cloneStub = {
+      style: {} as CSSStyleDeclaration,
+      classList: { add: (...tokens: string[]) => addedClasses.push(...tokens) },
+      removeAttribute: (name: string) => removedAttrs.push(name),
+      setAttribute: (name: string, value: string) => setAttrs.push([name, value]),
+      remove: () => {
+        removed = true;
+      },
+      scrollHeight: 54,
+      clientHeight: 32,
+    };
+    const expandedEl = {
+      clientWidth: 320,
+      parentElement: {
+        appendChild: (node: unknown) => {
+          appended.push(node);
+          return node;
+        },
+      },
+      getBoundingClientRect: () => ({ width: 320 }),
+      cloneNode: () => cloneStub,
+    } as unknown as HTMLElement;
+
+    expect(
+      measureClampedOverflow(expandedEl, { expanded: true, clampClassName: "line-clamp-2" }),
+    ).toBe(true);
+    expect(appended).toEqual([cloneStub]);
+    expect(removed).toBe(true);
+    expect(addedClasses).toEqual(["line-clamp-2"]);
+    expect(removedAttrs).toEqual(["id"]);
+    expect(setAttrs).toEqual([["aria-hidden", "true"]]);
+    expect(cloneStub.style.position).toBe("fixed");
+    expect(cloneStub.style.visibility).toBe("hidden");
+    expect(cloneStub.style.width).toBe("320px");
+  });
+
+  it("renders PublicationsHistorySection via SSR without ResizeObserver or useLayoutEffect warnings", () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const longError = `${"E".repeat(160)}\nLine 2\nLine 3`;
+      const html = renderToStaticMarkup(
+        <PublicationsHistorySection
+          filter=""
+          history={{
+            workspaceId: "ws-ssr",
+            worktreeName: "wt-ssr",
+            branch: "main",
+            system: "DEV",
+            client: "100",
+            summary: {
+              publishedCount: 0,
+              errorCount: 1,
+              rejectedCount: 0,
+              objectCount: 0,
+              objects: [],
+              transports: [],
+              markdown: "",
+            },
+            entries: [
+              {
+                id: "hist-err-ssr",
+                kind: "operation",
+                status: "error",
+                timestamp: "2026-12-10T08:00:00.000Z",
+                title: "Ошибка активации ZCL_SSR",
+                description: "",
+                operation: "sap_activate",
+                objectType: "CLAS",
+                objectName: "ZCL_SSR",
+                method: null,
+                blocks: [],
+                transport: "DEVK900101",
+                task: null,
+                localPath: null,
+                diffPlanId: null,
+                diffAvailable: false,
+                diffStats: null,
+                errorMessage: longError,
+                steps: [],
+              },
+            ],
+          }}
+          nav={{
+            openDiff: () => {},
+            openInspector: () => {},
+            openTable: () => {},
+            openHistory: () => {},
+            openObjectDefinition: () => {},
+            openWorktreeTab: () => {},
+            openOperations: () => {},
+            openRepository: () => {},
+            openLocalFile: () => {},
+            openSettings: () => {},
+            insertChatReference: () => {},
+            requestMaximize: () => {},
+            refreshShellMetrics: () => Promise.resolve(),
+          }}
+          onOpenDiff={() => {}}
+          view="confirmed"
+        />,
+      );
+
+      expect(html).toContain('data-slot="sap-publication-error"');
+      expect(html).toContain("whitespace-pre-wrap");
+      expect(html).toContain("line-clamp-2");
+      expect(html).not.toContain("Подробнее");
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
   });
 });
