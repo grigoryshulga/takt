@@ -6,6 +6,23 @@
 
 ## [Unreleased]
 
+## [1.3.4] - 2026-12-17 (T3 Code 0.1.16)
+
+### Added
+
+- feat(sap-ade-ui): add DDIC definition view and object search row actions
+
+### Fixed
+
+- fix(sap-ade): align legacy cleanup status with temp artifact removal
+- fix(sap-ade): address sidecar lock review findings
+
+### Changed
+
+- refactor(sap-ade): move managed skills to takt-* and auto-migrate legacy
+- docs(sap-ade): update workflow sync-core source example
+- refactor(sap-ade): fetch sidecar binaries on demand from takt-core 1.3.4
+
 ## [1.3.3] - 2026-12-17 (T3 Code 0.1.16)
 
 ### Added
