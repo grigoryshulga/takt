@@ -42,7 +42,7 @@ describe("loading primitives (Takt v1.3.0)", () => {
   it("renders SapButton pending state with aria-busy, disabled lock, CLS=0 grid stack, and unified spinner", () => {
     const pendingHtml = renderToStaticMarkup(
       <SapButton pending pendingLabel="Публикуем…">
-        Подтвердить в SAP
+        Опубликовать в SAP
       </SapButton>,
     );
     expect(pendingHtml).toContain('aria-busy="true"');
@@ -50,14 +50,14 @@ describe("loading primitives (Takt v1.3.0)", () => {
     expect(pendingHtml).toContain('data-action-status="pending"');
     expect(pendingHtml).toContain("sap-spinner");
     expect(pendingHtml).toContain("inline-grid");
-    expect(pendingHtml).toContain("Подтвердить в SAP");
+    expect(pendingHtml).toContain("Опубликовать в SAP");
     expect(pendingHtml).toContain("Публикуем…");
     expect(pendingHtml).not.toMatch(RAW_TAILWIND_COLORS);
     expect(pendingHtml).not.toMatch(THICK_LEFT_BORDER);
 
     const successHtml = renderToStaticMarkup(
       <SapButton actionStatus="success" statusLabel="Опубликовано">
-        Подтвердить в SAP
+        Опубликовать в SAP
       </SapButton>,
     );
     expect(successHtml).toContain('data-action-status="success"');
@@ -67,7 +67,7 @@ describe("loading primitives (Takt v1.3.0)", () => {
 
     const errorHtml = renderToStaticMarkup(
       <SapButton actionStatus="error" statusLabel="Ошибка">
-        Подтвердить в SAP
+        Опубликовать в SAP
       </SapButton>,
     );
     expect(errorHtml).toContain('data-action-status="error"');

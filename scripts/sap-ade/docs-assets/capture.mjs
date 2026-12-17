@@ -495,7 +495,7 @@ async function captureSapVideoSection({ browser, mockServer, outDir, tempRoot })
     await recorder.capture(28);
     await glideCursor(page, recorder, 420, 260, 12);
     await recorder.capture(20);
-    const approveBtn = page.getByRole("button", { name: /Подтвердить в SAP/i }).first();
+    const approveBtn = page.getByRole("button", { name: /Опубликовать в SAP/i }).first();
     if (await approveBtn.isVisible()) {
       await glideAndClickLocator(page, recorder, approveBtn, 14);
       await page.waitForTimeout(500);

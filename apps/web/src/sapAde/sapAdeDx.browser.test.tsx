@@ -493,7 +493,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
 
     const approveBtn = await vi.waitFor(() => {
       const btn = Array.from(screen.container.querySelectorAll("button")).find(
-        (candidate) => candidate.textContent?.includes("Подтвердить в SAP") && !candidate.disabled,
+        (candidate) => candidate.textContent?.includes("Опубликовать в SAP") && !candidate.disabled,
       );
       expect(btn).toBeDefined();
       return btn!;
@@ -607,7 +607,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
 
     const approveBtn = await vi.waitFor(() => {
       const btn = Array.from(screen.container.querySelectorAll("button")).find(
-        (candidate) => candidate.textContent?.includes("Подтвердить в SAP") && !candidate.disabled,
+        (candidate) => candidate.textContent?.includes("Опубликовать в SAP") && !candidate.disabled,
       );
       expect(btn).toBeDefined();
       return btn!;
@@ -757,7 +757,7 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
 
     const approveBtn = await vi.waitFor(() => {
       const btn = Array.from(screen.container.querySelectorAll("button")).find(
-        (candidate) => candidate.textContent?.includes("Подтвердить в SAP") && !candidate.disabled,
+        (candidate) => candidate.textContent?.includes("Опубликовать в SAP") && !candidate.disabled,
       );
       expect(btn).toBeDefined();
       return btn!;

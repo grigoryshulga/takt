@@ -429,7 +429,7 @@ describe("ADR-0003 confirmation gating", () => {
     expect(operationConfirmGate(batchPlan({ state: "confirmed" }), proof).canConfirm).toBe(false);
   });
 
-  it("renders always-visible Diff and disabled Подтвердить в SAP until proof exists", () => {
+  it("renders always-visible Diff and disabled Опубликовать в SAP until proof exists", () => {
     const html = renderToStaticMarkup(
       <BatchApprovalCard
         busy={false}
@@ -449,8 +449,8 @@ describe("ADR-0003 confirmation gating", () => {
       />,
     );
     expect(html).toContain(">Diff<");
-    expect(html).toContain("Подтвердить в SAP");
-    expect(html).toMatch(/disabled=""[^>]*>.*Подтвердить в SAP/);
+    expect(html).toContain("Опубликовать в SAP");
+    expect(html).toMatch(/disabled=""[^>]*>.*Опубликовать в SAP/);
     expect(html).not.toContain("Откройте Diff SAP");
     expect(html).not.toContain("Состав (");
 
@@ -472,8 +472,8 @@ describe("ADR-0003 confirmation gating", () => {
         proof={proof}
       />,
     );
-    expect(withProofHtml).toContain("Подтвердить в SAP");
-    expect(withProofHtml).not.toMatch(/disabled=""[^>]*>.*Подтвердить в SAP/);
+    expect(withProofHtml).toContain("Опубликовать в SAP");
+    expect(withProofHtml).not.toMatch(/disabled=""[^>]*>.*Опубликовать в SAP/);
     expect(withProofHtml).toContain(">Diff<");
   });
 
@@ -4034,7 +4034,7 @@ describe("v1.2.4 PR numbering, withdraw/supersedes, and zero-object cards", () =
     expect(primaryHtml).toContain("Preflight пройден");
     expect(primaryHtml).toContain("Отклонить");
     expect(primaryHtml).toContain(">Diff<");
-    expect(primaryHtml).toContain("Подтвердить в SAP");
+    expect(primaryHtml).toContain("Опубликовать в SAP");
     expect(primaryHtml).not.toContain("ZCL_SECRET_DISCOUNT_CALC");
     expect(primaryHtml).not.toContain("ZPROG_HIDDEN_ON_CARD");
     expect(primaryHtml).not.toContain("Подробное Markdown-тело PR");

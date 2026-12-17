@@ -604,7 +604,7 @@ export function BatchApprovalCard({
           variant={isDangerPrimary ? "destructive" : "accent"}
         >
           <CheckIcon aria-hidden className="size-3.5" />
-          Подтвердить в SAP
+          Опубликовать в SAP
         </SapButton>
       </div>
     </>
