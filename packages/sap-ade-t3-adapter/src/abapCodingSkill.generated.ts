@@ -1,7 +1,7 @@
 // oxlint-disable t3code/no-em-dash-copy -- Verbatim Markdown generated from the abap-coding SSOT bundle.
 // Generated from @sap-ade/core/skills/abap-coding.bundle.json by scripts/sync-skills.mjs. Do not edit by hand.
 export const ABAP_CODING_SKILL_BUNDLE_SHA256 =
-  "38695d3af0cf5e21d526111071b082f5d73646459eb394382f014ba665193669";
+  "d0353b7aedccafdd562ca1d42107d786b8a07b85540acfeef5e3e88a3d3df3d2";
 
 export const ABAP_CODING_SKILL_VERSION = "1.3.1";
 
