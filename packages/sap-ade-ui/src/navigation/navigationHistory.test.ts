@@ -516,4 +516,120 @@ describe("navigationHistory", () => {
     expect(store.getState().byWorkspaceId["ws-1"]?.diffHistoryByKey).toEqual({});
     expect(store.getState().byWorkspaceId["ws-1"]?.navigationHistory.entries).toEqual([]);
   });
+
+  it("deduplicates DDIC entries with and without viewKey and preserves viewKey on merge", () => {
+    let history = createEmptyNavigationHistory();
+    history = pushNavigationEntry(history, {
+      kind: "ddic",
+      objectType: "DTEL",
+      objectName: "ZDE_ORDER_STATUS",
+      label: "ZDE_ORDER_STATUS",
+      timestamp: 10,
+    });
+    history = pushNavigationEntry(history, {
+      kind: "ddic",
+      viewKey: "ddic:DTEL:ZDE_ORDER_STATUS",
+      objectType: "DTEL",
+      objectName: "ZDE_ORDER_STATUS",
+      label: "ZDE_ORDER_STATUS",
+      timestamp: 20,
+    });
+    expect(history.entries).toHaveLength(1);
+    expect(history.entries[0]?.viewKey).toBe("ddic:DTEL:ZDE_ORDER_STATUS");
+
+    // Merging back without viewKey retains existing viewKey.
+    history = pushNavigationEntry(history, {
+      kind: "ddic",
+      objectType: "DTEL",
+      objectName: "ZDE_ORDER_STATUS",
+      label: "ZDE_ORDER_STATUS",
+      timestamp: 30,
+    });
+    expect(history.entries).toHaveLength(1);
+    expect(history.entries[0]?.viewKey).toBe("ddic:DTEL:ZDE_ORDER_STATUS");
+  });
+
+  it("tracks Search -> TTYP -> STRU -> DTEL -> DOMA -> whereUsed and TABL -> SE16 with Back/Forward without losing forward stack", () => {
+    const store = createSapStore();
+    store.getState().setActiveWorkspace("ws-ddic");
+    store.getState().navigateRepository("ws-ddic");
+
+    store.getState().openDdicDefinition("ws-ddic", { type: "TTYP", name: "ZTT_ORDER_ITEMS" });
+    store.getState().openDdicDefinition("ws-ddic", { type: "STRU", name: "ZST_ORDER_ITEM" });
+    store.getState().openDdicDefinition("ws-ddic", { type: "DTEL", name: "ZDE_ORDER_STATUS" });
+    store.getState().openDdicDefinition("ws-ddic", { type: "DOMA", name: "ZDO_ORDER_STATUS" });
+    store.getState().openInspector("ws-ddic", {
+      viewKind: "whereUsed",
+      objectType: "DOMA",
+      objectName: "ZDO_ORDER_STATUS",
+    });
+
+    const chainEntries = store.getState().byWorkspaceId["ws-ddic"]?.navigationHistory.entries ?? [];
+    expect(chainEntries.map((e) => e.viewKey ?? e.surface?.surface)).toEqual([
+      "repository",
+      "ddic:TTYP:ZTT_ORDER_ITEMS",
+      "ddic:STRU:ZST_ORDER_ITEM",
+      "ddic:DTEL:ZDE_ORDER_STATUS",
+      "ddic:DOMA:ZDO_ORDER_STATUS",
+      "whereUsed:DOMA:ZDO_ORDER_STATUS",
+    ]);
+
+    // Step back twice using skipHistory on restore -> forward stack remains intact!
+    const back1 = store.getState().navigateHistoryBack("ws-ddic");
+    expect(back1?.viewKey).toBe("ddic:DOMA:ZDO_ORDER_STATUS");
+    store
+      .getState()
+      .openDdicDefinition(
+        "ws-ddic",
+        { type: "DOMA", name: "ZDO_ORDER_STATUS" },
+        { skipHistory: true },
+      );
+    expect(selectCanNavigateForward(store.getState(), "ws-ddic")).toBe(true);
+
+    const back2 = store.getState().navigateHistoryBack("ws-ddic");
+    expect(back2?.viewKey).toBe("ddic:DTEL:ZDE_ORDER_STATUS");
+    store
+      .getState()
+      .openDdicDefinition(
+        "ws-ddic",
+        { type: "DTEL", name: "ZDE_ORDER_STATUS" },
+        { skipHistory: true },
+      );
+    expect(selectCanNavigateForward(store.getState(), "ws-ddic")).toBe(true);
+
+    // Step forward back to DOMA and whereUsed.
+    const fwd1 = store.getState().navigateHistoryForward("ws-ddic");
+    expect(fwd1?.viewKey).toBe("ddic:DOMA:ZDO_ORDER_STATUS");
+    const fwd2 = store.getState().navigateHistoryForward("ws-ddic");
+    expect(fwd2?.viewKey).toBe("whereUsed:DOMA:ZDO_ORDER_STATUS");
+    expect(selectCanNavigateForward(store.getState(), "ws-ddic")).toBe(false);
+
+    // TABL -> SE16 -> Back restores TABL, Forward returns to SE16.
+    const store2 = createSapStore();
+    store2.getState().setActiveWorkspace("ws-tabl");
+    store2.getState().navigateRepository("ws-tabl");
+    store2.getState().openDdicDefinition("ws-tabl", { type: "TABL", name: "ZTAKT_ORDERS" });
+    store2.getState().openTable("ws-tabl", { tableName: "ZTAKT_ORDERS" });
+
+    const tablEntries = store2.getState().byWorkspaceId["ws-tabl"]?.navigationHistory.entries ?? [];
+    expect(tablEntries.map((e) => e.viewKey ?? e.surface?.surface)).toEqual([
+      "repository",
+      "ddic:TABL:ZTAKT_ORDERS",
+      "table:ZTAKT_ORDERS",
+    ]);
+
+    const backToTabl = store2.getState().navigateHistoryBack("ws-tabl");
+    expect(backToTabl?.viewKey).toBe("ddic:TABL:ZTAKT_ORDERS");
+    store2
+      .getState()
+      .openDdicDefinition("ws-tabl", { type: "TABL", name: "ZTAKT_ORDERS" }, { skipHistory: true });
+    expect(selectCanNavigateForward(store2.getState(), "ws-tabl")).toBe(true);
+
+    const backToRepo = store2.getState().navigateHistoryBack("ws-tabl");
+    expect(backToRepo?.surface?.surface).toBe("repository");
+    store2.getState().restoreNavigationSurface("ws-tabl", { surface: "repository" });
+    expect(store2.getState().byWorkspaceId["ws-tabl"]?.lastOpenedViewKey).toBeNull();
+    expect(store2.getState().byWorkspaceId["ws-tabl"]?.inspectObjectTarget).toBeNull();
+    expect(selectCanNavigateForward(store2.getState(), "ws-tabl")).toBe(true);
+  });
 });

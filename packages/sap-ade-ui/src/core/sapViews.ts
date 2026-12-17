@@ -10,7 +10,12 @@ import {
   type TableViewDocument,
 } from "./models";
 import { SapRpcError, type SapApiClient } from "./sapApiClient";
-import type { SapAtcCheckResult, SapAtcScopeKind, SapTransportsInspectResult } from "./sapRpcTypes";
+import type {
+  SapAtcCheckResult,
+  SapAtcScopeKind,
+  SapObjectDetails,
+  SapTransportsInspectResult,
+} from "./sapRpcTypes";
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const OBJECT_TYPE_RE = /^[A-Z0-9_]{2,10}$/;
@@ -120,6 +125,14 @@ export type SapViewDescriptor =
       readonly title: string;
       readonly trkorr: string;
       readonly profileId?: string | undefined;
+    }
+  | {
+      readonly kind: "ddic";
+      readonly viewKey: string;
+      readonly title: string;
+      readonly objectType: string;
+      readonly objectName: string;
+      readonly profileId?: string | undefined;
     };
 
 export interface SapTransportOpenTarget {
@@ -207,6 +220,15 @@ export type SapOpenedView =
       readonly profileId?: string | undefined;
       readonly initialInspect?: SapTransportsInspectResult | null | undefined;
       readonly revision: number;
+    }
+  | {
+      readonly kind: "ddic";
+      readonly viewKey: string;
+      readonly title: string;
+      readonly target: { readonly type: string; readonly name: string };
+      readonly profileId?: string | undefined;
+      readonly initialDetails?: SapObjectDetails | undefined;
+      readonly revision: number;
     };
 
 export type SapOpenViewInput =
@@ -243,7 +265,13 @@ export type SapOpenViewInput =
     } & SapAtcOpenTarget)
   | ({
       readonly kind: "transport";
-    } & SapTransportOpenTarget);
+    } & SapTransportOpenTarget)
+  | {
+      readonly kind: "ddic";
+      readonly target: { readonly type: string; readonly name: string };
+      readonly profileId?: string | null | undefined;
+      readonly initialDetails?: SapObjectDetails | undefined;
+    };
 
 function cleanProfileId(profileId: string | null | undefined): string | undefined {
   const trimmed = typeof profileId === "string" ? profileId.trim() : "";
@@ -289,6 +317,7 @@ export type SapDumpsListViewDescriptor = Extract<SapViewDescriptor, { readonly k
 export type SapDumpViewDescriptor = Extract<SapViewDescriptor, { readonly kind: "dump" }>;
 export type SapAtcViewDescriptor = Extract<SapViewDescriptor, { readonly kind: "atc" }>;
 export type SapTransportViewDescriptor = Extract<SapViewDescriptor, { readonly kind: "transport" }>;
+export type SapDdicViewDescriptor = Extract<SapViewDescriptor, { readonly kind: "ddic" }>;
 
 export function describeInspectorView(
   rawDoc: InspectorViewDocument,
@@ -544,6 +573,26 @@ export function describeTransportView(
   };
 }
 
+export function describeDdicView(
+  target: { readonly type: string; readonly name: string },
+  rawProfileId?: string | null | undefined,
+): SapDdicViewDescriptor | null {
+  const rawType = objectTypeCode(target.type);
+  const objectType = rawType === "STRUCTURE" || rawType === "INTTAB" ? "STRU" : rawType;
+  const objectName = target.name.trim().toUpperCase();
+  if (!OBJECT_TYPE_RE.test(objectType) || !isSafeObjectName(objectName)) return null;
+  const profileId = cleanProfileId(rawProfileId);
+  const suffix = profileSuffix(profileId);
+  return {
+    kind: "ddic",
+    viewKey: `ddic:${objectType}:${objectName}${suffix}`,
+    title: objectName,
+    objectType,
+    objectName,
+    ...(profileId ? { profileId } : {}),
+  };
+}
+
 export function parseSapViewKey(rawViewKey: string): SapViewDescriptor | null {
   if (typeof rawViewKey !== "string" || !rawViewKey || CONTROL_CHAR_RE.test(rawViewKey)) {
     return null;
@@ -689,6 +738,9 @@ export function parseSapViewKey(rawViewKey: string): SapViewDescriptor | null {
         objectName: rawName,
         ...(profileId ? { profileId } : {}),
       });
+    case "ddic":
+      if (!OBJECT_TYPE_RE.test(rawType)) return null;
+      return describeDdicView({ type: objectTypeCode(rawType), name: rawName }, profileId);
     default:
       return null;
   }
@@ -898,6 +950,13 @@ export async function restoreSapViewFromDescriptor(
       return {
         kind: "transport",
         trkorr: descriptor.trkorr,
+        ...(descriptor.profileId ? { profileId: descriptor.profileId } : {}),
+      };
+
+    case "ddic":
+      return {
+        kind: "ddic",
+        target: { type: descriptor.objectType, name: descriptor.objectName },
         ...(descriptor.profileId ? { profileId: descriptor.profileId } : {}),
       };
 

@@ -69,7 +69,11 @@ export interface SapLaneNavigation {
     opts?: { readonly tab?: "summary" | "code" | "commits" | undefined },
   ): Promise<void> | void;
   closeSapView?(viewKey: string): void;
-  openObjectDefinition(target: { readonly type: string; readonly name: string }): void;
+  openObjectDefinition(target: {
+    readonly type: string;
+    readonly name: string;
+    readonly profileId?: string | null | undefined;
+  }): void;
   openWorktreeTab(
     tab: MainTab,
     filterObject?: string | undefined,

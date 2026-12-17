@@ -931,7 +931,8 @@ export function deriveSapUiModelContext(input: {
     } else if (
       (activeViewDescriptor.kind === "class" ||
         activeViewDescriptor.kind === "whereUsed" ||
-        activeViewDescriptor.kind === "unit") &&
+        activeViewDescriptor.kind === "unit" ||
+        activeViewDescriptor.kind === "ddic") &&
       activeViewDescriptor.objectType &&
       activeViewDescriptor.objectName
     ) {

@@ -46,6 +46,7 @@ import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 import { downloadTextFile } from "../core/ui/fileActions";
 import { useAsyncAction } from "../core/ui/useAsyncAction";
 import { useDelayedLoading } from "../core/ui/useDelayedLoading";
+import { SapNavigationHistoryControls } from "../navigation/SapNavigationHistoryControls";
 import { ColumnsPopover } from "./ColumnsPopover";
 import { TableDataGrid, type TableSort } from "./TableDataGrid";
 import { TableRowDrawer } from "./TableRowDrawer";
@@ -133,6 +134,7 @@ function TableSession({
   workspaceId,
   workspace,
   client,
+  nav,
   document,
   hideTitle = false,
 }: TableSessionProps) {
@@ -366,6 +368,7 @@ function TableSession({
   const hasRows = (snapshot.data?.rows?.length ?? 0) > 0;
   const showInitialSkeleton = pending && !hasRows;
   const showRefetchSkeleton = showDelayedSkeleton && hasRows;
+  const showHistoryControls = Boolean(nav.navigateHistoryBack && nav.navigateHistoryForward);
 
   return (
     <div
@@ -381,6 +384,19 @@ function TableSession({
         data-surface-subheader
       >
         <div className="flex max-w-full min-w-0 shrink-0 items-center gap-1.5">
+          {showHistoryControls ? (
+            <>
+              <SapNavigationHistoryControls
+                backLabel={nav.backHistoryLabel}
+                canBack={Boolean(nav.canNavigateBack)}
+                canForward={Boolean(nav.canNavigateForward)}
+                forwardLabel={nav.forwardHistoryLabel}
+                onBack={() => nav.navigateHistoryBack?.()}
+                onForward={() => nav.navigateHistoryForward?.()}
+              />
+              <span aria-hidden className="h-4 w-px shrink-0 bg-border/70" />
+            </>
+          ) : null}
           <SapObjectIcon type={structureOnly ? "STRU" : "TABL"} />
           <span className="max-w-44 min-w-0 truncate font-semibold font-mono text-foreground text-xs">
             {hideTitle

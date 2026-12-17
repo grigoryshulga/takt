@@ -604,6 +604,17 @@ function SapViewPanelBody(props: {
   );
   const forwardHistoryLabel = useSapStore((state) => selectNextNavigationLabel(state, workspaceId));
 
+  const isSupportedDdicType = (upper: string) =>
+    upper === "TTYP" ||
+    upper === "TABL" ||
+    upper === "STRU" ||
+    upper === "STRUCTURE" ||
+    upper === "INTTAB" ||
+    upper === "DTEL" ||
+    upper === "DOMA";
+  const normalizeDdicType = (upper: string) =>
+    upper === "STRUCTURE" || upper === "INTTAB" ? "STRU" : upper;
+
   const openFileWithLine = props.onOpenFile;
 
   const restoreHistoryEntry = (entry: SapNavigationEntry | null) => {
@@ -628,34 +639,83 @@ function SapViewPanelBody(props: {
       openViewByKey: (viewKey, opts) => {
         const parsed = parseSapViewKey(viewKey);
         if (parsed?.kind === "class") {
-          store.openInspector(workspaceId, {
-            viewKind: "class",
-            objectType: parsed.objectType,
-            objectName: parsed.objectName,
-            ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
-            ...(opts?.method ? { initialMethod: opts.method } : {}),
-            ...(opts?.line !== undefined ? { highlightLine: opts.line } : {}),
-            ...(opts?.scrollTop !== undefined ? { scrollTop: opts.scrollTop } : {}),
-          });
+          store.openInspector(
+            workspaceId,
+            {
+              viewKind: "class",
+              objectType: parsed.objectType,
+              objectName: parsed.objectName,
+              ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+              ...(opts?.method ? { initialMethod: opts.method } : {}),
+              ...(opts?.line !== undefined ? { highlightLine: opts.line } : {}),
+              ...(opts?.scrollTop !== undefined ? { scrollTop: opts.scrollTop } : {}),
+            },
+            { skipHistory: true },
+          );
+          return;
+        }
+        if (parsed?.kind === "whereUsed") {
+          store.openInspector(
+            workspaceId,
+            {
+              viewKind: "whereUsed",
+              ...(parsed.objectType ? { objectType: parsed.objectType } : {}),
+              objectName: parsed.objectName,
+              ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+            },
+            { skipHistory: true },
+          );
+          return;
+        }
+        if (parsed?.kind === "unit") {
+          store.openInspector(
+            workspaceId,
+            {
+              viewKind: "unit",
+              objectType: parsed.objectType,
+              objectName: parsed.objectName,
+              ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+            },
+            { skipHistory: true },
+          );
           return;
         }
         if (parsed?.kind === "fm") {
-          store.openInspector(workspaceId, {
-            viewKind: "fm",
-            objectType: "FUNC",
-            objectName: parsed.functionName,
-            functionName: parsed.functionName,
-            ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
-            ...(opts?.line !== undefined ? { highlightLine: opts.line } : {}),
-            ...(opts?.scrollTop !== undefined ? { scrollTop: opts.scrollTop } : {}),
-          });
+          store.openInspector(
+            workspaceId,
+            {
+              viewKind: "fm",
+              objectType: "FUNC",
+              objectName: parsed.functionName,
+              functionName: parsed.functionName,
+              ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+              ...(opts?.line !== undefined ? { highlightLine: opts.line } : {}),
+              ...(opts?.scrollTop !== undefined ? { scrollTop: opts.scrollTop } : {}),
+            },
+            { skipHistory: true },
+          );
           return;
         }
         if (parsed?.kind === "table") {
-          store.openTable(workspaceId, {
-            tableName: parsed.tableName,
-            ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
-          });
+          store.openTable(
+            workspaceId,
+            {
+              tableName: parsed.tableName,
+              ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+            },
+            { skipHistory: true },
+          );
+          return;
+        }
+        if (parsed?.kind === "ddic") {
+          store.openDdicDefinition(
+            workspaceId,
+            { type: parsed.objectType, name: parsed.objectName },
+            {
+              ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
+              skipHistory: true,
+            },
+          );
           return;
         }
         if (parsed?.kind === "history") {
@@ -676,14 +736,26 @@ function SapViewPanelBody(props: {
       openObjectDefinition: (target) => {
         const upper = target.type.trim().toUpperCase();
         if (upper === "CLAS" || upper === "CLASS" || upper === "INTF" || upper === "INTERFACE") {
-          store.openInspector(workspaceId, {
-            viewKind: "class",
-            objectType: upper === "INTERFACE" ? "INTF" : upper === "CLASS" ? "CLAS" : upper,
-            objectName: target.name,
-            ...(target.method ? { initialMethod: target.method } : {}),
-            ...(target.line !== undefined ? { highlightLine: target.line } : {}),
-            ...(target.scrollTop !== undefined ? { scrollTop: target.scrollTop } : {}),
-          });
+          store.openInspector(
+            workspaceId,
+            {
+              viewKind: "class",
+              objectType: upper === "INTERFACE" ? "INTF" : upper === "CLASS" ? "CLAS" : upper,
+              objectName: target.name,
+              ...(target.method ? { initialMethod: target.method } : {}),
+              ...(target.line !== undefined ? { highlightLine: target.line } : {}),
+              ...(target.scrollTop !== undefined ? { scrollTop: target.scrollTop } : {}),
+            },
+            { skipHistory: true },
+          );
+          return;
+        }
+        if (isSupportedDdicType(upper)) {
+          store.openDdicDefinition(
+            workspaceId,
+            { type: normalizeDdicType(upper), name: target.name },
+            { skipHistory: true },
+          );
           return;
         }
         store.navigateRepository(workspaceId, {
@@ -820,7 +892,19 @@ function SapViewPanelBody(props: {
           viewKind: "class",
           objectType: upper === "INTERFACE" ? "INTF" : upper === "CLASS" ? "CLAS" : upper,
           objectName: target.name,
+          ...(target.profileId ? { profileId: target.profileId } : {}),
         });
+        return;
+      }
+      if (isSupportedDdicType(upper)) {
+        bindSapWorkspaceThread(workspaceId, threadRef);
+        useSapStore
+          .getState()
+          .openDdicDefinition(
+            workspaceId,
+            { type: normalizeDdicType(upper), name: target.name },
+            target.profileId !== undefined ? { profileId: target.profileId } : undefined,
+          );
         return;
       }
       useSapStore.getState().navigateRepository(workspaceId, { inspectObject: target });

@@ -34,6 +34,7 @@ import type {
   SapContextResult,
   SapJobChangedEvent,
   SapJobKind,
+  SapObjectDetails,
   SapPrChangedEvent,
   SapPrMergeProgressEvent,
   SapPrStatus,
@@ -43,6 +44,7 @@ import type {
 } from "./sapRpcTypes";
 import {
   describeAtcView,
+  describeDdicView,
   describeDumpView,
   describeDumpsListView,
   describeHistoryView,
@@ -480,17 +482,37 @@ export interface SapStoreState {
   openSapView(
     workspaceId: string,
     input: SapOpenViewInput,
-    opts?: { readonly silent?: boolean | undefined },
+    opts?: {
+      readonly silent?: boolean | undefined;
+      readonly skipHistory?: boolean | undefined;
+    },
   ): SapOpenedView | null;
   closeSapView(workspaceId: string, viewKey: string): void;
   closeAllSapViews(workspaceId: string): void;
   subscribeViewOpen(
     listener: (event: { readonly workspaceId: string; readonly view: SapOpenedView }) => void,
   ): () => void;
-  openInspector(workspaceId: string, document: InspectorViewDocument): SapOpenedView | null;
+  openInspector(
+    workspaceId: string,
+    document: InspectorViewDocument,
+    opts?: { readonly skipHistory?: boolean | undefined },
+  ): SapOpenedView | null;
   closeInspector(workspaceId: string, viewKey?: string | undefined): void;
-  openTable(workspaceId: string, document: TableViewDocument): SapOpenedView | null;
+  openTable(
+    workspaceId: string,
+    document: TableViewDocument,
+    opts?: { readonly skipHistory?: boolean | undefined },
+  ): SapOpenedView | null;
   closeTable(workspaceId: string, viewKey?: string | undefined): void;
+  openDdicDefinition(
+    workspaceId: string,
+    target: { readonly type: string; readonly name: string },
+    opts?: {
+      readonly profileId?: string | null | undefined;
+      readonly initialDetails?: SapObjectDetails | undefined;
+      readonly skipHistory?: boolean | undefined;
+    },
+  ): SapOpenedView | null;
   openDumpsList(
     workspaceId: string,
     opts?: {
@@ -1545,6 +1567,7 @@ export function createSapStore() {
           return {
             ...slice,
             activeSurface: "worktree",
+            lastOpenedViewKey: null,
             navStack: [],
             navigationHistory: nextHistory,
             worktreeTab: resolvedTab,
@@ -1581,6 +1604,7 @@ export function createSapStore() {
           return {
             ...slice,
             activeSurface: "operations",
+            lastOpenedViewKey: null,
             navigationHistory: nextHistory,
             ...(slice.activeSurface !== "operations"
               ? { navStack: pushNavEntry(slice.navStack, navEntryForSlice(slice)) }
@@ -1608,6 +1632,7 @@ export function createSapStore() {
           return {
             ...slice,
             activeSurface: "repository",
+            lastOpenedViewKey: null,
             navigationHistory: nextHistory,
             ...(slice.activeSurface !== "repository"
               ? { navStack: pushNavEntry(slice.navStack, navEntryForSlice(slice)) }
@@ -1658,6 +1683,7 @@ export function createSapStore() {
           return {
             ...slice,
             activeSurface: "diff",
+            lastOpenedViewKey: null,
             ...(slice.activeSurface !== "diff"
               ? { navStack: pushNavEntry(slice.navStack, navEntryForSlice(slice)) }
               : {}),
@@ -1701,6 +1727,7 @@ export function createSapStore() {
           return {
             ...slice,
             activeSurface: "diff",
+            lastOpenedViewKey: null,
             ...(slice.activeSurface !== "diff"
               ? { navStack: pushNavEntry(slice.navStack, navEntryForSlice(slice)) }
               : {}),
@@ -1719,6 +1746,8 @@ export function createSapStore() {
           return {
             ...slice,
             activeSurface: snapshot.surface,
+            inspectObjectTarget: null,
+            lastOpenedViewKey: null,
             ...(snapshot.surface === "worktree"
               ? {
                   worktreeTab: normalizeWorktreeTab(snapshot.worktreeTab ?? "pending"),
@@ -1789,7 +1818,55 @@ export function createSapStore() {
       openSapView(workspaceId, input, opts) {
         if (!workspaceId) return null;
         let openedView: SapOpenedView | null = null;
+        const shouldRecordHistory = !opts?.silent && !opts?.skipHistory;
+        const withViewNavigationHistory = (
+          slice: WorkspaceSapSlice,
+          view: SapOpenedView,
+        ): SapNavigationHistoryState => {
+          if (!shouldRecordHistory) return slice.navigationHistory;
+          if (view.kind !== "ddic" && view.kind !== "inspector" && view.kind !== "table") {
+            return slice.navigationHistory;
+          }
+          let nextHistory = slice.navigationHistory;
+          const canSeedSurfaceOrigin =
+            slice.lastOpenedViewKey === null &&
+            (slice.activeSurface === "worktree" ||
+              slice.activeSurface === "operations" ||
+              (slice.activeSurface === "repository" && slice.inspectObjectTarget === null));
+          if (canSeedSurfaceOrigin) {
+            const originSurface = surfaceNavigationEntryForSlice(slice);
+            if (originSurface) {
+              nextHistory = pushNavigationEntry(nextHistory, originSurface);
+            }
+          }
+          if (view.kind === "ddic") {
+            return pushNavigationEntry(nextHistory, {
+              kind: "ddic",
+              viewKey: view.viewKey,
+              objectType: view.target.type,
+              objectName: view.target.name,
+              label: view.title,
+            });
+          }
+          if (view.kind === "table") {
+            return pushNavigationEntry(nextHistory, {
+              kind: "view",
+              viewKey: view.viewKey,
+              objectType: "TABL",
+              objectName: view.document.tableName,
+              label: view.title,
+            });
+          }
+          return pushNavigationEntry(nextHistory, {
+            kind: "view",
+            viewKey: view.viewKey,
+            ...(view.document.objectType ? { objectType: view.document.objectType } : {}),
+            ...(view.document.objectName ? { objectName: view.document.objectName } : {}),
+            label: view.title,
+          });
+        };
         ensureAndUpdateSlice(workspaceId, (slice) => {
+          let reusedExisting = false;
           if (input.kind === "inspector") {
             const normalized = normalizeInspectorDocument(input.document);
             const descriptor = describeInspectorView(normalized);
@@ -1839,17 +1916,16 @@ export function createSapStore() {
               };
               if (!hasPayload || JSON.stringify(existing.document) === JSON.stringify(mergedDoc)) {
                 openedView = existing;
-                return slice.lastOpenedViewKey === existing.viewKey
-                  ? slice
-                  : { ...slice, lastOpenedViewKey: existing.viewKey };
+                reusedExisting = true;
+              } else {
+                openedView = {
+                  kind: "inspector",
+                  viewKey: descriptor.viewKey,
+                  title: descriptor.title,
+                  document: mergedDoc,
+                  revision: existing.revision + 1,
+                };
               }
-              openedView = {
-                kind: "inspector",
-                viewKey: descriptor.viewKey,
-                title: descriptor.title,
-                document: mergedDoc,
-                revision: existing.revision + 1,
-              };
             } else {
               openedView = {
                 kind: "inspector",
@@ -1881,17 +1957,16 @@ export function createSapStore() {
                 JSON.stringify(existing.document) === JSON.stringify(canonicalDoc)
               ) {
                 openedView = existing;
-                return slice.lastOpenedViewKey === existing.viewKey
-                  ? slice
-                  : { ...slice, lastOpenedViewKey: existing.viewKey };
+                reusedExisting = true;
+              } else {
+                openedView = {
+                  kind: "table",
+                  viewKey: descriptor.viewKey,
+                  title: descriptor.title,
+                  document: canonicalDoc,
+                  revision: existing.revision + 1,
+                };
               }
-              openedView = {
-                kind: "table",
-                viewKey: descriptor.viewKey,
-                title: descriptor.title,
-                document: canonicalDoc,
-                revision: existing.revision + 1,
-              };
             } else {
               openedView = {
                 kind: "table",
@@ -1899,6 +1974,30 @@ export function createSapStore() {
                 title: descriptor.title,
                 document: canonicalDoc,
                 revision: 1,
+              };
+            }
+          } else if (input.kind === "ddic") {
+            const descriptor = describeDdicView(input.target, input.profileId);
+            if (!descriptor) return slice;
+            const existing = slice.openViews[descriptor.viewKey];
+            const nextInitialDetails =
+              input.initialDetails !== undefined
+                ? input.initialDetails
+                : existing?.kind === "ddic"
+                  ? existing.initialDetails
+                  : undefined;
+            if (existing?.kind === "ddic" && existing.initialDetails === nextInitialDetails) {
+              openedView = existing;
+              reusedExisting = true;
+            } else {
+              openedView = {
+                kind: "ddic",
+                viewKey: descriptor.viewKey,
+                title: descriptor.title,
+                target: { type: descriptor.objectType, name: descriptor.objectName },
+                ...(descriptor.profileId ? { profileId: descriptor.profileId } : {}),
+                ...(nextInitialDetails !== undefined ? { initialDetails: nextInitialDetails } : {}),
+                revision: existing?.kind === "ddic" ? existing.revision + 1 : 1,
               };
             }
           } else if (input.kind === "dumpsList") {
@@ -2052,10 +2151,26 @@ export function createSapStore() {
               revision: 1,
             };
           }
+          if (!openedView) return slice;
+          const nextHistory = withViewNavigationHistory(slice, openedView);
+          if (reusedExisting) {
+            if (
+              slice.lastOpenedViewKey === openedView.viewKey &&
+              nextHistory === slice.navigationHistory
+            ) {
+              return slice;
+            }
+            return {
+              ...slice,
+              lastOpenedViewKey: openedView.viewKey,
+              navigationHistory: nextHistory,
+            };
+          }
           return {
             ...slice,
             openViews: { ...slice.openViews, [openedView.viewKey]: openedView },
             lastOpenedViewKey: openedView.viewKey,
+            navigationHistory: nextHistory,
           };
         });
         if (openedView && !opts?.silent) {
@@ -2085,8 +2200,8 @@ export function createSapStore() {
         };
       },
 
-      openInspector(workspaceId, document) {
-        return get().openSapView(workspaceId, { kind: "inspector", document });
+      openInspector(workspaceId, document, opts) {
+        return get().openSapView(workspaceId, { kind: "inspector", document }, opts);
       },
 
       closeInspector(workspaceId, viewKey) {
@@ -2100,8 +2215,8 @@ export function createSapStore() {
         });
       },
 
-      openTable(workspaceId, document) {
-        return get().openSapView(workspaceId, { kind: "table", document });
+      openTable(workspaceId, document, opts) {
+        return get().openSapView(workspaceId, { kind: "table", document }, opts);
       },
 
       closeTable(workspaceId, viewKey) {
@@ -2113,6 +2228,19 @@ export function createSapStore() {
             ? { ...cleaned, activeSurface: "worktree" }
             : cleaned;
         });
+      },
+
+      openDdicDefinition(workspaceId, target, opts) {
+        return get().openSapView(
+          workspaceId,
+          {
+            kind: "ddic",
+            target,
+            ...(opts?.profileId !== undefined ? { profileId: opts.profileId } : {}),
+            ...(opts?.initialDetails !== undefined ? { initialDetails: opts.initialDetails } : {}),
+          },
+          opts?.skipHistory ? { skipHistory: true } : undefined,
+        );
       },
 
       openDumpsList(workspaceId, opts) {

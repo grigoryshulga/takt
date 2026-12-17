@@ -15,7 +15,13 @@ import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
 import { ObjectDefinitionView } from "./ObjectDefinitionView";
 import { RepositoryCodeSearchTab } from "./RepositoryCodeSearchTab";
 import { RepositorySearchTab, openRepositoryObjectSource } from "./RepositorySearchTab";
-import { canViewDefinition, isSourceObject, type RepoEntry } from "./repositoryModel";
+import {
+  canViewDefinition,
+  isDdicDefinitionObject,
+  isSourceObject,
+  isStructureObject,
+  type RepoEntry,
+} from "./repositoryModel";
 
 type RepositoryMode = "search" | "code";
 
@@ -167,6 +173,14 @@ function RepositorySession({
 
   const openEntry = (entry: RepoEntry) => {
     setSelected(entry);
+    if (isDdicDefinitionObject(entry)) {
+      nav.openObjectDefinition({
+        type: isStructureObject(entry) ? "STRU" : entry.type,
+        name: entry.name,
+        ...(effectiveReadProfileId ? { profileId: effectiveReadProfileId } : {}),
+      });
+      return;
+    }
     if (canViewDefinition(entry)) {
       setInspectTarget({ type: entry.type, name: entry.name });
       return;
@@ -190,13 +204,19 @@ function RepositorySession({
           key={targetKey(inspectTarget)}
           nav={nav}
           onClose={() => setInspectTarget(null)}
-          onNavigateObject={(next) => setInspectTarget(next)}
+          onNavigateObject={(next) =>
+            nav.openObjectDefinition({
+              ...next,
+              ...(effectiveReadProfileId ? { profileId: effectiveReadProfileId } : {}),
+            })
+          }
           onOpenTable={(tableName) =>
             nav.openTable({
               tableName,
               ...(effectiveReadProfileId ? { profileId: effectiveReadProfileId } : {}),
             })
           }
+          profile={activeProfile}
           profileId={effectiveReadProfileId}
           target={inspectTarget}
           workspaceId={workspaceId}

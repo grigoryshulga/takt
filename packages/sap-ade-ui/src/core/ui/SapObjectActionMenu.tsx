@@ -44,6 +44,7 @@ export function supportsChangePackageObjectAction(objectType: string | undefined
 export interface SapObjectActionItem {
   readonly id: string;
   readonly label: string;
+  readonly description?: string | undefined;
   readonly icon?: LucideIcon | undefined;
   readonly disabled?: boolean | undefined;
   readonly tone?: "default" | "danger" | undefined;
@@ -248,7 +249,8 @@ export function SapObjectActionMenu({
                     return (
                       <button
                         className={cn(
-                          "flex min-h-7.5 w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+                          "flex min-h-7.5 w-full cursor-pointer gap-2 rounded-md px-2.5 py-1.5 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+                          item.description ? "items-start" : "items-center",
                           item.tone === "danger"
                             ? "text-destructive-foreground hover:bg-destructive/10"
                             : "text-popover-foreground hover:bg-accent hover:text-accent-foreground",
@@ -259,6 +261,8 @@ export function SapObjectActionMenu({
                           setOpen(false);
                           item.onSelect();
                         }}
+                        // oxlint-disable-next-line t3code/no-native-title-tooltip -- exposes full action description on hover for disabled/compact menu items
+                        title={item.description}
                         type="button"
                       >
                         {Icon ? (
@@ -266,13 +270,21 @@ export function SapObjectActionMenu({
                             aria-hidden
                             className={cn(
                               "size-3.5 shrink-0",
+                              item.description ? "mt-0.5" : undefined,
                               item.tone === "danger"
                                 ? "text-destructive-foreground"
                                 : "text-muted-foreground",
                             )}
                           />
                         ) : null}
-                        <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <span className="min-w-0 truncate">{item.label}</span>
+                          {item.description ? (
+                            <span className="whitespace-normal text-3xs text-muted-foreground leading-snug">
+                              {item.description}
+                            </span>
+                          ) : null}
+                        </span>
                         {item.badge ? (
                           <SapBadge size="sm" variant="secondary">
                             {item.badge}
