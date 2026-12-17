@@ -190,10 +190,11 @@ NodeTest.test(
       ]);
       NodeAssert.equal(uploads.at(-1), "t3code-sap-ade/latest/latest.yml");
       NodeAssert.equal(report.releaseNotesInjected, true);
+      NodeAssert.equal(report.releaseTagInjected, true);
       NodeAssert.equal(report.gitlabReleaseAction, "created");
       NodeAssert.match(
         uploadedContents.get("t3code-sap-ade/latest/latest.yml") ?? "",
-        /releaseName: 'v0\.5\.1'\nreleaseNotes: \|-\n  \*\*v0\.5\.1\*\*/,
+        /releaseTag: 'sap-ade-v0\.5\.1-t3\.0\.1\.14'\nreleaseName: 'v0\.5\.1'\nreleaseNotes: \|-\n  \*\*v0\.5\.1\*\*/,
       );
       NodeAssert.equal(releases.length, 1);
       NodeAssert.equal(releases[0].tagName, "sap-ade-v0.5.1-t3.0.1.14");
@@ -230,6 +231,112 @@ releaseDate: '2026-12-07T15:00:00.000Z'
   NodeAssert.match(twice, /releaseName: 'v0\.5\.0'/);
   NodeAssert.match(twice, /  - \*\*Updated\.\*\* Second pass\./);
   NodeAssert.doesNotMatch(twice, /Pull updates from GPR/);
+});
+
+NodeTest.test(
+  "injectReleaseNotesIntoManifest injects releaseTag before releaseName while preserving vX.Y.Z releaseName",
+  () => {
+    const base = `version: 1.3.1
+files:
+  - url: Takt-1.3.1-x64.AppImage
+    sha512: abc
+    size: 42
+releaseDate: '2026-12-10T15:00:00.000Z'
+`;
+    const once = injectReleaseNotesIntoManifest(base, {
+      version: "1.3.1",
+      releaseTag: "refs/tags/sap-ade-v1.3.1-t3.0.1.16",
+      releaseNotes: "**v1.3.1** · 1 change\n\n- **Fix.** Tag URL.",
+    });
+    NodeAssert.match(
+      once,
+      /releaseTag: 'sap-ade-v1\.3\.1-t3\.0\.1\.16'\nreleaseName: 'v1\.3\.1'\nreleaseNotes: \|-\n  \*\*v1\.3\.1\*\*/,
+    );
+
+    const twice = injectReleaseNotesIntoManifest(once, {
+      version: "1.3.1",
+      releaseTag: "sap-ade-v1.3.1-t3.0.1.17",
+      releaseNotes: "**v1.3.1** · 2 changes\n\n- **Updated.** Second pass.",
+    });
+    NodeAssert.equal(twice.match(/releaseTag:/g)?.length, 1);
+    NodeAssert.equal(twice.match(/releaseName:/g)?.length, 1);
+    NodeAssert.equal(twice.match(/releaseNotes:/g)?.length, 1);
+    NodeAssert.match(
+      twice,
+      /releaseTag: 'sap-ade-v1\.3\.1-t3\.0\.1\.17'\nreleaseName: 'v1\.3\.1'\nreleaseNotes: \|-/,
+    );
+  },
+);
+
+NodeTest.test(
+  "injectReleaseNotesIntoManifest injects releaseTag when releaseNotes is empty and keeps existing notes",
+  () => {
+    const withExistingNotes = `version: 1.3.1
+files:
+  - url: Takt-1.3.1-x64.AppImage
+    sha512: abc
+    size: 42
+releaseName: 'v1.3.1'
+releaseNotes: |-
+  - Existing note
+`;
+    const tagged = injectReleaseNotesIntoManifest(withExistingNotes, {
+      version: "1.3.1",
+      releaseTag: "  refs/tags/sap-ade-v1.3.1-t3.0.1.16  ",
+      releaseNotes: "",
+    });
+    NodeAssert.equal(tagged.match(/releaseTag:/g)?.length, 1);
+    NodeAssert.match(
+      tagged,
+      /releaseTag: 'sap-ade-v1\.3\.1-t3\.0\.1\.16'\nreleaseName: 'v1\.3\.1'\nreleaseNotes: \|-\n  - Existing note/,
+    );
+
+    const retagged = injectReleaseNotesIntoManifest(tagged, {
+      version: "1.3.1",
+      releaseTag: "sap-ade-v1.3.1-t3.0.1.18",
+    });
+    NodeAssert.equal(retagged.match(/releaseTag:/g)?.length, 1);
+    NodeAssert.match(
+      retagged,
+      /releaseTag: 'sap-ade-v1\.3\.1-t3\.0\.1\.18'\nreleaseName: 'v1\.3\.1'\nreleaseNotes: \|-\n  - Existing note/,
+    );
+
+    const bare = `version: 1.3.1\nfiles: []\n`;
+    const bareTagged = injectReleaseNotesIntoManifest(bare, {
+      version: "1.3.1",
+      releaseTag: "sap-ade-v1.3.1-t3.0.1.16",
+    });
+    NodeAssert.match(
+      bareTagged,
+      /^version: 1\.3\.1\nfiles: \[\]\nreleaseTag: 'sap-ade-v1\.3\.1-t3\.0\.1\.16'\n$/,
+    );
+  },
+);
+
+NodeTest.test("injectReleaseNotesIntoManifest rejects malformed releaseTag values", () => {
+  const base = "version: 1.3.1\nfiles: []\n";
+  for (const invalidTag of [
+    "",
+    "   ",
+    "refs/tags/",
+    "sap-ade v1.3.1",
+    "sap-ade-v1.3.1\nevil: true",
+    "../escape",
+    "/leading-slash",
+    "tag?query=1",
+    "tag#fragment",
+    "tag\\backslash",
+  ]) {
+    const result = injectReleaseNotesIntoManifest(base, {
+      version: "1.3.1",
+      releaseTag: invalidTag,
+    });
+    NodeAssert.equal(
+      result,
+      base,
+      `expected invalid tag ${JSON.stringify(invalidTag)} to be ignored`,
+    );
+  }
 });
 
 NodeTest.test("buildReleaseAssetLinks includes installers and checksums only", () => {

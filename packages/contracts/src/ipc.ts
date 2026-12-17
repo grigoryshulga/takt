@@ -287,6 +287,7 @@ export interface DesktopUpdateState {
   runningUnderArm64Translation: boolean;
   availableVersion: string | null;
   downloadedVersion: string | null;
+  releaseTag?: string;
   releaseNotes: ReadonlyArray<DesktopUpdateReleaseNote>;
   omittedReleaseCount: number;
   downloadPercent: number | null;
@@ -312,6 +313,7 @@ export interface DesktopUpdateReleaseNote {
   /** Generated summaries only, for example "275 changes from 22 contributors". */
   stats?: string;
   footer?: string;
+  releaseTag?: string;
 }
 
 export const DesktopUpdateReleaseNoteSchema = Schema.Struct({
@@ -322,6 +324,7 @@ export const DesktopUpdateReleaseNoteSchema = Schema.Struct({
   intro: Schema.optionalKey(Schema.String),
   stats: Schema.optionalKey(Schema.String),
   footer: Schema.optionalKey(Schema.String),
+  releaseTag: Schema.optionalKey(Schema.String),
 });
 
 export const DesktopUpdateStateSchema = Schema.Struct({
@@ -334,6 +337,7 @@ export const DesktopUpdateStateSchema = Schema.Struct({
   runningUnderArm64Translation: Schema.Boolean,
   availableVersion: Schema.NullOr(Schema.String),
   downloadedVersion: Schema.NullOr(Schema.String),
+  releaseTag: Schema.optionalKey(Schema.String),
   releaseNotes: Schema.Array(DesktopUpdateReleaseNoteSchema),
   omittedReleaseCount: Schema.Number,
   downloadPercent: Schema.NullOr(Schema.Number),
