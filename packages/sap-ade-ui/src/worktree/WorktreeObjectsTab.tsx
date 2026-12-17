@@ -23,7 +23,7 @@ import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { Workspace } from "../core/models";
 import { objectTypeCode, relativeTimeRu } from "../core/models";
-import { SapAlert } from "../core/ui/SapAlert";
+import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapCard } from "../core/ui/SapCard";
@@ -1255,7 +1255,7 @@ export function WorktreeObjectsTab({
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden px-3.5 py-2.5">
         {action.error ? (
-          <SapAlert title="Операция не выполнена" tone="danger">
+          <SapAlert onDismiss={action.clearError} title="Операция не выполнена" tone="danger">
             {action.error}
           </SapAlert>
         ) : null}
@@ -1264,7 +1264,16 @@ export function WorktreeObjectsTab({
             {action.uncertain}
           </SapAlert>
         ) : null}
-        {action.notice ? <SapAlert tone="success">{action.notice}</SapAlert> : null}
+        {action.notice ? (
+          <SapAlert
+            autoDismissMs={DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
+            dismissKey={action.noticeSeq}
+            onDismiss={action.clearNotice}
+            tone="success"
+          >
+            {action.notice}
+          </SapAlert>
+        ) : null}
         {checkoutWarnings.length ? (
           <SapAlert title="Доступность в SAP" tone="warning">
             {checkoutWarnings.join(" ")}

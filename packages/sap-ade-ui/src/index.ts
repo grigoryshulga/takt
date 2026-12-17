@@ -22,7 +22,13 @@ export {
   type SapEnvSwitcherProps,
   type SapLandscapeEnvironmentsMap,
 } from "./core/ui/SapEnvSwitcher";
-export { SapAlert, type SapAlertProps, type SapAlertTone } from "./core/ui/SapAlert";
+export {
+  DEFAULT_SAP_STATUS_AUTO_DISMISS_MS,
+  SapAlert,
+  type SapAlertProps,
+  type SapAlertTone,
+} from "./core/ui/SapAlert";
+export { useScopedBanner, type ScopedBanner } from "./core/ui/useScopedBanner";
 export { SapBadge, type SapBadgeProps } from "./core/ui/SapBadge";
 export {
   SapButton,
@@ -379,6 +385,16 @@ export {
   SapTransportThreadDialog,
   type SapTransportThreadDialogProps,
 } from "./worktree/SapTransportThreadDialog";
+export {
+  WorktreeApprovalsTab,
+  type WorktreeApprovalsTabProps,
+} from "./worktree/WorktreeApprovalsTab";
+export {
+  useWorktreeAction,
+  type WorktreeAction,
+  type WorktreeActionOptions,
+  type WorktreeGuard,
+} from "./worktree/useWorktreeAction";
 export {
   TransportDetailPane,
   buildObjectSapUri,

@@ -3,7 +3,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 import { targetLabel, targetTitle } from "../models";
 import { copyToClipboard, downloadJsonFile, downloadTextFile } from "./fileActions";
-import { SapAlert } from "./SapAlert";
+import {
+  DEFAULT_SAP_STATUS_AUTO_DISMISS_MS,
+  SapAlert,
+  shouldAutoDismissSapAlert,
+} from "./SapAlert";
 import { SapBadge } from "./SapBadge";
 import { SapButton, SapIconButton } from "./SapButton";
 import { SapCard } from "./SapCard";
@@ -229,5 +233,83 @@ describe("foundation primitives", () => {
     expect(toggleTabsHtml).toContain('aria-pressed="true"');
     expect(toggleTabsHtml).toContain('aria-label="Мои (DEVUSER)"');
     expect(toggleTabsHtml).toContain("bg-muted/85");
+  });
+
+  it("SapAlert renders dismiss control when onDismiss is provided and forbids auto-dismiss for danger tone", () => {
+    const dismissibleHtml = renderToStaticMarkup(
+      <SapAlert
+        action={<SapButton size="xs">Повторить</SapButton>}
+        autoDismissMs={DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
+        onDismiss={() => {}}
+        title="Статус"
+        tone="success"
+      >
+        План отклонён.
+      </SapAlert>,
+    );
+    expect(dismissibleHtml).toContain('data-slot="sap-alert-dismiss"');
+    expect(dismissibleHtml).toContain('aria-label="Закрыть уведомление"');
+    expect(dismissibleHtml).toContain("Повторить");
+    expect(dismissibleHtml).not.toMatch(/\bborder-l-[234]\b/);
+
+    const customLabelHtml = renderToStaticMarkup(
+      <SapAlert dismissLabel="Скрыть ошибку" onDismiss={() => {}} tone="danger">
+        Ошибка SAP
+      </SapAlert>,
+    );
+    expect(customLabelHtml).toContain('data-slot="sap-alert-dismiss"');
+    expect(customLabelHtml).toContain('aria-label="Скрыть ошибку"');
+
+    const staticHtml = renderToStaticMarkup(
+      <SapAlert title="Маршрут PRD" tone="danger">
+        Охранный баннер
+      </SapAlert>,
+    );
+    expect(staticHtml).not.toContain('data-slot="sap-alert-dismiss"');
+
+    const noop = () => {};
+    expect(DEFAULT_SAP_STATUS_AUTO_DISMISS_MS).toBe(4500);
+    expect(
+      shouldAutoDismissSapAlert({
+        tone: "success",
+        onDismiss: noop,
+        autoDismissMs: DEFAULT_SAP_STATUS_AUTO_DISMISS_MS,
+      }),
+    ).toBe(true);
+    expect(
+      shouldAutoDismissSapAlert({
+        tone: "info",
+        onDismiss: noop,
+        autoDismissMs: 1000,
+      }),
+    ).toBe(true);
+    expect(
+      shouldAutoDismissSapAlert({
+        tone: "warning",
+        onDismiss: noop,
+        autoDismissMs: 1000,
+      }),
+    ).toBe(true);
+    expect(
+      shouldAutoDismissSapAlert({
+        tone: "danger",
+        onDismiss: noop,
+        autoDismissMs: DEFAULT_SAP_STATUS_AUTO_DISMISS_MS,
+      }),
+    ).toBe(false);
+    expect(
+      shouldAutoDismissSapAlert({
+        tone: "success",
+        onDismiss: undefined,
+        autoDismissMs: DEFAULT_SAP_STATUS_AUTO_DISMISS_MS,
+      }),
+    ).toBe(false);
+    expect(
+      shouldAutoDismissSapAlert({
+        tone: "success",
+        onDismiss: noop,
+        autoDismissMs: 0,
+      }),
+    ).toBe(false);
   });
 });

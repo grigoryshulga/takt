@@ -233,7 +233,7 @@ export function SapSyncSection({
       >
         <div className="space-y-3" data-slot="sap-sync-panel">
           {syncError ? (
-            <SapAlert title="Ошибка синхронизации" tone="danger">
+            <SapAlert onDismiss={() => setSyncError("")} title="Ошибка синхронизации" tone="danger">
               {syncError}
             </SapAlert>
           ) : null}

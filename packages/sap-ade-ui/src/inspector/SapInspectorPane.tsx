@@ -14,6 +14,7 @@ import {
   type SapEnvironment,
 } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
+import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
@@ -143,9 +144,15 @@ function InspectorSession({
 }: SapInspectorPaneProps & { readonly document: InspectorViewDocument }) {
   const slice = useSapStore((state) => selectWorkspaceSlice(state, workspaceId));
   const landscapeEnvs = useLandscapeEnvironments(client, slice?.workspace?.profile ?? null);
+  const objectType = objectTypeCode(
+    document.objectType ?? (document.viewKind === "fm" ? "FUNC" : "CLAS"),
+  );
+  const objectName = (document.objectName ?? document.functionName ?? "").trim();
   const [targetEnv, setTargetEnv] = useState<SapEnvironment>("DEV");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const errorBanner = useScopedBanner(`${workspaceId}\0${objectType}\0${objectName}\0${targetEnv}`);
+  const error = errorBanner.value;
+  const setError = errorBanner.set;
   const [reloadToken, setReloadToken] = useState(0);
   const requestController = useRef<AbortController | null>(null);
 
@@ -165,10 +172,6 @@ function InspectorSession({
     return controller;
   };
 
-  const objectType = objectTypeCode(
-    document.objectType ?? (document.viewKind === "fm" ? "FUNC" : "CLAS"),
-  );
-  const objectName = (document.objectName ?? document.functionName ?? "").trim();
   const profileCarry = document.profileId
     ? {
         profileId: document.profileId,
@@ -429,7 +432,12 @@ function InspectorSession({
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden px-3.5 py-3">
         {error ? (
-          <SapAlert size="compact" title="Действие не выполнено" tone="danger">
+          <SapAlert
+            onDismiss={errorBanner.clear}
+            size="compact"
+            title="Действие не выполнено"
+            tone="danger"
+          >
             {error}
           </SapAlert>
         ) : null}

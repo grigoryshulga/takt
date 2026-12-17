@@ -25,6 +25,7 @@ import type {
 import { useSapStore } from "../core/sapStore";
 import { describeTransportView } from "../core/sapViews";
 import { SapAlert } from "../core/ui/SapAlert";
+import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import {
@@ -373,7 +374,9 @@ export function TransportDetailPane({
     useState<SapTransportImportHistoryResult | null>(null);
   const [loading, setLoading] = useState<boolean>(initialInspect === null);
   const [loadError, setLoadError] = useState<string>("");
-  const [actionError, setActionError] = useState<string>("");
+  const actionErrorBanner = useScopedBanner(`${workspaceId}\0${normalizedTrkorr}`);
+  const actionError = actionErrorBanner.value;
+  const setActionError = actionErrorBanner.set;
   const [actionOverlay, setActionOverlay] = useState<SapCardProgressOverlayProps | null>(
     initialActionOverlay,
   );
@@ -481,7 +484,7 @@ export function TransportDetailPane({
         }
       }
     },
-    [applyFetchedTransportData, client, normalizedTrkorr, profileId, workspaceId],
+    [applyFetchedTransportData, client, normalizedTrkorr, profileId, setActionError, workspaceId],
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads CTS request details on mount when no initialInspect snapshot was supplied
@@ -816,14 +819,8 @@ export function TransportDetailPane({
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto scrollbar-gutter-both p-3">
           {actionError ? (
             <SapAlert
-              action={
-                <SapIconButton
-                  icon={XIcon}
-                  label="Скрыть ошибку"
-                  onClick={() => setActionError("")}
-                  size="icon-xs"
-                />
-              }
+              dismissLabel="Скрыть ошибку"
+              onDismiss={actionErrorBanner.clear}
               size="compact"
               title="Ошибка действия CTS"
               tone="danger"

@@ -10,7 +10,8 @@ import {
   type DiffSnapshotPayload,
 } from "../core/models";
 import type { SapBridgeStatusResult } from "../core/sapRpcTypes";
-import { SapAlert } from "../core/ui/SapAlert";
+import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
+import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCard, SapCardHeader } from "../core/ui/SapCard";
@@ -153,8 +154,12 @@ export function BridgeStatusCard({
 }: BridgeStatusCardProps) {
   const [status, setStatus] = useState<SapBridgeStatusResult | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
+  const errorBanner = useScopedBanner(workspaceId);
+  const error = errorBanner.value;
+  const setError = errorBanner.set;
+  const messageBanner = useScopedBanner(workspaceId);
+  const message = messageBanner.value;
+  const setMessage = messageBanner.set;
   const [installOpen, setInstallOpen] = useState(false);
   const [transport, setTransport] = useState("");
   const [manualTransport, setManualTransport] = useState(false);
@@ -178,7 +183,7 @@ export function BridgeStatusCard({
         if (mountedRef.current && !signal.aborted) setLoading(false);
       }
     },
-    [client, workspaceId],
+    [client, setError, workspaceId],
   );
 
   const load = useCallback(() => {
@@ -190,7 +195,7 @@ export function BridgeStatusCard({
     void fetchStatus(controller.signal, !manualTransport && !transport.trim()).finally(() => {
       if (actionAbort.current === controller) actionAbort.current = null;
     });
-  }, [fetchStatus, manualTransport, transport]);
+  }, [fetchStatus, manualTransport, setError, transport]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the ZMCP_BRIDGE status from the SAP RPC service when the card mounts and aborts it on unmount
   useEffect(() => {
@@ -220,7 +225,7 @@ export function BridgeStatusCard({
       controller.abort();
       actionAbort.current?.abort();
     };
-  }, [client, workspaceId]);
+  }, [client, setError, workspaceId]);
 
   const view = status ? bridgeStatusView(status) : null;
   const transports = status ? transportsOf(status) : [];
@@ -291,12 +296,23 @@ export function BridgeStatusCard({
       />
       <div className="mt-2.5 space-y-2 border-border/50 border-t pt-2.5">
         {error ? (
-          <SapAlert size="compact" title="Мост SAP недоступен" tone="danger">
+          <SapAlert
+            onDismiss={errorBanner.clear}
+            size="compact"
+            title="Мост SAP недоступен"
+            tone="danger"
+          >
             {error}
           </SapAlert>
         ) : null}
         {message ? (
-          <SapAlert size="compact" tone="success">
+          <SapAlert
+            autoDismissMs={DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
+            dismissKey={messageBanner.seq}
+            onDismiss={messageBanner.clear}
+            size="compact"
+            tone="success"
+          >
             {message}
           </SapAlert>
         ) : null}

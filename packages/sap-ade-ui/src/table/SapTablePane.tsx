@@ -23,7 +23,8 @@ import {
 } from "../core/models";
 import type { SapTableQueryResult } from "../core/sapRpcTypes";
 import { useSapStore } from "../core/sapStore";
-import { SapAlert } from "../core/ui/SapAlert";
+import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
+import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
@@ -149,9 +150,15 @@ function TableSession({
   const [pendingSource, setPendingSource] = useState<"query" | "keys" | "refresh" | "retry" | null>(
     null,
   );
-  const [error, setError] = useState<string | null>(null);
+  const tableScopeKey = `${workspaceId}\0${document.tableName}\0${targetEnv}`;
+  const errorBanner = useScopedBanner(tableScopeKey);
+  const error = errorBanner.value || null;
+  const setError = (next: string | null, scopeKeyOverride?: string | undefined) =>
+    errorBanner.set(next ?? "", scopeKeyOverride);
   const [columnsOpen, setColumnsOpen] = useState(false);
-  const [notice, setNotice] = useState("");
+  const noticeBanner = useScopedBanner(tableScopeKey);
+  const notice = noticeBanner.value;
+  const setNotice = noticeBanner.set;
   const showDelayedSkeleton = useDelayedLoading(pending);
   const boundProfile = workspace?.profile ?? null;
   const landscapeEnvs = useLandscapeEnvironments(client, boundProfile);
@@ -259,7 +266,10 @@ function TableSession({
       setSelected(null);
     } catch (cause) {
       if (current.signal.aborted) return;
-      setError(errorText(cause, requestedEnv));
+      setError(
+        errorText(cause, requestedEnv),
+        `${workspaceId}\0${document.tableName}\0${requestedEnv}`,
+      );
     } finally {
       if (controller.current === current) {
         controller.current = null;
@@ -588,7 +598,14 @@ function TableSession({
           ) : null}
 
           {notice ? (
-            <SapAlert size="compact" title="Внимание" tone="warning">
+            <SapAlert
+              autoDismissMs={DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
+              dismissKey={noticeBanner.seq}
+              onDismiss={noticeBanner.clear}
+              size="compact"
+              title="Внимание"
+              tone="warning"
+            >
               {notice}
             </SapAlert>
           ) : null}
@@ -607,6 +624,7 @@ function TableSession({
                   Повторить
                 </SapButton>
               }
+              onDismiss={errorBanner.clear}
               size="compact"
               title="Не удалось загрузить таблицу"
               tone="danger"

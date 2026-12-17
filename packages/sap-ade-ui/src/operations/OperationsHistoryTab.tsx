@@ -17,6 +17,7 @@ import {
   type SapEnvironment,
 } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
+import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCard } from "../core/ui/SapCard";
@@ -401,7 +402,9 @@ export function OperationsHistoryTab({
   const [policyStatus, setPolicyStatus] = useState<EnvPolicyStatus | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const errorBanner = useScopedBanner(workspaceId);
+  const error = errorBanner.value;
+  const setError = errorBanner.set;
 
   const [threadFilter, setThreadFilter] = useState("");
   const [kindFilter, setKindFilter] = useState<"" | AuditEventKind>("");
@@ -463,6 +466,7 @@ export function OperationsHistoryTab({
       kindFilter,
       limit,
       outcomeFilter,
+      setError,
       threadFilter,
       workspaceId,
     ],
@@ -510,7 +514,7 @@ export function OperationsHistoryTab({
         }
       })();
     },
-    [fetchAuditList, fetchPolicyStatus],
+    [fetchAuditList, fetchPolicyStatus, setError],
   );
 
   const loadHistoryRef = useRef(loadHistory);
@@ -534,7 +538,7 @@ export function OperationsHistoryTab({
     return () => {
       controller.abort();
     };
-  }, [fetchAuditList]);
+  }, [fetchAuditList, setError]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads workspace policy status once per workspace binding
   useEffect(() => {
@@ -731,7 +735,12 @@ export function OperationsHistoryTab({
       </div>
 
       {error ? (
-        <SapAlert size="compact" title="Ошибка журнала действий" tone="danger">
+        <SapAlert
+          onDismiss={errorBanner.clear}
+          size="compact"
+          title="Ошибка журнала действий"
+          tone="danger"
+        >
           {error}
         </SapAlert>
       ) : null}

@@ -39,7 +39,8 @@ import {
   type Snapshot,
 } from "../core/models";
 import { DEFAULT_SAP_WORKFLOW_SETTINGS, useSapStore } from "../core/sapStore";
-import { SapAlert } from "../core/ui/SapAlert";
+import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
+import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { SapButton } from "../core/ui/SapButton";
 import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
@@ -334,8 +335,18 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
   const [healthExecutable, setHealthExecutable] = useState<string | undefined>(undefined);
   const [sidecarAvailable, setSidecarAvailable] = useState(false);
   const [loading, setLoading] = useState(initialActiveEnvState === null);
-  const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
+  const settingsBannerScopeKey = `${selectedEnvironmentId}\0${selectedProjectId}`;
+  const errorBanner = useScopedBanner(settingsBannerScopeKey);
+  const error = errorBanner.value;
+  const setError = errorBanner.set;
+  const setErrorRef = useRef(setError);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latest scoped error setter without re-running settings load on environment scope toggle
+  useEffect(() => {
+    setErrorRef.current = setError;
+  }, [setError]);
+  const messageBanner = useScopedBanner(settingsBannerScopeKey);
+  const message = messageBanner.value;
+  const setMessage = messageBanner.set;
   const [editor, setEditor] = useState<SettingsEditor | null>(null);
   const [envEditor, setEnvEditor] = useState<EnvironmentEditorState | null>(null);
   const [envFieldErrors, setEnvFieldErrors] = useState<EnvironmentFieldErrors>({});
@@ -436,7 +447,9 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
           setEditor(editorForProfile(loadedSnapshot, undefined, true));
         }
       } else {
-        setError(messageOf(settingsResult.reason, "Не удалось загрузить настройки SAP."));
+        setErrorRef.current(
+          messageOf(settingsResult.reason, "Не удалось загрузить настройки SAP."),
+        );
       }
       if (healthResult.status === "fulfilled") {
         setProtection(healthResult.value.secretProtection);
@@ -531,7 +544,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
       setLoading(false);
     })().catch((failure) => {
       if (!controller.signal.aborted) {
-        setError(messageOf(failure, "Не удалось загрузить настройки SAP."));
+        setErrorRef.current(messageOf(failure, "Не удалось загрузить настройки SAP."));
         setLoading(false);
       }
     });
@@ -1726,11 +1739,20 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
         ) : null}
 
         {error ? (
-          <SapAlert title="Операция не выполнена" tone="danger">
+          <SapAlert onDismiss={errorBanner.clear} title="Операция не выполнена" tone="danger">
             {error}
           </SapAlert>
         ) : null}
-        {message ? <SapAlert tone="success">{message}</SapAlert> : null}
+        {message ? (
+          <SapAlert
+            autoDismissMs={DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
+            dismissKey={messageBanner.seq}
+            onDismiss={messageBanner.clear}
+            tone="success"
+          >
+            {message}
+          </SapAlert>
+        ) : null}
 
         {loading && !snapshot ? (
           <div className="flex flex-col gap-4">

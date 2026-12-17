@@ -3,7 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { RecoveryPlan, RecoveryReview } from "../core/models";
 import { getPlanOutcome, operationName, planDescription } from "../core/models";
-import { SapAlert } from "../core/ui/SapAlert";
+import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
+import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCard } from "../core/ui/SapCard";
@@ -91,8 +92,19 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
   const [reconciled, setReconciled] = useState(false);
   const [discardConfirmed, setDiscardConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
+  const bannerScopeKey = `${workspaceId}\0${selectedId ?? ""}`;
+  const errorBanner = useScopedBanner(bannerScopeKey);
+  const error = errorBanner.value;
+  const setError = errorBanner.set;
+  const clearError = errorBanner.clear;
+  const setErrorRef = useRef(setError);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latest scoped error setter without re-running load() on selection change
+  useEffect(() => {
+    setErrorRef.current = setError;
+  }, [setError]);
+  const messageBanner = useScopedBanner(bannerScopeKey);
+  const message = messageBanner.value;
+  const setMessage = messageBanner.set;
   const mountedRef = useRef(true);
   const actionAbort = useRef<AbortController | null>(null);
   const loadAbort = useRef<AbortController | null>(null);
@@ -110,16 +122,16 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
         );
         if (!mountedRef.current || controller.signal.aborted) return;
         setPlans(Array.isArray(result) ? result : []);
-        setError("");
+        clearError();
       } catch (failure) {
         if (mountedRef.current && !controller.signal.aborted) {
-          setError(errorMessage(failure, "Не удалось загрузить журнал восстановления."));
+          setErrorRef.current(errorMessage(failure, "Не удалось загрузить журнал восстановления."));
         }
       } finally {
         if (loadAbort.current === controller) loadAbort.current = null;
       }
     })();
-  }, [client, workspaceId]);
+  }, [clearError, client, workspaceId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the recovery journal from the SAP RPC service and aborts it when the tab unmounts
   useEffect(() => {
@@ -323,11 +335,20 @@ export function OperationsRecoveryTab({ client, workspaceId }: OperationsRecover
 
         <div className="min-h-0 min-w-0 flex-1 space-y-2 overflow-y-auto p-2.5">
           {error ? (
-            <SapAlert title="Сверка не выполнена" tone="danger">
+            <SapAlert onDismiss={errorBanner.clear} title="Сверка не выполнена" tone="danger">
               {error}
             </SapAlert>
           ) : null}
-          {message ? <SapAlert tone="success">{message}</SapAlert> : null}
+          {message ? (
+            <SapAlert
+              autoDismissMs={DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
+              dismissKey={messageBanner.seq}
+              onDismiss={messageBanner.clear}
+              tone="success"
+            >
+              {message}
+            </SapAlert>
+          ) : null}
           {!selected ? (
             <SapEmptyState compact title="Запись не выбрана" />
           ) : (

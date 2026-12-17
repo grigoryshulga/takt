@@ -4,6 +4,7 @@ import type { SapAdeHealthResponse, SapSettingsSnapshot } from "../core/sapRpcTy
 import { maxTimeoutSeconds } from "../core/models";
 import { useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
+import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
@@ -66,7 +67,9 @@ export function AdapterSettingsCard({
 }: AdapterSettingsCardProps) {
   const [timeoutInput, setTimeoutInput] = useState(String(snapshot.timeoutSeconds));
   const [busy, setBusy] = useState<"agent" | "adapter" | "detach" | null>(null);
-  const [error, setError] = useState("");
+  const errorBanner = useScopedBanner(activeWorkspaceId ?? "");
+  const error = errorBanner.value;
+  const setError = errorBanner.set;
   const [detachOpen, setDetachOpen] = useState(false);
   const timeoutProblem = adapterTimeoutError(timeoutInput);
   const unchanged = timeoutInput === String(snapshot.timeoutSeconds);
@@ -249,7 +252,9 @@ export function AdapterSettingsCard({
 
         {error ? (
           <div className="px-3 py-3 sm:px-4">
-            <SapAlert tone="danger">{error}</SapAlert>
+            <SapAlert onDismiss={errorBanner.clear} tone="danger">
+              {error}
+            </SapAlert>
           </div>
         ) : null}
       </SapSettingsSection>

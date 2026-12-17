@@ -26,7 +26,8 @@ import {
   type Profile,
   type RecoveryReview,
 } from "../core/models";
-import { SapAlert } from "../core/ui/SapAlert";
+import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
+import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCard } from "../core/ui/SapCard";
@@ -168,8 +169,13 @@ export function OperationsPlansTab({
   const [preview, setPreview] = useState<{ planId: string; plan: Plan } | null>(null);
   const [uncertainIds, setUncertainIds] = useState<ReadonlySet<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
+  const bannerScopeKey = `${workspaceId}\0${selectedId ?? ""}`;
+  const errorBanner = useScopedBanner(bannerScopeKey);
+  const error = errorBanner.value;
+  const setError = errorBanner.set;
+  const messageBanner = useScopedBanner(bannerScopeKey);
+  const message = messageBanner.value;
+  const setMessage = messageBanner.set;
   const [confirmDismiss, setConfirmDismiss] = useState(false);
   const [recoveryArgsFile, setRecoveryArgsFile] = useState("");
   const [recoveryReview, setRecoveryReview] = useState<BoundRecoveryReview | null>(null);
@@ -606,11 +612,20 @@ export function OperationsPlansTab({
 
         <div className="min-h-0 min-w-0 flex-1 space-y-2 overflow-y-auto p-2.5">
           {error ? (
-            <SapAlert title="Операция не выполнена" tone="danger">
+            <SapAlert onDismiss={errorBanner.clear} title="Операция не выполнена" tone="danger">
               {error}
             </SapAlert>
           ) : null}
-          {message ? <SapAlert tone={uncertain ? "warning" : "success"}>{message}</SapAlert> : null}
+          {message ? (
+            <SapAlert
+              autoDismissMs={uncertain ? undefined : DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
+              dismissKey={messageBanner.seq}
+              onDismiss={messageBanner.clear}
+              tone={uncertain ? "warning" : "success"}
+            >
+              {message}
+            </SapAlert>
+          ) : null}
           {!selected ? (
             <SapEmptyState compact title="План не выбран" />
           ) : (

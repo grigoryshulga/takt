@@ -25,7 +25,7 @@ import type {
   SapReviewDiffOpened,
   SapRollbackPreviewResult,
 } from "../core/sapRpcTypes";
-import { AgentReviewCard } from "./AgentReviewCard";
+import { AgentReviewCard, WorktreeActionErrorAlert } from "./AgentReviewCard";
 import { SapWorktreePane, resolveWorktreeApprovalsCount } from "./index";
 import {
   AttachmentPicker,
@@ -5121,6 +5121,21 @@ describe("failed_preflight handling in WorktreeApprovalsTab, helpers, and cards 
     ]);
     expect(actionErrors[0]?.message).not.toContain("Повторите с упавшего шага");
     expect(notifications).toHaveLength(1);
+  });
+
+  it("WorktreeActionErrorAlert delegates dismiss control to SapAlert with unified 1px border", () => {
+    const html = renderToStaticMarkup(
+      <WorktreeActionErrorAlert
+        kind="pre_send"
+        message="Синтаксическая ошибка в ZCL_DEMO."
+        onAction={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+    expect(html).toContain('data-slot="sap-alert-dismiss"');
+    expect(html).toContain('aria-label="Закрыть предупреждение"');
+    expect(html).toContain("Повторить проверку");
+    expect(html).not.toMatch(/\bborder-l-[234]\b/);
   });
 });
 

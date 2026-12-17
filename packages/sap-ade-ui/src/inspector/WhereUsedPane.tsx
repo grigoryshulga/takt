@@ -13,6 +13,7 @@ import {
   type WhereUsedResult,
 } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
+import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { SapButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import { SapSearchInput } from "../core/ui/SapInput";
@@ -209,7 +210,10 @@ function WhereUsedBody({
   const [selectedKey, setSelectedKey] = useState("");
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  const [actionError, setActionError] = useState("");
+  const bannerScopeKey = `${workspaceId}\0${document.objectType ?? ""}\0${objectName}\0${targetEnv}`;
+  const actionErrorBanner = useScopedBanner(bannerScopeKey);
+  const actionError = actionErrorBanner.value;
+  const setActionError = actionErrorBanner.set;
   const showDelayedSkeleton = useDelayedLoading(pending);
   const actionController = useRef<AbortController | null>(null);
 
@@ -423,6 +427,7 @@ function WhereUsedBody({
               Повторить
             </SapButton>
           }
+          onDismiss={() => setError(null)}
           size="compact"
           title="Не удалось найти использования"
           tone="danger"
@@ -432,7 +437,12 @@ function WhereUsedBody({
       ) : null}
 
       {actionError ? (
-        <SapAlert size="compact" title="Действие не выполнено" tone="danger">
+        <SapAlert
+          onDismiss={actionErrorBanner.clear}
+          size="compact"
+          title="Действие не выполнено"
+          tone="danger"
+        >
           {actionError}
         </SapAlert>
       ) : null}

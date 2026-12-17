@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
-import { SapAlert } from "../core/ui/SapAlert";
+import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCard } from "../core/ui/SapCard";
 import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
@@ -145,12 +145,25 @@ export function LocalRollbackView({
         </SapButton>
       </div>
       {action.error ? (
-        <SapAlert className="mt-2" size="compact" title="Откат не выполнен" tone="danger">
+        <SapAlert
+          className="mt-2"
+          onDismiss={action.clearError}
+          size="compact"
+          title="Откат не выполнен"
+          tone="danger"
+        >
           {action.error}
         </SapAlert>
       ) : null}
       {action.notice ? (
-        <SapAlert className="mt-2" size="compact" tone={restored !== null ? "success" : "info"}>
+        <SapAlert
+          autoDismissMs={DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
+          className="mt-2"
+          dismissKey={action.noticeSeq}
+          onDismiss={action.clearNotice}
+          size="compact"
+          tone={restored !== null ? "success" : "info"}
+        >
           {action.notice}
         </SapAlert>
       ) : null}
