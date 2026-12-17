@@ -458,6 +458,14 @@ async function runPrepare(config) {
   );
 }
 
+export function buildTagPushCommands(tag, notesPath) {
+  return [
+    ["tag", "-a", tag, "-F", notesPath],
+    ["push", "origin", tag],
+    ["push", "github", tag],
+  ];
+}
+
 async function runTag(config) {
   const dirty = runGit(["status", "--porcelain"]).stdout.trim();
   if (dirty) {
@@ -505,7 +513,7 @@ async function runTag(config) {
   }
 
   const ok = await confirm(
-    `Create annotated tag ${tag} and push main + ${tag} to origin & github?`,
+    `Create annotated tag ${tag} and push ${tag} to origin & github?`,
     config.yes || config.dryRun,
   );
   if (!ok) {
@@ -513,16 +521,18 @@ async function runTag(config) {
     return;
   }
 
+  const commands = buildTagPushCommands(tag, notesPath);
+
   if (config.dryRun) {
-    NodeProcess.stdout.write(`[dry-run] git tag -a ${tag} -F ${notesPath}\n`);
-    NodeProcess.stdout.write(`[dry-run] git push origin ${tag}\n`);
-    NodeProcess.stdout.write(`[dry-run] git push github main ${tag}\n`);
+    for (const args of commands) {
+      NodeProcess.stdout.write(`[dry-run] git ${args.join(" ")}\n`);
+    }
     return;
   }
 
-  runGit(["tag", "-a", tag, "-F", notesPath], { inherit: true });
-  runGit(["push", "origin", tag], { inherit: true });
-  runGit(["push", "github", "main", tag], { inherit: true });
+  for (const args of commands) {
+    runGit(args, { inherit: true });
+  }
 
   NodeProcess.stdout.write(`\nTag ${tag} pushed to origin (GitLab CI) and github (Windows CI).\n`);
   NodeProcess.stdout.write(
