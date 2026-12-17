@@ -39,7 +39,7 @@ import {
 } from "./ports/workspaceT3.ts";
 import { classifySapContextBinding, type SapAdeProjectSettingsStore } from "./projectSettings.ts";
 import type { SapAdePushTopic } from "./protocol.ts";
-import { materializeSapWorktreeSkill } from "./skillMaterializer.ts";
+import { materializeTaktWorktreeSkills } from "./skillMaterializer.ts";
 
 export interface SapTransportTrackerBridgeDeps {
   readonly goHost: Pick<SapAdeGoHostClient, "rpcCall" | "rpcManifest" | "settingsGetAll">;
@@ -898,7 +898,7 @@ export function createSapTransportTrackerBridge(
           return { status: "skipped_error" };
         }
         attachedProfileId = scopeInfo.profileId;
-        await materializeSapWorktreeSkill(canonicalPath).catch(() => undefined);
+        await materializeTaktWorktreeSkills(canonicalPath).catch(() => undefined);
         deps.publish("sap.binding.changed", {
           workspaceId,
           worktreePath: canonicalPath,
@@ -906,7 +906,7 @@ export function createSapTransportTrackerBridge(
           profileId: scopeInfo.profileId,
         });
       } else if (bindingStatus === "bound") {
-        await materializeSapWorktreeSkill(canonicalPath).catch(() => undefined);
+        await materializeTaktWorktreeSkills(canonicalPath).catch(() => undefined);
       }
 
       const existingTransports = extractTransportsFromContext(contextResponse.data);

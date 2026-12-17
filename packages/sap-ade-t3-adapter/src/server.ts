@@ -59,7 +59,7 @@ import {
   createSapAdeProjectSettingsStore,
   type SapAdeProjectSettingsStore,
 } from "./projectSettings.ts";
-import { materializeSapWorktreeSkill } from "./skillMaterializer.ts";
+import { materializeTaktWorktreeSkills } from "./skillMaterializer.ts";
 import {
   SAP_ADE_API_WS_PATH,
   SAP_ADE_HEALTH_PATH,
@@ -1087,7 +1087,7 @@ const autoAttachNewWorktree = (
       }
       const status = classifySapContextBinding(contextResponse.data);
       if (status === "bound") {
-        await materializeSapWorktreeSkill(resolvedWorktreePath).catch((error) => {
+        await materializeTaktWorktreeSkills(resolvedWorktreePath).catch((error) => {
           deps.logWarning("SAP ADE skill materialization failed for bound worktree.", {
             workspaceId: resolvedWorkspaceId,
             profileId,
@@ -1128,8 +1128,8 @@ const autoAttachNewWorktree = (
         return "skipped";
       }
 
-      await materializeSapWorktreeSkill(resolvedWorktreePath).catch((error) => {
-        deps.logWarning("SAP ADE auto-attach could not materialize sap-worktree skill.", {
+      await materializeTaktWorktreeSkills(resolvedWorktreePath).catch((error) => {
+        deps.logWarning("SAP ADE auto-attach could not materialize takt-worktree skill.", {
           workspaceId: resolvedWorkspaceId,
           reason: redactSapSecrets(error instanceof Error ? error.message : String(error)),
         });
@@ -2558,7 +2558,7 @@ const invokeSapAdeRpc = async (
     if (ws !== null) {
       runtime.projectSettings.clearWorktreeDetached(ws.id, ws.path);
       if (ws.path !== undefined) {
-        await materializeSapWorktreeSkill(ws.path).catch(() => undefined);
+        await materializeTaktWorktreeSkills(ws.path).catch(() => undefined);
       }
       return {
         ...outcome,
@@ -2588,7 +2588,7 @@ const invokeSapAdeRpc = async (
     if (ws !== null) {
       runtime.projectSettings.clearWorktreeDetached(ws.id, ws.path);
       if (isMaterializableWorkspace(ws) && ws.path !== undefined) {
-        await materializeSapWorktreeSkill(ws.path).catch(() => undefined);
+        await materializeTaktWorktreeSkills(ws.path).catch(() => undefined);
       }
     } else if (rawWorkspaceId !== undefined) {
       runtime.projectSettings.clearWorktreeDetached(rawWorkspaceId);
@@ -2700,7 +2700,7 @@ const invokeSapAdeRpc = async (
       effectiveWorktreePath !== undefined &&
       isMaterializableSapContextWorkspace(ws, workspaceData)
     ) {
-      await materializeSapWorktreeSkill(effectiveWorktreePath).catch(() => undefined);
+      await materializeTaktWorktreeSkills(effectiveWorktreePath).catch(() => undefined);
     }
 
     const issues = await resolveLinkedIssues(runtime, callerThreadId, effectiveWorktreePath);

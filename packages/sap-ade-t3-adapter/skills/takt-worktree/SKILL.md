@@ -1,11 +1,11 @@
 ---
-name: sap-worktree
-description: SAP ADE worktree workflow: bootstrapping bound SAP context, reading ABAP/DDIC efficiently, checkout/format/check/SAP PR commit lifecycle, PR stacking, writing style adherence, ABAP 7.02 compatibility, interactive sap:// deep links, and ADR-0003 human-confirmed SAP merges.
+name: takt-worktree
+description: Takt worktree workflow: bootstrapping bound SAP context, reading ABAP/DDIC efficiently, checkout/format/check/SAP PR commit lifecycle, PR stacking, writing style adherence, ABAP 7.02 compatibility, interactive sap:// deep links, and ADR-0003 human-confirmed SAP merges.
 ---
 
-<!-- sap-ade-managed-skill: v8 -->
+<!-- sap-ade-managed-skill: v9 -->
 
-# SAP Worktree Workflow
+# Takt Worktree Workflow
 
 You are working inside a Git worktree bound to an SAP system through the `sap-ade` MCP server.
 
@@ -33,12 +33,12 @@ You are working inside a Git worktree bound to an SAP system through the `sap-ad
 - **Enhancements & BAdIs (dynamic passthrough):** Use `sap_search_enhancements`, `sap_read_enhancement_spot`, `sap_read_enhancement_implementation`, and `sap_get_object_enhancements` to trace BAdIs and implicit/explicit enhancements.
 - **Change audit, long texts & authorizations (dynamic passthrough):** Use `sap_read_change_documents`, `sap_read_long_text`, `sap_search_long_texts`, `sap_read_role`, `sap_search_roles`, and `sap_list_user_roles` for CDHDR/CDPOS audit trails, SAPscript/SO10 texts, and PFCG/SU01 role analysis.
 - **Landscape & version history (dynamic passthrough):** Use `sap_transport_import_history`, `sap_get_object_versions`, and `sap_get_object_diff` to inspect transport imports and ABAP object version diffs.
-- **Dynamic sandbox (`DEV` only, dynamic passthrough):** Inspect signatures with `sap_get_rfc_interface` / `sap_get_method_interface` before running `sap_execute_function_module` or `sap_call_abap` (keep `commit: false` by default; unavailable in `read-only` and `cts-ops` profiles). For deeper investigation patterns, read the MCP resource `skill://sap-ade/abap-investigation`.
+- **Dynamic sandbox (`DEV` only, dynamic passthrough):** Inspect signatures with `sap_get_rfc_interface` / `sap_get_method_interface` before running `sap_execute_function_module` or `sap_call_abap` (keep `commit: false` by default; unavailable in `read-only` and `cts-ops` profiles). For deeper investigation patterns, read the MCP resource `skill://takt/takt-investigation`.
 
 ## 3. Standard Edit, SAP PR & Verification Loop
 
 1. **Check out:** Run `sap_checkout` to pull an existing SAP object into this worktree and record its Git baseline. Pass `transport` only when you want to verify the object already belongs to that linked transport.
-2. **Edit locally:** Modify the checked-out local ABAP source file(s) in the worktree, following the local [`.agents/skills/abap-coding/SKILL.md`](../abap-coding/SKILL.md) (`abap-coding` skill) conventions for classic ABAP 7.02.
+2. **Edit locally:** Modify the checked-out local ABAP source file(s) in the worktree, following the local [`.agents/skills/takt-abap-coding/SKILL.md`](../takt-abap-coding/SKILL.md) (`takt-abap-coding` skill) conventions for classic ABAP 7.02.
 3. **Format:** Run `sap_format` on the edited paths (`write: false` by default; pass `write: true` to format atomically in place).
 4. **Syntax-check in SAP buffer:** Run `sap_check` (`CLASS` checks the full class and its local parts; `INTERFACE`, `REPORT`, `INCLUDE`, and `FUNCTION` check their file). Fix syntax errors before committing. For multi-file dependent edits that only compile together, commit them together in one `sap_pr_commit`.
 5. **Follow `prWritingStyle`:** Read `prWritingStyle` / `effectivePrWritingStyle` from `sap_task_context` or `sap_pr_status` and follow those instructions when writing `prTitle`, `prBody`, `commitTitle`, and `commitBody`.
@@ -86,7 +86,7 @@ The legacy v1.2.x proposal tools are **deprecated aliases** kept only for backwa
 
 ## 5. ABAP 7.02 Compatibility
 
-Unless the target system is confirmed to run a newer ABAP release, write ABAP 7.02-compatible code (avoid 7.40+ syntax such as inline `DATA(...)` declarations, `VALUE #(...)`, `NEW`, `REDUCE`, `CORRESPONDING #(...)`, `CONV`, and `|...|` string templates) and verify with `sap_format` + `sap_check`. For detailed classic ABAP 7.02 writing and review conventions (naming, classes, Open SQL, control flow, and error handling), consult the local [`.agents/skills/abap-coding/SKILL.md`](../abap-coding/SKILL.md) (`abap-coding` skill) and its `references/*.md` files.
+Unless the target system is confirmed to run a newer ABAP release, write ABAP 7.02-compatible code (avoid 7.40+ syntax such as inline `DATA(...)` declarations, `VALUE #(...)`, `NEW`, `REDUCE`, `CORRESPONDING #(...)`, `CONV`, and `|...|` string templates) and verify with `sap_format` + `sap_check`. For detailed classic ABAP 7.02 writing and review conventions (naming, classes, Open SQL, control flow, and error handling), consult the local [`.agents/skills/takt-abap-coding/SKILL.md`](../takt-abap-coding/SKILL.md) (`takt-abap-coding` skill) and its `references/*.md` files.
 
 ## 6. Interactive `sap://` Deep Links
 

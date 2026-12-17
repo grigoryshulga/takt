@@ -135,7 +135,7 @@ const REFERENCE_NAMES = [
 
 const createSkillsBundleFixture = (rootDir, overrides = {}) => {
   const bundleDir = NodePath.join(rootDir, "sidecar", "internal", "agentmcp", "skillsbundle");
-  const abapDir = NodePath.join(bundleDir, "skills", "abap-coding");
+  const abapDir = NodePath.join(bundleDir, "skills", "takt-abap-coding");
   const refsDir = NodePath.join(abapDir, "references");
   NodeFS.mkdirSync(refsDir, { recursive: true });
 
@@ -143,7 +143,7 @@ const createSkillsBundleFixture = (rootDir, overrides = {}) => {
   fileContents.set(
     "SKILL.md",
     overrides["SKILL.md"] ??
-      '---\nname: abap-coding\ndescription: "Classic ABAP 7.02 conventions."\n---\n\n# ABAP coding\n',
+      '---\nname: takt-abap-coding\ndescription: "Classic ABAP 7.02 conventions."\n---\n\n# ABAP coding\n',
   );
   for (const name of REFERENCE_NAMES) {
     const rel = `references/${name}`;
@@ -154,9 +154,9 @@ const createSkillsBundleFixture = (rootDir, overrides = {}) => {
   for (const [rel, content] of fileContents.entries()) {
     const fullPath = NodePath.join(abapDir, ...rel.split("/"));
     NodeFS.writeFileSync(fullPath, content, "utf8");
-    const manifestPath = `skills/abap-coding/${rel}`;
+    const manifestPath = `skills/takt-abap-coding/${rel}`;
     const uri =
-      rel === "SKILL.md" ? "skill://sap-ade/abap-coding" : `skill://sap-ade/abap-coding/${rel}`;
+      rel === "SKILL.md" ? "skill://takt/takt-abap-coding" : `skill://takt/takt-abap-coding/${rel}`;
     fileEntries.push({
       path: manifestPath,
       uri,
@@ -168,11 +168,11 @@ const createSkillsBundleFixture = (rootDir, overrides = {}) => {
 
   const skills = [
     {
-      slug: "abap-coding",
-      uri: "skill://sap-ade/abap-coding",
-      name: "abap-coding",
+      slug: "takt-abap-coding",
+      uri: "skill://takt/takt-abap-coding",
+      name: "takt-abap-coding",
       description: "Classic ABAP 7.02 conventions.",
-      version: "1.2.5",
+      version: "1.3.4",
       dependencies: [],
       files: fileEntries,
     },
@@ -188,8 +188,8 @@ const createSkillsBundleFixture = (rootDir, overrides = {}) => {
 
   const manifest = {
     format_version: 1,
-    version: "1.2.5",
-    uri_scheme: "skill://sap-ade",
+    version: "1.3.4",
+    uri_scheme: "skill://takt",
     bundle_sha256: bundleSha256,
     skills,
   };
@@ -312,7 +312,7 @@ NodeTest.test(
 );
 
 NodeTest.test(
-  "sync-core.mjs --skills-only syncs abap-coding.bundle.json without ports.d.ts and leaves bin/ and contracts/ untouched",
+  "sync-core.mjs --skills-only syncs takt-abap-coding.bundle.json, removes legacy abap-coding.bundle.json, and leaves bin/ and contracts/ untouched",
   () => {
     const tmp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "sap-ade-sync-skills-only-"));
     try {
@@ -330,22 +330,32 @@ NodeTest.test(
       NodeFS.mkdirSync(NodePath.join(dest, "vendor"), { recursive: true });
       NodeFS.writeFileSync(NodePath.join(dest, "vendor", "keep.mjs"), "export const keep = 1;\n");
       NodeFS.writeFileSync(NodePath.join(dest, "sidecar.lock.json"), "keep-lock");
+      NodeFS.mkdirSync(NodePath.join(dest, "skills"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(dest, "skills", "abap-coding.bundle.json"),
+        '{"legacy":true}\n',
+        "utf8",
+      );
 
       const preCheck = runSync(["--source", source, "--dest", dest, "--skills-only", "--check"]);
       NodeAssert.equal(preCheck.status, 1);
+      NodeAssert.match(preCheck.stderr, /skills\/takt-abap-coding\.bundle\.json/);
       NodeAssert.match(preCheck.stderr, /skills\/abap-coding\.bundle\.json/);
 
       const synced = runSync(["--source", source, "--dest", dest, "--skills-only"]);
       NodeAssert.equal(synced.status, 0, synced.stderr);
 
-      const bundleJsonPath = NodePath.join(dest, "skills", "abap-coding.bundle.json");
+      const bundleJsonPath = NodePath.join(dest, "skills", "takt-abap-coding.bundle.json");
+      const legacyBundleJsonPath = NodePath.join(dest, "skills", "abap-coding.bundle.json");
       NodeAssert.equal(NodeFS.existsSync(bundleJsonPath), true);
+      NodeAssert.equal(NodeFS.existsSync(legacyBundleJsonPath), false);
       const parsed = JSON.parse(NodeFS.readFileSync(bundleJsonPath, "utf8"));
       NodeAssert.equal(parsed.formatVersion, 1);
-      NodeAssert.equal(parsed.slug, "abap-coding");
+      NodeAssert.equal(parsed.slug, "takt-abap-coding");
       NodeAssert.equal(parsed.bundleSha256, bundleSha256);
       NodeAssert.equal(parsed.files.length, 9);
       NodeAssert.equal(parsed.files[0].path, "SKILL.md");
+      NodeAssert.equal(parsed.files[0].uri, "skill://takt/takt-abap-coding");
 
       // bin/, src/contracts/, and vendor/ must remain untouched.
       NodeAssert.equal(
@@ -368,6 +378,15 @@ NodeTest.test(
       const postCheck = runSync(["--source", source, "--dest", dest, "--skills-only", "--check"]);
       NodeAssert.equal(postCheck.status, 0, postCheck.stderr);
 
+      // Legacy bundle presence is reported by --check and removed by sync.
+      NodeFS.writeFileSync(legacyBundleJsonPath, '{"legacy":true}\n', "utf8");
+      const legacyCheck = runSync(["--source", source, "--dest", dest, "--skills-only", "--check"]);
+      NodeAssert.equal(legacyCheck.status, 1);
+      NodeAssert.match(legacyCheck.stderr, /skills\/abap-coding\.bundle\.json/);
+      const legacyCleanup = runSync(["--source", source, "--dest", dest, "--skills-only"]);
+      NodeAssert.equal(legacyCleanup.status, 0, legacyCleanup.stderr);
+      NodeAssert.equal(NodeFS.existsSync(legacyBundleJsonPath), false);
+
       // Drift detection in --check.
       NodeFS.writeFileSync(
         bundleJsonPath,
@@ -375,7 +394,7 @@ NodeTest.test(
       );
       const driftCheck = runSync(["--source", source, "--dest", dest, "--skills-only", "--check"]);
       NodeAssert.equal(driftCheck.status, 1);
-      NodeAssert.match(driftCheck.stderr, /skills\/abap-coding\.bundle\.json/);
+      NodeAssert.match(driftCheck.stderr, /skills\/takt-abap-coding\.bundle\.json/);
 
       // Missing skillsbundle with --skills-only must exit 1.
       const emptySource = NodePath.join(tmp, "empty-source");
@@ -400,7 +419,7 @@ NodeTest.test(
       const srcFormatting = NodePath.join(tmp, "src-formatting");
       const { bundleDir: dirFormatting } = createSkillsBundleFixture(srcFormatting);
       NodeFS.writeFileSync(
-        NodePath.join(dirFormatting, "skills", "abap-coding", "references", "formatting.md"),
+        NodePath.join(dirFormatting, "skills", "takt-abap-coding", "references", "formatting.md"),
         "# forbidden\n",
       );
       const resFormatting = runSync(["--source", srcFormatting, "--dest", dest, "--skills-only"]);
@@ -415,7 +434,7 @@ NodeTest.test(
       const targetRef = NodePath.join(
         dirSymlink,
         "skills",
-        "abap-coding",
+        "takt-abap-coding",
         "references",
         "naming.md",
       );
@@ -431,7 +450,7 @@ NodeTest.test(
       const namingPath = NodePath.join(
         dirBadSha,
         "skills",
-        "abap-coding",
+        "takt-abap-coding",
         "references",
         "naming.md",
       );
@@ -471,6 +490,28 @@ NodeTest.test(
       ]);
       NodeAssert.equal(resBadBundleSha.status, 1);
       NodeAssert.match(resBadBundleSha.stderr, /bundle_sha256 mismatch/i);
+
+      // 6. Wrong manifest uri_scheme is rejected.
+      const srcBadScheme = NodePath.join(tmp, "src-bad-scheme");
+      const { bundleDir: dirBadScheme, manifest: badSchemeManifest } =
+        createSkillsBundleFixture(srcBadScheme);
+      NodeFS.writeFileSync(
+        NodePath.join(dirBadScheme, "skills-manifest.json"),
+        `${JSON.stringify({ ...badSchemeManifest, uri_scheme: "skill://sap-ade" }, null, 2)}\n`,
+      );
+      const resBadScheme = runSync(["--source", srcBadScheme, "--dest", dest, "--skills-only"]);
+      NodeAssert.equal(resBadScheme.status, 1);
+      NodeAssert.match(resBadScheme.stderr, /uri_scheme/i);
+
+      // 7. Old frontmatter name is rejected.
+      const srcBadName = NodePath.join(tmp, "src-bad-name");
+      createSkillsBundleFixture(srcBadName, {
+        "SKILL.md":
+          '---\nname: abap-coding\ndescription: "Classic ABAP 7.02 conventions."\n---\n\n# ABAP coding\n',
+      });
+      const resBadName = runSync(["--source", srcBadName, "--dest", dest, "--skills-only"]);
+      NodeAssert.equal(resBadName.status, 1);
+      NodeAssert.match(resBadName.stderr, /frontmatter.*takt-abap-coding/i);
     } finally {
       NodeFS.rmSync(tmp, { recursive: true, force: true });
     }

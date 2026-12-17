@@ -1370,7 +1370,7 @@ it.live(
 );
 
 it.live(
-  "auto-attaches new worktree threads from Orchestrator domain events, materializes sap-worktree skill, and broadcasts sap.binding.changed",
+  "auto-attaches new worktree threads from Orchestrator domain events, materializes takt-worktree skill, and broadcasts sap.binding.changed",
   () => {
     const stateDir = tempStateDir();
     const repoDir = NodePath.join(stateDir, "repo");
@@ -1500,14 +1500,14 @@ it.live(
             canonicalWt,
             ".agents",
             "skills",
-            "sap-worktree",
+            "takt-worktree",
             "SKILL.md",
           );
           const abapSkillPath = NodePath.join(
             canonicalWt,
             ".agents",
             "skills",
-            "abap-coding",
+            "takt-abap-coding",
             "SKILL.md",
           );
           expect(NodeFS.existsSync(skillPath)).toBe(true);
