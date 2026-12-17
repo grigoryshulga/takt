@@ -3240,3 +3240,257 @@ export interface SapPrReviewSubmittedEvent {
   readonly review?: SapPrReview;
   readonly agentSignal?: Readonly<Record<string, unknown>>;
 }
+
+/** Status of one entry in `sap.publications.history`. */
+export type PublicationHistoryEntryStatus =
+  | "published"
+  | "partial_write_possible"
+  | "cancelled"
+  | "error"
+  | "rejected"
+  | "dismissed";
+
+/** Status of one batch step in `sap.publications.history`. */
+export type PublicationHistoryStepStatus =
+  | "published"
+  | "unknown"
+  | "unattempted"
+  | "cancelled"
+  | "error"
+  | "skipped"
+  | "rejected";
+
+/** Diff line/file totals on a publication history entry or object state. */
+export interface PublicationEntryDiffStats {
+  readonly added: number;
+  readonly deleted: number;
+  readonly fileCount: number;
+}
+
+/** Diff line totals on a batch step in `sap.publications.history`. */
+export interface PublicationStepDiffStats {
+  readonly added: number;
+  readonly deleted: number;
+}
+
+/** One step inside a batch entry in `sap.publications.history`. */
+export interface PublicationHistoryStep {
+  readonly index: number;
+  readonly operation: string;
+  readonly title: string;
+  readonly objectType: string | null;
+  readonly objectName: string | null;
+  readonly method: string | null;
+  readonly blocks: readonly string[];
+  readonly status: PublicationHistoryStepStatus;
+  readonly transport: string | null;
+  readonly task: string | null;
+  readonly localPath: string | null;
+  readonly diffStats: PublicationStepDiffStats | null;
+  readonly errorMessage: string | null;
+  readonly errorCode?: string;
+  readonly phase?: string;
+  readonly mutationMayHaveOccurred: boolean;
+}
+
+/** One chronological item (newest first) in `sap.publications.history`. */
+export interface PublicationHistoryEntry {
+  readonly id: string;
+  readonly displayNumber?: number;
+  readonly displayRef?: string;
+  readonly kind: string;
+  readonly status: PublicationHistoryEntryStatus;
+  readonly timestamp: string;
+  readonly updatedAt?: string;
+  readonly title: string;
+  readonly description: string;
+  readonly body?: string;
+  readonly operation: string;
+  readonly objectType: string | null;
+  readonly objectName: string | null;
+  readonly method: string | null;
+  readonly blocks: readonly string[];
+  readonly transport: string | null;
+  readonly task: string | null;
+  readonly localPath: string | null;
+  readonly diffPlanId: string | null;
+  readonly diffAvailable: boolean;
+  readonly diffStats: PublicationEntryDiffStats | null;
+  readonly errorMessage: string | null;
+  readonly mutationMayHaveOccurred: boolean;
+  readonly canReconcile: boolean;
+  readonly canPrepareRemaining: boolean;
+  readonly remainingStepCount: number;
+  readonly uncertainStepIndex?: number;
+  readonly failedStepIndex?: number;
+  readonly cancelPhase?: string;
+  readonly errorCode?: string;
+  readonly dismissedUnknown?: boolean;
+  readonly steps: readonly PublicationHistoryStep[];
+  readonly dismissedBy?: string;
+  readonly withdrawnByAgent?: boolean;
+  readonly withdrawnAt?: string;
+  readonly withdrawReason?: string;
+  readonly supersedes?: string;
+  readonly supersedesRef?: string;
+  readonly supersededBy?: string;
+  readonly supersededByRef?: string;
+  readonly updateNote?: string;
+}
+
+/** One state node in an object's snapshot/publication chain (`baseline -> rev:N -> current`). */
+export interface PublishedObjectState {
+  readonly id: string;
+  readonly kind: "baseline" | "publication" | "current" | string;
+  readonly stepNumber: number;
+  readonly label: string;
+  readonly isCurrent: boolean;
+  readonly operation?: string;
+  readonly operationId?: string | null;
+  readonly entryId?: string | null;
+  readonly batchStep?: number | null;
+  readonly timestamp?: string;
+  readonly transport?: string | null;
+  readonly task?: string | null;
+  readonly blocks: readonly string[];
+  readonly methods: readonly string[];
+  readonly diffAvailable: boolean;
+  readonly diffStats?: PublicationEntryDiffStats;
+}
+
+/** Summary of one unique SAP object published or locally modified in the current worktree. */
+export interface PublishedObjectSummary {
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly label: string;
+  readonly lastOperation: string;
+  readonly actionLabel: string;
+  readonly sourceState: string | null;
+  readonly activationIssues: boolean;
+  readonly methods: readonly string[];
+  readonly blocks: readonly string[];
+  readonly transport: string | null;
+  readonly task: string | null;
+  readonly localPath: string | null;
+  readonly updatedAt: string;
+  readonly publishCount: number;
+  readonly hasLocalChanges: boolean;
+  readonly diffStats?: PublicationEntryDiffStats;
+  readonly cumulativeDiffAvailable: boolean;
+  readonly states: readonly PublishedObjectState[];
+}
+
+/** Summary of one CTS transport request and its subtasks used in publications. */
+export interface PublishedTransportSummary {
+  readonly transport: string;
+  readonly tasks: readonly string[];
+  readonly objectCount: number;
+}
+
+/** Aggregated counts, objects, transports, and Markdown receipt for `sap.publications.history`. */
+export interface PublicationsSummary {
+  readonly publishedCount: number;
+  readonly partialWriteCount: number;
+  readonly cancelledCount: number;
+  readonly errorCount: number;
+  readonly rejectedCount: number;
+  readonly objectCount: number;
+  readonly objects: readonly PublishedObjectSummary[];
+  readonly transports: readonly PublishedTransportSummary[];
+  readonly markdown: string;
+}
+
+/** Strict JSON response contract of `sap.publications.history`. */
+export interface PublicationsHistoryResult {
+  readonly workspaceId: string;
+  readonly worktreeName: string;
+  readonly branch: string;
+  readonly system: string;
+  readonly client: string;
+  readonly summary: PublicationsSummary;
+  readonly entries: readonly PublicationHistoryEntry[];
+}
+
+/** Top-level verdict returned by `sap.operations.recovery.inspect`. */
+export type RecoveryVerdict = "matched" | "diverged" | "error";
+
+/** Per-step verdict status returned by `sap.operations.recovery.inspect`. */
+export type RecoveryStepVerdictStatus =
+  | "confirmed"
+  | "matched"
+  | "diverged"
+  | "not_applied"
+  | "unattempted"
+  | "error";
+
+/** Read-only reconciliation verdict for one operation or batch step. */
+export interface RecoveryStepVerdict {
+  readonly index: number;
+  readonly operation: string;
+  readonly title: string;
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly method?: string;
+  readonly localPath?: string;
+  readonly stepState: string;
+  readonly status: RecoveryStepVerdictStatus;
+  readonly sapExists?: boolean;
+  readonly ctsVerified?: boolean;
+  readonly transport?: string;
+  readonly task?: string;
+  readonly willResume: boolean;
+  readonly message?: string;
+}
+
+/** Redacted SAP-vs-local source diff item produced by `sap.operations.recovery.inspect`. */
+export interface RecoveryDiffItem {
+  readonly stepIndex: number;
+  readonly operation: string;
+  readonly objectType: string;
+  readonly objectName: string;
+  readonly part?: string;
+  readonly method?: string;
+  readonly localPath?: string;
+  readonly sapSource: string;
+  readonly localSource: string;
+  readonly expectedSource?: string;
+  readonly unifiedDiff: string;
+  readonly added: number;
+  readonly deleted: number;
+  readonly truncated?: boolean;
+}
+
+/** Parameters for `sap.operations.recovery.inspect`. */
+export interface RecoveryInspectParams {
+  readonly workspaceId?: string;
+  readonly id: string;
+  readonly argsFile?: string;
+  readonly ownPlan?: boolean;
+}
+
+/** Response contract of `sap.operations.recovery.inspect`. */
+export interface RecoveryInspectResult {
+  readonly token: string | null;
+  readonly reads: readonly Readonly<Record<string, unknown>>[];
+  readonly comparison?: unknown;
+  readonly complete: boolean;
+  readonly sourceWorktreeMissing?: boolean;
+  readonly reconciledApplied?: boolean;
+  readonly canResumeAfterReconcile?: boolean;
+  readonly resumeFromStepIndex?: number;
+  readonly resumeStepCount?: number;
+  readonly verdict: RecoveryVerdict;
+  readonly errorMessage?: string;
+  readonly reconciledTransport?: string;
+  readonly reconciledTask?: string;
+  readonly remainingStepCount: number;
+  readonly steps: readonly RecoveryStepVerdict[];
+  readonly diffs: readonly RecoveryDiffItem[];
+}
+
+/** Parameters for `sap.operations.prepareRemaining`. */
+export interface PrepareRemainingParams {
+  readonly workspaceId?: string;
+  readonly id: string;
+  readonly recoveryToken?: string;
+}
