@@ -28,5 +28,5 @@ Follow these visual, interaction, and verification invariants when implementing 
    _Done when:_ narrow-width layout renders cleanly with zero clipped controls or horizontal scroll.
 3. **Inspect Light + Dark Chromium screenshots:** Render the affected view in real Chromium (via [`test-t3-app`](../test-t3-app/SKILL.md) or Playwright against isolated dev state) in **Takt Classic** under both **Sichtbeton Light** and **Basalt Dark**.
    _Done when:_ both Light and Dark screenshots are visually inspected and show legible contrast, aligned hierarchy, uniform `1px` borders, and settled loading states.
-4. **Run UI verification suite:** Run `@sap-ade/ui` tests, `vp run check packages/sap-ade-ui` (or `vp exec effect-tsgo vp lint`), `vp fmt --check`, and `check-seam-budget.mjs`.
-   _Done when:_ every UI test, lint, format, typecheck, and seam-budget check passes after the final edit.
+4. **Run UI verification suite:** Run `node scripts/sap-ade/verify.mjs --changed --ui` for the full changed verification pass plus `@sap-ade/ui` unit tests and Chromium browser tests (or `node scripts/sap-ade/verify.mjs --ui` for a fast standalone `@sap-ade/ui` + `apps/web` browser suite pass). When iterating on formatting outside `verify.mjs` package targets, use `pnpm exec vp fmt --check <paths>`.
+   _Done when:_ `node scripts/sap-ade/verify.mjs --changed --ui` (including `@sap-ade/ui`, Chromium browser tests, lint, format, typecheck, diff hygiene, and seam budget) passes after the final edit.
