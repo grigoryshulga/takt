@@ -68,10 +68,19 @@ variables:
       else
         git remote set-url origin "$CI_REPOSITORY_URL"
       fi
-      git sparse-checkout set --no-cone \
-        '/*' \
-        '!/.repos/' \
-        '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
+      if [ "${SPARSE_CHECKOUT_EXCLUDE_NON_LINUX_BINS:-0}" = "1" ]; then
+        git sparse-checkout set --no-cone \
+          '/*' \
+          '!/.repos/' \
+          '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a' \
+          '!/packages/sap-ade-core/bin/darwin-*/' \
+          '!/packages/sap-ade-core/bin/win32-*/'
+      else
+        git sparse-checkout set --no-cone \
+          '/*' \
+          '!/.repos/' \
+          '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
+      fi
       if ! git rev-parse --verify "${CI_COMMIT_SHA}^{commit}" >/dev/null 2>&1; then
         git fetch --no-tags --filter=blob:none --depth=1 origin "$target_ref" \
           || git fetch --no-tags --filter=blob:none --depth=1 origin "$CI_COMMIT_SHA"
@@ -81,6 +90,9 @@ variables:
       fi
       git checkout -q -f "$CI_COMMIT_SHA"
       git clean -q -ffdx -e .ci-cache/ -e node_modules/ -e '**/node_modules/'
+      if [ "${SPARSE_CHECKOUT_EXCLUDE_NON_LINUX_BINS:-0}" = "1" ]; then
+        echo "Sparse checkout (SPARSE_CHECKOUT_EXCLUDE_NON_LINUX_BINS=1): packages/sap-ade-core/bin -> $(ls -1 packages/sap-ade-core/bin 2>/dev/null | tr '\n' ' ')"
+      fi
 
 # Three-tier lazy dependency setup:
 #   1. Warm runner node_modules/.sap-ade-lock-hash -> 0s restore, 0s pnpm install.
@@ -240,9 +252,17 @@ sap-ade:test:
   rules:
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
       when: never
-    - if: $CI_COMMIT_BRANCH == "main"
+    - if: '$CI_COMMIT_BRANCH == "main" && $REFRESH_CI_CACHE == "1"'
       variables:
         S3_CACHE_POLICY: "pull-push"
+    - if: $CI_COMMIT_BRANCH == "main"
+      changes:
+        - pnpm-lock.yaml
+        - pnpm-workspace.yaml
+        - package.json
+      variables:
+        S3_CACHE_POLICY: "pull-push"
+    - if: $CI_COMMIT_BRANCH == "main"
     - changes:
         - apps/server/**/*
         - packages/sap-ade-core/**/*
@@ -259,6 +279,7 @@ sap-ade:test:
   variables:
     CI_CACHE_SCOPE: "test-v4"
     CI_CACHE_BUNDLE_NAME: "sap-ade-test"
+    SPARSE_CHECKOUT_EXCLUDE_NON_LINUX_BINS: "1"
     pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/test-v4/pnpm-store"
     pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/test-v4/pnpm-meta"
   script:
@@ -353,9 +374,17 @@ sap-ade:e2e:
     # edits (CHANGELOG.md, docs/sap-ade/releases/*) do not trigger browser E2E.
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
       when: never
-    - if: $CI_COMMIT_BRANCH == "main"
+    - if: '$CI_COMMIT_BRANCH == "main" && $REFRESH_CI_CACHE == "1"'
       variables:
         S3_CACHE_POLICY: "pull-push"
+    - if: $CI_COMMIT_BRANCH == "main"
+      changes:
+        - pnpm-lock.yaml
+        - pnpm-workspace.yaml
+        - package.json
+      variables:
+        S3_CACHE_POLICY: "pull-push"
+    - if: $CI_COMMIT_BRANCH == "main"
       changes:
         - apps/server/**/*
         - apps/web/**/*
@@ -370,6 +399,7 @@ sap-ade:e2e:
         - scripts/sap-ade/e2e-image/**/*
         - package.json
         - pnpm-lock.yaml
+        - pnpm-workspace.yaml
         - .gitlab-ci.yml
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: manual
@@ -388,6 +418,7 @@ sap-ade:e2e:
         - scripts/sap-ade/e2e-image/**/*
         - package.json
         - pnpm-lock.yaml
+        - pnpm-workspace.yaml
         - .gitlab-ci.yml
     - changes:
         - apps/server/**/*
@@ -403,10 +434,12 @@ sap-ade:e2e:
         - scripts/sap-ade/e2e-image/**/*
         - package.json
         - pnpm-lock.yaml
+        - pnpm-workspace.yaml
         - .gitlab-ci.yml
   variables:
     CI_CACHE_SCOPE: "e2e-v1"
     CI_CACHE_BUNDLE_NAME: "sap-ade-e2e"
+    SPARSE_CHECKOUT_EXCLUDE_NON_LINUX_BINS: "1"
     pnpm_config_store_dir: "${CI_PROJECT_DIR}/.ci-cache/e2e-v1/pnpm-store"
     pnpm_config_cache_dir: "${CI_PROJECT_DIR}/.ci-cache/e2e-v1/pnpm-meta"
     PLAYWRIGHT_BROWSERS_PATH: "${CI_PROJECT_DIR}/.ci-cache/e2e-v1/ms-playwright"
@@ -647,3 +680,67 @@ sap-ade:sync-github-release:
         --from-github-release "${CI_COMMIT_TAG}" \
         --release-tag "${CI_COMMIT_TAG}" \
         --archive-version "${CI_COMMIT_TAG}"
+
+notify_openbot_ci_failure:
+  stage: .post
+  image: python:3.12-alpine
+  tags:
+    - $LINUX_RUNNER_TAG
+  when: on_failure
+  allow_failure: true
+  variables:
+    GIT_STRATEGY: none
+  script:
+    - |
+      python3 - <<'PY'
+      import hashlib
+      import hmac
+      import json
+      import os
+      import time
+      import urllib.request
+
+      url = os.environ.get("OPENBOT_WEBHOOK_URL", "")
+      secret = os.environ.get("OPENBOT_WEBHOOK_SECRET", "")
+      if not url or not secret:
+          print("OpenBot webhook is not configured, skipping.")
+          raise SystemExit(0)
+
+      ts = str(int(time.time()))
+      run_id = os.environ.get("CI_PIPELINE_ID", "")
+      delivery_id = f"gl-{run_id}-{ts}"
+      body = json.dumps(
+          {
+              "type": "ci.failed",
+              "data": {
+                  "platform": "gitlab",
+                  "host": os.environ.get("CI_SERVER_HOST", ""),
+                  "repo": os.environ.get("CI_PROJECT_PATH", ""),
+                  "branch": os.environ.get("CI_COMMIT_REF_NAME", ""),
+                  "run_id": run_id,
+                  "url": os.environ.get("CI_PIPELINE_URL", ""),
+                  "sha": os.environ.get("CI_COMMIT_SHA", ""),
+                  "mr_iid": os.environ.get("CI_MERGE_REQUEST_IID", ""),
+              },
+          },
+          separators=(",", ":"),
+      )
+      sig = hmac.new(
+          secret.encode("utf-8"),
+          f"{ts}.{delivery_id}.{body}".encode("utf-8"),
+          hashlib.sha256,
+      ).hexdigest()
+      req = urllib.request.Request(
+          url,
+          data=body.encode("utf-8"),
+          method="POST",
+          headers={
+              "Content-Type": "application/json",
+              "x-openbot-timestamp": ts,
+              "x-openbot-delivery-id": delivery_id,
+              "x-openbot-signature": f"sha256={sig}",
+          },
+      )
+      with urllib.request.urlopen(req, timeout=30) as resp:
+          print(f"OpenBot webhook delivered: HTTP {resp.status}")
+      PY
