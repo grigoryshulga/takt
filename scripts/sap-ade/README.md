@@ -13,9 +13,9 @@ root.
 ```sh
 node scripts/sap-ade/sync-core.mjs
 node scripts/sap-ade/sync-core.mjs --check
-node scripts/sap-ade/sync-core.mjs --source ../sap-ade-core
+node scripts/sap-ade/sync-core.mjs --source ../takt-core
 node scripts/sap-ade/sync-core.mjs --core-version 1.3.4
-node scripts/sap-ade/sync-core.mjs --source ../sap-ade-core --publish-github-sidecar
+node scripts/sap-ade/sync-core.mjs --source ../takt-core --publish-github-sidecar
 ```
 
 `sync-core.mjs` mirrors the top-level TypeScript contract declarations
@@ -92,7 +92,7 @@ and exact lock size + SHA-256 unless `--allow-local-build` is passed.
 ```sh
 node scripts/sap-ade/install-local-linux.mjs --dry-run --json
 node scripts/sap-ade/install-local-linux.mjs --profile shared
-node scripts/sap-ade/install-local-linux.mjs --profile isolated --arch arm64
+node scripts/sap-ade/install-local-linux.mjs --profile isolated
 node scripts/sap-ade/install-local-linux.mjs --prebuilt-dir /path/to/linux-unpacked
 node scripts/sap-ade/install-local-linux.mjs --uninstall
 ```

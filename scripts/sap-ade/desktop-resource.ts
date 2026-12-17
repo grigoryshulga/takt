@@ -2,11 +2,10 @@
 import * as NodePath from "node:path";
 
 type SapAdeDesktopPlatform = "mac" | "linux" | "win";
-type SapAdeDesktopArch = string;
 
 const SAP_ADE_TARGETS = new Set(["darwin-arm64", "linux-x64", "win32-x64"]);
 
-const resolveTarget = (platform: SapAdeDesktopPlatform, arch: SapAdeDesktopArch): string => {
+const resolveTarget = (platform: SapAdeDesktopPlatform, arch: string): string => {
   const target =
     platform === "mac" ? `darwin-${arch}` : platform === "win" ? `win32-${arch}` : `linux-${arch}`;
   if (!SAP_ADE_TARGETS.has(target)) {
@@ -18,7 +17,7 @@ const resolveTarget = (platform: SapAdeDesktopPlatform, arch: SapAdeDesktopArch)
 export function sapAdeExtraResource(
   repoRoot: string,
   platform?: SapAdeDesktopPlatform,
-  arch?: SapAdeDesktopArch,
+  arch?: string,
 ) {
   if (platform === undefined || arch === undefined) {
     throw new Error("SAP ADE desktop extraResources requires both platform and arch.");

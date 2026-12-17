@@ -588,3 +588,49 @@ NodeTest.test("ensure-sidecar rejects unsupported targets with a clear error", a
     NodeAssert.match(result.stderr, /Unsupported sidecar target "darwin-x64"/);
   });
 });
+
+NodeTest.test("ensure-sidecar strips GitLab tokens on cross-origin redirects", async () => {
+  await withTempDir("sap-ade-ensure-redirect-", async (root) => {
+    const fixture = writeFixture(root);
+    const secondRequests = [];
+    const second = await startServer((req, res) => {
+      secondRequests.push({ url: req.url, headers: req.headers });
+      res.writeHead(200, { "content-type": "application/octet-stream" });
+      res.end(fixture.contents["linux-x64"]);
+    });
+    const first = await startServer((_req, res) => {
+      res.writeHead(302, { location: `${second.url}/redirected/sap-ade-sidecar-linux-x64` });
+      res.end();
+    });
+    try {
+      const outDir = NodePath.join(root, "bin");
+      const result = await runEnsureAsync(
+        [
+          "--target",
+          "linux-x64",
+          "--source",
+          "gpr",
+          "--lock",
+          fixture.lockPath,
+          "--out-dir",
+          outDir,
+          "--cache-dir",
+          NodePath.join(root, "cache"),
+          "--gitlab-api-url",
+          `${first.url}/api/v4`,
+          "--json",
+        ],
+        { GITLAB_TOKEN: "secret-token" },
+      );
+      NodeAssert.equal(result.status, 0, result.stderr);
+      NodeAssert.equal(secondRequests.length, 1);
+      NodeAssert.equal(secondRequests[0].headers["private-token"], undefined);
+      NodeAssert.equal(secondRequests[0].headers.authorization, undefined);
+      const dest = NodePath.join(outDir, "linux-x64", "sap-ade-sidecar");
+      NodeAssert.equal(NodeFS.readFileSync(dest).equals(fixture.contents["linux-x64"]), true);
+    } finally {
+      await first.close();
+      await second.close();
+    }
+  });
+});

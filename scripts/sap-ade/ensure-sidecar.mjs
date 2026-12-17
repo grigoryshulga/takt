@@ -10,21 +10,23 @@ import * as NodeProcess from "node:process";
 import * as NodeURL from "node:url";
 
 import {
-  SIDECAR_GITHUB_REPO,
+  DEFAULT_GITHUB_API_URL,
+  DEFAULT_GITLAB_API_URL,
   SIDECAR_TARGETS,
   SidecarLockError,
   hashBufferSha256,
   hashFileSha256,
   inspectSidecarBinary,
   readSidecarLock,
+  resolveGithubRepo,
   resolveSidecarDestination,
 } from "./sidecar-lock.mjs";
 
 const REPO_ROOT = NodePath.resolve(NodeURL.fileURLToPath(new URL("../..", import.meta.url)));
-const DEFAULT_GITLAB_API_URL = "https://gl.sdvor.com/api/v4";
-const DEFAULT_GITHUB_API_URL = "https://api.github.com";
 const DOWNLOAD_TIMEOUT_MS = 120_000;
 const BUILD_TIMEOUT_MS = 15 * 60_000;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const SENSITIVE_HEADERS = new Set(["authorization", "private-token", "job-token"]);
 
 const SOURCES = new Set(["auto", "cache", "gpr", "github-release", "local-build"]);
 
@@ -239,25 +241,68 @@ const ensureExecutable = (filePath) => {
   }
 };
 
-async function fetchBytes(url, headers, label) {
-  let response;
+const sameOrigin = (left, right) => {
   try {
-    response = await fetch(url, {
-      headers,
-      redirect: "follow",
-      signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-    });
-  } catch (error) {
-    throw new EnsureSidecarError(
-      `Network request failed for ${label}: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
-    );
+    return new URL(left).origin === new URL(right).origin;
+  } catch {
+    return false;
   }
-  if (!response.ok) {
-    throw new EnsureSidecarError(
-      `Download failed for ${label}: HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}`,
-    );
+};
+
+async function fetchWithSafeRedirects(
+  url,
+  { headers = {}, label, timeoutMs = DOWNLOAD_TIMEOUT_MS, maxRedirects = 5 },
+) {
+  let currentUrl = url;
+  let currentHeaders = { ...headers };
+  for (let redirectCount = 0; ; redirectCount += 1) {
+    let response;
+    try {
+      response = await fetch(currentUrl, {
+        headers: currentHeaders,
+        redirect: "manual",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (error) {
+      throw new EnsureSidecarError(
+        `Network request failed for ${label}: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
+    if (!REDIRECT_STATUSES.has(response.status)) {
+      if (!response.ok) {
+        throw new EnsureSidecarError(
+          `Download failed for ${label}: HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}`,
+        );
+      }
+      return response;
+    }
+    const location = response.headers.get("location");
+    if (!location) {
+      throw new EnsureSidecarError(
+        `Download failed for ${label}: HTTP ${response.status} redirect without Location header.`,
+      );
+    }
+    if (redirectCount >= maxRedirects) {
+      throw new EnsureSidecarError(`Download failed for ${label}: too many redirects.`);
+    }
+    const nextUrl = new URL(location, currentUrl).href;
+    if (!sameOrigin(currentUrl, nextUrl)) {
+      currentHeaders = Object.fromEntries(
+        Object.entries(currentHeaders).filter(([key]) => !SENSITIVE_HEADERS.has(key.toLowerCase())),
+      );
+    }
+    try {
+      await response.body?.cancel();
+    } catch {
+      // Redirect response body is irrelevant.
+    }
+    currentUrl = nextUrl;
   }
+}
+
+async function fetchBytes(url, headers, label) {
+  const response = await fetchWithSafeRedirects(url, { headers, label });
   try {
     return Buffer.from(await response.arrayBuffer());
   } catch (error) {
@@ -355,15 +400,6 @@ export function resolveGithubToken(env = NodeProcess.env) {
   return undefined;
 }
 
-export function resolveGithubRepo(options = {}, env = NodeProcess.env) {
-  return (
-    options.githubRepo?.trim() ||
-    env.TAKT_GITHUB_REPO?.trim() ||
-    env.GITHUB_REPOSITORY?.trim() ||
-    SIDECAR_GITHUB_REPO
-  );
-}
-
 async function downloadFromGpr({ lock, targetLock, gitlabApiUrl, env }) {
   const auth = resolveGitlabAuth(env, gitlabApiUrl);
   const baseUrl = gitlabApiUrl.replace(/\/+$/, "");
@@ -386,24 +422,10 @@ async function downloadFromGithubRelease({ lock, targetLock, githubRepo, githubA
   };
   const tag = lock.githubReleaseTag;
   const releaseUrl = `${apiBase}/repos/${githubRepo}/releases/tags/${encodeURIComponent(tag)}`;
-  let response;
-  try {
-    response = await fetch(releaseUrl, {
-      headers,
-      redirect: "follow",
-      signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-    });
-  } catch (error) {
-    throw new EnsureSidecarError(
-      `Network request failed for GitHub release ${tag}: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
-    );
-  }
-  if (!response.ok) {
-    throw new EnsureSidecarError(
-      `GitHub release ${tag} not found in ${githubRepo}: HTTP ${response.status}`,
-    );
-  }
+  const response = await fetchWithSafeRedirects(releaseUrl, {
+    headers,
+    label: `GitHub release ${tag} (${githubRepo})`,
+  });
   let release;
   try {
     release = await response.json();
@@ -436,11 +458,11 @@ async function downloadFromGithubRelease({ lock, targetLock, githubRepo, githubA
   return { bytes, assetUrl, tag, repo: githubRepo };
 }
 
-const runVersionCheck = (binaryPath) => {
+const runVersionCheck = (binaryPath, env) => {
   const result = NodeChildProcess.spawnSync(binaryPath, ["--version"], {
     encoding: "utf8",
     timeout: 30_000,
-    env: NodeProcess.env,
+    env,
   });
   if (result.error) {
     throw new EnsureSidecarError(
@@ -489,7 +511,7 @@ async function runLocalBuild({ target, outDir, destinationPath, coreDirOption, e
     } else {
       copyFileAtomic(resolvedOverride, destinationPath);
     }
-    const versionCheck = runVersionCheck(destinationPath);
+    const versionCheck = runVersionCheck(destinationPath, env);
     const stats = NodeFS.statSync(destinationPath);
     return {
       source: "local-build",
@@ -520,7 +542,7 @@ async function runLocalBuild({ target, outDir, destinationPath, coreDirOption, e
     [buildScript, "--target", target, "--out-dir", outDir],
     {
       cwd: coreDir,
-      env: NodeProcess.env,
+      env,
       timeout: BUILD_TIMEOUT_MS,
     },
   );
@@ -540,7 +562,7 @@ async function runLocalBuild({ target, outDir, destinationPath, coreDirOption, e
     );
   }
   ensureExecutable(destinationPath);
-  const versionCheck = runVersionCheck(destinationPath);
+  const versionCheck = runVersionCheck(destinationPath, env);
   const stats = NodeFS.statSync(destinationPath);
   if (!stats.isFile() || stats.size === 0) {
     throw new EnsureSidecarError(
@@ -667,7 +689,7 @@ async function executeEnsure(context) {
   if (source === "github-release") {
     const githubApiUrl =
       options.githubApiUrl?.trim() || env.GITHUB_API_URL?.trim() || DEFAULT_GITHUB_API_URL;
-    const githubRepo = resolveGithubRepo(options, env);
+    const githubRepo = resolveGithubRepo({ githubRepo: options.githubRepo, env });
     const { bytes } = await downloadFromGithubRelease({
       lock,
       targetLock,

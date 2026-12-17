@@ -11,14 +11,16 @@ import * as NodeURL from "node:url";
 
 import { resolveGitlabAuth } from "./ensure-sidecar.mjs";
 import {
-  SIDECAR_GITHUB_REPO,
+  DEFAULT_GITLAB_API_URL,
   SIDECAR_GITLAB_PROJECT_PATH,
   SIDECAR_PACKAGE_NAME,
+  SIDECAR_TARGETS,
   SidecarLockError,
   buildSidecarLockFromManifest,
   hashBufferSha256,
   parseSidecarLock,
   readSidecarLock,
+  resolveGithubRepo,
   serializeSidecarLock,
 } from "./sidecar-lock.mjs";
 import {
@@ -27,7 +29,6 @@ import {
 } from "./skillsBundle.mjs";
 
 const repoRoot = NodePath.resolve(NodeURL.fileURLToPath(new URL("../..", import.meta.url)));
-const DEFAULT_GITLAB_API_URL = "https://gl.sdvor.com/api/v4";
 const DOWNLOAD_TIMEOUT_MS = 120_000;
 
 export class UsageError extends Error {}
@@ -118,7 +119,6 @@ const parseArgs = (argv) => {
 };
 
 const sourceCandidates = [
-  undefined,
   NodePath.join(repoRoot, "..", "takt-core"),
   NodePath.join(repoRoot, "..", "..", "takt-core"),
   NodePath.join(repoRoot, "..", "..", "..", "takt-core"),
@@ -136,7 +136,7 @@ const sourceCandidates = [
 const candidateList = (config, env = NodeProcess.env) => {
   const raw = config.explicitSource
     ? [config.explicitSource]
-    : [env.SAP_ADE_CORE_SOURCE, ...sourceCandidates.slice(1)];
+    : [env.SAP_ADE_CORE_SOURCE, ...sourceCandidates];
   const seen = new Set();
   const out = [];
   for (const candidate of raw) {
@@ -486,15 +486,11 @@ export const publishGithubSidecar = async ({
   githubRepo,
   log = (line) => NodeProcess.stdout.write(`${line}\n`),
 }) => {
-  const repo =
-    githubRepo?.trim() ||
-    env.TAKT_GITHUB_REPO?.trim() ||
-    env.GITHUB_REPOSITORY?.trim() ||
-    SIDECAR_GITHUB_REPO;
+  const repo = resolveGithubRepo({ githubRepo, env });
   const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "sap-ade-sidecar-publish-"));
   try {
     const uploadedFiles = [];
-    for (const target of ["darwin-arm64", "linux-x64", "win32-x64"]) {
+    for (const target of SIDECAR_TARGETS) {
       const targetLock = lock.targets[target];
       if (!targetLock) {
         throw new Error(`sidecar.lock.json is missing target "${target}".`);

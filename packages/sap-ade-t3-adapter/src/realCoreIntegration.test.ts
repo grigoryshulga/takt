@@ -16,7 +16,6 @@ import type * as NetAddress from "effect/net/NetAddress";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import * as NodeProcess from "node:process";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
 import { SapAdeHostServices } from "./hostServices.ts";
@@ -25,6 +24,7 @@ import { getActiveSapAdeMcpBridge, registerActiveSapAdeMcpBridge } from "./mcpSe
 import { makeSapAdeHttpLayer } from "./server.ts";
 import { resolveSapAdeSidecar } from "./sidecarPath.ts";
 import { makeTestTempDir } from "./testing/tempDir.ts";
+import { skipWhenSidecarUnavailable } from "./testing/sidecarRequirement.ts";
 
 const tempDirs: string[] = [];
 const disposers: Array<() => Promise<void>> = [];
@@ -49,16 +49,6 @@ const isSidecarAvailable = Effect.gen(function* () {
   const env = yield* HostProcess.Environment;
   return resolveSapAdeSidecar({ platform, arch, env }).available;
 });
-
-const skipWhenSidecarUnavailable = (available: boolean): boolean => {
-  if (available) return false;
-  if (NodeProcess.env.CI === "true" || NodeProcess.env.SAP_ADE_REQUIRE_SIDECAR === "1") {
-    throw new Error(
-      "SAP ADE sidecar binary is required when CI=true or SAP_ADE_REQUIRE_SIDECAR=1. Run: node scripts/sap-ade/ensure-sidecar.mjs --source auto",
-    );
-  }
-  return true;
-};
 
 const makeHost = (options: {
   readonly projectRoot: string;

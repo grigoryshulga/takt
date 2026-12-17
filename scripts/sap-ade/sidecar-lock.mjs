@@ -8,6 +8,14 @@ export const SIDECAR_PACKAGE_NAME = "takt-core-sidecar";
 export const SIDECAR_GITLAB_PROJECT_PATH = "sap-agent-tools/takt-core";
 export const SIDECAR_GITHUB_REPO = "grigoryshulga/takt";
 export const SIDECAR_LOCK_RELATIVE_PATH = "packages/sap-ade-core/sidecar.lock.json";
+export const DEFAULT_GITLAB_API_URL = "https://gl.sdvor.com/api/v4";
+export const DEFAULT_GITHUB_API_URL = "https://api.github.com";
+
+export const resolveGithubRepo = ({ githubRepo, env = {} } = {}) =>
+  githubRepo?.trim() ||
+  env.TAKT_GITHUB_REPO?.trim() ||
+  env.GITHUB_REPOSITORY?.trim() ||
+  SIDECAR_GITHUB_REPO;
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z0-9.-]+)?$/;

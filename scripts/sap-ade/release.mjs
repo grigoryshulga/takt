@@ -17,11 +17,11 @@ import {
   resolveBuildVersionFromRef,
 } from "./publish-gitlab-updates.mjs";
 import {
-  SIDECAR_GITHUB_REPO,
   SIDECAR_LOCK_RELATIVE_PATH,
   SIDECAR_TARGETS,
   SidecarLockError,
   readSidecarLock,
+  resolveGithubRepo,
 } from "./sidecar-lock.mjs";
 
 const REPO_ROOT = NodePath.resolve(NodeURL.fileURLToPath(new URL("../..", import.meta.url)));
@@ -501,11 +501,7 @@ export function verifySidecarGithubAssets(
   if (!lock || typeof lock !== "object" || typeof lock.targets !== "object") {
     throw new UsageError("Invalid sidecar lock passed to GitHub sidecar asset verification.");
   }
-  const repo =
-    githubRepo?.trim() ||
-    env.TAKT_GITHUB_REPO?.trim() ||
-    env.GITHUB_REPOSITORY?.trim() ||
-    SIDECAR_GITHUB_REPO;
+  const repo = resolveGithubRepo({ githubRepo, env });
   const tag = lock.githubReleaseTag;
   const result = spawnGh(["release", "view", tag, "--repo", repo, "--json", "assets"]);
   if (result.error) {

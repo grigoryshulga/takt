@@ -17,7 +17,6 @@ import type * as NetAddress from "effect/net/NetAddress";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import * as NodeProcess from "node:process";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
 import {
@@ -48,16 +47,7 @@ import {
 } from "./server.ts";
 import { resolveSapAdeSidecar } from "./sidecarPath.ts";
 import { makeTestTempDir } from "./testing/tempDir.ts";
-
-const skipWhenSidecarUnavailable = (available: boolean): boolean => {
-  if (available) return false;
-  if (NodeProcess.env.CI === "true" || NodeProcess.env.SAP_ADE_REQUIRE_SIDECAR === "1") {
-    throw new Error(
-      "SAP ADE sidecar binary is required when CI=true or SAP_ADE_REQUIRE_SIDECAR=1. Run: node scripts/sap-ade/ensure-sidecar.mjs --source auto",
-    );
-  }
-  return true;
-};
+import { skipWhenSidecarUnavailable } from "./testing/sidecarRequirement.ts";
 
 const MOCK_GO_DAEMON_SOURCE = `
 import * as readline from "node:readline";
