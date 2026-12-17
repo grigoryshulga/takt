@@ -421,6 +421,7 @@ export function usePierreCodeNavigation({
   ]);
 
   const ensureFilesSynced = useCallback(async (signal?: AbortSignal): Promise<void> => {
+    if (signal?.aborted) return;
     const current = latestPropsRef.current;
     if (!current.enabled || current.files.length === 0) return;
     if (syncedFilesRef.current === current.files) return;
@@ -429,8 +430,11 @@ export function usePierreCodeNavigation({
       return;
     }
     const targetFiles = current.files;
+    // Do not bind the shared workspace sync to an ephemeral hover AbortSignal:
+    // clicking clears hover and aborts previewAbortRef, which would otherwise
+    // cancel the in-flight sync needed by performNavigation.
     const promise = current.abaplintClient
-      .syncFiles(targetFiles, { replaceAll: false, signal })
+      .syncFiles(targetFiles, { replaceAll: false })
       .then(() => {
         syncedFilesRef.current = targetFiles;
       })

@@ -974,12 +974,6 @@ function DiffWorkspace({
       return;
     }
     if (storePlanStatus.kind === "settled") {
-      if (sliceSettledApprovalStates?.[operationApprovalId] === "failed_preflight") {
-        return;
-      }
-      if (wasKnown || previousPending !== undefined) {
-        markMissingRef.current(missingApprovalDiffMessage);
-      }
       return;
     }
 
