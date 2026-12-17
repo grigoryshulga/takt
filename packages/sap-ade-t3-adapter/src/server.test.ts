@@ -544,6 +544,91 @@ describe("SAP ADE HTTP layer", () => {
     expect(await response.json()).toEqual({ ok: true, data: { bound: false } });
   });
 
+  it("collects anonymized sap.diagnostics.collect without a worktree under read-only scope", async () => {
+    const root = makeRoot();
+    NodeFS.mkdirSync(NodePath.join(root, "sap-ade"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(root, "sap-ade", "audit.jsonl"),
+      [
+        JSON.stringify({ timestamp: "2026-12-17T09:00:00Z", kind: "read", outcome: "ok" }),
+        JSON.stringify({
+          timestamp: "2026-12-17T09:10:00Z",
+          kind: "publish",
+          outcome: "error",
+          errorCode: "ERR_TIMEOUT",
+          errorMessage: "Timeout https://s4d.sdvor.com sap-client=800 QAS /home/ivanov/x",
+          system: "S4D",
+          client: "800",
+        }),
+      ].join("\n"),
+    );
+    const host = makeHost({ authenticated: true, canOperate: false, projectRoot: root });
+    const built = makeHandler({ enabled: true, host });
+    await built.ready();
+    const response = await built.handler(rpcRequest("sap.diagnostics.collect", { params: {} }));
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      ok: boolean;
+      data: { sidecar: unknown; profiles: unknown; recentErrors: unknown; markdown: string };
+    };
+    expect(body.ok).toBe(true);
+    expect(body.data.sidecar).toEqual({ available: true, version: "0.8.0-mock" });
+    expect(body.data.profiles).toEqual({
+      available: true,
+      total: 0,
+      byEnvironment: { DEV: 0, TEST: 0, PRD: 0 },
+    });
+    expect(body.data.recentErrors).toEqual([
+      {
+        timestamp: "2026-12-17T09:10:00Z",
+        kind: "publish",
+        code: "ERR_TIMEOUT",
+        message: "Timeout [url] [client] TEST [path]",
+      },
+    ]);
+    expect(JSON.stringify(body)).not.toMatch(/sdvor|800|QAS|ivanov|S4D|mock-http-go-host/);
+    expect(JSON.stringify(body)).not.toContain(root);
+  });
+
+  it("degrades sap.diagnostics.collect when the sidecar exits", async () => {
+    const root = makeRoot();
+    const host = makeHost({ authenticated: true, canOperate: false, projectRoot: root });
+    const scriptPath = NodePath.join(root, "mock-exiting-go-host.mjs");
+    NodeFS.writeFileSync(
+      scriptPath,
+      MOCK_HTTP_DAEMON_SOURCE.replace(
+        'if (method === "sap.settings") {',
+        'if (method === "sap.settings") { process.exit(1);',
+      ),
+      "utf8",
+    );
+    const built = makeHandler({
+      enabled: true,
+      host,
+      options: {
+        goHost: {
+          executable: process.execPath,
+          args: [scriptPath],
+          initializeTimeoutMs: 5_000,
+          requestTimeoutMs: 5_000,
+          shutdownGraceMs: 1_000,
+        },
+      },
+    });
+    await built.ready();
+    const response = await built.handler(rpcRequest("sap.diagnostics.collect", { params: {} }));
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      ok: boolean;
+      data: { sidecar: unknown; profiles: { available: boolean }; markdown: string };
+    };
+    expect(body.ok).toBe(true);
+    expect(body.data.sidecar).toEqual({ available: false, version: null });
+    expect(body.data.profiles.available).toBe(false);
+    expect(body.data.markdown).toContain("Sidecar: недоступен");
+    expect(body.data.markdown).toContain("Последние ошибки: нет");
+  });
+
   it("forbids mutating RPCs without orchestration:operate", async () => {
     const host = makeHost({ authenticated: true, canOperate: false, projectRoot: makeRoot() });
     const built = makeHandler({ enabled: true, host });

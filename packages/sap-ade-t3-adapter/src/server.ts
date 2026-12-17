@@ -6,6 +6,7 @@ import { AuthOrchestrationOperateScope, type ProjectId, type ThreadId } from "@t
 import { registerActiveSapTransportTrackerBridge } from "@t3tools/issue-tracker-sap-transport/server/bridge";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -17,6 +18,7 @@ import * as NetAddress from "effect/net/NetAddress";
 import * as NodeAsyncHooks from "node:async_hooks";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import {
@@ -24,6 +26,7 @@ import {
   syncAntigravitySapAdeMcpPlugins,
 } from "./antigravityPluginMaterializer.ts";
 import { enrichSapBindingsSummaryFromLocalDb } from "./bindingsSummary.ts";
+import { buildSapDiagnosticsReport, readDiagnosticsAuditTail } from "./diagnosticsReport.ts";
 import {
   SapAdeHostServices,
   type SapAdeAuthenticatedClient,
@@ -218,6 +221,8 @@ export interface SapAdeRuntime {
   readonly uiContext: SapAdeUiContextStore;
   readonly workspace: SapAdeWorkspacePort;
   readonly sidecar: SapAdeSidecarResolution;
+  readonly platform: NodeJS.Platform;
+  readonly arch: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly autoAttachInFlight: Map<string, Promise<AutoAttachOutcome>>;
   readonly logAutoAttachWarning: (message: string, meta?: Record<string, unknown>) => void;
@@ -1666,6 +1671,8 @@ const makeRuntime = Effect.fn("SapAde.makeRuntime")(function* (
     uiContext,
     workspace,
     sidecar,
+    platform,
+    arch,
     env,
     autoAttachInFlight,
     logAutoAttachWarning,
@@ -2394,6 +2401,51 @@ const extractMcpBindTransportCandidate = (
   return { number: rawNumber.toUpperCase(), text };
 };
 
+const DIAGNOSTICS_SETTINGS_TIMEOUT_MS = 3_000;
+
+/** Host-owned, worktree-free diagnostics; every source degrades to an explicit "unavailable". */
+const handleDiagnosticsCollect = async (
+  runtime: SapAdeRuntime,
+  rawParams: unknown,
+  caller: RpcCaller,
+  signal: AbortSignal,
+): Promise<SapAdeRpcExecutionOutcome> => {
+  const params = isPlainRecord(rawParams) ? rawParams : {};
+  const settingsSignal = AbortSignal.any([
+    signal,
+    AbortSignal.timeout(DIAGNOSTICS_SETTINGS_TIMEOUT_MS),
+  ]);
+  const [secretProtection, settingsOutcome] = await Promise.all([
+    runtime.secrets.protectionStatus().catch(() => null),
+    runtime.goHost.exited
+      ? Promise.resolve(null)
+      : executeCoreRpc(
+          runtime,
+          "sap.settings",
+          {},
+          { surface: caller.surface },
+          settingsSignal,
+        ).catch(() => null),
+  ]);
+  const sidecarAvailable = runtime.sidecar.available && !runtime.goHost.exited;
+  const report = buildSapDiagnosticsReport({
+    generatedAt: DateTime.formatIso(DateTime.nowUnsafe()),
+    appVersion: runtime.env.T3CODE_APP_VERSION ?? runtime.env.APP_VERSION,
+    adapterVersion: SAP_ADE_VERSION,
+    hostMode: runtime.host.mode === "desktop" ? "desktop" : "web",
+    os: { platform: runtime.platform, release: NodeOS.release(), arch: runtime.arch },
+    nodeVersion: process.version,
+    sidecar: { available: sidecarAvailable, version: runtime.goHost.coreVersion },
+    secretProtection,
+    settingsSnapshot: settingsOutcome?.error === undefined ? settingsOutcome?.data : undefined,
+    auditJsonl: readDiagnosticsAuditTail(
+      NodePath.join(runtime.host.stateDir, "sap-ade", "audit.jsonl"),
+    ),
+    errorLimit: params.errorLimit,
+  });
+  return { data: report };
+};
+
 const invokeSapAdeRpc = async (
   runtime: SapAdeRuntime,
   method: string,
@@ -2444,6 +2496,9 @@ const invokeSapAdeRpc = async (
   }
   if (method === "sap.sync.exportSnapshot") {
     return await handleSyncExportSnapshot(runtime, rawParams, caller, signal);
+  }
+  if (method === "sap.diagnostics.collect") {
+    return await handleDiagnosticsCollect(runtime, rawParams, caller, signal);
   }
   if (method === "sap.sync.importSnapshot") {
     return await handleSyncImportSnapshot(runtime, rawParams, caller, signal);

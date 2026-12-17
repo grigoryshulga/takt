@@ -79,7 +79,8 @@ import {
   credentialStoragePolicy,
   storedCredentialsAllowed,
 } from "./SecretProtectionBanner";
-import { SapFoldedSettingsSection } from "./SettingsLayout";
+import { SapFoldedSettingsSection, SapSettingsSection } from "./SettingsLayout";
+import { DiagnosticsSettingsRow } from "./DiagnosticsSettingsRow";
 import {
   SAP_SCOPE_ALL_ENVIRONMENTS,
   SAP_SCOPE_ALL_PROJECTS,
@@ -1952,6 +1953,13 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
               ui={effectiveUi}
               workflow={effectiveWorkflow}
             />
+
+            <SapSettingsSection title="Диагностика">
+              <DiagnosticsSettingsRow
+                key={activeConnection.environmentId}
+                collect={client ? () => client.request("sap.diagnostics.collect", {}) : null}
+              />
+            </SapSettingsSection>
 
             <BugReportingSettingsSection
               key={activeConnection.environmentId}

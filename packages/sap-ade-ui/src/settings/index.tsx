@@ -1,4 +1,5 @@
 export { SapSettingsPage } from "./SapSettingsPage";
+export { DiagnosticsSettingsRow, type DiagnosticsSettingsRowProps } from "./DiagnosticsSettingsRow";
 export { LandscapeProfileCard, type LandscapeProfileCardProps } from "./LandscapeProfileCard";
 export {
   SapMixedIndicator,

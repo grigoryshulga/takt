@@ -192,6 +192,56 @@ export interface SapProjectSettingsSetParams {
   readonly prWritingStyle?: SapPrWritingStyleConfig | undefined;
 }
 
+export type SapDiagnosticsHostMode = "desktop" | "web" | "server";
+
+export type SapDiagnosticsSecretBackend =
+  | "keychain"
+  | "safeStorage"
+  | "1password"
+  | "file-0600"
+  | "none";
+
+export type SapDiagnosticsEnvironment = "DEV" | "TEST" | "PRD";
+
+export interface SapDiagnosticsCollectRequest {
+  /** Number of recent error entries to include (clamped to 1..10, default 5). */
+  readonly errorLimit?: number | undefined;
+}
+
+export interface SapDiagnosticsErrorEntry {
+  /** UTC ISO timestamp, or `null` when the source record had no parseable time. */
+  readonly timestamp: string | null;
+  readonly kind: string;
+  readonly code: string | null;
+  /** Sanitized and truncated summary, never raw SAP output. */
+  readonly message: string;
+}
+
+/** Anonymized, allowlisted diagnostics for bug reports (no paths, hosts, SIDs, clients, logins). */
+export interface SapDiagnosticsCollectResult {
+  readonly generatedAt: string;
+  readonly app: {
+    readonly appVersion: string | null;
+    readonly adapterVersion: string;
+    readonly hostMode: SapDiagnosticsHostMode;
+  };
+  readonly os: {
+    readonly platform: string;
+    readonly release: string;
+    readonly arch: string;
+  };
+  readonly runtime: { readonly node: string };
+  readonly sidecar: { readonly available: boolean; readonly version: string | null };
+  readonly secrets: { readonly backend: SapDiagnosticsSecretBackend; readonly protected: boolean };
+  readonly profiles: {
+    readonly available: boolean;
+    readonly total: number;
+    readonly byEnvironment: Readonly<Record<SapDiagnosticsEnvironment, number>>;
+  };
+  readonly recentErrors: readonly SapDiagnosticsErrorEntry[];
+  readonly markdown: string;
+}
+
 export type SapAdeEventTopic = SapAdePushTopic;
 
 export type SapAdeWsServerFrame =
