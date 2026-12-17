@@ -4,6 +4,7 @@ import type { SapRepositoryPaneProps } from "../core/laneContracts";
 import type { SourceGroup } from "../core/models";
 import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
+import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { SapButton } from "../core/ui/SapButton";
 import {
   SapReadProfileSwitcher,
@@ -56,7 +57,9 @@ function RepositorySession({
     readonly name: string;
   } | null>(inspectObject ?? null);
   const [worktreePackages, setWorktreePackages] = useState<readonly string[]>([]);
-  const [error, setError] = useState("");
+  const errorBanner = useScopedBanner(`${workspaceId}\0${mode}`);
+  const error = errorBanner.value;
+  const setError = errorBanner.set;
   const [openingSourceKey, setOpeningSourceKey] = useState<string | null>(null);
   const availableProfiles = useAvailableReadProfiles(client, workspaceId);
   const sourceController = useRef<AbortController | null>(null);
@@ -236,7 +239,12 @@ function RepositorySession({
 
           {error ? (
             <div className="shrink-0 px-3.5 pt-2.5">
-              <SapAlert size="compact" title="Действие не выполнено" tone="danger">
+              <SapAlert
+                onDismiss={errorBanner.clear}
+                size="compact"
+                title="Действие не выполнено"
+                tone="danger"
+              >
                 {error}
               </SapAlert>
             </div>

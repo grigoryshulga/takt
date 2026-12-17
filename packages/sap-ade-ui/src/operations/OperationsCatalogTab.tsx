@@ -13,6 +13,7 @@ import {
   type Tool,
 } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
+import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCollapsible } from "../core/ui/SapCollapsible";
@@ -158,7 +159,9 @@ export function OperationsCatalogTab({
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const errorBanner = useScopedBanner(`${workspaceId}\0${group}\0${draft.name}`);
+  const error = errorBanner.value;
+  const setError = errorBanner.set;
   const [result, setResult] = useState<{ name: string; data: JsonValue } | null>(null);
   const [dryRunResult, setDryRunResult] = useState<DryRunPreviewResult | null>(null);
   const mountedRef = useRef(true);
@@ -334,7 +337,7 @@ export function OperationsCatalogTab({
       )}
 
       {error ? (
-        <SapAlert title="Операция не выполнена" tone="danger">
+        <SapAlert onDismiss={errorBanner.clear} title="Операция не выполнена" tone="danger">
           {error}
         </SapAlert>
       ) : null}

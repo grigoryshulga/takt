@@ -25,7 +25,8 @@ import type {
   SapDescriptionsSaveParams,
   SapDescriptionsSaveResult,
 } from "../core/sapRpcTypes";
-import { SapAlert } from "../core/ui/SapAlert";
+import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
+import { useScopedBanner, useScopedRecord } from "../core/ui/useScopedBanner";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCardProgressOverlay } from "../core/ui/SapCardProgressOverlay";
@@ -92,6 +93,7 @@ export interface ClassDescriptionsState {
   readonly transportInput: string;
   readonly actionError: string | null;
   readonly lastSaveResult: SapDescriptionsSaveResult | null;
+  readonly lastSaveSeq?: number | undefined;
 }
 
 export interface ClassDescriptionsController {
@@ -144,6 +146,7 @@ export interface ClassDescriptionsController {
   readonly prepareSave: () => Promise<SapDescriptionsPrepareResult | null>;
   readonly confirmSave: () => Promise<SapDescriptionsSaveResult | null>;
   readonly closePreview: () => void;
+  readonly dismissActionError?: (() => void) | undefined;
   readonly dismissSaveBanner: () => void;
   readonly reload: () => Promise<SapDescriptionsReadResult | null>;
 }
@@ -562,8 +565,24 @@ export function useClassDescriptions(input: {
   );
   const [prepared, setPrepared] = useState<SapDescriptionsPrepareResult | null>(null);
   const [transportInput, setTransportInput] = useState("");
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [lastSaveResult, setLastSaveResult] = useState<SapDescriptionsSaveResult | null>(null);
+  const bannerScopeKey = `${workspaceId}\0${objectType}\0${objectName}`;
+  const {
+    value: actionErrorValue,
+    set: setActionErrorBanner,
+    clear: dismissActionError,
+  } = useScopedBanner(bannerScopeKey);
+  const actionError = actionErrorValue || null;
+  const setActionError = useCallback(
+    (next: string | null) => {
+      setActionErrorBanner(next ?? "");
+    },
+    [setActionErrorBanner],
+  );
+  const {
+    value: lastSaveResult,
+    seq: lastSaveSeq,
+    set: setLastSaveResult,
+  } = useScopedRecord<SapDescriptionsSaveResult>(bannerScopeKey);
 
   const reload = useCallback(async (): Promise<SapDescriptionsReadResult | null> => {
     if (!enabled || !objectName.trim()) return null;
@@ -678,7 +697,7 @@ export function useClassDescriptions(input: {
       setDraft((prev) => applyClassDescriptionDraft(prev, baseline, value));
       setActionError(null);
     },
-    [data?.classDescription, editability.canEditClassTexts],
+    [data?.classDescription, editability.canEditClassTexts, setActionError],
   );
 
   const getComponentMeta = useCallback(
@@ -730,7 +749,7 @@ export function useClassDescriptions(input: {
       setDraft((prev) => applyComponentDescriptionDraft(prev, kind, name, meta.description, value));
       setActionError(null);
     },
-    [componentIndex, editability.canEditClassTexts],
+    [componentIndex, editability.canEditClassTexts, setActionError],
   );
 
   const getMethodParameters = useCallback(
@@ -793,7 +812,7 @@ export function useClassDescriptions(input: {
       );
       setActionError(null);
     },
-    [editability.canEditParameterTexts, parameterIndex],
+    [editability.canEditParameterTexts, parameterIndex, setActionError],
   );
 
   const resetAll = useCallback(() => {
@@ -801,18 +820,18 @@ export function useClassDescriptions(input: {
     setPrepared(null);
     setActionError(null);
     setPhase(data ? "ready" : "idle");
-  }, [data]);
+  }, [data, setActionError]);
 
   const closePreview = useCallback(() => {
     if (phase === "saving") return;
     setPrepared(null);
     setActionError(null);
     setPhase(data ? "ready" : "idle");
-  }, [data, phase]);
+  }, [data, phase, setActionError]);
 
   const dismissSaveBanner = useCallback(() => {
     setLastSaveResult(null);
-  }, []);
+  }, [setLastSaveResult]);
 
   const prepareSave = useCallback(async (): Promise<SapDescriptionsPrepareResult | null> => {
     if (collected.changedCount === 0 || !editability.canEditAny) return null;
@@ -846,6 +865,7 @@ export function useClassDescriptions(input: {
     editability.canEditAny,
     objectName,
     objectType,
+    setActionError,
     targetEnv,
     transportInput,
     workspaceId,
@@ -874,7 +894,16 @@ export function useClassDescriptions(input: {
       setPhase("preview");
       return null;
     }
-  }, [client, prepared, reload, targetEnv, transportInput, workspaceId]);
+  }, [
+    client,
+    prepared,
+    reload,
+    setActionError,
+    setLastSaveResult,
+    targetEnv,
+    transportInput,
+    workspaceId,
+  ]);
 
   const state: ClassDescriptionsState = useMemo(
     () => ({
@@ -887,8 +916,20 @@ export function useClassDescriptions(input: {
       transportInput,
       actionError,
       lastSaveResult,
+      lastSaveSeq,
     }),
-    [actionError, data, draft, lastSaveResult, loading, phase, prepared, readError, transportInput],
+    [
+      actionError,
+      data,
+      draft,
+      lastSaveResult,
+      lastSaveSeq,
+      loading,
+      phase,
+      prepared,
+      readError,
+      transportInput,
+    ],
   );
 
   return useMemo(
@@ -921,6 +962,7 @@ export function useClassDescriptions(input: {
       prepareSave,
       confirmSave,
       closePreview,
+      dismissActionError,
       dismissSaveBanner,
       reload,
     }),
@@ -930,6 +972,7 @@ export function useClassDescriptions(input: {
       closePreview,
       collected,
       confirmSave,
+      dismissActionError,
       dismissSaveBanner,
       editability,
       getClassDescriptionValue,
@@ -1268,23 +1311,24 @@ export function DescriptionsDirtyBar({ controller }: DescriptionsDirtyBarProps) 
 
 export interface DescriptionsSaveBannerProps {
   readonly result: SapDescriptionsSaveResult | null;
+  readonly dismissKey?: string | number | undefined;
   readonly onDismiss?: (() => void) | undefined;
 }
 
-export function DescriptionsSaveBanner({ result, onDismiss }: DescriptionsSaveBannerProps) {
+export function DescriptionsSaveBanner({
+  result,
+  dismissKey,
+  onDismiss,
+}: DescriptionsSaveBannerProps) {
   if (!result) return null;
 
   const allVerified = result.textsVerified && result.transportVerified;
   return (
     <div data-slot="descriptions-save-banner">
       <SapAlert
-        action={
-          onDismiss ? (
-            <SapButton onClick={onDismiss} size="xs" variant="ghost">
-              Скрыть
-            </SapButton>
-          ) : undefined
-        }
+        autoDismissMs={allVerified ? DEFAULT_SAP_STATUS_AUTO_DISMISS_MS : undefined}
+        dismissKey={dismissKey}
+        onDismiss={onDismiss}
         size="compact"
         title={allVerified ? "Описания сохранены и проверены" : "Описания сохранены в DEV"}
         tone={allVerified ? "success" : "warning"}
@@ -1324,6 +1368,7 @@ export interface DescriptionsPreviewBodyProps {
   readonly transportInput: string;
   readonly saving: boolean;
   readonly actionError: string | null;
+  readonly onDismissError?: (() => void) | undefined;
   readonly onTransportChange: (value: string) => void;
 }
 
@@ -1333,6 +1378,7 @@ export function DescriptionsPreviewBody({
   transportInput,
   saving,
   actionError,
+  onDismissError,
   onTransportChange,
 }: DescriptionsPreviewBodyProps) {
   return (
@@ -1347,7 +1393,12 @@ export function DescriptionsPreviewBody({
       ) : null}
 
       {actionError ? (
-        <SapAlert size="compact" title="Ошибка сохранения описаний" tone="danger">
+        <SapAlert
+          onDismiss={onDismissError}
+          size="compact"
+          title="Ошибка сохранения описаний"
+          tone="danger"
+        >
           {actionError}
         </SapAlert>
       ) : null}
@@ -1477,6 +1528,7 @@ export function DescriptionsPreviewModal({ controller }: DescriptionsPreviewModa
       <DescriptionsPreviewBody
         actionError={state.actionError}
         objectName={objectName}
+        onDismissError={controller.dismissActionError}
         onTransportChange={setTransportInput}
         prepared={prepared}
         saving={saving}
@@ -1609,12 +1661,18 @@ export function ClassDescriptionsEditor({
       ) : null}
 
       {state.actionError && state.phase !== "preview" ? (
-        <SapAlert size="compact" title="Не удалось подготовить сохранение" tone="danger">
+        <SapAlert
+          onDismiss={controller.dismissActionError}
+          size="compact"
+          title="Не удалось подготовить сохранение"
+          tone="danger"
+        >
           {state.actionError}
         </SapAlert>
       ) : null}
 
       <DescriptionsSaveBanner
+        dismissKey={state.lastSaveSeq}
         onDismiss={controller.dismissSaveBanner}
         result={state.lastSaveResult}
       />

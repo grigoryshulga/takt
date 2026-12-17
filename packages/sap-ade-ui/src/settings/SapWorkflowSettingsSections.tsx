@@ -688,7 +688,7 @@ export function SapWorkflowSettingsSections({
               </>
             )}
             {styleSaveError ? (
-              <SapAlert size="compact" tone="danger">
+              <SapAlert onDismiss={() => setStyleSaveError("")} size="compact" tone="danger">
                 {styleSaveError}
               </SapAlert>
             ) : null}

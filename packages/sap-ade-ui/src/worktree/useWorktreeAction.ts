@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapUiNotification } from "../core/laneContracts";
+import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { errorText, formatUncertainFailureMessage, isUncertainFailure } from "./worktreeHelpers";
 
 export interface WorktreeGuard {
@@ -15,6 +16,7 @@ export interface WorktreeAction {
   readonly busy: boolean;
   readonly error: string;
   readonly notice: string;
+  readonly noticeSeq: number;
   readonly uncertain: string;
   run(
     task: (guard: WorktreeGuard) => Promise<string | undefined | void>,
@@ -23,17 +25,29 @@ export interface WorktreeAction {
   setError(value: string): void;
   setNotice(value: string): void;
   setUncertain(value: string): void;
+  clearError(): void;
+  clearNotice(): void;
+  clearUncertain(): void;
   clear(): void;
 }
 
 export function useWorktreeAction(
-  _workspaceId = "",
+  workspaceId = "",
   notify?: ((notification: SapUiNotification) => void) | undefined,
 ): WorktreeAction {
   const [busy, setBusy] = useState(false);
-  const [error, setErrorState] = useState("");
-  const [notice, setNoticeState] = useState("");
-  const [uncertain, setUncertain] = useState("");
+  const { value: error, set: setErrorBanner, clear: clearError } = useScopedBanner(workspaceId);
+  const {
+    value: notice,
+    seq: noticeSeq,
+    set: setNoticeBanner,
+    clear: clearNotice,
+  } = useScopedBanner(workspaceId);
+  const {
+    value: uncertain,
+    set: setUncertain,
+    clear: clearUncertain,
+  } = useScopedBanner(workspaceId);
   const mounted = useRef(true);
   const controller = useRef<AbortController | null>(null);
   const notifyRef = useRef(notify);
@@ -53,21 +67,33 @@ export function useWorktreeAction(
     };
   }, []);
 
-  const setError = useCallback((value: string) => {
-    if (value && notifyRef.current) {
-      notifyRef.current({ title: "Действие не выполнено", body: value, tone: "error" });
-      return;
-    }
-    setErrorState(value);
-  }, []);
+  const setError = useCallback(
+    (value: string) => {
+      if (value && notifyRef.current) {
+        notifyRef.current({ title: "Действие не выполнено", body: value, tone: "error" });
+        return;
+      }
+      setErrorBanner(value);
+    },
+    [setErrorBanner],
+  );
 
-  const setNotice = useCallback((value: string) => {
-    if (value && notifyRef.current) {
-      notifyRef.current({ title: "SAP", body: value, tone: "success" });
-      return;
-    }
-    setNoticeState(value);
-  }, []);
+  const setNotice = useCallback(
+    (value: string) => {
+      if (value && notifyRef.current) {
+        notifyRef.current({ title: "SAP", body: value, tone: "success" });
+        return;
+      }
+      setNoticeBanner(value);
+    },
+    [setNoticeBanner],
+  );
+
+  const clear = useCallback(() => {
+    clearError();
+    clearNotice();
+    clearUncertain();
+  }, [clearError, clearNotice, clearUncertain]);
 
   const run = useCallback(
     async (
@@ -80,9 +106,9 @@ export function useWorktreeAction(
       const isCurrent = () =>
         mounted.current && !active.signal.aborted && controller.current === active;
       setBusy(true);
-      setErrorState("");
-      setNoticeState("");
-      setUncertain("");
+      clearError();
+      clearNotice();
+      clearUncertain();
       try {
         const result = await task({ isCurrent, signal: active.signal });
         if (!isCurrent()) return;
@@ -100,22 +126,22 @@ export function useWorktreeAction(
         if (controller.current === active) controller.current = null;
       }
     },
-    [setError, setNotice],
+    [clearError, clearNotice, clearUncertain, setError, setNotice, setUncertain],
   );
 
   return {
     busy,
     error,
     notice,
+    noticeSeq,
     uncertain,
     run,
     setError,
     setNotice,
     setUncertain,
-    clear: useCallback(() => {
-      setErrorState("");
-      setNoticeState("");
-      setUncertain("");
-    }, []),
+    clearError,
+    clearNotice,
+    clearUncertain,
+    clear,
   };
 }

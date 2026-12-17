@@ -28,7 +28,7 @@ import type { SapLaneNavigation } from "../core/laneContracts";
 import type { ExportReport, TransportStatus, Workspace } from "../core/models";
 import { objectTypeCode, relativeTimeRu } from "../core/models";
 import { useSapStore } from "../core/sapStore";
-import { SapAlert } from "../core/ui/SapAlert";
+import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
@@ -1453,7 +1453,7 @@ export function WorktreeTransportsTab({
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden px-3.5 py-3">
         {action.error ? (
-          <SapAlert title="Операция не выполнена" tone="danger">
+          <SapAlert onDismiss={action.clearError} title="Операция не выполнена" tone="danger">
             {action.error}
           </SapAlert>
         ) : null}
@@ -1514,7 +1514,14 @@ export function WorktreeTransportsTab({
             </div>
           </div>
         ) : action.notice ? (
-          <SapAlert tone="success">{action.notice}</SapAlert>
+          <SapAlert
+            autoDismissMs={DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
+            dismissKey={action.noticeSeq}
+            onDismiss={action.clearNotice}
+            tone="success"
+          >
+            {action.notice}
+          </SapAlert>
         ) : null}
         {data.transportsError ? (
           <SapAlert title="Не удалось прочитать запросы SAP" tone="warning">

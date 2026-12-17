@@ -1,4 +1,3 @@
-import { XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { SapApiClient } from "../core/sapApiClient";
@@ -6,8 +5,9 @@ import { readSapWorkspaceSlice, useSapStore } from "../core/sapStore";
 import type { SapSourceSkippedItem } from "../core/sapRpcTypes";
 import { groupSourceMatches, objectTypeCode } from "../core/models";
 import type { Checkout, SourceGroup } from "../core/models";
-import { SapAlert } from "../core/ui/SapAlert";
-import { SapButton, SapIconButton } from "../core/ui/SapButton";
+import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
+import { useScopedBanner, useScopedRecord } from "../core/ui/useScopedBanner";
+import { SapButton } from "../core/ui/SapButton";
 import { SapSwitch } from "../core/ui/SapCheckbox";
 import { SapCollapsible } from "../core/ui/SapCollapsible";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
@@ -138,11 +138,15 @@ export function RepositoryCodeSearchTab({
   const [selectedKey, setSelectedKey] = useState("");
   const showDelayedSkeleton = useDelayedLoading(result.pending);
   const [checkingOut, setCheckingOut] = useState("");
-  const [checkout, setCheckout] = useState<{
+  const checkoutBanner = useScopedRecord<{
     readonly objectName: string;
     readonly outcome: Checkout;
-  } | null>(null);
-  const [actionError, setActionError] = useState("");
+  }>(workspaceId);
+  const checkout = checkoutBanner.value;
+  const setCheckout = checkoutBanner.set;
+  const actionErrorBanner = useScopedBanner(workspaceId);
+  const actionError = actionErrorBanner.value;
+  const setActionError = actionErrorBanner.set;
   const controllers = useRef(new Map<string, AbortController>());
 
   const persistCodeSearch = (
@@ -436,14 +440,8 @@ export function RepositoryCodeSearchTab({
 
       {actionError ? (
         <SapAlert
-          action={
-            <SapIconButton
-              icon={XIcon}
-              label="Скрыть уведомление"
-              onClick={() => setActionError("")}
-              size="icon-sm"
-            />
-          }
+          dismissLabel="Скрыть уведомление"
+          onDismiss={actionErrorBanner.clear}
           size="compact"
           title="Действие не выполнено"
           tone="danger"
@@ -454,14 +452,12 @@ export function RepositoryCodeSearchTab({
 
       {checkout ? (
         <SapAlert
-          action={
-            <SapIconButton
-              icon={XIcon}
-              label="Скрыть уведомление"
-              onClick={() => setCheckout(null)}
-              size="icon-sm"
-            />
+          autoDismissMs={
+            checkout.outcome.status === "ready" ? DEFAULT_SAP_STATUS_AUTO_DISMISS_MS : undefined
           }
+          dismissKey={checkoutBanner.seq}
+          dismissLabel="Скрыть уведомление"
+          onDismiss={() => setCheckout(null)}
           size="compact"
           title={
             checkout.outcome.status === "ready"

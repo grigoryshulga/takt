@@ -23,6 +23,7 @@ import type { SapDumpDetailResult, SapDumpStackFrame } from "../core/sapRpcTypes
 import { useSapStore } from "../core/sapStore";
 import { formatSapTimeColon, normalizeSapDateKey } from "../core/sapViews";
 import { SapAlert } from "../core/ui/SapAlert";
+import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { sapObjectToneClass } from "../core/ui/SapObjectIcon";
@@ -359,8 +360,13 @@ export function SapDumpPane({
   const [detail, setDetail] = useState<SapDumpDetailResult | null>(initialDetail ?? null);
   const [loading, setLoading] = useState(initialDetail === undefined);
   const showDelayedSkeleton = useDelayedLoading(loading);
-  const [error, setError] = useState("");
-  const [actionError, setActionError] = useState("");
+  const dumpScopeKey = `${workspaceId}\0${date}\0${time}\0${user}`;
+  const errorBanner = useScopedBanner(dumpScopeKey);
+  const error = errorBanner.value;
+  const setError = errorBanner.set;
+  const actionErrorBanner = useScopedBanner(dumpScopeKey);
+  const actionError = actionErrorBanner.value;
+  const setActionError = actionErrorBanner.set;
   const [openingFrameKey, setOpeningFrameKey] = useState<string | null>(null);
   const openingFrameRef = useRef<string | null>(null);
   const [selectedFrameIndex, setSelectedFrameIndex] = useState<number | null>(() => {
@@ -430,7 +436,7 @@ export function SapDumpPane({
         setLoading(false);
       });
     return () => controller.abort();
-  }, [client, date, initialDetail, profileId, reloadNonce, time, user, workspaceId]);
+  }, [client, date, initialDetail, profileId, reloadNonce, setError, time, user, workspaceId]);
 
   const openCodeAtLine = useCallback(
     async (
@@ -478,7 +484,7 @@ export function SapDumpPane({
         }
       }
     },
-    [client, nav, profileId, workspaceId],
+    [client, nav, profileId, setActionError, workspaceId],
   );
 
   const openStackFrame = (frame: SapDumpStackFrame) => {
@@ -643,6 +649,7 @@ export function SapDumpPane({
                 Повторить
               </SapButton>
             }
+            onDismiss={errorBanner.clear}
             size="compact"
             title="Не удалось прочитать дамп ST22"
             tone="warning"
@@ -652,7 +659,12 @@ export function SapDumpPane({
         ) : null}
 
         {actionError ? (
-          <SapAlert size="compact" title="Не удалось открыть код" tone="warning">
+          <SapAlert
+            onDismiss={actionErrorBanner.clear}
+            size="compact"
+            title="Не удалось открыть код"
+            tone="warning"
+          >
             {actionError}
           </SapAlert>
         ) : null}

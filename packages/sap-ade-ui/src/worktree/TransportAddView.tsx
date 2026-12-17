@@ -2,7 +2,7 @@ import { RefreshCwIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { TransportAddMode, TransportDraft, TransportStatus, Workspace } from "../core/models";
-import { SapAlert } from "../core/ui/SapAlert";
+import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapField, SapInput, SapSearchInput } from "../core/ui/SapInput";
 import { SapSelect } from "../core/ui/SapSelect";
@@ -193,7 +193,7 @@ export function TransportAddView({
         value={mode}
       />
       {action.error ? (
-        <SapAlert title="Не удалось добавить запрос" tone="danger">
+        <SapAlert onDismiss={action.clearError} title="Не удалось добавить запрос" tone="danger">
           {action.error}
         </SapAlert>
       ) : null}
@@ -202,7 +202,16 @@ export function TransportAddView({
           {action.uncertain}
         </SapAlert>
       ) : null}
-      {action.notice ? <SapAlert tone="success">{action.notice}</SapAlert> : null}
+      {action.notice ? (
+        <SapAlert
+          autoDismissMs={DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
+          dismissKey={action.noticeSeq}
+          onDismiss={action.clearNotice}
+          tone="success"
+        >
+          {action.notice}
+        </SapAlert>
+      ) : null}
 
       {mode === "create" ? (
         <div className="flex flex-col gap-2">

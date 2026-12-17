@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { SapApiClient } from "../core/sapApiClient";
-import { SapAlert } from "../core/ui/SapAlert";
+import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCard } from "../core/ui/SapCard";
 import { SapSelect } from "../core/ui/SapSelect";
@@ -116,12 +116,25 @@ export function LocalFormatBar({
         </SapButton>
       </div>
       {action.error ? (
-        <SapAlert className="mt-2" size="compact" title="Формат не выполнен" tone="danger">
+        <SapAlert
+          className="mt-2"
+          onDismiss={action.clearError}
+          size="compact"
+          title="Формат не выполнен"
+          tone="danger"
+        >
           {action.error}
         </SapAlert>
       ) : null}
       {action.notice ? (
-        <SapAlert className="mt-2" size="compact" tone="success">
+        <SapAlert
+          autoDismissMs={DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
+          className="mt-2"
+          dismissKey={action.noticeSeq}
+          onDismiss={action.clearNotice}
+          size="compact"
+          tone="success"
+        >
           {action.notice}
         </SapAlert>
       ) : null}

@@ -10,7 +10,6 @@ import {
   RefreshCwIcon,
   UnfoldVerticalIcon,
   WrapTextIcon,
-  XIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ObjectHistoryPaneProps } from "../core/laneContracts";
@@ -22,7 +21,8 @@ import {
 } from "../core/models";
 import { loadDiffSnapshotPayload, type SapApiClient } from "../core/sapApiClient";
 import type { SapHistoryVersion } from "../core/sapRpcTypes";
-import { SapAlert } from "../core/ui/SapAlert";
+import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
+import { useScopedRecord } from "../core/ui/useScopedBanner";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
@@ -488,10 +488,13 @@ function ObjectHistoryWorkspace({
   const [wrap, setWrap] = useState(false);
 
   const [exportingAt, setExportingAt] = useState<string | null>(null);
-  const [exportNotice, setExportNotice] = useState<{
+  const exportScopeKey = `${workspaceId}\0${objectType}\0${target.name}`;
+  const exportNoticeBanner = useScopedRecord<{
     readonly tone: "success" | "danger";
     readonly message: string;
-  } | null>(null);
+  }>(exportScopeKey);
+  const exportNotice = exportNoticeBanner.value;
+  const setExportNotice = exportNoticeBanner.set;
 
   const [narrow, setNarrow] = useState(false);
   const [timelineExpanded, setTimelineExpanded] = useState(true);
@@ -746,7 +749,16 @@ function ObjectHistoryWorkspace({
           setLoadingMore(false);
         }
       });
-  }, [client, loadingMore, objectType, target.name, total, versions.length, workspaceId]);
+  }, [
+    client,
+    loadingMore,
+    objectType,
+    setExportNotice,
+    target.name,
+    total,
+    versions.length,
+    workspaceId,
+  ]);
 
   const handleExport = useCallback(
     (version: SapHistoryVersion) => {
@@ -789,7 +801,7 @@ function ObjectHistoryWorkspace({
           }
         });
     },
-    [client, nav, objectType, target.name, workspaceId],
+    [client, nav, objectType, setExportNotice, target.name, workspaceId],
   );
 
   const aRowIndex = useMemo(() => {
@@ -825,14 +837,12 @@ function ObjectHistoryWorkspace({
       {exportNotice ? (
         <div className="shrink-0 border-border/50 border-b px-2.5 py-2">
           <SapAlert
-            action={
-              <SapIconButton
-                icon={XIcon}
-                label="Скрыть уведомление"
-                onClick={() => setExportNotice(null)}
-                size="icon-sm"
-              />
+            autoDismissMs={
+              exportNotice.tone === "success" ? DEFAULT_SAP_STATUS_AUTO_DISMISS_MS : undefined
             }
+            dismissKey={exportNoticeBanner.seq}
+            dismissLabel="Скрыть уведомление"
+            onDismiss={() => setExportNotice(null)}
             size="compact"
             tone={exportNotice.tone}
           >

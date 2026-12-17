@@ -12,6 +12,7 @@ import {
 import type { SapEditorBufferResult } from "../core/sapRpcTypes";
 import { useSapStore } from "../core/sapStore";
 import { SapAlert } from "../core/ui/SapAlert";
+import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { SapButton } from "../core/ui/SapButton";
 import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
@@ -210,7 +211,9 @@ function FmDiagnosticsBody({
   const [actionPending, setActionPending] = useState(false);
   const actionPendingRef = useRef(false);
   const mountedRef = useRef(true);
-  const [actionError, setActionError] = useState("");
+  const actionErrorBanner = useScopedBanner(`${workspaceId}\0${functionName}`);
+  const actionError = actionErrorBanner.value;
+  const setActionError = actionErrorBanner.set;
   const [stale, setStale] = useState(false);
   const [uncertain, setUncertain] = useState(false);
 
@@ -429,7 +432,12 @@ function FmDiagnosticsBody({
       ) : null}
 
       {actionError && !uncertain ? (
-        <SapAlert size="compact" title="Изменение не подготовлено" tone="danger">
+        <SapAlert
+          onDismiss={actionErrorBanner.clear}
+          size="compact"
+          title="Изменение не подготовлено"
+          tone="danger"
+        >
           {actionError}
         </SapAlert>
       ) : null}

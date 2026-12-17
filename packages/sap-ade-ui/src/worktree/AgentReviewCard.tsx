@@ -1,7 +1,6 @@
-import { XIcon } from "lucide-react";
 import type { AgentReview, TargetProfile } from "../core/models";
 import { SapAlert } from "../core/ui/SapAlert";
-import { SapButton, SapIconButton } from "../core/ui/SapButton";
+import { SapButton } from "../core/ui/SapButton";
 import { SapSelect } from "../core/ui/SapSelect";
 import type { SapOperationProgressEvent, SapTransportDetails } from "../core/sapRpcTypes";
 import { MrApprovalCard } from "./MrApprovalCard";
@@ -31,24 +30,14 @@ export function WorktreeActionErrorAlert({
   return (
     <SapAlert
       action={
-        onAction || onDismiss ? (
-          <>
-            {onAction ? (
-              <SapButton disabled={actionDisabled} onClick={onAction} size="xs" variant="outline">
-                {actionLabel}
-              </SapButton>
-            ) : null}
-            {onDismiss ? (
-              <SapIconButton
-                icon={XIcon}
-                label="Закрыть предупреждение"
-                onClick={onDismiss}
-                size="icon-sm"
-              />
-            ) : null}
-          </>
+        onAction ? (
+          <SapButton disabled={actionDisabled} onClick={onAction} size="xs" variant="outline">
+            {actionLabel}
+          </SapButton>
         ) : undefined
       }
+      dismissLabel="Закрыть предупреждение"
+      onDismiss={onDismiss}
       size={size}
       title={
         title ?? (kind === "stale" ? "Версия в SAP изменилась" : "Изменения не отправлялись в SAP")

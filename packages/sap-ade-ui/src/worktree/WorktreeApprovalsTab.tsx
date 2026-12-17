@@ -38,7 +38,8 @@ import {
 import { selectWorkspaceSlice, useSapStore, type SapStore } from "../core/sapStore";
 import { selectActionableBugReports, useSapBugReportStore } from "../core/sapBugReportStore";
 import { BugReportCard } from "../bugreport/BugReportCard";
-import { SapAlert } from "../core/ui/SapAlert";
+import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
+import { useScopedBanner, useScopedRecord } from "../core/ui/useScopedBanner";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
@@ -571,9 +572,22 @@ export function WorktreeApprovalsTab({
   const settledApprovalIds = useSapStore(
     (state) => selectWorkspaceSlice(state, workspaceId)?.settledApprovalIds,
   );
-  const [error, setError] = useState("");
-  const [actionError, setActionError] = useState<WorktreeActionErrorState | null>(null);
-  const [notice, setNotice] = useState("");
+  const bannerScopeKey = `${workspaceId}\0${activeView ?? "pending"}\0${refreshNonce}`;
+  const errorBanner = useScopedBanner(bannerScopeKey);
+  const error = errorBanner.value;
+  const setError = errorBanner.set;
+  const clearError = errorBanner.clear;
+  const setErrorRef = useRef(setError);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latest scoped error setter without re-running load() on view changes
+  useEffect(() => {
+    setErrorRef.current = setError;
+  }, [setError]);
+  const actionErrorBanner = useScopedRecord<WorktreeActionErrorState>(bannerScopeKey);
+  const actionError = actionErrorBanner.value;
+  const setActionError = actionErrorBanner.set;
+  const noticeBanner = useScopedBanner(bannerScopeKey);
+  const notice = noticeBanner.value;
+  const setNotice = noticeBanner.set;
   const [reconcileBanner, setReconcileBanner] = useState<ReconcileBannerState | null>(null);
   const [blockerPlan, setBlockerPlan] = useState<Plan | null>(null);
   const [uncertainPlans, setUncertainPlans] = useState<ReadonlySet<string>>(new Set());
@@ -656,9 +670,13 @@ export function WorktreeApprovalsTab({
             .filter((plan) => previousOrphans.has(plan.id) && isActive(plan))
             .filter(isRecoveryPlan);
     if (local.status === "rejected") {
-      setError(errorText(local.reason, "Не удалось прочитать планы операций."));
+      setErrorRef.current(errorText(local.reason, "Не удалось прочитать планы операций."));
     } else if (recovery.status === "rejected") {
-      setError(errorText(recovery.reason, "Не удалось прочитать журнал восстановления."));
+      setErrorRef.current(
+        errorText(recovery.reason, "Не удалось прочитать журнал восстановления."),
+      );
+    } else {
+      clearError();
     }
     const fallbackWorkspace: Workspace = useSapStore.getState().byWorkspaceId[workspaceId]
       ?.workspace ?? {
@@ -710,7 +728,7 @@ export function WorktreeApprovalsTab({
         suppressStoreReloadRef.current = false;
       }
     }
-  }, [client, profileClient, profileSystem, workspaceId]);
+  }, [clearError, client, profileClient, profileSystem, workspaceId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps operation plans in step with the shell store updated by SAP events
   useEffect(() => {
@@ -2059,7 +2077,16 @@ export function WorktreeApprovalsTab({
   if (activeView === "confirmed") {
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto scrollbar-gutter-both p-3">
-        {notice ? <SapAlert tone="success">{notice}</SapAlert> : null}
+        {notice ? (
+          <SapAlert
+            autoDismissMs={DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
+            dismissKey={noticeBanner.seq}
+            onDismiss={noticeBanner.clear}
+            tone="success"
+          >
+            {notice}
+          </SapAlert>
+        ) : null}
         {busyId && !submittingId && !hasCardOverlayBusy ? (
           <SapSkeleton className="h-6" label="Выполняем действие SAP" />
         ) : null}
@@ -2090,7 +2117,16 @@ export function WorktreeApprovalsTab({
       Object.keys(data.objectChanges).length > 0 || Boolean(data.localList);
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto scrollbar-gutter-both p-3">
-        {notice ? <SapAlert tone="success">{notice}</SapAlert> : null}
+        {notice ? (
+          <SapAlert
+            autoDismissMs={DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
+            dismissKey={noticeBanner.seq}
+            onDismiss={noticeBanner.clear}
+            tone="success"
+          >
+            {notice}
+          </SapAlert>
+        ) : null}
         {busyId && !submittingId && !hasCardOverlayBusy ? (
           <SapSkeleton className="h-6" label="Выполняем действие SAP" />
         ) : null}
@@ -2168,6 +2204,7 @@ export function WorktreeApprovalsTab({
                 size="icon-sm"
               />
             }
+            onDismiss={errorBanner.clear}
             title="Публикация SAP"
             tone="danger"
           >
@@ -2233,7 +2270,16 @@ export function WorktreeApprovalsTab({
             </div>
           );
         })}
-        {notice ? <SapAlert tone="success">{notice}</SapAlert> : null}
+        {notice ? (
+          <SapAlert
+            autoDismissMs={DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
+            dismissKey={noticeBanner.seq}
+            onDismiss={noticeBanner.clear}
+            tone="success"
+          >
+            {notice}
+          </SapAlert>
+        ) : null}
         {busyId && !submittingId && !hasCardOverlayBusy ? (
           <SapSkeleton className="h-6" label="Выполняем действие SAP" />
         ) : null}

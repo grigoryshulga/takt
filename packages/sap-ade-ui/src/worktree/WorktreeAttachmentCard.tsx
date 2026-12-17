@@ -22,6 +22,7 @@ export interface AttachmentPickerProps {
   readonly query: string;
   readonly disabled: boolean;
   readonly error: string;
+  readonly onDismissError?: (() => void) | undefined;
   onSelect(profileId: string): void;
   onQueryChange(value: string): void;
   onRefresh(): void;
@@ -39,6 +40,7 @@ export function AttachmentPicker({
   query,
   disabled,
   error,
+  onDismissError,
   onSelect,
   onQueryChange,
   onRefresh,
@@ -67,7 +69,7 @@ export function AttachmentPicker({
       </div>
 
       {error ? (
-        <SapAlert title="Не удалось привязать worktree" tone="danger">
+        <SapAlert onDismiss={onDismissError} title="Не удалось привязать worktree" tone="danger">
           {error}
         </SapAlert>
       ) : null}
@@ -234,7 +236,7 @@ export function WorktreeAttachmentCard({
   const [profiles, setProfiles] = useState<readonly AvailableProfile[] | null>(null);
   const [selectedProfileId, setSelectedProfileId] = useState("");
   const [query, setQuery] = useState("");
-  const action = useWorktreeAction();
+  const action = useWorktreeAction(workspaceId);
   const setActionError = action.setError;
   const controllerRef = useRef<AbortController | null>(null);
 
@@ -282,6 +284,7 @@ export function WorktreeAttachmentCard({
       name={attachable.name}
       onAttach={() => void attach()}
       onCreateProfile={() => nav.openSettings({ create: true })}
+      onDismissError={action.clearError}
       onOpenSettings={() => nav.openSettings()}
       onQueryChange={setQuery}
       onRefresh={() => void loadProfiles()}

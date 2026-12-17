@@ -4,6 +4,7 @@ import type { ObjectHistoryModalProps } from "../core/laneContracts";
 import { objectTypeCode } from "../core/models";
 import type { SapHistoryVersion } from "../core/sapRpcTypes";
 import { SapAlert } from "../core/ui/SapAlert";
+import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
@@ -78,7 +79,11 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
   const [error, setError] = useState<string | null>(null);
   const [selectedKey, setSelectedKey] = useState("");
   const [action, setAction] = useState<"export" | "compare" | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const actionErrorBanner = useScopedBanner(
+    `${workspaceId}\0${objectType}\0${objectName}\0${selectedKey}`,
+  );
+  const actionError = actionErrorBanner.value;
+  const setActionError = (next: string | null) => actionErrorBanner.set(next ?? "");
   const [exported, setExported] = useState("");
   const [offset, setOffset] = useState(0);
   const actionController = useRef<AbortController | null>(null);
@@ -323,7 +328,12 @@ function HistoryBody({ workspaceId, target, client, nav, onClose, onReload }: Hi
             </SapButton>
           </div>
           {actionError ? (
-            <SapAlert size="compact" title="Операция с версией не выполнена" tone="danger">
+            <SapAlert
+              onDismiss={actionErrorBanner.clear}
+              size="compact"
+              title="Операция с версией не выполнена"
+              tone="danger"
+            >
               {actionError}
             </SapAlert>
           ) : null}

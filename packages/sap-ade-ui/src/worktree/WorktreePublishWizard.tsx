@@ -9,7 +9,7 @@ import type { SapLaneNavigation } from "../core/laneContracts";
 import type { Plan, PlanState, TargetProfile } from "../core/models";
 import { objectTypeCode } from "../core/models";
 import { useSapStore } from "../core/sapStore";
-import { SapAlert } from "../core/ui/SapAlert";
+import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapCard } from "../core/ui/SapCard";
@@ -396,7 +396,12 @@ export function WorktreePublishWizard({
 
       <PublishSafetyAlerts plan={plan} profile={profile} />
       {action.error ? (
-        <SapAlert className="mt-2" title="Загрузка не выполнена" tone="danger">
+        <SapAlert
+          className="mt-2"
+          onDismiss={action.clearError}
+          title="Загрузка не выполнена"
+          tone="danger"
+        >
           {action.error}
         </SapAlert>
       ) : null}
@@ -406,7 +411,13 @@ export function WorktreePublishWizard({
         </SapAlert>
       ) : null}
       {action.notice && !uncertain ? (
-        <SapAlert className="mt-2" tone="success">
+        <SapAlert
+          autoDismissMs={DEFAULT_SAP_STATUS_AUTO_DISMISS_MS}
+          className="mt-2"
+          dismissKey={action.noticeSeq}
+          onDismiss={action.clearNotice}
+          tone="success"
+        >
           {action.notice}
         </SapAlert>
       ) : null}
