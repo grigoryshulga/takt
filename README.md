@@ -1,62 +1,62 @@
 <p align="center">
   <a href="https://grigoryshulga.github.io/takt-docs/">
-    <img src="./assets/prod/logo.svg" width="80" height="80" alt="Takt (#6 Takt Miter) logo" />
+    <img src="./assets/prod/logo.svg" width="80" height="80" alt="Логотип Takt (#6 Takt Miter)" />
   </a>
 </p>
 
 <h1 align="center">Takt</h1>
 
-<p align="center"><strong>Agentic Workbench for SAP (ERP &amp; EWM)</strong> — an unofficial specialized fork of <a href="https://github.com/pingdotgg/t3code">T3 Code</a>.</p>
+<p align="center"><strong>Агентная среда разработки для SAP (ERP и EWM)</strong> — неофициальный специализированный форк <a href="https://github.com/pingdotgg/t3code">T3 Code</a>.</p>
 
 <p align="center">
-  <a href="https://grigoryshulga.github.io/takt-docs/"><strong>Documentation</strong></a> ·
-  <a href="https://grigoryshulga.github.io/takt-docs/guide/getting-started">Getting Started</a> ·
-  <a href="https://grigoryshulga.github.io/takt-docs/guide/workflow">SAP Workflow</a> ·
-  <a href="https://grigoryshulga.github.io/takt-docs/guide/architecture">Architecture</a> ·
-  <a href="https://grigoryshulga.github.io/takt-docs/changelog">Changelog</a>
+  <a href="https://grigoryshulga.github.io/takt-docs/"><strong>Документация</strong></a> ·
+  <a href="https://grigoryshulga.github.io/takt-docs/guide/getting-started">Быстрый старт</a> ·
+  <a href="https://grigoryshulga.github.io/takt-docs/guide/workflow">Процесс работы с SAP</a> ·
+  <a href="https://grigoryshulga.github.io/takt-docs/guide/architecture">Архитектура</a> ·
+  <a href="https://grigoryshulga.github.io/takt-docs/changelog">История изменений</a>
 </p>
 
-**Takt** combines the multi-agent desktop &amp; web workbench inherited from [T3 Code](https://github.com/pingdotgg/t3code) with a dedicated, deterministic SAP engineering layer: isolated Git worktrees, an embedded Go sidecar (`takt-core`), 25+ `sap-ade` MCP tools, a Human-in-the-loop Diff &amp; batch publication gate, and native SAP inspectors.
+**Takt** объединяет мультиагентную десктопную и веб-среду на базе [T3 Code](https://github.com/pingdotgg/t3code) с детерминированным инженерным слоем для SAP: изолированными Git worktree, встроенным Go-сайдкаром (`takt-core`), набором из 40+ MCP-инструментов `sap-ade`, контуром Human-in-the-loop Diff и пакетной публикации, а также встроенными SAP-инспекторами.
 
-> **Unofficial Fork Notice:** Takt is an independent, unofficial fork of [T3 Code](https://t3.codes) (`pingdotgg/t3code`, MIT License). It is not affiliated with, endorsed by, or supported by T3 Tools, Inc. See [`TRADEMARK.md`](./TRADEMARK.md).
+> **Уведомление о неофициальном форке:** Takt — независимый неофициальный форк [T3 Code](https://t3.codes) ([`pingdotgg/t3code`](https://github.com/pingdotgg/t3code), [MIT License](./LICENSE)). Проект не аффилирован с T3 Tools, Inc., не одобрен и не поддерживается этой компанией. См. [`TRADEMARK.md`](./TRADEMARK.md).
 
-## What Takt Adds for SAP &amp; ABAP
+## Возможности Takt для SAP и ABAP
 
-- **Human-in-the-loop SAP Publishing (`reviewDigest`):** Coding agents prepare changes locally in Git worktrees and submit structured plans via MCP. Activation in `DEV` is blocked until a developer inspects the full Diff and explicitly approves it.
-- **Single-Batch Publishing &amp; Recovery:** Combine `$NEW_TRANSPORT`, DDIC structures/tables, interfaces, classes, and syntax checks in one batch with `deferred_upstream` preflight, CTS reconciliation, and resume from step `K+1`.
-- **3-Tab SAP Panel &amp; Snapshot Timeline:** Dedicated **Pending**, **Confirmed**, and **Summary** tabs, content-addressed publication snapshots (`.git/sap-ade-publications/`), inline review comments sent back to the agent, and full-context Diff viewer.
-- **Built-in SAP Inspectors:** Repository browser, DDIC &amp; SE16 table data viewer, Where-Used graph, ABAP Unit runner, STMS transport overview, and ST22 dump viewer (all users or current user).
-- **Embedded Go Sidecar &amp; ABAP 7.02 Tooling:** Zero-runtime Go sidecar (`sap-ade-sidecar`) with role profiles, subagent MCP passthrough, targeted `sap_format` (`changedOnly` / `lineRanges`), and bundled ABAP engineering skills.
-- **Built-in `Takt Classic` Theme:** Custom `Sichtbeton Light` and `Basalt Dark` palettes harmonized across chat, ABAP syntax highlighting, Diff viewer, and integrated terminal.
-- **Full T3 Code Base:** Bring your own Claude Code, Codex, OpenCode, Antigravity, or ACP agent subscriptions, worktree isolation, terminal, browser preview, and remote access.
+- **Публикация в SAP с контролем человека (`reviewDigest`):** ИИ-агенты готовят изменения локально в Git worktree и отправляют структурированные планы через MCP. Активация в `DEV` заблокирована до тех пор, пока разработчик не просмотрит полный Diff и явно не подтвердит публикацию.
+- **Пакетная публикация и восстановление:** объединяйте `$NEW_TRANSPORT`, структуры и таблицы DDIC, интерфейсы, классы и проверки синтаксиса в единый пакет с предпроверкой `deferred_upstream`, сверкой CTS и продолжением с шага `K+1`.
+- **SAP-панель с 3 вкладками и историей снимков:** отдельные вкладки **«Ожидающие»**, **«Подтверждённые»** и **«Сводка»**, контентно-адресуемые снимки публикаций (`.git/sap-ade-publications/`), построчные комментарии ревью с отправкой агенту и просмотр Diff с полным контекстом.
+- **Встроенные SAP-инспекторы:** обозреватель репозитория, просмотр DDIC и данных таблиц (SE16), граф Where-Used, запуск ABAP Unit, обзор транспортов STMS и просмотр дампов ST22 (по всем пользователям или текущему пользователю).
+- **Встроенный Go-сайдкар и инструментарий ABAP 7.02:** Go-сайдкар (`sap-ade-sidecar`) без внешних зависимостей рантайма с профилями ролей, пробросом MCP для субагентов, точечным `sap_format` (`changedOnly` / `lineRanges`) и встроенным набором навыков ABAP-разработки.
+- **Встроенная тема `Takt Classic`:** собственные палитры `Sichtbeton Light` и `Basalt Dark`, согласованные для чата, подсветки синтаксиса ABAP, просмотра Diff и встроенного терминала.
+- **Полная база T3 Code:** поддержка собственных подписок Claude Code, Codex, OpenCode, Antigravity или ACP-агентов, изоляция через worktree, встроенный терминал, предпросмотр браузера и удалённый доступ.
 
-## Takt Ecosystem Repositories
+## Репозитории экосистемы Takt
 
-| Repository                                                | Role                                                                                                                    |
-| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| [`takt`](https://github.com/grigoryshulga/takt)           | Main desktop &amp; web workbench (T3 Code fork + SAP adapter &amp; UI)                                                  |
-| `takt-core`                                               | Go-only domain sidecar (`sap-ade-sidecar`), MCP server, and TypeScript host/protocol contracts                          |
-| `takt-skills`                                             | ABAP 7.02 engineering skills bundle, deterministic formatter, and `abaplint` v702 profiles                              |
-| `takt-orca-plugin`                                        | Companion SAP Worktrees plugin for Orca IDE sharing `takt-core`                                                         |
-| [`takt-docs`](https://github.com/grigoryshulga/takt-docs) | Public VitePress documentation site ([`grigoryshulga.github.io/takt-docs`](https://grigoryshulga.github.io/takt-docs/)) |
+| Репозиторий                                               | Назначение                                                                                                                   |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| [`takt`](https://github.com/grigoryshulga/takt)           | Основная десктопная и веб-среда (форк T3 Code + SAP-адаптер и UI)                                                            |
+| `takt-core`                                               | Доменный Go-сайдкар (`sap-ade-sidecar`), MCP-сервер и TypeScript-контракты хоста и протокола                                 |
+| `takt-skills`                                             | Пакет навыков инженерной разработки под ABAP 7.02, детерминированный форматтер и профили `abaplint` v702                     |
+| [`takt-docs`](https://github.com/grigoryshulga/takt-docs) | Публичный сайт документации на VitePress ([`grigoryshulga.github.io/takt-docs`](https://grigoryshulga.github.io/takt-docs/)) |
 
-## Documentation
+## Документация
 
-- **User &amp; Architecture Docs:** [`https://grigoryshulga.github.io/takt-docs/`](https://grigoryshulga.github.io/takt-docs/)
-- **Upstream T3 Code Docs:** [`./docs/README.md`](./docs/README.md) · [Install &amp; Providers](./docs/user/install.md) · [Source Control](./docs/user/source-control.md) · [ACP Providers](./docs/user/providers-acp.md)
-- **Fork Engineering Docs:** [`./docs/sap-ade/workflow.md`](./docs/sap-ade/workflow.md) · [`./docs/sap-ade/deployment.md`](./docs/sap-ade/deployment.md) · [`./docs/sap-ade/release-process.md`](./docs/sap-ade/release-process.md) · [`./scripts/sap-ade/README.md`](./scripts/sap-ade/README.md)
+- **Пользовательская и архитектурная документация:** [`https://grigoryshulga.github.io/takt-docs/`](https://grigoryshulga.github.io/takt-docs/)
+- **Документация базового T3 Code:** [`./docs/README.md`](./docs/README.md) · [Установка и провайдеры](./docs/user/install.md) · [Контроль версий](./docs/user/source-control.md) · [ACP-провайдеры](./docs/user/providers-acp.md)
+- **Инженерная документация форка:** [`./docs/sap-ade/workflow.md`](./docs/sap-ade/workflow.md) · [`./docs/sap-ade/deployment.md`](./docs/sap-ade/deployment.md) · [`./docs/sap-ade/release-process.md`](./docs/sap-ade/release-process.md) · [`./scripts/sap-ade/README.md`](./scripts/sap-ade/README.md)
 
-## Development &amp; Verification
+## Разработка и проверка
 
 ```bash
 pnpm install
-node scripts/sap-ade/check-seam-budget.mjs --base v0.1.15 --json
+pnpm dev
+node scripts/sap-ade/verify.mjs --changed
+node scripts/sap-ade/verify.mjs --full
+node scripts/sap-ade/check-seam-budget.mjs --base v0.1.16 --json
 node scripts/sap-ade/verify-desktop-packaging.mjs --json
-node --test scripts/sap-ade/*.test.mjs
-vp run --parallel --filter @sap-ade/core --filter @sap-ade/t3-adapter --filter @sap-ade/ui typecheck
 ```
 
-## License &amp; Trademarks
+## Лицензия и товарные знаки
 
-- The source code in this repository is licensed under the [MIT License](./LICENSE).
-- The MIT License applies **only to the source code**. Takt uses its own name, wordmark, `#6 Takt Miter` mark, and icons, and is an unofficial fork of T3 Code (see [`TRADEMARK.md`](./TRADEMARK.md)).
+- Исходный код в этом репозитории распространяется под лицензией [MIT](./LICENSE).
+- Лицензия MIT распространяется **только на исходный код**. Takt использует собственное название, логотип-написание, знак `#6 Takt Miter` и иконки и является неофициальным форком T3 Code (см. [`TRADEMARK.md`](./TRADEMARK.md)).
