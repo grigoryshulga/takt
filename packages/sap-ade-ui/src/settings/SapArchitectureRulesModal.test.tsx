@@ -4,7 +4,10 @@ import type { SettingsProfile } from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
 import { DEFAULT_SAP_WORKFLOW_SETTINGS } from "../core/sapStore";
 import { architecturePathForProfile, buildAtcProfileSyncPayload } from "./atcGatePolicy";
-import { SapArchitectureRulesModal } from "./SapArchitectureRulesModal";
+import {
+  SapArchitectureRulesModal,
+  validateArchitectureRulesJson,
+} from "./SapArchitectureRulesModal";
 
 const noop = () => {};
 
@@ -38,6 +41,14 @@ describe("SapArchitectureRulesModal", () => {
       />,
     );
     expect(html).toBe("");
+  });
+
+  it("validates JSON locally with line and column information", () => {
+    expect(validateArchitectureRulesJson('{"rules": []}')).toBeNull();
+    const error = validateArchitectureRulesJson('{\n  "rules": [],\n}');
+    expect(error).toMatch(/^Строка 3, колонка 1:/u);
+    expect(validateArchitectureRulesJson('{"rules": [}')).toContain("JSON");
+    expect(validateArchitectureRulesJson("   ")).toBe("Содержимое JSON пустое.");
   });
 
   it("normalizes profile architecturePath: default file omits the override while custom paths persist", () => {

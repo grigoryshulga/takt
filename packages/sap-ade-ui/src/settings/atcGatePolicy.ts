@@ -203,10 +203,25 @@ export function atcGateCanonicalKey(
 
 export const DEFAULT_ARCHITECTURE_RULES_FILE = "sap-architecture.json";
 
-export function architecturePathForProfile(path: string | undefined): string {
+export function normalizeArchitectureRulesPath(path: string | undefined): string {
   const normalized = path?.trim();
-  if (!normalized || normalized === DEFAULT_ARCHITECTURE_RULES_FILE) return "";
-  return normalized;
+  return normalized || DEFAULT_ARCHITECTURE_RULES_FILE;
+}
+
+export function architecturePathForProfile(path: string | undefined): string {
+  const normalized = normalizeArchitectureRulesPath(path);
+  return normalized === DEFAULT_ARCHITECTURE_RULES_FILE ? "" : normalized;
+}
+
+export function resolveEffectiveArchitecturePath(
+  profileArchitecturePath: string | undefined,
+  workflowArchitectureRulesPath: string | undefined,
+): string {
+  return (
+    architecturePathForProfile(profileArchitecturePath) ||
+    architecturePathForProfile(workflowArchitectureRulesPath) ||
+    DEFAULT_ARCHITECTURE_RULES_FILE
+  );
 }
 
 export function buildAtcProfileSyncPayload(
@@ -250,11 +265,17 @@ export interface AtcProfileSyncTarget {
   readonly architecturePath?: string | undefined;
 }
 
+export interface AtcProfileSyncFailure {
+  readonly envId: string;
+  readonly cause: unknown;
+}
+
 export interface AtcProfileSyncController {
   enqueue(
     targets: readonly AtcProfileSyncTarget[],
     onSnapshot?: ((envId: string, snapshot: SapSettingsSnapshot) => void) | undefined,
-  ): Promise<void>;
+    onError?: ((failure: AtcProfileSyncFailure) => void) | undefined,
+  ): Promise<readonly AtcProfileSyncFailure[]>;
 }
 
 /**
@@ -263,10 +284,10 @@ export interface AtcProfileSyncController {
  */
 export function createAtcProfileSyncController(): AtcProfileSyncController {
   const revisions = new Map<string, number>();
-  let queue: Promise<void> = Promise.resolve();
+  let queue: Promise<unknown> = Promise.resolve();
 
   return {
-    enqueue(targets, onSnapshot) {
+    enqueue(targets, onSnapshot, onError) {
       const eligible = targets.filter(
         (
           item,
@@ -284,11 +305,12 @@ export function createAtcProfileSyncController(): AtcProfileSyncController {
             item.profile.baseUrl,
           ),
       );
-      if (eligible.length === 0) return queue;
+      if (eligible.length === 0) return Promise.resolve([]);
 
-      queue = queue
+      const run = queue
         .catch(() => {})
         .then(async () => {
+          const failures: AtcProfileSyncFailure[] = [];
           for (const item of eligible) {
             try {
               const tracked = revisions.get(item.envId) ?? 0;
@@ -304,12 +326,16 @@ export function createAtcProfileSyncController(): AtcProfileSyncController {
                 revisions.set(item.envId, updated.revision);
                 onSnapshot?.(item.envId, updated);
               }
-            } catch {
-              // Best-effort Go profile sync: never block projectSettings persistence.
+            } catch (cause) {
+              const failure = { envId: item.envId, cause };
+              failures.push(failure);
+              onError?.(failure);
             }
           }
+          return failures;
         });
-      return queue;
+      queue = run;
+      return run;
     },
   };
 }

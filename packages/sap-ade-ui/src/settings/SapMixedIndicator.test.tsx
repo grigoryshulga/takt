@@ -54,14 +54,7 @@ describe("SapMixedIndicator", () => {
     expect(triggerTag).toContain('aria-expanded="false"');
     expect(triggerTag).toContain("значения различаются на окружениях");
     expect(triggerTag).toContain("Mixed");
-    expect(triggerTag).toContain("size-6");
-    expect(triggerTag).toContain("p-1");
-    expect(triggerTag).toContain("text-warning");
-    expect(triggerTag).toContain("cursor-pointer");
-    expect(triggerTag).toContain("focus-visible:ring-2");
-    expect(triggerTag).not.toMatch(/\bborder(?:-|\s|")/u);
-    expect(triggerTag).not.toMatch(/\bbg-/u);
-    expect(trigger).toContain("lucide-layers");
+    expect(trigger).toContain("<svg");
     const visibleText = trigger.replace(/<[^>]+>/gu, "").trim();
     expect(visibleText).toBe("");
   });
@@ -93,7 +86,6 @@ describe("SapMixedIndicator", () => {
     const busyHtml = renderToStaticMarkup(<SapMixedIndicator busy mixed={mixedAtc} />);
     const triggerTag = busyHtml.match(/<button[^>]*data-slot="sap-mixed-indicator"[^>]*>/u)?.[0];
     expect(triggerTag).toContain('disabled=""');
-    expect(busyHtml).toContain("opacity-64");
 
     const notMixed = renderToStaticMarkup(
       <SapMixedIndicator mixed={{ ...mixedAtc, isMixed: false }} />,

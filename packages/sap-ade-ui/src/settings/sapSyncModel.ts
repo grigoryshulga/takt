@@ -15,6 +15,7 @@ import {
   atcGateCanonicalKey,
   formatAtcGatePolicyLabel,
   resolveAtcGatePolicy,
+  resolveEffectiveArchitecturePath,
 } from "./atcGatePolicy";
 
 export const SAP_SCOPE_ALL_PROJECTS = "all" as const;
@@ -294,7 +295,13 @@ export function computeSapMixedFields(
       };
     }),
     buildFieldState("architectureRules", "Архитектурные правила", environments, (env) => {
-      const path = env.workflow.architectureRulesPath.trim() || "sap-architecture.json";
+      const profiles = env.snapshot.profiles ?? [];
+      const profile =
+        profiles.find((item) => item.id === env.selectedProfileId) ?? profiles[0] ?? null;
+      const path = resolveEffectiveArchitecturePath(
+        profile?.architecturePath,
+        env.workflow.architectureRulesPath,
+      );
       return {
         displayValue: env.workflow.architectureRulesEnabled ? `Вкл (${path})` : "Выкл",
         canonicalKey: `${env.workflow.architectureRulesEnabled ? "1" : "0"}\0${path}`,

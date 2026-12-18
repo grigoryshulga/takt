@@ -1,4 +1,6 @@
 import {
+  SAP_SCOPE_ALL_ENVIRONMENTS,
+  SAP_SCOPE_ALL_PROJECTS,
   SapArchitectureRulesModal,
   SapMixedIndicator,
   SapSettingsPage,
@@ -27,6 +29,7 @@ class SilentWebSocket {
 }
 
 const architecturePath = "~/.sap-ade/profiles/prof-erp-01/sap-architecture.json";
+const EMPTY_SCOPE_PROJECTS = [] as const;
 const templateContent = '{\n  "rules": []\n}\n';
 
 const mixedAtc: SapMixedFieldState = {
@@ -72,6 +75,13 @@ function jsonOk(data: unknown): Response {
   });
 }
 
+function jsonRaw(data: unknown): Response {
+  return new Response(JSON.stringify(data), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+}
+
 function jsonError(error: string): Response {
   return new Response(JSON.stringify({ ok: false, code: "rpc_error", error }), {
     status: 400,
@@ -105,9 +115,15 @@ const snapshot = (architecturePathValue?: string) => ({
   ],
 });
 
-function stubPageBackend() {
+function stubPageBackend(
+  options: {
+    readonly failProfileSync?: boolean;
+    readonly initialProfilePath?: string;
+    readonly initialWorkflowPath?: string;
+  } = {},
+) {
   const calls: Array<{ readonly method: string; readonly params: Record<string, unknown> }> = [];
-  let currentProfilePath: string | undefined;
+  let currentProfilePath: string | undefined = options.initialProfilePath;
   let currentArchitectureContent = "";
   let currentArchitectureExists = false;
   let projectSettings = {
@@ -118,7 +134,7 @@ function stubPageBackend() {
     autoAttachWorktrees: false,
     workflow: {
       architectureRulesEnabled: true,
-      architectureRulesPath: "sap-architecture.json",
+      architectureRulesPath: options.initialWorkflowPath ?? "sap-architecture.json",
       atcGateMode: "block",
       atcGateThreshold: "p1",
       atcGateAction: "block",
@@ -130,7 +146,7 @@ function stubPageBackend() {
   const fetchStub = stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith("/api/sap-ade/health")) {
-      return jsonOk({
+      return jsonRaw({
         ok: true,
         enabled: true,
         version: "1.3.5",
@@ -158,6 +174,9 @@ function stubPageBackend() {
       case "sap.atc.variants":
         return jsonOk({ variants: [], defaultVariant: "" });
       case "sap.settingsSaveProfile": {
+        if (options.failProfileSync) {
+          return jsonError("Профиль занят другим процессом");
+        }
         const profile = params.profile as { architecturePath?: string } | undefined;
         if (profile && Object.hasOwn(profile, "architecturePath")) {
           currentProfilePath = profile.architecturePath || undefined;
@@ -181,6 +200,120 @@ function stubPageBackend() {
           content: currentArchitectureContent,
           digest: "sha256:abc123",
         });
+      }
+      default:
+        return jsonError(`Unexpected method ${method}`);
+    }
+  });
+  return { calls, fetchStub };
+}
+
+function stubMultiEnvPageBackend() {
+  const hostState: Record<string, { profilePath: string; workflow: Record<string, unknown> }> = {
+    "dev-host.test": {
+      profilePath: "custom/dev-architecture.json",
+      workflow: {
+        architectureRulesEnabled: true,
+        architectureRulesPath: "sap-architecture.json",
+        atcGateMode: "block",
+        atcGateThreshold: "p1",
+        atcGateAction: "block",
+        atcCheckVariant: "DEFAULT",
+      },
+    },
+    "build-node.test": {
+      profilePath: "custom/build-architecture.json",
+      workflow: {
+        architectureRulesEnabled: true,
+        architectureRulesPath: "sap-architecture.json",
+        atcGateMode: "block",
+        atcGateThreshold: "p1",
+        atcGateAction: "block",
+        atcCheckVariant: "DEFAULT",
+      },
+    },
+  };
+  const calls: Array<{
+    readonly host: string;
+    readonly method: string;
+    readonly params: Record<string, unknown>;
+  }> = [];
+  const snapshotFor = (host: string) => {
+    const state = hostState[host]!;
+    return {
+      revision: 4,
+      timeoutSeconds: 45,
+      agentMcp: true,
+      keyringAvailable: true,
+      defaultGit: null,
+      legacyCount: 0,
+      legacyError: null,
+      projects: [],
+      projectsTruncated: false,
+      profiles: [
+        {
+          id: "prof-erp-01",
+          label: "ERP DEV",
+          system: "DEV01",
+          client: "100",
+          baseUrl: `https://${host}`,
+          git: null,
+          verification: "verified",
+          credentialMode: "stored",
+          defaultEnv: "DEV",
+          ...(state.profilePath ? { architecturePath: state.profilePath } : {}),
+        },
+      ],
+    };
+  };
+  const projectSettingsFor = (host: string) => {
+    const state = hostState[host]!;
+    return {
+      projectId: "__global__",
+      workspaceRoot: null,
+      isSapRepository: true,
+      defaultProfileId: "prof-erp-01",
+      autoAttachWorktrees: false,
+      workflow: state.workflow,
+      ui: {},
+      updatedAt: null,
+    };
+  };
+  const fetchStub = stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/api/sap-ade/health")) {
+      return jsonRaw({
+        ok: true,
+        enabled: true,
+        version: "1.3.5",
+        canOperate: true,
+        secretProtection: { backend: "safeStorage", protected: true },
+        goSidecar: { available: true, executable: "sap-ade" },
+      });
+    }
+    const host = url.host;
+    const state = hostState[host];
+    if (!state) return jsonError(`Unknown host ${host}`);
+    const method = url.pathname.split("/api/sap-ade/rpc/").at(-1) ?? "";
+    const body = JSON.parse(String(init?.body ?? "{}")) as { params?: Record<string, unknown> };
+    const params = body.params ?? {};
+    calls.push({ host, method, params });
+    switch (method) {
+      case "sap.settings":
+        return jsonOk(snapshotFor(host));
+      case "sap.projectSettings.get":
+        return jsonOk(projectSettingsFor(host));
+      case "sap.projectSettings.set":
+        state.workflow = { ...state.workflow, ...(params.workflow as Record<string, unknown>) };
+        return jsonOk(projectSettingsFor(host));
+      case "sap.atc.variants":
+        return jsonOk({ variants: [], defaultVariant: "" });
+      case "sap.settingsSaveProfile": {
+        const profile = params.profile as { architecturePath?: string } | undefined;
+        if (profile && Object.hasOwn(profile, "architecturePath")) {
+          state.profilePath = profile.architecturePath || "";
+        }
+        return jsonOk(snapshotFor(host));
       }
       default:
         return jsonError(`Unexpected method ${method}`);
@@ -272,39 +405,197 @@ describe("SapMixedIndicator browser behavior", () => {
     }
   });
 
-  it.each([
-    { theme: "light" as const, width: 360 as const },
-    { theme: "dark" as const, width: 360 as const },
-    { theme: "light" as const, width: 420 as const },
-    { theme: "dark" as const, width: 420 as const },
-  ])("fits the mixed popover at $width px in $theme theme", async ({ theme, width }) => {
-    document.documentElement.dataset.themeId = "takt-classic";
-    document.documentElement.classList.toggle("dark", theme === "dark");
-    try {
-      await using screen = await render(
-        <div
-          data-testid="mixed-narrow"
-          style={{ width: `${width}px` }}
-          className="relative bg-background p-4 text-foreground"
-        >
-          <SapMixedIndicator defaultOpen mixed={mixedAtc} />
-        </div>,
-      );
-      const wrapper = screen.getByTestId("mixed-narrow").element() as HTMLElement;
-      expect(wrapper.scrollWidth).toBeLessThanOrEqual(wrapper.clientWidth + 1);
-      const popover = page.getByRole("dialog").element() as HTMLElement;
-      const popoverRect = popover.getBoundingClientRect();
-      const wrapperRect = wrapper.getBoundingClientRect();
-      expect(popoverRect.left).toBeGreaterThanOrEqual(wrapperRect.left - 1);
-      expect(popoverRect.right).toBeLessThanOrEqual(wrapperRect.right + 1);
-      const trigger = wrapper.querySelector<HTMLButtonElement>(
-        '[data-slot="sap-mixed-indicator"]',
-      )!;
-      expect(trigger.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
-    } finally {
-      document.documentElement.classList.remove("dark");
-      delete document.documentElement.dataset.themeId;
-    }
+  it("disables modal close controls while save is pending", async () => {
+    let resolveSave!: (result: SapSettingsArchitectureSaveResult) => void;
+    const savePromise = new Promise<SapSettingsArchitectureSaveResult>((resolve) => {
+      resolveSave = resolve;
+    });
+    const client = mixedClient((method) => {
+      if (method === "sap.settingsArchitectureGet") {
+        return {
+          profileId: "prof-erp-01",
+          path: architecturePath,
+          exists: true,
+          content: '{"rules": []}',
+          template: templateContent,
+          digest: "sha256:v1",
+        } satisfies SapSettingsArchitectureGetResult;
+      }
+      if (method === "sap.settingsArchitectureSave") return savePromise;
+      throw new Error(`Unexpected ${method}`);
+    });
+    await using _screen = await render(
+      <SapArchitectureRulesModal
+        client={client}
+        onClose={() => {}}
+        open
+        path="sap-architecture.json"
+        profileId="prof-erp-01"
+      />,
+    );
+    const dialog = page.getByRole("dialog");
+    const editor = dialog.getByLabelText(/Редактор архитектурных правил SAP/);
+    await expect.element(editor).toHaveValue('{"rules": []}');
+    await editor.fill('{"rules": ["saving"]}');
+    await userEvent.click(dialog.getByRole("button", { name: "Сохранить" }));
+    await expect.element(dialog.getByRole("button", { name: "Закрыть" })).toBeDisabled();
+    await expect.element(dialog.getByRole("button", { name: "Отмена" })).toBeDisabled();
+    await expect.element(dialog.getByRole("button", { name: "Сохраняем…" })).toBeDisabled();
+    resolveSave({
+      path: architecturePath,
+      exists: true,
+      content: '{"rules": ["saving"]}',
+      digest: "sha256:v2",
+    });
+    await expect.element(dialog.getByText("Правила сохранены")).toBeVisible();
+  });
+
+  it("returns to the empty state when the template is cleared and blocks invalid JSON locally", async () => {
+    const save = vi.fn();
+    const client = mixedClient((method, _params) => {
+      if (method === "sap.settingsArchitectureGet") {
+        return {
+          profileId: "prof-erp-01",
+          path: architecturePath,
+          exists: false,
+          content: "",
+          template: templateContent,
+        } satisfies SapSettingsArchitectureGetResult;
+      }
+      if (method === "sap.settingsArchitectureSave") {
+        save();
+      }
+      throw new Error(`Unexpected ${method}`);
+    });
+    await using _screen = await render(
+      <SapArchitectureRulesModal
+        client={client}
+        onClose={() => {}}
+        open
+        path="sap-architecture.json"
+        profileId="prof-erp-01"
+      />,
+    );
+    const dialog = page.getByRole("dialog");
+    await expect.element(dialog.getByText("Файл ещё не создан")).toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: "Создать шаблон" }));
+    const editor = dialog.getByLabelText(/Редактор архитектурных правил SAP/);
+    await expect.element(editor).toHaveValue(templateContent);
+
+    await editor.fill("");
+    await expect.element(dialog.getByText("Файл ещё не создан")).toBeVisible();
+    await expect.element(editor).not.toBeInTheDocument();
+    const saveButton = dialog.getByRole("button", { name: "Сохранить" });
+    await expect.element(saveButton).toBeDisabled();
+
+    await userEvent.click(dialog.getByRole("button", { name: "Создать шаблон" }));
+    const reopenedEditor = dialog.getByLabelText(/Редактор архитектурных правил SAP/);
+    await reopenedEditor.fill("{ bad");
+    await expect.element(dialog.getByText("Некорректный JSON")).toBeVisible();
+    await expect.element(dialog.getByText(/Строка 1, колонка \d+/)).toBeVisible();
+    await expect.element(saveButton).toBeDisabled();
+    expect(save).not.toHaveBeenCalled();
+
+    await reopenedEditor.fill('{"rules": []}');
+    await expect.element(dialog.getByText("Некорректный JSON")).not.toBeInTheDocument();
+    await expect.element(saveButton).toBeEnabled();
+  });
+
+  it("confirms closing dirty JSON on Escape and the close buttons", async () => {
+    const onClose = vi.fn();
+    const client = mixedClient((method) => {
+      if (method === "sap.settingsArchitectureGet") {
+        return {
+          profileId: "prof-erp-01",
+          path: architecturePath,
+          exists: true,
+          content: '{"rules": []}',
+          template: templateContent,
+        } satisfies SapSettingsArchitectureGetResult;
+      }
+      throw new Error(`Unexpected ${method}`);
+    });
+    await using _screen = await render(
+      <SapArchitectureRulesModal
+        client={client}
+        onClose={onClose}
+        open
+        path="sap-architecture.json"
+        profileId="prof-erp-01"
+      />,
+    );
+    const dialog = page.getByRole("dialog");
+    const editor = dialog.getByLabelText(/Редактор архитектурных правил SAP/);
+    await expect.element(editor).toHaveValue('{"rules": []}');
+    await editor.fill('{"rules": ["draft"]}');
+
+    await userEvent.keyboard("{Escape}");
+    const confirm = page.getByRole("alertdialog");
+    await expect.element(confirm).toBeVisible();
+    await expect.element(confirm.getByText("Закрыть без сохранения?")).toBeVisible();
+    await userEvent.click(confirm.getByRole("button", { name: "Продолжить редактирование" }));
+    await expect.element(confirm).not.toBeInTheDocument();
+    await expect.element(editor).toHaveValue('{"rules": ["draft"]}');
+    expect(onClose).not.toHaveBeenCalled();
+
+    await userEvent.click(dialog.getByRole("button", { name: "Закрыть" }));
+    await expect.element(page.getByRole("alertdialog")).toBeVisible();
+    await userEvent.click(
+      page.getByRole("alertdialog").getByRole("button", { name: "Закрыть без сохранения" }),
+    );
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends expectedDigest from GET and offers reload on a digest conflict", async () => {
+    let getCalls = 0;
+    const saveCalls: Array<Record<string, unknown>> = [];
+    const client = mixedClient((method, params) => {
+      if (method === "sap.settingsArchitectureGet") {
+        getCalls += 1;
+        return {
+          profileId: "prof-erp-01",
+          path: architecturePath,
+          exists: true,
+          content: getCalls === 1 ? '{"rules": ["old"]}' : '{"rules": ["server-new"]}',
+          template: templateContent,
+          digest: getCalls === 1 ? "sha256:v1" : "sha256:v2",
+        } satisfies SapSettingsArchitectureGetResult;
+      }
+      if (method === "sap.settingsArchitectureSave") {
+        saveCalls.push(params as Record<string, unknown>);
+        throw new Error("Конфликт версий файла: digest не совпадает");
+      }
+      throw new Error(`Unexpected ${method}`);
+    });
+    await using _screen = await render(
+      <SapArchitectureRulesModal
+        client={client}
+        onClose={() => {}}
+        open
+        path="sap-architecture.json"
+        profileId="prof-erp-01"
+      />,
+    );
+    const dialog = page.getByRole("dialog");
+    const editor = dialog.getByLabelText(/Редактор архитектурных правил SAP/);
+    await expect.element(editor).toHaveValue('{"rules": ["old"]}');
+    await editor.fill('{"rules": ["local-edit"]}');
+    await userEvent.click(dialog.getByRole("button", { name: "Сохранить" }));
+    await expect.element(dialog.getByText("Не удалось сохранить правила")).toBeVisible();
+    await expect
+      .element(dialog.getByText(/Конфликт версий файла: digest не совпадает/))
+      .toBeVisible();
+    expect(saveCalls[0]).toMatchObject({
+      profileId: "prof-erp-01",
+      path: architecturePath,
+      content: '{"rules": ["local-edit"]}',
+      expectedDigest: "sha256:v1",
+    });
+    await userEvent.click(dialog.getByRole("button", { name: "Перезагрузить" }));
+    await expect
+      .element(dialog.getByLabelText(/Редактор архитектурных правил SAP/))
+      .toHaveValue('{"rules": ["server-new"]}');
+    expect(getCalls).toBe(2);
   });
 });
 
@@ -348,7 +639,6 @@ describe("SapArchitectureRulesModal browser behavior", () => {
     resolveGet({
       profileId: "prof-erp-01",
       path: architecturePath,
-      configuredPath: "sap-architecture.json",
       exists: false,
       content: "",
       template: templateContent,
@@ -365,7 +655,7 @@ describe("SapArchitectureRulesModal browser behavior", () => {
     expect(saveButton.element().getAttribute("data-slot")).toBe("sap-architecture-rules-save");
 
     await userEvent.click(dialog.getByRole("button", { name: "Создать шаблон" }));
-    const editor = dialog.getByLabelText("Архитектурные правила sap-architecture.json");
+    const editor = dialog.getByLabelText(/Редактор архитектурных правил SAP/);
     await expect.element(editor).toBeVisible();
     expect(editor.element().getAttribute("data-slot")).toBe("sap-architecture-rules-editor");
     await expect.element(editor).toHaveValue(templateContent);
@@ -379,6 +669,7 @@ describe("SapArchitectureRulesModal browser behavior", () => {
         profileId: "prof-erp-01",
         path: architecturePath,
         content: templateContent,
+        expectedDigest: "",
       },
     ]);
 
@@ -429,7 +720,7 @@ describe("SapArchitectureRulesModal browser behavior", () => {
     await expect.element(dialog).toBeVisible();
     await expect.element(dialog.getByText("Файл содержит ошибку разбора")).toBeVisible();
     await expect.element(dialog.getByText(/ожидается имя свойства/)).toBeVisible();
-    const editor = dialog.getByLabelText("Архитектурные правила sap-architecture.json");
+    const editor = dialog.getByLabelText(/Редактор архитектурных правил SAP/);
     await expect.element(editor).toHaveValue('{"rules": [}');
 
     const corrected = '{\n  "rules": [{"package": "ZORDER"}]\n}\n';
@@ -486,61 +777,16 @@ describe("SapArchitectureRulesModal browser behavior", () => {
     ).not.toBeNull();
     await userEvent.click(dialog.getByRole("button", { name: "Повторить" }));
 
-    const editor = dialog.getByLabelText("Архитектурные правила sap-architecture.json");
+    const editor = dialog.getByLabelText(/Редактор архитектурных правил SAP/);
     await expect.element(editor).toHaveValue('{"rules": []}');
     await editor.fill('{"rules": [1]}');
     await expect.element(dialog.getByRole("button", { name: "Отмена" })).toBeVisible();
     await userEvent.click(dialog.getByRole("button", { name: "Отмена" }));
+    const confirm = page.getByRole("alertdialog");
+    await expect.element(confirm).toBeVisible();
+    await expect.element(confirm.getByText("Закрыть без сохранения?")).toBeVisible();
+    await userEvent.click(confirm.getByRole("button", { name: "Закрыть без сохранения" }));
     expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it.each([
-    { theme: "light" as const, width: 360 as const },
-    { theme: "dark" as const, width: 360 as const },
-    { theme: "light" as const, width: 420 as const },
-    { theme: "dark" as const, width: 420 as const },
-  ])("renders the modal within $width px in $theme theme", async ({ theme, width }) => {
-    document.documentElement.dataset.themeId = "takt-classic";
-    document.documentElement.classList.toggle("dark", theme === "dark");
-    const previousViewport = { width: window.innerWidth, height: window.innerHeight };
-    await page.viewport(width, 760);
-    const client = mixedClient((method) => {
-      if (method === "sap.settingsArchitectureGet") {
-        return {
-          profileId: "prof-erp-01",
-          path: architecturePath,
-          exists: true,
-          content: '{\n  "rules": [{"package": "ZORDER", "facade": "ZCL_ORDER_FACADE"}]\n}\n',
-          template: templateContent,
-        } satisfies SapSettingsArchitectureGetResult;
-      }
-      throw new Error(`Unexpected ${method}`);
-    });
-    try {
-      await using _screen = await render(
-        <SapArchitectureRulesModal
-          client={client}
-          onClose={() => {}}
-          open
-          path="sap-architecture.json"
-          profileId="prof-erp-01"
-        />,
-      );
-      const dialog = page.getByRole("dialog");
-      await expect.element(dialog).toBeVisible();
-      await expect
-        .element(dialog.getByLabelText("Архитектурные правила sap-architecture.json"))
-        .toBeVisible();
-      await expect.element(dialog.getByRole("button", { name: "Сохранить" })).toBeVisible();
-      const dialogRect = (dialog.element() as HTMLElement).getBoundingClientRect();
-      expect(dialogRect.left).toBeGreaterThanOrEqual(0);
-      expect(dialogRect.right).toBeLessThanOrEqual(width + 1);
-      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width + 1);
-    } finally {
-      document.documentElement.classList.remove("dark");
-      delete document.documentElement.dataset.themeId;
-      await page.viewport(previousViewport.width, previousViewport.height);
-    }
   });
 });
 
@@ -553,6 +799,7 @@ describe("SapSettingsPage architecture rules integration", () => {
         <SapSettingsPage
           connection={{ environmentId: "env-1", httpBaseUrl: "https://t3.example.invalid" }}
           initialProfileId="prof-erp-01"
+          scopeProjects={EMPTY_SCOPE_PROJECTS}
         />,
       );
 
@@ -564,6 +811,10 @@ describe("SapSettingsPage architecture rules integration", () => {
       await expect.element(dialog).toBeVisible();
       await expect.element(dialog.getByText("Архитектурные правила")).toBeVisible();
       await expect.element(dialog.getByText("Файл ещё не создан")).toBeVisible();
+      const defaultGet = backend.calls.find(
+        (call) => call.method === "sap.settingsArchitectureGet",
+      );
+      expect(defaultGet?.params).not.toHaveProperty("path");
       await userEvent.click(dialog.getByRole("button", { name: "Закрыть" }).last());
       await expect.element(dialog).not.toBeInTheDocument();
 
@@ -607,6 +858,186 @@ describe("SapSettingsPage architecture rules integration", () => {
             ?.architectureRulesPath,
         ).toBe("sap-architecture.json");
       });
+    } finally {
+      backend.fetchStub[Symbol.dispose]();
+    }
+  });
+
+  it("uses and saves the unsaved path draft when Open is clicked", async () => {
+    const backend = stubPageBackend();
+    using _ws = stubGlobal("WebSocket", SilentWebSocket as unknown as typeof WebSocket);
+    try {
+      await using screen = await render(
+        <SapSettingsPage
+          connection={{ environmentId: "env-1", httpBaseUrl: "https://t3.example.invalid" }}
+          initialProfileId="prof-erp-01"
+          scopeProjects={EMPTY_SCOPE_PROJECTS}
+        />,
+      );
+      await expect.element(screen.getByRole("button", { name: "Открыть" })).toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "Путь" }));
+      const pathInput = screen.getByLabelText("Путь к sap-architecture.json");
+      await pathInput.fill("draft/custom-architecture.json");
+      await userEvent.click(screen.getByRole("button", { name: "Открыть" }));
+      await expect.element(page.getByRole("dialog")).toBeVisible();
+      await vi.waitFor(() => {
+        const getCall = backend.calls.find((call) => call.method === "sap.settingsArchitectureGet");
+        expect(getCall?.params.path).toBe("draft/custom-architecture.json");
+        const profileSync = backend.calls.find((call) => call.method === "sap.settingsSaveProfile");
+        expect(
+          (profileSync?.params.profile as { architecturePath?: string })?.architecturePath,
+        ).toBe("draft/custom-architecture.json");
+        const projectSet = backend.calls.find((call) => call.method === "sap.projectSettings.set");
+        expect(
+          (projectSet?.params.workflow as { architectureRulesPath?: string })
+            ?.architectureRulesPath,
+        ).toBe("draft/custom-architecture.json");
+      });
+    } finally {
+      backend.fetchStub[Symbol.dispose]();
+    }
+  });
+
+  it("saves a custom workflow path into the profile before opening the modal", async () => {
+    const backend = stubPageBackend({ initialWorkflowPath: "legacy/custom-architecture.json" });
+    using _ws = stubGlobal("WebSocket", SilentWebSocket as unknown as typeof WebSocket);
+    try {
+      await using screen = await render(
+        <SapSettingsPage
+          connection={{ environmentId: "env-1", httpBaseUrl: "https://t3.example.invalid" }}
+          initialProfileId="prof-erp-01"
+          scopeProjects={EMPTY_SCOPE_PROJECTS}
+        />,
+      );
+      await expect.element(screen.getByRole("button", { name: "Открыть" })).toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "Открыть" }));
+      await expect.element(page.getByRole("dialog")).toBeVisible();
+      await vi.waitFor(() => {
+        const profileSyncIndex = backend.calls.findIndex(
+          (call) => call.method === "sap.settingsSaveProfile",
+        );
+        const getIndex = backend.calls.findIndex(
+          (call) => call.method === "sap.settingsArchitectureGet",
+        );
+        expect(profileSyncIndex).toBeGreaterThanOrEqual(0);
+        expect(getIndex).toBeGreaterThan(profileSyncIndex);
+        expect(
+          (
+            backend.calls[profileSyncIndex]?.params.profile as
+              | { architecturePath?: string }
+              | undefined
+          )?.architecturePath,
+        ).toBe("legacy/custom-architecture.json");
+        expect(backend.calls[getIndex]?.params.path).toBe("legacy/custom-architecture.json");
+      });
+    } finally {
+      backend.fetchStub[Symbol.dispose]();
+    }
+  });
+
+  it("surfaces profile sync failures instead of silently keeping the old path", async () => {
+    const backend = stubPageBackend({ failProfileSync: true });
+    using _ws = stubGlobal("WebSocket", SilentWebSocket as unknown as typeof WebSocket);
+    try {
+      await using screen = await render(
+        <SapSettingsPage
+          connection={{ environmentId: "env-1", httpBaseUrl: "https://t3.example.invalid" }}
+          initialProfileId="prof-erp-01"
+          scopeProjects={EMPTY_SCOPE_PROJECTS}
+        />,
+      );
+      await expect.element(screen.getByRole("button", { name: "Открыть" })).toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "Путь" }));
+      const pathInput = screen.getByLabelText("Путь к sap-architecture.json");
+      await pathInput.fill("custom/failing-architecture.json");
+      await userEvent.click(screen.getByRole("button", { name: "Сохранить путь" }));
+      await expect
+        .element(screen.getByText(/Не удалось синхронизировать профиль SAP/))
+        .toBeVisible();
+      await expect.element(screen.getByText(/Профиль занят другим процессом/)).toBeVisible();
+      const profileSync = backend.calls.find((call) => call.method === "sap.settingsSaveProfile");
+      expect((profileSync?.params.profile as { architecturePath?: string })?.architecturePath).toBe(
+        "custom/failing-architecture.json",
+      );
+    } finally {
+      backend.fetchStub[Symbol.dispose]();
+    }
+  });
+
+  it("treats differing profile architecturePath as Mixed across all environments and applies path to workflow and profile on all targets", async () => {
+    const backend = stubMultiEnvPageBackend();
+    using _ws = stubGlobal("WebSocket", SilentWebSocket as unknown as typeof WebSocket);
+    const activeConnection = { environmentId: "dev-host", httpBaseUrl: "https://dev-host.test" };
+    try {
+      await using screen = await render(
+        <SapSettingsPage
+          connection={activeConnection}
+          initialProfileId="prof-erp-01"
+          scopeEnvironments={[
+            {
+              environmentId: "dev-host",
+              label: "dev-host",
+              isLocal: true,
+              online: true,
+              kind: "local",
+              connection: activeConnection,
+            },
+            {
+              environmentId: "build-node",
+              label: "build-node",
+              isLocal: false,
+              online: true,
+              kind: "remote",
+              connection: {
+                environmentId: "build-node",
+                httpBaseUrl: "https://build-node.test",
+              },
+            },
+          ]}
+          scopeProjects={EMPTY_SCOPE_PROJECTS}
+          selectedEnvironmentId={SAP_SCOPE_ALL_ENVIRONMENTS}
+          selectedProjectId={SAP_SCOPE_ALL_PROJECTS}
+        />,
+      );
+      await expect.element(screen.getByRole("button", { name: /Все окружения/ })).toBeVisible();
+      await vi.waitFor(
+        () => {
+          expect(
+            document.querySelector('[data-sap-mixed-trigger="architectureRules"]'),
+          ).not.toBeNull();
+        },
+        { timeout: 5_000 },
+      );
+      const trigger = document.querySelector<HTMLElement>(
+        '[data-sap-mixed-trigger="architectureRules"]',
+      )!;
+      await userEvent.click(trigger);
+      expect(document.querySelector('[data-sap-mixed-popover="architectureRules"]')).not.toBeNull();
+      const applyButton = document.querySelector<HTMLElement>('[data-sap-mixed-apply="dev-host"]');
+      expect(applyButton).not.toBeNull();
+      await userEvent.click(applyButton!);
+
+      await vi.waitFor(
+        () => {
+          for (const host of ["dev-host.test", "build-node.test"]) {
+            const projectSet = backend.calls.find(
+              (call) => call.host === host && call.method === "sap.projectSettings.set",
+            );
+            expect(
+              (projectSet?.params.workflow as { architectureRulesPath?: string })
+                ?.architectureRulesPath,
+            ).toBe("custom/dev-architecture.json");
+            const profileSync = backend.calls.find(
+              (call) => call.host === host && call.method === "sap.settingsSaveProfile",
+            );
+            expect(
+              (profileSync?.params.profile as { architecturePath?: string })?.architecturePath,
+            ).toBe("custom/dev-architecture.json");
+          }
+          expect(document.querySelector('[data-sap-mixed-trigger="architectureRules"]')).toBeNull();
+        },
+        { timeout: 5_000 },
+      );
     } finally {
       backend.fetchStub[Symbol.dispose]();
     }

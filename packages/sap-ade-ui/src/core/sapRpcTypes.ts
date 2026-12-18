@@ -461,23 +461,30 @@ export interface SapSettingsArchitectureGetParams {
   readonly path?: string | undefined;
 }
 
+export interface SapSettingsArchitectureSummary {
+  readonly schemaVersion: number;
+  readonly rules?: number | undefined;
+}
+
 export interface SapSettingsArchitectureGetResult {
   readonly profileId: string;
   readonly path: string;
-  readonly configuredPath?: string | undefined;
   readonly exists: boolean;
   readonly content: string;
   readonly template: string;
   readonly parseError?: string | undefined;
   readonly digest?: string | undefined;
-  readonly summary?: unknown;
+  readonly summary?: SapSettingsArchitectureSummary | undefined;
 }
 
 export interface SapSettingsArchitectureSaveParams {
   readonly profileId: string;
   readonly path?: string | undefined;
   readonly content: string;
+  readonly expectedDigest?: string | undefined;
 }
+
+export type SapSettingsArchitectureSaveRequest = SapSettingsArchitectureSaveParams;
 
 export interface SapSettingsArchitectureSaveResult {
   readonly path: string;

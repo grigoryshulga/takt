@@ -28,9 +28,11 @@ import {
   ATC_THRESHOLD_OPTIONS,
   DEFAULT_ARCHITECTURE_RULES_FILE,
   applyAtcActionChange,
-  architecturePathForProfile,
   applyAtcThresholdChange,
+  architecturePathForProfile,
+  normalizeArchitectureRulesPath,
   resolveAtcGatePolicy,
+  resolveEffectiveArchitecturePath,
 } from "./atcGatePolicy";
 import { SapMixedIndicator } from "./SapMixedIndicator";
 import type { SapMixedFieldsMap, SapSettingFieldKey } from "./sapSyncModel";
@@ -127,7 +129,9 @@ export interface SapWorkflowSettingsSectionsProps {
   readonly onAtcVariantCommit?: ((variant: string) => void) | undefined;
   readonly onUiChange: (patch: Partial<SapUiPreferences>) => void;
   readonly onOpenArchitectureRules?: ((path: string) => void) | undefined;
-  readonly onArchitecturePathCommit?: ((path: string) => void) | undefined;
+  readonly onArchitecturePathCommit?:
+    | ((path: string) => Promise<boolean> | boolean | void)
+    | undefined;
   readonly prWritingStyle?: SapPrWritingStyleConfig | undefined;
   readonly effectivePrWritingStyle?: SapEffectivePrWritingStyle | undefined;
   readonly onSavePrWritingStyle?:
@@ -248,11 +252,10 @@ export function SapWorkflowSettingsSections({
   const atcPolicy = resolveAtcGatePolicy(workflow);
   const isAtcOff = atcPolicy.atcGateThreshold === "off";
   const effectiveAtcVariant = workflow.atcCheckVariant || atcDefaultVariant || "";
-  const effectiveArchPath = (
-    profileArchitecturePath?.trim() ||
-    workflow.architectureRulesPath.trim() ||
-    ""
-  ).trim();
+  const effectiveArchPath = resolveEffectiveArchitecturePath(
+    profileArchitecturePath,
+    workflow.architectureRulesPath,
+  );
 
   const variantOptions = (() => {
     const names = new Set<string>();
@@ -272,32 +275,56 @@ export function SapWorkflowSettingsSections({
     return options;
   })();
 
-  const commitArchitecturePath = (close: boolean) => {
-    const normalized = archPathDraft.trim() || DEFAULT_ARCHITECTURE_RULES_FILE;
-    const profilePath = profileArchitecturePath?.trim() ?? "";
+  const commitArchitecturePathValue = async (path: string, close: boolean): Promise<boolean> => {
+    const normalized = normalizeArchitectureRulesPath(path);
+    const profilePath = architecturePathForProfile(profileArchitecturePath);
     const desiredProfilePath = architecturePathForProfile(normalized);
     if (normalized !== effectiveArchPath || profilePath !== desiredProfilePath) {
       if (onArchitecturePathCommit) {
-        onArchitecturePathCommit(normalized);
+        const saved = await onArchitecturePathCommit(normalized);
+        if (saved === false) return false;
       } else {
         onWorkflowChange({ architectureRulesPath: normalized });
       }
     }
     setArchPathDraft(normalized);
     if (close) setArchPathOpen(false);
+    return true;
   };
 
   const handleOpenArchitecture = () => {
-    if (onOpenArchitectureRules) {
-      onOpenArchitectureRules(effectiveArchPath || DEFAULT_ARCHITECTURE_RULES_FILE);
+    const targetPath = archPathOpen
+      ? normalizeArchitectureRulesPath(archPathDraft)
+      : effectiveArchPath || DEFAULT_ARCHITECTURE_RULES_FILE;
+    if (!onOpenArchitectureRules) {
+      if (archPathOpen) {
+        void commitArchitecturePathValue(archPathDraft, true);
+      } else {
+        setArchPathOpen(true);
+      }
       return;
     }
-    setArchPathOpen((open) => !open);
+    const desiredProfilePath = architecturePathForProfile(targetPath);
+    const profilePath = architecturePathForProfile(profileArchitecturePath);
+    const shouldPersist = archPathOpen
+      ? targetPath !== effectiveArchPath || profilePath !== desiredProfilePath
+      : desiredProfilePath !== "" && profilePath !== desiredProfilePath;
+    if (shouldPersist) {
+      void commitArchitecturePathValue(targetPath, true).then((saved) => {
+        if (saved) onOpenArchitectureRules(targetPath);
+      });
+      return;
+    }
+    if (archPathOpen) {
+      setArchPathDraft(targetPath);
+      setArchPathOpen(false);
+    }
+    onOpenArchitectureRules(targetPath);
   };
 
   const toggleArchitecturePathEditor = () => {
     if (archPathOpen) {
-      commitArchitecturePath(true);
+      void commitArchitecturePathValue(archPathDraft, true);
       return;
     }
     setArchPathDraft(effectiveArchPath);
@@ -440,7 +467,7 @@ export function SapWorkflowSettingsSections({
                 onChange={(event) => setArchPathDraft(event.currentTarget.value)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") {
-                    commitArchitecturePath(true);
+                    void commitArchitecturePathValue(archPathDraft, true);
                   }
                 }}
                 placeholder={DEFAULT_ARCHITECTURE_RULES_FILE}
@@ -449,7 +476,7 @@ export function SapWorkflowSettingsSections({
               />
               <SapButton
                 disabled={disabled}
-                onClick={() => commitArchitecturePath(true)}
+                onClick={() => void commitArchitecturePathValue(archPathDraft, true)}
                 size="xs"
                 variant="outline"
               >
