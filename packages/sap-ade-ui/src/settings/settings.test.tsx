@@ -30,7 +30,7 @@ import {
   SAP_WORKFLOW_SETTINGS_STORAGE_KEY,
   createSapStore,
 } from "../core/sapStore";
-import { buildAtcProfileSyncPayload } from "./SapSettingsPage";
+import { SapSettingsPage, buildAtcProfileSyncPayload } from "./SapSettingsPage";
 
 const noop = () => {};
 
@@ -805,5 +805,58 @@ describe("takt #47 landscape settings & workflow sections", () => {
         defaultCheckVariant: "Z_CUSTOM",
       }),
     });
+  });
+});
+
+describe("SAP settings diagnostics placement", () => {
+  it("places the Диагностика section between Интерфейс and Дополнительно", () => {
+    const snapshot: SapSettingsSnapshot = {
+      defaultGit: null,
+      keyringAvailable: true,
+      legacyCount: 0,
+      legacyError: null,
+      projects: [],
+      projectsTruncated: false,
+      profiles: [],
+      revision: 1,
+      timeoutSeconds: 45,
+      protection: { backend: "safeStorage", protected: true },
+    };
+    const html = renderToStaticMarkup(
+      <SapSettingsPage
+        connection={{ environmentId: "dev-host", httpBaseUrl: "https://t3.example.invalid" }}
+        initialEnvironmentStates={[
+          {
+            environmentId: "dev-host",
+            label: "dev-host",
+            isLocal: true,
+            online: true,
+            kind: "local",
+            snapshot,
+            workflow: DEFAULT_SAP_WORKFLOW_SETTINGS,
+            ui: DEFAULT_SAP_UI_PREFERENCES,
+          },
+        ]}
+      />,
+    );
+    const interfaceIndex = html.indexOf(">Интерфейс<");
+    const diagnosticsIndex = html.indexOf(">Диагностика<");
+    const advancedIndex = html.indexOf(">Дополнительно<");
+    expect(interfaceIndex).toBeGreaterThan(-1);
+    expect(diagnosticsIndex).toBeGreaterThan(interfaceIndex);
+    expect(advancedIndex).toBeGreaterThan(diagnosticsIndex);
+    expect(html).toContain("Скопировать диагностику");
+  });
+
+  it("still renders the Диагностика section when settings snapshot is unavailable", () => {
+    const html = renderToStaticMarkup(
+      <SapSettingsPage
+        connection={{ environmentId: "dev-host", httpBaseUrl: "https://t3.example.invalid" }}
+        initialEnvironmentStates={[]}
+      />,
+    );
+    expect(html).toContain("Настройки недоступны");
+    expect(html).toContain(">Диагностика<");
+    expect(html).toContain("Скопировать диагностику");
   });
 });

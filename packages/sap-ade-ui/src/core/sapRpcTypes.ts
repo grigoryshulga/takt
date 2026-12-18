@@ -127,6 +127,40 @@ export interface SapSecretProtection {
   readonly detail?: string | undefined;
 }
 
+export type SapDiagnosticsEnvironment = "DEV" | "TEST" | "PRD";
+
+export interface SapDiagnosticsCollectRequest {
+  readonly errorLimit?: number | undefined;
+}
+
+export interface SapDiagnosticsErrorEntry {
+  readonly timestamp: string | null;
+  readonly kind: string;
+  readonly code: string | null;
+  readonly message: string;
+}
+
+/** Anonymized bug-report diagnostics from the host-owned `sap.diagnostics.collect` RPC. */
+export interface SapDiagnosticsCollectResult {
+  readonly generatedAt: string;
+  readonly app: {
+    readonly appVersion: string | null;
+    readonly adapterVersion: string;
+    readonly hostMode: "desktop" | "web" | "server";
+  };
+  readonly os: { readonly platform: string; readonly release: string; readonly arch: string };
+  readonly runtime: { readonly node: string };
+  readonly sidecar: { readonly available: boolean; readonly version: string | null };
+  readonly secrets: { readonly backend: SapSecretBackend; readonly protected: boolean };
+  readonly profiles: {
+    readonly available: boolean;
+    readonly total: number;
+    readonly byEnvironment: Readonly<Record<SapDiagnosticsEnvironment, number>>;
+  };
+  readonly recentErrors: readonly SapDiagnosticsErrorEntry[];
+  readonly markdown: string;
+}
+
 export interface SapAdeHealthResponse {
   readonly ok: true;
   readonly enabled: boolean;
@@ -2793,6 +2827,10 @@ export interface SapRpcMethodMap {
       readonly uiContext: Record<string, unknown> | null;
     };
   };
+  readonly "sap.diagnostics.collect": {
+    readonly input: SapDiagnosticsCollectRequest;
+    readonly output: SapDiagnosticsCollectResult;
+  };
 
   readonly "sap.transport": {
     readonly input: {
@@ -3284,6 +3322,7 @@ export const SAP_RPC_METHODS = [
   "sap.projectSettings.set",
   "sap.uiContext.get",
   "sap.uiContext.set",
+  "sap.diagnostics.collect",
   "sap.transport",
   "sap.transportPackages",
   "sap.refreshPackageTransport",
