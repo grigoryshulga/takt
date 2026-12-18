@@ -405,6 +405,10 @@ export {
   type SapTransportThreadDialogProps,
 } from "./worktree/SapTransportThreadDialog";
 export {
+  CollisionRadarBanner,
+  type CollisionRadarBannerProps,
+} from "./worktree/CollisionRadarBanner";
+export {
   WorktreeApprovalsTab,
   type WorktreeApprovalsTabProps,
 } from "./worktree/WorktreeApprovalsTab";
