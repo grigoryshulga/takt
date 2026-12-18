@@ -21,6 +21,8 @@ import type {
   SapAtcSummary,
   SapAtcVariant,
   SapAtcVariantsResult,
+  SapPostAtcBlocker,
+  SapPostAtcResult,
 } from "../core/sapRpcTypes";
 import { useSapStore } from "../core/sapStore";
 import type { SapAtcOpenTarget } from "../core/sapViews";
@@ -604,4 +606,226 @@ export function openAtcView(
     return;
   }
   useSapStore.getState().openAtc(workspaceId, target);
+}
+
+const TRANSPORT_CODE_PATTERN = /^[A-Z][A-Z0-9]{3,19}$/;
+
+export function resolvePostAtcTransport(
+  postAtc: Pick<SapPostAtcResult, "scope" | "targetLabel"> | null | undefined,
+): string | undefined {
+  if (!postAtc) return undefined;
+  const candidates = [
+    postAtc.scope?.kind === "transport" ? postAtc.scope.trkorr : undefined,
+    postAtc.scope?.trkorr,
+    postAtc.targetLabel,
+  ];
+  for (const raw of candidates) {
+    const trimmed = cleanString(raw).toUpperCase();
+    if (!trimmed || trimmed.startsWith("$")) continue;
+    if (TRANSPORT_CODE_PATTERN.test(trimmed)) return trimmed;
+  }
+  return undefined;
+}
+
+export function resolvePostAtcTargetLabel(
+  postAtc: Pick<SapPostAtcResult, "scope" | "targetLabel" | "status"> | null | undefined,
+): string {
+  const transport = resolvePostAtcTransport(postAtc);
+  if (transport) return transport;
+  return "Объекты публикации";
+}
+
+export function isPostAtcSkippedWithoutTargets(
+  postAtc: Pick<SapPostAtcResult, "status" | "targets" | "scope"> | null | undefined,
+): boolean {
+  if (!postAtc || postAtc.status !== "skipped") return false;
+  const hasTargets = Array.isArray(postAtc.targets) && postAtc.targets.length > 0;
+  const scope = postAtc.scope;
+  const hasScopeTarget = Boolean(
+    cleanString(scope?.trkorr) || cleanString(scope?.objectName) || cleanString(scope?.package),
+  );
+  return !hasTargets && !hasScopeTarget;
+}
+
+export function normalizePostAtcSummary(value: unknown): SapAtcSummary {
+  const record = isRecord(value) ? value : {};
+  return {
+    p1: cleanPositiveInt(record.p1),
+    p2: cleanPositiveInt(record.p2),
+    p3: cleanPositiveInt(record.p3),
+    total: cleanPositiveInt(
+      record.total ??
+        cleanPositiveInt(record.p1) + cleanPositiveInt(record.p2) + cleanPositiveInt(record.p3),
+    ),
+  };
+}
+
+export function postAtcToCheckResult(postAtc: SapPostAtcResult): SapAtcCheckResult {
+  return normalizeAtcCheckResult(
+    {
+      summary: postAtc.summary,
+      variant: postAtc.variant,
+      scope: postAtc.scope,
+      env: postAtc.env,
+      ...(postAtc.system ? { system: postAtc.system } : {}),
+      ...(postAtc.client ? { client: postAtc.client } : {}),
+      findings: postAtc.findings ?? [],
+    },
+    postAtc.scope,
+  );
+}
+
+export function formatPostAtcSummaryCounts(
+  summary: SapAtcSummary | null | undefined,
+  options: { readonly onlyNonZero?: boolean | undefined } = {},
+): string {
+  const normalized = normalizePostAtcSummary(summary);
+  const parts = [
+    normalized.p1 > 0 || !options.onlyNonZero ? `${normalized.p1} P1` : "",
+    normalized.p2 > 0 || !options.onlyNonZero ? `${normalized.p2} P2` : "",
+    normalized.p3 > 0 || !options.onlyNonZero ? `${normalized.p3} P3` : "",
+  ].filter(Boolean);
+  return parts.join(" · ");
+}
+
+export function formatBlockedByPostAtcMessage(
+  blocker: Pick<SapPostAtcBlocker, "prNumber" | "summary" | "violatingSummary">,
+  kind: "pending" | "child" = "pending",
+): string {
+  const countsSource =
+    blocker.violatingSummary && blocker.violatingSummary.total > 0
+      ? blocker.violatingSummary
+      : blocker.summary;
+  const counts = formatPostAtcSummaryCounts(countsSource, { onlyNonZero: true });
+  const prefix =
+    kind === "child"
+      ? `Ждёт исправления ATC в PR #${blocker.prNumber}`
+      : `Сначала исправьте замечания ATC в PR #${blocker.prNumber}`;
+  return counts ? `${prefix}: ${counts}` : prefix;
+}
+
+export function selectPostAtcActionableFindings(
+  postAtc: Pick<SapPostAtcResult, "findings" | "threshold" | "violatingCount">,
+): readonly SapAtcFinding[] {
+  const normalized = sortAtcFindings(
+    (postAtc.findings ?? [])
+      .map(normalizeAtcFinding)
+      .filter((item): item is SapAtcFinding => item !== null),
+  );
+  let scoped =
+    postAtc.threshold === "p1"
+      ? normalized.filter((item) => item.priority === "P1")
+      : postAtc.threshold === "p2"
+        ? normalized.filter((item) => item.priority === "P1" || item.priority === "P2")
+        : normalized;
+  const expectedCount = Math.max(0, Math.trunc(postAtc.violatingCount ?? 0));
+  if (expectedCount > 0 && scoped.length > expectedCount) {
+    scoped = scoped.slice(0, expectedCount);
+  }
+  if (expectedCount > 0 && scoped.length === 0) {
+    return normalized.slice(0, expectedCount);
+  }
+  return scoped.length > 0 ? scoped : normalized;
+}
+
+export function formatPostAtcBelowThresholdHint(
+  postAtc: Pick<SapPostAtcResult, "threshold" | "summary" | "findings">,
+): string | undefined {
+  const summary = summarizeAtcFindings(postAtc.findings ?? [], postAtc.summary);
+  if (summary.total <= 0) return undefined;
+  if (postAtc.threshold === "p2") return "Ниже порога P1–P2";
+  if (postAtc.threshold === "p3") return "Ниже порога P1–P3";
+  return "Ниже порога P1";
+}
+
+export function formatPostAtcErrorMessage(postAtc: {
+  readonly error?: string | undefined;
+  readonly errorCode?: string | undefined;
+}): {
+  readonly unavailable: boolean;
+  readonly reason: string;
+  readonly title: string;
+} {
+  const title = "Не удалось выполнить ATC после публикации";
+  if (
+    postAtc.errorCode === "SAP_ATC_UNAVAILABLE" ||
+    isAtcUnavailableError({ code: postAtc.errorCode, message: postAtc.error })
+  ) {
+    return { unavailable: true, reason: "ATC временно недоступна в SAP.", title };
+  }
+  const firstLine = (postAtc.error ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  return {
+    unavailable: false,
+    reason: firstLine || "Проверка ATC не выполнена.",
+    title,
+  };
+}
+
+export async function openAtcFindingSource(input: {
+  readonly client: Pick<SapApiClient, "request">;
+  readonly nav: Pick<SapLaneNavigation, "openLocalFile" | "openObjectDefinition">;
+  readonly workspaceId: string;
+  readonly profileId?: string | undefined;
+  readonly finding: SapAtcFinding;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<void> {
+  const targetName = input.finding.objectName.trim().toUpperCase();
+  const targetType = input.finding.objectType.trim().toUpperCase() || "CLAS";
+  const line = input.finding.line > 0 ? input.finding.line : undefined;
+  if (!targetName) return;
+
+  if (!input.profileId) {
+    try {
+      const local = await input.client.request(
+        "sap.openLocal",
+        { workspaceId: input.workspaceId, object: { type: targetType, name: targetName } },
+        {
+          ...(input.signal ? { signal: input.signal } : {}),
+          timeoutMs: 25_000,
+          caller: {
+            surface: "panel",
+            contributionId: "sap",
+            workspaceId: input.workspaceId,
+          },
+        },
+      );
+      if (local?.path) {
+        input.nav.openLocalFile(local.path, line);
+        return;
+      }
+    } catch {
+      if (input.signal?.aborted) return;
+    }
+  }
+
+  try {
+    const remote = await input.client.request(
+      "sap.repository.openSource",
+      {
+        workspaceId: input.workspaceId,
+        object: { type: targetType, name: targetName },
+        ...(input.profileId ? { profileId: input.profileId } : {}),
+      },
+      {
+        ...(input.signal ? { signal: input.signal } : {}),
+        timeoutMs: 45_000,
+        caller: {
+          surface: "panel",
+          contributionId: "repository",
+          workspaceId: input.workspaceId,
+        },
+      },
+    );
+    if (remote?.path) {
+      input.nav.openLocalFile(remote.path, line);
+      return;
+    }
+  } catch {
+    if (input.signal?.aborted) return;
+  }
+
+  input.nav.openObjectDefinition({ type: targetType, name: targetName });
 }

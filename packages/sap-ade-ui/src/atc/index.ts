@@ -1,6 +1,11 @@
 export { AtcChecksPane, type AtcChecksPaneProps } from "./AtcChecksPane";
 export { AtcSummaryCard, type AtcSummaryCardProps } from "./AtcSummaryCard";
 export {
+  PostAtcBlockedNotice,
+  PostAtcSummaryCard,
+  type PostAtcSummaryCardProps,
+} from "./PostAtcSummaryCard";
+export {
   ATC_SUPPORTED_OBJECT_TYPES,
   buildAtcCheckRpcPayload,
   buildAtcFixActionEvent,
@@ -11,14 +16,25 @@ export {
   formatAtcErrorMessage,
   formatAtcFindingLocation,
   formatAtcTargetLabel,
+  formatBlockedByPostAtcMessage,
+  formatPostAtcBelowThresholdHint,
+  formatPostAtcErrorMessage,
+  formatPostAtcSummaryCounts,
   isAtcCheckableObjectType,
   isAtcUnavailableError,
+  isPostAtcSkippedWithoutTargets,
   normalizeAtcCheckResult,
   normalizeAtcFinding,
   normalizeAtcPriority,
   normalizeAtcVariantsResult,
+  normalizePostAtcSummary,
+  openAtcFindingSource,
   openAtcView,
+  postAtcToCheckResult,
   requestAtcCheck,
+  resolvePostAtcTargetLabel,
+  resolvePostAtcTransport,
+  selectPostAtcActionableFindings,
   sortAtcFindings,
   summarizeAtcFindings,
   type AtcPriorityFilter,

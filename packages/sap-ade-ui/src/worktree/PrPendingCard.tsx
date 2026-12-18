@@ -1,5 +1,6 @@
 import { AlertTriangleIcon, LayersIcon, LoaderCircleIcon, PackageIcon } from "lucide-react";
 import type { KeyboardEvent, MouseEvent } from "react";
+import { PostAtcBlockedNotice } from "../atc/index";
 import { isNewTransportSentinel, relativeTimeRu } from "../core/models";
 import type { SapBackgroundJob, SapPullRequest } from "../core/sapRpcTypes";
 import { selectActiveJobForPr, useSapStore } from "../core/sapStore";
@@ -23,6 +24,7 @@ export interface PrPendingCardProps {
   readonly onOpenPr: (pr: SapPullRequest) => Promise<void> | void;
   readonly onOpenDiff: (pr: SapPullRequest) => Promise<void> | void;
   readonly onOpenTransport?: ((trkorr: string) => void) | undefined;
+  readonly onOpenBlockedPr?: ((prNumber: number) => void) | undefined;
   readonly className?: string | undefined;
 }
 
@@ -78,6 +80,7 @@ export function PrPendingCard({
   onOpenPr,
   onOpenDiff,
   onOpenTransport,
+  onOpenBlockedPr,
   className,
 }: PrPendingCardProps) {
   const storeActiveJob = useSapStore((state) => selectActiveJobForPr(state, pr.id));
@@ -96,6 +99,7 @@ export function PrPendingCard({
   const totals = resolvePrDiffTotals(pr);
   const checkSummary = summarizePrChecks(pr.checks);
   const parentPrNumber = pr.stack?.membership?.parentPrNumber ?? pr.dependsOnNumber;
+  const blockedByPostAtc = pr.blockedByPostAtc;
   const summary = summarizePrBody(pr.body);
 
   const completedSteps = activeJob?.completedSteps ?? pr.mergeJob?.completedSteps ?? 0;
@@ -246,7 +250,12 @@ export function PrPendingCard({
             Новый транспорт
           </SapBadge>
         ) : null}
-        {parentPrNumber !== undefined ? (
+        {blockedByPostAtc ? (
+          <SapBadge data-slot="sap-pr-pending-stack" size="sm" variant="error">
+            <LayersIcon aria-hidden className="size-3 shrink-0" />
+            <span>{`Ждёт исправления ATC в #${blockedByPostAtc.prNumber}`}</span>
+          </SapBadge>
+        ) : parentPrNumber !== undefined ? (
           <SapBadge data-slot="sap-pr-pending-stack" size="sm" variant="secondary">
             <LayersIcon aria-hidden className="size-3 shrink-0" />
             <span>{`После #${parentPrNumber}`}</span>
@@ -309,6 +318,15 @@ export function PrPendingCard({
         </p>
       ) : summary ? (
         <p className="line-clamp-2 text-xs leading-[17px] text-muted-foreground">{summary}</p>
+      ) : null}
+
+      {blockedByPostAtc ? (
+        <div
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          <PostAtcBlockedNotice blocker={blockedByPostAtc} onOpenPr={onOpenBlockedPr} />
+        </div>
       ) : null}
 
       <div className="flex items-center justify-between gap-2 pt-1">

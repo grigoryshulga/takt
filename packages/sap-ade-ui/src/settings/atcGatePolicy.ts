@@ -46,6 +46,11 @@ export const ATC_ACTION_ITEMS = [
   { id: "block", label: "Блок" },
 ] as const;
 
+export const ATC_POST_PUBLISH_BASE_HINT = "Проверяет код в SAP после публикации в DEV.";
+
+export const ATC_BLOCK_ACTION_TOOLTIP =
+  "Требует исправить замечания до дальнейшего продвижения. Запись в SAP и повторная публикация исправлений не блокируются.";
+
 const THRESHOLD_LABELS = Object.fromEntries(
   ATC_THRESHOLD_OPTIONS.map((item) => [item.value, item.label]),
 ) as Readonly<Record<SapAtcGateThreshold, string>>;
@@ -187,6 +192,29 @@ export function formatAtcGatePolicyLabel(policy: AtcGatePolicyInput): string {
     return THRESHOLD_LABELS.off;
   }
   return `${THRESHOLD_LABELS[resolved.atcGateThreshold]} · ${ACTION_LABELS[resolved.atcGateAction]}`;
+}
+
+export function describeAtcGatePolicy(policy: AtcGatePolicyInput): string {
+  const resolved = resolveAtcGatePolicy(policy);
+  if (resolved.atcGateThreshold === "off") {
+    return "Автозапуск выключен. Доступен ручной запуск «Проверить ATC» на опубликованной публикации, транспорте и в поиске по репозиторию.";
+  }
+  if (resolved.atcGateAction === "block") {
+    if (resolved.atcGateThreshold === "p1") {
+      return "Порог P1: при критических замечаниях публикация получает «Требует исправления», дальнейшее продвижение блокируется до исправления и повторной публикации. Запись в SAP не блокируется.";
+    }
+    if (resolved.atcGateThreshold === "p2") {
+      return "Порог P1–P2: при критических и важных замечаниях публикация получает «Требует исправления», дальнейшее продвижение блокируется до исправления и повторной публикации. Запись в SAP не блокируется.";
+    }
+    return "Порог P1–P3: при любых замечаниях публикация получает «Требует исправления», дальнейшее продвижение блокируется до исправления и повторной публикации. Запись в SAP не блокируется.";
+  }
+  if (resolved.atcGateThreshold === "p1") {
+    return "Порог P1: показываем только критические замечания. Исправлять не обязательно, продвижение не блокируется.";
+  }
+  if (resolved.atcGateThreshold === "p2") {
+    return "Порог P1–P2: показываем критические и важные замечания. Исправлять не обязательно, продвижение не блокируется.";
+  }
+  return "Порог P1–P3: показываем все замечания. Исправлять не обязательно, продвижение не блокируется.";
 }
 
 export function atcGateCanonicalKey(

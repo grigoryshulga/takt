@@ -1,6 +1,7 @@
 import { isFatalUnsupportedPrErrorCode } from "../core/models";
 import type {
   SapBackgroundJob,
+  SapPostAtcResult,
   SapPrBaseEnv,
   SapPrCheck,
   SapPrCommit,
@@ -78,6 +79,15 @@ export function resolvePrTransportCode(
   return undefined;
 }
 
+export function isLegacyAtcPrCheck(check: Pick<SapPrCheck, "kind" | "name">): boolean {
+  const key = (check.kind ?? check.name ?? "").trim().toLowerCase();
+  return key === "atc_gate" || key === "atc";
+}
+
+export function visiblePrChecks(checks: readonly SapPrCheck[] | undefined): readonly SapPrCheck[] {
+  return (checks ?? []).filter((check) => !isLegacyAtcPrCheck(check));
+}
+
 export function summarizePrChecks(checks: readonly SapPrCheck[] | undefined): {
   readonly total: number;
   readonly completed: number;
@@ -85,13 +95,14 @@ export function summarizePrChecks(checks: readonly SapPrCheck[] | undefined): {
   readonly failed: readonly SapPrCheck[];
   readonly hasActive: boolean;
 } {
-  if (!checks || checks.length === 0) {
+  const visible = visiblePrChecks(checks);
+  if (visible.length === 0) {
     return { total: 0, completed: 0, running: 0, failed: [], hasActive: false };
   }
   let completed = 0;
   let running = 0;
   const failed: SapPrCheck[] = [];
-  for (const check of checks) {
+  for (const check of visible) {
     if (check.status === "pending" || check.status === "running") {
       running += 1;
     } else {
@@ -102,7 +113,7 @@ export function summarizePrChecks(checks: readonly SapPrCheck[] | undefined): {
     }
   }
   return {
-    total: checks.length,
+    total: visible.length,
     completed,
     running,
     failed,
@@ -118,7 +129,8 @@ export function formatCheckDisplayName(check: SapPrCheck): string {
     case "syntax":
       return "Синтаксис";
     case "atc":
-      return "ATC Gate";
+    case "atc_gate":
+      return "ATC после публикации";
     case "architecture":
       return "Архитектура";
     case "worktree_overlap":
@@ -130,6 +142,19 @@ export function formatCheckDisplayName(check: SapPrCheck): string {
     default:
       return check.name ?? check.kind ?? "Проверка";
   }
+}
+
+export function isPostAtcRenderable(
+  postAtc: Pick<SapPostAtcResult, "status" | "targets" | "scope"> | null | undefined,
+): boolean {
+  if (!postAtc) return false;
+  if (postAtc.status !== "skipped") return true;
+  const hasTargets = Array.isArray(postAtc.targets) && postAtc.targets.length > 0;
+  const scope = postAtc.scope;
+  const hasScopeTarget = Boolean(
+    scope?.trkorr?.trim() || scope?.objectName?.trim() || scope?.package?.trim(),
+  );
+  return hasTargets || hasScopeTarget;
 }
 
 export function formatStackLayerBadge(pr: Pick<SapPullRequest, "stack">): string | null {

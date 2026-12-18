@@ -90,7 +90,7 @@ export interface TransportInspectorCardProps {
   readonly pageSize?: number | undefined;
   readonly className?: string | undefined;
   readonly onToggleExpand: () => void;
-  readonly onRunAtc: () => void;
+  readonly onRunAtc?: (() => void) | undefined;
   readonly onCompareTest?: (() => void) | undefined;
   readonly onRefresh?: (() => void) | undefined;
   readonly onBind?: (() => void) | undefined;
@@ -359,6 +359,17 @@ export function TransportInspectorCard({
   const effectiveOwner = (inspectData?.owner || owner || "").trim().toUpperCase();
   const effectiveIsOwn = inspectData ? inspectData.isOwn : isOwn;
   const effectiveRoute = inspectData?.route?.length ? inspectData.route : route;
+  const transportPostAtc = inspectData?.postAtc ?? fallbackDetails?.postAtc;
+  const postAtcBlockedP1 = Math.max(
+    0,
+    transportPostAtc?.violatingSummary?.p1 ?? transportPostAtc?.summary?.p1 ?? 0,
+  );
+  const postAtcBlockedLabel =
+    transportPostAtc?.status === "action_required"
+      ? postAtcBlockedP1 > 0
+        ? `Требует исправления ATC · ${postAtcBlockedP1} P1`
+        : "Требует исправления ATC"
+      : null;
 
   const allObjects: readonly TransportInspectorObjectView[] = deduplicateInspectorObjects(
     inspectData && Array.isArray(inspectData.objects) && inspectData.objects.length > 0
@@ -448,6 +459,11 @@ export function TransportInspectorCard({
                   Нет вашей задачи
                 </SapBadge>
               ) : null}
+              {postAtcBlockedLabel ? (
+                <SapBadge data-slot="sap-cts-post-atc-badge" size="sm" variant="error">
+                  {postAtcBlockedLabel}
+                </SapBadge>
+              ) : null}
             </button>
 
             <TransportStmsRouteBadges
@@ -482,20 +498,22 @@ export function TransportInspectorCard({
                   <ArrowUpRightIcon aria-hidden className="size-3 shrink-0" />
                 </button>
               ) : null}
-              <button
-                aria-label={`Проверить ATC для ${normalizedTrkorr}`}
-                className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-md px-1.5 font-medium text-2xs text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                data-slot="sap-cts-collapsed-atc"
-                disabled={busy}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onRunAtc();
-                }}
-                type="button"
-              >
-                <ShieldCheckIcon aria-hidden className="size-3 shrink-0" />
-                <span>ATC</span>
-              </button>
+              {onRunAtc ? (
+                <button
+                  aria-label={`Проверить ATC для ${normalizedTrkorr}`}
+                  className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-md px-1.5 font-medium text-2xs text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  data-slot="sap-cts-collapsed-atc"
+                  disabled={busy}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onRunAtc();
+                  }}
+                  type="button"
+                >
+                  <ShieldCheckIcon aria-hidden className="size-3 shrink-0" />
+                  <span>ATC</span>
+                </button>
+              ) : null}
               <button
                 aria-label={`Раскрыть ${normalizedTrkorr}`}
                 className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
@@ -556,6 +574,11 @@ export function TransportInspectorCard({
                   Нет вашей задачи
                 </SapBadge>
               ) : null}
+              {postAtcBlockedLabel ? (
+                <SapBadge data-slot="sap-cts-post-atc-badge" size="sm" variant="error">
+                  {postAtcBlockedLabel}
+                </SapBadge>
+              ) : null}
             </div>
             {subtitleParts.length > 0 ? (
               <span className="min-w-0 truncate text-2xs text-muted-foreground">
@@ -592,16 +615,18 @@ export function TransportInspectorCard({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5" data-slot="sap-cts-actions">
-          <SapButton
-            data-slot="sap-cts-check-atc"
-            disabled={busy}
-            onClick={onRunAtc}
-            size="xs"
-            variant="outline"
-          >
-            <ShieldCheckIcon aria-hidden className="size-3.5" />
-            <span>Проверить ATC</span>
-          </SapButton>
+          {onRunAtc ? (
+            <SapButton
+              data-slot="sap-cts-check-atc"
+              disabled={busy}
+              onClick={onRunAtc}
+              size="xs"
+              variant="outline"
+            >
+              <ShieldCheckIcon aria-hidden className="size-3.5" />
+              <span>Проверить ATC</span>
+            </SapButton>
+          ) : null}
           {onCompareTest ? (
             <SapButton
               data-slot="sap-cts-compare-test"

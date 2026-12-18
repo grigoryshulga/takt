@@ -585,7 +585,7 @@ describe("takt #47 landscape settings & workflow sections", () => {
       />,
     );
     expect(html).toContain("Проверки SAP PR");
-    expect(html).toContain("ATC после активации");
+    expect(html).toContain("ATC после публикации");
     expect(html).toContain("Z_ATC_CORE");
     expect(html).toContain("Архитектурные правила");
     expect(html).toContain("ABAP Unit");

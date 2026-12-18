@@ -285,7 +285,7 @@ export function computeSapMixedFields(
       const summary = configuredLandscapeSummary(env.snapshot.profiles ?? []);
       return { displayValue: summary.display, canonicalKey: summary.canonical };
     }),
-    buildFieldState("atcCheck", "ATC проверка", environments, (env) => {
+    buildFieldState("atcCheck", "ATC после публикации", environments, (env) => {
       const policy = resolveAtcGatePolicy(env.workflow);
       const label = formatAtcGatePolicyLabel(policy);
       const variant = env.workflow.atcCheckVariant.trim() || "DEFAULT";

@@ -11,15 +11,21 @@ import {
 } from "@t3tools/contracts";
 import {
   createSapApiClient,
+  extractAtcCheckId,
   extractSapPr,
   extractSapPrList,
+  openAtcFindingSource,
+  selectPostAtcActionableFindings,
   selectSapPrByNumber,
   useSapStore,
   type SapApiClient,
+  type SapAtcFinding,
   type SapCallerContext,
   type SapConnectionConfig,
+  type SapPostAtcResult,
   type SapPrAcceptSapStateResult,
   type SapPrMergeResult,
+  type SapPrPostAtcRerunResult,
   type SapPrRecheckResult,
   type SapPrReconcileResult,
   type SapPrResumeMergeResult,
@@ -467,6 +473,74 @@ export async function recheckSapPr(target: SapPrActionTarget): Promise<SapPrRech
   }
 }
 
+export async function rerunSapPrPostAtc(
+  target: SapPrActionTarget & { readonly variant?: string | undefined },
+): Promise<SapPrPostAtcRerunResult> {
+  const client = resolveClient(target.environmentId, target.deps);
+  if (!client) {
+    throw new Error("Подключение к серверу SAP ADE недоступно.");
+  }
+  const caller = makeHumanSapCaller(target.pr.workspaceId, target.threadRef?.threadId);
+  const variant = target.variant?.trim();
+  const params = {
+    prId: target.pr.id,
+    prNumber: target.pr.number,
+    workspaceId: target.pr.workspaceId,
+    ...(variant ? { variant } : {}),
+  };
+  const result = await client.request("sap.pr.postAtcRerun", params, { caller });
+  const nextPr = result.pullRequest ?? result.pr;
+  hydrateMutationResponse(nextPr ? { pr: nextPr } : result);
+  await invalidateNativePullRequest(target.environmentId, target.reference, {
+    force: true,
+    deps: target.deps,
+  });
+  return result;
+}
+
+export function openSapPrAtcFinding(input: {
+  readonly environmentId: EnvironmentId;
+  readonly workspaceId: string;
+  readonly profileId?: string | undefined;
+  readonly finding: SapAtcFinding;
+  readonly threadRef?: ScopedThreadRef | null | undefined;
+  readonly deps?: SapPrActionDeps | undefined;
+}): void {
+  const client = resolveClient(input.environmentId, input.deps);
+  if (!client) return;
+  const context = createSapLinkDispatchContext({
+    environmentId: input.environmentId,
+    threadRef: input.threadRef ?? undefined,
+    cwd: undefined,
+  });
+  const nav = {
+    openLocalFile: (relativePath: string, line?: number | undefined) => {
+      const threadRef = input.threadRef ?? null;
+      if (threadRef) {
+        useRightPanelStore.getState().openFile(threadRef, relativePath, line);
+      }
+    },
+    openObjectDefinition: (target: { readonly type: string; readonly name: string }) => {
+      void dispatchSapLink(
+        {
+          kind: "object",
+          objectType: target.type,
+          objectName: target.name,
+          view: "definition",
+        },
+        context,
+      );
+    },
+  };
+  void openAtcFindingSource({
+    client,
+    nav,
+    workspaceId: input.workspaceId,
+    profileId: input.profileId,
+    finding: input.finding,
+  });
+}
+
 export async function detachSapPrDependency(target: SapPrActionTarget): Promise<SapPrUpdateResult> {
   const client = resolveClient(target.environmentId, target.deps);
   if (!client) {
@@ -567,6 +641,66 @@ export async function rebindSapPrDependency(
   }
 }
 
+function resolvePrTransportLabel(pr: SapPullRequest): string {
+  const candidates = [
+    pr.resolvedTransport,
+    pr.transport,
+    pr.mergeJob?.createdTransport,
+    pr.mergeJob?.transport,
+    pr.lastMergeJob?.createdTransport,
+    pr.lastMergeJob?.transport,
+  ];
+  for (const raw of candidates) {
+    const trimmed = raw?.trim();
+    if (!trimmed || trimmed.startsWith("$")) continue;
+    return trimmed.toUpperCase();
+  }
+  return "Объекты публикации";
+}
+
+function formatAtcFindingRule(finding: SapAtcFinding): string {
+  return extractAtcCheckId(finding) || finding.checkTitle?.trim() || "ATC";
+}
+
+function buildPostAtcFixPrompt(
+  pr: SapPullRequest,
+  postAtc: SapPostAtcResult,
+  findings: readonly SapAtcFinding[],
+): string {
+  const variant = postAtc.variant?.trim() || "DEFAULT";
+  const transport = resolvePrTransportLabel(pr);
+  const lines: string[] = [
+    `Исправь замечания ATC после публикации SAP PR #${pr.number} («${pr.title}»).`,
+    `ATC: вариант ${variant} · транспорт ${transport} · DEV.`,
+  ];
+  if (findings.length > 0) {
+    const formatted = findings
+      .map((finding) => {
+        const location = `${finding.objectType} ${finding.objectName}${
+          finding.line > 0 ? `:${finding.line}` : ""
+        }`;
+        return `- ${finding.priority} · ${location} · ${formatAtcFindingRule(finding)} · ${finding.message}`;
+      })
+      .join("\n");
+    lines.push(`Замечания ATC (${findings.length}):\n${formatted}`);
+  }
+  lines.push(
+    [
+      "Порядок исправления:",
+      "1. Внеси локальные правки в worktree.",
+      "2. Запусти sap_format.",
+      "3. Запусти sap_check.",
+      "4. Закоммить изменения в тот же SAP PR (follow-up коммит).",
+      "5. Опубликуй изменения в SAP.",
+      `6. Дождись результата post-ATC тем же вариантом ATC (${variant}).`,
+      "7. Запусти ABAP Unit.",
+      "",
+      "ATC до публикации не вызывать.",
+    ].join("\n"),
+  );
+  return lines.join("\n\n");
+}
+
 function buildFixSapPrPrompt(pr: SapPullRequest): string {
   const lines: string[] = [`Исправь проблемы публикации SAP PR #${pr.number} («${pr.title}»).`];
   const reconcile = pr.reconcileReport ?? pr.lastReconcile;
@@ -654,6 +788,8 @@ export async function fixSapPrWithAgent(input: {
   readonly pr: SapPullRequest;
   readonly threadRef?: ScopedThreadRef | null | undefined;
   readonly deps?: SapPrActionDeps | undefined;
+  readonly postAtc?: SapPostAtcResult | undefined;
+  readonly findings?: readonly SapAtcFinding[] | undefined;
 }): Promise<{ readonly ok: boolean; readonly reason?: string }> {
   const targetRef = await resolveLinkedThreadRef(input.environmentId, input.pr, input.threadRef);
   if (!targetRef) {
@@ -680,12 +816,29 @@ export async function fixSapPrWithAgent(input: {
 
   const threadShell = readThreadShell(targetRef);
   const dispatchMode = resolveSapTurnDispatchMode(threadShell);
+  const postAtc = input.postAtc ?? input.pr.postAtc;
+  const postAtcFindings = input.findings?.length
+    ? input.findings
+    : postAtc
+      ? selectPostAtcActionableFindings(postAtc)
+      : [];
+  const usePostAtcPrompt = Boolean(
+    postAtc &&
+    (input.findings?.length ||
+      postAtcFindings.length > 0 ||
+      postAtc.status === "warning" ||
+      postAtc.status === "action_required"),
+  );
+  const promptText =
+    usePostAtcPrompt && postAtc
+      ? buildPostAtcFixPrompt(input.pr, postAtc, postAtcFindings)
+      : buildFixSapPrPrompt(input.pr);
   const turnInput: StartThreadTurnInput = {
     threadId: targetRef.threadId,
     message: {
       messageId: newMessageId(),
       role: "user",
-      text: buildFixSapPrPrompt(input.pr),
+      text: promptText,
       attachments: [],
     },
     ...(threadShell?.modelSelection === undefined
@@ -718,8 +871,10 @@ export async function fixSapPrWithAgent(input: {
     }
     toastManager.add({
       type: "success",
-      title: "Передано агенту",
-      description: `Контекст SAP PR #${input.pr.number} отправлен напрямую в тред.`,
+      title: usePostAtcPrompt ? "Замечания ATC переданы агенту" : "Передано агенту",
+      description: usePostAtcPrompt
+        ? `Замечания ATC по SAP PR #${input.pr.number} отправлены в тред.`
+        : `Контекст SAP PR #${input.pr.number} отправлен напрямую в тред.`,
     });
     return { ok: true };
   } catch (error) {

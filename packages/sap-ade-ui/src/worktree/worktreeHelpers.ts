@@ -1,5 +1,6 @@
 import {
   asJsonObject,
+  batchTransport,
   formatTarget,
   formatTransportLine,
   getPlanOutcome,
@@ -18,6 +19,7 @@ import {
   type TargetProfile,
   type WhereUsedResult,
 } from "../core/models";
+import { normalizeSapTransportCode } from "../core/chatBridge";
 import { SapRpcError } from "../core/sapApiClient";
 import type {
   SapAttachRequest,
@@ -991,6 +993,34 @@ export function isPendingReconcileResult(result: {
   readonly notSubmitted?: boolean | undefined;
 }): boolean {
   return result.notSubmitted === true || result.state === "pending";
+}
+
+const PENDING_BATCH_TRANSPORT_PLAN_STATES: ReadonlySet<string> = new Set([
+  "pending",
+  "submitted",
+  "unknown",
+  "partial_stopped",
+]);
+
+export function collectPendingBatchTransportNumbers(plans: readonly Plan[]): ReadonlySet<string> {
+  const result = new Set<string>();
+  for (const plan of plans) {
+    if (!PENDING_BATCH_TRANSPORT_PLAN_STATES.has(plan.state)) continue;
+    const summary = asJsonObject(plan.summary);
+    const summaryTransports = Array.isArray(summary?.transports)
+      ? summary.transports.filter((value): value is string => typeof value === "string")
+      : [];
+    const candidates = [
+      batchTransport(plan),
+      typeof plan.createdTransport === "string" ? plan.createdTransport : "",
+      ...summaryTransports,
+    ];
+    for (const raw of candidates) {
+      const code = normalizeSapTransportCode(raw);
+      if (code) result.add(code);
+    }
+  }
+  return result;
 }
 
 export function resolvePlanWorkspaceId(

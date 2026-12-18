@@ -102,6 +102,7 @@ export type SapAdeRpcErrorCode =
   | "rpc_error"
   | SapLandscapeErrorCode
   | "ATC_GATE_BLOCKED"
+  | "ATC_ACTION_REQUIRED"
   | "SAP_ATC_UNAVAILABLE"
   | "SAP_OPERATION_UNRESOLVED"
   | "SAP_AGENT_REVIEW_NOT_FOUND"
@@ -594,6 +595,7 @@ export interface SapTransportDetails {
   readonly bound?: boolean | undefined;
   readonly tasks?: readonly SapTransportTask[] | undefined;
   readonly currentUser?: string | undefined;
+  readonly postAtc?: SapPostAtcResult | undefined;
 }
 
 export interface SapPackageGroup {
@@ -1748,6 +1750,16 @@ export interface SapPublicationsHistoryResult {
   readonly entries: readonly SapPublicationHistoryEntry[];
 }
 
+export interface SapPublicationsPostAtcRerunRequest {
+  readonly workspaceId?: string | undefined;
+  readonly entryId: string;
+  readonly variant?: string | undefined;
+}
+
+export interface SapPublicationsPostAtcRerunResult {
+  readonly postAtc: SapPostAtcResult;
+}
+
 export interface SapPublicationsSummary {
   readonly publishedCount: number;
   readonly partialWriteCount?: number | undefined;
@@ -1860,6 +1872,7 @@ export interface SapPublicationHistoryEntry extends ProposalLifecycleFields {
   readonly errorCode?: string | undefined;
   readonly dismissedUnknown?: boolean | undefined;
   readonly steps: readonly SapPublicationHistoryStep[];
+  readonly postAtc?: SapPostAtcResult | undefined;
 }
 
 export type SapAbapUnitGateMode = "off" | "warn" | "block";
@@ -2256,6 +2269,48 @@ export interface SapAtcGateResult {
   readonly targets?: readonly SapAtcGateTarget[] | undefined;
 }
 
+export type SapPostAtcStatus =
+  | "pending"
+  | "running"
+  | "passed"
+  | "warning"
+  | "action_required"
+  | "error"
+  | "skipped";
+
+export interface SapPostAtcResult {
+  readonly status: SapPostAtcStatus;
+  readonly trigger?: string | undefined;
+  readonly threshold?: SapAtcGateThreshold | undefined;
+  readonly action?: SapAtcGateAction | undefined;
+  readonly summary: SapAtcSummary;
+  readonly violatingSummary: SapAtcSummary;
+  readonly violatingCount: number;
+  readonly variant: string;
+  readonly scope: SapAtcScope;
+  readonly targetLabel?: string | undefined;
+  readonly env: SapEnvironment;
+  readonly system?: string | undefined;
+  readonly client?: string | undefined;
+  readonly findings: readonly SapAtcFinding[];
+  readonly targets?: readonly SapAtcGateTarget[] | undefined;
+  readonly checkedAt?: string | undefined;
+  readonly updatedAt?: string | undefined;
+  readonly error?: string | undefined;
+  readonly errorCode?: string | undefined;
+  readonly commitOid?: string | undefined;
+  readonly publicationId?: string | undefined;
+}
+
+export interface SapPostAtcBlocker {
+  readonly prId: string;
+  readonly prNumber: number;
+  readonly title?: string | undefined;
+  readonly summary: SapAtcSummary;
+  readonly violatingSummary: SapAtcSummary;
+  readonly status: "action_required";
+}
+
 export type SapTransportStmsState = "ok" | "warning" | "error" | "pending";
 
 export interface SapTransportStmsStage {
@@ -2389,6 +2444,7 @@ export interface SapTransportsInspectResult {
     | undefined;
   readonly degraded?: boolean | undefined;
   readonly warnings?: readonly string[] | undefined;
+  readonly postAtc?: SapPostAtcResult | undefined;
 }
 
 export type SapNavigationResolveSource = "definition" | "ddic" | "none";
@@ -3272,6 +3328,10 @@ export interface SapRpcMethodMap {
     readonly input: SapPublicationsObjectDiffInput;
     readonly output: SapReviewDiffOpened;
   };
+  readonly "sap.publications.postAtcRerun": {
+    readonly input: SapPublicationsPostAtcRerunRequest;
+    readonly output: SapPublicationsPostAtcRerunResult;
+  };
   readonly "sap.transport.importHistory": {
     readonly input: SapTransportImportHistoryRequest;
     readonly output: SapTransportImportHistoryResult;
@@ -3472,6 +3532,7 @@ export const SAP_RPC_METHODS = [
   "sap.view.openSource",
   "sap.publications.history",
   "sap.publications.objectDiff",
+  "sap.publications.postAtcRerun",
   "sap.transport.importHistory",
   "sap.dumps.list",
   "sap.dumps.read",
@@ -3495,6 +3556,7 @@ export const SAP_RPC_METHODS = [
   "sap.pr.diff",
   "sap.pr.diffFileContents",
   "sap.pr.recheck",
+  "sap.pr.postAtcRerun",
   "sap.pr.update",
   "sap.pr.comment",
   "sap.pr.submitReview",
@@ -3882,6 +3944,10 @@ export interface SapRpcMethodMap {
     readonly input: SapPrRecheckParams;
     readonly output: SapPrRecheckResult;
   };
+  readonly "sap.pr.postAtcRerun": {
+    readonly input: SapPrPostAtcRerunParams;
+    readonly output: SapPrPostAtcRerunResult;
+  };
   readonly "sap.pr.update": {
     readonly input: SapPrUpdateParams;
     readonly output: SapPrUpdateResult;
@@ -4254,6 +4320,8 @@ export interface SapPullRequest {
   readonly lastReconcile?: SapPrReconcileReport | undefined;
   readonly reconcileReport?: SapPrReconcileReport | undefined;
   readonly stack?: SapPrStackInfo | undefined;
+  readonly blockedByPostAtc?: SapPostAtcBlocker | undefined;
+  readonly postAtc?: SapPostAtcResult | undefined;
   readonly author?: SapPrActor | undefined;
   readonly mergedBy?: SapPrActor | undefined;
   readonly additions?: number | undefined;
@@ -4439,6 +4507,18 @@ export interface SapPrRecheckResult {
   readonly jobId?: string | undefined;
   readonly job?: SapBackgroundJob | undefined;
   readonly checks?: readonly SapPrCheck[] | undefined;
+}
+
+export interface SapPrPostAtcRerunParams {
+  readonly prId?: string | undefined;
+  readonly prNumber?: number | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly variant?: string | undefined;
+}
+
+export interface SapPrPostAtcRerunResult {
+  readonly pr: SapPullRequest;
+  readonly pullRequest?: SapPullRequest | undefined;
 }
 
 export interface SapPrUpdateParams {
