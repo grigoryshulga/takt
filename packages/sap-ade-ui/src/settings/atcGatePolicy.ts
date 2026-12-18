@@ -201,12 +201,25 @@ export function atcGateCanonicalKey(
   return `${resolved.atcGateThreshold}\0${resolved.atcGateAction}\0${variant}`;
 }
 
+export const DEFAULT_ARCHITECTURE_RULES_FILE = "sap-architecture.json";
+
+export function architecturePathForProfile(path: string | undefined): string {
+  const normalized = path?.trim();
+  if (!normalized || normalized === DEFAULT_ARCHITECTURE_RULES_FILE) return "";
+  return normalized;
+}
+
 export function buildAtcProfileSyncPayload(
   profile: SettingsProfile,
   revision: number,
   workflow: SapWorkflowSettings,
+  architecturePathOverride?: string,
 ): SapSettingsSaveProfileRequest {
   const policy = resolveAtcGatePolicy(workflow);
+  const architecturePath =
+    architecturePathOverride === undefined
+      ? profile.architecturePath
+      : architecturePathForProfile(architecturePathOverride);
   return {
     revision,
     verify: false,
@@ -219,7 +232,7 @@ export function buildAtcProfileSyncPayload(
       ...(profile.defaultEnv ? { defaultEnv: profile.defaultEnv } : {}),
       ...(profile.allowedNamespaces ? { allowedNamespaces: profile.allowedNamespaces } : {}),
       git: profile.git ?? null,
-      ...(profile.architecturePath ? { architecturePath: profile.architecturePath } : {}),
+      ...(architecturePath !== undefined ? { architecturePath } : {}),
       atcGateMode: policy.atcGateMode,
       atcGateThreshold: policy.atcGateThreshold,
       atcGateAction: policy.atcGateAction,
@@ -234,6 +247,7 @@ export interface AtcProfileSyncTarget {
   readonly snapshot: SapSettingsSnapshot | null;
   readonly profile: SettingsProfile | null;
   readonly workflow: SapWorkflowSettings;
+  readonly architecturePath?: string | undefined;
 }
 
 export interface AtcProfileSyncController {
@@ -279,7 +293,12 @@ export function createAtcProfileSyncController(): AtcProfileSyncController {
             try {
               const tracked = revisions.get(item.envId) ?? 0;
               const revision = Math.max(tracked, item.snapshot.revision);
-              const payload = buildAtcProfileSyncPayload(item.profile, revision, item.workflow);
+              const payload = buildAtcProfileSyncPayload(
+                item.profile,
+                revision,
+                item.workflow,
+                item.architecturePath,
+              );
               const updated = await item.client.request("sap.settingsSaveProfile", payload);
               if (updated && typeof updated.revision === "number") {
                 revisions.set(item.envId, updated.revision);

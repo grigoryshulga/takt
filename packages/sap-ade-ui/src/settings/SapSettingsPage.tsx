@@ -49,6 +49,7 @@ import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { useSapClient } from "../shell/useSapClient";
 import { AdapterSettingsCard } from "./AdapterSettingsCard";
 import {
+  DEFAULT_ARCHITECTURE_RULES_FILE,
   buildAtcProfileSyncPayload,
   createAtcProfileSyncController,
   hasAtcGatePolicyFields,
@@ -61,6 +62,7 @@ import {
   type EnvironmentFieldErrors,
 } from "./EnvironmentEditorForm";
 import { LandscapeProfileCard } from "./LandscapeProfileCard";
+import { SapArchitectureRulesModal } from "./SapArchitectureRulesModal";
 import { ProfileEditorForm } from "./ProfileEditorForm";
 import { ProfileListCard } from "./ProfileListCard";
 import {
@@ -371,6 +373,8 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
   const [deleteTarget, setDeleteTarget] = useState<SettingsProfile | null>(null);
   const [leaveConfirm, setLeaveConfirm] = useState(false);
   const [importConfirm, setImportConfirm] = useState(false);
+  const [architectureRulesOpen, setArchitectureRulesOpen] = useState(false);
+  const [architectureRulesPath, setArchitectureRulesPath] = useState<string | undefined>(undefined);
   const testAbort = useRef<AbortController | null>(null);
   const catalogAbort = useRef<AbortController | null>(null);
   const branchAbort = useRef(new Map<string, AbortController>());
@@ -784,7 +788,10 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     );
   };
 
-  const syncTargetsProfileAtc = (nextWorkflow: SapWorkflowSettings) => {
+  const syncTargetsProfileAtc = (
+    nextWorkflow: SapWorkflowSettings,
+    architecturePathOverride?: string,
+  ) => {
     const targets: AtcProfileSyncTarget[] = targetEnvironmentsForWrite().map((env) => {
       const isActive = env.environmentId === activeConnection.environmentId;
       const envState = envStatesById[env.environmentId];
@@ -795,6 +802,9 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
         snapshot: targetSnapshot,
         profile: resolveSyncProfile(env.environmentId, targetSnapshot, envState?.selectedProfileId),
         workflow: nextWorkflow,
+        ...(architecturePathOverride !== undefined
+          ? { architecturePath: architecturePathOverride }
+          : {}),
       };
     });
     void profileSyncRef.current.enqueue(targets, handleSyncedProfileSnapshot);
@@ -813,6 +823,24 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     if (hasAtcGatePolicyFields(patch)) {
       syncTargetsProfileAtc(nextWorkflow);
     }
+  };
+
+  const handleArchitecturePathCommit = (path: string) => {
+    const architectureRulesPath = path.trim() || DEFAULT_ARCHITECTURE_RULES_FILE;
+    const nextWorkflow: SapWorkflowSettings = { ...effectiveWorkflow, architectureRulesPath };
+    persistPreferencesToTargets(nextWorkflow, effectiveUi);
+    if (selectedProfile) {
+      syncTargetsProfileAtc(nextWorkflow, architectureRulesPath);
+    }
+  };
+
+  const handleOpenArchitectureRules = (path: string) => {
+    if (!selectedProfile) {
+      setError("Выберите профиль SAP, чтобы открыть архитектурные правила.");
+      return;
+    }
+    setArchitectureRulesPath(path.trim() || DEFAULT_ARCHITECTURE_RULES_FILE);
+    setArchitectureRulesOpen(true);
   };
 
   const handleAtcVariantCommit = (variant: string) => {
@@ -1893,7 +1921,9 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
               mixedBusyField={mixedBusyField}
               mixedFields={mixedFields}
               onApplyMixedToAll={handleApplyMixedToAll}
+              onArchitecturePathCommit={handleArchitecturePathCommit}
               onAtcVariantCommit={handleAtcVariantCommit}
+              onOpenArchitectureRules={handleOpenArchitectureRules}
               onResetMixed={handleResetMixed}
               onSavePrWritingStyle={async (next) => {
                 if (!client) return;
@@ -2152,6 +2182,19 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
         title="Отменить несохранённые изменения?"
         tone="danger"
       />
+
+      {selectedProfile ? (
+        <SapArchitectureRulesModal
+          client={client}
+          onClose={() => setArchitectureRulesOpen(false)}
+          onSaved={(result) => {
+            setMessage(`Правила сохранены: ${result.path}`);
+          }}
+          open={architectureRulesOpen}
+          path={architectureRulesPath}
+          profileId={selectedProfile.id}
+        />
+      ) : null}
 
       <SapConfirmDialog
         busy={Boolean(pending)}

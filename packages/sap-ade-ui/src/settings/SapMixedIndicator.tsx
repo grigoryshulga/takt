@@ -47,7 +47,7 @@ export function SapMixedValuesPopoverContent({
 }) {
   return (
     <div
-      aria-label={`Различающиеся значения: ${mixed.title}`}
+      aria-label={`Различающиеся значения (Mixed): ${mixed.title}`}
       className="dropdown-glass absolute top-full left-0 z-[130] mt-1.5 w-76 max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border border-border/60 text-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] sm:w-84 dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]"
       data-sap-mixed-popover={mixed.fieldKey}
       data-slot="sap-mixed-popover"
@@ -182,7 +182,7 @@ export function SapMixedIndicator({
         aria-haspopup="dialog"
         aria-label={`${mixed.title}: значения различаются на окружениях (Mixed)`}
         className={cn(
-          "inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-sm border border-warning/32 bg-warning-surface px-1.5 font-medium text-3xs text-warning-foreground leading-none outline-none transition-colors hover:border-warning/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md p-1 text-warning outline-none transition-colors hover:text-warning-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed",
           busy && "opacity-64",
         )}
         data-sap-mixed-trigger={mixed.fieldKey}
@@ -191,8 +191,7 @@ export function SapMixedIndicator({
         onClick={() => setOpen((current) => !current)}
         type="button"
       >
-        <LayersIcon aria-hidden className="size-3 shrink-0" />
-        <span>Mixed</span>
+        <LayersIcon aria-hidden className="size-4 shrink-0" />
       </button>
 
       {open ? (

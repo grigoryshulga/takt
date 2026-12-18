@@ -456,6 +456,36 @@ export interface SapSettingsTestResult {
   readonly connected: boolean;
 }
 
+export interface SapSettingsArchitectureGetParams {
+  readonly profileId: string;
+  readonly path?: string | undefined;
+}
+
+export interface SapSettingsArchitectureGetResult {
+  readonly profileId: string;
+  readonly path: string;
+  readonly configuredPath?: string | undefined;
+  readonly exists: boolean;
+  readonly content: string;
+  readonly template: string;
+  readonly parseError?: string | undefined;
+  readonly digest?: string | undefined;
+  readonly summary?: unknown;
+}
+
+export interface SapSettingsArchitectureSaveParams {
+  readonly profileId: string;
+  readonly path?: string | undefined;
+  readonly content: string;
+}
+
+export interface SapSettingsArchitectureSaveResult {
+  readonly path: string;
+  readonly exists: true;
+  readonly content: string;
+  readonly digest: string;
+}
+
 export interface SapSettingsSaveProfileRequest {
   readonly revision: number;
   readonly profile: Readonly<Record<string, unknown>>;
@@ -2735,6 +2765,14 @@ export interface SapRpcMethodMap {
     readonly input: SapSettingsSaveProfileRequest;
     readonly output: SapSettingsSnapshot;
   };
+  readonly "sap.settingsArchitectureGet": {
+    readonly input: SapSettingsArchitectureGetParams;
+    readonly output: SapSettingsArchitectureGetResult;
+  };
+  readonly "sap.settingsArchitectureSave": {
+    readonly input: SapSettingsArchitectureSaveParams;
+    readonly output: SapSettingsArchitectureSaveResult;
+  };
   readonly "sap.settingsSaveEnvironment": {
     readonly input: SapSettingsSaveEnvironmentRequest;
     readonly output: SapSettingsSnapshot;
@@ -3318,6 +3356,8 @@ export const SAP_RPC_METHODS = [
   "sap.settingsBranches",
   "sap.settingsTest",
   "sap.settingsSaveProfile",
+  "sap.settingsArchitectureGet",
+  "sap.settingsArchitectureSave",
   "sap.settingsSaveEnvironment",
   "sap.settingsDeleteEnvironment",
   "sap.settingsDuplicateProfile",

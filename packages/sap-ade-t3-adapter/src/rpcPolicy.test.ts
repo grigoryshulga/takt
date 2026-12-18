@@ -17,15 +17,15 @@ import {
 } from "./rpcPolicy.ts";
 
 describe("SAP ADE RPC policy", () => {
-  it("covers exactly the 169 seam RPCs", () => {
-    expect(SAP_ADE_RPC_METHODS).toHaveLength(169);
-    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(169);
+  it("covers exactly the 171 seam RPCs", () => {
+    expect(SAP_ADE_RPC_METHODS).toHaveLength(171);
+    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(171);
   });
 
   it("splits the allowlist from the mutations with no overlap", () => {
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(72);
-    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(97);
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(169);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(73);
+    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(98);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(171);
     for (const method of SAP_ADE_READ_ONLY_RPC_METHODS) {
       expect(SAP_ADE_OPERATE_RPC_METHODS.has(method)).toBe(false);
       expect(isSapAdeRpcMethod(method)).toBe(true);
@@ -37,6 +37,8 @@ describe("SAP ADE RPC policy", () => {
     expect(createDynamicSapAdeRpcPolicy([]).classify("sap.diagnostics.collect")).toBe("read-only");
     expect(createDynamicSapAdeRpcPolicy([]).isStateful("sap.diagnostics.collect")).toBe(false);
     expect(classifySapAdeRpc("sap.settings")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.settingsArchitectureGet")).toBe("read-only");
+    expect(classifySapAdeRpc("sap.settingsArchitectureSave")).toBe("operate");
     expect(classifySapAdeRpc("sap.settingsCatalog")).toBe("operate");
     expect(classifySapAdeRpc("sap.settingsBranches")).toBe("read-only");
     expect(classifySapAdeRpc("sap.settingsTest")).toBe("operate");
