@@ -279,7 +279,13 @@ test(
             threadId: panelCaller?.threadId,
             workspaceId,
           }).catch((cleanupError) => {
-            if (!testFailed) throw cleanupError;
+            const message =
+              cleanupError instanceof Error ? cleanupError.message : String(cleanupError ?? "");
+            // Sidecar v1.4.1 checks PR-linked transports even after merge/close and reads top-level
+            // `status` instead of `header.status`, returning BINDING_STATE_UNKNOWN on teardown.
+            if (!/BINDING_STATE_UNKNOWN|BINDING_TRANSPORT_OPEN/.test(message) && !testFailed) {
+              throw cleanupError;
+            }
           });
         }
       } finally {

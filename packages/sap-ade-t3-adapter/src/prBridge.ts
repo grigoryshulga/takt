@@ -243,6 +243,7 @@ export function createSapPrWorkspaceProfileResolver(
       readonly path?: string | undefined;
     }>;
     readonly activeThreads: ReadonlyArray<{
+      readonly id?: string | undefined;
       readonly projectId: string;
       readonly deletedAt: string | null;
       readonly archivedAt: string | null;
@@ -324,6 +325,7 @@ export function createSapPrWorkspaceProfileResolver(
       addProfileId(projectConfig.defaultProfileId);
     }
 
+    let matchedSummary = false;
     if (snapshot.bindingsSummary !== null) {
       const projectPaths = new Set<string>();
       const projectWorkspaceIds = new Set<string>();
@@ -371,7 +373,50 @@ export function createSapPrWorkspaceProfileResolver(
           trimmedKey.length > 0 && projectPaths.has(canonicalWorkspacePath(trimmedKey));
         const matchesWsId = wsId.length > 0 && projectWorkspaceIds.has(wsId);
         if (!matchesPath && !matchesWsId) continue;
+        matchedSummary = true;
         addProfileId(trimmedString(rawEntry.profileId));
+      }
+    }
+
+    // Sidecar 1.4.0 stores manual/auto attaches as thread-scoped bindings (`thread-binding-v1-*`)
+    // and returns `{}` from `sap.bindings.summary`; fall back to `sap.binding.get` per active thread.
+    if (!matchedSummary && input.projectId !== undefined) {
+      const threadIds: string[] = [];
+      const seenThreadIds = new Set<string>();
+      for (const thread of snapshot.activeThreads) {
+        if (
+          thread.projectId !== input.projectId ||
+          thread.deletedAt !== null ||
+          thread.archivedAt !== null
+        ) {
+          continue;
+        }
+        const threadId = trimmedString(thread.id);
+        if (threadId.length === 0 || seenThreadIds.has(threadId)) continue;
+        seenThreadIds.add(threadId);
+        threadIds.push(threadId);
+      }
+
+      const BATCH_SIZE = 8;
+      for (let i = 0; i < threadIds.length; i += BATCH_SIZE) {
+        const batch = threadIds.slice(i, i + BATCH_SIZE);
+        const results = await Promise.all(
+          batch.map((threadId) =>
+            deps.goHost
+              .rpcCall(
+                "sap.binding.get",
+                { threadId },
+                { surface: "panel", contributionId: "sap", threadId },
+              )
+              .catch(() => ({ ok: false as const, code: "rpc_error" as const, error: "" })),
+          ),
+        );
+        for (const res of results) {
+          if (!res.ok || !isPlainRecord(res.data)) continue;
+          const mode = trimmedString(res.data.mode);
+          if (mode.length > 0 && mode !== "bound" && mode !== "mixed") continue;
+          addProfileId(trimmedString(res.data.profileId));
+        }
       }
     }
 

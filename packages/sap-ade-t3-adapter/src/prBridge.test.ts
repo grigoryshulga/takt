@@ -273,4 +273,116 @@ describe("SapPrBridge", () => {
     expect(settingsCalls).toHaveLength(1);
     expect(summaryCalls).toHaveLength(1);
   });
+
+  it("falls back to sap.binding.get per active thread when sap.bindings.summary is empty", async () => {
+    const rpcCall = vi.fn<SapAdeGoHostClient["rpcCall"]>(async (method, params) => {
+      if (method === "sap.settings") {
+        return {
+          ok: true,
+          data: {
+            revision: 1,
+            profiles: [
+              { id: "prof-thread", system: "dev-100", client: "100" },
+              { id: "prof-mixed", system: "dev-200", client: "200" },
+              { id: "prof-unbound", system: "dev-300", client: "300" },
+            ],
+          },
+        };
+      }
+      if (method === "sap.bindings.summary") {
+        return { ok: true, data: {} };
+      }
+      if (method === "sap.binding.get") {
+        const threadId = (params as { readonly threadId?: string }).threadId;
+        if (threadId === "t-bound") {
+          return {
+            ok: true,
+            data: { threadId, profileId: "prof-thread", mode: "bound" },
+          };
+        }
+        if (threadId === "t-mixed") {
+          return {
+            ok: true,
+            data: { threadId, profileId: "prof-mixed", mode: "mixed" },
+          };
+        }
+        if (threadId === "t-deleted-profile") {
+          return {
+            ok: true,
+            data: { threadId, profileId: "prof-missing", mode: "bound" },
+          };
+        }
+        if (threadId === "t-unbound") {
+          return {
+            ok: true,
+            data: { threadId, profileId: "prof-unbound", mode: "unbound" },
+          };
+        }
+        return { ok: false, code: "not_found", error: "missing" };
+      }
+      return { ok: true, data: {} };
+    });
+
+    const resolveProfiles = createSapPrWorkspaceProfileResolver({
+      goHost: { rpcCall },
+      projectSettings: { get: () => ({ defaultProfileId: null }) } as never,
+      workspace: {
+        listWorkspaces: async () => ({ workspaces: [], truncated: false }),
+      } as never,
+      host: {
+        listActiveThreads: () =>
+          Effect.succeed([
+            {
+              id: "t-bound",
+              projectId: "proj-1",
+              deletedAt: null,
+              archivedAt: null,
+              worktreePath: "/work/proj-1/wt-1",
+            },
+            {
+              id: "t-mixed",
+              projectId: "proj-1",
+              deletedAt: null,
+              archivedAt: null,
+              worktreePath: "/work/proj-1/wt-mixed",
+            },
+            {
+              id: "t-deleted-profile",
+              projectId: "proj-1",
+              deletedAt: null,
+              archivedAt: null,
+              worktreePath: "/work/proj-1/wt-2",
+            },
+            {
+              id: "t-unbound",
+              projectId: "proj-1",
+              deletedAt: null,
+              archivedAt: null,
+              worktreePath: "/work/proj-1/wt-3",
+            },
+            {
+              id: "t-other-project",
+              projectId: "proj-2",
+              deletedAt: null,
+              archivedAt: null,
+              worktreePath: "/work/proj-2/wt-1",
+            },
+          ]),
+      } as never,
+    });
+
+    const resolved = await resolveProfiles({
+      projectId: "proj-1",
+      workspaceRoot: "/work/proj-1",
+    });
+
+    expect(resolved).toEqual([{ profileId: "prof-thread" }, { profileId: "prof-mixed" }]);
+    const bindingCalls = rpcCall.mock.calls.filter(([method]) => method === "sap.binding.get");
+    expect(bindingCalls.map(([, params]) => (params as { threadId: string }).threadId)).toEqual([
+      "t-bound",
+      "t-mixed",
+      "t-deleted-profile",
+      "t-unbound",
+    ]);
+  });
 });

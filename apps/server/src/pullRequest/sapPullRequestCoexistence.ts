@@ -895,7 +895,7 @@ export const wrapPullRequestService = Effect.fnUntraced(function* (
           kind: SAP_PR_PROVIDER_KIND,
           searchesOnHost: false,
           actions: [],
-          projectCount: 0,
+          projectCount: 1,
           configured: true,
           detail: null,
         },
