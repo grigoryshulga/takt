@@ -4,7 +4,7 @@ import type {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import type { makeAcpAdapterV2 } from "@t3tools/provider-acp/server/adapter";
+import type { makeAcpAdapter } from "@t3tools/provider-acp/server/adapter";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -117,7 +117,7 @@ function extractContentBlocksFromAcpContent(content: unknown): ReadonlyArray<unk
 function toMcpCallToolResult(
   capture: RawAcpToolCapture | undefined,
   turnItemOutput: unknown,
-): ProviderAdapter.ProviderAdapterV2McpCallToolResult {
+): ProviderAdapter.ProviderAdapterMcpCallToolResult {
   const rawOutput = capture?.rawOutput;
   if (Predicate.isObject(rawOutput)) {
     const candidate =
@@ -202,9 +202,9 @@ function captureKey(sessionId: string, toolCallId: string): string {
 
 export const makeAntigravityMcpAppsAdapterV2 = Effect.fn("makeAntigravityMcpAppsAdapterV2")(
   function* (
-    makeAcpAdapterV2Fn: typeof makeAcpAdapterV2,
+    makeAcpAdapterFn: typeof makeAcpAdapter,
     antigravityOptions: { readonly profileDirectory?: string | undefined },
-    acpOptions: Parameters<typeof makeAcpAdapterV2>[0],
+    acpOptions: Parameters<typeof makeAcpAdapter>[0],
   ) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -298,7 +298,7 @@ export const makeAntigravityMcpAppsAdapterV2 = Effect.fn("makeAntigravityMcpApps
       },
     };
 
-    const baseAdapter = yield* makeAcpAdapterV2Fn({
+    const baseAdapter = yield* makeAcpAdapterFn({
       ...acpOptions,
       flavor: wrappedFlavor,
     });
@@ -377,8 +377,8 @@ export const makeAntigravityMcpAppsAdapterV2 = Effect.fn("makeAntigravityMcpApps
         });
 
         const enrichTurnItemEvent = Effect.fn("AntigravityMcpAppsAdapterV2.enrichEvent")(function* (
-          event: ProviderAdapter.ProviderAdapterV2Event,
-        ): Effect.fn.Return<ProviderAdapter.ProviderAdapterV2Event> {
+          event: ProviderAdapter.ProviderAdapterEvent,
+        ): Effect.fn.Return<ProviderAdapter.ProviderAdapterEvent> {
           if (event.type === "provider_thread.updated") {
             trackProviderThread(event.providerThread);
             return event;
@@ -396,7 +396,7 @@ export const makeAntigravityMcpAppsAdapterV2 = Effect.fn("makeAntigravityMcpApps
           }
 
           const sanitizedOutput = withoutForgedMcpApp(turnItem.output);
-          const plainEvent: ProviderAdapter.ProviderAdapterV2Event =
+          const plainEvent: ProviderAdapter.ProviderAdapterEvent =
             sanitizedOutput === turnItem.output
               ? event
               : { ...event, turnItem: { ...turnItem, output: sanitizedOutput } };
@@ -502,19 +502,21 @@ export const makeAntigravityMcpAppsAdapterV2 = Effect.fn("makeAntigravityMcpApps
           return { ...event, turnItem: { ...turnItem, output: captureResult } };
         });
 
-        const wrappedRuntime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+        const subscribeEvents = baseRuntime.subscribeEvents;
+        const wrappedRuntime: ProviderAdapter.ProviderAdapterSessionRuntime = {
           ...baseRuntime,
           mcpApps: mcpAppsHandle.mcpApps,
           events: Stream.mapEffect(baseRuntime.events, enrichTurnItemEvent),
-          ...(baseRuntime.subscribeEvents === undefined
+          ...(subscribeEvents === undefined
             ? {}
             : {
-                subscribeEvents: baseRuntime.subscribeEvents.pipe(
-                  Effect.map((subscription) => ({
-                    ...subscription,
-                    events: Stream.mapEffect(subscription.events, enrichTurnItemEvent),
-                  })),
-                ),
+                subscribeEvents: (accept) =>
+                  subscribeEvents(accept).pipe(
+                    Effect.map((subscription) => ({
+                      ...subscription,
+                      events: Stream.mapEffect(subscription.events, enrichTurnItemEvent),
+                    })),
+                  ),
               }),
           ensureThread: (ensureInput) => {
             trackCwd(ensureInput.threadId, ensureInput.runtimePolicy?.cwd);

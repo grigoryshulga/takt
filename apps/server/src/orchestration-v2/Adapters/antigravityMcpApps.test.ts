@@ -52,8 +52,8 @@ import { normalizeAntigravitySessionUpdate } from "../../provider/acp/Antigravit
 import * as Orchestrator from "../Orchestrator.ts";
 import * as ProviderSessionManager from "../ProviderSessionManager.ts";
 import * as ThreadManagementService from "../ThreadManagementService.ts";
-import { makeTurnInput } from "./AcpAdapterV2.testkit.ts";
-import { makeAntigravityAdapterV2 } from "./AntigravityAdapterV2.ts";
+import { makeTurnInput } from "./AcpAdapter.testkit.ts";
+import { makeAntigravityAdapter } from "./AntigravityAdapter.ts";
 
 const layerSession = Layer.mergeAll(
   IdAllocator.layer,
@@ -565,7 +565,7 @@ function makeHarnessAdapter(input: {
     type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
     let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
 
-    return yield* makeAntigravityAdapterV2({
+    return yield* makeAntigravityAdapter({
       instanceId: input.instanceId,
       selfInvocation: yield* resolveSelfInvocation(),
       ...(input.profileDirectory === undefined ? {} : { profileDirectory: input.profileDirectory }),
@@ -607,17 +607,17 @@ function makeHarnessAdapter(input: {
 }
 
 function runTurnAndCollectEvents(input: {
-  readonly session: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+  readonly session: ProviderAdapter.ProviderAdapterSessionRuntime;
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly threadId: ThreadId;
   readonly instanceId: ProviderInstanceId;
-  readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
   readonly ordinal: number;
   readonly text: string;
-  readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
+  readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
 }) {
   return Effect.gen(function* () {
-    const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+    const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
     const terminalReached = yield* Deferred.make<void>();
     const collector = yield* input.session.events.pipe(
       Stream.runForEach((event) =>
@@ -653,7 +653,7 @@ function runTurnAndCollectEvents(input: {
   });
 }
 
-describe("AntigravityAdapterV2 MCP Apps", () => {
+describe("AntigravityAdapter MCP Apps", () => {
   it.live(
     "captures MCP App snapshots, deduplicates repeated updates, and handles fallback paths",
     () =>
@@ -858,7 +858,7 @@ describe("AntigravityAdapterV2 MCP Apps", () => {
             }),
         });
 
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: process.cwd(),
@@ -890,7 +890,7 @@ describe("AntigravityAdapterV2 MCP Apps", () => {
             (
               event,
             ): event is Extract<
-              ProviderAdapter.ProviderAdapterV2Event,
+              ProviderAdapter.ProviderAdapterEvent,
               { type: "turn_item.updated" }
             > => event.type === "turn_item.updated",
           )
@@ -1000,7 +1000,7 @@ describe("AntigravityAdapterV2 MCP Apps", () => {
             (
               event,
             ): event is Extract<
-              ProviderAdapter.ProviderAdapterV2Event,
+              ProviderAdapter.ProviderAdapterEvent,
               { type: "turn_item.updated" }
             > => event.type === "turn_item.updated",
           )
@@ -1050,7 +1050,7 @@ describe("AntigravityAdapterV2 MCP Apps", () => {
           instanceId,
           onPrompt: () => Effect.void,
         });
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: process.cwd(),
@@ -1086,7 +1086,7 @@ describe("AntigravityAdapterV2 MCP Apps", () => {
           ],
         );
         const exportTool = tools.find((tool) => tool.name === "sap_table_export") as
-          | (ProviderAdapter.ProviderAdapterV2McpTool & { readonly description?: string })
+          | (ProviderAdapter.ProviderAdapterMcpTool & { readonly description?: string })
           | undefined;
         assert.equal(exportTool?.description, "Export table preview rows");
         assert.deepEqual(exportTool?.annotations, { readOnlyHint: true, title: "Export table" });
@@ -1223,7 +1223,7 @@ describe("AntigravityAdapterV2 MCP Apps", () => {
           profileDirectory: profileDir,
           onPrompt: () => Effect.void,
         });
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: worktreeDir,
@@ -1395,7 +1395,7 @@ describe("AntigravityAdapterV2 MCP Apps", () => {
             }),
         });
 
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: process.cwd(),
@@ -1427,7 +1427,7 @@ describe("AntigravityAdapterV2 MCP Apps", () => {
             (
               event,
             ): event is Extract<
-              ProviderAdapter.ProviderAdapterV2Event,
+              ProviderAdapter.ProviderAdapterEvent,
               { type: "turn_item.updated" }
             > => event.type === "turn_item.updated",
           )
@@ -1713,7 +1713,7 @@ describe("AntigravityAdapterV2 MCP Apps", () => {
           }),
       });
 
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: process.cwd(),

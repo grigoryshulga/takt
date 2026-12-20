@@ -9,11 +9,6 @@ import {
 } from "../../themePalette";
 import { ThemeLibrary } from "./ThemeSettings";
 
-vi.mock("../../hooks/useEnvironmentTheme", () => ({ useEnvironmentThemeDefinitions: () => [] }));
-vi.mock("./settingsSearch", () => ({
-  useSearchableSetting: () => () => ({}),
-}));
-
 describe("ThemeLibrary built-in themes", () => {
   it("lists Takt Classic and applies its light and dark palettes and syntax", async () => {
     const setTheme = vi.fn(() => true);

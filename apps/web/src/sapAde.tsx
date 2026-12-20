@@ -195,26 +195,41 @@ export type SapSurfaceAction = {
   readonly onClick: () => void;
 };
 
-export const declaredAuthHeaders = Effect.fn("sapAde.authHeaders")(function* (input: {
+type SapHeaderInput = {
   readonly prepared: NonNullable<ReturnType<typeof readPreparedConnection>>;
   readonly method: "GET" | "POST";
   readonly url: string;
   readonly rejectedAccessToken?: string | undefined;
-}) {
+};
+export const declaredAuthHeaders = Effect.fn("sapAde.authHeaders")(function* (
+  input: SapHeaderInput,
+) {
+  const remote = yield* Effect.serviceOption(
+    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+  );
+  return yield* resolveSapAuthHeaders(input, Option.getOrUndefined(remote));
+});
+
+export const resolveSapAuthHeaders = Effect.fn("sapAde.resolveAuthHeaders")(function* (
+  input: SapHeaderInput,
+  remote?: Pick<
+    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"],
+    "authorizeDirectDpopHttp" | "authorizeDpopHttp"
+  >,
+) {
   let authorization = input.prepared.httpAuthorization;
   if (authorization === null) return {};
   if (authorization._tag === "Bearer") {
     return { Authorization: `Bearer ${authorization.token}` };
   }
-  const remote = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-  if (Option.isSome(remote)) {
+  if (remote) {
     const direct = authorization.directConnection;
     const refreshed =
       direct !== undefined
-        ? yield* remote.value
+        ? yield* remote
             .authorizeDirectDpopHttp(direct, input.rejectedAccessToken)
             .pipe(Effect.option)
-        : yield* remote.value
+        : yield* remote
             .authorizeDpopHttp({
               expectedEnvironmentId: input.prepared.environmentId,
               ...(input.rejectedAccessToken === undefined

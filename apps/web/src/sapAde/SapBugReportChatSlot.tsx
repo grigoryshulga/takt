@@ -1,4 +1,3 @@
-/* oxlint-disable t3code/no-untranslated-copy -- SAP ADE uses fixed Russian domain copy outside T3Code's i18n catalog */
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   BugReportAutoBanner,
@@ -12,7 +11,7 @@ import {
   type SapConnectionConfig,
 } from "@sap-ade/ui";
 import { useNavigate } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 
 import { useSapActiveWorkspaceId, useSapAdeConnection } from "../sapAde";
 import { readThreadShell } from "../state/entities";
@@ -100,7 +99,7 @@ export function SapBugReportChatSlot({
   const [busyReportId, setBusyReportId] = useState<string | null>(null);
 
   const slice = useSapBugReportStore((state) => state.byEnvironmentId[environmentId]);
-  const reports = useMemo(() => {
+  const reports = (() => {
     if (!isLatestRunTerminalRow || !slice) return [];
     return selectBugReportsForThread(
       { byEnvironmentId: { [environmentId]: slice } },
@@ -108,12 +107,9 @@ export function SapBugReportChatSlot({
       threadRef?.threadId ?? null,
       activeWorkspaceId,
     );
-  }, [activeWorkspaceId, environmentId, isLatestRunTerminalRow, slice, threadRef?.threadId]);
+  })();
 
-  const client = useMemo(
-    () => clientOverride ?? buildBugReportClient(connection),
-    [clientOverride, connection],
-  );
+  const client = clientOverride ?? buildBugReportClient(connection);
 
   if (!isLatestRunTerminalRow || reports.length === 0) return null;
 

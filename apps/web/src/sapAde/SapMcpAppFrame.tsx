@@ -22,7 +22,7 @@ import {
 import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { msg, T, useGT, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { Minimize2Icon } from "lucide-react";
 import { useEffect, useRef, useState, type FocusEvent, type ToggleEvent } from "react";
 import { flushSync } from "react-dom";
@@ -35,7 +35,6 @@ import { isConfirmDialogActive, requestConfirmDialog } from "~/confirmDialog";
 import { isElectron } from "~/env";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { m } from "~/i18n/messages";
 import { observeResize } from "~/lib/observeResize";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
@@ -350,6 +349,7 @@ export function SapMcpAppFrame(props: SapMcpAppFrameProps) {
 }
 
 function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
+  const m = useMessages();
   const { app } = props;
   const meta = getSapMcpAppMetadata(app);
   const gt = useGT();

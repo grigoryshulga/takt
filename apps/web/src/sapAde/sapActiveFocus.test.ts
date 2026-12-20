@@ -1,5 +1,4 @@
 import { it as effectIt } from "@effect/vitest";
-import { RemoteEnvironmentAuthorization } from "@t3tools/client-runtime/authorization";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -7,7 +6,7 @@ import * as Layer from "effect/Layer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  declaredAuthHeaders,
+  resolveSapAuthHeaders,
   isSapAdeHealthResponse,
   readSapActiveThreadId,
   readSapActiveWorkspaceId,
@@ -85,32 +84,25 @@ describe("SAP ADE availability, auth refresh, and environment selection", () => 
           wsBaseUrl: "ws://127.0.0.1:3774",
         };
 
-        const layer = Layer.mergeAll(
-          Layer.succeed(RemoteEnvironmentAuthorization, {
-            authorizeBearer: () => Effect.die("unused"),
-            authorizeDpop: () => Effect.die("unused"),
-            authorizeDirectDpop: () => Effect.die("unused"),
-            authorizeDirectDpopHttp: (_connection, rejectedAccessToken) => {
-              directCalls.push(rejectedAccessToken);
-              return Effect.succeed({
-                _tag: "Dpop" as const,
-                accessToken: rejectedAccessToken ? "reissued-token" : "renewed-token",
-                expiresAtEpochMs: 1_700_003_600_000,
-                directConnection,
-              });
-            },
-            authorizeDpopHttp: () => Effect.die("unused"),
-            rememberCheckedDescriptor: () => Effect.void,
-            renewDpopBeforeExpiry: () => Effect.void,
-          }),
-          Layer.succeed(ManagedRelay.ManagedRelayDpopSigner, {
-            thumbprint: Effect.succeed("thumbprint-1"),
-            createProof: (input) => {
-              signerCalls.push(input);
-              return Effect.succeed(`proof-for-${input.accessToken ?? "none"}`);
-            },
-          }),
-        );
+        const remote: NonNullable<Parameters<typeof resolveSapAuthHeaders>[1]> = {
+          authorizeDirectDpopHttp: (_connection, rejectedAccessToken) => {
+            directCalls.push(rejectedAccessToken);
+            return Effect.succeed({
+              _tag: "Dpop" as const,
+              accessToken: rejectedAccessToken ? "reissued-token" : "renewed-token",
+              expiresAtEpochMs: 1_700_003_600_000,
+              directConnection,
+            });
+          },
+          authorizeDpopHttp: () => Effect.die("Expected a direct connection"),
+        };
+        const layer = Layer.succeed(ManagedRelay.ManagedRelayDpopSigner, {
+          thumbprint: Effect.succeed("thumbprint-1"),
+          createProof: (input) => {
+            signerCalls.push(input);
+            return Effect.succeed(`proof-for-${input.accessToken ?? "none"}`);
+          },
+        });
 
         const prepared = {
           environmentId: envId,
@@ -121,24 +113,30 @@ describe("SAP ADE availability, auth refresh, and environment selection", () => 
             expiresAtEpochMs: 1_700_000_000_000,
             directConnection,
           },
-        } as unknown as Parameters<typeof declaredAuthHeaders>[0]["prepared"];
+        } as unknown as Parameters<typeof resolveSapAuthHeaders>[0]["prepared"];
 
-        const first = yield* declaredAuthHeaders({
-          prepared,
-          method: "POST",
-          url: "http://127.0.0.1:3774/api/sap-ade/rpc/sap.settings",
-        }).pipe(Effect.provide(layer));
+        const first = yield* resolveSapAuthHeaders(
+          {
+            prepared,
+            method: "POST",
+            url: "http://127.0.0.1:3774/api/sap-ade/rpc/sap.settings",
+          },
+          remote,
+        ).pipe(Effect.provide(layer));
         expect(first).toEqual({
           Authorization: "DPoP renewed-token",
           DPoP: "proof-for-renewed-token",
         });
 
-        const retried = yield* declaredAuthHeaders({
-          prepared,
-          method: "POST",
-          url: "http://127.0.0.1:3774/api/sap-ade/rpc/sap.settings",
-          rejectedAccessToken: "renewed-token",
-        }).pipe(Effect.provide(layer));
+        const retried = yield* resolveSapAuthHeaders(
+          {
+            prepared,
+            method: "POST",
+            url: "http://127.0.0.1:3774/api/sap-ade/rpc/sap.settings",
+            rejectedAccessToken: "renewed-token",
+          },
+          remote,
+        ).pipe(Effect.provide(layer));
         expect(retried).toEqual({
           Authorization: "DPoP reissued-token",
           DPoP: "proof-for-reissued-token",

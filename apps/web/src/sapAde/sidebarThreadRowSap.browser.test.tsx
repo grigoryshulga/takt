@@ -177,7 +177,7 @@ describe("SidebarThreadRow SAP badge removal & native issueBadge + hover rows", 
                 dropVerb={null}
                 dragOverPinned={false}
                 sweepAction={null}
-                snoozeWakeLabelText={null}
+                snoozedUntil={null}
                 wokeAt={null}
                 isActive={false}
                 isRouteThread={false}

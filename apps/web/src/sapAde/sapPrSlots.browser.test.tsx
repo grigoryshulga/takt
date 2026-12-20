@@ -100,7 +100,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
 
 import { PullRequestDetailPanel } from "~/components/pullRequest/PullRequestDetailPanel";
 import { PullRequestRow } from "~/components/pullRequest/PullRequestRow";
-import type { EnvironmentPullRequestEntry } from "~/components/pullRequest/pullRequestList.logic";
+import type { EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import { renderSapThreadPrRow } from "./sapPrSlots";
 
 const environmentId = EnvironmentId.make("env-sap");
