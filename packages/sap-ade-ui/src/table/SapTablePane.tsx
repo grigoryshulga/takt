@@ -47,10 +47,15 @@ import { downloadTextFile } from "../core/ui/fileActions";
 import { useAsyncAction } from "../core/ui/useAsyncAction";
 import { useDelayedLoading } from "../core/ui/useDelayedLoading";
 import { SapNavigationHistoryControls } from "../navigation/SapNavigationHistoryControls";
-import { ColumnsPopover } from "./ColumnsPopover";
+import { ColumnsPopover, ColumnVisibilityPopover } from "./ColumnsPopover";
 import { TableDataGrid, type TableSort } from "./TableDataGrid";
 import { TableRowDrawer } from "./TableRowDrawer";
-import { TableStructureGrid } from "./TableStructureGrid";
+import {
+  DEFAULT_STRUCTURE_COLUMNS,
+  STRUCTURE_COLUMN_ITEMS,
+  TableStructureGrid,
+  type StructureColumnId,
+} from "./TableStructureGrid";
 
 type TableMode = "data" | "struct";
 
@@ -158,6 +163,8 @@ function TableSession({
   const setError = (next: string | null, scopeKeyOverride?: string | undefined) =>
     errorBanner.set(next ?? "", scopeKeyOverride);
   const [columnsOpen, setColumnsOpen] = useState(false);
+  const [structureColumns, setStructureColumns] =
+    useState<readonly StructureColumnId[]>(DEFAULT_STRUCTURE_COLUMNS);
   const noticeBanner = useScopedBanner(tableScopeKey);
   const notice = noticeBanner.value;
   const setNotice = noticeBanner.set;
@@ -307,6 +314,18 @@ function TableSession({
     if (checked && !fetched.has(normalized)) void runQuery({ columns: next });
   }
 
+  function toggleStructureColumn(id: string, checked: boolean) {
+    const colId = id as StructureColumnId;
+    if (colId === "fieldname") return;
+    setStructureColumns((prev) =>
+      checked
+        ? prev.includes(colId)
+          ? prev
+          : [...prev, colId]
+        : prev.filter((item) => item !== colId),
+    );
+  }
+
   function keysOnly() {
     if (controller.current) return;
     const keys = keyFieldNames(snapshot).slice(0, 8);
@@ -378,60 +397,169 @@ function TableSession({
       <div
         className={cn(
           SAP_SURFACE_SUBHEADER_CLASS,
-          "h-auto min-h-10 flex-wrap gap-x-1.5 gap-y-1.5 py-1.5 in-data-[preview-panel-mode=inline]:mb-0 in-data-[preview-panel-mode=inline]:h-auto in-data-[preview-panel-mode=inline]:min-h-10 in-data-[preview-panel-mode=inline]:border-b-border/60",
+          "h-auto min-h-10 flex-col items-stretch gap-0 p-0 in-data-[preview-panel-mode=inline]:mb-0 in-data-[preview-panel-mode=inline]:h-auto in-data-[preview-panel-mode=inline]:min-h-10 in-data-[preview-panel-mode=inline]:border-b-border/60",
         )}
         data-slot="sap-table-header"
         data-surface-subheader
       >
-        <div className="flex max-w-full min-w-0 shrink-0 items-center gap-1.5">
-          {showHistoryControls ? (
-            <>
-              <SapNavigationHistoryControls
-                backLabel={nav.backHistoryLabel}
-                canBack={Boolean(nav.canNavigateBack)}
-                canForward={Boolean(nav.canNavigateForward)}
-                forwardLabel={nav.forwardHistoryLabel}
-                onBack={() => nav.navigateHistoryBack?.()}
-                onForward={() => nav.navigateHistoryForward?.()}
-              />
-              <span aria-hidden className="h-4 w-px shrink-0 bg-border/70" />
-            </>
-          ) : null}
-          <SapObjectIcon type={structureOnly ? "STRU" : "TABL"} />
-          <span className="max-w-44 min-w-0 truncate font-semibold font-mono text-foreground text-xs">
-            {hideTitle
-              ? snapshot.description?.trim() ||
-                (snapshot.title && snapshot.title !== snapshot.tableName
-                  ? snapshot.title
-                  : snapshot.tableName)
-              : snapshot.title || snapshot.tableName}
-          </span>
-          {snapshot.kind && snapshot.kind !== "table" && snapshot.kind !== "structure" ? (
-            <SapBadge
-              className="hidden @min-[960px]/table-toolbar:inline-flex"
-              size="sm"
-              variant="outline"
+        <div className="flex min-h-9 min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2.5 py-1">
+          <div className="flex max-w-full min-w-0 flex-1 items-center gap-1.5">
+            {showHistoryControls ? (
+              <>
+                <SapNavigationHistoryControls
+                  backLabel={nav.backHistoryLabel}
+                  canBack={Boolean(nav.canNavigateBack)}
+                  canForward={Boolean(nav.canNavigateForward)}
+                  forwardLabel={nav.forwardHistoryLabel}
+                  onBack={() => nav.navigateHistoryBack?.()}
+                  onForward={() => nav.navigateHistoryForward?.()}
+                />
+                <span aria-hidden className="h-4 w-px shrink-0 bg-border/70" />
+              </>
+            ) : null}
+            <SapObjectIcon type={structureOnly ? "STRU" : "TABL"} />
+            <span className="max-w-52 min-w-0 truncate font-semibold font-mono text-foreground text-xs">
+              {hideTitle
+                ? snapshot.description?.trim() ||
+                  (snapshot.title && snapshot.title !== snapshot.tableName
+                    ? snapshot.title
+                    : snapshot.tableName)
+                : snapshot.title || snapshot.tableName}
+            </span>
+            {snapshot.kind && snapshot.kind !== "table" && snapshot.kind !== "structure" ? (
+              <SapBadge
+                className="hidden @min-[720px]/table-toolbar:inline-flex"
+                size="sm"
+                variant="outline"
+              >
+                {describeKind(snapshot.kind ?? snapshot.mode)}
+              </SapBadge>
+            ) : null}
+          </div>
+
+          <div className="ml-auto flex max-w-full min-w-0 flex-wrap items-center justify-end gap-1">
+            <SapEnvSwitcher
+              ariaLabel="Контур чтения таблицы SE16"
+              capability="se16Read"
+              disabled={pending}
+              environments={landscapeEnvs}
+              onChange={(nextEnv) => {
+                setTargetEnv(nextEnv);
+                setReadProfileId(null);
+                void runQuery({ targetEnv: nextEnv, profileId: null });
+              }}
+              value={targetEnv}
+            />
+            <SapReadProfileSwitcher
+              boundProfile={boundProfile}
+              disabled={pending}
+              onChange={(nextProfileId) => {
+                setReadProfileId(nextProfileId);
+                void runQuery({ profileId: nextProfileId });
+              }}
+              profiles={availableProfiles}
+              readProfileId={readProfileId}
+            />
+            <SapButton
+              actionStatus={exportCsvAction.status}
+              onClick={() => void exportCsvAction.run()}
+              pending={exportCsvAction.pending}
+              pendingLabel="CSV…"
+              size="xs"
+              successLabel="CSV"
+              variant="ghost"
             >
-              {describeKind(snapshot.kind ?? snapshot.mode)}
-            </SapBadge>
-          ) : null}
+              CSV
+            </SapButton>
+            <SapButton
+              actionStatus={exportJsonAction.status}
+              onClick={() => void exportJsonAction.run()}
+              pending={exportJsonAction.pending}
+              pendingLabel="JSON…"
+              size="xs"
+              successLabel="JSON"
+              variant="ghost"
+            >
+              JSON
+            </SapButton>
+            {effectiveMode === "struct" ? null : (
+              <SapIconButton
+                disabled={pending}
+                icon={RefreshCwIcon}
+                label="Обновить выборку"
+                onClick={() => void runQuery({ source: "refresh" })}
+                pending={pending && pendingSource === "refresh"}
+                size="icon-xs"
+              />
+            )}
+          </div>
         </div>
 
-        <SapTabs
-          ariaLabel="Режим таблицы SAP"
-          className="shrink-0"
-          items={tableModeItems}
-          onValueChange={(id) => {
-            setMode(id as TableMode);
-            setSelected(null);
-          }}
-          size="sm"
-          value={effectiveMode}
-        />
+        <div
+          className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-border/60 border-t px-2.5 py-1"
+          data-slot="sap-table-tabs-row"
+        >
+          <SapTabs
+            ariaLabel="Режим таблицы SAP"
+            className="shrink-0"
+            items={tableModeItems}
+            onValueChange={(id) => {
+              setMode(id as TableMode);
+              setSelected(null);
+            }}
+            size="sm"
+            value={effectiveMode}
+          />
+
+          <div className="ml-auto flex max-w-full min-w-0 flex-1 flex-wrap items-center justify-end gap-1.5">
+            {effectiveMode === "data" ? (
+              <>
+                <SapSearchInput
+                  aria-label="Фильтр строк"
+                  className="h-6 rounded-md text-xs"
+                  onChange={(event) => setFilter(event.currentTarget.value)}
+                  placeholder="Поиск по строкам…"
+                  size="compact"
+                  value={filter}
+                  wrapperClassName="min-w-28 flex-1 @min-[760px]/table-toolbar:max-w-52"
+                />
+                <ColumnsPopover
+                  columns={columns}
+                  fields={fields}
+                  onOpenChange={setColumnsOpen}
+                  onToggle={toggleColumn}
+                  open={columnsOpen}
+                />
+              </>
+            ) : (
+              <>
+                <SapSearchInput
+                  aria-label="Фильтр полей"
+                  className="h-6 rounded-md text-xs"
+                  onChange={(event) => setFilter(event.currentTarget.value)}
+                  placeholder="Поиск по полям…"
+                  size="compact"
+                  value={filter}
+                  wrapperClassName="min-w-28 flex-1 @min-[760px]/table-toolbar:max-w-56"
+                />
+                <ColumnVisibilityPopover
+                  items={STRUCTURE_COLUMN_ITEMS}
+                  onOpenChange={setColumnsOpen}
+                  onToggle={toggleStructureColumn}
+                  open={columnsOpen}
+                  title="Колонки таблицы"
+                  triggerAriaLabel={`Колонки (${structureColumns.length})`}
+                  triggerLabel="Колонки"
+                  visibleIds={structureColumns}
+                />
+              </>
+            )}
+          </div>
+        </div>
 
         {effectiveMode === "data" ? (
-          <>
-            <div className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md border border-input bg-background px-2 shadow-xs/5 focus-within:border-ring focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring dark:bg-input/32 @min-[600px]/table-toolbar:w-auto @min-[600px]/table-toolbar:min-w-28 @min-[600px]/table-toolbar:flex-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-border/50 border-t px-2.5 py-1">
+            <div className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md border border-input bg-background px-2 shadow-xs/5 focus-within:border-ring focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring dark:bg-input/32 @min-[520px]/table-toolbar:w-auto @min-[520px]/table-toolbar:min-w-28 @min-[520px]/table-toolbar:flex-1">
               <span
                 aria-hidden
                 className="sap-cap-trim shrink-0 font-medium font-mono text-3xs leading-none text-brand-accent select-none"
@@ -452,15 +580,6 @@ function TableSession({
                 value={where}
               />
             </div>
-            <SapSearchInput
-              aria-label="Фильтр строк"
-              className="h-7 rounded-md text-xs"
-              onChange={(event) => setFilter(event.currentTarget.value)}
-              placeholder="Фильтр строк…"
-              size="compact"
-              value={filter}
-              wrapperClassName="min-w-28 flex-1 @min-[920px]/table-toolbar:w-32 @min-[920px]/table-toolbar:flex-none @min-[1120px]/table-toolbar:w-40"
-            />
             <SapSelect
               ariaLabel="Лимит строк"
               className="w-24 shrink-0"
@@ -475,6 +594,17 @@ function TableSession({
               value={String(limit)}
             />
             <SapButton
+              className="hidden @min-[760px]/table-toolbar:inline-flex"
+              disabled={pending}
+              onClick={keysOnly}
+              pending={pending && pendingSource === "keys"}
+              pendingLabel="Ключи…"
+              size="xs"
+              variant="ghost"
+            >
+              Только ключи
+            </SapButton>
+            <SapButton
               className="shrink-0"
               disabled={pending}
               onClick={() => void runQuery({ source: "query" })}
@@ -485,97 +615,8 @@ function TableSession({
             >
               Выполнить
             </SapButton>
-          </>
-        ) : (
-          <SapSearchInput
-            aria-label="Фильтр полей"
-            className="h-7 rounded-md text-xs"
-            onChange={(event) => setFilter(event.currentTarget.value)}
-            placeholder="Фильтр полей…"
-            size="compact"
-            value={filter}
-            wrapperClassName="min-w-28 flex-1"
-          />
-        )}
-
-        <div className="ml-auto flex max-w-full min-w-0 flex-wrap items-center justify-end gap-1">
-          {effectiveMode === "struct" ? null : (
-            <>
-              <SapButton
-                className="hidden @min-[1040px]/table-toolbar:inline-flex"
-                disabled={pending}
-                onClick={keysOnly}
-                pending={pending && pendingSource === "keys"}
-                pendingLabel="Ключи…"
-                size="xs"
-                variant="ghost"
-              >
-                Только ключи
-              </SapButton>
-              <ColumnsPopover
-                columns={columns}
-                fields={fields}
-                onOpenChange={setColumnsOpen}
-                onToggle={toggleColumn}
-                open={columnsOpen}
-              />
-            </>
-          )}
-          <SapButton
-            actionStatus={exportCsvAction.status}
-            onClick={() => void exportCsvAction.run()}
-            pending={exportCsvAction.pending}
-            pendingLabel="CSV…"
-            size="xs"
-            successLabel="CSV"
-            variant="ghost"
-          >
-            CSV
-          </SapButton>
-          <SapButton
-            actionStatus={exportJsonAction.status}
-            onClick={() => void exportJsonAction.run()}
-            pending={exportJsonAction.pending}
-            pendingLabel="JSON…"
-            size="xs"
-            successLabel="JSON"
-            variant="ghost"
-          >
-            JSON
-          </SapButton>
-          {effectiveMode === "struct" ? null : (
-            <SapIconButton
-              disabled={pending}
-              icon={RefreshCwIcon}
-              label="Обновить выборку"
-              onClick={() => void runQuery({ source: "refresh" })}
-              pending={pending && pendingSource === "refresh"}
-              size="icon-xs"
-            />
-          )}
-          <SapEnvSwitcher
-            ariaLabel="Контур чтения таблицы SE16"
-            capability="se16Read"
-            disabled={pending}
-            environments={landscapeEnvs}
-            onChange={(nextEnv) => {
-              setTargetEnv(nextEnv);
-              setReadProfileId(null);
-              void runQuery({ targetEnv: nextEnv, profileId: null });
-            }}
-            value={targetEnv}
-          />
-          <SapReadProfileSwitcher
-            boundProfile={boundProfile}
-            disabled={pending}
-            onChange={(nextProfileId) => {
-              setReadProfileId(nextProfileId);
-              void runQuery({ profileId: nextProfileId });
-            }}
-            profiles={availableProfiles}
-            readProfileId={readProfileId}
-          />
-        </div>
+          </div>
+        ) : null}
       </div>
 
       {targetEnv !== "DEV" ? (
@@ -660,7 +701,11 @@ function TableSession({
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {effectiveMode === "struct" ? (
-          <TableStructureGrid filter={filter} snapshot={snapshot} />
+          <TableStructureGrid
+            filter={filter}
+            snapshot={snapshot}
+            visibleColumns={structureColumns}
+          />
         ) : (
           <TableDataGrid
             columns={columns}

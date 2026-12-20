@@ -7,6 +7,7 @@ import {
   sortRows,
   type TableSnapshot,
 } from "../core/models";
+import { ColumnResizeHandle, SapKeyGlyph, useResizableColumns } from "./ColumnsPopover";
 
 export interface TableSort {
   readonly column: string;
@@ -47,36 +48,49 @@ export function TableDataGrid({
   }, [precomputedRows, rawRows, columns, filter, sort]);
   const rows = computedRows;
   const keys = useMemo(() => new Set(keyFieldNames(snapshot)), [snapshot]);
+  const { widths, getWidth, startResize } = useResizableColumns({});
+  const minTableWidth = columns.reduce((sum, column) => sum + getWidth(column, 128), 0);
   const seen = new Map<string, number>();
 
   return (
     <div className="min-h-0 min-w-0 flex-1 overflow-auto scrollbar-gutter-both">
-      <table className="w-full caption-bottom border-collapse text-2xs">
+      <table
+        className="w-full table-fixed caption-bottom border-collapse text-2xs"
+        style={minTableWidth > 0 ? { minWidth: `${minTableWidth}px` } : undefined}
+      >
+        <colgroup>
+          {columns.map((column, index) => {
+            const isLast = index === columns.length - 1;
+            const explicitWidth = widths[column];
+            const width = isLast && explicitWidth === undefined ? undefined : getWidth(column, 128);
+            return <col key={column} style={width ? { width: `${width}px` } : undefined} />;
+          })}
+        </colgroup>
         <thead className="sticky top-0 z-10 border-border/60 border-b bg-muted/80 text-left font-medium text-3xs text-muted-foreground backdrop-blur-xs">
-          <tr>
+          <tr className="h-7">
             {columns.map((column) => {
               const isKey = keys.has(column);
               return (
                 <th
-                  className={`h-7 whitespace-nowrap px-2.5 align-middle font-medium font-mono ${
-                    isKey ? "text-brand-accent" : "text-muted-foreground"
+                  className={`relative h-7 whitespace-nowrap px-2.5 align-middle font-medium font-mono ${
+                    isKey ? "text-foreground" : "text-muted-foreground"
                   }`}
                   key={column}
                 >
                   <button
-                    className="inline-flex cursor-pointer items-center gap-1 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    className="inline-flex max-w-full cursor-pointer items-center gap-1 truncate outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     onClick={() => onSort(column)}
                     type="button"
                   >
-                    {column}
-                    {isKey ? (
-                      <span aria-label="Ключевое поле" className="text-brand-accent">
-                        *
-                      </span>
-                    ) : null}
-                    <ArrowUpDownIcon aria-hidden className="size-2.5 opacity-60" />
+                    {isKey ? <SapKeyGlyph className="size-3" /> : null}
+                    <span className="truncate">{column}</span>
+                    <ArrowUpDownIcon aria-hidden className="size-2.5 shrink-0 opacity-60" />
                     {sortIndicator(sort, column)}
                   </button>
+                  <ColumnResizeHandle
+                    columnLabel={column}
+                    onPointerDown={(event) => startResize(column, event, 64)}
+                  />
                 </th>
               );
             })}
@@ -90,10 +104,9 @@ export function TableDataGrid({
             const active = selected === row;
             return (
               <tr
-                className={[
-                  "cursor-pointer border-border/45 border-b font-mono transition-colors",
-                  active ? "bg-accent font-medium text-foreground" : "hover:bg-muted/45",
-                ].join(" ")}
+                className={`h-8 cursor-pointer border-border/45 border-b font-mono transition-colors ${
+                  active ? "bg-accent font-medium text-foreground" : "hover:bg-muted/45"
+                }`}
                 data-state={active ? "selected" : undefined}
                 key={`${fingerprint}:${occurrence}`}
                 onClick={() => onSelect(row)}
@@ -103,7 +116,7 @@ export function TableDataGrid({
                   const isKey = keys.has(column);
                   return (
                     <td
-                      className={`max-w-72 truncate px-2.5 py-1.5 align-middle tabular-nums ${
+                      className={`h-8 truncate whitespace-nowrap px-2.5 py-0 align-middle tabular-nums ${
                         isKey ? "font-medium" : ""
                       } ${!text ? "text-muted-foreground" : ""}`}
                       key={column}

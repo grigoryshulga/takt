@@ -348,36 +348,27 @@ export function ObjectDefinitionView(props: ObjectDefinitionViewProps) {
 
   if (props.localXml) {
     return (
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <div className={cn(SAP_SURFACE_SUBHEADER_CLASS, "gap-1.5")} data-surface-subheader>
-          <SapButton onClick={props.onClose} size="xs" variant="ghost">
-            <ArrowLeftIcon aria-hidden />
-            Назад
-          </SapButton>
-        </div>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-2.5">
-          <LocalDdicCard
-            className="min-h-0 flex-1"
-            env={props.localXml.env}
-            filePath={props.localXml.filePath}
-            nav={props.nav}
-            onNavigateObject={props.onNavigateObject}
-            onOpenSe16={
-              props.onOpenTable ??
-              (props.nav?.openTable
-                ? (tableName) =>
-                    props.nav?.openTable({
-                      tableName,
-                      ...(props.profileId ? { profileId: props.profileId } : {}),
-                    })
-                : undefined)
-            }
-            packageName={props.localXml.packageName}
-            relatedFiles={props.localXml.relatedFiles}
-            xml={props.localXml.content}
-          />
-        </div>
-      </div>
+      <LocalDdicCard
+        className="min-h-0 flex-1 rounded-none border-0"
+        env={props.localXml.env}
+        filePath={props.localXml.filePath}
+        nav={props.nav}
+        onClose={props.onClose}
+        onNavigateObject={props.onNavigateObject}
+        onOpenSe16={
+          props.onOpenTable ??
+          (props.nav?.openTable
+            ? (tableName) =>
+                props.nav?.openTable({
+                  tableName,
+                  ...(props.profileId ? { profileId: props.profileId } : {}),
+                })
+            : undefined)
+        }
+        packageName={props.localXml.packageName}
+        relatedFiles={props.localXml.relatedFiles}
+        xml={props.localXml.content}
+      />
     );
   }
 

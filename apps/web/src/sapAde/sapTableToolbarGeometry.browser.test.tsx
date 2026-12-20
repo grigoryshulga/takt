@@ -302,11 +302,7 @@ function assertToolbarGeometry(
         bounds,
       ),
       assertControlInsideToolbar(queryControlByText(toolbar!, "Выполнить"), "Выполнить", bounds),
-      assertControlInsideToolbar(
-        queryControlByText(toolbar!, `Столбцы (${sampleColumns.length})`),
-        "Столбцы",
-        bounds,
-      ),
+      assertControlInsideToolbar(queryControlByText(toolbar!, "Колонки"), "Колонки", bounds),
       assertControlInsideToolbar(
         toolbar!.querySelector<HTMLElement>('[aria-label="Обновить выборку"]'),
         "Обновить выборку",
@@ -320,10 +316,26 @@ function assertToolbarGeometry(
         "Фильтр полей",
         bounds,
       ),
+      assertControlInsideToolbar(queryControlByText(toolbar!, "Колонки"), "Колонки", bounds),
     );
   }
 
   assertControlsNonOverlapping(checked);
+
+  const rows = Array.from(container.querySelectorAll<HTMLElement>("tbody tr"));
+  if (rows.length > 1) {
+    const firstHeight = rows[0]!.getBoundingClientRect().height;
+    for (const row of rows.slice(1)) {
+      expect(row.getBoundingClientRect().height).toBeCloseTo(firstHeight, 0.5);
+    }
+  }
+  expect(container.querySelector('[data-slot="sap-key-glyph"]')).not.toBeNull();
+  expect(container.querySelector('[data-slot="column-resize-handle"]')).not.toBeNull();
+
+  const headers = Array.from(container.querySelectorAll<HTMLElement>("thead th"));
+  expect(headers.length).toBeGreaterThan(0);
+  const lastHeader = headers[headers.length - 1]!;
+  expect(lastHeader.getBoundingClientRect().width).toBeGreaterThanOrEqual(100);
 }
 
 function renderTablePane(options: {
@@ -416,5 +428,23 @@ describe("SapTablePane toolbar Chromium geometry", () => {
     const structTab = queryControlByText(screen.container, "Структура");
     await userEvent.click(structTab);
     assertToolbarGeometry(screen.container, 420, "struct");
+
+    const columnsTrigger = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="columns-popover-trigger"]',
+    );
+    expect(columnsTrigger).not.toBeNull();
+    await userEvent.click(columnsTrigger!);
+    const lockedInput = document.querySelector<HTMLInputElement>(
+      '[data-column-option="fieldname"] input[type="checkbox"]',
+    );
+    expect(lockedInput).not.toBeNull();
+    expect(lockedInput!.checked).toBe(true);
+    expect(lockedInput!.disabled).toBe(true);
+    const domainOption = document.querySelector<HTMLElement>('[data-column-option="domname"]');
+    expect(domainOption).not.toBeNull();
+    await userEvent.click(domainOption!);
+    expect(screen.container.querySelector("thead")?.textContent).not.toContain("Домен");
+    await userEvent.keyboard("{Escape}");
+    expect(document.querySelector('[data-slot="columns-popover-menu"]')).toBeNull();
   });
 });
