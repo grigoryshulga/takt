@@ -3,6 +3,7 @@ import {
   BugReportAutoBanner,
   BugReportCard,
   createSapApiClient,
+  isBugReportTransportConfigured,
   selectBugReportsForThread,
   useSapBugReportStore,
   type BugReportRecord,
@@ -25,6 +26,8 @@ export interface SapBugReportChatSlotContentProps {
   readonly reports: readonly BugReportRecord[];
   readonly gitlabHost?: string | undefined;
   readonly gitlabProject?: string | undefined;
+  readonly transportConfigured?: boolean | undefined;
+  readonly transportHint?: string | undefined;
   readonly busyReportId?: string | null | undefined;
   readonly onConfirm?: ((reportId: string) => void | Promise<void>) | undefined;
   readonly onReject?: ((reportId: string) => void | Promise<void>) | undefined;
@@ -35,6 +38,8 @@ export function SapBugReportChatSlotContent({
   reports,
   gitlabHost,
   gitlabProject,
+  transportConfigured,
+  transportHint,
   busyReportId = null,
   onConfirm,
   onReject,
@@ -65,8 +70,11 @@ export function SapBugReportChatSlotContent({
             gitlabProject={gitlabProject}
             key={record.reportId}
             onConfirm={onConfirm}
+            onOpenSettings={onOpenSettings}
             onReject={onReject}
             record={record}
+            transportConfigured={transportConfigured}
+            transportHint={transportHint}
           />
         );
       })}
@@ -121,6 +129,7 @@ export function SapBugReportChatSlot({
       readonly issueUrl?: string | undefined;
       readonly reason?: string | undefined;
       readonly error?: string | undefined;
+      readonly updatedAt?: string | undefined;
       readonly agentSignal?: string | undefined;
     },
   ) => {
@@ -133,6 +142,7 @@ export function SapBugReportChatSlot({
       ...(extra.issueUrl ? { issueUrl: extra.issueUrl } : {}),
       ...(extra.reason ? { reason: extra.reason } : {}),
       ...(extra.error ? { error: extra.error } : {}),
+      ...(extra.updatedAt ? { updatedAt: extra.updatedAt } : {}),
       agentSignal: extra.agentSignal,
       explicit: true,
     };
@@ -157,6 +167,7 @@ export function SapBugReportChatSlot({
         issueIid: result.issueIid,
         issueUrl: result.issueUrl,
         error: result.error,
+        updatedAt: result.record?.updatedAt,
         agentSignal: result.agentSignal,
       });
     } catch (error) {
@@ -184,6 +195,7 @@ export function SapBugReportChatSlot({
       useSapBugReportStore.getState().dismissReport(environmentId, reportId);
       dispatchDecisionToAgent(reportId, result.status, {
         reason: result.reason,
+        updatedAt: result.record?.updatedAt,
         agentSignal: result.agentSignal,
       });
     } catch (error) {
@@ -204,17 +216,26 @@ export function SapBugReportChatSlot({
     void navigate({ to: "/settings/sap/reporting" });
   };
 
+  const effectiveGitlabHost = slice?.config.gitlabHost?.trim() || slice?.effectiveGitlabHost;
+  const effectiveGitlabProject =
+    slice?.config.gitlabProject?.trim() || slice?.effectiveGitlabProject;
+  const transportConfigured = slice
+    ? isBugReportTransportConfigured(slice.config, slice.transportConfigured)
+    : undefined;
+
   return (
     <SapBugReportChatSlotContent
       busyReportId={busyReportId}
       environmentId={environmentId}
-      gitlabHost={slice?.config.gitlabHost}
-      gitlabProject={slice?.config.gitlabProject}
+      gitlabHost={effectiveGitlabHost}
+      gitlabProject={effectiveGitlabProject}
       onConfirm={handleConfirm}
       onOpenSettings={handleOpenSettings}
       onReject={handleReject}
       reports={reports}
       threadRef={threadRef}
+      transportConfigured={transportConfigured}
+      transportHint={slice?.transportHint}
     />
   );
 }

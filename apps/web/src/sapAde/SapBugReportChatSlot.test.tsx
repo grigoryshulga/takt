@@ -1,10 +1,11 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { BugReportRecord } from "@sap-ade/ui";
+import type { BugReportRecord, SapAgentActionEvent } from "@sap-ade/ui";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { SapBugReportChatSlotContent } from "./SapBugReportChatSlot";
+import { dispatchSapActionToAgent, resetSapAgentDeduplicator } from "./sapChatBridge";
 
 function makeRecord(overrides: Partial<BugReportRecord> = {}): BugReportRecord {
   return {
@@ -75,5 +76,73 @@ describe("SapBugReportChatSlotContent", () => {
     expect(html).toContain("Отчёт об ошибке отправлен автоматически");
     expect(html).toContain("takt #74");
     expect(html).not.toMatch(/border-l-[234]/);
+  });
+
+  it("renders inline unconfigured transport warning and Open Settings before confirmation", () => {
+    const html = renderToStaticMarkup(
+      <SapBugReportChatSlotContent
+        environmentId={envId}
+        onConfirm={() => {}}
+        onOpenSettings={() => {}}
+        onReject={() => {}}
+        reports={[
+          makeRecord({ reportId: "rep-unconf", status: "pending_consent", mode: "consent" }),
+        ]}
+        threadRef={threadRef}
+        transportConfigured={false}
+      />,
+    );
+
+    expect(html).toContain('data-slot="bug-report-transport-warning"');
+    expect(html).toContain("Открыть настройки");
+    expect(html).toContain("Настройки → SAP ADE → Отчётность об ошибках");
+    expect(html).toMatch(/disabled=""[^>]*>Отправить</);
+    expect(html).not.toMatch(/border-l-[234]/);
+  });
+
+  it("deduplicates bug_report_decision signals while delivering retries with a new updatedAt", async () => {
+    resetSapAgentDeduplicator();
+    const sendTurn = vi.fn(async () => ({ _tag: "Success" as const }));
+    const threadShell = {
+      runtimeMode: "approval-required" as const,
+      interactionMode: "default" as const,
+      status: "idle" as const,
+    };
+
+    const failAttempt1: SapAgentActionEvent = {
+      kind: "bug_report_decision",
+      reportId: "rep-dedup-1",
+      status: "failed",
+      error: "glab not configured",
+      updatedAt: "2026-12-20T10:00:00.000Z",
+      agentSignal: "Не удалось отправить отчёт (попытка 1).",
+      explicit: true,
+    };
+    const r1 = await dispatchSapActionToAgent(threadRef, failAttempt1, {
+      threadShell,
+      sendTurn,
+      allowComposerFallback: false,
+    });
+    const r2 = await dispatchSapActionToAgent(threadRef, failAttempt1, {
+      threadShell,
+      sendTurn,
+      allowComposerFallback: false,
+    });
+    expect(r1.status).toBe("sent");
+    expect(r2.status).toBe("deduplicated");
+    expect(sendTurn).toHaveBeenCalledTimes(1);
+
+    const failAttempt2: SapAgentActionEvent = {
+      ...failAttempt1,
+      updatedAt: "2026-12-20T10:00:05.000Z",
+      agentSignal: "Не удалось отправить отчёт (попытка 2).",
+    };
+    const r3 = await dispatchSapActionToAgent(threadRef, failAttempt2, {
+      threadShell,
+      sendTurn,
+      allowComposerFallback: false,
+    });
+    expect(r3.status).toBe("sent");
+    expect(sendTurn).toHaveBeenCalledTimes(2);
   });
 });

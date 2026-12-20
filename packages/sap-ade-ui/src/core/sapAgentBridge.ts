@@ -246,6 +246,7 @@ export type SapAgentActionEvent =
       readonly issueUrl?: string | undefined;
       readonly reason?: string | undefined;
       readonly error?: string | undefined;
+      readonly updatedAt?: string | undefined;
       readonly agentSignal: string;
     })
   | (SapAgentActionBase & {
@@ -772,7 +773,9 @@ export function deriveSapAgentActionEventKey(
     case "atc_fix":
       return `atc_fix:${objectTypeCode(event.objectType)}:${event.objectName.trim().toUpperCase()}:${suffix}`;
     case "bug_report_decision":
-      return `bug_report_decision:${event.reportId}:${event.status}:${event.issueIid ?? ""}`;
+      return event.updatedAt?.trim()
+        ? `bug_report_decision:${event.reportId}:${event.status}:${event.issueIid ?? ""}:${event.updatedAt.trim()}`
+        : `bug_report_decision:${event.reportId}:${event.status}:${event.issueIid ?? ""}`;
     case "sap_pr_review_submitted":
       return `sap_pr_review_submitted:${event.prId}:${event.reviewId ?? event.verdict}:${suffix}`;
     case "sap_pr_state_changed":
@@ -805,7 +808,9 @@ export function createSapAgentEventDeduplicator(options?: {
   const inFlight = new Set<string>();
 
   const resolveWindowMs = (key: string): number =>
-    key.includes("worktree_collision_ownership:") ? collisionWindowMs : defaultWindowMs;
+    key.includes("worktree_collision_ownership:") || key.includes("bug_report_decision:")
+      ? collisionWindowMs
+      : defaultWindowMs;
 
   const prune = (ts: number) => {
     for (const [key, expiresAt] of recentExpiresAt.entries()) {

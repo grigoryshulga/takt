@@ -2,7 +2,10 @@ import { describe, expect, it } from "vite-plus/test";
 import type { BugReportRecord } from "./models";
 import {
   createSapBugReportStore,
+  isBugReportTransportConfigured,
+  openBugReportSettings,
   parseSapBugReportEvent,
+  registerBugReportSettingsOpener,
   selectActionableBugReports,
   selectBugReportsForThread,
 } from "./sapBugReportStore";
@@ -137,7 +140,130 @@ describe("sapBugReportStore", () => {
         os: "Linux x86_64",
         environment: "QAS",
       },
+      transportConfigured: false,
+      transportKind: "glab",
+      transportErrorCode: "not_configured",
+      transportHint: "Configure GitLab host and project",
+      effectiveGitlabHost: "gitlab.example.com",
+      effectiveGitlabProject: "team/takt",
     });
     expect(parsedQas?.metadata.environment).toBe("TEST");
+    expect(parsedQas?.transportConfigured).toBe(false);
+    expect(parsedQas?.transportKind).toBe("glab");
+    expect(parsedQas?.transportErrorCode).toBe("not_configured");
+    expect(parsedQas?.transportHint).toBe("Configure GitLab host and project");
+    expect(parsedQas?.effectiveGitlabHost).toBe("gitlab.example.com");
+    expect(parsedQas?.effectiveGitlabProject).toBe("team/takt");
+  });
+
+  it("computes transportConfigured from config for legacy sidecars and updates on setConfig", () => {
+    expect(isBugReportTransportConfigured({ mode: "consent" })).toBe(false);
+    expect(
+      isBugReportTransportConfigured({
+        mode: "consent",
+        gitlabHost: "gitlab.example.com",
+        gitlabProject: "team/takt",
+      }),
+    ).toBe(true);
+    expect(
+      isBugReportTransportConfigured({
+        mode: "consent",
+        endpointUrl: "https://example.com/bugs",
+      }),
+    ).toBe(true);
+    expect(
+      isBugReportTransportConfigured(
+        { mode: "consent", gitlabHost: "gitlab.example.com", gitlabProject: "team/takt" },
+        false,
+      ),
+    ).toBe(false);
+
+    const store = createSapBugReportStore();
+    store.getState().hydrate("env-t", {
+      reports: [],
+      pendingCount: 0,
+      config: { mode: "consent" },
+      transportErrorCode: "not_configured",
+      transportHint: "Укажите хост и проект",
+      effectiveGitlabHost: "gitlab.example.com",
+      effectiveGitlabProject: "team/takt",
+    });
+    expect(store.getState().byEnvironmentId["env-t"]?.transportConfigured).toBe(false);
+    expect(store.getState().byEnvironmentId["env-t"]?.effectiveGitlabHost).toBe(
+      "gitlab.example.com",
+    );
+
+    store.getState().setConfig("env-t", {
+      mode: "consent",
+      gitlabHost: "gitlab.example.com",
+      gitlabProject: "team/takt",
+    });
+    const after = store.getState().byEnvironmentId["env-t"];
+    expect(after?.transportConfigured).toBe(true);
+    expect(after?.transportErrorCode).toBeUndefined();
+    expect(after?.transportHint).toBeUndefined();
+    expect(after?.effectiveGitlabHost).toBe("gitlab.example.com");
+    expect(after?.effectiveGitlabProject).toBe("team/takt");
+
+    // Clearing host/project in setConfig removes stale effective values immediately
+    store.getState().setConfig("env-t", { mode: "consent" });
+    const cleared = store.getState().byEnvironmentId["env-t"];
+    expect(cleared?.transportConfigured).toBe(false);
+    expect(cleared?.effectiveGitlabHost).toBeUndefined();
+    expect(cleared?.effectiveGitlabProject).toBeUndefined();
+
+    // Re-hydrate without optional transport fields clears previously cached values
+    store.getState().hydrate("env-t", {
+      reports: [],
+      pendingCount: 0,
+      config: { mode: "consent" },
+      transportKind: "glab",
+      transportErrorCode: "not_configured",
+      transportHint: "missing",
+      effectiveGitlabHost: "old.example.com",
+      effectiveGitlabProject: "old/proj",
+    });
+    store.getState().hydrate("env-t", {
+      reports: [],
+      pendingCount: 0,
+      config: { mode: "consent" },
+    });
+    const rehydrated = store.getState().byEnvironmentId["env-t"];
+    expect(rehydrated?.transportKind).toBeUndefined();
+    expect(rehydrated?.transportErrorCode).toBeUndefined();
+    expect(rehydrated?.transportHint).toBeUndefined();
+    expect(rehydrated?.effectiveGitlabHost).toBeUndefined();
+    expect(rehydrated?.effectiveGitlabProject).toBeUndefined();
+
+    // upsertFromEvent with transportConfigured: true clears stale error/hint
+    store.getState().hydrate("env-t", {
+      reports: [],
+      pendingCount: 0,
+      config: { mode: "consent" },
+      transportErrorCode: "not_configured",
+      transportHint: "missing",
+    });
+    store.getState().upsertFromEvent("env-t", {
+      reportId: "rep-ok",
+      status: "pending_consent",
+      mode: "consent",
+      metadata: { taktVersion: "1.4.0", sidecarVersion: "1.4.0", os: "Linux" },
+      transportConfigured: true,
+    });
+    const afterEvent = store.getState().byEnvironmentId["env-t"];
+    expect(afterEvent?.transportConfigured).toBe(true);
+    expect(afterEvent?.transportErrorCode).toBeUndefined();
+    expect(afterEvent?.transportHint).toBeUndefined();
+  });
+
+  it("registers and clears bug report settings opener cleanly", () => {
+    let called = 0;
+    const unregister = registerBugReportSettingsOpener(() => {
+      called += 1;
+    });
+    expect(openBugReportSettings()).toBe(true);
+    expect(called).toBe(1);
+    unregister();
+    expect(openBugReportSettings()).toBe(false);
   });
 });

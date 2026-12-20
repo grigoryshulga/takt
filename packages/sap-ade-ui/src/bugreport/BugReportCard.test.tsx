@@ -4,7 +4,9 @@ import type { BugReportRecord } from "../core/models";
 import { BugReportAutoBanner } from "./BugReportAutoBanner";
 import { BugReportCard } from "./BugReportCard";
 import {
+  describeBugReportFailure,
   formatBugReportIssueLabel,
+  formatBugReportRedactionsSummary,
   sanitizeBugReportEnvironment,
   validateSafeIssueUrl,
 } from "./bugReportModel";
@@ -169,9 +171,103 @@ describe("BugReportCard & BugReportAutoBanner", () => {
 
   it("sanitizes environments strictly to DEV / TEST / PRD without mandants or QAS", () => {
     expect(sanitizeBugReportEnvironment("DEV/100")).toBe("DEV");
+    expect(sanitizeBugReportEnvironment("QAS")).toBe("TEST");
     expect(sanitizeBugReportEnvironment("QAS/800")).toBe("TEST");
+    expect(sanitizeBugReportEnvironment("QA")).toBe("TEST");
     expect(sanitizeBugReportEnvironment("PROD")).toBe("PRD");
     expect(sanitizeBugReportEnvironment("100")).toBeNull();
     expect(formatBugReportIssueLabel(74, "team/takt", null)).toBe("takt #74");
+  });
+
+  it("renders State A unconfigured warning with uniform 1px border, Open Settings action, and disabled submit", () => {
+    const html = renderToStaticMarkup(
+      <BugReportCard
+        onConfirm={() => {}}
+        onOpenSettings={() => {}}
+        onReject={() => {}}
+        record={sampleRecord()}
+        transportConfigured={false}
+        transportHint="Please configure Settings → Bug Reporting"
+      />,
+    );
+
+    expect(html).toContain('data-slot="bug-report-transport-warning"');
+    expect(html).toContain("flex flex-col items-start gap-2");
+    expect(html).toContain("border-warning/35");
+    expect(html).toContain("bg-warning-surface");
+    expect(html).toContain("Настройки → SAP ADE → Отчётность об ошибках");
+    expect(html).not.toContain("Settings → Bug Reporting");
+    expect(html).toContain("sm:h-6 sm:text-xs");
+    expect(html).toContain("Открыть настройки");
+    expect(html).toMatch(/disabled=""[^>]*>Отправить</);
+    expect(html).not.toMatch(/border-l-[234]/);
+  });
+
+  it("renders State C Open Settings only for settings/access error codes and normalizes legacy not_configured hint", () => {
+    const notConfiguredHtml = renderToStaticMarkup(
+      <BugReportCard
+        onConfirm={() => {}}
+        onOpenSettings={() => {}}
+        onReject={() => {}}
+        record={sampleRecord({
+          status: "failed",
+          errorCode: "not_configured",
+          hint: "Configure target in Settings → Bug Reporting",
+        })}
+      />,
+    );
+
+    expect(notConfiguredHtml).toContain("Настройки → SAP ADE → Отчётность об ошибках");
+    expect(notConfiguredHtml).not.toContain("Settings → Bug Reporting");
+    expect(notConfiguredHtml).toContain("Открыть настройки");
+    expect(notConfiguredHtml).toContain("Отклонить");
+    expect(notConfiguredHtml).toContain("Повторить");
+    expect(notConfiguredHtml).not.toMatch(/border-l-[234]/);
+
+    expect(
+      describeBugReportFailure({
+        errorCode: "not_configured",
+        hint: "Open Settings -> Bug Reporting",
+      }).prefix,
+    ).toContain("Настройки → SAP ADE → Отчётность об ошибках");
+
+    const networkErrorHtml = renderToStaticMarkup(
+      <BugReportCard
+        onConfirm={() => {}}
+        onOpenSettings={() => {}}
+        onReject={() => {}}
+        record={sampleRecord({
+          status: "failed",
+          errorCode: "network_error",
+          error: "VPN unavailable",
+        })}
+      />,
+    );
+    expect(networkErrorHtml).not.toContain("Открыть настройки");
+    expect(networkErrorHtml).toContain("Повторить");
+  });
+
+  it("localizes all Go sidecar redaction categories to Russian without raw English keys", () => {
+    const keys = [
+      "pem_private_key",
+      "diff",
+      "abap_source",
+      "table_dump",
+      "credentials",
+      "token",
+      "secret",
+      "email",
+      "local_path",
+      "url",
+      "sap_client",
+      "ipv4",
+      "ipv6",
+      "sap_transport",
+      "sap_system",
+    ];
+    const summary = formatBugReportRedactionsSummary(keys, 15);
+    expect(summary).toBe(
+      "Приватные ключи PEM, фрагменты diff, исходный код ABAP, дампы таблиц, учётные данные, токены, секреты и пароли, адреса email, локальные пути, внутренние URL, манданты SAP, IPv4-адреса, IPv6-адреса, номера запросов STMS, идентификаторы систем SAP удалены (15)",
+    );
   });
 });

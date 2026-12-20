@@ -1,5 +1,6 @@
 import {
   AlertCircleIcon,
+  AlertTriangleIcon,
   ArrowUpRightIcon,
   BugIcon,
   CheckCircle2Icon,
@@ -16,8 +17,10 @@ import {
   describeBugReportFailure,
   formatBugReportIssueLabel,
   formatBugReportRedactionsSummary,
+  isBugReportSettingsErrorCode,
   localizeBugReportComponent,
   localizeBugReportSeverity,
+  normalizeBugReportNotConfiguredHint,
   sanitizeBugReportEnvironment,
   validateSafeIssueUrl,
 } from "./bugReportModel";
@@ -26,10 +29,13 @@ export interface BugReportCardProps {
   readonly record: BugReportRecord;
   readonly gitlabHost?: string | undefined;
   readonly gitlabProject?: string | undefined;
+  readonly transportConfigured?: boolean | undefined;
+  readonly transportHint?: string | undefined;
   readonly busy?: boolean | undefined;
   readonly defaultMetadataOpen?: boolean | undefined;
   readonly onConfirm?: ((reportId: string) => void | Promise<void>) | undefined;
   readonly onReject?: ((reportId: string) => void | Promise<void>) | undefined;
+  readonly onOpenSettings?: (() => void) | undefined;
   readonly className?: string | undefined;
 }
 
@@ -71,10 +77,13 @@ export function BugReportCard({
   record,
   gitlabHost,
   gitlabProject,
+  transportConfigured,
+  transportHint,
   busy = false,
   defaultMetadataOpen = true,
   onConfirm,
   onReject,
+  onOpenSettings,
   className,
 }: BugReportCardProps) {
   const [metadataOpen, setMetadataOpen] = useState(defaultMetadataOpen);
@@ -132,6 +141,8 @@ export function BugReportCard({
   // State C: failed / rate_limited (uniform 1px red border, zero left-stripe!)
   if (record.status === "failed" || record.status === "rate_limited") {
     const failure = describeBugReportFailure(record, gitlabHost);
+    const showSettingsAction =
+      Boolean(onOpenSettings) && isBugReportSettingsErrorCode(record.errorCode);
     return (
       <div
         className={cn(
@@ -159,6 +170,17 @@ export function BugReportCard({
         </div>
 
         <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+          {showSettingsAction ? (
+            <SapButton
+              disabled={busy}
+              onClick={onOpenSettings}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              Открыть настройки
+            </SapButton>
+          ) : null}
           {onReject ? (
             <SapButton
               disabled={busy}
@@ -192,6 +214,8 @@ export function BugReportCard({
   }
 
   // State A: pending_consent (uniform 1px border)
+  const isUnconfigured = transportConfigured === false;
+  const unconfiguredMessage = normalizeBugReportNotConfiguredHint(transportHint);
   const cleanEnv = sanitizeBugReportEnvironment(record.metadata.environment);
   const redactionsText = formatBugReportRedactionsSummary(
     record.redactionsApplied,
@@ -323,6 +347,31 @@ export function BugReportCard({
             </div>
           ) : null}
         </div>
+
+        {isUnconfigured ? (
+          <div
+            className="flex flex-col items-start gap-2 rounded-lg border border-warning/35 bg-warning-surface px-3 py-2 text-foreground"
+            data-slot="bug-report-transport-warning"
+            role="alert"
+          >
+            <div className="flex min-w-0 items-start gap-2">
+              <AlertTriangleIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-warning" />
+              <p className="text-xs leading-relaxed text-foreground/90">{unconfiguredMessage}</p>
+            </div>
+            {onOpenSettings ? (
+              <SapButton
+                className="shrink-0"
+                disabled={busy}
+                onClick={onOpenSettings}
+                size="xs"
+                type="button"
+                variant="outline"
+              >
+                Открыть настройки
+              </SapButton>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       {/* Footer */}
@@ -344,11 +393,16 @@ export function BugReportCard({
           ) : null}
           {onConfirm ? (
             <SapButton
-              disabled={busy}
+              disabled={busy || isUnconfigured}
               onClick={() => {
                 void onConfirm(record.reportId);
               }}
               size="sm"
+              title={
+                isUnconfigured
+                  ? "Сначала укажите хост и проект GitLab в разделе «Настройки → SAP ADE → Отчётность об ошибках»"
+                  : undefined
+              }
               type="button"
               variant="default"
             >

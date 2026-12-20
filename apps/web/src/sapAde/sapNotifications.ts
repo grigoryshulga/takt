@@ -10,12 +10,12 @@ import {
   localizeBugReportComponent,
   normalizeSapLandscapeEnv,
   parseSapBugReportEvent,
+  registerBugReportSettingsOpener,
   selectSapPrById,
   selectSapPrByNumber,
   useSapBugReportStore,
   useSapStore,
   validateSafeIssueUrl,
-  WORKTREE_COLLISION_DEDUP_WINDOW_MS,
   type SapAgentActionEvent,
   type SapBackgroundJob,
   type SapBugReportListResult,
@@ -49,7 +49,11 @@ import {
   type SapRawWsEvent,
 } from "./sapBindingsStore";
 import { handleSapStmsAutoSettleEvent, undoSapAutoSettle } from "./sapAutoSettleHost";
-import { dispatchSapActionToAgent } from "./sapChatBridge";
+import {
+  acquireCrossTabCollisionLease,
+  dispatchSapActionToAgent,
+  releaseCrossTabCollisionLease,
+} from "./sapChatBridge";
 
 export interface SapNotificationAdapter {
   readonly readConnection: (environmentId: EnvironmentId) => SapConnectionConfig | null;
@@ -90,55 +94,6 @@ export interface SapNotificationPayload {
   readonly tone: "info" | "success" | "warning" | "error";
   readonly kind?: "approval" | "general" | undefined;
   readonly actionLabel?: string | undefined;
-}
-
-const COLLISION_DEDUP_STORAGE_PREFIX = "takt:sap:collision-dedup:";
-
-function acquireCrossTabCollisionLease(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-  eventKey: string,
-  ttlMs = WORKTREE_COLLISION_DEDUP_WINDOW_MS,
-): { readonly acquired: boolean; readonly storageKey: string } {
-  const storageKey = `${COLLISION_DEDUP_STORAGE_PREFIX}${environmentId}:${threadId}:${eventKey}`;
-  if (typeof globalThis.localStorage === "undefined") {
-    return { acquired: true, storageKey };
-  }
-  try {
-    const storage = globalThis.localStorage;
-    const now = Date.now();
-    const expiredKeys: string[] = [];
-    for (let i = 0; i < storage.length; i += 1) {
-      const key = storage.key(i);
-      if (!key || !key.startsWith(COLLISION_DEDUP_STORAGE_PREFIX)) continue;
-      const raw = storage.getItem(key);
-      const expiresAt = raw ? Number(raw) : Number.NaN;
-      if (!Number.isFinite(expiresAt) || expiresAt <= now) {
-        expiredKeys.push(key);
-      }
-    }
-    for (const key of expiredKeys) {
-      storage.removeItem(key);
-    }
-    const existingRaw = storage.getItem(storageKey);
-    const existingExpiresAt = existingRaw ? Number(existingRaw) : Number.NaN;
-    if (Number.isFinite(existingExpiresAt) && existingExpiresAt > now) {
-      return { acquired: false, storageKey };
-    }
-    storage.setItem(storageKey, String(now + ttlMs));
-    return { acquired: true, storageKey };
-  } catch {
-    return { acquired: true, storageKey };
-  }
-}
-
-function releaseCrossTabCollisionLease(storageKey: string): void {
-  if (typeof globalThis.localStorage === "undefined") return;
-  try {
-    globalThis.localStorage.removeItem(storageKey);
-  } catch {
-    // Ignore storage access failures.
-  }
 }
 
 function isOnActiveThreadRoute(
@@ -410,34 +365,18 @@ export function startSapNotificationsWithAdapter(
           ...(parsed.issueUrl ? { issueUrl: parsed.issueUrl } : {}),
           ...(parsed.reason ? { reason: parsed.reason } : {}),
           ...(parsed.error ? { error: parsed.error } : {}),
+          ...(parsed.updatedAt ? { updatedAt: parsed.updatedAt } : {}),
           agentSignal: parsed.agentSignal,
           explicit: true,
         };
-        const eventKey = deriveSapAgentActionEventKey(actionEvent, "");
-        const lease = acquireCrossTabCollisionLease(environmentId, targetThread.id, eventKey);
-        if (lease.acquired) {
-          void dispatchSapActionToAgent(
-            scopeThreadRef(environmentId, targetThread.id),
-            actionEvent,
-            {
-              workspaceId: parsed.workspaceId,
-              threadShell: targetThread,
-              ...(adapter.sendTurn
-                ? { sendTurn: (input) => adapter.sendTurn!({ environmentId, input }) }
-                : {}),
-              allowComposerFallback: false,
-            },
-          ).then((result) => {
-            if (
-              result.status === "context_only" &&
-              (result.reason === "dispatch_failed" ||
-                result.reason === "dispatch_error" ||
-                result.reason === "thread_not_ready")
-            ) {
-              releaseCrossTabCollisionLease(lease.storageKey);
-            }
-          });
-        }
+        void dispatchSapActionToAgent(scopeThreadRef(environmentId, targetThread.id), actionEvent, {
+          workspaceId: parsed.workspaceId,
+          threadShell: targetThread,
+          ...(adapter.sendTurn
+            ? { sendTurn: (input) => adapter.sendTurn!({ environmentId, input }) }
+            : {}),
+          allowComposerFallback: false,
+        });
       }
 
       if (event.topic === "sap.bugReport.submitted" && parsed.mode === "auto") {
@@ -500,7 +439,7 @@ export function startSapNotificationsWithAdapter(
             environmentId,
             workspaceId: parsed.workspaceId,
             ...(targetThreadId ? { threadId: targetThreadId } : {}),
-            title: "SAP ADE · Отчёт об ошибке",
+            title: "Отчёт об ошибке SAP ADE",
             body: record.draft.title || "Ожидает подтверждения отправки отчёта об ошибке",
             tone: "warning",
             kind: "approval",
@@ -1077,6 +1016,9 @@ export function startSapNotificationsWithAdapter(
     }
   };
 
+  const unregisterBugReportSettingsOpener = registerBugReportSettingsOpener(() => {
+    void router.navigate({ to: "/settings/sap/reporting" });
+  });
   const onWindowFocus = () => presenter.clearPending();
   window.addEventListener("focus", onWindowFocus);
   const unsubSettings = subscribeClientSettings(syncAllEnvironments);
@@ -1087,6 +1029,7 @@ export function startSapNotificationsWithAdapter(
   syncAllEnvironments();
 
   return () => {
+    unregisterBugReportSettingsOpener();
     window.removeEventListener("focus", onWindowFocus);
     unsubSettings();
     unsubEnvs();
