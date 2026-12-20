@@ -1,25 +1,15 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { SapLaneNavigation } from "../core/laneContracts";
-import type { Plan, TargetProfile } from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
 import type {
-  SapLocalFileChange,
   SapPackageChangePreview,
   SapPackageChangeResult,
   SapPackageInfoResult,
-  SapTransportDetails,
 } from "../core/sapRpcTypes";
 import {
   resolveSapObjectActionGroups,
   supportsChangePackageObjectAction,
 } from "../core/ui/SapObjectActionMenu";
-import {
-  BatchApprovalCard,
-  DEFAULT_PACKAGE_CREATION_NOTE,
-  extractBatchPackageCreationSummary,
-  extractBatchStepPackageMeta,
-} from "./BatchApprovalCard";
 import {
   ChangePackageDialog,
   executePackageChange,
@@ -29,7 +19,6 @@ import {
   previewPackageChange,
   resolvePackageTransportHint,
 } from "./ChangePackageDialog";
-import { WorktreePublishWizard } from "./WorktreePublishWizard";
 
 function createMockClient(
   handler: (method: string, params: unknown, options?: unknown) => Promise<unknown>,
@@ -40,24 +29,6 @@ function createMockClient(
     request: handler as SapApiClient["request"],
     subscribeEvents: () => () => {},
   };
-}
-
-function createNoopNav(): SapLaneNavigation {
-  return {
-    openWorktreeTab: () => {},
-    openLocalFile: () => {},
-    openDiff: () => {},
-    openHistory: () => {},
-    openObjectDefinition: () => {},
-    openTableView: () => {},
-    openInspectorView: () => {},
-    openAtcView: () => {},
-    openThread: () => {},
-    resolveCollisionThread: () => undefined,
-    notify: () => {},
-    refreshShellMetrics: async () => {},
-    insertChatReference: () => {},
-  } as unknown as SapLaneNavigation;
 }
 
 const THICK_LEFT_BORDER_RE = /border-l-[234]|border-left-width/;
@@ -434,156 +405,5 @@ describe("SapObjectActionMenu change-package action visibility", () => {
       const items = resolved.flatMap((group) => group.items);
       expect(items.some((item) => item.id === "change-package")).toBe(false);
     }
-  });
-});
-
-describe("DEVC-first package creation preview in BatchApprovalCard and WorktreePublishWizard", () => {
-  const devProfile: TargetProfile = {
-    system: "DEV",
-    client: "100",
-    label: "DEV",
-  };
-
-  const devcBatchPlan = {
-    id: "batch-devc-1",
-    name: "sap_batch",
-    state: "pending",
-    summary: {
-      title: "Превью публикации",
-      transports: ["DEVK904812"],
-      hasPackageCreation: true,
-      createdPackages: ["ZTAKT_ORDERS"],
-      packageCreationNote: DEFAULT_PACKAGE_CREATION_NOTE,
-    },
-    steps: [
-      {
-        index: 0,
-        id: "step-0",
-        name: "sap_create_package",
-        state: "pending",
-        target: { type: "DEVC", name: "ZTAKT_ORDERS" },
-        isPackageCreation: true,
-        firstStep: true,
-        autoCreated: true,
-        targetPackage: "ZTAKT_ORDERS",
-        description: "Заказы и расчёт скидок",
-      },
-      {
-        index: 1,
-        id: "step-1",
-        name: "sap_create_table",
-        state: "pending",
-        target: { type: "TABL", name: "ZTAKT_ORD_HDR" },
-        targetPackage: "ZTAKT_ORDERS",
-      },
-      {
-        index: 2,
-        id: "step-2",
-        name: "sap_update_class",
-        state: "pending",
-        target: { type: "CLAS", name: "ZCL_ORDER_PROCESSOR" },
-        targetPackage: "ZTAKT_ORDERS",
-      },
-    ],
-  } as unknown as Plan;
-
-  it("extracts DEVC-first summary and step package metadata cleanly", () => {
-    const summary = extractBatchPackageCreationSummary(devcBatchPlan);
-    expect(summary).toEqual({
-      hasPackageCreation: true,
-      createdPackages: ["ZTAKT_ORDERS"],
-      packageCreationNote: "DEVC создаётся первым до объектов пакета",
-    });
-
-    const step0 = extractBatchStepPackageMeta(devcBatchPlan.steps![0]!, 0);
-    expect(step0.isPackageCreation).toBe(true);
-    expect(step0.firstStep).toBe(true);
-    expect(step0.targetPackage).toBe("ZTAKT_ORDERS");
-    expect(step0.description).toBe("Заказы и расчёт скидок");
-
-    const step1 = extractBatchStepPackageMeta(devcBatchPlan.steps![1]!, 1);
-    expect(step1.isPackageCreation).toBe(false);
-    expect(step1.targetPackage).toBe("ZTAKT_ORDERS");
-  });
-
-  it("renders DEVC-first preview in BatchApprovalCard without client numbers or thick left borders", () => {
-    const html = renderToStaticMarkup(
-      <BatchApprovalCard
-        busy={false}
-        checked={false}
-        onCheckedChange={() => {}}
-        onCloseBatch={() => {}}
-        onConfirm={() => {}}
-        onDiff={() => {}}
-        onInspect={() => {}}
-        onPrepareRemaining={() => {}}
-        onResolve={() => {}}
-        onStartReject={() => {}}
-        plan={devcBatchPlan}
-        profile={devProfile}
-        proof={null}
-      />,
-    );
-
-    expect(html).toContain('data-slot="sap-batch-package-creation-banner"');
-    expect(html).toContain("DEVC создаётся первым до объектов пакета");
-    expect(html).toContain("ZTAKT_ORDERS");
-    expect(html).not.toContain('data-slot="sap-batch-pipeline"');
-    expect(html).not.toContain('data-slot="sap-batch-steps-trigger"');
-    expect(html).not.toContain('data-slot="sap-batch-step-card"');
-    expect(html).not.toContain('aria-label="Шаги пакета"');
-    expect(html).not.toContain("Шаги (3)");
-    expect(stripTags(html)).not.toContain("100");
-    expect(THICK_LEFT_BORDER_RE.test(html)).toBe(false);
-  });
-
-  it("renders DEVC-first preview in WorktreePublishWizard without client numbers or thick left borders", () => {
-    const client = createMockClient(async () => ({}));
-    const files: readonly SapLocalFileChange[] = [
-      {
-        path: "src/ztakt_ord_hdr.tabl.xml",
-        object: "TABL ZTAKT_ORD_HDR",
-        status: "untracked",
-      } as unknown as SapLocalFileChange,
-      {
-        path: "src/zcl_order_processor.clas.abap",
-        object: "CLAS ZCL_ORDER_PROCESSOR",
-        status: "modified",
-      } as unknown as SapLocalFileChange,
-    ];
-    const transports: readonly SapTransportDetails[] = [
-      {
-        number: "DEVK904812",
-        text: "Расчёт скидок по заказам",
-        status: "D",
-        objects: [],
-        offset: 0,
-        total: 0,
-        pageSize: 30,
-      },
-    ];
-
-    const html = renderToStaticMarkup(
-      <WorktreePublishWizard
-        client={client}
-        files={files}
-        initialPlan={devcBatchPlan}
-        nav={createNoopNav()}
-        onClose={() => {}}
-        onPublished={() => {}}
-        profile={devProfile}
-        transports={transports}
-        workspaceId="ws-1"
-      />,
-    );
-
-    expect(html).toContain("Превью публикации");
-    expect(html).toContain("DEVC");
-    expect(html).toContain("ZTAKT_ORDERS");
-    expect(html).toContain("Первый шаг");
-    expect(html).toContain("Пакет ZTAKT_ORDERS");
-    expect(html).toContain("DEVC создаётся первым до объектов пакета");
-    expect(stripTags(html)).not.toContain("100");
-    expect(THICK_LEFT_BORDER_RE.test(html)).toBe(false);
   });
 });

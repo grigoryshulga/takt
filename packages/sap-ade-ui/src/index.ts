@@ -491,10 +491,6 @@ export {
   type CollisionRadarBannerProps,
 } from "./worktree/CollisionRadarBanner";
 export {
-  WorktreeApprovalsTab,
-  type WorktreeApprovalsTabProps,
-} from "./worktree/WorktreeApprovalsTab";
-export {
   useWorktreeAction,
   type WorktreeAction,
   type WorktreeActionOptions,

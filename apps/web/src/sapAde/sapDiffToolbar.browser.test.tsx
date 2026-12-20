@@ -463,7 +463,7 @@ describe("SapDiffToolbar narrow-width Chromium geometry", () => {
       // 1. Navigate to Сводка with filter, then open Diff.
       useSapStore
         .getState()
-        .navigateWorktreeTab(workspaceId, "summary", "ZCL_ORDER", { onlyChanged: true });
+        .navigateWorktreeTab(workspaceId, "objects", "ZCL_ORDER", { onlyChanged: true });
       useSapStore.getState().openDiff(workspaceId, diffPayload);
 
       await vi.waitFor(() => {
@@ -481,7 +481,7 @@ describe("SapDiffToolbar narrow-width Chromium geometry", () => {
       );
       expect(backBtn).not.toBeNull();
       expect(backBtn!.disabled).toBe(false);
-      expect(backBtn!.getAttribute("aria-label")).toBe("Назад: Сводка (Alt+←)");
+      expect(backBtn!.getAttribute("aria-label")).toBe("Назад: Объекты (Alt+←)");
       expect(forwardBtn?.disabled).toBe(true);
 
       // 2. Click ← → returns to Сводка with filter restored and Forward active.
@@ -489,7 +489,7 @@ describe("SapDiffToolbar narrow-width Chromium geometry", () => {
       await vi.waitFor(() => {
         const slice = useSapStore.getState().byWorkspaceId[workspaceId];
         expect(slice?.activeSurface).toBe("worktree");
-        expect(slice?.worktreeTab).toBe("summary");
+        expect(slice?.worktreeTab).toBe("objects");
         expect(slice?.worktreeObjectFilter).toBe("ZCL_ORDER");
         expect(slice?.worktreeOnlyChanged).toBe(true);
       });
@@ -531,7 +531,7 @@ describe("SapDiffToolbar narrow-width Chromium geometry", () => {
       await vi.waitFor(() => {
         const slice = useSapStore.getState().byWorkspaceId[workspaceId];
         expect(slice?.activeSurface).toBe("worktree");
-        expect(slice?.worktreeTab).toBe("summary");
+        expect(slice?.worktreeTab).toBe("objects");
         expect(slice?.navigationHistory.index).toBe(0);
       });
     } finally {

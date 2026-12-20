@@ -323,7 +323,7 @@ describe("navigationHistory", () => {
   it("records surface -> diff -> back (restoring worktree filter) -> forward -> diff in sapStore", () => {
     const store = createSapStore();
     store.getState().setActiveWorkspace("ws-1");
-    store.getState().navigateWorktreeTab("ws-1", "summary", "ZCL_ORDER", { onlyChanged: true });
+    store.getState().navigateWorktreeTab("ws-1", "objects", "ZCL_ORDER", { onlyChanged: true });
 
     const diffA = {
       version: 1 as const,
@@ -347,15 +347,15 @@ describe("navigationHistory", () => {
 
     expect(selectCanNavigateBack(store.getState(), "ws-1")).toBe(true);
     expect(selectCanNavigateForward(store.getState(), "ws-1")).toBe(false);
-    expect(selectPreviousNavigationLabel(store.getState(), "ws-1")).toBe("Сводка");
+    expect(selectPreviousNavigationLabel(store.getState(), "ws-1")).toBe("Объекты");
 
     // Step back to surface entry and restore it without mutating navigationHistory.
     const backEntry = store.getState().navigateHistoryBack("ws-1");
     expect(backEntry?.kind).toBe("surface");
-    expect(backEntry?.label).toBe("Сводка");
+    expect(backEntry?.label).toBe("Объекты");
     expect(backEntry?.surface).toEqual({
       surface: "worktree",
-      worktreeTab: "summary",
+      worktreeTab: "objects",
       worktreeObjectFilter: "ZCL_ORDER",
       worktreeOnlyChanged: true,
     });
@@ -363,7 +363,7 @@ describe("navigationHistory", () => {
 
     const afterBack = store.getState().byWorkspaceId["ws-1"];
     expect(afterBack?.activeSurface).toBe("worktree");
-    expect(afterBack?.worktreeTab).toBe("summary");
+    expect(afterBack?.worktreeTab).toBe("objects");
     expect(afterBack?.worktreeObjectFilter).toBe("ZCL_ORDER");
     expect(afterBack?.worktreeOnlyChanged).toBe(true);
     expect(selectCanNavigateForward(store.getState(), "ws-1")).toBe(true);
@@ -385,7 +385,7 @@ describe("navigationHistory", () => {
   it("deduplicates diffOriginEntry without diffKey against the active diff entry", () => {
     const store = createSapStore();
     store.getState().setActiveWorkspace("ws-1");
-    store.getState().navigateWorktreeTab("ws-1", "pending");
+    store.getState().navigateWorktreeTab("ws-1", "objects");
 
     const diffA = {
       version: 1 as const,
@@ -466,7 +466,7 @@ describe("navigationHistory", () => {
     expect(store.getState().byWorkspaceId["ws-1"]?.activeDiff).toEqual(diffB);
 
     // Explicit leave from diff to worktree summary pushes summary into history so Alt+Left returns to diffB.
-    store.getState().navigateWorktreeTab("ws-1", "summary");
+    store.getState().navigateWorktreeTab("ws-1", "objects");
     expect(selectCanNavigateBack(store.getState(), "ws-1")).toBe(true);
     expect(selectPreviousNavigationLabel(store.getState(), "ws-1")).toBe("ZCL_SECOND");
 

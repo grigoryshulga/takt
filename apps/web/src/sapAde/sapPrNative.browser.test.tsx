@@ -8,11 +8,19 @@ import {
   type SapPrListFilterState,
   type SapPrListItemView,
 } from "@sap-ade/ui";
+import { SourceControlProviderKind } from "@t3tools/contracts";
+import { Plug2Icon } from "lucide-react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { PullRequestCompactFilterMenu } from "../components/pullRequest/PullRequestCompactFilterMenu";
+import {
+  pullRequestHostLabel,
+  type PullRequestFilterOption,
+} from "../components/pullRequest/PullRequestListFilters";
+import { getSourceControlPresentationForKind } from "../sourceControlPresentation";
 import { render } from "../../test/render";
 
 const sampleItems: readonly SapPrListItemView[] = [
@@ -246,5 +254,48 @@ describe("Native SAP PR UI browser tests (Figma 72a/72b/73/74)", () => {
       body: "Да, до двух знаков.",
       replyToCommentId: "c1",
     });
+  });
+
+  it("exposes SAP PR option in Filter by provider for sap-pr.local at desktop and 390px widths", async () => {
+    const entries = [
+      { host: "gl.example.com", kind: SourceControlProviderKind.make("gitlab") },
+      { host: "sap-pr.local", kind: SourceControlProviderKind.make("sap-ade") },
+    ];
+    const options: ReadonlyArray<PullRequestFilterOption<string>> = [
+      { value: "", label: "All", Icon: Plug2Icon },
+      ...entries.map((entry) => ({
+        value: entry.host,
+        label: pullRequestHostLabel(entries, entry),
+        Icon: getSourceControlPresentationForKind(entry.kind).Icon,
+      })),
+    ];
+    const onChange = vi.fn();
+
+    await page.viewport(390, 844);
+    await using screen = await render(
+      <div className="flex w-full items-center gap-2 p-3">
+        <PullRequestCompactFilterMenu
+          iconOnly
+          label="Filter by provider"
+          onChange={onChange}
+          options={options}
+          outlined
+          triggerIcon={<Plug2Icon aria-hidden className="size-4" />}
+          triggerLabel="All"
+          value="sap-pr.local"
+        />
+      </div>,
+    );
+
+    const trigger = screen.getByRole("button", { name: /Filter by provider: SAP PR/i });
+    await expect.element(trigger).toBeVisible();
+    await userEvent.click(trigger);
+
+    await expect.element(screen.getByRole("menuitemradio", { name: "All" })).toBeVisible();
+    await expect.element(screen.getByRole("menuitemradio", { name: "GitLab" })).toBeVisible();
+    const sapItem = screen.getByRole("menuitemradio", { name: "SAP PR" });
+    await expect.element(sapItem).toBeVisible();
+    await userEvent.click(sapItem);
+    expect(onChange).toHaveBeenCalledWith("sap-pr.local");
   });
 });

@@ -9,7 +9,6 @@ import { SapObjectActionMenu, supportsAtcObjectAction } from "../core/ui/SapObje
 import { describeAtcView, parseSapViewKey, restoreSapViewFromDescriptor } from "../core/sapViews";
 import { deriveSapUiModelContext, formatSapAgentActionMessage } from "../core/sapAgentBridge";
 import { SapViewSurfacePane } from "../shell/SapViewSurfacePane";
-import { BatchApprovalCard } from "../worktree/BatchApprovalCard";
 import {
   AtcChecksPane,
   AtcSummaryCard,
@@ -376,7 +375,7 @@ describe("ATC model and view routing (#48)", () => {
   });
 });
 
-describe("AtcChecksPane, AtcSummaryCard, SapViewSurfacePane, and BatchApprovalCard ATC rendering", () => {
+describe("AtcChecksPane, AtcSummaryCard, and SapViewSurfacePane ATC rendering", () => {
   it("renders AtcChecksPane with variant selector, filters, blocking indicator, findings, snippets, and footer without thick left borders", () => {
     const html = renderToStaticMarkup(
       <AtcChecksPane
@@ -477,80 +476,6 @@ describe("AtcChecksPane, AtcSummaryCard, SapViewSurfacePane, and BatchApprovalCa
     );
     expect(html).toContain('data-slot="sap-atc-checks-pane"');
     expect(html).toContain("ZCL_ORDER_SERVICE:118");
-  });
-
-  it("renders AtcSummaryCard and ATC action button inside BatchApprovalCard when batch has ATC gate data", () => {
-    const plan: Plan = {
-      id: "batch-atc-1",
-      kind: "batch",
-      name: "sap_propose_publish_batch",
-      state: "pending",
-      preview: {
-        atcGate: {
-          mode: "block",
-          status: "blocked",
-          variant: "Z_TAKT_STRICT",
-          env: "DEV",
-          summary: {
-            total: SAMPLE_RESULT.summary.total,
-            p1: SAMPLE_RESULT.summary.p1,
-            p2: SAMPLE_RESULT.summary.p2,
-            p3: SAMPLE_RESULT.summary.p3,
-          },
-          findings: SAMPLE_RESULT.findings.map((finding) => ({
-            priority: finding.priority,
-            checkTitle: finding.checkTitle,
-            message: finding.message,
-            objectType: finding.objectType,
-            objectName: finding.objectName,
-            line: finding.line,
-            column: finding.column,
-            sapUri: finding.sapUri,
-            suppressible: finding.suppressible,
-            ...(finding.checkId ? { checkId: finding.checkId } : {}),
-            ...(finding.snippet ? { snippet: finding.snippet } : {}),
-          })),
-          targets: [{ kind: "transport", trkorr: "E01K900142" }],
-        },
-      },
-      steps: [
-        {
-          index: 0,
-          name: "sap_write_source",
-          target: { type: "CLAS", name: "ZCL_ORDER_SERVICE" },
-          transport: "E01K900142",
-          state: "pending",
-          syntaxMode: "verified_at_preflight",
-        },
-      ],
-    };
-
-    const gate = extractBatchAtcGateResult(plan);
-    expect(gate?.status).toBe("blocked");
-    expect(gate?.result.summary.p1).toBe(2);
-
-    const html = renderToStaticMarkup(
-      <BatchApprovalCard
-        busy={false}
-        checked={false}
-        onCheckedChange={noop}
-        onCloseBatch={noop}
-        onConfirm={noop}
-        onDiff={noop}
-        onFixAtcP1={noop}
-        onInspect={noop}
-        onOpenAtc={noop}
-        onPrepareRemaining={noop}
-        onResolve={noop}
-        onStartReject={noop}
-        plan={plan}
-        profile={DEV_PROFILE}
-        proof={null}
-      />,
-    );
-    expect(html).toContain('data-slot="sap-atc-summary-card"');
-    expect(html).toContain('data-slot="sap-batch-open-atc"');
-    expect(html).toContain("Исправить P1 (2)");
   });
 
   it("exposes SapObjectActionMenu trigger without crashing when onRunAtc is passed", () => {

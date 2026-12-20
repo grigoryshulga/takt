@@ -12,8 +12,6 @@ import {
   resolveReconcileRemainingCount,
   resolveReconcileSummaryText,
 } from "./partialWriteModel";
-import { buildFallbackPublicationsHistory } from "./PublicationsHistorySection";
-import { countConfirmedEntries } from "./publicationsSummaryModel";
 
 const WORKSPACE: Workspace = {
   workspaceId: "ws-partial-write",
@@ -247,29 +245,6 @@ describe("partialWriteModel", () => {
       makePlan({ id: "clean-dismissed", state: "dismissed" }),
     );
     expect(cleanDismissed?.status).toBe("rejected");
-
-    const history = buildFallbackPublicationsHistory(WORKSPACE.workspaceId, WORKSPACE, [
-      makePlan({ id: "p-ok", state: "confirmed" }),
-      makePlan({
-        id: "p-pw",
-        state: "unknown",
-        error: { code: "CANCELLED", mutationMayHaveOccurred: true },
-      }),
-      makePlan({
-        id: "p-cancel",
-        state: "failed_preflight",
-        error: { code: "CANCELLED", mutationMayHaveOccurred: false },
-      }),
-      makePlan({ id: "p-err", state: "failed_preflight", error: "Syntax error" }),
-      makePlan({ id: "p-rej", state: "dismissed" }),
-    ]);
-
-    expect(history.summary.publishedCount).toBe(1);
-    expect(history.summary.partialWriteCount).toBe(1);
-    expect(history.summary.cancelledCount).toBe(1);
-    expect(history.summary.errorCount).toBe(1);
-    expect(history.summary.rejectedCount).toBe(1);
-    expect(countConfirmedEntries(history)).toBe(4);
   });
 
   it("formats step rows with transport title and merges recovery verdicts", () => {

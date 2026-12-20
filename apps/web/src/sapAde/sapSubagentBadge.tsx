@@ -69,11 +69,7 @@ export function SapSubagentBadgeContent(props: {
     useRightPanelStore.getState().open(props.panelRef, "sap");
     const store = useSapStore.getState();
     store.setActiveWorkspace(summary.workspaceId);
-    store.navigateWorktreeTab(
-      summary.workspaceId,
-      summary.pendingApprovals > 0 ? "pending" : "summary",
-      "",
-    );
+    store.navigateWorktreeTab(summary.workspaceId, "objects", "");
   };
 
   const detailParts = [`SAP ${toneLabel} ${route}`];

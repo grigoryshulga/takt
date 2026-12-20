@@ -276,21 +276,21 @@ describe("sapStore views and badges", () => {
     expect(selectPendingApprovalCount(store.getState(), "B")).toBe(0);
   });
 
-  it("uses Ожидающие as the back label when drilling down from the approvals/pending tab", () => {
+  it("falls back to objects tab and Объекты back label when navigating from legacy approvals/pending", () => {
     const store = createSapStore();
     store.getState().setActiveWorkspace("A");
     store.getState().navigateWorktreeTab("A", "approvals");
-    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("pending");
+    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("objects");
     store.getState().openDiff("A", {
       version: 1,
       files: [],
       warnings: [],
       rawText: "diff",
     });
-    expect(selectBackLabel(store.getState(), "A")).toBe("Ожидающие");
+    expect(selectBackLabel(store.getState(), "A")).toBe("Объекты");
     store.getState().goBack("A");
     expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("worktree");
-    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("pending");
+    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("objects");
   });
 
   it("counts only orphaned recovery plans", () => {
@@ -560,7 +560,7 @@ describe("sapStore views and badges", () => {
     expect(selectBackLabel(store.getState(), "A")).toBeNull();
 
     store.getState().navigateWorktreeTab("A", "local", "ZCL_DEMO");
-    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("summary");
+    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("objects");
     expect(store.getState().byWorkspaceId["A"]?.worktreeOnlyChanged).toBe(true);
     store.getState().openDiff("A", {
       version: 1,
@@ -570,7 +570,7 @@ describe("sapStore views and badges", () => {
     });
     expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("diff");
     expect(selectCanGoBack(store.getState(), "A")).toBe(true);
-    expect(selectBackLabel(store.getState(), "A")).toBe("Сводка");
+    expect(selectBackLabel(store.getState(), "A")).toBe("Объекты");
 
     // Opening another diff while already on diff does not duplicate stack entry
     store.getState().openDiff("A", {
@@ -596,12 +596,12 @@ describe("sapStore views and badges", () => {
     store.getState().setHistoryTarget("A", null);
     expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("diff");
     expect(store.getState().byWorkspaceId["A"]?.openViews["history:CLAS:ZCL_DEMO"]).toBeUndefined();
-    expect(selectBackLabel(store.getState(), "A")).toBe("Сводка");
+    expect(selectBackLabel(store.getState(), "A")).toBe("Объекты");
 
-    // Go back from diff -> worktree/summary with onlyChanged and filter preserved
+    // Go back from diff -> worktree/objects with onlyChanged and filter preserved
     store.getState().goBack("A");
     expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("worktree");
-    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("summary");
+    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("objects");
     expect(store.getState().byWorkspaceId["A"]?.worktreeOnlyChanged).toBe(true);
     expect(store.getState().byWorkspaceId["A"]?.worktreeObjectFilter).toBe("ZCL_DEMO");
     expect(selectCanGoBack(store.getState(), "A")).toBe(false);
@@ -611,11 +611,12 @@ describe("sapStore views and badges", () => {
     expect(store.getState().byWorkspaceId["A"]?.worktreeOnlyChanged).toBe(false);
     expect(store.getState().byWorkspaceId["A"]?.worktreeObjectFilter).toBe("ZCL_DEMO");
 
-    // Drill down from repository -> operations -> goBack
+    // Legacy operations navigation safely normalizes to worktree surface
     store.getState().navigateRepository("A", { query: "ZCL" });
     store.getState().navigateOperations("A", "bridge");
-    expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("operations");
-    expect(selectBackLabel(store.getState(), "A")).toBe("Репозиторий");
+    expect(store.getState().byWorkspaceId["A"]?.activeSurface).toBe("worktree");
+    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("objects");
+    expect(selectCanGoBack(store.getState(), "A")).toBe(false);
 
     // Top-level navigation clears navStack
     store.getState().setSurface("A", "worktree");
@@ -630,11 +631,11 @@ describe("sapStore views and badges", () => {
     const store = createSapStore();
     store.getState().setActiveWorkspace("A");
     store.getState().navigateWorktreeTab("A", "transports", "ZCL_TEST");
-    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("summary");
+    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("transports");
     expect(store.getState().byWorkspaceId["A"]?.worktreeObjectFilter).toBe("ZCL_TEST");
 
-    store.getState().navigateWorktreeTab("A", "confirmed");
-    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("confirmed");
+    store.getState().navigateWorktreeTab("A", "approvals");
+    expect(store.getState().byWorkspaceId["A"]?.worktreeTab).toBe("objects");
 
     store.getState().navigateOperations("A", "recovery");
     expect(store.getState().byWorkspaceId["A"]?.operationsInitialTab).toBe("recovery");
@@ -937,7 +938,7 @@ describe("chatBridge and autoNotifyChat store preference", () => {
         status: "partial_stopped",
         target: { type: "PROG", name: "Z_ORDER_REPORT" },
       }),
-    ).toContain("[Публикация](sap://worktree/approvals)");
+    ).toContain("[Pull Requests](sap://worktree/approvals)");
 
     expect(
       formatApprovalChatMessage({

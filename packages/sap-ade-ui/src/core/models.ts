@@ -308,22 +308,22 @@ export interface TransportDraft {
   readonly text: string;
   readonly packageName: string;
 }
-export type SapPanelTab = "pending" | "confirmed" | "summary";
-export type MainTab = SapPanelTab | "objects" | "transports" | "local" | "approvals";
+export type SapPanelTab = "objects" | "transports";
+export type MainTab = SapPanelTab | "local" | "approvals";
 
 export function normalizeWorktreeTab(tab: MainTab | string | null | undefined): SapPanelTab {
   switch (tab) {
-    case "confirmed":
-      return "confirmed";
-    case "summary":
+    case "transports":
+      return "transports";
     case "objects":
     case "local":
-    case "transports":
-      return "summary";
     case "pending":
+    case "confirmed":
+    case "summary":
     case "approvals":
+    case "publications":
     default:
-      return "pending";
+      return "objects";
   }
 }
 export interface ExportPlan {

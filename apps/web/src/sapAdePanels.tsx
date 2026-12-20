@@ -921,10 +921,8 @@ function SapViewPanelBody(props: {
       useSapStore.getState().navigateWorktreeTab(workspaceId, tab, filterObject, opts);
       useRightPanelStore.getState().open(threadRef, "sap");
     },
-    openOperations(tab) {
-      if (!workspaceId) return;
-      useSapStore.getState().navigateOperations(workspaceId, tab);
-      useRightPanelStore.getState().open(threadRef, "sap");
+    openOperations() {
+      void navigate({ to: "/settings/sap" });
     },
     openRepository(initialQuery) {
       if (!workspaceId) return;

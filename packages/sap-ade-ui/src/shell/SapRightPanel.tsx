@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-date -- SAP ADE UI shows wall-clock times in the browser renderer, outside the Effect runtime.
-import { ArrowLeftIcon, BugIcon, RefreshCwIcon, SearchIcon, SettingsIcon } from "lucide-react";
+import { BugIcon, RefreshCwIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   extractSapPrList,
@@ -32,9 +32,7 @@ import {
   selectCanGoBack,
   selectCanNavigateBack,
   selectCanNavigateForward,
-  selectConfirmedPublicationCount,
   selectNextNavigationLabel,
-  selectPendingApprovalCount,
   selectPreviousNavigationLabel,
   selectWorkspaceSlice,
   useSapStore,
@@ -61,7 +59,6 @@ import { SapTreeListSkeleton } from "../core/ui/SapSkeleton";
 import { SapTooltip } from "../core/ui/SapTooltip";
 import { useDelayedLoading } from "../core/ui/useDelayedLoading";
 import { SapDiffPane } from "../diff/index";
-import { SapOperationsPane } from "../operations/index";
 import { SapRepositoryPane } from "../repository/index";
 import { SUPPORTED_DDIC_DEFINITION_TYPES } from "../repository/repositoryModel";
 import { SapWorktreePane } from "../worktree/index";
@@ -117,9 +114,8 @@ interface PanelTab {
 }
 
 const mainPanelTabs: readonly PanelTab[] = [
-  { id: "pending", label: "Ожидающие" },
-  { id: "confirmed", label: "Подтверждённые" },
-  { id: "summary", label: "Сводка" },
+  { id: "objects", label: "Объекты" },
+  { id: "transports", label: "Транспорты" },
 ];
 
 export interface SapRightPanelProps {
@@ -183,10 +179,6 @@ export function SapRightPanel({
 }: SapRightPanelProps) {
   const client = useSapClient(connection);
   const slice = useSapStore((state) => selectWorkspaceSlice(state, workspaceId));
-  const pending = useSapStore((state) => selectPendingApprovalCount(state, workspaceId));
-  const confirmedCount = useSapStore((state) =>
-    selectConfirmedPublicationCount(state, workspaceId),
-  );
   const canGoBack = useSapStore((state) => selectCanGoBack(state, workspaceId));
   const backLabel = useSapStore((state) => selectBackLabel(state, workspaceId));
   const canNavigateBack = useSapStore((state) => selectCanNavigateBack(state, workspaceId));
@@ -396,12 +388,8 @@ export function SapRightPanel({
         case "sap.navigation":
           if (event.panel === "repository") {
             store.navigateRepository(workspaceId);
-          } else if (event.panel === "operations") {
-            store.navigateOperations(workspaceId);
           } else if (event.screen === "settings") {
             callbacksRef.current.onNavigateSettings?.();
-          } else if (event.screen === "approvals") {
-            store.navigateWorktreeTab(workspaceId, "approvals");
           } else if (event.screen === "refresh") {
             void store.loadWorkspaceContext(client, workspaceId, {
               workspaceRoot,
@@ -631,7 +619,8 @@ export function SapRightPanel({
     );
   }
 
-  const surface = slice?.activeSurface ?? "worktree";
+  const rawSurface = slice?.activeSurface ?? "worktree";
+  const surface = rawSurface === "diff" || rawSurface === "repository" ? rawSurface : "worktree";
   const nav: SapLaneNavigation = {
     openDiff(payload) {
       useSapStore.getState().openDiff(workspaceId, payload);
@@ -710,8 +699,8 @@ export function SapRightPanel({
     openWorktreeTab(tab, filterObject, opts) {
       useSapStore.getState().navigateWorktreeTab(workspaceId, tab, filterObject, opts);
     },
-    openOperations(tab) {
-      useSapStore.getState().navigateOperations(workspaceId, tab);
+    openOperations() {
+      onNavigateSettings?.();
     },
     openRepository(initialQuery) {
       useSapStore
@@ -755,13 +744,9 @@ export function SapRightPanel({
   const tabs = mainPanelTabs.map((tab) => ({
     id: tab.id,
     label: tab.label,
-    ...(tab.id === "pending" && pending > 0
-      ? { badge: pending, badgeTone: "warning" as const }
-      : {}),
-    ...(tab.id === "confirmed" && confirmedCount > 0 ? { badge: confirmedCount } : {}),
   }));
   const activeTopTab =
-    surface === "worktree" ? normalizeWorktreeTab(slice?.worktreeTab ?? "pending") : "";
+    surface === "worktree" ? normalizeWorktreeTab(slice?.worktreeTab ?? "objects") : "";
 
   const activeBridgeHealth = healthKey && bridgeHealth.key === healthKey ? bridgeHealth : null;
   const effectiveHealth: "checking" | "ok" | "degraded" | "error" = slice?.contextError
@@ -789,10 +774,6 @@ export function SapRightPanel({
             : `${targetTitle(workspace.profile)} · Проверка SAP Bridge… Нажмите для диагностики.`
       : "Настройки подключения SAP";
   const openHealthDiagnostics = () => {
-    if (workspace && !slice?.contextError) {
-      useSapStore.getState().navigateOperations(workspaceId, "bridge");
-      return;
-    }
     onNavigateSettings?.(workspace ? { profileId: workspace.profile.id } : undefined);
   };
 
@@ -933,7 +914,7 @@ export function SapRightPanel({
             ) : null
           ) : (
             <SapWorktreePane
-              activeTab={slice?.worktreeTab ?? "pending"}
+              activeTab={slice?.worktreeTab ?? "objects"}
               attachable={attachable}
               client={client}
               key={workspaceId}
@@ -973,37 +954,6 @@ export function SapRightPanel({
             visible={visible}
             workspaceId={workspaceId}
           />
-        ) : surface === "operations" ? (
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            <div
-              className={cn(SAP_SURFACE_SUBHEADER_CLASS, "overflow-hidden")}
-              data-surface-subheader
-            >
-              <SapButton
-                className="max-w-44 shrink-0 px-2"
-                onClick={() => useSapStore.getState().goBack(workspaceId)}
-                size="xs"
-                variant="ghost"
-              >
-                <ArrowLeftIcon aria-hidden className="size-3.5" />
-                <span className="truncate">{backLabel || "Назад"}</span>
-              </SapButton>
-              <span aria-hidden className="h-4 w-px shrink-0 bg-border/70" />
-              <span className="min-w-0 truncate font-medium text-foreground text-xs">
-                Инструменты SAP
-              </span>
-            </div>
-            <SapOperationsPane
-              attachable={attachable}
-              client={client}
-              initialTab={slice?.operationsInitialTab}
-              key={workspaceId}
-              nav={nav}
-              visible={visible}
-              workspace={workspace}
-              workspaceId={workspaceId}
-            />
-          </div>
         ) : surface === "repository" ? (
           <SapRepositoryPane
             attachable={attachable}

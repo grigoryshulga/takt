@@ -921,9 +921,7 @@ function useSapSurfaceAction(
         const store = useSapStore.getState();
         if (panel === "repository") {
           store.navigateRepository(resolvedWorkspaceId);
-        } else if (panel === "operations") {
-          store.navigateOperations(resolvedWorkspaceId);
-        } else if (panel === "sap" || panel === "worktree") {
+        } else if (panel === "sap" || panel === "worktree" || panel === "operations") {
           store.setSurface(resolvedWorkspaceId, "worktree");
         }
       }
@@ -964,6 +962,18 @@ export function createSapLinkDispatchContext(input: {
     readActiveWorkspaceId: readSapActiveWorkspaceId,
     readWorkspaceId: readSapWorkspaceId,
     notify: notifySap,
+    openPullRequests: (filter) => {
+      if (!registeredSapRouter) return;
+      void registeredSapRouter.navigate({
+        to: "/pull-requests",
+        search: {
+          involvement: "all",
+          state: "open",
+          host: "sap-pr.local",
+          ...(filter ? { q: filter } : {}),
+        },
+      });
+    },
   };
 }
 

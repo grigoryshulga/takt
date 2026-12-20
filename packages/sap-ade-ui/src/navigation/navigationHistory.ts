@@ -6,7 +6,7 @@ export type SapNavigationEntryKind = "surface" | "view" | "file" | "source" | "d
 
 export interface SapNavigationSurfaceSnapshot {
   readonly surface: "worktree" | "repository" | "operations";
-  readonly worktreeTab?: "pending" | "confirmed" | "summary" | undefined;
+  readonly worktreeTab?: "objects" | "transports" | "pending" | "confirmed" | "summary" | undefined;
   readonly worktreeObjectFilter?: string | undefined;
   readonly worktreeOnlyChanged?: boolean | undefined;
   readonly operationsInitialTab?:

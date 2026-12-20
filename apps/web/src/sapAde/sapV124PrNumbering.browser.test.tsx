@@ -416,26 +416,12 @@ describe("v1.2.4 PR numbering, live terminal read-only transition, and Markdown 
     });
   });
 
-  it("renders BatchApprovalCard and PublicationsHistorySection v1.2.4 cards in Chromium without ABAP objects", async () => {
-    const workspaceId = "ws-v124-cards";
-    const plan1Id = "3".repeat(64);
-    const plan2Id = "4".repeat(64);
-    const plan3Id = "5".repeat(64);
-    const openedPlanIds: string[] = [];
-
-    const payload2 = buildDiffPayload({
-      workspaceId,
-      id: plan2Id,
-      displayRef: "PR#2",
-      body: "## PR#2\nОбновлённый расчёт.",
-      canApprove: true,
-    });
+  it("does not render legacy Ожидающие, Подтверждённые, or Сводка tabs in SapRightPanel and falls back from persisted approvals tab", async () => {
+    const workspaceId = "ws-v140-no-legacy-tabs";
 
     using _wsStub = stubGlobal("WebSocket", SilentWebSocket as unknown as typeof WebSocket);
-    using _fetchStub = stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    using _fetchStub = stubGlobal("fetch", async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      const bodyText = typeof init?.body === "string" ? init.body : "{}";
-      const parsedBody = JSON.parse(bodyText) as { params?: Record<string, unknown> };
       const method = decodeURIComponent((url.split("/rpc/")[1] ?? "").split("?")[0] ?? "");
       if (method === "sap.context") {
         return new Response(
@@ -445,188 +431,10 @@ describe("v1.2.4 PR numbering, live terminal read-only transition, and Markdown 
               workspace: {
                 workspaceId,
                 profile: { id: "p-dev", label: "DEV / 100", system: "DEV", client: "100" },
-                transports: ["DEVK900777"],
+                transports: [],
               },
               attachable: null,
               canOperate: true,
-              pendingApprovals: 1,
-              unresolvedPlans: [
-                {
-                  id: plan2Id,
-                  kind: "batch",
-                  name: "sap_publish_batch",
-                  state: "pending",
-                  displayNumber: 2,
-                  displayRef: "PR#2",
-                  supersedes: plan1Id,
-                  supersedesRef: "PR#1",
-                  createdAt: "2026-12-15T11:08:00",
-                  updatedAt: "2026-12-15T11:15:00",
-                  updateNote: "Добавлена проверка пустого списка позиций",
-                  body: "## Тело PR#2\nНе должно отображаться на карточке.",
-                  diffStats: { added: 14, deleted: 3, fileCount: 2 },
-                  summary: {
-                    title: "Обновление расчёта скидок",
-                    transports: ["DEVK900777"],
-                  },
-                  steps: [
-                    {
-                      index: 0,
-                      name: "sap_write_class_blocks",
-                      state: "pending",
-                      target: { type: "CLAS", name: "ZCL_HIDDEN_ON_BATCH_CARD" },
-                      transport: "DEVK900777",
-                      syntaxMode: "verified_at_preflight",
-                    },
-                  ],
-                  preview: {},
-                },
-              ],
-            },
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
-      }
-      if (method === "sap.operations.list") {
-        return new Response(
-          JSON.stringify({
-            ok: true,
-            data: [
-              {
-                id: plan2Id,
-                kind: "batch",
-                name: "sap_publish_batch",
-                state: "pending",
-                displayNumber: 2,
-                displayRef: "PR#2",
-                supersedes: plan1Id,
-                supersedesRef: "PR#1",
-                createdAt: "2026-12-15T11:08:00",
-                updatedAt: "2026-12-15T11:15:00",
-                updateNote: "Добавлена проверка пустого списка позиций",
-                body: "## Тело PR#2\nНе должно отображаться на карточке.",
-                diffStats: { added: 14, deleted: 3, fileCount: 2 },
-                summary: {
-                  title: "Обновление расчёта скидок",
-                  transports: ["DEVK900777"],
-                },
-                steps: [
-                  {
-                    index: 0,
-                    name: "sap_write_class_blocks",
-                    state: "pending",
-                    target: { type: "CLAS", name: "ZCL_HIDDEN_ON_BATCH_CARD" },
-                    transport: "DEVK900777",
-                    syntaxMode: "verified_at_preflight",
-                  },
-                ],
-                preview: {},
-              },
-            ],
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
-      }
-      if (method === "sap.publications.history") {
-        return new Response(
-          JSON.stringify({
-            ok: true,
-            data: {
-              workspaceId,
-              worktreeName: "feat/v124",
-              branch: "feat/v124",
-              system: "DEV",
-              client: "100",
-              summary: {
-                publishedCount: 0,
-                errorCount: 0,
-                rejectedCount: 2,
-                objectCount: 0,
-                objects: [],
-                transports: [],
-                markdown: "",
-              },
-              entries: [
-                {
-                  id: plan1Id,
-                  kind: "batch",
-                  status: "rejected",
-                  timestamp: "2026-12-15T11:08:00",
-                  withdrawnAt: "2026-12-15T11:15:00",
-                  displayNumber: 1,
-                  displayRef: "PR#1",
-                  supersededBy: plan2Id,
-                  supersededByRef: "PR#2",
-                  dismissedBy: "agent",
-                  withdrawnByAgent: true,
-                  withdrawReason: "Обновлено по замечанию ревью",
-                  title: "Обновление расчёта скидок",
-                  description: "",
-                  operation: "sap_publish_batch",
-                  objectType: "CLAS",
-                  objectName: "ZCL_HIDDEN_ON_HISTORY_CARD",
-                  method: null,
-                  blocks: [],
-                  transport: "DEVK900777",
-                  task: null,
-                  localPath: null,
-                  diffPlanId: plan1Id,
-                  diffAvailable: true,
-                  diffStats: { added: 10, deleted: 2, fileCount: 1 },
-                  errorMessage: null,
-                  steps: [],
-                },
-                {
-                  id: plan3Id,
-                  kind: "batch",
-                  status: "rejected",
-                  timestamp: "2026-12-15T11:20:00",
-                  withdrawnAt: "2026-12-15T11:22:00",
-                  displayNumber: 3,
-                  displayRef: "PR#3",
-                  dismissedBy: "agent",
-                  withdrawnByAgent: true,
-                  withdrawReason: "Отозвано из-за конфликта",
-                  title: "Правка таблицы скидок",
-                  description: "",
-                  operation: "sap_publish_batch",
-                  objectType: "TABL",
-                  objectName: "ZTAB_HIDDEN_ON_HISTORY_CARD",
-                  method: null,
-                  blocks: [],
-                  transport: "DEVK900778",
-                  task: null,
-                  localPath: null,
-                  diffPlanId: plan3Id,
-                  diffAvailable: false,
-                  diffStats: null,
-                  errorMessage: null,
-                  steps: [],
-                },
-              ],
-            },
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
-      }
-      if (method === "sap.diff.readSnapshot") {
-        return new Response(JSON.stringify({ ok: true, data: payload2 }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        });
-      }
-      if (method === "sap.operations.diff") {
-        const targetId = String(parsedBody.params?.id ?? "");
-        openedPlanIds.push(targetId);
-        return new Response(
-          JSON.stringify({
-            ok: true,
-            data: {
-              path: "zcl_discount.sap-review.diff",
-              token: `tok-${targetId}`,
-              reviewDigest,
-              canApprove: true,
-              payload: payload2,
             },
           }),
           { status: 200, headers: { "content-type": "application/json" } },
@@ -640,10 +448,11 @@ describe("v1.2.4 PR numbering, live terminal read-only transition, and Markdown 
 
     useSapStore.getState().setAutoNotifyChat(false);
     useSapStore.getState().disposeWorkspace(workspaceId);
+    useSapStore.getState().navigateWorktreeTab(workspaceId, "approvals");
 
     const connection: SapConnectionConfig = {
-      environmentId: "env-v124-cards",
-      httpBaseUrl: "http://sap-v124-cards.test",
+      environmentId: "env-v140-no-legacy",
+      httpBaseUrl: "http://sap-v140-no-legacy.test",
     };
 
     await using screen = await render(
@@ -655,43 +464,14 @@ describe("v1.2.4 PR numbering, live terminal read-only transition, and Markdown 
     );
 
     await vi.waitFor(() => {
-      const card = screen.container.querySelector('[data-slot="sap-card"]');
-      expect(card).not.toBeNull();
-      expect(card?.textContent).toContain("PR#2");
-      expect(card?.textContent).toContain("Обновлён взамен PR#1");
-      expect(card?.textContent).toContain("обн. 11:15");
-      expect(card?.textContent).toContain("Добавлена проверка пустого списка позиций");
-      expect(card?.textContent).not.toContain("ZCL_HIDDEN_ON_BATCH_CARD");
-      expect(card?.textContent).not.toContain("Не должно отображаться на карточке");
+      const text = screen.container.textContent ?? "";
+      expect(text).toContain("Объекты");
+      expect(text).toContain("Транспорты");
+      expect(text).not.toContain("Ожидающие");
+      expect(text).not.toContain("Подтверждённые");
+      expect(text).not.toContain("Сводка");
     });
 
-    useSapStore.getState().navigateWorktreeTab(workspaceId, "confirmed");
-
-    await vi.waitFor(() => {
-      const entries = screen.container.querySelectorAll('[data-slot="sap-publication-entry"]');
-      expect(entries.length).toBe(2);
-      const feedText =
-        screen.container.querySelector('[data-slot="sap-publications-feed"]')?.textContent ?? "";
-      expect(feedText).toContain("PR#1");
-      expect(feedText).toContain("Заменён на PR#2");
-      expect(feedText).toContain("Открыть PR#2 →");
-      expect(feedText).toContain("PR#3");
-      expect(feedText).toContain("Отозван агентом");
-      expect(feedText).not.toContain("ZCL_HIDDEN_ON_HISTORY_CARD");
-      expect(feedText).not.toContain("ZTAB_HIDDEN_ON_HISTORY_CARD");
-    });
-
-    const openSupersededBtn = screen.container.querySelector<HTMLButtonElement>(
-      '[data-slot="sap-publication-open-superseded"]',
-    );
-    expect(openSupersededBtn).not.toBeNull();
-    await userEvent.click(openSupersededBtn!);
-
-    await vi.waitFor(() => {
-      expect(openedPlanIds).toContain(plan2Id);
-      expect(
-        screen.container.querySelector('[data-slot="sap-diff-toolbar-display-ref"]')?.textContent,
-      ).toContain("PR#2");
-    });
+    expect(useSapStore.getState().byWorkspaceId[workspaceId]?.worktreeTab).toBe("objects");
   });
 });
