@@ -432,16 +432,13 @@ export function WorktreeTransportsTab({
       const safeTrkorr = normalized.replace(/'/g, "''");
       const [e070Result, workbenchResult] = await Promise.allSettled([
         client.request(
-          "sap.operations.read",
+          "sap.table.data",
           {
             workspaceId,
-            name: "sap_table_data",
-            args: {
-              table: "E070",
-              fields: ["TRKORR", "TRFUNCTION", "TRSTATUS", "STRKORR", "AS4USER"],
-              where: `STRKORR = '${safeTrkorr}'`,
-              maxRows: 50,
-            },
+            name: "E070",
+            fields: ["TRKORR", "TRFUNCTION", "TRSTATUS", "STRKORR", "AS4USER"],
+            where: `STRKORR = '${safeTrkorr}'`,
+            maxRows: 50,
           },
           { signal: controller.signal },
         ),

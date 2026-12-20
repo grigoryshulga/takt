@@ -24,6 +24,7 @@ import {
   resolvePrTransportCode,
   summarizePrChecks,
 } from "./sapPrFormatting";
+import { EMPTY_DRAFT_TRANSPORT_HINT, shouldShowPendingTransportHint } from "./sapPrListFilterModel";
 
 export interface SapPrMergeStatusBannerProps {
   readonly pr: SapPullRequest;
@@ -170,6 +171,18 @@ export function SapPrMergeStatusBanner({
     (activeJob.state === "queued" || activeJob.state === "running");
 
   const blocks: React.ReactNode[] = [];
+
+  if (shouldShowPendingTransportHint(pr)) {
+    blocks.push(
+      <div
+        className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/35 px-3 py-2 text-xs text-muted-foreground"
+        data-banner-kind="empty-draft"
+        key="empty-draft"
+      >
+        <span data-slot="sap-pr-empty-draft-hint">{EMPTY_DRAFT_TRANSPORT_HINT}</span>
+      </div>,
+    );
+  }
 
   // 1. Primary lifecycle strip
   if (pr.state === "merging") {

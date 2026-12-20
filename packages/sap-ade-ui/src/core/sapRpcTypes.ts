@@ -4025,6 +4025,9 @@ export interface SapPrComment {
   readonly editedAt?: string | undefined;
   readonly path?: string | undefined;
   readonly reviewState?: SapPrReviewVerdict | undefined;
+  /** Explicit parent comment ID for general discussions (`null` = known root, omitted = legacy `unknown`). */
+  readonly replyToCommentId?: string | null | undefined;
+  readonly answerState?: "answered" | "unanswered" | "unknown" | undefined;
 }
 
 export interface SapPrReview {
