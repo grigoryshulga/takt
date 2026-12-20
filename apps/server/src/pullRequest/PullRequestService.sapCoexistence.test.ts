@@ -251,6 +251,7 @@ function makePullRequestTestLayer(
     Layer.mock(ServerSettingsService.ServerSettingsService)({
       getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
       streamChanges: Stream.empty,
+      subscribeChanges: Effect.succeed(Stream.empty),
     }),
     Layer.mock(ProjectService.ProjectService)({
       listShells: (filter) =>
@@ -1038,4 +1039,73 @@ it.effect("resolves sap://pr/<profileId>/<n> and sap://pr/<n> targets for link_p
     const invalidExit = yield* Effect.exit(resolveTarget({ url: "sap://pr/0" }, projectSingle));
     expect(Exit.isFailure(invalidExit)).toBe(true);
   }).pipe(Effect.ensuring(cleanupGlobals)),
+);
+
+it.effect("blocks adapter.close with PR_SANDBOX_BLOCKS_CLOSE when sandbox action is active", () =>
+  Effect.promise(async () => {
+    let closeCalled = false;
+    const adapter = createSapPullRequestBridgeAdapter({
+      prBridge: {
+        listPrs: async () => ({ prs: [] }),
+        getPr: async () =>
+          ({
+            pr: {
+              id: "pr-sb",
+              number: 5,
+              workspaceId: "ws-sb",
+              profileId: "DEV_ERP",
+              baseEnv: "DEV",
+              title: "Sandbox PR",
+              state: "open",
+              commits: [],
+              createdAt: "2026-12-20T00:00:00.000Z",
+              updatedAt: "2026-12-20T00:00:00.000Z",
+              sandboxActions: [{ planId: "sb-1", operation: "sap_call_abap", state: "unknown" }],
+            },
+          }) as unknown as Awaited<ReturnType<import("@sap-ade/t3-adapter").SapPrBridge["getPr"]>>,
+        getActivity: async () => ({ entries: [] }),
+        getDiff: async () => ({ patch: "" }),
+        getDiffFileContents: async () => ({ path: "", beforeContent: "", afterContent: "" }),
+        listJobs: async () => ({ jobs: [] }),
+        recheck: async () => ({ jobId: "j-1" }),
+        updatePr: async () => {
+          throw new Error("unused");
+        },
+        comment: async () => {
+          throw new Error("unused");
+        },
+        submitReview: async () => {
+          throw new Error("unused");
+        },
+        replyThread: async () => {
+          throw new Error("unused");
+        },
+        resolveThread: async () => {
+          throw new Error("unused");
+        },
+        close: async () => {
+          closeCalled = true;
+          throw new Error("unused");
+        },
+        merge: async () => ({ jobId: "j-m" }),
+        reconcile: async () => ({ jobId: "j-r" }),
+        resumeMerge: async () => ({ jobId: "j-rm" }),
+        acceptSapState: async () => {
+          throw new Error("unused");
+        },
+        subscribePrEvents: () => () => {},
+      },
+    });
+
+    await expect(
+      adapter.close({
+        cwd: "/tmp/ws-sb",
+        repository: "sap-pr/dev_erp",
+        number: 5,
+      }),
+    ).rejects.toMatchObject({
+      code: "PR_SANDBOX_BLOCKS_CLOSE",
+    });
+    expect(closeCalled).toBe(false);
+  }),
 );

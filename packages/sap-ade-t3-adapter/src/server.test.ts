@@ -982,14 +982,14 @@ describe("SAP ADE HTTP layer", () => {
 
     // tools/list across all 4 profiles
     const fullList = await callMcp({ jsonrpc: "2.0", id: 1, method: "tools/list" }, "full");
-    expect(fullList.result?.tools).toHaveLength(67);
+    expect(fullList.result?.tools).toHaveLength(55);
 
     const readOnlyList = await callMcp(
       { jsonrpc: "2.0", id: 2, method: "tools/list" },
       "read-only",
     );
     const readOnlyNames = new Set(readOnlyList.result?.tools?.map((entry) => entry.name) ?? []);
-    expect(readOnlyNames.size).toBe(50);
+    expect(readOnlyNames.size).toBe(48);
     expect(readOnlyNames.has("sap_context_pack")).toBe(true);
     expect(readOnlyNames.has("sap_report_bug")).toBe(true);
     expect(readOnlyNames.has("sap_list_dumps")).toBe(true);
@@ -1002,14 +1002,14 @@ describe("SAP ADE HTTP layer", () => {
       "abap-author",
     );
     const authorNames = new Set(authorList.result?.tools?.map((entry) => entry.name) ?? []);
-    expect(authorNames.size).toBe(57);
+    expect(authorNames.size).toBe(50);
     for (const name of SAP_ADE_PASSTHROUGH_TOOLS) {
       expect(authorNames.has(name)).toBe(true);
     }
 
     const ctsList = await callMcp({ jsonrpc: "2.0", id: 4, method: "tools/list" }, "cts-ops");
     const ctsNames = new Set(ctsList.result?.tools?.map((entry) => entry.name) ?? []);
-    expect(ctsNames.size).toBe(25);
+    expect(ctsNames.size).toBe(18);
     expect(ctsNames.has("sap_system_info")).toBe(true);
     expect(ctsNames.has("sap_transport_import_history")).toBe(true);
     expect(ctsNames.has("sap_get_object_versions")).toBe(true);
@@ -1736,6 +1736,87 @@ describe("SAP ADE RPC envelopes & projectSettings", () => {
         code: -32602,
         message: expect.stringContaining("ADR-0003"),
       },
+    });
+  });
+
+  it("rejects removed legacy tools, validates sap_pr_commit arguments, and returns 9-section unbound sap_pr_status", async () => {
+    const projectRoot = makeRoot();
+    const built = makeHandler({
+      enabled: true,
+      host: makeHost({ authenticated: true, canOperate: true, projectRoot }),
+    });
+    await built.ready();
+    const bridge = getActiveSapAdeMcpBridge();
+    expect(bridge).toBeDefined();
+
+    const postMcp = async (id: number, name: string, args: Record<string, unknown>) => {
+      const response = await built.handler(
+        new Request("http://localhost/mcp/sap-ade", {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${bridge!.token}`,
+            "x-sap-ade-worktree-root": projectRoot,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id,
+            method: "tools/call",
+            params: { name, arguments: args },
+          }),
+        }),
+      );
+      return (await response.json()) as {
+        readonly error?: { readonly code?: number; readonly message?: string };
+        readonly result?: { readonly structuredContent?: Record<string, unknown> };
+      };
+    };
+
+    for (const removed of [
+      "sap_pr_update",
+      "sap_pr_reply",
+      "sap_pr_close",
+      "sap_propose_publish_batch",
+      "sap_ui_confirm_publish_batch",
+    ]) {
+      expect(await postMcp(1, removed, {})).toMatchObject({
+        error: { code: -32602, message: `Unknown tool "${removed}".` },
+      });
+    }
+
+    expect(
+      await postMcp(2, "sap_pr_commit", {
+        commitTitle: "Bad combo",
+        transport: "DEVK900001",
+        createTransport: true,
+      }),
+    ).toMatchObject({ error: { code: -32602 } });
+
+    expect(
+      await postMcp(3, "sap_pr_commit", {
+        commitTitle: "Bad target",
+        prNumber: 1,
+        createNew: true,
+      }),
+    ).toMatchObject({ error: { code: -32602 } });
+
+    expect(
+      await postMcp(4, "sap_pr_commit", {
+        commitTitle: "Too many steps",
+        steps: Array.from({ length: 26 }, (_, index) => ({ name: `sap_step_${index}` })),
+      }),
+    ).toMatchObject({ error: { code: -32602 } });
+
+    const unboundStatus = await postMcp(5, "sap_pr_status", {});
+    expect(unboundStatus.result?.structuredContent).toMatchObject({
+      pr: null,
+      binding: null,
+      content: { sandboxActions: [], commits: [], objects: [], changedPaths: [], steps: null },
+      transport: { trkorr: null, createTransport: false, status: "unassigned" },
+      checks: { entries: [], blocking: [] },
+      comments: { threads: [], general: [] },
+      jobs: [],
+      errors: [{ code: "PROFILE_NOT_FOUND" }],
     });
   });
 });

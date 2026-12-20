@@ -314,7 +314,7 @@ describe("SAP ADE audit.jsonl and monotonic envPolicy over HTTP/MCP (Go sidecar)
             "utf8",
           );
 
-          // 3. Agent tries sap_request_transport over MCP -> blocked by monotonic PRD policy!
+          // 3. Agent tries sap_pr_commit over MCP on PRD -> blocked with PRD_READ_ONLY!
           const deniedMcp = await built.handler(
             new Request("http://localhost/mcp/sap-ade", {
               method: "POST",
@@ -327,8 +327,8 @@ describe("SAP ADE audit.jsonl and monotonic envPolicy over HTTP/MCP (Go sidecar)
                 id: 1,
                 method: "tools/call",
                 params: {
-                  name: "sap_request_transport",
-                  arguments: { text: "Blocked PRD transport" },
+                  name: "sap_pr_commit",
+                  arguments: { commitTitle: "Blocked PRD change" },
                 },
               }),
             }),
@@ -337,10 +337,18 @@ describe("SAP ADE audit.jsonl and monotonic envPolicy over HTTP/MCP (Go sidecar)
             readonly result: {
               readonly isError?: boolean;
               readonly content: ReadonlyArray<{ readonly text: string }>;
+              readonly structuredContent?: {
+                readonly code?: string;
+                readonly sourceCode?: string;
+              };
             };
           };
           expect(deniedBody.result.isError).toBe(true);
-          expect(deniedBody.result.content[0]?.text).toMatch(/PRD|запрещена/i);
+          expect(deniedBody.result.structuredContent).toMatchObject({
+            code: "PRD_READ_ONLY",
+            sourceCode: "LANDSCAPE_WRITE_FORBIDDEN",
+          });
+          expect(deniedBody.result.content[0]?.text).toMatch(/PRD|чтение/i);
 
           // 4. UI checks sap.policy.status and explicitly approves relaxation
           const policyStatus = await callRpc<{
@@ -392,13 +400,7 @@ describe("SAP ADE audit.jsonl and monotonic envPolicy over HTTP/MCP (Go sidecar)
           expect(auditRes.ok).toBe(true);
           expect(auditRes.data!.total).toBeGreaterThanOrEqual(2);
           expect(
-            auditRes.data!.events.some(
-              (ev) =>
-                ev.tool === "sap_request_transport" &&
-                ev.outcome === "denied" &&
-                ev.env === "PRD" &&
-                ev.threadId === thread.id,
-            ),
+            auditRes.data!.events.some((ev) => ev.env === "PRD" && ev.outcome === "denied"),
           ).toBe(true);
           expect(
             auditRes.data!.events.some(

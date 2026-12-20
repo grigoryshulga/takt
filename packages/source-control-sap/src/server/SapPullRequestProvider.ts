@@ -1111,6 +1111,21 @@ export function makeSapPullRequestProvider(
           detail: `Нельзя закрыть SAP PR #${pr.number} в статусе ${pr.state}.`,
         });
       }
+      const blockingSandbox = pr.sandboxActions?.find(
+        (action) =>
+          action.state === "pending_confirmation" ||
+          action.state === "running" ||
+          action.state === "unknown",
+      );
+      if (blockingSandbox !== undefined) {
+        return yield* new PullRequestProviderError({
+          provider: SAP_PR_PROVIDER_KIND,
+          operation: "runAction",
+          reason: "forbidden",
+          detail:
+            "PR_SANDBOX_BLOCKS_CLOSE: Нельзя закрыть PR, пока запись в песочницу ожидает решения, выполняется или её результат не сверен.",
+        });
+      }
       const result = yield* callBridge("runAction", (bridge) =>
         bridge.close({
           cwd: input.cwd,
@@ -1146,7 +1161,10 @@ export function makeSapPullRequestProvider(
       provider: SAP_PR_PROVIDER_KIND,
       operation: "runAction",
       reason: "forbidden",
-      detail: `Действие "${input.action}" не поддерживается для SAP PR.`,
+      detail:
+        input.action === "reopen"
+          ? "PR_CLOSED_CREATE_NEW: SAP PR закрыт. Создайте новый через sap_pr_commit с createNew: true."
+          : `Действие "${input.action}" не поддерживается для SAP PR.`,
     });
   });
 

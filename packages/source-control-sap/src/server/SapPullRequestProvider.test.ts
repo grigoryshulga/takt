@@ -644,6 +644,11 @@ describe("SapPullRequestProvider", () => {
       );
 
       yield* provider.updateChangeRequest!({ ...BASE_REF, number: 1, title: "Updated" });
+      yield* provider.runAction({ ...BASE_REF, number: 1, action: "close" });
+      const reopen = yield* provider
+        .runAction({ ...BASE_REF, number: 1, action: "reopen" })
+        .pipe(Effect.flip);
+      expect(reopen.detail).toContain("PR_CLOSED_CREATE_NEW");
       yield* provider.comment({ ...BASE_REF, number: 1, body: "Nice!" });
       yield* provider.submitReview({
         ...BASE_REF,
@@ -661,6 +666,7 @@ describe("SapPullRequestProvider", () => {
       });
 
       expect(spies.updatePr).toHaveBeenCalledWith(expect.objectContaining({ title: "Updated" }));
+      expect(spies.close).toHaveBeenCalledWith(expect.objectContaining({ number: 1 }));
       expect(spies.comment).toHaveBeenCalledWith(expect.objectContaining({ body: "Nice!" }));
       expect(spies.submitReview).toHaveBeenCalledWith(
         expect.objectContaining({ verdict: "approve" }),
@@ -671,6 +677,24 @@ describe("SapPullRequestProvider", () => {
       expect(spies.resolveThread).toHaveBeenCalledWith(
         expect.objectContaining({ threadId: "t-1", resolved: true }),
       );
+
+      for (const sandboxState of ["pending_confirmation", "running", "unknown"] as const) {
+        const blocked = makeStubBridge([
+          makeRecord({
+            id: `pr-sb-${sandboxState}`,
+            number: 9,
+            sandboxActions: [
+              { planId: `sb-${sandboxState}`, operation: "sap_call_abap", state: sandboxState },
+            ],
+          }),
+        ]);
+        const blockedProvider = makeSapPullRequestProvider({ getBridge: () => blocked.bridge });
+        const closeErr = yield* blockedProvider
+          .runAction({ ...BASE_REF, number: 9, action: "close" })
+          .pipe(Effect.flip);
+        expect(closeErr.detail).toContain("PR_SANDBOX_BLOCKS_CLOSE");
+        expect(blocked.spies.close).not.toHaveBeenCalled();
+      }
     }),
   );
 

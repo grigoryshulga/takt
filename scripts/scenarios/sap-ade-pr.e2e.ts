@@ -374,9 +374,9 @@ test(
       expect(toolNames.has("sap_pr_merge")).toBe(false);
       expect(toolNames.has("sap_pr_commit")).toBe(true);
       expect(toolNames.has("sap_pr_status")).toBe(true);
-      expect(toolNames.has("sap_pr_update")).toBe(true);
-      expect(toolNames.has("sap_pr_reply")).toBe(true);
-      expect(toolNames.has("sap_pr_close")).toBe(true);
+      expect(toolNames.has("sap_pr_update")).toBe(false);
+      expect(toolNames.has("sap_pr_reply")).toBe(false);
+      expect(toolNames.has("sap_pr_close")).toBe(false);
 
       const agentMergeAttempt = await sapRpcRaw(
         "sap.pr.merge",

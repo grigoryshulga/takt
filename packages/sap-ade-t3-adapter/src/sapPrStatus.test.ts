@@ -1,0 +1,214 @@
+import type { SapBackgroundJob, SapPullRequest } from "@sap-ade/core/ports";
+import { describe, expect, it } from "vite-plus/test";
+import { findBlockingSandboxAction, summarizeSapPrStatus } from "./sapPrStatus.ts";
+
+const basePr = {
+  id: "sap-pr-1",
+  number: 1,
+  title: "Change report",
+  state: "open",
+  workspaceId: "wt-1",
+  profileId: "DEV_ERP",
+  baseEnv: "DEV",
+  createdAt: "2026-12-19T00:00:00Z",
+  updatedAt: "2026-12-19T00:00:00Z",
+  commits: [],
+} satisfies SapPullRequest;
+
+describe("SAP PR status", () => {
+  it.each([
+    ["open", false, "open", "review and merge"],
+    ["open", true, "draft", "Add changes with sap_pr_commit"],
+    ["merging", false, "merging", "Wait"],
+    ["reconciling", false, "reconciling", "Wait"],
+    ["needs_attention", false, "partial", "reconcile or resume"],
+    ["merged", false, "merged", "has merged"],
+    ["closed", false, "closed", "createNew: true"],
+  ] as const)("maps %s (draft %s) to %s with a next action", (state, isDraft, expected, action) => {
+    const status = summarizeSapPrStatus(
+      { ...basePr, state, isDraft },
+      { profileId: "DEV_ERP", system: "ERP", environment: "DEV", readOnly: false },
+      [],
+      null,
+      [],
+    );
+    expect(status.pr?.state).toBe(expected);
+    expect(status.pr?.rawState).toBe(state);
+    expect(status.next[0]).toContain(action);
+  });
+
+  it("handles real Go wire check shapes (id/required/description/log/warning) and missing ATC priorities as null", () => {
+    const status = summarizeSapPrStatus(
+      {
+        ...basePr,
+        headCommitOid: "oid-2",
+        transport: "$NEW_TRANSPORT",
+        checks: [
+          {
+            id: "atc_gate",
+            status: "failure",
+            required: true,
+            description: "P1 finding found",
+            commitOid: "oid-1",
+          } as never,
+          {
+            id: "syntax_arch",
+            status: "warning" as never,
+            required: false,
+            log: "Minor advisory",
+          } as never,
+        ],
+        reviewThreads: [
+          { id: "open", path: "z.prog.abap", line: 2, isOutdated: true, comments: [] },
+          { id: "resolved", path: "z.prog.abap", isResolved: true, comments: [] },
+        ],
+      },
+      { profileId: "DEV_ERP", system: "ERP", environment: "DEV", readOnly: false },
+      [],
+      "block",
+      [],
+    );
+
+    expect(status.transport).toMatchObject({
+      trkorr: null,
+      createTransport: true,
+      status: "pending_creation",
+      ctsState: "unknown",
+    });
+    expect(status.checks.blocking).toEqual(["atc_gate"]);
+    expect(status.checks.reasons.stale).toBe(true);
+    expect(status.checks.atc).toMatchObject({
+      atcGateMode: "block",
+      policySource: "settings",
+      priorities: null,
+      verdict: "failure",
+    });
+    expect(status.checks.entries[1]).toMatchObject({
+      kind: "syntax_arch",
+      status: "neutral",
+      blocking: false,
+      summary: "Minor advisory",
+    });
+    expect(status.comments.threads).toEqual([
+      { id: "open", path: "z.prog.abap", line: 2, isOutdated: true, text: "" },
+    ]);
+    expect(status.errors.map((error) => error.code)).toEqual(
+      expect.arrayContaining(["ATC_BLOCKS_MERGE", "PR_CHECK_STALE"]),
+    );
+  });
+
+  it("classifies general comments strictly by explicit replyToCommentId without inferring legacy links", () => {
+    const status = summarizeSapPrStatus(
+      {
+        ...basePr,
+        comments: [
+          { id: "a", kind: "issue-comment", body: "Root A", replyToCommentId: null } as never,
+          { id: "b", kind: "issue-comment", body: "Root B", replyToCommentId: null } as never,
+          { id: "c", kind: "issue-comment", body: "Reply to A", replyToCommentId: "a" } as never,
+          { id: "d", kind: "issue-comment", body: "Reply to C", replyToCommentId: "c" } as never,
+          { id: "legacy", kind: "issue-comment", body: "Old comment without link" } as never,
+        ],
+      },
+      { profileId: "DEV_ERP", system: "ERP", environment: "DEV", readOnly: false },
+      [],
+      null,
+      [],
+    );
+
+    expect(status.comments.general).toEqual([
+      { id: "a", text: "Root A", replyToCommentId: null, answerState: "answered" },
+      { id: "b", text: "Root B", replyToCommentId: null, answerState: "unanswered" },
+      { id: "c", text: "Reply to A", replyToCommentId: "a", answerState: "answered" },
+      { id: "d", text: "Reply to C", replyToCommentId: "c", answerState: "unanswered" },
+      { id: "legacy", text: "Old comment without link", answerState: "unknown" },
+    ]);
+    // Only unanswered comments (b, d) appear in next; legacy unknown is excluded.
+    expect(status.next[0]).toContain("b, d");
+    expect(status.next[0]).not.toContain("legacy");
+  });
+
+  it("reports TEST_READ_ONLY / PRD_READ_ONLY with LANDSCAPE_WRITE_FORBIDDEN and head-only steps", () => {
+    const pr = {
+      ...basePr,
+      headCommitOid: "c2",
+      commits: [
+        {
+          oid: "c1",
+          title: "First",
+          touchedObjects: [{ objectType: "CLAS", objectName: "ZCL_A" }],
+          steps: [{ name: "step_old" }],
+        } as never,
+        {
+          oid: "c2",
+          parentOid: "c1",
+          title: "Second",
+          touchedObjects: [{ objectType: "CLAS", objectName: "ZCL_A" }],
+          steps: [{ name: "step_head" }],
+        } as never,
+      ],
+    } satisfies SapPullRequest;
+
+    const status = summarizeSapPrStatus(
+      pr,
+      { profileId: "PRD_ERP", system: "ERP", environment: "PRD", readOnly: true },
+      [],
+      null,
+      [],
+    );
+
+    expect(status.content.steps).toEqual([{ name: "step_head" }]);
+    expect(status.content.objects).toHaveLength(1);
+    expect(status.errors).toContainEqual(
+      expect.objectContaining({
+        code: "PRD_READ_ONLY",
+        sourceCode: "LANDSCAPE_WRITE_FORBIDDEN",
+      }),
+    );
+  });
+
+  it("surfaces sandbox close/reconcile blockers and preserves PR summary when jobs are absent", () => {
+    const prWithPending = {
+      ...basePr,
+      state: "needs_attention",
+      lastMergeJob: {
+        jobId: "job-1",
+        state: "failed",
+        completedSteps: 0,
+        totalSteps: 2,
+        errorCode: "PREFLIGHT_FAILED",
+        errorMessage: "Locked object",
+      },
+      sandboxActions: [
+        { planId: "sb-1", operation: "sap_call_abap", state: "pending_confirmation" },
+      ],
+    } as unknown as SapPullRequest;
+
+    expect(findBlockingSandboxAction(prWithPending)?.planId).toBe("sb-1");
+    const status = summarizeSapPrStatus(
+      prWithPending,
+      { profileId: "DEV_ERP", system: "ERP", environment: "DEV", readOnly: false },
+      [] as readonly SapBackgroundJob[],
+      null,
+      [{ code: "PR_JOBS_UNAVAILABLE", message: "jobs offline", action: "Retry sap_pr_status." }],
+    );
+
+    expect(status.pr?.hasRecordedWrites).toBe(false);
+    expect(status.jobs[0]).toMatchObject({ jobId: "job-1", errorCode: "PREFLIGHT_FAILED" });
+    expect(status.errors.map((error) => error.code)).toEqual(
+      expect.arrayContaining([
+        "PR_JOBS_UNAVAILABLE",
+        "PR_SANDBOX_BLOCKS_CLOSE",
+        "PREFLIGHT_FAILED",
+      ]),
+    );
+
+    const unknownSandbox = {
+      ...basePr,
+      sandboxActions: [{ planId: "sb-2", operation: "sap_call_abap", state: "unknown" }],
+    } as unknown as SapPullRequest;
+    const unknownStatus = summarizeSapPrStatus(unknownSandbox, null, [], null, []);
+    expect(unknownStatus.errors.map((error) => error.code)).toContain(
+      "PR_SANDBOX_RECONCILE_REQUIRED",
+    );
+  });
+});

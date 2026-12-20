@@ -112,7 +112,7 @@ describe("Takt managed skills materializer", () => {
     const sourceMarkdown = NodeFS.readFileSync(sourcePath, "utf8").replace(/\r\n/g, "\n");
     expect(TAKT_WORKTREE_SKILL_CONTENT).toBe(sourceMarkdown);
     expect(sourceMarkdown).toContain(TAKT_WORKTREE_SKILL_MARKER);
-    expect(TAKT_WORKTREE_SKILL_MARKER).toBe("<!-- sap-ade-managed-skill: v9 -->");
+    expect(TAKT_WORKTREE_SKILL_MARKER).toBe("<!-- sap-ade-managed-skill: v10 -->");
     expect(sourceMarkdown).toContain("name: takt-worktree");
     expect(sourceMarkdown).toContain(
       "[`.agents/skills/takt-abap-coding/SKILL.md`](../takt-abap-coding/SKILL.md)",
@@ -123,31 +123,19 @@ describe("Takt managed skills materializer", () => {
     expect(sourceMarkdown).toContain("sap_context_pack");
     expect(sourceMarkdown).toContain(".sap-ade/refs/");
     expect(sourceMarkdown).toContain("commit: false");
-    expect(sourceMarkdown).toContain("Batch-first");
     expect(sourceMarkdown).toContain("sap_pr_commit");
     expect(sourceMarkdown).toContain("sap_pr_status");
-    expect(sourceMarkdown).toContain("sap_pr_update");
-    expect(sourceMarkdown).toContain("sap_pr_reply");
-    expect(sourceMarkdown).toContain("sap_pr_close");
+    expect(sourceMarkdown).toContain("pull_request_respond");
+    expect(sourceMarkdown).toContain("pull_request_update");
     expect(sourceMarkdown).toContain("createNew");
     expect(sourceMarkdown).toContain("dependsOn");
     expect(sourceMarkdown).toContain("$INHERIT_PARENT_TRANSPORT");
     expect(sourceMarkdown).toContain("prWritingStyle");
     expect(sourceMarkdown).toContain("sap://pr/");
-    expect(sourceMarkdown).toContain("SAP Worktree -> Publication -> Pending");
     expect(sourceMarkdown).toContain("link_pull_request");
-    expect(sourceMarkdown).toContain(
-      "Never call `sap_propose_publish_batch` on top of an open SAP PR",
-    );
     expect(sourceMarkdown).toContain("ADR-0003");
     expect(sourceMarkdown).toContain("sap_pr_merge` does not exist");
-    expect(sourceMarkdown).toContain("deprecated alias");
-    expect(sourceMarkdown).toContain("sap_propose_publish_batch");
     expect(sourceMarkdown).toContain("createTransport");
-    expect(sourceMarkdown).toContain("$NEW_TRANSPORT");
-    expect(sourceMarkdown).toContain("sap_create_transport");
-    expect(sourceMarkdown).toContain("sap_write_class_part");
-    expect(sourceMarkdown).toContain("sap_activate");
     expect(sourceMarkdown).toContain("Partial resume");
     expect(sourceMarkdown).not.toMatch(new RegExp(`\\b${["Q", "AS"].join("")}\\b`));
 
@@ -277,7 +265,7 @@ describe("Takt managed skills materializer", () => {
       const newAbapDir = NodePath.join(repoDir, ".agents", "skills", "takt-abap-coding");
       expect(NodeFS.readFileSync(newWorktreePath, "utf8")).toBe(TAKT_WORKTREE_SKILL_CONTENT);
       expect(NodeFS.readFileSync(newWorktreePath, "utf8")).toContain(
-        "<!-- sap-ade-managed-skill: v9 -->",
+        "<!-- sap-ade-managed-skill: v10 -->",
       );
       expect(listRelativeFiles(newAbapDir)).toEqual(
         Object.keys(TAKT_ABAP_CODING_SKILL_FILES).sort(),

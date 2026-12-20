@@ -228,7 +228,10 @@ describe("Real bundled Go sap-ade-sidecar integration", () => {
           expect(await initRes.json()).toMatchObject({
             jsonrpc: "2.0",
             id: 1,
-            result: { serverInfo: { name: "sap-ade" } },
+            result: {
+              serverInfo: { name: "sap-ade" },
+              instructions: expect.stringContaining("Submit SAP changes with sap_pr_commit"),
+            },
           });
 
           const listRes = await built.handler(
@@ -249,8 +252,34 @@ describe("Real bundled Go sap-ade-sidecar integration", () => {
           expect(listBody.result.tools.length).toBeGreaterThanOrEqual(25);
           const toolNames = listBody.result.tools.map((entry) => entry.name);
           expect(toolNames).toContain("sap_task_context");
-          expect(toolNames).toContain("sap_propose_publish_batch");
+          expect(toolNames).toContain("sap_pr_commit");
+          expect(toolNames).toContain("sap_pr_status");
+          expect(toolNames).not.toContain("sap_propose_publish_batch");
+          expect(toolNames).not.toContain("sap_pr_update");
+          expect(toolNames).not.toContain("sap_pr_reply");
+          expect(toolNames).not.toContain("sap_pr_close");
           expect(toolNames).toContain("sap_format");
+
+          const removedCall = await built.handler(
+            new Request("http://localhost/mcp/sap-ade", {
+              method: "POST",
+              headers: {
+                authorization: `Bearer ${bridge!.token}`,
+                "x-sap-ade-worktree-root": projectRoot,
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: 3,
+                method: "tools/call",
+                params: { name: "sap_request_transport", arguments: { text: "Obsolete flow" } },
+              }),
+            }),
+          );
+          expect(await removedCall.json()).toMatchObject({
+            id: 3,
+            error: { code: -32602, message: 'Unknown tool "sap_request_transport".' },
+          });
 
           // 5. ADR-0004 fail-closed diff approval without a registered review token
           const approveRes = await built.handler(

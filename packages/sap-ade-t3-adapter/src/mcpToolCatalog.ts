@@ -55,31 +55,10 @@ const objectRef = {
   name: text(40, "^(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_]+$"),
 };
 
-const batchTransport = text(20, "^(?:[A-Za-z0-9]+|\\$NEW_TRANSPORT)$", {
-  description:
-    'Existing Workbench TRKORR or "$NEW_TRANSPORT" when creating a new transport as step 1.',
-});
-
 const prTransport = text(32, "^(?:[A-Za-z0-9]+|\\$NEW_TRANSPORT|\\$INHERIT_PARENT_TRANSPORT)$", {
   description:
     'Existing Workbench TRKORR, "$NEW_TRANSPORT", or "$INHERIT_PARENT_TRANSPORT" for stacked SAP PRs.',
 });
-
-const createTransport = {
-  ...objectSchema(
-    {
-      text: text(60, undefined, {
-        description: "Short description for the new Workbench transport request.",
-      }),
-      packageName: text(30, undefined, {
-        description: "Optional package name associated with the new transport.",
-      }),
-    },
-    ["text"],
-  ),
-  description:
-    'Create a new Workbench transport request as step 1 of this batch and automatically bind/assign it to all subsequent steps that omit transport or pass "$NEW_TRANSPORT".',
-};
 
 const operation = {
   name: text(60, "^sap_[a-z0-9_]+$"),
@@ -296,148 +275,6 @@ const ANY_ROW_OBJECT_SCHEMA: Record<string, unknown> = {
   additionalProperties: true,
 };
 
-const PLAN_STATES = [
-  "pending",
-  "submitted",
-  "confirmed",
-  "failed",
-  "unknown",
-  "dismissed",
-  "partial_stopped",
-  "partial",
-  "conflict",
-  "completed",
-] as const;
-
-const BATCH_STEP_STATES = [
-  "pending",
-  "submitted",
-  "confirmed",
-  "failed",
-  "failed_preflight",
-  "unknown",
-  "dismissed",
-  "partial_stopped",
-  "partial",
-  "conflict",
-  "completed",
-  "unattempted",
-] as const;
-
-const PLAN_SCOPE_SCHEMA: Record<string, unknown> = {
-  type: "object",
-  properties: {
-    workspaceId: { type: "string" },
-    profileId: { type: "string" },
-    system: { type: "string" },
-    client: { type: "string" },
-  },
-};
-
-const DIFF_STATS_SCHEMA: Record<string, unknown> = {
-  type: "object",
-  properties: {
-    added: { type: "integer", minimum: 0 },
-    deleted: { type: "integer", minimum: 0 },
-    fileCount: { type: "integer", minimum: 0 },
-  },
-};
-
-const RECONCILE_READ_SCHEMA: Record<string, unknown> = {
-  type: "object",
-  properties: {
-    name: { type: "string" },
-    args: { type: "object", additionalProperties: true },
-  },
-  required: ["name"],
-};
-
-const OPERATION_ERROR_SCHEMA: Record<string, unknown> = {
-  type: "object",
-  properties: {
-    code: { type: "string" },
-    message: { type: "string" },
-    detail: { type: "string" },
-    nextAction: { type: "string" },
-    mutationMayHaveOccurred: { type: ["boolean", "null"] },
-    details: { type: ["object", "null"], additionalProperties: true },
-  },
-};
-
-const BATCH_PLAN_STEP_SCHEMA: Record<string, unknown> = {
-  type: "object",
-  properties: {
-    index: { type: "integer", minimum: 0 },
-    id: { type: ["string", "null"] },
-    name: { type: "string" },
-    state: { type: "string", enum: [...BATCH_STEP_STATES] },
-    tier: { type: "integer", minimum: 0 },
-    subTier: { type: ["string", "integer"] },
-    tierLabel: { type: "string" },
-    target: { type: ["object", "null"], additionalProperties: true },
-    transport: { type: ["string", "null"] },
-    expectedEtag: { type: ["string", "null"] },
-    packageName: { type: ["string", "null"] },
-    syntaxMode: { type: "string" },
-    dependsOn: { type: ["array", "null"], items: { type: ["string", "integer"] } },
-    deferredSyntax: { type: ["object", "boolean", "null"], additionalProperties: true },
-    deferredTransport: { type: "boolean" },
-    transportPending: { type: "boolean" },
-    resolvedTransport: { type: ["string", "null"] },
-    receiptId: { type: ["string", "null"] },
-    sentAt: { type: ["string", "null"] },
-    updatedAt: { type: ["string", "null"] },
-    diffStats: DIFF_STATS_SCHEMA,
-    result: { type: "object", additionalProperties: true },
-    error: OPERATION_ERROR_SCHEMA,
-  },
-  required: ["index", "id", "name", "state"],
-};
-
-const BATCH_PLAN_OUTPUT_SCHEMA: Record<string, unknown> = {
-  type: "object",
-  properties: {
-    id: { type: "string" },
-    kind: { type: "string", const: "batch" },
-    name: { type: "string" },
-    state: { type: "string", enum: [...PLAN_STATES] },
-    batchSchemaVersion: { type: "integer" },
-    summary: { type: "object", additionalProperties: true },
-    scope: PLAN_SCOPE_SCHEMA,
-    preflightDigest: { type: "string" },
-    argsDigest: { type: "string" },
-    cycleWarnings: { type: ["array", "null"], items: { type: ["array", "string"] } },
-    activeStepIndex: { type: ["integer", "null"] },
-    failedStepIndex: { type: ["integer", "null"] },
-    uncertainStepIndex: { type: ["integer", "null"] },
-    createdTransport: { type: ["string", "null"] },
-    createdTask: { type: ["string", "null"] },
-    deferredTransport: { type: "boolean" },
-    transportPending: { type: "boolean" },
-    createdAt: { type: "string" },
-    updatedAt: { type: "string" },
-    canPrepareRemaining: { type: "boolean" },
-    steps: { type: "array", items: BATCH_PLAN_STEP_SCHEMA },
-    diffStats: DIFF_STATS_SCHEMA,
-    reconciliation: { type: "array", items: RECONCILE_READ_SCHEMA },
-    recoveryArgsFileRequired: { type: "boolean" },
-    destructiveWarning: { type: "string" },
-  },
-  required: [
-    "id",
-    "kind",
-    "name",
-    "state",
-    "summary",
-    "scope",
-    "argsDigest",
-    "createdAt",
-    "updatedAt",
-    "canPrepareRemaining",
-    "steps",
-  ],
-};
-
 const TRANSPORT_INSPECT_OBJECT_SCHEMA: Record<string, unknown> = {
   type: "object",
   properties: {
@@ -606,12 +443,6 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
     false,
   ),
   tool(
-    "sap_request_transport",
-    "Send a standalone transport proposal to SAP Worktree → Публикация. If you also have SAP objects to publish in the new transport, prefer sap_propose_publish_batch with createTransport so the developer confirms everything in one batch.",
-    objectSchema({ text: text(60), packageName: text(30) }, ["text"]),
-    false,
-  ),
-  tool(
     "sap_transport_status",
     "Read the status of a transport proposal in this worktree.",
     objectSchema(
@@ -620,32 +451,6 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
           anyOf: [text(64, "^[a-f0-9]{64}$"), text(36, "^[a-f0-9-]{36}$")],
         },
         targetEnv,
-      },
-      ["id"],
-    ),
-  ),
-  tool(
-    "sap_request_approval",
-    "Send a local single-method change for review and confirmation.",
-    objectSchema(
-      {
-        name: text(30),
-        description: text(500),
-        transport: text(20, "^[A-Za-z0-9]+$"),
-        title: text(80),
-      },
-      ["name", "description"],
-    ),
-    false,
-  ),
-  tool(
-    "sap_review_status",
-    "Read the review and verified SAP and CTS outcome of a single-method upload.",
-    objectSchema(
-      {
-        id: {
-          anyOf: [text(36, "^[a-f0-9-]{36}$"), text(64, "^[a-f0-9]{64}$")],
-        },
       },
       ["id"],
     ),
@@ -678,20 +483,6 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
     "sap_operation_read",
     "Run a read or preview from sap_operations_catalog in the current SAP worktree.",
     objectSchema({ ...operation, targetEnv }, ["name"]),
-  ),
-  tool(
-    "sap_operation_propose",
-    "Prepare a single SAP change from sap_operations_catalog for SAP Worktree → Публикация. Pass arguments or a relative JSON file in the worktree. For multi-step changes or changes requiring a new transport, prefer sap_propose_publish_batch. Add title and description so the developer sees what changes and why.",
-    objectSchema(
-      { ...operation, title: text(80), description: text(300), dryRun: { type: "boolean" } },
-      ["name"],
-    ),
-    false,
-  ),
-  tool(
-    "sap_operation_status",
-    "Read the status of a SAP operation proposed in this worktree.",
-    objectSchema({ id: text(64, "^[a-f0-9]{64}$") }, ["id"]),
   ),
   tool(
     "sap_run_unit_tests",
@@ -794,56 +585,6 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
     objectSchema({ name: text(30, "^(?:/[A-Za-z0-9_]+/)?[A-Za-z0-9_$]+$"), targetEnv }, ["name"]),
   ),
   tool(
-    "sap_propose_local_changes",
-    "Propose checked-out local source files for developer confirmation.",
-    objectSchema(
-      {
-        paths: listOf(1024, undefined, 10),
-        transport: text(20, "^[A-Za-z0-9]+$"),
-        title: text(80),
-        description: text(300),
-        dryRun: { type: "boolean" },
-      },
-      ["paths", "description"],
-    ),
-    false,
-  ),
-  tool(
-    "sap_propose_publish_batch",
-    'Propose one dependency-ordered batch for a single developer confirmation in SAP Worktree → Публикация. Batch-first rule: whenever a change spans multiple steps or needs a new transport request, submit one batch covering transport creation (createTransport or sap_create_transport step 1 with "$NEW_TRANSPORT"), packages, DDIC, structures, classes, class parts (TESTCLASSES/LOCALS_DEF/LOCALS_IMP/MACROS), class/interface components, function groups/modules, CTS recording, and activation.',
-    objectSchema(
-      {
-        steps: {
-          type: "array",
-          items: objectSchema({
-            name: text(60, "^sap_[a-z0-9_]+$"),
-            args: { type: "object" },
-            arguments: { type: "object" },
-            argsFile: text(2048),
-            transport: batchTransport,
-            localSource: objectSchema(
-              {
-                path: text(1024),
-                transport: batchTransport,
-                description: text(60),
-              },
-              ["path"],
-            ),
-          }),
-          minItems: 1,
-          maxItems: 25,
-        },
-        createTransport,
-        transport: batchTransport,
-        title: text(80),
-        description: text(300),
-        dryRun: { type: "boolean" },
-      },
-      ["steps"],
-    ),
-    false,
-  ),
-  tool(
     "sap_format",
     "Format local ABAP 7.02 source files in this worktree deterministically.",
     objectSchema(
@@ -891,53 +632,6 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
       targetEnv,
     }),
     true,
-  ),
-  tool(
-    "sap_ui_confirm_publish_batch",
-    "Confirm and execute a pending SAP publish batch from the interactive MCP App widget (ADR-0003 human-in-the-loop gate).",
-    objectSchema(
-      {
-        id: text(64, "^[a-f0-9]{64}$"),
-        reviewDigest: text(64, "^[a-f0-9]{64}$", {
-          description: "Canonical 64-hex reviewDigest bound to the pending batch plan.",
-        }),
-        confirmationToken: text(64, "^[a-f0-9]{64}$", {
-          description:
-            "One-time 64-hex approval token issued exclusively to the MCP App widget via _meta.ui.",
-        }),
-        confirmed: {
-          type: "boolean",
-          description: "Must be true to confirm execution of the pending SAP publish batch.",
-        },
-      },
-      ["id", "reviewDigest", "confirmationToken", "confirmed"],
-    ),
-    false,
-    wrapSapAdeToolOutputSchema(BATCH_PLAN_OUTPUT_SCHEMA),
-    {
-      title: "Подтвердить публикацию батча SAP",
-      _meta: { ui: { visibility: ["app"] } },
-    },
-  ),
-  tool(
-    "sap_ui_dismiss_publish_batch",
-    "Dismiss a pending SAP publish batch from the interactive MCP App widget.",
-    objectSchema(
-      {
-        id: text(64, "^[a-f0-9]{64}$"),
-        confirmationToken: text(64, "^[a-f0-9]{64}$", {
-          description:
-            "One-time 64-hex approval token issued exclusively to the MCP App widget via _meta.ui.",
-        }),
-      },
-      ["id", "confirmationToken"],
-    ),
-    false,
-    wrapSapAdeToolOutputSchema(BATCH_PLAN_OUTPUT_SCHEMA),
-    {
-      title: "Отклонить батч публикации SAP",
-      _meta: { ui: { visibility: ["app"] } },
-    },
   ),
   tool(
     "sap_search_transports",
@@ -1733,15 +1427,20 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
     ),
     true,
   ),
-  // SAP Pull Request v1.3.0 tools (ADR-0003: sap_pr_merge is intentionally absent — human-only UI/RPC)
+  // Unified native SAP Pull Request tools (ADR-0003: sap_pr_merge is intentionally absent — human-only UI/RPC)
   tool(
     "sap_pr_commit",
-    "Commit local ABAP/DDIC changes or catalog steps to an open SAP Pull Request (or open a new / stacked SAP PR) for human review. Never merges into SAP.",
+    "Commit local ABAP/DDIC changes or catalog steps to an open SAP Pull Request (or open a new / stacked / empty draft SAP PR) for human review. Never merges into SAP.",
     objectSchema(
       {
         commitTitle: text(200, undefined, {
           description: "Concise commit title summarizing this iteration.",
         }),
+        isDraft: {
+          type: "boolean",
+          description:
+            "Create or keep the SAP PR as a draft. Empty drafts (without paths/steps) are allowed and create no CTS transport.",
+        },
         commitBody: text(4000, undefined, {
           allowControls: true,
           description: "Optional detailed commit body explaining what changed and why.",
@@ -1759,15 +1458,20 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
           description: "Create a brand-new SAP PR instead of appending a commit to the open PR.",
         },
         dependsOn: integer(1, 1_000_000),
+        dependsOnNumber: integer(1, 1_000_000),
+        paths: listOf(512, undefined, 50),
         steps: {
           type: "array",
           minItems: 1,
           maxItems: 25,
           items: { type: "object" },
         },
-        paths: listOf(512, undefined, 50),
         transport: prTransport,
-        createTransport,
+        createTransport: {
+          type: "boolean",
+          description: "Request a new Workbench transport when the developer merges this SAP PR.",
+        },
+        transportDescription: text(60),
         dryRun: { type: "boolean" },
       },
       ["commitTitle"],
@@ -1786,82 +1490,32 @@ export const SAP_ADE_AGENT_TOOLS: ReadonlyArray<SapAdeAgentToolDefinition> = [
   ),
   tool(
     "sap_pr_status",
-    "Inspect SAP Pull Requests, commits, checks, review threads, and active background jobs for the bound worktree.",
-    objectSchema({
-      prNumber: integer(1, 1_000_000),
-      includeClosed: { type: "boolean" },
-      includeJobs: { type: "boolean" },
-    }),
+    "Read the SAP PR in this thread, including binding, content, transport, checks, open comments, merge jobs, next actions, and structured errors.",
+    objectSchema({ prNumber: integer(1, 1_000_000) }),
     true,
     wrapSapAdeToolOutputSchema({
       properties: {
-        prs: { type: "array", items: { type: "object" } },
-        pr: { type: "object" },
+        pr: { type: ["object", "null"] },
+        binding: { type: ["object", "null"] },
+        content: { type: "object" },
+        transport: { type: "object" },
+        checks: { type: "object" },
+        comments: { type: "object" },
         jobs: { type: "array", items: { type: "object" } },
+        next: { type: "array", items: { type: "string" } },
+        errors: { type: "array", items: { type: "object" } },
       },
-    }),
-  ),
-  tool(
-    "sap_pr_update",
-    "Update metadata on an open SAP Pull Request (title, body, draft flag, transport, or stack parent dependency).",
-    objectSchema(
-      {
-        prNumber: integer(1, 1_000_000),
-        prTitle: text(200),
-        prBody: text(8000, undefined, { allowControls: true }),
-        isDraft: { type: "boolean" },
-        transport: {
-          anyOf: [prTransport, { type: "null" }],
-        },
-        dependsOn: {
-          anyOf: [integer(1, 1_000_000), { type: "null" }],
-        },
-      },
-      ["prNumber"],
-    ),
-    false,
-    wrapSapAdeToolOutputSchema({
-      properties: {
-        pr: { type: "object" },
-      },
-    }),
-  ),
-  tool(
-    "sap_pr_reply",
-    "Reply to an inline review thread on an SAP Pull Request, optionally referencing a fix commitOid and resolving the thread.",
-    objectSchema(
-      {
-        prNumber: integer(1, 1_000_000),
-        threadId: text(128),
-        body: text(4000, undefined, { allowControls: true }),
-        resolve: { type: "boolean" },
-        commitOid: text(128),
-      },
-      ["prNumber", "threadId", "body"],
-    ),
-    false,
-    wrapSapAdeToolOutputSchema({
-      properties: {
-        thread: { type: "object" },
-        comment: { type: "object" },
-      },
-    }),
-  ),
-  tool(
-    "sap_pr_close",
-    "Close an open SAP Pull Request without merging it into SAP.",
-    objectSchema(
-      {
-        prNumber: integer(1, 1_000_000),
-        reason: text(1000, undefined, { allowControls: true }),
-      },
-      ["prNumber"],
-    ),
-    false,
-    wrapSapAdeToolOutputSchema({
-      properties: {
-        pr: { type: "object" },
-      },
+      required: [
+        "pr",
+        "binding",
+        "content",
+        "transport",
+        "checks",
+        "comments",
+        "jobs",
+        "next",
+        "errors",
+      ],
     }),
   ),
 ];
@@ -1936,9 +1590,6 @@ export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
     "sap_read_source",
     "sap_checkout",
     "sap_check",
-    "sap_request_approval",
-    "sap_review_status",
-    "sap_operation_status",
     "sap_run_unit_tests",
     "sap_table_definition",
     "sap_table_data",
@@ -1947,7 +1598,6 @@ export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
     "sap_source_search",
     "sap_outline",
     "sap_class_overview",
-    "sap_propose_local_changes",
     "sap_format",
     "sap_read_message_class",
     "sap_context_pack",
@@ -1965,29 +1615,19 @@ export const SAP_ADE_MCP_ROLE_PROFILE_TOOLS: Readonly<
     "sap_report_bug",
     "sap_pr_commit",
     "sap_pr_status",
-    "sap_pr_update",
-    "sap_pr_reply",
-    "sap_pr_close",
     ...SAP_ADE_PASSTHROUGH_TOOLS,
   ]),
   "cts-ops": new Set([
     "sap_task_context",
     "sap_search",
     "sap_bind_transport",
-    "sap_request_transport",
     "sap_transport_status",
     "sap_search_transports",
     "sap_inspect_transport",
-    "sap_review_status",
     "sap_operations_catalog",
     "sap_operation_read",
-    "sap_operation_propose",
-    "sap_operation_status",
     "sap_table_definition",
-    "sap_propose_publish_batch",
     "sap_change_package",
-    "sap_ui_confirm_publish_batch",
-    "sap_ui_dismiss_publish_batch",
     "sap_atc_variants",
     "sap_atc_check",
     "sap_system_info",
@@ -2022,17 +1662,43 @@ export const resolveSapAdeMcpRoleProfile = (
   return parsed;
 };
 
-/** ADR-0003: Human-only operations that must never be exposed to or callable by MCP agents. */
-export const SAP_ADE_FORBIDDEN_AGENT_TOOLS: ReadonlySet<string> = new Set(["sap_pr_merge"]);
+// The sidecar also serves legacy clients. The Takt MCP surface only exposes native SAP PRs.
+export const SAP_ADE_FORBIDDEN_AGENT_TOOLS: ReadonlySet<string> = new Set([
+  "sap_pr_merge",
+  "sap_propose_publish_batch",
+  "sap_propose_local_changes",
+  "sap_request_approval",
+  "sap_operation_propose",
+  "sap_withdraw_proposal",
+  "sap_request_transport",
+  "sap_ui_confirm_publish_batch",
+  "sap_ui_dismiss_publish_batch",
+  "sap_operation_status",
+  "sap_review_status",
+  "sap_pr_update",
+  "sap_pr_reply",
+  "sap_pr_close",
+]);
+
+// #92/#122: sap_bind_system is restricted exclusively to full and abap-author.
+const SAP_ADE_BIND_SYSTEM_PROFILES: ReadonlySet<SapAdeMcpRoleProfile> = new Set([
+  "full",
+  "abap-author",
+]);
 
 export const isSapAdeForbiddenAgentTool = (toolName: string): boolean =>
   SAP_ADE_FORBIDDEN_AGENT_TOOLS.has(toolName);
+
+const isSapAdeToolRoleRestricted = (toolName: string, profile: SapAdeMcpRoleProfile): boolean =>
+  toolName === "sap_bind_system" && !SAP_ADE_BIND_SYSTEM_PROFILES.has(profile);
 
 export const isSapAdeToolAllowedInProfile = (
   toolName: string,
   profile: SapAdeMcpRoleProfile = DEFAULT_SAP_ADE_MCP_ROLE_PROFILE,
 ): boolean => {
   if (isSapAdeForbiddenAgentTool(toolName)) return false;
+  if (isSapAdeToolRoleRestricted(toolName, profile)) return false;
+  if (toolName === "sap_bind_system") return true;
   if (profile === "full") return true;
   return SAP_ADE_MCP_ROLE_PROFILE_TOOLS[profile].has(toolName);
 };
@@ -2041,21 +1707,33 @@ export const filterSapAdeAgentTools = <T extends { readonly name: string }>(
   tools: ReadonlyArray<T>,
   profile: SapAdeMcpRoleProfile = DEFAULT_SAP_ADE_MCP_ROLE_PROFILE,
 ): ReadonlyArray<T> => {
-  const safeTools = tools.filter((entry) => !isSapAdeForbiddenAgentTool(entry.name));
+  const safeTools = tools.filter(
+    (entry) =>
+      !isSapAdeForbiddenAgentTool(entry.name) && !isSapAdeToolRoleRestricted(entry.name, profile),
+  );
   if (profile === "full") return safeTools;
   const allowed = SAP_ADE_MCP_ROLE_PROFILE_TOOLS[profile];
-  return safeTools.filter((entry) => allowed.has(entry.name));
+  return safeTools.filter(
+    (entry) =>
+      allowed.has(entry.name) || (entry.name === "sap_bind_system" && profile === "abap-author"),
+  );
 };
 
 export const filterSapAdeAgentToolsForCatalog = <T extends SapAdeAgentToolDefinition>(
   tools: ReadonlyArray<T>,
   profile: SapAdeMcpRoleProfile = DEFAULT_SAP_ADE_MCP_ROLE_PROFILE,
 ): ReadonlyArray<T> => {
-  const safeTools = tools.filter((entry) => !isSapAdeForbiddenAgentTool(entry.name));
+  const safeTools = tools.filter(
+    (entry) =>
+      !isSapAdeForbiddenAgentTool(entry.name) && !isSapAdeToolRoleRestricted(entry.name, profile),
+  );
   if (profile === "full") return safeTools;
   if (profile === "read-only") return safeTools.filter(isReadOnlyTool);
   const allowed = SAP_ADE_MCP_ROLE_PROFILE_TOOLS[profile];
-  return safeTools.filter((entry) => allowed.has(entry.name));
+  return safeTools.filter(
+    (entry) =>
+      allowed.has(entry.name) || (entry.name === "sap_bind_system" && profile === "abap-author"),
+  );
 };
 
 export const isSapAdeToolAllowedInCatalog = (
@@ -2064,6 +1742,10 @@ export const isSapAdeToolAllowedInCatalog = (
   profile: SapAdeMcpRoleProfile = DEFAULT_SAP_ADE_MCP_ROLE_PROFILE,
 ): boolean => {
   if (isSapAdeForbiddenAgentTool(toolName)) return false;
+  if (isSapAdeToolRoleRestricted(toolName, profile)) return false;
+  if (toolName === "sap_bind_system") {
+    return tools.length === 0 || tools.some((entry) => entry.name === toolName);
+  }
   const passthrough = getPassthroughToolAnnotations(toolName);
   if (profile === "full") {
     if (tools.length === 0) return true;
