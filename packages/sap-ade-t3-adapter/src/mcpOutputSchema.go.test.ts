@@ -325,6 +325,7 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
                 headers: {
                   authorization: `Bearer ${bridge!.token}`,
                   "x-sap-ade-worktree-root": projectRoot,
+                  "x-sap-ade-thread-id": thread.id,
                   "content-type": "application/json",
                   ...extraHeaders,
                 },
@@ -544,6 +545,7 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
                 scriptPath: bridge!.scriptPath,
                 url: bridgeUrl,
                 token: bridge!.token,
+                extraEnv: { T3CODE_THREAD_ID: thread.id },
               });
 
               const init = await stdio.request(1, "initialize", {
@@ -574,6 +576,7 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
                 headers: {
                   authorization: `Bearer ${bridge!.token}`,
                   "x-sap-ade-worktree-root": projectRoot,
+                  "x-sap-ade-thread-id": thread.id,
                   "content-type": "application/json",
                 },
                 body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
@@ -671,6 +674,7 @@ describe("SAP ADE MCP outputSchema & structuredContent (real Go sidecar)", () =>
                 scriptPath: bridge!.scriptPath,
                 url: bridgeUrl,
                 token: bridge!.token,
+                extraEnv: { T3CODE_THREAD_ID: thread.id },
               });
 
               const spilledCall = (await stdio.request(10, "tools/call", {

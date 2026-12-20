@@ -625,6 +625,7 @@ export type AuditEventOutcome =
   | "pending"
   | "unknown"
   | "partial_stopped"
+  | "superseded"
   | "failed_preflight"
   | "dry_run";
 
@@ -790,6 +791,7 @@ export interface RpcCaller {
     | string;
   readonly workspaceId?: string;
   readonly threadId?: string;
+  readonly parentThreadId?: string;
 }
 
 export interface RpcContext {
@@ -880,6 +882,16 @@ export type OperationProgressPhase =
   | "step_failed"
   | "step_unknown"
   | "settled";
+
+export type PlanState =
+  | "pending"
+  | "submitted"
+  | "confirmed"
+  | "failed_preflight"
+  | "unknown"
+  | "dismissed"
+  | "partial_stopped"
+  | "superseded";
 
 export type OperationProgressState =
   | "submitting"
@@ -1180,7 +1192,13 @@ export interface HostRpcCallParams {
 export interface HostRpcCallResult<T = unknown> {
   readonly ok: boolean;
   readonly data?: T;
-  readonly code?: "rpc_error" | "not_found" | SapLandscapeErrorCode | SapAtcErrorCode | string;
+  readonly code?:
+    | "rpc_error"
+    | "not_found"
+    | SapLandscapeErrorCode
+    | SapAtcErrorCode
+    | SapBindingErrorCode
+    | string;
   readonly error?: string;
   readonly reviewState?: "stale" | "unknown" | string;
 }
@@ -2755,6 +2773,7 @@ export interface SapPullRequest {
   readonly worktreePath?: string;
   readonly branch?: string;
   readonly profileId: string;
+  readonly ownerThreadId?: string;
   readonly baseEnv: SapPrBaseEnv;
   readonly title: string;
   readonly body?: string;
@@ -2851,6 +2870,7 @@ export interface SapBackgroundJob {
   readonly kind: SapJobKind;
   readonly workspaceId: string;
   readonly profileId: string;
+  readonly ownerThreadId?: string;
   readonly prId: string;
   readonly prNumber: number;
   readonly commitOid: string;
@@ -3245,6 +3265,7 @@ export interface SapPrReviewSubmittedEvent {
 export type PublicationHistoryEntryStatus =
   | "published"
   | "partial_write_possible"
+  | "superseded"
   | "cancelled"
   | "error"
   | "rejected"
@@ -3253,6 +3274,7 @@ export type PublicationHistoryEntryStatus =
 /** Status of one batch step in `sap.publications.history`. */
 export type PublicationHistoryStepStatus =
   | "published"
+  | "transferred"
   | "unknown"
   | "unattempted"
   | "cancelled"
@@ -3335,6 +3357,8 @@ export interface PublicationHistoryEntry {
   readonly supersedesRef?: string;
   readonly supersededBy?: string;
   readonly supersededByRef?: string;
+  readonly supersededAt?: string;
+  readonly dismissedPartial?: boolean;
   readonly updateNote?: string;
 }
 
@@ -3391,6 +3415,7 @@ export interface PublishedTransportSummary {
 export interface PublicationsSummary {
   readonly publishedCount: number;
   readonly partialWriteCount: number;
+  readonly supersededCount: number;
   readonly cancelledCount: number;
   readonly errorCount: number;
   readonly rejectedCount: number;
@@ -3493,4 +3518,80 @@ export interface PrepareRemainingParams {
   readonly workspaceId?: string;
   readonly id: string;
   readonly recoveryToken?: string;
+}
+
+/** Source of a thread SAP profile binding (`#91`). */
+export type SapBindingSource = "auto" | "manual";
+
+/** Effective mode of a thread SAP profile binding (`#91`). */
+export type SapBindingMode = "bound" | "mixed" | "unbound";
+
+/** Diagnostic reason when a thread has no active SAP profile binding (`#91`). */
+export type SapBindingDiagnostic = "missing" | "ambiguous" | "unverified";
+
+/** Canonical error codes for thread binding, ownership, Undo, and read-only env guards (`#91 §3`). */
+export type SapBindingErrorCode =
+  | "THREAD_REQUIRED"
+  | "THREAD_SCOPE_MISMATCH"
+  | "INVALID_BINDING_PARAMS"
+  | "PROFILE_NOT_FOUND"
+  | "PROFILE_UNVERIFIED"
+  | "PROFILE_ROUTE_CHANGED"
+  | "BINDING_BUSY"
+  | "BINDING_OWNER_REQUIRED"
+  | "BINDING_OWNER_UNAVAILABLE"
+  | "BINDING_WORK_NOT_FOUND"
+  | "BINDING_WORK_TARGET_UNKNOWN"
+  | "BINDING_OWNER_MISMATCH"
+  | "BINDING_OWNER_CONFLICT"
+  | "FORBIDDEN"
+  | "BINDING_UNDO_EXPIRED"
+  | "BINDING_STALE"
+  | "BINDING_PR_ACTIVE"
+  | "BINDING_PLAN_PENDING"
+  | "BINDING_TRANSPORT_OPEN"
+  | "BINDING_STATE_UNKNOWN"
+  | "BINDING_STORE_ERROR"
+  | "TEST_READ_ONLY"
+  | "PRD_READ_ONLY"
+  | "LANDSCAPE_WRITE_FORBIDDEN"
+  | "LANDSCAPE_ENV_NOT_CONFIGURED";
+
+/** Thread-scoped SAP profile binding returned by `sap.binding.get` and `sap.binding.set` (`#91`). */
+export interface SapBinding {
+  readonly threadId: string;
+  readonly version: number;
+  readonly profileId: string;
+  readonly source: SapBindingSource;
+  readonly mode: SapBindingMode;
+  readonly mixed: boolean;
+  readonly diagnostic?: SapBindingDiagnostic;
+}
+
+/** Payload of the single `sap.binding.changed` event (`#91`). */
+export type SapBindingChangedEvent = Pick<SapBinding, "threadId" | "profileId" | "source">;
+
+/** Parameters for `sap.binding.set` (`#91`). */
+export interface SapSetBindingParams {
+  readonly threadId: string;
+  readonly profileId: string;
+  readonly expectedVersion?: number;
+}
+
+/** Response of `sap.binding.set` (`#91`). */
+export interface SapSetBindingResult extends SapBinding {
+  readonly undoUntil?: number;
+}
+
+/** Parameters for `sap.binding.assignOwner` (`#91`). */
+export interface SapAssignOwnerParams {
+  readonly threadId: string;
+  readonly workId: string;
+  readonly ownerThreadId: string;
+}
+
+/** Response of `sap.binding.assignOwner` (`#91`). */
+export interface SapAssignOwnerResult {
+  readonly workId: string;
+  readonly ownerThreadId: string;
 }
