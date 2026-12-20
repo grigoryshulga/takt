@@ -331,6 +331,11 @@ function assertToolbarGeometry(
   }
   expect(container.querySelector('[data-slot="sap-key-glyph"]')).not.toBeNull();
   expect(container.querySelector('[data-slot="column-resize-handle"]')).not.toBeNull();
+
+  const headers = Array.from(container.querySelectorAll<HTMLElement>("thead th"));
+  expect(headers.length).toBeGreaterThan(0);
+  const lastHeader = headers[headers.length - 1]!;
+  expect(lastHeader.getBoundingClientRect().width).toBeGreaterThanOrEqual(100);
 }
 
 function renderTablePane(options: {
@@ -429,9 +434,17 @@ describe("SapTablePane toolbar Chromium geometry", () => {
     );
     expect(columnsTrigger).not.toBeNull();
     await userEvent.click(columnsTrigger!);
+    const lockedInput = document.querySelector<HTMLInputElement>(
+      '[data-column-option="fieldname"] input[type="checkbox"]',
+    );
+    expect(lockedInput).not.toBeNull();
+    expect(lockedInput!.checked).toBe(true);
+    expect(lockedInput!.disabled).toBe(true);
     const domainOption = document.querySelector<HTMLElement>('[data-column-option="domname"]');
     expect(domainOption).not.toBeNull();
     await userEvent.click(domainOption!);
     expect(screen.container.querySelector("thead")?.textContent).not.toContain("Домен");
+    await userEvent.keyboard("{Escape}");
+    expect(document.querySelector('[data-slot="columns-popover-menu"]')).toBeNull();
   });
 });

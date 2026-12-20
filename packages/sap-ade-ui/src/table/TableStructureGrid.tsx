@@ -84,10 +84,14 @@ export function TableStructureGrid({
   const columns = STRUCTURE_COLUMN_ITEMS.filter(
     (item) => item.locked || activeSet.has(item.id as StructureColumnId),
   );
+  const minTableWidth = columns.reduce((sum, column) => sum + getWidth(column.id), 0);
 
   return (
     <div className="min-h-0 min-w-0 flex-1 overflow-auto scrollbar-gutter-both">
-      <table className="w-full table-fixed caption-bottom border-collapse text-2xs">
+      <table
+        className="w-full table-fixed caption-bottom border-collapse text-2xs"
+        style={minTableWidth > 0 ? { minWidth: `${minTableWidth}px` } : undefined}
+      >
         <colgroup>
           {columns.map((column, index) => {
             const isLast = index === columns.length - 1;

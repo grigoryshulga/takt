@@ -1,6 +1,6 @@
 import { Popover } from "@base-ui/react/popover";
 import { CheckIcon, Columns3Icon, KeyRoundIcon } from "lucide-react";
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { TableField } from "../core/models";
 import { cn } from "../core/ui/cn";
 
@@ -42,6 +42,16 @@ export function useResizableColumns(defaults: Readonly<Record<string, number>>) 
     readonly startX: number;
     readonly startWidth: number;
   } | null>(null);
+  const cleanupRef = useRef<(() => void) | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- detaches active window pointer listeners if the table unmounts mid-resize
+  useEffect(
+    () => () => {
+      cleanupRef.current?.();
+      cleanupRef.current = null;
+    },
+    [],
+  );
 
   const getWidth = (columnId: string, fallback = 120): number =>
     widths[columnId] ?? defaults[columnId] ?? fallback;
@@ -54,6 +64,7 @@ export function useResizableColumns(defaults: Readonly<Record<string, number>>) 
   ) => {
     event.preventDefault();
     event.stopPropagation();
+    cleanupRef.current?.();
     const th = event.currentTarget.closest("th");
     const measured = th ? th.getBoundingClientRect().width : getWidth(columnId);
     const startWidth = Math.max(minWidth, Math.round(measured));
@@ -75,8 +86,12 @@ export function useResizableColumns(defaults: Readonly<Record<string, number>>) 
       window.removeEventListener("pointermove", handleMove);
       window.removeEventListener("pointerup", handleUp);
       window.removeEventListener("pointercancel", handleUp);
+      if (cleanupRef.current === handleUp) {
+        cleanupRef.current = null;
+      }
     };
 
+    cleanupRef.current = handleUp;
     window.addEventListener("pointermove", handleMove);
     window.addEventListener("pointerup", handleUp);
     window.addEventListener("pointercancel", handleUp);
@@ -122,8 +137,9 @@ export function ColumnVisibilityPopover({
   emptyText = "Полей нет.",
 }: ColumnVisibilityPopoverProps) {
   const chosen = new Set(visibleIds);
-  const unlockedVisibleCount = items.filter((item) => !item.locked && chosen.has(item.id)).length;
-  const totalVisibleCount = visibleIds.length;
+  const totalVisibleCount = items.filter(
+    (item) => Boolean(item.locked) || chosen.has(item.id),
+  ).length;
 
   return (
     <Popover.Root onOpenChange={onOpenChange} open={open}>
@@ -151,14 +167,11 @@ export function ColumnVisibilityPopover({
             <div className="flex min-w-0 flex-col gap-0.5">
               {items.map((item) => {
                 const checked = Boolean(item.locked) || chosen.has(item.id);
-                const disableToggle =
-                  Boolean(item.locked) ||
-                  (checked && totalVisibleCount <= 1) ||
-                  (checked && !item.locked && unlockedVisibleCount === 0);
+                const disableToggle = Boolean(item.locked) || (checked && totalVisibleCount <= 1);
                 return (
                   <label
                     className={cn(
-                      "flex h-7 min-w-0 items-center gap-2 rounded-md px-2 text-xs transition-colors",
+                      "flex h-7 min-w-0 items-center gap-2 rounded-md px-2 text-xs transition-colors focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring",
                       disableToggle
                         ? "cursor-default text-muted-foreground"
                         : "cursor-pointer text-foreground hover:bg-accent/60",
