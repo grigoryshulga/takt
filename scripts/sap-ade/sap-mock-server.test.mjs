@@ -162,6 +162,45 @@ NodeTest.describe("startRuSapMockServer read coverage", () => {
       ).json();
       NodeAssert.equal(ddicTable.tables.DD02V[0].TABCLASS, "TRANSP");
 
+      const e070Def = await (
+        await fetch(`${server.baseUrl}/api/ide/tables/E070/definition`)
+      ).json();
+      NodeAssert.equal(e070Def.name, "E070");
+      NodeAssert.equal(e070Def.kind, "table");
+      NodeAssert.deepEqual(
+        e070Def.fields.map((f) => f.fieldname),
+        [
+          "TRKORR",
+          "TRFUNCTION",
+          "TRSTATUS",
+          "TARSYSTEM",
+          "AS4USER",
+          "AS4DATE",
+          "AS4TIME",
+          "STRKORR",
+        ],
+      );
+
+      const tdevcDef = await (
+        await fetch(`${server.baseUrl}/api/ide/tables/TDEVC/definition`)
+      ).json();
+      NodeAssert.equal(tdevcDef.name, "TDEVC");
+      NodeAssert.equal(tdevcDef.kind, "table");
+      NodeAssert.deepEqual(
+        tdevcDef.fields.map((f) => f.fieldname),
+        ["DEVCLASS", "PARENTCL", "PDEVCLASS"],
+      );
+
+      const tadirDef = await (
+        await fetch(`${server.baseUrl}/api/ide/tables/TADIR/definition`)
+      ).json();
+      NodeAssert.equal(tadirDef.name, "TADIR");
+      NodeAssert.equal(tadirDef.kind, "table");
+      NodeAssert.deepEqual(
+        tadirDef.fields.map((f) => f.fieldname),
+        ["PGMID", "OBJECT", "OBJ_NAME", "DEVCLASS"],
+      );
+
       const e070 = await (await fetch(`${server.baseUrl}/api/ide/tables/E070/data`)).json();
       NodeAssert.ok(e070.rows.some((row) => row.TRKORR === "DEVK900101"));
 
