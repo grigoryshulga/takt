@@ -103,7 +103,7 @@ describe("Navigation UI components & Takt invariants", () => {
       />,
     );
     expect(inspectorHtml).toContain('data-slot="sap-nav-history-controls"');
-    expect(inspectorHtml).toContain("Alt+←/→");
+    expect(inspectorHtml).not.toContain("Alt+←/→");
 
     const diffToolbarHtml = renderToStaticMarkup(
       <SapDiffToolbar

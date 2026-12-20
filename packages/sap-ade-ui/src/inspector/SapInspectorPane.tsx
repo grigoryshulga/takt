@@ -1,34 +1,185 @@
-import { RefreshCwIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Popover } from "@base-ui/react/popover";
+import {
+  ArrowLeftRightIcon,
+  ArrowUpRightIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  Code2Icon,
+  FlaskConicalIcon,
+  HistoryIcon,
+  LayoutListIcon,
+  LockIcon,
+  MessageSquareShareIcon,
+  RefreshCwIcon,
+} from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { SapInspectorPaneProps } from "../core/laneContracts";
 import { dispatchSapAgentActionViaNav, normalizeSapLandscapeEnv } from "../core/sapAgentBridge";
 import type { SapApiClient } from "../core/sapApiClient";
 import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
 import type { SapRepositoryOpenSourceRequest, SapViewOpenSourceRequest } from "../core/sapRpcTypes";
 import {
+  classPoolParts,
+  formatEnvLabel,
   formatSapLandscapeError,
   normalizeInspectorDocument,
   objectTypeCode,
+  overviewMetadata,
+  type ClassOverview,
   type ClassPoolPart,
   type InspectorViewDocument,
   type SapEnvironment,
 } from "../core/models";
+import { ObjectHeaderCompact } from "../core/ui/ObjectHeaderCompact";
+import {
+  ObjectOverflowMenu,
+  type ObjectOverflowMenuItem,
+  type ObjectOverflowMenuSection,
+} from "../core/ui/ObjectOverflowMenu";
 import { SapAlert } from "../core/ui/SapAlert";
 import { useScopedBanner } from "../core/ui/useScopedBanner";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
-import { SapEnvSwitcher, useLandscapeEnvironments } from "../core/ui/SapEnvSwitcher";
+import {
+  evaluateSapEnvAvailability,
+  useLandscapeEnvironments,
+  type SapLandscapeEnvironmentsMap,
+} from "../core/ui/SapEnvSwitcher";
 import { SapObjectIcon } from "../core/ui/SapObjectIcon";
-import { SapTargetBadge } from "../core/ui/SapTargetBadge";
-import { cn, SAP_SURFACE_SUBHEADER_CLASS } from "../core/ui/cn";
+import { cn } from "../core/ui/cn";
 import { describeInspectorView } from "../core/sapViews";
+import { CrossEnvDiffModal } from "../diff/CrossEnvDiffPane";
 import { SapNavigationHistoryControls } from "../navigation/SapNavigationHistoryControls";
-import { AbapUnitPane } from "./AbapUnitPane";
-import { ClassOverviewPane } from "./ClassOverviewPane";
+import { AbapUnitPane, normalizeAbapUnitResult } from "./AbapUnitPane";
+import { ClassOverviewPane, formatClassChatReference } from "./ClassOverviewPane";
 import { FmDiagnosticsPane } from "./FmDiagnosticsPane";
 import { Sm12LockBadge } from "./Sm12LockBadge";
 import { WhereUsedPane } from "./WhereUsedPane";
+
+const ENV_CHIP_CLASSES: Readonly<Record<SapEnvironment, string>> = {
+  DEV: "border-[var(--sap-env-dev)]/45 bg-[var(--sap-env-dev-surface)] text-[var(--sap-env-dev-fg)]",
+  TEST: "border-[var(--sap-env-test)]/55 bg-[var(--sap-env-test-surface)] text-[var(--sap-env-test-fg)]",
+  PRD: "border-[var(--sap-env-prd)]/55 bg-[var(--sap-env-prd-surface)] text-[var(--sap-env-prd-fg)]",
+};
+
+const ENV_DOT_CLASSES: Readonly<Record<SapEnvironment, string>> = {
+  DEV: "bg-[var(--sap-env-dev)]",
+  TEST: "bg-[var(--sap-env-test)]",
+  PRD: "bg-[var(--sap-env-prd)]",
+};
+
+const ENV_MODE_LABELS: Readonly<Record<SapEnvironment, string>> = {
+  DEV: "Разработка",
+  TEST: "Только чтение",
+  PRD: "Ограниченный доступ · только чтение",
+};
+
+interface InspectorEnvChipProps {
+  readonly value: SapEnvironment;
+  readonly onChange: (next: SapEnvironment) => void;
+  readonly environments?: SapLandscapeEnvironmentsMap | null | undefined;
+  readonly disabled?: boolean | undefined;
+}
+
+function InspectorEnvChip({
+  value,
+  onChange,
+  environments,
+  disabled = false,
+}: InspectorEnvChipProps) {
+  const [open, setOpen] = useState(false);
+  const label = formatEnvLabel(value);
+  const readOnlySuffix = value === "DEV" ? "" : ` (${ENV_MODE_LABELS[value]})`;
+
+  return (
+    <Popover.Root onOpenChange={setOpen} open={open}>
+      <Popover.Trigger
+        aria-label={`Контур чтения: ${label}${readOnlySuffix}`}
+        className={cn(
+          "inline-flex h-6 shrink-0 cursor-pointer select-none items-center gap-1 rounded-[var(--control-radius)] border px-2 font-medium font-mono text-3xs leading-none outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-55",
+          ENV_CHIP_CLASSES[value],
+        )}
+        data-env={value}
+        data-slot="sap-env-chip"
+        disabled={disabled}
+        type="button"
+      >
+        <span
+          aria-hidden
+          className={cn("size-1.5 shrink-0 rounded-full", ENV_DOT_CLASSES[value])}
+        />
+        <span className="sap-cap-trim">{label}</span>
+        <ChevronDownIcon aria-hidden className="size-3 opacity-75" />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner align="end" className="z-50" side="bottom" sideOffset={4}>
+          <Popover.Popup
+            aria-label="Выбор контура чтения"
+            className="dropdown-glass w-52 overflow-hidden rounded-lg border border-border/70 p-1 text-popover-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]"
+            data-slot="sap-env-chip-menu"
+            role="menu"
+          >
+            {(["DEV", "TEST", "PRD"] as const).map((env) => {
+              const status = evaluateSapEnvAvailability({
+                env,
+                environments,
+                capability: "readSource",
+              });
+              const selected = env === value;
+              const isDisabled = disabled || !status.available;
+              return (
+                <button
+                  aria-checked={selected}
+                  aria-label={
+                    status.disabledReason
+                      ? `${status.label}: ${status.disabledReason}`
+                      : status.label
+                  }
+                  className={cn(
+                    "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+                    selected ? "bg-accent text-accent-foreground" : "hover:bg-accent/70",
+                  )}
+                  data-env-option={env}
+                  data-locked={!status.available ? "true" : "false"}
+                  disabled={isDisabled}
+                  key={env}
+                  onClick={() => {
+                    if (isDisabled) return;
+                    setOpen(false);
+                    if (env !== value) onChange(env);
+                  }}
+                  role="menuitemradio"
+                  // oxlint-disable-next-line t3code/no-native-title-tooltip -- exposes landscape disable reason on unavailable env options
+                  title={status.disabledReason}
+                  type="button"
+                >
+                  <span
+                    aria-hidden
+                    className={cn("size-1.5 shrink-0 rounded-full", ENV_DOT_CLASSES[env])}
+                  />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="font-medium font-mono text-xs leading-tight">
+                      {status.label}
+                    </span>
+                    <span className="truncate text-3xs text-muted-foreground leading-tight">
+                      {status.disabledReason ?? ENV_MODE_LABELS[env]}
+                    </span>
+                  </span>
+                  {selected ? (
+                    <CheckIcon aria-hidden className="size-3.5 shrink-0 text-foreground" />
+                  ) : !status.available ? (
+                    <LockIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                  ) : null}
+                </button>
+              );
+            })}
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
 
 export type InspectorOpenSourceTarget =
   | string
@@ -150,6 +301,11 @@ function InspectorSession({
   const objectName = (document.objectName ?? document.functionName ?? "").trim();
   const [targetEnv, setTargetEnv] = useState<SapEnvironment>("DEV");
   const [busy, setBusy] = useState(false);
+  const [crossEnvTarget, setCrossEnvTarget] = useState<SapEnvironment | null>(null);
+  const [loadedOverviewState, setLoadedOverviewState] = useState<{
+    readonly env: SapEnvironment;
+    readonly overview: ClassOverview;
+  } | null>(null);
   const errorBanner = useScopedBanner(`${workspaceId}\0${objectType}\0${objectName}\0${targetEnv}`);
   const error = errorBanner.value;
   const setError = errorBanner.set;
@@ -180,17 +336,9 @@ function InspectorSession({
         ...(document.profileLabel ? { profileLabel: document.profileLabel } : {}),
       }
     : {};
-  const effectiveProfile =
-    document.system && document.client
-      ? {
-          system: document.system,
-          client: document.client,
-          ...(document.profileLabel ? { label: document.profileLabel } : {}),
-        }
-      : profile;
 
   const openSource = async (target?: InspectorOpenSourceTarget) => {
-    if (busy || requestController.current !== null || !objectName) return;
+    if (busy || !objectName) return;
     const method = typeof target === "string" ? target : target?.method;
     const part = typeof target === "object" ? target?.part : undefined;
     const line = typeof target === "object" ? target?.line : undefined;
@@ -295,69 +443,174 @@ function InspectorSession({
     nav.openHistory({ type: objectType, name: objectName });
   };
 
+  const handleOverviewLoaded = useCallback(
+    (loaded: ClassOverview) => {
+      setLoadedOverviewState({ env: targetEnv, overview: loaded });
+    },
+    [targetEnv],
+  );
+
   const classView = document.viewKind === "class";
   const isClassLike = objectType === "CLAS" || objectType === "INTF";
   const viewKey = describeInspectorView(document)?.viewKey;
   const showHistoryControls = Boolean(nav.navigateHistoryBack && nav.navigateHistoryForward);
+
+  const activeOverview =
+    loadedOverviewState && loadedOverviewState.env === targetEnv
+      ? loadedOverviewState.overview
+      : targetEnv === "DEV"
+        ? document.overview
+        : undefined;
+  const headerMeta = classView && activeOverview ? overviewMetadata(activeOverview) : null;
+
+  const preloadedUnitSummary = document.unit
+    ? normalizeAbapUnitResult(document.unit, { objectType, objectName }).summary
+    : null;
+
+  const actionItems: readonly ObjectOverflowMenuItem[] = [
+    ...(!classView && isClassLike && objectName
+      ? [
+          {
+            id: "overview",
+            label: "Обзор класса",
+            icon: LayoutListIcon,
+            onSelect: openClassOverview,
+          },
+        ]
+      : []),
+    ...(objectType === "CLAS" && document.viewKind !== "unit" && objectName
+      ? [
+          {
+            id: "abap-unit",
+            label: "ABAP Unit",
+            icon: FlaskConicalIcon,
+            disabled: busy,
+            badge:
+              preloadedUnitSummary && preloadedUnitSummary.total > 0
+                ? `${preloadedUnitSummary.passed}/${preloadedUnitSummary.total}`
+                : undefined,
+            badgeTone: (preloadedUnitSummary && preloadedUnitSummary.failed > 0
+              ? "error"
+              : "success") as "error" | "success",
+            onSelect: openUnit,
+          },
+        ]
+      : []),
+    ...(classView && objectName && isClassLike
+      ? (["DEV", "TEST", "PRD"] as const)
+          .filter((env) => env !== targetEnv)
+          .map((env) => ({
+            id: `compare-${env}`,
+            label: `Сравнить с ${formatEnvLabel(env)}`,
+            icon: ArrowLeftRightIcon,
+            onSelect: () => setCrossEnvTarget(env),
+          }))
+      : []),
+  ];
+
+  const navItems: readonly ObjectOverflowMenuItem[] = [
+    ...(document.viewKind !== "whereUsed" && objectName
+      ? [
+          {
+            id: "where-used",
+            label: "Где используется",
+            icon: ArrowUpRightIcon,
+            onSelect: openWhereUsed,
+          },
+        ]
+      : []),
+    ...(objectName
+      ? [
+          {
+            id: "history",
+            label: "История версий",
+            icon: HistoryIcon,
+            onSelect: openHistory,
+          },
+          {
+            id: "send-to-chat",
+            label: "В чат",
+            icon: MessageSquareShareIcon,
+            onSelect: () =>
+              nav.insertChatReference(formatClassChatReference(objectType, objectName)),
+          },
+        ]
+      : []),
+  ];
+
+  const overflowSections: readonly ObjectOverflowMenuSection[] = [
+    ...(classView && objectType === "CLAS" && objectName
+      ? [
+          {
+            id: "parts",
+            label: "Части класса",
+            items: [
+              {
+                id: "part-full",
+                label: "Весь код",
+                icon: Code2Icon,
+                disabled: busy,
+                onSelect: () => void openSource(),
+              },
+              ...classPoolParts.map((part): ObjectOverflowMenuItem => ({
+                id: `part-${part.id}`,
+                label: part.label,
+                mono: true,
+                description: part.description,
+                disabled: busy,
+                onSelect: () => void openSource({ part: part.id }),
+              })),
+            ],
+          },
+        ]
+      : []),
+    ...(actionItems.length > 0 ? [{ id: "actions", items: actionItems }] : []),
+    ...(navItems.length > 0 ? [{ id: "navigation", items: navItems }] : []),
+  ];
+
+  const headerMetaSlot =
+    headerMeta &&
+    (headerMeta.packageName ||
+      headerMeta.isFinal ||
+      headerMeta.isAbstract ||
+      headerMeta.isInactive) ? (
+      <>
+        {headerMeta.packageName ? (
+          <span
+            className="max-w-32 truncate font-mono text-2xs text-muted-foreground"
+            data-slot="object-header-package"
+          >
+            {headerMeta.packageName}
+          </span>
+        ) : null}
+        {headerMeta.isFinal ? (
+          <SapBadge size="sm" variant="secondary">
+            FINAL
+          </SapBadge>
+        ) : null}
+        {headerMeta.isAbstract ? (
+          <SapBadge size="sm" variant="info">
+            ABSTRACT
+          </SapBadge>
+        ) : null}
+        {headerMeta.isInactive ? (
+          <SapBadge size="sm" variant="warning">
+            INACTIVE
+          </SapBadge>
+        ) : null}
+      </>
+    ) : null;
 
   return (
     <div
       className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
       data-slot="sap-inspector-pane"
     >
-      <div
-        className={cn(
-          SAP_SURFACE_SUBHEADER_CLASS,
-          "min-w-0 overflow-x-auto [scrollbar-width:none]",
-        )}
-        data-surface-subheader
-      >
-        <div className="flex shrink-0 items-center gap-1.5">
-          {showHistoryControls ? (
-            <>
-              <SapNavigationHistoryControls
-                backLabel={nav.backHistoryLabel}
-                canBack={Boolean(nav.canNavigateBack)}
-                canForward={Boolean(nav.canNavigateForward)}
-                forwardLabel={nav.forwardHistoryLabel}
-                onBack={() => nav.navigateHistoryBack?.()}
-                onForward={() => nav.navigateHistoryForward?.()}
-                showShortcutHint
-              />
-              <span aria-hidden className="h-4 w-px shrink-0 bg-border/70" />
-            </>
-          ) : null}
-          <SapObjectIcon type={objectType} />
-          <SapBadge size="sm" variant="outline">
-            {objectType}
-          </SapBadge>
-          {hideTitle ? null : (
-            <span className="max-w-40 truncate font-mono font-medium text-foreground text-xs">
-              {objectName}
-            </span>
-          )}
-          <span className="hidden truncate text-muted-foreground text-xs @[560px]:inline">
-            {viewKindLabels[document.viewKind] ?? document.viewKind}
-          </span>
-          {effectiveProfile ? <SapTargetBadge profile={effectiveProfile} /> : null}
-          {workspaceId && objectType && objectName ? (
-            <Sm12LockBadge
-              client={client}
-              objectName={objectName}
-              objectType={objectType}
-              profileId={document.profileId}
-              refreshToken={reloadToken}
-              targetEnv={targetEnv}
-              workspaceId={workspaceId}
-            />
-          ) : null}
-        </div>
-
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          {document.viewKind === "class" || document.viewKind === "whereUsed" ? (
-            <SapEnvSwitcher
-              ariaLabel="Контур чтения кода в инспекторе"
-              capability="readSource"
+      <ObjectHeaderCompact
+        description={headerMeta?.description}
+        envSlot={
+          document.viewKind === "class" || document.viewKind === "whereUsed" ? (
+            <InspectorEnvChip
               disabled={busy}
               environments={landscapeEnvs}
               onChange={(nextEnv) => {
@@ -367,39 +620,56 @@ function InspectorSession({
               }}
               value={targetEnv}
             />
-          ) : null}
-          {!classView && isClassLike ? (
-            <SapButton onClick={openClassOverview} size="xs" variant="ghost">
-              Обзор класса
-            </SapButton>
-          ) : null}
-          {document.viewKind !== "whereUsed" ? (
-            <SapButton onClick={openWhereUsed} size="xs" variant="ghost">
-              Где используется
-            </SapButton>
-          ) : null}
-          {objectName ? (
-            <SapButton onClick={openHistory} size="xs" variant="ghost">
-              История версий
-            </SapButton>
-          ) : null}
-          {objectType === "CLAS" && document.viewKind !== "unit" ? (
-            <SapButton disabled={busy} onClick={openUnit} size="xs" variant="ghost">
-              ABAP Unit
-            </SapButton>
-          ) : null}
-          {document.viewKind !== "fm" ? (
+          ) : null
+        }
+        hideTitle={hideTitle}
+        historySlot={
+          showHistoryControls ? (
+            <SapNavigationHistoryControls
+              backLabel={nav.backHistoryLabel}
+              canBack={Boolean(nav.canNavigateBack)}
+              canForward={Boolean(nav.canNavigateForward)}
+              forwardLabel={nav.forwardHistoryLabel}
+              onBack={() => nav.navigateHistoryBack?.()}
+              onForward={() => nav.navigateHistoryForward?.()}
+            />
+          ) : null
+        }
+        iconSlot={<SapObjectIcon type={objectType} />}
+        lockSlot={
+          workspaceId && objectType && objectName ? (
+            <Sm12LockBadge
+              client={client}
+              objectName={objectName}
+              objectType={objectType}
+              profileId={document.profileId}
+              refreshToken={reloadToken}
+              targetEnv={targetEnv}
+              workspaceId={workspaceId}
+            />
+          ) : null
+        }
+        metaSlot={headerMetaSlot}
+        overflowSlot={
+          overflowSections.length > 0 ? <ObjectOverflowMenu sections={overflowSections} /> : null
+        }
+        primaryAction={
+          document.viewKind !== "fm" ? (
             <SapButton
+              aria-label="Открыть код"
               disabled={busy}
               onClick={() => void openSource()}
               pending={busy}
               pendingLabel="Открываем…"
               size="xs"
-              variant="outline"
+              variant="accent"
             >
-              Открыть код
+              <Code2Icon aria-hidden />
+              <span className="hidden @[480px]:inline">Открыть код</span>
             </SapButton>
-          ) : null}
+          ) : null
+        }
+        refreshAction={
           <SapIconButton
             icon={RefreshCwIcon}
             label="Обновить представление"
@@ -409,37 +679,27 @@ function InspectorSession({
             }}
             size="icon-xs"
           />
-        </div>
-      </div>
+        }
+        title={objectName || viewKindLabels[document.viewKind] || document.viewKind}
+      />
 
-      {targetEnv !== "DEV" &&
-      (document.viewKind === "class" || document.viewKind === "whereUsed") ? (
-        <div
-          className={cn(
-            "flex shrink-0 items-center gap-2 border-border/50 border-b px-3.5 py-1.5 text-2xs",
-            targetEnv === "PRD"
-              ? "bg-[var(--sap-env-prd-surface)]/55 text-[var(--sap-env-prd-fg)]"
-              : "bg-[var(--sap-env-test-surface)]/55 text-[var(--sap-env-test-fg)]",
-          )}
-          data-sap-env-status={targetEnv}
-          data-slot="sap-inspector-env-status"
-        >
-          {targetEnv === "PRD"
-            ? "PRD · Ограниченный доступ · только чтение"
-            : "TEST · Только чтение · просмотр кода и структуры"}
-        </div>
-      ) : null}
-
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden px-3.5 py-3">
+      <div
+        className={cn(
+          "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+          classView ? "gap-0" : "gap-3 px-3.5 py-3",
+        )}
+      >
         {error ? (
-          <SapAlert
-            onDismiss={errorBanner.clear}
-            size="compact"
-            title="Действие не выполнено"
-            tone="danger"
-          >
-            {error}
-          </SapAlert>
+          <div className={cn(classView && "shrink-0 px-3 pt-2")}>
+            <SapAlert
+              onDismiss={errorBanner.clear}
+              size="compact"
+              title="Действие не выполнено"
+              tone="danger"
+            >
+              {error}
+            </SapAlert>
+          </div>
         ) : null}
 
         {classView ? (
@@ -451,6 +711,7 @@ function InspectorSession({
             onNavigateObject={navigateObject}
             onOpenSource={(target) => void openSource(target)}
             onOpenUnit={openUnit}
+            onOverviewLoaded={handleOverviewLoaded}
             onSendToChat={(text) => nav.insertChatReference(text)}
             openingSource={busy}
             reloadToken={reloadToken}
@@ -512,6 +773,23 @@ function InspectorSession({
           />
         )}
       </div>
+
+      {crossEnvTarget !== null ? (
+        <CrossEnvDiffModal
+          client={client}
+          initialSourceEnv={targetEnv}
+          initialTargetEnv={crossEnvTarget}
+          nav={nav}
+          objectName={objectName}
+          objectType={objectType}
+          onOpenChange={(open) => {
+            if (!open) setCrossEnvTarget(null);
+          }}
+          open
+          profileId={document.profileId}
+          workspaceId={workspaceId}
+        />
+      ) : null}
     </div>
   );
 }
