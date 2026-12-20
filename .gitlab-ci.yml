@@ -260,6 +260,11 @@ sap-ade:gates:
           depth=$((depth * 2))
         done
       fi
+      if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ] \
+         && [ "${CI_MERGE_REQUEST_DIFF_BASE_SHA}" != "0000000000000000000000000000000000000000" ] \
+         && ! git rev-parse --verify "${CI_MERGE_REQUEST_DIFF_BASE_SHA}^{commit}" >/dev/null 2>&1; then
+        git fetch --no-tags --filter=blob:none --depth=1 origin "${CI_MERGE_REQUEST_DIFF_BASE_SHA}" || true
+      fi
   script:
     - node scripts/sap-ade/check-seam-budget.mjs --base "$SAP_ADE_BASE_TAG" --json
     - node scripts/sap-ade/check-upstream-drift.mjs --upstream-base "$SAP_ADE_BASE_TAG" --json

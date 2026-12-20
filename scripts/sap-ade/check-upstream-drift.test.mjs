@@ -127,6 +127,13 @@ NodeTest.describe("isSyncBranch and isUpstreamMergeCommit", () => {
     NodeAssert.equal(
       isUpstreamMergeCommit({
         parents: ["aaa", "bbb"],
+        subject: "chore(sap-ade): sync upstream v0.1.18",
+      }),
+      true,
+    );
+    NodeAssert.equal(
+      isUpstreamMergeCommit({
+        parents: ["aaa", "bbb"],
         subject: "Merge branch 'feat/my-feature' into 'main'",
       }),
       false,
@@ -149,6 +156,14 @@ NodeTest.describe("findJustification", () => {
       "[seam-change]",
     );
     NodeAssert.equal(findJustification({ texts: ["Upstream-Change:   "] }), null);
+    NodeAssert.equal(
+      findJustification({ texts: ["Upstream-Change:\nSigned-off-by: Test User"] }),
+      null,
+    );
+    NodeAssert.equal(
+      findJustification({ texts: ["Added docs mentioning Upstream-Change: <reason>."] }),
+      null,
+    );
     NodeAssert.equal(findJustification({ labels: "enhancement", texts: ["normal commit"] }), null);
   });
 });
@@ -320,6 +335,87 @@ NodeTest.describe("runDriftGuard integration", () => {
       NodeAssert.equal(report.isolated.length, 1);
       NodeAssert.equal(report.newNonIsolated.length, 1);
       NodeAssert.match(formatTextReport(report), /advisory/);
+    } finally {
+      NodeFS.rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  NodeTest.it(
+    "skips post-merge default-branch CI pipelines and fails fast on missing MR diff base",
+    () => {
+      const repo = makeTempRepo();
+      try {
+        NodeFS.writeFileSync(
+          NodePath.join(repo, "apps/web/src/components/UpstreamWidget.tsx"),
+          "export const v = 4;\n",
+        );
+        git(repo, ["add", "."]);
+        git(repo, ["commit", "-m", "feat: merged via MR label without commit trailer"]);
+
+        const postMergeMain = runDriftGuard({
+          cwd: repo,
+          upstreamBase: "v0.1.17",
+          env: {
+            CI: "true",
+            CI_COMMIT_BRANCH: "main",
+            CI_DEFAULT_BRANCH: "main",
+          },
+        });
+        NodeAssert.equal(postMergeMain.ok, true);
+        NodeAssert.equal(postMergeMain.skipped, true);
+        NodeAssert.equal(postMergeMain.reason, "default-branch-post-merge:main");
+
+        NodeAssert.throws(
+          () =>
+            runDriftGuard({
+              cwd: repo,
+              upstreamBase: "v0.1.17",
+              env: {
+                CI: "true",
+                CI_MERGE_REQUEST_IID: "185",
+                CI_MERGE_REQUEST_SOURCE_BRANCH_NAME: "feat/test",
+                CI_MERGE_REQUEST_DIFF_BASE_SHA: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+              },
+            }),
+          /CI_MERGE_REQUEST_DIFF_BASE_SHA does not resolve/,
+        );
+      } finally {
+        NodeFS.rmSync(repo, { recursive: true, force: true });
+      }
+    },
+  );
+
+  NodeTest.it("defaults --staged to HEAD and respects commit trailers with explicit --base", () => {
+    const repo = makeTempRepo();
+    try {
+      const base = git(repo, ["rev-parse", "HEAD"]);
+      git(repo, ["checkout", "-b", "feat/staged-check"]);
+      NodeFS.writeFileSync(
+        NodePath.join(repo, "apps/web/src/components/UpstreamWidget.tsx"),
+        "export const v = 5;\n",
+      );
+      git(repo, ["add", "."]);
+      git(repo, ["commit", "-m", "feat: seam\n\nUpstream-Change: #107 justified"]);
+
+      const stagedClean = runDriftGuard({
+        cwd: repo,
+        upstreamBase: "v0.1.17",
+        staged: true,
+        env: {},
+      });
+      NodeAssert.equal(stagedClean.ok, true);
+      NodeAssert.equal(stagedClean.base, "HEAD");
+      NodeAssert.equal(stagedClean.upstreamTouched.length, 0);
+
+      const stagedFromBase = runDriftGuard({
+        cwd: repo,
+        base,
+        upstreamBase: "v0.1.17",
+        staged: true,
+        env: {},
+      });
+      NodeAssert.equal(stagedFromBase.ok, true);
+      NodeAssert.equal(stagedFromBase.justification, "Upstream-Change");
     } finally {
       NodeFS.rmSync(repo, { recursive: true, force: true });
     }

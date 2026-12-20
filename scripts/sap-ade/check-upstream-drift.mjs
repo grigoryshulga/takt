@@ -15,12 +15,13 @@ import {
 const ZERO_SHA = "0000000000000000000000000000000000000000";
 const DEFAULT_UPSTREAM_BASE = "v0.1.17";
 const SYNC_BRANCH_RE = /^sync\/upstream-/i;
-const UPSTREAM_MERGE_SUBJECT_RE =
-  /^(?:Merge branch ['"]?sync\/upstream-[^\s'"]+['"]?|chore\(upstream\):\s*merge\b)/i;
+const UPSTREAM_MERGE_SUBJECT_RE = /^Merge branch ['"]?sync\/upstream-[^\s'"]+['"]?/i;
+const UPSTREAM_SYNC_COMMIT_RE =
+  /^(?:chore\(upstream\):\s*merge|chore\(sap-ade\):\s*sync upstream)\b/i;
 const JUSTIFICATION_LABELS = new Set(["upstream-change", "upstream-approved", "seam-change"]);
 const JUSTIFICATION_PATTERNS = [
-  { label: "Upstream-Change", pattern: /\bupstream-change\s*:\s*\S+/i },
-  { label: "Upstream-Touch", pattern: /\bupstream-touch\s*:\s*\S+/i },
+  { label: "Upstream-Change", pattern: /^[ \t]*upstream-change[ \t]*:[ \t]*\S+/im },
+  { label: "Upstream-Touch", pattern: /^[ \t]*upstream-touch[ \t]*:[ \t]*\S+/im },
   { label: "[upstream-change]", pattern: /\[upstream-change\]/i },
   { label: "[seam-change]", pattern: /\[seam-change\]/i },
 ];
@@ -39,11 +40,25 @@ export const ISOLATED_PREFIXES = [
   ".github/workflows/sap-ade-",
 ];
 
-export const ISOLATED_FILES = new Set([".gitlab-ci.yml", "CHANGELOG.md", "t3.json"]);
+export const ISOLATED_FILES = new Set([".gitlab-ci.yml", "CHANGELOG.md"]);
 
-// Additional drift-guard-only allowlist (path -> reason). Keep empty unless a file
-// intentionally differs from seam-budget exemptions.
-export const UPSTREAM_DRIFT_ALLOWLIST = new Map();
+function readFlagValue(argv, index, flag) {
+  const arg = argv[index];
+  if (arg === flag) {
+    const next = argv[index + 1];
+    if (!next || next.startsWith("-")) {
+      throw new Error(`${flag} requires a value that does not start with -.`);
+    }
+    return { value: next, nextIndex: index + 1 };
+  }
+  const prefix = `${flag}=`;
+  if (arg.startsWith(prefix)) {
+    const value = arg.slice(prefix.length).trim();
+    if (!value) throw new Error(`${flag} requires a non-empty value.`);
+    return { value, nextIndex: index };
+  }
+  return null;
+}
 
 export function parseDriftGuardArgs(argv = []) {
   let base;
@@ -57,55 +72,37 @@ export function parseDriftGuardArgs(argv = []) {
     const arg = argv[i];
     if (arg === "--json") {
       json = true;
-    } else if (arg === "--staged" || arg === "--cached") {
-      staged = true;
-    } else if (arg === "--base") {
-      const next = argv[i + 1];
-      if (!next || next.startsWith("-")) {
-        throw new Error("--base requires a value that does not start with -.");
-      }
-      base = next;
-      i += 1;
-    } else if (arg.startsWith("--base=")) {
-      const value = arg.slice("--base=".length).trim();
-      if (!value) throw new Error("--base requires a non-empty value.");
-      base = value;
-    } else if (arg === "--head") {
-      const next = argv[i + 1];
-      if (!next || next.startsWith("-")) {
-        throw new Error("--head requires a value that does not start with -.");
-      }
-      head = next;
-      i += 1;
-    } else if (arg.startsWith("--head=")) {
-      const value = arg.slice("--head=".length).trim();
-      if (!value) throw new Error("--head requires a non-empty value.");
-      head = value;
-    } else if (arg === "--upstream-base") {
-      const next = argv[i + 1];
-      if (!next || next.startsWith("-")) {
-        throw new Error("--upstream-base requires a value that does not start with -.");
-      }
-      upstreamBase = next;
-      i += 1;
-    } else if (arg.startsWith("--upstream-base=")) {
-      const value = arg.slice("--upstream-base=".length).trim();
-      if (!value) throw new Error("--upstream-base requires a non-empty value.");
-      upstreamBase = value;
-    } else if (arg === "--branch") {
-      const next = argv[i + 1];
-      if (!next || next.startsWith("-")) {
-        throw new Error("--branch requires a value that does not start with -.");
-      }
-      branch = next;
-      i += 1;
-    } else if (arg.startsWith("--branch=")) {
-      const value = arg.slice("--branch=".length).trim();
-      if (!value) throw new Error("--branch requires a non-empty value.");
-      branch = value;
-    } else {
-      throw new Error(`Unknown option: ${arg}`);
+      continue;
     }
+    if (arg === "--staged" || arg === "--cached") {
+      staged = true;
+      continue;
+    }
+    const baseFlag = readFlagValue(argv, i, "--base");
+    if (baseFlag) {
+      base = baseFlag.value;
+      i = baseFlag.nextIndex;
+      continue;
+    }
+    const headFlag = readFlagValue(argv, i, "--head");
+    if (headFlag) {
+      head = headFlag.value;
+      i = headFlag.nextIndex;
+      continue;
+    }
+    const upstreamBaseFlag = readFlagValue(argv, i, "--upstream-base");
+    if (upstreamBaseFlag) {
+      upstreamBase = upstreamBaseFlag.value;
+      i = upstreamBaseFlag.nextIndex;
+      continue;
+    }
+    const branchFlag = readFlagValue(argv, i, "--branch");
+    if (branchFlag) {
+      branch = branchFlag.value;
+      i = branchFlag.nextIndex;
+      continue;
+    }
+    throw new Error(`Unknown option: ${arg}`);
   }
 
   return { base, head, upstreamBase, branch, json, staged };
@@ -123,8 +120,6 @@ export function isIsolatedPath(rawPath) {
 
 export function resolveExemptReason(rawPath) {
   const filePath = normalizePath(rawPath);
-  const driftAllow = UPSTREAM_DRIFT_ALLOWLIST.get(filePath);
-  if (driftAllow !== undefined) return driftAllow;
   const exact = EXEMPT_UPSTREAM_FILES.get(filePath);
   if (exact !== undefined) return exact;
   for (const [prefix, reason] of EXEMPT_UPSTREAM_PREFIXES) {
@@ -139,11 +134,12 @@ export function isSyncBranch(branchName) {
 
 export function isUpstreamMergeCommit(commit) {
   if (!commit || typeof commit.subject !== "string") return false;
+  const subject = commit.subject.trim();
   const isMerge = Array.isArray(commit.parents) && commit.parents.length >= 2;
-  if (isMerge && UPSTREAM_MERGE_SUBJECT_RE.test(commit.subject.trim())) {
+  if (isMerge && UPSTREAM_MERGE_SUBJECT_RE.test(subject)) {
     return true;
   }
-  return /^chore\(upstream\):\s*merge\b/i.test(commit.subject.trim());
+  return UPSTREAM_SYNC_COMMIT_RE.test(subject);
 }
 
 export function findJustification({ labels = "", texts = [] } = {}) {
@@ -257,18 +253,28 @@ function resolveBranch(explicitBranch, env, cwd) {
   return result.status === 0 ? result.stdout.trim() : "";
 }
 
-function resolveBaseRef(explicitBase, env, cwd) {
+function resolveBaseRef(explicitBase, env, cwd, staged) {
   if (explicitBase) {
     if (!commitExists(explicitBase, cwd)) {
       throw new Error(`Base ref does not resolve to a commit: ${explicitBase}`);
     }
     return { ref: explicitBase, source: "cli" };
   }
+  if (staged && commitExists("HEAD", cwd)) {
+    return { ref: "HEAD", source: "HEAD" };
+  }
+  if (env.CI === "true" && isUsableSha(env.CI_MERGE_REQUEST_DIFF_BASE_SHA)) {
+    const mrBase = env.CI_MERGE_REQUEST_DIFF_BASE_SHA.trim();
+    if (!commitExists(mrBase, cwd)) {
+      throw new Error(`CI_MERGE_REQUEST_DIFF_BASE_SHA does not resolve to a commit: ${mrBase}`);
+    }
+    return { ref: mrBase, source: "CI_MERGE_REQUEST_DIFF_BASE_SHA" };
+  }
   const candidates = [
     { ref: env.CI_MERGE_REQUEST_DIFF_BASE_SHA, source: "CI_MERGE_REQUEST_DIFF_BASE_SHA" },
     { ref: env.CI_COMMIT_BEFORE_SHA, source: "CI_COMMIT_BEFORE_SHA" },
     { ref: "origin/main", source: "origin/main" },
-    { ref: "HEAD~1", source: "HEAD~1" },
+    ...(env.CI === "true" ? [] : [{ ref: "HEAD~1", source: "HEAD~1" }]),
   ];
   for (const candidate of candidates) {
     if (isUsableSha(candidate.ref) && commitExists(candidate.ref, cwd)) {
@@ -276,6 +282,24 @@ function resolveBaseRef(explicitBase, env, cwd) {
     }
   }
   return null;
+}
+
+function makeSkippedReport({ reason, branch, base = null, upstreamBase, staged }) {
+  return {
+    ok: true,
+    skipped: true,
+    reason,
+    branch,
+    base,
+    upstreamBase,
+    staged,
+    upstreamTouched: [],
+    newNonIsolated: [],
+    exempt: [],
+    isolated: [],
+    generated: [],
+    justification: null,
+  };
 }
 
 export function runDriftGuard({
@@ -291,40 +315,34 @@ export function runDriftGuard({
   const branch = resolveBranch(explicitBranch, env, cwd);
 
   if (isSyncBranch(branch)) {
-    return {
-      ok: true,
-      skipped: true,
+    return makeSkippedReport({
       reason: `upstream-sync-branch:${branch}`,
       branch,
-      base: null,
       upstreamBase,
       staged,
-      upstreamTouched: [],
-      newNonIsolated: [],
-      exempt: [],
-      isolated: [],
-      generated: [],
-      justification: null,
-    };
+    });
   }
 
-  const resolvedBase = resolveBaseRef(explicitBase, env, cwd);
-  if (!resolvedBase) {
-    return {
-      ok: true,
-      skipped: true,
-      reason: "no-resolvable-base",
+  // Post-merge pipelines on the default branch lack CI_MERGE_REQUEST_* labels and
+  // descriptions; MR pipelines already enforced the drift guard before merge.
+  const defaultBranch = env.CI_DEFAULT_BRANCH || "main";
+  if (env.CI === "true" && !env.CI_MERGE_REQUEST_IID && branch === defaultBranch) {
+    return makeSkippedReport({
+      reason: `default-branch-post-merge:${branch}`,
       branch,
-      base: null,
       upstreamBase,
       staged,
-      upstreamTouched: [],
-      newNonIsolated: [],
-      exempt: [],
-      isolated: [],
-      generated: [],
-      justification: null,
-    };
+    });
+  }
+
+  const resolvedBase = resolveBaseRef(explicitBase, env, cwd, staged);
+  if (!resolvedBase) {
+    return makeSkippedReport({
+      reason: "no-resolvable-base",
+      branch,
+      upstreamBase,
+      staged,
+    });
   }
 
   const base = resolvedBase.ref;
@@ -332,31 +350,24 @@ export function runDriftGuard({
     throw new Error(`Upstream base ref does not resolve to a commit: ${upstreamBase}`);
   }
 
-  const commits = staged
-    ? []
-    : parseCommitLog(
-        runGit(["log", "--format=%H%x1f%P%x1f%s%x1f%b%x1e", `${base}..${head}`], {
-          cwd,
-        }).stdout,
-      );
+  const commits =
+    base === head
+      ? []
+      : parseCommitLog(
+          runGit(["log", "--format=%H%x1f%P%x1f%s%x1f%b%x1e", `${base}..${head}`], {
+            cwd,
+          }).stdout,
+        );
 
   const syncMerge = commits.find((commit) => isUpstreamMergeCommit(commit));
   if (syncMerge) {
-    return {
-      ok: true,
-      skipped: true,
+    return makeSkippedReport({
       reason: `upstream-merge:${syncMerge.sha.slice(0, 10)}`,
       branch,
       base,
       upstreamBase,
       staged,
-      upstreamTouched: [],
-      newNonIsolated: [],
-      exempt: [],
-      isolated: [],
-      generated: [],
-      justification: null,
-    };
+    });
   }
 
   const diffArgs = staged
