@@ -361,5 +361,5 @@ export type {
   WorkspacePort,
   WorkspaceRef,
   WorktreePackageFolder,
-  WorktreePackageFolderScan
-} from './ports.js'
+  WorktreePackageFolderScan,
+} from "./ports.js";
