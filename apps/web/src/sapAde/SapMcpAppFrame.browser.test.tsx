@@ -206,7 +206,9 @@ vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
   }) as never,
 }));
 
+import { parseSapUri } from "./sapLinks";
 import { SapMcpAppFrame } from "./SapMcpAppFrame";
+import { McpAppFrameMinimal, SapMcpAppTableView } from "./SapMcpAppMinimal";
 
 function withUserActivation(frame: HTMLIFrameElement) {
   frame.focus();
@@ -1284,5 +1286,328 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     const prCard = screen.container.querySelector('[data-sap-mcp-app-kind="sap-pr-card"]')!;
     expect(tableCard.getAttribute("data-sap-mcp-app-expanded")).toBe("true");
     expect(prCard.querySelector("[data-sap-mcp-app-header]")).toBeNull();
+  });
+
+  it("renders minimal interactive table frame with search, sort, CSV export, pagination, 380px responsive columns, and valid sap:// links", async () => {
+    setup("");
+    const exported: Array<{ readonly csv: string; readonly fileName: string }> = [];
+    const openedLinks: Array<string> = [];
+    // Deliberately unsorted input order to confirm no auto-sort on mount.
+    const rows = [
+      {
+        CONTRACT: "40000182",
+        KUNNR: "0000104522",
+        DISCOUNT: "15.00 %",
+        WAERS: "RUB",
+        VALID_TO: "2026-12-31",
+      },
+      {
+        CONTRACT: "40000180",
+        KUNNR: "0000104520",
+        DISCOUNT: "5.00 %",
+        WAERS: "RUB",
+        VALID_TO: "2026-12-31",
+      },
+      {
+        CONTRACT: "40000183",
+        KUNNR: "0000104523",
+        DISCOUNT: "20.00 %",
+        WAERS: "RUB",
+        VALID_TO: "2026-12-31",
+      },
+      {
+        CONTRACT: "40000181",
+        KUNNR: "0000104521",
+        DISCOUNT: "10.00 %",
+        WAERS: "RUB",
+        VALID_TO: "2026-12-31",
+      },
+    ];
+
+    await using screen = await render(
+      <div className="w-[380px]">
+        <SapMcpAppTableView
+          onExportCsv={(csv, fileName) => {
+            exported.push({ csv, fileName });
+          }}
+          onOpenLink={(href) => {
+            openedLinks.push(href);
+          }}
+          pageSize={2}
+          payload={{
+            tableName: "ZSD_CONTRACT_DISC",
+            env: "DEV",
+            totalRows: 10,
+            filters: [{ key: "ACTIVE", value: "X" }],
+            columns: [
+              { key: "CONTRACT", label: "CONTRACT", link: true },
+              { key: "KUNNR", label: "KUNNR" },
+              { key: "DISCOUNT", label: "DISCOUNT", numeric: true },
+              { key: "WAERS", label: "WAERS" },
+              { key: "VALID_TO", label: "VALID_TO" },
+            ],
+            rows,
+          }}
+        />
+      </div>,
+    );
+
+    const frame = screen.container.querySelector<HTMLElement>(
+      '[data-sap-mcp-app-frame="minimal"]',
+    )!;
+    await expect.element(frame).toHaveStyle({ borderLeftWidth: "1px", borderTopWidth: "1px" });
+    expect(frame.textContent).toContain("ZSD_CONTRACT_DISC");
+    expect(frame.textContent).toContain("ACTIVE = X");
+    expect(frame.textContent).toContain("Показано 2 из 10");
+
+    // Initial order preserved (no auto-sort on mount).
+    expect(frame.querySelector("tbody tr td")?.textContent?.trim()).toBe("40000182");
+
+    // At 380px, 5th column (VALID_TO) is hidden and Export button collapses to "CSV".
+    const headerCells = Array.from(frame.querySelectorAll<HTMLElement>("thead th"));
+    expect(getComputedStyle(headerCells[4]!).display).toBe("none");
+    const exportBtn = frame.querySelector(
+      '[data-slot="sap-mcp-table-export"]',
+    ) as HTMLButtonElement;
+    const exportSpans = Array.from(exportBtn.querySelectorAll("span"));
+    expect(getComputedStyle(exportSpans[0]!).display).toBe("none");
+    expect(getComputedStyle(exportSpans[1]!).display).not.toBe("none");
+
+    // Clicking a key cell produces a valid sap://table/... URI parsed by parseSapUri.
+    const cellLinkBtn = frame.querySelector(
+      '[data-slot="sap-mcp-table-cell-link-CONTRACT"]',
+    ) as HTMLButtonElement;
+    cellLinkBtn.click();
+    expect(openedLinks).toHaveLength(1);
+    expect(parseSapUri(openedLinks[0]!)).toEqual({
+      kind: "table",
+      table: "ZSD_CONTRACT_DISC",
+      where: "CONTRACT = '40000182'",
+      maxRows: 100,
+      mode: "data",
+      profile: "DEV",
+    });
+
+    // Pagination: «Показать ещё» reveals remaining local rows, then disappears since onLoadMore is omitted.
+    const loadMoreBtn = frame.querySelector(
+      '[data-slot="sap-mcp-table-load-more"]',
+    ) as HTMLButtonElement;
+    loadMoreBtn.click();
+    await expect.poll(() => frame.textContent).toContain("Показано 4 из 10");
+    expect(frame.querySelector('[data-slot="sap-mcp-table-load-more"]')).toBeNull();
+
+    // Sort ascending on first click, descending on second click.
+    const sortBtn = frame.querySelector(
+      '[data-slot="sap-mcp-table-sort-CONTRACT"]',
+    ) as HTMLButtonElement;
+    sortBtn.click();
+    await expect
+      .poll(() => frame.querySelector("tbody tr td")?.textContent?.trim())
+      .toBe("40000180");
+    sortBtn.click();
+    await expect
+      .poll(() => frame.querySelector("tbody tr td")?.textContent?.trim())
+      .toBe("40000183");
+
+    // Search filters rows.
+    const searchInput = page.getByLabelText("Поиск по таблице");
+    await userEvent.fill(searchInput, "40000182");
+    await expect.poll(() => frame.querySelectorAll("tbody tr").length).toBe(1);
+
+    // Export CSV exports the filtered rows.
+    exportBtn.click();
+    expect(exported).toHaveLength(1);
+    expect(exported[0]?.fileName).toBe("zsd_contract_disc.csv");
+    expect(exported[0]?.csv).toContain("40000182");
+    expect(exported[0]?.csv).not.toContain("40000180");
+  });
+
+  it("renders separate compact ABAP Unit and ST22 Dump cards, dispatches sap:// links, avoids iframe fetch during loading, and renders loading/empty/error states", async () => {
+    setup("");
+    let retried = false;
+    mocks.turnItemDetailById["item-unit"] = {
+      item: {
+        type: "dynamic_tool",
+        status: "completed",
+        output: {
+          result: {
+            content: [],
+            structuredContent: {
+              objectName: "ZCL_DISCOUNT_CALC",
+              env: "DEV",
+              passedCount: 11,
+              failedCount: 1,
+              tests: [
+                {
+                  name: "test_apply_cap_overflow",
+                  status: "failed",
+                  detail: "Ожидалось 15.00, получено 20.00 %",
+                  target: "ZCL_DISCOUNT_CALC",
+                  line: 142,
+                },
+              ],
+            },
+          },
+        },
+      },
+    };
+    mocks.turnItemDetailById["item-dump"] = {
+      item: {
+        type: "dynamic_tool",
+        status: "completed",
+        output: {
+          result: {
+            content: [],
+            structuredContent: {
+              program: "ZREPORT_DISCOUNT",
+              env: "DEV",
+              dumps: [
+                {
+                  exception: "CX_SY_ZERODIVIDE",
+                  detail: "APPLY_CAP — нулевой знаменатель скидки",
+                  target: "APPLY_CAP",
+                },
+              ],
+            },
+          },
+        },
+      },
+    };
+    mocks.turnItemDetailById["item-unit-pending"] = {
+      isPending: true,
+    };
+    mocks.turnItemDetailById["item-table-pending"] = {
+      isPending: true,
+    };
+
+    await using screen = await render(
+      <div className="flex flex-col gap-2">
+        <SapMcpAppFrame
+          environmentId={EnvironmentId.make("env-1")}
+          threadId={ThreadId.make("thread-1")}
+          conversationThreadId={ThreadId.make("thread-1")}
+          itemId={TurnItemId.make("item-unit")}
+          revision="1"
+          app={{
+            attachmentId: "att-unit",
+            server: "sap-ade",
+            tool: "sap_run_unit_tests",
+            resourceUri: "ui://sap-ade/abap-unit",
+          }}
+          onSendMessage={undefined}
+        />
+        <SapMcpAppFrame
+          environmentId={EnvironmentId.make("env-1")}
+          threadId={ThreadId.make("thread-1")}
+          conversationThreadId={ThreadId.make("thread-1")}
+          itemId={TurnItemId.make("item-dump")}
+          revision="1"
+          app={{
+            attachmentId: "att-dump",
+            server: "sap-ade",
+            tool: "sap_st22_dump",
+            resourceUri: "ui://sap-ade/st22-dump",
+          }}
+          onSendMessage={undefined}
+        />
+        <SapMcpAppFrame
+          environmentId={EnvironmentId.make("env-1")}
+          threadId={ThreadId.make("thread-1")}
+          conversationThreadId={ThreadId.make("thread-1")}
+          itemId={TurnItemId.make("item-unit-pending")}
+          revision="1"
+          app={{
+            attachmentId: "att-unit-pending",
+            server: "sap-ade",
+            tool: "sap_run_unit_tests",
+            resourceUri: "ui://sap-ade/abap-unit",
+          }}
+          onSendMessage={undefined}
+        />
+        <SapMcpAppFrame
+          environmentId={EnvironmentId.make("env-1")}
+          threadId={ThreadId.make("thread-1")}
+          conversationThreadId={ThreadId.make("thread-1")}
+          itemId={TurnItemId.make("item-table-pending")}
+          revision="1"
+          app={{
+            attachmentId: "att-table-pending",
+            server: "sap-ade",
+            tool: "sap_table_data",
+            resourceUri: "ui://sap-ade/table-preview",
+          }}
+          onSendMessage={undefined}
+        />
+        <McpAppFrameMinimal
+          env="DEV"
+          kind="table-preview"
+          state="loading"
+          title="ZSD_CONTRACT_DISC"
+        />
+        <McpAppFrameMinimal
+          env="DEV"
+          kind="table-preview"
+          state="empty"
+          title="ZSD_CONTRACT_DISC"
+        />
+        <McpAppFrameMinimal
+          env="DEV"
+          errorMessage="Нет доступа к таблице ZSD_CONTRACT_DISC в DEV (S_TABU_DIS)."
+          kind="table-preview"
+          onRetry={() => {
+            retried = true;
+          }}
+          state="error"
+          title="ZSD_CONTRACT_DISC"
+        />
+      </div>,
+    );
+
+    const unitCards = Array.from(
+      screen.container.querySelectorAll('[data-sap-mcp-app-kind="abap-unit"]'),
+    );
+    const unitCard = unitCards[0]!;
+    const unitPendingCard = unitCards[1]!;
+    const tablePendingCard = screen.container.querySelector(
+      '[data-sap-mcp-app-kind="table-preview"]',
+    )!;
+    const dumpCard = screen.container.querySelector('[data-sap-mcp-app-kind="st22-dump"]')!;
+
+    expect(unitCard.textContent).toContain("ABAP Unit");
+    expect(unitCard.textContent).toContain("11 ok");
+    expect(unitCard.textContent).toContain("1 ошибка");
+    expect(unitCard.textContent).toContain("test_apply_cap_overflow");
+    expect(unitPendingCard.getAttribute("data-sap-mcp-app-state")).toBe("loading");
+    expect(unitPendingCard.querySelector("iframe")).toBeNull();
+    expect(tablePendingCard.getAttribute("data-sap-mcp-app-state")).toBe("loading");
+    expect(tablePendingCard.querySelector("iframe")).toBeNull();
+    expect(mocks.assetUrlCalls.filter((call) => call.environmentId !== null)).toEqual([]);
+
+    expect(dumpCard.textContent).toContain("Дамп ST22");
+    expect(dumpCard.textContent).toContain("1 дамп");
+    expect(dumpCard.textContent).toContain("CX_SY_ZERODIVIDE");
+
+    // Clicking sap:// links in both cards dispatches parsed SAP links (including PROG dump without line).
+    (unitCard.querySelector('[data-slot="sap-abap-unit-link"]') as HTMLButtonElement).click();
+    (dumpCard.querySelector('[data-slot="sap-st22-dump-link"]') as HTMLButtonElement).click();
+    expect(mocks.dispatchedLinks).toEqual([
+      { kind: "object", objectType: "CLAS", objectName: "ZCL_DISCOUNT_CALC" },
+      { kind: "object", objectType: "PROG", objectName: "ZREPORT_DISCOUNT" },
+    ]);
+
+    expect(screen.container.querySelector('[data-sap-mcp-app-state="loading"]')).not.toBeNull();
+    expect(
+      screen.container.querySelector('[data-sap-mcp-app-state="empty"]')?.textContent,
+    ).toContain("Записей по текущему фильтру нет.");
+
+    const errorCard = screen.container.querySelector<HTMLElement>(
+      '[data-sap-mcp-app-state="error"]',
+    )!;
+    await expect.element(errorCard).toHaveStyle({ borderLeftWidth: "1px", borderTopWidth: "1px" });
+    const retryBtn = errorCard.querySelector(
+      '[data-slot="sap-mcp-app-retry"]',
+    ) as HTMLButtonElement;
+    retryBtn.click();
+    expect(retried).toBe(true);
   });
 });

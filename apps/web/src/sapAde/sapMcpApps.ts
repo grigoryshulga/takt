@@ -20,6 +20,8 @@ export type SapMcpAppKind =
   | "transport-status"
   | "publish-batch"
   | "atc-report"
+  | "abap-unit"
+  | "st22-dump"
   | "sap-pr-card"
   | "generic";
 
@@ -56,6 +58,14 @@ const SAP_MCP_APP_CATALOG: Readonly<
     title: "SAP ATC Report",
     kind: "atc-report",
   },
+  "ui://sap-ade/abap-unit": {
+    title: "ABAP Unit",
+    kind: "abap-unit",
+  },
+  "ui://sap-ade/st22-dump": {
+    title: "ST22 Dump",
+    kind: "st22-dump",
+  },
   "ui://sap-ade/sap-pr-card": {
     title: "SAP Pull Request",
     kind: "sap-pr-card",
@@ -63,13 +73,34 @@ const SAP_MCP_APP_CATALOG: Readonly<
 });
 
 export const SAP_PR_CARD_RESOURCE_URI = "ui://sap-ade/sap-pr-card" as const;
+export const SAP_ABAP_UNIT_RESOURCE_URI = "ui://sap-ade/abap-unit" as const;
+export const SAP_ST22_DUMP_RESOURCE_URI = "ui://sap-ade/st22-dump" as const;
+
+function hasSapResourceUri(
+  app: Pick<McpAppReference, "resourceUri"> | null | undefined,
+  expectedUri: string,
+): boolean {
+  if (typeof app?.resourceUri !== "string") return false;
+  const normalized = app.resourceUri.split(/[?#]/, 1)[0] ?? app.resourceUri;
+  return normalized === expectedUri;
+}
 
 export function isSapPrCardMcpApp(
   app: Pick<McpAppReference, "resourceUri"> | null | undefined,
 ): boolean {
-  if (typeof app?.resourceUri !== "string") return false;
-  const normalized = app.resourceUri.split(/[?#]/, 1)[0] ?? app.resourceUri;
-  return normalized === SAP_PR_CARD_RESOURCE_URI;
+  return hasSapResourceUri(app, SAP_PR_CARD_RESOURCE_URI);
+}
+
+export function isSapAbapUnitMcpApp(
+  app: Pick<McpAppReference, "resourceUri"> | null | undefined,
+): boolean {
+  return hasSapResourceUri(app, SAP_ABAP_UNIT_RESOURCE_URI);
+}
+
+export function isSapSt22DumpMcpApp(
+  app: Pick<McpAppReference, "resourceUri"> | null | undefined,
+): boolean {
+  return hasSapResourceUri(app, SAP_ST22_DUMP_RESOURCE_URI);
 }
 
 export const SAP_APP_ONLY_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
@@ -493,4 +524,341 @@ export function parseSapOpenLinkRequest(data: unknown): ParsedSapOpenLinkRequest
     return null;
   }
   return { id: data.id, url };
+}
+
+export interface SapMcpTableColumn {
+  readonly key: string;
+  readonly label: string;
+  readonly numeric?: boolean;
+  readonly link?: boolean;
+}
+
+export interface SapMcpTableFilterChip {
+  readonly key: string;
+  readonly value: string;
+}
+
+export interface SapMcpTablePayload {
+  readonly tableName: string;
+  readonly env?: string | undefined;
+  readonly columns: ReadonlyArray<SapMcpTableColumn>;
+  readonly rows: ReadonlyArray<Readonly<Record<string, string>>>;
+  readonly totalRows: number;
+  readonly filters: ReadonlyArray<SapMcpTableFilterChip>;
+}
+
+export interface SapAbapUnitEntry {
+  readonly name: string;
+  readonly status: "passed" | "failed";
+  readonly detail: string;
+  readonly objectType?: string | undefined;
+  readonly target?: string | undefined;
+  readonly line?: number | undefined;
+  readonly href?: string | undefined;
+}
+
+export interface SapAbapUnitPayload {
+  readonly objectName: string;
+  readonly objectType?: string | undefined;
+  readonly env?: string | undefined;
+  readonly passedCount: number;
+  readonly failedCount: number;
+  readonly tests: ReadonlyArray<SapAbapUnitEntry>;
+  readonly openHref?: string | undefined;
+}
+
+export interface SapSt22DumpEntry {
+  readonly exception: string;
+  readonly detail: string;
+  readonly objectType?: string | undefined;
+  readonly target?: string | undefined;
+  readonly line?: number | undefined;
+  readonly href?: string | undefined;
+}
+
+export interface SapSt22DumpPayload {
+  readonly objectName: string;
+  readonly objectType?: string | undefined;
+  readonly env?: string | undefined;
+  readonly dumps: ReadonlyArray<SapSt22DumpEntry>;
+  readonly openHref?: string | undefined;
+}
+
+function asNonEmptyText(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function extractToolPayloadRecord(toolResult: unknown): Record<string, unknown> | undefined {
+  if (!isRecord(toolResult)) return undefined;
+  if (isRecord(toolResult.structuredContent)) return toolResult.structuredContent;
+  const content = toolResult.content;
+  if (Array.isArray(content)) {
+    for (const block of content) {
+      if (isRecord(block) && block.type === "text" && typeof block.text === "string") {
+        try {
+          const parsed = JSON.parse(block.text) as unknown;
+          if (isRecord(parsed)) return parsed;
+        } catch {
+          // Non-JSON text block; ignore.
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+function formatCellValue(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return "";
+  }
+}
+
+export function formatSapTableCsv(
+  columns: ReadonlyArray<Pick<SapMcpTableColumn, "key" | "label">>,
+  rows: ReadonlyArray<Readonly<Record<string, string>>>,
+): string {
+  const escape = (cell: string) =>
+    /[",\r\n]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell;
+  const header = columns.map((col) => escape(col.label || col.key)).join(",");
+  const body = rows.map((row) => columns.map((col) => escape(row[col.key] ?? "")).join(","));
+  return [header, ...body].join("\r\n");
+}
+
+export function parseSapTablePayload(
+  toolResult: unknown,
+  toolInput?: unknown,
+): SapMcpTablePayload | null {
+  const data = extractToolPayloadRecord(toolResult);
+  if (!data) return null;
+  const args = isRecord(toolInput) ? toolInput : undefined;
+  const metadata = isRecord(data.metadata) ? data.metadata : undefined;
+  const rawRows = Array.isArray(data.rows)
+    ? data.rows
+    : Array.isArray(data.sampleRows)
+      ? data.sampleRows
+      : null;
+  if (!rawRows) return null;
+
+  const firstObj = rawRows.find(isRecord);
+  const declaredCols = Array.isArray(data.columns) ? data.columns : undefined;
+  const columns: SapMcpTableColumn[] = [];
+  if (declaredCols && declaredCols.length > 0) {
+    for (const col of declaredCols) {
+      if (typeof col === "string" && col.trim() !== "") {
+        columns.push({ key: col.trim(), label: col.trim() });
+      } else if (isRecord(col)) {
+        const key =
+          asNonEmptyText(col.key) ?? asNonEmptyText(col.name) ?? asNonEmptyText(col.field);
+        if (!key) continue;
+        columns.push({
+          key,
+          label: asNonEmptyText(col.label) ?? key,
+          ...(col.numeric === true ? { numeric: true } : {}),
+          ...(col.link === true || col.isKey === true ? { link: true } : {}),
+        });
+      }
+    }
+  }
+  if (columns.length === 0 && firstObj) {
+    for (const key of Object.keys(firstObj)) {
+      columns.push({ key, label: key });
+    }
+  }
+
+  const explicitTableName =
+    asNonEmptyText(data.table) ??
+    asNonEmptyText(data.name) ??
+    asNonEmptyText(metadata?.table) ??
+    asNonEmptyText(args?.table);
+  if (rawRows.length === 0 && columns.length === 0 && !explicitTableName) return null;
+
+  const rows: Record<string, string>[] = [];
+  for (const rawRow of rawRows) {
+    if (!isRecord(rawRow)) continue;
+    const row: Record<string, string> = {};
+    for (const col of columns) {
+      row[col.key] = formatCellValue(rawRow[col.key]);
+    }
+    rows.push(row);
+  }
+  if (rawRows.length > 0 && (columns.length === 0 || rows.length === 0)) return null;
+
+  const tableName = (explicitTableName ?? "TABLE").toUpperCase();
+  const env =
+    asNonEmptyText(data.env) ??
+    asNonEmptyText(data.targetEnv) ??
+    asNonEmptyText(metadata?.env) ??
+    asNonEmptyText(args?.targetEnv) ??
+    asNonEmptyText(args?.env);
+  const rawTotal = data.totalRows ?? data.totalCount ?? data.rowCount;
+  const totalRows =
+    typeof rawTotal === "number" && Number.isFinite(rawTotal) && rawTotal >= rows.length
+      ? Math.trunc(rawTotal)
+      : rows.length;
+
+  const filters: SapMcpTableFilterChip[] = [];
+  if (Array.isArray(data.filters)) {
+    for (const entry of data.filters) {
+      if (!isRecord(entry)) continue;
+      const key = asNonEmptyText(entry.key) ?? asNonEmptyText(entry.field);
+      const value = asNonEmptyText(entry.value);
+      if (key && value) filters.push({ key, value });
+    }
+  } else if (isRecord(data.filters)) {
+    for (const [key, value] of Object.entries(data.filters)) {
+      const text = formatCellValue(value).trim();
+      if (text) filters.push({ key, value: text });
+    }
+  }
+
+  return {
+    tableName,
+    env,
+    columns,
+    rows,
+    totalRows,
+    filters,
+  };
+}
+
+export function parseSapAbapUnitPayload(
+  toolResult: unknown,
+  toolInput?: unknown,
+): SapAbapUnitPayload | null {
+  const data = extractToolPayloadRecord(toolResult);
+  if (!data) return null;
+  const args = isRecord(toolInput) ? toolInput : undefined;
+  const objectName = (
+    asNonEmptyText(data.objectName) ??
+    asNonEmptyText(data.className) ??
+    asNonEmptyText(data.name) ??
+    asNonEmptyText(args?.objectName) ??
+    asNonEmptyText(args?.name) ??
+    "ABAP_UNIT"
+  ).toUpperCase();
+  const objectType = (
+    asNonEmptyText(data.objectType) ??
+    asNonEmptyText(args?.objectType) ??
+    "CLAS"
+  ).toUpperCase();
+  const env =
+    asNonEmptyText(data.env) ??
+    asNonEmptyText(data.targetEnv) ??
+    asNonEmptyText(args?.targetEnv) ??
+    asNonEmptyText(args?.env);
+
+  const rawTests = Array.isArray(data.tests)
+    ? data.tests
+    : Array.isArray(data.results)
+      ? data.results
+      : [];
+  const tests: SapAbapUnitEntry[] = [];
+  for (const item of rawTests) {
+    if (!isRecord(item)) continue;
+    const name = asNonEmptyText(item.name) ?? asNonEmptyText(item.method) ?? "test";
+    const rawStatus = asNonEmptyText(item.status)?.toLowerCase();
+    const status =
+      rawStatus === "failed" || rawStatus === "error" || item.passed === false
+        ? "failed"
+        : "passed";
+    const detail =
+      asNonEmptyText(item.detail) ??
+      asNonEmptyText(item.message) ??
+      (typeof item.durationMs === "number" ? `${Math.round(item.durationMs)} ms` : "");
+    const line =
+      typeof item.line === "number" && Number.isSafeInteger(item.line) && item.line > 0
+        ? item.line
+        : undefined;
+    tests.push({
+      name,
+      status,
+      detail,
+      objectType: (asNonEmptyText(item.objectType) ?? objectType).toUpperCase(),
+      target: asNonEmptyText(item.target) ?? objectName,
+      line,
+      href: asNonEmptyText(item.href),
+    });
+  }
+
+  const passedCount =
+    typeof data.passedCount === "number" && Number.isFinite(data.passedCount)
+      ? Math.max(0, Math.trunc(data.passedCount))
+      : tests.filter((t) => t.status === "passed").length;
+  const failedCount =
+    typeof data.failedCount === "number" && Number.isFinite(data.failedCount)
+      ? Math.max(0, Math.trunc(data.failedCount))
+      : tests.filter((t) => t.status === "failed").length;
+
+  return {
+    objectName,
+    objectType,
+    env,
+    passedCount,
+    failedCount,
+    tests,
+    openHref: asNonEmptyText(data.openHref),
+  };
+}
+
+export function parseSapSt22DumpPayload(
+  toolResult: unknown,
+  toolInput?: unknown,
+): SapSt22DumpPayload | null {
+  const data = extractToolPayloadRecord(toolResult);
+  if (!data) return null;
+  const args = isRecord(toolInput) ? toolInput : undefined;
+  const objectName = (
+    asNonEmptyText(data.objectName) ??
+    asNonEmptyText(data.program) ??
+    asNonEmptyText(data.className) ??
+    asNonEmptyText(args?.objectName) ??
+    asNonEmptyText(args?.name) ??
+    "ST22"
+  ).toUpperCase();
+  const inferredType =
+    asNonEmptyText(data.objectType) ??
+    asNonEmptyText(args?.objectType) ??
+    (asNonEmptyText(data.program) && !asNonEmptyText(data.className) ? "PROG" : "CLAS");
+  const objectType = inferredType.toUpperCase();
+  const env =
+    asNonEmptyText(data.env) ??
+    asNonEmptyText(data.targetEnv) ??
+    asNonEmptyText(args?.targetEnv) ??
+    asNonEmptyText(args?.env);
+
+  const rawDumps = Array.isArray(data.dumps) ? data.dumps : isRecord(data.dump) ? [data.dump] : [];
+  const dumps: SapSt22DumpEntry[] = [];
+  for (const item of rawDumps) {
+    if (!isRecord(item)) continue;
+    const exception =
+      asNonEmptyText(item.exception) ?? asNonEmptyText(item.runtimeError) ?? "RUNTIME_ERROR";
+    const detail = asNonEmptyText(item.detail) ?? asNonEmptyText(item.summary) ?? "";
+    const line =
+      typeof item.line === "number" && Number.isSafeInteger(item.line) && item.line > 0
+        ? item.line
+        : undefined;
+    dumps.push({
+      exception,
+      detail,
+      objectType: (asNonEmptyText(item.objectType) ?? objectType).toUpperCase(),
+      target: asNonEmptyText(item.target) ?? asNonEmptyText(item.method) ?? objectName,
+      line,
+      href: asNonEmptyText(item.href),
+    });
+  }
+
+  return {
+    objectName,
+    objectType,
+    env,
+    dumps,
+    openHref: asNonEmptyText(data.openHref),
+  };
 }

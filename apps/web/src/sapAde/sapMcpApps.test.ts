@@ -8,12 +8,18 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildSapMcpAppStyleVariables,
   canAutoSaveSapDownload,
+  formatSapTableCsv,
   getSapMcpAppMetadata,
   isSafeSapExportMimeType,
+  isSapAbapUnitMcpApp,
   isSapAdeMcpApp,
   isSapAppOnlyReadOnlyTool,
+  isSapSt22DumpMcpApp,
+  parseSapAbapUnitPayload,
   parseSapDownloadFileRequest,
   parseSapOpenLinkRequest,
+  parseSapSt22DumpPayload,
+  parseSapTablePayload,
   sanitizeSapDownloadFileName,
   SAP_APP_ONLY_READ_ONLY_TOOLS,
   SAP_MCP_APP_EXPORT_GRACE_MS,
@@ -332,5 +338,110 @@ describe("sapMcpApps", () => {
         params: { url: "https://example.com" },
       }),
     ).toBeNull();
+  });
+
+  it("recognizes ABAP Unit and ST22 Dump MCP apps and parses table/unit/dump payloads", () => {
+    expect(isSapAbapUnitMcpApp({ resourceUri: "ui://sap-ade/abap-unit?cls=ZCL_TEST" })).toBe(true);
+    expect(isSapAbapUnitMcpApp({ resourceUri: "ui://sap-ade/table-preview" })).toBe(false);
+    expect(isSapSt22DumpMcpApp({ resourceUri: "ui://sap-ade/st22-dump" })).toBe(true);
+    expect(isSapSt22DumpMcpApp({ resourceUri: "ui://sap-ade/abap-unit" })).toBe(false);
+    expect(
+      getSapMcpAppMetadata({ resourceUri: "ui://sap-ade/abap-unit", server: "sap-ade" }),
+    ).toEqual({
+      resourceUri: "ui://sap-ade/abap-unit",
+      title: "ABAP Unit",
+      kind: "abap-unit",
+    });
+    expect(
+      getSapMcpAppMetadata({ resourceUri: "ui://sap-ade/st22-dump", server: "sap-ade" }),
+    ).toEqual({
+      resourceUri: "ui://sap-ade/st22-dump",
+      title: "ST22 Dump",
+      kind: "st22-dump",
+    });
+
+    const csv = formatSapTableCsv(
+      [
+        { key: "CONTRACT", label: "CONTRACT" },
+        { key: "NOTE", label: "NOTE" },
+      ],
+      [{ CONTRACT: "40000182", NOTE: 'Quote "A", line' }],
+    );
+    expect(csv).toBe('CONTRACT,NOTE\r\n40000182,"Quote ""A"", line"');
+
+    const table = parseSapTablePayload(
+      {
+        structuredContent: {
+          table: "zsd_contract_disc",
+          env: "DEV",
+          totalRows: 140,
+          filters: [{ key: "ACTIVE", value: "X" }],
+          rows: [{ CONTRACT: "40000182", DISCOUNT: "12.50 %" }],
+        },
+      },
+      undefined,
+    );
+    expect(table).toEqual({
+      tableName: "ZSD_CONTRACT_DISC",
+      env: "DEV",
+      totalRows: 140,
+      filters: [{ key: "ACTIVE", value: "X" }],
+      columns: [
+        { key: "CONTRACT", label: "CONTRACT" },
+        { key: "DISCOUNT", label: "DISCOUNT" },
+      ],
+      rows: [{ CONTRACT: "40000182", DISCOUNT: "12.50 %" }],
+    });
+
+    const unit = parseSapAbapUnitPayload({
+      structuredContent: {
+        objectName: "ZCL_DISCOUNT_CALC",
+        env: "DEV",
+        passedCount: 11,
+        failedCount: 1,
+        tests: [
+          { name: "test_apply_cap_overflow", status: "failed", detail: "Expected 15", line: 142 },
+        ],
+      },
+    });
+    expect(unit?.passedCount).toBe(11);
+    expect(unit?.failedCount).toBe(1);
+    expect(unit?.tests[0]?.line).toBe(142);
+
+    const dump = parseSapSt22DumpPayload({
+      structuredContent: {
+        objectName: "ZCL_DISCOUNT_CALC",
+        env: "DEV",
+        dumps: [
+          {
+            exception: "CX_SY_ZERODIVIDE",
+            detail: "APPLY_CAP — zero divisor",
+            target: "APPLY_CAP",
+            line: 142,
+          },
+        ],
+      },
+    });
+    expect(dump?.dumps).toHaveLength(1);
+    expect(dump?.dumps[0]?.exception).toBe("CX_SY_ZERODIVIDE");
+    expect(dump?.objectType).toBe("CLAS");
+
+    const progDump = parseSapSt22DumpPayload({
+      structuredContent: {
+        program: "ZREPORT_DISCOUNT",
+        dumps: [{ exception: "COMPUTE_INT_ZERODIVIDE", detail: "Zero divisor" }],
+      },
+    });
+    expect(progDump?.objectType).toBe("PROG");
+
+    const emptyTable = parseSapTablePayload({
+      structuredContent: {
+        table: "zsd_contract_disc",
+        columns: ["CONTRACT", "KUNNR"],
+        rows: [],
+      },
+    });
+    expect(emptyTable?.tableName).toBe("ZSD_CONTRACT_DISC");
+    expect(emptyTable?.rows).toEqual([]);
   });
 });
