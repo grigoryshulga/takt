@@ -218,7 +218,8 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
         [MCP_APP_OUTPUT_KEY]: appReference,
         result: {
           content: [{ type: "text", text: "ds_opencode_1 rows" }],
-          structuredContent: { datasetId: "ds_opencode_1", rows: [{ BUKRS: "1000" }] },
+          // Omit inline rows so SapMcpAppFrame uses the iframe bridge instead of the native table view.
+          structuredContent: { datasetId: "ds_opencode_1", rowCount: 100 },
         },
       },
     } as const;
