@@ -4,8 +4,8 @@
 // Baseline 62-line SAP ADE runtime seam (-1 index.css exempt, +6 Takt copy, +3 `#42`, +3 `#57`,
 // +4 ClaudeAdapterV2 `#41`, +38 v1.3.0 SAP PR coexistence seam, -4 prior slack,
 // +17 desktop update releaseTag `#83`, +4 pullRequestTarget sap://pr URI seam `#84`,
-// -2 prior slack, +97 OpenCode 2 MCP Apps seam (`#112`)).
-export const UPSTREAM_LINE_BUDGET = 227;
+// -2 prior slack, +97 OpenCode 2 MCP Apps seam (`#112`), +1 dev:fake-sap (#98)).
+export const UPSTREAM_LINE_BUDGET = 228;
 
 export const GENERATED_FILES = new Set(["pnpm-lock.yaml", "apps/web/src/routeTree.gen.ts"]);
 
