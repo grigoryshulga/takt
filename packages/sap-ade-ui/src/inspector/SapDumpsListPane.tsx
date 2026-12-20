@@ -368,9 +368,11 @@ export function SapDumpsListPane({
           data-sap-env-status={targetEnv}
           data-slot="sap-dumps-env-status"
         >
-          {targetEnv === "PRD"
-            ? "PRD · Ограниченный доступ · отправка в чат вручную"
-            : "TEST · Только чтение · дампы ST22"}
+          <span className="font-medium">{targetEnv === "PRD" ? "PRD" : "TEST"}</span>
+          <span>{targetEnv === "PRD" ? "Ограниченный доступ" : "Только чтение"}</span>
+          <span className="text-muted-foreground">
+            {targetEnv === "PRD" ? "отправка в чат вручную" : "дампы ST22"}
+          </span>
         </div>
       ) : null}
 

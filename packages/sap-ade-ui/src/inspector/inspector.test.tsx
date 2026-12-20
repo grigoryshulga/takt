@@ -2353,7 +2353,10 @@ describe("inspector lane", () => {
       const dumpsText = dumpsHtml.replace(/<[^>]+>/g, " ");
       expect(dumpsHtml).toContain('data-slot="sap-env-switcher"');
       expect(dumpsHtml).toContain('data-slot="sap-dumps-env-status"');
-      expect(dumpsText).toContain("PRD · Ограниченный доступ · отправка в чат вручную");
+      expect(dumpsText).toContain("PRD");
+      expect(dumpsText).toContain("Ограниченный доступ");
+      expect(dumpsText).toContain("отправка в чат вручную");
+      expect(dumpsText).not.toContain("·");
       expect(dumpsText).toContain("В чат");
       expect(dumpsText).not.toContain("110");
       expect(dumpsText).not.toContain("220");

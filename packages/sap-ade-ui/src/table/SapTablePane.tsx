@@ -630,18 +630,16 @@ function TableSession({
           data-sap-env-status={targetEnv}
           data-slot="sap-table-env-status"
         >
-          <span>
-            {targetEnv === "PRD"
-              ? `PRD · Ограниченный доступ · ${rowCountRu(sortedRows.length)}`
-              : `TEST · Только чтение · ${rowCountRu(sortedRows.length)}`}
-          </span>
+          <span className="font-medium">{targetEnv === "PRD" ? "PRD" : "TEST"}</span>
+          <span>{targetEnv === "PRD" ? "Ограниченный доступ" : "Только чтение"}</span>
+          <span className="text-muted-foreground">{rowCountRu(sortedRows.length)}</span>
           {targetEnv === "TEST" &&
           !evaluateSapEnvAvailability({
             env: "PRD",
             environments: landscapeEnvs,
             capability: "se16Read",
           }).available ? (
-            <span className="text-muted-foreground">· SE16 в PRD отключён</span>
+            <span className="text-muted-foreground">SE16 в PRD отключён</span>
           ) : null}
         </div>
       ) : null}

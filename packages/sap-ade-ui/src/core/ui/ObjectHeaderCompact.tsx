@@ -45,7 +45,7 @@ export function ObjectHeaderCompact({
       data-slot={dataSlot}
       data-surface-subheader
     >
-      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
         {historySlot ? (
           <div className="flex shrink-0 items-center gap-1.5">{historySlot}</div>
         ) : null}
@@ -55,7 +55,7 @@ export function ObjectHeaderCompact({
             <span
               className={cn(
                 "min-w-0 truncate font-medium font-mono text-foreground text-xs",
-                cleanDescription && "shrink-0 max-w-[55%]",
+                cleanDescription && "@[720px]:shrink-0 @[720px]:max-w-[55%]",
               )}
               data-slot="object-header-title"
             >

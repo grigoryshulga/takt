@@ -176,6 +176,21 @@ describe("Unified Class View (#116)", () => {
       expect(pane).toBeTruthy();
       expectNoHorizontalOverflow(pane);
 
+      const header = pane.querySelector<HTMLElement>('[data-slot="object-header-compact"]')!;
+      const titleEl = header.querySelector<HTMLElement>('[data-slot="object-header-title"]')!;
+      const envChip = header.querySelector<HTMLElement>('[data-slot="sap-env-chip"]')!;
+      const openSourceButton = header.querySelector<HTMLButtonElement>(
+        'button[aria-label="Открыть код"]',
+      )!;
+      expect(titleEl).toBeTruthy();
+      expect(envChip).toBeTruthy();
+      expect(openSourceButton).toBeTruthy();
+      const titleRect = titleEl.getBoundingClientRect();
+      const envChipRect = envChip.getBoundingClientRect();
+      const buttonRect = openSourceButton.getBoundingClientRect();
+      expect(buttonRect.width).toBeLessThanOrEqual(44);
+      expect(titleRect.right).toBeLessThanOrEqual(envChipRect.left);
+
       const combobox = pane.querySelector<HTMLButtonElement>(
         '[data-slot="class-method-combobox"]',
       )!;

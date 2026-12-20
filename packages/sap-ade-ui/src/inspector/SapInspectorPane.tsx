@@ -72,7 +72,7 @@ const ENV_DOT_CLASSES: Readonly<Record<SapEnvironment, string>> = {
 const ENV_MODE_LABELS: Readonly<Record<SapEnvironment, string>> = {
   DEV: "Разработка",
   TEST: "Только чтение",
-  PRD: "Ограниченный доступ · только чтение",
+  PRD: "Ограниченный доступ, только чтение",
 };
 
 interface InspectorEnvChipProps {
@@ -657,10 +657,10 @@ function InspectorSession({
           document.viewKind !== "fm" ? (
             <SapButton
               aria-label="Открыть код"
+              className="size-7 shrink-0 px-0 sm:size-6 @[480px]:h-6 @[480px]:w-auto @[480px]:px-2"
               disabled={busy}
               onClick={() => void openSource()}
               pending={busy}
-              pendingLabel="Открываем…"
               size="xs"
               variant="accent"
             >
