@@ -519,21 +519,34 @@ sap-ade:e2e:
   image: $E2E_IMAGE
   stage: test
   needs: []
+  # Skip S3 cache restore/save (~4m53s overhead per shard in baseline job 3610540);
+  # .pnpm-setup already restores from local runner disk or the chunked GitLab GPR bundle.
+  cache: []
+  parallel:
+    matrix:
+      - E2E_SHARD: "pr-lifecycle"
+        E2E_SPECS: "scenarios/sap-ade-pr-lifecycle.e2e.ts"
+        E2E_WORKERS: "1"
+      - E2E_SHARD: "pr-stack-style"
+        E2E_SPECS: "scenarios/sap-ade-pr-stack-recovery.e2e.ts scenarios/sap-ade-pr-writing-style.e2e.ts"
+        E2E_WORKERS: "1"
+      - E2E_SHARD: "repository-diff"
+        E2E_SPECS: "scenarios/sap-ade-repository-diff.e2e.ts"
+        E2E_WORKERS: "1"
+      - E2E_SHARD: "views-workbench"
+        E2E_SPECS: "scenarios/sap-ade-views-hydration.e2e.ts scenarios/sap-ade-workbench.e2e.ts"
+        E2E_WORKERS: "2"
   rules:
     # Tag commits are already validated on main; pure release-notes/changelog
     # edits (CHANGELOG.md, docs/sap-ade/releases/*) do not trigger browser E2E.
     - if: $CI_COMMIT_TAG =~ /^sap-ade-v/
       when: never
     - if: '$CI_COMMIT_BRANCH == "main" && $REFRESH_CI_CACHE == "1"'
-      variables:
-        S3_CACHE_POLICY: "pull-push"
     - if: $CI_COMMIT_BRANCH == "main"
       changes:
         - pnpm-lock.yaml
         - pnpm-workspace.yaml
         - package.json
-      variables:
-        S3_CACHE_POLICY: "pull-push"
     - if: $CI_COMMIT_BRANCH == "main"
       changes:
         - apps/server/**/*
@@ -630,10 +643,13 @@ sap-ade:e2e:
       fi
     - git config --global user.name "SAP ADE CI"
     - git config --global user.email "sap-ade-ci@example.invalid"
-    - vp fmt --check scripts/scenarios/sap-ade-*.ts
-    - pnpm run sap-ade:e2e -- --assertion-timeout 30000 --trace retain-on-failure
     - |
-      if [ -d "$pnpm_config_store_dir" ] && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ]; then
+      if [ "${E2E_SHARD}" = "pr-lifecycle" ]; then
+        vp fmt --check scripts/scenarios/sap-ade-*.ts
+      fi
+    - pnpm run sap-ade:e2e -- --workers "${E2E_WORKERS}" --assertion-timeout 30000 --trace retain-on-failure ${E2E_SPECS}
+    - |
+      if [ "${E2E_SHARD}" = "pr-lifecycle" ] && [ -d "$pnpm_config_store_dir" ] && [ -x "${PNPM_HOME}/node_modules/.bin/pnpm" ]; then
         if ! curl -fsI --connect-timeout 5 --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "$CACHE_MANIFEST_URL" >/dev/null 2>&1; then
           part_dir="${TMPDIR}/ci-cache-parts-${CI_JOB_ID}"
           rm -rf "$part_dir" && mkdir -p "$part_dir"
@@ -670,7 +686,7 @@ sap-ade:e2e:
         fi
       fi
   artifacts:
-    name: "sap-ade-e2e-$CI_COMMIT_REF_SLUG"
+    name: "sap-ade-e2e-${E2E_SHARD}-${CI_COMMIT_REF_SLUG}"
     when: always
     paths:
       - scripts/.e2e/

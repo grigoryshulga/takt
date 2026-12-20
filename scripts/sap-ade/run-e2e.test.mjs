@@ -150,6 +150,39 @@ NodeTest.describe("buildSapAdeE2eArgs", () => {
     NodeAssert.deepEqual(args.slice(0, 4), ["run", ...THREE_SPECS]);
   });
 
+  NodeTest.it(
+    "defaults to 1 worker when --shard is passed to avoid CPU contention inside CI shards",
+    () => {
+      const spaceArgs = buildSapAdeE2eArgs(["--shard", "2/4"], {}, THREE_SPECS, 8);
+      NodeAssert.equal(spaceArgs[spaceArgs.indexOf("--workers") + 1], "1");
+      NodeAssert.deepEqual(spaceArgs.slice(0, 4), ["run", ...THREE_SPECS]);
+
+      const eqArgs = buildSapAdeE2eArgs(["--shard=1/3"], {}, THREE_SPECS, 8);
+      NodeAssert.equal(eqArgs[eqArgs.indexOf("--workers") + 1], "1");
+    },
+  );
+
+  NodeTest.it(
+    "allows explicit --workers and SAP_ADE_E2E_WORKERS to override sharded default",
+    () => {
+      const cliOverride = buildSapAdeE2eArgs(
+        ["--shard", "2/4", "--workers", "2"],
+        {},
+        THREE_SPECS,
+        8,
+      );
+      NodeAssert.equal(cliOverride[cliOverride.indexOf("--workers") + 1], "2");
+
+      const envOverride = buildSapAdeE2eArgs(
+        ["--shard", "2/4"],
+        { SAP_ADE_E2E_WORKERS: "2" },
+        THREE_SPECS,
+        8,
+      );
+      NodeAssert.equal(envOverride[envOverride.indexOf("--workers") + 1], "2");
+    },
+  );
+
   NodeTest.it("discovers existing sap-ade-*.e2e.ts specs sorted by name", () => {
     const discovered = discoverSapAdeE2eSpecs();
     NodeAssert.equal(Array.isArray(discovered), true);
