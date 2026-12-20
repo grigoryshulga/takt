@@ -139,7 +139,7 @@ export function evaluateAutoSettleForGroup(
   const triggerCheck = evaluateAutoSettleStmsTrigger(config.trigger, route);
   if (!triggerCheck.satisfied || triggerCheck.targetEnv === null || triggerCheck.rc === null) {
     const reason = triggerCheck.reason ?? "stms_not_reached";
-    const envLabel = triggerCheck.targetEnv === "PRD" ? "PROD" : "TEST";
+    const envLabel = triggerCheck.targetEnv === "PRD" ? "PRD" : "TEST";
     const detail =
       reason === "trigger_off"
         ? "Автозавершение отключено в настройках."

@@ -245,7 +245,7 @@ export function SapSyncSection({
               onCheckedChange={setSyncProfilesEnabled}
             />
           }
-          description={`Профили DEV / TEST / PROD (${profiles.length})`}
+          description={`Профили DEV / TEST / PRD (${profiles.length})`}
           title="Профили ландшафта"
         />
         <SapSettingsRow

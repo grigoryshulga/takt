@@ -52,7 +52,7 @@ describe("ChangePackageDialog and package transfer flows", () => {
 
     expect(formatPackageEnvLabel("DEV")).toBe("DEV");
     expect(formatPackageEnvLabel("TEST")).toBe("TEST");
-    expect(formatPackageEnvLabel("PRD")).toBe("PROD");
+    expect(formatPackageEnvLabel("PRD")).toBe("PRD");
     expect(
       resolvePackageTransportHint({
         currentPackage: "$TMP",
@@ -358,7 +358,7 @@ describe("ChangePackageDialog and package transfer flows", () => {
       );
 
       expect(html).toContain("Смена пакета доступна только в среде DEV");
-      expect(html).toContain(env === "PRD" ? "PROD" : "TEST");
+      expect(html).toContain(env === "PRD" ? "PRD" : "TEST");
       expect(stripTags(html)).not.toContain("200");
       expect(stripTags(html)).not.toContain("QAS");
     }

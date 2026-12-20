@@ -1301,7 +1301,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
         });
         setSnapshot(next);
       } catch (failure) {
-        setError(messageOf(failure, "Не удалось обновить права контура PROD."));
+        setError(messageOf(failure, "Не удалось обновить права контура PRD."));
       } finally {
         setSavingEnv(null);
       }
@@ -1402,7 +1402,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     if (editor.credentialMode === "stored" && !storedAllowed) {
       setError(
         policy === "file-fallback" && isPrdDraft
-          ? "Для PROD-профилей сохранение пароля в файл 0600 запрещено. Используйте хранилище T3Code, 1Password или файлы реквизитов."
+          ? "Для PRD-профилей сохранение пароля в файл 0600 запрещено. Используйте хранилище T3Code, 1Password или файлы реквизитов."
           : "Хранилище паролей недоступно. Выберите файлы реквизитов.",
       );
       return;
@@ -2378,7 +2378,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
                     </SapButton>
                   }
                   compact
-                  description="Добавьте профиль ландшафта SAP (DEV → TEST → PROD), чтобы настроить подключения и проверки."
+                  description="Добавьте профиль ландшафта SAP (DEV → TEST → PRD), чтобы настроить подключения и проверки."
                   title="Нет настроенных профилей SAP"
                 />
               </div>

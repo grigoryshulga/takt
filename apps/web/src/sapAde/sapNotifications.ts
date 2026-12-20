@@ -960,7 +960,7 @@ export function startSapNotificationsWithAdapter(
         const toastId = toastManager.add({
           type: "info",
           title: "SAP ADE · Автозавершение ветки",
-          description: `CTS перенесён в ${result.record.targetEnv === "PRD" ? "PROD" : result.record.targetEnv} (RC ${result.record.rc}).`,
+          description: `CTS перенесён в ${result.record.targetEnv} (RC ${result.record.rc}).`,
           actionProps: {
             children: "Отменить",
             onClick: () => {

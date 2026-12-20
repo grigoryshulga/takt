@@ -25,8 +25,8 @@ export interface UnitSummaryCardProps {
   readonly onOpenMethod?: ((target: AbapUnitOpenSourceTarget) => void) | undefined;
 }
 
-function envTextClass(env: "DEV" | "TEST" | "PROD"): string {
-  if (env === "PROD") return "text-error-foreground";
+function envTextClass(env: "DEV" | "TEST" | "PRD" | "PROD"): string {
+  if (env === "PRD" || env === "PROD") return "text-error-foreground";
   if (env === "TEST") return "text-warning-foreground";
   return "text-success-foreground";
 }
@@ -50,7 +50,8 @@ export function UnitSummaryCard({
     objectName: resolvedObjectName || undefined,
   });
   const { summary, failedMethods } = normalized;
-  const displayEnv = normalizeSapLandscapeEnv(env ?? result.env ?? undefined, profile);
+  const rawDisplayEnv = normalizeSapLandscapeEnv(env ?? result.env ?? undefined, profile);
+  const displayEnv = rawDisplayEnv === "PROD" ? "PRD" : rawDisplayEnv;
   const durationText = formatUnitDurationMs(summary.durationMs);
   const hasFailures = summary.failed > 0;
   const statusDotClass = hasFailures

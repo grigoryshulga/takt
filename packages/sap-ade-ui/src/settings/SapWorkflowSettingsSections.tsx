@@ -86,7 +86,7 @@ const AUTO_GROUP_MODE_OPTIONS = [
 const AUTO_SETTLE_TRIGGER_OPTIONS = [
   { value: "off", label: "Выкл" },
   { value: "after_test", label: "После TEST (RC ≤ 4)" },
-  { value: "after_prod", label: "После PROD (RC ≤ 4)" },
+  { value: "after_prod", label: "После PRD (RC ≤ 4)" },
 ] as const;
 
 const AUTO_SETTLE_ACTION_ITEMS = [
@@ -383,7 +383,7 @@ export function SapWorkflowSettingsSections({
   const atcControls = (
     <div className="flex flex-wrap items-center justify-end gap-2">
       {variantOptions.length > 0 ? (
-        <div className="w-40 shrink-0 sm:w-48">
+        <div className="min-w-0 max-w-full sm:w-auto sm:min-w-60 sm:max-w-80">
           <SapSelect
             ariaLabel="Вариант ATC"
             disabled={disabled || isAtcOff}

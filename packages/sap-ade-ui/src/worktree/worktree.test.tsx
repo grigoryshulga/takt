@@ -249,6 +249,84 @@ describe("SAP worktree attachment flow", () => {
       },
     ]);
   });
+
+  it("falls back to sap.settings when sap.attachmentOptions fails or returns empty on an unbound draft", async () => {
+    const settingsProfiles = [
+      {
+        id: "prof-erp",
+        label: "SAP ERP",
+        system: "DEV01",
+        client: "100",
+        baseUrl: "https://gw.example",
+        verification: "verified",
+        defaultEnv: "DEV",
+      },
+    ];
+    const calls: string[] = [];
+    const failingOptionsClient: SapApiClient = {
+      environmentId: "test",
+      getHealth: () => Promise.reject(new Error("unused")),
+      subscribeEvents: () => () => {},
+      request: (async (method: string) => {
+        calls.push(method);
+        if (method === "sap.attachmentOptions") {
+          throw new Error("worktree not bound");
+        }
+        if (method === "sap.settings") {
+          return { profiles: settingsProfiles };
+        }
+        throw new Error(`Unexpected RPC: ${method}`);
+      }) as SapApiClient["request"],
+    };
+
+    const fromErrorFallback = await loadAttachmentProfiles(failingOptionsClient, "draft-ws");
+    expect(fromErrorFallback).toEqual(settingsProfiles);
+    expect(calls).toEqual(["sap.attachmentOptions", "sap.settings"]);
+
+    const emptyOptionsClient: SapApiClient = {
+      ...failingOptionsClient,
+      request: (async (method: string) => {
+        if (method === "sap.attachmentOptions") return [];
+        if (method === "sap.settings") return { profiles: settingsProfiles };
+        throw new Error(`Unexpected RPC: ${method}`);
+      }) as SapApiClient["request"],
+    };
+    expect(await loadAttachmentProfiles(emptyOptionsClient, "draft-ws")).toEqual(settingsProfiles);
+
+    const noSettingsClient: SapApiClient = {
+      ...failingOptionsClient,
+      request: (async (method: string) => {
+        if (method === "sap.attachmentOptions") return [];
+        if (method === "sap.settings") return { profiles: [] };
+        throw new Error(`Unexpected RPC: ${method}`);
+      }) as SapApiClient["request"],
+    };
+    expect(await loadAttachmentProfiles(noSettingsClient, "draft-ws")).toEqual([]);
+  });
+
+  it("uses custom errorTitle on AttachmentPicker instead of always blaming worktree attach", () => {
+    const html = renderToStaticMarkup(
+      <AttachmentPicker
+        branch="main"
+        disabled={false}
+        error="Network error"
+        errorTitle="Не удалось загрузить профили SAP"
+        name="draft"
+        onAttach={() => {}}
+        onCreateProfile={() => {}}
+        onOpenSettings={() => {}}
+        onQueryChange={() => {}}
+        onRefresh={() => {}}
+        onSelect={() => {}}
+        onVerify={() => {}}
+        profiles={[]}
+        query=""
+        selectedProfileId=""
+      />,
+    );
+    expect(html).toContain("Не удалось загрузить профили SAP");
+    expect(html).not.toContain("Не удалось привязать worktree");
+  });
 });
 
 describe("Collision Radar", () => {

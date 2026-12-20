@@ -110,7 +110,7 @@ const AUTO_SETTLE_TRIGGER_LABELS: Readonly<
 > = {
   off: "Выкл",
   after_test: "После TEST",
-  after_prod: "После PROD",
+  after_prod: "После PRD",
 };
 
 const AUTO_SETTLE_ACTION_LABELS: Readonly<Record<SapWorkflowSettings["autoSettleAction"], string>> =
