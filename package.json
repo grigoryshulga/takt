@@ -12,6 +12,7 @@
     "dev:marketing": "vp run --filter @t3tools/marketing dev",
     "dev:desktop": "node scripts/dev-runner.ts dev:desktop",
     "dev:fake-github": "node scripts/dev-fake-github.ts",
+    "dev:fake-sap": "node scripts/sap-ade/dev-fake-sap.ts",
     "migrate-dev-db": "node apps/server/scripts/migrate-dev-db.ts",
     "start": "vp run --filter t3 start",
     "start:desktop": "vp run --filter @t3tools/desktop start",

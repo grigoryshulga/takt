@@ -1,0 +1,1079 @@
+{
+  "meta": {
+    "locale": "ru",
+    "description": "Обезличенные эталонные данные для локальной разработки, контрактных и сквозных тестов Takt. Все имена, объекты и люди вымышлены. Без реальных систем, номеров клиентов и данных компании.",
+    "machineLabel": "Рабочее место DEV",
+    "systemMode": "DEV",
+    "people": [
+      {
+        "name": "Анна Верещагина",
+        "user": "A.VERESHCHAGINA",
+        "email": "a.vereshchagina@example.com"
+      },
+      {
+        "name": "Игорь Ласточкин",
+        "user": "I.LASTOCHKIN",
+        "email": "i.lastochkin@example.com"
+      },
+      {
+        "name": "Мария Дроздова",
+        "user": "M.DROZDOVA",
+        "email": "m.drozdova@example.com"
+      }
+    ]
+  },
+  "projects": [
+    {
+      "slug": "zdemo-orders",
+      "title": "Заказы: ABAP-классы",
+      "files": {
+        "src/zcl_demo_order.clas.abap": "CLASS zcl_demo_order DEFINITION PUBLIC FINAL CREATE PUBLIC.\n  PUBLIC SECTION.\n    INTERFACES zif_demo_order.\n    METHODS constructor IMPORTING iv_order_id TYPE zdemo_order_id.\n    METHODS calc_total RETURNING VALUE(rv_total) TYPE zdemo_amount.\n  PRIVATE SECTION.\n    DATA mv_order_id TYPE zdemo_order_id.\n    DATA mt_items TYPE zdemo_item_tt.\nENDCLASS.\n\nCLASS zcl_demo_order IMPLEMENTATION.\n  METHOD constructor.\n    mv_order_id = iv_order_id.\n  ENDMETHOD.\n\n  METHOD calc_total.\n    LOOP AT mt_items ASSIGNING FIELD-SYMBOL(<ls_item>).\n      rv_total = rv_total + <ls_item>-qty * <ls_item>-price.\n    ENDLOOP.\n  ENDMETHOD.\nENDCLASS.\n",
+        "src/zcl_demo_order.clas.testclasses.abap": "CLASS ltc_order DEFINITION FOR TESTING RISK LEVEL HARMLESS DURATION SHORT FINAL.\n  PRIVATE SECTION.\n    METHODS total_of_empty_order FOR TESTING.\n    METHODS total_with_two_items FOR TESTING.\nENDCLASS.\n\nCLASS ltc_order IMPLEMENTATION.\n  METHOD total_of_empty_order.\n    DATA(lo_order) = NEW zcl_demo_order( '0000000001' ).\n    cl_abap_unit_assert=>assert_equals( act = lo_order->calc_total( ) exp = 0 ).\n  ENDMETHOD.\n  METHOD total_with_two_items.\n    cl_abap_unit_assert=>fail( msg = 'Заготовка: нужен тестовый заказ' ).\n  ENDMETHOD.\nENDCLASS.\n",
+        "src/zif_demo_order.intf.abap": "INTERFACE zif_demo_order PUBLIC.\n  METHODS calc_total RETURNING VALUE(rv_total) TYPE zdemo_amount.\nENDINTERFACE.\n"
+      }
+    },
+    {
+      "slug": "zdemo-reports",
+      "title": "Отчёты по заказам",
+      "files": {
+        "src/zdemo_order_report.prog.abap": "REPORT zdemo_order_report.\nPARAMETERS p_date TYPE sy-datum DEFAULT sy-datum.\nSTART-OF-SELECTION.\n  SELECT order_id, customer, total FROM zdemo_orders\n    WHERE created_on = @p_date INTO TABLE @DATA(lt_orders).\n  cl_demo_output=>display( lt_orders ).\n"
+      }
+    },
+    {
+      "slug": "zdemo-cds",
+      "title": "CDS-модель заказов",
+      "files": {
+        "src/zi_demo_order.ddls.asddls": "@AbapCatalog.viewEnhancementCategory: [#NONE]\n@AccessControl.authorizationCheck: #NOT_REQUIRED\n@EndUserText.label: 'Заказ (демо)'\ndefine view entity ZI_DEMO_ORDER\n  as select from zdemo_orders\n{\n  key order_id   as OrderId,\n      customer   as Customer,\n      total      as Total,\n      created_on as CreatedOn\n}\n"
+      }
+    }
+  ],
+  "threads": [
+    {
+      "project": "zdemo-orders",
+      "title": "Исправить округление в ZCL_DEMO_ORDER=>CALC_TOTAL",
+      "prompt": "Исправь округление итога в методе CALC_TOTAL класса ZCL_DEMO_ORDER и добавь тест ABAP Unit."
+    },
+    {
+      "project": "zdemo-orders",
+      "title": "Где используется ZIF_DEMO_ORDER",
+      "prompt": "Покажи, где используется интерфейс ZIF_DEMO_ORDER, и оцени риск изменения."
+    },
+    {
+      "project": "zdemo-orders",
+      "title": "ATC: замечания по ZCL_DEMO_ORDER",
+      "prompt": "Разбери замечания ATC по классу ZCL_DEMO_ORDER и предложи правки."
+    },
+    {
+      "project": "zdemo-reports",
+      "title": "Отчёт ZDEMO_ORDER_REPORT: фильтр по клиенту",
+      "prompt": "Добавь в отчёт ZDEMO_ORDER_REPORT параметр фильтра по клиенту."
+    },
+    {
+      "project": "zdemo-cds",
+      "title": "CDS ZI_DEMO_ORDER: добавить статус заказа",
+      "prompt": "Добавь поле статуса заказа в CDS-представление ZI_DEMO_ORDER."
+    },
+    {
+      "project": "zdemo-orders",
+      "title": "PR по методу CALC_TOTAL и транспорт",
+      "prompt": "Подготовь PR с правкой метода CALC_TOTAL и создай транспорт."
+    }
+  ],
+  "mock": {
+    "transports": [
+      {
+        "id": "DEVK900101",
+        "text": "Заказы: округление итога",
+        "owner": "A.VERESHCHAGINA",
+        "status": "Изменяемый"
+      },
+      {
+        "id": "DEVK900102",
+        "text": "Отчёты: фильтр по клиенту",
+        "owner": "I.LASTOCHKIN",
+        "status": "Изменяемый"
+      }
+    ],
+    "atc": [
+      {
+        "object": "ZCL_DEMO_ORDER",
+        "line": 14,
+        "prio": "P2",
+        "text": "Используйте FOR ALL ENTRIES только после проверки пустой таблицы"
+      },
+      {
+        "object": "ZCL_DEMO_ORDER",
+        "line": 21,
+        "prio": "P3",
+        "text": "Переменная RV_TOTAL не инициализирована явно"
+      },
+      {
+        "object": "ZDEMO_ORDER_REPORT",
+        "line": 5,
+        "prio": "P1",
+        "text": "SELECT без ORDER BY в сочетании с INTO TABLE"
+      }
+    ],
+    "abapUnit": {
+      "testClass": "LTC_ORDER",
+      "passed": 1,
+      "failed": 1,
+      "failing": "TOTAL_WITH_TWO_ITEMS",
+      "message": "Заготовка: нужен тестовый заказ"
+    },
+    "whereUsed": [
+      {
+        "object": "ZCL_DEMO_ORDER",
+        "kind": "Класс",
+        "line": 12
+      },
+      {
+        "object": "ZDEMO_ORDER_REPORT",
+        "kind": "Программа",
+        "line": 9
+      },
+      {
+        "object": "ZCL_DEMO_ORDER_TEST",
+        "kind": "Тестовый класс",
+        "line": 7
+      }
+    ],
+    "pullRequests": [
+      {
+        "number": 12,
+        "title": "ZCL_DEMO_ORDER=>CALC_TOTAL: округление итога",
+        "author": "Анна Верещагина",
+        "state": "open",
+        "transport": "DEVK900101",
+        "reviewComment": "Нужен тест на пустой заказ",
+        "reviewer": "Игорь Ласточкин"
+      },
+      {
+        "number": 11,
+        "title": "ZDEMO_ORDER_REPORT: фильтр по клиенту",
+        "author": "Игорь Ласточкин",
+        "state": "closed",
+        "transport": "DEVK900102"
+      }
+    ]
+  },
+  "sap": {
+    "system": {
+      "id": "demo-dev",
+      "client": "100",
+      "label": "Демо DEV",
+      "environment": "DEV",
+      "bridgeVersion": "1.0.0",
+      "transportPrefix": "DEVK900",
+      "primaryTransport": "DEVK900101",
+      "secondaryTransport": "DEVK900102",
+      "releasedTransport": "DEVK900103",
+      "defaultUser": "A.VERESHCHAGINA",
+      "profiles": [
+        {
+          "id": "prof-demo-dev",
+          "label": "Демо DEV",
+          "system": "demo-dev",
+          "client": "100",
+          "environment": "DEV",
+          "readOnly": false,
+          "verification": "verified"
+        },
+        {
+          "id": "prof-demo-ro",
+          "label": "Демо DEV (чтение)",
+          "system": "demo-dev",
+          "client": "100",
+          "environment": "TEST",
+          "readOnly": true,
+          "verification": "verified"
+        }
+      ]
+    },
+    "packages": [
+      {
+        "name": "ZPKG_DEMO",
+        "parent": "",
+        "description": "Демонстрационный пакет заказов"
+      },
+      {
+        "name": "ZPKG_ORDERS",
+        "parent": "ZPKG_DEMO",
+        "description": "Обработка и отчётность по заказам"
+      }
+    ],
+    "objects": [
+      {
+        "type": "CLAS",
+        "apiType": "CLASS",
+        "name": "ZCL_DEMO_ORDER",
+        "devclass": "ZPKG_DEMO",
+        "description": "Класс расчёта заказа",
+        "lines": [
+          "CLASS zcl_demo_order DEFINITION PUBLIC FINAL CREATE PUBLIC.",
+          "  PUBLIC SECTION.",
+          "    INTERFACES zif_demo_order.",
+          "    METHODS constructor IMPORTING iv_order_id TYPE zdemo_order_id.",
+          "    METHODS calc_total RETURNING VALUE(rv_total) TYPE zdemo_amount.",
+          "  PRIVATE SECTION.",
+          "    DATA mv_order_id TYPE zdemo_order_id.",
+          "    DATA mt_items TYPE zdemo_item_tt.",
+          "ENDCLASS.",
+          "",
+          "CLASS zcl_demo_order IMPLEMENTATION.",
+          "  METHOD constructor.",
+          "    mv_order_id = iv_order_id.",
+          "  ENDMETHOD.",
+          "",
+          "  METHOD calc_total.",
+          "    LOOP AT mt_items ASSIGNING FIELD-SYMBOL(<ls_item>).",
+          "      rv_total = rv_total + <ls_item>-qty * <ls_item>-price.",
+          "    ENDLOOP.",
+          "  ENDMETHOD.",
+          "ENDCLASS."
+        ],
+        "parts": {
+          "TESTCLASSES": [
+            "CLASS ltc_order DEFINITION FOR TESTING RISK LEVEL HARMLESS DURATION SHORT FINAL.",
+            "  PRIVATE SECTION.",
+            "    METHODS total_of_empty_order FOR TESTING.",
+            "    METHODS total_with_two_items FOR TESTING.",
+            "ENDCLASS.",
+            "",
+            "CLASS ltc_order IMPLEMENTATION.",
+            "  METHOD total_of_empty_order.",
+            "    DATA(lo_order) = NEW zcl_demo_order( '0000000001' ).",
+            "    cl_abap_unit_assert=>assert_equals( act = lo_order->calc_total( ) exp = 0 ).",
+            "  ENDMETHOD.",
+            "  METHOD total_with_two_items.",
+            "    cl_abap_unit_assert=>fail( msg = 'Заготовка: нужен тестовый заказ' ).",
+            "  ENDMETHOD.",
+            "ENDCLASS."
+          ]
+        }
+      },
+      {
+        "type": "INTF",
+        "apiType": "INTERFACE",
+        "name": "ZIF_DEMO_ORDER",
+        "devclass": "ZPKG_DEMO",
+        "description": "Интерфейс расчёта заказа",
+        "lines": [
+          "INTERFACE zif_demo_order PUBLIC.",
+          "  METHODS calc_total RETURNING VALUE(rv_total) TYPE zdemo_amount.",
+          "ENDINTERFACE."
+        ]
+      },
+      {
+        "type": "PROG",
+        "apiType": "REPORT",
+        "name": "ZDEMO_ORDER_REPORT",
+        "devclass": "ZPKG_ORDERS",
+        "description": "Отчёт по заказам",
+        "lines": [
+          "REPORT zdemo_order_report.",
+          "INCLUDE zdemo_order_top.",
+          "PARAMETERS p_date TYPE sy-datum DEFAULT sy-datum.",
+          "START-OF-SELECTION.",
+          "  SELECT order_id, customer, total FROM zdemo_orders",
+          "    WHERE created_on = @p_date INTO TABLE @DATA(lt_orders).",
+          "  cl_demo_output=>display( lt_orders )."
+        ]
+      },
+      {
+        "type": "INCL",
+        "apiType": "INCLUDE",
+        "name": "ZDEMO_ORDER_TOP",
+        "devclass": "ZPKG_ORDERS",
+        "description": "Инклюд объявлений отчёта заказов",
+        "lines": [
+          "\" Инклюд объявлений для ZDEMO_ORDER_REPORT",
+          "DATA gv_total TYPE zdemo_amount.",
+          "DATA gt_orders TYPE STANDARD TABLE OF zdemo_orders."
+        ]
+      },
+      {
+        "type": "FUGR",
+        "apiType": "FUGR",
+        "name": "ZFG_DEMO_ORDERS",
+        "devclass": "ZPKG_DEMO",
+        "description": "Группа функций расчёта заказов",
+        "lines": ["FUNCTION-POOL zfg_demo_orders."]
+      },
+      {
+        "type": "FUNC",
+        "apiType": "FUNCTION",
+        "name": "Z_DEMO_ORDER_CALC",
+        "devclass": "ZPKG_DEMO",
+        "description": "ФМ расчёта суммы заказа",
+        "lines": [
+          "FUNCTION z_demo_order_calc.",
+          "\"*\"----------------------------------------------------------------------",
+          "\"*\" Локальный интерфейс:",
+          "\"*\"  IMPORTING",
+          "\"*\"     VALUE(IV_ORDER_ID) TYPE  ZDEMO_ORDER_ID",
+          "\"*\"  EXPORTING",
+          "\"*\"     VALUE(EV_TOTAL) TYPE  ZDEMO_AMOUNT",
+          "\"*\"----------------------------------------------------------------------",
+          "  DATA(lo_order) = NEW zcl_demo_order( iv_order_id ).",
+          "  ev_total = lo_order->calc_total( ).",
+          "ENDFUNCTION."
+        ]
+      },
+      {
+        "type": "DDLS",
+        "apiType": "DDLS",
+        "name": "ZI_DEMO_ORDER",
+        "devclass": "ZPKG_DEMO",
+        "description": "CDS-представление заказа",
+        "lines": [
+          "@AbapCatalog.viewEnhancementCategory: [#NONE]",
+          "@AccessControl.authorizationCheck: #NOT_REQUIRED",
+          "@EndUserText.label: 'Заказ (демо)'",
+          "define view entity ZI_DEMO_ORDER",
+          "  as select from zdemo_orders",
+          "{",
+          "  key order_id   as OrderId,",
+          "      customer   as Customer,",
+          "      total      as Total,",
+          "      created_on as CreatedOn",
+          "}"
+        ]
+      },
+      {
+        "type": "TABL",
+        "apiType": "TABLE",
+        "name": "ZDEMO_ORDERS",
+        "devclass": "ZPKG_DEMO",
+        "description": "Таблица заказов"
+      },
+      {
+        "type": "STRU",
+        "apiType": "STRUCTURE",
+        "name": "ZSTR_DEMO_ORDER_ITEM",
+        "devclass": "ZPKG_DEMO",
+        "description": "Структура позиции заказа"
+      }
+    ],
+    "classOverviews": {
+      "ZCL_DEMO_ORDER": {
+        "name": "ZCL_DEMO_ORDER",
+        "objectName": "ZCL_DEMO_ORDER",
+        "objectType": "CLAS",
+        "description": "Класс расчёта заказа",
+        "packageName": "ZPKG_DEMO",
+        "interfaces": [
+          {
+            "name": "ZIF_DEMO_ORDER",
+            "description": "Интерфейс расчёта заказа"
+          }
+        ],
+        "methods": [
+          {
+            "name": "CONSTRUCTOR",
+            "exposure": "PUBLIC",
+            "kind": "METHOD",
+            "description": "Инициализирует экземпляр заказа",
+            "declaration": "METHODS constructor IMPORTING iv_order_id TYPE zdemo_order_id."
+          },
+          {
+            "name": "CALC_TOTAL",
+            "exposure": "PUBLIC",
+            "kind": "METHOD",
+            "description": "Вычисляет итоговую сумму заказа",
+            "declaration": "METHODS calc_total RETURNING VALUE(rv_total) TYPE zdemo_amount."
+          }
+        ],
+        "attributes": [
+          {
+            "name": "MV_ORDER_ID",
+            "exposure": "PRIVATE",
+            "kind": "ATTRIBUTE",
+            "type": "ZDEMO_ORDER_ID",
+            "description": "Номер заказа"
+          },
+          {
+            "name": "MT_ITEMS",
+            "exposure": "PRIVATE",
+            "kind": "ATTRIBUTE",
+            "type": "ZDEMO_ITEM_TT",
+            "description": "Позиции заказа"
+          }
+        ],
+        "events": [],
+        "types": [],
+        "aliases": [],
+        "parameters": [
+          {
+            "method": "CONSTRUCTOR",
+            "name": "IV_ORDER_ID",
+            "description": "Номер заказа"
+          },
+          {
+            "method": "CALC_TOTAL",
+            "name": "RV_TOTAL",
+            "description": "Итоговая сумма заказа"
+          }
+        ]
+      }
+    },
+    "ddic": {
+      "ZDEMO_ORDERS": {
+        "kind": "table",
+        "packageName": "ZPKG_DEMO",
+        "description": "Таблица заказов",
+        "fields": [
+          {
+            "position": "0001",
+            "fieldname": "MANDT",
+            "keyflag": "X",
+            "datatype": "CLNT",
+            "leng": "3",
+            "decimals": "0",
+            "domname": "MANDT",
+            "rollname": "MANDT",
+            "description": "Клиент"
+          },
+          {
+            "position": "0002",
+            "fieldname": "ORDER_ID",
+            "keyflag": "X",
+            "datatype": "CHAR",
+            "leng": "10",
+            "decimals": "0",
+            "domname": "CHAR10",
+            "rollname": "ZDEMO_ORDER_ID",
+            "description": "Номер заказа"
+          },
+          {
+            "position": "0003",
+            "fieldname": "CUSTOMER",
+            "keyflag": "",
+            "datatype": "CHAR",
+            "leng": "10",
+            "decimals": "0",
+            "domname": "KUNNR",
+            "rollname": "KUNNR",
+            "description": "Покупатель"
+          },
+          {
+            "position": "0004",
+            "fieldname": "TOTAL",
+            "keyflag": "",
+            "datatype": "CURR",
+            "leng": "13",
+            "decimals": "2",
+            "domname": "WERT7",
+            "rollname": "ZDEMO_AMOUNT",
+            "description": "Итоговая сумма"
+          },
+          {
+            "position": "0005",
+            "fieldname": "CREATED_ON",
+            "keyflag": "",
+            "datatype": "DATS",
+            "leng": "8",
+            "decimals": "0",
+            "domname": "DATUM",
+            "rollname": "SYDATUM",
+            "description": "Дата создания"
+          },
+          {
+            "position": "0006",
+            "fieldname": "STATUS",
+            "keyflag": "",
+            "datatype": "CHAR",
+            "leng": "12",
+            "decimals": "0",
+            "domname": "CHAR12",
+            "rollname": "ZDEMO_STATUS",
+            "description": "Статус заказа"
+          }
+        ],
+        "rows": [
+          {
+            "MANDT": "100",
+            "ORDER_ID": "ORD-0001",
+            "CUSTOMER": "CUST-101",
+            "TOTAL": "1250.00",
+            "CREATED_ON": "20261210",
+            "STATUS": "OPEN"
+          },
+          {
+            "MANDT": "100",
+            "ORDER_ID": "ORD-0002",
+            "CUSTOMER": "CUST-202",
+            "TOTAL": "3490.50",
+            "CREATED_ON": "20261211",
+            "STATUS": "SHIPPED"
+          },
+          {
+            "MANDT": "100",
+            "ORDER_ID": "ORD-0003",
+            "CUSTOMER": "CUST-303",
+            "TOTAL": "890.00",
+            "CREATED_ON": "20261212",
+            "STATUS": "CLOSED"
+          }
+        ]
+      },
+      "ZSTR_DEMO_ORDER_ITEM": {
+        "kind": "structure",
+        "packageName": "ZPKG_DEMO",
+        "description": "Структура позиции заказа",
+        "fields": [
+          {
+            "position": "0001",
+            "fieldname": "ITEM_NO",
+            "keyflag": "",
+            "datatype": "NUMC",
+            "leng": "6",
+            "decimals": "0",
+            "domname": "POSNR",
+            "rollname": "POSNR",
+            "description": "Позиция документа"
+          },
+          {
+            "position": "0002",
+            "fieldname": "QTY",
+            "keyflag": "",
+            "datatype": "QUAN",
+            "leng": "13",
+            "decimals": "3",
+            "domname": "MENG13",
+            "rollname": "KWMENG",
+            "description": "Количество"
+          },
+          {
+            "position": "0003",
+            "fieldname": "PRICE",
+            "keyflag": "",
+            "datatype": "CURR",
+            "leng": "13",
+            "decimals": "2",
+            "domname": "WERT7",
+            "rollname": "ZDEMO_AMOUNT",
+            "description": "Цена"
+          }
+        ],
+        "rows": []
+      },
+      "SEOMETAREL": {
+        "kind": "table",
+        "packageName": "SEOC",
+        "description": "Метасвязи классов и интерфейсов",
+        "fields": [
+          {
+            "position": "0001",
+            "fieldname": "CLSNAME",
+            "keyflag": "X",
+            "datatype": "CHAR",
+            "leng": "30",
+            "decimals": "0",
+            "domname": "SEOCLSNAME",
+            "rollname": "SEOCLSNAME",
+            "description": "Класс или интерфейс"
+          },
+          {
+            "position": "0002",
+            "fieldname": "REFCLSNAME",
+            "keyflag": "X",
+            "datatype": "CHAR",
+            "leng": "30",
+            "decimals": "0",
+            "domname": "SEOCLSNAME",
+            "rollname": "SEOCLSNAME",
+            "description": "Связанный класс или интерфейс"
+          },
+          {
+            "position": "0003",
+            "fieldname": "VERSION",
+            "keyflag": "X",
+            "datatype": "NUMC",
+            "leng": "1",
+            "decimals": "0",
+            "domname": "SEOVERSION",
+            "rollname": "SEOVERSION",
+            "description": "Версия"
+          },
+          {
+            "position": "0004",
+            "fieldname": "STATE",
+            "keyflag": "",
+            "datatype": "NUMC",
+            "leng": "1",
+            "decimals": "0",
+            "domname": "SEOSTATE",
+            "rollname": "SEOSTATE",
+            "description": "Состояние"
+          },
+          {
+            "position": "0005",
+            "fieldname": "RELTYPE",
+            "keyflag": "",
+            "datatype": "NUMC",
+            "leng": "1",
+            "decimals": "0",
+            "domname": "SEORELTYPE",
+            "rollname": "SEORELTYPE",
+            "description": "Тип связи"
+          }
+        ],
+        "rows": [
+          {
+            "CLSNAME": "ZCL_DEMO_ORDER",
+            "REFCLSNAME": "ZIF_DEMO_ORDER",
+            "VERSION": "1",
+            "STATE": "1",
+            "RELTYPE": "1"
+          }
+        ]
+      }
+    },
+    "messageClasses": {
+      "ZDEMO_MSG": {
+        "name": "ZDEMO_MSG",
+        "type": "MSAG",
+        "description": "Сообщения модуля заказов",
+        "languages": {
+          "R": [
+            { "number": "001", "text": "Заказ &1 не найден" },
+            { "number": "002", "text": "Сумма заказа должна быть положительной" },
+            { "number": "003", "text": "Объект &1 заблокирован пользователем &2 (SM12)" }
+          ],
+          "E": [
+            { "number": "001", "text": "Order &1 not found" },
+            { "number": "002", "text": "Order total must be positive" },
+            { "number": "003", "text": "Object &1 is locked by user &2 (SM12)" }
+          ]
+        }
+      }
+    },
+    "transports": [
+      {
+        "trkorr": "DEVK900101",
+        "strkorr": "",
+        "status": "D",
+        "user": "A.VERESHCHAGINA",
+        "text": "Заказы: округление итога",
+        "trfunction": "K",
+        "targetSystem": "TST",
+        "date": "20261215",
+        "time": "101500",
+        "objects": [
+          {
+            "pgmid": "R3TR",
+            "type": "CLAS",
+            "name": "ZCL_DEMO_ORDER",
+            "devclass": "ZPKG_DEMO",
+            "description": "Класс расчёта заказа"
+          },
+          {
+            "pgmid": "R3TR",
+            "type": "INTF",
+            "name": "ZIF_DEMO_ORDER",
+            "devclass": "ZPKG_DEMO",
+            "description": "Интерфейс расчёта заказа"
+          }
+        ]
+      },
+      {
+        "trkorr": "DEVK900102",
+        "strkorr": "",
+        "status": "D",
+        "user": "I.LASTOCHKIN",
+        "text": "Отчёты: фильтр по клиенту",
+        "trfunction": "K",
+        "targetSystem": "TST",
+        "date": "20261216",
+        "time": "114000",
+        "objects": [
+          {
+            "pgmid": "R3TR",
+            "type": "PROG",
+            "name": "ZDEMO_ORDER_REPORT",
+            "devclass": "ZPKG_ORDERS",
+            "description": "Отчёт по заказам"
+          },
+          {
+            "pgmid": "R3TR",
+            "type": "INCL",
+            "name": "ZDEMO_ORDER_TOP",
+            "devclass": "ZPKG_ORDERS",
+            "description": "Инклюд объявлений отчёта заказов"
+          }
+        ]
+      },
+      {
+        "trkorr": "DEVK900103",
+        "strkorr": "",
+        "status": "R",
+        "user": "M.DROZDOVA",
+        "text": "DDIC: структура позиции заказа",
+        "trfunction": "K",
+        "targetSystem": "TST",
+        "date": "20261214",
+        "time": "090500",
+        "objects": [
+          {
+            "pgmid": "R3TR",
+            "type": "STRU",
+            "name": "ZSTR_DEMO_ORDER_ITEM",
+            "devclass": "ZPKG_DEMO",
+            "description": "Структура позиции заказа"
+          }
+        ]
+      }
+    ],
+    "historyMoments": [
+      {
+        "at": "20261215101500",
+        "trkorr": "DEVK900101",
+        "text": "Заказы: округление итога",
+        "author": "A.VERESHCHAGINA",
+        "parts": [],
+        "wholeObject": true
+      },
+      {
+        "at": "20261212163000",
+        "trkorr": "DEVK900102",
+        "text": "Начальная версия класса заказов",
+        "author": "I.LASTOCHKIN",
+        "parts": [],
+        "wholeObject": true
+      }
+    ],
+    "atc": {
+      "defaultVariant": "DEFAULT",
+      "variants": [
+        {
+          "name": "DEFAULT",
+          "description": "Базовый профиль ATC",
+          "isDefault": true,
+          "owner": "SAP",
+          "global": true
+        },
+        {
+          "name": "Z_STRICT_ORDERS",
+          "description": "Строгая проверка пакета заказов",
+          "isDefault": false,
+          "owner": "A.VERESHCHAGINA",
+          "global": false
+        }
+      ],
+      "findings": [
+        {
+          "object": "ZCL_DEMO_ORDER",
+          "objectType": "CLAS",
+          "line": 14,
+          "priority": 2,
+          "prio": "P2",
+          "checkId": "Z_FAE_EMPTY_CHECK",
+          "message": "Используйте FOR ALL ENTRIES только после проверки пустой таблицы"
+        },
+        {
+          "object": "ZCL_DEMO_ORDER",
+          "objectType": "CLAS",
+          "line": 21,
+          "priority": 3,
+          "prio": "P3",
+          "checkId": "Z_EXPLICIT_INIT",
+          "message": "Переменная RV_TOTAL не инициализирована явно"
+        },
+        {
+          "object": "ZDEMO_ORDER_REPORT",
+          "objectType": "PROG",
+          "line": 5,
+          "priority": 1,
+          "prio": "P1",
+          "checkId": "Z_SELECT_ORDER_BY",
+          "message": "SELECT без ORDER BY в сочетании с INTO TABLE"
+        }
+      ]
+    },
+    "abapUnit": {
+      "testClass": "LTC_ORDER",
+      "objectType": "CLAS",
+      "objectName": "ZCL_DEMO_ORDER",
+      "passed": 1,
+      "failed": 1,
+      "failing": "TOTAL_WITH_TWO_ITEMS",
+      "message": "Заготовка: нужен тестовый заказ",
+      "tests": [
+        {
+          "name": "TOTAL_OF_EMPTY_ORDER",
+          "status": "passed",
+          "durationMs": 4
+        },
+        {
+          "name": "TOTAL_WITH_TWO_ITEMS",
+          "status": "failed",
+          "durationMs": 6,
+          "message": "Заготовка: нужен тестовый заказ"
+        }
+      ]
+    },
+    "whereUsed": [
+      {
+        "objectType": "CLAS",
+        "objectName": "ZCL_DEMO_ORDER",
+        "include": "ZCL_DEMO_ORDER",
+        "kind": "Класс",
+        "line": 3,
+        "snippet": "CLASS zcl_demo_order DEFINITION PUBLIC FINAL CREATE PUBLIC.\n  PUBLIC SECTION.\n    INTERFACES zif_demo_order."
+      },
+      {
+        "objectType": "PROG",
+        "objectName": "ZDEMO_ORDER_REPORT",
+        "include": "ZDEMO_ORDER_REPORT",
+        "kind": "Программа",
+        "line": 9,
+        "snippet": "  DATA(lo_order) = NEW zcl_demo_order( '0000000001' )."
+      },
+      {
+        "objectType": "CLAS",
+        "objectName": "ZCL_DEMO_ORDER_TEST",
+        "include": "ZCL_DEMO_ORDER_TEST",
+        "kind": "Тестовый класс",
+        "line": 7,
+        "snippet": "    cl_abap_unit_assert=>assert_equals( act = lo_order->calc_total( ) exp = 0 )."
+      }
+    ],
+    "dumps": [
+      {
+        "date": "20261215",
+        "time": "101500",
+        "user": "A.VERESHCHAGINA",
+        "runtimeError": "OBJECTS_OBJREF_NOT_ASSIGNED",
+        "exception": "CX_SY_REF_IS_INITIAL",
+        "program": "ZCL_DEMO_ORDER================CP",
+        "whatHappened": "Разыменование пустой ссылки в сервисе расчёта заказа",
+        "errorAnalysis": "Проверьте ссылку на позицию заказа перед вызовом CALC_TOTAL.",
+        "sourceExtract": [
+          "   16  METHOD calc_total.",
+          ">>>>>  17    rv_total = rv_total + <ls_item>-qty * <ls_item>-price."
+        ],
+        "stack": [
+          {
+            "index": 1,
+            "eventType": "METHOD",
+            "eventName": "CALC_TOTAL",
+            "program": "ZCL_DEMO_ORDER================CP",
+            "include": "ZCL_DEMO_ORDER================CM002",
+            "line": 17
+          }
+        ],
+        "variables": [
+          {
+            "name": "MV_ORDER_ID",
+            "value": "ORD-0001",
+            "type": "ZDEMO_ORDER_ID"
+          }
+        ]
+      },
+      {
+        "date": "20261215",
+        "time": "094512",
+        "user": "I.LASTOCHKIN",
+        "runtimeError": "TIME_OUT",
+        "exception": "",
+        "program": "ZDEMO_ORDER_REPORT",
+        "whatHappened": "Превышено время выполнения отчёта по заказам",
+        "errorAnalysis": "Ограничьте выборку из ZDEMO_ORDERS по полю CREATED_ON.",
+        "sourceExtract": [
+          "    5  SELECT order_id, customer, total FROM zdemo_orders",
+          ">>>>>    WHERE created_on = @p_date INTO TABLE @DATA(lt_orders)."
+        ],
+        "stack": [
+          {
+            "index": 1,
+            "eventType": "START-OF-SELECTION",
+            "eventName": "START-OF-SELECTION",
+            "program": "ZDEMO_ORDER_REPORT",
+            "include": "ZDEMO_ORDER_REPORT",
+            "line": 5
+          }
+        ],
+        "variables": [
+          {
+            "name": "P_DATE",
+            "value": "20261215",
+            "type": "SYDATUM"
+          }
+        ]
+      }
+    ],
+    "operations": [
+      {
+        "id": "op-save-order-class",
+        "name": "sap_save_source",
+        "state": "pending",
+        "title": "Сохранить правку округления в ZCL_DEMO_ORDER",
+        "objectType": "CLAS",
+        "objectName": "ZCL_DEMO_ORDER",
+        "transport": "DEVK900101"
+      },
+      {
+        "id": "op-create-order-tr",
+        "name": "sap_create_transport",
+        "state": "confirmed",
+        "title": "Создать транспорт для округления итога",
+        "transport": "DEVK900101"
+      }
+    ],
+    "writeScenarios": {
+      "roundedCalcTotalLines": [
+        "CLASS zcl_demo_order DEFINITION PUBLIC FINAL CREATE PUBLIC.",
+        "  PUBLIC SECTION.",
+        "    INTERFACES zif_demo_order.",
+        "    METHODS constructor IMPORTING iv_order_id TYPE zdemo_order_id.",
+        "    METHODS calc_total RETURNING VALUE(rv_total) TYPE zdemo_amount.",
+        "  PRIVATE SECTION.",
+        "    DATA mv_order_id TYPE zdemo_order_id.",
+        "    DATA mt_items TYPE zdemo_item_tt.",
+        "ENDCLASS.",
+        "",
+        "CLASS zcl_demo_order IMPLEMENTATION.",
+        "  METHOD constructor.",
+        "    mv_order_id = iv_order_id.",
+        "  ENDMETHOD.",
+        "",
+        "  METHOD calc_total.",
+        "    LOOP AT mt_items ASSIGNING FIELD-SYMBOL(<ls_item>).",
+        "      rv_total = rv_total + round( val = <ls_item>-qty * <ls_item>-price dec = 2 ).",
+        "    ENDLOOP.",
+        "  ENDMETHOD.",
+        "ENDCLASS."
+      ],
+      "partialWriteActivationError": "Ошибка активации: неразрешённый символ ROUND_DEMO в методе CALC_TOTAL",
+      "etagConflictMessage": "Конфликт версий ETag: объект был изменён другим пользователем",
+      "transportCheckWarning": "Предупреждение проверки транспорта: требуется повторный запуск ATC",
+      "transportReleaseRejected": "Выпуск транспорта отклонён: объект уже выпущен или есть открытые задачи"
+    },
+    "locks": {
+      "defaultLockedScenario": {
+        "type": "CLAS",
+        "name": "ZCL_DEMO_ORDER",
+        "locked": true,
+        "own": false,
+        "owner": "I.LASTOCHKIN",
+        "code": "SM12_OBJECT_LOCKED",
+        "lockKey": "ENQ_ZCL_DEMO_ORDER_0001",
+        "transaction": "SM12",
+        "timestamp": "2026-12-15T10:20:00Z",
+        "message": "Объект ZCL_DEMO_ORDER заблокирован пользователем I.LASTOCHKIN (SM12)"
+      }
+    },
+    "faults": {
+      "401": {
+        "status": 401,
+        "code": "SAP_AUTH_INVALID",
+        "message": "Сессия SAP истекла или учётные данные недействительны",
+        "wwwAuthenticate": "Basic realm=\"SAP\""
+      },
+      "403": {
+        "status": 403,
+        "code": "SAP_AUTHORIZATION_DENIED",
+        "authObject": "S_DEVELOP",
+        "message": "Недостаточно полномочий SAP (S_DEVELOP) для выполнения операции"
+      },
+      "500": {
+        "status": 500,
+        "code": "SAP_INTERNAL_ERROR",
+        "runtimeError": "OBJECTS_OBJREF_NOT_ASSIGNED",
+        "dumpId": "20261215101500",
+        "message": "Внутренняя ошибка SAP: аварийное завершение ABAP (дамп ST22)"
+      },
+      "sm12": {
+        "status": 423,
+        "code": "SM12_OBJECT_LOCKED",
+        "transaction": "SM12",
+        "owner": "I.LASTOCHKIN",
+        "lockKey": "ENQ_ZCL_DEMO_ORDER_0001",
+        "message": "Объект заблокирован другим пользователем (SM12)"
+      },
+      "timeout": {
+        "status": 504,
+        "code": "SAP_REQUEST_TIMEOUT",
+        "defaultDelayMs": 40,
+        "message": "Превышено время ожидания ответа от шлюза SAP"
+      },
+      "vpn_drop": {
+        "code": "ECONNRESET",
+        "message": "Сетевой сбой: соединение со шлюзом SAP разорвано (VPN недоступен)"
+      },
+      "etag_conflict": {
+        "status": 412,
+        "code": "SAP_ETAG_CONFLICT",
+        "message": "Конфликт версий ETag: объект изменён в SAP с момента последнего чтения"
+      },
+      "partial_write": {
+        "status": 200,
+        "code": "ACTIVATION_FAILED",
+        "message": "Исходник сохранён, но активация объекта завершилась с ошибкой"
+      }
+    }
+  },
+  "leakPattern": "(QAS|Cust ROSA|sdvor|client\\s*\\d{3}|манданта?\\s*\\d{3}|[A-Za-z0-9._%+-]+@(?!example\\.com\\b)[A-Za-z0-9.-]+\\.[A-Za-z]{2,}|(?:glpat-|ghp_|sk-)[A-Za-z0-9_-]{8,}|Bearer\\s+[A-Za-z0-9._-]{16,})",
+  "turns": {
+    "title": [
+      {
+        "match": "\"title\"[\\s\\S]*CALC_TOTAL",
+        "json": {
+          "title": "Исправить округление в CALC_TOTAL",
+          "needsRefinement": false
+        }
+      },
+      {
+        "match": "\"title\"[\\s\\S]*ZIF_DEMO_ORDER",
+        "json": {
+          "title": "Где используется ZIF_DEMO_ORDER",
+          "needsRefinement": false
+        }
+      },
+      {
+        "match": "\"title\"[\\s\\S]*ATC",
+        "json": {
+          "title": "ATC: замечания по ZCL_DEMO_ORDER",
+          "needsRefinement": false
+        }
+      }
+    ],
+    "rounding": {
+      "match": "округление итога",
+      "steps": [
+        {
+          "think": "Нужно найти метод CALC_TOTAL и проверить, где теряется точность."
+        },
+        {
+          "text": "Нашёл метод `CALC_TOTAL` в `ZCL_DEMO_ORDER`: итог считается без округления до 2 знаков."
+        },
+        {
+          "write": {
+            "path": "src/zcl_demo_order.clas.abap",
+            "content": "CLASS zcl_demo_order DEFINITION PUBLIC FINAL CREATE PUBLIC.\n  PUBLIC SECTION.\n    INTERFACES zif_demo_order.\n    METHODS constructor IMPORTING iv_order_id TYPE zdemo_order_id.\n    METHODS calc_total RETURNING VALUE(rv_total) TYPE zdemo_amount.\n  PRIVATE SECTION.\n    DATA mv_order_id TYPE zdemo_order_id.\n    DATA mt_items TYPE zdemo_item_tt.\nENDCLASS.\n\nCLASS zcl_demo_order IMPLEMENTATION.\n  METHOD constructor.\n    mv_order_id = iv_order_id.\n  ENDMETHOD.\n\n  METHOD calc_total.\n    LOOP AT mt_items ASSIGNING FIELD-SYMBOL(<ls_item>).\n      rv_total = rv_total + round( val = <ls_item>-qty * <ls_item>-price dec = 2 ).\n    ENDLOOP.\n  ENDMETHOD.\nENDCLASS.\n"
+          }
+        },
+        {
+          "text": "Исправил округление и оставил заготовку теста `TOTAL_WITH_TWO_ITEMS` для ABAP Unit."
+        }
+      ]
+    },
+    "whereUsed": {
+      "match": "используется интерфейс",
+      "steps": [
+        {
+          "text": "`ZIF_DEMO_ORDER` используется в 3 местах: класс `ZCL_DEMO_ORDER`, программа `ZDEMO_ORDER_REPORT`, тест `ZCL_DEMO_ORDER_TEST`. Риск изменения низкий: сигнатура метода не меняется."
+        }
+      ]
+    },
+    "atc": {
+      "match": "замечания ATC",
+      "steps": [
+        {
+          "text": "ATC нашёл 3 замечания: 1 приоритета P1 (отчёт), 1 P2 и 1 P3 в классе. P1 блокирует слияние при режиме `block`."
+        }
+      ]
+    }
+  }
+}

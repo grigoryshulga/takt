@@ -1,0 +1,532 @@
+import * as NodeAssert from "node:assert/strict";
+import * as NodeTest from "node:test";
+
+import {
+  assertNoFixtureLeaks,
+  claudeTurns,
+  findFixtureLeaks,
+  loadRuSapFixtures,
+  meta,
+  mock,
+  projects,
+  sapFixtures,
+  threads,
+} from "./fixtures/ru-sap/load.mjs";
+import { startRuSapMockServer } from "./sap-mock-server.mjs";
+
+const jsonHeaders = { "content-type": "application/json" };
+
+async function withServer(options, fn) {
+  const server = await startRuSapMockServer(options);
+  try {
+    await fn(server);
+  } finally {
+    await server.close();
+  }
+}
+
+NodeTest.describe("ru-sap fixtures", () => {
+  NodeTest.it("exposes backward-compatible exports and zero leakPattern matches", () => {
+    NodeAssert.equal(meta.locale, "ru");
+    NodeAssert.ok(projects.length >= 3);
+    NodeAssert.ok(threads.length >= 6);
+    NodeAssert.ok(mock.transports.length >= 2);
+    NodeAssert.ok(mock.atc.length >= 3);
+    NodeAssert.equal(mock.abapUnit.testClass, "LTC_ORDER");
+    NodeAssert.ok(mock.whereUsed.length >= 3);
+    NodeAssert.ok(mock.pullRequests.length >= 2);
+    NodeAssert.ok(claudeTurns().length >= 6);
+    NodeAssert.ok(sapFixtures.objects.length >= 9);
+    NodeAssert.doesNotThrow(() => assertNoFixtureLeaks());
+
+    const clonedA = loadRuSapFixtures();
+    const clonedB = loadRuSapFixtures();
+    clonedA.sap.objects[0].description = "MUTATED";
+    NodeAssert.notEqual(clonedB.sap.objects[0].description, "MUTATED");
+  });
+
+  NodeTest.it("detects accidental emails, tokens, corporate domains, and client numbers", () => {
+    const fakeLeakSample = {
+      email: "user@corp-domain.org",
+      token: "glpat-1234567890abcdef",
+      clientRef: "client 800",
+      domain: "internal.sdvor.com",
+    };
+    const hits = findFixtureLeaks(fakeLeakSample);
+    NodeAssert.ok(hits.length >= 4, `expected >=4 hits, got ${hits.length}`);
+  });
+});
+
+NodeTest.describe("startRuSapMockServer read coverage", () => {
+  NodeTest.it("serves all key Russian SAP read endpoints and MCP ST22 dumps", async () => {
+    await withServer({}, async (server) => {
+      const systems = await (await fetch(`${server.baseUrl}/system/systems`)).json();
+      NodeAssert.deepEqual(systems, [
+        { id: server.systemId, client: server.client, label: server.label },
+      ]);
+
+      const bridge = await (await fetch(`${server.baseUrl}/api/ide/bridge/status`)).json();
+      NodeAssert.equal(bridge.installed, true);
+
+      const packages = await (await fetch(`${server.baseUrl}/api/ide/packages`)).json();
+      NodeAssert.ok(packages.objects.some((item) => item.name === "ZPKG_DEMO"));
+
+      const search = await (
+        await fetch(`${server.baseUrl}/api/ide/objects/search?q=Z*&max=50`)
+      ).json();
+      for (const name of [
+        "ZCL_DEMO_ORDER",
+        "ZIF_DEMO_ORDER",
+        "ZDEMO_ORDER_REPORT",
+        "ZDEMO_ORDER_TOP",
+        "Z_DEMO_ORDER_CALC",
+        "ZFG_DEMO_ORDERS",
+        "ZI_DEMO_ORDER",
+        "ZDEMO_ORDERS",
+        "ZSTR_DEMO_ORDER_ITEM",
+      ]) {
+        NodeAssert.ok(
+          search.some((item) => item.name === name),
+          `missing ${name} in search results`,
+        );
+      }
+
+      const classSource = await (
+        await fetch(`${server.baseUrl}/api/ide/source/CLASS/ZCL_DEMO_ORDER`)
+      ).json();
+      NodeAssert.equal(classSource.name, "ZCL_DEMO_ORDER");
+      NodeAssert.ok(classSource.etag.startsWith('"'));
+
+      const testPart = await (
+        await fetch(`${server.baseUrl}/api/ide/source/CLASS/ZCL_DEMO_ORDER/part/TESTCLASSES`)
+      ).json();
+      NodeAssert.ok(testPart.lines.some((line) => line.includes("ltc_order")));
+
+      const method = await (
+        await fetch(`${server.baseUrl}/api/ide/source/CLASS/ZCL_DEMO_ORDER/method/CALC_TOTAL`)
+      ).json();
+      NodeAssert.ok(method.lines[0].includes("METHOD calc_total"));
+
+      const includeSource = await (
+        await fetch(`${server.baseUrl}/api/ide/source/INCLUDE/ZDEMO_ORDER_TOP`)
+      ).json();
+      NodeAssert.ok(includeSource.lines.some((line) => line.includes("gt_orders")));
+
+      const funcSource = await (
+        await fetch(`${server.baseUrl}/api/ide/source/FUNCTION/Z_DEMO_ORDER_CALC`)
+      ).json();
+      NodeAssert.ok(funcSource.lines.some((line) => line.includes("FUNCTION z_demo_order_calc")));
+
+      const overview = await (
+        await fetch(`${server.baseUrl}/api/ide/class/ZCL_DEMO_ORDER/overview`)
+      ).json();
+      NodeAssert.equal(overview.description, "Класс расчёта заказа");
+      NodeAssert.ok(overview.methods.some((m) => m.name === "CALC_TOTAL"));
+
+      const outline = await (
+        await fetch(`${server.baseUrl}/api/ide/outline/CLASS/ZCL_DEMO_ORDER`)
+      ).json();
+      NodeAssert.ok(outline.methods.some((m) => m.name === "CALC_TOTAL"));
+
+      const history = await (
+        await fetch(`${server.baseUrl}/api/ide/history/CLASS/ZCL_DEMO_ORDER`)
+      ).json();
+      NodeAssert.equal(history.total, 2);
+
+      const historySource = await (
+        await fetch(
+          `${server.baseUrl}/api/ide/history/CLASS/ZCL_DEMO_ORDER/source?at=${history.moments[0].at}`,
+        )
+      ).json();
+      NodeAssert.equal(historySource.name, "ZCL_DEMO_ORDER");
+
+      const tableDef = await (
+        await fetch(`${server.baseUrl}/api/ide/tables/ZDEMO_ORDERS/definition`)
+      ).json();
+      NodeAssert.equal(tableDef.kind, "table");
+      NodeAssert.ok(tableDef.fields.some((f) => f.fieldname === "ORDER_ID"));
+
+      const tableData = await (
+        await fetch(`${server.baseUrl}/api/ide/tables/ZDEMO_ORDERS/data`)
+      ).json();
+      NodeAssert.equal(tableData.totalRows, 3);
+      NodeAssert.equal(tableData.rows[0].ORDER_ID, "ORD-0001");
+
+      const struct = await (
+        await fetch(`${server.baseUrl}/api/ide/structures/ZSTR_DEMO_ORDER_ITEM`)
+      ).json();
+      NodeAssert.equal(struct.type, "STRUCTURE");
+
+      const ddicTable = await (
+        await fetch(`${server.baseUrl}/api/ide/ddic/TABL/ZDEMO_ORDERS`)
+      ).json();
+      NodeAssert.equal(ddicTable.tables.DD02V[0].TABCLASS, "TRANSP");
+
+      const e070 = await (await fetch(`${server.baseUrl}/api/ide/tables/E070/data`)).json();
+      NodeAssert.ok(e070.rows.some((row) => row.TRKORR === "DEVK900101"));
+
+      const tadir = await (await fetch(`${server.baseUrl}/api/ide/tables/TADIR/data`)).json();
+      NodeAssert.ok(tadir.rows.some((row) => row.OBJ_NAME === "ZCL_DEMO_ORDER"));
+
+      const msgRu = await (
+        await fetch(`${server.baseUrl}/api/ide/messages/ZDEMO_MSG?langu=R`)
+      ).json();
+      NodeAssert.match(msgRu.messages[2].text, /SM12/);
+
+      const whereUsed = await (
+        await fetch(`${server.baseUrl}/api/ide/where-used/ZIF_DEMO_ORDER`)
+      ).json();
+      NodeAssert.equal(whereUsed.hitCount, 3);
+
+      const atcVariants = await (await fetch(`${server.baseUrl}/api/ide/atc/variants`)).json();
+      NodeAssert.equal(atcVariants.defaultVariant, "DEFAULT");
+
+      const atcCheck = await (
+        await fetch(`${server.baseUrl}/api/ide/atc/check`, {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({ objects: [{ name: "ZCL_DEMO_ORDER" }] }),
+        })
+      ).json();
+      NodeAssert.equal(atcCheck.findings.length, 2);
+
+      const unitRes = await (
+        await fetch(`${server.baseUrl}/api/ide/unit-tests/run`, {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({ type: "CLASS", name: "ZCL_DEMO_ORDER" }),
+        })
+      ).json();
+      NodeAssert.equal(unitRes.passed, 1);
+      NodeAssert.equal(unitRes.failed, 1);
+
+      const transportStatus = await (
+        await fetch(`${server.baseUrl}/api/ide/objects/transport-status`, {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({ objects: [{ type: "CLAS", name: "ZCL_DEMO_ORDER" }] }),
+        })
+      ).json();
+      NodeAssert.equal(transportStatus[0].entries[0].trkorr, "DEVK900101");
+
+      const mcpList = await (
+        await fetch(`${server.baseUrl}/mcp/${server.systemId}`, {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "list_dumps", arguments: { user: "A.VERESHCHAGINA" } },
+          }),
+        })
+      ).json();
+      NodeAssert.equal(mcpList.result.structuredContent.dumps.length, 1);
+
+      const mcpRead = await (
+        await fetch(`${server.baseUrl}/mcp/${server.systemId}`, {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 2,
+            method: "tools/call",
+            params: { name: "read_dump", arguments: { user: "A.VERESHCHAGINA" } },
+          }),
+        })
+      ).json();
+      NodeAssert.equal(
+        mcpRead.result.structuredContent.runtimeError,
+        "OBJECTS_OBJREF_NOT_ASSIGNED",
+      );
+
+      NodeAssert.deepEqual(server.unhandledRequests, []);
+    });
+  });
+});
+
+NodeTest.describe("startRuSapMockServer write, activation, CTS, and SM12", () => {
+  NodeTest.it(
+    "handles write/activation, ETag conflict, partial write, barrier, and reset",
+    async () => {
+      await withServer({}, async (server) => {
+        const initial = await (
+          await fetch(`${server.baseUrl}/api/ide/source/CLASS/ZCL_DEMO_ORDER`)
+        ).json();
+        const updatedLines = sapFixtures.writeScenarios.roundedCalcTotalLines;
+
+        const check = await (
+          await fetch(`${server.baseUrl}/api/ide/check/CLASS/ZCL_DEMO_ORDER`, {
+            method: "POST",
+            headers: jsonHeaders,
+            body: JSON.stringify({ lines: updatedLines }),
+          })
+        ).json();
+        NodeAssert.equal(check.checkedSource, "BUFFER");
+
+        // ETag mismatch returns 412
+        const conflictRes = await fetch(`${server.baseUrl}/api/ide/source/CLASS/ZCL_DEMO_ORDER`, {
+          method: "PUT",
+          headers: { ...jsonHeaders, "if-match": '"stale-etag"' },
+          body: JSON.stringify({ lines: updatedLines }),
+        });
+        NodeAssert.equal(conflictRes.status, 412);
+
+        // Partial write via header returns WRITTEN_INACTIVE + ACTIVATION_FAILED
+        const partialRes = await fetch(`${server.baseUrl}/api/ide/source/CLASS/ZCL_DEMO_ORDER`, {
+          method: "PUT",
+          headers: {
+            ...jsonHeaders,
+            "if-match": initial.etag,
+            "x-mock-sap-fault": "partial_write",
+          },
+          body: JSON.stringify({ lines: updatedLines }),
+        });
+        NodeAssert.equal(partialRes.status, 200);
+        const partialBody = await partialRes.json();
+        NodeAssert.equal(partialBody.status, "WRITTEN_INACTIVE");
+        NodeAssert.equal(partialBody.activation.status, "ACTIVATION_FAILED");
+
+        // One-shot activation fault fails once, then retry succeeds
+        server.failNextActivationOnce({ objectName: "ZCL_DEMO_ORDER" });
+        const failedAct = await (
+          await fetch(`${server.baseUrl}/api/ide/activate/CLASS/ZCL_DEMO_ORDER`, {
+            method: "POST",
+          })
+        ).json();
+        NodeAssert.equal(failedAct.status, "ACTIVATION_FAILED");
+        const okAct = await (
+          await fetch(`${server.baseUrl}/api/ide/activate/CLASS/ZCL_DEMO_ORDER`, {
+            method: "POST",
+          })
+        ).json();
+        NodeAssert.equal(okAct.status, "ACTIVATED");
+
+        // Deterministic write barrier pauses and releases cleanly
+        const barrier = server.pauseNextWrite({ objectName: "ZCL_DEMO_ORDER" });
+        const writePromise = fetch(`${server.baseUrl}/api/ide/source/CLASS/ZCL_DEMO_ORDER`, {
+          method: "PUT",
+          headers: { ...jsonHeaders, "if-match": partialBody.etag },
+          body: JSON.stringify({ lines: updatedLines, transport: "DEVK900102" }),
+        });
+        await barrier.entered;
+        barrier.release();
+        const writeRes = await writePromise;
+        NodeAssert.equal(writeRes.status, 200);
+        const writeBody = await writeRes.json();
+        NodeAssert.equal(writeBody.activation.status, "ACTIVATED");
+        NodeAssert.ok(
+          server.getObjectLines("ZCL_DEMO_ORDER").some((line) => line.includes("round(")),
+        );
+        NodeAssert.ok(
+          server.getTransport("DEVK900102").objects.some((item) => item.name === "ZCL_DEMO_ORDER"),
+        );
+
+        // Reset restores original fixture source & transport state
+        const resetRes = await fetch(`${server.baseUrl}/__mock/reset`, { method: "POST" });
+        NodeAssert.equal(resetRes.status, 200);
+        NodeAssert.ok(
+          !server.getObjectLines("ZCL_DEMO_ORDER").some((line) => line.includes("round(")),
+        );
+        NodeAssert.ok(
+          !server.getTransport("DEVK900102").objects.some((item) => item.name === "ZCL_DEMO_ORDER"),
+        );
+      });
+    },
+  );
+
+  NodeTest.it("supports CTS transport create, attach, check, release, and rejection", async () => {
+    await withServer({}, async (server) => {
+      const created = await (
+        await fetch(`${server.baseUrl}/api/ide/transports`, {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({ text: "Новый CTS для теста" }),
+        })
+      ).json();
+      NodeAssert.equal(created.status, "D");
+
+      const emptyCheck = await (
+        await fetch(`${server.baseUrl}/api/ide/transports/${created.trkorr}/check`, {
+          method: "POST",
+        })
+      ).json();
+      NodeAssert.equal(emptyCheck.ok, false);
+      NodeAssert.ok(emptyCheck.warnings.length > 0);
+
+      const added = await (
+        await fetch(`${server.baseUrl}/api/ide/transports/${created.trkorr}/objects`, {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({ type: "CLAS", name: "ZCL_DEMO_ORDER" }),
+        })
+      ).json();
+      NodeAssert.equal(added.status, "ADDED");
+
+      const filledCheck = await (
+        await fetch(`${server.baseUrl}/api/ide/transports/${created.trkorr}/check`, {
+          method: "POST",
+        })
+      ).json();
+      NodeAssert.equal(filledCheck.ok, true);
+
+      const released = await (
+        await fetch(`${server.baseUrl}/api/ide/transports/${created.trkorr}/release`, {
+          method: "POST",
+        })
+      ).json();
+      NodeAssert.equal(released.status, "R");
+      NodeAssert.equal(released.released, true);
+
+      const secondRelease = await fetch(
+        `${server.baseUrl}/api/ide/transports/${created.trkorr}/release`,
+        { method: "POST" },
+      );
+      NodeAssert.equal(secondRelease.status, 409);
+
+      const attachReleased = await fetch(
+        `${server.baseUrl}/api/ide/transports/${created.trkorr}/objects`,
+        {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({ type: "PROG", name: "ZDEMO_ORDER_REPORT" }),
+        },
+      );
+      NodeAssert.equal(attachReleased.status, 409);
+    });
+  });
+
+  NodeTest.it(
+    "blocks write/activate/CTS when locked in SM12 and succeeds after unlock",
+    async () => {
+      await withServer({}, async (server) => {
+        const lockRes = await fetch(`${server.baseUrl}/__mock/locks`, {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({
+            type: "CLAS",
+            name: "ZCL_DEMO_ORDER",
+            locked: true,
+            owner: "I.LASTOCHKIN",
+          }),
+        });
+        NodeAssert.equal(lockRes.status, 200);
+
+        const lockStatus = await (
+          await fetch(`${server.baseUrl}/api/ide/locks/CLAS/ZCL_DEMO_ORDER`)
+        ).json();
+        NodeAssert.equal(lockStatus.locked, true);
+        NodeAssert.equal(lockStatus.owner, "I.LASTOCHKIN");
+        NodeAssert.equal(lockStatus.code, "SM12_OBJECT_LOCKED");
+
+        const lockedPut = await fetch(`${server.baseUrl}/api/ide/source/CLASS/ZCL_DEMO_ORDER`, {
+          method: "PUT",
+          headers: jsonHeaders,
+          body: JSON.stringify({ lines: sapFixtures.writeScenarios.roundedCalcTotalLines }),
+        });
+        NodeAssert.equal(lockedPut.status, 423);
+
+        const lockedActivate = await fetch(
+          `${server.baseUrl}/api/ide/activate/CLASS/ZCL_DEMO_ORDER`,
+          { method: "POST" },
+        );
+        NodeAssert.equal(lockedActivate.status, 423);
+
+        const lockedAttach = await fetch(
+          `${server.baseUrl}/api/ide/transports/DEVK900101/objects`,
+          {
+            method: "POST",
+            headers: jsonHeaders,
+            body: JSON.stringify({ type: "CLAS", name: "ZCL_DEMO_ORDER" }),
+          },
+        );
+        NodeAssert.equal(lockedAttach.status, 423);
+
+        const unlockRes = await fetch(`${server.baseUrl}/api/ide/locks/CLAS/ZCL_DEMO_ORDER`, {
+          method: "DELETE",
+        });
+        NodeAssert.equal(unlockRes.status, 200);
+        NodeAssert.equal((await unlockRes.json()).locked, false);
+
+        const retryPut = await fetch(`${server.baseUrl}/api/ide/source/CLASS/ZCL_DEMO_ORDER`, {
+          method: "PUT",
+          headers: jsonHeaders,
+          body: JSON.stringify({ lines: sapFixtures.writeScenarios.roundedCalcTotalLines }),
+        });
+        NodeAssert.equal(retryPut.status, 200);
+      });
+    },
+  );
+});
+
+NodeTest.describe("startRuSapMockServer negative and network fault injection", () => {
+  NodeTest.it(
+    "injects 401, 403, 500, sm12, etag_conflict, timeout, and vpn_drop deterministically",
+    async () => {
+      await withServer({}, async (server) => {
+        const r401 = await fetch(`${server.baseUrl}/api/ide/objects/search?q=Z*`, {
+          headers: { "x-mock-sap-fault": "401" },
+        });
+        NodeAssert.equal(r401.status, 401);
+        NodeAssert.ok(r401.headers.get("www-authenticate"));
+        NodeAssert.equal((await r401.json()).code, "SAP_AUTH_INVALID");
+
+        const r403 = await fetch(`${server.baseUrl}/api/ide/objects/search?q=Z*`, {
+          headers: { "x-mock-sap-fault": "403" },
+        });
+        NodeAssert.equal(r403.status, 403);
+        NodeAssert.equal((await r403.json()).code, "SAP_AUTHORIZATION_DENIED");
+
+        const r500 = await fetch(`${server.baseUrl}/api/ide/objects/search?q=Z*`, {
+          headers: { "x-mock-sap-fault": "500" },
+        });
+        NodeAssert.equal(r500.status, 500);
+        NodeAssert.equal((await r500.json()).code, "SAP_INTERNAL_ERROR");
+
+        const rSm12 = await fetch(`${server.baseUrl}/api/ide/source/CLASS/ZCL_DEMO_ORDER`, {
+          headers: { "x-mock-sap-fault": "sm12", "x-mock-sap-lock-owner": "M.DROZDOVA" },
+        });
+        NodeAssert.equal(rSm12.status, 423);
+        NodeAssert.equal((await rSm12.json()).owner, "M.DROZDOVA");
+
+        const rEtag = await fetch(`${server.baseUrl}/api/ide/source/CLASS/ZCL_DEMO_ORDER`, {
+          headers: { "x-mock-sap-fault": "etag_conflict" },
+        });
+        NodeAssert.equal(rEtag.status, 412);
+
+        // Short timeout returning 504 (fast CI threshold)
+        const rTimeout = await fetch(`${server.baseUrl}/api/ide/objects/search?q=Z*`, {
+          headers: { "x-mock-sap-fault": "timeout", "x-mock-sap-delay-ms": "20" },
+        });
+        NodeAssert.equal(rTimeout.status, 504);
+        NodeAssert.equal((await rTimeout.json()).code, "SAP_REQUEST_TIMEOUT");
+
+        // Client abort against delayed timeout fault
+        await NodeAssert.rejects(
+          fetch(`${server.baseUrl}/api/ide/objects/search?q=Z*`, {
+            headers: { "x-mock-sap-fault": "timeout", "x-mock-sap-delay-ms": "150" },
+            signal: AbortSignal.timeout(20),
+          }),
+        );
+
+        // VPN drop destroys underlying TCP connection
+        await NodeAssert.rejects(
+          fetch(`${server.baseUrl}/api/ide/objects/search?q=Z*`, {
+            headers: { "x-mock-sap-fault": "vpn_drop" },
+          }),
+        );
+
+        // One-shot control API fault fires once then clears automatically
+        await fetch(`${server.baseUrl}/__mock/fault`, {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({ mode: "500", pathPrefix: "/api/ide/objects/search", once: true }),
+        });
+        const firstHit = await fetch(`${server.baseUrl}/api/ide/objects/search?q=Z*`);
+        NodeAssert.equal(firstHit.status, 500);
+        const secondHit = await fetch(`${server.baseUrl}/api/ide/objects/search?q=Z*`);
+        NodeAssert.equal(secondHit.status, 200);
+      });
+    },
+  );
+});

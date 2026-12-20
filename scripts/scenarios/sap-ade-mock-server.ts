@@ -1,7 +1,14 @@
-// oxlint-disable effecttsgo/global-timers -- Local mock SAP REST server bounds request timings outside the Effect runtime.
 // oxlint-disable effecttsgo/node-builtin-import -- Local mock SAP REST HTTP server for E2E scenarios against the real Go sidecar.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
+
+import {
+  computeSourceEtag as etagFor,
+  createSapWriteBarrierQueue,
+  extractAbapMethodLines as extractMethodLines,
+  matchesObjectMask as matchesMask,
+  normalizeSapObjectType as normalizeObjectTypeForLookup,
+} from "../sap-ade/sap-mock-server.mjs";
 
 export interface SapMockRequestLog {
   readonly method: string;
@@ -70,9 +77,6 @@ interface MockObjectRecord {
   readonly description: string;
   lines?: ReadonlyArray<string>;
 }
-
-const etagFor = (lines: ReadonlyArray<string>): string =>
-  `"${NodeCrypto.createHash("sha256").update(lines.join("\n")).digest("hex")}"`;
 
 export const MOCK_CLASS_SOURCE = [
   "CLASS zcl_order_service DEFINITION PUBLIC FINAL CREATE PUBLIC.",
@@ -364,41 +368,6 @@ const MOCK_TABLES: Readonly<
   },
 };
 
-function matchesMask(name: string, rawMask: string): boolean {
-  const mask = rawMask.trim().toUpperCase();
-  if (!mask || mask === "*") return true;
-  if (!mask.includes("*")) {
-    return name.toUpperCase().includes(mask);
-  }
-  const escaped = mask.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*");
-  return new RegExp(`^${escaped}$`, "i").test(name);
-}
-
-function extractMethodLines(
-  lines: ReadonlyArray<string>,
-  methodName: string,
-): ReadonlyArray<string> {
-  const escaped = methodName.trim().replace(/[.+?^${}()|[\]\\]/g, "\\$&");
-  if (!escaped) return [];
-  const startPattern = new RegExp(`^\\s*METHOD\\s+${escaped}\\s*\\.\\s*$`, "i");
-  const endPattern = /^\s*ENDMETHOD\s*\.\s*$/i;
-  const startIndex = lines.findIndex((line) => startPattern.test(line));
-  if (startIndex < 0) return [];
-  const endOffset = lines.slice(startIndex).findIndex((line) => endPattern.test(line));
-  return endOffset >= 0
-    ? lines.slice(startIndex, startIndex + endOffset + 1)
-    : [lines[startIndex]!];
-}
-
-function normalizeObjectTypeForLookup(rawType: string): string {
-  const upper = rawType.trim().toUpperCase();
-  if (upper === "CLASS") return "CLAS";
-  if (upper === "REPORT" || upper === "PROGRAM") return "PROG";
-  if (upper === "TABLE") return "TABL";
-  if (upper === "STRUCTURE") return "STRU";
-  return upper;
-}
-
 export interface SapMockServerOptions {
   readonly label?: string;
   readonly systemId?: string;
@@ -425,72 +394,16 @@ export async function startSapMockServer(
     ...(object.lines ? { lines: [...object.lines] } : {}),
   }));
 
-  interface PendingWriteBarrier {
-    readonly objectName?: string;
-    readonly onEntered: () => void;
-    readonly armTimeout: () => void;
-    readonly gate: Promise<void>;
-    readonly release: () => void;
-  }
-
   interface PendingActivationFault {
     readonly objectName?: string;
     remainingSkips: number;
     readonly message: string;
   }
 
-  let closed = false;
-  const writeBarriers: PendingWriteBarrier[] = [];
+  const barrierQueue = createSapWriteBarrierQueue();
   const activationFaults: PendingActivationFault[] = [];
-  const activeReleases = new Set<() => void>();
-  const activeTimers = new Set<ReturnType<typeof setTimeout>>();
 
-  const pauseNextWrite = (matcher: SapMockWriteMatcher = {}): SapMockWriteBarrier => {
-    let resolveEntered!: () => void;
-    const entered = new Promise<void>((resolve) => {
-      resolveEntered = resolve;
-    });
-    let resolveGate!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      resolveGate = resolve;
-    });
-    let gateTimer: ReturnType<typeof setTimeout> | undefined;
-    const timeoutMs = matcher.timeoutMs ?? 60_000;
-    const entry: PendingWriteBarrier = {
-      ...(matcher.objectName ? { objectName: matcher.objectName.trim().toUpperCase() } : {}),
-      onEntered: resolveEntered,
-      armTimeout: () => {
-        if (closed || gateTimer !== undefined || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-          return;
-        }
-        gateTimer = setTimeout(() => {
-          if (gateTimer !== undefined) {
-            activeTimers.delete(gateTimer);
-            gateTimer = undefined;
-          }
-          entry.release();
-        }, timeoutMs);
-        activeTimers.add(gateTimer);
-      },
-      gate,
-      release: () => {
-        const queuedIndex = writeBarriers.indexOf(entry);
-        if (queuedIndex >= 0) {
-          writeBarriers.splice(queuedIndex, 1);
-        }
-        if (gateTimer !== undefined) {
-          clearTimeout(gateTimer);
-          activeTimers.delete(gateTimer);
-          gateTimer = undefined;
-        }
-        activeReleases.delete(entry.release);
-        resolveGate();
-      },
-    };
-    activeReleases.add(entry.release);
-    writeBarriers.push(entry);
-    return { entered, release: entry.release };
-  };
+  const pauseNextWrite = barrierQueue.pauseNextWrite;
 
   const failNextActivationOnce = (fault: SapMockFaultOptions = {}): void => {
     activationFaults.push({
@@ -500,14 +413,7 @@ export async function startSapMockServer(
     });
   };
 
-  const takeMatchingBarrier = (objectName: string): PendingWriteBarrier | undefined => {
-    const upper = objectName.toUpperCase();
-    const index = writeBarriers.findIndex(
-      (entry) => entry.objectName === undefined || entry.objectName === upper,
-    );
-    if (index < 0) return undefined;
-    return writeBarriers.splice(index, 1)[0];
-  };
+  const takeMatchingBarrier = barrierQueue.takeMatching;
 
   const takeMatchingActivationFault = (objectName: string): PendingActivationFault | undefined => {
     const upper = objectName.toUpperCase();
@@ -594,7 +500,7 @@ export async function startSapMockServer(
       const sapSystem = String(req.headers["x-sap-system"] ?? "");
 
       const send = (status: number, body: unknown) => {
-        if (closed || res.writableEnded || res.destroyed) return;
+        if (barrierQueue.isClosed() || res.writableEnded || res.destroyed) return;
         const entry: SapMockRequestLog = {
           method,
           pathname: url.pathname,
@@ -981,7 +887,7 @@ export async function startSapMockServer(
             barrier.armTimeout();
             res.once("close", barrier.release);
             void barrier.gate.then(() => {
-              if (closed || res.writableEnded || res.destroyed) return;
+              if (barrierQueue.isClosed() || res.writableEnded || res.destroyed) return;
               finishWrite();
             });
             return;
@@ -1104,12 +1010,10 @@ export async function startSapMockServer(
           ],
         };
         if (whereUsedDelayMs > 0) {
-          const timer = setTimeout(() => {
-            activeTimers.delete(timer);
-            if (closed || res.writableEnded || res.destroyed) return;
+          const cancelTimer = barrierQueue.scheduleTimer(() => {
             send(200, payload);
           }, whereUsedDelayMs);
-          activeTimers.add(timer);
+          res.once("close", cancelTimer);
           return;
         }
         return send(200, payload);
@@ -1626,17 +1530,8 @@ export async function startSapMockServer(
       return found?.lines ? [...found.lines] : undefined;
     },
     close: () => {
-      closed = true;
-      for (const timer of activeTimers) {
-        clearTimeout(timer);
-      }
-      activeTimers.clear();
-      writeBarriers.length = 0;
+      barrierQueue.close();
       activationFaults.length = 0;
-      const releases = Array.from(activeReleases);
-      for (const release of releases) {
-        release();
-      }
       server.closeAllConnections();
       return new Promise<void>((resolve) => server.close(() => resolve()));
     },
