@@ -77,20 +77,14 @@ export function normalizeAtcPriority(value: unknown): SapAtcPriority {
 }
 
 function normalizeAtcEnv(value: unknown): "DEV" | "TEST" | "PRD" {
-  const normalized = normalizeSapLandscapeEnv(cleanString(value));
-  if (normalized === "PROD") return "PRD";
-  if (normalized === "TEST") return "TEST";
-  return "DEV";
+  return normalizeSapLandscapeEnv(cleanString(value)) ?? "DEV";
 }
 
 export function formatAtcDisplayEnv(
   env: string | null | undefined,
   profile?: SapProfileLike | null | undefined,
 ): "DEV" | "TEST" | "PRD" {
-  const normalized = normalizeSapLandscapeEnv(env, profile);
-  if (normalized === "PROD") return "PRD";
-  if (normalized === "TEST") return "TEST";
-  return "DEV";
+  return normalizeSapLandscapeEnv(env, profile) ?? "DEV";
 }
 
 export function extractAtcCheckId(

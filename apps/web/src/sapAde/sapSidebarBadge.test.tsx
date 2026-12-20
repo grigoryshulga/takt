@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  findSapBindingByThreadId,
   findSapBindingByWorktreePath,
   resetSapBindingsStoreForTests,
   setSapBindingsStoreDepsForTests,
@@ -112,6 +113,56 @@ describe("sapBindingsStore hydration & WS invalidation", () => {
     });
     expect(fetchCount).toBe(2);
     expect(onChange).toHaveBeenCalled();
+
+    unsubscribe();
+  });
+
+  it("indexes thread-scoped bindings by explicit threadId and non-path map key", async () => {
+    const summaryMap: SapBindingsSummaryMap = {
+      "thread-key-only": makeSummary({
+        workspaceId: "ws-thread-1",
+        worktreePath: "/worktrees/shared-wt",
+        profileLabel: "Key Thread Profile",
+      }),
+      "/worktrees/with-explicit-thread": makeSummary({
+        threadId: "  thread-explicit-2  ",
+        workspaceId: "ws-thread-2",
+        worktreePath: "/worktrees/with-explicit-thread",
+        profileLabel: "Explicit Thread Profile",
+      }),
+    };
+
+    setSapBindingsStoreDepsForTests({
+      debounceMs: 5,
+      fetch: vi.fn(async () => {
+        return new Response(JSON.stringify({ ok: true, data: summaryMap }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }) as unknown as typeof fetch,
+      createWebSocket: () => ({
+        close: vi.fn(),
+        onopen: null,
+        onmessage: null,
+        onclose: null,
+        onerror: null,
+      }),
+    });
+
+    const unsubscribe = subscribeSapBindingsSummary(envId, connection, vi.fn());
+    await vi.waitFor(() => {
+      expect(findSapBindingByThreadId(envId, "thread-key-only")?.profileLabel).toBe(
+        "Key Thread Profile",
+      );
+    });
+    expect(findSapBindingByThreadId(envId, "thread-explicit-2")?.profileLabel).toBe(
+      "Explicit Thread Profile",
+    );
+    expect(findSapBindingByWorktreePath(envId, "/worktrees/shared-wt")?.profileLabel).toBe(
+      "Key Thread Profile",
+    );
+    expect(findSapBindingByThreadId(envId, "/worktrees/with-explicit-thread")).toBeNull();
+    expect(findSapBindingByThreadId(envId, "missing-thread")).toBeNull();
 
     unsubscribe();
   });

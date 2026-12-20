@@ -50,8 +50,7 @@ export function UnitSummaryCard({
     objectName: resolvedObjectName || undefined,
   });
   const { summary, failedMethods } = normalized;
-  const rawDisplayEnv = normalizeSapLandscapeEnv(env ?? result.env ?? undefined, profile);
-  const displayEnv = rawDisplayEnv === "PROD" ? "PRD" : rawDisplayEnv;
+  const displayEnv = normalizeSapLandscapeEnv(env ?? result.env ?? undefined, profile);
   const durationText = formatUnitDurationMs(summary.durationMs);
   const hasFailures = summary.failed > 0;
   const statusDotClass = hasFailures

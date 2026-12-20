@@ -2007,7 +2007,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
       onAgentMcpChanged={(enabled) => fanOutAdapterSetting({ agentMcp: enabled })}
       onApplyMixedToAll={handleApplyMixedToAll}
       onDetached={() => {
-        setMessage("Профиль отвязан от worktree.");
+        setMessage("Профиль отвязан от треда.");
       }}
       onFeedback={setMessage}
       onResetMixed={handleResetMixed}
@@ -2433,7 +2433,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
         confirmLabel="Удалить профиль"
         description={
           deleteTarget
-            ? `Профиль «${deleteTarget.label}» будет удалён. Привязанные worktree потеряют маршрут.`
+            ? `Профиль «${deleteTarget.label}» будет удалён. Привязанные треды потеряют маршрут.`
             : ""
         }
         onConfirm={confirmDelete}

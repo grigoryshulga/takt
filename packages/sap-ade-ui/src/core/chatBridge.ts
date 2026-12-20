@@ -69,7 +69,7 @@ const statusPrefix: Readonly<Record<ApprovalChatStatus, string>> = {
   rejected: "Отклонено без записи в SAP",
   partial_stopped: "Загрузка остановлена (частично)",
   failed_preflight: "Ошибка проверки до записи в SAP",
-  transport_bound: "Запрос привязан к worktree",
+  transport_bound: "Запрос привязан к треду",
   reconciled: "Сверка с SAP и CTS завершена",
 };
 

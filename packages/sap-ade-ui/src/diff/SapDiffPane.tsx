@@ -10,7 +10,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import type { ApprovalChatStatus } from "../core/chatBridge";
-import type { SapDiffPaneProps } from "../core/laneContracts";
+import type { SapDiffPaneProps, SapLaneNavigation } from "../core/laneContracts";
 import {
   dispatchSapAgentActionViaNav,
   normalizeSapLandscapeEnv,
@@ -84,6 +84,14 @@ import {
   useDiffProvenance,
   type ParsedDiffPayload,
 } from "./useDiffProvenance";
+
+function openSapPullRequests(nav: SapLaneNavigation): void {
+  if (nav.openPullRequests) {
+    nav.openPullRequests();
+    return;
+  }
+  nav.openWorktreeTab("objects");
+}
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -489,11 +497,7 @@ export function SapDiffPane(props: SapDiffPaneProps) {
                   История версий
                 </SapButton>
               ) : null}
-              <SapButton
-                onClick={() => props.nav.openWorktreeTab("approvals")}
-                size="xs"
-                variant="ghost"
-              >
+              <SapButton onClick={() => openSapPullRequests(props.nav)} size="xs" variant="ghost">
                 Публикация
               </SapButton>
             </div>
@@ -746,7 +750,7 @@ function DiffWorkspace({
       const id = parsed.approval?.id;
       if (id) useSapStore.getState().clearDiffApproval(workspaceId, id);
       nav.notify?.({ title: "Публикация SAP", body: missingMessage, tone: "info" });
-      nav.openWorktreeTab("approvals");
+      openSapPullRequests(nav);
       void handleDecisionSettled();
     },
     [handleDecisionSettled, nav, parsed.approval?.id, workspaceId],
@@ -1495,7 +1499,7 @@ function DiffWorkspace({
       }
 
       if (!primaryTarget?.type || !primaryTarget?.name) {
-        nav.openWorktreeTab("approvals");
+        openSapPullRequests(nav);
         return;
       }
       const result = await client.request("sap.source.reconcile", {
@@ -1691,7 +1695,7 @@ function DiffWorkspace({
     if (postActionBusy) return;
     const nextPlan = remainingPendingPlans[0];
     if (!nextPlan) {
-      nav.openWorktreeTab("approvals");
+      openSapPullRequests(nav);
       return;
     }
     setPostActionBusy("next");
@@ -1704,10 +1708,10 @@ function DiffWorkspace({
       if (payload) {
         nav.openDiff(payload);
       } else {
-        nav.openWorktreeTab("approvals");
+        openSapPullRequests(nav);
       }
     } catch {
-      nav.openWorktreeTab("approvals");
+      openSapPullRequests(nav);
     } finally {
       setPostActionBusy(null);
     }

@@ -206,7 +206,7 @@ export function SapReadProfileSwitcher({
     >
       {activeOverride ? (
         <SapTooltip
-          label={`Только чтение из ${formatReadProfileLabel(activeOverride)}. Основная привязка worktree не изменена.`}
+          label={`Только чтение из ${formatReadProfileLabel(activeOverride)}. Основная привязка треда не изменена.`}
         >
           <span className="inline-flex shrink-0">
             <SapBadge className="gap-1 font-mono" size="sm" variant={badgeVariant}>

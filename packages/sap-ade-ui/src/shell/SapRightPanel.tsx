@@ -154,6 +154,7 @@ export interface SapRightPanelProps {
         opts?: { readonly tab?: "summary" | "code" | "commits" | undefined },
       ) => Promise<void> | void)
     | undefined;
+  readonly onOpenPullRequests?: ((filter?: string | undefined) => void) | undefined;
   readonly onRequestMaximize?: ((maximized: boolean) => void) | undefined;
 }
 
@@ -175,6 +176,7 @@ export function SapRightPanel({
   resolveCollisionThread,
   onOpenThread,
   onOpenSapPr,
+  onOpenPullRequests,
   onRequestMaximize,
 }: SapRightPanelProps) {
   const client = useSapClient(connection);
@@ -699,6 +701,7 @@ export function SapRightPanel({
     openWorktreeTab(tab, filterObject, opts) {
       useSapStore.getState().navigateWorktreeTab(workspaceId, tab, filterObject, opts);
     },
+    ...(onOpenPullRequests ? { openPullRequests: onOpenPullRequests } : {}),
     openOperations() {
       onNavigateSettings?.();
     },

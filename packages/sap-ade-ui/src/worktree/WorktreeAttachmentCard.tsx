@@ -365,7 +365,7 @@ export function WorktreeAttachmentCard({
       if (!isCurrent()) return;
       writeLastWorktreeProfileId(selected.id);
       onAttached(result);
-      return "Профиль SAP привязан к worktree.";
+      return "Профиль SAP привязан к треду.";
     });
 
   return (

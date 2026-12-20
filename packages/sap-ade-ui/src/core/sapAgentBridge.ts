@@ -31,7 +31,7 @@ import type { ReconciliationSummary } from "../worktree/reconciliationModel";
 
 export type SapAgentDeliveryMode = "immediate" | "errors_only" | "draft";
 
-export type SapLandscapeEnv = "DEV" | "TEST" | "PROD";
+export type SapLandscapeEnv = "DEV" | "TEST" | "PRD";
 
 export const AGENT_DELIVERY_MODE_STORAGE_KEY = "sap-ade:agent-delivery-mode";
 
@@ -79,7 +79,7 @@ export interface SapProfileLike {
   readonly environment?: string | null | undefined;
 }
 
-/** Normalizes any SAP landscape hint to pure DEV / TEST / PROD (never QAS, never mandant). */
+/** Normalizes any SAP landscape hint to pure DEV / TEST / PRD (never QAS, never mandant). */
 export function normalizeSapLandscapeEnv(
   rawOrProfile: string | SapProfileLike | null | undefined,
   fallbackProfile?: SapProfileLike | null | undefined,
@@ -104,7 +104,7 @@ export function normalizeSapLandscapeEnv(
       candidate.includes("PROD") ||
       /\bPRD\b/.test(candidate)
     ) {
-      return "PROD";
+      return "PRD";
     }
     if (
       candidate === "TEST" ||
@@ -146,7 +146,7 @@ export interface SapDumpActionSummary {
 interface SapAgentActionBase {
   readonly eventKey?: string | undefined;
   readonly explicit?: boolean | undefined;
-  readonly environment?: SapLandscapeEnv | "PRD" | undefined;
+  readonly environment?: SapLandscapeEnv | undefined;
 }
 
 export type SapAgentActionEvent =
@@ -356,7 +356,7 @@ export interface SapUiModelContext {
 
 export const WORKTREE_COLLISION_DEDUP_WINDOW_MS = 60_000;
 
-function envTag(env: SapLandscapeEnv | "PRD" | undefined): string {
+function envTag(env: SapLandscapeEnv | undefined): string {
   return env ? `[${env}] ` : "";
 }
 
@@ -447,7 +447,7 @@ function formatCollisionLine(collision: Collision): string {
 
 export function formatWorktreeCollisionMessage(
   collisions: readonly Collision[],
-  environment?: SapLandscapeEnv | "PRD" | undefined,
+  environment?: SapLandscapeEnv | undefined,
 ): string {
   if (collisions.length === 0) return "";
   const header = `${envTag(environment)}Обнаружено пересечение с другой веткой (${collisions.length}). Проверь пересекающиеся объекты перед продолжением правок:`;
@@ -465,7 +465,7 @@ export function formatAtcFindingsChatMessage(input: {
   readonly packageName?: string | undefined;
   readonly variant?: string | undefined;
   readonly findings: readonly SapAtcFindingSummary[];
-  readonly environment?: SapLandscapeEnv | "PRD" | undefined;
+  readonly environment?: SapLandscapeEnv | undefined;
 }): string {
   const trkorr = normalizeSapTransportCode(input.trkorr);
   const pkg = input.packageName?.trim().toUpperCase() ?? "";

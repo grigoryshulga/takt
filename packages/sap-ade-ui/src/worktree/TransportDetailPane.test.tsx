@@ -273,7 +273,7 @@ describe("TransportDetailPane & transport view routing (#60)", () => {
     expect(html).toContain("Workbench · 5 объектов");
     expect(html).toContain("Обновить STMS");
     expect(html).toContain("Запустить ATC");
-    expect(html).toContain("Привязать к worktree");
+    expect(html).toContain("Привязать к треду");
 
     // Pure STMS route pills: DEV -> TEST -> PRD, no RC digits, no clients, no QAS
     const pills = [
@@ -302,7 +302,7 @@ describe("TransportDetailPane & transport view routing (#60)", () => {
       />,
     );
     expect(releasedHtml).toContain("Released");
-    expect(releasedHtml).toContain("Привязан к worktree");
+    expect(releasedHtml).toContain("Привязан к треду");
     expect(releasedHtml).toMatch(/data-slot="sap-cts-detail-bind"[^>]*disabled/);
   });
 

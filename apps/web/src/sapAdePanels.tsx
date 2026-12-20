@@ -282,7 +282,12 @@ function useSapUiContextSync(input: {
     const sync = createSapContextSynchronizer({
       debounceMs: 350,
       sync: async (context) => {
-        await sapClient.request("sap.uiContext.set", context);
+        const { environment, ...rest } = context;
+        const wireEnvironment = environment === "PRD" ? ("PROD" as const) : environment;
+        await sapClient.request("sap.uiContext.set", {
+          ...rest,
+          ...(wireEnvironment !== undefined ? { environment: wireEnvironment } : {}),
+        });
       },
     });
 
@@ -489,6 +494,17 @@ export function SapRightPanelHost(props: {
             number: pr.number,
             url: `https://sap-pr.local/${repository}/pull/${pr.number}`,
             ...(opts?.tab ? { detailTab: opts.tab } : {}),
+          });
+        }}
+        onOpenPullRequests={(filter) => {
+          void navigate({
+            to: "/pull-requests",
+            search: {
+              involvement: "all",
+              state: "open",
+              host: "sap-pr.local",
+              ...(filter ? { q: filter } : {}),
+            },
           });
         }}
         onRequestMaximize={(maximized) => {
