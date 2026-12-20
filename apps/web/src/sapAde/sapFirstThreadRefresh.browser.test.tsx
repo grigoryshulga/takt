@@ -159,9 +159,11 @@ describe("takt #47 Block C: right SAP panel auto-refresh after first thread crea
         </div>,
       );
 
-      // Initially unresolved before backend finishes attaching/initializing the first thread's worktree
+      // Initially unresolved before backend finishes attaching/initializing the first thread's worktree.
+      // Use toHaveBeenCalled() rather than an exact count: bounded retries in useResolvedSapPanelWorkspace
+      // (WORKSPACE_RESOLVE_RETRY_DELAYS_MS) can fire again before this wait settles under CI load.
       await vi.waitFor(() => {
-        expect(mockState.readWorkspaceImpl).toHaveBeenCalledTimes(1);
+        expect(mockState.readWorkspaceImpl).toHaveBeenCalled();
         expect(screen.container.textContent).toContain("Каталог не выбран");
       });
 
