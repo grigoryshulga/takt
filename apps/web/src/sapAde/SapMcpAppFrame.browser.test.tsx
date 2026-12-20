@@ -1476,6 +1476,9 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     mocks.turnItemDetailById["item-unit-pending"] = {
       isPending: true,
     };
+    mocks.turnItemDetailById["item-table-pending"] = {
+      isPending: true,
+    };
 
     await using screen = await render(
       <div className="flex flex-col gap-2">
@@ -1521,6 +1524,20 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
           }}
           onSendMessage={undefined}
         />
+        <SapMcpAppFrame
+          environmentId={EnvironmentId.make("env-1")}
+          threadId={ThreadId.make("thread-1")}
+          conversationThreadId={ThreadId.make("thread-1")}
+          itemId={TurnItemId.make("item-table-pending")}
+          revision="1"
+          app={{
+            attachmentId: "att-table-pending",
+            server: "sap-ade",
+            tool: "sap_table_data",
+            resourceUri: "ui://sap-ade/table-preview",
+          }}
+          onSendMessage={undefined}
+        />
         <McpAppFrameMinimal
           env="DEV"
           kind="table-preview"
@@ -1551,6 +1568,9 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     );
     const unitCard = unitCards[0]!;
     const unitPendingCard = unitCards[1]!;
+    const tablePendingCard = screen.container.querySelector(
+      '[data-sap-mcp-app-kind="table-preview"]',
+    )!;
     const dumpCard = screen.container.querySelector('[data-sap-mcp-app-kind="st22-dump"]')!;
 
     expect(unitCard.textContent).toContain("ABAP Unit");
@@ -1559,6 +1579,8 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     expect(unitCard.textContent).toContain("test_apply_cap_overflow");
     expect(unitPendingCard.getAttribute("data-sap-mcp-app-state")).toBe("loading");
     expect(unitPendingCard.querySelector("iframe")).toBeNull();
+    expect(tablePendingCard.getAttribute("data-sap-mcp-app-state")).toBe("loading");
+    expect(tablePendingCard.querySelector("iframe")).toBeNull();
     expect(mocks.assetUrlCalls.filter((call) => call.environmentId !== null)).toEqual([]);
 
     expect(dumpCard.textContent).toContain("Дамп ST22");

@@ -617,9 +617,15 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
     renderIntent: "mcp-app" as const,
     mcpAppDocumentId: documentId,
   };
+  const isInlineTablePending =
+    displayMode !== "fullscreen" && isTableApp && (detail.isPending || isItemInProgress);
   const [appDocument, setAppDocument] = useState<{ src: string; proof: string } | null>(null);
   const shouldFetchIframeAsset =
-    hasBeenExpanded && appDocument === null && inlineTablePayload === null && !inlineTableError;
+    hasBeenExpanded &&
+    appDocument === null &&
+    inlineTablePayload === null &&
+    !inlineTableError &&
+    !isInlineTablePending;
   const asset = useLongLivedAssetUrl(shouldFetchIframeAsset ? props.environmentId : null, resource);
   if (appDocument === null && asset._tag === "Success" && asset.mcpAppDocumentProof !== undefined) {
     const url = new URL(asset.url);
@@ -1149,6 +1155,20 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
     }
     setDisplayMode("fullscreen");
   };
+
+  if (isInlineTablePending && expanded) {
+    return (
+      <McpAppFrameMinimal
+        collapsible
+        env={summary.env ?? fallbackEnv}
+        expanded={expanded}
+        kind={meta.kind}
+        onToggle={handleToggle}
+        state="loading"
+        title={summary.title || meta.title}
+      />
+    );
+  }
 
   if (inlineTableError) {
     return (
