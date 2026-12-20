@@ -133,8 +133,15 @@ test(
       await expect(classSurface.getByText("CREATE_ORDER").first()).toBeVisible();
       await expect(classSurface.getByText("ZIF_ORDER_API").first()).toBeVisible();
 
-      // 3. Click "Где используется" directly inside the "Обзор класса" tab (in-place hydration).
-      await classSurface.getByRole("button", "Где используется").tap();
+      // 3. Click "Где используется" inside the class header overflow menu (in-place hydration).
+      await browser
+        .locator(
+          '[data-slot="sap-view-surface"][data-sap-view-key="class:CLAS:ZCL_ORDER_SERVICE"] [data-slot="object-overflow-menu-trigger"]',
+        )
+        .tap();
+      const overflowMenu = browser.locator('[data-slot="object-overflow-menu"]');
+      await expect(overflowMenu).toBeVisible();
+      await overflowMenu.getByRole("menuitem", "Где используется", { exact: true }).tap();
       const whereUsedSurface = sapViewSurface("whereUsed:CLAS:ZCL_ORDER_SERVICE");
       await expect(whereUsedSurface).toBeVisible();
 
