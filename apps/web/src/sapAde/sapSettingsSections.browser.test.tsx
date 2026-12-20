@@ -43,7 +43,7 @@ const sampleProfiles = [
   {
     id: "prof-erp",
     label: "SAP ERP",
-    system: "ERP Core",
+    system: "ERP",
     client: "100",
     baseUrl: "https://sap-dev.internal.example:44300",
     git: { projectId: "proj-erp", baseBranch: "main" },
@@ -52,7 +52,7 @@ const sampleProfiles = [
     environments: {
       DEV: {
         env: "DEV" as const,
-        system: "ERP Core",
+        system: "ERP-DEV",
         client: "100",
         baseUrl: "https://sap-dev.internal.example:44300",
         user: "ABAP_DEV",
@@ -69,7 +69,7 @@ const sampleProfiles = [
       },
       TEST: {
         env: "TEST" as const,
-        system: "ERP Test",
+        system: "ERP-TEST",
         client: "200",
         baseUrl: "https://sap-test.internal.example:44300",
         user: "ABAP_TEST",
@@ -86,7 +86,7 @@ const sampleProfiles = [
       },
       PRD: {
         env: "PRD" as const,
-        system: "ERP Prd",
+        system: "ERP-PRD",
         client: "300",
         baseUrl: "https://sap-prd.internal.example:44300",
         user: "ABAP_RO",
@@ -318,5 +318,164 @@ describe("SAP settings sections S1-S5 browser behavior", () => {
       backend.fetchStub[Symbol.dispose]();
       delete document.documentElement.dataset.themeId;
     }
+  });
+
+  it("omits stored credentials when saving a contour without replacing secret and propagates revision on multi-contour save", async () => {
+    document.documentElement.dataset.themeId = "takt-classic";
+    document.documentElement.classList.remove("dark");
+    let currentRevision = 3;
+    const calls: Array<{ readonly method: string; readonly params: Record<string, unknown> }> = [];
+    const fetchStub = stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/sap-ade/health")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            enabled: true,
+            version: "1.4.0",
+            canOperate: true,
+            secretProtection: { backend: "safeStorage", protected: true },
+            goSidecar: { available: true, executable: "sap-ade" },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      const method = url.split("/api/sap-ade/rpc/").at(-1) ?? "";
+      const body = JSON.parse(String(init?.body ?? "{}")) as { params?: Record<string, unknown> };
+      const params = body.params ?? {};
+      calls.push({ method, params });
+      if (method === "sap.settingsSaveProfile" || method === "sap.settingsSaveEnvironment") {
+        currentRevision += 1;
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            data: { ...snapshot, revision: currentRevision },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (method === "sap.projectSettings.get") {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            data: {
+              projectId: "__global__",
+              workspaceRoot: null,
+              isSapRepository: true,
+              defaultProfileId: "prof-erp",
+              autoAttachWorktrees: false,
+              workflow: DEFAULT_SAP_WORKFLOW_SETTINGS,
+              ui: DEFAULT_SAP_UI_PREFERENCES,
+              updatedAt: null,
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (method === "sap.atc.variants") {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            data: { variants: [{ name: "DEFAULT", isDefault: true }], defaultVariant: "DEFAULT" },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({ ok: true, data: { ...snapshot, revision: currentRevision } }),
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+      );
+    });
+    using _ws = stubGlobal("WebSocket", SilentWebSocket as unknown as typeof WebSocket);
+    try {
+      await using screen = await render(
+        <div className="w-[760px] bg-background text-foreground">
+          <SapSettingsPage
+            connection={{ environmentId: "env-1", httpBaseUrl: "https://t3.example.invalid" }}
+            initialEnvironmentStates={initialEnvironmentStates}
+            profileId="prof-erp"
+            section="landscape"
+          />
+        </div>,
+      );
+
+      // Edit DEV URL without replacing secret
+      const devUrl = screen.getByLabelText("URL системы DEV");
+      await userEvent.clear(devUrl);
+      await userEvent.type(devUrl, "https://sap-dev-new.internal.example:44300");
+
+      // Expand TEST contour and edit TEST URL
+      await userEvent.click(screen.getByRole("button", { name: "Развернуть контур TEST" }));
+      const testUrl = screen.getByLabelText("URL системы TEST");
+      await userEvent.clear(testUrl);
+      await userEvent.type(testUrl, "https://sap-test-new.internal.example:44300");
+
+      // Click header Save for multi-contour save
+      await userEvent.click(screen.getByRole("button", { name: "Сохранить", exact: true }));
+
+      await vi.waitFor(() => {
+        expect(calls.some((call) => call.method === "sap.settingsSaveEnvironment")).toBe(true);
+      });
+
+      const devCall = calls.find((call) => call.method === "sap.settingsSaveProfile")!;
+      const testCall = calls.find((call) => call.method === "sap.settingsSaveEnvironment")!;
+      expect(devCall.params.revision).toBe(3);
+      expect(testCall.params.revision).toBe(4);
+      expect((devCall.params.profile as Record<string, unknown>).credentials).toBeUndefined();
+      expect((testCall.params.environment as Record<string, unknown>).credentials).toBeUndefined();
+    } finally {
+      fetchStub[Symbol.dispose]();
+      delete document.documentElement.dataset.themeId;
+    }
+  });
+
+  it("validates contour fields inline before saving and navigates back to landscape after deleting current profile", async () => {
+    document.documentElement.dataset.themeId = "takt-classic";
+    document.documentElement.classList.remove("dark");
+    const backend = stubSettingsBackend();
+    const onNavigateSection = vi.fn();
+    using _ws = stubGlobal("WebSocket", SilentWebSocket as unknown as typeof WebSocket);
+    try {
+      await using screen = await render(
+        <div className="w-[760px] bg-background text-foreground">
+          <SapSettingsPage
+            connection={{ environmentId: "env-1", httpBaseUrl: "https://t3.example.invalid" }}
+            initialEnvironmentStates={initialEnvironmentStates}
+            onNavigateSection={onNavigateSection}
+            profileId="prof-erp"
+            section="landscape"
+          />
+        </div>,
+      );
+
+      // Invalid client number blocks save with inline error
+      const devClient = screen.getByLabelText("Мандант DEV");
+      await userEvent.clear(devClient);
+      await userEvent.type(devClient, "12");
+      await userEvent.click(screen.getByRole("button", { name: "Сохранить DEV" }));
+      await expect.element(screen.getByText("Введите три цифры клиента.")).toBeVisible();
+      expect(backend.calls.some((call) => call.method === "sap.settingsSaveProfile")).toBe(false);
+
+      // Deleting current profile from detail subpage returns to landscape list
+      await userEvent.click(screen.getByRole("button", { name: "Действия с профилем" }));
+      await userEvent.click(screen.getByRole("menuitem", { name: "Удалить" }));
+      await userEvent.click(screen.getByRole("button", { name: "Удалить профиль" }));
+
+      await vi.waitFor(() => {
+        expect(onNavigateSection).toHaveBeenCalledWith("landscape", undefined);
+      });
+    } finally {
+      backend.fetchStub[Symbol.dispose]();
+      delete document.documentElement.dataset.themeId;
+    }
+  });
+
+  it("renders SAP ADE breadcrumb label on /settings/sap", async () => {
+    const { SettingsBreadcrumb } = await import("../components/settings/SettingsBreadcrumb");
+    await using screen = await render(<SettingsBreadcrumb pathname="/settings/sap" />);
+    await expect.element(screen.getByText("SAP ADE")).toBeVisible();
   });
 });

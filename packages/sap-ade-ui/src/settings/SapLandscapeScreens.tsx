@@ -13,8 +13,8 @@ import { useEffect, useRef, useState } from "react";
 import {
   defaultEnvCapabilities,
   defaultGateway,
-  emptyLogin,
   formatEnvLabel,
+  gatewayError,
   resolveProfileEnvironment,
   type CredentialMode,
   type GitChoice,
@@ -161,6 +161,63 @@ function createContourDraft(
   };
 }
 
+interface ContourFieldErrors {
+  readonly baseUrl?: string;
+  readonly client?: string;
+  readonly system?: string;
+  readonly user?: string;
+  readonly password?: string;
+  readonly userFile?: string;
+  readonly passwordFile?: string;
+}
+
+function shouldSendStoredCredentials(
+  draft: ContourDraft,
+  initial: ContourDraft,
+  hasStoredSecret: boolean,
+): boolean {
+  if (draft.credentialMode !== "stored") return false;
+  const userChanged = draft.user.trim() !== initial.user.trim();
+  return !hasStoredSecret || draft.replaceSecret || userChanged || draft.password.length > 0;
+}
+
+function validateContourDraft(
+  draft: ContourDraft,
+  initial: ContourDraft,
+  hasStoredSecret: boolean,
+): ContourFieldErrors {
+  const errors: {
+    baseUrl?: string;
+    client?: string;
+    system?: string;
+    user?: string;
+    password?: string;
+    userFile?: string;
+    passwordFile?: string;
+  } = {};
+  const urlError = gatewayError(draft.baseUrl);
+  if (urlError) errors.baseUrl = urlError;
+  if (!/^[\w-]+$/.test(draft.system.trim())) {
+    errors.system = "Введите ID системы из настроек шлюза.";
+  }
+  if (!/^\d{3}$/.test(draft.client.trim())) {
+    errors.client = "Введите три цифры клиента.";
+  }
+  if (draft.credentialMode === "files") {
+    if (!draft.userFile.trim()) errors.userFile = "Укажите путь к файлу логина.";
+    if (!draft.passwordFile.trim()) errors.passwordFile = "Укажите путь к файлу пароля.";
+  } else if (shouldSendStoredCredentials(draft, initial, hasStoredSecret)) {
+    const trimmedUser = draft.user.trim();
+    if (!trimmedUser || /[:\r\n\x00]/.test(trimmedUser)) {
+      errors.user = "Введите логин SAP.";
+    }
+    if (!draft.password || /[\r\n\x00]/.test(draft.password)) {
+      errors.password = "Введите пароль SAP.";
+    }
+  }
+  return errors;
+}
+
 function isContourDraftDirty(draft: ContourDraft, initial: ContourDraft): boolean {
   return (
     draft.baseUrl !== initial.baseUrl ||
@@ -296,6 +353,7 @@ interface LandscapeEnvironmentSectionProps {
   readonly env: SapEnvironment;
   readonly existing: PublicLandscapeEnvironment | null;
   readonly draft: ContourDraft;
+  readonly fieldErrors?: ContourFieldErrors | undefined;
   readonly expanded: boolean;
   readonly configured: boolean;
   readonly testing: boolean;
@@ -325,6 +383,7 @@ function LandscapeEnvironmentSection({
   env,
   existing,
   draft,
+  fieldErrors = {},
   expanded,
   configured,
   testing,
@@ -498,11 +557,12 @@ function LandscapeEnvironmentSection({
             <div className="font-medium text-foreground text-xs">Подключение</div>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[5.5rem_minmax(0,1fr)]">
               <div className="sm:col-span-2">
-                <SapField label="URL системы">
+                <SapField error={fieldErrors.baseUrl} label="URL системы">
                   <SapInput
                     aria-label={`URL системы ${envLabel}`}
                     className="font-mono text-xs"
                     disabled={busy}
+                    invalid={Boolean(fieldErrors.baseUrl)}
                     onChange={(event) =>
                       onDraftChange({ ...draft, baseUrl: event.currentTarget.value })
                     }
@@ -517,11 +577,12 @@ function LandscapeEnvironmentSection({
                   />
                 </SapField>
               </div>
-              <SapField label="Мандант">
+              <SapField error={fieldErrors.client} label="Мандант">
                 <SapInput
                   aria-label={`Мандант ${envLabel}`}
                   className="font-mono text-xs tabular-nums"
                   disabled={busy}
+                  invalid={Boolean(fieldErrors.client)}
                   maxLength={3}
                   onChange={(event) =>
                     onDraftChange({ ...draft, client: event.currentTarget.value })
@@ -530,11 +591,12 @@ function LandscapeEnvironmentSection({
                   value={draft.client}
                 />
               </SapField>
-              <SapField label="Система">
+              <SapField error={fieldErrors.system} label="Система">
                 <SapInput
                   aria-label={`ID системы ${envLabel}`}
                   className="font-mono text-xs"
                   disabled={busy}
+                  invalid={Boolean(fieldErrors.system)}
                   onChange={(event) =>
                     onDraftChange({ ...draft, system: event.currentTarget.value })
                   }
@@ -568,12 +630,13 @@ function LandscapeEnvironmentSection({
               </SapField>
               {draft.credentialMode === "stored" ? (
                 <>
-                  <SapField label="Пользователь">
+                  <SapField error={fieldErrors.user} label="Пользователь">
                     <SapInput
                       aria-label={`Пользователь ${envLabel}`}
                       autoComplete="username"
                       className="font-mono text-xs"
                       disabled={busy}
+                      invalid={Boolean(fieldErrors.user)}
                       onChange={(event) =>
                         onDraftChange({ ...draft, user: event.currentTarget.value })
                       }
@@ -581,7 +644,7 @@ function LandscapeEnvironmentSection({
                       value={draft.user}
                     />
                   </SapField>
-                  <SapField label="Секрет">
+                  <SapField error={fieldErrors.password} label="Секрет">
                     <div className="flex min-w-0 items-center gap-1.5">
                       {draft.replaceSecret || !hasStoredSecret ? (
                         <SapInput
@@ -589,6 +652,7 @@ function LandscapeEnvironmentSection({
                           autoComplete="new-password"
                           className="min-w-0 flex-1 font-mono text-xs"
                           disabled={busy}
+                          invalid={Boolean(fieldErrors.password)}
                           onChange={(event) =>
                             onDraftChange({ ...draft, password: event.currentTarget.value })
                           }
@@ -625,11 +689,12 @@ function LandscapeEnvironmentSection({
                 </>
               ) : (
                 <>
-                  <SapField label="Файл логина">
+                  <SapField error={fieldErrors.userFile} label="Файл логина">
                     <SapInput
                       aria-label={`Файл логина ${envLabel}`}
                       className="font-mono text-xs"
                       disabled={busy}
+                      invalid={Boolean(fieldErrors.userFile)}
                       onChange={(event) =>
                         onDraftChange({ ...draft, userFile: event.currentTarget.value })
                       }
@@ -637,11 +702,12 @@ function LandscapeEnvironmentSection({
                       value={draft.userFile}
                     />
                   </SapField>
-                  <SapField label="Файл пароля">
+                  <SapField error={fieldErrors.passwordFile} label="Файл пароля">
                     <SapInput
                       aria-label={`Файл пароля ${envLabel}`}
                       className="font-mono text-xs"
                       disabled={busy}
+                      invalid={Boolean(fieldErrors.passwordFile)}
                       onChange={(event) =>
                         onDraftChange({ ...draft, passwordFile: event.currentTarget.value })
                       }
@@ -653,8 +719,8 @@ function LandscapeEnvironmentSection({
               )}
             </div>
             {prdFileFallbackBlocked ? (
-              <SapAlert size="compact" title="PROD и файл 0600 несовместимы" tone="danger">
-                Для PROD-контура сохранение пароля в файл 0600 запрещено. Используйте системное
+              <SapAlert size="compact" title="PRD и файл 0600 несовместимы" tone="danger">
+                Для PRD-контура сохранение пароля в файл 0600 запрещено. Используйте системное
                 хранилище, 1Password или файлы реквизитов.
               </SapAlert>
             ) : null}
@@ -823,7 +889,6 @@ export function SapProfileDetailScreen({
   onDeleteContour,
   onToggleProdCapability,
 }: SapProfileDetailScreenProps) {
-  const profileId = profile?.id ?? "";
   const [expandedEnvs, setExpandedEnvs] = useState<Readonly<Record<SapEnvironment, boolean>>>(
     () => ({
       DEV: true,
@@ -832,6 +897,9 @@ export function SapProfileDetailScreen({
     }),
   );
   const [drafts, setDrafts] = useState<Partial<Record<SapEnvironment, ContourDraft>>>({});
+  const [fieldErrorsByEnv, setFieldErrorsByEnv] = useState<
+    Partial<Record<SapEnvironment, ContourFieldErrors>>
+  >({});
   const [testState, setTestState] = useState<
     Partial<
       Record<
@@ -841,18 +909,6 @@ export function SapProfileDetailScreen({
     >
   >({});
   const [savingContour, setSavingContour] = useState<SapEnvironment | null>(null);
-  const lastProfileIdRef = useRef(profileId);
-
-  if (lastProfileIdRef.current !== profileId) {
-    lastProfileIdRef.current = profileId;
-    setDrafts({});
-    setTestState({});
-    setExpandedEnvs({
-      DEV: true,
-      TEST: false,
-      PRD: Boolean(profile && resolveProfileEnvironment(profile, "PRD")),
-    });
-  }
 
   if (!profile) {
     return (
@@ -899,8 +955,26 @@ export function SapProfileDetailScreen({
     return current ? isContourDraftDirty(current, initialFor(env)) : false;
   });
 
+  const hasStoredSecretFor = (env: SapEnvironment): boolean => {
+    const existing = resolveProfileEnvironment(profile, env);
+    return (
+      existing?.credentialMode === "stored" ||
+      (env === "DEV" && profile.credentialMode === "stored")
+    );
+  };
+
   const testContour = async (env: SapEnvironment) => {
     const draft = draftFor(env);
+    const initial = initialFor(env);
+    const hasStoredSecret = hasStoredSecretFor(env);
+    const validationErrors = validateContourDraft(draft, initial, hasStoredSecret);
+    setFieldErrorsByEnv((current) => ({ ...current, [env]: validationErrors }));
+    if (Object.keys(validationErrors).length > 0) {
+      setExpandedEnvs((current) => ({ ...current, [env]: true }));
+      return;
+    }
+    const sendCredentials =
+      shouldSendStoredCredentials(draft, initial, hasStoredSecret) && draft.password.length > 0;
     setTestState((current) => ({
       ...current,
       [env]: { busy: true, ok: false, error: null },
@@ -915,10 +989,10 @@ export function SapProfileDetailScreen({
             userFile: draft.userFile.trim(),
             passwordFile: draft.passwordFile.trim(),
           }
-        : draft.user.trim() || draft.password
+        : sendCredentials
           ? {
               credentials: {
-                user: draft.user.trim() || emptyLogin.user,
+                user: draft.user.trim(),
                 password: draft.password,
               },
             }
@@ -954,15 +1028,30 @@ export function SapProfileDetailScreen({
     }
   };
 
-  const saveContour = async (env: SapEnvironment) => {
+  const saveContour = async (
+    env: SapEnvironment,
+    revisionOverride?: number,
+  ): Promise<number | null> => {
     const draft = draftFor(env);
+    const initial = initialFor(env);
+    const hasStoredSecret = hasStoredSecretFor(env);
+    const validationErrors = validateContourDraft(draft, initial, hasStoredSecret);
+    setFieldErrorsByEnv((current) => ({ ...current, [env]: validationErrors }));
+    if (Object.keys(validationErrors).length > 0) {
+      setExpandedEnvs((current) => ({ ...current, [env]: true }));
+      return null;
+    }
+    const sendCredentials =
+      shouldSendStoredCredentials(draft, initial, hasStoredSecret) && draft.password.length > 0;
+    const revision = revisionOverride ?? snapshot.revision;
     const envLabel = formatEnvLabel(env);
     setSavingContour(env);
     onError("");
     try {
+      let next: SapSettingsSnapshot;
       if (env === "DEV") {
-        const next = await client.request("sap.settingsSaveProfile", {
-          revision: snapshot.revision,
+        next = await client.request("sap.settingsSaveProfile", {
+          revision,
           verify: false,
           profile: {
             id: profile.id,
@@ -981,7 +1070,7 @@ export function SapProfileDetailScreen({
                   userFile: draft.userFile.trim(),
                   passwordFile: draft.passwordFile.trim(),
                 }
-              : draft.password || draft.user.trim()
+              : sendCredentials
                 ? {
                     credentials: {
                       user: draft.user.trim(),
@@ -991,10 +1080,9 @@ export function SapProfileDetailScreen({
                 : {}),
           },
         });
-        onSnapshot(next);
       } else {
-        const next = await client.request("sap.settingsSaveEnvironment", {
-          revision: snapshot.revision,
+        next = await client.request("sap.settingsSaveEnvironment", {
+          revision,
           profileId: profile.id,
           env,
           environment: {
@@ -1008,7 +1096,7 @@ export function SapProfileDetailScreen({
                   userFile: draft.userFile.trim(),
                   passwordFile: draft.passwordFile.trim(),
                 }
-              : draft.password || draft.user.trim()
+              : sendCredentials
                 ? {
                     credentials: {
                       user: draft.user.trim(),
@@ -1021,27 +1109,36 @@ export function SapProfileDetailScreen({
           },
           verify: false,
         });
-        onSnapshot(next);
       }
+      onSnapshot(next);
       setDrafts((current) => {
         const copy = { ...current };
         delete copy[env];
         return copy;
       });
+      setFieldErrorsByEnv((current) => {
+        const copy = { ...current };
+        delete copy[env];
+        return copy;
+      });
       onFeedback(`Контур ${envLabel} сохранён.`);
+      return next.revision;
     } catch (failure) {
       onError(messageOf(failure, `Не удалось сохранить контур ${envLabel}.`));
+      return null;
     } finally {
       setSavingContour(null);
     }
   };
 
   const handleHeaderSave = () => {
-    const target = dirtyEnvs[0];
-    if (!target) return;
+    if (dirtyEnvs.length === 0) return;
     void (async () => {
+      let currentRevision = snapshot.revision;
       for (const env of dirtyEnvs) {
-        await saveContour(env);
+        const nextRevision = await saveContour(env, currentRevision);
+        if (nextRevision === null) break;
+        currentRevision = nextRevision;
       }
     })();
   };
@@ -1142,12 +1239,21 @@ export function SapProfileDetailScreen({
               env={env}
               existing={existing}
               expanded={expandedEnvs[env]}
+              fieldErrors={fieldErrorsByEnv[env]}
               key={env}
               mixedBusy={mixedBusy}
               mixedLandscape={env === "DEV" ? mixedLandscape : undefined}
               onApplyMixedToAll={onApplyMixedToAll}
               onDeleteContour={env === "DEV" ? undefined : () => onDeleteContour(env)}
-              onDraftChange={(next) => setDrafts((current) => ({ ...current, [env]: next }))}
+              onDraftChange={(next) => {
+                setDrafts((current) => ({ ...current, [env]: next }));
+                setFieldErrorsByEnv((current) => {
+                  if (!current[env]) return current;
+                  const copy = { ...current };
+                  delete copy[env];
+                  return copy;
+                });
+              }}
               onResetMixed={onResetMixed}
               onSaveContour={() => void saveContour(env)}
               onSelectScopeEnvironment={onSelectScopeEnvironment}

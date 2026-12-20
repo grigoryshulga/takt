@@ -1606,16 +1606,20 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
 
   const confirmDelete = () => {
     if (!deleteTarget || !snapshot) return;
+    const deletedId = deleteTarget.id;
     run("Удаляем профиль SAP", async () => {
       const next = await client.request("sap.settingsDeleteProfile", {
         confirmed: true,
-        id: deleteTarget.id,
+        id: deletedId,
         revision: snapshot.revision,
       });
       setSnapshot(next);
       setDeleteTarget(null);
       closeEditor();
       setSelectedProfileId(next.profiles?.[0]?.id ?? "");
+      if (isDetailView && deletedId === activeDetailProfileId) {
+        navigateSection("landscape");
+      }
       setMessage("Профиль удалён.");
     });
   };
@@ -2137,15 +2141,15 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
           <SapAlert
             onDismiss={errorBanner.clear}
             title={
-              section === "landscape" && !snapshot
-                ? "Не удалось загрузить профили SAP"
+              section !== undefined && !snapshot
+                ? "Не удалось загрузить настройки SAP"
                 : "Операция не выполнена"
             }
             tone="danger"
           >
             <div className="space-y-2">
               <p>{error}</p>
-              {section === "landscape" && !snapshot ? (
+              {section !== undefined && !snapshot ? (
                 <SapButton onClick={refresh} size="xs" variant="outline">
                   Обновить
                 </SapButton>
@@ -2258,6 +2262,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
               credentialPolicy={policy}
               defaultGit={snapshot.defaultGit}
               disabled={Boolean(pending)}
+              key={detailProfile?.id ?? "missing"}
               mixedBusy={mixedBusyField === "landscape"}
               mixedLandscape={mixedFields.landscape}
               onApplyMixedToAll={handleApplyMixedToAll}
