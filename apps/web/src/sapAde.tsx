@@ -30,12 +30,15 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import {
   BlocksIcon,
+  BotIcon,
   BugIcon,
   Code2Icon,
   FlaskConicalIcon,
   HistoryIcon,
   LayersIcon,
   PackageIcon,
+  Settings2Icon,
+  ShieldCheckIcon,
   TableIcon,
   WaypointsIcon,
 } from "lucide-react";
@@ -1091,6 +1094,43 @@ export function withSapProfile(context: SapProfileContext, branch: ReactNode): R
   );
 }
 
+/* oxlint-disable t3code/no-untranslated-copy -- SAP ADE uses fixed Russian domain copy outside T3Code's i18n catalog */
+const SAP_SETTINGS_NAV_ITEMS = [
+  {
+    to: "/settings/sap/landscape",
+    label: "Профили и ландшафт",
+    icon: LayersIcon,
+  },
+  {
+    to: "/settings/sap/checks",
+    label: "Проверки SAP PR",
+    icon: ShieldCheckIcon,
+  },
+  {
+    to: "/settings/sap/automation",
+    label: "Автоматизация и агент",
+    icon: BotIcon,
+  },
+  {
+    to: "/settings/sap/reporting",
+    label: "Отчётность об ошибках",
+    icon: BugIcon,
+  },
+  {
+    to: "/settings/sap/advanced",
+    label: "Дополнительно",
+    icon: Settings2Icon,
+  },
+] as const;
+
+export function isSapSettingsNavItemActive(activePath: string, itemTo: string): boolean {
+  const normalized = activePath.replace(/\/+$/, "") || "/";
+  if (itemTo === "/settings/sap/landscape" && normalized === "/settings/sap") {
+    return true;
+  }
+  return normalized === itemTo || normalized.startsWith(`${itemTo}/`);
+}
+
 export function SapSettingsNavSlot(props: {
   readonly activePath: string;
   readonly compactSearchOpen: boolean;
@@ -1098,19 +1138,50 @@ export function SapSettingsNavSlot(props: {
   const { availability } = useResolvedSapSettingsEnvironment();
   const navigate = useNavigate();
   if (availability !== "enabled") return null;
-  const isActive = props.activePath === "/settings/sap";
   return (
-    <SidebarMenu className="mt-1">
-      <SidebarMenuItem>
-        <SidebarMenuButton
-          aria-current={isActive ? "page" : undefined}
-          isActive={isActive}
-          onClick={() => void navigate({ to: "/settings/sap" })}
-        >
-          <SapLogoIcon className="size-4 shrink-0" />
-          <span className={props.compactSearchOpen ? undefined : "max-md:sr-only"}>SAP</span>
-        </SidebarMenuButton>
-      </SidebarMenuItem>
-    </SidebarMenu>
+    <div className="flex flex-col gap-1 max-md:border-t max-md:border-sidebar-border max-md:pt-4">
+      <h3
+        id="settings-nav-group-sap"
+        className={
+          props.compactSearchOpen
+            ? "px-2 text-xs font-medium text-sidebar-muted-foreground/80"
+            : "px-2 text-xs font-medium text-sidebar-muted-foreground/80 max-md:sr-only"
+        }
+      >
+        SAP ADE
+      </h3>
+      <div role="group" aria-labelledby="settings-nav-group-sap">
+        <SidebarMenu>
+          {SAP_SETTINGS_NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive = isSapSettingsNavItemActive(props.activePath, item.to);
+            return (
+              <SidebarMenuItem key={item.to}>
+                <SidebarMenuButton
+                  data-settings-section={item.to}
+                  aria-current={isActive ? "page" : undefined}
+                  isActive={isActive}
+                  onClick={() =>
+                    void navigate({
+                      to: item.to,
+                      hash: "",
+                      replace: true,
+                      hashScrollIntoView: false,
+                    })
+                  }
+                >
+                  <Icon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
+                  <span
+                    className={props.compactSearchOpen ? "truncate" : "truncate max-md:sr-only"}
+                  >
+                    {item.label}
+                  </span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            );
+          })}
+        </SidebarMenu>
+      </div>
+    </div>
   );
 }

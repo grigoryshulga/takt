@@ -177,8 +177,15 @@ export interface ObjectHistoryPaneProps {
   readonly backLabel?: string | undefined;
 }
 
+export type SapSettingsSectionId = "landscape" | "checks" | "automation" | "reporting" | "advanced";
+
 export interface SapSettingsPageProps {
   readonly connection: SapConnectionConfig;
+  readonly section?: SapSettingsSectionId | undefined;
+  readonly profileId?: string | undefined;
+  readonly onNavigateSection?:
+    | ((section: SapSettingsSectionId, opts?: { readonly profileId?: string | undefined }) => void)
+    | undefined;
   readonly activeWorkspaceId?: string | null | undefined;
   readonly initialProfileId?: string | undefined;
   readonly initialCreateProfile?: boolean | undefined;

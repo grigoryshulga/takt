@@ -5,6 +5,8 @@ export {
   type SapArchitectureRulesModalProps,
 } from "./SapArchitectureRulesModal";
 export { LandscapeProfileCard, type LandscapeProfileCardProps } from "./LandscapeProfileCard";
+export { ProfileListCard, type ProfileListCardProps } from "./ProfileListCard";
+export { SapProfileDetailScreen, type SapProfileDetailScreenProps } from "./SapLandscapeScreens";
 export {
   SapMixedIndicator,
   SapMixedValuesPopoverContent,
@@ -105,4 +107,4 @@ export {
   type AtcGatePolicyTriple,
 } from "./atcGatePolicy";
 export { SapSettingsPage as SapSettingsView } from "./SapSettingsPage";
-export type { SapSettingsPageProps } from "../core/laneContracts";
+export type { SapSettingsPageProps, SapSettingsSectionId } from "../core/laneContracts";

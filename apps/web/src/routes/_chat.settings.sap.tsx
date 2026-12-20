@@ -1,18 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { lazy, Suspense } from "react";
+import { createFileRoute, Outlet } from "@tanstack/react-router";
 
-const SapSettingsRoutePage = lazy(() =>
-  import("../sapAdePanels").then((module) => ({ default: module.SapSettingsRoutePage })),
-);
-
-function SapSettingsRoute() {
-  return (
-    <Suspense fallback={null}>
-      <SapSettingsRoutePage />
-    </Suspense>
-  );
+function SapSettingsLayoutRoute() {
+  return <Outlet />;
 }
 
 export const Route = createFileRoute("/_chat/settings/sap")({
-  component: SapSettingsRoute,
+  component: SapSettingsLayoutRoute,
 });

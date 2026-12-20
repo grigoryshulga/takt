@@ -13,7 +13,7 @@ import { SapButton } from "../core/ui/SapButton";
 import { SapSwitch } from "../core/ui/SapCheckbox";
 import { SapTabs } from "../core/ui/SapTabs";
 import { cn } from "../core/ui/cn";
-import { SapFoldedSettingsSection, SapSettingsRow } from "./SettingsLayout";
+import { SapFoldedSettingsSection, SapSettingsRow, SapSettingsSection } from "./SettingsLayout";
 import { formatSyncDigest, sanitizeSyncSnapshotForExport } from "./sapSyncModel";
 
 export interface SapSyncPeerEnvironment {
@@ -31,6 +31,7 @@ export interface SapSyncSectionProps {
   readonly peerEnvironment?: SapSyncPeerEnvironment | null | undefined;
   readonly disabled?: boolean | undefined;
   readonly defaultOpen?: boolean | undefined;
+  readonly flat?: boolean | undefined;
   readonly initialSyncSnapshot?: SapSyncSnapshot | null | undefined;
   readonly initialPreview?: SapSyncImportResult | null | undefined;
   readonly initialLastSyncedLabel?: string | undefined;
@@ -102,6 +103,7 @@ export function SapSyncSection({
   keyringAvailable = false,
   disabled = false,
   defaultOpen,
+  flat = false,
   initialSyncSnapshot = null,
   initialPreview = null,
   initialError = "",
@@ -224,6 +226,184 @@ export function SapSyncSection({
     ? `JSON без секретов · ${formattedDigest}`
     : `JSON без секретов · rev. ${displayRevision}`;
 
+  const body = (
+    <div className="space-y-3" data-slot="sap-sync-panel">
+      {syncError ? (
+        <SapAlert onDismiss={() => setSyncError("")} title="Ошибка синхронизации" tone="danger">
+          {syncError}
+        </SapAlert>
+      ) : null}
+
+      <div className="divide-y divide-border/50 rounded-lg border border-border/60 bg-background/60">
+        <SapSettingsRow
+          className="py-2.5"
+          control={
+            <SapSwitch
+              aria-label="Включать профили ландшафта"
+              checked={syncProfilesEnabled}
+              disabled={isDisabled}
+              onCheckedChange={setSyncProfilesEnabled}
+            />
+          }
+          description={`Профили DEV / TEST / PROD (${profiles.length})`}
+          title="Профили ландшафта"
+        />
+        <SapSettingsRow
+          className="py-2.5"
+          control={
+            <SapSwitch
+              aria-label="Включать настройки проектов"
+              checked={includeProjectSettings}
+              disabled={isDisabled}
+              onCheckedChange={setIncludeProjectSettings}
+            />
+          }
+          description="Привязки и правила репозиториев без служебных ключей."
+          title="Настройки проектов"
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-muted-foreground text-xs sm:px-4">
+          <span data-slot="sap-sync-secret-status">{credStatus.text}</span>
+          <LockIcon
+            aria-hidden
+            className={cn(
+              "size-3.5 shrink-0",
+              credStatus.protected ? "text-success-foreground" : "text-warning-foreground",
+            )}
+            data-slot="sap-sync-secret-lock"
+          />
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <SapTabs
+          ariaLabel="Стратегия разрешения конфликтов"
+          items={STRATEGY_ITEMS}
+          onValueChange={(id) => setStrategy(id as SapSyncMergeStrategy)}
+          selectionMode="toggle"
+          size="sm"
+          value={strategy}
+        />
+        <div className="flex flex-wrap items-center gap-1.5">
+          <SapButton
+            disabled={isDisabled}
+            onClick={handleExportSnapshot}
+            pending={busy === "export"}
+            pendingLabel="Экспорт…"
+            size="xs"
+            variant="outline"
+          >
+            <DownloadIcon aria-hidden className="size-3" />
+            Экспортировать
+          </SapButton>
+          <SapButton
+            disabled={isDisabled}
+            onClick={() => handleImport(true)}
+            pending={busy === "preview"}
+            pendingLabel="Проверяем…"
+            size="xs"
+            variant="outline"
+          >
+            <EyeIcon aria-hidden className="size-3" />
+            Предпросмотр
+          </SapButton>
+          <SapButton
+            disabled={isDisabled}
+            onClick={() => handleImport(false)}
+            pending={busy === "apply"}
+            pendingLabel="Применяем…"
+            size="xs"
+            variant="default"
+          >
+            <UploadIcon aria-hidden className="size-3" />
+            Применить
+          </SapButton>
+        </div>
+      </div>
+
+      <textarea
+        aria-label="JSON снимка синхронизации SAP"
+        className="h-28 w-full resize-y rounded-lg border border-border/60 bg-background px-2.5 py-2 font-mono text-2xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        disabled={isDisabled}
+        onChange={(event) => {
+          setSnapshotDraft(event.currentTarget.value);
+          setSyncError("");
+        }}
+        placeholder="Нажмите «Экспортировать» или вставьте JSON снимка с другой машины (без секретов)..."
+        value={snapshotDraft}
+      />
+
+      {importResult ? (
+        <div
+          className="space-y-2 rounded-lg border border-border/60 bg-muted/20 p-2.5 text-xs"
+          data-slot="sap-sync-import-summary"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium text-foreground">
+              {importResult.dryRun ? "Предпросмотр (dry-run)" : "Результат импорта"}
+            </span>
+            <div className="flex flex-wrap items-center gap-2 font-mono text-2xs text-muted-foreground tabular-nums">
+              <span>{`Применено: ${importResult.summary.appliedCount}`}</span>
+              <span>{`Пропущено: ${importResult.summary.skippedCount}`}</span>
+              <span
+                className={
+                  importResult.summary.conflictCount > 0
+                    ? "font-medium text-warning-foreground"
+                    : undefined
+                }
+              >
+                {`Конфликты: ${importResult.summary.conflictCount}`}
+              </span>
+            </div>
+          </div>
+
+          {importResult.conflicts.length > 0 ? (
+            <ul
+              className="divide-y divide-border/50 rounded-md border border-border/60 bg-background/60"
+              data-slot="sap-sync-conflicts-list"
+            >
+              {importResult.conflicts.map((conflict) => (
+                <li
+                  className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 text-2xs"
+                  key={`${conflict.scope}:${conflict.id}:${conflict.field ?? ""}:${conflict.resolution}:${conflict.reason ?? ""}`}
+                >
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="rounded bg-muted px-1 py-0.5 font-medium text-foreground">
+                      {SCOPE_LABELS[conflict.scope] ?? conflict.scope}
+                    </span>
+                    <span className="font-mono text-foreground">{conflict.id}</span>
+                    {conflict.field ? (
+                      <span className="font-mono text-muted-foreground">
+                        {`.${conflict.field}`}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="flex items-center gap-1.5 text-muted-foreground">
+                    <span className="font-medium text-foreground">
+                      {RESOLUTION_LABELS[conflict.resolution]}
+                    </span>
+                    {conflict.reason ? (
+                      <span className="font-mono">{`(${conflict.reason})`}</span>
+                    ) : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+
+  if (flat) {
+    return (
+      <div data-slot="sap-sync-section">
+        <SapSettingsSection description={summaryText} title="Перенос снимка настроек">
+          <div className="px-3 py-4 sm:px-4">{body}</div>
+        </SapSettingsSection>
+      </div>
+    );
+  }
+
   return (
     <div data-slot="sap-sync-section">
       <SapFoldedSettingsSection
@@ -231,171 +411,7 @@ export function SapSyncSection({
         summary={summaryText}
         title="Перенос снимка настроек"
       >
-        <div className="space-y-3" data-slot="sap-sync-panel">
-          {syncError ? (
-            <SapAlert onDismiss={() => setSyncError("")} title="Ошибка синхронизации" tone="danger">
-              {syncError}
-            </SapAlert>
-          ) : null}
-
-          <div className="divide-y divide-border/50 rounded-lg border border-border/60 bg-background/60">
-            <SapSettingsRow
-              className="py-2.5"
-              control={
-                <SapSwitch
-                  aria-label="Включать профили ландшафта"
-                  checked={syncProfilesEnabled}
-                  disabled={isDisabled}
-                  onCheckedChange={setSyncProfilesEnabled}
-                />
-              }
-              description={`Профили DEV / TEST / PROD (${profiles.length})`}
-              title="Профили ландшафта"
-            />
-            <SapSettingsRow
-              className="py-2.5"
-              control={
-                <SapSwitch
-                  aria-label="Включать настройки проектов"
-                  checked={includeProjectSettings}
-                  disabled={isDisabled}
-                  onCheckedChange={setIncludeProjectSettings}
-                />
-              }
-              description="Привязки и правила репозиториев без служебных ключей."
-              title="Настройки проектов"
-            />
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-muted-foreground text-xs sm:px-4">
-              <span data-slot="sap-sync-secret-status">{credStatus.text}</span>
-              <LockIcon
-                aria-hidden
-                className={cn(
-                  "size-3.5 shrink-0",
-                  credStatus.protected ? "text-success-foreground" : "text-warning-foreground",
-                )}
-                data-slot="sap-sync-secret-lock"
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <SapTabs
-              ariaLabel="Стратегия разрешения конфликтов"
-              items={STRATEGY_ITEMS}
-              onValueChange={(id) => setStrategy(id as SapSyncMergeStrategy)}
-              selectionMode="toggle"
-              size="sm"
-              value={strategy}
-            />
-            <div className="flex flex-wrap items-center gap-1.5">
-              <SapButton
-                disabled={isDisabled}
-                onClick={handleExportSnapshot}
-                pending={busy === "export"}
-                pendingLabel="Экспорт…"
-                size="xs"
-                variant="outline"
-              >
-                <DownloadIcon aria-hidden className="size-3" />
-                Экспортировать
-              </SapButton>
-              <SapButton
-                disabled={isDisabled}
-                onClick={() => handleImport(true)}
-                pending={busy === "preview"}
-                pendingLabel="Проверяем…"
-                size="xs"
-                variant="outline"
-              >
-                <EyeIcon aria-hidden className="size-3" />
-                Предпросмотр
-              </SapButton>
-              <SapButton
-                disabled={isDisabled}
-                onClick={() => handleImport(false)}
-                pending={busy === "apply"}
-                pendingLabel="Применяем…"
-                size="xs"
-                variant="default"
-              >
-                <UploadIcon aria-hidden className="size-3" />
-                Применить
-              </SapButton>
-            </div>
-          </div>
-
-          <textarea
-            aria-label="JSON снимка синхронизации SAP"
-            className="h-28 w-full resize-y rounded-lg border border-border/60 bg-background px-2.5 py-2 font-mono text-2xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            disabled={isDisabled}
-            onChange={(event) => {
-              setSnapshotDraft(event.currentTarget.value);
-              setSyncError("");
-            }}
-            placeholder="Нажмите «Экспортировать» или вставьте JSON снимка с другой машины (без секретов)..."
-            value={snapshotDraft}
-          />
-
-          {importResult ? (
-            <div
-              className="space-y-2 rounded-lg border border-border/60 bg-muted/20 p-2.5 text-xs"
-              data-slot="sap-sync-import-summary"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-medium text-foreground">
-                  {importResult.dryRun ? "Предпросмотр (dry-run)" : "Результат импорта"}
-                </span>
-                <div className="flex flex-wrap items-center gap-2 font-mono text-2xs text-muted-foreground tabular-nums">
-                  <span>{`Применено: ${importResult.summary.appliedCount}`}</span>
-                  <span>{`Пропущено: ${importResult.summary.skippedCount}`}</span>
-                  <span
-                    className={
-                      importResult.summary.conflictCount > 0
-                        ? "font-medium text-warning-foreground"
-                        : undefined
-                    }
-                  >
-                    {`Конфликты: ${importResult.summary.conflictCount}`}
-                  </span>
-                </div>
-              </div>
-
-              {importResult.conflicts.length > 0 ? (
-                <ul
-                  className="divide-y divide-border/50 rounded-md border border-border/60 bg-background/60"
-                  data-slot="sap-sync-conflicts-list"
-                >
-                  {importResult.conflicts.map((conflict) => (
-                    <li
-                      className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 text-2xs"
-                      key={`${conflict.scope}:${conflict.id}:${conflict.field ?? ""}:${conflict.resolution}:${conflict.reason ?? ""}`}
-                    >
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded bg-muted px-1 py-0.5 font-medium text-foreground">
-                          {SCOPE_LABELS[conflict.scope] ?? conflict.scope}
-                        </span>
-                        <span className="font-mono text-foreground">{conflict.id}</span>
-                        {conflict.field ? (
-                          <span className="font-mono text-muted-foreground">
-                            {`.${conflict.field}`}
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className="flex items-center gap-1.5 text-muted-foreground">
-                        <span className="font-medium text-foreground">
-                          {RESOLUTION_LABELS[conflict.resolution]}
-                        </span>
-                        {conflict.reason ? (
-                          <span className="font-mono">{`(${conflict.reason})`}</span>
-                        ) : null}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
+        {body}
       </SapFoldedSettingsSection>
     </div>
   );

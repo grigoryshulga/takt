@@ -471,7 +471,7 @@ export function startSapNotificationsWithAdapter(
               children: "Настройки",
               onClick: () => {
                 toastManager.close(toastId);
-                void router.navigate({ to: "/settings/sap" });
+                void router.navigate({ to: "/settings/sap/reporting" });
               },
             },
             data: {

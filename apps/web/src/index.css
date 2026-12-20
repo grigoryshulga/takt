@@ -1570,9 +1570,9 @@ html[data-theme-id="takt-classic"] {
   --success-foreground: #1c5343;
   --info: #2b536e;
   --info-foreground: #2b536e;
-  --sap-env-dev: var(--app-theme-update);
-  --sap-env-dev-fg: var(--app-theme-update-foreground);
-  --sap-env-dev-surface: var(--app-theme-update-surface);
+  --sap-env-dev: var(--app-theme-update, #2b536e);
+  --sap-env-dev-fg: var(--app-theme-update-foreground, light-dark(#2b536e, #55bdb1));
+  --sap-env-dev-surface: light-dark(#dde6ec, #122624);
 
   @variant dark {
     --success: #238f83;

@@ -31,6 +31,8 @@ import {
   createSapStore,
 } from "../core/sapStore";
 import { SapSettingsPage, buildAtcProfileSyncPayload } from "./SapSettingsPage";
+import { ProfileListCard } from "./ProfileListCard";
+import { SapProfileDetailScreen } from "./SapLandscapeScreens";
 
 const noop = () => {};
 
@@ -582,8 +584,8 @@ describe("takt #47 landscape settings & workflow sections", () => {
         workflow={DEFAULT_SAP_WORKFLOW_SETTINGS}
       />,
     );
-    expect(html).toContain("Проверки публикации");
-    expect(html).toContain("ATC проверка");
+    expect(html).toContain("Проверки SAP PR");
+    expect(html).toContain("ATC после активации");
     expect(html).toContain("Z_ATC_CORE");
     expect(html).toContain("Архитектурные правила");
     expect(html).toContain("ABAP Unit");
@@ -724,7 +726,7 @@ describe("takt #47 landscape settings & workflow sections", () => {
     expect(offHtml).toContain('aria-label="Порог проверки ATC"');
     expect(offHtml).toContain("Выкл");
     expect(offHtml).not.toContain('aria-label="Реакция проверки ATC"');
-    expect(offHtml).not.toContain("Предупреждение");
+    expect(offHtml).toContain("Автозапуск выключен");
     expect(offHtml).toMatch(
       /aria-label="Вариант ATC"[^>]*disabled=""|disabled=""[^>]*aria-label="Вариант ATC"/u,
     );
@@ -858,5 +860,240 @@ describe("SAP settings diagnostics placement", () => {
     expect(html).toContain("Настройки недоступны");
     expect(html).toContain(">Диагностика<");
     expect(html).toContain("Скопировать диагностику");
+  });
+});
+
+describe("takt #115 settings sections S1-S5", () => {
+  const sampleProfile = {
+    id: "prof-erp",
+    label: "SAP ERP",
+    system: "ERP Core",
+    client: "100",
+    baseUrl: "https://sap-dev.internal.example:44300",
+    git: { projectId: "proj-erp", baseBranch: "main" },
+    verification: "verified" as const,
+    credentialMode: "stored" as const,
+    environments: {
+      DEV: {
+        env: "DEV" as const,
+        system: "ERP Core",
+        client: "100",
+        baseUrl: "https://sap-dev.internal.example:44300",
+        user: "ABAP_DEV",
+        enabled: true,
+        accessMode: "read-write" as const,
+        writable: true,
+        credentialMode: "stored" as const,
+        capabilities: defaultEnvCapabilities("DEV"),
+      },
+      TEST: {
+        env: "TEST" as const,
+        system: "ERP Test",
+        client: "200",
+        baseUrl: "https://sap-test.internal.example:44300",
+        user: "ABAP_TEST",
+        enabled: true,
+        accessMode: "read-only" as const,
+        writable: false,
+        credentialMode: "stored" as const,
+        capabilities: defaultEnvCapabilities("TEST"),
+      },
+      PRD: {
+        env: "PRD" as const,
+        system: "ERP Prd",
+        client: "300",
+        baseUrl: "https://sap-prd.internal.example:44300",
+        user: "ABAP_RO",
+        enabled: true,
+        accessMode: "restricted" as const,
+        writable: false,
+        credentialMode: "stored" as const,
+        capabilities: {
+          st22Dumps: true,
+          stmsStatus: false,
+          se16Read: true,
+          readSource: true,
+        },
+      },
+    },
+  };
+
+  const fullSnapshot: SapSettingsSnapshot = {
+    defaultGit: { projectId: "proj-erp", baseBranch: "main" },
+    keyringAvailable: true,
+    legacyCount: 0,
+    legacyError: null,
+    projects: [],
+    projectsTruncated: false,
+    profiles: [sampleProfile],
+    revision: 3,
+    timeoutSeconds: 45,
+    protection: { backend: "safeStorage", protected: true },
+  };
+
+  const envStates = [
+    {
+      environmentId: "dev-host",
+      label: "dev-host",
+      isLocal: true,
+      online: true,
+      kind: "local" as const,
+      snapshot: fullSnapshot,
+      workflow: DEFAULT_SAP_WORKFLOW_SETTINGS,
+      ui: DEFAULT_SAP_UI_PREFERENCES,
+      selectedProfileId: "prof-erp",
+    },
+  ];
+
+  it("renders flat S1 profile list without inline landscape checkboxes, mandants, or QAS", () => {
+    const html = renderToStaticMarkup(
+      <ProfileListCard
+        defaultGit={fullSnapshot.defaultGit}
+        disabled={false}
+        legacyCount={0}
+        legacyError={null}
+        onCreate={noop}
+        onDelete={noop}
+        onDuplicate={noop}
+        onEdit={noop}
+        onImport={noop}
+        onSetDefault={noop}
+        profiles={[sampleProfile]}
+      />,
+    );
+    const visibleText = html.replace(/<[^>]+>/g, " ");
+    expect(visibleText).toContain("SAP ERP");
+    expect(visibleText).toContain("По умолчанию");
+    expect(visibleText).toContain("DEV");
+    expect(visibleText).toContain("TEST");
+    expect(visibleText).toContain("PRD");
+    expect(visibleText).toContain("Подключено");
+    expect(visibleText).toContain("Настроить");
+    expect(visibleText).not.toContain("100");
+    expect(visibleText).not.toContain("200");
+    expect(visibleText).not.toContain("300");
+    expect(html).not.toContain("sap-prod-capabilities");
+    expect(html).not.toContain("QAS");
+    expect(html).not.toMatch(/border-l-[234]/u);
+  });
+
+  it("renders S1 empty list state without duplicate controls", () => {
+    const html = renderToStaticMarkup(
+      <SapSettingsPage
+        connection={{ environmentId: "dev-host", httpBaseUrl: "https://t3.example.invalid" }}
+        initialEnvironmentStates={[
+          {
+            ...envStates[0]!,
+            snapshot: { ...fullSnapshot, profiles: [] },
+          },
+        ]}
+        section="landscape"
+      />,
+    );
+    expect(html).toContain("Профили и ландшафт");
+    expect(html).toContain("Нет настроенных профилей SAP");
+    expect(html.match(/Добавить профиль/gu)?.length).toBe(1);
+  });
+
+  it("renders S1 profile detail subpage with DEV/TEST/PRD contours, masked secret, tool chips, and PRD switches", () => {
+    const client = createSapApiClient({
+      environmentId: "dev-host",
+      httpBaseUrl: "https://t3.example.invalid",
+    });
+    const html = renderToStaticMarkup(
+      <SapProfileDetailScreen
+        client={client}
+        credentialPolicy="allowed"
+        defaultGit={fullSnapshot.defaultGit}
+        disabled={false}
+        onBack={noop}
+        onDeleteContour={noop}
+        onDeleteProfile={noop}
+        onDuplicate={noop}
+        onEditParams={noop}
+        onError={noop}
+        onFeedback={noop}
+        onSetDefault={noop}
+        onSnapshot={noop}
+        onToggleProdCapability={noop}
+        profile={sampleProfile}
+        savingEnv={null}
+        snapshot={fullSnapshot}
+        storedAllowed
+      />,
+    );
+    expect(html).toContain("Профили и ландшафт");
+    expect(html).toContain("SAP ERP");
+    expect(html).toContain("Проверить подключение");
+    expect(html).toContain("••••••••••");
+    expect(html).toContain("Заменить");
+    expect(html).toContain("sap-contour-tools");
+    expect(html).toContain("sap-prod-capabilities");
+    expect(html).toContain("Разрешить чтение таблиц (SE16) в PRD");
+    expect(html).toContain("Разрешить просмотр дампов (ST22) в PRD");
+    expect(html).not.toContain("QAS");
+    expect(html).not.toMatch(/border-l-[234]/u);
+  });
+
+  it("renders S1 not-found state for unknown profileId", () => {
+    const html = renderToStaticMarkup(
+      <SapSettingsPage
+        connection={{ environmentId: "dev-host", httpBaseUrl: "https://t3.example.invalid" }}
+        initialEnvironmentStates={envStates}
+        profileId="missing-id"
+        section="landscape"
+      />,
+    );
+    expect(html).toContain("Профиль не найден");
+    expect(html).toContain("Профили и ландшафт");
+  });
+
+  it("renders S2 checks, S3 automation, S4 reporting, and flat S5 advanced screens cleanly", () => {
+    const checksHtml = renderToStaticMarkup(
+      <SapSettingsPage
+        connection={{ environmentId: "dev-host", httpBaseUrl: "https://t3.example.invalid" }}
+        initialEnvironmentStates={envStates}
+        section="checks"
+      />,
+    );
+    expect(checksHtml).toContain("Проверки SAP PR");
+    expect(checksHtml).toContain("ATC после активации");
+    expect(checksHtml).toContain("Архитектурные правила");
+    expect(checksHtml).toContain("ABAP Unit");
+    expect(checksHtml).not.toContain("sap-folded-settings-section");
+
+    const automationHtml = renderToStaticMarkup(
+      <SapSettingsPage
+        connection={{ environmentId: "dev-host", httpBaseUrl: "https://t3.example.invalid" }}
+        initialEnvironmentStates={envStates}
+        section="automation"
+      />,
+    );
+    expect(automationHtml).toContain("Автоматизация и агент");
+    expect(automationHtml).toContain("Инструкции для текстов SAP PR");
+    expect(automationHtml).not.toContain("ATC после активации");
+
+    const reportingHtml = renderToStaticMarkup(
+      <SapSettingsPage
+        connection={{ environmentId: "dev-host", httpBaseUrl: "https://t3.example.invalid" }}
+        initialEnvironmentStates={envStates}
+        section="reporting"
+      />,
+    );
+    expect(reportingHtml).toContain("Отчётность об ошибках");
+    expect(reportingHtml).toContain("Делиться ошибками");
+
+    const advancedHtml = renderToStaticMarkup(
+      <SapSettingsPage
+        connection={{ environmentId: "dev-host", httpBaseUrl: "https://t3.example.invalid" }}
+        initialEnvironmentStates={envStates}
+        section="advanced"
+      />,
+    );
+    expect(advancedHtml).toContain("Дополнительно");
+    expect(advancedHtml).toContain("Адаптер");
+    expect(advancedHtml).toContain("Перенос снимка настроек");
+    expect(advancedHtml).not.toContain("sap-folded-settings-section");
+    expect(advancedHtml).not.toContain("sap-profile-list");
   });
 });
