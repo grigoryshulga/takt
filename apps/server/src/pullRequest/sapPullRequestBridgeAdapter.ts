@@ -2,6 +2,7 @@ import {
   PR_SANDBOX_BLOCKS_CLOSE_MESSAGE,
   SapPrBridgeError,
   findBlockingSandboxAction,
+  readSandboxActions,
   type SapBackgroundJob as AdapterBackgroundJob,
   type SapPrBridge,
   type SapPrBridgeEvent,
@@ -341,24 +342,8 @@ function mapPullRequestRecord(pr: AdapterPr, fallbackRepository?: string): SapPu
   const mergeJob = mapMergeJob(pr.mergeJob ?? pr.lastMergeJob);
   const reconcileReport = mapReconcileReport(pr.reconcileReport ?? pr.lastReconcile);
   const reviewDecision = mapReviewDecision(pr.reviewDecision);
-  const rawSandboxActions = (pr as unknown as Record<string, unknown>).sandboxActions;
-  const sandboxActions = Array.isArray(rawSandboxActions)
-    ? rawSandboxActions
-        .filter(
-          (entry): entry is Record<string, unknown> =>
-            typeof entry === "object" && entry !== null && !Array.isArray(entry),
-        )
-        .map((entry) => ({
-          planId: String(entry.planId ?? entry.id ?? ""),
-          operation: String(entry.operation ?? "sandbox"),
-          state: String(entry.state ?? "unknown"),
-          ...(typeof entry.receipt === "object" &&
-          entry.receipt !== null &&
-          !Array.isArray(entry.receipt)
-            ? { receipt: entry.receipt as Readonly<Record<string, unknown>> }
-            : {}),
-        }))
-        .filter((entry) => entry.planId.length > 0)
+  const sandboxActions = Array.isArray((pr as unknown as Record<string, unknown>).sandboxActions)
+    ? readSandboxActions(pr as unknown as Parameters<typeof readSandboxActions>[0])
     : undefined;
 
   return {
@@ -932,8 +917,8 @@ export function createSapPullRequestBridgeAdapter(
     close: async (input) => {
       const ref = await buildPrRefParams(input);
       const caller = resolveCaller();
-      const existing = await deps.prBridge.getPr(ref, { caller }).catch(() => null);
-      const existingPr = existing?.pr ?? existing?.pullRequest ?? null;
+      const existing = await deps.prBridge.getPr(ref, { caller });
+      const existingPr = existing.pr ?? existing.pullRequest ?? null;
       if (findBlockingSandboxAction(existingPr) !== null) {
         throw new SapPrBridgeError("PR_SANDBOX_BLOCKS_CLOSE", PR_SANDBOX_BLOCKS_CLOSE_MESSAGE);
       }

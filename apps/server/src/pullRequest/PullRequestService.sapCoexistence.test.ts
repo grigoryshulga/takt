@@ -1107,5 +1107,54 @@ it.effect("blocks adapter.close with PR_SANDBOX_BLOCKS_CLOSE when sandbox action
       code: "PR_SANDBOX_BLOCKS_CLOSE",
     });
     expect(closeCalled).toBe(false);
+
+    let closeCalledOnGetError = false;
+    const failClosedAdapter = createSapPullRequestBridgeAdapter({
+      prBridge: {
+        listPrs: async () => ({ prs: [] }),
+        getPr: async () => {
+          throw new Error("Transient RPC timeout");
+        },
+        getActivity: async () => ({ entries: [] }),
+        getDiff: async () => ({ patch: "" }),
+        getDiffFileContents: async () => ({ path: "", beforeContent: "", afterContent: "" }),
+        listJobs: async () => ({ jobs: [] }),
+        recheck: async () => ({ jobId: "j-1" }),
+        updatePr: async () => {
+          throw new Error("unused");
+        },
+        comment: async () => {
+          throw new Error("unused");
+        },
+        submitReview: async () => {
+          throw new Error("unused");
+        },
+        replyThread: async () => {
+          throw new Error("unused");
+        },
+        resolveThread: async () => {
+          throw new Error("unused");
+        },
+        close: async () => {
+          closeCalledOnGetError = true;
+          throw new Error("unused");
+        },
+        merge: async () => ({ jobId: "j-m" }),
+        reconcile: async () => ({ jobId: "j-r" }),
+        resumeMerge: async () => ({ jobId: "j-rm" }),
+        acceptSapState: async () => {
+          throw new Error("unused");
+        },
+        subscribePrEvents: () => () => {},
+      },
+    });
+    await expect(
+      failClosedAdapter.close({
+        cwd: "/tmp/ws-sb",
+        repository: "sap-pr/dev_erp",
+        number: 5,
+      }),
+    ).rejects.toThrow("Transient RPC timeout");
+    expect(closeCalledOnGetError).toBe(false);
   }),
 );

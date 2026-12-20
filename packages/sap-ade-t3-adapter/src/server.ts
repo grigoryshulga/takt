@@ -3515,18 +3515,19 @@ const dispatchMcp = async (
           "Pass either transport or createTransport, not both.",
         );
       }
-      if (
-        args.createNew === true &&
-        (typeof args.prNumber === "number" || typeof args.prId === "string")
-      ) {
+      const hasExistingPr = typeof args.prNumber === "number" || typeof args.prId === "string";
+      const hasParentStack =
+        (args.dependsOn !== undefined && args.dependsOn !== null) ||
+        (args.dependsOnNumber !== undefined && args.dependsOnNumber !== null);
+      if (hasExistingPr && (args.createNew === true || hasParentStack)) {
         return jsonRpcError(
           message.id,
           -32602,
-          "Pass either prNumber or createNew: true, not both.",
+          "Pass either prNumber or createNew/dependsOn, not both.",
         );
       }
-      if (Array.isArray(args.steps) && args.steps.length > 25) {
-        return jsonRpcError(message.id, -32602, "sap_pr_commit accepts at most 25 steps.");
+      if (Array.isArray(args.steps) && (args.steps.length < 1 || args.steps.length > 25)) {
+        return jsonRpcError(message.id, -32602, "sap_pr_commit accepts between 1 and 25 steps.");
       }
       const { binding, workspaceId, caller } = await readSapPrBinding(
         runtime,

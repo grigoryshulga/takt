@@ -45,7 +45,9 @@ const asNonEmptyString = (value: unknown): string | null =>
 const asNumber = (value: unknown): number | null =>
   typeof value === "number" && Number.isFinite(value) ? value : null;
 
-const readSandboxActions = (pr: SapPullRequest | null): readonly SapPrSandboxActionSummary[] => {
+export const readSandboxActions = (
+  pr: SapPullRequest | null,
+): readonly SapPrSandboxActionSummary[] => {
   if (pr === null || !isRecord(pr)) return [];
   const raw = (pr as unknown as Record<string, unknown>).sandboxActions;
   if (!Array.isArray(raw)) return [];
@@ -154,7 +156,9 @@ const hasRecordedWritesOf = (
   if (mergeJob !== undefined && typeof mergeJob.completedSteps === "number") {
     return mergeJob.completedSteps > 0;
   }
-  return pr.state === "needs_attention" ? null : null;
+  if (pr.state === "merged") return true;
+  if (pr.state === "open" || pr.state === "closed") return false;
+  return null;
 };
 
 const normalizeGeneralComments = (pr: SapPullRequest | null) => {

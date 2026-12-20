@@ -1801,6 +1801,21 @@ describe("SAP ADE RPC envelopes & projectSettings", () => {
     ).toMatchObject({ error: { code: -32602 } });
 
     expect(
+      await postMcp(30, "sap_pr_commit", {
+        commitTitle: "Bad stacked target",
+        prNumber: 1,
+        dependsOn: 2,
+      }),
+    ).toMatchObject({ error: { code: -32602 } });
+
+    expect(
+      await postMcp(31, "sap_pr_commit", {
+        commitTitle: "Empty steps",
+        steps: [],
+      }),
+    ).toMatchObject({ error: { code: -32602 } });
+
+    expect(
       await postMcp(4, "sap_pr_commit", {
         commitTitle: "Too many steps",
         steps: Array.from({ length: 26 }, (_, index) => ({ name: `sap_step_${index}` })),
