@@ -157,6 +157,7 @@ export function SapPrListFilters({
           <Popover.Popup className={cn(POPUP_CLASS, "min-w-44")} data-slot="sap-pr-state-menu">
             {STATE_OPTIONS.map((state) => (
               <button
+                aria-pressed={filters.state === state}
                 className={MENU_ITEM_CLASS}
                 key={state}
                 onClick={() => {
@@ -193,6 +194,7 @@ export function SapPrListFilters({
             <div className={MENU_SECTION_LABEL_CLASS}>Сортировка</div>
             {SORT_OPTIONS.map((sort) => (
               <button
+                aria-pressed={filters.sort === sort}
                 className={MENU_ITEM_CLASS}
                 key={sort}
                 onClick={() => {

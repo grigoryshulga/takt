@@ -5,7 +5,11 @@ import { cn } from "../core/ui/cn";
 import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { useAsyncAction } from "../core/ui/useAsyncAction";
-import { formatSapPrListTimestamp, classifySapPrGeneralComments } from "./sapPrListFilterModel";
+import {
+  classifySapPrGeneralComments,
+  formatSapPrListTimestamp,
+  type SapPrClassifiedComment,
+} from "./sapPrListFilterModel";
 
 export interface SapPrActivityCommentsProps {
   readonly comments: readonly SapPrComment[];
@@ -51,6 +55,57 @@ export function SapPrActivityComments({
 
   const classified = classifySapPrGeneralComments(comments);
 
+  const renderReplyNode = (node: SapPrClassifiedComment, parentId: string, depth: number) => (
+    <div
+      className={cn(
+        "flex min-w-0 flex-col gap-1 rounded-sm border border-border/60 bg-muted/40 px-2.5 py-2",
+        depth > 1 && "ml-3",
+      )}
+      data-answer-state={node.answerState}
+      data-comment-id={node.comment.id}
+      data-reply-to={parentId}
+      data-slot="sap-pr-comment-reply"
+      key={node.comment.id}
+    >
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate font-medium text-2xs text-foreground">
+            {commentAuthorLabel(node.comment)}
+          </span>
+          {node.answerState === "unanswered" ? (
+            <SapBadge data-slot="sap-pr-unanswered-badge" size="sm" variant="warning">
+              Без ответа
+            </SapBadge>
+          ) : null}
+        </div>
+        <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
+          {formatSapPrListTimestamp(node.comment.createdAt)}
+        </span>
+      </div>
+      <p className="whitespace-pre-wrap text-xs text-foreground leading-relaxed">
+        {node.comment.body}
+      </p>
+      {onSubmitComment ? (
+        <div className="pt-0.5">
+          <button
+            className="inline-flex cursor-pointer items-center gap-1 text-2xs font-medium text-warning-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+            data-slot="sap-pr-comment-reply-btn"
+            onClick={() => setReplyTarget(node.comment)}
+            type="button"
+          >
+            <CornerDownLeftIcon aria-hidden className="size-3" />
+            <span>Ответить</span>
+          </button>
+        </div>
+      ) : null}
+      {node.directReplies.length > 0 ? (
+        <div className="flex flex-col gap-1.5 pt-1">
+          {node.directReplies.map((child) => renderReplyNode(child, node.comment.id, depth + 1))}
+        </div>
+      ) : null}
+    </div>
+  );
+
   return (
     <section
       aria-label="Комментарии PR"
@@ -94,26 +149,7 @@ export function SapPrActivityComments({
 
             {item.directReplies.length > 0 ? (
               <div className="flex flex-col gap-1.5 pl-3">
-                {item.directReplies.map((reply) => (
-                  <div
-                    className="flex min-w-0 flex-col gap-1 rounded-sm border border-border/60 bg-muted/40 px-2.5 py-2"
-                    data-reply-to={item.comment.id}
-                    data-slot="sap-pr-comment-reply"
-                    key={reply.id}
-                  >
-                    <div className="flex min-w-0 items-center justify-between gap-2">
-                      <span className="truncate font-medium text-2xs text-foreground">
-                        {commentAuthorLabel(reply)}
-                      </span>
-                      <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
-                        {formatSapPrListTimestamp(reply.createdAt)}
-                      </span>
-                    </div>
-                    <p className="whitespace-pre-wrap text-xs text-foreground leading-relaxed">
-                      {reply.body}
-                    </p>
-                  </div>
-                ))}
+                {item.directReplies.map((reply) => renderReplyNode(reply, item.comment.id, 1))}
               </div>
             ) : null}
 
@@ -183,7 +219,7 @@ export function SapPrActivityComments({
           </div>
           {classified.unknownCount > 0 ? (
             <p className="text-2xs text-muted-foreground" data-slot="sap-pr-legacy-comment-note">
-              Старый комментарий (unknown) не получает бейдж «Без ответа»
+              Архивный комментарий без связи не получает бейдж «Без ответа»
             </p>
           ) : null}
         </div>
@@ -192,7 +228,7 @@ export function SapPrActivityComments({
           className="px-3 py-2 text-2xs text-muted-foreground"
           data-slot="sap-pr-legacy-comment-note"
         >
-          Старый комментарий (unknown) не получает бейдж «Без ответа»
+          Архивный комментарий без связи не получает бейдж «Без ответа»
         </div>
       ) : null}
     </section>

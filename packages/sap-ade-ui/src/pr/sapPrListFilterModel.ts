@@ -66,7 +66,7 @@ export interface SapPrClassifiedComment {
   readonly replyToCommentId: string | null | undefined;
   readonly hasExplicitParentKey: boolean;
   readonly answerState: SapPrCommentAnswerState;
-  readonly directReplies: readonly SapPrComment[];
+  readonly directReplies: readonly SapPrClassifiedComment[];
 }
 
 export const SAP_PR_STATE_FILTER_LABELS: Readonly<Record<SapPrListStateFilter, string>> = {
@@ -412,6 +412,7 @@ export function formatSapPrStateLabel(
  */
 export function classifySapPrGeneralComments(comments: readonly SapPrComment[]): {
   readonly items: readonly SapPrClassifiedComment[];
+  readonly all: readonly SapPrClassifiedComment[];
   readonly answeredCount: number;
   readonly unansweredCount: number;
   readonly unknownCount: number;
@@ -434,9 +435,11 @@ export function classifySapPrGeneralComments(comments: readonly SapPrComment[]):
   let answeredCount = 0;
   let unansweredCount = 0;
   let unknownCount = 0;
-  const items: SapPrClassifiedComment[] = [];
+  const all: SapPrClassifiedComment[] = [];
+  const visited = new Set<string>();
 
-  for (const comment of general) {
+  const buildNode = (comment: SapPrComment): SapPrClassifiedComment => {
+    visited.add(comment.id);
     const hasExplicitParentKey = Object.hasOwn(comment, "replyToCommentId");
     const rawParent = comment.replyToCommentId;
     const replyToCommentId =
@@ -446,12 +449,11 @@ export function classifySapPrGeneralComments(comments: readonly SapPrComment[]):
           ? null
           : undefined;
 
-    if (replyToCommentId && knownIds.has(replyToCommentId)) {
-      // Rendered nested under its explicit parent; still tracked for counts if someone checks.
-      continue;
-    }
+    const rawChildren = (repliesByParent.get(comment.id) ?? []).filter(
+      (child) => !visited.has(child.id),
+    );
+    const directReplies = rawChildren.map((child) => buildNode(child));
 
-    const directReplies = repliesByParent.get(comment.id) ?? [];
     let answerState: SapPrCommentAnswerState;
     if (directReplies.length > 0) {
       answerState = "answered";
@@ -464,14 +466,34 @@ export function classifySapPrGeneralComments(comments: readonly SapPrComment[]):
       unansweredCount += 1;
     }
 
-    items.push({
+    const node: SapPrClassifiedComment = {
       comment,
       replyToCommentId,
       hasExplicitParentKey,
       answerState,
       directReplies,
-    });
+    };
+    all.push(node);
+    return node;
+  };
+
+  const items: SapPrClassifiedComment[] = [];
+  for (const comment of general) {
+    const parentId =
+      typeof comment.replyToCommentId === "string" && comment.replyToCommentId.trim().length > 0
+        ? comment.replyToCommentId.trim()
+        : null;
+    if (parentId && parentId !== comment.id && knownIds.has(parentId)) continue;
+    if (visited.has(comment.id)) continue;
+    items.push(buildNode(comment));
   }
 
-  return { items, answeredCount, unansweredCount, unknownCount };
+  // Include any cyclic comments that were skipped as roots so nothing is silently dropped.
+  for (const comment of general) {
+    if (!visited.has(comment.id)) {
+      items.push(buildNode(comment));
+    }
+  }
+
+  return { items, all, answeredCount, unansweredCount, unknownCount };
 }

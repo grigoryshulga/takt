@@ -163,7 +163,7 @@ function PrRowGlyph({ item }: { readonly item: SapPrListItemView }) {
 export function SapPrListPanel({
   items,
   loading = false,
-  loadingLabel = "Выполняется проверка АТС",
+  loadingLabel = "Выполняется проверка ATC",
   loadingPct,
   error = null,
   refreshing = false,
@@ -263,7 +263,7 @@ export function SapPrListPanel({
                 />
               </div>
             </div>
-            {showSkeleton || loading ? <SapPrListSkeleton count={4} /> : null}
+            {showSkeleton ? <SapPrListSkeleton count={4} /> : null}
           </div>
         ) : error && items.length === 0 ? (
           <div className="p-3" data-slot="sap-pr-list-error">
@@ -382,6 +382,17 @@ export function SapPrListPanel({
                               <SapBadge size="sm" variant="success">
                                 {stateLabel}
                               </SapBadge>
+                            ) : item.state === "closed" ? (
+                              <SapBadge size="sm" variant="secondary">
+                                {stateLabel}
+                              </SapBadge>
+                            ) : item.state === "merging" || item.state === "reconciling" ? (
+                              <>
+                                <SapTargetBadge hideDot profile={makeEnvProfile(env)} />
+                                <SapBadge size="sm" variant="info">
+                                  {stateLabel}
+                                </SapBadge>
+                              </>
                             ) : (
                               <SapTargetBadge hideDot profile={makeEnvProfile(env)} />
                             )}

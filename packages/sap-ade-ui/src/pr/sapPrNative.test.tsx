@@ -192,28 +192,35 @@ describe("sapPrListFilterModel (§3.6 & Decision #7)", () => {
     expect(options.objects).toEqual(["ZCL_DISCOUNT_CALC"]);
   });
 
-  it("classifies general comments strictly by explicit replyToCommentId (Decision #7)", () => {
+  it("classifies multi-level general comments (A <- C <- D) strictly by explicit replyToCommentId (Decision #7 / C1)", () => {
     const comments: readonly SapPrComment[] = [
       {
-        id: "c-unanswered",
+        id: "c-a",
         kind: "issue-comment",
-        body: "Нужно ли округлять сумму скидки?",
+        body: "Root A: добавили проверку отрицательной ставки?",
         createdAt: "2026-12-20T12:35:00.000Z",
         replyToCommentId: null,
       },
       {
-        id: "c-parent",
+        id: "c-b",
         kind: "issue-comment",
-        body: "Добавили проверку отрицательной ставки?",
-        createdAt: "2026-12-20T12:35:00.000Z",
+        body: "Root B: нужно ли округлять сумму скидки?",
+        createdAt: "2026-12-20T12:36:00.000Z",
         replyToCommentId: null,
       },
       {
-        id: "c-reply",
+        id: "c-c",
         kind: "issue-comment",
-        body: "Да, добавлена проверка iv_rate < 0.",
+        body: "Reply C to A: да, добавлена проверка iv_rate < 0.",
         createdAt: "2026-12-20T12:38:00.000Z",
-        replyToCommentId: "c-parent",
+        replyToCommentId: "c-a",
+      },
+      {
+        id: "c-d",
+        kind: "issue-comment",
+        body: "Reply D to C: проверь ещё нулевую ставку.",
+        createdAt: "2026-12-20T12:39:00.000Z",
+        replyToCommentId: "c-c",
       },
       {
         id: "c-legacy",
@@ -224,14 +231,17 @@ describe("sapPrListFilterModel (§3.6 & Decision #7)", () => {
       },
     ];
     const classified = classifySapPrGeneralComments(comments);
-    expect(classified.answeredCount).toBe(1);
-    expect(classified.unansweredCount).toBe(1);
+    expect(classified.answeredCount).toBe(2);
+    expect(classified.unansweredCount).toBe(2);
     expect(classified.unknownCount).toBe(1);
-    expect(classified.items.map((item) => [item.comment.id, item.answerState])).toEqual([
-      ["c-unanswered", "unanswered"],
-      ["c-parent", "answered"],
+    expect(classified.all.map((item) => [item.comment.id, item.answerState])).toEqual([
+      ["c-d", "unanswered"],
+      ["c-c", "answered"],
+      ["c-a", "answered"],
+      ["c-b", "unanswered"],
       ["c-legacy", "unknown"],
     ]);
+    expect(classified.items[0]?.directReplies[0]?.directReplies[0]?.comment.id).toBe("c-d");
   });
 });
 
@@ -311,9 +321,9 @@ describe("Native SAP PR UI components (Figma 72a/72b/73/74)", () => {
 
   it("renders loading, empty, and error states cleanly", () => {
     const loadingHtml = renderToStaticMarkup(
-      <SapPrListPanel items={[]} loading loadingLabel="Выполняется проверка АТС" loadingPct={64} />,
+      <SapPrListPanel items={[]} loading loadingLabel="Выполняется проверка ATC" loadingPct={64} />,
     );
-    expect(loadingHtml).toContain("Выполняется проверка АТС");
+    expect(loadingHtml).toContain("Выполняется проверка ATC");
     expect(loadingHtml).toContain("64%");
     expect(loadingHtml).toContain('role="progressbar"');
 
@@ -386,7 +396,7 @@ describe("Native SAP PR UI components (Figma 72a/72b/73/74)", () => {
     );
   });
 
-  it("renders SapPrActivityComments without 'Без ответа' on legacy unknown comments", () => {
+  it("renders SapPrActivityComments with multi-level replies and no 'Без ответа' on legacy comments", () => {
     const html = renderToStaticMarkup(
       <SapPrActivityComments
         comments={[
@@ -397,6 +407,22 @@ describe("Native SAP PR UI components (Figma 72a/72b/73/74)", () => {
             body: "Проверьте округление.",
             createdAt: "2026-12-20T12:35:00.000Z",
             replyToCommentId: null,
+          },
+          {
+            id: "c",
+            kind: "issue-comment",
+            author: { kind: "agent", name: "Агент" },
+            body: "Округление добавлено.",
+            createdAt: "2026-12-20T12:37:00.000Z",
+            replyToCommentId: "a",
+          },
+          {
+            id: "d",
+            kind: "issue-comment",
+            author: { kind: "user", name: "Анна К." },
+            body: "Проверь ещё нулевую ставку.",
+            createdAt: "2026-12-20T12:39:00.000Z",
+            replyToCommentId: "c",
           },
           {
             id: "legacy",
@@ -411,8 +437,9 @@ describe("Native SAP PR UI components (Figma 72a/72b/73/74)", () => {
     );
     expect(html).toContain('data-unanswered-count="1"');
     expect(html).toContain('data-unknown-count="1"');
-    expect(html).toContain("Без ответа");
-    expect(html).toContain("Старый комментарий (unknown) не получает бейдж «Без ответа»");
+    expect(html).toContain('data-comment-id="d"');
+    expect(html).toContain("Проверь ещё нулевую ставку.");
+    expect(html).toContain("Архивный комментарий без связи не получает бейдж «Без ответа»");
     const legacyStart = html.indexOf('data-comment-id="legacy"');
     const legacyBlock = html.slice(legacyStart, html.indexOf("</article>", legacyStart));
     expect(legacyBlock).not.toContain("Без ответа");
