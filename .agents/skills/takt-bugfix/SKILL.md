@@ -21,3 +21,5 @@ Follow a strict test-first, minimal-diff path so defects stay fixed without addi
    - If the fix changes rendered UI, also complete the visual and narrow-width checks in [`takt-ui-feature`](../takt-ui-feature/SKILL.md).
 
    _Done when:_ the reproduction test, `node scripts/sap-ade/verify.mjs --changed` (plus `--ui` when UI changed), and any extra targeted checks pass after the final edit.
+
+5. **Complete MR handoff:** Follow [`takt-mr-ready`](../takt-mr-ready/SKILL.md) for the autonomous loop to clean `APPROVED` (never auto-merge), safe `origin/main` rebasing (`--force-with-lease`), stalled-command diagnosis, and keeping `/code-review` fixes strictly inside the bug's spec (no drive-by refactors).
