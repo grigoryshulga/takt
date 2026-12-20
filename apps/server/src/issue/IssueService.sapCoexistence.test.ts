@@ -819,4 +819,740 @@ describe("IssueService SAP CTS + Jira + GitLab coexistence", () => {
         ]);
       }),
   );
+
+  it.effect(
+    "resolves and links a self-hosted GitLab issue when upstream is GitHub, origin is SSH on a different host, and sap-transport is active",
+    () =>
+      Effect.gen(function* () {
+        const sapProjectId = "p_sap_fork" as ProjectId;
+        const threadId = ThreadId.make("thread-sap-gitlab-fork-1");
+        const linkedInputs = yield* Ref.make<
+          ReadonlyArray<ThreadIssueService.LinkThreadIssueInput>
+        >([]);
+
+        registerSapBridge({ projectScopes: { p_sap_fork: ["dev_100"] } });
+        const sapTracker = yield* SapTransportDriver.make;
+        const forkProject: OrchestrationProjectShell = {
+          id: sapProjectId,
+          title: "SAP Fork",
+          workspaceRoot: "/w/p_sap_fork",
+          repositoryIdentity: {
+            canonicalKey: "github.com/upstream-org/upstream-repo",
+            locator: {
+              source: "git-remote",
+              remoteName: "upstream",
+              remoteUrl: "https://github.com/upstream-org/upstream-repo.git",
+            },
+            provider: SourceControlProviderKind.make("github"),
+            displayName: "upstream-org/upstream-repo",
+            origin: {
+              canonicalKey: "gl.example.test/team/app",
+              remoteUrl: "ssh://git@gl.example.test:1251/team/app.git",
+              displayName: "team/app",
+            },
+          },
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-07-01T00:00:00Z",
+          updatedAt: "2026-07-01T00:00:00Z",
+        };
+        const projects = [forkProject];
+        const byId = new Map(projects.map((p) => [p.id, p]));
+        const issueLayer = makeIssueLayer({
+          projects,
+          trackers: [
+            fakeGitLabTracker({
+              getIssue: (input) =>
+                Effect.succeed(
+                  fakeDetail({
+                    key: input.key,
+                    displayKey: `#${input.key}`,
+                    url: `https://${input.host}/${input.scope}/-/issues/${input.key}`,
+                    title: `GitLab issue #${input.key}`,
+                  }),
+                ),
+            }),
+            sapTracker,
+          ],
+          bindings: {
+            p_sap_fork: { tracker: SAP_TRANSPORT_TRACKER_KIND, scope: "dev_100" },
+          },
+        });
+
+        const threadShell = {
+          ...v2PullRequestThread({
+            id: threadId,
+            projectId: sapProjectId,
+            title: "SAP fork thread",
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            pullRequests: [],
+            createdAt: "2026-08-01T00:00:00.000Z",
+            updatedAt: "2026-08-20T00:00:00.000Z",
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            latestUserMessageAt: "2026-08-20T00:00:00.000Z",
+          }),
+          issues: [],
+        };
+
+        const layerDependencies = Layer.mergeAll(
+          Layer.mock(ProjectService.ProjectService)({
+            listShells: () => Effect.succeed(projects),
+            getShell: (id) => Effect.succeed(Option.fromNullishOr(byId.get(id))),
+          }),
+          issueLayer,
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            getThreadShell: (id) => Effect.succeed(id === threadId ? threadShell : null),
+          }),
+          Layer.mock(ThreadIssueService.ThreadIssueService)({
+            link: (input) =>
+              Ref.update(linkedInputs, (items) => [...items, input]).pipe(
+                Effect.as({ alreadyLinked: false }),
+              ),
+          }),
+          McpToolAccessTestkit.liveThreadsLayer,
+        );
+
+        const scope: McpInvocationContext.McpInvocationScope = {
+          environmentId: EnvironmentId.make("env-1"),
+          requestNamespace: "provider-session-gl-fork",
+          thread: {
+            threadId,
+            providerSessionId: "provider-session-gl-fork",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+          client: undefined,
+          capabilities: new Set(["issues"]),
+          issuedAt: 1,
+        };
+
+        const service = yield* IssueService.IssueService.pipe(Effect.provide(layerDependencies));
+        const resolved = yield* service.resolveUrl(
+          "https://gl.example.test/team/app/-/issues/118",
+          sapProjectId,
+        );
+        expect(resolved).toMatchObject({
+          projectId: sapProjectId,
+          tracker: GITLAB,
+          host: "gl.example.test",
+          scope: "team/app",
+          key: "118",
+          writable: true,
+        });
+
+        const detail = yield* service.detail({
+          projectId: sapProjectId,
+          tracker: GITLAB,
+          host: "gl.example.test",
+          scope: "team/app",
+          key: "118",
+        });
+        expect(detail).toMatchObject({
+          projectId: sapProjectId,
+          tracker: GITLAB,
+          host: "gl.example.test",
+          scope: "team/app",
+          key: "118",
+          title: "GitLab issue #118",
+          writable: true,
+        });
+
+        const toolkit = yield* IssuesToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(IssuesHandlers.layer).pipe(
+              Layer.provide(layerDependencies),
+            ),
+          ),
+        );
+        const call = <Name extends keyof typeof IssuesToolkit.tools>(
+          name: Name,
+          params: Parameters<typeof toolkit.handle<Name>>[1],
+        ) =>
+          toolkit.handle(name, params).pipe(
+            Stream.unwrap,
+            Stream.runCollect,
+            Effect.map(
+              (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof IssuesToolkit.tools)[Name]>,
+            ),
+            Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+            Effect.provide(layerDependencies),
+          );
+
+        const linkedGitLab = yield* call("link_issue", {
+          url: "https://gl.example.test/team/app/-/issues/118",
+        });
+        expect(linkedGitLab).toMatchObject({
+          projectId: sapProjectId,
+          tracker: GITLAB,
+          host: "gl.example.test",
+          scope: "team/app",
+          key: "118",
+        });
+
+        const linkedCts = yield* call("link_issue", {
+          url: "sap://transport/DEVK900123",
+        });
+        expect(linkedCts).toMatchObject({
+          projectId: sapProjectId,
+          tracker: SAP_TRANSPORT_TRACKER_KIND,
+          scope: "dev_100",
+          key: "DEVK900123",
+        });
+
+        const recorded = yield* Ref.get(linkedInputs);
+        expect(
+          recorded.map((item) => [item.ref.projectId, item.ref.tracker, item.ref.key]),
+        ).toEqual([
+          [sapProjectId, GITLAB, "118"],
+          [sapProjectId, SAP_TRANSPORT_TRACKER_KIND, "DEVK900123"],
+        ]);
+      }),
+  );
+
+  it.effect(
+    "resolves a self-hosted GitLab issue when origin is the primary remote without a recognized provider",
+    () =>
+      Effect.gen(function* () {
+        const sapProjectId = "p_sap_gl" as ProjectId;
+        registerSapBridge({ projectScopes: { p_sap_gl: ["dev_100"] } });
+        const sapTracker = yield* SapTransportDriver.make;
+        const unrecognizedProject: OrchestrationProjectShell = {
+          id: sapProjectId,
+          title: "SAP Self-Hosted GL",
+          workspaceRoot: "/w/p_sap_gl",
+          repositoryIdentity: {
+            canonicalKey: "gl.example.test/team/app",
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: "ssh://git@gl.example.test:1251/team/app.git",
+            },
+            displayName: "team/app",
+          },
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-07-01T00:00:00Z",
+          updatedAt: "2026-07-01T00:00:00Z",
+        };
+        const service = yield* IssueService.IssueService.pipe(
+          Effect.provide(
+            makeIssueLayer({
+              projects: [unrecognizedProject],
+              trackers: [fakeGitLabTracker(), sapTracker],
+              bindings: {
+                p_sap_gl: { tracker: SAP_TRANSPORT_TRACKER_KIND, scope: "dev_100" },
+              },
+            }),
+          ),
+        );
+
+        const resolved = yield* service.resolveUrl(
+          "https://gl.example.test/team/app/-/issues/42",
+          sapProjectId,
+        );
+        expect(resolved).toMatchObject({
+          projectId: sapProjectId,
+          tracker: GITLAB,
+          host: "gl.example.test",
+          scope: "team/app",
+          key: "42",
+          writable: true,
+        });
+
+        const metadata = yield* service.linkMetadata({
+          projectId: sapProjectId,
+          tracker: GITLAB,
+          host: "gl.example.test",
+          scope: "team/app",
+          key: "42",
+        });
+        expect(metadata).toMatchObject({ displayKey: "#42" });
+
+        const wrongHost = yield* service
+          .resolveUrl("https://other.example.test/team/app/-/issues/42", sapProjectId)
+          .pipe(Effect.result);
+        expect(wrongHost).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: "IssueOperationError",
+            operation: "resolveUrl",
+            detail:
+              "No project in T3 Code is on other.example.test. Add any other.example.test project to read its issues.",
+          },
+        });
+      }),
+  );
+
+  it.effect(
+    "matches explicit HTTP ports on origin and reports a clear error when the GitLab tracker is unavailable",
+    () =>
+      Effect.gen(function* () {
+        const portedProject: OrchestrationProjectShell = {
+          id: "p_ported" as ProjectId,
+          title: "Ported GL",
+          workspaceRoot: "/w/p_ported",
+          repositoryIdentity: {
+            canonicalKey: "github.com/upstream-org/upstream-repo",
+            locator: {
+              source: "git-remote",
+              remoteName: "upstream",
+              remoteUrl: "https://github.com/upstream-org/upstream-repo.git",
+            },
+            provider: SourceControlProviderKind.make("github"),
+            displayName: "upstream-org/upstream-repo",
+            origin: {
+              canonicalKey: "gl.example.test/team/app",
+              remoteUrl: "https://gl.example.test:8443/team/app.git",
+              displayName: "team/app",
+            },
+          },
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-07-01T00:00:00Z",
+          updatedAt: "2026-07-01T00:00:00Z",
+        };
+        const service = yield* IssueService.IssueService.pipe(
+          Effect.provide(
+            makeIssueLayer({
+              projects: [portedProject],
+              trackers: [fakeGitLabTracker()],
+            }),
+          ),
+        );
+
+        expect(
+          yield* service.resolveUrl(
+            "https://gl.example.test:8443/team/app/-/issues/9",
+            "p_ported" as ProjectId,
+          ),
+        ).toMatchObject({
+          projectId: "p_ported",
+          tracker: GITLAB,
+          host: "gl.example.test:8443",
+          scope: "team/app",
+          key: "9",
+          writable: true,
+        });
+
+        const wrongPort = yield* service
+          .resolveUrl("https://gl.example.test/team/app/-/issues/9", "p_ported" as ProjectId)
+          .pipe(Effect.result);
+        expect(wrongPort).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "IssueOperationError", operation: "resolveUrl" },
+        });
+
+        const withoutGitLab = yield* IssueService.IssueService.pipe(
+          Effect.provide(
+            makeIssueLayer({
+              projects: [portedProject],
+              trackers: [],
+            }),
+          ),
+        );
+        const missingTracker = yield* withoutGitLab
+          .resolveUrl("https://gl.example.test:8443/team/app/-/issues/9", "p_ported" as ProjectId)
+          .pipe(Effect.result);
+        expect(missingTracker).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: "IssueOperationError",
+            operation: "resolveUrl",
+            detail: expect.stringContaining("GitLab"),
+          },
+        });
+      }),
+  );
+
+  it.effect(
+    "prefers the current cross-host fork over another GitLab project on the same host for cross-repo link_issue, supports comments/writes, and surfaces unauthenticated errors",
+    () =>
+      Effect.gen(function* () {
+        const sapProjectId = "p_sap_fork_multi" as ProjectId;
+        const otherGitLabProjectId = "p_other_gl" as ProjectId;
+        const threadId = ThreadId.make("thread-sap-gitlab-cross-repo");
+        const linkedInputs = yield* Ref.make<
+          ReadonlyArray<ThreadIssueService.LinkThreadIssueInput>
+        >([]);
+        const commentedKeys = yield* Ref.make<ReadonlyArray<string>>([]);
+
+        registerSapBridge({ projectScopes: { p_sap_fork_multi: ["dev_100"] } });
+        const sapTracker = yield* SapTransportDriver.make;
+        const otherGitLabProject: OrchestrationProjectShell = {
+          id: otherGitLabProjectId,
+          title: "Other GL",
+          workspaceRoot: "/w/p_other_gl",
+          repositoryIdentity: {
+            canonicalKey: "gl.example.test/other/repo",
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: "https://gl.example.test/other/repo.git",
+            },
+            provider: SourceControlProviderKind.make("gitlab"),
+            displayName: "other/repo",
+          },
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-07-01T00:00:00Z",
+          updatedAt: "2026-07-01T00:00:00Z",
+        };
+        const forkProject: OrchestrationProjectShell = {
+          id: sapProjectId,
+          title: "SAP Fork",
+          workspaceRoot: "/w/p_sap_fork_multi",
+          repositoryIdentity: {
+            canonicalKey: "github.com/upstream-org/upstream-repo",
+            locator: {
+              source: "git-remote",
+              remoteName: "upstream",
+              remoteUrl: "https://github.com/upstream-org/upstream-repo.git",
+            },
+            provider: SourceControlProviderKind.make("github"),
+            displayName: "upstream-org/upstream-repo",
+            origin: {
+              canonicalKey: "gl.example.test/team/app",
+              remoteUrl: "ssh://git@gl.example.test:1251/team/app.git",
+              displayName: "team/app",
+            },
+          },
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-07-01T00:00:00Z",
+          updatedAt: "2026-07-01T00:00:00Z",
+        };
+        const projects = [otherGitLabProject, forkProject];
+        const byId = new Map(projects.map((p) => [p.id, p]));
+        const issueLayer = makeIssueLayer({
+          projects,
+          trackers: [
+            fakeGitLabTracker({
+              getIssue: (input) =>
+                Effect.succeed(
+                  fakeDetail({
+                    key: input.key,
+                    displayKey: `#${input.key}`,
+                    url: `https://${input.host}/${input.scope}/-/issues/${input.key}`,
+                    title: `GitLab ${input.scope}#${input.key}`,
+                  }),
+                ),
+              comment: (input) =>
+                Ref.update(commentedKeys, (items) => [...items, `${input.scope}#${input.key}`]),
+            }),
+            sapTracker,
+          ],
+          bindings: {
+            p_sap_fork_multi: { tracker: SAP_TRANSPORT_TRACKER_KIND, scope: "dev_100" },
+          },
+        });
+
+        const threadShell = {
+          ...v2PullRequestThread({
+            id: threadId,
+            projectId: sapProjectId,
+            title: "SAP cross-repo thread",
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            pullRequests: [],
+            createdAt: "2026-08-01T00:00:00.000Z",
+            updatedAt: "2026-08-20T00:00:00.000Z",
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            latestUserMessageAt: "2026-08-20T00:00:00.000Z",
+          }),
+          issues: [],
+        };
+
+        const layerDependencies = Layer.mergeAll(
+          Layer.mock(ProjectService.ProjectService)({
+            listShells: () => Effect.succeed(projects),
+            getShell: (id) => Effect.succeed(Option.fromNullishOr(byId.get(id))),
+          }),
+          issueLayer,
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            getThreadShell: (id) => Effect.succeed(id === threadId ? threadShell : null),
+          }),
+          Layer.mock(ThreadIssueService.ThreadIssueService)({
+            link: (input) =>
+              Ref.update(linkedInputs, (items) => [...items, input]).pipe(
+                Effect.as({ alreadyLinked: false }),
+              ),
+          }),
+          McpToolAccessTestkit.liveThreadsLayer,
+        );
+
+        const scope: McpInvocationContext.McpInvocationScope = {
+          environmentId: EnvironmentId.make("env-1"),
+          requestNamespace: "provider-session-gl-cross-repo",
+          thread: {
+            threadId,
+            providerSessionId: "provider-session-gl-cross-repo",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+          client: undefined,
+          capabilities: new Set(["issues"]),
+          issuedAt: 1,
+        };
+
+        const toolkit = yield* IssuesToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(IssuesHandlers.layer).pipe(
+              Layer.provide(layerDependencies),
+            ),
+          ),
+        );
+        const call = <Name extends keyof typeof IssuesToolkit.tools>(
+          name: Name,
+          params: Parameters<typeof toolkit.handle<Name>>[1],
+        ) =>
+          toolkit.handle(name, params).pipe(
+            Stream.unwrap,
+            Stream.runCollect,
+            Effect.map(
+              (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof IssuesToolkit.tools)[Name]>,
+            ),
+            Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+            Effect.provide(layerDependencies),
+          );
+
+        const linkedCrossRepo = yield* call("link_issue", {
+          url: "https://gl.example.test/sap-agent-tools/takt/-/issues/118",
+        });
+        expect(linkedCrossRepo).toMatchObject({
+          projectId: sapProjectId,
+          tracker: GITLAB,
+          host: "gl.example.test",
+          scope: "sap-agent-tools/takt",
+          key: "118",
+        });
+
+        const service = yield* IssueService.IssueService.pipe(Effect.provide(layerDependencies));
+
+        expect(
+          yield* service.detail({
+            projectId: sapProjectId,
+            tracker: GITLAB,
+            scope: "team/app",
+            key: "7",
+          }),
+        ).toMatchObject({
+          projectId: sapProjectId,
+          host: "gl.example.test",
+          scope: "team/app",
+          writable: true,
+        });
+
+        expect(
+          yield* service.comments({
+            projectId: sapProjectId,
+            tracker: GITLAB,
+            host: "gl.example.test",
+            scope: "sap-agent-tools/takt",
+            key: "118",
+            cursor: "2",
+          }),
+        ).toEqual({ comments: [], nextCursor: null });
+
+        const crossRepoWrite = yield* service
+          .comment({
+            projectId: sapProjectId,
+            tracker: GITLAB,
+            host: "gl.example.test",
+            scope: "sap-agent-tools/takt",
+            key: "118",
+            body: "cannot write",
+          })
+          .pipe(Effect.result);
+        expect(crossRepoWrite).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: "IssueOperationError",
+            operation: "comment",
+            reason: "read-only",
+          },
+        });
+
+        yield* service.comment({
+          projectId: sapProjectId,
+          tracker: GITLAB,
+          host: "gl.example.test",
+          scope: "team/app",
+          key: "7",
+          body: "own origin comment",
+        });
+        expect(yield* Ref.get(commentedKeys)).toEqual(["team/app#7"]);
+
+        const unauthService = yield* IssueService.IssueService.pipe(
+          Effect.provide(
+            makeIssueLayer({
+              projects: [forkProject],
+              trackers: [
+                fakeGitLabTracker({
+                  getIssue: () =>
+                    Effect.fail(
+                      new IssueTrackerError({
+                        tracker: GITLAB,
+                        operation: "getIssue",
+                        reason: "unauthenticated",
+                        detail: "Run glab auth login --hostname gl.example.test",
+                      }),
+                    ),
+                }),
+              ],
+            }),
+          ),
+        );
+        const unauthResult = yield* unauthService
+          .linkMetadata({
+            projectId: sapProjectId,
+            tracker: GITLAB,
+            host: "gl.example.test",
+            scope: "sap-agent-tools/takt",
+            key: "118",
+          })
+          .pipe(Effect.result);
+        expect(unauthResult).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: "IssueUnavailableError",
+            reason: "unauthenticated",
+            tracker: GITLAB,
+          },
+        });
+      }),
+  );
+
+  it.effect(
+    "does not treat a same-host GitHub fork origin as GitLab and preserves exact-port authority matches for cross-repo links",
+    () =>
+      Effect.gen(function* () {
+        const ghForkId = "p_gh_fork" as ProjectId;
+        const portedGlId = "p_ported_gl" as ProjectId;
+        const sshForkId = "p_ssh_fork" as ProjectId;
+        const ghForkProject: OrchestrationProjectShell = {
+          id: ghForkId,
+          title: "GH Fork",
+          workspaceRoot: "/w/p_gh_fork",
+          repositoryIdentity: {
+            canonicalKey: "github.com/upstream/repo",
+            locator: {
+              source: "git-remote",
+              remoteName: "upstream",
+              remoteUrl: "https://github.com/upstream/repo.git",
+            },
+            provider: SourceControlProviderKind.make("github"),
+            displayName: "upstream/repo",
+            origin: {
+              canonicalKey: "github.com/me/repo",
+              remoteUrl: "https://github.com/me/repo.git",
+              displayName: "me/repo",
+            },
+          },
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-07-01T00:00:00Z",
+          updatedAt: "2026-07-01T00:00:00Z",
+        };
+        const portedGlProject: OrchestrationProjectShell = {
+          id: portedGlId,
+          title: "Ported GL",
+          workspaceRoot: "/w/p_ported_gl",
+          repositoryIdentity: {
+            canonicalKey: "gl.example.test:8443/other/repo",
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: "https://gl.example.test:8443/other/repo.git",
+            },
+            provider: SourceControlProviderKind.make("gitlab"),
+            displayName: "other/repo",
+          },
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-07-01T00:00:00Z",
+          updatedAt: "2026-07-01T00:00:00Z",
+        };
+        const sshForkProject: OrchestrationProjectShell = {
+          id: sshForkId,
+          title: "SSH Fork",
+          workspaceRoot: "/w/p_ssh_fork",
+          repositoryIdentity: {
+            canonicalKey: "github.com/upstream/repo",
+            locator: {
+              source: "git-remote",
+              remoteName: "upstream",
+              remoteUrl: "https://github.com/upstream/repo.git",
+            },
+            provider: SourceControlProviderKind.make("github"),
+            displayName: "upstream/repo",
+            origin: {
+              canonicalKey: "gl.example.test/team/app",
+              remoteUrl: "ssh://git@gl.example.test:1251/team/app.git",
+              displayName: "team/app",
+            },
+          },
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-07-01T00:00:00Z",
+          updatedAt: "2026-07-01T00:00:00Z",
+        };
+
+        const service = yield* makeService({
+          projects: [ghForkProject, portedGlProject, sshForkProject],
+          trackers: [fakeGitLabTracker()],
+        });
+
+        expect(
+          yield* service
+            .detail({
+              projectId: ghForkId,
+              tracker: GITLAB,
+              scope: "me/repo",
+              key: "1",
+            })
+            .pipe(Effect.result),
+        ).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: "IssueUnavailableError",
+            reason: "tracker-unsupported",
+          },
+        });
+
+        expect(
+          yield* service
+            .resolveUrl("https://github.com/me/repo/-/issues/1", ghForkId)
+            .pipe(Effect.result),
+        ).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: "IssueOperationError",
+            operation: "resolveUrl",
+          },
+        });
+
+        expect(
+          yield* service.resolveUrl(
+            "https://gl.example.test:8443/third/repo/-/issues/9",
+            sshForkId,
+          ),
+        ).toMatchObject({
+          projectId: portedGlId,
+          tracker: GITLAB,
+          host: "gl.example.test:8443",
+          scope: "third/repo",
+          key: "9",
+          writable: false,
+        });
+      }),
+  );
 });

@@ -8,6 +8,7 @@ import {
   type IssueTrackerProjectBinding,
   type OrchestrationProjectShell,
   type ProjectId,
+  type RepositoryIdentity,
 } from "@t3tools/contracts";
 import {
   SAP_TRANSPORT_TRACKER_HOST,
@@ -18,10 +19,14 @@ import {
   sapTransportIssueUrl,
   type ProjectTrackerBindingLike,
 } from "@t3tools/issue-tracker-sap-transport/server/bridge";
+import { parseUrl } from "@t3tools/shared/url";
 import {
+  type IssueTrackerError,
   isStandaloneIssueTracker,
   type StandaloneIssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import { projectChangeRequestHost } from "@t3tools/source-control-core/shared/definition";
 
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -33,9 +38,127 @@ import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 export { appendSapTransportProjectBindings };
 
 const JIRA_KIND = IssueTrackerKind.make("jira");
+const GITLAB_KIND = IssueTrackerKind.make("gitlab");
 const PREFIXED_STANDALONE_KEY_RE = /^([A-Z][A-Z0-9_]*)-[1-9][0-9]*$/i;
 const GIT_HOST_KEY_RE = /^#?[1-9][0-9]*$/;
 const SAP_TRANSPORT_URL_SCHEME_RE = /^sap:\/\/transport\//iu;
+
+interface RemoteHostCandidate {
+  readonly host: string;
+  readonly scope: string;
+  readonly hasKnownHttpOrigin: boolean;
+}
+
+function remoteHostInfo(
+  canonicalKey: string,
+  remoteUrl: string | undefined,
+): { readonly host: string; readonly hasKnownHttpOrigin: boolean } | null {
+  const parsed = remoteUrl === undefined ? null : parseUrl(remoteUrl);
+  if (parsed !== null && (parsed.protocol === "http:" || parsed.protocol === "https:")) {
+    return { host: parsed.host.toLowerCase(), hasKnownHttpOrigin: true };
+  }
+  const canonicalHost = projectChangeRequestHost({ canonicalKey }, undefined)?.toLowerCase();
+  if (canonicalHost === undefined || canonicalHost.length === 0) return null;
+  return { host: canonicalHost, hasKnownHttpOrigin: false };
+}
+
+function remoteScopeOf(canonicalKey: string, displayName: string | undefined): string | null {
+  const raw = (displayName ?? canonicalKey.split("/").slice(1).join("/")).trim();
+  return raw.length === 0 ? null : raw;
+}
+
+function isKnownNonGitLabPublicHost(host: string): boolean {
+  const definition = sourceControlDefinitions.findByPublicHost(parseAuthorityHost(host));
+  return definition !== undefined && definition.kind !== "gitlab";
+}
+
+function gitLabRemoteCandidates(
+  identity: RepositoryIdentity | null | undefined,
+): ReadonlyArray<RemoteHostCandidate> {
+  if (identity == null) return [];
+  const candidates: Array<RemoteHostCandidate> = [];
+  const primaryHost = projectChangeRequestHost(identity, undefined)?.toLowerCase();
+  if (identity.origin !== undefined) {
+    const hostInfo = remoteHostInfo(identity.origin.canonicalKey, identity.origin.remoteUrl);
+    const scope = remoteScopeOf(identity.origin.canonicalKey, identity.origin.displayName);
+    const sameHostNonGitLab =
+      identity.provider !== undefined &&
+      identity.provider !== "unknown" &&
+      identity.provider !== "gitlab" &&
+      hostInfo !== null &&
+      primaryHost !== undefined &&
+      parseAuthorityHost(hostInfo.host) === primaryHost;
+    if (
+      hostInfo !== null &&
+      scope !== null &&
+      !sameHostNonGitLab &&
+      !isKnownNonGitLabPublicHost(hostInfo.host)
+    ) {
+      candidates.push({ ...hostInfo, scope });
+    }
+  }
+  if (identity.provider === undefined || identity.provider === "unknown") {
+    const hostInfo = remoteHostInfo(identity.canonicalKey, identity.locator?.remoteUrl);
+    const scope = remoteScopeOf(identity.canonicalKey, identity.displayName);
+    if (hostInfo !== null && scope !== null && !isKnownNonGitLabPublicHost(hostInfo.host)) {
+      candidates.push({ ...hostInfo, scope });
+    }
+  }
+  return candidates;
+}
+
+function parseAuthorityHost(authority: string): string {
+  return (
+    parseUrl(`https://${authority}`)?.hostname.toLowerCase() ?? authority.replace(/:\d+$/u, "")
+  );
+}
+
+function matchesRemoteHost(
+  candidate: RemoteHostCandidate,
+  linkHost: string | undefined,
+  authority: string | undefined,
+): boolean {
+  if (linkHost === undefined && authority === undefined) return true;
+  if (candidate.hasKnownHttpOrigin) {
+    return authority !== undefined && candidate.host === authority;
+  }
+  return (
+    (linkHost !== undefined && candidate.host === linkHost) ||
+    (authority !== undefined && candidate.host === authority)
+  );
+}
+
+const readOnlyError = (operation: string) =>
+  new IssueOperationError({
+    operation,
+    reason: "read-only",
+    detail:
+      "This issue belongs to a repository outside the selected project and cannot be changed from here.",
+  });
+
+const unsupportedError = (operation: string, what: string) =>
+  new IssueOperationError({ operation, detail: `This tracker does not support ${what}.` });
+
+function toIssueError(
+  operation: string,
+): (error: IssueTrackerError) => IssueOperationError | IssueUnavailableError {
+  return (error) =>
+    error.reason === "missing-tool" || error.reason === "unauthenticated"
+      ? new IssueUnavailableError({
+          reason: error.reason === "missing-tool" ? "tool-missing" : "unauthenticated",
+          tracker: error.tracker,
+          cause: error,
+        })
+      : new IssueOperationError({
+          operation,
+          detail: error.detail.trim() || "The issue tracker request failed.",
+          ...(error.reason === "not-found" || error.reason === "rate-limited"
+            ? { reason: error.reason }
+            : {}),
+          ...(error.retryAt === undefined ? {} : { retryAt: error.retryAt }),
+          cause: error,
+        });
+}
 
 export type ClassifiedIssueKey =
   | { readonly kind: "sap-transport"; readonly key: string }
@@ -335,6 +458,164 @@ export const wrapIssueService = Effect.fnUntraced(function* (
     return bridgeScopes.scopes[0]?.scope ?? null;
   });
 
+  const resolveGitLabRemoteCandidatesForProject = Effect.fn(
+    "IssueService.sapCoexistence.resolveGitLabRemoteCandidatesForProject",
+  )(function* (
+    project: OrchestrationProjectShell,
+    linkHost: string | undefined,
+    authority: string | undefined,
+  ) {
+    const identity =
+      project.repositoryIdentity != null
+        ? project.repositoryIdentity
+        : yield* repositoryIdentities
+            .resolve(project.workspaceRoot)
+            .pipe(Effect.orElseSucceed(() => null));
+    return gitLabRemoteCandidates(identity)
+      .filter((candidate) => matchesRemoteHost(candidate, linkHost, authority))
+      .map((candidate) => ({ project, host: candidate.host, scope: candidate.scope }));
+  });
+
+  const resolveGitLabFallbackForRef = Effect.fn(
+    "IssueService.sapCoexistence.resolveGitLabFallbackForRef",
+  )(function* (
+    input: {
+      readonly projectId: ProjectId;
+      readonly tracker: IssueTrackerKind;
+      readonly host?: string | undefined;
+      readonly scope: string;
+    },
+    operation: string,
+  ) {
+    if (input.tracker !== GITLAB_KIND) return null;
+    const projectOption = yield* readProjectShell(input.projectId);
+    if (Option.isNone(projectOption)) return null;
+    const trimmedHost = input.host?.trim().toLowerCase();
+    const authority = trimmedHost !== undefined && trimmedHost.length > 0 ? trimmedHost : undefined;
+    const linkHost = authority === undefined ? undefined : parseAuthorityHost(authority);
+    const allCandidates = yield* resolveGitLabRemoteCandidatesForProject(
+      projectOption.value,
+      linkHost,
+      authority,
+    );
+    if (allCandidates.length === 0) return null;
+    const onAuthority =
+      authority === undefined
+        ? []
+        : allCandidates.filter((candidate) => candidate.host === authority);
+    const candidates = onAuthority.length > 0 ? onAuthority : allCandidates;
+    const api = yield* registry.get(GITLAB_KIND);
+    if (api === null) {
+      return yield* new IssueOperationError({
+        operation,
+        detail: `Project ${input.projectId} matches GitLab host ${authority ?? candidates[0]!.host}, but the GitLab issue tracker is not available. Ensure the GitLab provider and glab CLI are configured.`,
+      });
+    }
+    const scope = input.scope.trim();
+    const own = candidates.find(
+      (candidate) => candidate.scope.toLowerCase() === scope.toLowerCase(),
+    );
+    const chosen = own ?? candidates[0]!;
+    return {
+      project: chosen.project,
+      api,
+      tracker: GITLAB_KIND,
+      host: chosen.host,
+      scope,
+      writable: own !== undefined,
+    };
+  });
+
+  const resolveGitLabUrlFallback = Effect.fn(
+    "IssueService.sapCoexistence.resolveGitLabUrlFallback",
+  )(function* (url: string, preferredProjectId: ProjectId | undefined) {
+    const parsed = sourceControlDefinitions.parseIssueUrl(url);
+    if (parsed === null || parsed.definition.kind !== "gitlab") return null;
+    const authority = parseUrl(url)?.host.toLowerCase() ?? parsed.link.host;
+    const shells = yield* listProjectShells();
+    const allCandidates = (yield* Effect.forEach(
+      shells,
+      (project) => resolveGitLabRemoteCandidatesForProject(project, parsed.link.host, authority),
+      { concurrency: 4 },
+    )).flat();
+    if (allCandidates.length === 0) return null;
+    const onAuthority = allCandidates.filter((candidate) => candidate.host === authority);
+    const candidates = onAuthority.length > 0 ? onAuthority : allCandidates;
+    const api = yield* registry.get(GITLAB_KIND);
+    if (api === null) {
+      const matched =
+        candidates.find((candidate) => candidate.project.id === preferredProjectId) ??
+        candidates[0]!;
+      return yield* new IssueOperationError({
+        operation: "resolveUrl",
+        detail: `Project ${matched.project.id} matches GitLab host ${parsed.link.host}, but the GitLab issue tracker is not available. Ensure the GitLab provider and glab CLI are configured.`,
+      });
+    }
+    const preferFirst = (items: typeof candidates) =>
+      items.find((item) => item.project.id === preferredProjectId) ?? items[0];
+    const scope = parsed.link.scope.toLowerCase();
+    const own = preferFirst(candidates.filter((item) => item.scope.toLowerCase() === scope));
+    const lender = own ?? preferFirst(candidates)!;
+    return {
+      projectId: lender.project.id,
+      tracker: GITLAB_KIND,
+      host: lender.host,
+      scope: own === undefined ? parsed.link.scope : lender.scope,
+      key: parsed.link.key,
+      writable: own !== undefined,
+    };
+  });
+
+  const preferGitLabProjectForResolvedUrl = Effect.fn(
+    "IssueService.sapCoexistence.preferGitLabProjectForResolvedUrl",
+  )(function* (
+    url: string,
+    preferredProjectId: ProjectId,
+    resolved: {
+      readonly projectId: ProjectId;
+      readonly tracker: IssueTrackerKind;
+      readonly host: string;
+      readonly scope: string;
+      readonly key: string;
+      readonly writable: boolean;
+    },
+  ) {
+    if (resolved.tracker !== GITLAB_KIND) return null;
+    const parsed = sourceControlDefinitions.parseIssueUrl(url);
+    if (parsed === null || parsed.definition.kind !== "gitlab") return null;
+    const preferredOption = yield* readProjectShell(preferredProjectId);
+    if (Option.isNone(preferredOption)) return null;
+    const authority = parseUrl(url)?.host.toLowerCase() ?? parsed.link.host;
+    const allCandidates = yield* resolveGitLabRemoteCandidatesForProject(
+      preferredOption.value,
+      parsed.link.host,
+      authority,
+    );
+    if (allCandidates.length === 0) return null;
+    const onAuthority = allCandidates.filter((candidate) => candidate.host === authority);
+    const candidates = onAuthority.length > 0 ? onAuthority : allCandidates;
+    const scope = parsed.link.scope.toLowerCase();
+    const own = candidates.find((candidate) => candidate.scope.toLowerCase() === scope);
+    if (own !== undefined) {
+      return {
+        ...resolved,
+        projectId: preferredProjectId,
+        host: own.host,
+        scope: own.scope,
+        writable: true,
+      };
+    }
+    if (!resolved.writable && (resolved.host !== authority || onAuthority.length > 0)) {
+      return {
+        ...resolved,
+        projectId: preferredProjectId,
+        host: candidates[0]!.host,
+        writable: false,
+      };
+    }
+    return null;
+  });
+
   const resolveUrl: IssueService["Service"]["resolveUrl"] = Effect.fnUntraced(
     function* (url, preferredProjectId) {
       if (SAP_TRANSPORT_URL_SCHEME_RE.test(url.trim())) {
@@ -357,13 +638,35 @@ export const wrapIssueService = Effect.fnUntraced(function* (
         return yield* base.resolveUrl(sapTransportIssueUrl(scope, trkorr), preferredProjectId);
       }
 
-      const resolved = yield* base.resolveUrl(url, preferredProjectId);
+      const baseResult = yield* base.resolveUrl(url, preferredProjectId).pipe(Effect.result);
+      if (baseResult._tag === "Failure") {
+        const error = baseResult.failure;
+        if (
+          error._tag === "IssueOperationError" &&
+          error.operation === "resolveUrl" &&
+          error.reason !== "not-found"
+        ) {
+          const gitLabFallback = yield* resolveGitLabUrlFallback(url, preferredProjectId);
+          if (gitLabFallback !== null) return gitLabFallback;
+        }
+        return yield* error;
+      }
+      const resolved = baseResult.success;
       if (
         preferredProjectId === undefined ||
         resolved.projectId === preferredProjectId ||
         resolved.tracker === SAP_TRANSPORT_TRACKER_KIND
       ) {
         return resolved;
+      }
+
+      const preferredGitLab = yield* preferGitLabProjectForResolvedUrl(
+        url,
+        preferredProjectId,
+        resolved,
+      );
+      if (preferredGitLab !== null) {
+        return preferredGitLab;
       }
 
       const api = yield* registry.get(resolved.tracker);
@@ -404,8 +707,278 @@ export const wrapIssueService = Effect.fnUntraced(function* (
     },
   );
 
+  const linkMetadata: IssueService["Service"]["linkMetadata"] = Effect.fnUntraced(
+    function* (input) {
+      const result = yield* base.linkMetadata(input).pipe(Effect.result);
+      if (result._tag === "Success") return result.success;
+      if (
+        result.failure._tag === "IssueUnavailableError" &&
+        result.failure.reason === "tracker-unsupported"
+      ) {
+        const served = yield* resolveGitLabFallbackForRef(input, "detail");
+        if (served !== null) {
+          const read = served.api.getIssueLink ?? served.api.getIssue;
+          return yield* read({
+            cwd: served.project.workspaceRoot,
+            host: served.host,
+            scope: served.scope,
+            key: input.key,
+          }).pipe(
+            Effect.map(({ title, url, displayKey }) => ({ title, url, displayKey })),
+            Effect.mapError(toIssueError("detail")),
+          );
+        }
+      }
+      return yield* result.failure;
+    },
+  );
+
+  const detail: IssueService["Service"]["detail"] = Effect.fnUntraced(function* (input) {
+    const result = yield* base.detail(input).pipe(Effect.result);
+    if (result._tag === "Success") return result.success;
+    if (
+      result.failure._tag === "IssueUnavailableError" &&
+      result.failure.reason === "tracker-unsupported"
+    ) {
+      const served = yield* resolveGitLabFallbackForRef(input, "detail");
+      if (served !== null) {
+        const issue = yield* served.api
+          .getIssue({
+            cwd: served.project.workspaceRoot,
+            host: served.host,
+            scope: served.scope,
+            key: input.key,
+          })
+          .pipe(Effect.mapError(toIssueError("detail")));
+        return {
+          ...issue,
+          projectId: served.project.id,
+          tracker: served.tracker,
+          host: served.host,
+          scope: served.scope,
+          projectTitle: served.project.title,
+          writable: served.writable,
+          capabilities: served.api.capabilities,
+        };
+      }
+    }
+    return yield* result.failure;
+  });
+
+  const summaries: IssueService["Service"]["summaries"] = Effect.fnUntraced(function* (input) {
+    const result = yield* base.summaries(input).pipe(Effect.result);
+    if (result._tag === "Success") return result.success;
+    if (
+      result.failure._tag === "IssueUnavailableError" &&
+      result.failure.reason === "tracker-unsupported"
+    ) {
+      const served = yield* resolveGitLabFallbackForRef(input, "summaries");
+      if (served !== null) {
+        if (served.api.getIssueSummaries === undefined) {
+          return yield* unsupportedError("summaries", "reading linked issues together");
+        }
+        const items = yield* served.api
+          .getIssueSummaries({
+            cwd: served.project.workspaceRoot,
+            host: served.host,
+            scope: served.scope,
+            keys: input.keys,
+          })
+          .pipe(Effect.mapError(toIssueError("summaries")));
+        return items.map((item) => ({
+          ...item,
+          tracker: served.tracker,
+          host: served.host,
+          scope: served.scope,
+        }));
+      }
+    }
+    return yield* result.failure;
+  });
+
+  const comments: IssueService["Service"]["comments"] = Effect.fnUntraced(function* (input) {
+    const result = yield* base.comments(input).pipe(Effect.result);
+    if (result._tag === "Success") return result.success;
+    if (
+      result.failure._tag === "IssueUnavailableError" &&
+      result.failure.reason === "tracker-unsupported"
+    ) {
+      const served = yield* resolveGitLabFallbackForRef(input, "comments");
+      if (served !== null) {
+        return yield* served.api
+          .getComments({
+            cwd: served.project.workspaceRoot,
+            host: served.host,
+            scope: served.scope,
+            key: input.key,
+            cursor: input.cursor,
+          })
+          .pipe(Effect.mapError(toIssueError("comments")));
+      }
+    }
+    return yield* result.failure;
+  });
+
+  const comment: IssueService["Service"]["comment"] = Effect.fnUntraced(function* (input) {
+    const result = yield* base.comment(input).pipe(Effect.result);
+    if (result._tag === "Success") return result.success;
+    if (
+      result.failure._tag === "IssueUnavailableError" &&
+      result.failure.reason === "tracker-unsupported"
+    ) {
+      const served = yield* resolveGitLabFallbackForRef(input, "comment");
+      if (served !== null) {
+        if (!served.writable) return yield* readOnlyError("comment");
+        if (input.body.trim().length === 0) {
+          return yield* new IssueOperationError({
+            operation: "comment",
+            detail: "A comment needs some text.",
+          });
+        }
+        if (input.audience === "internal" && served.api.capabilities.internalComments !== true) {
+          return yield* unsupportedError("comment", "internal notes");
+        }
+        if (served.api.comment === undefined || !served.api.capabilities.comment) {
+          return yield* unsupportedError("comment", "comments");
+        }
+        return yield* served.api
+          .comment({
+            cwd: served.project.workspaceRoot,
+            host: served.host,
+            scope: served.scope,
+            key: input.key,
+            body: input.body,
+            audience: input.audience,
+          })
+          .pipe(
+            Effect.provideService(SourceControlRateLimit.Interactive, true),
+            Effect.mapError(toIssueError("comment")),
+          );
+      }
+    }
+    return yield* result.failure;
+  });
+
+  const update: IssueService["Service"]["update"] = Effect.fnUntraced(function* (input) {
+    const result = yield* base.update(input).pipe(Effect.result);
+    if (result._tag === "Success") return result.success;
+    if (
+      result.failure._tag === "IssueUnavailableError" &&
+      result.failure.reason === "tracker-unsupported"
+    ) {
+      const served = yield* resolveGitLabFallbackForRef(input, "update");
+      if (served !== null) {
+        if (!served.writable) return yield* readOnlyError("update");
+        const { capabilities } = served.api;
+        const wantsWords = input.title !== undefined || input.body !== undefined;
+        if (!wantsWords && input.labels === undefined && input.assignees === undefined) {
+          return yield* new IssueOperationError({
+            operation: "update",
+            detail: "Nothing to change.",
+          });
+        }
+        if (served.api.update === undefined) return yield* unsupportedError("update", "edits");
+        if (wantsWords && !capabilities.edit) {
+          return yield* unsupportedError("update", "editing the title or body");
+        }
+        if (input.labels !== undefined && !capabilities.labels) {
+          return yield* unsupportedError("update", "labels");
+        }
+        if (input.assignees !== undefined && !capabilities.assignees) {
+          return yield* unsupportedError("update", "assignees");
+        }
+        return yield* served.api
+          .update({
+            cwd: served.project.workspaceRoot,
+            host: served.host,
+            scope: served.scope,
+            key: input.key,
+            title: input.title,
+            body: input.body,
+            labels: input.labels,
+            assignees: input.assignees,
+          })
+          .pipe(
+            Effect.provideService(SourceControlRateLimit.Interactive, true),
+            Effect.mapError(toIssueError("update")),
+          );
+      }
+    }
+    return yield* result.failure;
+  });
+
+  const setState: IssueService["Service"]["setState"] = Effect.fnUntraced(function* (input) {
+    const result = yield* base.setState(input).pipe(Effect.result);
+    if (result._tag === "Success") return result.success;
+    if (
+      result.failure._tag === "IssueUnavailableError" &&
+      result.failure.reason === "tracker-unsupported"
+    ) {
+      const served = yield* resolveGitLabFallbackForRef(input, "setState");
+      if (served !== null) {
+        if (!served.writable) return yield* readOnlyError("setState");
+        if (served.api.setState === undefined) {
+          return yield* unsupportedError("setState", "changing an issue's state");
+        }
+        return yield* served.api
+          .setState({
+            cwd: served.project.workspaceRoot,
+            host: served.host,
+            scope: served.scope,
+            key: input.key,
+            state: input.state,
+          })
+          .pipe(
+            Effect.provideService(SourceControlRateLimit.Interactive, true),
+            Effect.mapError(toIssueError("setState")),
+          );
+      }
+    }
+    return yield* result.failure;
+  });
+
+  const react: IssueService["Service"]["react"] = Effect.fnUntraced(function* (input) {
+    const result = yield* base.react(input).pipe(Effect.result);
+    if (result._tag === "Success") return result.success;
+    if (
+      result.failure._tag === "IssueUnavailableError" &&
+      result.failure.reason === "tracker-unsupported"
+    ) {
+      const served = yield* resolveGitLabFallbackForRef(input, "react");
+      if (served !== null) {
+        if (!served.writable) return yield* readOnlyError("react");
+        if (served.api.setReaction === undefined || !served.api.capabilities.reactions) {
+          return yield* unsupportedError("react", "reactions");
+        }
+        return yield* served.api
+          .setReaction({
+            cwd: served.project.workspaceRoot,
+            host: served.host,
+            scope: served.scope,
+            key: input.key,
+            subjectId: input.subjectId,
+            content: input.content,
+            reacted: input.reacted,
+          })
+          .pipe(
+            Effect.provideService(SourceControlRateLimit.Interactive, true),
+            Effect.mapError(toIssueError("react")),
+          );
+      }
+    }
+    return yield* result.failure;
+  });
+
   return {
     ...base,
+    summaries,
+    detail,
+    linkMetadata,
+    comments,
+    comment,
+    update,
+    setState,
+    react,
     projectScope,
     resolveUrl,
   };
