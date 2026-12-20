@@ -755,7 +755,7 @@ describe("ClassDescriptionsEditor (DESCRIPTIONS_SUB #54)", () => {
     expect(cellHtml).toContain('data-slot="description-inline-input"');
     expect(cellHtml).toContain("изменено");
 
-    // ClassOverviewPane still renders header buttons untouched and includes Описания tab
+    // ClassOverviewPane uses unified compact layout without separate Описания tab or duplicate toolbars
     const paneHtml = renderToStaticMarkup(
       <ClassOverviewPane
         client={makeMockClient(() => Promise.reject(new Error("ssr")))}
@@ -773,10 +773,11 @@ describe("ClassDescriptionsEditor (DESCRIPTIONS_SUB #54)", () => {
         workspaceId="ws-1"
       />,
     );
-    expect(paneHtml).toContain("Описания");
-    expect(paneHtml).toContain("Весь код");
-    expect(paneHtml).toContain("Unit-тесты");
-    expect(paneHtml).toContain('data-slot="method-parameters-table"');
+    expect(paneHtml).not.toContain('data-tab-id="descriptions"');
+    expect(paneHtml).not.toContain("Весь код");
+    expect(paneHtml).not.toContain("Unit-тесты");
+    expect(paneHtml).toContain('data-slot="method-signature-panel"');
+    expect(paneHtml).toContain("IV_ORDER_ID");
     expect(paneHtml).not.toMatch(/border-l-[234]/);
 
     // Overview keyboard action still works for list navigation

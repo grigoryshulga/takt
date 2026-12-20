@@ -1,32 +1,18 @@
 import { File } from "@pierre/diffs/react";
-import { CopyIcon, ListTreeIcon } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { loadAbaplintEngine, type AbaplintClient } from "../abaplint/abaplintClient";
-import type { AbaplintOutlineNode, AbaplintVirtualFile } from "../abaplint/abaplintTypes";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import type { AbaplintClient } from "../abaplint/abaplintClient";
+import type { AbaplintVirtualFile } from "../abaplint/abaplintTypes";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { SapEnvironment } from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
 import { useSapStore } from "../core/sapStore";
 import { useSapCodeThemes } from "../core/SapCodeThemeContext";
 import { SapAlert } from "../core/ui/SapAlert";
-import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton } from "../core/ui/SapButton";
 import { SapInspectorTabSkeleton } from "../core/ui/SapSkeleton";
-import { SapTooltip } from "../core/ui/SapTooltip";
-import { copyToClipboard } from "../core/ui/fileActions";
-import { useAsyncAction } from "../core/ui/useAsyncAction";
-import { AbapBreadcrumbsBar } from "../navigation/AbapBreadcrumbsBar";
-import { AbapOutlinePopover } from "../navigation/AbapOutlinePopover";
-import {
-  isOutlineShortcutEvent,
-  resolveOutlineBreadcrumbs,
-  type AbapBreadcrumbSegment,
-  type AbapOutlineEntry,
-} from "../navigation/abapOutline";
 import { SapCodeNavigationTooltip } from "../navigation/SapCodeNavigationTooltip";
 import {
   PIERRE_CODE_NAV_UNSAFE_CSS,
-  highlightLineInPierreContainer,
   usePierreCodeNavigation,
   type PierreNavigableFileContext,
 } from "../navigation/usePierreCodeNavigation";
@@ -135,12 +121,6 @@ export function MethodSourcePreview({
   highlightLine,
   FileComponent = File,
 }: MethodSourcePreviewProps) {
-  const [outlineOpen, setOutlineOpen] = useState(false);
-  const [outlineState, setOutlineState] = useState<{
-    readonly key: string;
-    readonly nodes: readonly AbaplintOutlineNode[];
-  }>({ key: "", nodes: [] });
-  const [activeLine, setActiveLine] = useState<number>(highlightLine ?? 1);
   const codeContainerRef = useRef<HTMLDivElement | null>(null);
   const abapThemes = useSapCodeThemes();
   const themeType = useSyncExternalStore<"dark" | "light">(
@@ -219,253 +199,45 @@ export function MethodSourcePreview({
     }
   }, [state.status, workspaceId]);
 
-  const outlineCacheKey = `${fileName}:${readyCode.length}`;
-  const outlineNodes = outlineState.key === outlineCacheKey ? outlineState.nodes : [];
-  const outlineLoading =
-    outlineOpen &&
-    state.status === "ready" &&
-    virtualFiles.length > 0 &&
-    outlineState.key !== outlineCacheKey;
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for Cmd+Shift+O / Ctrl+Shift+O to toggle the ABAP outline popover
-  useEffect(() => {
-    if (state.status !== "ready" || !readyCode) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!isOutlineShortcutEvent(event, { allowInEditable: outlineOpen })) return;
-      event.preventDefault();
-      setOutlineOpen((prev) => !prev);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [outlineOpen, readyCode, state.status]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lazily computes ABAP outline nodes when the user opens the Outline popover
-  useEffect(() => {
-    if (!outlineOpen || state.status !== "ready" || virtualFiles.length === 0) return;
-    if (outlineState.key === outlineCacheKey) return;
-
-    let cancelled = false;
-
-    const load = async () => {
-      try {
-        let nodes: readonly AbaplintOutlineNode[];
-        if (abaplintClient) {
-          await abaplintClient.syncFiles(virtualFiles, { replaceAll: false });
-          nodes = await abaplintClient.getOutline(fileName);
-        } else {
-          const engine = await loadAbaplintEngine();
-          engine.syncFiles(virtualFiles, { replaceAll: true });
-          nodes = engine.getOutline(fileName);
-          engine.reset();
-        }
-        if (!cancelled) {
-          setOutlineState({ key: outlineCacheKey, nodes });
-        }
-      } catch {
-        if (!cancelled) {
-          setOutlineState({ key: outlineCacheKey, nodes: [] });
-        }
-      }
-    };
-
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    abaplintClient,
-    fileName,
-    outlineCacheKey,
-    outlineOpen,
-    outlineState.key,
-    state.status,
-    virtualFiles,
-  ]);
-
-  const effectiveActiveLine = highlightLine ?? activeLine;
-  const breadcrumbSegments = useMemo<readonly AbapBreadcrumbSegment[]>(() => {
-    if (outlineNodes.length > 0) {
-      return resolveOutlineBreadcrumbs(outlineNodes, effectiveActiveLine, {
-        objectType,
-        objectName,
-      });
-    }
-    const segments: AbapBreadcrumbSegment[] = [];
-    if (objectName) {
-      segments.push({
-        id: `object:${objectType}:${objectName}`,
-        label: objectName.toUpperCase(),
-        kind: "object",
-        objectType,
-        line: 1,
-      });
-    }
-    if (methodName) {
-      segments.push({
-        id: `symbol:${methodName}`,
-        label: methodName.toUpperCase(),
-        kind: "symbol",
-        line: effectiveActiveLine,
-      });
-    }
-    return segments;
-  }, [effectiveActiveLine, methodName, objectName, objectType, outlineNodes]);
-
-  const jumpToOutlineLine = useCallback(
-    (targetLine: number) => {
-      if (targetLine < 1) return;
-      setActiveLine(targetLine);
-      if (!codeNav.scrollToLine(targetLine)) {
-        highlightLineInPierreContainer(codeContainerRef.current, targetLine);
-      }
-    },
-    [codeNav],
-  );
-
-  const handleSelectOutlineSymbol = useCallback(
-    (entry: AbapOutlineEntry) => {
-      jumpToOutlineLine(entry.implementationLine ?? entry.line);
-    },
-    [jumpToOutlineLine],
-  );
-
-  const copyAction = useAsyncAction(
-    async () => {
-      if (!readyCode) return;
-      const ok = await copyToClipboard(readyCode);
-      if (!ok) throw new Error("copy failed");
-    },
-    { resetDelayMs: 1500 },
-  );
-
   if (state.status === "idle") {
     return null;
   }
 
-  const lineCount = readyLines.length;
-
   return (
-    <div
-      className="flex min-h-[200px] min-w-0 flex-1 flex-col gap-1.5"
-      data-slot="method-source-preview"
-    >
-      <div className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <span className="truncate font-medium text-2xs text-muted-foreground">
-            Исходный код метода
-          </span>
-          {state.status === "ready" ? (
-            <SapBadge className="shrink-0 font-mono tabular-nums" size="sm" variant="outline">
-              {lineCount} стр.
-            </SapBadge>
-          ) : null}
-          {state.status === "ready" && state.truncated ? (
-            <SapBadge className="shrink-0" size="sm" variant="warning">
-              Обрезано
-            </SapBadge>
-          ) : null}
-        </div>
-        {state.status === "ready" ? (
-          <div className="flex shrink-0 items-center gap-1">
-            <SapTooltip label="Структура символов (Cmd+Shift+O / Ctrl+Shift+O)">
-              <SapButton
-                aria-expanded={outlineOpen}
-                aria-haspopup="dialog"
-                aria-label="Открыть Outline символов"
-                className="shrink-0"
-                data-slot="method-source-outline-button"
-                onClick={() => setOutlineOpen((prev) => !prev)}
-                size="xs"
-                variant="ghost"
-              >
-                <ListTreeIcon aria-hidden />
-                Outline
-              </SapButton>
-            </SapTooltip>
-            <SapTooltip label="Копировать исходный код метода">
-              <SapButton
-                actionStatus={copyAction.status}
-                aria-label="Копировать исходный код метода"
-                className="shrink-0"
-                errorLabel="Ошибка"
-                onClick={() => void copyAction.run()}
-                pending={copyAction.pending}
-                pendingLabel="Копируем…"
-                size="xs"
-                successLabel="Скопировано"
-                variant="ghost"
-              >
-                <CopyIcon aria-hidden />
-                Копировать
-              </SapButton>
-            </SapTooltip>
-          </div>
-        ) : null}
-      </div>
-
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-code" data-slot="method-source-preview">
       {state.status === "loading" ? (
-        <div
-          className="rounded-[var(--control-radius)] border border-border/60 bg-code/60"
-          data-slot="method-source-loading"
-        >
-          <SapInspectorTabSkeleton count={4} label={`Загружаем код метода ${methodName}`} />
+        <div className="flex-1 p-3" data-slot="method-source-loading">
+          <SapInspectorTabSkeleton count={5} label={`Загружаем код метода ${methodName}`} />
         </div>
       ) : null}
 
       {state.status === "empty" ? (
-        <div
-          className="rounded-lg border border-border/50 bg-muted/25 px-3 py-2 text-2xs text-muted-foreground"
-          data-slot="method-source-empty"
-        >
+        <div className="p-3 text-2xs text-muted-foreground" data-slot="method-source-empty">
           {emptyImplementationLabel(state.reason)}
         </div>
       ) : null}
 
       {state.status === "error" ? (
-        <SapAlert
-          action={
-            <SapButton onClick={onRetry} size="xs" variant="outline">
-              Повторить
-            </SapButton>
-          }
-          size="compact"
-          title="Не удалось загрузить код метода"
-          tone="danger"
-        >
-          {state.message}
-        </SapAlert>
+        <div className="p-3">
+          <SapAlert
+            action={
+              <SapButton onClick={onRetry} size="xs" variant="outline">
+                Повторить
+              </SapButton>
+            }
+            size="compact"
+            title="Не удалось загрузить код метода"
+            tone="danger"
+          >
+            {state.message}
+          </SapAlert>
+        </div>
       ) : null}
 
       {state.status === "ready" ? (
-        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col gap-1">
-          <AbapBreadcrumbsBar
-            env={targetEnv}
-            objectType={objectType}
-            onSelectSegment={(segment) => {
-              if (segment.line !== undefined) {
-                jumpToOutlineLine(segment.line);
-              } else {
-                setOutlineOpen(true);
-              }
-            }}
-            onToggleOutline={() => setOutlineOpen((prev) => !prev)}
-            outlineOpen={outlineOpen}
-            segments={breadcrumbSegments}
-          />
-          {outlineOpen ? (
-            <div className="absolute top-9 right-2 z-50">
-              <AbapOutlinePopover
-                activeLine={effectiveActiveLine}
-                loading={outlineLoading}
-                nodes={outlineNodes}
-                onClose={() => setOutlineOpen(false)}
-                onSelectSymbol={handleSelectOutlineSymbol}
-                open={outlineOpen}
-              />
-            </div>
-          ) : null}
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           <div
-            className="min-h-0 min-w-0 flex-1 overflow-auto rounded-lg border border-border/60 bg-code font-mono text-2xs tabular-nums"
+            className="min-h-0 min-w-0 flex-1 overflow-auto bg-code font-mono text-2xs tabular-nums"
             data-slot="method-source-code"
             onScroll={(event) => {
               nav?.updateNavigationScroll?.(event.currentTarget.scrollTop);
@@ -498,7 +270,7 @@ export function MethodSourcePreview({
           </div>
           {codeNav.statusMessage ? (
             <p
-              className="shrink-0 text-3xs text-muted-foreground"
+              className="shrink-0 border-border/50 border-t px-2.5 py-1 text-3xs text-muted-foreground"
               data-slot="sap-code-nav-status"
               role="status"
             >
@@ -506,8 +278,8 @@ export function MethodSourcePreview({
             </p>
           ) : null}
           {state.truncated ? (
-            <p className="shrink-0 text-3xs text-muted-foreground">
-              Показана часть кода. Нажмите «Код метода», чтобы открыть полную реализацию в
+            <p className="shrink-0 border-border/50 border-t px-2.5 py-1 text-3xs text-muted-foreground">
+              Показана часть кода. Нажмите «Открыть код», чтобы открыть полную реализацию в
               редакторе.
             </p>
           ) : null}

@@ -155,7 +155,7 @@ const classDocument: InspectorViewDocument = {
 };
 
 describe("inspector lane", () => {
-  it("renders the class overview with members, superclass and interfaces", () => {
+  it("renders the class overview with compact header, tabs, superclass and interfaces", () => {
     const html = renderToStaticMarkup(
       <SapInspectorPane
         client={stubClient()}
@@ -165,18 +165,22 @@ describe("inspector lane", () => {
       />,
     );
 
+    expect(html).toContain('data-slot="object-header-compact"');
+    expect(html).toContain('data-slot="object-tabs-row"');
+    expect(html).toContain('data-slot="object-overflow-menu-trigger"');
+    expect(html).toContain('data-slot="sap-env-chip"');
     expect(html).toContain("ZCL_ORDER");
-    expect(html).toContain("Структура");
-    expect(html).toContain("Где используется");
     expect(html).toContain("ZCL_ORDER_BASE");
     expect(html).toContain("ZIF_ORDER");
-    expect(html).toContain("ZIF_LEGACY");
     expect(html).toContain("SAVE");
-    expect(html).toContain("ABAP Unit");
-    expect(html).toContain("История версий");
     expect(html).toContain("Открыть код");
     expect(html).toContain("h-10 min-h-10");
     expect(html).toContain("px-3");
+    expect(html).not.toContain('data-tab-id="descriptions"');
+    expect(html).not.toContain("Код метода");
+    expect(html).not.toContain("Outline");
+    expect(html).not.toContain("sap-inspector-env-status");
+    expect(html).not.toContain(">Структура<");
     expect(overviewInterfaces(classDocument.overview)).toEqual([
       { name: "ZIF_ORDER", description: "Интерфейс заказа" },
       { name: "ZIF_LEGACY" },
@@ -641,17 +645,17 @@ describe("inspector lane", () => {
 
     expect(html).toContain("Сервис обработки заказов");
     expect(html).toContain("ZSD_ORDERS");
-    expect(html).toContain("DEV_USER");
     expect(html).toContain("FINAL");
     expect(html).toContain("ABSTRACT");
     expect(html).toContain("INACTIVE");
-    expect(html).toContain("Весь код");
-    expect(html).toContain("LOCALS_DEF");
-    expect(html).toContain("LOCALS_IMP");
-    expect(html).toContain("MACROS");
-    expect(html).toContain("TESTCLASSES");
-    expect(html).toContain("ABAP Unit");
-    expect(html).toContain("В чат");
+    expect(html).toContain('data-slot="object-header-compact"');
+    expect(html).toContain('data-slot="object-overflow-menu-trigger"');
+    expect(html).toContain('data-slot="method-signature-param-description"');
+    expect(html).not.toContain('data-tab-id="descriptions"');
+    expect(html).not.toContain("Весь код");
+    expect(html).not.toContain("LOCALS_DEF");
+    expect(html).not.toContain("Код метода");
+    expect(html).not.toContain("Outline");
 
     expect(html).toContain("Методы");
     expect(html).toContain("Атрибуты");
@@ -662,7 +666,6 @@ describe("inspector lane", () => {
     expect(html).toContain("Все");
 
     expect(html).toContain("ZCL_ORDER_BASE");
-    expect(html).toContain("ZCL_ORDER_FAST");
     expect(html).toContain("ZIF_ORDER");
     expect(html).toContain("Только участники интерфейса ZIF_ORDER");
 
@@ -1167,7 +1170,7 @@ describe("inspector lane", () => {
     ).toEqual({ type: "clear-search" });
   });
 
-  it("renders method source preview below parameters in ClassOverviewPane and supports ready, empty, truncated, and error states", () => {
+  it("renders method source preview inside ClassOverviewPane with pure code surface and ready, empty, truncated, and error states", () => {
     const classHtml = renderToStaticMarkup(
       <ClassOverviewPane
         client={stubClient()}
@@ -1180,13 +1183,21 @@ describe("inspector lane", () => {
         workspaceId="ws-1"
       />,
     );
-    const paramsPos = classHtml.indexOf('data-slot="method-parameters-table"');
-    const sourcePos = classHtml.indexOf('data-slot="method-source-preview"');
-    expect(paramsPos).toBeGreaterThan(-1);
-    expect(sourcePos).toBeGreaterThan(paramsPos);
-    expect(classHtml).toContain("Код метода");
-    expect(classHtml).toContain("Исходный код метода");
+    expect(classHtml).toContain('data-slot="class-method-combobox"');
+    expect(classHtml).toContain('data-slot="class-methods-sidebar"');
+    expect(classHtml).toContain('data-slot="class-collapse-methods"');
+    expect(classHtml).toContain('data-slot="class-signature-sidebar"');
+    expect(classHtml).toContain('data-slot="class-collapse-signature"');
+    expect(classHtml).toContain('data-slot="method-action-bar"');
+    expect(classHtml).toContain('data-slot="method-source-preview"');
     expect(classHtml).toContain("Загружаем код метода SAVE");
+    expect(classHtml).not.toContain("Код метода");
+    expect(classHtml).not.toContain("Исходный код метода");
+    expect(classHtml).not.toContain("Outline");
+    expect(classHtml).not.toContain('data-tab-id="descriptions"');
+    expect(classHtml).toContain(
+      'class="flex shrink-0 items-center gap-1" data-slot="class-member-badges"',
+    );
 
     const allTabHtml = renderToStaticMarkup(
       <ClassOverviewPane
@@ -1248,11 +1259,9 @@ describe("inspector lane", () => {
     );
     expect(intfHtml).toContain("У метода интерфейса нет тела реализации.");
     expect(intfHtml).toContain("@container");
-    expect(intfHtml).toContain("flex-col gap-3 @[680px]:flex-row");
-    expect(intfHtml).toContain("@[680px]:w-[34%]");
-    expect(intfHtml).toContain("@[680px]:min-w-[260px]");
-    expect(intfHtml).toContain("@[680px]:max-w-[420px]");
-    expect(intfHtml).not.toContain("w-[44%]");
+    expect(intfHtml).toContain("@[640px]:flex-row");
+    expect(intfHtml).toContain("@[640px]:hidden");
+    expect(intfHtml).toContain("@[1120px]:flex");
 
     const code = "METHOD save.\n  rv_ok = abap_true.\nENDMETHOD.";
     const readyHtml = renderToStaticMarkup(
@@ -1267,15 +1276,12 @@ describe("inspector lane", () => {
     expect(readyHtml).toContain('data-slot="method-source-preview"');
     expect(readyHtml).toContain('data-slot="method-source-code"');
     expect(readyHtml).not.toContain("max-h-[420px]");
-    expect(readyHtml).toMatch(
-      /class="[^"]*min-h-\[200px\][^"]*flex-1[^"]*" data-slot="method-source-preview"/,
-    );
+    expect(readyHtml).not.toContain("Исходный код метода");
+    expect(readyHtml).not.toContain("Outline");
     expect(readyHtml).toMatch(
       /class="[^"]*min-h-0[^"]*flex-1[^"]*" data-slot="method-source-code"/,
     );
-    expect(readyHtml).toContain("3 стр.");
-    expect(readyHtml).toContain("Обрезано");
-    expect(readyHtml).toContain("Копировать");
+    expect(readyHtml).toContain("Показана часть кода.");
     expect(capturedCodeFiles).toHaveLength(1);
     expect(capturedCodeFiles[0]?.file).toMatchObject({
       contents: code,
@@ -1527,8 +1533,8 @@ describe("inspector lane", () => {
     expect(classHtml.startsWith('<div class="flex h-full')).toBe(true);
     expect(classHtml.slice(0, 200)).not.toContain("hidden=");
     expect(classHtml).toContain("ZCL_ORDER_BASE");
-    expect(classHtml).toContain("История версий");
-    expect(classHtml).toContain("Где используется");
+    expect(classHtml).toContain('data-slot="object-header-compact"');
+    expect(classHtml).toContain('data-slot="object-overflow-menu-trigger"');
     expect(classHtml).not.toContain("<h2");
 
     const whereUsedHtml = renderToStaticMarkup(
@@ -1540,7 +1546,7 @@ describe("inspector lane", () => {
       />,
     );
     expect(whereUsedHtml).toContain("ZREP_ORDER");
-    expect(whereUsedHtml).toContain("Обзор класса");
+    expect(whereUsedHtml).toContain('data-slot="object-overflow-menu-trigger"');
 
     const tableHtml = renderToStaticMarkup(
       <SapViewSurfacePane
@@ -2362,8 +2368,8 @@ describe("inspector lane", () => {
           workspaceId={wsId}
         />,
       );
-      expect(inspectorHtml).toContain('data-slot="sap-env-switcher"');
-      expect(inspectorHtml).toContain('data-env-option="PRD" data-locked="true" disabled=""');
+      expect(inspectorHtml).toContain('data-slot="sap-env-chip"');
+      expect(inspectorHtml).not.toContain('data-slot="sap-inspector-env-status"');
       expect(inspectorHtml).not.toContain("QAS");
     } finally {
       useSapStore.getState().disposeWorkspace(wsId);
@@ -2480,22 +2486,19 @@ describe("inspector lane", () => {
     expect(unitHtml).not.toMatch(/border-l-[234]/);
 
     const overviewWithUnitHtml = renderToStaticMarkup(
-      <ClassOverviewPane
+      <SapInspectorPane
         client={stubClient()}
         document={{
           ...classDocument,
           objectName: "ZCL_ORDER_PROCESSOR",
           unit: structuredResult,
         }}
-        onNavigateObject={() => {}}
-        onOpenSource={() => {}}
-        onOpenUnit={() => {}}
-        reloadToken={0}
+        nav={stubNav()}
         workspaceId="ws-53"
       />,
     );
-    expect(overviewWithUnitHtml).toContain("Unit-тесты");
-    expect(overviewWithUnitHtml).toContain("5/6");
+    expect(overviewWithUnitHtml).toContain('data-slot="object-overflow-menu-trigger"');
+    expect(overviewWithUnitHtml).not.toContain("Unit-тесты");
 
     const compactCardHtml = renderToStaticMarkup(
       <UnitPrePublishSummary

@@ -1512,9 +1512,13 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       expect(activeClassPane().hidden).toBe(false);
     });
 
-    const whereUsedBtn = Array.from(activeClassPane().querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Где используется"),
+    const overflowTriggerForWhereUsed = activeClassPane().querySelector<HTMLButtonElement>(
+      '[data-slot="object-overflow-menu-trigger"]',
     );
+    await userEvent.click(overflowTriggerForWhereUsed!);
+    const whereUsedBtn = Array.from(
+      document.querySelectorAll('[data-slot="object-overflow-menu"] button'),
+    ).find((b) => b.textContent?.includes("Где используется")) as HTMLElement | undefined;
     await userEvent.click(whereUsedBtn!);
     await vi.waitFor(() => {
       expect(useRightPanelStore.getState().byThreadKey[threadKey]?.activeSurfaceId).toBe(
@@ -1528,9 +1532,13 @@ describe("SAP ADE DX browser integration (Blocks 1-4)", () => {
       expect(activeClassPane().hidden).toBe(false);
     });
 
-    const historyBtn = Array.from(activeClassPane().querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("История версий"),
+    const overflowTriggerForHistory = activeClassPane().querySelector<HTMLButtonElement>(
+      '[data-slot="object-overflow-menu-trigger"]',
     );
+    await userEvent.click(overflowTriggerForHistory!);
+    const historyBtn = Array.from(
+      document.querySelectorAll('[data-slot="object-overflow-menu"] button'),
+    ).find((b) => b.textContent?.includes("История версий")) as HTMLElement | undefined;
     await userEvent.click(historyBtn!);
     await vi.waitFor(() => {
       const panel = useRightPanelStore.getState().byThreadKey[threadKey];

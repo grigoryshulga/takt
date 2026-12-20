@@ -36,6 +36,20 @@ export {
   type SapEnvSwitcherProps,
   type SapLandscapeEnvironmentsMap,
 } from "./core/ui/SapEnvSwitcher";
+export { ObjectHeaderCompact, type ObjectHeaderCompactProps } from "./core/ui/ObjectHeaderCompact";
+export {
+  ObjectOverflowMenu,
+  type ObjectOverflowMenuBadgeTone,
+  type ObjectOverflowMenuItem,
+  type ObjectOverflowMenuProps,
+  type ObjectOverflowMenuSection,
+} from "./core/ui/ObjectOverflowMenu";
+export {
+  ObjectTabsRow,
+  type ObjectTabsRowItem,
+  type ObjectTabsRowProps,
+} from "./core/ui/ObjectTabsRow";
+export { MethodActionBar, type MethodActionBarProps } from "./core/ui/MethodActionBar";
 export {
   DEFAULT_SAP_STATUS_AUTO_DISMISS_MS,
   SapAlert,
@@ -660,6 +674,7 @@ export {
   type UsePierreCodeNavigationResult,
 } from "./navigation/index";
 export {
+  SapInspectorPane,
   Sm12LockBadge,
   resolveSm12LockOwnership,
   type Sm12LockBadgeProps,
