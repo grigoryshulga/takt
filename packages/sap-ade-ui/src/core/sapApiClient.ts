@@ -237,6 +237,7 @@ export class SapRpcError extends Error {
 }
 
 const DEFAULT_TIMEOUT_MS = 45_000;
+export const SAP_SETTINGS_CACHE_TTL_MS = 3_000;
 const CONFIRM_TIMEOUT_MIN_MS = 180_000;
 const CONFIRM_TIMEOUT_PER_STEP_MS = 90_000;
 const CONFIRM_TIMEOUT_MAX_MS = 600_000;
@@ -276,6 +277,7 @@ const UNCERTAIN_RPC_CODES = new Set([
 /** Read-only RPC methods eligible for in-flight singleflight deduplication (never mutations). */
 const SINGLEFLIGHT_READ_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
   "sap.context",
+  "sap.binding.get",
   "sap.settings",
   "sap.settingsBranches",
   "sap.creationOptions",
@@ -335,6 +337,54 @@ const UNMOUNT_SAFE_RPC_METHODS: ReadonlySet<string> = new Set([
   "sap.pr.merge",
   "sap.pr.resumeMerge",
 ]);
+
+/** Settings mutation RPCs that invalidate the client-side `sap.settings` TTL cache on success. */
+const SETTINGS_MUTATION_RPC_METHODS: ReadonlySet<string> = new Set([
+  "sap.settings.save",
+  "sap.settingsDetach",
+  "sap.settingsSetAgentMcp",
+  "sap.settingsSaveProfile",
+  "sap.settingsArchitectureSave",
+  "sap.settingsSaveEnvironment",
+  "sap.settingsDeleteEnvironment",
+  "sap.settingsDuplicateProfile",
+  "sap.settingsDeleteProfile",
+  "sap.settingsImport",
+  "sap.settingsSetDefault",
+  "sap.settingsSetAdapter",
+  "sap.settingsSetBugReporting",
+  "sap.settingsSetPrWritingStyle",
+]);
+
+export function extractSapPrList<T>(
+  result:
+    | {
+        readonly prs?: readonly T[] | undefined;
+        readonly items?: readonly T[] | undefined;
+        readonly pullRequests?: readonly T[] | undefined;
+      }
+    | null
+    | undefined,
+): readonly T[] {
+  if (!result) return [];
+  if (Array.isArray(result.prs)) return result.prs;
+  if (Array.isArray(result.items)) return result.items;
+  if (Array.isArray(result.pullRequests)) return result.pullRequests;
+  return [];
+}
+
+export function extractSapPr<T>(
+  result:
+    | {
+        readonly pr?: T | undefined;
+        readonly pullRequest?: T | undefined;
+      }
+    | null
+    | undefined,
+): T | null {
+  if (!result) return null;
+  return result.pr ?? result.pullRequest ?? null;
+}
 
 export function stableStringify(value: unknown): string {
   if (value === null || typeof value !== "object") {
@@ -947,6 +997,12 @@ export function createSapApiClient(
   }
 
   const inFlightReadRequests = new Map<string, InFlightSingleflightEntry>();
+  const settingsCache = new Map<string, { readonly value: unknown; readonly expiresAt: number }>();
+  let settingsCacheEpoch = 0;
+  const invalidateSettingsCache = (): void => {
+    settingsCacheEpoch += 1;
+    settingsCache.clear();
+  };
 
   async function executeRequest<M extends keyof SapRpcMethodMap>(
     method: M,
@@ -1105,7 +1161,7 @@ export function createSapApiClient(
     const callerSignal = UNMOUNT_SAFE_RPC_METHODS.has(methodName) ? undefined : options?.signal;
 
     if (!SINGLEFLIGHT_READ_ONLY_RPC_METHODS.has(methodName)) {
-      return executeRequest(
+      const result = await executeRequest(
         method,
         params,
         callerSignal,
@@ -1114,6 +1170,10 @@ export function createSapApiClient(
         callerWorkspaceId,
         callerThreadId,
       );
+      if (SETTINGS_MUTATION_RPC_METHODS.has(methodName)) {
+        invalidateSettingsCache();
+      }
+      return result;
     }
 
     if (callerSignal?.aborted) {
@@ -1121,9 +1181,20 @@ export function createSapApiClient(
     }
 
     const key = `${methodName}\0${stableStringify(params ?? {})}\0${callerWorkspaceId ?? ""}\0${callerThreadId ?? ""}`;
+    if (methodName === "sap.settings") {
+      const cached = settingsCache.get(key);
+      if (cached) {
+        // oxlint-disable-next-line effecttsgo/global-date -- browser-side short TTL check for sap.settings client cache
+        if (Date.now() < cached.expiresAt) {
+          return cached.value as SapRpcMethodMap[M]["output"];
+        }
+        settingsCache.delete(key);
+      }
+    }
     let entry = inFlightReadRequests.get(key);
     if (!entry) {
       const controller = new AbortController();
+      const requestEpoch = settingsCacheEpoch;
       const promise = executeRequest(
         method,
         params,
@@ -1132,11 +1203,19 @@ export function createSapApiClient(
         caller,
         callerWorkspaceId,
         callerThreadId,
-      ).finally(() => {
-        if (inFlightReadRequests.get(key) === entry) {
-          inFlightReadRequests.delete(key);
-        }
-      });
+      )
+        .then((value) => {
+          if (methodName === "sap.settings" && requestEpoch === settingsCacheEpoch) {
+            // oxlint-disable-next-line effecttsgo/global-date -- browser-side short TTL expiry for sap.settings client cache
+            settingsCache.set(key, { value, expiresAt: Date.now() + SAP_SETTINGS_CACHE_TTL_MS });
+          }
+          return value;
+        })
+        .finally(() => {
+          if (inFlightReadRequests.get(key) === entry) {
+            inFlightReadRequests.delete(key);
+          }
+        });
       entry = { controller, waiters: 0, promise };
       inFlightReadRequests.set(key, entry);
     }
@@ -1197,6 +1276,9 @@ export function createSapApiClient(
   let eventConnected = false;
 
   const emitEvent = (event: SapServerEvent): void => {
+    if (event.topic === "sap.settings.changed") {
+      invalidateSettingsCache();
+    }
     for (const listener of eventListeners) listener(event);
   };
 
@@ -1216,6 +1298,7 @@ export function createSapApiClient(
     }
     eventAttempt = 0;
     eventConnected = false;
+    invalidateSettingsCache();
   };
 
   const scheduleNext = (): void => {
@@ -1245,6 +1328,7 @@ export function createSapApiClient(
       eventAttempt = 0;
       const reconnected = eventConnected;
       if (reconnected) {
+        invalidateSettingsCache();
         emitEvent({ topic: "sap.binding.changed" });
         emitEvent({ topic: "sap.operations.changed" });
       }

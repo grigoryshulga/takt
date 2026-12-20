@@ -424,4 +424,34 @@ describe("sapPrActions", () => {
     await invalidateNativePullRequest(envId, ref, { deps: { invalidateNative } });
     expect(invalidateNative).toHaveBeenCalledTimes(1);
   });
+
+  it("reads legacy pullRequest/pullRequests fallbacks in hydrateSapPrDetail and hydrateWorkspaceSapPrs", async () => {
+    const request = vi.fn().mockImplementation((method: string) => {
+      if (method === "sap.pr.get") {
+        return Promise.resolve({ pullRequest: makePr({ id: "pr-fallback-2", number: 2 }) });
+      }
+      if (method === "sap.pr.list") {
+        return Promise.resolve({ pullRequests: [makePr({ id: "pr-fallback-6", number: 6 })] });
+      }
+      return Promise.resolve({ jobs: [] });
+    });
+    const client = {
+      environmentId: envId,
+      request,
+      getHealth: vi.fn(),
+      subscribeEvents: vi.fn(),
+    } as unknown as SapApiClient;
+    const deps = {
+      readConnection: () => connection,
+      createClient: () => client,
+    };
+
+    const detail = await hydrateSapPrDetail(envId, "sap-pr/dev-main", 2, { force: true, deps });
+    expect(detail?.id).toBe("pr-fallback-2");
+    expect(selectSapPrByNumber(useSapStore.getState(), 2)?.id).toBe("pr-fallback-2");
+
+    const list = await hydrateWorkspaceSapPrs(envId, "ws-1", { force: true, deps });
+    expect(list).toHaveLength(1);
+    expect(selectSapPrByNumber(useSapStore.getState(), 6)?.id).toBe("pr-fallback-6");
+  });
 });

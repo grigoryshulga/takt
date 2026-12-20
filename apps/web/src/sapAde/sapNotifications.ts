@@ -5,6 +5,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   createSapApiClient,
   deriveSapAgentActionEventKey,
+  extractSapPrList,
   formatBugReportIssueLabel,
   localizeBugReportComponent,
   normalizeSapLandscapeEnv,
@@ -239,6 +240,9 @@ function openApprovalsForTarget(
     store.navigateWorktreeTab(workspaceId, "pending", "");
   }
 }
+
+export const SAP_HYDRATE_PR_LIST_LIMIT = 100;
+export const SAP_HYDRATE_JOBS_LIST_LIMIT = 100;
 
 export function createSapNotificationPresenter(
   registry: AtomRegistry.AtomRegistry,
@@ -1008,17 +1012,24 @@ export function startSapNotificationsWithAdapter(
     const fetchPrs =
       adapter.fetchPrs ??
       ((_envId: EnvironmentId, conn: SapConnectionConfig) =>
-        createSapApiClient(conn).request("sap.pr.list", { includeClosed: true }));
+        createSapApiClient(conn).request("sap.pr.list", {
+          includeClosed: true,
+          limit: SAP_HYDRATE_PR_LIST_LIMIT,
+        }));
     const fetchJobs =
       adapter.fetchJobs ??
       ((_envId: EnvironmentId, conn: SapConnectionConfig) =>
-        createSapApiClient(conn).request("sap.jobs.list", { includeFinished: true }));
+        createSapApiClient(conn).request("sap.jobs.list", {
+          includeFinished: true,
+          limit: SAP_HYDRATE_JOBS_LIST_LIMIT,
+        }));
 
     void Promise.all([fetchPrs(environmentId, connection), fetchJobs(environmentId, connection)])
       .then(([prsRes, jobsRes]) => {
         hydratedPrEnvs.add(environmentId);
-        if (Array.isArray(prsRes?.prs) && prsRes.prs.length > 0) {
-          useSapStore.getState().hydratePrs(prsRes.prs);
+        const prs = extractSapPrList(prsRes);
+        if (prs.length > 0) {
+          useSapStore.getState().hydratePrs(prs);
         }
         if (Array.isArray(jobsRes?.jobs) && jobsRes.jobs.length > 0) {
           useSapStore.getState().hydrateJobs(jobsRes.jobs);

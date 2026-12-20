@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
+import { extractSapPrList, SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import type { SapPullRequest } from "../core/sapRpcTypes";
 import { selectOpenSapPrsForWorkspace, useSapStore } from "../core/sapStore";
 import { resolvePrTransportCode } from "../pr/sapPrFormatting";
@@ -103,7 +103,7 @@ export function usePendingSapPrs({
         { signal: controller.signal },
       );
       if (controller.signal.aborted || !mountedRef.current || seqRef.current !== seq) return;
-      const prs = Array.isArray(result?.prs) ? result.prs : [];
+      const prs = extractSapPrList(result);
       useSapStore.getState().hydratePrs(prs, { workspaceId });
       setError("");
       setLoaded(true);

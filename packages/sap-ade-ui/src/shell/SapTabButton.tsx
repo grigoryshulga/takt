@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import type { SapConnectionConfig } from "../core/sapApiClient";
+import { extractSapPrList, type SapConnectionConfig } from "../core/sapApiClient";
 import { useSapStore, selectPendingApprovalCount } from "../core/sapStore";
 import { cn } from "../core/ui/cn";
 import { SapLogoIcon } from "../core/ui/SapLogoIcon";
@@ -54,8 +54,9 @@ export function SapTabButton({
           { signal },
         );
         if (!isCurrent()) return;
-        if (Array.isArray(result?.prs)) {
-          useSapStore.getState().hydratePrs(result.prs, { workspaceId });
+        const prs = extractSapPrList(result);
+        if (result && (prs.length > 0 || Array.isArray(result.prs))) {
+          useSapStore.getState().hydratePrs(prs, { workspaceId });
         }
       })
       .catch(() => {

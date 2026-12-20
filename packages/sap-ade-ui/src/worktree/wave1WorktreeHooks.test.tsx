@@ -6,7 +6,10 @@ import type { SapAdeThreadIssueSummary } from "../core/wave1Contracts";
 import { TransportAddView, formatJiraTransportDescription } from "./TransportAddView";
 import {
   WORKTREE_PACKAGES_POLL_TTL_MS,
+  WORKTREE_POLL_BASE_INTERVAL_MS,
+  WORKTREE_POLL_MAX_INTERVAL_MS,
   isWorktreeDocumentVisible,
+  nextWorktreePollDelayMs,
   shouldRefreshPackagesOnPoll,
   shouldRefreshTransportsOnOperationsChanged,
 } from "./useWorktreeChanges";
@@ -176,6 +179,17 @@ describe("MR-10B Zone B Refetch Storm mitigation (P1.6a, P1.6c, P2.10)", () => {
         value: originalDocument,
       });
     }
+  });
+
+  it("nextWorktreePollDelayMs backs off exponentially from 60s up to the 300s cap", () => {
+    expect(WORKTREE_POLL_BASE_INTERVAL_MS).toBe(60_000);
+    expect(WORKTREE_POLL_MAX_INTERVAL_MS).toBe(300_000);
+    expect(nextWorktreePollDelayMs(-1)).toBe(60_000);
+    expect(nextWorktreePollDelayMs(0)).toBe(60_000);
+    expect(nextWorktreePollDelayMs(1)).toBe(120_000);
+    expect(nextWorktreePollDelayMs(2)).toBe(240_000);
+    expect(nextWorktreePollDelayMs(3)).toBe(300_000);
+    expect(nextWorktreePollDelayMs(10)).toBe(300_000);
   });
 });
 
