@@ -22,6 +22,7 @@ export interface SapModalProps {
   readonly className?: string | undefined;
   readonly bodyClassName?: string | undefined;
   readonly flushBody?: boolean | undefined;
+  readonly closeDisabled?: boolean | undefined;
   readonly children: ReactNode;
 }
 
@@ -36,6 +37,7 @@ export function SapModal({
   className,
   bodyClassName,
   flushBody = false,
+  closeDisabled = false,
   children,
 }: SapModalProps) {
   return (
@@ -73,7 +75,8 @@ export function SapModal({
               </div>
               <Dialog.Close
                 aria-label="Закрыть"
-                className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                disabled={closeDisabled}
               >
                 <XIcon aria-hidden className="size-4" />
               </Dialog.Close>

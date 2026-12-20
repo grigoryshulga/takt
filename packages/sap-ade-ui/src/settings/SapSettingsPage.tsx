@@ -49,10 +49,14 @@ import { SapSkeleton } from "../core/ui/SapSkeleton";
 import { useSapClient } from "../shell/useSapClient";
 import { AdapterSettingsCard } from "./AdapterSettingsCard";
 import {
+  architecturePathForProfile,
   buildAtcProfileSyncPayload,
   createAtcProfileSyncController,
   hasAtcGatePolicyFields,
+  normalizeArchitectureRulesPath,
   resolveAtcGatePolicy,
+  resolveEffectiveArchitecturePath,
+  type AtcProfileSyncFailure,
   type AtcProfileSyncTarget,
 } from "./atcGatePolicy";
 import {
@@ -61,6 +65,7 @@ import {
   type EnvironmentFieldErrors,
 } from "./EnvironmentEditorForm";
 import { LandscapeProfileCard } from "./LandscapeProfileCard";
+import { SapArchitectureRulesModal } from "./SapArchitectureRulesModal";
 import { ProfileEditorForm } from "./ProfileEditorForm";
 import { ProfileListCard } from "./ProfileListCard";
 import {
@@ -71,6 +76,7 @@ import {
 import { SapSettingsScopeBar } from "./SapSettingsScopeBar";
 import { SapSyncSection } from "./SapSyncSection";
 import { SapWorkflowSettingsSections } from "./SapWorkflowSettingsSections";
+import { settingsErrorMessage as messageOf } from "./settingsError";
 import { BugReportingSettingsSection } from "./BugReportingSettingsSection";
 import { useSapBugReportStore } from "../core/sapBugReportStore";
 import type { BugReportingConfig } from "../core/models";
@@ -90,10 +96,6 @@ import {
   type SapScopeEnvironmentOption,
   type SapSettingFieldKey,
 } from "./sapSyncModel";
-
-function messageOf(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
-}
 
 export { buildAtcProfileSyncPayload };
 
@@ -371,6 +373,8 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
   const [deleteTarget, setDeleteTarget] = useState<SettingsProfile | null>(null);
   const [leaveConfirm, setLeaveConfirm] = useState(false);
   const [importConfirm, setImportConfirm] = useState(false);
+  const [architectureRulesOpen, setArchitectureRulesOpen] = useState(false);
+  const [architectureRulesPath, setArchitectureRulesPath] = useState<string | undefined>(undefined);
   const testAbort = useRef<AbortController | null>(null);
   const catalogAbort = useRef<AbortController | null>(null);
   const branchAbort = useRef(new Map<string, AbortController>());
@@ -784,7 +788,31 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     );
   };
 
-  const syncTargetsProfileAtc = (nextWorkflow: SapWorkflowSettings) => {
+  const profileForEnvironmentState = (
+    envState: SapEnvironmentSettingsState,
+  ): SettingsProfile | null => {
+    if (envState.environmentId === activeConnection.environmentId && selectedProfile) {
+      return selectedProfile;
+    }
+    const profiles = envState.snapshot.profiles ?? [];
+    return (
+      profiles.find((profile) => profile.id === envState.selectedProfileId) ?? profiles[0] ?? null
+    );
+  };
+
+  const reportProfileSyncError = (failure: AtcProfileSyncFailure) => {
+    setError(
+      `Не удалось синхронизировать профиль SAP (${failure.envId}): ${messageOf(
+        failure.cause,
+        "ошибка сохранения профиля",
+      )}. Изменения пути не сохранены в профиле.`,
+    );
+  };
+
+  const syncTargetsProfileAtc = (
+    nextWorkflow: SapWorkflowSettings,
+    architecturePathOverride?: string,
+  ) => {
     const targets: AtcProfileSyncTarget[] = targetEnvironmentsForWrite().map((env) => {
       const isActive = env.environmentId === activeConnection.environmentId;
       const envState = envStatesById[env.environmentId];
@@ -795,9 +823,16 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
         snapshot: targetSnapshot,
         profile: resolveSyncProfile(env.environmentId, targetSnapshot, envState?.selectedProfileId),
         workflow: nextWorkflow,
+        ...(architecturePathOverride !== undefined
+          ? { architecturePath: architecturePathOverride }
+          : {}),
       };
     });
-    void profileSyncRef.current.enqueue(targets, handleSyncedProfileSnapshot);
+    return profileSyncRef.current.enqueue(
+      targets,
+      handleSyncedProfileSnapshot,
+      reportProfileSyncError,
+    );
   };
 
   const handleWorkflowChange = (patch: Partial<SapWorkflowSettings>) => {
@@ -811,8 +846,27 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
     };
     persistPreferencesToTargets(nextWorkflow, effectiveUi);
     if (hasAtcGatePolicyFields(patch)) {
-      syncTargetsProfileAtc(nextWorkflow);
+      void syncTargetsProfileAtc(nextWorkflow);
     }
+  };
+
+  const handleArchitecturePathCommit = (path: string): Promise<boolean> => {
+    const architectureRulesPath = normalizeArchitectureRulesPath(path);
+    const nextWorkflow: SapWorkflowSettings = { ...effectiveWorkflow, architectureRulesPath };
+    persistPreferencesToTargets(nextWorkflow, effectiveUi);
+    const sync = selectedProfile
+      ? syncTargetsProfileAtc(nextWorkflow, architectureRulesPath)
+      : Promise.resolve([]);
+    return sync.then((failures) => failures.length === 0);
+  };
+
+  const handleOpenArchitectureRules = (path: string) => {
+    if (!selectedProfile) {
+      setError("Выберите профиль SAP, чтобы открыть архитектурные правила.");
+      return;
+    }
+    setArchitectureRulesPath(normalizeArchitectureRulesPath(path));
+    setArchitectureRulesOpen(true);
   };
 
   const handleAtcVariantCommit = (variant: string) => {
@@ -820,7 +874,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
       ...effectiveWorkflow,
       atcCheckVariant: variant.trim(),
     };
-    syncTargetsProfileAtc(nextWorkflow);
+    void syncTargetsProfileAtc(nextWorkflow);
   };
 
   const handleUiChange = (patch: Partial<SapUiPreferences>) => {
@@ -881,6 +935,11 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
   ): Promise<void> => {
     const sourceState = orderedEnvStates.find((env) => env.environmentId === sourceEnvironmentId);
     if (!sourceState) return;
+    const sourceProfile = profileForEnvironmentState(sourceState);
+    const sourceArchitecturePath = resolveEffectiveArchitecturePath(
+      sourceProfile?.architecturePath,
+      sourceState.workflow.architectureRulesPath,
+    );
     const targets = scopeEnvironments.filter((env) => env.online !== false);
     setMixedBusyField(fieldKey);
     setError("");
@@ -1033,7 +1092,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
           case "architectureRules":
             return {
               architectureRulesEnabled: sourceState.workflow.architectureRulesEnabled,
-              architectureRulesPath: sourceState.workflow.architectureRulesPath,
+              architectureRulesPath: sourceArchitecturePath,
             };
           case "abapUnitGateMode":
             return { abapUnitGateMode: sourceState.workflow.abapUnitGateMode };
@@ -1070,6 +1129,7 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
         }
       })();
 
+      let profileSyncFailed = false;
       await Promise.all(
         targets.map(async (env) => {
           const targetClient = getClientForEnvironment(env);
@@ -1101,6 +1161,27 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
               [env.environmentId]: { ...existing, workflow: nextWorkflow, ui: nextUi },
             };
           });
+          if (fieldKey === "architectureRules") {
+            const failures = await profileSyncRef.current.enqueue(
+              [
+                {
+                  envId: env.environmentId,
+                  client: targetClient,
+                  snapshot: state.snapshot,
+                  profile: resolveSyncProfile(
+                    env.environmentId,
+                    state.snapshot,
+                    state.selectedProfileId,
+                  ),
+                  workflow: nextWorkflow,
+                  architecturePath: architecturePathForProfile(sourceArchitecturePath),
+                },
+              ],
+              handleSyncedProfileSnapshot,
+              reportProfileSyncError,
+            );
+            if (failures.length > 0) profileSyncFailed = true;
+          }
           if (fieldKey === "atcCheck") {
             void profileSyncRef.current.enqueue(
               [
@@ -1117,11 +1198,14 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
                 },
               ],
               handleSyncedProfileSnapshot,
+              reportProfileSyncError,
             );
           }
         }),
       );
-      setMessage(`Значение из «${sourceState.label}» применено ко всем окружениям.`);
+      if (!profileSyncFailed) {
+        setMessage(`Значение из «${sourceState.label}» применено ко всем окружениям.`);
+      }
     } catch (failure) {
       setError(messageOf(failure, "Не удалось синхронизировать настройку между окружениями."));
     } finally {
@@ -1893,7 +1977,9 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
               mixedBusyField={mixedBusyField}
               mixedFields={mixedFields}
               onApplyMixedToAll={handleApplyMixedToAll}
+              onArchitecturePathCommit={handleArchitecturePathCommit}
               onAtcVariantCommit={handleAtcVariantCommit}
+              onOpenArchitectureRules={handleOpenArchitectureRules}
               onResetMixed={handleResetMixed}
               onSavePrWritingStyle={async (next) => {
                 if (!client) return;
@@ -2152,6 +2238,19 @@ export function SapSettingsPage(props: SapSettingsPageProps) {
         title="Отменить несохранённые изменения?"
         tone="danger"
       />
+
+      {selectedProfile ? (
+        <SapArchitectureRulesModal
+          client={client}
+          onClose={() => setArchitectureRulesOpen(false)}
+          onSaved={(result) => {
+            setMessage(`Правила сохранены: ${result.path}`);
+          }}
+          open={architectureRulesOpen}
+          path={architectureRulesPath}
+          profileId={selectedProfile.id}
+        />
+      ) : null}
 
       <SapConfirmDialog
         busy={Boolean(pending)}

@@ -26,9 +26,13 @@ import { useAsyncAction } from "../core/ui/useAsyncAction";
 import {
   ATC_ACTION_ITEMS,
   ATC_THRESHOLD_OPTIONS,
+  DEFAULT_ARCHITECTURE_RULES_FILE,
   applyAtcActionChange,
   applyAtcThresholdChange,
+  architecturePathForProfile,
+  normalizeArchitectureRulesPath,
   resolveAtcGatePolicy,
+  resolveEffectiveArchitecturePath,
 } from "./atcGatePolicy";
 import { SapMixedIndicator } from "./SapMixedIndicator";
 import type { SapMixedFieldsMap, SapSettingFieldKey } from "./sapSyncModel";
@@ -125,6 +129,9 @@ export interface SapWorkflowSettingsSectionsProps {
   readonly onAtcVariantCommit?: ((variant: string) => void) | undefined;
   readonly onUiChange: (patch: Partial<SapUiPreferences>) => void;
   readonly onOpenArchitectureRules?: ((path: string) => void) | undefined;
+  readonly onArchitecturePathCommit?:
+    | ((path: string) => Promise<boolean> | boolean | void)
+    | undefined;
   readonly prWritingStyle?: SapPrWritingStyleConfig | undefined;
   readonly effectivePrWritingStyle?: SapEffectivePrWritingStyle | undefined;
   readonly onSavePrWritingStyle?:
@@ -149,12 +156,14 @@ export function SapWorkflowSettingsSections({
   onAtcVariantCommit,
   onUiChange,
   onOpenArchitectureRules,
+  onArchitecturePathCommit,
   prWritingStyle,
   effectivePrWritingStyle,
   onSavePrWritingStyle,
   onOpenGeneralPrSettings,
 }: SapWorkflowSettingsSectionsProps) {
   const [archPathOpen, setArchPathOpen] = useState(false);
+  const [archPathDraft, setArchPathDraft] = useState("");
   const persistedStyleMode: SapPrWritingStyleMode = prWritingStyle?.mode ?? "inherit";
   const persistedStyleText = prWritingStyle?.customInstructions ?? "";
   const [styleModeDraft, setStyleModeDraft] = useState<SapPrWritingStyleMode>(persistedStyleMode);
@@ -243,11 +252,10 @@ export function SapWorkflowSettingsSections({
   const atcPolicy = resolveAtcGatePolicy(workflow);
   const isAtcOff = atcPolicy.atcGateThreshold === "off";
   const effectiveAtcVariant = workflow.atcCheckVariant || atcDefaultVariant || "";
-  const effectiveArchPath = (
-    profileArchitecturePath?.trim() ||
-    workflow.architectureRulesPath.trim() ||
-    ""
-  ).trim();
+  const effectiveArchPath = resolveEffectiveArchitecturePath(
+    profileArchitecturePath,
+    workflow.architectureRulesPath,
+  );
 
   const variantOptions = (() => {
     const names = new Set<string>();
@@ -267,12 +275,60 @@ export function SapWorkflowSettingsSections({
     return options;
   })();
 
+  const commitArchitecturePathValue = async (path: string, close: boolean): Promise<boolean> => {
+    const normalized = normalizeArchitectureRulesPath(path);
+    const profilePath = architecturePathForProfile(profileArchitecturePath);
+    const desiredProfilePath = architecturePathForProfile(normalized);
+    if (normalized !== effectiveArchPath || profilePath !== desiredProfilePath) {
+      if (onArchitecturePathCommit) {
+        const saved = await onArchitecturePathCommit(normalized);
+        if (saved === false) return false;
+      } else {
+        onWorkflowChange({ architectureRulesPath: normalized });
+      }
+    }
+    setArchPathDraft(normalized);
+    if (close) setArchPathOpen(false);
+    return true;
+  };
+
   const handleOpenArchitecture = () => {
-    if (onOpenArchitectureRules && effectiveArchPath) {
-      onOpenArchitectureRules(effectiveArchPath);
+    const targetPath = archPathOpen
+      ? normalizeArchitectureRulesPath(archPathDraft)
+      : effectiveArchPath || DEFAULT_ARCHITECTURE_RULES_FILE;
+    if (!onOpenArchitectureRules) {
+      if (archPathOpen) {
+        void commitArchitecturePathValue(archPathDraft, true);
+      } else {
+        setArchPathOpen(true);
+      }
       return;
     }
-    setArchPathOpen((open) => !open);
+    const desiredProfilePath = architecturePathForProfile(targetPath);
+    const profilePath = architecturePathForProfile(profileArchitecturePath);
+    const shouldPersist = archPathOpen
+      ? targetPath !== effectiveArchPath || profilePath !== desiredProfilePath
+      : desiredProfilePath !== "" && profilePath !== desiredProfilePath;
+    if (shouldPersist) {
+      void commitArchitecturePathValue(targetPath, true).then((saved) => {
+        if (saved) onOpenArchitectureRules(targetPath);
+      });
+      return;
+    }
+    if (archPathOpen) {
+      setArchPathDraft(targetPath);
+      setArchPathOpen(false);
+    }
+    onOpenArchitectureRules(targetPath);
+  };
+
+  const toggleArchitecturePathEditor = () => {
+    if (archPathOpen) {
+      void commitArchitecturePathValue(archPathDraft, true);
+      return;
+    }
+    setArchPathDraft(effectiveArchPath);
+    setArchPathOpen(true);
   };
 
   const renderMixed = (fieldKey: SapSettingFieldKey) => (
@@ -376,6 +432,15 @@ export function SapWorkflowSettingsSections({
                 Открыть
                 <ArrowUpRightIcon aria-hidden className="size-3" />
               </SapButton>
+              <SapButton
+                data-slot="sap-architecture-path-toggle"
+                disabled={disabled}
+                onClick={toggleArchitecturePathEditor}
+                size="xs"
+                variant="ghost"
+              >
+                {archPathOpen ? "Готово" : "Путь"}
+              </SapButton>
               <SapSwitch
                 checked={workflow.architectureRulesEnabled}
                 disabled={disabled}
@@ -394,20 +459,28 @@ export function SapWorkflowSettingsSections({
           titleAction={renderMixed("architectureRules")}
         >
           {archPathOpen ? (
-            <div className="flex flex-wrap items-center gap-2 pt-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 pt-1">
               <SapInput
                 aria-label="Путь к sap-architecture.json"
-                className="min-w-48 flex-1 font-mono text-xs"
+                className="min-w-0 flex-1 font-mono text-xs sm:min-w-48"
                 disabled={disabled}
-                onChange={(event) =>
-                  onWorkflowChange({ architectureRulesPath: event.currentTarget.value })
-                }
-                placeholder="sap-architecture.json"
+                onChange={(event) => setArchPathDraft(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    void commitArchitecturePathValue(archPathDraft, true);
+                  }
+                }}
+                placeholder={DEFAULT_ARCHITECTURE_RULES_FILE}
                 size="compact"
-                value={workflow.architectureRulesPath}
+                value={archPathDraft}
               />
-              <SapButton onClick={() => setArchPathOpen(false)} size="xs" variant="outline">
-                Готово
+              <SapButton
+                disabled={disabled}
+                onClick={() => void commitArchitecturePathValue(archPathDraft, true)}
+                size="xs"
+                variant="outline"
+              >
+                Сохранить путь
               </SapButton>
             </div>
           ) : null}

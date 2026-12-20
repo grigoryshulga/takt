@@ -201,12 +201,40 @@ export function atcGateCanonicalKey(
   return `${resolved.atcGateThreshold}\0${resolved.atcGateAction}\0${variant}`;
 }
 
+export const DEFAULT_ARCHITECTURE_RULES_FILE = "sap-architecture.json";
+
+export function normalizeArchitectureRulesPath(path: string | undefined): string {
+  const normalized = path?.trim();
+  return normalized || DEFAULT_ARCHITECTURE_RULES_FILE;
+}
+
+export function architecturePathForProfile(path: string | undefined): string {
+  const normalized = normalizeArchitectureRulesPath(path);
+  return normalized === DEFAULT_ARCHITECTURE_RULES_FILE ? "" : normalized;
+}
+
+export function resolveEffectiveArchitecturePath(
+  profileArchitecturePath: string | undefined,
+  workflowArchitectureRulesPath: string | undefined,
+): string {
+  return (
+    architecturePathForProfile(profileArchitecturePath) ||
+    architecturePathForProfile(workflowArchitectureRulesPath) ||
+    DEFAULT_ARCHITECTURE_RULES_FILE
+  );
+}
+
 export function buildAtcProfileSyncPayload(
   profile: SettingsProfile,
   revision: number,
   workflow: SapWorkflowSettings,
+  architecturePathOverride?: string,
 ): SapSettingsSaveProfileRequest {
   const policy = resolveAtcGatePolicy(workflow);
+  const architecturePath =
+    architecturePathOverride === undefined
+      ? profile.architecturePath
+      : architecturePathForProfile(architecturePathOverride);
   return {
     revision,
     verify: false,
@@ -219,7 +247,7 @@ export function buildAtcProfileSyncPayload(
       ...(profile.defaultEnv ? { defaultEnv: profile.defaultEnv } : {}),
       ...(profile.allowedNamespaces ? { allowedNamespaces: profile.allowedNamespaces } : {}),
       git: profile.git ?? null,
-      ...(profile.architecturePath ? { architecturePath: profile.architecturePath } : {}),
+      ...(architecturePath !== undefined ? { architecturePath } : {}),
       atcGateMode: policy.atcGateMode,
       atcGateThreshold: policy.atcGateThreshold,
       atcGateAction: policy.atcGateAction,
@@ -234,13 +262,20 @@ export interface AtcProfileSyncTarget {
   readonly snapshot: SapSettingsSnapshot | null;
   readonly profile: SettingsProfile | null;
   readonly workflow: SapWorkflowSettings;
+  readonly architecturePath?: string | undefined;
+}
+
+export interface AtcProfileSyncFailure {
+  readonly envId: string;
+  readonly cause: unknown;
 }
 
 export interface AtcProfileSyncController {
   enqueue(
     targets: readonly AtcProfileSyncTarget[],
     onSnapshot?: ((envId: string, snapshot: SapSettingsSnapshot) => void) | undefined,
-  ): Promise<void>;
+    onError?: ((failure: AtcProfileSyncFailure) => void) | undefined,
+  ): Promise<readonly AtcProfileSyncFailure[]>;
 }
 
 /**
@@ -249,10 +284,10 @@ export interface AtcProfileSyncController {
  */
 export function createAtcProfileSyncController(): AtcProfileSyncController {
   const revisions = new Map<string, number>();
-  let queue: Promise<void> = Promise.resolve();
+  let queue: Promise<unknown> = Promise.resolve();
 
   return {
-    enqueue(targets, onSnapshot) {
+    enqueue(targets, onSnapshot, onError) {
       const eligible = targets.filter(
         (
           item,
@@ -270,27 +305,37 @@ export function createAtcProfileSyncController(): AtcProfileSyncController {
             item.profile.baseUrl,
           ),
       );
-      if (eligible.length === 0) return queue;
+      if (eligible.length === 0) return Promise.resolve([]);
 
-      queue = queue
+      const run = queue
         .catch(() => {})
         .then(async () => {
+          const failures: AtcProfileSyncFailure[] = [];
           for (const item of eligible) {
             try {
               const tracked = revisions.get(item.envId) ?? 0;
               const revision = Math.max(tracked, item.snapshot.revision);
-              const payload = buildAtcProfileSyncPayload(item.profile, revision, item.workflow);
+              const payload = buildAtcProfileSyncPayload(
+                item.profile,
+                revision,
+                item.workflow,
+                item.architecturePath,
+              );
               const updated = await item.client.request("sap.settingsSaveProfile", payload);
               if (updated && typeof updated.revision === "number") {
                 revisions.set(item.envId, updated.revision);
                 onSnapshot?.(item.envId, updated);
               }
-            } catch {
-              // Best-effort Go profile sync: never block projectSettings persistence.
+            } catch (cause) {
+              const failure = { envId: item.envId, cause };
+              failures.push(failure);
+              onError?.(failure);
             }
           }
+          return failures;
         });
-      return queue;
+      queue = run;
+      return run;
     },
   };
 }
