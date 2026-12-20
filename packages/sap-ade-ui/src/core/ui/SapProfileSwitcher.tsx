@@ -86,6 +86,7 @@ export interface SapProfileSwitcherProps {
   readonly canOperate: boolean;
   readonly canCreateThread?: boolean | undefined;
   readonly readOnlyReason?: string | undefined;
+  readonly portalContainer?: HTMLElement | null | undefined;
   readonly now?: (() => number) | undefined;
   readonly onOpenSettings: () => void;
   readonly onNewThread?: (() => boolean | void | Promise<boolean | void>) | undefined;
@@ -354,6 +355,7 @@ export function describeSapBindingError(
             : "Тред недоступен в этой сессии. Откройте его заново.",
         showNewThread: false,
         actionKind: "reopen_thread",
+        actionLabel: "Открыть тред заново",
         disableWrites: true,
       };
     case "BINDING_STALE":
@@ -397,6 +399,13 @@ export function describeSapBindingError(
       return {
         code,
         message: "В PRD разрешено только чтение. Для записи выберите DEV.",
+        showNewThread: false,
+        actionKind: "none",
+      };
+    case "LANDSCAPE_WRITE_FORBIDDEN":
+      return {
+        code,
+        message: "В выбранном контуре разрешено только чтение. Для записи выберите DEV.",
         showNewThread: false,
         actionKind: "none",
       };
@@ -531,7 +540,8 @@ function SapProfileSwitcherInner({
   caller,
   canOperate,
   canCreateThread = true,
-  readOnlyReason,
+  readOnlyReason = "Только чтение: недостаточно прав для смены профиля",
+  portalContainer,
   now = defaultMonotonicNow,
   onOpenSettings,
   onNewThread,
@@ -602,7 +612,7 @@ function SapProfileSwitcherInner({
   });
 
   const returnFocusIfNeeded = useCallback((el: HTMLElement | null) => {
-    if (el && typeof document !== "undefined" && document.activeElement === el) {
+    if (el && el.ownerDocument.activeElement === el) {
       triggerRef.current?.focus();
     }
   }, []);
@@ -672,11 +682,7 @@ function SapProfileSwitcherInner({
           return;
         }
         applyBinding(result);
-        if (
-          result.mode === "unbound" &&
-          result.diagnostic === undefined &&
-          !options?.preserveError
-        ) {
+        if (!options?.preserveError) {
           setActionError(null);
         }
       } catch (error) {
@@ -826,18 +832,20 @@ function SapProfileSwitcherInner({
     };
     syncRemaining();
     const interval = globalThis.setInterval(syncRemaining, 250);
+    const doc =
+      triggerRef.current?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
     const onVisibility = () => {
-      if (document.visibilityState === "visible") {
+      if (doc && doc.visibilityState === "visible") {
         syncRemaining();
       }
     };
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", onVisibility);
+    if (doc) {
+      doc.addEventListener("visibilitychange", onVisibility);
     }
     return () => {
       globalThis.clearInterval(interval);
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", onVisibility);
+      if (doc) {
+        doc.removeEventListener("visibilitychange", onVisibility);
       }
     };
   }, [undo, clearUndo]);
@@ -1062,7 +1070,8 @@ function SapProfileSwitcherInner({
 
   let displayLabel: string;
   if (pendingAction === "set") {
-    displayLabel = matchedProfile?.label ?? binding?.profileId ?? "Меняем профиль…";
+    displayLabel =
+      (isBound ? (matchedProfile?.label ?? binding.profileId) : null) || "Выбрать профиль SAP";
   } else if (hasDiagnosticProblem) {
     displayLabel = "Профиль недоступен";
   } else if (isBound) {
@@ -1075,12 +1084,27 @@ function SapProfileSwitcherInner({
 
   const accessibleName = `Профиль SAP этого треда, ${displayLabel}`;
   const isBusy = pendingAction !== null;
-  const visibleError = actionError ?? bindingError;
+  const visibleError: SapProfileErrorDescriptor | null =
+    actionError && bindingError
+      ? {
+          ...actionError,
+          actionKind: "refresh",
+          actionLabel: "Повторить",
+          subNote:
+            bindingError.message !== actionError.message
+              ? bindingError.message
+              : actionError.subNote,
+        }
+      : (actionError ?? bindingError);
+  const canSwitchDespiteBindingError =
+    bindingError === null ||
+    bindingError.code === "sap_unreachable" ||
+    bindingError.code === "connection_refused";
   const effectiveCanSelect =
     canWrite &&
     !isBusy &&
-    binding !== null &&
-    bindingError === null &&
+    (binding !== null || canSwitchDespiteBindingError) &&
+    canSwitchDespiteBindingError &&
     profilesError === null &&
     profiles !== null;
 
@@ -1191,7 +1215,7 @@ function SapProfileSwitcherInner({
             </span>
           </MenuPrimitive.Trigger>
 
-          <MenuPrimitive.Portal>
+          <MenuPrimitive.Portal container={portalContainer ?? undefined}>
             <MenuPrimitive.Positioner
               align="start"
               className="z-[130] select-none"

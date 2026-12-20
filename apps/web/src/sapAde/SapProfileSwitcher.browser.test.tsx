@@ -448,8 +448,15 @@ describe("SapProfileSwitcher (Chromium)", () => {
     expect(unknownAlert.element().textContent).toContain(
       "Не удалось выполнить действие. Проверьте текущий профиль треда",
     );
-    // Exactly one extra get attempt, no retry loop.
+    // When the follow-up get itself fails, offer "Повторить" for reading and stop (no loop).
+    const retryBtn = screen.getByRole("button", { name: "Повторить" });
+    await expect.element(retryBtn).toBeVisible();
     expect(fake.calls.get.length).toBe(getsBefore + 1);
+
+    // Manual retry succeeds on bound thread and clears both bindingError and actionError.
+    failGet = false;
+    await userEvent.click(retryBtn);
+    await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
   });
 
   it("renders Light and Dark Takt Classic states cleanly at narrow 360px/400px widths", async () => {

@@ -175,6 +175,15 @@ describe("describeSapBindingError", () => {
       "read_binding",
     );
     expect(scopeMismatch.disableWrites).toBe(true);
+    expect(scopeMismatch.actionKind).toBe("reopen_thread");
+    expect(scopeMismatch.actionLabel).toBe("Открыть тред заново");
+
+    const writeForbidden = describeSapBindingError(
+      makeRpcError("LANDSCAPE_WRITE_FORBIDDEN", 403),
+      "set",
+    );
+    expect(writeForbidden.isUnknownFallback).toBeUndefined();
+    expect(writeForbidden.shouldRefreshBinding).toBeUndefined();
 
     const futureCode = describeSapBindingError(makeRpcError("FUTURE_CORE_CODE_999", 409), "set");
     expect(futureCode.message).toBe(

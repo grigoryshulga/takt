@@ -15,9 +15,9 @@ import {
   type SapProfileBlockActionKind,
   type SapProfileNotification,
 } from "@sap-ade/ui";
-import { useGT } from "gt-react";
 import { Component, Suspense, type ErrorInfo, type ReactNode } from "react";
 
+import { usePortalContainer } from "../components/ui/portal-container";
 import { toastManager } from "../components/ui/toast";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useRightPanelStore } from "../rightPanelStore";
@@ -83,8 +83,8 @@ export function SapProfileSlot({
   worktreePath,
   connection,
 }: SapProfileSlotProps) {
-  const gt = useGT();
   const navigate = useNavigate();
+  const portalContainer = usePortalContainer();
   const handleNewThread = useNewThreadHandler();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const client = getStableSapClient(connection);
@@ -159,9 +159,7 @@ export function SapProfileSlot({
             onNewThread={onNewThread}
             onNotify={onNotify}
             onOpenSettings={onOpenSettings}
-            readOnlyReason={
-              canOperate ? undefined : gt`Read-only: insufficient permissions to change profile`
-            }
+            portalContainer={portalContainer}
             threadId={threadId}
             workspaceId={workspaceId}
           />
