@@ -930,7 +930,7 @@ describe("chatBridge and autoNotifyChat store preference", () => {
         detail: "LT-42 Fix pricing",
       }),
     ).toBe(
-      "Запрос привязан к worktree: Запрос DEVK900555 · запрос [DEVK900555](sap://transport/DEVK900555) · LT-42 Fix pricing",
+      "Запрос привязан к треду: Запрос DEVK900555 · запрос [DEVK900555](sap://transport/DEVK900555) · LT-42 Fix pricing",
     );
 
     expect(

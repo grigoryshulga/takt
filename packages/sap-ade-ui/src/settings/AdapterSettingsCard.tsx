@@ -142,7 +142,7 @@ export function AdapterSettingsCard({
           }
         }
         if (!profileId) {
-          setError("Активный worktree не привязан к профилю SAP.");
+          setError("Для этого треда не привязан профиль SAP.");
           return;
         }
         await client.request("sap.settingsDetach", {
@@ -152,7 +152,7 @@ export function AdapterSettingsCard({
         });
         setDetachOpen(false);
         onDetached?.();
-        onFeedback?.("Профиль отвязан от worktree.");
+        onFeedback?.("Профиль отвязан от треда.");
       } catch (failure) {
         setError(failure instanceof Error ? failure.message : "Не удалось отвязать профиль.");
       } finally {
@@ -243,10 +243,10 @@ export function AdapterSettingsCard({
                 size="sm"
                 variant="destructive-outline"
               >
-                Отвязать от worktree…
+                Отвязать от треда…
               </SapButton>
             }
-            title="Привязка worktree"
+            title="Привязка треда"
           />
         ) : null}
 

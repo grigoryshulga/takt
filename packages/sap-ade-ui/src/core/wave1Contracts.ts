@@ -18,6 +18,7 @@ export interface SapSidebarTransportSummary {
 }
 
 export interface SapSidebarBindingSummary {
+  readonly threadId?: string | undefined;
   readonly workspaceId: string;
   readonly worktreePath: string;
   readonly profileId: string;

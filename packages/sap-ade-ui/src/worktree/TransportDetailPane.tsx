@@ -309,7 +309,7 @@ export async function bindTransportToWorktreeAction(input: {
   );
   input.nav.notify?.({
     title: "CTS",
-    body: `Запрос ${normalizedTrkorr} привязан к worktree.`,
+    body: `Запрос ${normalizedTrkorr} привязан к треду.`,
     tone: "success",
   });
 }
@@ -665,7 +665,7 @@ export function TransportDetailPane({
     setActionError("");
     setPendingAction("bind");
     setActionOverlay({
-      title: "Привязываем запрос к worktree…",
+      title: "Привязываем запрос к треду…",
       subtitle: normalizedTrkorr,
       monoSubtitle: true,
       status: "Сохраняем привязку CTS в рабочем дереве…",
@@ -684,7 +684,7 @@ export function TransportDetailPane({
       setBoundLocally(true);
     } catch (cause) {
       if (!mountedRef.current || controller.signal.aborted) return;
-      setActionError(errorText(cause, "Не удалось привязать запрос к worktree."));
+      setActionError(errorText(cause, "Не удалось привязать запрос к треду."));
     } finally {
       if (mountedRef.current && !controller.signal.aborted) {
         setActionOverlay(null);
@@ -956,12 +956,12 @@ export function TransportDetailPane({
                   {isBoundToWorktree ? (
                     <>
                       <CheckIcon aria-hidden className="size-3 text-success-foreground" />
-                      <span>Привязан к worktree</span>
+                      <span>Привязан к треду</span>
                     </>
                   ) : (
                     <>
                       <PlusCircleIcon aria-hidden className="size-3" />
-                      <span>Привязать к worktree</span>
+                      <span>Привязать к треду</span>
                     </>
                   )}
                 </SapButton>

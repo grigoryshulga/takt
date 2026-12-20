@@ -79,6 +79,7 @@ export interface SapLaneNavigation {
     filterObject?: string | undefined,
     opts?: { readonly onlyChanged?: boolean | undefined },
   ): void;
+  openPullRequests?(filter?: string | undefined): void;
   openOperations(tab?: OperationsTab | undefined): void;
   openRepository(initialQuery?: string | undefined): void;
   openLocalFile(relativePath: string, line?: number | undefined): void;

@@ -1000,6 +1000,7 @@ export function renderSapLink(
 export function SapSidebarHoverRows(props: {
   readonly environmentId: EnvironmentId;
   readonly worktreePath: string | null | undefined;
+  readonly threadId?: string | null | undefined;
 }): ReactNode {
   const availability = useSapAdeAvailability(props.environmentId);
   const connection = useSapAdeConnection(props.environmentId);
@@ -1008,6 +1009,7 @@ export function SapSidebarHoverRows(props: {
     props.worktreePath,
     availability === "enabled",
     connection,
+    props.threadId,
   );
   if (summary === null) return null;
   return <SapSidebarHoverRowsContent summary={summary} />;
@@ -1025,6 +1027,7 @@ export function SapSubagentBadge(props: {
     props.child?.worktreePath,
     availability === "enabled",
     connection,
+    props.threadRef.threadId,
   );
   if (summary === null) return null;
   return (

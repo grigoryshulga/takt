@@ -90,12 +90,13 @@ describe("sapAgentBridge (Zero Human Proxying bus)", () => {
     }
   });
 
-  it("normalizes SAP landscape tags strictly to DEV / TEST / PROD (never QAS or mandant)", () => {
+  it("normalizes SAP landscape tags strictly to DEV / TEST / PRD (never QAS, PROD, or mandant)", () => {
     expect(normalizeSapLandscapeEnv("DEV")).toBe("DEV");
     expect(normalizeSapLandscapeEnv("QAS")).toBe("TEST");
-    expect(normalizeSapLandscapeEnv("PRD")).toBe("PROD");
+    expect(normalizeSapLandscapeEnv("PRD")).toBe("PRD");
+    expect(normalizeSapLandscapeEnv("PROD")).toBe("PRD");
     expect(normalizeSapLandscapeEnv({ system: "QAS", client: "300" })).toBe("TEST");
-    expect(normalizeSapLandscapeEnv({ system: "PRD", client: "100" })).toBe("PROD");
+    expect(normalizeSapLandscapeEnv({ system: "PRD", client: "100" })).toBe("PRD");
     expect(normalizeSapLandscapeEnv({ system: "DEV", client: "800" })).toBe("DEV");
   });
 

@@ -188,6 +188,7 @@ interface EnvironmentBindingsEntry {
   readonly environmentId: EnvironmentId;
   connection: SapConnectionConfig;
   summary: SapBindingsSummaryMap;
+  byThreadId: ReadonlyMap<string, SapSidebarBindingSummary>;
   byNormalizedPath: ReadonlyMap<string, SapSidebarBindingSummary>;
   byWorkspaceId: ReadonlyMap<string, SapSidebarBindingSummary>;
   hydrated: boolean;
@@ -205,10 +206,16 @@ interface EnvironmentBindingsEntry {
 const EMPTY_SUMMARY: SapBindingsSummaryMap = {};
 const entries = new Map<EnvironmentId, EnvironmentBindingsEntry>();
 
+function isPathLikeKey(key: string): boolean {
+  return key.includes("/") || key.includes("\\") || /^[A-Za-z]:/.test(key);
+}
+
 function indexSummary(summary: SapBindingsSummaryMap): {
+  readonly byThreadId: ReadonlyMap<string, SapSidebarBindingSummary>;
   readonly byNormalizedPath: ReadonlyMap<string, SapSidebarBindingSummary>;
   readonly byWorkspaceId: ReadonlyMap<string, SapSidebarBindingSummary>;
 } {
+  const byThreadId = new Map<string, SapSidebarBindingSummary>();
   const byNormalizedPath = new Map<string, SapSidebarBindingSummary>();
   const byWorkspaceId = new Map<string, SapSidebarBindingSummary>();
   for (const [key, rawItem] of Object.entries(summary)) {
@@ -224,12 +231,24 @@ function indexSummary(summary: SapBindingsSummaryMap): {
       typeof rawItem.lockCount === "number" && Number.isFinite(rawItem.lockCount)
         ? Math.max(0, Math.trunc(rawItem.lockCount), heldLocks?.length ?? 0)
         : heldLocks?.length;
+    const rawThreadId = typeof rawItem.threadId === "string" ? rawItem.threadId.trim() : "";
     const item: SapSidebarBindingSummary = {
       ...rawItem,
       environmentTone: normalizedTone,
+      ...(rawThreadId.length > 0 ? { threadId: rawThreadId } : {}),
       ...(lockCount === undefined ? {} : { lockCount }),
       ...(heldLocks === undefined ? {} : { heldLocks }),
     };
+    const trimmedKey = key.trim();
+    if (rawThreadId.length > 0) {
+      byThreadId.set(rawThreadId, item);
+    } else if (
+      trimmedKey.length > 0 &&
+      !isPathLikeKey(trimmedKey) &&
+      trimmedKey !== item.workspaceId
+    ) {
+      byThreadId.set(trimmedKey, item);
+    }
     byNormalizedPath.set(normalizeWorktreePath(key), item);
     if (typeof item.worktreePath === "string" && item.worktreePath.length > 0) {
       byNormalizedPath.set(normalizeWorktreePath(item.worktreePath), item);
@@ -238,7 +257,7 @@ function indexSummary(summary: SapBindingsSummaryMap): {
       byWorkspaceId.set(item.workspaceId, item);
     }
   }
-  return { byNormalizedPath, byWorkspaceId };
+  return { byThreadId, byNormalizedPath, byWorkspaceId };
 }
 
 function getOrCreateEntry(
@@ -254,6 +273,7 @@ function getOrCreateEntry(
     environmentId,
     connection,
     summary: EMPTY_SUMMARY,
+    byThreadId: new Map(),
     byNormalizedPath: new Map(),
     byWorkspaceId: new Map(),
     hydrated: false,
@@ -283,6 +303,7 @@ function runFetchSummary(entry: EnvironmentBindingsEntry): Promise<void> {
       entry.hydrated = true;
       entry.summary = next;
       const indexed = indexSummary(next);
+      entry.byThreadId = indexed.byThreadId;
       entry.byNormalizedPath = indexed.byNormalizedPath;
       entry.byWorkspaceId = indexed.byWorkspaceId;
       notifySummaryListeners(entry);
@@ -467,6 +488,17 @@ export function readSapBindingsSummary(environmentId: EnvironmentId): SapBinding
   return entries.get(environmentId)?.summary ?? EMPTY_SUMMARY;
 }
 
+export function findSapBindingByThreadId(
+  environmentId: EnvironmentId,
+  threadId: string | null | undefined,
+): SapSidebarBindingSummary | null {
+  const normalized = threadId?.trim();
+  if (!normalized) return null;
+  const entry = entries.get(environmentId);
+  if (!entry) return null;
+  return entry.byThreadId.get(normalized) ?? null;
+}
+
 export function findSapBindingByWorktreePath(
   environmentId: EnvironmentId,
   worktreePath: string | null | undefined,
@@ -517,12 +549,18 @@ export function useSapBindingSummary(
   worktreePath: string | null | undefined,
   enabled: boolean,
   connection: SapConnectionConfig | null,
+  threadId?: string | null | undefined,
 ): SapSidebarBindingSummary | null {
-  const active = enabled && environmentId !== null && connection !== null && Boolean(worktreePath);
+  const active =
+    enabled && environmentId !== null && connection !== null && Boolean(threadId || worktreePath);
   const subscribe = active ? getStableSummarySubscriber(environmentId, connection) : NOOP_SUBSCRIBE;
   return useSyncExternalStore(
     subscribe,
-    active ? () => findSapBindingByWorktreePath(environmentId, worktreePath) : EMPTY_SNAPSHOT,
+    active
+      ? () =>
+          findSapBindingByThreadId(environmentId, threadId) ??
+          findSapBindingByWorktreePath(environmentId, worktreePath)
+      : EMPTY_SNAPSHOT,
     EMPTY_SNAPSHOT,
   );
 }
