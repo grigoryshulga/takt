@@ -179,14 +179,6 @@ export interface SapPullRequestRecord {
   readonly updatedAt: string;
   readonly mergedAt?: string | null | undefined;
   readonly closedAt?: string | null | undefined;
-  readonly sandboxActions?:
-    | ReadonlyArray<{
-        readonly planId: string;
-        readonly operation: string;
-        readonly state: string;
-        readonly receipt?: Readonly<Record<string, unknown>> | undefined;
-      }>
-    | undefined;
 }
 
 export type SapPrEvent =

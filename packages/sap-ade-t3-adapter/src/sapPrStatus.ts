@@ -20,19 +20,7 @@ export interface SapPrStatusBinding {
   readonly readOnly: boolean;
 }
 
-export interface SapPrSandboxActionSummary {
-  readonly planId: string;
-  readonly operation: string;
-  readonly state: string;
-  readonly receipt?: Readonly<Record<string, unknown>> | undefined;
-}
-
 export type SapPrGeneralCommentAnswerState = "answered" | "unanswered" | "unknown";
-
-export const SANDBOX_BLOCKING_STATES = new Set(["pending_confirmation", "running", "unknown"]);
-
-export const PR_SANDBOX_BLOCKS_CLOSE_MESSAGE =
-  "Нельзя закрыть PR, пока запись в песочницу ожидает решения, выполняется или её результат не сверен. Отмените неподтверждённую подготовку, дождитесь завершения или выполните сверку с SAP.";
 
 export const sapPrRecovery = "Create a new SAP PR with sap_pr_commit and createNew: true.";
 
@@ -44,34 +32,6 @@ const asNonEmptyString = (value: unknown): string | null =>
 
 const asNumber = (value: unknown): number | null =>
   typeof value === "number" && Number.isFinite(value) ? value : null;
-
-export const readSandboxActions = (
-  pr: SapPullRequest | null,
-): readonly SapPrSandboxActionSummary[] => {
-  if (pr === null || !isRecord(pr)) return [];
-  const raw = (pr as unknown as Record<string, unknown>).sandboxActions;
-  if (!Array.isArray(raw)) return [];
-  const actions: SapPrSandboxActionSummary[] = [];
-  for (const entry of raw) {
-    if (!isRecord(entry)) continue;
-    const planId = asNonEmptyString(entry.planId) ?? asNonEmptyString(entry.id);
-    const operation = asNonEmptyString(entry.operation) ?? "sandbox";
-    const state = asNonEmptyString(entry.state) ?? "unknown";
-    if (planId === null) continue;
-    actions.push({
-      planId,
-      operation,
-      state,
-      ...(isRecord(entry.receipt) ? { receipt: entry.receipt } : {}),
-    });
-  }
-  return actions;
-};
-
-export const findBlockingSandboxAction = (
-  pr: SapPullRequest | null,
-): SapPrSandboxActionSummary | null =>
-  readSandboxActions(pr).find((action) => SANDBOX_BLOCKING_STATES.has(action.state)) ?? null;
 
 interface NormalizedCheckEntry {
   readonly kind: string;
@@ -300,10 +260,6 @@ export function summarizeSapPrStatus(
   );
   const general = normalizeGeneralComments(pr);
   const unansweredGeneral = general.filter((comment) => comment.answerState === "unanswered");
-  const sandboxActions = readSandboxActions(pr);
-  const blockingSandbox = sandboxActions.find((action) =>
-    SANDBOX_BLOCKING_STATES.has(action.state),
-  );
   const rawState = pr?.state ?? null;
   const state =
     pr?.state === "open" && pr.isDraft
@@ -340,22 +296,6 @@ export function summarizeSapPrStatus(
       code: "PR_CLOSED_CREATE_NEW",
       message: "This SAP PR is closed.",
       action: sapPrRecovery,
-    });
-  }
-  if (blockingSandbox) {
-    errors.push({
-      code:
-        blockingSandbox.state === "unknown"
-          ? "PR_SANDBOX_RECONCILE_REQUIRED"
-          : "PR_SANDBOX_BLOCKS_CLOSE",
-      message:
-        blockingSandbox.state === "unknown"
-          ? "Результат записи в песочницу неизвестен. Сначала выполните сверку с SAP без повторной записи."
-          : PR_SANDBOX_BLOCKS_CLOSE_MESSAGE,
-      action:
-        blockingSandbox.state === "unknown"
-          ? "Ask the developer to reconcile the sandbox action in the native SAP PR panel."
-          : "Ask the developer to confirm, dismiss, or wait for the sandbox action.",
     });
   }
   for (const check of blocking) {
@@ -426,14 +366,6 @@ export function summarizeSapPrStatus(
     pushNext("Ask the developer to review and merge in the native SAP PR panel.");
   }
 
-  if (blockingSandbox && next.length < 2) {
-    pushNext(
-      blockingSandbox.state === "unknown"
-        ? "Ask the developer to reconcile the sandbox action in the native SAP PR panel."
-        : "Ask the developer to confirm, dismiss, or wait for the sandbox action.",
-    );
-  }
-
   const trkorr = pr?.resolvedTransport || pr?.transport || pr?.requestedTransport;
   const createTransport = trkorr === "$NEW_TRANSPORT";
   const rawPr = pr as Record<string, unknown> | null;
@@ -457,7 +389,6 @@ export function summarizeSapPrStatus(
           },
     binding,
     content: {
-      sandboxActions,
       commits: commits.map((commit) => ({
         oid: commit.oid,
         parentOid: commit.parentOid ?? null,

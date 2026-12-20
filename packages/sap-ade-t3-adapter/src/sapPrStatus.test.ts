@@ -1,6 +1,6 @@
 import type { SapBackgroundJob, SapPullRequest } from "@sap-ade/core/ports";
 import { describe, expect, it } from "vite-plus/test";
-import { findBlockingSandboxAction, summarizeSapPrStatus } from "./sapPrStatus.ts";
+import { summarizeSapPrStatus } from "./sapPrStatus.ts";
 
 const basePr = {
   id: "sap-pr-1",
@@ -166,8 +166,8 @@ describe("SAP PR status", () => {
     );
   });
 
-  it("surfaces sandbox close/reconcile blockers and preserves PR summary when jobs are absent", () => {
-    const prWithPending = {
+  it("preserves PR summary and reports hasRecordedWrites=false when jobs are absent", () => {
+    const prWithFailedJob = {
       ...basePr,
       state: "needs_attention",
       lastMergeJob: {
@@ -178,14 +178,10 @@ describe("SAP PR status", () => {
         errorCode: "PREFLIGHT_FAILED",
         errorMessage: "Locked object",
       },
-      sandboxActions: [
-        { planId: "sb-1", operation: "sap_call_abap", state: "pending_confirmation" },
-      ],
     } as unknown as SapPullRequest;
 
-    expect(findBlockingSandboxAction(prWithPending)?.planId).toBe("sb-1");
     const status = summarizeSapPrStatus(
-      prWithPending,
+      prWithFailedJob,
       { profileId: "DEV_ERP", system: "ERP", environment: "DEV", readOnly: false },
       [] as readonly SapBackgroundJob[],
       null,
@@ -195,20 +191,8 @@ describe("SAP PR status", () => {
     expect(status.pr?.hasRecordedWrites).toBe(false);
     expect(status.jobs[0]).toMatchObject({ jobId: "job-1", errorCode: "PREFLIGHT_FAILED" });
     expect(status.errors.map((error) => error.code)).toEqual(
-      expect.arrayContaining([
-        "PR_JOBS_UNAVAILABLE",
-        "PR_SANDBOX_BLOCKS_CLOSE",
-        "PREFLIGHT_FAILED",
-      ]),
+      expect.arrayContaining(["PR_JOBS_UNAVAILABLE", "PREFLIGHT_FAILED"]),
     );
-
-    const unknownSandbox = {
-      ...basePr,
-      sandboxActions: [{ planId: "sb-2", operation: "sap_call_abap", state: "unknown" }],
-    } as unknown as SapPullRequest;
-    const unknownStatus = summarizeSapPrStatus(unknownSandbox, null, [], null, []);
-    expect(unknownStatus.errors.map((error) => error.code)).toContain(
-      "PR_SANDBOX_RECONCILE_REQUIRED",
-    );
+    expect(status.content).not.toHaveProperty("sandboxActions");
   });
 });

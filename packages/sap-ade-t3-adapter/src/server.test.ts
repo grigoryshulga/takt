@@ -1826,12 +1826,29 @@ describe("SAP ADE RPC envelopes & projectSettings", () => {
     expect(unboundStatus.result?.structuredContent).toMatchObject({
       pr: null,
       binding: null,
-      content: { sandboxActions: [], commits: [], objects: [], changedPaths: [], steps: null },
+      content: { commits: [], objects: [], changedPaths: [], steps: null },
       transport: { trkorr: null, createTransport: false, status: "unassigned" },
       checks: { entries: [], blocking: [] },
       comments: { threads: [], general: [] },
       jobs: [],
       errors: [{ code: "PROFILE_NOT_FOUND" }],
     });
+    expect(
+      (unboundStatus.result?.structuredContent as { readonly content?: Record<string, unknown> })
+        ?.content,
+    ).not.toHaveProperty("sandboxActions");
+
+    for (const toolName of ["sap_call_abap", "sap_execute_function_module"] as const) {
+      const denied = await postMcp(6, toolName, { commit: true });
+      expect(denied.result).toMatchObject({
+        isError: true,
+        structuredContent: {
+          code: "SANDBOX_COMMIT_UNSUPPORTED",
+        },
+      });
+      const text = JSON.stringify(denied.result);
+      expect(text).not.toContain("approvals");
+      expect(text).not.toContain("PR_SANDBOX");
+    }
   });
 });

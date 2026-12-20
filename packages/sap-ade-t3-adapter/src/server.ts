@@ -3485,6 +3485,22 @@ const dispatchMcp = async (
             );
       }
     }
+    if (
+      (params.name === "sap_call_abap" || params.name === "sap_execute_function_module") &&
+      isPlainRecord(params.arguments) &&
+      params.arguments.commit === true
+    ) {
+      if (isNotification) return null;
+      return sapPrToolResult(
+        message.id,
+        {
+          code: "SANDBOX_COMMIT_UNSUPPORTED",
+          message:
+            "Запись в песочницу (commit: true) недоступна в Takt 1.4.0. Используйте безопасный режим commit: false.",
+        },
+        true,
+      );
+    }
     if (params.name === "sap_pr_status") {
       if (isNotification) return null;
       const args = params.arguments;

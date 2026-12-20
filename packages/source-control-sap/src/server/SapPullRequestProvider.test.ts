@@ -677,24 +677,6 @@ describe("SapPullRequestProvider", () => {
       expect(spies.resolveThread).toHaveBeenCalledWith(
         expect.objectContaining({ threadId: "t-1", resolved: true }),
       );
-
-      for (const sandboxState of ["pending_confirmation", "running", "unknown"] as const) {
-        const blocked = makeStubBridge([
-          makeRecord({
-            id: `pr-sb-${sandboxState}`,
-            number: 9,
-            sandboxActions: [
-              { planId: `sb-${sandboxState}`, operation: "sap_call_abap", state: sandboxState },
-            ],
-          }),
-        ]);
-        const blockedProvider = makeSapPullRequestProvider({ getBridge: () => blocked.bridge });
-        const closeErr = yield* blockedProvider
-          .runAction({ ...BASE_REF, number: 9, action: "close" })
-          .pipe(Effect.flip);
-        expect(closeErr.detail).toContain("PR_SANDBOX_BLOCKS_CLOSE");
-        expect(blocked.spies.close).not.toHaveBeenCalled();
-      }
     }),
   );
 
