@@ -680,7 +680,7 @@ function SapTransportThreadDialogInner({
       ) : null}
 
       {isReadOnlyProfile ? (
-        <SapAlert title="Профиль только для чтения (PROD)" tone="danger">
+        <SapAlert title="Профиль только для чтения (PRD)" tone="danger">
           Создание новых CTS-запросов и запись в эту систему заблокированы. Доступна только привязка
           существующего запроса для чтения.
         </SapAlert>

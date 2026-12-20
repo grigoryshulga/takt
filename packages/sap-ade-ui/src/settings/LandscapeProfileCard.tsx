@@ -120,7 +120,7 @@ export function LandscapeProfileCard({
           className="font-mono text-2xs text-muted-foreground tracking-tight"
           data-slot="sap-landscape-trace"
         >
-          DEV → TEST → PROD
+          DEV → TEST → PRD
         </span>
       }
       title={

@@ -10,6 +10,7 @@ import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
 import { SapTextarea } from "../core/ui/SapInput";
 import { SapModal } from "../core/ui/SapModal";
 import { SapSkeleton } from "../core/ui/SapSkeleton";
+import { SapTooltip } from "../core/ui/SapTooltip";
 import { useAsyncAction } from "../core/ui/useAsyncAction";
 import { useDelayedLoading } from "../core/ui/useDelayedLoading";
 import { architecturePathForProfile } from "./atcGatePolicy";
@@ -246,7 +247,11 @@ function SapArchitectureRulesModalBody({
         onOpenChange={handleOpenChange}
         open
         subtitle={
-          displayPath ? <span className="break-all font-mono">{displayPath}</span> : undefined
+          displayPath ? (
+            <SapTooltip className="max-w-md break-all font-mono" label={displayPath} side="bottom">
+              <span className="block truncate font-mono">{displayPath}</span>
+            </SapTooltip>
+          ) : undefined
         }
         title="Архитектурные правила"
       >

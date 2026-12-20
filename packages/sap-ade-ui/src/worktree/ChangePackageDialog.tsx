@@ -165,9 +165,9 @@ interface PackageOptionEntry {
 
 const CUSTOM_OPTION_VALUE = "__custom__";
 
-export function formatPackageEnvLabel(env: SapEnvironment | undefined): "DEV" | "TEST" | "PROD" {
+export function formatPackageEnvLabel(env: SapEnvironment | undefined): "DEV" | "TEST" | "PRD" {
   if (env === "TEST") return "TEST";
-  if (env === "PRD") return "PROD";
+  if (env === "PRD") return "PRD";
   return "DEV";
 }
 

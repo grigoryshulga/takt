@@ -37,8 +37,8 @@ function priorityBadgeVariant(priority: SapAtcPriority): "error" | "warning" | "
   return "secondary";
 }
 
-function envTextClass(env: "DEV" | "TEST" | "PROD"): string {
-  if (env === "PROD") return "text-error-foreground";
+function envTextClass(env: "DEV" | "TEST" | "PRD" | "PROD"): string {
+  if (env === "PRD" || env === "PROD") return "text-error-foreground";
   if (env === "TEST") return "text-warning-foreground";
   return "text-success-foreground";
 }

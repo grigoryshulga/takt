@@ -502,7 +502,7 @@ describe("takt #47 landscape settings & workflow sections", () => {
     },
   };
 
-  it("renders LandscapeProfileCard with DEV → TEST → PROD, 4 PROD checkboxes, zero mandants, zero QAS, zero thick left borders", () => {
+  it("renders LandscapeProfileCard with DEV → TEST → PRD, 4 PRD checkboxes, zero mandants, zero QAS, zero thick left borders", () => {
     const html = renderToStaticMarkup(
       <LandscapeProfileCard
         disabled={false}
@@ -515,7 +515,7 @@ describe("takt #47 landscape settings & workflow sections", () => {
     const inlineText = html.replace(/<[^>]+>/g, "");
     expect(html).toContain("<span>Ландшафт (<span>ERP</span>)</span>");
     expect(inlineText).toContain("Ландшафт (ERP)");
-    expect(visibleText).toContain("DEV → TEST → PROD");
+    expect(visibleText).toContain("DEV → TEST → PRD");
     expect(visibleText).toContain("Чтение и запись");
     expect(visibleText).toContain("Только чтение");
     expect(visibleText).toContain("Ограничено");
@@ -593,7 +593,8 @@ describe("takt #47 landscape settings & workflow sections", () => {
     expect(html).toContain("Автогруппировка чатов");
     expect(html).toContain("Автозавершение ветки");
     expect(html).toContain("После TEST (RC ≤ 4)");
-    expect(html).toContain("После PROD (RC ≤ 4)");
+    expect(html).toContain("После PRD (RC ≤ 4)");
+    expect(html).toContain("sm:min-w-60");
     expect(html).toContain("Синхронизация с агентом");
     expect(html).toContain("Параллельная правка объекта");
     expect(html).toContain("Интерфейс");
@@ -655,7 +656,7 @@ describe("takt #47 landscape settings & workflow sections", () => {
     ]);
   });
 
-  it("renders folded SapSyncSection with clean DEV/TEST/PROD copy and without thick left borders", () => {
+  it("renders folded SapSyncSection with clean DEV/TEST/PRD copy and without thick left borders", () => {
     const client = createSapApiClient({
       environmentId: "dev-host",
       httpBaseUrl: "https://t3.example.invalid",
@@ -671,7 +672,7 @@ describe("takt #47 landscape settings & workflow sections", () => {
       />,
     );
     expect(html).toContain("Перенос снимка настроек");
-    expect(html).toContain("Профили DEV / TEST / PROD");
+    expect(html).toContain("Профили DEV / TEST / PRD");
     expect(html).not.toContain("QAS");
     expect(html).not.toMatch(/border-l-[234]/u);
     expect(html).not.toContain("sha256:sha256:");

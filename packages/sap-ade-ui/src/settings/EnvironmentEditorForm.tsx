@@ -268,13 +268,13 @@ export function EnvironmentEditorForm({
         )}
 
         {prdFileFallbackBlocked ? (
-          <SapAlert title="PROD и файл 0600 несовместимы" tone="danger">
-            Для PROD-контура сохранение пароля в файл 0600 запрещено. Используйте хранилище T3Code,
+          <SapAlert title="PRD и файл 0600 несовместимы" tone="danger">
+            Для PRD-контура сохранение пароля в файл 0600 запрещено. Используйте хранилище T3Code,
             1Password или файлы реквизитов.
           </SapAlert>
         ) : saveNeedsStorage ? (
           <SapAlert title="Хранилище паролей недоступно" tone="warning">
-            Выберите файлы реквизитов или включите разрешение на файл 0600 для не-PROD контуров.
+            Выберите файлы реквизитов или включите разрешение на файл 0600 для не-PRD контуров.
           </SapAlert>
         ) : null}
       </div>

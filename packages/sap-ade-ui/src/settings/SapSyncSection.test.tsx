@@ -442,7 +442,7 @@ describe("takt #64 Settings Sync export cleanup & folded SapSyncSection", () => 
     expect(html).toContain("sha256:a1b2c3d4e5f6");
     expect(html).not.toContain("sha256:sha256:");
     expect(html).not.toContain("__global__");
-    expect(html).toContain("Профили DEV / TEST / PROD (1)");
+    expect(html).toContain("Профили DEV / TEST / PRD (1)");
     expect(html).toContain("Секреты изолированы в хранилище T3Code");
     assertDesignInvariants(html);
   });

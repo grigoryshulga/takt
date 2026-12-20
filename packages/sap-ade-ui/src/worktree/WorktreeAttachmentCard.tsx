@@ -22,6 +22,7 @@ export interface AttachmentPickerProps {
   readonly query: string;
   readonly disabled: boolean;
   readonly error: string;
+  readonly errorTitle?: string | undefined;
   readonly loadError?: string | undefined;
   readonly onDismissError?: (() => void) | undefined;
   readonly onRetryLoad?: (() => void) | undefined;
@@ -73,6 +74,7 @@ export function AttachmentPicker({
   query,
   disabled,
   error,
+  errorTitle = "Не удалось привязать worktree",
   loadError,
   onDismissError,
   onRetryLoad,
@@ -105,7 +107,7 @@ export function AttachmentPicker({
       </div>
 
       {error ? (
-        <SapAlert onDismiss={onDismissError} title="Не удалось привязать worktree" tone="danger">
+        <SapAlert onDismiss={onDismissError} title={errorTitle} tone="danger">
           {error}
         </SapAlert>
       ) : null}
@@ -213,16 +215,7 @@ export interface WorktreeAttachmentCardProps {
   onAttached(workspace: Workspace): void;
 }
 
-export async function loadAttachmentProfiles(
-  client: SapApiClient,
-  workspaceId: string,
-  signal?: AbortSignal,
-): Promise<readonly AvailableProfile[]> {
-  const result = (await client.request(
-    "sap.attachmentOptions",
-    { workspaceId },
-    signal ? { signal } : undefined,
-  )) as unknown;
+function extractAttachmentProfiles(result: unknown): readonly AvailableProfile[] {
   if (Array.isArray(result)) return result as readonly AvailableProfile[];
   if (
     result &&
@@ -232,6 +225,42 @@ export async function loadAttachmentProfiles(
     return (result as { readonly profiles: readonly AvailableProfile[] }).profiles;
   }
   return [];
+}
+
+export async function loadAttachmentProfiles(
+  client: SapApiClient,
+  workspaceId: string,
+  signal?: AbortSignal,
+): Promise<readonly AvailableProfile[]> {
+  const trimmedWorkspaceId = workspaceId.trim();
+  if (trimmedWorkspaceId.length > 0) {
+    try {
+      const result = (await client.request(
+        "sap.attachmentOptions",
+        { workspaceId: trimmedWorkspaceId },
+        signal ? { signal } : undefined,
+      )) as unknown;
+      const list = extractAttachmentProfiles(result);
+      if (list.length > 0) return list;
+    } catch {
+      if (signal?.aborted) return [];
+      // Fall back to sap.settings when attachmentOptions fails for an unbound draft/worktree.
+    }
+  }
+  if (signal?.aborted) return [];
+  const settings = await client.request("sap.settings", {}, signal ? { signal } : undefined);
+  const profiles = Array.isArray(settings?.profiles) ? settings.profiles : [];
+  return profiles.map((profile) => ({
+    id: profile.id,
+    label: profile.label,
+    system: profile.system,
+    client: profile.client,
+    baseUrl: profile.baseUrl,
+    verification: profile.verification,
+    ...(profile.defaultEnv !== undefined ? { defaultEnv: profile.defaultEnv } : {}),
+    ...(profile.availableEnvs !== undefined ? { availableEnvs: profile.availableEnvs } : {}),
+    ...(profile.environments !== undefined ? { environments: profile.environments } : {}),
+  }));
 }
 
 export const LAST_WORKTREE_PROFILE_STORAGE_KEY = "sap-ade:last-worktree-profile-id";
