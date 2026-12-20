@@ -25,6 +25,7 @@ import {
   isStandaloneIssueTracker,
   type StandaloneIssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import { projectChangeRequestHost } from "@t3tools/source-control-core/shared/definition";
 
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
@@ -66,22 +67,40 @@ function remoteScopeOf(canonicalKey: string, displayName: string | undefined): s
   return raw.length === 0 ? null : raw;
 }
 
+function isKnownNonGitLabPublicHost(host: string): boolean {
+  const definition = sourceControlDefinitions.findByPublicHost(parseAuthorityHost(host));
+  return definition !== undefined && definition.kind !== "gitlab";
+}
+
 function gitLabRemoteCandidates(
   identity: RepositoryIdentity | null | undefined,
 ): ReadonlyArray<RemoteHostCandidate> {
   if (identity == null) return [];
   const candidates: Array<RemoteHostCandidate> = [];
+  const primaryHost = projectChangeRequestHost(identity, undefined)?.toLowerCase();
   if (identity.origin !== undefined) {
     const hostInfo = remoteHostInfo(identity.origin.canonicalKey, identity.origin.remoteUrl);
     const scope = remoteScopeOf(identity.origin.canonicalKey, identity.origin.displayName);
-    if (hostInfo !== null && scope !== null) {
+    const sameHostNonGitLab =
+      identity.provider !== undefined &&
+      identity.provider !== "unknown" &&
+      identity.provider !== "gitlab" &&
+      hostInfo !== null &&
+      primaryHost !== undefined &&
+      parseAuthorityHost(hostInfo.host) === primaryHost;
+    if (
+      hostInfo !== null &&
+      scope !== null &&
+      !sameHostNonGitLab &&
+      !isKnownNonGitLabPublicHost(hostInfo.host)
+    ) {
       candidates.push({ ...hostInfo, scope });
     }
   }
   if (identity.provider === undefined || identity.provider === "unknown") {
     const hostInfo = remoteHostInfo(identity.canonicalKey, identity.locator?.remoteUrl);
     const scope = remoteScopeOf(identity.canonicalKey, identity.displayName);
-    if (hostInfo !== null && scope !== null) {
+    if (hostInfo !== null && scope !== null && !isKnownNonGitLabPublicHost(hostInfo.host)) {
       candidates.push({ ...hostInfo, scope });
     }
   }
@@ -586,7 +605,7 @@ export const wrapIssueService = Effect.fnUntraced(function* (
         writable: true,
       };
     }
-    if (!resolved.writable) {
+    if (!resolved.writable && (resolved.host !== authority || onAuthority.length > 0)) {
       return {
         ...resolved,
         projectId: preferredProjectId,
@@ -831,7 +850,10 @@ export const wrapIssueService = Effect.fnUntraced(function* (
             body: input.body,
             audience: input.audience,
           })
-          .pipe(Effect.mapError(toIssueError("comment")));
+          .pipe(
+            Effect.provideService(SourceControlRateLimit.Interactive, true),
+            Effect.mapError(toIssueError("comment")),
+          );
       }
     }
     return yield* result.failure;
@@ -876,7 +898,10 @@ export const wrapIssueService = Effect.fnUntraced(function* (
             labels: input.labels,
             assignees: input.assignees,
           })
-          .pipe(Effect.mapError(toIssueError("update")));
+          .pipe(
+            Effect.provideService(SourceControlRateLimit.Interactive, true),
+            Effect.mapError(toIssueError("update")),
+          );
       }
     }
     return yield* result.failure;
@@ -903,7 +928,10 @@ export const wrapIssueService = Effect.fnUntraced(function* (
             key: input.key,
             state: input.state,
           })
-          .pipe(Effect.mapError(toIssueError("setState")));
+          .pipe(
+            Effect.provideService(SourceControlRateLimit.Interactive, true),
+            Effect.mapError(toIssueError("setState")),
+          );
       }
     }
     return yield* result.failure;
@@ -932,7 +960,10 @@ export const wrapIssueService = Effect.fnUntraced(function* (
             content: input.content,
             reacted: input.reacted,
           })
-          .pipe(Effect.mapError(toIssueError("react")));
+          .pipe(
+            Effect.provideService(SourceControlRateLimit.Interactive, true),
+            Effect.mapError(toIssueError("react")),
+          );
       }
     }
     return yield* result.failure;

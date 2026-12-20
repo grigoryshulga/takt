@@ -1430,4 +1430,129 @@ describe("IssueService SAP CTS + Jira + GitLab coexistence", () => {
         });
       }),
   );
+
+  it.effect(
+    "does not treat a same-host GitHub fork origin as GitLab and preserves exact-port authority matches for cross-repo links",
+    () =>
+      Effect.gen(function* () {
+        const ghForkId = "p_gh_fork" as ProjectId;
+        const portedGlId = "p_ported_gl" as ProjectId;
+        const sshForkId = "p_ssh_fork" as ProjectId;
+        const ghForkProject: OrchestrationProjectShell = {
+          id: ghForkId,
+          title: "GH Fork",
+          workspaceRoot: "/w/p_gh_fork",
+          repositoryIdentity: {
+            canonicalKey: "github.com/upstream/repo",
+            locator: {
+              source: "git-remote",
+              remoteName: "upstream",
+              remoteUrl: "https://github.com/upstream/repo.git",
+            },
+            provider: SourceControlProviderKind.make("github"),
+            displayName: "upstream/repo",
+            origin: {
+              canonicalKey: "github.com/me/repo",
+              remoteUrl: "https://github.com/me/repo.git",
+              displayName: "me/repo",
+            },
+          },
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-07-01T00:00:00Z",
+          updatedAt: "2026-07-01T00:00:00Z",
+        };
+        const portedGlProject: OrchestrationProjectShell = {
+          id: portedGlId,
+          title: "Ported GL",
+          workspaceRoot: "/w/p_ported_gl",
+          repositoryIdentity: {
+            canonicalKey: "gl.example.test:8443/other/repo",
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: "https://gl.example.test:8443/other/repo.git",
+            },
+            provider: SourceControlProviderKind.make("gitlab"),
+            displayName: "other/repo",
+          },
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-07-01T00:00:00Z",
+          updatedAt: "2026-07-01T00:00:00Z",
+        };
+        const sshForkProject: OrchestrationProjectShell = {
+          id: sshForkId,
+          title: "SSH Fork",
+          workspaceRoot: "/w/p_ssh_fork",
+          repositoryIdentity: {
+            canonicalKey: "github.com/upstream/repo",
+            locator: {
+              source: "git-remote",
+              remoteName: "upstream",
+              remoteUrl: "https://github.com/upstream/repo.git",
+            },
+            provider: SourceControlProviderKind.make("github"),
+            displayName: "upstream/repo",
+            origin: {
+              canonicalKey: "gl.example.test/team/app",
+              remoteUrl: "ssh://git@gl.example.test:1251/team/app.git",
+              displayName: "team/app",
+            },
+          },
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-07-01T00:00:00Z",
+          updatedAt: "2026-07-01T00:00:00Z",
+        };
+
+        const service = yield* makeService({
+          projects: [ghForkProject, portedGlProject, sshForkProject],
+          trackers: [fakeGitLabTracker()],
+        });
+
+        expect(
+          yield* service
+            .detail({
+              projectId: ghForkId,
+              tracker: GITLAB,
+              scope: "me/repo",
+              key: "1",
+            })
+            .pipe(Effect.result),
+        ).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: "IssueUnavailableError",
+            reason: "tracker-unsupported",
+          },
+        });
+
+        expect(
+          yield* service
+            .resolveUrl("https://github.com/me/repo/-/issues/1", ghForkId)
+            .pipe(Effect.result),
+        ).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: "IssueOperationError",
+            operation: "resolveUrl",
+          },
+        });
+
+        expect(
+          yield* service.resolveUrl(
+            "https://gl.example.test:8443/third/repo/-/issues/9",
+            sshForkId,
+          ),
+        ).toMatchObject({
+          projectId: portedGlId,
+          tracker: GITLAB,
+          host: "gl.example.test:8443",
+          scope: "third/repo",
+          key: "9",
+          writable: false,
+        });
+      }),
+  );
 });
