@@ -1,7 +1,7 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 
 /**
- * 166 seam RPCs (159 core + host-owned `projectSettings.{get,set}`,
+ * 169 seam RPCs (162 core + host-owned `projectSettings.{get,set}`,
  * `uiContext.{get,set}`, `sync.{exportSnapshot,importSnapshot}`, and `diagnostics.collect`),
  * classified before core dispatch.
  */
@@ -16,6 +16,9 @@ export const SAP_ADE_RPC_METHODS = [
   "sap.attach",
   "sap.attachmentOptions",
   "sap.audit.list",
+  "sap.binding.assignOwner",
+  "sap.binding.get",
+  "sap.binding.set",
   "sap.bindTransport",
   "sap.bindings.summary",
   "sap.bridge.prepareInstall",
@@ -238,6 +241,7 @@ export const SAP_ADE_READ_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
   "sap.hover.decode",
   "sap.descriptions.read",
   "sap.diff.readSnapshot",
+  "sap.binding.get",
   "sap.bindings.summary",
   "sap.jobs.list",
   "sap.pr.list",
@@ -281,8 +285,15 @@ export const SAP_ADE_HUMAN_ONLY_PR_RPC_METHODS: ReadonlySet<string> = new Set([
   "sap.pr.acceptSapState",
 ]);
 
+export const SAP_ADE_HUMAN_ONLY_BINDING_RPC_METHODS: ReadonlySet<string> = new Set([
+  "sap.binding.assignOwner",
+]);
+
 export function isSapAdeHumanOnlyRpc(method: string): boolean {
-  return SAP_ADE_HUMAN_ONLY_PR_RPC_METHODS.has(method);
+  return (
+    SAP_ADE_HUMAN_ONLY_PR_RPC_METHODS.has(method) ||
+    SAP_ADE_HUMAN_ONLY_BINDING_RPC_METHODS.has(method)
+  );
 }
 
 export function isAgentCallerSurface(caller: unknown): boolean {

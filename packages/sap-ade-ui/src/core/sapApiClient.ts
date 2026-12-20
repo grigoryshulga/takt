@@ -188,6 +188,18 @@ export interface SapApiClient {
     params: SapRpcMethodMap["sap.settingsSetPrWritingStyle"]["input"],
     options?: SapRequestOptions,
   ) => Promise<SapRpcMethodMap["sap.settingsSetPrWritingStyle"]["output"]>;
+  bindingGet?: (
+    params: SapRpcMethodMap["sap.binding.get"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.binding.get"]["output"]>;
+  bindingSet?: (
+    params: SapRpcMethodMap["sap.binding.set"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.binding.set"]["output"]>;
+  bindingAssignOwner?: (
+    params: SapRpcMethodMap["sap.binding.assignOwner"]["input"],
+    options?: SapRequestOptions,
+  ) => Promise<SapRpcMethodMap["sap.binding.assignOwner"]["output"]>;
 }
 
 // oxlint-disable-next-line effecttsgo/extends-native-error -- the UI client is plain TypeScript without an Effect failure channel.
@@ -506,8 +518,20 @@ function parseServerEvent(frame: SapAdeWsServerFrame): SapServerEvent | null {
     }
     case "sap.binding.changed": {
       const workspaceId = asString(payload.workspaceId);
-      return { topic: frame.topic, ...(workspaceId ? { workspaceId } : {}) };
+      const threadId = asString(payload.threadId);
+      const profileId = typeof payload.profileId === "string" ? payload.profileId : undefined;
+      const source =
+        payload.source === "auto" || payload.source === "manual" ? payload.source : undefined;
+      return {
+        topic: frame.topic,
+        ...(workspaceId ? { workspaceId } : {}),
+        ...(threadId ? { threadId } : {}),
+        ...(profileId !== undefined ? { profileId } : {}),
+        ...(source ? { source } : {}),
+      };
     }
+    case "sap.settings.changed":
+      return { topic: frame.topic };
     case "sap.collision.ownershipChanged": {
       const transition = payload.transition;
       const severity = payload.severity;
@@ -1070,9 +1094,12 @@ export function createSapApiClient(
       surface: "panel",
       contributionId: "sap",
     };
-    const focusedWorkspaceId = config.getFocusedWorkspaceId?.() ?? "";
+    const isThreadBindingRpc = methodName.startsWith("sap.binding.");
+    const focusedWorkspaceId = isThreadBindingRpc ? "" : (config.getFocusedWorkspaceId?.() ?? "");
     const callerWorkspaceId = caller.workspaceId ?? (focusedWorkspaceId || undefined);
-    const callerThreadId = caller.threadId ?? (config.getFocusedThreadId?.() || undefined);
+    const callerThreadId = isThreadBindingRpc
+      ? caller.threadId
+      : (caller.threadId ?? (config.getFocusedThreadId?.() || undefined));
 
     // Background merge/resume launch RPCs must survive tab unmount.
     const callerSignal = UNMOUNT_SAFE_RPC_METHODS.has(methodName) ? undefined : options?.signal;
@@ -1324,6 +1351,9 @@ export function createSapApiClient(
     prAcceptSapState: (params, options) => request("sap.pr.acceptSapState", params, options),
     settingsSetPrWritingStyle: (params, options) =>
       request("sap.settingsSetPrWritingStyle", params, options),
+    bindingGet: (params, options) => request("sap.binding.get", params, options),
+    bindingSet: (params, options) => request("sap.binding.set", params, options),
+    bindingAssignOwner: (params, options) => request("sap.binding.assignOwner", params, options),
   };
 }
 

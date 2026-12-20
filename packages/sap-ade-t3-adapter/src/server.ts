@@ -1984,6 +1984,16 @@ const normalizeGoRpcInput = async (
   readonly caller: RpcCaller;
   readonly params: unknown;
 }> => {
+  if (method.startsWith("sap.binding.")) {
+    const normalizedCaller: RpcCaller = {
+      surface: caller.surface,
+      ...(caller.contributionId === undefined ? {} : { contributionId: caller.contributionId }),
+      ...(caller.workspaceId === undefined ? {} : { workspaceId: caller.workspaceId }),
+      ...(caller.threadId === undefined ? {} : { threadId: caller.threadId }),
+    };
+    return { caller: normalizedCaller, params: rawParams };
+  }
+
   // With focusViaCaller: true, Go trusts caller.workspaceId directly. Validate focus and
   // threadId through workspace.readFocusedContext() first, and normalize raw paths to wt:<hash>.
   const focused = await runtime.workspace.readFocusedContext();
@@ -2508,11 +2518,43 @@ const invokeSapAdeRpc = async (
 ): Promise<SapAdeRpcExecutionOutcome> => {
   const params = isPlainRecord(rawParams) ? rawParams : {};
 
+  if (method === "sap.binding.assignOwner" && isAgentCallerSurface(caller)) {
+    return {
+      code: "FORBIDDEN",
+      error: "Недостаточно прав для этого действия.",
+    };
+  }
+
   if (isSapAdeHumanOnlyRpc(method) && isAgentCallerSurface(caller)) {
     return {
       code: "ADR_0003_HUMAN_APPROVAL_REQUIRED",
       error: `ADR-0003: "${method}" requires direct human confirmation and cannot be invoked by an agent caller.`,
     };
+  }
+
+  if (
+    method === "sap.binding.get" ||
+    method === "sap.binding.set" ||
+    method === "sap.binding.assignOwner"
+  ) {
+    const trustedThreadId = nonEmptyString(callerThreadId) ?? nonEmptyString(caller.threadId);
+    if (trustedThreadId === undefined) {
+      return {
+        code: "THREAD_REQUIRED",
+        error: "Откройте тред Takt и повторите действие.",
+      };
+    }
+    const paramThreadId = typeof params.threadId === "string" ? params.threadId.trim() : undefined;
+    if (
+      paramThreadId !== undefined &&
+      paramThreadId.length > 0 &&
+      paramThreadId !== trustedThreadId
+    ) {
+      return {
+        code: "THREAD_SCOPE_MISMATCH",
+        error: "Тред недоступен в этой сессии. Откройте его заново.",
+      };
+    }
   }
 
   if (method === "sap.projectSettings.get") {
