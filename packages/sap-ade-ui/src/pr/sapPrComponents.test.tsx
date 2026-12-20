@@ -270,7 +270,8 @@ describe("SAP PR flat UI components", () => {
           state: "open",
           checks: [
             { kind: "preflight", status: "success" },
-            { kind: "atc", status: "failure", summary: "2 ошибки" },
+            { kind: "syntax", status: "failure", summary: "2 ошибки" },
+            { kind: "atc", status: "failure", summary: "legacy atc" },
           ],
         })}
       />,
@@ -290,7 +291,8 @@ describe("SAP PR flat UI components", () => {
     expect(mergedHtml).toContain("Разблокирован дочерний PR #3");
     expect(parentClosedHtml).toContain("Родительский PR #1 закрыт без публикации");
     expect(parentClosedHtml).toContain("Отвязать зависимость");
-    expect(checksFailedHtml).toContain("Не пройдена 1 из 2: ATC Gate (2 ошибки)");
+    expect(checksFailedHtml).toContain("Не пройдена 1 из 2: Синтаксис (2 ошибки)");
+    expect(checksFailedHtml).not.toContain("ATC после публикации");
     expect(checksFailedHtml).toContain("Перепроверить");
 
     const allHtml = `${mergingHtml}${resumingHtml}${reconcilingHtml}${zeroMutationHtml}${attentionHtml}${mergedHtml}${parentClosedHtml}${checksFailedHtml}`;

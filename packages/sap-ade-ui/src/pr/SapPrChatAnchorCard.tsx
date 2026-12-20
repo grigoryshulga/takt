@@ -1,7 +1,9 @@
 import { AlertTriangleIcon, ArrowRightIcon, LayersIcon, LoaderCircleIcon } from "lucide-react";
+import { formatPostAtcSummaryCounts } from "../atc/atcModel";
 import type { SapBackgroundJob, SapPullRequest } from "../core/sapRpcTypes";
 import { cn } from "../core/ui/cn";
 import { SapButton } from "../core/ui/SapButton";
+import { SapLiveStatus } from "../core/ui/SapLiveStatus";
 import { SapPhasedProgressBar } from "../core/ui/SapPhasedProgressBar";
 import { SapTargetBadge } from "../core/ui/SapTargetBadge";
 import {
@@ -14,6 +16,7 @@ import {
   resolvePrTransportCode,
   summarizePrChecks,
 } from "./sapPrFormatting";
+import { isPostAtcRenderable } from "../atc/atcModel";
 
 export interface SapPrChatAnchorCardProps {
   readonly pr: SapPullRequest;
@@ -132,6 +135,55 @@ export function SapPrChatAnchorCard({
   const showTransportInHeader =
     Boolean(transport) && (pr.state === "merging" || pr.state === "merged");
 
+  const postAtcCompact = (() => {
+    const postAtc = pr.postAtc;
+    if (pr.state === "closed" || !postAtc || !isPostAtcRenderable(postAtc)) return null;
+    switch (postAtc.status) {
+      case "pending":
+      case "running":
+        return {
+          text: "Проверяем ATC…",
+          toneClass: "text-muted-foreground",
+          icon: (
+            <LoaderCircleIcon
+              aria-hidden
+              className="size-3 shrink-0 sap-spinner text-muted-foreground"
+            />
+          ),
+        };
+      case "passed":
+        return {
+          text: "ATC пройдена",
+          toneClass: "text-success-foreground",
+          icon: null,
+        };
+      case "warning": {
+        const counts = formatPostAtcSummaryCounts(postAtc.summary, { onlyNonZero: true });
+        return {
+          text: counts ? `ATC: есть замечания · ${counts}` : "ATC: есть замечания",
+          toneClass: "text-warning-foreground",
+          icon: <AlertTriangleIcon aria-hidden className="size-3 shrink-0" />,
+        };
+      }
+      case "action_required": {
+        const counts = formatPostAtcSummaryCounts(postAtc.summary, { onlyNonZero: true });
+        return {
+          text: counts ? `Требует исправления ATC · ${counts}` : "Требует исправления ATC",
+          toneClass: "text-error-foreground",
+          icon: <AlertTriangleIcon aria-hidden className="size-3 shrink-0" />,
+        };
+      }
+      case "error":
+        return {
+          text: "ATC: ошибка проверки",
+          toneClass: "text-warning-foreground",
+          icon: <AlertTriangleIcon aria-hidden className="size-3 shrink-0" />,
+        };
+      default:
+        return null;
+    }
+  })();
+
   const statusHeader = (() => {
     switch (pr.state) {
       case "merging": {
@@ -216,6 +268,7 @@ export function SapPrChatAnchorCard({
       data-pr-state={pr.state}
       data-slot="sap-pr-chat-anchor-card"
     >
+      <SapLiveStatus message={postAtcCompact?.text ?? ""} />
       <header className="flex min-w-0 items-center justify-between gap-2 text-xs">
         <div className="flex min-w-0 items-center gap-1.5">
           {statusHeader.icon}
@@ -254,6 +307,20 @@ export function SapPrChatAnchorCard({
           ) : null}
         </div>
       </header>
+
+      {postAtcCompact ? (
+        <div
+          className={cn(
+            "flex min-w-0 flex-wrap items-center gap-1 text-2xs leading-snug",
+            postAtcCompact.toneClass,
+          )}
+          data-pr-post-atc-status={pr.postAtc?.status}
+          data-slot="sap-pr-post-atc-status"
+        >
+          {postAtcCompact.icon}
+          <span className="min-w-0 break-words">{postAtcCompact.text}</span>
+        </div>
+      ) : null}
 
       <div className="flex min-w-0 items-center justify-between gap-3">
         <h4 className="min-w-0 flex-1 truncate font-medium text-foreground text-sm">{pr.title}</h4>

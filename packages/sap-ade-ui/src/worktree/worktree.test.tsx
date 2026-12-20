@@ -2480,7 +2480,10 @@ describe("Open SAP PRs in Pending tab (Issue #84)", () => {
           transport: "$NEW_TRANSPORT",
           isDraft: true,
           dependsOnNumber: 40,
-          checks: [{ kind: "atc", status: "failure" }],
+          checks: [
+            { kind: "atc", status: "failure" },
+            { kind: "syntax", status: "failure" },
+          ],
         })}
       />,
     );

@@ -25,10 +25,13 @@ import { SapTabs } from "../core/ui/SapTabs";
 import { useAsyncAction } from "../core/ui/useAsyncAction";
 import {
   ATC_ACTION_ITEMS,
+  ATC_BLOCK_ACTION_TOOLTIP,
+  ATC_POST_PUBLISH_BASE_HINT,
   DEFAULT_ARCHITECTURE_RULES_FILE,
   applyAtcActionChange,
   applyAtcThresholdChange,
   architecturePathForProfile,
+  describeAtcGatePolicy,
   normalizeArchitectureRulesPath,
   resolveAtcGatePolicy,
   resolveEffectiveArchitecturePath,
@@ -49,22 +52,6 @@ const ATC_THRESHOLD_TABS = [
   { id: "p2", label: "P2" },
   { id: "p3", label: "P3" },
 ] as const;
-
-function atcPolicyDescription(threshold: SapAtcGateThreshold, action: SapAtcGateAction): string {
-  if (threshold === "off") {
-    return "Автозапуск выключен. Запись в SAP не блокируется, доступен ручной запуск «Проверить ATC».";
-  }
-  const scope =
-    threshold === "p1"
-      ? "Порог P1: только критические замечания."
-      : threshold === "p2"
-        ? "Порог P1-P2: критические и важные замечания."
-        : "Порог P1-P3: все замечания.";
-  if (action === "warn") {
-    return `${scope} Запись в SAP не блокируется. Результаты ATC показываются в карточке SAP PR после активации в DEV.`;
-  }
-  return `${scope} Запись в SAP не блокируется. Результаты ATC показываются в карточке SAP PR после активации в DEV. Продвижение блокируется до исправления.`;
-}
 
 function abapUnitDescription(mode: SapAbapUnitGateMode): string {
   if (mode === "off") {
@@ -286,7 +273,11 @@ export function SapWorkflowSettingsSections({
   };
 
   const atcPolicy = resolveAtcGatePolicy(workflow);
+  const atcPolicyDescription = describeAtcGatePolicy(atcPolicy);
   const isAtcOff = atcPolicy.atcGateThreshold === "off";
+  const atcActionItems = ATC_ACTION_ITEMS.map((item) =>
+    item.id === "block" ? { ...item, tooltip: ATC_BLOCK_ACTION_TOOLTIP } : item,
+  );
   const effectiveAtcVariant = workflow.atcCheckVariant || atcDefaultVariant || "";
   const effectiveArchPath = resolveEffectiveArchitecturePath(
     profileArchitecturePath,
@@ -432,11 +423,9 @@ export function SapWorkflowSettingsSections({
       {!isAtcOff ? (
         <SapTabs
           ariaLabel="Реакция проверки ATC"
-          className="h-8 border border-border/60"
+          className="h-8 max-w-full border border-border/60"
           items={
-            disabled
-              ? ATC_ACTION_ITEMS.map((item) => ({ ...item, disabled: true }))
-              : ATC_ACTION_ITEMS
+            disabled ? atcActionItems.map((item) => ({ ...item, disabled: true })) : atcActionItems
           }
           onValueChange={(id) =>
             onWorkflowChange(applyAtcActionChange(atcPolicy, id as SapAtcGateAction))
@@ -470,14 +459,15 @@ export function SapWorkflowSettingsSections({
       <div className="space-y-2 px-3 py-3 sm:px-4" data-slot="sap-settings-row">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex min-w-0 items-center gap-1.5 font-medium text-foreground text-sm">
-            <span>ATC после активации</span>
+            <span>ATC после публикации</span>
             {renderMixed("atcCheck")}
           </div>
           {atcControls}
         </div>
-        <p className="text-pretty text-muted-foreground text-xs leading-normal">
-          {atcPolicyDescription(atcPolicy.atcGateThreshold, atcPolicy.atcGateAction)}
-        </p>
+        <div className="flex flex-col gap-0.5 text-pretty text-muted-foreground text-xs leading-normal">
+          <span>{ATC_POST_PUBLISH_BASE_HINT}</span>
+          <span>{atcPolicyDescription}</span>
+        </div>
       </div>
 
       <SapSettingsRow

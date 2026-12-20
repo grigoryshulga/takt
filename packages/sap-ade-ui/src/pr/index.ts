@@ -49,4 +49,10 @@ export {
   type SapPrListStateFilter,
   type SapPrListTransportFilterMode,
 } from "./sapPrListFilterModel";
-export { hasFatalUnsupportedPrError } from "./sapPrFormatting";
+export {
+  formatCheckDisplayName,
+  hasFatalUnsupportedPrError,
+  isLegacyAtcPrCheck,
+  summarizePrChecks,
+  visiblePrChecks,
+} from "./sapPrFormatting";

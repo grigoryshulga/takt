@@ -22,7 +22,7 @@ import type {
   SapTransportsInspectObject,
   SapTransportsInspectResult,
 } from "../core/sapRpcTypes";
-import { useSapStore } from "../core/sapStore";
+import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
 import { describeTransportView } from "../core/sapViews";
 import { SapAlert } from "../core/ui/SapAlert";
 import { useScopedBanner } from "../core/ui/useScopedBanner";
@@ -43,7 +43,7 @@ import {
   type TransportInspectorTaskView,
 } from "./TransportInspectorCard";
 import { isStmsUnsupportedError, TransportStmsRouteBadges } from "./TransportStmsBadge";
-import { errorText, isTableObject } from "./worktreeHelpers";
+import { collectPendingBatchTransportNumbers, errorText, isTableObject } from "./worktreeHelpers";
 
 export interface TransportDetailPaneProps {
   readonly workspaceId: string;
@@ -358,6 +358,11 @@ export function TransportDetailPane({
   onClose,
 }: TransportDetailPaneProps) {
   const normalizedTrkorr = trkorr.trim().toUpperCase();
+  const unresolvedPlans = useSapStore(
+    (state) => selectWorkspaceSlice(state, workspaceId)?.unresolvedPlans,
+  );
+  const pendingBatchTransports = collectPendingBatchTransportNumbers(unresolvedPlans ?? []);
+  const hideAtcForPendingBatch = pendingBatchTransports.has(normalizedTrkorr);
   const resolvedViewKey =
     viewKey ??
     describeTransportView({
@@ -801,6 +806,17 @@ export function TransportDetailPane({
           >
             {statusBadgeLabel}
           </SapBadge>
+          {inspectData?.postAtc?.status === "action_required" ? (
+            <SapBadge data-slot="sap-cts-detail-post-atc-badge" size="sm" variant="error">
+              {(() => {
+                const p1 = Math.max(
+                  0,
+                  inspectData.postAtc.violatingSummary?.p1 ?? inspectData.postAtc.summary?.p1 ?? 0,
+                );
+                return p1 > 0 ? `Требует исправления ATC · ${p1} P1` : "Требует исправления ATC";
+              })()}
+            </SapBadge>
+          ) : null}
         </div>
 
         <SapIconButton
@@ -912,19 +928,21 @@ export function TransportDetailPane({
                   <span>Обновить STMS</span>
                 </SapButton>
 
-                <SapButton
-                  aria-label={`Запустить ATC по запросу ${normalizedTrkorr}`}
-                  data-slot="sap-cts-detail-run-atc"
-                  disabled={busy}
-                  onClick={() => void handleRunAtc()}
-                  pending={pendingAction === "atc"}
-                  pendingLabel="Запускаем…"
-                  size="xs"
-                  variant="outline"
-                >
-                  <PlayIcon aria-hidden className="size-3" />
-                  <span>Запустить ATC</span>
-                </SapButton>
+                {!hideAtcForPendingBatch ? (
+                  <SapButton
+                    aria-label={`Запустить ATC по запросу ${normalizedTrkorr}`}
+                    data-slot="sap-cts-detail-run-atc"
+                    disabled={busy}
+                    onClick={() => void handleRunAtc()}
+                    pending={pendingAction === "atc"}
+                    pendingLabel="Запускаем…"
+                    size="xs"
+                    variant="outline"
+                  >
+                    <PlayIcon aria-hidden className="size-3" />
+                    <span>Запустить ATC</span>
+                  </SapButton>
+                ) : null}
 
                 <SapButton
                   data-slot="sap-cts-detail-bind"

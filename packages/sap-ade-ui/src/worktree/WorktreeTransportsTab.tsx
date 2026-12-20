@@ -27,7 +27,7 @@ import { SapRpcError, type SapApiClient } from "../core/sapApiClient";
 import type { SapLaneNavigation } from "../core/laneContracts";
 import type { ExportReport, TransportStatus, Workspace } from "../core/models";
 import { objectTypeCode, relativeTimeRu } from "../core/models";
-import { useSapStore } from "../core/sapStore";
+import { selectWorkspaceSlice, useSapStore } from "../core/sapStore";
 import { DEFAULT_SAP_STATUS_AUTO_DISMISS_MS, SapAlert } from "../core/ui/SapAlert";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapConfirmDialog } from "../core/ui/SapConfirmDialog";
@@ -61,6 +61,7 @@ import { isStmsUnsupportedError } from "./TransportStmsBadge";
 import { useWorktreeAction } from "./useWorktreeAction";
 import type { WorktreeData } from "./useWorktreeChanges";
 import {
+  collectPendingBatchTransportNumbers,
   errorText,
   isClassObject,
   isCustomerFunction,
@@ -271,6 +272,12 @@ export function WorktreeTransportsTab({
 }: WorktreeTransportsTabProps) {
   const action = useWorktreeAction(workspaceId, nav.notify);
   const launchers = createObjectLaunchers({ client, nav, workspaceId });
+  const unresolvedPlans = useSapStore(
+    (state) => selectWorkspaceSlice(state, workspaceId)?.unresolvedPlans,
+  );
+  const pendingBatchTransports = collectPendingBatchTransportNumbers(unresolvedPlans ?? []);
+  const isAtcAllowedForTransport = (number: string) =>
+    !pendingBatchTransports.has(number.trim().toUpperCase());
   const [expanded, setExpanded] = useState("");
   const [collapsedExact, setCollapsedExact] = useState("");
   const [localQuery, setLocalQuery] = useState("");
@@ -1206,7 +1213,7 @@ export function WorktreeTransportsTab({
             },
           ]
         : []),
-      ...(isAtcCheckableObjectType(code)
+      ...(isAtcCheckableObjectType(code) && isAtcAllowedForTransport(transportNumber)
         ? [
             {
               id: "atc-check",
@@ -1377,7 +1384,7 @@ export function WorktreeTransportsTab({
             : undefined
         }
         onOpenObject={openInspectorObject}
-        onRunAtc={() => openTransportAtc(number)}
+        onRunAtc={isAtcAllowedForTransport(number) ? () => openTransportAtc(number) : undefined}
         onToggleExpand={() => {
           const nextOpen = !open;
           setUnboundExpanded((current) => ({ ...current, [number]: nextOpen }));
@@ -1818,7 +1825,11 @@ export function WorktreeTransportsTab({
                       }
                       onOpenObject={openInspectorObject}
                       onRefresh={() => void refreshOne(number)}
-                      onRunAtc={() => openTransportAtc(number)}
+                      onRunAtc={
+                        isAtcAllowedForTransport(number)
+                          ? () => openTransportAtc(number)
+                          : undefined
+                      }
                       onToggleExpand={() => {
                         if (open) {
                           setExpanded("");

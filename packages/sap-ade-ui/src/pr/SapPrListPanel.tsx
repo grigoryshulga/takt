@@ -163,7 +163,7 @@ function PrRowGlyph({ item }: { readonly item: SapPrListItemView }) {
 export function SapPrListPanel({
   items,
   loading = false,
-  loadingLabel = "Выполняется проверка ATC",
+  loadingLabel = "Загружаем Pull Requests…",
   loadingPct,
   error = null,
   refreshing = false,

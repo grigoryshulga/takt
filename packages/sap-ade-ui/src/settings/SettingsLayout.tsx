@@ -104,7 +104,7 @@ export function SapSettingsRow({
           ) : null}
         </div>
         {control ? (
-          <div className="flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/sap-settings-row:w-auto @min-[32rem]/sap-settings-row:justify-end">
+          <div className="flex w-full min-w-0 shrink-0 flex-wrap items-center gap-2 @min-[32rem]/sap-settings-row:w-auto @min-[32rem]/sap-settings-row:justify-end">
             {control}
           </div>
         ) : null}

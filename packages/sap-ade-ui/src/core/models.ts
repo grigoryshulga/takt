@@ -12,6 +12,7 @@ import type {
   SapDdicTableTypeInfo,
   SapObjectDetails,
   SapObjectDetailsEntry,
+  SapPostAtcBlocker,
 } from "./sapRpcTypes";
 
 export type BugReportingMode = "off" | "consent" | "auto";
@@ -654,6 +655,7 @@ export interface Plan extends ProposalLifecycleFields {
   readonly destructiveWarning?: string | undefined;
   readonly canPrepareRemaining?: boolean | undefined;
   readonly dismissedUnknown?: boolean | undefined;
+  readonly blockedByPostAtc?: SapPostAtcBlocker | undefined;
   readonly scope?: PlanScope | undefined;
 }
 

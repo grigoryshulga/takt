@@ -71,6 +71,7 @@ export interface SapObjectActionMenuProps {
   readonly groups: readonly SapObjectActionGroup[];
   readonly metadata?: readonly SapObjectActionMetadataItem[] | undefined;
   readonly footerSlot?: ReactNode | undefined;
+  readonly hint?: string | undefined;
   readonly triggerLabel?: string | undefined;
   readonly disabled?: boolean | undefined;
   readonly open?: boolean | undefined;
@@ -146,6 +147,7 @@ export function SapObjectActionMenu({
   groups,
   metadata,
   footerSlot,
+  hint,
   triggerLabel,
   disabled = false,
   open,
@@ -299,6 +301,15 @@ export function SapObjectActionMenu({
 
             {footerSlot ? (
               <div className="border-border/50 border-t bg-muted/20 px-2.5 py-2">{footerSlot}</div>
+            ) : null}
+
+            {hint ? (
+              <div
+                className="whitespace-normal border-border/50 border-t px-2.5 py-2 text-2xs text-muted-foreground leading-snug"
+                data-slot="sap-object-action-menu-hint"
+              >
+                {hint}
+              </div>
             ) : null}
           </Popover.Popup>
         </Popover.Positioner>

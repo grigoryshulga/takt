@@ -89,12 +89,15 @@ export {
 } from "./autoSettlePolicy";
 export {
   ATC_ACTION_ITEMS,
+  ATC_BLOCK_ACTION_TOOLTIP,
+  ATC_POST_PUBLISH_BASE_HINT,
   ATC_THRESHOLD_OPTIONS,
   DEFAULT_ATC_GATE_POLICY,
   applyAtcActionChange,
   applyAtcThresholdChange,
   atcGateCanonicalKey,
   atcGatePolicyToLegacyMode,
+  describeAtcGatePolicy,
   formatAtcGatePolicyLabel,
   hasAtcGatePolicyFields,
   legacyAtcGateModeToPolicy,

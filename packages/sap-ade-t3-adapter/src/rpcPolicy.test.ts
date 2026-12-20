@@ -17,15 +17,15 @@ import {
 } from "./rpcPolicy.ts";
 
 describe("SAP ADE RPC policy", () => {
-  it("covers exactly the 171 seam RPCs", () => {
-    expect(SAP_ADE_RPC_METHODS).toHaveLength(171);
-    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(171);
+  it("covers exactly the 173 seam RPCs", () => {
+    expect(SAP_ADE_RPC_METHODS).toHaveLength(173);
+    expect(new Set(SAP_ADE_RPC_METHODS).size).toBe(173);
   });
 
   it("splits the allowlist from the mutations with no overlap", () => {
     expect(SAP_ADE_READ_ONLY_RPC_METHODS.size).toBe(73);
-    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(98);
-    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(171);
+    expect(SAP_ADE_OPERATE_RPC_METHODS.size).toBe(100);
+    expect(SAP_ADE_READ_ONLY_RPC_METHODS.size + SAP_ADE_OPERATE_RPC_METHODS.size).toBe(173);
     for (const method of SAP_ADE_READ_ONLY_RPC_METHODS) {
       expect(SAP_ADE_OPERATE_RPC_METHODS.has(method)).toBe(false);
       expect(isSapAdeRpcMethod(method)).toBe(true);

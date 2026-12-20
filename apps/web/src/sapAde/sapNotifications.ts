@@ -7,6 +7,7 @@ import {
   deriveSapAgentActionEventKey,
   extractSapPrList,
   formatBugReportIssueLabel,
+  isLegacyAtcPrCheck,
   localizeBugReportComponent,
   normalizeSapLandscapeEnv,
   parseSapBugReportEvent,
@@ -620,6 +621,7 @@ export function startSapNotificationsWithAdapter(
         );
         const newlyFailedRequired = rawPr.checks.filter(
           (c) =>
+            !isLegacyAtcPrCheck(c) &&
             (c.required === true || c.blocking === true) &&
             (c.status === "failure" || c.status === "action-required") &&
             !prevFailedIds.has(c.id ?? c.kind ?? c.name ?? ""),

@@ -11,7 +11,17 @@ import {
   XCircleIcon,
 } from "lucide-react";
 import { useState } from "react";
-import type { SapBackgroundJob, SapPullRequest } from "../core/sapRpcTypes";
+import {
+  formatBlockedByPostAtcMessage,
+  isPostAtcRenderable,
+  PostAtcSummaryCard,
+} from "../atc/index";
+import type {
+  SapAtcFinding,
+  SapBackgroundJob,
+  SapPostAtcResult,
+  SapPullRequest,
+} from "../core/sapRpcTypes";
 import { cn } from "../core/ui/cn";
 import { SapButton } from "../core/ui/SapButton";
 import { SapPhasedProgressBar } from "../core/ui/SapPhasedProgressBar";
@@ -23,6 +33,7 @@ import {
   resolvePrAttentionReason,
   resolvePrTransportCode,
   summarizePrChecks,
+  visiblePrChecks,
 } from "./sapPrFormatting";
 import { EMPTY_DRAFT_TRANSPORT_HINT, shouldShowPendingTransportHint } from "./sapPrListFilterModel";
 
@@ -40,6 +51,23 @@ export interface SapPrMergeStatusBannerProps {
   readonly onOpenParentPr?: ((parentPrNumber: number) => void) | undefined;
   readonly onDetachDependency?: ((pr: SapPullRequest) => Promise<void> | void) | undefined;
   readonly onRebindDependency?: ((pr: SapPullRequest) => Promise<void> | void) | undefined;
+  readonly onPostAtcRerun?:
+    | ((
+        pr: SapPullRequest,
+        variant?: string,
+      ) =>
+        | Promise<{ readonly pr?: SapPullRequest; readonly postAtc?: SapPostAtcResult } | void>
+        | { readonly pr?: SapPullRequest; readonly postAtc?: SapPostAtcResult }
+        | void)
+    | undefined;
+  readonly onFixPostAtcWithAgent?:
+    | ((
+        pr: SapPullRequest,
+        findings: readonly SapAtcFinding[],
+        postAtc: SapPostAtcResult,
+      ) => Promise<void> | void)
+    | undefined;
+  readonly onOpenAtcFinding?: ((finding: SapAtcFinding) => void) | undefined;
   readonly className?: string | undefined;
 }
 
@@ -85,6 +113,9 @@ export function SapPrMergeStatusBanner({
   onOpenParentPr,
   onDetachDependency,
   onRebindDependency,
+  onPostAtcRerun,
+  onFixPostAtcWithAgent,
+  onOpenAtcFinding,
   className,
 }: SapPrMergeStatusBannerProps) {
   const [stepsExpanded, setStepsExpanded] = useState(false);
@@ -144,6 +175,8 @@ export function SapPrMergeStatusBanner({
       (mergeJob?.state === "failed" && (mergeJob.completedSteps ?? 0) === 0));
 
   const stackMembership = pr.stack?.membership;
+  const postAtcBlocker = pr.blockedByPostAtc;
+  const blockedReasonId = postAtcBlocker ? `sap-post-atc-blocked-pr-${pr.number}` : undefined;
   const stackCheck = pr.checks?.find((check) => (check.kind ?? check.name) === "stack_dependency");
   const parentPrNumber = stackMembership?.parentPrNumber ?? pr.dependsOnNumber;
   const isParentClosed =
@@ -292,6 +325,7 @@ export function SapPrMergeStatusBanner({
   } else if (hasZeroMutationOpenRetry) {
     const attemptSuffix =
       resumeAttempt && maxResumeAttempts ? ` (попытки ${resumeAttempt}/${maxResumeAttempts})` : "";
+
     blocks.push(
       <div
         className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 bg-muted/40 px-3 py-2.5"
@@ -300,19 +334,31 @@ export function SapPrMergeStatusBanner({
       >
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="font-medium text-foreground text-xs">
-            {`SAP недоступен${attemptSuffix}`}
+            {postAtcBlocker
+              ? `Публикация заблокирована ATC${attemptSuffix}`
+              : `SAP недоступен${attemptSuffix}`}
           </div>
-          <div className="text-xs text-muted-foreground">
-            В SAP ничего не записано. Можно безопасно повторить публикацию.
-          </div>
+          {!postAtcBlocker ? (
+            <div className="text-xs text-muted-foreground">
+              В SAP ничего не записано. Можно безопасно повторить публикацию.
+            </div>
+          ) : null}
         </div>
         {onMerge ? (
           <SapButton
             actionStatus={mergeAction.status}
-            onClick={() => void mergeAction.run()}
+            aria-describedby={blockedReasonId}
+            aria-disabled={postAtcBlocker ? "true" : undefined}
+            onClick={() => {
+              if (postAtcBlocker) return;
+              void mergeAction.run();
+            }}
             pending={mergeAction.pending}
             pendingLabel="Публикуем…"
             size="compact"
+            title={
+              postAtcBlocker ? `Заблокировано ATC из PR #${postAtcBlocker.prNumber}` : undefined
+            }
             variant="default"
           >
             Опубликовать в SAP
@@ -501,8 +547,79 @@ export function SapPrMergeStatusBanner({
     );
   }
 
+  const postAtc = pr.postAtc;
+  const showPostAtcStrip =
+    env === "DEV" &&
+    (pr.state === "merged"
+      ? postAtc
+        ? isPostAtcRenderable(postAtc)
+        : true
+      : (pr.state === "open" || pr.state === "merging") &&
+        Boolean(postAtc) &&
+        isPostAtcRenderable(postAtc));
+  if (showPostAtcStrip) {
+    const postAtcStatus = postAtc?.status ?? "skipped";
+    const toneClass =
+      postAtcStatus === "warning" || postAtcStatus === "error"
+        ? "bg-warning/8 dark:bg-warning/16"
+        : postAtcStatus === "action_required"
+          ? "bg-error/8 dark:bg-error/16"
+          : postAtcStatus === "pending" || postAtcStatus === "running"
+            ? "bg-muted/25"
+            : "bg-muted/20";
+    blocks.push(
+      <div
+        className={cn("border-border/60 border-b px-3 py-2.5", toneClass)}
+        data-banner-kind="post-atc"
+        key="post-atc"
+      >
+        <PostAtcSummaryCard
+          onFixWithAgent={
+            onFixPostAtcWithAgent
+              ? async (findings, current) => {
+                  await onFixPostAtcWithAgent(pr, findings, current);
+                }
+              : undefined
+          }
+          onOpenFinding={onOpenAtcFinding}
+          onRetryExternal={onPostAtcRerun ? (variant) => onPostAtcRerun(pr, variant) : undefined}
+          postAtc={postAtc}
+          pr={pr}
+          profile={{ system: env, client: "" }}
+          showEmptyRow
+          source="pr"
+          workspaceId={pr.workspaceId}
+        />
+      </div>,
+    );
+  }
+
   // 2. Stack dependency banners
-  if (isParentClosed && parentPrNumber !== undefined) {
+  if (postAtcBlocker) {
+    blocks.push(
+      <div
+        className="flex flex-wrap items-center justify-between gap-2 border-border/60 border-b bg-error/8 px-3 py-2 text-xs dark:bg-error/16"
+        data-banner-kind="stack-blocked"
+        key="stack-blocked"
+      >
+        <div className="flex min-w-0 items-center gap-1.5 text-error-foreground">
+          <LayersIcon aria-hidden className="size-3.5 shrink-0" />
+          <span id={blockedReasonId} className="min-w-0 break-words">
+            {formatBlockedByPostAtcMessage(postAtcBlocker, "child")}
+          </span>
+        </div>
+        {onOpenParentPr ? (
+          <SapButton
+            onClick={() => onOpenParentPr(postAtcBlocker.prNumber)}
+            size="xs"
+            variant="outline"
+          >
+            {`Открыть PR #${postAtcBlocker.prNumber}`}
+          </SapButton>
+        ) : null}
+      </div>,
+    );
+  } else if (isParentClosed && parentPrNumber !== undefined) {
     blocks.push(
       <div
         className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-warning/8 px-3 py-2 text-xs dark:bg-warning/16"
@@ -585,7 +702,7 @@ export function SapPrMergeStatusBanner({
 
   // 3. Background pr_checks banner (when open)
   if (pr.state === "open" && (checkSummary.hasActive || checksJobActive)) {
-    const checks = pr.checks ?? [];
+    const checks = visiblePrChecks(pr.checks);
     blocks.push(
       <div
         className="flex flex-col gap-1.5 border-b border-border/60 bg-muted/30 px-3 py-2 text-xs"

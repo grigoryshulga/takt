@@ -15,6 +15,7 @@ import {
   normalizeSapEnvironment,
   selectActiveJobForPr,
   selectSapPrByNumber,
+  summarizePrChecks,
   useAsyncAction,
   useSapStore,
   type SapBackgroundJob,
@@ -104,9 +105,7 @@ function isChecksRunning(pr: SapPullRequest | null, job: SapBackgroundJob | null
   if (job?.kind === "pr_checks" && (job.state === "queued" || job.state === "running")) {
     return true;
   }
-  return Boolean(
-    pr?.checks?.some((check) => check.status === "running" || check.status === "pending"),
-  );
+  return summarizePrChecks(pr?.checks).hasActive;
 }
 
 export function hasCommitsTab(detail: Pick<PullRequestDetail, "provider"> | null): boolean {
@@ -224,6 +223,21 @@ function SapPrDetailBannerSlot({
           await mergeSapPr({ environmentId, pr: target, reference, threadRef });
           onRefresh?.();
         }}
+        onFixPostAtcWithAgent={async (target, findings, postAtc) => {
+          const { fixSapPrWithAgent } = await loadSapPrActions();
+          await fixSapPrWithAgent({ environmentId, pr: target, threadRef, postAtc, findings });
+        }}
+        onOpenAtcFinding={(finding) => {
+          void loadSapPrActions().then((a) =>
+            a.openSapPrAtcFinding({
+              environmentId,
+              workspaceId: pr.workspaceId,
+              profileId: pr.profileId,
+              finding,
+              threadRef,
+            }),
+          );
+        }}
         onOpenParentPr={
           onSelectPullRequest
             ? (parentPrNumber) =>
@@ -235,6 +249,18 @@ function SapPrDetailBannerSlot({
                 })
             : undefined
         }
+        onPostAtcRerun={async (target, variant) => {
+          const { rerunSapPrPostAtc } = await loadSapPrActions();
+          const result = await rerunSapPrPostAtc({
+            environmentId,
+            pr: target,
+            reference,
+            threadRef,
+            variant,
+          });
+          onRefresh?.();
+          return { pr: result.pullRequest ?? result.pr };
+        }}
         onOpenTransport={(trkorr) => {
           void loadSapPrActions().then((a) =>
             a.openSapPrTransport({
@@ -318,9 +344,7 @@ function SapPrHeaderBadgeContent({
   );
   if (!pr) return null;
 
-  const hasFailedChecks = Boolean(
-    pr.checks?.some((c) => c.status === "failure" || c.status === "action-required"),
-  );
+  const hasFailedChecks = summarizePrChecks(pr.checks).failed.length > 0;
   const checksRunning = isChecksRunning(pr, activeJob);
   if ((pr.state === "open" && !checksRunning && !hasFailedChecks) || pr.state === "closed") {
     return null;

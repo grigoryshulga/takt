@@ -292,7 +292,7 @@ describe("SAP settings sections S1-S5 browser behavior", () => {
     }
   });
 
-  it("renders S2 Проверки SAP PR (Screen 84) with ATC после активации, Архитектурные правила, and ABAP Unit", async () => {
+  it("renders S2 Проверки SAP PR (Screen 84) with ATC после публикации, Архитектурные правила, and ABAP Unit", async () => {
     document.documentElement.dataset.themeId = "takt-classic";
     document.documentElement.classList.remove("dark");
     const backend = stubSettingsBackend();
@@ -309,7 +309,7 @@ describe("SAP settings sections S1-S5 browser behavior", () => {
       );
 
       await expect.element(screen.getByRole("heading", { name: "Проверки SAP PR" })).toBeVisible();
-      await expect.element(screen.getByText("ATC после активации")).toBeVisible();
+      await expect.element(screen.getByText("ATC после публикации")).toBeVisible();
       await expect.element(screen.getByText("Архитектурные правила")).toBeVisible();
       await expect.element(screen.getByText("ABAP Unit")).toBeVisible();
       await expect.element(screen.getByRole("button", { name: "Открыть" })).toBeVisible();

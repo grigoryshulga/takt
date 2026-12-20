@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 import type { SapLaneNavigation } from "../core/laneContracts";
-import type { Plan, TargetProfile } from "../core/models";
+import type { TargetProfile } from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { SapAtcCheckResult } from "../core/sapRpcTypes";
 import { createSapStore } from "../core/sapStore";
@@ -15,7 +15,6 @@ import {
   buildAtcCheckRpcPayload,
   buildAtcFixActionEvent,
   extractAtcCheckId,
-  extractBatchAtcGateResult,
   filterAtcFindings,
   formatAtcErrorMessage,
   formatAtcFindingLocation,
@@ -432,10 +431,9 @@ describe("AtcChecksPane, AtcSummaryCard, and SapViewSurfacePane ATC rendering", 
     expect(expandedHtml).not.toContain("Показать все");
   });
 
-  it("renders compact AtcSummaryCard with pure DEV env badge (no mandant), top 3 findings, and Fix P1 CTA", () => {
+  it("renders flat AtcSummaryCard with pure DEV env badge (no mandant), top 3 findings, and open-all action", () => {
     const html = renderToStaticMarkup(
       <AtcSummaryCard
-        onFixP1={noop}
         onOpenAll={noop}
         onOpenFinding={noop}
         profile={{ system: "E01", client: "100", label: "DEV / 100" }}
@@ -450,7 +448,7 @@ describe("AtcChecksPane, AtcSummaryCard, and SapViewSurfacePane ATC rendering", 
     expect(html).toContain("ZCL_ORDER_SERVICE:118");
     expect(html).toContain("ZCL_ORDER_SERVICE:142");
     expect(html).toContain("Открыть все 6");
-    expect(html).toContain("Исправить P1 (2)");
+    expect(html).not.toContain("Исправить P1");
     expect(html).not.toMatch(/border-l-[234]/);
   });
 
@@ -510,66 +508,6 @@ describe("AtcChecksPane, AtcSummaryCard, and SapViewSurfacePane ATC rendering", 
     expect(html).not.toContain('data-slot="sap-skeleton"');
   });
 
-  it("extracts threshold, action, and violatingFindings from batch ATC gate and passes them to AtcSummaryCard", () => {
-    const p2Finding = SAMPLE_RESULT.findings.find((item) => item.priority === "P2")!;
-    const plan: Plan = {
-      id: "batch-atc-p2",
-      kind: "batch",
-      name: "sap_propose_publish_batch",
-      state: "pending",
-      preview: {
-        atcGate: {
-          mode: "block",
-          threshold: "p2",
-          action: "block",
-          status: "blocked",
-          variant: "DEFAULT",
-          env: "DEV",
-          summary: { total: 1, p1: 0, p2: 1, p3: 0 },
-          violatingFindings: [
-            {
-              priority: p2Finding.priority,
-              checkTitle: p2Finding.checkTitle,
-              message: p2Finding.message,
-              objectType: p2Finding.objectType,
-              objectName: p2Finding.objectName,
-              line: p2Finding.line,
-              column: p2Finding.column,
-              sapUri: p2Finding.sapUri,
-              suppressible: p2Finding.suppressible,
-            },
-          ],
-          targets: [{ kind: "transport", trkorr: "E01K900142" }],
-        },
-      },
-      steps: [],
-    };
-
-    const gate = extractBatchAtcGateResult(plan);
-    expect(gate?.threshold).toBe("p2");
-    expect(gate?.action).toBe("block");
-    expect(gate?.violatingFindings).toHaveLength(1);
-    expect(gate?.violatingFindings?.[0]?.priority).toBe("P2");
-    expect(gate?.result.findings).toHaveLength(1);
-
-    const cardHtml = renderToStaticMarkup(
-      <AtcSummaryCard
-        onFixP1={noop}
-        profile={DEV_PROFILE}
-        result={gate!.result}
-        threshold={gate?.threshold}
-        violatingFindings={gate?.violatingFindings}
-      />,
-    );
-    expect(cardHtml).toContain("Исправить P1–P2 (1)");
-
-    // Threshold p2 without explicit violatingFindings also labels CTA as P1–P2
-    const thresholdOnlyHtml = renderToStaticMarkup(
-      <AtcSummaryCard onFixP1={noop} profile={DEV_PROFILE} result={SAMPLE_RESULT} threshold="p2" />,
-    );
-    expect(thresholdOnlyHtml).toContain("Исправить P1–P2 (5)");
-  });
-
   it("MR-10A: renders AtcChecksPane with unified subheader, pending labels, and flat AtcSummaryCard without rounded-xl", () => {
     const paneHtml = renderToStaticMarkup(
       <AtcChecksPane
@@ -593,17 +531,11 @@ describe("AtcChecksPane, AtcSummaryCard, and SapViewSurfacePane ATC rendering", 
     );
 
     const cardHtml = renderToStaticMarkup(
-      <AtcSummaryCard
-        busy
-        onFixP1={noop}
-        onOpenAll={noop}
-        profile={DEV_PROFILE}
-        result={SAMPLE_RESULT}
-      />,
+      <AtcSummaryCard onOpenAll={noop} profile={DEV_PROFILE} result={SAMPLE_RESULT} />,
     );
-    expect(cardHtml).toContain("rounded-[var(--control-radius)]");
     expect(cardHtml).not.toContain("rounded-xl");
-    expect(cardHtml).toContain('aria-busy="true"');
-    expect(cardHtml).toContain("Отправка…");
+    expect(cardHtml).not.toContain("rounded-[var(--control-radius)]");
+    expect(cardHtml).toContain('data-slot="sap-atc-summary-card"');
+    expect(cardHtml).toContain("Открыть все 6");
   });
 });

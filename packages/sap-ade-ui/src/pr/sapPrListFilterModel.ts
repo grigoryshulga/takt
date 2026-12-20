@@ -5,7 +5,12 @@ import type {
   SapPullRequest,
   SapTransportStmsStage,
 } from "../core/sapRpcTypes";
-import { formatSapPrEnv, formatSapPrTime, resolvePrTransportCode } from "./sapPrFormatting";
+import {
+  formatSapPrEnv,
+  formatSapPrTime,
+  resolvePrTransportCode,
+  visiblePrChecks,
+} from "./sapPrFormatting";
 
 export const EMPTY_DRAFT_TRANSPORT_HINT = "Транспорт будет создан при записи в SAP";
 
@@ -158,7 +163,7 @@ function resolveAuthorKey(pr: Pick<SapPullRequest, "author">): string {
 }
 
 function resolveChecksBucket(pr: Pick<SapPullRequest, "checks">): "passing" | "failing" | "none" {
-  const checks = pr.checks ?? [];
+  const checks = visiblePrChecks(pr.checks);
   if (checks.length === 0) return "none";
   if (checks.some((check) => check.status === "failure" || check.status === "action-required")) {
     return "failing";

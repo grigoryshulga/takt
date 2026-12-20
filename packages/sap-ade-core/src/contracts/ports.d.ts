@@ -94,7 +94,7 @@ export type SapAtcGateThreshold = "off" | "p1" | "p2" | "p3";
 
 export type SapAtcGateAction = "warn" | "block";
 
-export type SapAtcErrorCode = "ATC_GATE_BLOCKED" | "SAP_ATC_UNAVAILABLE";
+export type SapAtcErrorCode = "ATC_GATE_BLOCKED" | "ATC_ACTION_REQUIRED" | "SAP_ATC_UNAVAILABLE";
 
 export interface SapAtcVariant {
   readonly name: string;
