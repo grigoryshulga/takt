@@ -322,6 +322,18 @@ export async function startRuSapMockServer(options = {}) {
     if (!mode) {
       throw new Error(`Unsupported fault mode: ${String(rule?.mode ?? "")}`);
     }
+    if (rule.status !== undefined) {
+      const parsedStatus = Number(rule.status);
+      if (!Number.isInteger(parsedStatus) || parsedStatus < 100 || parsedStatus > 599) {
+        throw new Error(`Invalid fault status: ${String(rule.status)}`);
+      }
+    }
+    if (rule.count !== undefined) {
+      const parsedCount = Number(rule.count);
+      if (!Number.isInteger(parsedCount) || parsedCount < 1) {
+        throw new Error(`Invalid fault count: ${String(rule.count)}`);
+      }
+    }
     if (rule.replace) {
       faultRules = [];
     }
@@ -339,7 +351,7 @@ export async function startRuSapMockServer(options = {}) {
       ...(rule.once
         ? { remaining: 1 }
         : rule.count !== undefined
-          ? { remaining: Math.max(1, Math.trunc(Number(rule.count))) }
+          ? { remaining: Number(rule.count) }
           : {}),
     };
     faultRules.push(normalized);
@@ -414,6 +426,15 @@ export async function startRuSapMockServer(options = {}) {
     }
     const upperPathname = pathname.toUpperCase();
     const index = faultRules.findIndex((rule) => {
+      if (
+        rule.mode === "partial_write" &&
+        !(
+          (method === "PUT" && pathname.startsWith("/api/ide/source/")) ||
+          (method === "POST" && pathname.startsWith("/api/ide/activate/"))
+        )
+      ) {
+        return false;
+      }
       if (rule.method && rule.method !== method) return false;
       if (rule.pathPrefix && !pathname.startsWith(rule.pathPrefix)) return false;
       if (rule.objectName && !upperPathname.includes(rule.objectName)) return false;

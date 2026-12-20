@@ -526,6 +526,48 @@ NodeTest.describe("startRuSapMockServer negative and network fault injection", (
         NodeAssert.equal(firstHit.status, 500);
         const secondHit = await fetch(`${server.baseUrl}/api/ide/objects/search?q=Z*`);
         NodeAssert.equal(secondHit.status, 200);
+
+        // One-shot partial_write rule is not consumed by preceding GET source reads
+        await fetch(`${server.baseUrl}/__mock/fault`, {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({ mode: "partial_write", once: true }),
+        });
+        const srcBeforePartial = await (
+          await fetch(`${server.baseUrl}/api/ide/source/CLASS/ZCL_DEMO_ORDER`)
+        ).json();
+        const partialPut = await (
+          await fetch(`${server.baseUrl}/api/ide/source/CLASS/ZCL_DEMO_ORDER`, {
+            method: "PUT",
+            headers: { ...jsonHeaders, "if-match": srcBeforePartial.etag },
+            body: JSON.stringify({ lines: sapFixtures.writeScenarios.roundedCalcTotalLines }),
+          })
+        ).json();
+        NodeAssert.equal(partialPut.status, "WRITTEN_INACTIVE");
+        NodeAssert.equal(partialPut.activation.status, "ACTIVATION_FAILED");
+        const nextPut = await (
+          await fetch(`${server.baseUrl}/api/ide/source/CLASS/ZCL_DEMO_ORDER`, {
+            method: "PUT",
+            headers: { ...jsonHeaders, "if-match": partialPut.etag },
+            body: JSON.stringify({ lines: sapFixtures.writeScenarios.roundedCalcTotalLines }),
+          })
+        ).json();
+        NodeAssert.equal(nextPut.status, "WRITTEN_ACTIVE");
+        NodeAssert.equal(nextPut.activation.status, "ACTIVATED");
+
+        // Invalid status/count payloads return 400 instead of throwing
+        const badStatus = await fetch(`${server.baseUrl}/__mock/fault`, {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({ mode: "500", status: "bad" }),
+        });
+        NodeAssert.equal(badStatus.status, 400);
+        const badCount = await fetch(`${server.baseUrl}/__mock/fault`, {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({ mode: "500", count: 0 }),
+        });
+        NodeAssert.equal(badCount.status, 400);
       });
     },
   );
