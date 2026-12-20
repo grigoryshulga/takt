@@ -126,13 +126,13 @@ describe("createSapNotificationPresenter", () => {
     callArg.actionProps.onClick();
     expect(toastCloseMock).toHaveBeenCalledWith("toast-sap-1");
     expect(navigateMock).toHaveBeenCalledWith({
-      to: "/$environmentId/$threadId",
-      params: { environmentId: envId, threadId },
+      to: "/pull-requests",
+      search: {
+        involvement: "all",
+        state: "open",
+        host: "sap-pr.local",
+      },
     });
-    expect(useRightPanelStore.getState().byThreadKey[`${envId}:${threadId}`]?.activeSurfaceId).toBe(
-      "sap",
-    );
-    expect(useSapStore.getState().byWorkspaceId["ws-bg"]?.worktreeTab).toBe("pending");
   });
 
   it("suppresses toast when SapRightPanel for that workspace is already open on the active thread", () => {
@@ -190,9 +190,13 @@ describe("createSapNotificationPresenter", () => {
     });
     expect(toastAddMock).toHaveBeenCalledTimes(2);
 
-    // Suppress only when actively viewing Approvals tab for that workspace
-    useSapStore.getState().navigateWorktreeTab("ws-bg", "approvals");
-    presenter.present({
+    // Suppress only when actively viewing native Pull Requests list
+    const prRouteRouter = {
+      ...router,
+      state: { ...router.state, location: { pathname: "/pull-requests" } },
+    } as unknown as typeof router;
+    const prPresenter = createSapNotificationPresenter(registry, prRouteRouter);
+    prPresenter.present({
       environmentId: envId,
       workspaceId: "ws-bg",
       worktreePath: "/worktrees/sap-bg",
@@ -270,10 +274,13 @@ describe("createSapNotificationPresenter", () => {
     expect(focusMock).toHaveBeenCalledTimes(1);
     expect(setBadgeMock).toHaveBeenLastCalledWith(0);
     expect(navigateMock).toHaveBeenCalledWith({
-      to: "/$environmentId/$threadId",
-      params: { environmentId: envId, threadId },
+      to: "/pull-requests",
+      search: {
+        involvement: "all",
+        state: "open",
+        host: "sap-pr.local",
+      },
     });
-    expect(useSapStore.getState().byWorkspaceId["ws-bg"]?.worktreeTab).toBe("pending");
   });
 
   it("Issue #41: suppresses focused info, success, and non-approval warning toasts while keeping error and approval warning toasts", () => {

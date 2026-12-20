@@ -120,6 +120,7 @@ export interface SapLinkDispatchContext {
   ) => Promise<string | null>;
   readonly notify: (notification: SapUiNotification) => void;
   readonly createClient?: ((connection: SapConnectionConfig) => SapApiClient) | undefined;
+  readonly openPullRequests?: ((filter?: string | undefined) => void) | undefined;
 }
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
@@ -639,6 +640,10 @@ export async function dispatchSapLink(
       useRightPanelStore.getState().open(context.threadRef, "sap");
     }
   };
+  if (parsed.kind === "worktree" && parsed.tab === "approvals" && context.openPullRequests) {
+    context.openPullRequests(parsed.filter);
+    return;
+  }
   const environmentId = context.environmentId ?? context.threadRef?.environmentId;
   if (!environmentId) {
     context.notify({
@@ -1100,6 +1105,15 @@ export async function dispatchSapLink(
         return;
       }
       case "worktree": {
+        if (parsed.tab === "approvals") {
+          if (context.openPullRequests) {
+            context.openPullRequests(parsed.filter);
+            return;
+          }
+          openMainSapSurface();
+          store.navigateWorktreeTab(workspaceId, "objects", parsed.filter ?? "");
+          return;
+        }
         openMainSapSurface();
         if (parsed.tab === "local") {
           store.navigateWorktreeTab(workspaceId, "objects", parsed.filter ?? "", {
@@ -1178,8 +1192,12 @@ export async function dispatchSapLink(
             return;
           }
         }
+        if (context.openPullRequests) {
+          context.openPullRequests();
+          return;
+        }
         openMainSapSurface();
-        store.navigateWorktreeTab(workspaceId, "pending", "");
+        store.navigateWorktreeTab(workspaceId, "objects", "");
         return;
       }
     }

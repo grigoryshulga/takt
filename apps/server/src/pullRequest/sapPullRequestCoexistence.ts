@@ -1,9 +1,11 @@
 import {
   PullRequestOperationError,
+  PullRequestUnavailableError,
   type OrchestrationProjectShell,
   type ProjectId,
   type PullRequestChecksState,
   type PullRequestListInput,
+  type PullRequestListResult,
   type PullRequestMergeability,
   type ThreadPullRequestSnapshot,
   type ThreadPullRequestStack,
@@ -869,8 +871,55 @@ export const wrapPullRequestService = Effect.fnUntraced(function* (
     },
   );
 
+  const ensureSapProviderSummary = (
+    input: PullRequestListInput,
+    result: PullRequestListResult,
+  ): PullRequestListResult => {
+    if (result.providers.some((provider) => provider.host.toLowerCase() === SAP_PR_HOST)) {
+      return result;
+    }
+    const requestedHost = input.host?.trim().toLowerCase();
+    const requestedSap = requestedHost === SAP_PR_HOST;
+    if (requestedHost !== undefined && requestedHost !== "" && !requestedSap) {
+      return result;
+    }
+    if (!requestedSap && getActiveSapPullRequestBridge() === null) {
+      return result;
+    }
+    return {
+      ...result,
+      providers: [
+        ...result.providers,
+        {
+          host: SAP_PR_HOST,
+          kind: SAP_PR_PROVIDER_KIND,
+          searchesOnHost: false,
+          actions: [],
+          projectCount: 0,
+          configured: true,
+          detail: null,
+        },
+      ],
+    };
+  };
+
+  const list: PullRequestService["Service"]["list"] = Effect.fnUntraced(function* (input) {
+    return yield* base.list(input).pipe(
+      Effect.map((result) => ensureSapProviderSummary(input, result)),
+      Effect.mapError((error) => {
+        if (!error.listResult) return error;
+        const listResult = ensureSapProviderSummary(input, error.listResult);
+        if (listResult === error.listResult) return error;
+        return error._tag === "PullRequestUnavailableError"
+          ? new PullRequestUnavailableError({ ...error, listResult })
+          : new PullRequestOperationError({ ...error, listResult });
+      }),
+    );
+  });
+
   return {
     ...base,
+    list,
     runAction,
   };
 });

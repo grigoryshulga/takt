@@ -28,7 +28,6 @@ import { SapBadge } from "../core/ui/SapBadge";
 import { SapButton, SapIconButton } from "../core/ui/SapButton";
 import { SapCard } from "../core/ui/SapCard";
 import { SapCardProgressOverlay } from "../core/ui/SapCardProgressOverlay";
-import { SapCheckbox } from "../core/ui/SapCheckbox";
 import { cn } from "../core/ui/cn";
 import { SapEmptyState } from "../core/ui/SapEmptyState";
 import {
@@ -74,12 +73,9 @@ import {
   isTableObject,
   isUnitObject,
   localFileName,
-  mergeChangeCatalogue,
   mergeSummary,
   objectKeyOf,
-  selectedChangesOf,
 } from "./worktreeHelpers";
-import { WorktreePublishWizard } from "./WorktreePublishWizard";
 
 export interface WorktreeObjectsTabProps {
   readonly workspaceId: string;
@@ -150,35 +146,25 @@ function TransportChip({
 
 interface FileRowProps {
   readonly file: UnifiedFileItem;
-  readonly showCheckboxSlot: boolean;
-  readonly checked: boolean;
   readonly actionsOpen: boolean;
   readonly busy: boolean;
-  readonly canPublish: boolean;
-  onToggleSelected(path: string, checked: boolean): void;
   onToggleActions(path: string): void;
   onOpenFile(path: string): void;
   onOpenDiff(change: SapLocalFileChange): void;
   onFormat(path: string): void;
   onMerge(change: SapLocalFileChange): void;
-  onPublish(change: SapLocalFileChange): void;
   onOpenTransport(number: string): void;
 }
 
 function FileRow({
   file,
-  showCheckboxSlot,
-  checked,
   actionsOpen,
   busy,
-  canPublish,
-  onToggleSelected,
   onToggleActions,
   onOpenFile,
   onOpenDiff,
   onFormat,
   onMerge,
-  onPublish,
   onOpenTransport,
 }: FileRowProps) {
   const { change } = file;
@@ -193,20 +179,6 @@ function FileRow({
       data-slot="worktree-file-row"
     >
       <div className="group flex min-w-0 items-start gap-1.5 px-2 py-1">
-        {showCheckboxSlot ? (
-          file.uploadable ? (
-            <div className="pt-0.5" onClick={(event) => event.stopPropagation()}>
-              <SapCheckbox
-                checked={checked}
-                className="shrink-0"
-                label={<span className="sr-only">{`Выбрать ${change.path}`}</span>}
-                onCheckedChange={(next) => onToggleSelected(change.path, next)}
-              />
-            </div>
-          ) : (
-            <span aria-hidden className="w-4 shrink-0" />
-          )
-        ) : null}
         <button
           aria-expanded={actionsOpen}
           className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 text-left outline-none"
@@ -299,11 +271,6 @@ function FileRow({
             >
               Слить с SAP
             </SapButton>
-            {file.uploadable && canPublish ? (
-              <SapButton disabled={busy} onClick={() => onPublish(change)} size="xs">
-                Загрузить…
-              </SapButton>
-            ) : null}
           </div>
         </div>
       ) : null}
@@ -313,20 +280,15 @@ function FileRow({
 
 interface ObjectRowProps {
   readonly item: UnifiedObjectItem;
-  readonly showCheckboxSlot: boolean;
-  readonly selectedPaths: ReadonlySet<string>;
   readonly filesExpanded: boolean;
   readonly expandedFilePath: string;
   readonly selectedKey: string;
   readonly menuKey: string;
   readonly workspace: Workspace;
   readonly busy: boolean;
-  readonly canPublish: boolean;
   readonly selectedTransport: string;
   onSelectTransport(number: string): void;
   onToggleFiles(key: string): void;
-  onToggleObjectSelected(paths: readonly string[], checked: boolean): void;
-  onToggleFileSelected(path: string, checked: boolean): void;
   onToggleFileActions(path: string): void;
   onSelect(object: FooterObject, key: string): void;
   onMenuOpenChange(key: string, open: boolean): void;
@@ -345,26 +307,20 @@ interface ObjectRowProps {
   onOpenFileDiff(change: SapLocalFileChange): void;
   onFormatFile(path: string): void;
   onMergeFile(change: SapLocalFileChange): void;
-  onPublishFile(change: SapLocalFileChange): void;
   onOpenTransport(number: string): void;
 }
 
 function ObjectRow({
   item,
-  showCheckboxSlot,
-  selectedPaths,
   filesExpanded,
   expandedFilePath,
   selectedKey,
   menuKey,
   workspace,
   busy,
-  canPublish,
   selectedTransport,
   onSelectTransport,
   onToggleFiles,
-  onToggleObjectSelected,
-  onToggleFileSelected,
   onToggleFileActions,
   onSelect,
   onMenuOpenChange,
@@ -383,7 +339,6 @@ function ObjectRow({
   onOpenFileDiff,
   onFormatFile,
   onMergeFile,
-  onPublishFile,
   onOpenTransport,
 }: ObjectRowProps) {
   const code = item.code;
@@ -399,11 +354,6 @@ function ObjectRow({
   const menuOpen = menuKey === item.key;
   const deleted = item.changeKind === "deleted";
   const hasFiles = item.files.length > 0;
-  const uploadablePaths = item.files
-    .filter((file) => file.uploadable)
-    .map((file) => file.change.path);
-  const allUploadableSelected =
-    uploadablePaths.length > 0 && uploadablePaths.every((path) => selectedPaths.has(path));
 
   const effectiveTransport =
     selectedTransport && workspace.transports.includes(selectedTransport)
@@ -726,21 +676,6 @@ function ObjectRow({
           <span aria-hidden className="mt-0.5 size-4 shrink-0" />
         )}
 
-        {showCheckboxSlot ? (
-          uploadablePaths.length > 0 ? (
-            <div className="pt-0.5" onClick={(event) => event.stopPropagation()}>
-              <SapCheckbox
-                checked={allUploadableSelected}
-                className="shrink-0"
-                label={<span className="sr-only">{`Выбрать ${item.name}`}</span>}
-                onCheckedChange={(checked) => onToggleObjectSelected(uploadablePaths, checked)}
-              />
-            </div>
-          ) : (
-            <span aria-hidden className="w-4 shrink-0" />
-          )
-        ) : null}
-
         <SapObjectIcon className="mt-0.5 size-4" type={item.isNonSapFile ? "FILE" : item.type} />
 
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -861,8 +796,6 @@ function ObjectRow({
             <FileRow
               actionsOpen={expandedFilePath === file.change.path}
               busy={busy}
-              canPublish={canPublish}
-              checked={selectedPaths.has(file.change.path)}
               file={file}
               key={file.change.path}
               onFormat={onFormatFile}
@@ -870,10 +803,7 @@ function ObjectRow({
               onOpenDiff={onOpenFileDiff}
               onOpenFile={onOpenLocalFile}
               onOpenTransport={onOpenTransport}
-              onPublish={onPublishFile}
               onToggleActions={onToggleFileActions}
-              onToggleSelected={onToggleFileSelected}
-              showCheckboxSlot={showCheckboxSlot}
             />
           ))}
         </div>
@@ -918,13 +848,10 @@ export function WorktreeObjectsTab({
     readonly status?: string | undefined;
   } | null>(null);
 
-  // Local bulk actions state (merged from WorktreeLocalTab).
-  const [selectedPaths, setSelectedPaths] = useState<ReadonlySet<string>>(new Set());
-  const [extraCatalogue, setExtraCatalogue] = useState<Record<string, SapLocalFileChange>>({});
+  // Local actions state (merged from WorktreeLocalTab).
   const [formatPath, setFormatPath] = useState("");
   const [merge, setMerge] = useState<MergeState | null>(null);
   const [rollbackOpen, setRollbackOpen] = useState(false);
-  const [publishFiles, setPublishFiles] = useState<readonly SapLocalFileChange[] | null>(null);
   const [changePackageTarget, setChangePackageTarget] = useState<ChangePackageTarget | null>(null);
 
   const transports = data.transports ?? [];
@@ -943,22 +870,10 @@ export function WorktreeObjectsTab({
   });
   const visibleCounts = countUnifiedObjects(visibleGroups);
 
-  const loadedLocalFiles: SapLocalFileChange[] = [
-    ...(Array.isArray(data.localList?.files) ? data.localList.files : []),
-    ...(Array.isArray(data.localList?.other?.files) ? data.localList.other.files : []),
-    ...(Array.isArray(data.localList?.committed?.files) ? data.localList.committed.files : []),
-  ];
-  const catalogue = mergeChangeCatalogue(extraCatalogue, loadedLocalFiles);
-  const selectedChanges = selectedChangesOf(catalogue, selectedPaths);
   const hasLocalChanges =
     totalCounts.changedObjects > 0 ||
     (data.localList?.hasUncommitted ?? false) ||
     (data.localList?.total ?? 0) > 0;
-  const showCheckboxSlot = totalCounts.preparableFiles.length > 0;
-  const visiblePreparablePaths = visibleCounts.preparableFiles.map((file) => file.path);
-  const allVisibleSelected =
-    visiblePreparablePaths.length > 0 &&
-    visiblePreparablePaths.every((path) => selectedPaths.has(path));
 
   const transportFor = (object: FooterObject): string => {
     const baseline =
@@ -1135,30 +1050,6 @@ export function WorktreeObjectsTab({
       },
     );
 
-  const selectAllPreparable = () =>
-    action.run(async ({ isCurrent, signal }) => {
-      const result = await client.request(
-        "sap.local.list",
-        {
-          workspaceId,
-          offset: 0,
-          selection: "all",
-          committedOffset: 0,
-          otherOffset: 0,
-        },
-        { signal },
-      );
-      if (!isCurrent()) return;
-      const selectable = Array.isArray(result.selectable)
-        ? result.selectable
-        : (Array.isArray(result.files) ? result.files : []).filter((file) => file.canPrepare);
-      setExtraCatalogue((current) => mergeChangeCatalogue(current, selectable));
-      setSelectedPaths(new Set(selectable.map((change) => change.path)));
-      return selectable.length
-        ? `Выбрано файлов: ${selectable.length}`
-        : "Нет файлов, доступных к загрузке.";
-    });
-
   const openSource = (object: FooterObject) =>
     action.run(({ isCurrent, signal }) => launchers.source(object, signal, isCurrent));
 
@@ -1218,26 +1109,6 @@ export function WorktreeObjectsTab({
       group.objects.some((item) => item.files.length > 0 && !isObjectFilesOpen(item)),
   );
 
-  const toggleFileSelected = (path: string, checked: boolean) => {
-    setSelectedPaths((current) => {
-      const next = new Set(current);
-      if (checked) next.add(path);
-      else next.delete(path);
-      return next;
-    });
-  };
-
-  const toggleObjectSelected = (paths: readonly string[], checked: boolean) => {
-    setSelectedPaths((current) => {
-      const next = new Set(current);
-      for (const path of paths) {
-        if (checked) next.add(path);
-        else next.delete(path);
-      }
-      return next;
-    });
-  };
-
   const handleMenuOpenChange = (key: string, nextOpen: boolean) => {
     setMenuKey(nextOpen ? key : "");
   };
@@ -1246,10 +1117,10 @@ export function WorktreeObjectsTab({
   const showInitialSkeleton =
     packages === null && (data.packagesLoading ?? !data.packagesError) && allGroups.length === 0;
   const showInitialError = packages === null && !showInitialSkeleton && allGroups.length === 0;
-  const showBulkActions = hasLocalChanges || selectedChanges.length > 0;
+  const showBulkActions = hasLocalChanges;
   const remainingFiles =
-    Math.max(0, (data.localList?.total ?? 0) - (data.localList?.files.length ?? 0)) +
-    Math.max(0, (data.localList?.other?.total ?? 0) - (data.localList?.other?.files.length ?? 0));
+    Math.max(0, (data.localList?.total ?? 0) - (data.localList?.files?.length ?? 0)) +
+    Math.max(0, (data.localList?.other?.total ?? 0) - (data.localList?.other?.files?.length ?? 0));
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -1336,27 +1207,9 @@ export function WorktreeObjectsTab({
           <LocalRollbackView
             client={client}
             onApplied={() => {
-              setSelectedPaths(new Set());
               void refreshAfterMutation();
             }}
             onClose={() => setRollbackOpen(false)}
-            workspaceId={workspaceId}
-          />
-        ) : null}
-
-        {publishFiles ? (
-          <WorktreePublishWizard
-            client={client}
-            files={publishFiles}
-            nav={nav}
-            onClose={() => setPublishFiles(null)}
-            onPublished={() => {
-              setSelectedPaths(new Set());
-              void nav.refreshShellMetrics();
-              void refreshAfterMutation();
-            }}
-            profile={workspace.profile}
-            transports={transports}
             workspaceId={workspaceId}
           />
         ) : null}
@@ -1366,17 +1219,6 @@ export function WorktreeObjectsTab({
           data-slot="worktree-objects-toolbar"
         >
           <div className="flex min-w-0 items-center gap-1.5">
-            {showCheckboxSlot ? (
-              <SapCheckbox
-                checked={allVisibleSelected}
-                className="shrink-0"
-                label={<span className="sr-only">Выбрать все файлы к загрузке</span>}
-                onCheckedChange={(checked) => {
-                  if (checked) void selectAllPreparable();
-                  else setSelectedPaths(new Set());
-                }}
-              />
-            ) : null}
             <button
               aria-pressed={effectiveOnlyChanged}
               className={`inline-flex h-6 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border px-2 font-medium text-2xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring ${
@@ -1451,15 +1293,6 @@ export function WorktreeObjectsTab({
                   variant="destructive-outline"
                 >
                   Откатить…
-                </SapButton>
-              ) : null}
-              {showCheckboxSlot || selectedChanges.length > 0 ? (
-                <SapButton
-                  disabled={action.busy || selectedChanges.length === 0 || transports.length === 0}
-                  onClick={() => setPublishFiles(selectedChanges)}
-                  size="xs"
-                >
-                  {selectedChanges.length ? `К загрузке (${selectedChanges.length})` : "К загрузке"}
                 </SapButton>
               ) : null}
             </div>
@@ -1577,7 +1410,6 @@ export function WorktreeObjectsTab({
                           {group.objects.map((item) => (
                             <ObjectRow
                               busy={action.busy}
-                              canPublish={transports.length > 0}
                               expandedFilePath={expandedFilePath}
                               filesExpanded={isObjectFilesOpen(item)}
                               item={item}
@@ -1613,20 +1445,15 @@ export function WorktreeObjectsTab({
                                   ? nav.openTransport({ trkorr: tr })
                                   : nav.openWorktreeTab("transports", tr)
                               }
-                              onPublishFile={(change) => setPublishFiles([change])}
                               onSelect={select}
                               onSelectTransport={setCheckoutTransport}
                               onTable={(object, mode) => void openTable(object, mode)}
                               onToggleFileActions={(path) =>
                                 setExpandedFilePath((current) => (current === path ? "" : path))
                               }
-                              onToggleFileSelected={toggleFileSelected}
                               onToggleFiles={toggleObjectFiles}
-                              onToggleObjectSelected={toggleObjectSelected}
                               selectedKey={selectedKey}
-                              selectedPaths={selectedPaths}
                               selectedTransport={checkoutTransport}
-                              showCheckboxSlot={showCheckboxSlot}
                               workspace={workspace}
                             />
                           ))}

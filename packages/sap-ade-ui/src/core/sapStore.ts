@@ -594,7 +594,7 @@ function emptySlice(workspaceId: string): WorkspaceSapSlice {
     navStack: [],
     navigationHistory: createEmptyNavigationHistory(),
     pendingNavigationScroll: null,
-    worktreeTab: "pending",
+    worktreeTab: "objects",
     worktreeObjectFilter: "",
     worktreeOnlyChanged: false,
     operationsInitialTab: "catalog",
@@ -935,13 +935,11 @@ function diffNavigationEntryForPayload(
 
 function worktreeTabLabel(tab: MainTab): string {
   switch (normalizeWorktreeTab(tab)) {
-    case "confirmed":
-      return "Подтверждённые";
-    case "summary":
-      return "Сводка";
-    case "pending":
+    case "transports":
+      return "Транспорты";
+    case "objects":
     default:
-      return "Ожидающие";
+      return "Объекты";
   }
 }
 
@@ -1534,10 +1532,11 @@ export function createSapStore() {
       },
 
       setSurface(workspaceId, surface) {
+        const resolved = surface === "operations" ? "worktree" : surface;
         updateSlice(workspaceId, (slice) => ({
           ...slice,
-          activeSurface: surface,
-          ...(surface === "worktree" || surface === "repository" ? { navStack: [] } : {}),
+          activeSurface: resolved,
+          ...(resolved === "worktree" || resolved === "repository" ? { navStack: [] } : {}),
         }));
       },
 
@@ -1587,15 +1586,15 @@ export function createSapStore() {
 
       navigateOperations(workspaceId, tab) {
         updateSlice(workspaceId, (slice) => {
-          const nextOperationsTab = tab ?? slice.operationsInitialTab;
+          const nextTab = normalizeWorktreeTab(slice.worktreeTab);
           let nextHistory = slice.navigationHistory;
           if (slice.activeSurface === "diff" && slice.navigationHistory.entries.length > 0) {
             const targetEntry = surfaceNavigationEntryForSlice({
-              activeSurface: "operations",
-              worktreeTab: slice.worktreeTab,
+              activeSurface: "worktree",
+              worktreeTab: nextTab,
               worktreeObjectFilter: slice.worktreeObjectFilter,
               worktreeOnlyChanged: slice.worktreeOnlyChanged,
-              operationsInitialTab: nextOperationsTab,
+              operationsInitialTab: tab ?? slice.operationsInitialTab,
             });
             if (targetEntry) {
               nextHistory = pushNavigationEntry(nextHistory, targetEntry);
@@ -1603,12 +1602,11 @@ export function createSapStore() {
           }
           return {
             ...slice,
-            activeSurface: "operations",
+            activeSurface: "worktree",
+            worktreeTab: nextTab,
             lastOpenedViewKey: null,
+            navStack: [],
             navigationHistory: nextHistory,
-            ...(slice.activeSurface !== "operations"
-              ? { navStack: pushNavEntry(slice.navStack, navEntryForSlice(slice)) }
-              : {}),
             ...(tab ? { operationsInitialTab: tab } : {}),
           };
         });
@@ -1745,12 +1743,12 @@ export function createSapStore() {
           const leavingDiff = slice.activeSurface === "diff";
           return {
             ...slice,
-            activeSurface: snapshot.surface,
+            activeSurface: snapshot.surface === "operations" ? "worktree" : snapshot.surface,
             inspectObjectTarget: null,
             lastOpenedViewKey: null,
-            ...(snapshot.surface === "worktree"
+            ...(snapshot.surface === "worktree" || snapshot.surface === "operations"
               ? {
-                  worktreeTab: normalizeWorktreeTab(snapshot.worktreeTab ?? "pending"),
+                  worktreeTab: normalizeWorktreeTab(snapshot.worktreeTab ?? "objects"),
                   worktreeObjectFilter: snapshot.worktreeObjectFilter ?? "",
                   worktreeOnlyChanged: Boolean(snapshot.worktreeOnlyChanged),
                   navStack: [],
@@ -2292,8 +2290,8 @@ export function createSapStore() {
           }
           return {
             ...slice,
-            activeSurface: previous.surface,
-            worktreeTab: previous.worktreeTab,
+            activeSurface: previous.surface === "operations" ? "worktree" : previous.surface,
+            worktreeTab: normalizeWorktreeTab(previous.worktreeTab),
             worktreeObjectFilter: previous.worktreeObjectFilter,
             worktreeOnlyChanged: previous.worktreeOnlyChanged ?? false,
             navStack: slice.navStack.slice(0, -1),

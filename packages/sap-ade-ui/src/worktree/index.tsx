@@ -1,46 +1,17 @@
 import { RefreshCwIcon } from "lucide-react";
 import type { ReactElement } from "react";
 import type { SapWorktreePaneProps } from "../core/laneContracts";
-import { normalizeWorktreeTab, type SapPanelTab, type Workspace } from "../core/models";
+import { normalizeWorktreeTab, type SapPanelTab } from "../core/models";
 import { dispatchSapAgentActionViaNav, normalizeSapLandscapeEnv } from "../core/sapAgentBridge";
-import { useSapStore, type WorkspaceSapSlice } from "../core/sapStore";
+import { useSapStore } from "../core/sapStore";
 import { SapButton } from "../core/ui/SapButton";
 import { SapLogoIcon } from "../core/ui/SapLogoIcon";
 import { useAsyncAction } from "../core/ui/useAsyncAction";
 import { CollisionRadarBanner } from "./CollisionRadarBanner";
 import { useWorktreeData } from "./useWorktreeChanges";
-import { WorktreeApprovalsTab } from "./WorktreeApprovalsTab";
 import { WorktreeAttachmentCard } from "./WorktreeAttachmentCard";
-
-export function resolveWorktreeApprovalsCount(
-  slice: WorkspaceSapSlice | null,
-  workspace: Workspace,
-  openSapPrCount = 0,
-): number {
-  const safePrCount = Math.max(0, openSapPrCount);
-  if (slice && slice.reportedPendingApprovals !== null) {
-    return slice.reportedPendingApprovals + safePrCount;
-  }
-  const agentRequests = workspace.agentRequests ?? [];
-  const creationDeduplicated =
-    workspace.transportCreation &&
-    !agentRequests.some((request) => request.id === workspace.transportCreation?.requestId);
-  const agentCount = slice?.workspace
-    ? Math.max(slice.activeAgentRequests, agentRequests.length)
-    : agentRequests.length;
-  const creationCount = slice?.workspace
-    ? Math.max(slice.unresolvedTransportCreation, creationDeduplicated ? 1 : 0)
-    : creationDeduplicated
-      ? 1
-      : 0;
-  return (
-    agentCount +
-    creationCount +
-    (slice?.unresolvedPlans.length ?? 0) +
-    (slice?.orphanedRecoveryPlans.filter((plan) => plan.orphaned).length ?? 0) +
-    safePrCount
-  );
-}
+import { WorktreeObjectsTab } from "./WorktreeObjectsTab";
+import { WorktreeTransportsTab } from "./WorktreeTransportsTab";
 
 function SapWorktreeContent({
   workspaceId,
@@ -51,7 +22,8 @@ function SapWorktreeContent({
   visible,
   activeTab,
   objectFilter,
-  refreshNonce = 0,
+  onlyChanged,
+  onOnlyChangedChange,
 }: SapWorktreePaneProps): ReactElement {
   const effectiveTab: SapPanelTab = normalizeWorktreeTab(activeTab);
 
@@ -139,17 +111,27 @@ function SapWorktreeContent({
         resolveCollisionThread={nav.resolveCollisionThread}
       />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <WorktreeApprovalsTab
-          activeView={effectiveTab}
-          client={client}
-          data={data}
-          filter={objectFilter}
-          nav={nav}
-          onFilterChange={(value) => nav.openWorktreeTab(effectiveTab, value)}
-          refreshNonce={refreshNonce}
-          workspace={workspace}
-          workspaceId={workspaceId}
-        />
+        {effectiveTab === "transports" ? (
+          <WorktreeTransportsTab
+            client={client}
+            data={data}
+            filter={objectFilter}
+            nav={nav}
+            workspace={workspace}
+            workspaceId={workspaceId}
+          />
+        ) : (
+          <WorktreeObjectsTab
+            client={client}
+            data={data}
+            filter={objectFilter}
+            nav={nav}
+            onOnlyChangedChange={onOnlyChangedChange}
+            onlyChanged={onlyChanged}
+            workspace={workspace}
+            workspaceId={workspaceId}
+          />
+        )}
       </div>
     </div>
   );

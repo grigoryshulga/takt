@@ -1,10 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 import { formatReconciliationChatMessage } from "../core/chatBridge";
-import type { Plan, RecoveryReview, TargetProfile } from "../core/models";
-import { BatchApprovalCard } from "./BatchApprovalCard";
+import type { Plan, RecoveryReview } from "../core/models";
 import {
-  ReconciliationCardSummary,
   ReconciliationContent,
   ReconciliationFooter,
   ReconciliationModal,
@@ -17,7 +15,6 @@ import {
   reconciliationStatusLabel,
 } from "./reconciliationModel";
 
-const devProfile: TargetProfile = { client: "100", label: "DEV", system: "erp-dev-100" };
 const shaA = "a".repeat(64);
 const shaB = "b".repeat(64);
 const shaC = "c".repeat(64);
@@ -693,80 +690,6 @@ describe("Reconciliation UI components", () => {
     );
     expect(incompleteHtml).toContain("Сверка не завершена");
     expect(incompleteHtml).not.toContain("Завершить сверку");
-  });
-
-  it("renders compact card summary instead of raw JSON <pre> in BatchApprovalCard", () => {
-    const plan: Plan = {
-      id: "plan-batch-ui",
-      kind: "batch",
-      name: "sap_create_package",
-      state: "unknown",
-      preview: {},
-      summary: { packageName: "ZTEST_PKG", transportLayer: "ZDEV", transport: "DEVK900123" },
-      uncertainStepIndex: 0,
-      steps: [
-        {
-          index: 0,
-          name: "sap_create_package",
-          state: "unknown",
-          target: { type: "DEVC", name: "ZTEST_PKG" },
-          transport: "DEVK900123",
-          packageName: "ZTEST_PKG",
-          syntaxMode: "verified_at_preflight",
-        },
-      ],
-    };
-    const inspection: RecoveryReview = {
-      token: "rec-batch-ui",
-      reads: [
-        {
-          name: "sap_read_package",
-          args: { packageName: "ZTEST_PKG" },
-          result: {
-            packageName: "ZTEST_PKG",
-            exists: true,
-            parent: "ZMOBILE_PICKING",
-            transportLayer: "ZDEV",
-          },
-        },
-      ],
-    };
-
-    const cardHtml = renderToStaticMarkup(
-      <BatchApprovalCard
-        busy={false}
-        checked={false}
-        inspection={inspection}
-        onCheckedChange={() => {}}
-        onCloseBatch={() => {}}
-        onConfirm={() => {}}
-        onDiff={() => {}}
-        onInspect={() => {}}
-        onOpenReconciliation={() => {}}
-        onPrepareRemaining={() => {}}
-        onResolve={() => {}}
-        onStartReject={() => {}}
-        plan={plan}
-        profile={devProfile}
-        proof={null}
-      />,
-    );
-    expect(cardHtml).toContain("Есть расхождения");
-    expect(cardHtml).toContain("Открыть сверку");
-    expect(cardHtml).not.toContain("<pre");
-
-    const summaryHtml = renderToStaticMarkup(
-      <ReconciliationCardSummary
-        busy={false}
-        inspection={inspection}
-        onOpenModal={() => {}}
-        onRetry={() => {}}
-        plan={plan}
-      />,
-    );
-    expect(summaryHtml).toContain("Есть расхождения");
-    expect(summaryHtml).toContain("расхождений: 1");
-    expect(summaryHtml).toContain("Открыть сверку");
   });
 
   it("renders 'Отправить сводку агенту' button in ReconciliationFooter and builds compact chat summary", () => {

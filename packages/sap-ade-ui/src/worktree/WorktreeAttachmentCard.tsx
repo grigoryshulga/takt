@@ -22,7 +22,9 @@ export interface AttachmentPickerProps {
   readonly query: string;
   readonly disabled: boolean;
   readonly error: string;
+  readonly loadError?: string | undefined;
   readonly onDismissError?: (() => void) | undefined;
+  readonly onRetryLoad?: (() => void) | undefined;
   onSelect(profileId: string): void;
   onQueryChange(value: string): void;
   onRefresh(): void;
@@ -30,6 +32,37 @@ export interface AttachmentPickerProps {
   onVerify(profileId: string): void;
   onCreateProfile(): void;
   onOpenSettings(): void;
+}
+
+export function isUnboundOrNoProfilesError(error: unknown): boolean {
+  const code =
+    typeof error === "object" && error !== null && "code" in error
+      ? String((error as { readonly code?: unknown }).code ?? "").toUpperCase()
+      : "";
+  if (
+    code === "PROFILE_NOT_FOUND" ||
+    code.startsWith("BINDING_") ||
+    code === "NOT_FOUND" ||
+    code === "WORKTREE_UNBOUND"
+  ) {
+    return true;
+  }
+  const message =
+    typeof error === "string"
+      ? error
+      : error instanceof Error
+        ? error.message
+        : typeof error === "object" && error !== null && "message" in error
+          ? String((error as { readonly message?: unknown }).message ?? "")
+          : "";
+  const lower = message.toLowerCase();
+  return (
+    lower.includes("откройте нужное worktree") ||
+    (lower.includes("профил") && lower.includes("не найден")) ||
+    lower.includes("нет профил") ||
+    lower.includes("profile_not_found") ||
+    lower.includes("unbound")
+  );
 }
 
 export function AttachmentPicker({
@@ -40,13 +73,16 @@ export function AttachmentPicker({
   query,
   disabled,
   error,
+  loadError,
   onDismissError,
+  onRetryLoad,
   onSelect,
   onQueryChange,
   onRefresh,
   onAttach,
   onVerify,
   onCreateProfile,
+  onOpenSettings,
 }: AttachmentPickerProps) {
   const options = attachmentProfileOptions(profiles ?? []);
   const selected = options.find((option) => option.value === selectedProfileId);
@@ -74,17 +110,39 @@ export function AttachmentPicker({
         </SapAlert>
       ) : null}
 
+      {loadError ? (
+        <SapAlert
+          action={
+            onRetryLoad ? (
+              <SapButton disabled={disabled} onClick={onRetryLoad} size="xs" variant="outline">
+                Повторить
+              </SapButton>
+            ) : undefined
+          }
+          title="Не удалось загрузить профили SAP"
+          tone="warning"
+        >
+          {loadError}
+        </SapAlert>
+      ) : null}
+
       {profiles === null ? (
         <SapSkeleton label="Загружаем профили SAP" />
-      ) : profiles.length === 0 ? (
+      ) : loadError ? null : profiles.length === 0 ? (
         <SapEmptyState
           action={
-            <SapButton disabled={disabled} onClick={onCreateProfile} size="xs" variant="outline">
-              Добавить профиль
-            </SapButton>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <SapButton disabled={disabled} onClick={onCreateProfile} size="xs" variant="outline">
+                Добавить профиль
+              </SapButton>
+              <SapButton disabled={disabled} onClick={onOpenSettings} size="xs" variant="ghost">
+                Настройки SAP
+              </SapButton>
+            </div>
           }
           compact
-          title="Нет профилей"
+          description="Создайте или проверьте профиль в настройках SAP, чтобы привязать эту рабочую область."
+          title="Профили SAP не настроены"
         />
       ) : (
         <div className="flex flex-col gap-2">
@@ -236,8 +294,8 @@ export function WorktreeAttachmentCard({
   const [profiles, setProfiles] = useState<readonly AvailableProfile[] | null>(null);
   const [selectedProfileId, setSelectedProfileId] = useState("");
   const [query, setQuery] = useState("");
+  const [loadError, setLoadError] = useState("");
   const action = useWorktreeAction(workspaceId);
-  const setActionError = action.setError;
   const controllerRef = useRef<AbortController | null>(null);
 
   const loadProfiles = useCallback(async () => {
@@ -245,6 +303,7 @@ export function WorktreeAttachmentCard({
     const controller = new AbortController();
     controllerRef.current = controller;
     setProfiles(null);
+    setLoadError("");
     try {
       const list = await loadAttachmentProfiles(client, attachable.workspaceId, controller.signal);
       if (controller.signal.aborted) return;
@@ -254,9 +313,13 @@ export function WorktreeAttachmentCard({
     } catch (error) {
       if (controller.signal.aborted) return;
       setProfiles([]);
-      setActionError(errorText(error, "Не удалось загрузить профили SAP."));
+      setLoadError(
+        isUnboundOrNoProfilesError(error)
+          ? ""
+          : errorText(error, "Не удалось загрузить профили SAP."),
+      );
     }
-  }, [attachable.workspaceId, client, setActionError]);
+  }, [attachable.workspaceId, client]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the SAP profile catalog for the unbound worktree
   useEffect(() => {
@@ -281,6 +344,7 @@ export function WorktreeAttachmentCard({
       branch={attachable.branch}
       disabled={action.busy}
       error={action.error}
+      loadError={loadError}
       name={attachable.name}
       onAttach={() => void attach()}
       onCreateProfile={() => nav.openSettings({ create: true })}
@@ -288,6 +352,7 @@ export function WorktreeAttachmentCard({
       onOpenSettings={() => nav.openSettings()}
       onQueryChange={setQuery}
       onRefresh={() => void loadProfiles()}
+      onRetryLoad={() => void loadProfiles()}
       onSelect={(profileId) => {
         setSelectedProfileId(profileId);
         writeLastWorktreeProfileId(profileId);

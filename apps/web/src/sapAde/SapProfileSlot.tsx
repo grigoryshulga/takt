@@ -123,12 +123,27 @@ export function SapProfileSlot({
     useRightPanelStore.getState().open(threadRef, "sap");
     if (!workspaceId) return;
     const store = useSapStore.getState();
-    if (action === "open_operation" || action === "open_plan" || action === "open_history") {
-      store.navigateOperations(workspaceId);
-    } else if (action === "check_transport") {
+    if (
+      action === "open_operation" ||
+      action === "open_plan" ||
+      action === "open_history" ||
+      action === "check_transport" ||
+      action === "open_pr" ||
+      action === "assign_owner" ||
+      action === "assign_new_owner"
+    ) {
+      if (action === "open_pr") {
+        void navigate({
+          to: "/pull-requests",
+          search: {
+            involvement: "all",
+            state: "open",
+            host: "sap-pr.local",
+          },
+        });
+        return;
+      }
       store.setSurface(workspaceId, "worktree");
-    } else if (action === "open_pr" || action === "assign_owner" || action === "assign_new_owner") {
-      store.navigateOperations(workspaceId);
     }
   };
 

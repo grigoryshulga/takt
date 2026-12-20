@@ -15,7 +15,6 @@ import {
   shouldRefreshPackagesOnPoll,
   shouldRefreshTransportsOnOperationsChanged,
 } from "./useWorktreeChanges";
-import { planPostConfirmRefreshes } from "./WorktreeApprovalsTab";
 import { TransportStmsBadge, clearStmsImportHistoryCache } from "./TransportStmsBadge";
 import { TransportExportProgress } from "./TransportExportProgress";
 
@@ -110,25 +109,6 @@ describe("TransportAddView Jira pre-fill", () => {
 });
 
 describe("MR-10B Zone B Refetch Storm mitigation (P1.6a, P1.6c, P2.10)", () => {
-  it("P1.6a: planPostConfirmRefreshes suppresses manual refetch cascade and refreshes transports only on createdTransport", () => {
-    expect(planPostConfirmRefreshes({ state: "confirmed" })).toEqual({
-      refreshObjectChanges: false,
-      refreshLocalList: false,
-      refreshShellMetrics: false,
-      reloadApprovals: false,
-      refreshTransports: false,
-    });
-    expect(
-      planPostConfirmRefreshes({ state: "confirmed", createdTransport: "DEVK900123" }),
-    ).toEqual({
-      refreshObjectChanges: false,
-      refreshLocalList: false,
-      refreshShellMetrics: false,
-      reloadApprovals: false,
-      refreshTransports: true,
-    });
-  });
-
   it("P1.6c: shouldRefreshTransportsOnOperationsChanged skips transport RPC when transports tab is inactive and TR set is unchanged", () => {
     expect(
       shouldRefreshTransportsOnOperationsChanged({

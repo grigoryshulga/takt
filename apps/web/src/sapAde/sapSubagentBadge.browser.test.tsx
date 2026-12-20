@@ -136,10 +136,10 @@ describe("SapSubagentBadge browser behavior and Takt Classic Light/Dark renderin
       useRightPanelStore.getState().byThreadKey[`${envId}:thread-parent`]?.activeSurfaceId,
     ).toBe("sap");
     expect(useSapStore.getState().activeWorkspaceId).toBe("ws-sub-s4d");
-    expect(useSapStore.getState().byWorkspaceId["ws-sub-s4d"]?.worktreeTab).toBe("pending");
+    expect(useSapStore.getState().byWorkspaceId["ws-sub-s4d"]?.worktreeTab).toBe("objects");
   });
 
-  it("opens summary tab when pendingApprovals is 0, falls back to collisions when lockCount is 0, and normalizes legacy qas to test", async () => {
+  it("opens objects tab when pendingApprovals is 0, falls back to collisions when lockCount is 0, and normalizes legacy qas to test", async () => {
     using _cleanup = useCleanBrowserState();
     const summary = makeSummary({
       environmentTone: "qas" as unknown as SapSidebarBindingSummary["environmentTone"],
@@ -178,7 +178,7 @@ describe("SapSubagentBadge browser behavior and Takt Classic Light/Dark renderin
     expect(badge.element().getAttribute("aria-label")).not.toMatch(/\bQAS\b/i);
 
     await userEvent.click(badge);
-    expect(useSapStore.getState().byWorkspaceId["ws-sub-s4d"]?.worktreeTab).toBe("summary");
+    expect(useSapStore.getState().byWorkspaceId["ws-sub-s4d"]?.worktreeTab).toBe("objects");
   });
 
   it("renders cleanly in Takt Classic Light and Dark themes with non-zero semantic geometry", async () => {

@@ -769,19 +769,36 @@ describe("dispatchSapLink (cold-start & ADR-0003 read-only invariant)", () => {
     expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeObjectFilter).toBe("");
 
     await dispatchSapLink(parseSapUri("sap://worktree/approvals")!, ctx);
-    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeTab).toBe("pending");
+    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeTab).toBe("objects");
     expect(useRightPanelStore.getState().byThreadKey[`${envId}:${threadId}`]?.isOpen).toBe(true);
     expect(useRightPanelStore.getState().byThreadKey[`${envId}:${threadId}`]?.activeSurfaceId).toBe(
       "sap",
     );
 
+    const openPullRequests = vi.fn();
+    await dispatchSapLink(parseSapUri("sap://worktree/approvals?filter=ZCL_PR")!, {
+      ...ctx,
+      openPullRequests,
+    });
+    expect(openPullRequests).toHaveBeenCalledWith("ZCL_PR");
+
+    const openPullRequestsUnbound = vi.fn();
+    await dispatchSapLink(parseSapUri("sap://approvals")!, {
+      ...ctx,
+      readActiveWorkspaceId: () => null,
+      readWorkspaceId: async () => null,
+      cwd: undefined,
+      openPullRequests: openPullRequestsUnbound,
+    });
+    expect(openPullRequestsUnbound).toHaveBeenCalledWith(undefined);
+
     await dispatchSapLink(parseSapUri("sap://worktree/local?filter=ZCL_ORDER")!, ctx);
-    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeTab).toBe("summary");
+    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeTab).toBe("objects");
     expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeOnlyChanged).toBe(true);
     expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeObjectFilter).toBe("ZCL_ORDER");
 
     await dispatchSapLink(parseSapUri("sap://worktree/objects")!, ctx);
-    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeTab).toBe("summary");
+    expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeTab).toBe("objects");
     expect(useSapStore.getState().byWorkspaceId["ws-nav"]?.worktreeOnlyChanged).toBe(false);
 
     await dispatchSapLink(parseSapUri("sap://object/CLAS/ZCL_ORDER?view=history")!, ctx);

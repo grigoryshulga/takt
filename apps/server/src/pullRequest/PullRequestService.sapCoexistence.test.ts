@@ -1040,3 +1040,72 @@ it.effect("resolves sap://pr/<profileId>/<n> and sap://pr/<n> targets for link_p
     expect(Exit.isFailure(invalidExit)).toBe(true);
   }).pipe(Effect.ensuring(cleanupGlobals)),
 );
+
+it.effect(
+  "exposes sap-pr.local in PullRequestService.list providers when host=sap-pr.local or bridge is active with 0 SAP profiles",
+  () =>
+    Effect.gen(function* () {
+      const shell = makeProjectShell({
+        id: "proj-zero-sap",
+        title: "Zero SAP Profiles Project",
+        workspaceRoot: "/work/zero-sap",
+        provider: "gitlab",
+        host: "gl.example.com",
+        repository: "org/repo",
+      });
+      const stub = createStubSapBridge({
+        prs: [],
+        profilesByProject: {},
+      });
+      registerActiveSapPullRequestBridge(stub.bridge);
+      const layer = makePullRequestTestLayer([shell], [makeSapPullRequestProvider()]);
+
+      const filtered = yield* Effect.gen(function* () {
+        const service = yield* PullRequestService.PullRequestService;
+        return yield* service.list({
+          involvement: "all",
+          state: "open",
+          host: SAP_PR_HOST,
+        });
+      }).pipe(Effect.provide(layer));
+
+      expect(filtered.providers).toEqual([
+        expect.objectContaining({
+          host: SAP_PR_HOST,
+          kind: SAP_PR_PROVIDER_KIND,
+          configured: true,
+        }),
+      ]);
+
+      const unfiltered = yield* Effect.gen(function* () {
+        const service = yield* PullRequestService.PullRequestService;
+        return yield* service.list({
+          involvement: "all",
+          state: "open",
+        });
+      }).pipe(Effect.provide(layer));
+
+      expect(unfiltered.providers).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            host: SAP_PR_HOST,
+            kind: SAP_PR_PROVIDER_KIND,
+            configured: true,
+          }),
+        ]),
+      );
+
+      const nonSapFiltered = yield* Effect.gen(function* () {
+        const service = yield* PullRequestService.PullRequestService;
+        return yield* service.list({
+          involvement: "all",
+          state: "open",
+          host: "gl.example.com",
+        });
+      }).pipe(Effect.provide(layer));
+
+      expect(nonSapFiltered.providers.some((provider) => provider.host === SAP_PR_HOST)).toBe(
+        false,
+      );
+    }).pipe(Effect.ensuring(cleanupGlobals)),
+);

@@ -205,40 +205,30 @@ function isSapPanelOpenOnActiveRoute(
 
 function isSapApprovalsOpenOnActiveRoute(
   router: AnyRouter,
-  environmentId: EnvironmentId,
-  threadId: ThreadId | null,
-  workspaceId: string | undefined,
+  _environmentId: EnvironmentId,
+  _threadId: ThreadId | null,
+  _workspaceId: string | undefined,
 ): boolean {
-  if (!isSapPanelOpenOnActiveRoute(router, environmentId, threadId)) return false;
-  const store = useSapStore.getState();
-  const resolvedWorkspaceId = workspaceId ?? store.activeWorkspaceId;
-  if (!resolvedWorkspaceId) return false;
-  const slice = store.byWorkspaceId[resolvedWorkspaceId];
-  return (
-    slice?.activeSurface === "worktree" &&
-    (slice.worktreeTab === "pending" || slice.worktreeTab === "approvals")
-  );
+  return router.state.location?.pathname === "/pull-requests";
 }
 
 function openApprovalsForTarget(
   router: AnyRouter,
-  environmentId: EnvironmentId,
-  threadId: ThreadId | null,
+  _environmentId: EnvironmentId,
+  _threadId: ThreadId | null,
   workspaceId: string | undefined,
 ): void {
-  if (threadId !== null) {
-    const threadRef = scopeThreadRef(environmentId, threadId);
-    void router.navigate({
-      to: "/$environmentId/$threadId",
-      params: { environmentId, threadId },
-    });
-    useRightPanelStore.getState().open(threadRef, "sap");
-  }
   if (workspaceId) {
-    const store = useSapStore.getState();
-    store.setActiveWorkspace(workspaceId);
-    store.navigateWorktreeTab(workspaceId, "pending", "");
+    useSapStore.getState().setActiveWorkspace(workspaceId);
   }
+  void router.navigate({
+    to: "/pull-requests",
+    search: {
+      involvement: "all",
+      state: "open",
+      host: "sap-pr.local",
+    },
+  });
 }
 
 export const SAP_HYDRATE_PR_LIST_LIMIT = 100;

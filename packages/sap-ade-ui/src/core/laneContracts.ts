@@ -115,10 +115,6 @@ export interface SapWorktreePaneProps extends SapLaneCommonProps {
   readonly refreshNonce?: number | undefined;
 }
 
-export interface SapOperationsPaneProps extends SapLaneCommonProps {
-  readonly initialTab?: OperationsTab | undefined;
-}
-
 export interface SapRepositoryPaneProps extends SapLaneCommonProps {
   readonly initialQuery?: string | undefined;
   readonly inspectObject?: { readonly type: string; readonly name: string } | null | undefined;
@@ -201,7 +197,6 @@ export interface SapSettingsPageProps {
 }
 
 export type SapWorktreeLaneProps = SapWorktreePaneProps;
-export type SapOperationsLaneProps = SapOperationsPaneProps;
 export type SapRepositoryLaneProps = SapRepositoryPaneProps;
 export type SapDiffViewProps = SapDiffPaneProps;
 export type SapInspectorViewProps = SapInspectorPaneProps;
