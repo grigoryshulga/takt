@@ -11,6 +11,8 @@ import {
 } from "@t3tools/contracts";
 import {
   createSapApiClient,
+  extractSapPr,
+  extractSapPrList,
   selectSapPrByNumber,
   useSapStore,
   type SapApiClient,
@@ -216,13 +218,14 @@ export function hydrateSapPrDetail(
           .catch(() => null),
       ]);
       const nextStore = useSapStore.getState();
-      if (prResult?.pr) {
-        nextStore.hydratePrs([prResult.pr]);
+      const pr = extractSapPr(prResult);
+      if (pr) {
+        nextStore.hydratePrs([pr]);
       }
       if (jobsResult?.jobs && Array.isArray(jobsResult.jobs)) {
         nextStore.hydrateJobs(jobsResult.jobs);
       }
-      return prResult?.pr ?? null;
+      return pr;
     } finally {
       inFlightDetailHydrations.delete(key);
     }
@@ -270,7 +273,7 @@ export function hydrateWorkspaceSapPrs(
           .catch(() => null),
       ]);
       const nextStore = useSapStore.getState();
-      const prs = listResult?.prs ?? [];
+      const prs = extractSapPrList(listResult);
       if (prs.length > 0) {
         nextStore.hydratePrs(prs);
       }

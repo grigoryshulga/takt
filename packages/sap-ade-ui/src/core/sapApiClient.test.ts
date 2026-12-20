@@ -1330,12 +1330,19 @@ describe("sapApiClient WebSocket", () => {
       ),
     ]);
 
-    expect(getCalls).toBe(2);
-    expect(first.version).not.toBe(second.version);
+    expect(getCalls).toBe(1);
+    expect(first.version).toBe(second.version);
     expect(capturedCallers[0]).toEqual({
       surface: "panel",
       contributionId: "sap",
       threadId: "t-card",
     });
+
+    const third = await isolatedClient.bindingGet!(
+      { threadId: "t-card" },
+      { caller: { surface: "panel", contributionId: "sap", threadId: "t-card" } },
+    );
+    expect(getCalls).toBe(2);
+    expect(third.version).not.toBe(first.version);
   });
 });

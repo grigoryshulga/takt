@@ -51,6 +51,8 @@ import {
 import { resetSapAgentDeduplicator } from "./sapChatBridge";
 import {
   createSapNotificationPresenter,
+  SAP_HYDRATE_JOBS_LIST_LIMIT,
+  SAP_HYDRATE_PR_LIST_LIMIT,
   startSapNotificationsWithAdapter,
 } from "./sapNotifications";
 
@@ -1145,6 +1147,93 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
         configurable: true,
         value: originalStorage,
       });
+    }
+  });
+
+  it("passes limit to default sap.pr.list and sap.jobs.list hydration requests and falls back to legacy items", async () => {
+    const rpcCalls: Array<{ url: string; body: unknown }> = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      rpcCalls.push({ url, body });
+      if (url.includes("sap.pr.list")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            data: {
+              items: [
+                {
+                  id: "pr-legacy-9",
+                  number: 9,
+                  repository: "sap-pr/dev",
+                  workspaceId: "ws-pr-hydrate",
+                  profileId: "dev",
+                  baseEnv: "DEV",
+                  title: "Legacy PR payload",
+                  state: "open",
+                  commits: [],
+                  createdAt: "2026-12-16T08:00:00.000Z",
+                  updatedAt: "2026-12-16T08:05:00.000Z",
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true, data: { jobs: [] } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    try {
+      setSapBindingsStoreDepsForTests({
+        createWebSocket: (url) => new FakeBindingsWs(url),
+        fetch: globalThis.fetch,
+      });
+
+      const envIdsAtom = environmentSummaries.environmentIdsAtom;
+      const threadsAtom = environmentThreadShells.environmentThreadsAtom(envId);
+      const registry = {
+        get: vi.fn((atom: unknown) => {
+          if (atom === envIdsAtom) return [envId];
+          if (atom === threadsAtom) return [];
+          return [];
+        }),
+        subscribe: vi.fn(() => () => {}),
+      } as unknown as AtomRegistry.AtomRegistry;
+      const router = {
+        state: { matches: [] },
+        navigate: vi.fn(async () => {}),
+      } as unknown as AnyRouter;
+
+      const stop = startSapNotificationsWithAdapter(registry, router, {
+        readConnection: () => ({ environmentId: envId, httpBaseUrl: "http://localhost:3000" }),
+        isEnabled: () => true,
+        subscribeEnabled: () => () => {},
+      });
+
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+
+      const prCall = rpcCalls.find((c) => c.url.includes("sap.pr.list"));
+      const jobsCall = rpcCalls.find((c) => c.url.includes("sap.jobs.list"));
+      expect(prCall?.body).toMatchObject({
+        params: { includeClosed: true, limit: SAP_HYDRATE_PR_LIST_LIMIT },
+      });
+      expect(jobsCall?.body).toMatchObject({
+        params: { includeFinished: true, limit: SAP_HYDRATE_JOBS_LIST_LIMIT },
+      });
+      await vi.waitFor(() => {
+        expect(
+          Object.values(useSapStore.getState().sapPrByKey).some((pr) => pr.id === "pr-legacy-9"),
+        ).toBe(true);
+      });
+
+      stop();
+    } finally {
+      globalThis.fetch = origFetch;
     }
   });
 });

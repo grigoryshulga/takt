@@ -1,7 +1,12 @@
 // oxlint-disable effecttsgo/global-date -- SAP ADE UI shows wall-clock times in the browser renderer, outside the Effect runtime.
 import { ArrowLeftIcon, BugIcon, RefreshCwIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { loadDiffSnapshotPayload, type SapConnectionConfig } from "../core/sapApiClient";
+import {
+  extractSapPrList,
+  hasSapPrListPayload,
+  loadDiffSnapshotPayload,
+  type SapConnectionConfig,
+} from "../core/sapApiClient";
 import type {
   SapCollisionThreadTarget,
   SapLaneNavigation,
@@ -250,8 +255,8 @@ export function SapRightPanel({
           { signal },
         );
         if (!isCurrent()) return;
-        if (Array.isArray(result?.prs)) {
-          useSapStore.getState().hydratePrs(result.prs, { workspaceId });
+        if (hasSapPrListPayload(result)) {
+          useSapStore.getState().hydratePrs(extractSapPrList(result), { workspaceId });
         }
       })
       .catch(() => {

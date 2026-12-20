@@ -1,5 +1,13 @@
-import { describe, expect, it } from "vite-plus/test";
-import { createSapApiClient, stableStringify } from "./sapApiClient";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import {
+  createSapApiClient,
+  extractSapPr,
+  extractSapPrList,
+  hasSapPrListPayload,
+  SAP_SETTINGS_CACHE_TTL_MS,
+  stableStringify,
+  type SapWebSocketLike,
+} from "./sapApiClient";
 import type { SapBackgroundJob, SapPullRequest } from "./sapRpcTypes";
 import {
   createSapStore,
@@ -228,6 +236,229 @@ describe("sapApiClient singleflight & unmount-safe merge (Zone B: P1.6)", () => 
     const second = await client.request("sap.pr.list", { workspaceId: "ws-1" });
     expect(fetchCalls).toBe(2);
     expect(second.prs).toHaveLength(1);
+  });
+
+  it("deduplicates concurrent sap.binding.get RPCs with identical params", async () => {
+    let fetchCalls = 0;
+    const gate = deferred<Response>();
+    const fetched = deferred<void>();
+    const client = createSapApiClient(
+      { environmentId: "env-1", httpBaseUrl: "http://localhost:3774" },
+      {
+        fetch: async () => {
+          fetchCalls += 1;
+          fetched.resolve();
+          return gate.promise;
+        },
+      },
+    );
+
+    const p1 = client.request("sap.binding.get", { threadId: "t-1" });
+    const p2 = client.request("sap.binding.get", { threadId: "t-1" });
+    await fetched.promise;
+    expect(fetchCalls).toBe(1);
+
+    gate.resolve(jsonOk({ binding: null }));
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1).toEqual({ binding: null });
+    expect(r2).toEqual({ binding: null });
+  });
+});
+
+describe("sapApiClient sap.settings TTL cache & canonical PR helpers", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function createFakeSocket(): {
+    readonly socket: SapWebSocketLike;
+    emitFrame(frame: unknown): void;
+  } {
+    const socket: SapWebSocketLike = {
+      close: () => {},
+      onopen: null,
+      onmessage: null,
+      onclose: null,
+      onerror: null,
+    };
+    return {
+      socket,
+      emitFrame(frame: unknown) {
+        socket.onmessage?.({ data: JSON.stringify(frame) } as MessageEvent);
+      },
+    };
+  }
+
+  it("caches sap.settings for SAP_SETTINGS_CACHE_TTL_MS and isolates cache across client instances", async () => {
+    vi.useFakeTimers();
+    let fetchCalls = 0;
+    const makeFetch = () => async () => {
+      fetchCalls += 1;
+      return jsonOk({ version: fetchCalls });
+    };
+
+    const clientA = createSapApiClient(
+      { environmentId: "env-1", httpBaseUrl: "http://localhost:3774" },
+      { fetch: makeFetch() },
+    );
+    const clientB = createSapApiClient(
+      { environmentId: "env-1", httpBaseUrl: "http://localhost:3774" },
+      { fetch: makeFetch() },
+    );
+
+    const a1 = await clientA.request("sap.settings", {});
+    const a2 = await clientA.request("sap.settings", {});
+    expect(fetchCalls).toBe(1);
+    expect(a1).toEqual(a2);
+
+    // Separate client instance has an isolated cache.
+    const b1 = await clientB.request("sap.settings", {});
+    expect(fetchCalls).toBe(2);
+    expect(b1).toEqual({ version: 2 });
+
+    // Expires after TTL.
+    vi.advanceTimersByTime(SAP_SETTINGS_CACHE_TTL_MS);
+    const a3 = await clientA.request("sap.settings", {});
+    expect(fetchCalls).toBe(3);
+    expect(a3).toEqual({ version: 3 });
+  });
+
+  it("invalidates sap.settings cache on sap.settings.changed, settings mutations, and WS reconnect", async () => {
+    const fake = createFakeSocket();
+    let settingsCalls = 0;
+    const wsConnected = deferred<void>();
+    const client = createSapApiClient(
+      { environmentId: "env-1", httpBaseUrl: "http://localhost:3774" },
+      {
+        createWebSocket: () => {
+          queueMicrotask(() => wsConnected.resolve());
+          return fake.socket;
+        },
+        fetch: async (url) => {
+          if (String(url).includes("sap.settingsSaveProfile")) {
+            return jsonOk({ ok: true });
+          }
+          settingsCalls += 1;
+          return jsonOk({ version: settingsCalls });
+        },
+      },
+    );
+
+    const unsub = client.subscribeEvents(() => {});
+    await wsConnected.promise;
+    // Initial WS ready should not count as reconnect.
+    fake.emitFrame({ type: "ready", canOperate: true });
+
+    expect(await client.request("sap.settings", {})).toEqual({ version: 1 });
+    expect(await client.request("sap.settings", {})).toEqual({ version: 1 });
+    expect(settingsCalls).toBe(1);
+
+    // Server push event invalidates cache.
+    fake.emitFrame({ type: "event", topic: "sap.settings.changed", payload: {} });
+    expect(await client.request("sap.settings", {})).toEqual({ version: 2 });
+    expect(settingsCalls).toBe(2);
+
+    // Settings mutation RPC invalidates cache on success.
+    await client.request("sap.settingsSaveProfile", {} as never);
+    expect(await client.request("sap.settings", {})).toEqual({ version: 3 });
+    expect(settingsCalls).toBe(3);
+
+    // Reconnect (second ready frame) invalidates cache.
+    fake.emitFrame({ type: "ready", canOperate: true });
+    expect(await client.request("sap.settings", {})).toEqual({ version: 4 });
+    expect(settingsCalls).toBe(4);
+
+    unsub();
+  });
+
+  it("does not coalesce or populate sap.settings cache with a stale in-flight response after invalidation", async () => {
+    const fake = createFakeSocket();
+    const firstGate = deferred<Response>();
+    const firstFetched = deferred<void>();
+    let settingsCalls = 0;
+    const wsConnected = deferred<void>();
+    const client = createSapApiClient(
+      { environmentId: "env-1", httpBaseUrl: "http://localhost:3774" },
+      {
+        createWebSocket: () => {
+          queueMicrotask(() => wsConnected.resolve());
+          return fake.socket;
+        },
+        fetch: async () => {
+          settingsCalls += 1;
+          if (settingsCalls === 1) {
+            firstFetched.resolve();
+            return firstGate.promise;
+          }
+          return jsonOk({ version: settingsCalls });
+        },
+      },
+    );
+
+    const unsub = client.subscribeEvents(() => {});
+    await wsConnected.promise;
+    const pendingOld = client.request("sap.settings", {});
+    await firstFetched.promise;
+
+    fake.emitFrame({ type: "event", topic: "sap.settings.changed", payload: {} });
+    // Calling sap.settings immediately while the stale request is still in flight must start a new RPC.
+    const freshAfterInvalidation = await client.request("sap.settings", {});
+    expect(freshAfterInvalidation).toEqual({ version: 2 });
+    expect(settingsCalls).toBe(2);
+
+    // Late resolution of the stale request must not overwrite the fresh cache entry.
+    firstGate.resolve(jsonOk({ version: 1 }));
+    expect(await pendingOld).toEqual({ version: 1 });
+
+    expect(await client.request("sap.settings", {})).toEqual({ version: 2 });
+    expect(settingsCalls).toBe(2);
+    unsub();
+  });
+
+  it("invalidates sap.settings cache even when a settings mutation rejects", async () => {
+    let settingsCalls = 0;
+    const client = createSapApiClient(
+      { environmentId: "env-1", httpBaseUrl: "http://localhost:3774" },
+      {
+        fetch: async (url) => {
+          if (String(url).includes("sap.settingsSaveProfile")) {
+            return new Response(
+              JSON.stringify({ ok: false, code: "revision_conflict", error: "Conflict" }),
+              { status: 409, headers: { "content-type": "application/json" } },
+            );
+          }
+          settingsCalls += 1;
+          return jsonOk({ version: settingsCalls });
+        },
+      },
+    );
+
+    expect(await client.request("sap.settings", {})).toEqual({ version: 1 });
+    expect(await client.request("sap.settings", {})).toEqual({ version: 1 });
+    expect(settingsCalls).toBe(1);
+
+    await expect(client.request("sap.settingsSaveProfile", {} as never)).rejects.toThrow();
+    expect(await client.request("sap.settings", {})).toEqual({ version: 2 });
+    expect(settingsCalls).toBe(2);
+  });
+
+  it("extracts canonical prs/pr with fallback to legacy items/pullRequests/pullRequest fields", () => {
+    const pr = samplePr();
+    expect(hasSapPrListPayload({ prs: [] })).toBe(true);
+    expect(hasSapPrListPayload({ items: [] })).toBe(true);
+    expect(hasSapPrListPayload({ pullRequests: [] })).toBe(true);
+    expect(hasSapPrListPayload({})).toBe(false);
+    expect(hasSapPrListPayload(null)).toBe(false);
+    expect(hasSapPrListPayload(undefined)).toBe(false);
+
+    expect(extractSapPrList({ prs: [pr] })).toEqual([pr]);
+    expect(extractSapPrList({ items: [pr] })).toEqual([pr]);
+    expect(extractSapPrList({ pullRequests: [pr] })).toEqual([pr]);
+    expect(extractSapPrList(null)).toEqual([]);
+
+    expect(extractSapPr({ pr })).toEqual(pr);
+    expect(extractSapPr({ pullRequest: pr })).toEqual(pr);
+    expect(extractSapPr(undefined)).toBeNull();
   });
 });
 

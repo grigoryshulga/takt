@@ -208,7 +208,11 @@ export type {
 export type { SapApiClient, SapConnectionConfig } from "./core/sapApiClient";
 export {
   createSapApiClient,
+  extractSapPr,
+  extractSapPrList,
+  hasSapPrListPayload,
   loadDiffSnapshotPayload,
+  SAP_SETTINGS_CACHE_TTL_MS,
   SapRpcError,
   stableStringify,
 } from "./core/sapApiClient";

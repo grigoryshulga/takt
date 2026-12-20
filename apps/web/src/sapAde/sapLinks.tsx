@@ -2,6 +2,7 @@
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   createSapApiClient,
+  extractSapPr,
   loadDiffSnapshotPayload,
   loadVerifiedProfiles,
   matchSapProfileQuery,
@@ -1144,9 +1145,10 @@ export async function dispatchSapLink(
               { prNumber: parsed.prNumber, workspaceId },
               { caller: makeCaller("sap") },
             );
-            if (fetched?.pr) {
-              pr = fetched.pr;
-              useSapStore.getState().hydratePrs([fetched.pr]);
+            const fetchedPr = extractSapPr(fetched);
+            if (fetchedPr) {
+              pr = fetchedPr;
+              useSapStore.getState().hydratePrs([fetchedPr]);
             }
           } catch {
             // Fall back to deterministic synthetic repository target below.

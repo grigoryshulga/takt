@@ -1,12 +1,17 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import type { Workspace } from "../core/models";
 import type { SapApiClient } from "../core/sapApiClient";
 import type { SapAdeThreadIssueSummary } from "../core/wave1Contracts";
 import { TransportAddView, formatJiraTransportDescription } from "./TransportAddView";
 import {
+  WORKTREE_FOCUS_REFRESH_THROTTLE_MS,
   WORKTREE_PACKAGES_POLL_TTL_MS,
+  WORKTREE_POLL_BASE_INTERVAL_MS,
+  WORKTREE_POLL_MAX_INTERVAL_MS,
+  createWorktreePollController,
   isWorktreeDocumentVisible,
+  nextWorktreePollDelayMs,
   shouldRefreshPackagesOnPoll,
   shouldRefreshTransportsOnOperationsChanged,
 } from "./useWorktreeChanges";
@@ -175,6 +180,71 @@ describe("MR-10B Zone B Refetch Storm mitigation (P1.6a, P1.6c, P2.10)", () => {
         configurable: true,
         value: originalDocument,
       });
+    }
+  });
+
+  it("nextWorktreePollDelayMs backs off exponentially from 60s up to the 300s cap", () => {
+    expect(WORKTREE_POLL_BASE_INTERVAL_MS).toBe(60_000);
+    expect(WORKTREE_POLL_MAX_INTERVAL_MS).toBe(300_000);
+    expect(nextWorktreePollDelayMs(-1)).toBe(60_000);
+    expect(nextWorktreePollDelayMs(0)).toBe(60_000);
+    expect(nextWorktreePollDelayMs(1)).toBe(120_000);
+    expect(nextWorktreePollDelayMs(2)).toBe(240_000);
+    expect(nextWorktreePollDelayMs(3)).toBe(300_000);
+    expect(nextWorktreePollDelayMs(10)).toBe(300_000);
+  });
+
+  it("createWorktreePollController applies backoff, resets on operations change, throttles wake events, and stops cleanly", () => {
+    vi.useFakeTimers();
+    try {
+      let visible = true;
+      let ticks = 0;
+      let fakeNow = 1_000_000;
+      const advance = (ms: number) => {
+        fakeNow += ms;
+        vi.advanceTimersByTime(ms);
+      };
+      const controller = createWorktreePollController({
+        onTick: () => {
+          ticks += 1;
+        },
+        isVisible: () => visible,
+        now: () => fakeNow,
+      });
+
+      controller.start();
+      advance(60_000);
+      expect(ticks).toBe(1);
+
+      // Exponential backoff: next tick is at 120s.
+      advance(60_000);
+      expect(ticks).toBe(1);
+      advance(60_000);
+      expect(ticks).toBe(2);
+
+      // Reset backoff (e.g. on sap.operations.changed) schedules next tick back at 60s.
+      controller.resetBackoff();
+      advance(60_000);
+      expect(ticks).toBe(3);
+
+      // Simultaneous visibilitychange + focus within throttle window only triggers one wake refresh.
+      visible = false;
+      controller.handleVisibilityChange();
+      advance(10_000);
+      expect(ticks).toBe(3);
+
+      visible = true;
+      controller.handleVisibilityChange();
+      expect(ticks).toBe(4);
+      advance(WORKTREE_FOCUS_REFRESH_THROTTLE_MS - 1);
+      controller.handleWindowFocus();
+      expect(ticks).toBe(4);
+
+      controller.stop();
+      advance(WORKTREE_POLL_MAX_INTERVAL_MS * 2);
+      expect(ticks).toBe(4);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });
