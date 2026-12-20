@@ -57,11 +57,17 @@ import {
   canAutoSaveSapDownload,
   decodeSapDownloadResource,
   getSapMcpAppMetadata,
+  isSapAbapUnitMcpApp,
   isSapPrCardMcpApp,
+  isSapSt22DumpMcpApp,
+  parseSapAbapUnitPayload,
   parseSapDownloadFileRequest,
   parseSapOpenLinkRequest,
+  parseSapSt22DumpPayload,
+  parseSapTablePayload,
   SAP_MCP_APP_MAX_DOWNLOAD_BYTES,
 } from "~/sapAde/sapMcpApps";
+import { SapAbapUnitCard, SapMcpAppTableView, SapSt22DumpCard } from "~/sapAde/SapMcpAppMinimal";
 import {
   isLatestCollapsibleSapMcpApp,
   makeSapMcpAppCollapseKey,
@@ -341,9 +347,72 @@ function SapPrCardNativeFrame(props: SapMcpAppFrameProps) {
   );
 }
 
+function dispatchSapHrefForProps(props: SapMcpAppFrameProps) {
+  return (href: string) => {
+    const parsed = parseSapUri(href);
+    if (!parsed) return;
+    const targetThreadRef =
+      props.threadRef ?? scopeThreadRef(props.environmentId, props.conversationThreadId);
+    const context = createSapLinkDispatchContext({
+      environmentId: props.environmentId,
+      threadRef: targetThreadRef,
+      cwd: props.cwd,
+    });
+    void dispatchSapLink(parsed, context);
+  };
+}
+
+function SapAbapUnitNativeFrame(props: SapMcpAppFrameProps) {
+  const detail = useTurnItemDetail({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    itemId: props.itemId,
+    revision: props.revision,
+  });
+  const storedItem = detail.data?.item;
+  const toolCall =
+    storedItem?.type === "dynamic_tool"
+      ? {
+          arguments: storedItem.input,
+          result: (storedItem.output as { readonly result?: unknown } | undefined)?.result,
+        }
+      : undefined;
+  const dispatchHref = dispatchSapHrefForProps(props);
+  const payload = parseSapAbapUnitPayload(toolCall?.result, toolCall?.arguments);
+  if (!payload) return <SapMcpAppIframeFrame {...props} />;
+  return <SapAbapUnitCard onOpenLink={dispatchHref} payload={payload} />;
+}
+
+function SapSt22DumpNativeFrame(props: SapMcpAppFrameProps) {
+  const detail = useTurnItemDetail({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    itemId: props.itemId,
+    revision: props.revision,
+  });
+  const storedItem = detail.data?.item;
+  const toolCall =
+    storedItem?.type === "dynamic_tool"
+      ? {
+          arguments: storedItem.input,
+          result: (storedItem.output as { readonly result?: unknown } | undefined)?.result,
+        }
+      : undefined;
+  const dispatchHref = dispatchSapHrefForProps(props);
+  const payload = parseSapSt22DumpPayload(toolCall?.result, toolCall?.arguments);
+  if (!payload) return <SapMcpAppIframeFrame {...props} />;
+  return <SapSt22DumpCard onOpenLink={dispatchHref} payload={payload} />;
+}
+
 export function SapMcpAppFrame(props: SapMcpAppFrameProps) {
   if (isSapPrCardMcpApp(props.app)) {
     return <SapPrCardNativeFrame {...props} />;
+  }
+  if (isSapAbapUnitMcpApp(props.app)) {
+    return <SapAbapUnitNativeFrame {...props} />;
+  }
+  if (isSapSt22DumpMcpApp(props.app)) {
+    return <SapSt22DumpNativeFrame {...props} />;
   }
   return <SapMcpAppIframeFrame {...props} />;
 }
@@ -955,6 +1024,7 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
   });
   const outerBorderClass = getSapMcpAppOuterBorderClass(summary.tone);
   const canOpenFullscreen = fullscreenSupported && props.awaitingUser !== true && !fullscreen;
+  const dispatchHref = dispatchSapHrefForProps(props);
 
   const handleToggle = () => {
     const next = !expanded;
@@ -974,6 +1044,30 @@ function SapMcpAppIframeFrame(props: SapMcpAppFrameProps) {
     }
     setDisplayMode("fullscreen");
   };
+
+  const inlineTablePayload =
+    !fullscreen &&
+    !isLoading &&
+    toolCall?.result?.isError !== true &&
+    (meta.kind === "table-preview" || meta.kind === "data-explorer")
+      ? parseSapTablePayload(toolCall?.result, toolCall?.arguments)
+      : null;
+
+  if (inlineTablePayload) {
+    return (
+      <SapMcpAppTableView
+        onFullscreen={canOpenFullscreen ? handleHeaderFullscreen : undefined}
+        onOpenInPanel={() =>
+          dispatchHref(`sap://table/${encodeURIComponent(inlineTablePayload.tableName)}`)
+        }
+        onOpenLink={dispatchHref}
+        payload={{
+          ...inlineTablePayload,
+          env: inlineTablePayload.env ?? fallbackEnv,
+        }}
+      />
+    );
+  }
 
   return (
     <div
