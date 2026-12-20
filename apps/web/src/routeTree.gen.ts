@@ -57,7 +57,14 @@ import { Route as ChatSettingsAboutRouteImport } from './routes/_chat.settings.a
 import { Route as ChatSapNewRouteImport } from './routes/_chat.sap.new'
 import { Route as ChatDraftDraftIdRouteImport } from './routes/_chat.draft.$draftId'
 import { Route as ChatEnvironmentIdThreadIdRouteImport } from './routes/_chat.$environmentId.$threadId'
+import { Route as ChatSettingsSapIndexRouteImport } from './routes/_chat.settings.sap.index'
+import { Route as ChatSettingsSapReportingRouteImport } from './routes/_chat.settings.sap.reporting'
+import { Route as ChatSettingsSapChecksRouteImport } from './routes/_chat.settings.sap.checks'
+import { Route as ChatSettingsSapAutomationRouteImport } from './routes/_chat.settings.sap.automation'
+import { Route as ChatSettingsSapAdvancedRouteImport } from './routes/_chat.settings.sap.advanced'
+import { Route as ChatSettingsSapLandscapeIndexRouteImport } from './routes/_chat.settings.sap.landscape.index'
 import { Route as ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport } from './routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId'
+import { Route as ChatSettingsSapLandscapeProfilesProfileIdRouteImport } from './routes/_chat.settings.sap.landscape.profiles.$profileId'
 
 const WelcomeRoute = WelcomeRouteImport.update({
   id: '/welcome',
@@ -304,6 +311,39 @@ const ChatEnvironmentIdThreadIdRoute =
     path: '/$environmentId/$threadId',
     getParentRoute: () => ChatRoute,
   } as any)
+const ChatSettingsSapIndexRoute = ChatSettingsSapIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => ChatSettingsSapRoute,
+} as any)
+const ChatSettingsSapReportingRoute =
+  ChatSettingsSapReportingRouteImport.update({
+    id: '/reporting',
+    path: '/reporting',
+    getParentRoute: () => ChatSettingsSapRoute,
+  } as any)
+const ChatSettingsSapChecksRoute = ChatSettingsSapChecksRouteImport.update({
+  id: '/checks',
+  path: '/checks',
+  getParentRoute: () => ChatSettingsSapRoute,
+} as any)
+const ChatSettingsSapAutomationRoute =
+  ChatSettingsSapAutomationRouteImport.update({
+    id: '/automation',
+    path: '/automation',
+    getParentRoute: () => ChatSettingsSapRoute,
+  } as any)
+const ChatSettingsSapAdvancedRoute = ChatSettingsSapAdvancedRouteImport.update({
+  id: '/advanced',
+  path: '/advanced',
+  getParentRoute: () => ChatSettingsSapRoute,
+} as any)
+const ChatSettingsSapLandscapeIndexRoute =
+  ChatSettingsSapLandscapeIndexRouteImport.update({
+    id: '/landscape/',
+    path: '/landscape/',
+    getParentRoute: () => ChatSettingsSapRoute,
+  } as any)
 const ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute =
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport.update(
     {
@@ -312,6 +352,12 @@ const ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute =
       getParentRoute: () => ChatRoute,
     } as any,
   )
+const ChatSettingsSapLandscapeProfilesProfileIdRoute =
+  ChatSettingsSapLandscapeProfilesProfileIdRouteImport.update({
+    id: '/landscape/profiles/$profileId',
+    path: '/landscape/profiles/$profileId',
+    getParentRoute: () => ChatSettingsSapRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof ChatIndexRoute
@@ -350,7 +396,7 @@ export interface FileRoutesByFullPath {
   '/settings/open-source-licenses': typeof ChatSettingsOpenSourceLicensesRoute
   '/settings/projects': typeof ChatSettingsProjectsRoute
   '/settings/providers': typeof ChatSettingsProvidersRoute
-  '/settings/sap': typeof ChatSettingsSapRoute
+  '/settings/sap': typeof ChatSettingsSapRouteWithChildren
   '/settings/scheduled-tasks': typeof ChatSettingsScheduledTasksRoute
   '/settings/secrets': typeof ChatSettingsSecretsRoute
   '/settings/snap-shot': typeof ChatSettingsSnapShotRoute
@@ -361,7 +407,14 @@ export interface FileRoutesByFullPath {
   '/settings/voice': typeof ChatSettingsVoiceRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
+  '/settings/sap/advanced': typeof ChatSettingsSapAdvancedRoute
+  '/settings/sap/automation': typeof ChatSettingsSapAutomationRoute
+  '/settings/sap/checks': typeof ChatSettingsSapChecksRoute
+  '/settings/sap/reporting': typeof ChatSettingsSapReportingRoute
+  '/settings/sap/': typeof ChatSettingsSapIndexRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
+  '/settings/sap/landscape/': typeof ChatSettingsSapLandscapeIndexRoute
+  '/settings/sap/landscape/profiles/$profileId': typeof ChatSettingsSapLandscapeProfilesProfileIdRoute
 }
 export interface FileRoutesByTo {
   '/approve-agent': typeof ApproveAgentRoute
@@ -400,7 +453,6 @@ export interface FileRoutesByTo {
   '/settings/open-source-licenses': typeof ChatSettingsOpenSourceLicensesRoute
   '/settings/projects': typeof ChatSettingsProjectsRoute
   '/settings/providers': typeof ChatSettingsProvidersRoute
-  '/settings/sap': typeof ChatSettingsSapRoute
   '/settings/scheduled-tasks': typeof ChatSettingsScheduledTasksRoute
   '/settings/secrets': typeof ChatSettingsSecretsRoute
   '/settings/snap-shot': typeof ChatSettingsSnapShotRoute
@@ -411,7 +463,14 @@ export interface FileRoutesByTo {
   '/settings/voice': typeof ChatSettingsVoiceRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
+  '/settings/sap/advanced': typeof ChatSettingsSapAdvancedRoute
+  '/settings/sap/automation': typeof ChatSettingsSapAutomationRoute
+  '/settings/sap/checks': typeof ChatSettingsSapChecksRoute
+  '/settings/sap/reporting': typeof ChatSettingsSapReportingRoute
+  '/settings/sap': typeof ChatSettingsSapIndexRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
+  '/settings/sap/landscape': typeof ChatSettingsSapLandscapeIndexRoute
+  '/settings/sap/landscape/profiles/$profileId': typeof ChatSettingsSapLandscapeProfilesProfileIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -452,7 +511,7 @@ export interface FileRoutesById {
   '/_chat/settings/open-source-licenses': typeof ChatSettingsOpenSourceLicensesRoute
   '/_chat/settings/projects': typeof ChatSettingsProjectsRoute
   '/_chat/settings/providers': typeof ChatSettingsProvidersRoute
-  '/_chat/settings/sap': typeof ChatSettingsSapRoute
+  '/_chat/settings/sap': typeof ChatSettingsSapRouteWithChildren
   '/_chat/settings/scheduled-tasks': typeof ChatSettingsScheduledTasksRoute
   '/_chat/settings/secrets': typeof ChatSettingsSecretsRoute
   '/_chat/settings/snap-shot': typeof ChatSettingsSnapShotRoute
@@ -463,7 +522,14 @@ export interface FileRoutesById {
   '/_chat/settings/voice': typeof ChatSettingsVoiceRoute
   '/_chat/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
+  '/_chat/settings/sap/advanced': typeof ChatSettingsSapAdvancedRoute
+  '/_chat/settings/sap/automation': typeof ChatSettingsSapAutomationRoute
+  '/_chat/settings/sap/checks': typeof ChatSettingsSapChecksRoute
+  '/_chat/settings/sap/reporting': typeof ChatSettingsSapReportingRoute
+  '/_chat/settings/sap/': typeof ChatSettingsSapIndexRoute
   '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
+  '/_chat/settings/sap/landscape/': typeof ChatSettingsSapLandscapeIndexRoute
+  '/_chat/settings/sap/landscape/profiles/$profileId': typeof ChatSettingsSapLandscapeProfilesProfileIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -515,7 +581,14 @@ export interface FileRouteTypes {
     | '/settings/voice'
     | '/settings/worktrees'
     | '/threads/$environmentId/$threadId'
+    | '/settings/sap/advanced'
+    | '/settings/sap/automation'
+    | '/settings/sap/checks'
+    | '/settings/sap/reporting'
+    | '/settings/sap/'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
+    | '/settings/sap/landscape/'
+    | '/settings/sap/landscape/profiles/$profileId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/approve-agent'
@@ -554,7 +627,6 @@ export interface FileRouteTypes {
     | '/settings/open-source-licenses'
     | '/settings/projects'
     | '/settings/providers'
-    | '/settings/sap'
     | '/settings/scheduled-tasks'
     | '/settings/secrets'
     | '/settings/snap-shot'
@@ -565,7 +637,14 @@ export interface FileRouteTypes {
     | '/settings/voice'
     | '/settings/worktrees'
     | '/threads/$environmentId/$threadId'
+    | '/settings/sap/advanced'
+    | '/settings/sap/automation'
+    | '/settings/sap/checks'
+    | '/settings/sap/reporting'
+    | '/settings/sap'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
+    | '/settings/sap/landscape'
+    | '/settings/sap/landscape/profiles/$profileId'
   id:
     | '__root__'
     | '/_chat'
@@ -616,7 +695,14 @@ export interface FileRouteTypes {
     | '/_chat/settings/voice'
     | '/_chat/settings/worktrees'
     | '/threads/$environmentId/$threadId'
+    | '/_chat/settings/sap/advanced'
+    | '/_chat/settings/sap/automation'
+    | '/_chat/settings/sap/checks'
+    | '/_chat/settings/sap/reporting'
+    | '/_chat/settings/sap/'
     | '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
+    | '/_chat/settings/sap/landscape/'
+    | '/_chat/settings/sap/landscape/profiles/$profileId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -969,6 +1055,48 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatEnvironmentIdThreadIdRouteImport
       parentRoute: typeof ChatRoute
     }
+    '/_chat/settings/sap/': {
+      id: '/_chat/settings/sap/'
+      path: '/'
+      fullPath: '/settings/sap/'
+      preLoaderRoute: typeof ChatSettingsSapIndexRouteImport
+      parentRoute: typeof ChatSettingsSapRoute
+    }
+    '/_chat/settings/sap/reporting': {
+      id: '/_chat/settings/sap/reporting'
+      path: '/reporting'
+      fullPath: '/settings/sap/reporting'
+      preLoaderRoute: typeof ChatSettingsSapReportingRouteImport
+      parentRoute: typeof ChatSettingsSapRoute
+    }
+    '/_chat/settings/sap/checks': {
+      id: '/_chat/settings/sap/checks'
+      path: '/checks'
+      fullPath: '/settings/sap/checks'
+      preLoaderRoute: typeof ChatSettingsSapChecksRouteImport
+      parentRoute: typeof ChatSettingsSapRoute
+    }
+    '/_chat/settings/sap/automation': {
+      id: '/_chat/settings/sap/automation'
+      path: '/automation'
+      fullPath: '/settings/sap/automation'
+      preLoaderRoute: typeof ChatSettingsSapAutomationRouteImport
+      parentRoute: typeof ChatSettingsSapRoute
+    }
+    '/_chat/settings/sap/advanced': {
+      id: '/_chat/settings/sap/advanced'
+      path: '/advanced'
+      fullPath: '/settings/sap/advanced'
+      preLoaderRoute: typeof ChatSettingsSapAdvancedRouteImport
+      parentRoute: typeof ChatSettingsSapRoute
+    }
+    '/_chat/settings/sap/landscape/': {
+      id: '/_chat/settings/sap/landscape/'
+      path: '/landscape'
+      fullPath: '/settings/sap/landscape/'
+      preLoaderRoute: typeof ChatSettingsSapLandscapeIndexRouteImport
+      parentRoute: typeof ChatSettingsSapRoute
+    }
     '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': {
       id: '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
       path: '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
@@ -976,8 +1104,40 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport
       parentRoute: typeof ChatRoute
     }
+    '/_chat/settings/sap/landscape/profiles/$profileId': {
+      id: '/_chat/settings/sap/landscape/profiles/$profileId'
+      path: '/landscape/profiles/$profileId'
+      fullPath: '/settings/sap/landscape/profiles/$profileId'
+      preLoaderRoute: typeof ChatSettingsSapLandscapeProfilesProfileIdRouteImport
+      parentRoute: typeof ChatSettingsSapRoute
+    }
   }
 }
+
+interface ChatSettingsSapRouteChildren {
+  ChatSettingsSapAdvancedRoute: typeof ChatSettingsSapAdvancedRoute
+  ChatSettingsSapAutomationRoute: typeof ChatSettingsSapAutomationRoute
+  ChatSettingsSapChecksRoute: typeof ChatSettingsSapChecksRoute
+  ChatSettingsSapReportingRoute: typeof ChatSettingsSapReportingRoute
+  ChatSettingsSapIndexRoute: typeof ChatSettingsSapIndexRoute
+  ChatSettingsSapLandscapeIndexRoute: typeof ChatSettingsSapLandscapeIndexRoute
+  ChatSettingsSapLandscapeProfilesProfileIdRoute: typeof ChatSettingsSapLandscapeProfilesProfileIdRoute
+}
+
+const ChatSettingsSapRouteChildren: ChatSettingsSapRouteChildren = {
+  ChatSettingsSapAdvancedRoute: ChatSettingsSapAdvancedRoute,
+  ChatSettingsSapAutomationRoute: ChatSettingsSapAutomationRoute,
+  ChatSettingsSapChecksRoute: ChatSettingsSapChecksRoute,
+  ChatSettingsSapReportingRoute: ChatSettingsSapReportingRoute,
+  ChatSettingsSapIndexRoute: ChatSettingsSapIndexRoute,
+  ChatSettingsSapLandscapeIndexRoute: ChatSettingsSapLandscapeIndexRoute,
+  ChatSettingsSapLandscapeProfilesProfileIdRoute:
+    ChatSettingsSapLandscapeProfilesProfileIdRoute,
+}
+
+const ChatSettingsSapRouteWithChildren = ChatSettingsSapRoute._addFileChildren(
+  ChatSettingsSapRouteChildren,
+)
 
 interface ChatSettingsRouteChildren {
   ChatSettingsAboutRoute: typeof ChatSettingsAboutRoute
@@ -999,7 +1159,7 @@ interface ChatSettingsRouteChildren {
   ChatSettingsOpenSourceLicensesRoute: typeof ChatSettingsOpenSourceLicensesRoute
   ChatSettingsProjectsRoute: typeof ChatSettingsProjectsRoute
   ChatSettingsProvidersRoute: typeof ChatSettingsProvidersRoute
-  ChatSettingsSapRoute: typeof ChatSettingsSapRoute
+  ChatSettingsSapRoute: typeof ChatSettingsSapRouteWithChildren
   ChatSettingsScheduledTasksRoute: typeof ChatSettingsScheduledTasksRoute
   ChatSettingsSecretsRoute: typeof ChatSettingsSecretsRoute
   ChatSettingsSnapShotRoute: typeof ChatSettingsSnapShotRoute
@@ -1031,7 +1191,7 @@ const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
   ChatSettingsOpenSourceLicensesRoute: ChatSettingsOpenSourceLicensesRoute,
   ChatSettingsProjectsRoute: ChatSettingsProjectsRoute,
   ChatSettingsProvidersRoute: ChatSettingsProvidersRoute,
-  ChatSettingsSapRoute: ChatSettingsSapRoute,
+  ChatSettingsSapRoute: ChatSettingsSapRouteWithChildren,
   ChatSettingsScheduledTasksRoute: ChatSettingsScheduledTasksRoute,
   ChatSettingsSecretsRoute: ChatSettingsSecretsRoute,
   ChatSettingsSnapShotRoute: ChatSettingsSnapShotRoute,

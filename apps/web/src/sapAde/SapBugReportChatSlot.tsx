@@ -201,7 +201,7 @@ export function SapBugReportChatSlot({
   };
 
   const handleOpenSettings = () => {
-    void navigate({ to: "/settings/sap" });
+    void navigate({ to: "/settings/sap/reporting" });
   };
 
   return (

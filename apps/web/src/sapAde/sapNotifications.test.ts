@@ -894,7 +894,7 @@ describe("startSapNotificationsWithAdapter (Zero Human Proxying for sap.collisio
         "noopener,noreferrer",
       );
       autoToast.actionProps.onClick();
-      expect(bugNavigateMock).toHaveBeenCalledWith({ to: "/settings/sap" });
+      expect(bugNavigateMock).toHaveBeenCalledWith({ to: "/settings/sap/reporting" });
 
       // 2. Updated event with agentSignal -> Zero Human Proxying without duplicate delivery
       const updatedPayload = {

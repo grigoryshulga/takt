@@ -39,6 +39,7 @@ import {
   type SapNavigationEntry,
   type SapScopeEnvironmentOption,
   type SapScopeProjectOption,
+  type SapSettingsSectionId,
   type SapTransportThreadCreatedResult,
   type SapViewDescriptor,
 } from "@sap-ade/ui";
@@ -454,7 +455,7 @@ export function SapRightPanelHost(props: {
             useRightPanelStore.getState().openFile(props.threadRef, relativePath, line);
           }
         }}
-        onNavigateSettings={() => void navigate({ to: "/settings/sap" })}
+        onNavigateSettings={() => void navigate({ to: "/settings/sap/landscape" })}
         onInsertChatText={(text) => {
           appendSapTextToComposer(props.threadRef, text);
         }}
@@ -938,8 +939,15 @@ function SapViewPanelBody(props: {
         useRightPanelStore.getState().openFile(threadRef, relativePath, line);
       }
     },
-    openSettings() {
-      void navigate({ to: "/settings/sap" });
+    openSettings(opts) {
+      if (opts?.profileId) {
+        void navigate({
+          to: "/settings/sap/landscape/profiles/$profileId",
+          params: { profileId: opts.profileId },
+        });
+        return;
+      }
+      void navigate({ to: "/settings/sap/landscape" });
     },
     insertChatReference(text) {
       appendSapTextToComposer(threadRef, text);
@@ -972,7 +980,11 @@ function SapViewPanelBody(props: {
   );
 }
 
-export function SapSettingsRoutePage() {
+export function SapSettingsRoutePage(props?: {
+  readonly section?: SapSettingsSectionId | undefined;
+  readonly profileId?: string | undefined;
+}) {
+  const navigate = useNavigate();
   const settingsScope = useOptionalSettingsScope();
   const { environments } = useEnvironments();
   const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
@@ -1049,15 +1061,47 @@ export function SapSettingsRoutePage() {
       }
     : undefined;
 
+  const handleNavigateSection = (
+    section: SapSettingsSectionId,
+    opts?: { readonly profileId?: string | undefined },
+  ) => {
+    if (section === "landscape" && opts?.profileId) {
+      void navigate({
+        to: "/settings/sap/landscape/profiles/$profileId",
+        params: { profileId: opts.profileId },
+        search: (prev) => prev,
+      });
+      return;
+    }
+    const target =
+      section === "landscape"
+        ? "/settings/sap/landscape"
+        : section === "checks"
+          ? "/settings/sap/checks"
+          : section === "automation"
+            ? "/settings/sap/automation"
+            : section === "reporting"
+              ? "/settings/sap/reporting"
+              : "/settings/sap/advanced";
+    void navigate({
+      to: target,
+      search: (prev) => prev,
+      replace: false,
+    });
+  };
+
   return (
     <SapSettingsPage
       key={environmentId ?? undefined}
       activeWorkspaceId={activeWorkspaceId}
       connection={connection}
+      onNavigateSection={handleNavigateSection}
       onNotify={notifySap}
       onSelectScope={handleSelectScope}
+      profileId={props?.profileId}
       scopeEnvironments={scopeEnvironments}
       scopeProjects={scopeProjects}
+      section={props?.section}
       selectedEnvironmentId={selectedEnvironmentId}
       selectedProjectId={selectedProjectId}
     />
@@ -1150,7 +1194,7 @@ export function SapNewThreadRoutePage(props: { readonly search?: SapNewThreadRou
           initialTrkorr={search?.trkorr}
           onCreated={handleCreated}
           onCancel={handleCancel}
-          onNavigateSettings={() => void navigate({ to: "/settings/sap" })}
+          onNavigateSettings={() => void navigate({ to: "/settings/sap/landscape" })}
         />
       </div>
     </SidebarInset>

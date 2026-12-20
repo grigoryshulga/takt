@@ -62,13 +62,13 @@ export function SecretProtectionBanner({
   if (policy === "allowed") {
     return (
       <div
-        className="flex flex-wrap items-center justify-between gap-2 px-3 text-muted-foreground text-xs sm:px-4"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/60 bg-card/40 px-3.5 py-2.5 text-foreground text-xs shadow-xs/5 sm:px-4"
         data-slot="sap-secret-status"
       >
-        <div className="flex min-w-0 items-center gap-1.5">
-          <ShieldCheckIcon aria-hidden className="size-3.5 shrink-0 text-success-foreground" />
-          <span>Реквизиты защищены</span>
-          {label ? <span className="font-mono text-2xs">{label}</span> : null}
+        <div className="flex min-w-0 items-center gap-2">
+          <ShieldCheckIcon aria-hidden className="size-4 shrink-0 text-success-foreground" />
+          <span className="truncate font-medium text-foreground">Реквизиты защищены</span>
+          {label ? <span className="font-mono text-2xs text-muted-foreground">{label}</span> : null}
         </div>
         {headerAction ? <div className="flex shrink-0 items-center">{headerAction}</div> : null}
       </div>

@@ -93,7 +93,7 @@ export function SapProfileSlot({
   const workspaceId = boundWorkspaceId ?? worktreePath ?? undefined;
 
   const onOpenSettings = () => {
-    void navigate({ to: "/settings/sap" });
+    void navigate({ to: "/settings/sap/landscape" });
   };
 
   const onNewThread = async (): Promise<boolean> => {
@@ -110,7 +110,7 @@ export function SapProfileSlot({
 
   const onBlockAction = (action: SapProfileBlockActionKind) => {
     if (action === "open_settings") {
-      void navigate({ to: "/settings/sap" });
+      void navigate({ to: "/settings/sap/landscape" });
       return;
     }
     if (action === "reopen_thread") {

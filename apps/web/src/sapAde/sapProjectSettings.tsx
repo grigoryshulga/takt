@@ -355,7 +355,7 @@ function CheckoutSapProjectSettings({
       showCheckout={showCheckout}
       onNavigateSapSettings={(targetEnvironmentId) => {
         void navigate({
-          to: "/settings/sap",
+          to: "/settings/sap/landscape",
           search: { machine: targetEnvironmentId, project: undefined, checkout: undefined },
         });
       }}
